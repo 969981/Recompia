@@ -446,10 +446,16 @@ int main(int argc, char** argv) {
     bool play_started = false;
     if (nxrt::config_get_bool("boot", "nvn", true)) {
         nxrt::nvn::install();   // nvnBootstrapLoader and the NVN entry points (logging stubs for what no back end implements)
-        // The NVN back end (Vulkan). [boot] gfx = window (the default for a normal launch: play mode, see docs/S8.md) | headless (an offscreen
-        // image ring: tests and scripted runs; also the default when [gfx] headless / NXRT_GFX_HEADLESS is set) | none (keep the logging stubs).
+        // The NVN back end. [boot] gfx = window (the default for a normal launch: play mode, see docs/S8.md) | headless (Vulkan with an
+        // offscreen image ring: tests and scripted runs; also the default when [gfx] headless / NXRT_GFX_HEADLESS is set) | null (no GPU,
+        // no Vulkan, no window: the NVN front end alone, for a dedicated server; play mode runs without a renderer below).
         const std::string gfxmode = nxrt::config_get_str("boot", "gfx", nxrt::config_get_bool("gfx", "headless", false) ? "headless" : "window");
-        if (gfxmode != "none") {
+        if (gfxmode == "null") {
+            if (!nxrt::nvn::install_null_backend()) die("the NVN null back end failed to start (see the log)");
+            NXLOG_I("boot", "NVN front end running with no GPU ([boot] gfx = null)");
+        } else if (gfxmode != "window" && gfxmode != "headless") {
+            die("[boot] gfx = %s is not a graphics mode (window, headless or null)", gfxmode.c_str());
+        } else {
             const bool headless = gfxmode != "window";
             nxrt::play::DisplayConfig disp;
             if (!headless) {
