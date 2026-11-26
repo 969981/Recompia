@@ -29,6 +29,7 @@ Kind kind_of(uint32_t cls) {
 }  // namespace
 
 Top top(uint64_t base, int player) {
+    if (player < 0) return {0, 0, Kind::None};
     const uint64_t owner = guest::deref(base + layout::kUiOwner);
     const uint64_t stack = owner ? guest::deref(owner + layout::kUiStacks + 8 * static_cast<uint64_t>(player)) : 0;
     if (!ok(stack, 16)) return {0, 0, Kind::None};

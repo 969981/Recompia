@@ -3,14 +3,16 @@
 // and once each one lifted since the last call). Each finger is logged under the tag "touch" when it lands ("finger down", with its
 // picture point) and when it lifts ("finger up"); a finger that landed and lifted between two frames is logged as both.
 // The game's top screen of player 1 (ui/pkp_screens.h) is read in the game-frame tick (the game thread, not the main thread) and
-// logged when its line changes ("screens: top ..."; the bag's line carries its cursor, so a cursor move logs again).
+// logged when the screen, its kind or its entry count changes ("screens: top ..."; the bag's line shows the cursor it opened with,
+// a cursor move logs nothing; the count catches a bag still being built, which first reads -1). The same tick runs the pending
+// direct select (ui/pkp_select.h).
 #include "input/pkp_touch.h"
 #include "core/pkp_settings.h"
 #include "ui/pkp_screens.h"
+#include "ui/pkp_select.h"
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 
 #include "nxrt/log.h"
 
@@ -23,7 +25,8 @@ constexpr size_t kMaxFingers = 16;   // play mode keeps at most 16 fingers (play
 struct State {
     play::GameHost* host = nullptr;
     uint64_t base = 0;
-    char top[64] = {};   // the last "screens: top" line logged (game thread only)
+    screens::Top top{};   // the top screen last logged, and its entry count (game thread only)
+    int top_count = -2;   // -2: nothing logged yet (a count reads -1 when unknown)
     bool enabled = false;
     uint64_t down[kMaxFingers] = {};   // ids of the fingers logged as down and not lifted yet
     size_t count = 0;
@@ -48,27 +51,31 @@ void frame(bool, double, play::GameFrame*) {
     }
 }
 
-void top_line(char* out, size_t n) {
-    const screens::Top t = screens::top(g.base, 0);
-    const uint64_t sel = screens::selector(t.screen, 0);
+void top_line(const screens::Top& t, int n, char* out, size_t size) {
     switch (t.kind) {
-        case screens::Kind::None: std::snprintf(out, n, "none"); break;
-        case screens::Kind::Bag: std::snprintf(out, n, "bag sel %d count %d", screens::selected(sel), screens::count(sel)); break;
-        case screens::Kind::MainMenu: std::snprintf(out, n, "main_menu"); break;
-        case screens::Kind::Talk: std::snprintf(out, n, "talk"); break;
-        case screens::Kind::Requests: std::snprintf(out, n, "requests"); break;
-        case screens::Kind::Dlc: std::snprintf(out, n, "dlc"); break;
-        case screens::Kind::Tips: std::snprintf(out, n, "tips"); break;
-        case screens::Kind::Other: std::snprintf(out, n, "other cls 0x%x", t.cls); break;
+        case screens::Kind::None: std::snprintf(out, size, "none"); break;
+        case screens::Kind::Bag:
+            std::snprintf(out, size, "bag sel %d count %d", screens::selected(screens::selector(t.screen, 0)), n);
+            break;
+        case screens::Kind::MainMenu: std::snprintf(out, size, "main_menu"); break;
+        case screens::Kind::Talk: std::snprintf(out, size, "talk"); break;
+        case screens::Kind::Requests: std::snprintf(out, size, "requests"); break;
+        case screens::Kind::Dlc: std::snprintf(out, size, "dlc"); break;
+        case screens::Kind::Tips: std::snprintf(out, size, "tips"); break;
+        case screens::Kind::Other: std::snprintf(out, size, "other cls 0x%x", t.cls); break;
     }
 }
 
-void game_frame(::Ctx*) {
+void game_frame(::Ctx* c) {
     if (!g.enabled) return;
-    char line[sizeof g.top];
-    top_line(line, sizeof line);
-    if (std::strcmp(line, g.top) == 0) return;
-    std::memcpy(g.top, line, sizeof line);
+    select::tick(c, g.base);
+    const screens::Top t = screens::top(g.base, 0);
+    const int n = t.kind == screens::Kind::Bag ? screens::count(screens::selector(t.screen, 0)) : -1;
+    if (t.screen == g.top.screen && t.kind == g.top.kind && n == g.top_count) return;
+    g.top = t;
+    g.top_count = n;
+    char line[64];
+    top_line(t, n, line, sizeof line);
     NXLOG_I(kTag, "screens: top %s", line);
 }
 

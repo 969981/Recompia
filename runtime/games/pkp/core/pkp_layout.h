@@ -429,6 +429,28 @@ constexpr uint64_t kUiStacks = 0x10f8, kUiId = 0x38, kUiSelectors = 0x80, kSelLi
 constexpr uint64_t kSelModel = 0x8, kSelModelCount = 0x8, kSelColumns = 0x78, kSelIndex = 0x98;
 // UI classes of the screens the touch code tells apart (the id record's u16 class).
 constexpr uint16_t kClassBag = 0x8d, kClassMainMenu = 0xba, kClassTalk = 0xa9, kClassRequests = 0xcb, kClassDlc = 0x16d, kClassTips = 0xdd;
+// ---- direct selection (ui/pkp_select.cpp) ----
+// A selector (above): +kSelCallback the changed callback fn(owner, arg) -> bool (true: play the move sound), +kSelOwner / +kSelArg its
+// arguments, u16 +kSelSound the move sound id, u8 +kSelNoInput nonzero while it takes no input. kSelSet(selector, index, as a move)
+// stores index and previous and scrolls to it (an index outside the model is not stored); it does not call the callback.
+constexpr uint64_t kSelCallback = 0x18, kSelOwner = 0x20, kSelArg = 0x28, kSelSound = 0x70, kSelNoInput = 0xa5;
+constexpr uint64_t kSelSet = 0xe993a0;
+constexpr uint64_t kPlaySound = 0x8f870;          // (player index, sound id), as the selector's input step plays the move sound
+// The bag screen: i32 +kBagState (1 browsing, 3 an item carried, 5 the page slide, 6 a dialog); u8 +kBagContainer the open
+// container's panel kind, 0 the bag alone (a storage box opens the same screen with its panel; ui/pkp_box_tabs.cpp reads it so).
+constexpr uint64_t kBagState = 0x160, kBagContainer = 0x168;
+// The main menu screen: i32 +kMenuInput 1 while it takes input; a node graph, 0x28 bytes a node {u32 id, node* up, down, left,
+// right}: +kMenuNodes -> the nodes, u64 +kMenuNodeCount, +kMenuCurrent / +kMenuPrevious the node pair its d-pad handlers write.
+// kMenuMoved(screen, direction) redraws cursor, highlight and title for the current node (direction matters on a page change only).
+constexpr uint64_t kMenuInput = 0xa4, kMenuNodes = 0xd8, kMenuNodeCount = 0xe0, kMenuCurrent = 0xf0, kMenuPrevious = 0xf8;
+constexpr uint64_t kMenuNodeSize = 0x28, kMenuMoved = 0xfc8208;
+// The talk window screen (choice boxes): kTalkChoices(screen) -> its choice list widget (child 0x4eb, class 0x27), selector 0 the
+// choices, i32 +kWidgetShown 1 or 2 while shown.
+constexpr uint64_t kTalkChoices = 0xfdf514, kWidgetShown = 0x90;
+// The player's selected slot (the world HUD's handy bag cursor): u16 at save root + kSelectedSlot (player 1), kHandySlot0 + n the
+// handy bag row's slot n. kSetSlot(player character, slot) stores it; the HUD follows after kItemBarRefresh(player index, 1, 1).
+constexpr uint64_t kSelectedSlot = 0x13e0990, kSetSlot = 0x2e8678;
+constexpr uint32_t kHandySlot0 = 0x78;
 
 // ---- gimmick ownership, the tester log (pkp_coop_owner.cpp) ----
 constexpr uint64_t kPlacedObjects = 0x35616f0;      // [main+]: the placed-object manager (its map at +0x46d0)
