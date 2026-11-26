@@ -5,6 +5,7 @@
 #include "core/pkp_journal_feature.h"
 #include "input/pkp_aim.h"
 #include "input/pkp_aim_debug.h"
+#include "input/pkp_touch.h"
 #include "ui/pkp_craft.h"
 #include "ui/pkp_cross_guide.h"
 #include "ui/pkp_item_edit.h"
@@ -23,6 +24,7 @@
 #include "test/pkp_coop_probe.h"
 #include "test/pkp_movie_test.h"
 #include "test/pkp_taa_probe.h"
+#include "test/pkp_touch_probe.h"
 #endif
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
@@ -74,6 +76,8 @@ constexpr uint64_t kFrameUpdate = 0x1fdcde4;
 //                       a release package builds without; the registry has no stub for them)
 //   shoulder_camera    a port() row on purpose: the repo owner chose no on/off switch, since its two distances at 0 are the game's own camera
 //   aim_debug           camera aim's debug view: a port() row (a debugging key, not a mod); aim reports to it through its calls
+//   touch               native touch: a port() row (an input mode, [pkp] native_touch, off by default); its test probe touch_probe is
+//                       a test tool (NXRT_TESTTOOLS only) and sits with taa_probe
 //   title, sort, craft  key guide clients (pkp_key_guide.h): they add themselves at install, and the key guide's callbacks run in that
 //                       order
 //   key_guide           after its clients: its install registers the hooks they need
@@ -107,10 +111,10 @@ constexpr Entry kEntries[] = {
     port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature),
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
-    port(&kTaaProbeFeature),
+    port(&kTaaProbeFeature), port(&kTouchProbeFeature),
 #endif
     port(&kShoulderCameraFeature),
-    mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
+    mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
     mod(&kBoxTabsFeature, BoxTabs),   // shares Sort's screen frame; both hooks let the game frame run
     mod(&kCraftFeature, CraftSearch), mod(&kItemEditFeature, ItemEditor), mod(&kPokemonCapFeature, PokemonCap), mod(&kSaveNowFeature, SaveNow),
     port(&key_guide::kKeyGuideFeature),

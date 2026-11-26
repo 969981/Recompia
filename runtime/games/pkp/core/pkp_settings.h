@@ -38,6 +38,7 @@ enum class Key : uint8_t {
     MenuMouse,
     MenuLog,
     MenuInGame,
+    NativeTouch,
     MenuInGameIgnore,
     MenuKeyGuides,
     KbmIcons,

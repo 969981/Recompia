@@ -456,6 +456,7 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `menu_mouse` | player | `1` | `1` `0` | `NXRT_PKP_MENU_MOUSE` | The mouse pointer in the game's menus. Next start. |
 | `pkp` | `menu_log` | pc | `1` | a whole number | `NXRT_PKP_MENU_LOG` | Menu logging: 0 off, 1 what the pointer does (and the sort's and search's lists), 2 more detail, 3 the layout chain once a second. Next start. |
 | `pkp` | `menu_in_game` | player | `1` | `1` `0` | `NXRT_PKP_MENU_IN_GAME` | The mouse pointer also works in menus opened during play. Next start. |
+| `pkp` | `native_touch` | pc | `0` | `1` `0` | `NXRT_PKP_NATIVE_TOUCH` | Experimental: play with the touch screen itself, no on-screen pad. Next start. |
 | `pkp` | `menu_in_game_ignore` | pc |  | text | `NXRT_PKP_MENU_IN_GAME_IGNORE` | Layouts (id/sub ...) never treated as an in-game menu. Next start. |
 | `pkp` | `menu_key_guides` | pc | `881468973=btn_minus` | text | `NXRT_PKP_MENU_KEY_GUIDES` | Key guide layouts a click sends a button for (id=action ...). Next start. |
 | `pkp` | `kbm_icons` | player | `1` | `1` `0` | `NXRT_PKP_KBM_ICONS` | Keyboard and mouse icons in the game's button prompts. Next start. |

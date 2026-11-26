@@ -84,6 +84,7 @@ inline constexpr Spec kSpecs[] = {
     player(b(MenuMouse, "menu_mouse", true, "The mouse pointer in the game's menus.")),
     i(MenuLog, "menu_log", 1, 0, 0, "Menu logging: 0 off, 1 what the pointer does (and the sort's and search's lists), 2 more detail, 3 the layout chain once a second."),
     player(b(MenuInGame, "menu_in_game", true, "The mouse pointer also works in menus opened during play.")),
+    b(NativeTouch, "native_touch", false, "Experimental: play with the touch screen itself, no on-screen pad."),
     s(MenuInGameIgnore, "menu_in_game_ignore", "", "", "Layouts (id/sub ...) never treated as an in-game menu."),
     s(MenuKeyGuides, "menu_key_guides", "881468973=btn_minus", "", "Key guide layouts a click sends a button for (id=action ...)."),   // gitleaks:allow (a layout id)
     player(b(KbmIcons, "kbm_icons", true, "Keyboard and mouse icons in the game's button prompts.")),
