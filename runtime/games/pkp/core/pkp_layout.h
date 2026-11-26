@@ -420,6 +420,16 @@ constexpr uint64_t kTitleNameMissing = 0xf71250;   // () -> bit 0: the player's 
 constexpr uint64_t kSaveFlags = 0xa0;
 constexpr uint8_t kSaveUncleanExit = 0x2;
 constexpr uint8_t kSaveFlagStory = 0x1;   // bit 0: story-line step action 9 sets it (L); a co-op group record field
+// ---- the open screens (ui/pkp_screens.cpp) ----
+// A player's open-screen stack: [[main+kUiOwner] + kUiStacks + 8 * player] -> {screen** data, u64 count}, the last entry on top (0
+// entries in the world: the world HUD is not on it; the title screen, class kTitleClass, is on it before the save loads). A screen or
+// widget object: +kUiId -> {u16 class, u32 instance}, +kUiSelectors -> {.., +kSelList selector** data, +kSelListCount u64 count}. A
+// selector: +kSelModel -> {entries, +8 i32 entry count}, +kSelColumns i32, +kSelIndex i32 the selected index (row * columns + column).
+constexpr uint64_t kUiStacks = 0x10f8, kUiId = 0x38, kUiSelectors = 0x80, kSelList = 0x8, kSelListCount = 0x10;
+constexpr uint64_t kSelModel = 0x8, kSelModelCount = 0x8, kSelColumns = 0x78, kSelIndex = 0x98;
+// UI classes of the screens the touch code tells apart (the id record's u16 class).
+constexpr uint16_t kClassBag = 0x8d, kClassMainMenu = 0xba, kClassTalk = 0xa9, kClassRequests = 0xcb, kClassDlc = 0x16d, kClassTips = 0xdd;
+
 // ---- gimmick ownership, the tester log (pkp_coop_owner.cpp) ----
 constexpr uint64_t kPlacedObjects = 0x35616f0;      // [main+]: the placed-object manager (its map at +0x46d0)
 constexpr uint64_t kPlacedObjectAt = 0x753200;      // (manager, x, y, z) -> the placed object at the cell, 0 when none

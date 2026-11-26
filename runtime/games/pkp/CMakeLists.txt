@@ -217,6 +217,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_box_tabs_store.cpp"
         "${_pkp}/ui/pkp_craft.cpp"
         "${_pkp}/ui/pkp_save_now.cpp"
+        "${_pkp}/ui/pkp_screens.cpp"
         "${_pkp}/ui/pkp_item_edit.cpp"
         "${_pkp}/ui/pkp_time.cpp")
     if(NXRT_TESTTOOLS)

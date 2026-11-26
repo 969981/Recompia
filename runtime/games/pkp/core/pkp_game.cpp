@@ -72,8 +72,8 @@ constexpr uint64_t kFrameUpdate = 0x1fdcde4;
 //   mods                the Modtopia mods' frame tick (pkp_mods.h): first of the game-frame callbacks, so mods see each frame before our
 //                       features change anything in it
 //   play, kbm           play's status fields come first in the status line, kbm's right after them
-//   kbm, movie_test     game-frame callbacks, kbm's first (movie_test and taa_probe are test tools: in the table only with NXRT_TESTTOOLS, which
-//                       a release package builds without; the registry has no stub for them)
+//   kbm, movie_test     game-frame callbacks, kbm's first (movie_test, taa_probe and touch_probe are test tools: in the table only with
+//                       NXRT_TESTTOOLS, which a release package builds without; the registry has no stub for them)
 //   shoulder_camera    a port() row on purpose: the repo owner chose no on/off switch, since its two distances at 0 are the game's own camera
 //   aim_debug           camera aim's debug view: a port() row (a debugging key, not a mod); aim reports to it through its calls
 //   touch               native touch: a port() row (an input mode, [pkp] native_touch, off by default); its test probe touch_probe is
