@@ -22,6 +22,15 @@
 
 namespace nxrt::play {
 
+// A finger on the touch screen, for a game's own touch gestures (GameHost::fingers).
+struct Finger {
+    uint64_t id = 0;             // unique while the finger is down
+    float u = 0, v = 0;          // on the game's picture, 0..1 (v down); past that range beside the picture
+    float aspect = 16.f / 9.f;   // the picture's width / height on screen (a distance in u times this is in picture heights)
+    uint64_t down_ns = 0;        // when it landed (the clock of GamePlay::frame's caller, FrameLimiter::now_ns)
+    bool down = true;            // false: it lifted since the last call (reported once, at its last place)
+};
+
 // What play mode offers the game module. Main thread (the thread the game's frame update and input hooks run on) unless noted.
 class GameHost {
 public:
@@ -48,6 +57,12 @@ public:
     virtual bool capture_result(InputId*) { return false; }
     virtual void cancel_capture() {}
     virtual bool reserved_key(const InputId&) const { return false; }   // the settings page's own key (F1): never a binding
+    // Touch gestures of the game's own. fingers: every finger down now, and once each finger lifted since the last call; returns how many
+    // (none while the F1 menu or a prompt holds the input). touch_output: what the gestures press until the next call, like a pad held by
+    // the fingers: the sticks (-1..1, + = right and up) and one bit per held action (1 << Act). pulse: one short press of an action.
+    virtual size_t fingers(Finger*, size_t) { return 0; }
+    virtual void touch_output(float, float, float, float, uint64_t) {}
+    virtual void pulse(Act) {}
 };
 
 // The game's answer at one frame boundary.

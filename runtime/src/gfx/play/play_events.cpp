@@ -162,7 +162,22 @@ void handle_event(const input::Event& e, uint64_t now) {
                 if (!menu_blocked && st.settings.mouse.menu_cursor && mm::pointer().has_moved() && touch_route.sets_last_device) st.last_dev = LastDevice::KeyboardMouse;
             }
             break;
+        case EventType::FingerDown:
+            if (menu_blocked) break;
+            std::erase_if(st.fingers, [&](const G::FingerRaw& f) { return f.id == e.u.finger.id; });
+            if (st.fingers.size() < 16) st.fingers.push_back({e.u.finger.id, e.u.finger.x, e.u.finger.y, now, true});
+            break;
+        case EventType::FingerMotion:
+        case EventType::FingerUp:
+            for (G::FingerRaw& f : st.fingers) {
+                if (f.id != e.u.finger.id || !f.down) continue;
+                f.x = e.u.finger.x;
+                f.y = e.u.finger.y;
+                f.down = e.type == EventType::FingerMotion;
+            }
+            break;
         case EventType::WindowFocusLost:
+            for (G::FingerRaw& f : st.fingers) f.down = false;
             apply_window_mute();
             st.engine->release_all(now);
             key_state::clear();

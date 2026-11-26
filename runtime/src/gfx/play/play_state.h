@@ -110,6 +110,8 @@ struct G {
     std::atomic<uint64_t> last_pi_frame{0};       // value of `frames` at the last ProcessInput (the game is playing while it keeps being called)
     bool overlay_was_visible = false;
     float mouse_x = 0, mouse_y = 0;
+    struct FingerRaw { uint64_t id; float x, y; uint64_t down_ns; bool down; };   // window pixels
+    std::vector<FingerRaw> fingers;      // the fingers on the touch screen, and those lifted since the game last asked (GameHost::fingers)
     bool mouse1 = false;
     uint32_t jc2_buttons = 0;            // host mouse buttons as nn::hid::MouseButton bits, for the Joy-Con 2 mouse (hid jc2_mouse.h)
     float jc2_wheel_x = 0, jc2_wheel_y = 0;   // wheel notches since the last feed
@@ -194,11 +196,15 @@ void apply_window_mute();          // the sound is off: [audio] mute_unfocused w
 void keyboard_service();
 void pre_frame(void*);
 int update_hook(::Ctx*, uint64_t, void*);
+// The window, the picture and its aspect now (the menu pointer's and the fingers' arithmetic). A headless run with scripted fingers has
+// no window: its size is then the headless picture's ([boot] headless_width / headless_height).
+mm::Geometry frame_geometry();
 
 // play_automation.cpp
 bool key_sink(const char* name, bool down);
 int key_scancode_by_name(const char* name);   // play_events.cpp: for nxrt/key_state.h
 bool screenshot_provider(const char* path, bool bare, void*);   // nxrt/screenshot.h: registered at start whenever there is a renderer
+void test_fingers();   // the test tooling's scripted fingers (nxrt/tt.h poll_fingers) as a touch screen's events; main thread, once a frame
 
 // play_hosts.cpp
 GameHost& game_host();

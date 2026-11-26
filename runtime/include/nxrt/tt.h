@@ -137,6 +137,20 @@ int exit_code();
 void end_run(int code, const char* verdict, const std::string& message);
 const std::vector<Checkpoint>& checkpoints();
 
+// ---- scripted fingers ([test] fingers = <FIFO path>, env NXRT_TEST_FINGERS; tt_fingers.cpp, POSIX) ---------------------------------
+// A run with no touch screen (a headless desktop run) gets its fingers from a FIFO, one command per line:
+//   finger d|m|u <id> <u> <v>   finger <id> down / moved / up at u, v = fractions of the game's picture (0..1, v down)
+//   shot <png path>             a screenshot of the next presented frame (nxrt/screenshot.h)
+//   x <rest of the line>        handed to the line handler (set_line_handler), e.g. a game's test probe
+// The play layer polls once a frame on its main thread and turns the finger commands into its own input events.
+struct FingerCmd { char kind = 0; uint64_t id = 0; float u = 0, v = 0; };   // kind 'd', 'm' or 'u'
+bool fingers_on();                                 // [test] fingers is set
+size_t poll_fingers(FingerCmd* out, size_t max);   // the finger commands that arrived; shot and x lines are handled inside
+// Where the "x" lines go: fn gets the text after "x ", on the thread that calls poll_fingers. fn null: take it out (the lines are dropped
+// with a warning).
+using LineHandlerFn = void (*)(const char* line, void* user);
+void set_line_handler(LineHandlerFn fn, void* user);
+
 // ---- the game's probes (nxrt/game.h Info::probes) -----------------------------------------------------------------------------------
 // What the test tooling knows of one game: its frame boundary and player-input hooks, how to read the state, and the script steps that need
 // the game's own functions (@warp @give @grant @call @objs @probe @rays @watch). The entry points above and in tt_internal.h forward here.

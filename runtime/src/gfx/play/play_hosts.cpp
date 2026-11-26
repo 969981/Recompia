@@ -75,6 +75,31 @@ public:
     bool capture_result(InputId* out) override { return capture_take(out); }
     void cancel_capture() override { capture_cancel(); }
     bool reserved_key(const InputId& id) const override { return key_reserved(id); }
+    size_t fingers(Finger* out, size_t max) override {
+        G& st = g();
+        if (st.overlay && st.overlay->blocks_game())
+            for (G::FingerRaw& f : st.fingers) f.down = false;
+        const mm::Rect r = mm::picture_rect(frame_geometry());
+        size_t n = 0;
+        for (const G::FingerRaw& f : st.fingers) {
+            if (n >= max || !(r.w > 0 && r.h > 0)) break;
+            Finger& o = out[n++];
+            o.id = f.id;
+            o.u = static_cast<float>((f.x - r.x) / r.w);
+            o.v = static_cast<float>((f.y - r.y) / r.h);
+            o.aspect = static_cast<float>(r.w / r.h);
+            o.down_ns = f.down_ns;
+            o.down = f.down;
+        }
+        std::erase_if(st.fingers, [](const G::FingerRaw& f) { return !f.down; });
+        return n;
+    }
+    void touch_output(float lx, float ly, float rx, float ry, uint64_t held) override {
+        if (g().engine) g().engine->set_touch(lx, ly, rx, ry, held);
+    }
+    void pulse(Act a) override {
+        if (g().engine) g().engine->pulse(a, now_ns());
+    }
 };
 GameHostImpl g_game_host;
 

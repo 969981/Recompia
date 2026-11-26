@@ -52,6 +52,37 @@ bool key_sink(const char* name, bool down) {
     return true;
 }
 
+// Scripted fingers: each command becomes the events a touch screen makes, at the picture point it names (window pixels through the
+// picture rectangle, so a point means the same on any window shape). Finger 0 also moves and clicks the pointer, as SDL does for the first
+// finger of a touch screen, and those mouse events carry kFlagTouch as the platform layer marks SDL's (touch_route.h).
+void test_fingers() {
+    const mm::Rect r = mm::picture_rect(frame_geometry());
+    tt::FingerCmd cmd[32];
+    for (size_t n; (n = tt::poll_fingers(cmd, std::size(cmd))) > 0;) {
+        for (size_t i = 0; i < n; ++i) {
+            const tt::FingerCmd& c = cmd[i];
+            const float x = static_cast<float>(r.x + c.u * r.w), y = static_cast<float>(r.y + c.v * r.h);
+            input::Event e;
+            e.type = c.kind == 'd' ? input::EventType::FingerDown : c.kind == 'u' ? input::EventType::FingerUp : input::EventType::FingerMotion;
+            e.u.finger = {c.id, x, y};
+            input::queue_push(e);
+            if (c.id != 0) continue;
+            input::Event m;
+            m.type = input::EventType::MouseMotion;
+            m.flags = input::kFlagTouch;
+            m.u.motion.x = x;
+            m.u.motion.y = y;
+            input::queue_push(m);
+            if (c.kind == 'm') continue;
+            input::Event b;
+            b.type = c.kind == 'd' ? input::EventType::MouseButtonDown : input::EventType::MouseButtonUp;
+            b.flags = input::kFlagTouch;
+            b.u.button = {1, 1, x, y};
+            input::queue_push(b);
+        }
+    }
+}
+
 // The screenshot provider (nxrt/screenshot.h; @shot in a script, a mod's screenshot): the renderer writes the next presented frame as a PNG.
 bool screenshot_provider(const char* path, bool bare, void*) {
     G& st = g();

@@ -28,6 +28,23 @@ void apply_window_mute() {
     audio::set_muted(split_active() ? split_muted() : st.window && st.settings.audio.mute_unfocused && !platform::focused());
 }
 
+mm::Geometry frame_geometry() {
+    G& st = g();
+    const GamePlay* gp = game_play();
+    mm::Geometry geo;
+    platform::pixel_size(&geo.win_w, &geo.win_h);
+    if ((geo.win_w <= 0 || geo.win_h <= 0) && tt::fingers_on()) {
+        geo.win_w = static_cast<int>(config_get_int("boot", "headless_width", 1280));    // the headless image ring's defaults (gfx.h RendererDesc)
+        geo.win_h = static_cast<int>(config_get_int("boot", "headless_height", 720));
+    }
+    const DisplayLive dl = gp && gp->display_live ? gp->display_live() : DisplayLive{};
+    geo.render_w = dl.render_w;
+    geo.render_h = dl.render_h;
+    geo.display_aspect = dl.aspect > 0 ? dl.aspect : 0;
+    geo.keep_aspect = st.settings.display.keep_aspect;
+    return geo;
+}
+
 // ---- hooks ----------------------------------------------------------------------------------------------------------------------------
 void pre_frame(void*) {
     // On the presenting thread, before the frame: the one place a present-mode change cannot collide with a frame in flight.
@@ -137,6 +154,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
 
     apply_window_mute();
 
+    if (tt::fingers_on()) test_fingers();
     // events
     input::Event buf[128];
     for (;;) {
@@ -238,8 +256,11 @@ int update_hook(::Ctx*, uint64_t, void*) {
     {   // the mouse as a pointer in the menus (S28): the cursor, and the snapshot the widget hooks read this frame
         mm::Pointer& ptr = mm::pointer();
         ptr.set_enabled(st.settings.mouse.menu_cursor);
-        // (a scripted run has no focus: the test tooling drives the pointer with synthetic events)
-        const bool menu_up = st.window && !playing && ctx == Ctx::Menu && (platform::focused() || tt::enabled()) && !platform::minimized() && !overlay_visible;
+        // (a scripted run has no focus: the test tooling drives the pointer with synthetic events; with scripted fingers a headless run
+        // has no window either, and the fingers stand in for a focused one)
+        const bool fingers = tt::fingers_on();
+        const bool menu_up = (st.window || fingers) && !playing && ctx == Ctx::Menu && (platform::focused() || tt::enabled() || fingers) &&
+                             (!platform::minimized() || fingers) && !overlay_visible;
         {   // why the menu pointer is or is not up, on each change: always in test runs, otherwise at most 24 lines a session, so a report
             // that the mouse does nothing in menus says which part of the gate was closed
             static int last = -1, lines = 0;
@@ -255,13 +276,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
                 last = sig;
             }
         }
-        mm::Geometry geo;
-        platform::pixel_size(&geo.win_w, &geo.win_h);
-        const DisplayLive dl = gp && gp->display_live ? gp->display_live() : DisplayLive{};
-        geo.render_w = dl.render_w;
-        geo.render_h = dl.render_h;
-        geo.display_aspect = dl.aspect > 0 ? dl.aspect : 0;
-        geo.keep_aspect = st.settings.display.keep_aspect;
+        const mm::Geometry geo = frame_geometry();
         if (st.overlay) {   // the game's overlay layer covers the picture (letterbox bars left out)
             const mm::Rect r = mm::picture_rect(geo);
             const double ww = std::max(1, geo.win_w), wh = std::max(1, geo.win_h);

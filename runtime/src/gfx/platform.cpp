@@ -334,6 +334,22 @@ void translate(const SDL_Event& ev) {
             break;
         }
 
+        // Every finger of a touch screen, next to the mouse events SDL makes from the first one (kFlagTouch): multi-touch gestures need them.
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+        case SDL_EVENT_FINGER_MOTION: {
+            int w = 0, h = 0;
+            pixel_size(&w, &h);
+            input::Event e = make_event(ev.type == SDL_EVENT_FINGER_DOWN ? input::EventType::FingerDown
+                                        : ev.type == SDL_EVENT_FINGER_MOTION ? input::EventType::FingerMotion : input::EventType::FingerUp, ts);
+            e.u.finger.id = ev.tfinger.fingerID;
+            e.u.finger.x = ev.tfinger.x * static_cast<float>(w);
+            e.u.finger.y = ev.tfinger.y * static_cast<float>(h);
+            input::queue_push(e);
+            break;
+        }
+
         case SDL_EVENT_MOUSE_WHEEL: {
             input::Event e = make_event(input::EventType::MouseWheel, ts);
             e.u.wheel.dx = ev.wheel.x;
