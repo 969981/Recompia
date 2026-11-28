@@ -124,6 +124,8 @@
     <string name="ui_pgo_session_body">The test version is built. Next the game starts and plays by itself for about 10 to 20 minutes, on a copy of your save, to learn how the game runs. Keep the phone on the charger and leave it alone: the game closes by itself. Then come back here and continue the build.</string>
     <string name="ui_pgo_session_start">Start the play-test</string>
     <string name="ui_pgo_session_continue">Continue the build</string>
+    <string name="ui_pgo_session_passed">The play-test finished. Continue the build: it makes the optimized game from what the play-test learned.</string>
+    <string name="ui_pgo_session_again">Run the play-test again</string>
     <string name="ui_pgo_no_house">Optimized build: play until you have your first house, then build again. The normal game is built for now.</string>
     <string name="ui_pgo_not_finished">Optimized build: the play-test could not finish; the normal game is built. Save outdoors and try building again.</string>
     <string name="ui_pgo_session_failed">The last play-test did not finish (%1$s). Start it again, or switch Optimized build off and build again.</string>
