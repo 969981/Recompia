@@ -4,13 +4,19 @@
 
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
+
 ### Fixed
 - Fixed a shader missing from the shader cache leaving what it draws black for the whole session: the game now translates it the first time it is used (a short pause once), on Windows, in the Linux and macOS builds and on Android
-- Fixed about 200 shaders (the title's pictures, menus and character pictures) missing from a fresh shader setup on PC and phone: the setup now also reads the game's link-data archive in the romfs root, so they are translated with the others instead of after the first start (on phones they stayed black, #964). An existing shader cache is kept; no shader setup again
+- Fixed about 240 shaders (the title's pictures, menus and character pictures) missing from a fresh shader setup on PC and phone: the setup now also reads the game's link-data archive in the romfs root, so they are translated with the others instead of after the first start (on phones they stayed black, #964). An existing shader cache is kept and gets the ones it lacks in a few seconds (at Set up on PC, on the Home screen on a phone); no shader setup again
+- Fixed Set up on Linux and macOS translating every shader again when the game's files hold more shaders than the cache: only the missing ones are translated now
+
 ### Android
 - Fixed the optimized build's play-test on phones: it ended after 13 s at the loading screen, or waited at the title for 15 minutes, and the build could not finish
 - Changed the shader setup on the phone to use every processor core and to keep its work files in app storage: about 7 % faster
 - Fixed the player character, the title's pictures and menus drawing black on phones whose shader cache was made before this version (#964): the shaders a game session missed are added to the cache after the session (about 20 s on the Home screen), so the next start has them all. The shader cache is kept, no shader setup again
+- Fixed Home saying "Ready to play" while a build was paused or waiting for its play-test: it now says so and leads with continuing it
+- Fixed the optimized build's play-test page showing nothing after a play-test that froze or crashed, and leading with "Start the play-test" after one that passed
+- Changed the shader cache texts to name both ways to get it: translated on the phone or imported from a PC
 
 ## 0.18.1 (build V: Vaquita Hotfix a1)
 
