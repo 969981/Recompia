@@ -110,22 +110,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else null
             update { it.copy(report = report, scanning = false) }
             update { it.copy(status = statusOf(_ui.value)) }
-            if (_ui.value.status == GameStatus.READY) withContext(Dispatchers.IO) { translateDumpedShaders() }
+            if (_ui.value.status == GameStatus.READY) withContext(Dispatchers.IO) { topUpShaders() }
             refreshSizes()
         }
     }
 
     /**
-     * The shaders the game used that the cache has no translation for (PhoneDefaults [nvn] dump_missing): translated by
-     * a short shader job once the game is closed, as the PC launcher does before a start, so the next start draws them (#964: without
-     * them the title's pictures and the menus stay black for good). Started once per dump state: a run that fails is not repeated
-     * until the game dumps again.
+     * What a finished shader cache lacks, added by a short shader job (build_shaders.py on a finished cache) while the game is closed:
+     * the shaders the game used that the cache has no translation for (PhoneDefaults [nvn] dump_missing), as the PC launcher does
+     * before a start, so the next start draws them without a pause; and once, for a cache finished before the setup read the romfs
+     * root's link data (no linkdata.done), that data's shaders (#964). Started once per dump state and once per app install: a run
+     * that fails is not repeated until the game dumps again or the app is updated.
      */
-    private fun translateDumpedShaders() {
-        val manifest = File(Paths.shaderCacheDir, "missing/manifest.tsv")
-        val stamp = manifest.lastModified()
-        if (stamp == 0L || prefs.getLong("dumped_shaders", 0) == stamp || GameSession.gameRunning(ctx)) return
-        prefs.edit().putLong("dumped_shaders", stamp).apply()
+    private fun topUpShaders() {
+        if (GameSession.gameRunning(ctx)) return
+        val stamp = File(Paths.shaderCacheDir, "missing/manifest.tsv").lastModified()
+        val dumped = stamp != 0L && prefs.getLong("dumped_shaders", 0) != stamp
+        val app = BuildService.appStamp(ctx)
+        val link = !File(Paths.shaderCacheDir, "linkdata.done").exists() && prefs.getString("linkdata_tried", null) != app
+        if (!dumped && !link) return
+        prefs.edit().putLong("dumped_shaders", stamp).putString("linkdata_tried", app).apply()
         startShaders(false)
     }
 

@@ -9,8 +9,9 @@ spirv/results.tsv and setup.json. The runtime writes spirv.preload.pack itself o
      each chunk is packed into a new archive segment and its rows appended to results.tsv as soon as it is done, so a stopped run
      resumes where it was (a block with a results row is never translated again)
   3. the corpus is deleted, setup.json marks the cache complete
-A run on a finished cache translates only the blocks the game dumped while it ran (translate_dumped); the app starts one after a game
-session that dumped some.
+A run on a finished cache translates only what it lacks: the blocks the game dumped while it ran (translate_dumped), and once, for a
+cache finished before the setup read the romfs root's link data, that data's blocks (add_linkdata). The app starts one after a game
+session that dumped some, and when the cache has no linkdata.done.
 
 Progress on stdout, one event per line: @@STEP i/n name, @@PROGRESS done/total unit, @@LOG text, @@DONE path, @@ERROR text.
 usage: python -I -u build_shaders.py --data /sdcard/Recompia --native-lib-dir <dir> --extractor <extract_corpus.py> [--jobs 6] [--chunk 2000]
@@ -154,6 +155,40 @@ def translate_dumped(missing, arch, results, stage, harness, jobs):
     shutil.rmtree(missing, ignore_errors=True)
 
 
+def add_linkdata(cache, extractor, romfs, romfs_base, arch, results, stage, harness, jobs):
+    """A finished cache without linkdata.done: the blocks of the romfs root's link data it has no row for (extract_corpus.py
+    --linkdata-only, about 250 MB read), translated into a new segment plus rows, as launcher shaders.rs add_linkdata does on the
+    PC. A cache finished before the setup read the link data lacks up to 239 of them for 2.0.1 (27 once the game added the 212 the
+    title and the island draw with). Nothing else changes: setup.json, the other rows and segments stay as they are."""
+    stamp = os.path.join(cache, "linkdata.done")
+    if os.path.exists(stamp) or not os.path.isdir(romfs):
+        return
+    corpus = os.path.join(cache, "linkdata")
+    shutil.rmtree(corpus, ignore_errors=True)
+    say("STEP", "1/2 extract")
+    p = run_tool([sys.executable, "-I", "-B", extractor, "--romfs", romfs, "--out", corpus, "--jobs", "1", "--linkdata-only"]
+                 + (["--romfs-base", romfs_base] if romfs_base else []))
+    if p.returncode != 0:
+        fail(f"the shader extractor failed (exit {p.returncode}): {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ''}")
+    header, rows = read_tsv(os.path.join(corpus, "unique.tsv"))
+    with open(results, encoding="utf-8") as f:
+        done = {l.split("\t", 1)[0] for l in f}
+    todo = [r for r in rows if r.split("\t", 1)[0] not in done]
+    say("LOG", f"link data: {len(rows)} shader blocks, {len(todo)} of them not in the cache yet")
+    if todo:
+        say("STEP", "2/2 translate")
+        with open(os.path.join(corpus, "unique.tsv"), "w", encoding="utf-8") as f:
+            f.write(header + "\n" + "\n".join(todo) + "\n")
+        shutil.rmtree(stage, ignore_errors=True)
+        p = run_tool([harness, "--batch", corpus, "--out", stage, "--jobs", str(jobs), "--host", "desktop", "--no-val"])
+        if p.returncode != 0:
+            fail(f"the shader translator failed (exit {p.returncode}): {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ''}")
+        say("PROGRESS", f"{commit_stage(stage, arch, results)}/{len(todo)} shaders")
+        shutil.rmtree(stage, ignore_errors=True)
+    shutil.rmtree(corpus, ignore_errors=True)
+    open(stamp, "w").close()
+
+
 def main():
     signal.signal(signal.SIGTERM, on_term)
     ap = argparse.ArgumentParser()
@@ -188,13 +223,16 @@ def main():
     try:
         with open(os.path.join(cache, "setup.json"), encoding="utf-8") as f:
             m = json.load(f)
-        if m.get("complete") and m.get("translator", 0) >= TRANSLATOR_REV and os.path.exists(results):
-            # a finished cache (made here or imported from a PC): only the blocks the game dumped while it ran are left
-            translate_dumped(os.path.join(cache, "missing"), arch, results, stage, harness, a.jobs)
-            say("DONE", cache)
-            return
     except (OSError, ValueError):
-        pass
+        m = {}
+    if m.get("complete") and m.get("translator", 0) >= TRANSLATOR_REV and os.path.exists(results):
+        # a finished cache (made here or imported from a PC): only the blocks the game dumped while it ran are left, and the link
+        # data's for a cache finished before the setup read it. Outside the try above: an error here fails this short job, it never
+        # falls through into a full setup over a finished cache
+        translate_dumped(os.path.join(cache, "missing"), arch, results, stage, harness, a.jobs)
+        add_linkdata(cache, a.extractor, romfs, romfs_base, arch, results, stage, harness, a.jobs)
+        say("DONE", cache)
+        return
     for p, what in ((romfs, "romfs"), (main_nso, "exefs/main"), (harness, "translator"), (a.extractor, "extractor"),
                     *(((romfs_base, "base romfs"),) if romfs_base else ())):
         if not os.path.exists(p):
@@ -274,6 +312,10 @@ def main():
     with open(os.path.join(cache, "setup.json"), "w", encoding="utf-8") as f:
         json.dump({"romfs": romfs, "extracted": True, "blocks": total, "complete": True, "translator": TRANSLATOR_REV,
                    "storage": "compact"}, f, indent=2)
+    # a corpus with the link data's blocks (unique.tsv column 6, the first source) needs no add_linkdata; one extracted before (a setup
+    # paused across the app update) gets it at the next run on the finished cache
+    if any(r.split("\t")[6].startswith("LD_") for r in urows if r.count("\t") >= 6):
+        open(os.path.join(cache, "linkdata.done"), "w").close()
     shutil.rmtree(corpus, ignore_errors=True)
     say("DONE", cache)
 
