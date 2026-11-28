@@ -27,6 +27,8 @@ Deterministic: files and entries are visited in sorted order; "first occurrence"
 Usage: python -I extract_corpus.py --romfs <romfs> [--romfs-base <base romfs>] [--main <main.elf>] --out <dir> [--jobs 4]
                                    [--layout packs|files]
   --romfs-base: the base game's romfs under an update's (the update's files win), for an update dumped without the base game's files
+  --linkdata-only: the romfs root's link data alone (seconds instead of minutes): what a shader cache finished before the setup read it
+    lacks (launcher shaders.rs add_linkdata, tools/android/shaders/build_shaders.py)
 """
 import argparse, collections, hashlib, mmap, os, struct, sys, threading, zlib
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
@@ -349,6 +351,7 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--jobs', type=int, default=4)
     ap.add_argument('--layout', choices=('packs', 'files'), default='packs', help='how the blocks are written (see above)')
+    ap.add_argument('--linkdata-only', action='store_true', help="scan only the romfs root's link data (LD_<x>.BIN)")
     ap.add_argument('--progress', action='store_true', help='print "done: <file>", "scan: <done> <total>" and, while a file takes long, "running: <file> ..." lines')
     a = ap.parse_args()
     by_rel = {}   # path below motor_asset_re -> host path; the update's (--romfs) files win over the base game's
@@ -368,8 +371,8 @@ def main():
         for f in sorted(os.listdir(top)):
             if f.startswith('LD_') and f.endswith('.BIN') and os.path.isfile(os.path.join(top, 'LI' + f[2:-4] + '.IDX')):
                 links.setdefault(f, os.path.join(top, f))
-    tasks = [(k, by_rel[k], scan_file) for k in sorted(by_rel)] + ([('main', a.main, scan_main)] if a.main else []) + \
-            [(k, links[k], scan_linkdata) for k in sorted(links)]
+    tasks = [] if a.linkdata_only else [(k, by_rel[k], scan_file) for k in sorted(by_rel)] + ([('main', a.main, scan_main)] if a.main else [])
+    tasks += [(k, links[k], scan_linkdata) for k in sorted(links)]
     for sub in ('pack',) if a.layout == 'packs' else ('code', 'ctrl', 'glslc'):
         os.makedirs(os.path.join(a.out, sub), exist_ok=True)
     seen = {}
