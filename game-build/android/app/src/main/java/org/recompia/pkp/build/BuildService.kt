@@ -259,7 +259,9 @@ class BuildService : Service() {
             val script = File(dir, "build_shaders.py")
             val args = mutableListOf(
                 Toolchain.python(this).path, "-I", "-u", script.path, "--data", Paths.dataRoot.path,
-                "--native-lib-dir", applicationInfo.nativeLibraryDir, "--extractor", File(dir, "extract_corpus.py").path, "--jobs", "6",
+                "--native-lib-dir", applicationInfo.nativeLibraryDir, "--extractor", File(dir, "extract_corpus.py").path,
+                // one translator job per core: 6 left two of 8 idle (the translator holds about 60 MB per job)
+                "--jobs", Runtime.getRuntime().availableProcessors().toString(),
             )
             if (small) args += listOf("--min-free-gib", "1")
             // a dump read in place lives outside <data>/dump: pass its paths when the script takes them

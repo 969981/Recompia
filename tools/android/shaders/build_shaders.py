@@ -177,7 +177,11 @@ def main():
         main_nso = os.path.join(main_nso, "main")
     romfs_base = os.path.abspath(a.romfs_base) if a.romfs_base else None
     cache = os.path.join(data, "shader_cache")
-    corpus, spirv, stage = os.path.join(cache, "corpus"), os.path.join(cache, "spirv"), os.path.join(cache, "stage")
+    corpus, spirv = os.path.join(cache, "corpus"), os.path.join(cache, "spirv")
+    # a chunk's loose SPIR-V (about 500 MB in 2000 files) in app storage (TMPDIR, BuildService), not on shared storage: every file
+    # written there goes through the FUSE daemon (MediaProvider), which kept the translator waiting with cores idle; only the packed
+    # segment is written to the cache
+    stage = os.path.join(os.environ.get("TMPDIR") or cache, "shader_stage")
     arch, results = os.path.join(cache, "spirv.archive"), os.path.join(cache, "spirv", "results.tsv")
     harness = os.path.join(a.native_lib_dir, "libspirv_harness.so")
     all_tsv = os.path.join(corpus, "unique_all.tsv")
