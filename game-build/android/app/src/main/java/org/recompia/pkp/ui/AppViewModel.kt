@@ -110,8 +110,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else null
             update { it.copy(report = report, scanning = false) }
             update { it.copy(status = statusOf(_ui.value)) }
+            if (_ui.value.status == GameStatus.READY) withContext(Dispatchers.IO) { translateDumpedShaders() }
             refreshSizes()
         }
+    }
+
+    /**
+     * The shaders the game used that the cache has no translation for (PhoneDefaults [nvn] dump_missing): translated by
+     * a short shader job once the game is closed, as the PC launcher does before a start, so the next start draws them (#964: without
+     * them the title's pictures and the menus stay black for good). Started once per dump state: a run that fails is not repeated
+     * until the game dumps again.
+     */
+    private fun translateDumpedShaders() {
+        val manifest = File(Paths.shaderCacheDir, "missing/manifest.tsv")
+        val stamp = manifest.lastModified()
+        if (stamp == 0L || prefs.getLong("dumped_shaders", 0) == stamp || GameSession.gameRunning(ctx)) return
+        prefs.edit().putLong("dumped_shaders", stamp).apply()
+        startShaders(false)
     }
 
     private fun statusOf(s: UiState): GameStatus {

@@ -9,6 +9,8 @@ spirv/results.tsv and setup.json. The runtime writes spirv.preload.pack itself o
      each chunk is packed into a new archive segment and its rows appended to results.tsv as soon as it is done, so a stopped run
      resumes where it was (a block with a results row is never translated again)
   3. the corpus is deleted, setup.json marks the cache complete
+A run on a finished cache translates only the blocks the game dumped while it ran (translate_dumped); the app starts one after a game
+session that dumped some.
 
 Progress on stdout, one event per line: @@STEP i/n name, @@PROGRESS done/total unit, @@LOG text, @@DONE path, @@ERROR text.
 usage: python -I -u build_shaders.py --data /sdcard/Recompia --native-lib-dir <dir> --extractor <extract_corpus.py> [--jobs 6] [--chunk 2000]
@@ -87,6 +89,71 @@ def run_tool(cmd):
     return subprocess.CompletedProcess(cmd, rc, out)
 
 
+def commit_stage(stage, arch, results):
+    """A harness run's .spv files in `stage` -> the next archive segment, then its rows appended to results.tsv."""
+    sheader, srows = read_tsv(os.path.join(stage, "results.tsv"))
+    items = []
+    for r in srows:
+        h = r.split("\t", 1)[0]
+        f = os.path.join(stage, h + ".spv")
+        if os.path.exists(f):
+            with open(f, "rb") as s:
+                items.append((h, s.read()))
+    if items:
+        write_segment(arch, items)
+    # rows after their shaders are in the archive: a stop between the two translates the chunk again, never loses a shader
+    new = not os.path.exists(results)
+    with open(results, "a", encoding="utf-8") as f:
+        if new:
+            f.write(sheader + "\n")
+        f.write("".join(r + "\n" for r in srows))
+        f.flush()
+        os.fsync(f.fileno())
+    return len(srows)
+
+
+def translate_dumped(missing, arch, results, stage, harness, jobs):
+    """The blocks the game used that the cache has no translation for: the runtime writes each to [nvn] dump_missing
+    (nvn_shaders.cpp dump_missing_block: code_<h>.bin, ctrl_<h>.bin, manifest.tsv). A cache made before the setup read the game's link
+    data lacks about 200 of them for 2.0.1 (the title's pictures, menus, the player character: black, #964). The PC launcher translates
+    that folder before a start (shaders.rs translate_missing); this does the same for the phone. The folder is removed afterwards, also
+    when a block failed: its results row keeps it out of the next run here, though the game dumps it again when it next uses it."""
+    manifest = os.path.join(missing, "manifest.tsv")
+    if not os.path.exists(manifest):
+        return
+    header, rows = read_tsv(manifest)
+    done = set()
+    if os.path.exists(results):
+        with open(results, encoding="utf-8") as f:
+            done = {l.split("\t", 1)[0] for l in f}
+    todo, seen = [], set()
+    for r in rows:
+        f = r.split("\t")
+        if len(f) > 12 and f[10] not in done and f[10] not in seen:   # 10 hash, 11 code file, 12 control file
+            seen.add(f[10])
+            todo.append(r)
+    if todo:
+        say("STEP", "1/1 translate")
+        say("LOG", f"{len(todo)} shader blocks the game used that the cache did not have")
+        # only the blocks still to do: the harness reads every manifest.tsv under the folder it is given, paths relative to it
+        work = missing + ".todo"
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        with open(os.path.join(work, "manifest.tsv"), "w", encoding="utf-8") as f:
+            f.write(header + "\n")
+            for r in todo:
+                f.write("\t".join(os.path.join(missing, v) if k in (11, 12) else v for k, v in enumerate(r.split("\t"))) + "\n")
+        shutil.rmtree(stage, ignore_errors=True)
+        p = run_tool([harness, "--batch", work, "--out", stage, "--jobs", str(jobs), "--host", "desktop", "--no-val"])
+        if p.returncode != 0:
+            fail(f"the shader translator failed (exit {p.returncode}): {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ''}")
+        n = commit_stage(stage, arch, results)
+        say("PROGRESS", f"{n}/{len(todo)} shaders")
+        shutil.rmtree(stage, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(missing, ignore_errors=True)
+
+
 def main():
     signal.signal(signal.SIGTERM, on_term)
     ap = argparse.ArgumentParser()
@@ -118,7 +185,9 @@ def main():
         with open(os.path.join(cache, "setup.json"), encoding="utf-8") as f:
             m = json.load(f)
         if m.get("complete") and m.get("translator", 0) >= TRANSLATOR_REV and os.path.exists(results):
-            say("DONE", cache)          # a finished cache (made here or imported from a PC)
+            # a finished cache (made here or imported from a PC): only the blocks the game dumped while it ran are left
+            translate_dumped(os.path.join(cache, "missing"), arch, results, stage, harness, a.jobs)
+            say("DONE", cache)
             return
     except (OSError, ValueError):
         pass
@@ -191,24 +260,7 @@ def main():
         t.join()
         if p.returncode != 0:
             fail(f"the shader translator failed (exit {p.returncode}): {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ''}")
-        sheader, srows = read_tsv(os.path.join(stage, "results.tsv"))
-        items = []
-        for r in srows:
-            h = r.split("\t", 1)[0]
-            f = os.path.join(stage, h + ".spv")
-            if os.path.exists(f):
-                with open(f, "rb") as s:
-                    items.append((h, s.read()))
-        if items:
-            write_segment(arch, items)
-        # rows after their shaders are in the archive: a stop between the two translates the chunk again, never loses a shader
-        new = not os.path.exists(results)
-        with open(results, "a", encoding="utf-8") as f:
-            if new:
-                f.write(sheader + "\n")
-            f.write("".join(r + "\n" for r in srows))
-            f.flush()
-            os.fsync(f.fileno())
+        commit_stage(stage, arch, results)
         finished += len(part)
         say("PROGRESS", f"{finished}/{total} shaders")
     shutil.rmtree(stage, ignore_errors=True)
