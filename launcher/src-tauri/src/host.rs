@@ -427,11 +427,42 @@ pub fn native_set_up(
         return Err("the corpus extractor found no shader blocks".into());
     }
 
-    // A cache that already holds a translation for every block (a finished run, or one made before the marker was written)
-    // is not translated again: Set up is then the extraction plus the marker.
-    let have = std::fs::read_to_string(spirv.join("results.tsv")).map(|t| t.lines().count().saturating_sub(1)).unwrap_or(0);
-    if have >= blocks {
-        progress("translate", blocks as u64, blocks as u64, "Every shader is translated already.");
+    // A cache with translations already (a finished run, an earlier version's cache, one made before the marker was written) gets
+    // only the blocks it has no row for, never all of them again: the corpus grows under a finished cache (since #964 it holds the
+    // romfs root's link data, 239 blocks more for 2.0.1), and comparing counts here translated all 99,251 again. Through a scratch
+    // folder: a harness run writes results.tsv for the blocks it was given, so it never runs over the cache's own folder then.
+    if let Ok(table) = std::fs::read_to_string(spirv.join("results.tsv")) {
+        let have: std::collections::HashSet<&str> = table.lines().skip(1).filter_map(|l| l.split('\t').next()).collect();
+        let list = std::fs::read_to_string(corpus.join("unique.tsv")).map_err(|e| format!("cannot read the corpus list: {}", e))?;
+        let mut lines = list.lines();
+        let header = lines.next().unwrap_or("");
+        let todo: Vec<&str> = lines.filter(|l| !l.is_empty() && !have.contains(l.split('\t').next().unwrap_or(""))).collect();
+        if !todo.is_empty() {
+            if let Some(l) = log {
+                l(&format!("{} of {} shader blocks are not in the cache yet: translating those", todo.len(), blocks));
+            }
+            std::fs::write(corpus.join("unique.tsv"), format!("{}\n{}\n", header, todo.join("\n")))
+                .map_err(|e| format!("cannot write the corpus list: {}", e))?;
+            let scratch = crate::shaders::cache_dir(game_dir).join(".translate");
+            let _ = std::fs::remove_dir_all(&scratch);
+            std::fs::create_dir_all(&scratch).map_err(|e| format!("cannot create {}: {}", scratch.display(), e))?;
+            let n = todo.len() as u64;
+            progress("translate", 0, n, &format!("Translating {} shaders...", n));
+            let completed = crate::harness::run_native(&t.harness, &corpus, &scratch, cancel, gentle, log, |line| {
+                if let Some(done) = line.trim().split_once('/').and_then(|(d, _)| d.trim().parse::<u64>().ok()) {
+                    progress("translate", done.min(n), n, &format!("Translating shaders: {} of {}...", done.min(n), n));
+                }
+            })?;
+            if !completed {
+                let _ = std::fs::remove_dir_all(&scratch);
+                return Err("cancelled".into());
+            }
+            let merged = merge_translation(&scratch, &spirv);
+            let _ = std::fs::remove_dir_all(&scratch);
+            merged?;
+        } else {
+            progress("translate", blocks as u64, blocks as u64, "Every shader is translated already.");
+        }
         warm_up_run(game_dir, cancel, gentle, log, progress);
         crate::shaders::mark_complete(game_dir, &romfs.to_string_lossy(), blocks)?;
         return Ok(blocks);
