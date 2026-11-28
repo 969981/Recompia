@@ -4,6 +4,8 @@
 
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
+### Fixed
+- Fixed about 200 shaders (the title's pictures, menus and character pictures) missing from a fresh shader setup on PC and phone: the setup now also reads the game's link-data archive in the romfs root, so they are translated with the others instead of after the first start (on phones they stayed black, #964). An existing shader cache is kept; no shader setup again
 
 ## 0.18.1 (build V: Vaquita Hotfix a1)
 
