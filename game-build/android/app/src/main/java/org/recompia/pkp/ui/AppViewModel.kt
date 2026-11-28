@@ -88,7 +88,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (was != s.run && !s.active) {
                     if (s.kind == JobKind.COPY_DUMP && s.run == RunState.DONE) useDump(Paths.dumpDir.path, DumpMode.COPIED)
                     refresh()
-                }
+                } else if (was != s.run) update { it.copy(status = statusOf(it)) }   // a job Home started itself shows as busy
                 was = s.run
             }
         }
