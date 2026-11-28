@@ -25,7 +25,9 @@ import org.recompia.pkp.build.ShaderCache
 import java.io.File
 
 /** Where the game stands, for Home's Play button. */
-enum class GameStatus { NO_PERMISSION, DUMP_MISSING, NEEDS_BUILD, NEEDS_REBUILD, SHADERS_MISSING, BUSY, READY, READY_FAKE }
+/** PAUSED: a build or shader translation stopped half way (paused, or the app was closed), or an optimized build waits for its
+ *  play-test: Home leads with continuing it, not with the library that is still the old one. */
+enum class GameStatus { NO_PERMISSION, DUMP_MISSING, NEEDS_BUILD, NEEDS_REBUILD, SHADERS_MISSING, BUSY, PAUSED, READY, READY_FAKE }
 
 /** The wizard's pages, in order. DRIVER is optional and only shown on Adreno GPUs ([GpuDriver.isAdreno]); SHADERS comes last
  *  and can be left for later (Home then shows "Shader cache missing"), so a missing cache never blocks the library or driver steps. */
@@ -137,6 +139,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!s.hasPermission) return GameStatus.NO_PERMISSION
         if (job.value.active) return GameStatus.BUSY
         if (s.report?.chosen == null) return GameStatus.DUMP_MISSING
+        if (paused(job.value)) return GameStatus.PAUSED
         val kind = BuildService.libraryKind(ctx)
         if (kind == "fake") return GameStatus.READY_FAKE
         if (!GameLauncher.hasGameLibrary(ctx)) return GameStatus.NEEDS_BUILD
@@ -145,6 +148,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!BuildService.shaderCachePresent()) return GameStatus.SHADERS_MISSING
         return GameStatus.READY
     }
+
+    // a stopped shader job on a finished cache (Home's short top-up) leaves the game ready to play: only a setup counts as paused
+    private fun paused(j: org.recompia.pkp.build.BuildState) = (j.kind == JobKind.BUILD || (j.kind == JobKind.SHADERS && !BuildService.shaderCachePresent())) &&
+        (j.run == RunState.CANCELLED || j.run == RunState.INTERRUPTED || (j.run == RunState.DONE && j.session.isNotEmpty()))
 
     fun goTo(step: SetupStep) {
         prefs.edit().putString("step", step.name).apply()
