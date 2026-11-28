@@ -58,6 +58,7 @@ bool translate_now(const std::string& hash, const uint8_t* code, uint32_t code_s
         }
     }
     for (const std::string& f : {code_p, ctrl_p, spv_p}) std::filesystem::remove(f, ec);
+    std::filesystem::remove(tmp, ec);   // the folder too (only when empty): nothing of it stays in the cache between misses
     if (spirv.empty()) {
         NXLOG_W("nvn", "shader %s: the translator (%s) gave no SPIR-V (exit %d%s, %lld ms)", hash.c_str(), exe.c_str(), rc, ran ? "" : ", not run or timed out", ms);
         return false;
