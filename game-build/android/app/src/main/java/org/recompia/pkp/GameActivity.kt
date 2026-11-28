@@ -55,6 +55,10 @@ class GameActivity : SDLActivity() {
                 Log.i(Paths.TAG, "co-op start: ${p.name} (${p.id}) as ${coop["NXRT_PKP_COOP_ROLE"]}, relay ${p.invite.relay}")
             }
         }
+        // [nvn] translator: a shader the cache does not have is translated when the game first uses it (nvn_shaders_translate.cpp), with
+        // the translator the shader setup uses (BuildService.SHADER_TOOL in the native library folder, where the game may run it)
+        java.io.File(applicationInfo.nativeLibraryDir, org.recompia.pkp.build.BuildService.SHADER_TOOL).takeIf { it.isFile }
+            ?.let { env["NXRT_NVN_TRANSLATOR"] = it.path }
         // the optimized build's play-test (GameLauncher.launchSession): the session script, its output and the save copy; the
         // test version is the library SDL loads (getMainSharedObject)
         session?.let { j -> j.keys().forEach { k -> if (k != "library") env[k] = j.getString(k) } }
