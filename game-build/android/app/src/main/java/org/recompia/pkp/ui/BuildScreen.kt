@@ -280,6 +280,10 @@ fun BuildPanel(vm: AppViewModel, inWizard: Boolean, onFinish: () -> Unit, onChan
             Text(stringResource(R.string.ui_build_faster_body), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
             NavRow(Icons.Rounded.Memory, stringResource(R.string.ui_import_lib), { pickLib.launch(arrayOf("*/*")) }, detail = stringResource(R.string.ui_import_lib_detail))
             NavRow(Icons.Rounded.Palette, stringResource(R.string.ui_import_shaders), { pickShaders.launch(DATA_ROOT_DOC) }, detail = stringResource(R.string.ui_import_shaders_detail))
+            // the cache can be made here before the game is built (the optimized build's play-test plays with it)
+            if (!BuildService.shaderCachePresent() && BuildService.shaderToolPresent(ctx) && ui.report?.chosen != null)
+                NavRow(Icons.Rounded.Build, stringResource(R.string.ui_shaders_translate), { startKind(JobKind.SHADERS, false) },
+                    detail = stringResource(R.string.ui_shaders_translate_note, BuildService.gib(ui.sizes.free) + " GB"))
             if (inWizard) RcButton(stringResource(R.string.ui_finish_later), onFinish, kind = Kind.QUIET)
         }
     }
