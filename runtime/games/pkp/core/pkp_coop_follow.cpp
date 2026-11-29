@@ -42,7 +42,9 @@
 //   That leader's node is learnt from its own ask; until then only the authority's content can release it.
 //   0x659588 (entry hook), the leave every path ends in (the gate, a trip, the release by hand, an AI state change, a talk, a
 //   member's request): for a creature in the record it does not run. Not from here: this module's own calls, and the session's
-//   own teardown of a player that leaves (0x65a100, return 0x65a278), after which the escort is attached to its new leader.
+//   own teardown of a player that leaves (0x65a100, return 0x65a278), after which the escort is attached to its new leader. And
+//   the talk's leave (return 0x551e60) of an escort known only from the save's mark, by its own player on the authority: it is
+//   released, mark and all (#991).
 //   0x659bf8 (entry hook), the story's own leave, called by every scripted release right before the invited leave (0x2a1f44) and by
 //   the escort end (0x617d98): the story releases the creature. On the authority it is taken out of the record and leaves; on the
 //   member that leads it, the release is sent to the authority (EscortRelease), which does the same. A release on a member that
@@ -117,6 +119,8 @@ constexpr uint64_t kLeaderPlaces = 5;       // a slot's invited followers at mos
 constexpr uint64_t kLeaveNpc = 3;           // 0x659588: x3 = &u16 the creature's actor id
 constexpr uint64_t kStoryLeaveNpc = 2;      // 0x659bf8: x2 = &u16 the creature's actor id
 constexpr uint64_t kTeardownLeave = 0x65a278;   // 0x659588's return into 0x65a100, the teardown of a leaving player's party
+constexpr uint64_t kTalkLeave = 0x551e60;   // 0x659588's return into 0x551b40, the leave a talk asks for (talk commands 0x21 / 0x3c
+                                            // through 0x45596c -> 0x472460): the player tells the creature to stop following
 constexpr double kRefusedLineGap = 30.0;
 constexpr double kRetry = 2.0;              // the record is compared with the world this often
 constexpr double kSendEvery = 1.0;          // the record is sent at most this often
@@ -136,6 +140,7 @@ struct Escort {
     uint8_t node;         // and node (the authority's own for its own player)
     uint16_t index = 0;   // the creature's save index, as read from the live creature (0: not seen yet); names its row in the save
     bool by_default = false;   // the authority: nobody's story asked for this leader (see the header)
+    bool from_save = false;    // the authority: found from the save's story mark, no story asked for it in this session (#991)
     bool told = false;    // the authority: a failed attach was logged
     double gone_at = 0.0; // the authority: since when its leader's player is not here, for a leader whose node is not known
 };
@@ -277,7 +282,7 @@ void default_escort(State& s, uint16_t data, uint32_t index, const char* why) {
     if (slot >= kPlayerSlots || escort_of(data) || s.escorts.size() >= kEscorts) return;
     Escort e{data, slot, link::self()};
     e.index = static_cast<uint16_t>(index);
-    e.by_default = true;
+    e.by_default = e.from_save = true;
     s.escorts.push_back(e);
     s.dirty = s.unmarked = true;
     NXLOG_I(kTag, "Co-op follow: character %u (save index %u) %s; it is the escort of this process's player (%u) until a player's "
@@ -329,6 +334,7 @@ void adopt(::Ctx* c, uint16_t data, uint8_t slot, uint8_t node) {
     const uint64_t pm = player_manager();
     const uint64_t actor = c && pm ? guest::call(c, base() + kFirstOf, pm, data) : 0;
     Escort* had = escort_of(data);
+    if (had) had->from_save = false;   // a story asks for it in this session: only the story's release ends it
     if (had && had->by_default) {   // nobody's story chose that leader: the asker's does
         if (had->slot != slot)
             NXLOG_I(kTag, "Co-op follow: character %u followed player %u by default; player %u's story asks for it and leads it now",
@@ -545,6 +551,14 @@ int on_leave(::Ctx* c) {
     if (!e) return 0;
     const uint64_t from = c->x[30] - base();
     if (from == kTeardownLeave) return 0;
+    // An escort known only from the save's story mark (no story asked for it in this session) that its own player tells to stop:
+    // the mark can be left from an escort whose story ended (#991: 0.17 left it in a host's save), and no story release would
+    // ever come. The player's word ends it, mark and all; a story that still needs the creature asks for it again (0x2a1ed4).
+    if (from == kTalkLeave && link::is_authority() && e->from_save && e->slot == own_slot()) {
+        release(c, data, "its player told it to stop");
+        c->x[0] = 0;
+        return 1;   // release() made the game's own leave
+    }
     double& line_at = s.kept[uint64_t{data} << 32 | (from & 0xffffffff)];
     const double now = qpc::seconds();
     if (line_at == 0.0 || now - line_at >= kRefusedLineGap) {
