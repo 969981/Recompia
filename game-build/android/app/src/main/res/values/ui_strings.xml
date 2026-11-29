@@ -124,6 +124,9 @@
     <string name="ui_pgo_session_body">The test version is built. Next the game starts and plays by itself for about 10 to 20 minutes, on a copy of your save, to learn how the game runs. Keep the phone on the charger and leave it alone: the game closes by itself. Then come back here and continue the build.</string>
     <string name="ui_pgo_session_start">Start the play-test</string>
     <string name="ui_pgo_session_continue">Continue the build</string>
+    <string name="ui_pgo_session_passed">The play-test finished. Continue the build: it makes the optimized game from what the play-test learned.</string>
+    <string name="ui_pgo_session_again">Run the play-test again</string>
+    <string name="ui_pgo_needs_shaders">The optimized build plays the game for a few minutes to learn how it runs, so it needs the shader cache first: set it up below (or switch Optimized build off for now).</string>
     <string name="ui_pgo_no_house">Optimized build: play until you have your first house, then build again. The normal game is built for now.</string>
     <string name="ui_pgo_not_finished">Optimized build: the play-test could not finish; the normal game is built. Save outdoors and try building again.</string>
     <string name="ui_pgo_session_failed">The last play-test did not finish (%1$s). Start it again, or switch Optimized build off and build again.</string>
@@ -156,7 +159,7 @@
     <string name="ui_build_done">Ready to play</string>
     <string name="ui_build_done_fake">Test build finished</string>
     <string name="ui_build_done_no_shaders">Game built: shaders needed</string>
-    <string name="ui_shaders_needed">The game also needs its shader cache. Import it from a Recompia install on a PC.</string>
+    <string name="ui_shaders_needed">The game also needs its shader cache: translate it on this phone, or import it from a Recompia install on a PC.</string>
     <string name="ui_log_at">Log: %1$s</string>
     <string name="ui_change_files">Change game files</string>
     <string name="ui_err_no_space">Not enough free space: %1$s GB needed, %2$s GB free.</string>
@@ -442,7 +445,7 @@
     <string name="ui_storage_build">Game library and build files</string>
     <string name="ui_storage_build_detail">Built again from your game files when needed.</string>
     <string name="ui_storage_shaders">Shader cache</string>
-    <string name="ui_storage_shaders_detail">Needed to play. Import it again from a PC after deleting.</string>
+    <string name="ui_storage_shaders_detail">Needed to play. After deleting, translate it again on this phone or import it from a PC.</string>
     <string name="ui_storage_logs">Logs</string>
     <string name="ui_storage_saves_detail">Your progress. Export it before deleting anything you want to keep.</string>
     <string name="ui_storage_delete_build">Delete build files</string>

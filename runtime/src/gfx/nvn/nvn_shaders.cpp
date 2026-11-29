@@ -23,6 +23,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <unordered_set>
@@ -1748,6 +1749,11 @@ namespace {
 // [nvn] dump_missing (NXRT_NVN_DUMP_MISSING): a folder that receives every block the cache has no translation for, in the layout of
 // the shader corpus (code_<hash>.bin, ctrl_<hash>.bin, manifest.tsv), so `spirv_harness --batch <folder>` can translate it.
 // The stage is the word at control +0x714 (0 vertex, 1 fragment, 2 geometry, 5 compute).
+// The control section's length as the translator reads it (NVN2: its size word, at least 0xd8; NVN1: the fixed 0x880).
+uint32_t control_bytes(const uint8_t* control) {
+    return read_control(control).nvn2 ? std::max<uint32_t>(0xd8, rd32(control + 0x30)) : 0x880;
+}
+
 void dump_missing_block(const std::string& hash, const uint8_t* code, const uint8_t* control, uint32_t code_size) {
     static const std::string dir = nxrt::config_get_str("nvn", "dump_missing", "");
     if (dir.empty()) return;
@@ -1758,7 +1764,7 @@ void dump_missing_block(const std::string& hash, const uint8_t* code, const uint
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     const ShaderControl c = read_control(control);
-    const uint32_t kCtrlBytes = c.nvn2 ? std::max<uint32_t>(0xd8, rd32(control + 0x30)) : 0x880;
+    const uint32_t kCtrlBytes = control_bytes(control);
     uint32_t stage_word = 0;
     if (c.nvn2) stage_word = static_cast<uint32_t>(c.stage);
     else std::memcpy(&stage_word, control + 0x714, 4);
@@ -1801,6 +1807,7 @@ const ShaderInfo* ShaderCache::load(const std::string& hash, const uint8_t* code
     if (!pre) pre = cat_preload(hash, record_ptr);
     std::vector<uint32_t> words;
     SpirvFrom from = SpirvFrom::Memory;
+    std::string translated_resources;   // outlives make_shader_info below: record_ptr may point here
     if (pre) {
         words = std::move(pre->words);
         from = pre->from;
@@ -1808,7 +1815,11 @@ const ShaderInfo* ShaderCache::load(const std::string& hash, const uint8_t* code
         std::string bytes;
         if (!read_spv(hash, bytes, &from) || bytes.empty() || bytes.size() % 4) {
             dump_missing_block(hash, code, control, code_size);
-            return miss("no usable " + dir_ + "/" + hash + ".spv");
+            if (!shader_files::translate_now(hash, code, code_size, control, control_bytes(control), dir_, bytes, translated_resources) || bytes.empty() || bytes.size() % 4)
+                return miss("no usable " + dir_ + "/" + hash + ".spv");
+            from = SpirvFrom::Memory;   // this session's copy only: the cache gets the block from [nvn] dump_missing
+            // the fresh SPIR-V goes with its own record, not with an older results row of the same hash (a failed or lost translation)
+            if (!translated_resources.empty()) record_ptr = &translated_resources;
         }
         words.resize(bytes.size() / 4);
         std::memcpy(words.data(), bytes.data(), bytes.size());
