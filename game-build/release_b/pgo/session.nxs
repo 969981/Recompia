@@ -6,21 +6,10 @@
 # profile. The profile writer saves the counts every 10 s, so the run ends with a pause before @pass.
 @timeout 0
 @log PGO: start
-@sleep 30000
-press A
-@sleep 3000
-press A
-@sleep 3000
-press A
-@sleep 3000
-press A
-@sleep 3000
-press A
-@sleep 3000
-press A
-@sleep 3000
-press A
-@sleep 3000
+# title -> Continue -> the world: A every 3 s until a player stands in the world (the title comes after about 15 s on a PC, after 75 s
+# on a phone, measured on a Tensor G2: a fixed 30 s wait and ten presses ended before it there), at most 10 minutes, then a few more
+# presses for what follows the load, as the fixed presses gave a PC
+@mashuntil A every 180 until state >= 0 timeout=36000
 press A
 @sleep 3000
 press A
