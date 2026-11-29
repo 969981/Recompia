@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+### Added
+- The full frame rate counter shows the game's memory and its peak, and how much the system has left (`Mem 6.6 GB (peak 6.6)  avail 2.1 GB`)
 ### Fixed
 - Fixed garbled graphics and a crash soon after the start on phones with a Mali GPU and 12 GB or more of memory
 - Fixed the game closing after a few minutes in a large save on Mali phones with 12 GB of memory: they now use the smaller textures and shadows of the Low memory profile
