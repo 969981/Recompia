@@ -17,6 +17,7 @@
 - Fixed Home saying "Ready to play" while a build was paused or waiting for its play-test: it now says so and leads with continuing it
 - Fixed the optimized build's play-test page showing nothing after a play-test that froze or crashed, and leading with "Start the play-test" after one that passed
 - Changed the shader cache texts to name both ways to get it: translated on the phone or imported from a PC
+- Changed the optimized build to wait for the shader cache: with Optimized build on and no cache yet, the Build page asks for the shader setup first instead of starting a play-test that has no shaders to draw with
 
 ## 0.18.1 (build V: Vaquita Hotfix a1)
 

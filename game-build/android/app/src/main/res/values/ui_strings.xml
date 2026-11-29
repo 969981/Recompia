@@ -126,6 +126,7 @@
     <string name="ui_pgo_session_continue">Continue the build</string>
     <string name="ui_pgo_session_passed">The play-test finished. Continue the build: it makes the optimized game from what the play-test learned.</string>
     <string name="ui_pgo_session_again">Run the play-test again</string>
+    <string name="ui_pgo_needs_shaders">The optimized build plays the game for a few minutes to learn how it runs, so it needs the shader cache first: set it up below (or switch Optimized build off for now).</string>
     <string name="ui_pgo_no_house">Optimized build: play until you have your first house, then build again. The normal game is built for now.</string>
     <string name="ui_pgo_not_finished">Optimized build: the play-test could not finish; the normal game is built. Save outdoors and try building again.</string>
     <string name="ui_pgo_session_failed">The last play-test did not finish (%1$s). Start it again, or switch Optimized build off and build again.</string>

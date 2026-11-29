@@ -264,10 +264,14 @@ fun BuildPanel(vm: AppViewModel, inWizard: Boolean, onFinish: () -> Unit, onChan
             if (tools && !buildRoom) Banner(stringResource(R.string.ui_err_no_space, BuildService.gib(buildNeed), BuildService.gib(ui.sizes.free)),
                 Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
             if (ui.report?.chosen == null) Banner(stringResource(R.string.ui_build_needs_files), Rc.info, Rc.tintInfo, Icons.Rounded.Info)
-            BuildOptionRows()
+            var optimize by remember { mutableStateOf(org.recompia.pkp.build.BuildOptions.optimize(ctx)) }
+            BuildOptionRows { optimize = it }
+            // the optimized build's play-test plays the game: without a finished shader cache it would draw nothing it could learn from
+            val waitShaders = optimize && !BuildService.shaderCachePresent()
+            if (waitShaders) Banner(stringResource(R.string.ui_pgo_needs_shaders), Rc.info, Rc.tintInfo, Icons.Rounded.Info)
             HouseNote()
             RcButton(stringResource(R.string.ui_build_start), { start(false) }, Modifier.fillMaxWidth().initialFocus(job.run),
-                icon = Icons.Rounded.Build, kind = Kind.PRIMARY, big = true, enabled = tools && buildRoom && ui.report?.chosen != null)
+                icon = Icons.Rounded.Build, kind = Kind.PRIMARY, big = true, enabled = tools && buildRoom && ui.report?.chosen != null && !waitShaders)
             if (ui.report?.chosen == null) RcButton(stringResource(R.string.ui_change_files), onChangeFiles, icon = Icons.Rounded.FolderOpen)
             if (fakeOk) RcButton(stringResource(R.string.ui_build_fake), { start(true) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.BugReport)
             if (fakeOk && BuildService.shaderToolPresent(ctx) && !BuildService.shaderCachePresent())
@@ -315,11 +319,11 @@ private fun HouseNote() {
 
 /** The player's build options (BuildOptions), the same two as the PC launcher's Set up page; read by the next build. */
 @Composable
-private fun BuildOptionRows() {
+private fun BuildOptionRows(onOptimize: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     var optimize by remember { mutableStateOf(org.recompia.pkp.build.BuildOptions.optimize(ctx)) }
     var tune by remember { mutableStateOf(org.recompia.pkp.build.BuildOptions.tuneCpu(ctx)) }
-    SwitchRow(stringResource(R.string.ui_build_optimize), optimize, { optimize = it; org.recompia.pkp.build.BuildOptions.setOptimize(ctx, it) },
+    SwitchRow(stringResource(R.string.ui_build_optimize), optimize, { optimize = it; org.recompia.pkp.build.BuildOptions.setOptimize(ctx, it); onOptimize(it) },
         sub = stringResource(R.string.ui_build_optimize_sub))
     SwitchRow(stringResource(R.string.ui_build_tune), tune, { tune = it; org.recompia.pkp.build.BuildOptions.setTuneCpu(ctx, it) },
         sub = stringResource(R.string.ui_build_tune_sub))
