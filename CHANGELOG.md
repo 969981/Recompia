@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Android
+- Fixed the game closing with "The graphics device was lost" within a minute or two on phones and handhelds with an Adreno 6xx GPU (Snapdragon 865 and its family, Adreno 650) on the included Turnip driver: their fragment shaders cannot use the warp operations the game's shaders carry, so those shaders now read the pixel quad instead (`[nvn] frag_quad_warp`). Other GPUs are unchanged, and no shader is rebuilt
+
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
 
