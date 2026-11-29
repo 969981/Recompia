@@ -5,6 +5,7 @@
 ### Added
 - The full frame rate counter shows the game's memory and its peak, and how much the system has left (`Mem 6.6 GB (peak 6.6)  avail 2.1 GB`)
 ### Fixed
+- Fixed a short freeze when opening the Shop or moving between the tabs of the PC menu (since 0.17, solo and co-op): the game's diagnostic log wrote a line for every row of the shop
 - Fixed Professor Tangrowth (or another story follower) following the host in co-op forever after the update from 0.17: telling them to stop now works, and they stay put after a restart
 - Fixed garbled graphics and a crash soon after the start on phones with a Mali GPU and 12 GB or more of memory
 - Fixed the game closing after a few minutes in a large save on Mali phones with 12 GB of memory: they now use the smaller textures and shadows of the Low memory profile

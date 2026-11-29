@@ -187,7 +187,8 @@ void on_offline_row(::Ctx* c) {   // entry 0xe87260: co-op's OfflineGoods runs a
     const uint32_t entry = static_cast<uint32_t>(c->x[0]);
     const uint8_t bits = session_byte();
     uint32_t repeats = 0;
-    if (!due(key_of(0xe87260, entry, 0, bits), &repeats)) return;
+    // Asked once per row of every shop list build: keyed by caller, not entry, so a build writes one line (#994).
+    if (!due(key_of(0xe87260, caller(c), 0, bits), &repeats)) return;
     const bool online = bits & layout::kSessionOnline;
     Rec rec(Area::Role, "shop offline-only row test");
     rec.in("entry=%u role=0x%02x (%s) from 0x%" PRIx64, entry, bits, decode(bits).c_str(), caller(c))
