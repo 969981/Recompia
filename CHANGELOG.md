@@ -5,6 +5,7 @@
 ### Fixed
 - Fixed garbled graphics and a crash soon after the start on phones with a Mali GPU and 12 GB or more of memory
 - Fixed the game closing after a few minutes in a large save on Mali phones with 12 GB of memory: they now use the smaller textures and shadows of the Low memory profile
+- Fixed pale, washed-out colours on Mali phones (Tensor G2 / G3) with the Low memory profile: ground, floors and other textures now show their full colour
 
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
