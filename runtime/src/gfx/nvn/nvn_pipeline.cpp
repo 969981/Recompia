@@ -471,6 +471,32 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
                         br.ballots == 1 ? "" : "s", br.groups, br.groups == 1 ? "" : "s");
         }
     }
+    // [nvn] frag_quad_warp: the warp operations of a fragment shader on a GPU that has no subgroup operations in the fragment stage, with
+    // the pixel quad as the warp (spirv_frag_quad_warp). Mesa Turnip on Adreno 6xx reports compute only and its GPU stops on the first
+    // fragment shader that votes or shuffles (device lost). auto (default): where subgroupSupportedStages lacks the fragment stage; every
+    // other GPU keeps the words unchanged. on: any GPU. off: never. Before subgroup_emulate32, which then leaves these modules alone.
+    static const bool quad_warp = [] {
+        const std::string v = config_get_str("nvn", "frag_quad_warp", "auto");
+        const uint32_t stages = device().limits_ext().subgroup_stages;
+        const bool on = v == "on" || v == "true" || v == "1" || ((v == "auto" || v.empty()) && !(stages & VK_SHADER_STAGE_FRAGMENT_BIT));
+        NXLOG_I(kTag, "frag_quad_warp = %s (%s, subgroup operations in stages 0x%x): fragment warps %s", v.c_str(), on ? "on" : "off", stages,
+                on ? "read from the pixel quad" : "left as translated");
+        return on;
+    }();
+    std::vector<uint32_t> quad_words;
+    if (quad_warp) {
+        FragQuadRewrite qr;
+        static std::atomic<int> logged{0}, refused{0};
+        if (spirv_frag_quad_warp(*code, quad_words, &qr)) {
+            code = &quad_words;
+            const char* fmt = "frag_quad_warp: shader %s: %d lane reads, %d shuffles, %d votes";
+            if (logged++ < 8) NXLOG_I(kTag, fmt, what ? what : "?", qr.lane_loads, qr.shuffles, qr.votes);
+            else NXLOG_D(kTag, fmt, what ? what : "?", qr.lane_loads, qr.shuffles, qr.votes);
+        } else if (qr.unsupported && refused++ < 8) {
+            NXLOG_W(kTag, "frag_quad_warp: shader %s left as translated (SPIR-V opcode %u is not one the rewrite covers)", what ? what : "?",
+                    qr.unsupported);
+        }
+    }
     // [nvn] subgroup_emulate32: the game's warp operations on a stage that does not run 32 wide (subgroup32_info could not pin 32 there),
     // one 32-lane slice of the subgroup per warp, quad shuffles as quad swaps (spirv_subgroup32). auto (default): the mobile GPUs only,
     // Qualcomm (0x5143: Adreno, 64 or 128 wide in fragment and compute) and ARM (0x13b5: Mali, 16 wide). on: any GPU with such a stage

@@ -197,6 +197,17 @@ pub fn start_setup(app: AppHandle, state: SetupArg, gentle: Option<bool>) -> Res
             if !done && !shaders::run(&job, &tools, &st.cancel, |p| emit(p))? {
                 return Ok(false);
             }
+            // a cache finished before the setup read the link data gets its shaders in one short step (#964). A top-up: the cache plays
+            // without them (the game translates a missing one when it first uses it), so a failure is logged and Set up goes on
+            match shaders::add_linkdata(&job, &tools, &st.cancel, |p| emit(p)) {
+                Ok(false) => return Ok(false),
+                Ok(true) => {}
+                Err(e) => {
+                    if let Some(l) = &job.log {
+                        l(&format!("link data step: {}", e));
+                    }
+                }
+            }
             // the shaders the game builds while it runs: one hidden run collects those of the opening; later ones are
             // collected by every normal run, and every Play checks them all (play.rs). The hidden run happens only while no run has
             // collected any (shaders::prepare); otherwise prepare only translates what earlier runs collected, so say that instead.
