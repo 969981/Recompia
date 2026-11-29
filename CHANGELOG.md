@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Fixed garbled graphics and a crash soon after the start on phones with a Mali GPU and 12 GB or more of memory
+
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
 
