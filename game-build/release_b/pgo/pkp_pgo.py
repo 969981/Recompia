@@ -276,7 +276,10 @@ def session_env(store, headless=True):
     shows the session: the app's game window is the only one SDL has there)."""
     env = {'NXRT_TEST_SCRIPT': SESSION, 'NXRT_TEST_OUT': store.out, 'NXRT_TEST_FRAME_SOURCE': 'tick', 'NXRT_FS_SAVE_DIR': store.save,
            'SDL_AUDIODRIVER': 'dummy', 'NXRT_BOOT_MAX_SECONDS': str(SESSION_SECONDS),
-           'NXRT_TEST_WALL_TIMEOUT_S': str(SESSION_SECONDS)}   # a script's own limit is 900 s (tt_core.cpp): too short for a slow PC
+           'NXRT_TEST_WALL_TIMEOUT_S': str(SESSION_SECONDS),   # a script's own limit is 900 s (tt_core.cpp): too short for a slow PC
+           # a script run ends as a freeze when the watchdog sees no frame for [diag] watchdog_seconds (10): the boot's loading screen
+           # shows one frame for 25 to 30 s on a phone (measured on a Tensor G2), so the play-test ended there every time
+           'NXRT_DIAG_WATCHDOG_SECONDS': '120'}
     if headless:
         env.update({'NXRT_BOOT_GFX': 'headless', 'NXRT_ALLOW_MULTIPLE': '1'})
     return env

@@ -22,6 +22,11 @@ object PhoneDefaults {
     const val LOW_MEMORY_BYTES = 12L shl 30          // MemTotal + SwapTotal below this: the Low memory profile
     const val HEAP_FILE_FREE_BYTES = 5L shl 30       // free storage the file-backed heap needs (checked again at every start)
     fun lowMemory(f: Facts) = f.ramSwapBytes in 1 until LOW_MEMORY_BYTES
+    /** A Mali phone above the Low memory profile but with about 12 GB of RAM (12 GB plus the system's swap is about 17 GiB; 16 GB phones
+     *  are above 20): no AHardwareBuffer pools on Mali, so its pool shadows (cap about 1.4 GB) come on top of the game; a large save filled
+     *  a Tensor G3 phone (12 GB) until Android closed the game. It gets the Low memory profile's texture and shadow savers. */
+    const val MALI_SAVER_BYTES = 20L shl 30
+    fun maliSavers(f: Facts) = mali(f) && !lowMemory(f) && f.ramSwapBytes in 1 until MALI_SAVER_BYTES
     private val ADRENO = Regex("""Adreno\D*(\d{3})""")
     fun adreno(f: Facts): Int? = ADRENO.find(f.gpu)?.groupValues?.get(1)?.toInt()
     fun mali(f: Facts) = f.gpu.startsWith("Mali")
@@ -88,12 +93,14 @@ object PhoneDefaults {
             missing("memory", "heap_section", "1")
             missing("memory", "section_dir", f.cacheDir)
             missing("nvn", "pool_ahb", "off")          // AHB pins pages the file backing wants to release
+            missing("gfx", "present_scale", "75")
+            missing("pkp", "menu_in_game", "0")
+        }
+        if (lowMemory(f) || maliSavers(f)) {   // the texture and shadow savers
             missing("gfx", "bc_decode_small", "true")
             missing("gfx", "texture_cap", "2")
             missing("gfx", "texture_cap_min_px", "256")
             missing("gfx", "shadow_map_scale", "0.25")
-            missing("gfx", "present_scale", "75")
-            missing("pkp", "menu_in_game", "0")
         }
         raise("memory", "heap_gb", "8", "9")
         raise("memory", "app_memory_mb", "8192", "8704")
@@ -124,6 +131,7 @@ object PhoneDefaults {
     val MALI_8GB = Facts(11 * GIB, "Mali-G710", false, false, "/data/user/0/org.recompia.pkp/cache", 2400, 1080)
     val OTHER = Facts(16 * GIB, "Adreno (TM) 650", true, false, "/data/user/0/org.recompia.pkp/cache")
     val ELITE = Facts(16 * GIB, "Adreno (TM) 830", true, false, "/data/user/0/org.recompia.pkp/cache")
+    val MALI_12GB = Facts(17 * GIB, "Mali-G715", false, false, "/data/user/0/org.recompia.pkp/cache", 2244, 1008)
 
     /** The rule per device class, fresh and existing ini files (player values kept, line endings kept). */
     fun selfCheck() {
@@ -137,7 +145,12 @@ object PhoneDefaults {
         val (pi, pc) = fresh(MALI_8GB)
         check(pi.get("pkp", "resolution") == "50" && pc.get("display", "fps_limit") == "30") { pi.text() + pc.text() }
         check(pi.get("memory", "heap_section") == "1" && pi.get("memory", "section_dir") == MALI_8GB.cacheDir && pi.get("nvn", "shader_preload_mb") == "0" &&
-            pi.get("nvn", "pool_ahb") == "off" && pi.get("gfx", "present_scale") == "75" && pi.get("pkp", "menu_in_game") == "0") { pi.text() }
+            pi.get("nvn", "pool_ahb") == "off" && pi.get("gfx", "present_scale") == "75" && pi.get("pkp", "menu_in_game") == "0" &&
+            pi.get("gfx", "texture_cap") == "2") { pi.text() }
+        val (mi, _) = fresh(MALI_12GB)
+        check(mi.get("gfx", "texture_cap") == "2" && mi.get("gfx", "bc_decode_small") == "true" && mi.get("gfx", "shadow_map_scale") == "0.25" &&
+            mi.get("memory", "heap_section") == null && mi.get("gfx", "present_scale") == null && mi.get("nvn", "pool_ahb") == null) { mi.text() }
+        check(!maliSavers(MALI_12GB.copy(ramSwapBytes = 22 * GIB)) && !maliSavers(MALI_8GB) && !maliSavers(FOLD))
         val (oi, oc) = fresh(OTHER)
         check(oi.get("pkp", "resolution") == "40" && oc.get("display", "fps_limit") == "30") { oi.text() + oc.text() }
         check(!foldClass(FOLD.copy(turnip = false)) && foldClass(FOLD) && foldClass(ELITE) && !foldClass(OTHER) && lowMemory(MALI_8GB) && !lowMemory(FOLD))

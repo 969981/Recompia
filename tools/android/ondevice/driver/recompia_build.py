@@ -117,7 +117,10 @@ def main():
     os.makedirs(env['TMPDIR'], exist_ok=True)
     cmd = [sys.executable, '-I', os.path.join(kit, 'pkp_build.py'), '--target', 'android-arm64',
            '--cxx', os.path.join(bindir, 'clang++'), '--ar', os.path.join(bindir, 'llvm-ar'),
-           '--sysroot', os.path.join(tc, 'sysroot'), '--exefs', exefs, '--game', work, '--jobs', str(jobs)]
+           '--sysroot', os.path.join(tc, 'sysroot'), '--exefs', exefs, '--game', work, '--jobs', str(jobs),
+           # compile jobs = free memory / this, at most --jobs: the PC's 1 GiB left an 8 GB phone (about 3.3 GB free while it compiles)
+           # two or three units at once; the phone's clang++ holds 200 to 250 MB per unit (Tensor G2), 512 MB is twice that
+           '--mem-per-job-mb', '512']
     if a.optimize:
         cmd += ['--optimize', '--profdata', os.path.join(bindir, 'llvm-profdata')] + (['--save-dir', a.save_dir] if a.save_dir else [])
     if a.tune_cpu:

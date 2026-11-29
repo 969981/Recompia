@@ -59,7 +59,7 @@ data class BuildState(
     val lines: List<String> = emptyList(),
     val startedAt: Long = 0,
     val etaMs: Long? = null,
-    /** The build finished without a shader cache on the phone: the game needs one (import from a PC). */
+    /** The build finished without a shader cache on the phone: the game needs one (translate it here or import one from a PC). */
     val shadersMissing: Boolean = false,
     /** Debug test of the real translator on a partial romfs (kept so Continue runs the same way). */
     val small: Boolean = false,
@@ -259,7 +259,9 @@ class BuildService : Service() {
             val script = File(dir, "build_shaders.py")
             val args = mutableListOf(
                 Toolchain.python(this).path, "-I", "-u", script.path, "--data", Paths.dataRoot.path,
-                "--native-lib-dir", applicationInfo.nativeLibraryDir, "--extractor", File(dir, "extract_corpus.py").path, "--jobs", "6",
+                "--native-lib-dir", applicationInfo.nativeLibraryDir, "--extractor", File(dir, "extract_corpus.py").path,
+                // one translator job per core: 6 left two of 8 idle (the translator holds about 60 MB per job)
+                "--jobs", Runtime.getRuntime().availableProcessors().toString(),
             )
             if (small) args += listOf("--min-free-gib", "1")
             // a dump read in place lives outside <data>/dump: pass its paths when the script takes them
@@ -281,11 +283,11 @@ class BuildService : Service() {
     private fun dumpForBuild(): String? = exefsForBuild()
 
 
-    /** Shaders: a PC cache already on the phone is used as is; on-device translation is not delivered yet. */
+    /** Shaders: the build only says whether the phone has a usable cache (translated here or imported from a PC); it makes none. */
     private fun shaderStep(out: PrintWriter) {
         step("shaders", 0, 0)
         val ok = shaderCachePresent()
-        out.println(if (ok) "shader cache found in ${Paths.shaderCacheDir}" else "no shader cache on the phone: import one from a PC install")
+        out.println(if (ok) "shader cache found in ${Paths.shaderCacheDir}" else "no shader cache on the phone: translate it here or import one from a PC install")
         state.update { it.copy(shadersMissing = !ok) }
     }
 
