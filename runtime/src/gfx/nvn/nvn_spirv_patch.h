@@ -43,6 +43,10 @@
 //                       subgroup, quad shuffles as quad swaps; the shuffle helpers inlined (Adreno's compiler crashes on a shuffle in a
 //                       function). nvn_spirv_subgroup.cpp.
 //
+//   spirv_frag_quad_warp
+//                       a fragment shader on a GPU without subgroup operations in the fragment stage (Mesa Turnip on Adreno 6xx: they
+//                       stop the GPU there): the warp is the pixel quad, read with FragCoord and fine derivatives. nvn_spirv_frag_quad.cpp.
+//
 // The idea (pattern-matching on the module's declarations, new ids from the bound) follows SuperMarioWonderRecomp's
 // nvn_spirv_patch.cpp (MIT); the code is new.
 #pragma once
@@ -159,6 +163,19 @@ struct Subgroup32Rewrite {
 // OpSourceExtension "nxrt.subgroup32" marks the result).
 bool spirv_subgroup32(const std::vector<uint32_t>& in, bool (*runs_wide)(uint32_t execution_model, uint64_t invocations), bool quad_ops,
                       std::vector<uint32_t>& out, Subgroup32Rewrite* stats = nullptr);
+
+struct FragQuadRewrite {
+    int lane_loads = 0, shuffles = 0, votes = 0;
+    uint32_t unsupported = 0;   // the opcode that left the module alone: a subgroup operation or use the translator never writes
+};
+// The game's warp operations in a fragment module, for a GPU whose subgroupSupportedStages lacks the fragment stage (nvn_spirv_frag_quad.cpp).
+// A SubgroupLocalInvocationId load gives the pixel's place in its quad, (x & 1) | (y & 1) << 1 from FragCoord (declared when the module
+// has none); an OpGroupNonUniformShuffle of a float gives the value of the quad neighbour at source ^ lane (1 beside, 2 below or above,
+// 3 across) through OpDPdxFine / OpDPdyFine, exact, and the lane's own value for a source outside the quad; Any / All give the lane's
+// own predicate. The GroupNonUniform capabilities and the lane variable go, DerivativeControl comes with the first shuffle: the result
+// has no subgroup operation. Run before spirv_subgroup32, which then finds nothing to do in the module. False (out untouched) for another
+// stage, a module without warp operations, or one with an operation or built-in the translator never writes there (`unsupported` names it).
+bool spirv_frag_quad_warp(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, FragQuadRewrite* stats = nullptr);
 
 // A GPU without shaderClipDistance / shaderCullDistance (Mali): every store to a ClipDistance or CullDistance output (a gl_PerVertex member
 // or a variable) of a vertex, tessellation or geometry module goes, with the access chains that reach them (Mali r54p2's compiler segfaults
