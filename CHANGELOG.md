@@ -14,6 +14,8 @@
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
 
+### Launcher
+- Added Indonesian (`Bahasa Indonesia`) to the launcher and translated READMEs: it follows an Indonesian system language on its own, or pick **Bahasa Indonesia** in Settings > About > Language
 ### Fixed
 - Fixed a shader missing from the shader cache leaving what it draws black for the whole session: the game now translates it the first time it is used (a short pause once), on Windows, in the Linux and macOS builds and on Android
 - Fixed about 240 shaders (the title's pictures, menus and character pictures) missing from a fresh shader setup on PC and phone: the setup now also reads the game's link-data archive in the romfs root, so they are translated with the others instead of after the first start (on phones they stayed black, #964). An existing shader cache is kept and gets the ones it lacks in a few seconds (at Set up on PC, on the Home screen on a phone); no shader setup again
