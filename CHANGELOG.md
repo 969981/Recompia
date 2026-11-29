@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- The full frame rate counter shows the game's memory and its peak, and how much the system has left (`Mem 6.6 GB (peak 6.6)  avail 2.1 GB`)
+
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
 
