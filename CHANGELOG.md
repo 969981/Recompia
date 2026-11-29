@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Linux & Steam Deck
+- Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
+
 ### Launcher
 - Added Indonesian (`Bahasa Indonesia`) to the launcher and translated READMEs: it follows an Indonesian system language on its own, or pick **Bahasa Indonesia** in Settings > About > Language
 
