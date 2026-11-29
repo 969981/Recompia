@@ -4,6 +4,7 @@ package org.recompia.pkp.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,7 @@ data class UiState(
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
     private val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    private val iniLock = Any()
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
     val job = BuildService.flow
@@ -200,8 +202,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * pkp.ini [fs] paths of the chosen dump, plus the phone's platform keys when they are missing (the same values as
      * a test setup that pushes them). Unknown keys and the player's own values are kept (Ini line editor).
      */
-    private fun writePlayPaths(c: DumpScanner.Candidate, r: DumpScanner.Report) {
-        val ini = Ini.load(Paths.pkpIni)
+    private fun writePlayPaths(c: DumpScanner.Candidate, r: DumpScanner.Report) = synchronized(iniLock) {
+        val ini = Ini.loadForEdit(Paths.pkpIni) ?: run {
+            Log.w(Paths.TAG, "pkp.ini could not be read: the dump paths are not written")
+            return@synchronized
+        }
         ini.set("fs", "exefs", c.exefs)
         ini.set("fs", "romfs", c.romfs)
         ini.set("fs", "romfs_base", c.romfsBase)
@@ -210,13 +215,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ensurePhoneDefaults()
     }
 
-    /** [PhoneDefaults] on the two ini files. */
-    private fun ensurePhoneDefaults() {
-        val ini = Ini.load(Paths.pkpIni)
-        val controls = Ini.load(Paths.controlsIni)
+    /** [PhoneDefaults] on the two ini files. One at a time (refresh runs on resume, when a job ends and on Dismiss, and two could
+     *  interleave a read with a save); an ini that exists but cannot be read is left as it is, never replaced with defaults. */
+    private fun ensurePhoneDefaults() = synchronized(iniLock) {
         val facts = DeviceFacts.read(ctx)
         update { it.copy(facts = facts) }
         ensurePromptIcons()
+        val ini = Ini.loadForEdit(Paths.pkpIni)
+        val controls = Ini.loadForEdit(Paths.controlsIni)
+        if (ini == null || controls == null) {
+            Log.w(Paths.TAG, "pkp.ini or controls.ini could not be read: the phone defaults are not applied this time")
+            return@synchronized
+        }
         val changed = PhoneDefaults.apply(ini, controls, Paths.dataRoot.path, facts)
         ini.save(Paths.pkpIni)
         if (changed) controls.save(Paths.controlsIni)

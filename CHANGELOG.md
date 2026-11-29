@@ -18,6 +18,7 @@
 - Fixed the optimized build's play-test page showing nothing after a play-test that froze or crashed, and leading with "Start the play-test" after one that passed
 - Changed the shader cache texts to name both ways to get it: translated on the phone or imported from a PC
 - Changed the optimized build to wait for the shader cache: with Optimized build on and no cache yet, the Build page asks for the shader setup first instead of starting a play-test that has no shaders to draw with
+- Fixed the app sometimes replacing pkp.ini with its defaults when the file could not be read for a moment, which lost the game files it points to ("No usable game files are set" at the next build) and the player's own settings in it
 
 ## 0.18.1 (build V: Vaquita Hotfix a1)
 
