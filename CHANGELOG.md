@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Android
+- Fixed the game closing with "The graphics device was lost" within a minute or two on phones and handhelds with an Adreno 6xx GPU (Snapdragon 865 and its family, Adreno 650) on the included Turnip driver: their fragment shaders cannot use the warp operations the game's shaders carry, so those shaders now read the pixel quad instead (`[nvn] frag_quad_warp`). Other GPUs are unchanged, and no shader is rebuilt
+
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
 
@@ -19,6 +22,11 @@
 - Changed the shader cache texts to name both ways to get it: translated on the phone or imported from a PC
 - Changed the optimized build to wait for the shader cache: with Optimized build on and no cache yet, the Build page asks for the shader setup first instead of starting a play-test that has no shaders to draw with
 - Fixed the app sometimes replacing pkp.ini with its defaults when the file could not be read for a moment, which lost the game files it points to ("No usable game files are set" at the next build) and the player's own settings in it
+### Android
+- HDR defaults to Auto on compatible displays. Automatic peak brightness targets twice the reported peak, with a 4000-nit ceiling for both automatic and manual targets. HDR settings are available in the launcher and in-game. SGSR preserves HDR highlights.
+
+### Changed
+- In-game Picture settings preview peak brightness and paper white live on PC as well as Android, and refresh HDR metadata when the levels change. Highlight Boost and the Native mode selection take full effect after restarting.
 
 ## 0.18.1 (build V: Vaquita Hotfix a1)
 
