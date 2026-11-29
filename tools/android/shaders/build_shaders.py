@@ -20,6 +20,11 @@ import argparse, json, os, shutil, signal, struct, subprocess, sys, threading, t
 
 TRANSLATOR_REV = 2          # launcher/src-tauri/src/shaders.rs TRANSLATOR_REV: the cache a PC setup of this revision writes
 ZSTD_LEVEL = 6              # shader_archive.rs LEVEL
+# a chunk's translator that writes no progress line for STALL_S and uses under STALL_CPU_S of CPU time in that window has hung (seen
+# once on a Tensor G2: asleep since its start with two clock ticks of CPU, for 4 hours, until the app was closed). A slow translator
+# always burns CPU, however slow the phone, so it is never ended for that; a hung one is ended and its chunk runs once more.
+STALL_S = 600
+STALL_CPU_S = 1.0
 MAGIC, VERSION, HEADER, ENTRY = b"NXSPACK1", 1, 32, 40
 
 
@@ -81,18 +86,78 @@ def on_term(signum, frame):
     sys.exit(2)
 
 
-def run_tool(cmd):
-    """subprocess.run with the child remembered for on_term."""
+def run_tool(cmd, watch=None):
+    """subprocess.run with the child remembered for on_term; watch(child), when given, runs beside it on its own thread until both end."""
     global CHILD
     CHILD = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    t = threading.Thread(target=watch, args=(CHILD,), daemon=True) if watch else None
+    if t:
+        t.start()
     out = CHILD.communicate()[0]
+    if t:
+        t.join()
     rc, CHILD = CHILD.returncode, None
     return subprocess.CompletedProcess(cmd, rc, out)
+
+
+def cpu_seconds(pid):
+    """CPU time (user + system, every thread) of pid and its descendants, in seconds; 0 when it is gone."""
+    tree = {}
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                with open(f"/proc/{d}/stat") as f:
+                    st = f.read().rsplit(")", 1)[1].split()
+                tree.setdefault(int(st[1]), []).append((int(d), int(st[11]) + int(st[12])))   # ppid; utime + stime
+            except (OSError, IndexError, ValueError):
+                pass
+    own = {c: t for kids in tree.values() for c, t in kids}
+    total, todo = own.get(pid, 0), [pid]
+    while todo:
+        for c, t in tree.get(todo.pop(), []):
+            total += t
+            todo.append(c)
+    return total / os.sysconf("SC_CLK_TCK")
+
+
+def watch_translator(proc, progress, on_line, stall_s=None):
+    """While `proc` runs: passes each new last progress line of the file `progress` to on_line, and ends `proc` when it has written
+    none for stall_s (STALL_S) and used under STALL_CPU_S of CPU time meanwhile. True when it ended it."""
+    stall_s = STALL_S if stall_s is None else stall_s
+    tick = min(2.0, stall_s / 4)
+    seen, quiet, cpu0, then = None, 0.0, cpu_seconds(proc.pid), time.monotonic()
+    while proc.poll() is None:
+        time.sleep(tick)
+        # only time this watcher was awake counts: when Android freezes the app (this script and the translator are in its cgroup) or
+        # the CPU sleeps, the gap is one long step, counted as one tick, so a thawed translator is never taken for a hung one
+        now = time.monotonic()
+        quiet, then = quiet + min(now - then, 2 * tick), now
+        try:
+            with open(progress, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        if text != seen:
+            seen, quiet, cpu0 = text, 0.0, cpu_seconds(proc.pid)
+            last = [l for l in text.splitlines() if "/" in l and l.split()[-1].count("/") == 1]
+            try:
+                if last:
+                    on_line(last[-1])
+            except ValueError:   # a line it cannot read must not end the watch
+                pass
+        elif quiet > stall_s:
+            cpu = cpu_seconds(proc.pid)
+            if cpu - cpu0 < STALL_CPU_S and proc.poll() is None:   # (a gone child's CPU time reads 0)
+                proc.kill()
+                return True
+            quiet, cpu0 = 0.0, cpu   # slow but working: a new window
+    return False
 
 
 def commit_stage(stage, arch, results):
     """A harness run's .spv files in `stage` -> the next archive segment, then its rows appended to results.tsv."""
     sheader, srows = read_tsv(os.path.join(stage, "results.tsv"))
+    srows = [r for r in srows if r.count("\t") == sheader.count("\t")]   # a stopped run's half-written last row is no translation
     items = []
     for r in srows:
         h = r.split("\t", 1)[0]
@@ -260,8 +325,9 @@ def main():
                 say("PROGRESS", f"{d}/{t} files")
             elif line:
                 say("LOG", line)
-        if p.wait() != 0:
-            fail(f"the shader extractor failed (exit {p.returncode})")
+        rc, CHILD = p.wait(), None
+        if rc != 0:
+            fail(f"the shader extractor failed (exit {rc})")
         os.replace(os.path.join(corpus, "unique.tsv"), all_tsv)
 
     # 2. translate what results.tsv does not list yet
@@ -283,26 +349,30 @@ def main():
         with open(os.path.join(corpus, "unique.tsv"), "w", encoding="utf-8") as f:
             f.write(uheader + "\n" + "\n".join(part) + "\n")
         cmd = [harness, "--batch", corpus, "--out", stage, "--jobs", str(a.jobs), "--host", "desktop", "--no-val"]
-        stop = threading.Event()
-
-        def watch(base=finished):   # the harness writes "<t> s  <done>/<total>" lines to harness_progress.txt
-            prog = os.path.join(stage, "harness_progress.txt")
-            while not stop.wait(2.0):
-                try:
-                    with open(prog, encoding="utf-8") as f:
-                        last = [l for l in f.read().splitlines() if "/" in l and l.split()[-1].count("/") == 1]
-                    if last:
-                        say("PROGRESS", f"{base + int(last[-1].split()[-1].split('/')[0])}/{total} shaders")
-                except (OSError, ValueError):
-                    pass
-        t = threading.Thread(target=watch, daemon=True)
-        t.start()
-        p = run_tool(cmd)
-        stop.set()
-        t.join()
-        if p.returncode != 0:
-            fail(f"the shader translator failed (exit {p.returncode}): {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ''}")
-        commit_stage(stage, arch, results)
+        for attempt in (1, 2):
+            hung = []
+            # the harness writes "<t> s  <done>/<total>" lines to harness_progress.txt (every 500 blocks)
+            p = run_tool(cmd, lambda proc, base=finished: hung.append(watch_translator(proc, os.path.join(stage, "harness_progress.txt"),
+                lambda l: say("PROGRESS", f"{base + int(l.split()[-1].split('/')[0])}/{total} shaders"))))
+            if not (any(hung) and attempt == 1):
+                break
+            # what it translated before it hung is kept: committed, and the rest of the chunk runs again
+            say("LOG", f"the shader translator stopped working ({STALL_S // 60} minutes without progress or CPU time): starting it again")
+            if os.path.exists(os.path.join(stage, "results.tsv")):
+                finished += commit_stage(stage, arch, results)
+                with open(results, encoding="utf-8") as f:
+                    have = {l.split("\t", 1)[0] for l in f}
+                part = [r for r in part if r.split("\t", 1)[0] not in have]
+                with open(os.path.join(corpus, "unique.tsv"), "w", encoding="utf-8") as f:
+                    f.write(uheader + "\n" + "\n".join(part) + "\n")
+            shutil.rmtree(stage, ignore_errors=True)
+            if not part:   # it hung after its last row: nothing is left to run again
+                p = None
+                break
+        if p is not None:
+            if p.returncode != 0:
+                fail(f"the shader translator failed (exit {p.returncode}): {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ''}")
+            commit_stage(stage, arch, results)
         finished += len(part)
         say("PROGRESS", f"{finished}/{total} shaders")
     shutil.rmtree(stage, ignore_errors=True)
