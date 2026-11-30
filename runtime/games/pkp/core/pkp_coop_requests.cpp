@@ -91,6 +91,7 @@
 // writer is not settled, so a member logs each cleaning its gate skipped (throttled) to show it against the host's count. A save
 // that cleaned everything while nothing counted is repaired by pkp_coop_mud.cpp.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -474,7 +475,7 @@ int on_clean_count(::Ctx* c) {
 
 int on_giver_check(::Ctx* c) {
     // The game's own session bits, as the world effects' skip: a member in the host's world, even before its channel is up.
-    if (role() != CoopRole::Visit || !(session_bits() & layout::kSessionVisitor)) return 0;
+    if (!link::visiting()) return 0;
     const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
     if (!guest::ok(game, layout::kStateStage + 1)) return 0;
     const bool resident = guest::call(c, base() + kIsResident, c->x[0]) & 1;

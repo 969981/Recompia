@@ -37,6 +37,7 @@
 // SyncGimmickOwnership the classes use elsewhere (owner::give_back_cell); the record still goes once it can. A new take of the same
 // object by this member drops a release still kept for it (that use ends with a release of its own).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -103,9 +104,7 @@ bool idle(uint64_t q) {
     return guest::rd<uint16_t>(q + kSent) == guest::rd<uint16_t>(q + kAnswered) && guest::rd<uint16_t>(q + kStrictKind) >= kStrictIdle;
 }
 
-bool member_in_session() {
-    return role() != CoopRole::Host && link::in_session() && !link::is_authority() && (session_bits() & layout::kSessionVisitor);
-}
+bool member_in_session() { return link::standing() == link::Standing::Member; }
 
 uint64_t counted(const Held& h) {
     uint64_t p;

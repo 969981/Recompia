@@ -352,10 +352,14 @@ size_t member_count() { return st().open ? ch::members().size() : 0; }
 
 bool is_authority() { return in_session() && ch::is_authority(); }
 
+// Read from the channel's own locked state, not State::open (a game-thread field): memberhold asks from the GmSetupSub thread. The
+// same answers as in_session() / is_authority(): the channel exists only between link's open and its reset (ch::close).
 Standing standing() {
-    if (is_authority()) return Standing::Authority;
+    const int me = ch::self(), authority = ch::authority();
+    const bool session = me != ch::kNoNode && authority != ch::kNoNode;
+    if (session && me == authority) return Standing::Authority;
     if (!(session_bits() & layout::kSessionVisitor)) return Standing::Solo;
-    return in_session() ? Standing::Member : Standing::Joining;
+    return session ? Standing::Member : Standing::Joining;
 }
 
 const char* standing_name(Standing s) {
