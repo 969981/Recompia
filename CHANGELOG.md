@@ -32,6 +32,12 @@
 - Fixed the story stopping in co-op when a teammate (not the host) finished a building whose completion the story waits for: the host's game now hears about every teammate's finished building, and a save stuck there already moves on at the next area entry
 - Co-op: older saves stuck in the story are repaired when the host loads them: the second area's building kit is offered when a teammate bought the den kit, the character who walks between the towns is back where the story needs him, and a walk he never finished is started again
 
+### Known issues
+- Co-op: the "too busy" text and the HUD flicker should be much rarer, but can still show
+- Co-op: a building kit lost before this version is not given back
+- Co-op: one rarer escort walk between the towns is not repaired yet on older saves
+- Co-op: the story sharing is rebuilt in this version; please report anything that differs between players, with `pkp.log` from every player
+
 ## 0.19.0 (build W: Wombat)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (the runtime is relinked; saves and shaders are kept, no shader is rebuilt). On Android, the app updates from inside it. Everyone in a co-op session needs this version: an older build cannot join a newer one.
