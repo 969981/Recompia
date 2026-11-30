@@ -89,6 +89,12 @@ int update_hook(::Ctx*, uint64_t, void*) {
         platform::pump_events();
         split_keep(now);
     }
+    // back from the background (a new native surface): Smooth display may have changed the panel's allowed modes, and with them the mode
+    // the cap runs at and the rate it votes
+    if (st.window && platform::surface_generation() != st.cap_surface_gen) {
+        st.cap_surface_gen = platform::surface_generation();
+        apply_frame_cap(st.settings);
+    }
 
     // settings queued by the page
     {

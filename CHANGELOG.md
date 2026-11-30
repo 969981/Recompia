@@ -14,6 +14,7 @@
 - Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
 - Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
 - Co-op: only the host steps the story; teammates no longer run story records or quest steps of their own, they follow the host's quest states, so a teammate's copy can no longer run a step twice or step ahead of the group
+- Android: the screen now switches to a refresh rate that fits the frame limit (a 24 fps limit runs a 120 Hz screen at 120 Hz, a 30 fps limit lets it rest at 60 Hz), so every limit is shown with even frame times; the frame-limit lists in Settings and in the game's Display tab show only the limits your screen shows evenly (a saved limit outside them stays and is marked uneven); phones with an adaptive refresh rate (Android 16 and later) list any limit from 20 to 60 in steps of 5
 
 ### Fixed
 - Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it, also on saves where its first chance was missed

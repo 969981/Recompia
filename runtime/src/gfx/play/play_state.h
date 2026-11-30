@@ -120,6 +120,7 @@ struct G {
     LastDevice last_dev = LastDevice::None;
     int last_pad_kind = 0;
     uint64_t settings_epoch = 1;
+    uint64_t cap_surface_gen = 0;        // platform::surface_generation() the frame cap was last applied for (main thread)
 
     // pads
     uint64_t last_rumble_ns = 0;
