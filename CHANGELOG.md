@@ -9,6 +9,7 @@
 - Added `--set-up` and `--play`: set the game up and start it without the launcher window, for your own shortcuts and scripts. Still not: neither checks for launcher updates; Steam shortcuts still open the launcher
 ### Fixed
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
+- Fixed a creature in co-op staying "in a conversation with someone" for everyone when the player talking to it lost their connection or their game stopped responding: it is free to talk to again within a few seconds
 
 ## 0.20.1 (build X: Xerus Hotfix a1)
 

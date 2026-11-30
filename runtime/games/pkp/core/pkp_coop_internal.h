@@ -774,7 +774,8 @@ void on_ask(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_done(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_holder(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_member(::Ctx* c, int node, bool joined, bool authority, bool self);
-// The lease of an unused grant and the watchdog of a talk with nothing running (once a frame).
+// The held character's beat (its claim on the authority, pkp_coop_lease.h), the lease of an unused grant and the watchdog of a talk with
+// nothing running (once a frame).
 void tick();
 void reset();
 }  // namespace talk
