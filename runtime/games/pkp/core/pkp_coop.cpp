@@ -577,8 +577,17 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::StageLoadJob: return coop::stage::on_load_job(c);
         case Site::StageLoadFixup: return coop::stage::on_load_fixup(c);
         // the area entry and the trip window (pkp_coop_entry.cpp)
-        case Site::TripAct: return coop::entry::on_trip_filed(c);
-        case Site::PlayStart: return coop::entry::on_play_start(c);
+        // the digest's keep of the union domains runs right after the entry part (pkp_coop_digest.cpp)
+        case Site::TripAct: {
+            const int r = coop::entry::on_trip_filed(c);
+            coop::digest::on_trip_filed();
+            return r;
+        }
+        case Site::PlayStart: {
+            const int r = coop::entry::on_play_start(c);
+            coop::digest::on_area_entry();
+            return r;
+        }
         // a dropped player is waited for (pkp_coop_drop.cpp)
         case Site::TripFile: return coop::drop::on_trip_file(c, addr - st().base);
         case Site::SimStep:
@@ -660,7 +669,7 @@ void frame(bool in_game, double, play::GameFrame*) {
 // and run what it held). The ticks behind `!in_trip` are skipped while this process is in its trip window (pkp_coop_entry.cpp): its
 // save block is reset and reloaded then, so they would apply into it or send from it. They are every part link::full_send asks for
 // its whole state (story, requests, recipes, events, discovery, unlocks, tutorials, hints, money, stock, shop rows, records, levels,
-// story flags, skits, friendship) and quests, outcomes, catchup, digest, feed, newcomer, deposit. The others run always: control
+// story flags, skits, friendship) and quests, outcomes, catchup, digest, fields, feed, newcomer, deposit. The others run always: control
 // that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
 // builddone (its notice waits for its own safe moment, travel::moving and walk_block, and its repair must see every area_settled
 // edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
@@ -701,6 +710,7 @@ void game_frame(::Ctx* c) {
     coop::gate::tick(s.in_game.load(std::memory_order_relaxed));
     coop::trace::tick(s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::fields::tick();
     if (!in_trip) coop::records::tick(s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::levels::tick();
     if (!in_trip) coop::storyflags::tick();
@@ -760,6 +770,7 @@ void remove() {   // the registry has removed the hooks
     coop::gate::reset();
     coop::trace::reset();
     coop::digest::reset();
+    coop::fields::reset();
     coop::wirelog::reset();
     coop::held::reset();
     coop::linkqueue::reset();

@@ -6,6 +6,7 @@
 
 ### Changed
 - Co-op: nothing shared is applied while an area loads, and after every area move each teammate asks the host for the group's state
+- Co-op: the dex, habitats, recipes, unlocks, played scenes and tips are checked against the host every 30 s and after every area move, and what is missing on either side is filled in; the rest of the shared save is compared and logged
 
 ### Fixed
 - Fixed the story stopping in co-op when a teammate (not the host) finished a building whose completion the story waits for: the host's game now hears about every teammate's finished building, and a save stuck there already moves on at the next area entry

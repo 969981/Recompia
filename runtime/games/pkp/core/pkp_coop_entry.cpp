@@ -156,6 +156,7 @@ void finish_answers(double dt) {
         if (!ok) r.refused("EntryDone could not be sent to n%d", a.node);
         else if (due.empty()) r.out("answered after %.1f s, %d parts", a.waited, sent);
         else r.out("answered after %.0f s, %d of %d parts sent", a.waited, sent, a.parts).note("still due: %s", due.c_str()).warn();
+        if (ok) fields::on_entry_done();   // the field audit's round follows the whole state
         s.answering.erase(s.answering.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }

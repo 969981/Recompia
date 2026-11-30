@@ -162,6 +162,7 @@ const char* type_name(uint32_t type) {
     case wire::Type::StageTable: return "StageTable";
     case wire::Type::EntryPull: return "EntryPull";
     case wire::Type::EntryDone: return "EntryDone";
+    case wire::Type::FieldDigest: return "FieldDigest";
     }
     return "?";
 }

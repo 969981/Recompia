@@ -60,8 +60,12 @@ struct CoopLaunch {
 // the group's state from the authority after each of its own area entries (EntryPull / EntryDone, wire version 4) instead of the
 // authority pushing it at the member's join; a build without it would neither ask nor answer, so a member would never get the
 // group's state.
+// 14: audit and repair (pkp_coop_digest.cpp, pkp_coop_fields.cpp; wire version 5): a member and the authority repair each other's
+// union domains (dex, habitats, recipes, unlocks, played scenes, tips; a member takes the host's visited areas) from the digests'
+// compares, the StateReport carries every difference, and the authority audits the shared save fields (FieldDigest); a build
+// without it would neither repair nor read the new StateReport, so the two would keep different knowledge for good.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 13";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 14";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

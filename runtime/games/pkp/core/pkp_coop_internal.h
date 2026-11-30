@@ -704,7 +704,8 @@ bool abilities(Entries& out);      // pkp_coop_story.cpp: ability id -> 1
 bool dex(Entries& out);            // pkp_coop_discovery.cpp: dex number -> entry bits
 bool habitats(Entries& out);       // pkp_coop_discovery.cpp: habitat id -> bits
 bool recipes(Entries& out);        // pkp_coop_recipes.cpp: recipe id -> 1
-bool unlocks(Entries& out);        // pkp_coop_unlocks.cpp: (list << 16) | entry id -> 1
+bool unlocks(Entries& out);        // pkp_coop_unlocks.cpp: (list << 16) | entry id -> 1, the lists any member shares
+bool areas(Entries& out);          // pkp_coop_unlocks.cpp: (list << 16) | stage -> 1, the visited areas (the authority's alone)
 bool scenes(Entries& out);         // pkp_coop_events.cpp: played scene id -> 1
 bool area_levels(Entries& out);    // pkp_coop_digest.cpp: stage -> the level the game reads here
 bool gates(Entries& out);          // pkp_coop_digest.cpp: gate id -> the byte the gate getter reads here (non-zero)
@@ -712,15 +713,63 @@ bool trainer_level(Entries& out);  // pkp_coop_digest.cpp: 0 -> m_trainerLevel
 bool open_areas(Entries& out);     // pkp_coop_records.cpp: area 1..31 -> the open byte the area gate reads here (non-zero)
 bool story_flags(Entries& out);    // pkp_coop_digest.cpp: flag 1..20 -> 1 (m_storyCtrlFlag)
 bool homes(Entries& out);          // pkp_coop_digest.cpp: character index -> (kind << 8) | stage of its home, as read here
-// The authority sends its digest every few seconds; a member compares (once a frame, in a session).
+bool tutorials(Entries& out);      // pkp_coop_tutorials.cpp: tip id -> 1 (m_tutorialHistory bit 0)
+// The authority sends its digest every few seconds; a member compares, and a union domain that differs is repaired both ways
+// through its part's own queue (once a frame, in a session, outside the trip window).
 void tick(::Ctx* c, bool in_game);
 void on_digest_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_full_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_report_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+// The area entry's two sites (pkp_coop.cpp, right after the entry part's handler of the same site): the trip filing 0xbcde0 takes
+// the union domains' bits once more (the keep), the stage play start 0xb4240 queues again what the load lost of them.
+void on_trip_filed();
+void on_area_entry();
+// A domain's name for another part's log line ("none" for 0 or an unknown id), and how it is kept equal: "union" (repaired both
+// ways), "from host" (a member takes the authority's), "watch" (logged only).
+const char* describe(uint8_t id);
+const char* mode_of(uint8_t id);
+// A member: the last digest of this host domain differed only by this member's own extra entries (not a difference to report).
+bool own_extras(uint8_t id);
+
 void on_session_change();
 void reset();
+// FNV-1a 32 over n bytes from h (kFnvBasis to start): the digests' and the field audit's one hash.
+constexpr uint32_t kFnvBasis = 2166136261u;
+uint32_t fnv(uint32_t h, const uint8_t* p, size_t n);
 }  // namespace digest
+
+// ---- the union domains' repairs (each next to its part's digest reader): another member's (or, after a load, this process's own
+// kept) entries are fed to the part's own queue with their origin, exactly as its message handler does; the part sets them through
+// its own apply path. Each returns how many entries it queued (one already set here or already queued counts nothing). An entry
+// whose origin is this process (the keep) is set quietly, with no player line naming who shared it. ----
+namespace discovery {
+size_t repair_dex(const digest::Entries& theirs, int origin);        // dex number -> bits (0..0xf)
+size_t repair_habitats(const digest::Entries& theirs, int origin);   // habitat id -> bits (0..3)
+}  // namespace discovery
+namespace recipes {
+size_t repair(const digest::Entries& theirs, int origin);   // recipe id -> 1
+}  // namespace recipes
+namespace unlocks {
+size_t repair(const digest::Entries& theirs, int origin);   // (list << 16) | entry id -> 1; a list taken from the authority alone stays so
+}  // namespace unlocks
+namespace events {
+size_t repair_scenes(const digest::Entries& theirs, int origin);   // played scene id -> 1
+}  // namespace events
+namespace tutorials {
+size_t repair(const digest::Entries& theirs, int origin);   // tip id -> 1
+}  // namespace tutorials
+
+// ---- the field audit (pkp_coop_fields.cpp): every shared save field of the field table, compared and logged, never written ----
+namespace fields {
+// The authority hashes the fields' rows (a budget a frame) and sends them; a member compares (once a frame, outside the trip window).
+void tick();
+// The authority sent EntryDone to a member (pkp_coop_entry.cpp): a whole round goes out once the one under way is done.
+void on_entry_done();
+void on_digest_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the authority's row hashes
+void on_session_change();
+void reset();
+}  // namespace fields
 
 // ---- the ability check (pkp_coop_story.cpp) ----
 namespace story {
