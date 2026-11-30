@@ -24,6 +24,8 @@
 - Android: the screen now switches to a refresh rate that fits the frame limit (a 24 fps limit runs a 120 Hz screen at 120 Hz, a 30 fps limit lets it rest at 60 Hz), so every limit is shown with even frame times; the frame-limit lists in Settings and in the game's Display tab show only the limits your screen shows evenly (a saved limit outside them stays and is marked uneven); phones with an adaptive refresh rate (Android 16 and later) list any limit from 20 to 60 in steps of 5
 
 ### Fixed
+- Fixed Drifloon sending co-op players into the fog and back when asked for a Dream Island in a story area: the trip is now refused there with a notice
+- Fixed the save editor's unclear "cannot hold" error on Write to Game for a save opened from a folder: it now says that only the singleplayer save can be written
 - Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it, also on saves where its first chance was missed
 - Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
 - Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op
@@ -34,6 +36,8 @@
 - Co-op: older saves stuck in the story are repaired when the host loads them: the second area's building kit is offered when a teammate bought the den kit, the character who walks between the towns is back where the story needs him, and a walk he never finished is started again
 
 ### Known issues
+- Co-op: Dream Islands can't be visited from a story area yet
+- The save editor can't edit co-op saves yet
 - Co-op: the "too busy" text and the HUD flicker should be much rarer, but can still show
 - Co-op: a building kit lost before this version is not given back
 - Co-op: one rarer escort walk between the towns is not repaired yet on older saves
