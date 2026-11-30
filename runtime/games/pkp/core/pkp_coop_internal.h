@@ -77,6 +77,8 @@
 //                         chains of saves that lost it repaired
 //   pkp_coop_entry.cpp    the area entry: the trip window (nothing applied while an area loads) and a member's pull of the group's
 //                         state after each of its own area entries
+//   pkp_coop_intents.cpp  a member's actions only the authority may make happen (talks, scene ends, presses, feeds, first talks,
+//                         quest asks, request outcomes): one acknowledged queue, applied on the authority and retired by rule
 // The parts run on the game thread (the game's own code at a hook site, or the game-frame tick) unless a comment says otherwise. Each
 // part keeps its own state; pkp_coop.cpp resets them all when the feature is removed.
 #pragma once
@@ -105,6 +107,8 @@ const uint8_t* member_key_bytes();
 
 // The game state's Link Play session bits (layout::kSession*); 0 with no game state or no session.
 uint8_t session_bits();
+// The game state's stage byte (GM + layout::kStateStage); 0 with no game state.
+uint8_t stage_here();
 // The local player's character (the player manager's first slot); 0 while there is none.
 uint64_t local_player();
 
@@ -178,6 +182,62 @@ void on_done_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // 
 void reset();
 }  // namespace entry
 
+namespace intents {
+// A member's action that only the authority's world and story may make happen (pkp_coop_intents.cpp). The kinds, and what a and b
+// carry (wire::Type::Intent):
+enum class Kind : uint8_t {
+    Talked = 1,     // the "talked to" notice 0x1355ec: a = the creature's data id (1..0x3ff)
+    Ended = 2,      // an "event ended" notice (0x1356b8 / 0x135720 / 0x135788): a = the ended value, b = the notifier (0..2)
+    Used = 3,       // an "object used" notice (0x135d80 / 0x135cf4): a = the object kind, b = its use category | the mode << 12
+    Fed = 4,        // a field feed (0x333be0, then the notice 0x136548): a = the data id, b = the item | 0x8000 the feed's flag
+    Newcomer = 5,   // a first talk's befriend 0x3b9674: a = the creature's actor handle | its chara << 16
+    QuestAsk = 6,   // a quest flag set 0x5d8774 the member's player made: a = the quest id, b = the member's state of it (1..3)
+    Outcome = 7,    // a unique request's world part (0x618304): a = the request id (1..200)
+};
+struct Intent {
+    uint32_t seq = 0;       // the origin's own count (from 1)
+    uint8_t origin = 0;     // the member's node
+    Kind kind = Kind::Talked;
+    uint8_t stage = 0;      // the origin's stage when it happened
+    uint32_t a = 0, b = 0;
+    bool taken = false;     // Ended / Used: a record on the origin's process took the notice there (pkp_coop_behalf.cpp)
+};
+// What an owner's apply made of an intent on the authority.
+enum class Verdict : uint8_t {
+    Wait,       // not now (no scheduler, not listed yet, the creature's world part cannot run): tried again
+    Applied,    // done here (rule 1: retired)
+    Posted,     // a notice was posted here; records says how many records it queued (0: rule 2 decides)
+    NoTarget,   // a notice's, feed's or first talk's creature is not here (rule 4: retired 30 s after the authority's area entry)
+    Done,       // nothing to do here (made before, or another way): retired
+    Refused,    // not one this authority makes (the quest is past that state here): retired
+};
+struct Result {
+    Verdict verdict = Verdict::Wait;
+    uint32_t records = 0;
+    const char* why = "";
+};
+// A member in the session, from a hook site: one intent queued for the authority, sent in order by tick(). Its sequence (0: this
+// process is not a member in the session). An equal one not sent yet is that one (QuestAsk: an equal one not retired yet).
+uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b = 0);
+// A member: a record here took the notice of intent seq (pkp_coop_feed.cpp, inside the notifier's call, before it is sent).
+void set_taken(uint32_t seq);
+// The authority: a waiting intent of this kind for a is made another way (its own player's run): retired as done.
+void retire_matching(Kind kind, uint32_t a, const char* why);
+// The authority (pkp_coop.cpp's dispatch): a quest state was written (entry 0x5d865c), the stage play start 0xb4240. A posted intent
+// no record took is posted again after each.
+void on_quest_step();
+void on_area_entry();
+// The messages (pkp_coop_link.cpp).
+void on_intent_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // the authority: a member's intent
+void on_ack_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // a member: the authority queued or retired one
+// This process joined or left a session (both queues start over); another member joined or left (pkp_coop_link.cpp on_member).
+void on_session_change();
+void on_member_change(int node, bool joined);
+// A member sends its intents; the authority applies and retires its queue (once a frame, a held tick: never in the trip window).
+void tick(::Ctx* c, bool in_game);
+void reset();
+}  // namespace intents
+
 namespace story {
 // The hook sites (pkp_coop.cpp): each returns what the site's hook returns.
 int on_mask_start(::Ctx* c);     // midhook 0xb0f74: the mask builder's arguments
@@ -220,10 +280,10 @@ void set_flag(::Ctx* c, uint64_t s, uint32_t id);
 // This process is a member in the session (the visit role, the game's visitor bits, the channel up and not the authority): it
 // moves no quest by itself and shares no quest state.
 bool member_rules();
-// The message (pkp_coop_link.cpp): a member's ask, applied on the authority.
-void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// Sends a member's asks; the authority retries the ones waiting for their quest to be listed (once a frame, after the story).
-void tick(::Ctx* c);
+// The authority, a member's ask (intents::Kind::QuestAsk; pkp_coop_intents.cpp): valid, and its apply (the flag set once the quest
+// is in its state's list here; it waits while the authority is behind that state, and is refused once it is past it).
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void on_session_change();
 void reset();
 }  // namespace quests
@@ -271,10 +331,12 @@ namespace outcomes {
 // The hook sites (pkp_coop.cpp), in the completion step 0x618304.
 int on_goal_count(::Ctx* c);   // midhook 0x61858c: decides the run's town goal (+1) and friendship; x0 = 0 skips the goal
 int on_friendship(::Ctx* c);   // entry 0x619410: the step's friendship, skipped as decided
-// The message (pkp_coop_link.cpp): a member finished a request; the authority applies its world part once.
-void on_outcome_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// A member sends its finished ids; the authority runs a waiting world part at a safe moment (once a frame, after the requests).
-void tick(::Ctx* c, bool in_game);
+// The authority, a member's finished request (intents::Kind::Outcome; pkp_coop_intents.cpp): valid; its receipt (the request is
+// closed for the group, and whether a world part is still to run: Wait, or Done; waiting: one for the id waited already); its apply
+// (the world part in this world, at a safe moment, once the creature is bound and loaded here).
+bool valid_intent(const intents::Intent& it);
+intents::Result receive_intent(const intents::Intent& it, bool waiting);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void reset();
 }  // namespace outcomes
 
@@ -924,12 +986,14 @@ int on_fed(::Ctx* c);
 // member in the session the notice is queued for the authority. The game's own code runs everywhere (returns 0).
 int on_notice(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x1350c0, a record put into the scheduler's run queue. On a member, called from the notifier
-// of a notice just queued for the authority: that event is marked as taken by a record here. Returns 0.
+// of a notice just queued for the authority: that intent is marked as taken by a record here. On the authority, while the feed
+// posts an intent's notice: the record is counted (what "a record ran" means for the intent). Returns 0.
 int on_record_queued(::Ctx* c);
-// The message (pkp_coop_link.cpp): a member's creature event, posted on the authority at a safe moment.
-void on_event_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// Sends a member's events and posts the authority's received ones (once a frame, after the channel's handlers).
-void tick(::Ctx* c, bool in_game);
+// The authority, a member's creature intent (intents::Kind Talked, Ended, Used, Fed; pkp_coop_intents.cpp): valid, and its apply
+// (the game's own notice, and for a feed the eat, for the authority's copy of the character; again: a notice posted before, posted
+// once more, never the eat).
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void reset();
 }  // namespace feed
 // ---- the authority's run of a record for a member whose own copy ran (pkp_coop_behalf.cpp) ----
@@ -983,10 +1047,10 @@ namespace newcomer {
 // The hook site (pkp_coop.cpp): midhook 0x48235c, the talk end step's `bl 0x3b9674` (the befriend). On a member in the session, a
 // creature with no parents yet is queued for the authority; the game's own call runs on (returns 0).
 int on_befriend(::Ctx* c);
-// The message (pkp_coop_link.cpp): a member's new creature, befriended on the authority at a safe moment.
-void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// Sends a member's new creatures; the authority makes the waiting ones (once a frame, after the channel's handlers).
-void tick(::Ctx* c, bool in_game);
+// The authority, a member's new creature (intents::Kind::Newcomer; pkp_coop_intents.cpp): valid, and its apply (the host's own
+// befriend for it, once).
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void reset();
 }  // namespace newcomer
 // ---- the session's doors in the menus (pkp_coop_doors.cpp) ----

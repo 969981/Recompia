@@ -135,11 +135,6 @@ bool played(uint32_t scene) {
     return !root || !guest::ok(at, 1) || (guest::rd<uint8_t>(at) & (1u << (scene & 7)));
 }
 
-uint8_t stage() {
-    const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
-    return game && guest::ok(game + layout::kStateStage, 1) ? guest::rd<uint8_t>(game + layout::kStateStage) : 0;
-}
-
 uint8_t quest_state(uint32_t id) {
     const uint64_t root = save_root();
     const uint64_t at = root + layout::quest_word(id);
@@ -272,7 +267,7 @@ void remember(::Ctx* c, uint32_t scene, const char* why) {
         if (p.scene == scene) return;
     if (s.pending.size() >= kMax) return;
     const double now = qpc::seconds();
-    s.pending.push_back(Pending{scene, scene_event(c, scene), stage(), now, now + kFirst, 0, 0.0, 0.0, 0});
+    s.pending.push_back(Pending{scene, scene_event(c, scene), stage_here(), now, now + kFirst, 0, 0.0, 0.0, 0});
     uint32_t phase = 0, kind = 0;
     const bool refused = stage_request(&phase, &kind);
     NXLOG_I(kTag,
@@ -381,7 +376,7 @@ void tick(::Ctx* c, bool in_game) {
         return;
     }
     const double now = qpc::seconds();
-    const uint8_t here = stage();
+    const uint8_t here = stage_here();
     const uint16_t running = current_event(c);
     for (size_t i = 0; i < s.pending.size();) {
         const Pending& p = s.pending[i];

@@ -320,6 +320,17 @@ constexpr uint64_t kContentsScheduler = 0xd8;
 constexpr uint64_t kContentsLists = 0x786b8, kContentsListSize = 0x4208;   // SC +: 39 trigger lists; 0..2 the polled ones
 constexpr uint64_t kContentsPolled = kContentsLists;   // SC +: the first polled records' list (trigger mask 0, script ids < 6000)
 constexpr uint64_t kBuildListDone = kContentsLists + 24 * kContentsListSize;   // = 0xdb778: list 24, the one 0x136308 posts kind 23 on
+// The lists the member's notices evaluate (a notice evaluates its own list only, 14.3.1), with the condition leaf each one's
+// records test (RE-Q5-Q11-Q14-scheduler.md, the leaves): talked to 0x1355ec, the three "event ended" notifiers, "object used" 0x135cf4 / 0x135d80.
+constexpr uint64_t kContentsTalkedList = kContentsLists + 4 * kContentsListSize;    // = 0x88ed8
+constexpr uint64_t kContentsEndedList = kContentsLists + 5 * kContentsListSize;     // = 0x8d0e0
+constexpr uint64_t kContentsUsedModeList = kContentsLists + 14 * kContentsListSize; // = 0xb2328
+constexpr uint64_t kContentsUsedList = kContentsLists + 15 * kContentsListSize;     // = 0xb6530
+// Leaves: [kind, negate, args...]: 0x3f2 u16 +8 the data id; 0x3fc u16 +8 the scene; 0x406 u16 +8 the id; 0x51e u16 +8 the object,
+// u16 +12 the use; 0x514 the same and u32 +16 the mode (1: any).
+constexpr uint32_t kCondTalked = 0x3f2, kCondSceneEnded = 0x3fc, kCondIdEnded = 0x406, kCondUsed = 0x51e, kCondUsedMode = 0x514;
+static_assert(kContentsTalkedList == 0x88ed8 && kContentsEndedList == 0x8d0e0 && kContentsUsedModeList == 0xb2328 &&
+              kContentsUsedList == 0xb6530, "the notices' lists");
 // A trigger list: +0x10 its first node, u32 +0x24 its record count; a node: +0 the record, +0x10 the next node; a record: u32 +0
 // its content entry index, u32 +4 its record id; entry i < 0x2d at SC + 0x180 + i * 0x25c8: u16 +4 its content id, u32 +8 its
 // status (alive below 3).
@@ -327,6 +338,19 @@ constexpr uint64_t kContentsListFirst = 0x10, kContentsListCount = 0x24, kConten
 constexpr uint64_t kContentsRecEntry = 0, kContentsRecId = 4;
 constexpr uint64_t kContentsEntries = 0x180, kContentsEntrySize = 0x25c8, kContentsEntryId = 4, kContentsEntryStatus = 8;
 constexpr uint32_t kContentsEntryCount = 0x2d, kContentsEntryAlive = 3;
+// A record's state (RE-Q5-Q11-Q14-scheduler.md 14.1): u8 +0xc (bits 0..1: disabled), u32 +0x10 its mode (1: edge), u16 +0x2c (bit 0
+// an edge record is done, bit 1 queued to run), u64 +0x38 its condition words ([kind, negate, args...]; 0x1869e AND / 0x1869f OR
+// nodes have u32 +0xc their body's size in words, children from +0x10).
+constexpr uint64_t kContentsRecOff = 0xc, kContentsRecMode = 0x10, kContentsRecState = 0x2c, kContentsRecCond = 0x38;
+constexpr uint32_t kContentsCondAnd = 0x1869e, kContentsCondOr = 0x1869f;
+// The active entries the tick 0xb50a0 walks: u32 SC + 0 their count, then u64 pointers at SC + 8 + i * 8 (its free pass reads
+// entry 0's at SC + 0x170); an entry whose status is below kContentsEntryLoaded is still loading (the tick returns there).
+constexpr uint64_t kContentsActive = 0, kContentsActiveList = 8, kContentsActiveFirst = 0x170;
+constexpr uint32_t kContentsEntryLoaded = 2;
+// The gate 0x1353a0 and the tick open with (RE-Q5-Q11-Q14-scheduler.md 5.1): GM + kStateStoryOn bit 0 set, kContentsHold() bit 0
+// clear, kContentsPlayerHold(GM) bit 0 clear. Closed, the notifier returns 0 and queues nothing (the notice is lost).
+constexpr uint64_t kStateStoryOn = 0x8c;
+constexpr uint64_t kContentsHold = 0x538750, kContentsPlayerHold = 0xb530c;
 // ---- the session's doors and the start (pkp_coop_doors.cpp, pkp_coop_title.cpp) ----
 // The PC's Link Play screen: u32 +kLinkMenuState its state; kLinkMenuEnter(screen, state) enters one (it calls the entry 0xf282a8).
 constexpr uint64_t kLinkMenuEnter = 0xf266d0, kLinkMenuState = 0xa4;
