@@ -75,7 +75,7 @@ private:
     // its next frame finds it again as a new member.
     void forget_peer(int node, const char* why);
     // After losing a member while this process stays in the session (#827): a new connection id for this process. The member that
-    // dropped us refuses our old id, and we refuse its old one; under the new id the two meet again on the next HELLO. Every other
+    // dropped us refuses our old id, and we forget it (a BYE to our id: on_frame); under the new id the two meet again on the next HELLO. Every other
     // member sees the new id as a new connection and starts its stream to us afresh, so ours to each of them starts afresh too.
     void renew_conn(int64_t now);
     bool tick(int64_t now);   // timers, queued messages, acknowledgements; true while a stream has work

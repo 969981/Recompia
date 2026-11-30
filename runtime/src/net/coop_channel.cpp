@@ -155,7 +155,8 @@ void CoopChannel::run() {
     if (port_) {
         const int64_t now = now_ms();
         send_frame((my_ip_ & 0xFFFFFF00u) | 0xFFu, kBye, 0, nullptr, 0, now);
-        for (auto& [node, pe] : peers_) send_frame(ip_of(node), kBye, pe.conn, nullptr, 0, now);
+        // to 0, as the subnet-wide one: a closing BYE is a leave, never "it dropped us" (on_frame)
+        for (auto& [node, pe] : peers_) send_frame(ip_of(node), kBye, 0, nullptr, 0, now);
         NXLOG_I("net", "coop channel: closed");
         port_.reset();
     }
@@ -281,10 +282,15 @@ void CoopChannel::on_frame(uint32_t src, const uint8_t* p, size_t n, int64_t now
     }
     auto it = peers_.find(node);
     if (h.kind == kBye) {
-        if (it != peers_.end() && it->second.conn == h.conn) {
+        if (it == peers_.end() || it->second.conn != h.conn) return;
+        if (h.peer_conn == 0) {   // it closed its channel (the subnet-wide BYE): it left, and its old id stays refused
             drop_peer(node, "left (goodbye)", false, now);
-            renew_conn(now);   // it may still be in the session (it timed us out): meet again under a new id
-        }
+        } else if (h.peer_conn == my_conn_) {
+            // it dropped us and is still in the session: forget it without refusing its id (it keeps that id and meets our new one;
+            // a refusal answered its next frame with a BYE that made it do the same, coop_channel.h Failure)
+            forget_peer(node, "left (goodbye)");
+            renew_conn(now);
+        }   // else a BYE to an id we no longer use: old, nothing to do
         return;
     }
     if (it != peers_.end() && it->second.conn != h.conn) {
@@ -354,8 +360,14 @@ bool CoopChannel::tick(int64_t now) {
         if (now - pe.last_rx_ms > coop_channel::kPeerTimeoutMs) dead.push_back(node);
         else if (pe.joined && now - pe.last_tx_ms >= kKeepaliveMs) send_hello(node, pe, now);
     }
-    for (const int node : dead) drop_peer(node, "timed out", true, now);
-    if (!dead.empty()) renew_conn(now);   // the session lives on: a member that comes back meets a new id, not a refused one
+    bool lost_member = false;
+    for (const int node : dead) {
+        lost_member |= peers_.at(node).joined;
+        drop_peer(node, "timed out", true, now);
+    }
+    // the session lives on: a member that comes back meets a new id, not a refused one. An address that never joined (a straggler
+    // of a member that left) costs the others nothing.
+    if (lost_member) renew_conn(now);
 
     std::deque<Pending> fresh;
     {
