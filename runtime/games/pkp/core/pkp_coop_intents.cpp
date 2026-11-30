@@ -86,7 +86,6 @@ constexpr double kSettle = 1.0;      // the authority: rule 2's second look come
 constexpr double kNoTarget = 30.0;   // the authority: a creature not here this long after its area entry ends the intent (rule 4)
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
 constexpr size_t kSeenMax = 1024;    // the authority: retired sequences remembered, to answer a resend
-constexpr uint64_t kCondMax = 4096;  // bytes of one condition scanned
 
 constexpr refuse::Reason kNotMember{"intents.not_member", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kJoinEnded{"intents.join_ended", journal::Area::Sync, 0.0};
@@ -244,26 +243,20 @@ Leaf leaf_of(const Intent& it) {
     return l;
 }
 
-// The condition words at cond have the leaf with its arguments (not negated). Over-matching keeps an intent longer, never less.
+// The condition words at cond have the leaf with its arguments (not negated). Over-matching keeps an intent longer, never less;
+// words that cannot be read count as waiting.
 bool cond_has(uint64_t cond, const Leaf& l) {
-    if (!guest::ok(cond, 16)) return true;   // not readable: counted as waiting
-    const uint32_t top = guest::rd<uint32_t>(cond);
-    uint64_t size = 20;   // the largest leaf (layout::kCondUsedMode)
-    if (top == layout::kContentsCondAnd || top == layout::kContentsCondOr) size = 16 + 4ull * guest::rd<uint32_t>(cond + 12);
-    size = std::min(size, kCondMax);
-    if (!guest::ok(cond, size)) return true;
-    for (uint64_t at = 0; at + 12 <= size; at += 4) {
-        if (guest::rd<uint32_t>(cond + at) != l.kind || guest::rd<uint32_t>(cond + at + 4) != 0) continue;
-        if (guest::rd<uint16_t>(cond + at + 8) != l.arg8) continue;
-        if (l.has12 && (at + 16 > size || guest::rd<uint16_t>(cond + at + 12) != l.arg12)) continue;
-        if (l.has16) {
-            if (at + 20 > size) continue;
-            const uint32_t mode = guest::rd<uint32_t>(cond + at + 16);
-            if (mode != 1 && mode != l.arg16) continue;
-        }
-        return true;
-    }
-    return false;
+    constexpr uint64_t kLargestLeaf = 20;   // layout::kCondUsedMode
+    return contentslists::each_leaf(cond, l.kind, kLargestLeaf, [&l](uint64_t leaf, uint64_t left) {
+               if (guest::rd<uint16_t>(leaf + 8) != l.arg8) return false;
+               if (l.has12 && (left < 16 || guest::rd<uint16_t>(leaf + 12) != l.arg12)) return false;
+               if (l.has16) {
+                   if (left < 20) return false;
+                   const uint32_t mode = guest::rd<uint32_t>(leaf + 16);
+                   if (mode != 1 && mode != l.arg16) return false;
+               }
+               return true;
+           }) != contentslists::Scan::None;
 }
 
 // Q14: a live record of the notice's own list waits on this intent (a snapshot: it says nothing about contents armed later).
