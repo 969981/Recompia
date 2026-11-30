@@ -3,11 +3,34 @@
   "format": 1,
   "name": "Recompia",
   "repo": "Dittobyte/Recompia",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your dump of Pokémon Pokopia for Nintendo Switch 2 with update 2.0.1a (655360), as one decrypted .nup file.",
+      "formats": [{ "type": "file", "extensions": ["nup"] }],
+      "check": { "nup_build_id": "76a489f3bd3642fa5e18bd83d32c98bacc5f7d0e" }
+    },
+    {
+      "id": "dlc1",
+      "label": "Optional: the decrypted add-on (DLC) .nsp.",
+      "role": "dlc",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["nsp"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["Recompia.exe", "Recompia.AppImage", "Recompia"],
+    "args": ["--set-up", "--dump={input:game}", "--dlc={input:dlc1}"],
+    "label": "Builds the game and its shaders from your dump",
+    "done": ["{install}/build/done.json", "{install}/shader_cache/spirv/results.tsv"],
+    "keeps_copy": true
+  },
   "start": {
     "program": ["Recompia.exe", "Recompia.AppImage", "Recompia", "PokopiaLauncher.exe", "PokopiaLauncher.AppImage", "PokopiaLauncher"]
   },
   "saves": ["{install}/save"],
   "folders": {
+    "game": [{ "path": "{install}/nup_dump" }, { "path": "{install}" }],
     "saves": [{ "path": "{install}/save" }],
     "logs": [{ "path": "{install}" }]
   },
