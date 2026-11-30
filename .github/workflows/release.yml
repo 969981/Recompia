@@ -1,13 +1,16 @@
 # The release in four columns. release creates the GitHub release (title and notes from the tag's section of CHANGELOG.md)
 # and publishes the version every other job reads; twelve build jobs then run at once — payload (the shader translator),
 # runtime (pkp_rt) and launcher (the Tauri app) for Windows, macOS, Linux x64 and Linux arm64 — each on its own runner with
-# only the toolchain it needs; four package jobs put a platform's three artifacts together; publish uploads every archive and
-# writes one SHA256SUMS.txt. Each package job makes two archives of one tree (release_names.rs in the launcher): Recompia-<v>-<token>
+# only the toolchain it needs; four package jobs put a platform's three artifacts together. The release is made as a draft and goes
+# public as soon as Windows x64 and Linux x64 are in it (publish); Linux arm64, macOS and Android are added to it as each one is built
+# (add-linux-arm64, add-macos, add-android), so a platform that fails holds up no other: re-run its failed jobs and it joins the same
+# release. Every job that adds archives writes SHA256SUMS.txt again over all of them (.github/scripts/release-sums.sh); a launcher
+# offers a release only once its own package and its checksum are there (releases.rs pick_update). Each package job makes two archives of one tree (release_names.rs in the launcher): Recompia-<v>-<token>
 # with Recompia(.exe|.AppImage) and the starter under the old name, and the old-name copy PokopiaRecomp-<v>-<old token> with the full
 # launcher under the old name, the only archive a launcher from before the rename can match (shipped for three releases after it). The two Linux architectures are separate jobs on their own runners (ubuntu-22.04 and
 # ubuntu-22.04-arm): nothing is cross-compiled, so a native arm64 package is built by the same commands as the x64 one.
 # Android is a fifth package beside them: android-toolchain (the phone's own clang, cached) and android-apk (the app, one APK),
-# published with the archives.
+# added with the archives.
 # A tag v<x.y.z> does this; a manual run without release_tag only builds (artifacts).
 # Manual runs with release_tag = v<x.y.z> publish the same way and GitHub creates the tag on the commit that was built. No test
 # or pull request checks.
@@ -124,15 +127,19 @@ jobs:
           [ "$PRERELEASE" = true ] && args+=(--prerelease)
           # A platform job that fails after this one leaves a release behind, so a re-run must not die here: update the release
           # it finds. A manual re-run builds a newer commit, and the release's source archives come from the tag, so the tag
-          # moves with it (a pushed tag never moves: that run is the release).
+          # moves with it (a pushed tag never moves: that run is the release). A new release is a draft: publish makes it public
+          # once Windows x64 and Linux x64 are in it, so players never see a release without packages. A draft made by hand first
+          # is found and kept a draft the same way.
           if gh release view "$REL_TAG" >/dev/null 2>&1; then
             echo "release $REL_TAG exists: updating its title and notes"
             if [ "$GITHUB_REF_TYPE" != tag ]; then
-              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$REL_TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+              # a draft from a manual run has no tag yet (GitHub makes it at publish, on the draft's target)
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$REL_TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 \
+                || echo "no tag $REL_TAG yet"
             fi
             gh release edit "$REL_TAG" --title "$title" --notes-file build-notes.md "${args[@]}"
           else
-            gh release create "$REL_TAG" --target "$GITHUB_SHA" --title "$title" --notes-file build-notes.md "${args[@]}"
+            gh release create "$REL_TAG" --draft --target "$GITHUB_SHA" --title "$title" --notes-file build-notes.md "${args[@]}"
           fi
 
   # The optimized build's profile tools for the Windows x64 and Linux x64 packages (tools/build/pgo/tools, pkp_build.py --optimize):
@@ -1572,32 +1579,117 @@ jobs:
           path: work/sources
           compression-level: 0
 
-  # The one place that writes into the release: it takes the archives the four package jobs produced (both names of each
-  # platform) and the sources, uploads them, and writes one SHA256SUMS.txt over all of them. A platform job that failed leaves its archive out instead of failing this one.
+  # Makes the release public as soon as the two packages most players use are built: Windows x64 (Windows and Proton) and Linux x64,
+  # with the sources. The other platforms do not wait for it, nor it for them: add-linux-arm64, add-macos and add-android put their
+  # archives into the same release when they are built. A failed platform is re-run on its own ("Re-run failed jobs") and joins the
+  # release then; a failed Windows or Linux x64 job leaves the release a draft until its re-run succeeds.
   publish:
-    needs: [windows-package, linux-package, linux-arm64-package, macos-package, android-apk, sources]
-    if: always() && !cancelled() && (github.ref_type == 'tag' || inputs.release_tag != '')
+    needs: [release, windows-package, linux-package, sources]
+    if: ${{ !cancelled() && needs.windows-package.result == 'success' && needs.linux-package.result == 'success' && needs.sources.result == 'success' && (github.ref_type == 'tag' || inputs.release_tag != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v4
         with:
-          pattern: Recompia-*
+          name: Recompia-${{ needs.release.outputs.version }}-windows-x64
           path: build/assets
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: Recompia-${{ needs.release.outputs.version }}-linux-x86_64
+          path: build/assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: Recompia-sources
+          path: build/assets
 
-      - name: Upload
+      - name: Upload and publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          cd build/assets
-          ls -la
-          rm -f SHA256SUMS.txt
-          archives=(./*.zip ./*.tar.gz ./*.tar.bz2 ./*.apk)
-          sha256sum -b "${archives[@]}" | sed -E 's#\./##' > SHA256SUMS.txt || true
-          cat SHA256SUMS.txt
-          test -s SHA256SUMS.txt || { echo "::error::no release archives were built"; exit 1; }
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${archives[@]}" SHA256SUMS.txt --clobber
+          ls -la build/assets
+          archives=(build/assets/*.zip build/assets/*.tar.gz build/assets/*.tar.bz2)
+          test ${#archives[@]} -gt 0 || { echo "::error::no release archives were built"; exit 1; }
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${archives[@]}" --clobber
+          bash .github/scripts/release-sums.sh "$TAG"
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
+
+  add-linux-arm64:
+    needs: [release, publish, linux-arm64-package]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.linux-arm64-package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: Recompia-${{ needs.release.outputs.version }}-linux-aarch64
+          path: build/assets
+      - name: Add Linux arm64
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(build/assets/*.zip build/assets/*.tar.gz build/assets/*.apk)
+          test ${#archives[@]} -gt 0 || { echo "::error::no Linux arm64 archive was built"; exit 1; }
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${archives[@]}" --clobber
+          bash .github/scripts/release-sums.sh "$TAG"
+
+  add-macos:
+    needs: [release, publish, macos-package]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.macos-package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: Recompia-${{ needs.release.outputs.version }}-macos-aarch64
+          path: build/assets
+      - name: Add macOS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(build/assets/*.zip build/assets/*.tar.gz build/assets/*.apk)
+          test ${#archives[@]} -gt 0 || { echo "::error::no macOS archive was built"; exit 1; }
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${archives[@]}" --clobber
+          bash .github/scripts/release-sums.sh "$TAG"
+
+  add-android:
+    needs: [release, publish, android-apk]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.android-apk.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: Recompia-${{ needs.release.outputs.version }}-android-arm64
+          path: build/assets
+      - name: Add Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(build/assets/*.zip build/assets/*.tar.gz build/assets/*.apk)
+          test ${#archives[@]} -gt 0 || { echo "::error::no Android archive was built"; exit 1; }
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${archives[@]}" --clobber
+          bash .github/scripts/release-sums.sh "$TAG"
