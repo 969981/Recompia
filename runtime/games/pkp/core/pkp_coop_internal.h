@@ -1506,7 +1506,8 @@ void reset();
 }  // namespace drop
 
 namespace quality {
-// Entry 0x231890, the simulation step (pkp_coop.cpp): logs a change of the game's link-quality level (never handled: returns 0).
+// Entry 0x231890, the simulation step (pkp_coop.cpp): hides the game's "connection is unstable" levels 1 and 2 and logs a change of
+// its link-quality level (never handled: returns 0).
 int on_sim_step(::Ctx* c);
 void reset();
 }  // namespace quality
