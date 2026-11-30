@@ -59,10 +59,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::StoryDigest, Path::FromAuthority, true, &story::on_digest_message},
     {wire::Type::MemberName, Path::Shared, false, &notice::on_name_message},
     {wire::Type::ReqUnique, Path::Shared, true, &requests::on_unique_message},
-    {wire::Type::ReqOutcome, Path::ToAuthority, true, &outcomes::on_outcome_message},
     {wire::Type::RecipeKnown, Path::Shared, true, &recipes::on_known_message},
     {wire::Type::WildPop, Path::ToAuthority, true, &story::on_wild_pop_message},
-    {wire::Type::QuestFlagAsk, Path::ToAuthority, true, &quests::on_ask_message},
     {wire::Type::Purchase, Path::ToAuthority, true, &purchases::on_purchase_message},
     {wire::Type::PurchaseAsk, Path::ToAuthority, true, &purchases::on_ask_message},
     {wire::Type::PurchaseLog, Path::FromAuthority, true, &purchases::on_log_message},
@@ -100,10 +98,7 @@ constexpr Route kRoutes[] = {
     // friendship
     {wire::Type::FriendAsk, Path::ToAuthority, true, &friendship::on_ask_message},
     {wire::Type::FriendState, Path::FromAuthority, true, &friendship::on_state_message},
-    {wire::Type::CreatureEvent, Path::ToAuthority, true, &feed::on_event_message},
     {wire::Type::TravelAsk, Path::ToAuthority, false, &travel::on_ask_message},
-    // a newly met creature moving in
-    {wire::Type::NewcomerAsk, Path::ToAuthority, true, &newcomer::on_ask_message},
     // a member's deposit into the story's materials drop
     {wire::Type::DepositAsk, Path::ToAuthority, true, &deposit::on_ask_message},
     {wire::Type::DepositState, Path::FromAuthority, true, &deposit::on_state_message},
@@ -130,6 +125,9 @@ constexpr Route kRoutes[] = {
     // the area entry: a member pulls the group's state after each of its own entries
     {wire::Type::EntryPull, Path::ToAuthority, false, &entry::on_pull_message},
     {wire::Type::EntryDone, Path::FromAuthority, false, &entry::on_done_message},
+    // a member's intents: held, so the authority receives, acknowledges and applies them only outside its trip window
+    {wire::Type::Intent, Path::ToAuthority, true, &intents::on_intent_message},
+    {wire::Type::IntentAck, Path::FromAuthority, true, &intents::on_ack_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped
@@ -232,6 +230,7 @@ void on_member(const ch::MemberEvent& e) {
             st().held_dropped = 0;
         }
         entry::on_session_change(e.joined, e.authority);
+        intents::on_session_change();
         story::on_session_change();
         quests::on_session_change();
         notice::on_session_change();
@@ -266,6 +265,7 @@ void on_member(const ch::MemberEvent& e) {
     } else {
         entry::on_member_left(e.node);   // a pull it left behind is not answered
     }
+    intents::on_member_change(e.node, e.joined);
     party::on_member_change(e.node, e.joined);
     follow::on_member_change(e.node, e.joined);
     NXLOG_I(kTag, "Co-op: node %d %s the session%s", e.node, e.joined ? "joined" : "left", e.authority ? " (the authority)" : "");

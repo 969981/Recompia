@@ -16,7 +16,6 @@
 //                                                            (the authority's whole story, to every member every few seconds)
 //   MemberName  +2 u8 length n, n bytes: the player's name as the game keeps it (UTF-8)
 //   ReqUnique   +2 u8 count n, then n times: u8 unique request id (1..200), u8 its state on the origin (3..5)
-//   ReqOutcome  +2 u8 unique request id (1..200)            (a member finished it here; the authority applies its world part once)
 //   RecipeKnown +2 u16 count n, then n times: u16 recipe id (1..0x5db) the origin's player knows
 //   WildPop     +2 u16 habitat id (1..500), +4 u16 creature data id (1..0x3ff), +6 s16 delay in seconds, +8 u8 1 add / 0 remove
 //                                                            (a member's event script armed or cleared a wild creature's appearance)
@@ -32,8 +31,6 @@
 //                m bytes: its conversation rows (row 0..m-1, bit 0 kept)   (whole, when either grew; a receiver takes the union)
 //   StoryLines   +2 u8 count n, then n times: u8 story line (1..0xfe), u8 the line's id, s16 its step, u16 its condition bits
 //                                                            (the lines that changed on the origin; a receiver takes the furthest)
-//   QuestFlagAsk +2 u16 quest id (1..1000), +4 u8 its state on the origin (1..3)   (a member's player made that state's next step
-//               happen: the authority sets the quest's flag when its own state is the same; pkp_coop_quests.cpp)
 //   TutorialKnown +2 u16 count n, then n times: u16 tip id (1..0x1f3) the origin has shown   (pkp_coop_tutorials.cpp)
 //   TipClosed   +2 u16 tip id (1..0x1f3): the waiting tip was closed on the origin
 //   HabitatHints +2 u16 count n, then n times: u16 creature id (1..0x3ff), u8[64] its habitat-hint bitmap on the origin   (pkp_coop_hints.cpp)
@@ -75,14 +72,6 @@
 //               pkp_coop_friendship.cpp)
 //   FriendState +2 u16 count n, then n times: u16 chara (< 0x41a), u16 friendship points (+0x2c), u16 meter (+0x2e), u8 the bytes
 //               +0x175, +0x177, +0x17a, +0x17d   (the authority's friend records that changed, or all set ones to a member that pulls)
-//   CreatureEvent +2 u8 event kind (1: talked to, 29: fed, 2: event ended, 14: object used), +3 u8 the origin's stage, +4 u16 the
-//               kind's value (kinds 1 / 29: the creature's data id, 1..0x3ff; kind 2: the ended scene / id / n; kind 14: the object
-//               kind, 1..0xfff), +6 u16 the kind's argument (kind 1: 0; kind 29: bits 0..12 the item, bit 15 the feed's flag; kind 2:
-//               the notifier's field, 0..2; kind 14: bits 0..8 the use category (1..0x1ff), bits 12..13 the mode (0: the 0x135d80
-//               notice, 1..3: the 0x135cf4 one))   (pkp_coop_feed.cpp: a member's player did it; the authority makes it again for
-//               its own creature or posts it to its contents; a kind it does not post is dropped, so a new kind changes no layout)
-//   NewcomerAsk +2 u16 the creature's actor handle, +4 u16 its chara (< 0x41a), +6 u8 the origin's stage   (a member's first talk
-//               with a creature no player had befriended; the authority makes the host's befriend for it; pkp_coop_newcomer.cpp)
 //   DepositAsk  +2 u8[16] the asker's member key, +18 u64 ask id (the same on every resend), +26 u32 the drop's cell (x | y << 16),
 //               +30 u16 its z, +32 u8 the stage the asker's drop is at, +33 u8 count n (0..3), then n times: u16 item, u8 count
 //               (a member confirmed a deposit into the story's materials drop; the authority steps the drop once when its own drop
@@ -153,6 +142,19 @@
 //               authority has every part send its whole state, then answers EntryDone; again after 10 s with no answer)
 //   EntryDone   +2 u32 the pull's epoch, +6 u8 the authority's stage, +7 u16 how many parts sent their whole state   (once they
 //               all have, or after 20 s with some still due)
+//   ---- a member's intents (pkp_coop_intents.cpp) ----
+//   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..7), +7 u8 the origin's stage, +8 u32 a, +12 u32 b,
+//               +16 u8 flags (bit 0: a record on the origin took the notice)   (a member, in order; again every 10 s until an
+//               IntentAck; the authority answers a sequence it has seen again and never applies it twice). a and b by kind:
+//               1 talked to: a the creature's data id (1..0x3ff), b 0; 2 event ended: a the ended value, b the notifier (0 scene
+//               1..0xbb7, 1 id 1..0x3e7, 2 n 1..5); 3 object used: a the object kind (1..0xfff), b bits 0..8 the use category
+//               (1..0x1ff), bits 12..13 the mode (0: the 0x135d80 notice, 1..3: the 0x135cf4 one); 4 fed: a the data id, b bits
+//               0..12 the item (1..0x11f7), bit 15 the feed's flag; 5 newcomer: a the creature's actor handle | its chara (< 0x41a)
+//               << 16, b 0; 6 quest ask: a the quest id (1..1000), b the origin's state of it (1..3); 7 outcome: a the unique
+//               request id (1..200), b 0
+//   IntentAck   +2 u32 the intent's sequence, +6 u8 verdict (1 queued; retired: 2 applied, 3 nothing waits on it, 4 replaced by a
+//               newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict 2)
+//               (the authority to the origin: once at receipt, once at retirement)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -168,8 +170,9 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 5;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
-                                  // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15
+constexpr uint8_t kVersion = 6;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+                                  // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
+                                  // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -189,7 +192,6 @@ enum class Type : uint32_t {
     StoryDigest = 8,
     MemberName = 9,
     ReqUnique = 10,
-    ReqOutcome = 11,
     RecipeKnown = 12,
     WildPop = 13,
     Purchase = 14,
@@ -201,7 +203,6 @@ enum class Type : uint32_t {
     HabitatScene = 20,
     EventHistory = 21,
     StoryLines = 22,
-    QuestFlagAsk = 24,   // with the story's types (pkp_coop_quests.cpp)
     UnlockKnown = 23,
     AbilityCleared = 25,
     AreaMusic = 26,
@@ -216,12 +217,8 @@ enum class Type : uint32_t {
     // ---- friendship (pkp_coop_friendship.cpp) ----
     FriendAsk = 40,
     FriendState = 41,
-    // the creature events (pkp_coop_feed.cpp); 37 is kept for its next kind of message
-    CreatureEvent = 36,
     // the group travel (pkp_coop_travel.cpp): u8 the member's player index in the session, u8 the stage
     TravelAsk = 42,
-    // ---- a newly met creature moving in (pkp_coop_newcomer.cpp) ----
-    NewcomerAsk = 38,
     // ---- a member's deposit into the story's materials drop (pkp_coop_deposit.cpp) ----
     DepositAsk = 44,
     DepositState = 45,
@@ -270,6 +267,9 @@ enum class Type : uint32_t {
     EntryDone = 75,
     // ---- the field audit (pkp_coop_fields.cpp) ----
     FieldDigest = 76,
+    // ---- a member's intents (pkp_coop_intents.cpp) ----
+    Intent = 77,
+    IntentAck = 78,
 };
 
 // Builds one payload: the header, then the fields in order.

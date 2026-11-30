@@ -64,8 +64,12 @@ struct CoopLaunch {
 // union domains (dex, habitats, recipes, unlocks, played scenes, tips; a member takes the host's visited areas) from the digests'
 // compares, the StateReport carries every difference, and the authority audits the shared save fields (FieldDigest); a build
 // without it would neither repair nor read the new StateReport, so the two would keep different knowledge for good.
+// 15: durable intents (pkp_coop_intents.cpp; wire version 6): a member's talks, scene ends, presses, feeds, first talks, quest asks
+// and request outcomes travel as one acknowledged queue (Intent / IntentAck) that waits for its area and is retired only by its
+// rules, instead of the four relays that dropped on a stage change or a timer; a build without it would send and read the old
+// relays, so the authority would never make a member's actions happen.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 14";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 15";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

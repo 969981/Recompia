@@ -44,9 +44,10 @@ enum class Site : uintptr_t {
     TalkKind,         // the talk handler's "is this the host" test: a member answers yes, so it gets the character's own talk (quest
                       // talks too) and not the visitor's stub
     QuestState,       // a story quest's state is set: every write comes from the quest pump's own steps, which every process runs on
-                      // the flag alone, so nothing is sent; a write from anywhere else is logged once
+                      // the flag alone, so nothing is sent; a write from anywhere else is logged once. On the authority each write is
+                      // a quest step for the intents (pkp_coop_intents.cpp): a notice no record took is posted again
     QuestFlag,        // a story quest's flag is set here: on a member in the session it does not run, and a step the member's own
-                      // player made is asked of the authority (pkp_coop_quests.cpp); elsewhere logged (pkp_coop_story.cpp)
+                      // player made is asked of the authority as an intent (pkp_coop_quests.cpp); elsewhere logged (pkp_coop_story.cpp)
     QuestEffect,      // one effect command of a completed quest: world kinds run once, on the authority (the game's replication brings
                       // them to the others); personal kinds and story flags run on every member
     TownAction,       // a story line's step action 6 (the town register and house arrival, table 0x322d658 row 6): a member's own scene
@@ -165,17 +166,18 @@ enum class Site : uintptr_t {
     ClaimVisitor,     // the PC's claim after its visitor test: a member's own claim pays it its coins (kPay's ledger keeps it to once)
     BuyCount,         // the "buy items" challenge count after its visitor test: a member's buy counts for the group
     // ---- the creature events (pkp_coop_feed.cpp) ----
-    TalkedTo,         // the contents scheduler's "talked to" notice, which skips a visitor: a member's talk is posted on the
-                      // authority, so content records waiting on that talk run for the group
-    Fed,              // the "fed" notice of a field feed (held-item command kind 9), which skips a visitor: a member's feed is made
-                      // on the authority too, so the group's creature eats it
+    TalkedTo,         // the contents scheduler's "talked to" notice, which skips a visitor: a member's talk is an intent posted on
+                      // the authority (pkp_coop_intents.cpp), so content records waiting on that talk run for the group
+    Fed,              // the "fed" notice of a field feed (held-item command kind 9), which skips a visitor: a member's feed is an
+                      // intent made on the authority too, so the group's creature eats it
     // ---- a member's talk gift (pkp_coop_friendship.cpp) ----
     FriendGift,       // the host's apply of a member's talk gift: its friendship is made on the authority outside Cloud Island too
     // ---- gimmick ownership (pkp_coop_owner.cpp) ----
     UseRefused,       // a gimmick press a story content took instead of the use: the object is given back, as when the class's
                       // event does not start
     // ---- a newly met creature moving in (pkp_coop_newcomer.cpp) ----
-    Befriend,         // the talk end step's befriend call: a member's first talk with a new creature is made on the authority
+    Befriend,         // the talk end step's befriend call: a member's first talk with a new creature is an intent made on the
+                      // authority
     // ---- a shared object a member was using when it left (pkp_coop_gimmicks.cpp) ----
     SharedLeave,      // a multi-user object's own "member left" step (MemberDelete): the character the leaver had at it is let go too
     // ---- a member's later talks with a resident (pkp_coop_talk.cpp) ----
@@ -222,11 +224,11 @@ enum class Site : uintptr_t {
     TalkSwapParent,   // script callback slot 119's parent term: a member's is the group's record of the creature, as for the host
     // ---- an event's end, an object's use on a member (pkp_coop_feed.cpp) ----
     ContentsNotice,   // the contents notifier, called by the three "event ended" notifiers and the two "object used" ones: a member's
-                      // is posted on the authority too, so content records waiting on a scene a member played or an object a member
+                      // is an intent posted on the authority too, so content records waiting on a scene a member played or an object a member
                       // used (the PC) run for the group
     // ---- a record run for a member whose own copy ran (pkp_coop_behalf.cpp), the member's mark for it (pkp_coop_feed.cpp) ----
-    RecordQueued,     // a record put into the contents scheduler's run queue: a member marks the notice it sends as taken here; the
-                      // authority remembers a record its post of such a notice queued
+    RecordQueued,     // a record put into the contents scheduler's run queue: a member marks the intent of the notice as taken here;
+                      // the authority counts the records its post of an intent queued and remembers them for the behalf runs
     RecordRun,        // a queued record's run: the record whose actions run from now
     ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member
                       // whose own copy ran (the play scene action is the PlayScene site)
@@ -467,7 +469,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
     switch (static_cast<Site>(reinterpret_cast<uintptr_t>(user))) {
         case Site::MaskStart: return coop::story::on_mask_start(c);
         case Site::MaskPattern: return coop::story::on_mask_pattern(c);
-        case Site::QuestState: return coop::story::on_quest_state(c);
+        case Site::QuestState:
+            coop::intents::on_quest_step();   // the authority posts again what no record took
+            return coop::story::on_quest_state(c);
         case Site::QuestFlag: return coop::quests::on_quest_flag(c) ? 1 : coop::story::on_quest_flag(c);
         case Site::QuestEffect: return coop::story::on_quest_effect(c);
         case Site::WildPop: return coop::story::on_wild_pop(c);
@@ -586,6 +590,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PlayStart: {
             const int r = coop::entry::on_play_start(c);
             coop::digest::on_area_entry();
+            coop::intents::on_area_entry();
             return r;
         }
         // a dropped player is waited for (pkp_coop_drop.cpp)
@@ -669,7 +674,8 @@ void frame(bool in_game, double, play::GameFrame*) {
 // and run what it held). The ticks behind `!in_trip` are skipped while this process is in its trip window (pkp_coop_entry.cpp): its
 // save block is reset and reloaded then, so they would apply into it or send from it. They are every part link::full_send asks for
 // its whole state (story, requests, recipes, events, discovery, unlocks, tutorials, hints, money, stock, shop rows, records, levels,
-// story flags, skits, friendship) and quests, outcomes, catchup, digest, fields, feed, newcomer, deposit. The others run always: control
+// story flags, skits, friendship) and catchup, digest, fields, intents (a member's intents and the authority's apply of
+// them: nothing is applied or acknowledged in the window), deposit. The others run always: control
 // that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
 // builddone (its notice waits for its own safe moment, travel::moving and walk_block, and its repair must see every area_settled
 // edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
@@ -682,10 +688,8 @@ void game_frame(::Ctx* c) {
     coop::link::tick(c);
     const bool in_trip = coop::entry::in_trip();
     if (!in_trip) coop::story::tick(c);
-    if (!in_trip) coop::quests::tick(c);
     if (!in_trip) coop::requests::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::mud::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::outcomes::tick(c, s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::recipes::tick(c, s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::events::tick(c, s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::discovery::tick(c, s.in_game.load(std::memory_order_relaxed));
@@ -719,10 +723,9 @@ void game_frame(::Ctx* c) {
     coop::party::tick();
     coop::party::bags_tick();
     if (!in_trip) coop::friendship::tick(c);
-    if (!in_trip) coop::feed::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::intents::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::builddone::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::behalf::tick();
-    if (!in_trip) coop::newcomer::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::takeout::tick(c);
     if (!in_trip) coop::deposit::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::follow::tick(c, s.in_game.load(std::memory_order_relaxed));
@@ -791,6 +794,7 @@ void remove() {   // the registry has removed the hooks
     coop::jobs::reset();
     coop::owner::reset();
     coop::newcomer::reset();
+    coop::intents::reset();
     coop::doors::reset();
     coop::title::reset();
     coop::takeout::reset();
@@ -820,6 +824,11 @@ const uint8_t* member_key_bytes() { return st().key; }
 uint8_t session_bits() {
     const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
     return guest::ok(game, layout::kStateSession + 1) ? guest::rd<uint8_t>(game + layout::kStateSession) : 0;
+}
+
+uint8_t stage_here() {
+    const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
+    return guest::ok(game, layout::kStateStage + 1) ? guest::rd<uint8_t>(game + layout::kStateStage) : 0;
 }
 
 uint64_t local_player() {
