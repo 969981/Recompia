@@ -322,8 +322,7 @@ bool shared_here() { return (session_bits() & layout::kSessionOnline) && link::i
 
 // This player is in the group's world (the host, or a member once the visitor bit is set), can walk and talks to no one.
 bool safe_now(bool in_game) {
-    const bool in_world = role() == CoopRole::Host || (session_bits() & layout::kSessionVisitor);
-    return in_world && session::can_walk(in_game) && !talk::talking();
+    return link::in_group_world() && session::can_walk(in_game) && !talk::talking();
 }
 
 // Sends (u8 id, u8 state) for every id whose state rose to 3..5 since the last read, or (all) every id at 3..5. An id is marked
@@ -365,7 +364,7 @@ void line(const std::string& text) {
 
 // The state another member's state (or a close) gives a record at `here` (the rules above).
 uint8_t target(uint32_t id, const Pending& p, uint8_t here) {
-    const bool member = role() != CoopRole::Host;
+    const bool member = !link::acting_authority();
     if (p.close || (p.there == kDone && member && listed(kStoryIds, id))) return here >= kWaiting && here < kDone ? kDone : here;
     if (p.there == kDone && member) return here;   // another member's 5 alone: the authority's word closes it
     if (listed(kEventIds, id) && p.there < kFulfilled) return here;
@@ -374,7 +373,7 @@ uint8_t target(uint32_t id, const Pending& p, uint8_t here) {
 
 // The record needs its event bit for the checker: an event id another member met, being taken on here or held at 3.
 bool needs_event_bit(uint64_t recs, uint32_t id, uint8_t there, uint8_t here, uint8_t to, bool take) {
-    const bool met = there == kFulfilled || (there == kDone && role() == CoopRole::Host);
+    const bool met = there == kFulfilled || (there == kDone && link::acting_authority());
     return listed(kEventIds, id) && met && (take || (here == kTaken && to == here)) &&
            !(guest::rd<uint8_t>(recs + id * 4 + kRecFlags) & kEventBit);
 }
@@ -423,7 +422,7 @@ void apply(::Ctx* c, uint64_t recs) {
             queue(c, mu, slot);
         }
         // Ours now: not sent back as a change. The host's close is the group's word, sent at the next read.
-        if (s.have_seen && !(p.close && role() == CoopRole::Host)) s.seen[id] = state_of(recs, id);
+        if (s.have_seen && !(p.close && link::acting_authority())) s.seen[id] = state_of(recs, id);
         NXLOG_I(kTag, "Co-op requests: request %u at state %u on node %u, %u here -> %u%s", id, p.there, p.origin, here, to,
                 event_bit ? ", its event bit set" : "");
         int& first = to == kDone ? closed : take && p.there != kDone ? taken : finished;   // only the bit: it was listed already
@@ -497,7 +496,7 @@ void on_unique_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         if (!r.ok()) return;
         if (id < 1 || id > kIdMax || there < kTaken || there > kDone || listed(kOwnIds, id)) continue;
         Pending& p = s.pending[id];
-        if (there == kDone && role() != CoopRole::Host && origin == link::authority()) {   // the group's completion
+        if (there == kDone && !link::acting_authority() && origin == link::authority()) {   // the group's completion
             p.close = true;
             p.origin = origin;
         }
@@ -508,7 +507,7 @@ void on_unique_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
 }
 
 void close(uint32_t id, uint8_t origin) {
-    if (id < 1 || id > kIdMax || listed(kOwnIds, id) || role() != CoopRole::Host || !shared_here()) return;
+    if (id < 1 || id > kIdMax || listed(kOwnIds, id) || !link::acting_authority() || !shared_here()) return;
     Pending& p = st().pending[id];
     p.close = true;
     p.there = kDone;

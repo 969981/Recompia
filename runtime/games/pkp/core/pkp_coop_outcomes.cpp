@@ -176,7 +176,7 @@ Decision decide(uint32_t id) {
                 "its friendship is the authority's, reported", id);
         return {false, true};
     }
-    if (role() != CoopRole::Host) return {};
+    if (!link::acting_authority()) return {};
     if (done(id)) {
         NXLOG_I(kTag, "Co-op outcomes: request %u finished here; the group's town goal and friendship were applied before, skipped", id);
         return {true, true};
@@ -279,7 +279,7 @@ bool valid_intent(const intents::Intent& it) { return it.a >= 1 && it.a <= kIdMa
 intents::Result receive_intent(const intents::Intent& it, bool waiting) {
     using intents::Verdict;
     const uint32_t id = it.a;
-    if (role() != CoopRole::Host || requests::own_request(id)) return {Verdict::Refused, 0, "not a shared request of this host"};
+    if (!link::acting_authority() || requests::own_request(id)) return {Verdict::Refused, 0, "not a shared request of this host"};
     const uint64_t recs = records();
     if (!recs) return {Verdict::Wait, 0, ""};   // the save is not there: the apply looks again
     requests::close(id, it.origin);   // the group's hand-in: closed for every member

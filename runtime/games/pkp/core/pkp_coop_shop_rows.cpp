@@ -19,6 +19,7 @@
 // The two unlock conditions are sent as the host answers them (its record's latch, else live), not live alone as 0x637988 does.
 // The stock (+0x548e, the own record +2) is pkp_coop_stock.cpp's.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_tables.h"
@@ -187,8 +188,7 @@ void tick_authority(::Ctx* c, bool in_game) {
 }
 
 bool member_here() {
-    constexpr uint8_t kMember = layout::kSessionOnline | layout::kSessionVisitor;
-    return link::in_session() && !link::is_authority() && (session_bits() & kMember) == kMember && stage() != layout::kStageCloudIsland;
+    return link::standing() == link::Standing::Member && stage() != layout::kStageCloudIsland;
 }
 
 void set_hint(uint64_t cm, uint16_t hint, bool met) {

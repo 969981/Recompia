@@ -352,12 +352,21 @@ size_t member_count() { return st().open ? ch::members().size() : 0; }
 
 bool is_authority() { return in_session() && ch::is_authority(); }
 
-// Read from the channel's own locked state, not State::open (a game-thread field): memberhold asks from the GmSetupSub thread. The
-// same answers as in_session() / is_authority(): the channel exists only between link's open and its reset (ch::close).
+namespace {
+// in_session() from the channel's own locked state alone, not State::open (a game-thread field): standing() and acting_authority()
+// are asked from the game's other threads too (memberhold's hooks on GmSetupSub). The same answer: the channel exists only between
+// link's open and its reset (ch::close). *authority: this process is the channel's authority.
+bool channel_in_session(bool* authority) {
+    const int me = ch::self(), node = ch::authority();
+    *authority = me != ch::kNoNode && me == node;
+    return me != ch::kNoNode && node != ch::kNoNode;
+}
+}  // namespace
+
 Standing standing() {
-    const int me = ch::self(), authority = ch::authority();
-    const bool session = me != ch::kNoNode && authority != ch::kNoNode;
-    if (session && me == authority) return Standing::Authority;
+    bool authority = false;
+    const bool session = channel_in_session(&authority);
+    if (session && authority) return Standing::Authority;
     if (!(session_bits() & layout::kSessionVisitor)) return Standing::Solo;
     return session ? Standing::Member : Standing::Joining;
 }
@@ -380,7 +389,8 @@ bool visiting() {
 // The launch role answers only while this process is Solo: the launch host's own world is the group's until its channel is up.
 bool acting_authority() {
     const Standing s = standing();
-    return s == Standing::Authority || (s == Standing::Solo && !in_session() && role() == CoopRole::Host);
+    bool authority = false;
+    return s == Standing::Authority || (s == Standing::Solo && !channel_in_session(&authority) && role() == CoopRole::Host);
 }
 
 bool in_group_world() { return acting_authority() || visiting(); }

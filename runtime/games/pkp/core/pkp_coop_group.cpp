@@ -71,6 +71,7 @@
 //                  copy is dropped when it joins or leaves a session: the next copy comes from the next pull.
 // A member never changes the record; only the authority's save does.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -211,7 +212,7 @@ void read_field(uint64_t root, const Field& f, uint8_t* out) {
     for (size_t j = 0; j < f.size; ++j) out[j] &= mask_of(f, j);
 }
 
-bool member_here() { return link::in_session() && !link::is_authority() && (session_bits() & layout::kSessionVisitor); }
+bool member_here() { return link::standing() == link::Standing::Member; }
 
 bool safe_now(bool in_game) { return session::can_walk(in_game) && !talk::talking(); }
 
@@ -570,7 +571,7 @@ bool image(std::vector<uint8_t>* out) {
 
 void on_session_change(bool joined, bool authority) {
     State& s = st();
-    const bool side = joined ? authority : role() == CoopRole::Host;
+    const bool side = joined ? authority : link::acting_authority();
     if (!(side && s.authority && s.seeded)) forget(s);   // a member's copy is the authority's; a new authority seeds its own
     s.authority = side;
     for (size_t i = 0; i < kCount; ++i) s.holds[i] = blank_hold(i);

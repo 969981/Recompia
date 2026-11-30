@@ -35,6 +35,7 @@
 // writes a j.tip line with the caller (lr), the running event, the stage and the session bits, once per kTipLogGap per caller and
 // id (the tip tick asks every frame), so the next log names the caller.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -144,7 +145,7 @@ void log_spectator(::Ctx* c, uint32_t id, uint64_t via, bool dropped) {
     if (dropped) rec.out("dropped").expect("player 1's area, no Spectator Mode in co-op");
     else rec.out("game (no co-op session)");
 }
-bool in_world() { return role() == CoopRole::Host || (session_bits() & layout::kSessionVisitor); }
+bool in_world() { return link::in_group_world(); }
 bool safe_now(bool in_game) { return in_world() && session::can_walk(in_game) && !talk::talking(); }
 
 // The ids of the history that became set since the last read (all: every set id), as one TutorialKnown.

@@ -42,6 +42,7 @@
 // otherwise a line in the message log says what was found. A bit that arrives without a scene is set kSettle seconds later through
 // the game's own setter, so a scene on its way (or the game's own registration here) wins.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -153,8 +154,7 @@ const char* scene_mismatch(uint64_t root, const HabScene& h) {
 
 bool shared_here() { return (session_bits() & layout::kSessionOnline) && link::in_session(); }
 bool safe_now(bool in_game) {
-    const bool in_world = role() == CoopRole::Host || (session_bits() & layout::kSessionVisitor);
-    return in_world && session::can_walk(in_game) && !talk::talking();
+    return link::in_group_world() && session::can_walk(in_game) && !talk::talking();
 }
 
 // The creature table's Pokedex numbers, read once: dex no. -> the first creature id with it (the setters take a creature id).

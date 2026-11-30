@@ -10,6 +10,7 @@
 // Every process shares the bits that became set (HabitatHints) and takes the union, set straight into its save at a safe moment:
 // the setters would also mark the habitat found.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -81,8 +82,7 @@ bool grew(const Bits& now, const Bits& old) {
 
 bool shared_here() { return (session_bits() & layout::kSessionOnline) && link::in_session(); }
 bool safe_now(bool in_game) {
-    const bool in_world = role() == CoopRole::Host || (session_bits() & layout::kSessionVisitor);
-    return in_world && session::can_walk(in_game) && !talk::talking();
+    return link::in_group_world() && session::can_walk(in_game) && !talk::talking();
 }
 
 bool share(uint64_t root, bool all) {

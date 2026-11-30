@@ -26,6 +26,7 @@
 //   contents changed since the last look (its player just played the talk, and the authority has not answered yet) is held for
 //   kHold seconds first, so its own step is not undone before the authority's follows.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -159,8 +160,7 @@ void send(bool in_game) {
 }
 
 bool member_safe(bool in_game) {
-    return role() == CoopRole::Visit && !link::is_authority() && link::in_session() && (session_bits() & layout::kSessionVisitor) &&
-           session::can_walk(in_game) && !talk::talking();
+    return link::standing() == link::Standing::Member && session::can_walk(in_game) && !talk::talking();
 }
 
 // A member: the authority's story talks written where this save differs.
