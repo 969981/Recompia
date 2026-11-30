@@ -66,7 +66,11 @@ bool CoopChannel::send(int node, uint32_t type, Payload data) {
         inbox_.push_back(std::move(it));
         return true;
     }
-    if (!joined_.count(node)) return false;
+    if (!joined_.count(node)) {
+        NXLOG_W("net", "coop channel: send of type %u (%zu bytes) to node %d refused: it has not joined (or left)", type, data->size(),
+                node);
+        return false;
+    }
     outbox_bytes_[node] += data->size();
     outbox_.push_back({node, type, std::move(data)});
     return true;
@@ -79,6 +83,8 @@ int CoopChannel::send_all(uint32_t type, const Payload& data) {
         outbox_bytes_[node] += data->size();
         outbox_.push_back({node, type, data});
     }
+    if (joined_.empty())
+        NXLOG_D("net", "coop channel: send of type %u (%zu bytes) to every member: nobody has joined", type, data->size());
     return static_cast<int>(joined_.size());
 }
 
@@ -398,6 +404,25 @@ bool CoopChannel::tick(int64_t now) {
                 "it: next %u, %zu kept early, %u frames beyond the window): dropped to meet again",
                 node, s.next_seq(), s.una(), s.in_flight(), s.acks_below(), s.rx_next(), s.early(), s.beyond_window());
         drop_peer(node, "dropped: its stream no longer matches ours", true, now);
+        lost_member = true;
+    }
+    // A member that keeps its keepalives coming but never acknowledges what we sent (coop_stream.h Stall): its sends held and the
+    // outbox growing for as long as it stays joined. Dropped like a silent one; every lease it held ends by "owner left".
+    std::vector<int> stalled;
+    for (auto& [node, pe] : peers_)
+        if (pe.joined && pe.stream.tx_stalled(now)) stalled.push_back(node);
+    for (const int node : stalled) {
+        const CoopStream& s = peers_.at(node).stream;
+        const size_t bytes = s.flight_bytes();
+        NXLOG_W("net",
+                "coop channel: node %d dropped: no ack progress for %lld s (%zu bytes in flight, %zu frames; seq %u, una %u, %zu bytes "
+                "queued behind them)",
+                node, static_cast<long long>(s.tx_stall_for(now) / 1000), bytes, s.in_flight(), s.next_seq(), s.una(),
+                s.queued_bytes() - bytes);
+        char why[96];
+        snprintf(why, sizeof why, "timed out: no ack progress for %d s (%zu bytes in flight)",
+                 static_cast<int>(CoopStream::kTxStallMs / 1000), bytes);
+        drop_peer(node, why, true, now);
         lost_member = true;
     }
     // the session lives on: a member that comes back meets a new id, not a refused one. An address that never joined (a straggler

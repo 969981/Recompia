@@ -46,7 +46,9 @@
 //               BYE, and its connection id is refused (answered with BYE) for the rest of the session, as is every earlier id dropped
 //               at that node, so frames of an old id never displace a newer one (0.20.1: two ids taking turns dropped and met a
 //               member ~90 times in 13 s and left it deaf to the authority). A stream whose ends no longer match (one started over,
-//               net/coop_stream.h Desync) drops the member the same way, and this process takes a new id. A process that loses a
+//               net/coop_stream.h Desync) drops the member the same way, and this process takes a new id.
+//               A member whose keepalives arrive but who acknowledges nothing we sent for kTxStallMs (15 s, net/coop_stream.h Stall,
+//               frames in flight) is dropped as timed out, with the bytes in flight logged. A process that loses a
 //               joined member while it stays in the session takes a new connection id itself and meets every member again under it: a
 //               gap longer than kPeerTimeoutMs is a leave and a join, not a split. A BYE sent to our own id (the member dropped us)
 //               makes us forget that member, not refuse it, and take a new id: the member keeps its own id and expects us back under
