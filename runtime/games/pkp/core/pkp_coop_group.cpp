@@ -211,9 +211,6 @@ void read_field(uint64_t root, const Field& f, uint8_t* out) {
     for (size_t j = 0; j < f.size; ++j) out[j] &= mask_of(f, j);
 }
 
-// The record runs on this process's own side: in a session the authority, outside one the launch's host (its world is the group's).
-bool acting_authority() { return link::in_session() ? link::is_authority() : role() == CoopRole::Host; }
-
 bool member_here() { return link::in_session() && !link::is_authority() && (session_bits() & layout::kSessionVisitor); }
 
 bool safe_now(bool in_game) { return session::can_walk(in_game) && !talk::talking(); }
@@ -458,28 +455,29 @@ void apply_at(uint64_t root, const char* at, bool authority) {
 void on_stage_data() {
     State& s = st();
     const uint64_t root = save_root();   // no character or world yet at this state: the save alone
-    if (!root || !acting_authority()) return;
+    if (!root || !link::acting_authority()) return;
     if (!s.seeded) seed(root, "stage data");
     else apply_at(root, "stage data", true);
+    repairs::on_stage_data();   // on top of the record: the next look takes what a repair wrote
     s.look_at = -1e9;   // the first look after the window takes what the load and the held messages wrote
 }
 
 void on_area_entry() {
     const uint64_t root = save_root();
-    if (root && !acting_authority() && member_here()) apply_at(root, "area entry", false);
+    if (root && !link::acting_authority() && member_here()) apply_at(root, "area entry", false);
 }
 
 void on_trip_filed() {
     // The last changes before the move: the pre-trip save may write them to disk, and the entry's apply must not take them back.
     const uint64_t root = save_root();
-    if (root && local_player() && acting_authority() && st().seeded) look(root);
+    if (root && local_player() && link::acting_authority() && st().seeded) look(root);
 }
 
 void tick(bool in_game) {
     State& s = st();
     const uint64_t root = save_root();
     if (!root || !local_player()) return;   // no save, or no player in a world (the title)
-    if (acting_authority()) {
+    if (link::acting_authority()) {
         if (!s.seeded) {
             if (session::area_settled(in_game) && safe_now(in_game)) seed(root, "first look");
             return;

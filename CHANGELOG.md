@@ -17,12 +17,14 @@
 
 ### Fixed
 - Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it instead
+- Co-op: saves stuck by earlier co-op builds are repaired by the host: a professor missing from town, an escort that never reached its spot, a den kit bought by a teammate that never unlocked the next shop kit
 - Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
 - Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op
 - Fixed "It seems like there's still more for you to do" stopping the host at an area gate while a teammate could pass: after the scene the whole group is asked about the gate, and the trainer level is now the group's
 - Fixed co-op area travel failing when a teammate had left or the group vote had only one player: the vote now reads the game's own result and leaves out players who are gone
 - Fixed add-on content (shop items, add-on areas and creatures) staying locked after the game folder moved: the launcher now finds the add-ons next to your game files again
 - Fixed the story stopping in co-op when a teammate (not the host) finished a building whose completion the story waits for: the host's game now hears about every teammate's finished building, and a save stuck there already moves on at the next area entry
+- Co-op: older saves stuck in the story are repaired when the host loads them: the second area's building kit is offered when a teammate bought the den kit, the character who walks between the towns is back where the story needs him, and a walk he never finished is started again
 
 ## 0.19.0 (build W: Wombat)
 

@@ -85,6 +85,8 @@
 //                         every process uses Cloud Island's record set for those families, kept the group's (seeded, saved, carried)
 //   pkp_coop_builddone.cpp a member's building completion made the host's "building completed" notice on the authority; the stuck
 //                         chains of saves that lost it repaired
+//   pkp_coop_repairs.cpp  old saves' stuck story states repaired on the authority: the stage flags at each area load, the area-1
+//                         kit offer, the missing walking character and its stuck walk after the stage start
 //   pkp_coop_entry.cpp    the area entry: the trip window (nothing applied while an area loads) and a member's pull of the group's
 //                         state after each of its own area entries
 //   pkp_coop_intents.cpp  a member's actions only the authority may make happen (talks, scene ends, presses, feeds, first talks,
@@ -154,6 +156,8 @@ bool in_session();
 size_t member_count();
 uint8_t self();
 bool is_authority();
+// This process's side holds the group's world: in a session the authority, outside one the launch's host.
+bool acting_authority();
 int authority();
 // A rule change of this process's player (a shared route): to the authority, which applies it and passes it on to every other member.
 bool share(wire::Type type, std::vector<uint8_t>&& payload);
@@ -497,6 +501,8 @@ void on_log_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);       
 // Sends this player's purchases, asks for missing ones and gives another's purchase here at a safe moment (once a frame).
 void tick(::Ctx* c, bool in_game);
 void on_session_change();   // this process joined or left: what it lacks is asked again
+// The authority: its log, once taken as this world's (at its first tick in a session), holds a purchase of this shop entry.
+bool logged(uint16_t entry);
 void reset();
 
 // The place class: purchases the game puts in the world next to the buyer, not in the bag (pkp_coop_purchase_world.cpp).
@@ -711,6 +717,10 @@ bool scene_played(uint32_t scene);
 uint16_t event_of(::Ctx* c, uint32_t scene);
 bool asking(uint32_t scene);
 bool playing(uint16_t event);
+// Record `record` of content `content` waits in the scheduler's list SC + `list` (layout::kContents*List, kBuildListDone), its
+// content alive (entry status below layout::kContentsEntryAlive): the record's address, else 0. A one-shot record that ran (or that
+// the run queue refused) is unlinked: 0 then, and with no scheduler.
+uint64_t listed(uint64_t list, uint16_t content, uint32_t record);
 void reset();
 }  // namespace contents
 
@@ -1302,6 +1312,16 @@ void tick(::Ctx* c, bool in_game);
 void on_session_change();   // this process joined or left: the queue dropped, the next area entry checked again
 void reset();
 }  // namespace builddone
+// ---- old saves' stuck story states, repaired on the authority (pkp_coop_repairs.cpp) ----
+namespace repairs {
+// The authority's loader state 0xc (group::on_stage_data, after the record went into the save): the byte repairs. What it writes
+// in a group record field the record's next look takes.
+void on_stage_data();
+// Once per area entry, at the first safe moment a while after the stage start: the repairs that need the world (once a frame).
+void tick(::Ctx* c, bool in_game);
+void on_session_change();   // this process joined or left: the next settled area runs the repairs again
+void reset();
+}  // namespace repairs
 // ---- a story follow on a member (pkp_coop_follow.cpp) ----
 namespace follow {
 // The hook site (pkp_coop.cpp): entry 0x2a1ed4, the contents' "follow this player" attach (command 0xdac mode 3, through 0x117b18).
