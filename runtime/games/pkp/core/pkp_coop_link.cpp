@@ -12,8 +12,10 @@
 // held route is kept, not applied (nor, on the authority, passed on); the entry runs the kept ones in arrival order (replay_held).
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
+#include "core/pkp_coop_vote.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
 
@@ -42,7 +44,7 @@ enum class Path : uint8_t {
 // Every message type, how it travels, whether it waits out the trip window, and the part that applies it, in one place.
 // hold: while this process is in its trip window (pkp_coop_entry.cpp) the message is kept and run after the area entry, in arrival
 // order. false only for the control messages that must flow during a load, whose handlers write no shared save memory: the talk
-// lock and the claims' beats, names, the travel poll, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
+// lock and the claims' beats, names, the group's vote, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
 // by the bags part's own tick) and stage mode (its own load handling: an ask is answered only outside an area load, a table is
 // taken only while the mode asks).
 struct Route {
@@ -101,7 +103,11 @@ constexpr Route kRoutes[] = {
     // friendship
     {wire::Type::FriendAsk, Path::ToAuthority, true, &friendship::on_ask_message},
     {wire::Type::FriendState, Path::FromAuthority, true, &friendship::on_state_message},
-    {wire::Type::TravelAsk, Path::ToAuthority, false, &travel::on_ask_message},
+    // the group's vote on an area change (pkp_coop_vote.cpp)
+    {wire::Type::VoteAsk, Path::ToAuthority, false, &vote::on_ask_message},
+    {wire::Type::VoteOpen, Path::FromAuthority, false, &vote::on_open_message},
+    {wire::Type::VoteAnswer, Path::ToAuthority, false, &vote::on_answer_message},
+    {wire::Type::VoteResult, Path::FromAuthority, false, &vote::on_result_message},
     // a member's deposit into the story's materials drop
     {wire::Type::DepositAsk, Path::ToAuthority, true, &deposit::on_ask_message},
     {wire::Type::DepositState, Path::FromAuthority, true, &deposit::on_state_message},
@@ -242,6 +248,7 @@ void on_member(const ch::MemberEvent& e) {
             st().held_dropped = 0;
         }
         lease::on_session_change(e.joined);   // no claim outlives its session
+        vote::on_session_change(e.joined);    // nor a vote: a held script gets its answer next tick
         refuse::on_session_change(e.joined);
         entry::on_session_change(e.joined, e.authority);
         intents::on_session_change(e.joined);
@@ -283,8 +290,8 @@ void on_member(const ch::MemberEvent& e) {
         bags::on_member_joined(e.node);
     } else {
         entry::on_member_left(e.node);   // a pull it left behind is not answered
-        travel::on_member_left(e.node);  // its vote in an open area poll counts as yes
     }
+    polls::on_member(e.node, e.joined);   // the member records; a leaver is out of an open game poll (kinds 2..5)
     intents::on_member_change(e.node, e.joined);
     sceneroute::on_member_change(st().ctx, e.node, e.joined);
     party::on_member_change(e.node, e.joined);
@@ -349,6 +356,8 @@ uint8_t self() {
 bool in_session() { return st().open && ch::authority() != ch::kNoNode && ch::self() != ch::kNoNode; }
 
 size_t member_count() { return st().open ? ch::members().size() : 0; }
+
+std::vector<int> members() { return st().open ? ch::members() : std::vector<int>{}; }
 
 bool is_authority() { return in_session() && ch::is_authority(); }
 

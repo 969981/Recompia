@@ -152,8 +152,9 @@ void reset();
 // The channel is open and this process is in its session (the authority known); this process's node (wire::kNobody outside it),
 // whether it is the authority, and the authority's node.
 bool in_session();
-// How many other members the channel has (not this process).
+// How many other members the channel has (not this process), and their nodes.
 size_t member_count();
+std::vector<int> members();
 uint8_t self();
 bool is_authority();
 // This process's side holds the group's world: in a session the authority, outside one the launch's host.
@@ -735,11 +736,15 @@ void reset();
 }  // namespace contents
 
 namespace travel {
-// The hook sites (pkp_coop.cpp). Entry 0xbda20, the area move by destination index: in a session it runs only after the group's poll
-// passed; a member's never runs (the host's move brings it). Entry 0x7b0d80, an area gate's entry (its passage): in a session it
-// runs only after the group's poll for the gate's area passed, so the poll comes before anything fades.
+// The hook sites (pkp_coop.cpp). Entry 0xbda20, the area move by destination index: in a session it runs only after the group's vote
+// (pkp_coop_vote.h) passed; a member's never runs (the host's move brings it). Entry 0x7b0d80, an area gate's entry (its passage): in
+// a session it runs only after the group's vote for the gate's area passed, so the vote comes before anything fades. Entry 0x539408,
+// a poll's start (x0 poll, w1 kind, x2 &target; StartPoll's thread): kind 1 in a group opens no game poll, the script is held for
+// the vote. Entry 0xbe5f0 on a member, StageMove's receiver: a move that would self-disconnect is held and made again from tick.
 int on_area_move(::Ctx* c);
 int on_gate_entry(::Ctx* c);
+int on_poll_start(::Ctx* c);
+int on_stage_move(::Ctx* c);
 // The gate refused by a content (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md). Entry 0x7b0420 (pkp_coop.cpp), a door's
 // interact: an area gate's press (w1 4) is remembered. A content's refusal or hint scene for that press (contents::on_play_scene,
 // right after the press) marks the gate refused; once the scene's event chain ends (entry 0x47bd00, pkp_coop.cpp), the group is asked about
@@ -747,16 +752,7 @@ int on_gate_entry(::Ctx* c);
 int on_gate_press(::Ctx* c);
 void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event);
 void on_chain_end(::Ctx* c);
-// The message (pkp_coop_link.cpp): the host opens the area poll a member asked for, in the member's name.
-void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// The hook sites (pkp_coop.cpp), every process. Entry 0x5820bc, the poll's end (w1 requester, w2 kind, x3 u8[4] yes, x4 u8[4]
-// participants): an area poll's result. Entry 0x46a788, the solo result of a poll that did not open (w0 index, w1 kind): why.
-void on_poll_end(::Ctx* c);
-void on_poll_refused(::Ctx* c);
-// Another member left (pkp_coop_link.cpp on_member): on the host, an open poll of any kind goes on without every participant that
-// has no character here (the leaver's once the game removed it).
-void on_member_left(int node);
-// Watches the game's poll: a member's area poll that passed is carried out by the host; a held move of the host's runs (once a frame).
+// The held presses and StageMoves, the host's departure after a pass (once a frame, after vote::tick).
 void tick(::Ctx* c);
 void reset();
 // The group is on its way to another area: from the moment its followers were released for an agreed move until the stage change
