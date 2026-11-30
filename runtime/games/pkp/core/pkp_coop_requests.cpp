@@ -361,7 +361,8 @@ void derive(::Ctx* c) {
     unsigned from_table = 0, from_quests = 0, rule = 0, own = 0, event = 0;
     for (uint32_t id = 1; id <= kIdMax; ++id) {
         const uint64_t rec = row_record(c, id);
-        if (rec && guest::ok(rec, kRowType + 1)) {
+        const uint64_t fallback = guest::rd<uint64_t>(base() + kDefaultRow);
+        if (rec && rec != fallback && guest::ok(rec, kRowType + 1)) {   // an id with no row of its own reads the default row: skipped
             if (guest::rd<uint8_t>(rec + kRowOwner)) { d.own[id] = true; ++own; }
             switch (guest::rd<uint8_t>(rec + kRowType)) {
                 case 7: case 8: case 9: case 0x10: case 0x1b: case 0x25: case 0x26: case 0x29: case 0x2a:
