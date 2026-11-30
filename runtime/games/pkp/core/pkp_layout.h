@@ -35,7 +35,7 @@ constexpr uint64_t kPcPending = 0x4c, kPcMenuOpen = 0x4e;
 constexpr size_t kGateHistoryBytes = 32;
 constexpr uint64_t kSaveLastGate = 0x13d3a59;         // u8 STGDAT m_lastGate (the current stage's)
 constexpr uint64_t kSaveSkitInGate = 0x7416d1;        // u8 m_playSkitInGateNum
-constexpr uint64_t kSaveTrainerLevel = 0x4a4400;      // u8 m_trainerLevel (the rank a gate asks for; own save, co-op record 10 mirrors it)
+constexpr uint64_t kSaveTrainerLevel = 0x4a4400;      // u8 m_trainerLevel (the rank a gate asks for; own save, a co-op group record field)
 constexpr uint64_t kSaveCleanCount = 0x4a4401;        // u8 the sludge cleanings counted (1..99; unique request type 0x2c reads it)
 constexpr uint64_t kSaveStoryFlags = 0x4a26c8;        // u8[4] m_storyCtrlFlag: flag n (1..20) is bit n & 7 of byte n >> 3
 constexpr size_t kStoryFlagBytes = 4;
@@ -288,6 +288,9 @@ constexpr uint64_t kSaveTownFlags = 0x4a27cc, kSaveTownTargets = 0x4a32e0;
 constexpr size_t kTownRecordBytes = 0x400;
 constexpr uint64_t kSaveStageFlags = 0x4a26cc;
 constexpr size_t kStageFlagsBytes = 0x100;
+// m_storyQuestUIState (u8 per mission row 1..200, written by 0x1188c0), the co-op group record's (pkp_coop_group.cpp).
+constexpr uint64_t kSaveMissionUi = 0x4a4100;
+constexpr size_t kMissionUiBytes = 0x100;
 constexpr uint64_t kSaveHintGroups = 0x7416bc;
 constexpr size_t kHintGroupsBytes = 0x10;
 // ---- co-op friendship (pkp_coop_friendship.cpp): a creature's 0x180-byte record, per chara (< kFriendCount), save root + ----
@@ -421,6 +424,9 @@ constexpr uint64_t kTripActKind = 4;
 // The stage play start (GM), loader state 0x13 (0x241f00, its one caller): game thread, once per stage entry on every process, after
 // the loads and the join sync and before the first contents notice and tick.
 constexpr uint64_t kPlayStart = 0xb4240;
+// Loader state 0xc's step (GM; its one caller 0x2421c8): game thread, after the CMNDAT read and the join sync, before the stage
+// start 0xb2920 (GmSetupSub, state 0xd); no character or world yet.
+constexpr uint64_t kStageData = 0xb2874;
 // Game state: u32, the entry's load kind (copied from the trip's +0x54 at 0x241968): 1 the own stage file, 2 a visitor (no STGDAT).
 constexpr uint64_t kStateLoadKind = 0x24;
 // ---- a dropped player is waited for (pkp_coop_drop.cpp; modding-docs coop-session/LEAVE-DOORS-RE.md, DISCONNECT-RE.md) ----

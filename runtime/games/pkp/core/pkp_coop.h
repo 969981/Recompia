@@ -71,8 +71,12 @@ struct CoopLaunch {
 // 16: the trainer level is the authority's on every member (story record 10, pkp_coop_records.cpp; wire version 7), and a gate a
 // content refused is asked of the group after its scene (pkp_coop_travel.cpp); a build without them would keep its own level, so
 // the same gate would answer each player differently again.
+// 17: the group record (pkp_coop_group.cpp; wire version 8): the town flags and targets, the stage flags, the mission UI
+// rows, the trainer level and the story flags are the authority's record, kept outside save memory with sequence numbers, applied
+// on every process at each area load and carried in the group-state file with the save copy; a build without it would neither
+// send nor read GroupState, so a member would keep its own copies of them.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 16";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 17";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);
