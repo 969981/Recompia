@@ -30,6 +30,15 @@
 //   of its list through 0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did (0x12b544
 //   is void), and its saved progress says done; the retry above lives in memory only (dropped at a stage change, after kGiveUp, at a
 //   quit, and missing on builds before it), so a refusal it did not outlast stays in the save.
+// An area gate refused by a content (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md): a record that waits for a gate's press
+// (its kind-14 notice, a = 461, b = the gate object) takes the press and plays a one-line scene, so the gate's go-through 0x7b0690
+// returns after 0x7659c8 and the gate entry 0x7b0d80, where co-op asks the group, never runs. The records test the presser's own
+// save: content 349 (quest 280, gate object 1015) record 6 `trainer level >= 4, story flag 8 clear` -> scene 1333 ("more to do in
+// <stage 3>"), record 2 -> 191 ("more things to do in this town"), records 1 / 5 `trainer level <= 3` -> 2033, 405; content 522
+// (quest 413, gate object 1014) record 3 `trainer level >= 4, story flag 7 clear` -> 888 ("more to do in <stage 2>"), records
+// 1 / 2 -> 2033, 405. The records are mode 1 (kept): they run on every press. A failed prerequisite never blocks the group, and the
+// group travels together: each of these scenes is told to travel (kGateRefusals), which lets it play and then asks the group about
+// the gate the player pressed that frame.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -104,6 +113,10 @@ constexpr Lost kLost[] = {
 };
 constexpr size_t kLostCount = sizeof kLost / sizeof kLost[0];
 
+// The refusal and hint scenes of the area gates' content records (the header): content 349 (gate object 1015) records 6 (1333),
+// 2 (191), 1 / 5 (2033, 405), content 522 (gate object 1014) records 3 (888), 1 / 2 (2033, 405).
+constexpr uint16_t kGateRefusals[] = {1333, 888, 191, 2033, 405};
+
 struct Pending {
     uint32_t scene;
     uint16_t event;
@@ -160,11 +173,6 @@ bool stage_request(uint32_t* phase, uint32_t* kind) {
     *phase = guest::rd<uint32_t>(game + kStageRequest);
     *kind = guest::rd<uint32_t>(game + kStageRequest + 4);
     return *phase < 5 && *kind != 0xf;
-}
-
-uint16_t current_event(::Ctx* c) {
-    const uint16_t ev = static_cast<uint16_t>(guest::call(c, base() + kCurrentEvent, 0));
-    return static_cast<uint16_t>(ev - 1) < kEventMax ? ev : 0;
 }
 
 // Slot 0's runner is past its start with this event: the start did not abort (0x47bf80 and 0x476100 end it at +0xc = 6).
@@ -358,12 +366,24 @@ void rescue(::Ctx* c, uint8_t here, double now) {
     }
 }
 
+bool gate_refusal(uint32_t scene) {
+    for (const uint16_t s : kGateRefusals)
+        if (s == scene) return true;
+    return false;
+}
+
 }  // namespace
+
+uint16_t current_event(::Ctx* c) {
+    const uint16_t ev = static_cast<uint16_t>(guest::call(c, base() + kCurrentEvent, 0));
+    return static_cast<uint16_t>(ev - 1) < kEventMax ? ev : 0;
+}
 
 int on_play_scene(::Ctx* c) {
     State& s = st();
     if (s.replaying || !link::in_session() || !c->x[0] || !guest::ok(c->x[0] + kCmdScene, 4)) return 0;
     const uint32_t scene = guest::rd<uint32_t>(c->x[0] + kCmdScene) & 0xffff;
+    if (gate_refusal(scene)) travel::on_gate_refused(c, scene, scene_event(c, scene));   // its records run on every press: played or not
     if (scene - 1 >= kSceneMax || played(scene)) return 0;   // the game's own test refuses these; a played scene is a replay
     remember(c, scene, "was queued by a content");
     return 0;   // the game's code runs: most of the time the queue takes it

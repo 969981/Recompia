@@ -395,6 +395,12 @@ midhook 0x7100652940
 #   Seamless co-op, contents scenes (pkp_coop_contents.cpp): a content record's "play scene" command 0x710012b544 (cmd; scene u16 at
 #   cmd +4), which queues the scene through 0x71002e6ce0 and does not see the queue refuse it
 entryhook 0x710012b544
+#   Seamless co-op, a gate a content refused (pkp_coop_travel.cpp): the refusal scenes above, then the group's poll; also hooks the
+#   gate press 0x71007b0420 (declared with journal travel below) and the chain end 0x710047bd00 (declared above)
+#   Seamless co-op, tips: the two tip displays; the Spectator Mode tips 0x1cb..0x1cd of bank 2324 are false in co-op
+#   (pkp_coop_tutorials.cpp); the journal logs each drop's caller (once per 30 s per caller and id)
+entryhook 0x7100a8cc30
+entryhook 0x7100a8a8b0
 #   Seamless co-op, the role answers (pkp_coop_role.cpp): one midhook per row of runtime/games/pkp/core/pkp_coop_role_table.inc, at the
 #   instruction after a `bl` to IsVisitor 0x71000376c4 or IsHost 0x71000a40bc (the getters themselves are not hooked: a thousand and more
 #   call sites each, many every frame), or at the `tbz / tbnz` of an inline read of the session bits (GM+0x90); ascending

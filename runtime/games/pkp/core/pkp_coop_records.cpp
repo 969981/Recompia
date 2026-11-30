@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: seamless co-op's story records (pkp_coop_internal.h). The authority's story records reach every member's own save.
 //
-// Eight records of the save and one of the challenge manager (pkp_layout.h; modding-docs coop-v2/role-census/followup/STORY-RECORDS.md
+// Nine records of the save and one of the challenge manager (pkp_layout.h; modding-docs coop-v2/role-census/followup/STORY-RECORDS.md
 // sections 1-2, QUEST-EFFECTS-RE C3, coop-v2/SHOP-CATALOG-RE.md) hold world state that the game writes only where co-op lets the
 // story's world part run, the authority:
 //   1 m_effectCommandSaveData (STGDAT, R+0x972ba8, 0x1e4 bytes): the quest effects 0x13 0x17 0x1b 0x1c 0x1d 0x21 0x2a 0x2e 0x31 0x32
@@ -32,6 +32,12 @@
 //     the open byte of each 10-byte entry is copied: its other fields index this process's own challenge lists, which only the
 //     host-only path (0x62ffa0, 0x630240) builds, and none of the gate's callers reads them. The bytes hold the host's current area,
 //     so the record is taken only in the authority's area.
+//  10 the trainer level (m_trainerLevel, R+0x4a4400, u8): the rank contents condition 0xaf0 reads (`[[main+0x3483b60]]+0x4a4400`,
+//     0x1283dc; op 2 >=, 4 <=), the area gates' records among them (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md). It is per
+//     save and nothing carried it, so the same gate asked each presser a different question. Its only writer is a story line's step
+//     (action 5, 0x10c248: += 1), and the authority steps every line a member is ahead on (pkp_coop_events.cpp), so the authority's
+//     count is the group's highest; a counter cannot be merged by max (a member's own lagging line steps it once more on top of the
+//     group's). So it is mirrored as record 8 is: a member's own step is put back to the authority's value at the next write.
 // Nothing carries any of them, so a member's copy never was the group's: the host's town register, an NPC's specialty-work flag, the
 // stage-2 start's clear of chara 0x5d's +0xc (0xb4b60 clears it only on a visitor), request 73's slot clear (0x13a9b0) stayed apart.
 // Every field is copied: each is save data the game keeps per save, none a pointer or a handle of this process (the record's own
@@ -118,6 +124,7 @@ constexpr Record kRecords[] = {
     {7, "campaign history", Base::Save, layout::kSaveCampaignHistory, layout::kCampaignHistoryBytes, false, false},
     {8, "cleaning count", Base::Save, layout::kSaveCleanCount, 1, false, false},
     {9, "open areas", Base::Challenges, kOpenAreasAt, layout::kChallengeAreaMax, true, false, layout::kChallengeAreaSize},
+    {10, "trainer level", Base::Save, layout::kSaveTrainerLevel, 1, false, false},
 };
 constexpr size_t kCount = sizeof kRecords / sizeof kRecords[0];
 constexpr size_t kMaxBytes = layout::kTownRecordBytes;

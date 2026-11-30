@@ -387,6 +387,9 @@ namespace tutorials {
 // The messages (pkp_coop_link.cpp): tips another member has shown, and the waiting tip another process closed.
 void on_known_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_closed_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+// The hook sites (pkp_coop.cpp): entries 0xa8cc30 (the tip queue) and 0xa8a8b0 (the tip message box), w1 the tip id, site the
+// entry's main offset. In a session the Spectator Mode tips 0x1cb..0x1cd are not shown (returns 1, w0 = 0); 0 otherwise.
+int on_tip_show(::Ctx* c, uint64_t site);
 // Closes the waiting tip when it left the stage record here or elsewhere, shares the shown tips and sets the others' (once a frame).
 void tick(::Ctx* c, bool in_game);
 void on_session_change();
@@ -601,8 +604,11 @@ void reset();
 }  // namespace scenes
 
 namespace contents {
-// The hook site (pkp_coop.cpp): entry 0x12b544, a content's "play scene" command. A scene not played yet is remembered.
+// The hook site (pkp_coop.cpp): entry 0x12b544, a content's "play scene" command. A scene not played yet is remembered; an area
+// gate's refusal or hint scene is told to travel (on_gate_refused), played or not.
 int on_play_scene(::Ctx* c);
+// The event slot 0's runner plays now (1..0x18ff), 0 when none (0x2946d0).
+uint16_t current_event(::Ctx* c);
 // The hook sites (pkp_coop.cpp): midhooks 0x4774e8 (the event setup's "every character ready" test) and 0x47bfe4 (the start's IsMine
 // of one character). A remembered scene refused for a long time by a character another player holds takes its characters.
 int on_scene_take(::Ctx* c);
@@ -624,6 +630,13 @@ namespace travel {
 // runs only after the group's poll for the gate's area passed, so the poll comes before anything fades.
 int on_area_move(::Ctx* c);
 int on_gate_entry(::Ctx* c);
+// The gate refused by a content (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md). Entry 0x7b0420 (pkp_coop.cpp), a door's
+// interact: an area gate's press (w1 4) is remembered. A content's refusal or hint scene for that press (contents::on_play_scene,
+// right after the press) marks the gate refused; once the scene's event chain ends (entry 0x47bd00, pkp_coop.cpp), the group is asked about
+// the gate as at its entry, whoever pressed. Each returns 0 / nothing: the game's code runs on.
+int on_gate_press(::Ctx* c);
+void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event);
+void on_chain_end(::Ctx* c);
 // The message (pkp_coop_link.cpp): the host opens the area poll a member asked for, in the member's name.
 void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 // The hook sites (pkp_coop.cpp), every process. Entry 0x5820bc, the poll's end (w1 requester, w2 kind, x3 u8[4] yes, x4 u8[4]
