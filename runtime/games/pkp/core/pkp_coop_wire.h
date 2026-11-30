@@ -171,6 +171,10 @@
 //               member is in another stage, 4 its retry gave it up or the stage changed under it)   (the member to the authority;
 //               1 ends the route, the others hand the scene back to the authority's own retry)
 //   SceneElsewhere +2 u16 scene   (the authority to that member: a scene its intent caused stays on the authority, which plays it)
+//   ---- a polled content scene whose start aborts on a member (pkp_coop_scenes_polled.cpp) ----
+//   ScenePolled +2 u16 scene (1..2999), +4 u8 the member's stage, +5 u16 the record's content id, +7 u32 its record id   (a member
+//               to the authority, once per scene and session: its polled record's scene did not get past its start there; the
+//               authority keeps it and starts its own bounded retry once it is in that stage, or writes why not; no answer)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -186,14 +190,15 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 11;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 12;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
                                   // 9: HabitatScene's layout (stage, finder), HabitatFind;
                                   // 10: GroupState fields 7..10 replaced Ability, AbilityCleared, AreaLevels and StoryDigest's
                                   // ability bits, StoryLines goes to the authority alone, AbilitySet;
-                                  // 11: SceneRoute, SceneRouteEnd, SceneElsewhere
+                                  // 11: SceneRoute, SceneRouteEnd, SceneElsewhere;
+                                  // 12: ScenePolled
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -297,6 +302,8 @@ enum class Type : uint32_t {
     SceneRoute = 81,
     SceneRouteEnd = 82,
     SceneElsewhere = 83,
+    // ---- a polled content scene whose start aborts on a member (pkp_coop_scenes_polled.cpp) ----
+    ScenePolled = 84,
     // ---- the abilities (pkp_coop_abilities.cpp) ----
     AbilitySet = 90,
 };

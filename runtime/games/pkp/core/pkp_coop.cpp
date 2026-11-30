@@ -144,7 +144,8 @@ enum class Site : uintptr_t {
                       // the member's world, so the contents' "placed near a character" tests see it (pkp_coop_placement.cpp)
     PlayScene,        // a content's "play scene" command: a scene the event queue refuses (a talk on) is asked for again until it
                       // plays, so a one-shot record's scene is not lost (pkp_coop_contents.cpp); on the authority a scene a member's
-                      // intent caused plays on that member (pkp_coop_scenes_route.cpp)
+                      // intent caused plays on that member (pkp_coop_scenes_route.cpp); a member's polled scene whose start aborts
+                      // there is asked of the authority once, not retried on the member (pkp_coop_scenes_polled.cpp)
     // ---- the unlocks ----
     AreaGateRecord,   // the area gate record's "a session is open" guard: the write goes through, so a gate opened in a session can be
                       // entered, and is shared with the group (pkp_coop_unlocks.cpp)
@@ -551,7 +552,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::QueueReset: return coop::linkqueue::on_session_reset(c);
         case Site::PlacedNotice: return coop::placement::on_placed_notice(c);
         case Site::PlayScene:
-            return coop::behalf::on_actor_action(c) || coop::sceneroute::on_play_scene(c) ? 1 : coop::contents::on_play_scene(c);
+            if (coop::behalf::on_actor_action(c) || coop::sceneroute::on_play_scene(c)) return 1;
+            coop::scenepoll::on_play_scene(c);   // first: a scene it watches is remembered once, so the contents' retry skips it
+            return coop::contents::on_play_scene(c);
         case Site::ActorAction: return coop::behalf::on_actor_action(c);
         case Site::RecordRun: return coop::behalf::on_record_run(c);
         case Site::RecordQueued:
@@ -756,6 +759,7 @@ void game_frame(::Ctx* c) {
     coop::scenes::tick(c);
     coop::contents::tick(c, s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::sceneroute::tick(c);   // after the contents scenes: it reads what their retry did this frame
+    if (!in_trip) coop::scenepoll::tick(c);    // the same
     coop::gate::tick(s.in_game.load(std::memory_order_relaxed));
     coop::trace::tick(s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
@@ -831,6 +835,7 @@ void remove() {   // the registry has removed the hooks
     coop::feed::reset();
     coop::behalf::reset();
     coop::sceneroute::reset();
+    coop::scenepoll::reset();
     coop::session::reset();
     coop::records::reset();
     coop::levels::reset();

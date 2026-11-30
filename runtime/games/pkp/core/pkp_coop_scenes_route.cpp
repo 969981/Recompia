@@ -39,6 +39,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
+#include "core/pkp_layout.h"
 #include "core/pkp_strings.h"
 
 #include <algorithm>
@@ -53,9 +54,6 @@ namespace nxrt::games::pkp::coop::sceneroute {
 
 namespace {
 
-constexpr uint64_t kCmdScene = 4;            // content command 2000 + : u16 the scene
-constexpr uint64_t kFromRecord = 0x12fa20;   // 0x12b544's return in its only caller, the content interpreter case 0x12fa1c
-constexpr uint32_t kSceneMax = 2999;
 constexpr size_t kMost = 16;                 // routes waiting for their end, on either side
 constexpr double kTellGap = 30.0;            // a member is told of the same scene staying on the authority at most this often
 
@@ -163,10 +161,12 @@ bool tell_elsewhere(int node, uint16_t scene) {
 }  // namespace
 
 int on_play_scene(::Ctx* c) {
-    if (!link::in_session() || !link::is_authority() || c->x[30] != base() + kFromRecord) return 0;   // not a record's run
-    if (!c->x[0] || !guest::ok(c->x[0] + kCmdScene, 2)) return 0;
-    const uint16_t scene = guest::rd<uint16_t>(c->x[0] + kCmdScene);
-    if (static_cast<uint32_t>(scene - 1) >= kSceneMax || contents::scene_played(scene)) return 0;   // the game's own way
+    if (!link::in_session() || !link::is_authority() || c->x[30] != base() + layout::kPlaySceneFromRecord)
+        return 0;   // not a record's run
+    if (!c->x[0] || !guest::ok(c->x[0] + layout::kPlaySceneCmdScene, 2)) return 0;
+    const uint16_t scene = guest::rd<uint16_t>(c->x[0] + layout::kPlaySceneCmdScene);
+    if (static_cast<uint32_t>(scene - 1) >= layout::kPlaySceneMax || contents::scene_played(scene))
+        return 0;   // the game's own way
     behalf::Run run;
     if (!behalf::running(&run) || run.origin < 0 || run.origin == link::self()) return 0;   // the authority's own record
     State& s = st();
@@ -206,7 +206,7 @@ int on_play_scene(::Ctx* c) {
 void on_route_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     const uint16_t scene = r.u16();
     const uint8_t stage = r.u8();
-    if (!r.ok() || link::is_authority() || static_cast<uint32_t>(scene - 1) >= kSceneMax) return;
+    if (!r.ok() || link::is_authority() || static_cast<uint32_t>(scene - 1) >= layout::kPlaySceneMax) return;
     State& s = st();
     journal::Rec rec(journal::Area::Event, "routed scene here");
     rec.in("scene=%u from n%u stage=%u here=%u", scene, origin, stage, stage_here());
@@ -270,6 +270,15 @@ void on_elsewhere_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         .out("told in the message log")
         .expect("it plays on the authority's screen");
     notice::post(strings::fmt(base(), strings::Str::CoopSceneOnHost, notice::name_of(origin)));
+}
+
+bool holds(uint16_t scene) {
+    const State& s = st();
+    for (const Out& o : s.out)
+        if (o.scene == scene) return true;
+    for (const Out& w : s.owed)
+        if (w.scene == scene) return true;
+    return false;
 }
 
 void on_member_change(::Ctx* c, int node, bool joined) {
