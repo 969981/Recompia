@@ -9,6 +9,7 @@ mod cloud_account;
 mod cloud_passkey;
 mod cloud_signin;
 mod cli;
+mod cli_progress;
 mod config;
 mod coop;
 mod coop_cmds;
@@ -58,6 +59,7 @@ mod pad;
 mod open;
 mod paths;
 mod play;
+mod play_run;
 mod play_time;
 mod presence;
 mod proc_tree;
@@ -85,6 +87,7 @@ mod saves;
 mod settings;
 mod settings_cmds;
 mod setup_job;
+mod setup_run;
 mod setuplog;
 mod shader_archive;
 mod shaders;
@@ -119,11 +122,9 @@ use states::States;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--host") {
-        std::process::exit(cli::run_headless(&args));
+    if let Some(code) = cli::dispatch(&args) {
+        std::process::exit(code);
     }
-    // no `--play` mode any more: old Steam/Sunshine shortcuts still pass it (alone or with `--game <dir>`) and just get the window,
-    // which checks for updates first; Tauri's builder ignores arguments it does not know
     readiness::UPDATED.store(args.iter().any(|a| a == "--updated"), Ordering::SeqCst);
     // WebKitGTK's DMA-BUF renderer leaves the window blank or kills it ("Error 71 (Protocol error)") on NVIDIA's driver
     #[cfg(target_os = "linux")]
@@ -141,9 +142,7 @@ fn main() {
             None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
         })
         .setup(|app| {
-            if let Ok(dir) = app.path().app_local_data_dir() {
-                themes::init(dir.join("themes"));
-            }
+            themes::init_default();
             if let Some(window) = app.get_webview_window("main") {
                 // a failed screen query only means the window keeps its default size: it must never stop the launcher from starting
                 let _ = window::fit_window(&window, load_config(app.handle()).window);

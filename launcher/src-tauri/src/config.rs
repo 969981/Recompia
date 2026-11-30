@@ -3,8 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use tauri::AppHandle;
 
 use crate::settings;
 
@@ -87,17 +88,73 @@ impl Config {
     /// this package carries its tools (gamebuild::can_optimize): a switch saved in another install, or kept from a package that had
     /// them, must not make every Set up fail.
     pub fn build_options(&self) -> crate::gamebuild::Options {
+        self.build_options_for(&crate::paths::game_dir_of(self))
+    }
+
+    pub fn build_options_for(&self, game_dir: &Path) -> crate::gamebuild::Options {
         let optimize = self.optimized_build
             && crate::gamebuild::can_optimize(&crate::paths::exe_dir().join("tools"))
-            && crate::gamebuild::play_test_note(&crate::paths::game_dir_of(self)).is_empty();
+            && crate::gamebuild::play_test_note(game_dir).is_empty();
         crate::gamebuild::Options { optimize, tune_cpu: self.tune_cpu }
     }
 }
 
-pub fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
-    Ok(dir.join("launcher.json"))
+pub const APP_IDENTIFIER: &str = "org.pkp-recomp.launcher";
+const FILE: &str = "launcher.json";
+
+fn settings_dir<'a>(managed: bool, data: Option<&'a Path>, normal: Option<&'a Path>) -> Option<&'a Path> {
+    if managed {
+        if let Some(data) = data.filter(|p| !p.as_os_str().is_empty()) {
+            return Some(data);
+        }
+    }
+    normal
+}
+
+fn seed_config(shared: &Path, target: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(target) {
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let bytes = match fs::read(shared) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    // Two first starts can race. Only the one that creates the file seeds it.
+    let mut dst = match fs::OpenOptions::new().write(true).create_new(true).open(target) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let written = dst.write_all(&bytes);
+    drop(dst);
+    if written.is_err() {
+        let _ = fs::remove_file(target);
+    }
+    written
+}
+
+/// Where launcher.json lives, for the window and the command line modes alike: the launcher's config folder, shared by every install
+/// on the machine. An install RecompLauncher keeps has its own in RECOMPLAUNCHER_DATA (its docs/DEVELOPERS.md: write to that folder
+/// when it is set), so its dump choice and build options are not another install's; it starts as a copy of the shared one.
+pub fn config_path_on_disk() -> Result<PathBuf, String> {
+    // Tauri's desktop app_config_dir: dirs::config_dir joined with the bundle identifier.
+    let normal = dirs::config_dir().map(|dir| dir.join(APP_IDENTIFIER));
+    let data = std::env::var_os("RECOMPLAUNCHER_DATA").map(PathBuf::from);
+    let dir = settings_dir(crate::managed::by_recomplauncher(), data.as_deref(), normal.as_deref())
+        .ok_or("The launcher settings folder could not be found.")?;
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
+    let path = dir.join(FILE);
+    if let Some(shared) = normal.as_deref().filter(|shared| *shared != dir) {
+        seed_config(&shared.join(FILE), &path).map_err(|e| format!("cannot copy launcher settings to {}: {e}", path.display()))?;
+    }
+    Ok(path)
+}
+
+pub fn config_path(_app: &AppHandle) -> Result<PathBuf, String> {
+    config_path_on_disk()
 }
 
 /// The game folder the saved settings name (the launcher's own folder when none).
@@ -105,13 +162,19 @@ pub fn game_dir(app: &AppHandle) -> PathBuf {
     crate::paths::game_dir_of(&load_config(app))
 }
 
-pub fn load_config(app: &AppHandle) -> Config {
-    let cfg: Config = config_path(app)
-        .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
-    migrate(cfg)
+pub fn load_config(_app: &AppHandle) -> Config {
+    load_config_from_disk().unwrap_or_default()
+}
+
+/// launcher.json, or the defaults when there is none. Err: it exists but cannot be read (the command line modes stop on that;
+/// the window starts from the defaults, as it always has).
+pub fn load_config_from_disk() -> Result<Config, String> {
+    let path = config_path_on_disk()?;
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map(migrate).map_err(|e| format!("Cannot read launcher settings at {}: {e}", path.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(format!("Cannot read launcher settings at {}: {e}", path.display())),
+    }
 }
 
 /// What an older launcher.json means today. The Testing channel is retired: its players are on Stable with Latest (the newest release,
@@ -142,9 +205,13 @@ pub fn save_config(app: AppHandle, mut config: Config) -> Result<(), String> {
 }
 
 /// Writes launcher.json (the page's save_config, and a command that changes one option of its own).
-pub fn store_config(app: &AppHandle, config: &Config) -> Result<(), String> {
+pub fn store_config(_app: &AppHandle, config: &Config) -> Result<(), String> {
+    store_config_on_disk(config)
+}
+
+pub fn store_config_on_disk(config: &Config) -> Result<(), String> {
     let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-    settings::write_atomic(&config_path(app)?, &text).map_err(|e| format!("cannot save launcher settings: {}", e))
+    settings::write_atomic(&config_path_on_disk()?, &text).map_err(|e| format!("cannot save launcher settings: {}", e))
 }
 
 /// The install's online salt, made and saved the first time it is needed. None: it could not be saved, so no online ID is used (an ID
@@ -163,6 +230,38 @@ pub fn online_salt(app: &AppHandle) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_managed_install_with_a_data_folder_gets_its_own_settings() {
+        let normal = Path::new("normal");
+        let data = Path::new("managed");
+        assert_eq!(settings_dir(false, Some(data), Some(normal)), Some(normal));
+        assert_eq!(settings_dir(true, Some(data), Some(normal)), Some(data));
+        assert_eq!(settings_dir(true, None, Some(normal)), Some(normal));
+        assert_eq!(settings_dir(true, Some(Path::new("")), Some(normal)), Some(normal));
+        assert_eq!(settings_dir(true, Some(data), None), Some(data));
+    }
+
+    #[test]
+    fn managed_settings_are_seeded_without_overwriting_a_later_choice() {
+        let dir = std::env::temp_dir().join(format!("recompia-config-seed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let shared = dir.join("shared.json");
+        let target = dir.join("managed.json");
+        fs::write(&shared, r#"{"dump_dir":"original"}"#).unwrap();
+        seed_config(&shared, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), fs::read(&shared).unwrap());
+        fs::write(&target, r#"{"dump_dir":"managed"}"#).unwrap();
+        seed_config(&shared, &target).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"dump_dir":"managed"}"#);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_headless_config_identifier_matches_tauri() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], APP_IDENTIFIER);
+    }
 
     #[test]
     fn an_old_launcher_json_with_retired_keys_still_loads() {
