@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-### Changed
-- Co-op: the "connection is unstable" message and signal icon no longer show; a session over the internet with a high ping plays on as before
+**Update:** press **Update** in the launcher, then **Set up again** once (the runtime is relinked; saves and shaders are kept, no shader is rebuilt).
+
+### Fixed
+- Fixed co-op sessions of three or more players getting stuck dropping and rejoining players every second after one player's connection hiccupped: "1 player is not here" kept showing although everyone was there, with stutter and players jumping around
 
 ## 0.20.0 (build X: Xerus)
 
@@ -27,6 +29,7 @@
 - Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
 - Co-op: only the host steps the story; teammates no longer run story records or quest steps of their own, they follow the host's quest states, so a teammate's copy can no longer run a step twice or step ahead of the group
 - Android: the screen now switches to a refresh rate that fits the frame limit (a 24 fps limit runs a 120 Hz screen at 120 Hz, a 30 fps limit lets it rest at 60 Hz), so every limit is shown with even frame times; the frame-limit lists in Settings and in the game's Display tab show only the limits your screen shows evenly (a saved limit outside them stays and is marked uneven); phones with an adaptive refresh rate (Android 16 and later) list any limit from 20 to 60 in steps of 5
+- Co-op: the "connection is unstable" message and signal icon no longer show; a session over the internet with a high ping plays on as before
 
 ### Fixed
 - Fixed Drifloon sending co-op players into the fog and back when asked for a Dream Island in a story area: the trip is now refused there with a notice
