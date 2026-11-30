@@ -190,14 +190,15 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 11;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 12;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
                                   // 9: HabitatScene's layout (stage, finder), HabitatFind;
                                   // 10: GroupState fields 7..10 replaced Ability, AbilityCleared, AreaLevels and StoryDigest's
                                   // ability bits, StoryLines goes to the authority alone, AbilitySet;
-                                  // 11: SceneRoute, SceneRouteEnd, SceneElsewhere
+                                  // 11: SceneRoute, SceneRouteEnd, SceneElsewhere;
+                                  // 12: ScenePolled
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
