@@ -2,41 +2,71 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
+
+### Changed
+- Co-op: nothing shared is applied while an area loads, and after every area move each teammate asks the host for the group's state
+- Co-op: the dex, habitats, recipes, unlocks, played scenes and tips are checked against the host every 30 s and after every area move, and what is missing on either side is filled in; the rest of the shared save is compared and logged
+- Co-op: what a teammate does that the host's world must make happen (talks, finished scenes, presses, feeding, first talks with a new creature, quest steps, finished requests) is now kept until the host has made it happen, even across area moves, instead of being lost when the host was in another area or busy for too long
+- Co-op: the town's records, each area's story progress, the mission list, the trainer level and the story flags are the host's on every teammate, are put back after every area move, and are kept with the shared save for the next session
+- Co-op: abilities, story lines and area levels are now the host's on every teammate too; what a teammate's own talks and scenes change there is made by the host, so an ability the story took away no longer comes back from another player
+- Co-op: a teammate's discovery and habitat scenes play on their own screen; the host only takes the data, so the host is no longer held in a teammate's scene, and story steps a teammate causes no longer wait for the host to be able to walk
+- Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
+- Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
+
+### Fixed
+- Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it instead
+- Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
+- Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op
+- Fixed "It seems like there's still more for you to do" stopping the host at an area gate while a teammate could pass: after the scene the whole group is asked about the gate, and the trainer level is now the group's
+- Fixed co-op area travel failing when a teammate had left or the group vote had only one player: the vote now reads the game's own result and leaves out players who are gone
+- Fixed add-on content (shop items, add-on areas and creatures) staying locked after the game folder moved: the launcher now finds the add-ons next to your game files again
+- Fixed the story stopping in co-op when a teammate (not the host) finished a building whose completion the story waits for: the host's game now hears about every teammate's finished building, and a save stuck there already moves on at the next area entry
+
+## 0.19.0 (build W: Wombat)
+
+**Update:** press **Update** in the launcher, then **Set up again** once (the runtime is relinked; saves and shaders are kept, no shader is rebuilt). On Android, the app updates from inside it. Everyone in a co-op session needs this version: an older build cannot join a newer one.
+
+### Highlights
+- No more black pictures from missing shaders: the shader setup now finds about 240 shaders it used to miss, and a shader that is still missing is translated the first time it is used
+- HDR on Android phones with an HDR display, on by default (Auto)
+- Fixed crashes and garbled graphics on Mali phones and on Adreno 6xx phones and handhelds
+- The optimized build finishes on phones
+- Added Indonesian to the launcher, and a NixOS flake
+
 ### Added
 - The full frame rate counter shows the game's memory and its peak, and how much the system has left (`Mem 6.6 GB (peak 6.6)  avail 2.1 GB`)
+
+### Changed
+- In-game Picture settings preview peak brightness and paper white live on PC as well as Android, and refresh HDR metadata when the levels change. Highlight Boost and the Native mode selection take full effect after restarting
+
 ### Fixed
 - Fixed a short freeze when opening the Shop or moving between the tabs of the PC menu (since 0.17, solo and co-op): the game's diagnostic log wrote a line for every row of the shop
-- Fixed Professor Tangrowth (or another story follower) following the host in co-op forever after the update from 0.17: telling them to stop now works, and they stay put after a restart
+- Fixed the professor (or another story follower) following the host in co-op forever after the update from 0.17: telling them to stop now works, and they stay put after a restart
+- Fixed a shader missing from the shader cache leaving what it draws black for the whole session: the game now translates it the first time it is used (a short pause once), on Windows, in the Linux and macOS builds and on Android
+- Fixed about 240 shaders (the title's pictures, menus and character pictures) missing from a fresh shader setup on PC and phone: the setup now also reads the game's link-data archive in the romfs root (#964). An existing shader cache is kept and gets the ones it lacks in a few seconds (at Set up on PC, on the Home screen on a phone); no shader setup again
+- Fixed Set up on Linux and macOS translating every shader again when the game's files hold more shaders than the cache: only the missing ones are translated now
+
+### Android
+- Added HDR on displays that support it, Auto by default: automatic peak brightness targets twice the reported peak, with a 4000-nit ceiling for automatic and manual targets. HDR settings are in the app and in the game's Settings, and SGSR keeps HDR highlights
+- Changed the shader setup on the phone to use every processor core and to keep its work files in app storage: about 7 % faster
+- Changed the shader cache texts to name both ways to get it: translated on the phone or imported from a PC
+- Changed the optimized build to wait for the shader cache: with Optimized build on and no cache yet, the Build page asks for the shader setup first
+- Fixed the game closing with "The graphics device was lost" within a minute or two on Adreno 6xx GPUs (Snapdragon 865 and its family, Adreno 650) on the included Turnip driver: their fragment shaders now read the pixel quad instead of using warp operations the GPU cannot run there (`[nvn] frag_quad_warp`). Other GPUs are unchanged, and no shader is rebuilt
 - Fixed garbled graphics and a crash soon after the start on phones with a Mali GPU and 12 GB or more of memory
 - Fixed the game closing after a few minutes in a large save on Mali phones with 12 GB of memory: they now use the smaller textures and shadows of the Low memory profile
 - Fixed pale, washed-out colours on Mali phones (Tensor G2 / G3) with the Low memory profile: ground, floors and other textures now show their full colour
-### Android
-- Fixed the game closing with "The graphics device was lost" within a minute or two on phones and handhelds with an Adreno 6xx GPU (Snapdragon 865 and its family, Adreno 650) on the included Turnip driver: their fragment shaders cannot use the warp operations the game's shaders carry, so those shaders now read the pixel quad instead (`[nvn] frag_quad_warp`). Other GPUs are unchanged, and no shader is rebuilt
+- Fixed the player character, the title's pictures and menus drawing black on phones whose shader cache was made before this version (#964): the shaders a game session missed are added to the cache after the session (about 20 s on the Home screen). The shader cache is kept, no shader setup again
+- Fixed the optimized build's play-test on phones: it ended after 13 s at the loading screen, or waited at the title for 15 minutes, and the build could not finish
+- Fixed Home saying "Ready to play" while a build was paused or waiting for its play-test: it now says so and leads with continuing it
+- Fixed the optimized build's play-test page showing nothing after a play-test that froze or crashed, and leading with "Start the play-test" after one that passed
+- Fixed the app sometimes replacing pkp.ini with its defaults when the file could not be read for a moment, which lost the game files it points to and the player's own settings in it
 
 ### Linux & Steam Deck
 - Added a NixOS flake (`flake.nix`) providing the wrapped launcher/runtime package (`nix run`) and development shell (`nix develop`); see `docs/nixos.md`
 
 ### Launcher
 - Added Indonesian (`Bahasa Indonesia`) to the launcher and translated READMEs: it follows an Indonesian system language on its own, or pick **Bahasa Indonesia** in Settings > About > Language
-### Fixed
-- Fixed a shader missing from the shader cache leaving what it draws black for the whole session: the game now translates it the first time it is used (a short pause once), on Windows, in the Linux and macOS builds and on Android
-- Fixed about 240 shaders (the title's pictures, menus and character pictures) missing from a fresh shader setup on PC and phone: the setup now also reads the game's link-data archive in the romfs root, so they are translated with the others instead of after the first start (on phones they stayed black, #964). An existing shader cache is kept and gets the ones it lacks in a few seconds (at Set up on PC, on the Home screen on a phone); no shader setup again
-- Fixed Set up on Linux and macOS translating every shader again when the game's files hold more shaders than the cache: only the missing ones are translated now
-
-### Android
-- Fixed the optimized build's play-test on phones: it ended after 13 s at the loading screen, or waited at the title for 15 minutes, and the build could not finish
-- Changed the shader setup on the phone to use every processor core and to keep its work files in app storage: about 7 % faster
-- Fixed the player character, the title's pictures and menus drawing black on phones whose shader cache was made before this version (#964): the shaders a game session missed are added to the cache after the session (about 20 s on the Home screen), so the next start has them all. The shader cache is kept, no shader setup again
-- Fixed Home saying "Ready to play" while a build was paused or waiting for its play-test: it now says so and leads with continuing it
-- Fixed the optimized build's play-test page showing nothing after a play-test that froze or crashed, and leading with "Start the play-test" after one that passed
-- Changed the shader cache texts to name both ways to get it: translated on the phone or imported from a PC
-- Changed the optimized build to wait for the shader cache: with Optimized build on and no cache yet, the Build page asks for the shader setup first instead of starting a play-test that has no shaders to draw with
-- Fixed the app sometimes replacing pkp.ini with its defaults when the file could not be read for a moment, which lost the game files it points to ("No usable game files are set" at the next build) and the player's own settings in it
-### Android
-- HDR defaults to Auto on compatible displays. Automatic peak brightness targets twice the reported peak, with a 4000-nit ceiling for both automatic and manual targets. HDR settings are available in the launcher and in-game. SGSR preserves HDR highlights.
-
-### Changed
-- In-game Picture settings preview peak brightness and paper white live on PC as well as Android, and refresh HDR metadata when the levels change. Highlight Boost and the Native mode selection take full effect after restarting.
 
 ## 0.18.1 (build V: Vaquita Hotfix a1)
 

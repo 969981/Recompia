@@ -23,7 +23,7 @@
 // one waits for it to close); a larger batch (a join's whole list) is taught quietly, kApplyPerTick a frame, with one line in the
 // message log when it is done.
 // Each process reads bit 1 of every record each frame and sends the ids that became known (one that could not be sent goes at the
-// next frame), and its whole known list every kAllEvery seconds and when it or another member joins, through the authority.
+// next frame), and its whole known list every kAllEvery seconds and when it joins and at a member's pull, through the authority.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -138,11 +138,14 @@ void apply(::Ctx* c, uint64_t recs) {
         s.pending.reset(id);
         if (known(recs, id)) continue;   // the game's own path taught it meanwhile: a loud learn would show "already known"
         ++taught;
-        const uint64_t learned = guest::call_n<8>(c, base() + kLearn, {player, id, loud ? 0u : 1u, 0, 0, 0, 0, 0});
+        const bool own = s.origin[id] == link::self();   // the digest's keep after a load: quiet, and no player line
+        const bool loud_id = loud && !own;
+        const uint64_t learned = guest::call_n<8>(c, base() + kLearn, {player, id, loud_id ? 0u : 1u, 0, 0, 0, 0, 0});
         if (s.have_seen) s.seen.set(id);   // ours now: not sent back as a change
-        NXLOG_I(kTag, "Co-op recipes: recipe %u from node %u learned here%s%s", id, s.origin[id], loud ? " (the game's notice)" : "",
+        NXLOG_I(kTag, "Co-op recipes: recipe %u from node %u learned here%s%s", id, s.origin[id], loud_id ? " (the game's notice)" : "",
                 learned & 1 ? "" : ", the game says it was known");
-        if (!loud) {
+        if (!loud_id && !own) {
+
             if (s.quiet_origin < 0) s.quiet_origin = s.origin[id];
             ++s.quiet_count;
         }
@@ -191,7 +194,25 @@ void on_session_change() {
     s.quiet_origin = -1;
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
+
+// The digest's repair (pkp_coop_digest.cpp): the ids wait in the same queue RecipeKnown fills, taught kSettle seconds later.
+size_t repair(const digest::Entries& theirs, int origin) {
+    State& s = st();
+    const uint64_t recs = records();
+    if (!recs || !shared_here()) return 0;
+    size_t queued = 0;
+    for (const digest::Entry& e : theirs) {
+        if (e.id < 1 || e.id > kIdMax || !e.value || known(recs, e.id) || s.pending.test(e.id)) continue;
+        s.pending.set(e.id);
+        s.origin[e.id] = static_cast<uint8_t>(origin);
+        s.at[e.id] = qpc::seconds();
+        ++queued;
+    }
+    return queued;
+}
 
 void reset() { st() = State{}; }
 

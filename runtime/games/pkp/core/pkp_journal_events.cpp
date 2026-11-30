@@ -13,7 +13,8 @@
 //   0x1353a0 (entry) the contents notifier (SC, list, p3, p4): the notice kind at SC+0x11aae0 and its payload fields.
 //   0x47e140 (entry) runner state 4, the end writes (played bit, rows, story bus, notices); one call per event end (its one exit
 //            sets state 5). 0x47bd00 (entry, co-op's TalkEnd site) the end of a slot's chain.
-//   poll     each runner's asked-for state (+0xc) and event (+0x10): one step line per change, so a crash names the event step.
+//   poll     each runner's asked-for state (+0xc) and event (+0x10): one step line per change, so a crash names the event step;
+//            a new-habitat event (0xe7b / 0x106a) in its script state over 60 s: one "runner stuck" line with its offer's habitat.
 //   0x125e7c (mid) the contents condition evaluator 0x12483c's default case, x20 = the condition's words: a kind it has no case
 //            for. It keeps the result it had and does not step past the condition, so the rest of that record's conditions are not
 //            read. One line per kind per run.
@@ -66,6 +67,13 @@ constexpr uint64_t kRunNow = 8, kRunNext = 0xc;   // u32: the state 0x475fb8 run
 constexpr uint64_t kRunEvent = 0x10, kRunCmd = 0x14, kRunSub1 = 0x15ec, kRunSub2 = 0x15f0, kRunScene = 0x1468, kRunSubject = 0x1a86;
 constexpr uint64_t kRunSlot = 0x2000, kRunChainA = 0x2008, kRunChainB = 0x2009;   // u8 each
 constexpr uint32_t kRunIdle = 9;   // +8 and +0xc both >= 9 (0xffffffff after the reset 0x47b9c0): idle
+constexpr uint32_t kRunScript = 3;
+// The "new habitat" events 0x45f2a0 offers (0xe7b, 0x106a when the box is outside the map limits): its offer record holds u32 +0xc0
+// the habitat, +0xc4 the placed habitat (0x45f2a0's stores before its 0x45d5a0 call, return 0x45f544). One that stays in its script longer than
+// kStuckAfter is written once ("runner stuck", modding-docs coop-v2/sync-overhaul/RE-Q2d-Q4-Q11.md Q4: what it waits on is open).
+constexpr uint16_t kHabitatEvents[] = {0xe7b, 0x106a};
+constexpr uint64_t kRecHabitat = 0xc0, kRecPlaced = 0xc4;
+constexpr double kStuckAfter = 60.0;
 // 0x475fb8's jump table (0x2809f3d, bytes 0 5 11 21 26 36 41 31 46): 0 0x47bf80 start (an actor not there: abort to 6), 1 waits
 // 0xa9ff4c, 2 0x47ca04 / 0x47ce00, 3 0x47c320 the script, 4 0x47e140 end writes, 5 0x47e3e0 (while 0x117624 is clear), 6 0x47f140,
 // 7 0x47c6c0 actors + cleanup, 8 0x47c820 the next event or 0x47bd00
@@ -76,7 +84,6 @@ constexpr const char* kStateNames[] = {"start", "wait", "setup", "script", "end-
 constexpr uint64_t kTripRequest = 0x3bb600;   // GM: u32 phase, u32 kind (0x92210(this, slot): phase <= 4 and (slot != 0 or kind != 0xf))
 constexpr uint64_t kBusBusy = 0x688;          // *(GM + layout::kStateEvent): u8, 0x117624's answer
 constexpr uint64_t kStoryOn = 0x8c;           // GM: u8 bit 0, the contents gate of 0x1353a0
-constexpr uint64_t kContents = 0xd8;          // GM: SC
 constexpr uint64_t kPlayedFlags = 0x4a2cec;   // save root: the played-scene bits (0x117650)
 constexpr uint32_t kSceneCount = 0xbb7;       // scenes 1..0xbb7 (0x12b544, 0x47e140)
 constexpr uint64_t kSecondPlayer = 0x38, kActorIdOf = 0x27fe;   // player manager +0x38 the second player; player: u16 actor id
@@ -85,14 +92,10 @@ constexpr uint64_t kVtHasPart = 0x1e0, kVtPart = 0x3f0;   // actor vtable slots 
 constexpr uint64_t kUiBusy = 0xa89bd8;        // (slot) -> bool: a leaf (loads only, no call, no store)
 
 // ---- contents scheduler (SC) ----
-constexpr uint64_t kEntries = 0x180, kEntrySize = 0x25c8, kEntryContent = 4;   // content entry i < 0x2d: +4 u16 content id
-constexpr uint32_t kEntryCount = 0x2d;
-constexpr uint64_t kLists = 0x786b8, kListSize = 0x4208;   // 39 trigger lists; 0..2 the polled ones
 constexpr uint32_t kListCount = 39;
-constexpr uint64_t kListHead = 0x10, kListCount32 = 0x24, kLnNext = 0x10;   // list: first node, u32 count; node: +0 record, +0x10 next
 // script record (0x50): +0 u32 entry, +4 u32 record id, +8 s32 script id, +0xc u8 bits 0..1 disabled, +0x10 u32 mode (1 stays),
 // +0x22 u16 times run, +0x2c u16 bits, +0x48 its progress in the saved record (+0xc u8 state 1 running 2 done)
-constexpr uint64_t kCrEntry = 0, kCrId = 4, kCrScript = 8, kCrBits = 0xc, kCrMode = 0x10, kCrRuns = 0x22, kCrFlags = 0x2c,
+constexpr uint64_t kCrScript = 8, kCrBits = 0xc, kCrMode = 0x10, kCrRuns = 0x22, kCrFlags = 0x2c,
                    kCrProgress = 0x48, kProgState = 0xc;
 constexpr uint64_t kNoticeKind = 0x11aae0;
 
@@ -190,6 +193,13 @@ struct Runner {
     bool seen = false;
     uint32_t next = 0;
     uint16_t event = 0;
+    double script_at = -1;   // when it entered the script state with this event (-1: not in it)
+    bool stuck_said = false;
+};
+
+struct HabitatOffer {   // the last "new habitat" offer on a slot
+    uint16_t event = 0;
+    uint32_t hab = 0, placed = 0;
 };
 
 struct LastRefused {
@@ -205,6 +215,7 @@ struct State {
     std::vector<Confirm> confirms;
     Stash stash;
     Runner run[kSlots];
+    HabitatOffer habitat[kSlots];
     LastRefused content_refused;   // the last refused offer made by a content command (always slot 0: 0x12b544 passes w0 = 0)
 };
 State& st() {
@@ -416,6 +427,9 @@ void on_offer(::Ctx* c) {
 
     std::lock_guard<std::mutex> lk(s.m);
     const double now = qpc::seconds();
+    for (const uint16_t ev : kHabitatEvents)
+        if (o.id == ev && o.slot >= 0 && o.slot < kSlots)
+            s.habitat[o.slot] = HabitatOffer{ev, guest::rd<uint32_t>(o.rec + kRecHabitat), guest::rd<uint32_t>(o.rec + kRecPlaced)};
     std::string scene;
     uint32_t scene_id = 0;
     if (s.stash.on && o.from && in_fn(o.from, kPlaySceneFn)) {
@@ -498,7 +512,7 @@ void on_record_removal(::Ctx* c) {
     State& s = st();
     const uint64_t list = c->x[0], rec = c->x[1];
     const uint32_t w2 = static_cast<uint32_t>(c->x[2]);
-    if (!guest::ok(rec, 0x50) || !guest::ok(list, kListCount32 + 4)) return;
+    if (!guest::ok(rec, 0x50) || !guest::ok(list, layout::kContentsListCount + 4)) return;
     // 0x132f00: +0xc bits 0..1 keep it; mode 1 stays unless w2 bit 0; else it leaves the list if it is in it
     const uint8_t bits = guest::rd<uint8_t>(rec + kCrBits);
     const uint32_t mode = guest::rd<uint32_t>(rec + kCrMode);
@@ -507,27 +521,29 @@ void on_record_removal(::Ctx* c) {
     else if (!(w2 & 1) && mode == 1) result = "kept (mode 1)";
     else {
         bool found = false;
-        uint64_t n = guest::rd<uint32_t>(list + kListCount32) ? guest::rd<uint64_t>(list + kListHead) : 0;
-        for (int i = 0; n && i < 4096 && guest::ok(n, kLnNext + 8); ++i) {
+        uint64_t n = guest::rd<uint32_t>(list + layout::kContentsListCount) ? guest::rd<uint64_t>(list + layout::kContentsListFirst) : 0;
+        for (int i = 0; n && i < 4096 && guest::ok(n, layout::kContentsNodeNext + 8); ++i) {
             if (guest::rd<uint64_t>(n) == rec) {
                 found = true;
                 break;
             }
-            n = guest::rd<uint64_t>(n + kLnNext);
+            n = guest::rd<uint64_t>(n + layout::kContentsNodeNext);
             if (n == list) break;
         }
         if (!found) result = "not in its list";
     }
     const uint64_t gm = game_state();
-    const uint64_t sc = gm ? guest::deref(gm + kContents) : 0;
-    const uint32_t entry = guest::rd<uint32_t>(rec + kCrEntry);
-    const uint16_t content = sc && entry < kEntryCount ? at<uint16_t>(sc + kEntries + entry * kEntrySize + kEntryContent) : 0;
+    const uint64_t sc = gm ? guest::deref(gm + layout::kContentsScheduler) : 0;
+    const uint32_t entry = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
+    const uint64_t entry_at = sc + layout::kContentsEntries + entry * layout::kContentsEntrySize;
+    const uint16_t content = sc && entry < layout::kContentsEntryCount ? at<uint16_t>(entry_at + layout::kContentsEntryId) : 0;
     std::string where = fmt("0x%" PRIx64, list);
-    if (sc && list >= sc + kLists && list < sc + kLists + kListCount * kListSize && (list - sc - kLists) % kListSize == 0)
-        where = fmt("SC+0x%" PRIx64 " (list %" PRIu64 "%s)", list - sc, (list - sc - kLists) / kListSize, list - sc - kLists < 3 * kListSize ? ", polled" : "");
+    const uint64_t lists = sc + layout::kContentsLists, step = layout::kContentsListSize;
+    if (sc && list >= lists && list < lists + kListCount * step && (list - lists) % step == 0)
+        where = fmt("SC+0x%" PRIx64 " (list %" PRIu64 "%s)", list - sc, (list - lists) / step, list - lists < 3 * step ? ", polled" : "");
     const uint64_t prog = guest::rd<uint64_t>(rec + kCrProgress);
     const int pstate = guest::ok(prog, kProgState + 1) ? guest::rd<uint8_t>(prog + kProgState) : -1;
-    const uint32_t rid = guest::rd<uint32_t>(rec + kCrId);
+    const uint32_t rid = guest::rd<uint32_t>(rec + layout::kContentsRecId);
 
     std::lock_guard<std::mutex> lk(s.m);
     const double now = qpc::seconds();
@@ -646,7 +662,26 @@ void on_chain_end(::Ctx* c) {
         .step();
 }
 
-void poll_runners(State& s) {
+// A "new habitat" event that stays in its script: one line per run.
+void check_stuck(State& s, int i, uint64_t run, double now) {
+    Runner& r = s.run[i];
+    if (r.next != kRunScript) {
+        r.script_at = -1;
+        r.stuck_said = false;
+        return;
+    }
+    if (r.script_at < 0) r.script_at = now;
+    const HabitatOffer& h = s.habitat[i];
+    if (r.stuck_said || now - r.script_at < kStuckAfter || !h.event || h.event != r.event) return;
+    r.stuck_said = true;
+    Rec(kArea, "runner stuck")
+        .in("slot=%d event=%u cmd=%d hab=%u placed=%u for=%.0f s", i, r.event, guest::rd<int32_t>(run + kRunCmd), h.hab, h.placed,
+            now - r.script_at)
+        .note("a new-habitat scene still in its script")
+        .warn();
+}
+
+void poll_runners(State& s, double now) {
     const uint64_t er = runners();
     if (!er || !guest::ok(er, kRunnerSize * kSlots)) return;
     for (int i = 0; i < kSlots; ++i) {
@@ -655,8 +690,18 @@ void poll_runners(State& s) {
         const uint16_t event = guest::rd<uint16_t>(run + kRunEvent);
         Runner& was = s.run[i];
         const bool idle = next >= kRunIdle, was_idle = !was.seen || was.next >= kRunIdle;
-        if ((was.seen && ((idle && was_idle) || (next == was.next && event == was.event))) || (!was.seen && idle)) {
+        const bool same = was.seen && next == was.next && event == was.event;
+        auto keep = [&] {   // the new state, with the script time kept while the state and event hold
+            const Runner old = was;
             was = Runner{true, next, event};
+            if (same) {
+                was.script_at = old.script_at;
+                was.stuck_said = old.stuck_said;
+            }
+            check_stuck(s, i, run, now);
+        };
+        if ((was.seen && ((idle && was_idle) || same)) || (!was.seen && idle)) {
+            keep();
             continue;
         }
         const uint32_t scene = guest::rd<uint32_t>(run + kRunScene);
@@ -667,7 +712,7 @@ void poll_runners(State& s) {
         if (was.seen && was.next == 0 && next == 6) r.note("abort: an actor of the event is not there (0x47bf80)");
         else if (was.seen && next == 6 && was.next != 5) r.note("6 without 5 (an abort from 0x47bf80 within one frame, or a state not seen)");
         r.step();
-        was = Runner{true, next, event};
+        keep();
     }
 }
 
@@ -677,7 +722,7 @@ void game_frame(::Ctx*, bool) {
     const double now = qpc::seconds();
     check_confirms(s);
     check_stash(s, now);
-    poll_runners(s);
+    poll_runners(s, now);
     flush_seen(s, now);
 }
 
@@ -688,6 +733,7 @@ void reset() {
     s.confirms.clear();
     s.stash = Stash{};
     for (Runner& r : s.run) r = Runner{};
+    for (HabitatOffer& h : s.habitat) h = HabitatOffer{};
     s.content_refused = LastRefused{};
 }
 

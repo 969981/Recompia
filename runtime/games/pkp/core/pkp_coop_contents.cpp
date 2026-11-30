@@ -10,7 +10,12 @@
 //   0x12b544 (entry hook): a scene not played yet in this save is remembered. Every kEvery seconds at a safe moment (in the group's
 //   world, can walk, no talk, slot 0's runner idle, no stage-change request) the game's own 0x12b544 is called again for it, until
 //   the scene is played (its played bit, 0x117650) or its event is seen past its start (slot 0's runner in states 1..5); the queue
-//   drops a second copy while one is queued or running. Dropped on a stage change or after kGiveUp seconds.
+//   drops a second copy while one is queued or running. Dropped on a stage change or after kGiveUp seconds. A scene routed to this
+//   member (pkp_coop_scenes_route.cpp) has its first try at once and is given up after kRoutedTries starts (the authority plays it).
+//   A member's polled scene (pkp_coop_scenes_polled.cpp) is watched: only the game's own start (Watch), or one try of ours after
+//   it when the queue was seen refusing at the command (WatchRetry: a talk, a stage-change request); then the
+//   authority asks for it with kPolledTries starts (Polled), where a start that waited for a busy holder does not count (the
+//   kForceAfter last resort and kGiveUp bound it instead).
 //   A queued scene's start can abort too: the runner's setup 0x476100 and its start state 0x47bf80 end the event (+0xc = 6) when one
 //   of its characters is held by another player (Link Play's event ownership: a teammate's talk with the professor, or a teammate's
 //   own scene with him). Its record is gone all the same, so a scene seen running only at its start is not done. The hold is fair
@@ -25,11 +30,20 @@
 //   0x47bfe4 (midhook, in 0x47bf80)   `and w24, w24, w0`: w0 = the IsMine answer (vt+0x478) of the character whose u16 id is at x20
 //                                     (0 when it is not in the world), x19 = the runner. Only a character in the world is taken.
 //   Saves where it was lost already: a quest at 3 whose scene was lost is given it again when the record's own condition from its
-//   content's data holds (kLost: the player where the record asked, the press it waited for, or the scene before it played), in the
-//   quest's own area. Run on the authority only, like a quest step. Why a save keeps it lost: 0x134b80 takes a finished record out
-//   of its list through 0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did (0x12b544
+//   content's data holds (kLost: any session player where the record asked, the press it waited for, or the scene before it
+//   played), in the quest's own area. Run on the authority only, like a quest step. Why a save keeps it lost: 0x134b80 takes a
+//   finished record out of its list through 0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did (0x12b544
 //   is void), and its saved progress says done; the retry above lives in memory only (dropped at a stage change, after kGiveUp, at a
 //   quit, and missing on builds before it), so a refusal it did not outlast stays in the save.
+// An area gate refused by a content (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md): a record that waits for a gate's press
+// (its kind-14 notice, a = 461, b = the gate object) takes the press and plays a one-line scene, so the gate's go-through 0x7b0690
+// returns after 0x7659c8 and the gate entry 0x7b0d80, where co-op asks the group, never runs. The records test the presser's own
+// save: content 349 (quest 280, gate object 1015) record 6 `trainer level >= 4, story flag 8 clear` -> scene 1333 ("more to do in
+// <stage 3>"), record 2 -> 191 ("more things to do in this town"), records 1 / 5 `trainer level <= 3` -> 2033, 405; content 522
+// (quest 413, gate object 1014) record 3 `trainer level >= 4, story flag 7 clear` -> 888 ("more to do in <stage 2>"), records
+// 1 / 2 -> 2033, 405. The records are mode 1 (kept): they run on every press. A failed prerequisite never blocks the group, and the
+// group travels together: each of these scenes is told to travel (kGateRefusals), which lets it play and then asks the group about
+// the gate the player pressed that frame.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -37,6 +51,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 #include "nxrt/log.h"
@@ -47,20 +62,20 @@ namespace nxrt::games::pkp::coop::contents {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kPlayScene = 0x12b544;     // content command 2000: (cmd) -> queues scene u16 cmd +4
-constexpr uint64_t kCmdScene = 4;
 constexpr uint64_t kCurrentEvent = 0x2946d0;  // (slot) -> u16 the event slot's runner plays now (1..0x18ff), else none
 constexpr uint64_t kSceneTable = 0x300;       // the data-table manager: the scene table (row u16 +0x1a its event)
 constexpr uint64_t kSceneEvent = 0x1a;
 constexpr uint64_t kPlayedFlags = 0x4a2cec;   // save root +: the played-scene bits (m_playedContentsSkitFlag)
 constexpr uint64_t kStageRequest = 0x3bb600;  // game state: the stage-change request (u32 +0 phase, +4 kind); 0x92210 refuses events
                                               // without flag bit 4 while the phase is below 5 (slot 0 kind 0xf excepted)
-constexpr uint32_t kSceneMax = 2999;
 constexpr uint32_t kEventMax = 0x18ff;
 constexpr double kFirst = 3.0;                // the first retry after the refusal
 constexpr double kEvery = 3.0;
 constexpr double kGiveUp = 600.0;
 constexpr uint32_t kQuickTries = 3;           // retries before a start takes characters nobody is busy with (~9 s)
+constexpr uint32_t kRoutedTries = kQuickTries + 2;   // a routed scene's starts before it goes back to the authority (~15 s)
+constexpr uint32_t kPolledTries = kQuickTries + 3;   // a member's polled scene on the authority: six starts, the 3rd..6th take (~18 s)
+constexpr uint32_t kNoLimit = 0xffffffffu;           // given up after kGiveUp only
 constexpr double kGrace = 2.0;                // after the holder's talk or scene ended (seen free this long)
 constexpr double kForceAfter = 180.0;         // the last resort: asked for again this long, its start takes its characters
 constexpr uint64_t kRunners = 0x35650f8;      // main + : -> the event runners, one per slot (0x2010 each); slot 0 first
@@ -74,7 +89,6 @@ constexpr uint64_t kRunActors = 0x1a88, kRunActorCount = 0x1a90;   // the event'
 constexpr uint64_t kRunRequests = 0x1ab0;     // u32: 0x476100 refuses the start at 4 or more
 constexpr size_t kMax = 8;
 
-constexpr uint64_t kStageOf = 0x11ac38;      // (quest id) -> u8 the quest's area (its row +0xad)
 constexpr double kSettle = 5.0;              // a lost scene's condition held this long: the game's own record had its chance
 constexpr double kPressWait = 300.0;         // a press is looked at within this long (the first safe moment after kSettle; a
                                              // press no record took opens the PC's menu first)
@@ -105,6 +119,10 @@ constexpr Lost kLost[] = {
 };
 constexpr size_t kLostCount = sizeof kLost / sizeof kLost[0];
 
+// The refusal and hint scenes of the area gates' content records (the header): content 349 (gate object 1015) records 6 (1333),
+// 2 (191), 1 / 5 (2033, 405), content 522 (gate object 1014) records 3 (888), 1 / 2 (2033, 405).
+constexpr uint16_t kGateRefusals[] = {1333, 888, 191, 2033, 405};
+
 struct Pending {
     uint32_t scene;
     uint16_t event;
@@ -113,7 +131,21 @@ struct Pending {
     uint32_t tries;
     double busy_at, free_at;   // a held character last seen busy elsewhere / seen free since (0: not yet)
     uint8_t logged;            // the branches logged (Branch bits)
+    Ask how;                   // how it was asked for: the starts it gets (most_tries)
+    uint32_t waited, waited_try;   // Polled: the starts that waited for a busy holder (not counted), the last one counted
 };
+
+// The starts this retry makes for a scene before it is given up, by how it was asked for.
+uint32_t most_tries(Ask how) {
+    switch (how) {
+    case Ask::Routed: return kRoutedTries;
+    case Ask::Polled: return kPolledTries;
+    case Ask::WatchRetry: return 1;
+    case Ask::Watch: return 0;
+    case Ask::Retry: break;
+    }
+    return kNoLimit;
+}
 
 enum Branch : uint8_t { kWaits = 1, kNotBusy = 2, kEnded = 4, kLastResort = 8 };
 
@@ -136,11 +168,6 @@ bool played(uint32_t scene) {
     return !root || !guest::ok(at, 1) || (guest::rd<uint8_t>(at) & (1u << (scene & 7)));
 }
 
-uint8_t stage() {
-    const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
-    return game && guest::ok(game + layout::kStateStage, 1) ? guest::rd<uint8_t>(game + layout::kStateStage) : 0;
-}
-
 uint8_t quest_state(uint32_t id) {
     const uint64_t root = save_root();
     const uint64_t at = root + layout::quest_word(id);
@@ -159,6 +186,8 @@ uint16_t scene_event(::Ctx* c, uint32_t scene) {
     return static_cast<uint16_t>(ev - 1) < kEventMax ? ev : 0;
 }
 
+}  // namespace
+
 // The stage-change request refuses the scene now (0x92210(GM+0x3bb600, 0), the test 0x45d5a0 makes for these events).
 bool stage_request(uint32_t* phase, uint32_t* kind) {
     const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
@@ -168,10 +197,7 @@ bool stage_request(uint32_t* phase, uint32_t* kind) {
     return *phase < 5 && *kind != 0xf;
 }
 
-uint16_t current_event(::Ctx* c) {
-    const uint16_t ev = static_cast<uint16_t>(guest::call(c, base() + kCurrentEvent, 0));
-    return static_cast<uint16_t>(ev - 1) < kEventMax ? ev : 0;
-}
+namespace {
 
 // Slot 0's runner is past its start with this event: the start did not abort (0x47bf80 and 0x476100 end it at +0xc = 6).
 bool started(uint16_t event) {
@@ -261,25 +287,35 @@ bool take_now(::Ctx* c, Pending& p, uint64_t runner) {
     else if (h == Held::Idle && p.busy_at != 0.0 && now - p.free_at >= kGrace) b = kEnded;
     if (b == kWaits) {
         if (h == Held::Busy) log_branch(c, p, b, id);
+        if (h == Held::Busy && p.how == Ask::Polled && p.waited_try != p.tries) {   // a fair hold: this start does not count
+            p.waited_try = p.tries;
+            ++p.waited;
+        }
         return false;
     }
     log_branch(c, p, b, id);
     return true;
 }
 
-void remember(::Ctx* c, uint32_t scene, const char* why) {
+void remember(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry) {
     State& s = st();
     for (const Pending& p : s.pending)
         if (p.scene == scene) return;
     if (s.pending.size() >= kMax) return;
     const double now = qpc::seconds();
-    s.pending.push_back(Pending{scene, scene_event(c, scene), stage(), now, now + kFirst, 0, 0.0, 0.0, 0});
+    const bool routed = how == Ask::Routed;
+    s.pending.push_back(Pending{scene, scene_event(c, scene), stage_here(), now, routed ? now : now + kFirst, 0, 0.0, 0.0, 0, how,
+                                0, 0});
     uint32_t phase = 0, kind = 0;
     const bool refused = stage_request(&phase, &kind);
+    const uint32_t most = most_tries(how);
+    char limit[64] = "until it plays";
+    if (most == 0) std::snprintf(limit, sizeof limit, "never (only the game's own start is watched)");
+    else if (most != kNoLimit) std::snprintf(limit, sizeof limit, "at most %u times", most);
     NXLOG_I(kTag,
-            "Co-op contents: scene %u (event %u) %s; it is asked for again until it plays (now: talking %d, slot 0 plays event %u, "
+            "Co-op contents: scene %u (event %u) %s; it is asked for again %s (now: talking %d, slot 0 plays event %u, "
             "stage-change request phase %d kind %u%s)",
-            scene, s.pending.back().event, why, talk::talking() ? 1 : 0, current_event(c), static_cast<int>(phase), kind,
+            scene, s.pending.back().event, why, limit, talk::talking() ? 1 : 0, current_event(c), static_cast<int>(phase), kind,
             refused ? ", refuses it" : "");
 }
 
@@ -288,18 +324,16 @@ void play(::Ctx* c, uint32_t scene) {
     State& s = st();
     const uint64_t sp = (c->x[31] - 0x100) & ~uint64_t{0xf};
     guest::wr<uint32_t>(sp + 0x10, 2000);
-    guest::wr<uint32_t>(sp + 0x10 + kCmdScene, scene);
+    guest::wr<uint32_t>(sp + 0x10 + layout::kPlaySceneCmdScene, scene);
     s.replaying = true;
-    guest::call(c, base() + kPlayScene, sp + 0x10, 0, 0, 0, 0, sp);
+    guest::call(c, base() + layout::kPlayScene, sp + 0x10, 0, 0, 0, 0, sp);
     s.replaying = false;
 }
 
+// Any session player stands in the row's box (the authority asks for the group, as the condition 0xbb8 itself now does).
 bool in_box(const Lost& l) {
-    const uint64_t player = local_player();
-    if (!player || !guest::ok(player + layout::kPosition, 12)) return false;
-    const float x = guest::rd<float>(player + layout::kPosition), z = guest::rd<float>(player + layout::kPosition + 8);
-    const int cx = static_cast<int>((x + 102400.0f) / 100.0f), cz = static_cast<int>((z + 102400.0f) / 100.0f);
-    return cx >= l.x0 && cx < l.x1 && cz >= l.z0 && cz < l.z1;
+    const int16_t box[6] = {l.x0, -1, l.z0, l.x1, -1, l.z1};   // no y test
+    return party::anyone_in_box(box);
 }
 
 bool asked(uint32_t scene) {
@@ -321,7 +355,7 @@ bool scenes_say_lost(const Lost& l) {
 // The row's whole condition but the press itself (the authority, in the group's world): the quest waits, in its own area, at the
 // level, and the scenes say lost.
 bool holds(::Ctx* c, const Lost& l, uint8_t here) {
-    if (quest_state(l.quest) != 3 || (guest::call(c, base() + kStageOf, l.quest) & 0xff) != here) return false;
+    if (quest_state(l.quest) != 3 || (guest::call(c, base() + layout::kQuestStage, l.quest) & 0xff) != here) return false;
     if (l.level && (guest::call(c, base() + layout::kLevelOf, here) & 0xff) < l.level) return false;
     if (l.when == When::InBox && !in_box(l)) return false;
     return scenes_say_lost(l);
@@ -364,13 +398,26 @@ void rescue(::Ctx* c, uint8_t here, double now) {
     }
 }
 
+bool gate_refusal(uint32_t scene) {
+    for (const uint16_t s : kGateRefusals)
+        if (s == scene) return true;
+    return false;
+}
+
 }  // namespace
+
+uint16_t current_event(::Ctx* c) {
+    const uint16_t ev = static_cast<uint16_t>(guest::call(c, base() + kCurrentEvent, 0));
+    return static_cast<uint16_t>(ev - 1) < kEventMax ? ev : 0;
+}
 
 int on_play_scene(::Ctx* c) {
     State& s = st();
-    if (s.replaying || !link::in_session() || !c->x[0] || !guest::ok(c->x[0] + kCmdScene, 4)) return 0;
-    const uint32_t scene = guest::rd<uint32_t>(c->x[0] + kCmdScene) & 0xffff;
-    if (scene - 1 >= kSceneMax || played(scene)) return 0;   // the game's own test refuses these; a played scene is a replay
+    if (s.replaying || !link::in_session() || !c->x[0] || !guest::ok(c->x[0] + layout::kPlaySceneCmdScene, 4)) return 0;
+    const uint32_t scene = guest::rd<uint32_t>(c->x[0] + layout::kPlaySceneCmdScene) & 0xffff;
+    if (gate_refusal(scene)) travel::on_gate_refused(c, scene, scene_event(c, scene));   // its records run on every press: played or not
+    // The game's own test refuses these; a played scene is a replay.
+    if (scene - 1 >= layout::kPlaySceneMax || played(scene)) return 0;
     remember(c, scene, "was queued by a content");
     return 0;   // the game's code runs: most of the time the queue takes it
 }
@@ -382,7 +429,7 @@ void tick(::Ctx* c, bool in_game) {
         return;
     }
     const double now = qpc::seconds();
-    const uint8_t here = stage();
+    const uint8_t here = stage_here();
     const uint16_t running = current_event(c);
     for (size_t i = 0; i < s.pending.size();) {
         const Pending& p = s.pending[i];
@@ -397,8 +444,17 @@ void tick(::Ctx* c, bool in_game) {
     }
     uint32_t phase = 0, kind = 0;
     if (!session::can_walk(in_game) || talk::talking() || running || stage_request(&phase, &kind)) return;   // not now
-    for (Pending& p : s.pending) {
+    for (size_t i = 0; i < s.pending.size(); ++i) {
+        Pending& p = s.pending[i];
         if (now < p.next) continue;
+        if (p.tries - p.waited >= most_tries(p.how)) {   // its last start is seen not past its start, the runner idle: given back
+            NXLOG_I(kTag,
+                    "Co-op contents: scene %u given up after %u starts, %u of them waiting for a busy holder (a routed, polled "
+                    "or watched scene: the authority decides)",
+                    p.scene, p.tries, p.waited);
+            s.pending.erase(s.pending.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
         p.next = now + kEvery;
         ++p.tries;
         play(c, p.scene);
@@ -407,6 +463,16 @@ void tick(::Ctx* c, bool in_game) {
     // Saves where the scene was lost already (the authority: the group's quest).
     if (link::is_authority()) rescue(c, here, now);
 }
+
+void ask_scene(::Ctx* c, uint32_t scene, const char* why, Ask how) {
+    if (scene - 1 >= layout::kPlaySceneMax || played(scene)) return;
+    remember(c, scene, why, how);
+}
+
+bool scene_played(uint32_t scene) { return played(scene); }
+uint16_t event_of(::Ctx* c, uint32_t scene) { return scene - 1 < layout::kPlaySceneMax ? scene_event(c, scene) : 0; }
+bool asking(uint32_t scene) { return asked(scene); }
+bool playing(uint16_t event) { return started(event); }
 
 void on_object_used(uint16_t object, uint16_t use) {
     if (!link::is_authority()) return;
