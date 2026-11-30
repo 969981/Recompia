@@ -40,6 +40,7 @@ namespace nxrt::games::pkp::coop::lease {
 // The kinds' ids on the wire (ClaimBeat): one per kind, never reused. A later slice adds its kind here.
 enum class KindId : uint8_t {
     Talk = 1,   // the talk lock (pkp_coop_talk.cpp): key = the character key, owner = the node that holds its talk
+    Vote = 2,   // the group's area vote (pkp_coop_vote.cpp): key = the vote's id, owner = the presser's node
 };
 
 enum class Live : uint8_t { Yes, No, Unknown };
@@ -84,6 +85,8 @@ void tick();
 void on_member(int node, bool joined);
 void on_session_change(bool joined);
 void reset();
+// The authority: node's last beat said it is in its own trip window (its load), and that window is not older than kWindowMax.
+bool in_window(int node);
 
 // For pkp_coop_lease_beat.cpp only: the registry's side of a beat.
 namespace detail {
