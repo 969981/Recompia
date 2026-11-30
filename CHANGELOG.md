@@ -7,6 +7,7 @@
 ### Added
 - Added Easy Setup in RecompLauncher: it asks for your .nup, checks that it is 2.0.1a before anything runs, sets the game up on its own setup screen, and builds again by itself after an update, even when the .nup is gone. Before, you chose the game files and pressed Set up in the Recompia launcher. Still not: Play in RecompLauncher opens the Recompia launcher (co-op, profiles and the save tools are there)
 - Added `--set-up` and `--play`: set the game up and start it without the launcher window, for your own shortcuts and scripts. Still not: neither checks for launcher updates; Steam shortcuts still open the launcher
+- Android: the game's rumble now plays on the phone's own vibration motor when no controller with motors is connected (touch controls, or a controller without motors); both rumble bands are merged into one, gentle rumble is lifted so it can be felt, and phones whose motor can change pitch play the game's pitch. The new **Vibration** slider in the app's Settings, or the game's Rumble Strength row, sets the strength, Off to 200 %
 ### Fixed
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
