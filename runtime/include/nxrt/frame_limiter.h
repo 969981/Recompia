@@ -11,6 +11,14 @@
 #include <cstdint>
 #include <vector>
 
+// The frame-limit lists below are constant expressions where the standard library has a constexpr vector (MSVC STL, libc++); the
+// Linux release runners' libstdc++ (Ubuntu 22.04) has none, so there they are plain inline functions and their checks are skipped.
+#if defined(__cpp_lib_constexpr_vector)
+#define NXRT_VECTOR_CONSTEXPR constexpr
+#else
+#define NXRT_VECTOR_CONSTEXPR inline
+#endif
+
 namespace nxrt {
 
 class FrameLimiter {
@@ -140,7 +148,7 @@ inline constexpr int kMinFrameLimit = 20;   // the lowest limit a phone lists
 // (60 / 120 Hz: 20 24 30 40 60 120; 60 / 90 Hz: 20 30 45 60 90). An adaptive refresh panel (arr: Android 16 Display.hasArrSupport) shows
 // any rate evenly: every 5 fps from kMinFrameLimit to 60, then its modes above 60 (60 / 120 Hz: 20 25 ... 60 120). Ascending, empty when
 // rates is.
-constexpr std::vector<int> even_frame_limits(const std::vector<float>& rates, bool arr = false) {
+NXRT_VECTOR_CONSTEXPR std::vector<int> even_frame_limits(const std::vector<float>& rates, bool arr = false) {
     std::vector<int> out;
     const double top = rates.empty() ? 0.0 : static_cast<double>(rates.back());
     if (arr) {
@@ -155,7 +163,7 @@ constexpr std::vector<int> even_frame_limits(const std::vector<float>& rates, bo
 }
 // The mode such a panel runs a cap at: the lowest rate that shows it evenly, else the top rate (uncapped, auto, an uneven cap; an adaptive
 // panel always: it follows the vote itself); 0 when rates is empty. 60 / 90 Hz: 20, 30, 60 -> 60; 45, 90 -> 90.
-constexpr float refresh_rate_for(double cap, const std::vector<float>& rates, bool arr = false) {
+NXRT_VECTOR_CONSTEXPR float refresh_rate_for(double cap, const std::vector<float>& rates, bool arr = false) {
     if (!arr)
         for (const float r : rates)
             if (shows_evenly(r, cap)) return r;
