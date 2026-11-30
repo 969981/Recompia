@@ -100,6 +100,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_talkrec.cpp"
         "${_pkp}/core/pkp_coop_stage.cpp"
         "${_pkp}/core/pkp_coop_drop.cpp"
+        "${_pkp}/core/pkp_coop_entry.cpp"
         "${_pkp}/core/pkp_coop_quality.cpp"
         "${_pkp}/core/pkp_journal.cpp"
         "${_pkp}/core/pkp_journal_feature.cpp"

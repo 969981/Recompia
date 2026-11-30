@@ -23,7 +23,7 @@
 // one waits for it to close); a larger batch (a join's whole list) is taught quietly, kApplyPerTick a frame, with one line in the
 // message log when it is done.
 // Each process reads bit 1 of every record each frame and sends the ids that became known (one that could not be sent goes at the
-// next frame), and its whole known list every kAllEvery seconds and when it or another member joins, through the authority.
+// next frame), and its whole known list every kAllEvery seconds and when it joins and at a member's pull, through the authority.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -191,7 +191,9 @@ void on_session_change() {
     s.quiet_origin = -1;
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 

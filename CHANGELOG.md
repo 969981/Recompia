@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
+
+### Changed
+- Co-op: nothing shared is applied while an area loads, and after every area move each teammate asks the host for the group's state
+
 ### Fixed
 - Fixed the story stopping in co-op when a teammate (not the host) finished a building whose completion the story waits for: the host's game now hears about every teammate's finished building, and a save stuck there already moves on at the next area entry
 

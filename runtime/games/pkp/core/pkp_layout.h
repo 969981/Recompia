@@ -387,6 +387,16 @@ constexpr uint64_t kLoadJob = 0x5a8748;
 constexpr uint64_t kLoadEntryKind = 0xc;
 // The post-STGDAT-load fix-up (R), called from stage start 0xb2920 (at 0xb29d4) only when GM+0x24 == 1, before the actors spawn.
 constexpr uint64_t kLoadFixup = 0x5af540;
+// ---- the area entry and the trip window (pkp_coop_entry.cpp; modding-docs coop-v2/sync-overhaul RE-Q1-Q2-stage-entry.md) ----
+// The trip act step (record): files every trip of a record (only caller 0xbb22c); u32 record + kTripActKind is the record's kind
+// (0 offline move, 1 host move, 2 member move, 5 planned trip, ...). It sets GM+0x50 = 1, so the loader reads CMNDAT again.
+constexpr uint64_t kTripAct = 0xbcde0;
+constexpr uint64_t kTripActKind = 4;
+// The stage play start (GM), loader state 0x13 (0x241f00, its one caller): game thread, once per stage entry on every process, after
+// the loads and the join sync and before the first contents notice and tick.
+constexpr uint64_t kPlayStart = 0xb4240;
+// Game state: u32, the entry's load kind (copied from the trip's +0x54 at 0x241968): 1 the own stage file, 2 a visitor (no STGDAT).
+constexpr uint64_t kStateLoadKind = 0x24;
 // ---- a dropped player is waited for (pkp_coop_drop.cpp; modding-docs coop-session/LEAVE-DOORS-RE.md, DISCONNECT-RE.md) ----
 // The trip filers (main offsets of their entries): 0xbd45c(record, reason, member, flag) files a leave or a send-home, 0xbdc68(record)
 // the host's Close the Connection; both file only while the record's u32 phase (game state + kTripRecord) is >= kTripRecordReady.

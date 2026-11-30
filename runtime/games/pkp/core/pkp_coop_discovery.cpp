@@ -20,7 +20,7 @@
 //                                    world's habitat records; a record that is not there queues nothing). Its two callers run
 //                                    kHabitatSeen + kHabitatFind first; kHabitatFound (0x957588) is that whole sequence.
 // Rules. Every process reads both lists each frame and shares what became set (DexKnown, HabitatKnown), and the whole lists every
-// kAllEvery seconds and when it or another member joins, through the authority (a union: a member that is behind never takes one
+// kAllEvery seconds and when it joins and at a member's pull, through the authority (a union: a member that is behind never takes one
 // away). The two scene sites are hooked on the process where the game queues them, and sent (DexScene, HabitatScene). A receiver
 // plays a scene at a safe moment (in the group's world, can walk, talks to no one) only when the entry is new here: for the Pokedex,
 // only when the actor is the same creature here (actors are the world's, replicated by the game); otherwise a line in the message
@@ -437,7 +437,9 @@ void on_session_change() {
     std::copy(std::begin(creatures), std::end(creatures), s.creature_of);
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 

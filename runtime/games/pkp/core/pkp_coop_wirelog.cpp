@@ -160,6 +160,8 @@ const char* type_name(uint32_t type) {
     case wire::Type::StoryFlagSet: return "StoryFlagSet";
     case wire::Type::StageAsk: return "StageAsk";
     case wire::Type::StageTable: return "StageTable";
+    case wire::Type::EntryPull: return "EntryPull";
+    case wire::Type::EntryDone: return "EntryDone";
     }
     return "?";
 }

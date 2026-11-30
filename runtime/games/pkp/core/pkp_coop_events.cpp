@@ -33,7 +33,7 @@
 // actions), a story line with the same id that is
 // a step behind here gets all its bits and one kStep, repeated each frame until it is level, and one at the same step gets the bits
 // it lacks (kStep once all are set). A line that kStep does not move gets its own bits back, and is let go after kStepTries tries. Each process reads the three
-// areas each frame and shares what grew, and all of it every kAllEvery seconds and when it or another member joins.
+// areas each frame and shares what grew, and all of it every kAllEvery seconds and when it joins and at a member's pull.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -357,7 +357,9 @@ void on_session_change() {
     s = State{};
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 

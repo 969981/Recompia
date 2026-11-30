@@ -17,7 +17,7 @@
 //                     keeps the bit over the authority's copy until that copy shows it (or kForget seconds: the authority
 //                     cleared it since)
 //   a member's clear  does not run (the entry hook returns 1): the authority's bytes decide
-//   the authority     sends its four bytes (StoryFlags) when they change, when a member joins and every kAllEvery seconds
+//   the authority     sends its four bytes (StoryFlags) when they change, at a member's pull and every kAllEvery seconds
 //   a member          writes the authority's bytes, with the sets it still waits for, into its save wherever its save differs,
 //                     once a frame
 // Before the authority's bytes first arrive (the frames between a member's world load and the first message) a member's records
@@ -83,7 +83,7 @@ void send() {
     if (!s.send_all && !changed && now - s.sent_at < kAllEvery) return;
     link::to_members(wire::Type::StoryFlags, wire::Writer(link::self()).u32(own).take());
     if (s.send_all || changed)
-        NXLOG_I(kTag, "Co-op story flags: the authority's flags 0x%06x sent to the members (%s)", own, s.send_all ? "a join" : "a change");
+        NXLOG_I(kTag, "Co-op story flags: the authority's flags 0x%06x sent to the members (%s)", own, s.send_all ? "the whole state" : "a change");
     s.sent = own;
     s.sent_have = true;
     s.send_all = false;
@@ -172,7 +172,9 @@ void on_session_change() {
     s.refused = 0;
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 
