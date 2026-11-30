@@ -476,12 +476,20 @@ midhook 0x7100fab940
 #   this player's bag: quest condition 0x11 at 0x710011d118, contents conditions 0x7da / 0x7e4 at 0x7100126e44 / 0x7100126f58,
 #   the request checker's two counts for request type 0xd at 0x7100614028 / 0x7100614560), an entry hook per predicate row (the
 #   game's own-creature test 0x7100284ef4: x0 the creature's component, x30 the caller), a midhook per leader row (the compare
-#   of a creature's leader with this player in the move-in talk option, 0x71004dbcbc: w8 the leader, w9 this player)
+#   of a creature's leader with this player in the move-in talk option, 0x71004dbcbc: w8 the leader, w9 this player), a midhook per
+#   where row (after the `bl 0x7100117838` that wrote this player's cell: quest condition 5 at 0x710011cdec, contents condition
+#   0xbb8 at 0x7100129d54), and the authority's "where the players are" leaves: the near predicate 0x71001106f0 (w0 the data id,
+#   s0 the radius, x30 the caller) and the condition handlers 0x71001280b4 (0xa41) and 0x7100128aa4 (0xb62)
+entryhook 0x71001106f0
+midhook 0x710011cdec
 midhook 0x710011d118
 midhook 0x7100126e44
 midhook 0x7100126f58
 entryhook 0x71001273a0
 entryhook 0x7100127480
+entryhook 0x71001280b4
+entryhook 0x7100128aa4
+midhook 0x7100129d54
 entryhook 0x7100284ef4
 midhook 0x710049abd0
 midhook 0x710049b584

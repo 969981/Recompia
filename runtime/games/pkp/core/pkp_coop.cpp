@@ -159,7 +159,10 @@ enum class Site : uintptr_t {
     PartyCount,       // a count of an item in this player's bag listed there: in a session any one player's bag counts
     PartyPred,        // a predicate about one creature and this player listed there (the game's own-creature test): a member gets
                       // the party's answer, except for the callers the row keeps
+    PartyNear,        // the near predicate listed there (a creature near this player): for its contents callers, the authority
+                      // answers for any session player and a member with a teammate here answers no
     PartyLeader,      // a compare of a creature's leader with this player listed there: in a session any player's follower passes
+    PartyWhere,       // this player's cell tested against a box listed there: on the authority any session player's cell passes
     // ---- the creature jobs (pkp_coop_jobs.cpp) ----
     JobTick,          // the item-making tick's IsMine test: the authority also ticks a job on a creature a member holds, which
                       // otherwise no process ticks
@@ -347,15 +350,19 @@ constexpr CoopSite kSites[] = {
     // ---- the party answers (pkp_coop_party_answers.cpp): an entry hook per fact row, a midhook (after its `bl`) per off row ----
 #define PKP_PARTY_FACT(entry, fact, word, tag, what) {{entry, word, true}, Site::PartyFact},
 #define PKP_PARTY_PRED(entry, fact, word, tag, what) {{entry, word, true}, Site::PartyPred},
+#define PKP_PARTY_NEAR(entry, word, tag, what) {{entry, word, true}, Site::PartyNear},
 #define PKP_PARTY_OFF(ret, callee, answer, word, tag, what) {{ret, word, false}, Site::PartyOff},
 #define PKP_PARTY_COUNT(ret, callee, item_sp, n_reg, op_reg, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_COUNT_OF(ret, callee, item_sp, kind_reg, kinds, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what) {{site, word, false}, Site::PartyLeader},
+#define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, member, cond_sp, word, tag, what) {{ret, word, false}, Site::PartyWhere},
 #include "core/pkp_coop_party_table.inc"
+#undef PKP_PARTY_WHERE
 #undef PKP_PARTY_LEADER
 #undef PKP_PARTY_COUNT_OF
 #undef PKP_PARTY_COUNT
 #undef PKP_PARTY_OFF
+#undef PKP_PARTY_NEAR
 #undef PKP_PARTY_PRED
 #undef PKP_PARTY_FACT
     // the creature jobs (pkp_coop_jobs.cpp)
@@ -552,7 +559,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PartyOff: return coop::party::on_off(c, addr - st().base);
         case Site::PartyCount: return coop::party::on_count(c, addr - st().base);
         case Site::PartyPred: return coop::party::on_pred(c, addr - st().base);
+        case Site::PartyNear: return coop::party::on_near(c, addr - st().base);
         case Site::PartyLeader: return coop::party::on_leader(c, addr - st().base);
+        case Site::PartyWhere: return coop::party::on_where(c, addr - st().base);
         case Site::JobTick: return coop::jobs::on_job_tick(c);
         case Site::FriendGain: return coop::friendship::on_add_points(c);
         case Site::FriendFlag: return coop::friendship::on_flag_17a(c);
@@ -870,14 +879,23 @@ uint64_t local_player() {
     return guest::ok(me, layout::kPosition + 16) ? me : 0;
 }
 
-uint32_t players_present() {
+size_t player_characters(uint64_t (&out)[kPlayerCharacters]) {
+    static_assert(kPlayerCharacters == layout::kManagerPlayers, "the player manager's slots");
     const uint64_t pm = guest::rd<uint64_t>(base() + layout::kPlayerManager);
     if (!guest::ok(pm, layout::kManagerPlayer + layout::kManagerPlayers * 8)) return 0;
+    size_t n = 0;
+    for (uint64_t i = 0; i < layout::kManagerPlayers; ++i)
+        if (const uint64_t ch = guest::rd<uint64_t>(pm + layout::kManagerPlayer + i * 8); guest::ok(ch, 8)) out[n++] = ch;
+    return n;
+}
+
+uint32_t players_present() {
+    uint64_t chars[kPlayerCharacters];
+    const size_t n = player_characters(chars);
     uint32_t bits = 0;
-    for (uint64_t i = 0; i < layout::kManagerPlayers; ++i) {
-        const uint64_t ch = guest::rd<uint64_t>(pm + layout::kManagerPlayer + i * 8);
+    for (size_t i = 0; i < n; ++i) {
         uint8_t index = 0xff;
-        if (ch && guest::read(ch + layout::kPlayerMemberIndex, index) && index < layout::kManagerPlayers) bits |= 1u << index;
+        if (guest::read(chars[i] + layout::kPlayerMemberIndex, index) && index < layout::kManagerPlayers) bits |= 1u << index;
     }
     return bits;
 }

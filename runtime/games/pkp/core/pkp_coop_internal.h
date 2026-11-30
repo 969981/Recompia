@@ -118,6 +118,10 @@ uint8_t stage_here();
 uint64_t local_player();
 // Bit i: a player character with member index i (its session slot, character +0x5a38) is in this world (player manager +0x30..+0x48).
 uint32_t players_present();
+// The player characters in this world: the player manager's four slots +0x30..+0x48 in order (this process's own first), the empty
+// ones left out; how many were written to out. The one walk every "each session player" answer uses.
+constexpr size_t kPlayerCharacters = 4;
+size_t player_characters(uint64_t (&out)[kPlayerCharacters]);
 
 namespace session {
 // Opens or joins the session by role once the player is in the world (play mode's in_game); retries with a backoff; logs each step.
@@ -280,6 +284,25 @@ void reset();
 // The group's world is past its opening: the first talk's quest is closed in this save or on another member (saved, so it holds
 // across boots, and a newcomer learns it from the authority's states).
 bool world_started();
+// The contents re-arm at the area entry (pkp_coop_entry.cpp, entry 0xb4240; RE-Q2d-Q4-Q11.md fix design 1). The stage start 0xb2920
+// armed this area's contents from the quest states it loaded, before 0xb4240. entry_mark() remembers the quest states when the
+// entry hook starts; entry_rearm(), after what the entry applied (the held messages, the group's state), compares. On the authority,
+// when a state changed: the lists are rebuilt as at a stage start (behind its gate), 0x11a2c0(QL) arms the contents of the quests
+// now at state 3 (it skips one already armed or saved), and each quest that left state 3 has its content cancelled
+// (0x11c3a0(QL, id)). A member counts only (contents are armed and cancelled by the authority). Never 0xb2d20 or 0x132758 again
+// (they would free the resource of a live content).
+// Today nothing the entry applies writes a quest state inside the hook (a held StoryStates / StoryDigest only raises the catch-up's
+// targets, and the pump steps them on later frames, through the game's own step, which arms its content itself), so changed is 0
+// and nothing is armed here; the first writer is the group record of slice 3 (quest states taken at the entry).
+struct Rearm {
+    uint32_t changed = 0;     // quests whose state changed since entry_mark
+    uint32_t armed = 0;       // new active entries: the scheduler's count (SC +0) right after 0x11a2c0, minus the count before it
+    uint32_t left = 0;        // quests that left state 3: 0x11c3a0 called for each (it does nothing for a content with no entry)
+    uint32_t active = 0;      // the scheduler's active entries afterwards (SC +0)
+    bool rebuilt = false;     // the lists were rebuilt
+};
+void entry_mark();
+Rearm entry_rearm(::Ctx* c);
 }  // namespace story
 
 namespace quests {
@@ -947,6 +970,26 @@ bool follower_ability(::Ctx* c, uint32_t ability, bool* own);
 // the session, outside Cloud Island, and the creature's record has parents. False on the authority and outside a session, where
 // the game's own test already is the answer.
 bool owns(::Ctx* c, uint64_t comp);
+// Where the session players are (pkp_coop_party.cpp, header): each answer is the game's own test made for every session player
+// here, this process's own first; *own: the own player met it (written only when true is returned). near_creature and placed_near
+// are false while the game's own player-place test refuses (0x117838: no own player, or event slot 0 plays a refusing event).
+//   box_holds: the cell is in the box (u16 min x, y, z, max x, y, z; an axis with a negative bound is not tested), as the game
+//   tests.
+//   anyone_in_box: some session player's cell is in the box (the place test alone: no event slot test).
+//   teammate_in_box: another session player's cell is in the box; *cell (written while looking) is the cell that is.
+//   near_creature: some session player is within `radius` of the first live creature of data id `data` (0x1106f0, conditions
+//   0xc80 / 0xc81).
+//   placed_near: a placed thing of the condition's kind lies in the condition's box around some session player (condition 0xb62;
+//   cond = the condition's words).
+//   in_owner_area: some session player stands in the "kind 5 owner" area (condition 0xa41).
+//   teammate_here: another session player's character is in this process's player manager (the group is in this area).
+bool teammate_here();
+bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]);
+bool anyone_in_box(const int16_t (&box)[6]);
+bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]);
+bool near_creature(::Ctx* c, uint32_t data, float radius, bool* own);
+bool placed_near(::Ctx* c, uint64_t cond, bool* own);
+bool in_owner_area(::Ctx* c, bool* own);
 // The actor ids of the creatures the session's players invited to follow them (every slot's list), at most `most`; the count.
 constexpr size_t kInvitedMost = 20;   // 4 lists of 5
 size_t invited(uint16_t* ids, size_t most);
@@ -963,19 +1006,29 @@ void on_member_change(int node, bool joined);
 void bags_tick();    // once a frame: the authority follows the bag records and sends the sums when they changed
 void bags_reset();
 // The hook sites (pkp_coop.cpp), one per row of pkp_coop_party_table.inc (site: its main offset). A fact row's entry hook: in a
-// session the party's answer is written and the handler does not run (returns 1). An off row's midhook after a `bl`: in a session
+// session the party's answer is written and the handler does not run (returns 1); a contents trigger about where the players are
+// answers for any session player on the authority and "no" on a member whose own player meets it while a teammate is here (any
+// other member call runs the game's handler, returns 0). An off row's midhook after a `bl`: in a session
 // x0 becomes the answer that does not refuse (returns 0). A count row's midhook after the `bl` that counts an item in this
 // player's bag: in a session x0 becomes the count the party's answer is made from (returns 0). All return 0 untouched outside a
 // session.
 // A predicate row's entry hook (x0 = the function's argument, x30 = its caller): on a member the party's answer 1 is returned and
 // the function does not run (returns 1), except for the callers the row keeps the game's answer for.
+// The near row's entry hook (0x1106f0, w0 the data id, s0 the radius, x30 the caller), for its listed contents callers only: as a
+// contents trigger fact (returns 1 when it answered).
 int on_fact(::Ctx* c, uint64_t site);
 int on_off(::Ctx* c, uint64_t site);
 int on_count(::Ctx* c, uint64_t site);
 int on_pred(::Ctx* c, uint64_t site);
+int on_near(::Ctx* c, uint64_t site);
 // A leader row's midhook at a compare of a creature's leader with this player: in a session a leader that is any player of the
 // session passes (returns 0).
 int on_leader(::Ctx* c, uint64_t site);
+// A where row's midhook after the `bl` that read this player's cell (0x117838; x0 its answer, the cell on the stack, the box's six
+// bounds in registers): on the authority in a session, when the own cell is outside the box and a teammate's is inside, the
+// teammate's cell is written over it, so the game's own compare passes; on a member, at a contents row, an own cell inside the box
+// while a teammate is here becomes the getter's refusal (x0 = 0), so the test is false (returns 0).
+int on_where(::Ctx* c, uint64_t site);
 void tick();    // once a frame: the marks of the rows logged this session clear when the session closes
 void reset();
 }  // namespace party
