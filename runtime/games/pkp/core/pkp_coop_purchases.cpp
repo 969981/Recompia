@@ -589,6 +589,14 @@ void on_session_change() {
     s.known_log = 0;   // learnt again: from the authority's answer, or (the authority) from its own log at the next tick
 }
 
+bool logged(uint16_t entry) {
+    const State& s = st();
+    if (!s.known_log || s.known_log != s.log_id) return false;   // not taken as this world's yet (load_log here could start a log)
+    for (const Entry& e : s.log)
+        if (e.entry == entry) return true;
+    return false;
+}
+
 void reset() { st() = State{}; }
 
 }  // namespace nxrt::games::pkp::coop::purchases

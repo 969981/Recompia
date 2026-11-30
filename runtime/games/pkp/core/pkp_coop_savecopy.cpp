@@ -181,8 +181,6 @@ State& st() {
     return s;
 }
 
-bool acting_authority() { return link::in_session() ? link::is_authority() : role() == CoopRole::Host; }
-
 // The hold's state, read on the committing thread (not part of State: the filter may run while a reset clears State).
 struct Hold {
     std::atomic<bool> on{false};
@@ -634,7 +632,7 @@ void tick(::Ctx*) {
         else on_finish_done(r);
     }
     if (s.pending && !job_busy() && qpc::seconds() - s.finish_at >= kFinishEvery) start_finish();
-    const bool authority = acting_authority();
+    const bool authority = link::acting_authority();
     if (authority != s.authority_mode) {   // the side changed (a launch role the session did not keep)
         s.authority_mode = authority;
         s.nodes.clear();

@@ -255,6 +255,7 @@ void on_member(const ch::MemberEvent& e) {
         group::on_session_change(e.joined, e.authority);
         skits::on_session_change();
         builddone::on_session_change();
+        repairs::on_session_change();
         NXLOG_I(kTag, "Co-op: %s the session's channel as node %d%s", e.joined ? "in" : "out of", e.node, e.authority ? " (the authority)" : "");
         if (e.joined && e.authority != (role() == CoopRole::Host))
             NXLOG_W(kTag, "Co-op: this process is %s of the session, but its launch role is %s", e.authority ? "the authority" : "a member",
@@ -314,6 +315,8 @@ bool in_session() { return st().open && ch::authority() != ch::kNoNode && ch::se
 size_t member_count() { return st().open ? ch::members().size() : 0; }
 
 bool is_authority() { return in_session() && ch::is_authority(); }
+
+bool acting_authority() { return in_session() ? is_authority() : role() == CoopRole::Host; }
 
 int authority() { return ch::authority(); }
 
