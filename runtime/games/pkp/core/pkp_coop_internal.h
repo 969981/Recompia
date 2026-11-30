@@ -44,8 +44,13 @@
 //   pkp_coop_bags.cpp     every member's bag kept as a record of ours (a file per member key in the co-op save), written into the bag
 //                         the game selects and given back at every join; the host's copy of each visitor's bag fed from it
 //                         (pkp_coop_bags_store.cpp: the records' files; pkp_coop_bags_credit.cpp: a gain credited at its source)
-//   pkp_coop_records.cpp  the authority's story records (effect-command record, town flags and targets, stage flags, hint groups)
-//                         written into every member's own save
+//   pkp_coop_records.cpp  the authority's story records (effect-command record, hint groups, the materials drop, campaign history,
+//                         cleaning count, open areas) written into every member's own save
+//   pkp_coop_group.cpp    the group record: the shared save fields whose truth is the authority's (town flags and targets, stage
+//                         flags, mission UI, trainer level, story flags), held with sequence numbers outside save memory and
+//                         applied into every process's save at each area load and on change
+//   pkp_coop_groupfile.cpp the group-state file: the group record between sessions, written at each save point and carried with
+//                         the save copy
 //   pkp_coop_levels.cpp   the authority's Environment Levels (the 32 area-level bytes), filled into every member's save at the join
 //   pkp_coop_role.cpp     the role answers: at the listed permission and display checks (pkp_coop_role_table.inc) a member gets the
 //                         host's answer from the game's role getters
@@ -54,8 +59,8 @@
 //                         records, sent to every member)
 //   pkp_coop_party_answers.cpp the party answers: at the listed checks of one player (pkp_coop_party_table.inc) every process
 //                         answers for the party, and a refusal a session has no reason for does not refuse
-//   pkp_coop_story_flags.cpp the story flags (contents condition 0x32): set by any player's record, cleared by the authority's, the
-//                         authority's in every member's save
+//   pkp_coop_story_flags.cpp the story flags (contents condition 0x32): set by any player's record (a member's set asked of the
+//                         authority), cleared by the authority's; the group record carries them
 //   pkp_coop_friendship.cpp a member's friendship gains with a creature made on the authority (the group's), its records shown to all
 //   pkp_coop_challenges.cpp what a member does counts toward the group's challenges (its shop buys)
 //   pkp_coop_feed.cpp     what a member's player did to a creature (talked to it), posted to the authority's contents scheduler
@@ -233,6 +238,10 @@ void retire_matching(Kind kind, uint32_t a, const char* why);
 // no record took is posted again after each.
 void on_quest_step();
 void on_area_entry();
+// Why this process's contents scheduler cannot take a notice now, or nullptr when it can (its gate GM+0x8c bit 0, 0x538750(),
+// 0xb530c(GM); no stage-change request; no autosave step 1..5). The authority posts members' notices and the building completions
+// (pkp_coop_builddone.cpp) at that moment, whatever its own player does.
+const char* post_block(::Ctx* c);
 // The messages (pkp_coop_link.cpp).
 void on_intent_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // the authority: a member's intent
 void on_ack_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // a member: the authority queued or retired one
@@ -530,8 +539,10 @@ int on_habitat_scene(::Ctx* c);   // entry 0x45f2a0: the "new habitat" scene (sl
 void on_dex_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_dex_scene_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_habitat_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-void on_habitat_scene_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+void on_habitat_scene_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the authority's pass-on
+void on_habitat_find_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);    // the authority: a member's own scene
 // Plays another member's scene or sets its finds at a safe moment, reads this player's lists and shares what grew (once a frame).
+// The authority plays no member's scene: a member's find plays on that member, the authority takes its bits only.
 void tick(::Ctx* c, bool in_game);
 void on_session_change();   // this process joined or left: the lists are read again, the whole lists sent
 void send_whole();   // a member pulled (link::full_send): the whole lists are sent at the next look
@@ -632,6 +643,8 @@ namespace contents {
 int on_play_scene(::Ctx* c);
 // The event slot 0's runner plays now (1..0x18ff), 0 when none (0x2946d0).
 uint16_t current_event(::Ctx* c);
+// A stage-change request refuses an event now (0x92210 on GM+0x3bb600: phase below 5, kind not 0xf); its phase and kind.
+bool stage_request(uint32_t* phase, uint32_t* kind);
 // The hook sites (pkp_coop.cpp): midhooks 0x4774e8 (the event setup's "every character ready" test) and 0x47bfe4 (the start's IsMine
 // of one character). A remembered scene refused for a long time by a character another player holds takes its characters.
 int on_scene_take(::Ctx* c);
@@ -913,17 +926,15 @@ void reset();
 }  // namespace levels
 // ---- the story flags (pkp_coop_story_flags.cpp): the 20 flags the content records set and test are the group's ----
 namespace storyflags {
-// The hook site (pkp_coop.cpp): entry 0x12c46c, contents action 0xbbd (x0 = its words). On a member that has the authority's
-// flags a set runs and is asked of the authority (returns 0), a clear does not run (returns 1). 0 everywhere else.
+// The hook site (pkp_coop.cpp): entry 0x12c46c, contents action 0xbbd (x0 = its words). On a member that has the group record's
+// flags a set runs, is held over the record and is asked of the authority (returns 0), a clear does not run (returns 1). 0
+// everywhere else.
 int on_flag_action(::Ctx* c);
-// The messages (pkp_coop_link.cpp): a member keeps the authority's flags; the authority sets the flag a member's record set.
-void on_flags_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+// The message (pkp_coop_link.cpp): the authority sets the flag a member's record set.
 void on_set_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// The authority sends its flags at a pull, on a change and every so often; a member writes them into its save (once a frame).
+// A member asks again for the sets the record does not show yet (once a frame).
 void tick();
-void on_session_change();   // this process joined or left: the copy forgotten, the flags sent again
-void send_whole();   // a member pulled (link::full_send): the flags are sent at the next look
-bool whole_due();   // that whole send has not gone out yet
+void on_session_change();   // this process joined or left: nothing is waited for
 void reset();
 }  // namespace storyflags
 // ---- the story talks (pkp_coop_skits.cpp): each character's story talk, its bubble and the objective that follows it ----
@@ -1251,6 +1262,52 @@ void before_move(::Ctx* c);
 void tick(::Ctx* c, bool in_game);
 void reset();
 }  // namespace carry
+// ---- the group record (pkp_coop_group.cpp): the authority's shared save fields, with sequence numbers, in every process's save ----
+namespace group {
+// The record's fields (wire::Type::GroupState and the group-state file carry them by this id).
+enum class Domain : uint8_t {
+    TownFlags = 1,      // m_charaTownFlag, R+0x4a27cc
+    TownTargets = 2,    // m_targetStageForEnableMoveStage, R+0x4a32e0
+    StageFlags = 3,     // m_storyStageUniqueFlag, R+0x4a26cc + stage * 8
+    MissionUi = 4,      // m_storyQuestUIState, R+0x4a4100 + row
+    TrainerLevel = 5,   // m_trainerLevel, R+0x4a4400
+    StoryFlags = 6,     // m_storyCtrlFlag, R+0x4a26c8 (flags 1..20)
+};
+constexpr size_t kDomainCount = 6;
+// The area load's sites (pkp_coop.cpp). The trip filing 0xbcde0 (after the entry part): the authority takes its last changes into
+// the record. Loader state 0xc 0xb2874 (after the CMNDAT read, before the stage start 0xb2920): the authority applies the record
+// into its save (its first one seeds the record), so the stage start's writes and the held messages land on top. The stage play
+// start 0xb4240 (after the entry part replayed the held messages): a member applies the authority's copy into its save.
+void on_trip_filed();
+void on_stage_data();
+void on_area_entry();
+// The authority looks for changes and sends them; a member writes the record wherever its save differs (once a frame, a held tick).
+void tick(bool in_game);
+void on_state_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the authority's fields
+// A member: the record has field d (the authority's copy arrived), and its byte `at` (0 without one).
+bool have(Domain d);
+uint8_t byte(Domain d, size_t at);
+// A member: its bits `mask` of byte `at` of field d (a set it asked the authority for) are kept set over the record, also after a
+// load, until the record has them or a time limit passes; held() says whether they still are.
+void hold(Domain d, size_t at, uint8_t mask);
+bool held(Domain d, size_t at, uint8_t mask);
+// The authority: the whole record's image for the group-state file (false: no record yet).
+bool image(std::vector<uint8_t>* out);
+// This process joined or left a session (pkp_coop_link.cpp on_member): a member's copy is dropped; the authority keeps its record.
+void on_session_change(bool joined, bool authority);
+void send_whole();   // a member pulled (link::full_send): the whole record goes at the next look
+bool whole_due();    // that whole send has not gone out yet
+void reset();
+}  // namespace group
+// ---- the group-state file (pkp_coop_groupfile.cpp): <save dir>/group.bin, the group record between sessions ----
+namespace groupfile {
+// The file's record image (group::image's layout); false: none, or not one of this build (logged).
+bool read(std::vector<uint8_t>* image);
+// The authority, at a save point (pkp_coop_savecopy.cpp, before the copy is read): the record now, written whole. False: no record
+// yet, or the write failed (logged).
+bool write();
+}  // namespace groupfile
+
 // ---- the one shared save (pkp_coop_savecopy.cpp) ----
 namespace savecopy {
 // At the feature's install, before the game opens its save: a received copy left half moved is completed; this PC's copy is read.

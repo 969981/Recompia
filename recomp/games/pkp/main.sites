@@ -323,6 +323,9 @@ entryhook 0x710046a788
 #   game thread, once per stage entry on every process, after the loads and before the first contents tick. Also hooks the trip
 #   act step 0x71000bcde0, declared below with the journal's travel watchers
 entryhook 0x71000b4240
+#   Seamless co-op, the group record (pkp_coop_group.cpp): loader state 0xc's step 0x71000b2874 (game thread, after the CMNDAT read,
+#   before the stage start), where the authority applies its record
+entryhook 0x71000b2874
 #   Seamless co-op, the save: the three save writers (the journal logs them): the save request 0x7100241324, where co-op stage mode's
 #   authority copies its Cloud fields into its own records (pkp_coop_stage.cpp); 0x7100245200 and 0x71005a8a34 reserved (no handler yet)
 entryhook 0x7100241324
@@ -704,6 +707,9 @@ entryhook 0x710010afc0
 entryhook 0x710010d260
 #   a closed quest's follow-ups into list C 0x710011c220 (QL, w1 the closed quest; caller the pump 0x710011b600)
 entryhook 0x710011c220
+#   the story update 0x71000ba660's "slot 0 is busy" test, `tbnz w0, #0, 0x71000ba764` right after `bl 0x71001186ec` (w0 = 0):
+#   set, the quest pump 0x710011b600 is skipped this frame
+midhook 0x71000ba728
 # ---- end of journal quests ----
 
 # ---- journal items (pkp_journal_items.cpp) ----

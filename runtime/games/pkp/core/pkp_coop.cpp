@@ -134,9 +134,10 @@ enum class Site : uintptr_t {
     // ---- the PC menu's locks (pkp_coop_pclock.cpp) ----
     PaneNotice,       // the kind-28 notice of the PC's Shop / challenges pane: a lock still set after it is ended here
     // ---- the discoveries ----
-    DexScene,         // the "registered in the Pokédex" scene is queued on the finder's process: sent, so every member registers
-                      // the creature and sees the same scene (pkp_coop_discovery.cpp)
-    HabitatScene,     // the "new habitat" scene is queued likewise: every member finds the habitat, with its scene
+    DexScene,         // the "registered in the Pokédex" scene is queued on the finder's process: sent, so the other members
+                      // register the creature with the same scene; the authority takes the data only (pkp_coop_discovery.cpp)
+    HabitatScene,     // the "new habitat" scene is queued likewise (a member's goes as HabitatFind): the other members find the
+                      // habitat, with its scene where it fits their world; the authority takes the data only
     // ---- the contents ----
     PlacedNotice,     // the "object placed" notice to the contents (from the placement): on a member it waits until the object is in
                       // the member's world, so the contents' "placed near a character" tests see it (pkp_coop_placement.cpp)
@@ -252,6 +253,8 @@ enum class Site : uintptr_t {
     // ---- the area entry (pkp_coop_entry.cpp) ----
     TripAct,          // the trip act step 0xbcde0 (x0 = the record; the journal hooks it too): every trip a record files opens this
                       // process's trip window, in which nothing is applied
+    StageData,        // loader state 0xc's step 0xb2874 (after the CMNDAT read, before the stage start): the authority's group
+                      // record into its save
     PlayStart,        // the stage play start 0xb4240 (x0 = GM, loader state 0x13): the area entry; the window closes, what it held
                       // runs, and a member pulls the group's state
     // ---- the Spectator Mode tips (pkp_coop_tutorials.cpp) ----
@@ -460,6 +463,7 @@ constexpr CoopSite kSites[] = {
     {{layout::kLoadJob, kPacibsp, true}, Site::StageLoadJob},      // x1 = &GM+0x18, w2 = the load's mode
     {{layout::kLoadFixup, kPacibsp, true}, Site::StageLoadFixup},
     {{layout::kTripAct, kPacibsp, true}, Site::TripAct},
+    {{layout::kStageData, kPacibsp, true}, Site::StageData},
     {{layout::kPlayStart, kPacibsp, true}, Site::PlayStart},
     // the Spectator Mode tips (pkp_coop_tutorials.cpp): both start with the flag test, no pacibsp
     {{0xa8cc30, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip queue)
@@ -609,15 +613,21 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::StageLoadJob: return coop::stage::on_load_job(c);
         case Site::StageLoadFixup: return coop::stage::on_load_fixup(c);
         // the area entry and the trip window (pkp_coop_entry.cpp)
-        // the digest's keep of the union domains runs right after the entry part (pkp_coop_digest.cpp)
+        // the digest's keep of the union domains and the group record run right after the entry part (pkp_coop_digest.cpp,
+        // pkp_coop_group.cpp). The authority's record goes into its save earlier, at loader state 0xc, so the stage start's writes
+        // and the held messages it replays at the play start land on top; a member's goes at the play start, after the held
+        // messages, so its copy is the newest one
         case Site::TripAct: {
             const int r = coop::entry::on_trip_filed(c);
             coop::digest::on_trip_filed();
+            coop::group::on_trip_filed();
             return r;
         }
+        case Site::StageData: coop::group::on_stage_data(); return 0;
         case Site::PlayStart: {
             const int r = coop::entry::on_play_start(c);
             coop::digest::on_area_entry();
+            coop::group::on_area_entry();
             coop::intents::on_area_entry();
             return r;
         }
@@ -706,8 +716,8 @@ void frame(bool in_game, double, play::GameFrame*) {
 // story flags, skits, friendship) and catchup, digest, fields, intents (a member's intents and the authority's apply of
 // them: nothing is applied or acknowledged in the window), deposit. The others run always: control
 // that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
-// builddone (its notice waits for its own safe moment, travel::moving and walk_block, and its repair must see every area_settled
-// edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
+// builddone (its notice waits out the trip window itself and then for intents::post_block, and its repair must see every
+// area_settled edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
 // scenes, contents, the gate, the trace, answers, the party, behalf, takeout, follow, carry, the talk record).
 void game_frame(::Ctx* c) {
     State& s = st();
@@ -746,6 +756,7 @@ void game_frame(::Ctx* c) {
     if (!in_trip) coop::fields::tick();
     if (!in_trip) coop::records::tick(s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::levels::tick();
+    if (!in_trip) coop::group::tick(s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::storyflags::tick();
     if (!in_trip) coop::skits::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::answers::tick();
@@ -816,6 +827,7 @@ void remove() {   // the registry has removed the hooks
     coop::records::reset();
     coop::levels::reset();
     coop::storyflags::reset();
+    coop::group::reset();
     coop::skits::reset();
     coop::answers::reset();
     coop::party::reset();
