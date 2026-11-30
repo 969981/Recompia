@@ -124,7 +124,7 @@ public:
             if (disp.vsync && disp.fps_cap > 0) {
                 double sc = 0;
                 const char* why = "";
-                s.snap_k = frame_snap_k(disp, disp.fps_cap, s.refresh_hz, &sc, &why);
+                s.snap_k = frame_snap_k(disp, disp.fps_cap, platform::refresh_rate_for(disp.fps_cap), &sc, &why);   // as apply_frame_cap
                 s.snap_cap = sc;
             }
             platform::pixel_size(&s.width, &s.height);
