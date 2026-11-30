@@ -12,10 +12,11 @@
 //   the scene is played (its played bit, 0x117650) or its event is seen past its start (slot 0's runner in states 1..5); the queue
 //   drops a second copy while one is queued or running. Dropped on a stage change or after kGiveUp seconds. A scene routed to this
 //   member (pkp_coop_scenes_route.cpp) has its first try at once and is given up after kRoutedTries starts (the authority plays it).
-//   A member's polled scene (pkp_coop_scenes_polled.cpp) is watched: only the game's own start (Watch), or one try of ours after
-//   it when the queue was seen refusing at the command (WatchRetry: a talk, a stage-change request); then the
-//   authority asks for it with kPolledTries starts (Polled), where a start that waited for a busy holder does not count (the
-//   kForceAfter last resort and kGiveUp bound it instead).
+//   A lost-scene row asked with Polled (below) gets kPolledTries starts, where a start that waited for a busy holder does not count
+//   (the kForceAfter last resort and kGiveUp bound it instead). Such a row's scene let go of unplayed after at least one counted
+//   start (its starts or kGiveUp spent, not a stage change) is given up: its row does not ask for it again until the row's
+//   condition stops holding (the box left, the quest's area left, the quest moved on). Any other ask let go of (Retry, Routed, or
+//   a Polled one that never made a counted start) is only logged.
 //   A queued scene's start can abort too: the runner's setup 0x476100 and its start state 0x47bf80 end the event (+0xc = 6) when one
 //   of its characters is held by another player (Link Play's event ownership: a teammate's talk with the professor, or a teammate's
 //   own scene with him). Its record is gone all the same, so a scene seen running only at its start is not done. The hold is fair
@@ -31,9 +32,16 @@
 //                                     (0 when it is not in the world), x19 = the runner. Only a character in the world is taken.
 //   Saves where it was lost already: a quest at 3 whose scene was lost is given it again when the record's own condition from its
 //   content's data holds (kLost: any session player where the record asked, the press it waited for, or the scene before it
-//   played), in the quest's own area. Run on the authority only, like a quest step. Why a save keeps it lost: 0x134b80 takes a
-//   finished record out of its list through 0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did (0x12b544
-//   is void), and its saved progress says done; the retry above lives in memory only (dropped at a stage change, after kGiveUp, at a
+//   played), in the quest's own area. Run on the authority only, like a quest step. A box or after row is asked with Polled, and
+//   once its scene was given up it is not asked again while its condition keeps holding: a start that aborts for a character not
+//   in the authority's world (Held::Other, no take) would otherwise repeat every kEvery for kGiveUp, then again kSettle after each
+//   give-up. Once the condition breaks the row is released and may ask again (one bounded try per stay in the box or the area).
+//   A press row is asked once per press (the press is its bound). Members run no content record (pkp_coop_memberhold.cpp), so
+//   a polled record the authority's save spent long ago is asked by nobody: content 467 record 1 (mode 0, polled, condition
+//   AND{AND{}}: scene 1335, event 1714, quest 358 at 3 in stage 3; sync-overhaul IMPL-4d-polled.md deviation 5,
+//   IMPL-4e-lostrow.md) is such an after row. Why a save keeps it lost: 0x134b80 takes a finished record out of its list through
+//   0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did (0x12b544 is void), and
+//   its saved progress says done; the retry above lives in memory only (dropped at a stage change, after kGiveUp, at a
 //   quit, and missing on builds before it), so a refusal it did not outlast stays in the save.
 //   A lost "scene ended" notice (When::Ended; modding-docs coop-v2/wave-1127/RIDGES-RE.md sections 6 and 8, sync-overhaul
 //   RE-6c-repairs.md case 3 mode A): condition 0x3fc is true only inside the kind-2 notifier's call, so a record waiting on it
@@ -81,7 +89,7 @@ constexpr double kEvery = 3.0;
 constexpr double kGiveUp = 600.0;
 constexpr uint32_t kQuickTries = 3;           // retries before a start takes characters nobody is busy with (~9 s)
 constexpr uint32_t kRoutedTries = kQuickTries + 2;   // a routed scene's starts before it goes back to the authority (~15 s)
-constexpr uint32_t kPolledTries = kQuickTries + 3;   // a member's polled scene on the authority: six starts, the 3rd..6th take (~18 s)
+constexpr uint32_t kPolledTries = kQuickTries + 3;   // a box or after lost-scene row: six starts, the 3rd..6th take (~18 s)
 constexpr uint32_t kNoLimit = 0xffffffffu;           // given up after kGiveUp only
 constexpr double kGrace = 2.0;                // after the holder's talk or scene ended (seen free this long)
 constexpr double kForceAfter = 180.0;         // the last resort: asked for again this long, its start takes its characters
@@ -95,6 +103,7 @@ constexpr uint64_t kIsMine = 0x478;           // actor vt: this process holds it
 constexpr uint64_t kRunActors = 0x1a88, kRunActorCount = 0x1a90;   // the event's u16 actor ids (pointer, count)
 constexpr uint64_t kRunRequests = 0x1ab0;     // u32: 0x476100 refuses the start at 4 or more
 constexpr size_t kMax = 8;
+constexpr size_t kGivenUpMax = 64;            // scenes given up this session, kept at most
 constexpr uint64_t kSceneEnded = 0x1356b8;    // (SC, scene 1..0xbb7): the "scene ended" notice, kind 2 on SC + 0x8d0e0
 constexpr uint32_t kWalkMax = 4096;           // a contents list's records walked at most
 constexpr uint16_t kRecQueued = 2;            // record u16 +0x2c bit 1: queued to run
@@ -129,6 +138,9 @@ constexpr Lost kLost[] = {
     // Content 131 record 6: `OR{3fc scene 278 ended, 3fc scene 352 ended} -> 2000 scene 353` (polled). Scene 353 closes quests 102
     // and 15.
     {102, 353, When::After, 0, 0, 0, 0, 0, 0, 0, {278, 352}, {353, 0, 0}, 0, 0},
+    // Content 467 record 1: mode 0, polled list, `AND{AND{}} -> 2000 scene 1335` (event 1714, quest 358 in stage 3). No condition but
+    // the quest at 3 in its area: on a save whose authority spent the record, nothing else asks for it (members run no records).
+    {358, 1335, When::After, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {1335, 0, 0}, 0, 0},
     // The walking character's town chains, record 4 `3fc scene N ended` of each (then record 1 `AND{ran 4, ran 5} -> dc3`): content
     // 125 (#7223, quest 96, closes on 2656), 345 (#7406, quest 276, closes on 2657), 515 (#7499, quest 406, closes on 2658).
     {96, 2651, When::Ended, 0, 0, 0, 0, 0, 0, 0, {2651, 0}, {2656, 0, 0}, 125, 4},
@@ -158,8 +170,6 @@ uint32_t most_tries(Ask how) {
     switch (how) {
     case Ask::Routed: return kRoutedTries;
     case Ask::Polled: return kPolledTries;
-    case Ask::WatchRetry: return 1;
-    case Ask::Watch: return 0;
     case Ask::Retry: break;
     }
     return kNoLimit;
@@ -173,6 +183,7 @@ struct State {
     double pressed[kLostCount] = {};   // a Press row's object was used here at (0: not since it was looked at)
     double held[kLostCount] = {};      // a row's condition seen holding since (0: not holding)
     double posted[kLostCount] = {};    // an Ended row's notice was posted at (0: not yet)
+    std::vector<uint16_t> given_up;    // box / after rows' scenes let go of unplayed: not asked again while the row holds
 };
 State& st() {
     static State s;
@@ -329,8 +340,7 @@ void remember(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry) {
     const bool refused = stage_request(&phase, &kind);
     const uint32_t most = most_tries(how);
     char limit[64] = "until it plays";
-    if (most == 0) std::snprintf(limit, sizeof limit, "never (only the game's own start is watched)");
-    else if (most != kNoLimit) std::snprintf(limit, sizeof limit, "at most %u times", most);
+    if (most != kNoLimit) std::snprintf(limit, sizeof limit, "at most %u times", most);
     NXLOG_I(kTag,
             "Co-op contents: scene %u (event %u) %s; it is asked for again %s (now: talking %d, slot 0 plays event %u, "
             "stage-change request phase %d kind %u%s)",
@@ -359,6 +369,46 @@ bool asked(uint32_t scene) {
     for (const Pending& p : st().pending)
         if (p.scene == scene) return true;
     return false;
+}
+
+bool given_up(uint32_t scene) {
+    for (const uint16_t s : st().given_up)
+        if (s == scene) return true;
+    return false;
+}
+
+// A given-up row whose condition stopped holding: its scene may be asked for again the next time it holds.
+void release(uint32_t scene) {
+    std::vector<uint16_t>& g = st().given_up;
+    for (size_t i = 0; i < g.size(); ++i)
+        if (g[i] == scene) {
+            g.erase(g.begin() + static_cast<std::ptrdiff_t>(i));
+            NXLOG_I(kTag, "Co-op contents: scene %u released (its row's condition stopped holding); asked again when it holds",
+                    scene);
+            return;
+        }
+}
+
+// The lost-scene row of this scene (not an Ended row: those ask for no scene); nullptr when there is none.
+const Lost* lost_row(uint32_t scene) {
+    for (const Lost& l : kLost)
+        if (l.scene == scene && l.when != When::Ended) return &l;
+    return nullptr;
+}
+
+// The retry lets go of a remembered scene that did not play (its starts or kGiveUp spent). Only a lost-scene row's own ask
+// (Polled, rescue) that made a counted start is given up (its row waits until its condition breaks); any other is only logged.
+void give_up(const Pending& p, const char* why) {
+    State& s = st();
+    NXLOG_I(kTag, "Co-op contents: scene %u %s after %u starts, %u of them waiting for a busy holder", p.scene, why, p.tries,
+            p.waited);
+    const Lost* l = lost_row(p.scene);
+    if (p.how != Ask::Polled || p.tries == p.waited || !l) return;
+    if (!given_up(p.scene) && s.given_up.size() < kGivenUpMax) s.given_up.push_back(static_cast<uint16_t>(p.scene));
+    journal::Rec(journal::Area::Event, "lost scene")
+        .in("quest=%u state=%u scene=%u event=%u starts=%u waited=%u after %.0f s", l->quest, quest_state(l->quest), p.scene,
+            p.event, p.tries, p.waited, qpc::seconds() - p.at)
+        .refused("%s; not asked for again until its condition stops holding", why);
 }
 
 // The row's scene state: one of after played (or no such need), none of none played or asked for already.
@@ -439,7 +489,13 @@ void rescue(::Ctx* c, uint8_t here, double now) {
             rec.out(stale ? "no safe moment in time" : "not needed: the record ran, or its condition is not met");
             continue;
         }
-        if (!holds(c, l, here)) {
+        const bool holding = holds(c, l, here);
+        if (l.when != When::Ended && given_up(l.scene)) {   // given up: not again while its condition keeps holding
+            if (!holding) release(l.scene);
+            s.held[i] = 0.0;
+            continue;
+        }
+        if (!holding) {
             s.held[i] = 0.0;
             continue;
         }
@@ -452,9 +508,9 @@ void rescue(::Ctx* c, uint8_t here, double now) {
         }
         journal::Rec(journal::Area::Event, "lost scene")
             .in("quest=%u state=3 scene=%u", l.quest, l.scene)
-            .out("asked for again")
+            .out("asked for again, at most %u starts that did not wait for a busy holder", kPolledTries)
             .expect("the record's scene, which this save lost");
-        remember(c, l.scene, "was lost in this save (quest is still waiting on it)");
+        remember(c, l.scene, "was lost in this save (quest is still waiting on it)", Ask::Polled);
         return;
     }
 }
@@ -519,9 +575,14 @@ void tick(::Ctx* c, bool in_game) {
     for (size_t i = 0; i < s.pending.size();) {
         const Pending& p = s.pending[i];
         const bool done = played(p.scene) || started(p.event);
-        if (done || p.stage != here || now - p.at >= kGiveUp) {
+        if (done || p.stage != here) {
             NXLOG_I(kTag, "Co-op contents: scene %u %s after %u retries", p.scene,
-                    done ? "is playing or played" : (p.stage != here ? "dropped (the stage changed)" : "given up"), p.tries);
+                    done ? "is playing or played" : "dropped (the stage changed)", p.tries);
+            s.pending.erase(s.pending.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        if (now - p.at >= kGiveUp) {
+            give_up(p, "given up after the long wait");
             s.pending.erase(s.pending.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
@@ -533,10 +594,11 @@ void tick(::Ctx* c, bool in_game) {
         Pending& p = s.pending[i];
         if (now < p.next) continue;
         if (p.tries - p.waited >= most_tries(p.how)) {   // its last start is seen not past its start, the runner idle: given back
-            NXLOG_I(kTag,
-                    "Co-op contents: scene %u given up after %u starts, %u of them waiting for a busy holder (a routed, polled "
-                    "or watched scene: the authority decides)",
-                    p.scene, p.tries, p.waited);
+            if (p.how == Ask::Routed)   // handed back, not given up: the authority plays it
+                NXLOG_I(kTag, "Co-op contents: scene %u given back after %u starts (a routed scene: the authority plays it)",
+                        p.scene, p.tries);
+            else
+                give_up(p, "given up (its starts spent)");
             s.pending.erase(s.pending.begin() + static_cast<std::ptrdiff_t>(i));
             return;
         }

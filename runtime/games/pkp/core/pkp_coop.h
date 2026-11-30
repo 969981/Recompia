@@ -87,8 +87,9 @@ struct CoopLaunch {
 // 22: a polled scene whose start aborts on a member is asked of the authority once and started there with a bounded retry (pkp_coop_scenes_polled.cpp; wire version 12); a build without it would retry it on the member for ten minutes.
 // 23: a member steps no quest and runs no content record (pkp_coop_memberhold.cpp, pkp_coop_story_steps.cpp; wire version 13); a
 // build without it would run the same records a second time and step quests its save still flags.
+// 24: ScenePolled is gone with the polled-scenes part (no member runs a content record since 23); the story's lost-scene rows ask with a bounded retry and give a scene up until its condition stops holding (pkp_coop_contents.cpp; wire version 14).
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 23";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 24";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

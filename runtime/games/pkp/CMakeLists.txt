@@ -90,7 +90,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_feed.cpp"
         "${_pkp}/core/pkp_coop_behalf.cpp"
         "${_pkp}/core/pkp_coop_scenes_route.cpp"
-        "${_pkp}/core/pkp_coop_scenes_polled.cpp"
         "${_pkp}/core/pkp_coop_owner.cpp"
         "${_pkp}/core/pkp_coop_newcomer.cpp"
         "${_pkp}/core/pkp_coop_intents.cpp"
