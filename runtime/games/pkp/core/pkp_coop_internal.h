@@ -1160,14 +1160,18 @@ void reset();
 namespace takeout {
 // The hook site (pkp_coop.cpp): midhook 0x2eea74 in the shared move 0x2ee774, the `and w3, w0, #1` after its IsVisitor call that picks
 // the store the moved item is removed from. Called by the take-out screen for kinds 0x14 / 0x1a, a visitor's answer becomes 0 (the
-// own store, the one listed); returns 0.
+// own store, the one listed); a written save is owed for the take (savenow); returns 0.
 int on_remove_store(::Ctx* c);
-// Asks the game's autosave to save after each such take until a save written after it holds the emptied box (once a frame).
+}  // namespace takeout
+// ---- save now and confirm the save was written (pkp_coop_savenow.cpp) ----
+namespace savenow {
+// A change of this process's save state wants a written save (a take-out, a deposit, a placed rebuilding kit); returns the change's
+// number (the journal's "the game save holds change N").
+uint32_t owe();
+// Asks the game's autosave to save until a save that started after the last owed change has written (once a frame).
 void tick(::Ctx* c);
 void reset();
-// Another part changed this member's own store outside the take-out screen (pkp_coop_deposit.cpp): a save is owed as for a take.
-void owe_save();
-}  // namespace takeout
+}  // namespace savenow
 // ---- a member's deposit into the story's materials drop (pkp_coop_deposit.cpp) ----
 namespace deposit {
 // pkp_coop_owner.cpp, at a member's grant of the drop (class 0x326dc98, x23 = g, owned here): true when this module runs the use
