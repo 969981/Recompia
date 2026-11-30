@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <utility>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -113,6 +114,12 @@ private:
     std::set<int> joined_;
     std::deque<Pending> outbox_;
     std::map<int, size_t> outbox_bytes_, stream_bytes_;
+    struct Refused {   // sends to a node that has not joined: the log line's rate limit
+        int64_t logged_ms = -1;
+        uint32_t count = 0;
+    };
+    static constexpr int64_t kRefusedLogMs = 5000;
+    std::map<std::pair<int, uint32_t>, Refused> refused_;   // by (node, type)
     std::deque<Item> inbox_;
     std::mutex stop_mu_;   // one joiner
     std::thread thread_;

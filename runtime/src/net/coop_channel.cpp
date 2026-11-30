@@ -66,9 +66,16 @@ bool CoopChannel::send(int node, uint32_t type, Payload data) {
         inbox_.push_back(std::move(it));
         return true;
     }
-    if (!joined_.count(node)) {
-        NXLOG_W("net", "coop channel: send of type %u (%zu bytes) to node %d refused: it has not joined (or left)", type, data->size(),
-                node);
+    if (!joined_.count(node)) {   // logged once per node and type every kRefusedLogMs, with the count since the last line
+        Refused& r = refused_[{node, type}];
+        ++r.count;
+        const int64_t now = now_ms();
+        if (r.logged_ms < 0 || now - r.logged_ms >= kRefusedLogMs) {
+            NXLOG_W("net", "coop channel: send of type %u (%zu bytes) to node %d refused: it has not joined (or left); %u refused since "
+                    "the last line", type, data->size(), node, r.count);
+            r.logged_ms = now;
+            r.count = 0;
+        }
         return false;
     }
     outbox_bytes_[node] += data->size();
