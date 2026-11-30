@@ -38,6 +38,7 @@
 //   is asked for with the contents' own scene retry (pkp_coop_contents.cpp, the record's own command 2000);
 //   armed, still listed and no finished building here: a waiting line.
 // Nothing is persisted: the row stops holding once the scene played or the quest moved on.
+#include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -53,7 +54,6 @@ namespace nxrt::games::pkp::coop::builddone {
 
 namespace {
 
-constexpr uint32_t kWalkMax = 4096;
 constexpr uint8_t kDone = 0xc, kNoSender = 0xff, kTypeMax = 0x7f;
 constexpr int kInWorkFirst = 7;   // build states kInWorkFirst..kDone - 1: under construction (0xb81 tests 7..9)
 constexpr int kNone = -1;   // building_state: no active build record holds a building of that type
@@ -94,10 +94,7 @@ bool authority() { return link::in_session() && link::is_authority(); }
 
 uint64_t save_root() { return guest::rd<uint64_t>(base() + layout::kSaveRoot); }
 
-uint64_t scheduler() {
-    const uint64_t gm = guest::rd<uint64_t>(base() + layout::kGameState);
-    return guest::ok(gm + layout::kContentsScheduler, 8) ? guest::rd<uint64_t>(gm + layout::kContentsScheduler) : 0;
-}
+uint64_t scheduler() { return contentslists::scheduler(base()); }
 
 uint32_t record_count(uint64_t sc) {
     const uint64_t at = sc + layout::kBuildListDone + layout::kContentsListCount;
@@ -120,26 +117,17 @@ void notify(::Ctx* c, uint64_t sc, int8_t type, uint32_t& a, uint32_t& b) {
 
 // The record id of content in list sc + list, among the alive entries.
 bool listed(uint64_t sc, uint64_t list, uint16_t content, uint32_t record) {
-    const uint64_t l = sc + list;
-    if (!guest::ok(l, layout::kContentsListCount + 4)) return false;
-    const uint32_t n = guest::rd<uint32_t>(l + layout::kContentsListCount);
-    uint64_t node = guest::rd<uint64_t>(l + layout::kContentsListFirst);
-    for (uint32_t i = 0; i < n && i < kWalkMax && node && node != l; ++i) {
-        if (!guest::ok(node, layout::kContentsNodeNext + 8)) return false;
-        const uint64_t rec = guest::rd<uint64_t>(node);
-        node = guest::rd<uint64_t>(node + layout::kContentsNodeNext);
-        if (!guest::ok(rec, layout::kContentsRecId + 4)) continue;
-        const uint32_t index = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
-        if (index >= layout::kContentsEntryCount) continue;
-        const uint64_t entry = sc + layout::kContentsEntries + index * layout::kContentsEntrySize;
-        if (!guest::ok(entry, layout::kContentsEntryStatus + 4) ||
-            guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) >= layout::kContentsEntryAlive)
-            continue;
-        if (guest::rd<uint16_t>(entry + layout::kContentsEntryId) == content &&
-            guest::rd<uint32_t>(rec + layout::kContentsRecId) == record)
-            return true;
-    }
-    return false;
+    return contentslists::each_record(sc, list, [sc, content, record](uint64_t rec) {
+               if (!guest::ok(rec, layout::kContentsRecId + 4)) return false;
+               const uint32_t index = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
+               if (index >= layout::kContentsEntryCount) return false;
+               const uint64_t entry = sc + layout::kContentsEntries + index * layout::kContentsEntrySize;
+               if (!guest::ok(entry, layout::kContentsEntryStatus + 4) ||
+                   guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) >= layout::kContentsEntryAlive)
+                   return false;
+               return guest::rd<uint16_t>(entry + layout::kContentsEntryId) == content &&
+                      guest::rd<uint32_t>(rec + layout::kContentsRecId) == record;
+           }) == contentslists::Walk::Stopped;
 }
 
 bool scene_played(uint64_t root, uint16_t scene) {
