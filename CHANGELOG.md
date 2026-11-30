@@ -17,7 +17,6 @@
 
 ### Fixed
 - Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it, also on saves where its first chance was missed
-- Co-op: saves stuck by earlier co-op builds are repaired by the host: a professor missing from town, an escort that never reached its spot, a den kit bought by a teammate that never unlocked the next shop kit
 - Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
 - Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op
 - Fixed "It seems like there's still more for you to do" stopping the host at an area gate while a teammate could pass: after the scene the whole group is asked about the gate, and the trainer level is now the group's
