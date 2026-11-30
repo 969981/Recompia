@@ -13,6 +13,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
 
@@ -157,6 +158,7 @@ struct State {
     ::Ctx* ctx = nullptr;       // the game thread's context while drain() or replay_held() runs the handlers
     std::deque<Held> held;      // the trip window's messages, in arrival order
     size_t held_dropped = 0;    // dropped from the front of held since it was last emptied
+    Standing seen = Standing::Solo;   // standing() at the last tick, for the change line
 };
 State& st() {
     static State s;
@@ -290,6 +292,25 @@ void on_member(const ch::MemberEvent& e) {
     NXLOG_I(kTag, "Co-op: node %d %s the session%s", e.node, e.joined ? "joined" : "left", e.authority ? " (the authority)" : "");
 }
 
+// The standing's change line (game thread, once a frame): what it was, what it is, and both inputs, so a tester log shows which
+// side moved first at a join or a drop.
+void note_standing(State& s) {
+    const Standing now = standing();
+    if (now == s.seen) return;
+    const uint8_t bits = session_bits();
+    const char* why = now == Standing::Authority ? "the channel made this process its authority"
+                      : now == Standing::Member  ? "in the host's world and in the channel's session"
+                      : now == Standing::Joining ? (s.seen == Standing::Member ? "the channel left its session; the game is still in the host's world"
+                                                                              : "the game is in the host's world; the channel is not in its session yet")
+                      : s.seen == Standing::Authority ? "the channel left its session"
+                                                     : "the game is not in the host's world";
+    NXLOG_I(kTag, "Co-op standing: %s -> %s (%s; visitor bit %u, session bits %02x, channel %s, node %d, authority node %d, launch role %s)",
+            standing_name(s.seen), standing_name(now), why, bits & layout::kSessionVisitor ? 1u : 0u, bits,
+            in_session() ? "in its session" : s.open ? "open, not in a session" : "not open", ch::self(), ch::authority(),
+            role() == CoopRole::Host ? "host" : "visit");
+    s.seen = now;
+}
+
 void open_channel(State& s) {
     for (const Route& route : kRoutes)
         ch::on_message(static_cast<uint32_t>(route.type), [&route](const ch::Message& m) { deliver(route, m); });
@@ -302,6 +323,7 @@ void open_channel(State& s) {
 
 void tick(::Ctx* c) {
     State& s = st();
+    note_standing(s);
     if (!s.open) {
         if (session_bits() & layout::kSessionOnline) open_channel(s);
         if (!s.open) return;
@@ -330,7 +352,34 @@ size_t member_count() { return st().open ? ch::members().size() : 0; }
 
 bool is_authority() { return in_session() && ch::is_authority(); }
 
-bool acting_authority() { return in_session() ? is_authority() : role() == CoopRole::Host; }
+Standing standing() {
+    if (is_authority()) return Standing::Authority;
+    if (!(session_bits() & layout::kSessionVisitor)) return Standing::Solo;
+    return in_session() ? Standing::Member : Standing::Joining;
+}
+
+const char* standing_name(Standing s) {
+    switch (s) {
+    case Standing::Solo: return "Solo";
+    case Standing::Joining: return "Joining";
+    case Standing::Member: return "Member";
+    case Standing::Authority: return "Authority";
+    }
+    return "?";
+}
+
+bool visiting() {
+    const Standing s = standing();
+    return s == Standing::Joining || s == Standing::Member;
+}
+
+// The launch role answers only while this process is Solo: the launch host's own world is the group's until its channel is up.
+bool acting_authority() {
+    const Standing s = standing();
+    return s == Standing::Authority || (s == Standing::Solo && !in_session() && role() == CoopRole::Host);
+}
+
+bool in_group_world() { return acting_authority() || visiting(); }
 
 int authority() { return ch::authority(); }
 
