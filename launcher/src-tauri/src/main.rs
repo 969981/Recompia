@@ -9,6 +9,7 @@ mod cloud_account;
 mod cloud_passkey;
 mod cloud_signin;
 mod cli;
+mod cli_progress;
 mod config;
 mod coop;
 mod coop_cmds;
@@ -121,11 +122,9 @@ use states::States;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--host") {
-        std::process::exit(cli::run_headless(&args));
+    if let Some(code) = cli::dispatch(&args) {
+        std::process::exit(code);
     }
-    // no `--play` mode any more: old Steam/Sunshine shortcuts still pass it (alone or with `--game <dir>`) and just get the window,
-    // which checks for updates first; Tauri's builder ignores arguments it does not know
     readiness::UPDATED.store(args.iter().any(|a| a == "--updated"), Ordering::SeqCst);
     // WebKitGTK's DMA-BUF renderer leaves the window blank or kills it ("Error 71 (Protocol error)") on NVIDIA's driver
     #[cfg(target_os = "linux")]
