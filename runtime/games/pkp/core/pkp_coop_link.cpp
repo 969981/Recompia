@@ -134,8 +134,6 @@ constexpr Route kRoutes[] = {
     {wire::Type::SceneRoute, Path::FromAuthority, true, &sceneroute::on_route_message},
     {wire::Type::SceneRouteEnd, Path::ToAuthority, true, &sceneroute::on_end_message},
     {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
-    // a polled content scene whose start aborts on a member (pkp_coop_scenes_polled.cpp)
-    {wire::Type::ScenePolled, Path::ToAuthority, true, &scenepoll::on_ask_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped

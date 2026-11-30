@@ -272,15 +272,6 @@ void on_elsewhere_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     notice::post(strings::fmt(base(), strings::Str::CoopSceneOnHost, notice::name_of(origin)));
 }
 
-bool holds(uint16_t scene) {
-    const State& s = st();
-    for (const Out& o : s.out)
-        if (o.scene == scene) return true;
-    for (const Out& w : s.owed)
-        if (w.scene == scene) return true;
-    return false;
-}
-
 void on_member_change(::Ctx* c, int node, bool joined) {
     State& s = st();
     if (joined || !link::is_authority()) return;
