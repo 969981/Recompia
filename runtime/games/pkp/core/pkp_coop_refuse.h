@@ -8,7 +8,7 @@
 // Each part declares its reasons beside the code that refuses, as constexpr Reason (there is no central list to edit). The id is
 // stable and greppable ("talk.held", "lease.beat_unheld"): "<part>.<why>". A Reason's identity is its address, so declare each once.
 //
-//   j.talk: talk.held n1 member | in: character 0x00120003 (data id 18, idx 3) slot 0 | REFUSED held by n2 (Name) | (+3 since 9.1 s)
+//   j.talk: talk.held n1 member | in: character 0x00120003 (data id 18, idx 3) slot 0 | REFUSED talk.held for n2 (Name) | +3 since 9.1 s
 //   Co-op refusals (5 min): talk.held x4, lease.beat_unheld x1
 //
 // Player lines go only with refusals of a player's own input (a press, a talk, a menu, a travel); everything else is Log. A player

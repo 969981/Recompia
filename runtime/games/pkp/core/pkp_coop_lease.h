@@ -4,8 +4,10 @@
 // against the real state, so no hold outlives the player, the message or the session it was for. Nothing ends only on a message.
 //
 // Rules (the model for every kind):
-//   - Each ttl a claim is looked at. A beaten kind (cross-process: the owner says "I still hold it" in a ClaimBeat) whose owner has
-//     not beaten it within the ttl is given up ("no beat") unless check() says Yes. Otherwise check(): Yes renews; No gives up;
+//   - Each ttl a claim is looked at, and a beaten claim also as soon as its owner has been silent for a ttl (so a lost owner is given
+//     up one ttl after its last beat, not up to two). A beaten kind (cross-process: the owner says "I still hold it" in a ClaimBeat)
+//     whose owner has not beaten it within the ttl is given up ("no beat") unless check() says Yes. Otherwise check(): Yes renews; No
+//     gives up;
 //     Unknown renews and is counted, and renew_max consecutive Unknowns give it up anyway (progress over safeguards; 0: Unknown
 //     renews for ever, so a beaten kind with no real-state check lives exactly as long as its beats). Only Yes resets the count; a
 //     beat is the owner's liveness, not the state's, so it does not.

@@ -119,9 +119,10 @@ void look(Id id) {
         return;
     }
     switch (live) {
-    case Live::Yes:
+    case Live::Yes:   // live by the real state: a silent owner is not looked at again before a ttl
         c->unknowns = 0;
         c->due = now + k.ttl;
+        c->last_beat = std::max(c->last_beat, now);
         if (++c->renewals == 1 || c->renewals % kLogEvery == 0)
             NXLOG_I(kTag, "Co-op lease: %s 0x%llx check: live, renewed (%u) by n%d", k.name, hex(key), c->renewals, owner);
         return;
@@ -156,7 +157,10 @@ void pause_edges() {
         s.paused_total += real - s.paused_at;
         s.paused = false;
         const double now = clock_now();
-        for (Claim& c : s.claims) c.due = std::max(c.due, now + kGrace);
+        for (Claim& c : s.claims) {   // the grace covers both looks: the ttl's and a silent owner's
+            c.due = std::max(c.due, now + kGrace);
+            c.last_beat = std::max(c.last_beat, now + kGrace - c.kind->ttl);
+        }
         NXLOG_I(kTag, "Co-op lease: clock resumed after %.1f s (+%.0f s grace for %zu claim(s))", real - s.paused_at, kGrace,
                 s.claims.size());
     }
@@ -264,8 +268,8 @@ void tick() {
     }
     const double now = clock_now();
     std::vector<Id> due;
-    for (const Claim& c : s.claims)
-        if (now >= c.due) due.push_back(c.id);
+    for (const Claim& c : s.claims)   // a beaten claim is also looked at as soon as its owner has been silent for a ttl
+        if (now >= c.due || (c.kind->beaten && now - c.last_beat > c.kind->ttl)) due.push_back(c.id);
     for (Id id : due) look(id);
     summary(now);
 }
@@ -315,15 +319,18 @@ void beaten(int node, uint8_t kind, uint64_t key) {
 void in_window(int node, bool in) {
     State& s = st();
     const double now = clock_now();
-    const auto it = s.windows.find(node);
+    auto it = s.windows.find(node);
     if (!in) {
         if (it == s.windows.end()) return;
         NXLOG_I(kTag, "Co-op lease: node %d out of its trip window after %.1f s", node, now - it->second.since);
         s.windows.erase(it);
         return;
     }
-    Window& w = it == s.windows.end() ? s.windows[node] = Window{now, false} : it->second;
-    if (it == s.windows.end()) NXLOG_I(kTag, "Co-op lease: node %d in its trip window: its claims are kept (up to %.0f s)", node, kWindowMax);
+    if (it == s.windows.end()) {
+        it = s.windows.emplace(node, Window{now, false}).first;
+        NXLOG_I(kTag, "Co-op lease: node %d in its trip window: its claims are kept (up to %.0f s)", node, kWindowMax);
+    }
+    Window& w = it->second;
     if (now - w.since > kWindowMax) {
         if (!w.capped)
             NXLOG_W(kTag, "Co-op lease: node %d in its trip window for %.0f s: its claims are no longer kept for it", node, now - w.since);
