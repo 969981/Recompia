@@ -223,7 +223,7 @@ struct Intent {
 };
 // What an owner's apply made of an intent on the authority.
 enum class Verdict : uint8_t {
-    Wait,       // not now (no scheduler, not listed yet, the creature's world part cannot run): tried again
+    Wait,       // not now (no scheduler, not listed yet, the request's close not written here yet): tried again
     Applied,    // done here (rule 1: retired)
     Posted,     // a notice was posted here; records says how many records it queued (0: rule 2 decides)
     NoTarget,   // a notice's, feed's or first talk's creature is not here (rule 4: retired 30 s after the authority's area entry)
@@ -393,6 +393,12 @@ bool story_request(uint32_t id);   // also a story step: one completion closes i
 bool own_request(uint32_t id);     // bound to one player: never shared
 // The authority: node origin handed request id in; it is closed here at the next safe moment, and the close is shared.
 void close(uint32_t id, uint8_t origin);
+// The authority: the last close written here for a member's hand-in of id this session (false: none): that member and when.
+bool closed_for(uint32_t id, uint8_t* origin, double* at);
+// The authority: the world part of node origin's finished request id waits for its creature; outcomes::world_part runs it at this
+// module's safe moment once the creature is bound and loaded here (memory only, for the session). world_waits: one waits for id.
+void await_creature(uint32_t id, uint8_t origin);
+bool world_waits(uint32_t id);
 }  // namespace requests
 
 namespace mud {
@@ -408,10 +414,15 @@ int on_goal_count(::Ctx* c);   // midhook 0x61858c: decides the run's town goal 
 int on_friendship(::Ctx* c);   // entry 0x619410: the step's friendship, skipped as decided
 // The authority, a member's finished request (intents::Kind::Outcome; pkp_coop_intents.cpp): valid; its receipt (the request is
 // closed for the group, and whether a world part is still to run: Wait, or Done; waiting: one for the id waited already); its apply
-// (the world part in this world, at a safe moment, once the creature is bound and loaded here).
+// once the close has run here (the world part now when the creature is bound and loaded here, else handed to
+// requests::await_creature, and the intent is retired either way).
 bool valid_intent(const intents::Intent& it);
 intents::Result receive_intent(const intents::Intent& it, bool waiting);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
+// The authority, requests::await_creature's creature is loaded: the world part of node origin's request id, unless the group's
+// ledger has it already (the host's own hand-in meanwhile). What it made of it, for the log; nullptr: the creature is not loaded
+// after all, it still waits.
+const char* world_part(::Ctx* c, uint32_t id, uint8_t origin);
 void reset();
 }  // namespace outcomes
 
@@ -1157,14 +1168,19 @@ namespace behalf {
 // notice, and are run for that member.
 void begin(uint8_t origin);
 void end();
-// The record whose actions run now: its content entry and id, and the member whose relayed notice queued it (-1: none did).
+// The record whose actions run now: its content entry index, its content id (0: not readable) and record id, and the member it runs
+// for (-1: none): the one whose relayed notice queued it, or (outcome) the one whose finished request the poller's record reads.
 struct Run {
     uint32_t entry = 0, id = 0;
+    uint16_t content = 0;
     int origin = -1;
+    bool outcome = false;
 };
 bool running(Run* out);
 // The hook sites (pkp_coop.cpp), each returns 0 but the last. Entry 0x1350c0: a record queued by the notifier between begin and
-// end is remembered. Entry 0x131200: the record whose actions run from now. Entries 0x12af00, 0x12b108, 0x12dbb8, the actions on
+// end is remembered; on the authority, so is one a poller queues whose condition reads a request this authority closed for a
+// member's hand-in lately (requests::closed_for). Entry 0x131200: the record whose actions run from now. Entries 0x12af00,
+// 0x12b108, 0x12dbb8, the actions on
 // the acting player (the two warps, the push): on the authority, while a remembered record runs, the action does not run (returns
 // 1). Its play scene goes by the scene routing (pkp_coop_scenes_route.cpp).
 int on_record_queued(::Ctx* c);
