@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.20.1 (build X: Xerus Hotfix a1)
 
-**Update:** press **Update** in the launcher, then **Set up again** once (the runtime is relinked; saves and shaders are kept, no shader is rebuilt).
+**Update:** press **Update** in the launcher, then **Set up again** once (the runtime is relinked; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update: the fix works best when every player has it.
 
 ### Fixed
-- Fixed co-op sessions of three or more players getting stuck dropping and rejoining players every second after one player's connection hiccupped: "1 player is not here" kept showing although everyone was there, with stutter and players jumping around
+- Fixed co-op sessions getting stuck dropping and rejoining players every second after one player's connection hiccupped: "1 player is not here" kept showing although everyone was there, with stutter and players jumping around
 
 ## 0.20.0 (build X: Xerus)
 
