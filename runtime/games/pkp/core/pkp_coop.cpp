@@ -718,7 +718,7 @@ void frame(bool in_game, double, play::GameFrame*) {
 // that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
 // builddone (its notice waits out the trip window itself and then for intents::post_block, and its repair must see every
 // area_settled edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
-// scenes, contents, the gate, the trace, answers, the party, behalf, takeout, follow, carry, the talk record).
+// scenes, contents, the gate, the trace, answers, the party, behalf, savenow, follow, carry, the talk record).
 void game_frame(::Ctx* c) {
     State& s = st();
     if (!s.armed.load(std::memory_order_acquire)) return;
@@ -766,7 +766,7 @@ void game_frame(::Ctx* c) {
     if (!in_trip) coop::intents::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::builddone::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::behalf::tick();
-    coop::takeout::tick(c);
+    coop::savenow::tick(c);
     if (!in_trip) coop::deposit::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::follow::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::carry::tick(c, s.in_game.load(std::memory_order_relaxed));
@@ -838,7 +838,7 @@ void remove() {   // the registry has removed the hooks
     coop::intents::reset();
     coop::doors::reset();
     coop::title::reset();
-    coop::takeout::reset();
+    coop::savenow::reset();
     coop::deposit::reset();
     coop::buildstart::reset();
     coop::builddone::reset();

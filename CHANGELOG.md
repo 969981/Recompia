@@ -13,6 +13,7 @@
 - Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
 
 ### Fixed
+- Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
 - Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op
 - Fixed "It seems like there's still more for you to do" stopping the host at an area gate while a teammate could pass: after the scene the whole group is asked about the gate, and the trainer level is now the group's
 - Fixed co-op area travel failing when a teammate had left or the group vote had only one player: the vote now reads the game's own result and leaves out players who are gone
