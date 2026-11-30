@@ -35,7 +35,7 @@ constexpr uint64_t kPcPending = 0x4c, kPcMenuOpen = 0x4e;
 constexpr size_t kGateHistoryBytes = 32;
 constexpr uint64_t kSaveLastGate = 0x13d3a59;         // u8 STGDAT m_lastGate (the current stage's)
 constexpr uint64_t kSaveSkitInGate = 0x7416d1;        // u8 m_playSkitInGateNum
-constexpr uint64_t kSaveTrainerLevel = 0x4a4400;      // u8 m_trainerLevel (the rank a gate asks for; own save, no visitor copy)
+constexpr uint64_t kSaveTrainerLevel = 0x4a4400;      // u8 m_trainerLevel (the rank a gate asks for; own save, co-op record 10 mirrors it)
 constexpr uint64_t kSaveCleanCount = 0x4a4401;        // u8 the sludge cleanings counted (1..99; unique request type 0x2c reads it)
 constexpr uint64_t kSaveStoryFlags = 0x4a26c8;        // u8[4] m_storyCtrlFlag: flag n (1..20) is bit n & 7 of byte n >> 3
 constexpr size_t kStoryFlagBytes = 4;

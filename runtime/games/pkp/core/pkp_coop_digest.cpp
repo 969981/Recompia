@@ -22,7 +22,8 @@
 // play), never taken by the authority. Once a StateFull shows that a member differs only by such bits of its own, that pair of hashes
 // (the authority's, its own) counts as equal until either changes, so the member does not ask again every kAskEvery and the field audit
 // does not report that domain's rows (own_extras). A watch domain is logged only: it is carried by its own parts (the quest states by
-// the story's catch-up, the area levels by pkp_coop_levels.cpp, the open areas by story record 9 in pkp_coop_records.cpp, the homes by
+// the story's catch-up, the area levels by pkp_coop_levels.cpp, the open areas and the trainer level by story records 9 and 10 in
+// pkp_coop_records.cpp, the homes by
 // the game's own replication, the story flags by pkp_coop_story_flags.cpp), and a difference that stays is a real fault there.
 // Nothing is compared or applied while this process is in its trip window or, on a member, before the authority answered the pull
 // of its last area entry (entry::synced()).
@@ -458,7 +459,7 @@ void reset() { st() = State{}; }
 // Domains no co-op part owns (layout: kSaveArea*, kSaveGate*). Levels: stage -> the level the game reads here (0x58042c: Cloud
 // Island's byte for its stage, the mirror on a visitor, else the own copy), so a member that does not show the host's level differs.
 // Gates: gate id -> the byte the getter 0x5c0504 reads here (the visitor mirror on a visitor, else m_gateHistory), non-zero only.
-// Trainer level: m_trainerLevel, the rank the gates ask for (own save on every process, no visitor copy).
+// Trainer level: m_trainerLevel, the rank the gates ask for (own save; story record 10 carries the authority's).
 // Story flags: m_storyCtrlFlag, the 20 bits contents condition 0x32 reads and contents action 0xbbd writes (own save).
 // Homes: character index -> (kind << 8) | stage of the home record the game reads here (kSaveHome: the mirror on a visitor, which
 // the game's own replication kind 0xb fills), kinds 1..3 only.

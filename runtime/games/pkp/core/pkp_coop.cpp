@@ -40,7 +40,8 @@ enum class Site : uintptr_t {
                       // line and no talk starts
     TalkNone,         // the talk start right after its talk event call 0x4bf7c0 returns (every return): w22 bit 0 clear there is the
                       // "no talk after all" path (the function then returns 0), where the lock is given back
-    TalkEnd,          // the end of a talk's event chain: the lock of that talk slot is given back
+    TalkEnd,          // the end of a talk's event chain: the lock of that talk slot is given back; a gate a content refused is asked
+                      // of the group once its refusal scene's chain ended (pkp_coop_travel.cpp)
     TalkKind,         // the talk handler's "is this the host" test: a member answers yes, so it gets the character's own talk (quest
                       // talks too) and not the visitor's stub
     QuestState,       // a story quest's state is set: every write comes from the quest pump's own steps, which every process runs on
@@ -87,6 +88,8 @@ enum class Site : uintptr_t {
                       // record is idle (0xbaf54's tail call) and decides inside
     AreaMove,         // the area move by destination index: in a session it waits for the group's poll (pkp_coop_travel.cpp)
     GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's poll, before anything fades
+    GatePress,        // a door's interact 0x7b0420: an area gate's press is remembered, so a content's refusal scene for it is followed
+                      // by the group's poll (pkp_coop_travel.cpp)
     PollEnd,          // the poll's end 0x5820bc, every process: the game's result of an area poll (pkp_coop_travel.cpp)
     PollRefused,      // a poll's solo result 0x46a788 (StartPoll or the host opened none): why no area poll opened
     Error3103,        // the online error display 0x547278: error 3103 (the session was lost) is held back in a co-op session and its
@@ -248,6 +251,9 @@ enum class Site : uintptr_t {
                       // process's trip window, in which nothing is applied
     PlayStart,        // the stage play start 0xb4240 (x0 = GM, loader state 0x13): the area entry; the window closes, what it held
                       // runs, and a member pulls the group's state
+    // ---- the Spectator Mode tips (pkp_coop_tutorials.cpp) ----
+    TipShow,          // the tip queue 0xa8cc30 and the tip message box 0xa8a8b0: in a session the Spectator Mode tips are not
+                      // shown (every member counts as player 1, and co-op has no Spectator Mode)
 };
 
 struct CoopSite {
@@ -288,6 +294,7 @@ constexpr CoopSite kSites[] = {
     {{0xbca8c, kPacibsp, true}, Site::DropCheck},
     {{0xbda20, kPacibsp, true}, Site::AreaMove},
     {{0x7b0d80, kPacibsp, true}, Site::GateEntry},
+    {{0x7b0420, kPacibsp, true}, Site::GatePress},           // the journal's entry site too
     {{0x5820bc, kPacibsp, true}, Site::PollEnd},
     {{0x46a788, 0xf00187c8u, true}, Site::PollRefused},     // adrp x8, ... (a leaf, no pacibsp)
     {{0x547278, kPacibsp, true}, Site::Error3103},
@@ -447,6 +454,9 @@ constexpr CoopSite kSites[] = {
     {{layout::kLoadFixup, kPacibsp, true}, Site::StageLoadFixup},
     {{layout::kTripAct, kPacibsp, true}, Site::TripAct},
     {{layout::kPlayStart, kPacibsp, true}, Site::PlayStart},
+    // the Spectator Mode tips (pkp_coop_tutorials.cpp): both start with the flag test, no pacibsp
+    {{0xa8cc30, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip queue)
+    {{0xa8a8b0, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip message box)
 };
 constexpr size_t kSiteCount = sizeof kSites / sizeof kSites[0];
 
@@ -484,7 +494,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::AbilityStep: return coop::story::on_ability_step(c);
         case Site::TalkStart: return coop::talk::on_talk_start(c);
         case Site::TalkNone: return coop::talk::on_no_talk(c);
-        case Site::TalkEnd: return coop::talk::on_talk_end(c);
+        case Site::TalkEnd:
+            coop::travel::on_chain_end(c);
+            return coop::talk::on_talk_end(c);
         case Site::TalkKind: return coop::talk::on_talk_kind(c);
         case Site::NameEntry: return coop::catchup::on_name_entry(c);
         case Site::ScriptItems: return coop::catchup::on_script_items(c);
@@ -497,6 +509,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::CleanCount: return coop::requests::on_clean_count(c);
         case Site::AreaMove: return coop::travel::on_area_move(c);
         case Site::GateEntry: return coop::travel::on_gate_entry(c);
+        case Site::GatePress: return coop::travel::on_gate_press(c);
         case Site::PollEnd: coop::travel::on_poll_end(c); return 0;
         case Site::PollRefused: coop::travel::on_poll_refused(c); return 0;
         case Site::ShopGrant: return coop::purchases::on_grant(c);
@@ -605,6 +618,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             coop::quality::on_sim_step(c);   // never handled: the step goes on
             return coop::drop::on_sim_step(c);
         case Site::Error3103: return coop::drop::on_error(c);
+        case Site::TipShow: return coop::tutorials::on_tip_show(c, addr - st().base);
         default: return 0;
     }
 }

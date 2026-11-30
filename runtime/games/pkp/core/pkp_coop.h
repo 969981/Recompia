@@ -68,8 +68,11 @@ struct CoopLaunch {
 // and request outcomes travel as one acknowledged queue (Intent / IntentAck) that waits for its area and is retired only by its
 // rules, instead of the four relays that dropped on a stage change or a timer; a build without it would send and read the old
 // relays, so the authority would never make a member's actions happen.
+// 16: the trainer level is the authority's on every member (story record 10, pkp_coop_records.cpp; wire version 7), and a gate a
+// content refused is asked of the group after its scene (pkp_coop_travel.cpp); a build without them would keep its own level, so
+// the same gate would answer each player differently again.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 15";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 16";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

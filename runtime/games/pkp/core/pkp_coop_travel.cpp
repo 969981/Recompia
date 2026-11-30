@@ -46,6 +46,23 @@
 // for a filed move, a passage's walk earlier for a gate, the departure event earlier for the host's map trip. From the release
 // the group is departing (moving()), until the trip record has run a stage change (its phase is below kRecordReady while one
 // runs) and is idle again, or until none began in kDepartWait (kPassageWait while a gate's passage is walked): called off.
+// A gate a content refused (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md; the records in pkp_coop_contents.cpp's header): a
+// record that waits for the gate's press plays a one-line scene ("more to do in <area>") and takes the press, so 0x7b0690 returns
+// at 0x7b06fc and the gate entry 0x7b0d80 above never runs. Its tests read the presser's own save, so the host was refused where a
+// member, whose press reaches 0x7b0d80 and asks the host, moved the group. A failed prerequisite does not block the group and the
+// group travels together, so the refusal no longer depends on who pressed:
+//   0x7b0420 (entry, door slot 5: x0 the door, w1 the action)   a press (w1 4, the only action that reaches 0x7b0690, which hands
+//                                     the same door to 0x7b0d80) of a gate to another area is remembered with its stage
+//   0x12b544 (pkp_coop_contents.cpp)  one of the gate refusal or hint scenes right after (kPressFresh; the press posts the notice,
+//                                     the scheduler runs the record at its next run, a frame later): the gate is refused,
+//                                     the scene plays (the player reads why); a second scene of the same press takes its place
+//   0x47bd00 (entry, a slot's event chain end; another guest thread)   the refused scene's event ended: marked only
+//   tick                              then the tests 0x7b0690 makes between the content step and 0x7b0d80 run on the presser (the
+//                                     door's vt+0x210, the can-enter test 0x7b0c50, which also needs the gate open: gate_refusal);
+//                                     any refusal there stands, else the group is asked as at the gate's entry: the host holds the
+//                                     gate for its poll (a yes enters it by 0x7b0d80, the passage's exit moves everyone), a member
+//                                     asks the host. Also after kRefusedWait with no chain end (the queue dropped the scene).
+//                                     Dropped at a stage change.
 #include <string>
 
 #include "core/pkp_coop_internal.h"
@@ -89,6 +106,8 @@ constexpr uint64_t kRoomManager = 0x3577da0;     // *(main+this): the lookup 0x7
 constexpr uint64_t kRoomFind = 0x724680;         // -> the gate's door (as 0x7b0690 finds it)
 constexpr uint64_t kTriggerKey = 0x18;
 constexpr uint64_t kDoorGate = 0x118;            // the door: s8, its gate id (0..31)
+constexpr uint64_t kDoorHolds = 0x210;           // the door's vt+: () -> bool; true: 0x7b0690 returns at 0x7b073c (no entry)
+constexpr uint64_t kCanEnter = 0x7b0c50;         // (door) -> 0 go, 1..4 refused (1: the gate not open yet or closed here)
 constexpr uint64_t kGateIndex = 0x7cc01c;        // (gate id) -> the destination index (table slot 401 row +3; 0xff for none)
 
 // A player's poll status (its replicated block at chara +0x5218), as 0x581af4 finds this process's own.
@@ -118,6 +137,12 @@ constexpr double kAskAgain = 10.0;    // the same stage is not asked about again
 constexpr double kGoWait = 5.0;       // a decided move waits this long for the trip record to be ready
 constexpr double kDepartWait = 30.0;  // a departure whose stage change did not begin by then was called off
 constexpr double kPassageWait = 60.0; // the same while a gate's passage is walked (4 to 16 s of walking, then its exit files the move)
+
+// A gate a content refused.
+constexpr uint32_t kActionPress = 4;             // 0x7b0420's w1: the press that goes on to 0x7b0690
+constexpr uint64_t kRunnerEvent = 0x10;          // event runner + : u16 its event (still set at 0x47bd00)
+constexpr double kPressFresh = 0.5;   // a refusal scene this soon after a gate's press is that press's (one frame later in the logs)
+constexpr double kRefusedWait = 30.0; // no chain end of the refused scene by then: the group is asked anyway
 
 // A poll as last seen open (the struct is cleared once it ends, so its facts are kept while it runs). Its result is taken once, from
 // the game's poll end (on_poll_end, 0x5820bc); the move is made once the poll ended, as vanilla's departure runs only after the end.
@@ -157,10 +182,26 @@ struct Go {
     double since = 0.0;
 };
 
+// An area gate's last press, and the gate a content refused at that press (kind Gate: trigger, index, stage, from).
+struct Press {
+    Held gate;
+    double at = -1e9;
+};
+struct Refused {
+    bool on = false;
+    bool ended = false;     // the scene's event chain ended
+    Held gate;
+    uint32_t scene = 0;
+    uint16_t event = 0;     // 0: the scene has no event (nothing to wait for)
+    double at = 0.0;
+};
+
 struct State {
     Seen seen;
     Held held;
     Go go;
+    Press press;
+    Refused refused;
     uint8_t passed_stage = 0;   // the stage of the last poll that passed, and when
     double passed_at = -1e9;
     uint8_t asked_stage = 0;    // the stage this player last asked about, and when
@@ -227,16 +268,23 @@ bool poll_open(uint64_t gm) {
     return kind >= 1 && kind <= 5;
 }
 
-// The stage an area gate's trigger leads to (0: none): its door as 0x7b0690 finds it, the door's gate id, that gate's destination
-// index and the index's stage, each through the game's own lookup.
-uint8_t gate_stage(::Ctx* c, uint64_t trigger, uint32_t* index) {
+// An area gate trigger's door as 0x7b0690 finds it (0: none).
+uint64_t gate_door(::Ctx* c, uint64_t trigger) {
     const uint64_t rm = guest::rd<uint64_t>(base() + kRoomManager);
     if (!guest::ok(rm, 8) || !guest::ok(trigger + kTriggerKey, 6)) return 0;
     const uint64_t sp = scratch(c);
     guest::wr<uint32_t>(sp + 0x10, guest::rd<uint32_t>(trigger + kTriggerKey));
     guest::wr<uint16_t>(sp + 0x14, guest::rd<uint16_t>(trigger + kTriggerKey + 4));
     const uint64_t door = guest::call(c, base() + kRoomFind, rm, sp + 0x10, 0, 0, 0, sp);
-    if (!guest::ok(door + kDoorGate, 1)) return 0;
+    return guest::ok(door + kDoorGate, 1) && guest::ok(guest::rd<uint64_t>(door) + kDoorHolds, 8) ? door : 0;
+}
+
+// The stage an area gate's trigger leads to (0: none): its door, the door's gate id, that gate's destination index and the index's
+// stage, each through the game's own lookup.
+uint8_t gate_stage(::Ctx* c, uint64_t trigger, uint32_t* index) {
+    const uint64_t door = gate_door(c, trigger);
+    if (!door) return 0;
+    const uint64_t sp = scratch(c);
     const int8_t gate = guest::rd<int8_t>(door + kDoorGate);
     if (gate < 0 || gate > static_cast<int8_t>(kMaxStage)) return 0;
     *index = static_cast<uint8_t>(guest::call(c, base() + kGateIndex, static_cast<uint8_t>(gate), 0, 0, 0, 0, sp));
@@ -430,6 +478,61 @@ void hold_for_poll(::Ctx* c, State& s, uint64_t gm, const Held& what) {
     NXLOG_I(kTag, "Co-op travel: the host's %s to stage %u (index %u) waits for the group's poll", name, what.stage, what.index);
 }
 
+// The group is asked about an area gate (kind Gate): the host holds it for its poll, a member asks the host for one. The caller has
+// checked busy().
+void ask_group_gate(::Ctx* c, State& s, uint64_t gm, const Held& gate) {
+    s.asked_stage = gate.stage;
+    s.asked_at = qpc::seconds();
+    if (!is_host()) {
+        ask_host(gate.stage);
+        NXLOG_I(kTag, "Co-op travel: this member's gate to stage %u (index %u) waits; the host is asked for a poll", gate.stage, gate.index);
+        return;
+    }
+    hold_for_poll(c, s, gm, gate);
+}
+
+// The tests 0x7b0690 makes on this process after the content step and before the gate entry, as they are now (0: the gate would
+// be entered): -1 no door, -2 the door's vt+0x210, else the can-enter test 0x7b0c50's refusal (1: the gate not open yet or closed
+// here, which 0x7b0690 would have tried to open; 2 / 3 story followers, off in a session; 4 gate 13's test). Its follower walk
+// stops no press in a session (pkp_coop_party_table.inc), so it is not run.
+int gate_refusal(::Ctx* c, uint64_t trigger) {
+    const uint64_t door = gate_door(c, trigger);
+    if (!door) return -1;
+    const uint64_t sp = scratch(c);
+    if (guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(door) + kDoorHolds), door, 0, 0, 0, 0, sp) & 1) return -2;
+    return static_cast<int>(guest::call(c, base() + kCanEnter, door, 0, 0, 0, 0, sp) & 0xff);
+}
+
+// A gate a content refused: once its scene's chain ended (or kRefusedWait passed), the group is asked about it, when the game's own
+// tests after the content step pass on this process.
+void ask_refused(::Ctx* c, State& s, uint64_t gm) {
+    Refused& r = s.refused;
+    if (!r.on) return;
+    if (current_stage(gm) != r.gate.from) {
+        NXLOG_I(kTag, "Co-op travel: the gate to stage %u refused by scene %u is left behind (the stage changed); nothing asked", r.gate.stage,
+                r.scene);
+        r = Refused{};
+        return;
+    }
+    const bool late = qpc::seconds() - r.at >= kRefusedWait;
+    if (!r.ended && !late) return;
+    const Refused done = r;
+    r = Refused{};
+    if (busy(s, gm)) {
+        NXLOG_I(kTag, "Co-op travel: the gate to stage %u was refused here by scene %u; another move or poll runs, nothing asked",
+                done.gate.stage, done.scene);
+        return;
+    }
+    if (const int why = gate_refusal(c, done.gate.trigger)) {
+        NXLOG_I(kTag, "Co-op travel: the gate to stage %u was refused here by scene %u, and the game's own gate test refuses too (%d); "
+                "nothing asked", done.gate.stage, done.scene, why);
+        return;
+    }
+    NXLOG_I(kTag, "Co-op travel: the gate to stage %u was refused here by scene %u (\"more to do\"%s); the group is asked instead",
+            done.gate.stage, done.scene, done.ended ? "" : ", its event did not end in time");
+    ask_group_gate(c, s, gm, done.gate);
+}
+
 }  // namespace
 
 int on_area_move(::Ctx* c) {
@@ -484,15 +587,61 @@ int on_gate_entry(::Ctx* c) {
     // Held: the gate stays closed and nothing fades until the group said yes. 0x7b0d80 returns nothing its caller (0x7b0690) uses.
     c->x[0] = 0;
     if (busy(s, gm)) return 1;
-    s.asked_stage = stage;
-    s.asked_at = qpc::seconds();
-    if (!is_host()) {
-        ask_host(stage);
-        NXLOG_I(kTag, "Co-op travel: this member's gate to stage %u (index %u) waits; the host is asked for a poll", stage, index);
-        return 1;
-    }
-    hold_for_poll(c, s, gm, Held{true, Kind::Gate, trigger, index, 0, stage, current});
+    ask_group_gate(c, s, gm, Held{true, Kind::Gate, trigger, index, 0, stage, current});
     return 1;
+}
+
+int on_gate_press(::Ctx* c) {
+    State& s = st();
+    if (static_cast<uint32_t>(c->x[1]) != kActionPress || !in_session()) return 0;
+    const uint64_t gm = game_state();
+    if (!gm) return 0;
+    const uint64_t trigger = c->x[0];
+    uint32_t index = 0;
+    const uint8_t stage = gate_stage(c, trigger, &index);
+    const uint8_t current = current_stage(gm);
+    if (stage == 0 || stage == current) return 0;   // not an area gate (or not readable)
+    s.press = Press{Held{true, Kind::Gate, trigger, index, 0, stage, current}, qpc::seconds()};
+    return 0;
+}
+
+void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event) {
+    State& s = st();
+    if (!in_session()) return;
+    const uint64_t gm = game_state();
+    if (!gm) return;
+    const double now = qpc::seconds();
+    const Held& gate = s.press.gate;
+    if (!gate.on || now - s.press.at > kPressFresh || current_stage(gm) != gate.from) {
+        NXLOG_I(kTag, "Co-op travel: a gate refusal scene %u played with no gate press just before; nothing asked", scene);
+        return;
+    }
+    const bool alone = link::member_count() == 0;
+    behalf::Run run;
+    const bool known = behalf::running(&run);
+    const uint64_t r = guest::rd<uint64_t>(base() + layout::kSaveRoot);
+    const bool readable = guest::ok(r + layout::kSaveTrainerLevel, 1) && guest::ok(r + layout::kSaveStoryFlags, 4);
+    journal::Rec rec(journal::Area::Travel, "gate refused by a content");
+    rec.in("trigger=0x%llx stage=%u index=%u from=%u scene=%u event=%u content entry=%d record=%d trainer=%u flags=0x%06x",
+           static_cast<unsigned long long>(gate.trigger), gate.stage, gate.index, gate.from, scene, event,
+           known ? static_cast<int>(run.entry) : -1, known ? static_cast<int>(run.id) : -1,
+           readable ? guest::rd<uint8_t>(r + layout::kSaveTrainerLevel) : 0u,
+           readable ? guest::rd<uint32_t>(r + layout::kSaveStoryFlags) & 0xffffffu : 0u);
+    if (alone) {
+        rec.out("scene plays; alone in the session, the game's refusal stands");
+        return;
+    }
+    // A second scene of the same press (records 1 / 5 queue two) is the one whose end is waited for.
+    s.refused = Refused{true, event == 0, gate, scene, event, now};
+    rec.out("scene plays; then the game's own gate tests, and the group's poll if they pass")
+        .expect("the group decides, whoever pressed");
+}
+
+void on_chain_end(::Ctx* c) {
+    State& s = st();
+    const uint64_t runner = c->x[0];
+    if (!s.refused.on || s.refused.ended || !guest::ok(runner + kRunnerEvent, 2)) return;
+    if (guest::rd<uint16_t>(runner + kRunnerEvent) == s.refused.event) s.refused.ended = true;   // asked in tick (the game thread)
 }
 
 void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r) {
@@ -614,6 +763,7 @@ void tick(::Ctx* c) {
     if (s.walk_stage && current_stage(gm) == s.walk_stage) s.walk_stage = 0;   // arrived: the walk is over
     watch_departure(s, gm);
     make_move(c, s, gm);
+    ask_refused(c, s, gm);
 }
 
 bool moving() {
