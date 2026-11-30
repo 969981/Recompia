@@ -734,6 +734,8 @@ void on_session_change(bool joined) {
     State& s = st();
     // A join keeps the member's queue: a leave ended the last session's, so what is in it was made while Joining (or released in
     // the frames before this join's event was drained). Each is sent again from the start; the authority answers a sequence it holds.
+    // A leave keeps those never released (the join's trip window holds the tick, so a channel that drops before this member's first
+    // Member tick would lose them): end_other_side ends them with a refusal if the standing falls to Solo.
     std::vector<Out> keep;
     if (joined) {
         keep = std::move(s.out);
@@ -743,8 +745,14 @@ void on_session_change(bool joined) {
             o.acked = false;
             o.asked_end = false;
         }
-        if (!keep.empty()) NXLOG_I(kTag, "Co-op intents: joined the session's channel; %zu intents made while Joining kept for the send", keep.size());
+    } else {
+        for (const Out& o : s.out)
+            if (o.joining) keep.push_back(o);
+        std::erase_if(s.out, [](const Out& o) { return o.joining; });
     }
+    if (!keep.empty())
+        NXLOG_I(kTag, "Co-op intents: %s the session's channel; %zu intents made while Joining kept for the send", joined ? "joined" : "left",
+                keep.size());
     end_unanswered("the session changed");
     s.out = std::move(keep);
     s.held.clear();

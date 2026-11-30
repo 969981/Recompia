@@ -235,9 +235,8 @@ struct Result {
     uint32_t records = 0;
     const char* why = "";
 };
-// A member (link::standing Member, or Joining: kept until the channel is up), from a hook site: one intent queued for the authority,
-// sent in order by tick(). Its sequence (0: neither, refused with a line). An equal one not sent yet is that one (QuestAsk: an equal
-// one not retired yet).
+// A member (standing Member; Joining: kept until Member), from a hook site: one intent queued for the authority, sent in order by
+// tick(). Its sequence (0: neither, refused with a line). An equal one not sent yet is that one (QuestAsk: one not retired yet).
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b = 0);
 // The authority: a waiting intent of this kind for a is made another way (its own player's run): retired as done.
 void retire_matching(Kind kind, uint32_t a, const char* why);
@@ -252,8 +251,7 @@ const char* post_block(::Ctx* c);
 // The messages (pkp_coop_link.cpp).
 void on_intent_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // the authority: a member's intent
 void on_ack_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // a member: the authority queued or retired one
-// This process joined (the intents made while Joining are kept for the send, the rest start over) or left (both queues end, a line
-// each) a session; another member joined or left (pkp_coop_link.cpp on_member).
+// This process joined or left a session (both queues start over, but for what was made while Joining); another member joined or left.
 void on_session_change(bool joined);
 void on_member_change(int node, bool joined);
 // A member sends its intents; the authority applies and retires its queue (once a frame, a held tick: never in the trip window).

@@ -382,6 +382,7 @@ const char* standing_name(Standing s) {
 }
 
 bool visiting() {
+    if (!(session_bits() & layout::kSessionVisitor)) return false;   // the common answer, without the channel's locks
     const Standing s = standing();
     return s == Standing::Joining || s == Standing::Member;
 }
