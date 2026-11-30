@@ -141,9 +141,7 @@ fn main() {
             None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
         })
         .setup(|app| {
-            if let Ok(dir) = app.path().app_local_data_dir() {
-                themes::init(dir.join("themes"));
-            }
+            themes::init_default();
             if let Some(window) = app.get_webview_window("main") {
                 // a failed screen query only means the window keeps its default size: it must never stop the launcher from starting
                 let _ = window::fit_window(&window, load_config(app.handle()).window);
