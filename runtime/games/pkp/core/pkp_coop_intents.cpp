@@ -46,9 +46,12 @@
 //      same chara; a quest ask: the same quest from the same member; an outcome: the same request). Feeds are never replaced (each is
 //      an eat). The newer takes over the older's posts, so a notice posted before is posted again at once;
 //   4. a notice's, feed's or first talk's creature is not here kNoTarget seconds after the authority's last area entry, or after
-//      the intent arrived when that was later (logged as a refusal). A request outcome is never retired so: its request was closed
-//      at receipt, so it waits for its creature for the session.
+//      the intent arrived when that was later (logged as a refusal). A request outcome is never retired so: it waits for its close
+//      to run here (the record 5), and is then retired by its owner whatever its creature does (its world part waits for the
+//      creature in pkp_coop_requests.cpp, not in this queue).
 // Or an owner retires it: done here already, or refused (a quest ask for a state the authority is past).
+// What the authority makes of an intent is echoed to its member in the IntentAck, with the reason: the retire's, and each new
+// reason it waits for (at most once per kTellGap per intent, the reasons left out counted), so the member's log says why it waits.
 // A member that leaves orphans its held intents: still applied, never answered, and their sequences are not remembered (a member
 // that joins on that node starts its sequences over).
 // Standing (pkp_coop_standing.h): add() takes an intent while Member, and while Joining (the game in the host's world, the channel
@@ -69,6 +72,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <string>
 #include <vector>
 
 #include "nxrt/log.h"
@@ -86,12 +90,14 @@ constexpr double kSettle = 1.0;      // the authority: rule 2's second look come
 constexpr double kNoTarget = 30.0;   // the authority: a creature not here this long after its area entry ends the intent (rule 4)
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
 constexpr size_t kSeenMax = 1024;    // the authority: retired sequences remembered, to answer a resend
+constexpr double kTellGap = 10.0;    // the authority: a waiting intent's new reason is told its member at most this often
+constexpr size_t kWhyMax = 120;      // bytes of a reason in an IntentAck
 
 constexpr refuse::Reason kNotMember{"intents.not_member", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kJoinEnded{"intents.join_ended", journal::Area::Sync, 0.0};
 constexpr refuse::Reason kRoleFlip{"intents.role_flip", journal::Area::Sync, 0.0};
 
-enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6 };
+enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6, Waits = 7 };
 
 // When the authority may apply an intent.
 enum class Moment : uint8_t {
@@ -119,7 +125,8 @@ constexpr Row kRows[] = {
     {Kind::Fed, "fed", true, Moment::Scheduler, false, true, &feed::valid_intent, &feed::apply_intent, nullptr},
     {Kind::Newcomer, "first talk", true, Moment::Walk, false, true, &newcomer::valid_intent, &newcomer::apply_intent, nullptr},
     {Kind::QuestAsk, "quest ask", false, Moment::Any, false, false, &quests::valid_intent, &quests::apply_intent, nullptr},
-    {Kind::Outcome, "request outcome", true, Moment::Walk, false, false, &outcomes::valid_intent, &outcomes::apply_intent,
+    // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
+    {Kind::Outcome, "request outcome", false, Moment::Walk, false, false, &outcomes::valid_intent, &outcomes::apply_intent,
      &outcomes::receive_intent},
 };
 
@@ -142,6 +149,7 @@ const char* ack_name(Ack a) {
     case Ack::Replaced: return "replaced by a newer one";
     case Ack::Done: return "nothing to do there";
     case Ack::Refused: return "refused";
+    case Ack::Waits: return "waits";
     }
     return "?";
 }
@@ -169,6 +177,7 @@ struct Out {
     bool acked = false;   // the authority queued it: sent again only every kAskEnd, kept for its end line
     bool asked_end = false;   // sent again after it was queued (logged once)
     bool joining = false;     // made while Joining: not sent yet, no node yet (released at the first Member tick)
+    std::string told;         // the authority's last wait reason logged here
 };
 
 // The authority's intent.
@@ -185,6 +194,8 @@ struct Held {
     uint64_t clear_sig = 0;
     bool orphan = false;      // its member left: still applied, never answered
     const char* said = nullptr;   // the last wait reason logged for it
+    double told_at = -1e9;    // its member was last told a wait reason then
+    uint32_t untold = 0;      // new wait reasons since, not told
 };
 
 struct Seen {
@@ -192,6 +203,7 @@ struct Seen {
     uint32_t seq;
     Ack ack;
     uint16_t records;
+    std::string why;   // the retire's reason, sent again with a resend's answer
 };
 
 struct State {
@@ -313,15 +325,22 @@ uint64_t entries_sig(uint64_t sc, bool* loading) {
 
 // ---- the authority ----
 
-void ack(const Intent& it, Ack a, uint32_t records) {
+void ack(const Intent& it, Ack a, uint32_t records, const std::string& why = {}) {
+    const size_t n = std::min(why.size(), kWhyMax);
     link::to_node(it.origin, wire::Type::IntentAck,
-                  wire::Writer(link::self()).u32(it.seq).u8(static_cast<uint8_t>(a)).u16(static_cast<uint16_t>(std::min(records, 0xffffu))).take());
+                  wire::Writer(link::self())
+                      .u32(it.seq)
+                      .u8(static_cast<uint8_t>(a))
+                      .u16(static_cast<uint16_t>(std::min(records, 0xffffu)))
+                      .u8(static_cast<uint8_t>(n))
+                      .bytes(reinterpret_cast<const uint8_t*>(why.data()), n)
+                      .take());
 }
 
-void remember(const Intent& it, Ack a, uint32_t records) {
+void remember(const Intent& it, Ack a, uint32_t records, const char* why) {
     State& s = st();
     if (s.seen.size() >= kSeenMax) s.seen.pop_front();
-    s.seen.push_back(Seen{it.origin, it.seq, a, static_cast<uint16_t>(std::min(records, 0xffffu))});
+    s.seen.push_back(Seen{it.origin, it.seq, a, static_cast<uint16_t>(std::min(records, 0xffffu)), why});
 }
 
 // Retires h (index i of the queue): its line, the member's IntentAck, the sequence remembered.
@@ -336,17 +355,25 @@ void retire(size_t i, Ack a, uint32_t records, const char* why) {
     r.note("waited %.1f s, %u posts%s", qpc::seconds() - h.got_at, h.posts, h.orphan ? "; its member left: not answered" : "");
     if (a == Ack::Applied && records) r.note("%u records ran", records);
     if (h.orphan) return;   // its member left: a new one on that node reuses the sequence
-    remember(h.it, a, records);
-    ack(h.it, a, records);
+    remember(h.it, a, records, why);
+    ack(h.it, a, records, why);
 }
 
-// A wait's reason, logged once per reason and intent.
+// A wait's reason, logged once per reason and intent, and told its member (Ack::Waits) at most once per kTellGap.
 void waits(Held& h, const char* why) {
     if (h.said == why) return;
     h.said = why;
     journal::Rec r(journal::Area::Sync, "intent wait");
     journal_in(r, h.it);
     r.out("waits: %s", why);
+    const double now = qpc::seconds();
+    if (h.orphan || now - h.told_at < kTellGap) {
+        ++h.untold;
+        return;
+    }
+    ack(h.it, Ack::Waits, 0, h.untold ? journal::fmt("%s (%u other reasons since the last told)", why, h.untold) : std::string(why));
+    h.told_at = now;
+    h.untold = 0;
 }
 
 // What the owner's apply said, for intent i.
@@ -648,12 +675,12 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     if (!r.ok() || !link::is_authority()) return;
     for (const Seen& seen : s.seen)
         if (seen.origin == origin && seen.seq == it.seq) {
-            ack(it, seen.ack, seen.records);   // a resend of a retired one
+            ack(it, seen.ack, seen.records, seen.why);   // a resend of a retired one
             return;
         }
     for (const Held& h : s.held)
         if (!h.orphan && h.it.origin == origin && h.it.seq == it.seq) {
-            ack(it, Ack::Queued, 0);   // a resend of a waiting one
+            ack(it, Ack::Queued, 0, h.said ? h.said : "");   // a resend of a waiting one, with what it waits for
             return;
         }
     const Row* row = row_of(it.kind);
@@ -661,8 +688,8 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         journal::Rec rec(journal::Area::Sync, "intent retired");
         journal_in(rec, it);
         rec.refused("not a valid intent");
-        remember(it, Ack::Refused, 0);
-        ack(it, Ack::Refused, 0);
+        remember(it, Ack::Refused, 0, "not a valid intent");
+        ack(it, Ack::Refused, 0, "not a valid intent");
         return;
     }
     bool waiting = false;
@@ -682,8 +709,8 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
             const Ack a = res.verdict == Verdict::Refused ? Ack::Refused : Ack::Done;
             if (a == Ack::Refused) rec.refused("%s", res.why);
             else rec.out("%s at receipt: %s", ack_name(a), res.why);
-            remember(it, a, 0);
-            ack(it, a, 0);
+            remember(it, a, 0, res.why);
+            ack(it, a, 0, res.why);
             return;
         }
     }
@@ -705,18 +732,31 @@ void on_ack_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint32_t seq = r.u32();
     const auto a = static_cast<Ack>(r.u8());
     const uint16_t records = r.u16();
+    char why[kWhyMax + 1] = {};
+    const uint8_t n = r.u8();
+    r.bytes(reinterpret_cast<uint8_t*>(why), std::min<size_t>(n, kWhyMax));
     if (!r.ok() || link::is_authority()) return;
     for (size_t i = 0; i < s.out.size(); ++i) {
         Out& o = s.out[i];
         if (o.it.seq != seq) continue;
-        if (a == Ack::Queued) {
+        if (a == Ack::Queued || a == Ack::Waits) {
+            const bool told = a == Ack::Waits || (o.acked && *why && o.told != why);   // a resend's answer: logged when it changed
             o.acked = true;
+            if (told) {
+                o.told = why;
+                journal::Rec rec(journal::Area::Sync, "intent wait");
+                journal_in(rec, o.it);
+                rec.out("the authority: waits: %s", *why ? why : "(no reason given)");
+                rec.note("%.1f s after it was made", qpc::seconds() - o.made_at);
+            }
             return;
         }
         journal::Rec rec(journal::Area::Sync, "intent done");
         journal_in(rec, o.it);
-        if (a == Ack::Refused) rec.refused("the authority refused it");
-        else rec.out("%s on the authority%s", ack_name(a), a == Ack::Applied ? journal::fmt(", %u records ran", records).c_str() : "");
+        if (a == Ack::Refused) rec.refused("the authority refused it: %s", *why ? why : "(no reason given)");
+        else
+            rec.out("%s on the authority%s%s%s", ack_name(a), a == Ack::Applied ? journal::fmt(", %u records ran", records).c_str() : "",
+                    *why ? ": " : "", why);
         rec.note("%.1f s after it was made", qpc::seconds() - o.made_at);
         s.out.erase(s.out.begin() + static_cast<std::ptrdiff_t>(i));
         return;
