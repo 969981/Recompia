@@ -7,7 +7,7 @@
 //   the own levels R+0x741494+stage. The PC's tick (0x7d41f4) opens a pressed PC only while that level is 1..10.
 //   The mirror is filled by Link Play's GameReplication kind 0x16 (applier 0x548e60 -> 0x57f1ac), a bulk after the join whose delay
 //   depends on the host (26 s and 77 s in two logs). Until it lands every level reads 0, and nothing ends the PC press that waits on it.
-// Rebuilt here (PROJECT.md 6.7): the authority sends its 32 own-level bytes to every member when one joins, when they change and every
+// Rebuilt here (PROJECT.md 6.7): the authority sends its 32 own-level bytes to every member at a member's pull, when they change and every
 // kAllEvery seconds, with no play-mode or can-walk gate (they are bytes of its save, read at any time); a member writes each byte into
 // its mirror only where the mirror still holds 0 (fill-only), so the game's own kind-0x16 write stays on, overwrites with the same
 // values and still raises its level-up notice for a real rise. The member's Cloud Island level is its own byte and is not touched.
@@ -66,7 +66,7 @@ void send() {
     if (!s.send_all && !changed && now - s.sent_at < kAllEvery) return;
     link::to_members(wire::Type::AreaLevels, wire::Writer(link::self()).u8(static_cast<uint8_t>(kStages)).bytes(own.data(), own.size()).take());
     if (s.send_all || changed)
-        NXLOG_I(kTag, "Co-op levels: the authority's area levels sent to the members (%s)", s.send_all ? "a join" : "a change");
+        NXLOG_I(kTag, "Co-op levels: the authority's area levels sent to the members (%s)", s.send_all ? "the whole state" : "a change");
     s.sent = own;
     s.sent_have = true;
     s.send_all = false;
@@ -124,7 +124,9 @@ void on_session_change() {
     s.have = false;
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 

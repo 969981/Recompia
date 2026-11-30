@@ -39,7 +39,7 @@
 // ticked by no member, so the authority's value is the only one there is. Town bit 4 (a move pending) is acted on only by 0x115ee4,
 // which skips a visitor: harmless as copied.
 // The authority: every kSendEvery seconds (the story digest's period), under its own menus and talks too, it sends each record that
-// changed since it last sent it (StoryRecord, a record per message), and all of them when this process or another member joins and every kAllEvery seconds (a
+// changed since it last sent it (StoryRecord, a record per message), and all of them when this process joins, at a member's pull and every kAllEvery seconds (a
 // copy sent while a member was not joined yet is sent again that way, as the requests' whole list is). The effect-command record is
 // STGDAT: whether the game keeps one per area is not settled, so it carries the authority's area and a member takes it only there.
 // A member keeps the authority's latest copy of each record (one received before it can be written waits, never dropped) and, once
@@ -372,7 +372,9 @@ void on_session_change() {
     s.send_all = true;
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
 
 bool applied(uint8_t id) {
     const State& s = st();

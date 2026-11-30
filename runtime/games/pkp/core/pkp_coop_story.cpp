@@ -16,7 +16,7 @@
 // setters and runs the quest's effect commands. In 2.0.1 the state setter has three callers, all inside those pump steps.
 // Whoever moves a quest on moves it on for everyone: every process shares its quests' states (the low byte of each quest word, save
 // root + layout::quest_word(id); the DLC ids 801..1000 have their own run, as the game keeps them), all of them when it joins a
-// session or another member does, then every state that rose since the last look.
+// session (the authority also at a member's pull), then every state that rose since the last look.
 // A process behind a received state catches up through its own pump: it sets the quest's flag in its own state, the pump makes the
 // step (state write, effects), and the next frame sets it again until the state is reached. So a step only one player could make (a
 // quest active for one of them, a condition met in one process: the grass built by another player, a talk started by another) is
@@ -202,7 +202,7 @@ struct State {
     uint8_t logged[kQuestMax] = {};    // per quest: the target the catch-up was last logged for
     uint8_t resent[kQuestMax] = {};    // per quest: the state sent again because a digest showed the authority behind it; each state
                                        // is sent again once, so a quest the authority cannot step does not resend every digest
-    bool send_all = true;              // the next look shares every started quest (joined, or another member joined)
+    bool send_all = true;              // the next look shares every started quest (joined, or a member pulled)
     double stall_until[kQuestMax] = {};   // per quest: passed over by the catch-up until then
     uint8_t stalls[kQuestMax] = {};       // per quest: how often the pump left its flag (the skip doubles each time)
     uint16_t prereq[kQuestMax][kPrereqs] = {};   // per quest: its prerequisites (0x114e40), once read
@@ -230,7 +230,7 @@ struct State {
     alignas(8) uint8_t pop_command[wire::kEffectSize] = {};   // a received appearance as an effect 0x33 command, guest-readable
     uint8_t cleared[kAbilityBytes] = {};     // the abilities a step took away in this co-op run (bit per id): never given back
     std::vector<uint8_t> cleared_new;        // cleared here and not sent yet
-    bool cleared_send_all = false;           // the next send is the whole set (joined, or another member joined)
+    bool cleared_send_all = false;           // the next send is the whole set (joined, or a member pulled)
     double music_at = -1e9;                  // the last quest music step (0x07) seen here, run or muted
     uint8_t music_flag[256] = {};            // the authority: per area, the play flag of the last 0x07 seen there (+1; 0 = none)
     struct Music {                           // a member: the authority's area music, as its last AreaMusic said
@@ -287,7 +287,7 @@ bool ability_changes(uint64_t root, const uint8_t* cmd) {
     return false;
 }
 
-// Shares the quests whose state rose here since the last look (every started one after a join), as (u16 id, u8 state) pairs.
+// Shares the quests whose state rose here since the last look (every started one after a join or a pull), as (u16 id, u8 state) pairs.
 void share_states() {
     if (quests::member_rules()) return;   // a member's quests move only on the authority's states (pkp_coop_quests.cpp)
     State& s = st();
@@ -313,7 +313,7 @@ void share_states() {
     }
     if (!n) return;
     link::share(wire::Type::StoryStates, wire::Writer(link::self()).u16(n).bytes(pairs.data(), pairs.size()).take());
-    if (all) NXLOG_I(kTag, "Co-op story: the states of %u started quests shared (a join)", static_cast<unsigned>(n));
+    if (all) NXLOG_I(kTag, "Co-op story: the states of %u started quests shared (the whole state)", static_cast<unsigned>(n));
 }
 
 // The game's own session is up, and on a member it is in the host's world: the condition the world effects' skip uses too.
@@ -679,7 +679,7 @@ void note_grant(uint16_t raw, const char* by) {
     NXLOG_I(kTag, "Co-op story: ability %u given back here (%s); shared again", id, by);
 }
 
-// The ids cleared here since the last send (the whole set after a join), once the channel can carry them.
+// The ids cleared here since the last send (the whole set after a join or a pull), once the channel can carry them.
 void send_cleared() {
     State& s = st();
     if (!link::in_session()) return;
@@ -1158,17 +1158,19 @@ void on_session_change() {
     s.send_all = true;
     s.have_seen = false;
     // The set belongs to this session: joined or left, it starts empty, so a set from another group (or another save) never strips
-    // an ability here or there. On a rejoin of the same group the others send theirs again (on_member_joined).
+    // an ability here or there. On a rejoin of the same group the authority sends its set again at the member's pull (send_whole).
     std::memset(s.cleared, 0, sizeof s.cleared);
     s.cleared_new.clear();
     s.cleared_send_all = false;
     s.music = State::Music{};
 }
 
-void on_member_joined() {
+void send_whole() {
     st().send_all = true;
     st().cleared_send_all = true;
 }
+
+bool whole_due() { return st().send_all || st().cleared_send_all; }
 
 bool world_started() {
     const uint64_t words = quest_words();

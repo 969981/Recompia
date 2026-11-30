@@ -239,6 +239,11 @@ enum class Site : uintptr_t {
     StagePresave,     // the pre-save fixups: the authority copies the Cloud fields into its own records before the save copies them
     StageLoadJob,     // a stage data load posted: the Cloud fields are set aside before a visited area's STGDAT replaces them
     StageLoadFixup,   // the post-STGDAT-load fix-up: the set-aside fields are written back
+    // ---- the area entry (pkp_coop_entry.cpp) ----
+    TripAct,          // the trip act step 0xbcde0 (x0 = the record; the journal hooks it too): every trip a record files opens this
+                      // process's trip window, in which nothing is applied
+    PlayStart,        // the stage play start 0xb4240 (x0 = GM, loader state 0x13): the area entry; the window closes, what it held
+                      // runs, and a member pulls the group's state
 };
 
 struct CoopSite {
@@ -434,6 +439,8 @@ constexpr CoopSite kSites[] = {
     {{layout::kPreSave, kPacibsp, true}, Site::StagePresave},
     {{layout::kLoadJob, kPacibsp, true}, Site::StageLoadJob},      // x1 = &GM+0x18, w2 = the load's mode
     {{layout::kLoadFixup, kPacibsp, true}, Site::StageLoadFixup},
+    {{layout::kTripAct, kPacibsp, true}, Site::TripAct},
+    {{layout::kPlayStart, kPacibsp, true}, Site::PlayStart},
 };
 constexpr size_t kSiteCount = sizeof kSites / sizeof kSites[0];
 
@@ -569,6 +576,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::SaveRequest: return coop::stage::on_save_point(c, addr - st().base);
         case Site::StageLoadJob: return coop::stage::on_load_job(c);
         case Site::StageLoadFixup: return coop::stage::on_load_fixup(c);
+        // the area entry and the trip window (pkp_coop_entry.cpp)
+        case Site::TripAct: return coop::entry::on_trip_filed(c);
+        case Site::PlayStart: return coop::entry::on_play_start(c);
         // a dropped player is waited for (pkp_coop_drop.cpp)
         case Site::TripFile: return coop::drop::on_trip_file(c, addr - st().base);
         case Site::SimStep:
@@ -646,33 +656,43 @@ void frame(bool in_game, double, play::GameFrame*) {
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
 }
 
-// The game thread, once a frame: the parts' per-frame work, in this order.
+// The game thread, once a frame: the parts' per-frame work, in this order. The entry part goes first (it may close the trip window
+// and run what it held). The ticks behind `!in_trip` are skipped while this process is in its trip window (pkp_coop_entry.cpp): its
+// save block is reset and reloaded then, so they would apply into it or send from it. They are every part link::full_send asks for
+// its whole state (story, requests, recipes, events, discovery, unlocks, tutorials, hints, money, stock, shop rows, records, levels,
+// story flags, skits, friendship) and quests, outcomes, catchup, digest, feed, newcomer, deposit. The others run always: control
+// that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
+// builddone (its notice waits for its own safe moment, travel::moving and walk_block, and its repair must see every area_settled
+// edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
+// scenes, contents, the gate, the trace, answers, the party, behalf, takeout, follow, carry, the talk record).
 void game_frame(::Ctx* c) {
     State& s = st();
     if (!s.armed.load(std::memory_order_acquire)) return;
+    coop::entry::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::session::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::link::tick(c);
-    coop::story::tick(c);
-    coop::quests::tick(c);
-    coop::requests::tick(c, s.in_game.load(std::memory_order_relaxed));
+    const bool in_trip = coop::entry::in_trip();
+    if (!in_trip) coop::story::tick(c);
+    if (!in_trip) coop::quests::tick(c);
+    if (!in_trip) coop::requests::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::mud::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::outcomes::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::recipes::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::events::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::discovery::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::unlocks::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::tutorials::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::hints::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::outcomes::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::recipes::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::events::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::discovery::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::unlocks::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::tutorials::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::hints::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::purchases::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::stock::tick(c);
-    coop::shoprows::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::stock::tick(c);
+    if (!in_trip) coop::shoprows::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::pclock::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::money::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::money::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::bags::tick(c);
     coop::talk::tick();
     coop::gimmicks::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::travel::tick(c);
-    coop::catchup::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::catchup::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::linkqueue::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::notice::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::placement::tick(c, s.in_game.load(std::memory_order_relaxed));
@@ -680,21 +700,21 @@ void game_frame(::Ctx* c) {
     coop::contents::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::gate::tick(s.in_game.load(std::memory_order_relaxed));
     coop::trace::tick(s.in_game.load(std::memory_order_relaxed));
-    coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::records::tick(s.in_game.load(std::memory_order_relaxed));
-    coop::levels::tick();
-    coop::storyflags::tick();
-    coop::skits::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::records::tick(s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::levels::tick();
+    if (!in_trip) coop::storyflags::tick();
+    if (!in_trip) coop::skits::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::answers::tick();
     coop::party::tick();
     coop::party::bags_tick();
-    coop::friendship::tick(c);
-    coop::feed::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::friendship::tick(c);
+    if (!in_trip) coop::feed::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::builddone::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::behalf::tick();
-    coop::newcomer::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::newcomer::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::takeout::tick(c);
-    coop::deposit::tick(c, s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::deposit::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::follow::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::carry::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::savecopy::tick(c);
@@ -773,6 +793,7 @@ void remove() {   // the registry has removed the hooks
     coop::stage::reset();
     coop::drop::reset();
     coop::quality::reset();
+    coop::entry::reset();
 }
 
 }  // namespace

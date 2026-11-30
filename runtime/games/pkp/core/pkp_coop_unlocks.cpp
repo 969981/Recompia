@@ -48,8 +48,8 @@
 // quiet, with that line.
 // An area gate's door that is already loaded keeps its closed box until the next area load (0x7abe60 builds the open one from the
 // bit); its next press enters all the same (0x7b0c50 -> 0x7b0d80).
-// Each process reads its lists each frame and sends what grew, and every list every kAllEvery seconds and when it or another member
-// joins, through the authority.
+// Each process reads its lists each frame and sends what grew, and every list every kAllEvery seconds and when it joins and at a member's
+// pull, through the authority.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -353,7 +353,9 @@ void on_session_change() {
     s.batch_origin = -1;
 }
 
-void on_member_joined() { st().send_all = true; }
+void send_whole() { st().send_all = true; }
+
+bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 

@@ -40,20 +40,19 @@
 //   UnlockKnown +2 u8 list, +3 u16 count n, then n times: u8 entry id the origin's player has   (pkp_coop_unlocks.cpp)
 //               lists: 1 moves (id 1..0x3c), 2 emotes (1..0x64), 3 areas visited (stage 1..5), 4 buildings built (0..0x7f),
 //               5 area gates opened (0..0x1f), 6 hairstyles learned (0..12: hair items 2460..2472), 7 looks learned (0..24: look
-//               items 2400..2424); a list this build does not know is skipped
+//               items 2400..2424); another list is skipped
 //   AbilityCleared +2 u16 count n, then n u8 ability ids (1..0xf9) a step took away on the origin (pkp_coop_story.cpp): every
 //               receiver clears them and never gives them back in this co-op run
 //   AreaMusic   +2 u8 the authority's area (stage), +3 u8 that area's quest music there (m_contentsBGM; 0: none), +4 u8 the play flag
 //               of the quest step that set it (1 when not known)   (with every digest; pkp_coop_story.cpp)
 //   ChallengesClaimed +2 u16 count n, then n u16 challenge ids (1..0x4b0) claimed in the authority's save (pkp_coop_money.cpp): a
-//               member on an older build pays itself their coins once; a newer member ignores it (each claims its own at the PC)
+//               member reads it as "the host has done it" (each member claims its own at the PC)
 //   StateDigest +2 u8 count n, then n times: u8 domain, u32 hash of the domain's entries, u16 how many entries are set
 //               (the authority's shared state, every kDigestEvery seconds; pkp_coop_digest.cpp: a member compares its own)
 //   StateAsk    +2 u8 domain                               (a member whose digest differed twice asks for the authority's entries)
 //   StateFull   +2 u8 domain, +3 u16 count n, then n times: u32 entry id, u32 its value   (the authority's set entries)
 //   StateReport +2 u8 domain, +3 u16 differing n, +5 u16 count m (m <= n), then m times: u32 entry id, u32 the authority's value,
 //               u32 the member's value                     (a member's differences, so the host's log shows them too)
-//               These four are logging only: a build without them drops them and plays on (no kVersion, no co-op rules change).
 //   BagRecord   +2 u8[16] the member key the bag belongs to, +18 u64 its record's sequence (0: this process has no record), +26
 //               u8[16] the player's user id as the game keeps it (its row in the host's member table), +42 kBagRecordSlots x 16
 //               bytes, the bag's slots (pkp_coop_bags.cpp; each slot's first 8 bytes are 0, its last 8 the game's payload)
@@ -65,13 +64,13 @@
 //               7 the campaign history, 8 the cleaning count, 9 the open areas (31 bytes: area 1..31's open byte of the challenge
 //               manager); another is skipped),
 //               +3 u8 the authority's area (stage), +4 u16 length n (the record's size; another is skipped), n bytes: the record as the
-//               authority's save holds it   (when it changed, and all of them on a join and every so often; pkp_coop_records.cpp)
+//               authority's save holds it   (when it changed, and all of them at a pull and every so often; pkp_coop_records.cpp)
 //   FriendAsk   +2 u8 kind, +3 u16 the creature's actor handle (kind 1; 0 for 2), +5 u32 its chara (< 0x41a), +9 s16 amount (kind 1,
 //               >= 1; 0 for 2), +11 u16 a record byte (kind 1: the caller's once-gate, 0 none / 0x175 / 0x177 / 0x17d; kind 2: 0x17a)
 //               (kind 1: a member's friendship gain with that creature; kind 2: a member set that friend record flag;
 //               pkp_coop_friendship.cpp)
 //   FriendState +2 u16 count n, then n times: u16 chara (< 0x41a), u16 friendship points (+0x2c), u16 meter (+0x2e), u8 the bytes
-//               +0x175, +0x177, +0x17a, +0x17d   (the authority's friend records that changed, or all set ones to a member that joins)
+//               +0x175, +0x177, +0x17a, +0x17d   (the authority's friend records that changed, or all set ones to a member that pulls)
 //   CreatureEvent +2 u8 event kind (1: talked to, 29: fed, 2: event ended, 14: object used), +3 u8 the origin's stage, +4 u16 the
 //               kind's value (kinds 1 / 29: the creature's data id, 1..0x3ff; kind 2: the ended scene / id / n; kind 14: the object
 //               kind, 1..0xfff), +6 u16 the kind's argument (kind 1: 0; kind 29: bits 0..12 the item, bit 15 the feed's flag; kind 2:
@@ -122,15 +121,15 @@
 //   ShopRows    +2 u8 the lineup's day, +3 u16 first shop entry (1), +5 u16 count n (0x7ff), then n times: u8 bits (0 listed, 1 / 2
 //               unlock condition 0 / 1 met, 3 / 4 hint 0 / 1 met, 7 the row has an area), u16 lineup price, u32 lineup slot word, u16
 //               hint 0, u16 hint 1   (the authority's answer for every row, as the game's kind-8 record has it; when it changes,
-//               every 30 s and when a member joins)
+//               every 30 s and at a member's pull)
 //   ---- the Environment Levels (pkp_coop_levels.cpp) ----
-//   AreaLevels  +2 u8 count n (32), n bytes: the authority's own level of each stage 0..31   (when a member joins, when a level
+//   AreaLevels  +2 u8 count n (32), n bytes: the authority's own level of each stage 0..31   (at a member's pull, when a level
 //               changes and every 30 s)
 //   ---- the story flags (pkp_coop_story_flags.cpp) ----
-//   StoryFlags   +2 u32 the authority's 20 story flags (bit n: flag n)   (when they change, when a member joins and every 30 s)
+//   StoryFlags   +2 u32 the authority's 20 story flags (bit n: flag n)   (when they change, at a member's pull and every 30 s)
 //   StoryFlagSet +2 u8 flag n (1..20): a record of the origin's player set it   (a member to the authority)
 //   ---- the escorts (pkp_coop_follow.cpp); the ask is StoryFollow, whose flag byte carries the asker's session slot + 1 in bits
-//   1..3 (bit 0 the attach's flag, the only bit an older reader takes) ----
+//   1..3 (bit 0 the attach's flag) ----
 //   PartyEscorts +2 u8 count n, then n times: u16 the creature's data id, u8 its leader's session slot, u8 its leader's node, u16
 //               the creature's save index (0: not seen yet)   (the authority's whole record; when it changes, and when a member
 //               joins or leaves)
@@ -145,12 +144,14 @@
 //   StageTable  +2 u8 family, +3 u16 record count n, +5 u16 field bytes m, then n times m bytes: record i's fields in order (talk:
 //               n 0x41a, m 0xc, record i's +0x8..+0x13)   (the authority's Cloud set, to the node that asked; a member takes it only
 //               while it asks, with n and m as its table has them)
-// A change to a layout raises kVersion. A new type does not: a build without its handler drops it at drain (one warning per type,
-// nxrt coop_channel drain()), and the rest plays on. But a dropped message is never handled, so it is never forwarded either: with
-// an older build as the authority, a new shared type reaches no member at all (the authority is the only one that passes shared
-// messages on); with an older build as a member, only that member misses it. A new type that the session cannot play without (a
-// member relies on the authority handling it, as QuestFlagAsk) raises the co-op rules instead (pkp_coop.h kCoopRules): those are
-// in the session's mods fingerprint, so builds with other rules are refused at the join.
+//   ---- the area entry (pkp_coop_entry.cpp) ----
+//   EntryPull   +2 u32 the member's entry count (epoch), +6 u8 its stage   (a member, after its own stage play start 0xb4240: the
+//               authority has every part send its whole state, then answers EntryDone; again after 10 s with no answer)
+//   EntryDone   +2 u32 the pull's epoch, +6 u8 the authority's stage, +7 u16 how many parts sent their whole state   (once they
+//               all have, or after 20 s with some still due)
+// Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
+// session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
+// optional and none has an older layout beside it.
 // Every payload's origin is checked against its real sender (pkp_coop_link.cpp deliver()): a member's message comes from its own
 // node, a shared message a member receives comes from the authority, and the authority-only types come from the authority alone.
 //   StoryStates states: 2 started, 3 complete, 4 closed; any other value is dropped. StoryDigest states: 0..4, a higher one is
@@ -163,7 +164,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 3;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName
+constexpr uint8_t kVersion = 4;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -259,6 +260,9 @@ enum class Type : uint32_t {
     // ---- co-op stage mode (pkp_coop_stage.cpp) ----
     StageAsk = 72,
     StageTable = 73,
+    // ---- the area entry (pkp_coop_entry.cpp) ----
+    EntryPull = 74,
+    EntryDone = 75,
 };
 
 // Builds one payload: the header, then the fields in order.

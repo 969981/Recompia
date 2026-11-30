@@ -315,6 +315,10 @@ entryhook 0x7100fb9ea0
 #   Seamless co-op, group travel (pkp_coop_travel.cpp): the area-move filer by destination index (event callbacks 0x52 / 0x53, a
 #   travel object's step 0x71007cbc88), the moves that run no poll of their own
 entryhook 0x71000bda20
+#   Seamless co-op, the area entry (pkp_coop_entry.cpp): the stage play start 0x71000b4240 (x0 = the game state), loader state 0x13:
+#   game thread, once per stage entry on every process, after the loads and before the first contents tick. Also hooks the trip
+#   act step 0x71000bcde0, declared below with the journal's travel watchers
+entryhook 0x71000b4240
 #   Seamless co-op, the save: the three save writers (the journal logs them): the save request 0x7100241324, where co-op stage mode's
 #   authority copies its Cloud fields into its own records (pkp_coop_stage.cpp); 0x7100245200 and 0x71005a8a34 reserved (no handler yet)
 entryhook 0x7100241324

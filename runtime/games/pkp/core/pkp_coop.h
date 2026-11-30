@@ -56,8 +56,12 @@ struct CoopLaunch {
 // authority's seeded from its own records and a member's from the authority's StageTable; a build without it reads and writes those
 // fields in its own records (a member: its copy of the host's), so the two would keep a creature's walk-up timer and event-talk flag
 // in different records, and its authority would never answer a member's StageAsk.
+// 13: the area entry (pkp_coop_entry.cpp): nothing is applied while a process's area loads (its trip window), and a member pulls
+// the group's state from the authority after each of its own area entries (EntryPull / EntryDone, wire version 4) instead of the
+// authority pushing it at the member's join; a build without it would neither ask nor answer, so a member would never get the
+// group's state.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 12";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 13";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);
