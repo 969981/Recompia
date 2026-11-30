@@ -8,6 +8,7 @@
 - Co-op: nothing shared is applied while an area loads, and after every area move each teammate asks the host for the group's state
 - Co-op: the dex, habitats, recipes, unlocks, played scenes and tips are checked against the host every 30 s and after every area move, and what is missing on either side is filled in; the rest of the shared save is compared and logged
 - Co-op: what a teammate does that the host's world must make happen (talks, finished scenes, presses, feeding, first talks with a new creature, quest steps, finished requests) is now kept until the host has made it happen, even across area moves, instead of being lost when the host was in another area or busy for too long
+- Co-op: the town's records, each area's story progress, the mission list, the trainer level and the story flags are the host's on every teammate, are put back after every area move, and are kept with the shared save for the next session
 
 ### Fixed
 - Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op

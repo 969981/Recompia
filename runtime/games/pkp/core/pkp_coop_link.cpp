@@ -68,7 +68,6 @@ constexpr Route kRoutes[] = {
     {wire::Type::StockState, Path::FromAuthority, true, &stock::on_state_message},
     {wire::Type::ShopRows, Path::FromAuthority, true, &shoprows::on_rows_message},
     {wire::Type::AreaLevels, Path::FromAuthority, true, &levels::on_levels_message},
-    {wire::Type::StoryFlags, Path::FromAuthority, true, &storyflags::on_flags_message},
     {wire::Type::StoryFlagSet, Path::ToAuthority, true, &storyflags::on_set_message},
     {wire::Type::PartyBags, Path::FromAuthority, true, &party::on_bags_message},
     {wire::Type::EventHistory, Path::Shared, true, &events::on_history_message},
@@ -129,6 +128,8 @@ constexpr Route kRoutes[] = {
     // a member's intents: held, so the authority receives, acknowledges and applies them only outside its trip window
     {wire::Type::Intent, Path::ToAuthority, true, &intents::on_intent_message},
     {wire::Type::IntentAck, Path::FromAuthority, true, &intents::on_ack_message},
+    // the group record (pkp_coop_group.cpp)
+    {wire::Type::GroupState, Path::FromAuthority, true, &group::on_state_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped
@@ -251,6 +252,7 @@ void on_member(const ch::MemberEvent& e) {
         records::on_session_change();
         levels::on_session_change();
         storyflags::on_session_change();
+        group::on_session_change(e.joined, e.authority);
         skits::on_session_change();
         builddone::on_session_change();
         NXLOG_I(kTag, "Co-op: %s the session's channel as node %d%s", e.joined ? "in" : "out of", e.node, e.authority ? " (the authority)" : "");
@@ -364,7 +366,7 @@ constexpr WholePart kWholeParts[] = {
     {"tutorials", &tutorials::send_whole, &tutorials::whole_due}, {"hints", &hints::send_whole, &hints::whole_due},
     {"money", &money::send_whole, &money::whole_due},          {"stock", &stock::send_whole, &stock::whole_due},
     {"shoprows", &shoprows::send_whole, &shoprows::whole_due}, {"records", &records::send_whole, &records::whole_due},
-    {"levels", &levels::send_whole, &levels::whole_due},       {"storyflags", &storyflags::send_whole, &storyflags::whole_due},
+    {"levels", &levels::send_whole, &levels::whole_due},       {"group", &group::send_whole, &group::whole_due},
     {"skits", &skits::send_whole, &skits::whole_due},
 };
 

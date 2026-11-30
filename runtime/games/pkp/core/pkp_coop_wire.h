@@ -67,9 +67,8 @@
 //   BagRestore  +2 u8[16] member key, +18 u8 1 when the authority has a record for it (0: none, the rest is 0), +19 u64 sequence,
 //               +27 kBagRecordSlots x 16 bytes   (the authority's answer to a member's first BagRecord of a session, or to one older than
 //               its own copy; a member ignores one for another member's key)
-//   StoryRecord +2 u8 record (1 effect commands, 2 town flags, 3 town targets, 4 stage flags, 5 hint groups, 6 the materials drop,
-//               7 the campaign history, 8 the cleaning count, 9 the open areas (31 bytes: area 1..31's open byte of the challenge
-//               manager), 10 the trainer level; another is skipped),
+//   StoryRecord +2 u8 record (1 effect commands, 5 hint groups, 6 the materials drop, 7 the campaign history, 8 the cleaning
+//               count, 9 the open areas (31 bytes: area 1..31's open byte of the challenge manager); another is skipped),
 //               +3 u8 the authority's area (stage), +4 u16 length n (the record's size; another is skipped), n bytes: the record as the
 //               authority's save holds it   (when it changed, and all of them at a pull and every so often; pkp_coop_records.cpp)
 //   FriendAsk   +2 u8 kind, +3 u16 the creature's actor handle (kind 1; 0 for 2), +5 u32 its chara (< 0x41a), +9 s16 amount (kind 1,
@@ -90,7 +89,7 @@
 //               content asked the creature to follow its player; the authority attaches its own copy to its own player unless it
 //               follows someone already; pkp_coop_follow.cpp)
 // The shared save (pkp_coop_savecopy.cpp, pkp_coop_saveset.h). A file list is u8 count n (<= 32), then n times: u8 name length L
-// (1..40), L bytes of the name relative to the account folder ("G00/STGDAT01.BIN"; only world files), u32 size, u64 hash
+// (1..40), L bytes of the name relative to the account folder ("G00/STGDAT01.BIN"; the world files, then "group.bin": the group-state file), u32 size, u64 hash
 // (saveset::hash), and in a SaveOffer one more u8: 1 when its bytes follow in SaveChunks to this member.
 //   SaveHave    +2 u8[16] the member key, +18 u64 its copy's seq, +26 u64 its saved_at, +34 u8 status (0 hello, 1 applied the offered
 //               copy, 2 a copy failed its check), +35 a file list: its copy's world files   (a member to the authority)
@@ -124,8 +123,7 @@
 //   ---- the Environment Levels (pkp_coop_levels.cpp) ----
 //   AreaLevels  +2 u8 count n (32), n bytes: the authority's own level of each stage 0..31   (at a member's pull, when a level
 //               changes and every 30 s)
-//   ---- the story flags (pkp_coop_story_flags.cpp) ----
-//   StoryFlags   +2 u32 the authority's 20 story flags (bit n: flag n)   (when they change, at a member's pull and every 30 s)
+//   ---- the story flags (pkp_coop_story_flags.cpp; the flags themselves travel in the group record) ----
 //   StoryFlagSet +2 u8 flag n (1..20): a record of the origin's player set it   (a member to the authority)
 //   ---- the escorts (pkp_coop_follow.cpp); the ask is StoryFollow, whose flag byte carries the asker's session slot + 1 in bits
 //   1..3 (bit 0 the attach's flag) ----
@@ -161,6 +159,11 @@
 //   IntentAck   +2 u32 the intent's sequence, +6 u8 verdict (1 queued; retired: 2 applied, 3 nothing waits on it, 4 replaced by a
 //               newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict 2)
 //               (the authority to the origin: once at receipt, once at retirement)
+//   ---- the group record (pkp_coop_group.cpp) ----
+//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..6), u64 the sequence of
+//               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
+//               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
+//               and every 30 s; a member keeps each field whose sequence is newer than its copy's)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -176,9 +179,11 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 7;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 9;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
-                                  // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level)
+                                  // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
+                                  // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
+                                  // 9: HabitatScene's layout (stage, finder), HabitatFind
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -263,7 +268,6 @@ enum class Type : uint32_t {
     PartyEscorts = 68,
     EscortRelease = 69,
     // ---- the story flags (pkp_coop_story_flags.cpp) ----
-    StoryFlags = 70,
     StoryFlagSet = 71,
     // ---- co-op stage mode (pkp_coop_stage.cpp) ----
     StageAsk = 72,
@@ -276,6 +280,8 @@ enum class Type : uint32_t {
     // ---- a member's intents (pkp_coop_intents.cpp) ----
     Intent = 77,
     IntentAck = 78,
+    // ---- the group record (pkp_coop_group.cpp) ----
+    GroupState = 79,
     // ---- a member's discovery scene, played on its finder (pkp_coop_discovery.cpp) ----
     HabitatFind = 80,
 };
