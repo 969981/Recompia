@@ -9,7 +9,7 @@
 // "event ended" notice that the runner's end state 4 (0x47e140) posts on the process that played the scene.
 // On the authority, the records a member's intent queued (the feed's posts of "talked to", "event ended" and "object used",
 // pkp_coop_feed.cpp; behalf::running names the member) would play their scenes on the host's screen, for a player who did nothing
-// there. So at 0x12b544 (entry, after behalf's look: a record whose copy already ran on the member has its scene there), for an
+// there. So at 0x12b544 (entry; the member's own copy of the record never runs, its matcher is held: pkp_coop_memberhold.cpp), for an
 // unplayed scene of such a record:
 //   - a scene of kRouted goes to that member (SceneRoute) and the command does not run here. The member asks for it with the
 //     contents scenes' retry (contents::ask_scene: the retry at a safe moment and the character take of a refused scene), so it

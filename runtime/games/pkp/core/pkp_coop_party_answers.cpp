@@ -6,8 +6,9 @@
 // condition's u32 words {kind, negate, arguments...} and x8 = the u32 result; it applies the negate word itself after the leaf
 // returns. So the leaf answers "some player has it", and a script's negated use reads "no player has it" with no work here.
 // A leaf runs on every process for its own records, so in a session each process gives the same answer; the contents triggers
-// about where the players are (pkp_coop_party_table.inc) answer for the party on the authority, and "no" on a member with a
-// teammate here, so the record they gate runs once.
+// about where the players are (pkp_coop_party_table.inc) answer for the party on the authority only. A member runs no content
+// record (its matcher is held, pkp_coop_memberhold.cpp), so it keeps the game's own answer: a member's own answer counts only when
+// it is alone outside a session, where no row acts.
 // An off row is a midhook after one `bl`: x0 holds the callee's answer and nothing has read it yet; the hook writes the answer that
 // does not refuse. A count row is a midhook after the `bl` that counted an item in this player's bag: x0 holds that count, the
 // item is on the handler's stack and the wanted number and the compare are in registers. The hook leaves x0, or writes the count
@@ -22,13 +23,12 @@
 // session, this player's id in its register becomes the leader's, so the compare holds.
 // A where row is a midhook after the `bl 0x117838` that wrote this player's cell to the stack, with the box's bounds still in
 // registers: on the authority, when this player's cell is outside the box and a teammate's is inside, the teammate's is written
-// over it and the game's own compare reads it; on a member (a contents row) whose own cell is inside while a teammate is here, x0
-// becomes the getter's refusal (0), which the game reads as false. The near row answers the near predicate (0x1106f0) whole for its
-// two condition callers, the same way.
+// over it and the game's own compare reads it. The near row answers the near predicate (0x1106f0) whole for its two condition
+// callers on the authority, the same way.
 // The instruction before each off, count or where row is checked the first time the row is reached (`bl` to its callee); a row
 // that fails is left off for the run and logged once. The first changed answer of each row in a session is logged (tag + site);
 // a where-the-players-are trigger also writes one journal line (Sync "party trigger") per row and box (or creature, or condition)
-// per session, the first time a teammate meets it on the authority or a member's own answer is turned to "no".
+// per session, the first time a teammate meets it on the authority.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -54,26 +54,13 @@ constexpr const char* kTag = "pkp";
 enum class Fact : uint8_t { Follows, FollowerAbility, Owns, PlacedNear, OwnerArea, None };
 
 // The contents triggers about where the players are (pkp_coop_party_table.inc, "where the players are"): the authority answers for
-// any session player, a member with a teammate here answers no.
+// any session player; a member keeps the game's own answer.
 constexpr bool is_trigger(Fact f) { return f == Fact::PlacedNear || f == Fact::OwnerArea; }
-
-// A where row's answer on a member (the table's `member`): Own keeps the game's (a quest condition), No turns this player's own
-// pass into "no" while a teammate is here (a contents trigger).
-enum class Member : uint8_t { Own, No };
 
 // 0x1106f0's callers (main + the return address of their call) that get the party's answer: the contents conditions 0xc80
 // (0x1257cc, both lifted copies return there) and 0xc81 (0x129e90). Every other caller keeps the game's own answer: the story-line
-// step tip 0x110448 (return 0x11048c) shows this player a hint about its own place. With each, where the condition's words are
-// at the call (the evaluator 0x12483c keeps them in x20 and applies their negate word after the leaf): 0x1257cc runs inside the
-// evaluator (x20 itself); the leaf 0x129e90 reuses x20 and saved the evaluator's at its sp + 0x20.
-struct NearCaller {
-    uint64_t ret;
-    bool in_reg;     // the words' address is in register `at`, else at sp + `at`
-    uint8_t at;
-};
-constexpr NearCaller kNearAnswered[] = {{0x1257e0, true, 20}, {0x129f58, false, 0x20}};
-
-constexpr uint64_t kCondNegate = 4;   // a condition's words: + this, the negate word (the evaluator flips the leaf's answer when set)
+// step tip 0x110448 (return 0x11048c) shows this player a hint about its own place.
+constexpr uint64_t kNearAnswered[] = {0x1257e0, 0x129f58};
 
 // 0x284ef4's callers (main + the return address of their call) that keep the game's answer on a member:
 //   0x3bb744  the friendship store 0x3bb660: "own" goes on to 0x3bb7a4 `bl 0x281360` and loads through its answer with no null
@@ -103,8 +90,6 @@ struct Row {
     bool leader = false;           // a leader row: n_reg holds the creature's leader id, op_reg this player's
     bool where = false;            // a where row: item_sp is the cell's stack offset, box the registers of min x, y, z, max x, y, z
     uint8_t box[6] = {};
-    Member member = Member::Own;   // a where row's answer on a member
-    uint8_t cond_sp = 0;           // a where row (member No): sp + this holds the evaluator's condition words (its saved x20)
     bool near = false;             // the near row
 };
 
@@ -113,15 +98,15 @@ constexpr Row kListed[] = {
 #define PKP_PARTY_FACT(entry, fact, word, tag, what) {entry, Fact::fact, 0, 0, tag},
 #define PKP_PARTY_PRED(entry, fact, word, tag, what) {entry, Fact::fact, 0, 0, tag},
 #define PKP_PARTY_NEAR(entry, word, tag, what) \
-    {entry, Fact::None, 0, 0, tag, false, 0, 0, 0, kAnyKind, 0, false, false, {}, Member::No, 0, true},
+    {entry, Fact::None, 0, 0, tag, false, 0, 0, 0, kAnyKind, 0, false, false, {}, true},
 #define PKP_PARTY_OFF(ret, callee, answer, word, tag, what) {ret, Fact::None, callee, answer, tag},
 #define PKP_PARTY_COUNT(ret, callee, item_sp, n_reg, op_reg, word, tag, what) {ret, Fact::None, callee, 0, tag, true, item_sp, n_reg, op_reg},
 #define PKP_PARTY_COUNT_OF(ret, callee, item_sp, kind_reg, kinds, word, tag, what) \
     {ret, Fact::None, callee, 0, tag, true, item_sp, 0, kAtLeast, kind_reg, kinds},
 #define PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what) \
     {site, Fact::None, 0, 0, tag, false, 0, leader_reg, mine_reg, kAnyKind, 0, true},
-#define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, member, cond_sp, word, tag, what) \
-    {ret, Fact::None, callee, 0, tag, false, cell_sp, 0, 0, kAnyKind, 0, false, true, {x0, y0, z0, x1, y1, z1}, Member::member, cond_sp},
+#define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, word, tag, what) \
+    {ret, Fact::None, callee, 0, tag, false, cell_sp, 0, 0, kAnyKind, 0, false, true, {x0, y0, z0, x1, y1, z1}},
 #include "core/pkp_coop_party_table.inc"
 #undef PKP_PARTY_WHERE
 #undef PKP_PARTY_LEADER
@@ -161,7 +146,6 @@ constexpr bool well_formed() {
         if (r.leader && (r.n_reg > 30 || r.op_reg > 30 || r.n_reg == r.op_reg)) return false;
         for (const uint8_t reg : r.box)
             if (r.where && reg > 30) return false;
-        if (r.where && r.member == Member::No && (r.cond_sp == 0 || r.cond_sp % 8 != 0)) return false;
     }
     return true;
 }
@@ -193,11 +177,6 @@ const Row* find(uint64_t site) {
 
 bool first_log(const Row& r) { return !st().logged[static_cast<size_t>(&r - kRows.data())].exchange(true, std::memory_order_relaxed); }
 
-// The condition is negated (its negate word set, or the words not readable). A member's "no" is only for a plain use: forced on a
-// negated one it would read "true" after the evaluator's flip and fire a record the game would not. A negated use keeps the
-// member's own answer (the authority's widened one, "no player there", is stricter than its old one, so it fires less, not twice).
-bool negated(uint64_t cond) { return !guest::ok(cond + kCondNegate, 4) || guest::rd<uint32_t>(cond + kCondNegate) != 0; }
-
 // A trigger's key: the row and what tells one of its records from another (a box's six bounds, a creature's data id, a
 // condition's address). The mix only spreads the bits; a rare clash costs one line.
 uint64_t trigger_key(const Row& r, uint64_t what) {
@@ -212,9 +191,8 @@ uint64_t box_key(const int16_t (&box)[6]) {
     return k;
 }
 
-// One journal line per trigger and session: on the authority a teammate met it (who, and this player's own state); on a member
-// its own pass was turned to "no" (the authority's record runs it). key: trigger_key.
-void trigger_line(const Row& r, uint64_t key, bool member, const char* what) {
+// One journal line per trigger and session: on the authority a teammate met it (who, and this player's own state). key: trigger_key.
+void trigger_line(const Row& r, uint64_t key, const char* what) {
     State& s = st();
     {
         std::lock_guard<std::mutex> lock(s.triggers_lock);
@@ -223,9 +201,8 @@ void trigger_line(const Row& r, uint64_t key, bool member, const char* what) {
         s.triggers[s.trigger_count++] = key;
     }
     journal::Rec rec(journal::Area::Sync, "party trigger");
-    rec.in("%s %s at main+0x%llx: %s", member ? "member" : "authority", r.tag, static_cast<unsigned long long>(r.site), what);
-    if (member) rec.out("no here (a teammate is in this area): the authority's record runs it once");
-    else rec.out("met by a teammate, not by this player: passes here, on the authority");
+    rec.in("authority %s at main+0x%llx: %s", r.tag, static_cast<unsigned long long>(r.site), what)
+        .out("met by a teammate, not by this player: passes here, on the authority");
 }
 
 void clear_triggers() {
@@ -265,27 +242,21 @@ bool good(const Row& r) {
 namespace {
 
 // A contents trigger's leaf (PlacedNear, OwnerArea; cond = the condition's words, out = the u32 result). The authority answers for
-// any session player. A member with a teammate here answers no to a plain use (the game's own answer whenever its own player does
-// not meet it, and the record left to the authority when it does); alone in an area, or at a negated use, it runs the game's own
-// handler.
+// any session player; a member runs the game's own handler (it runs no record).
 int trigger_fact(::Ctx* c, const Row& r, uint64_t cond, uint64_t out) {
     if (r.fact == Fact::PlacedNear && !guest::ok(cond + 8, 0x1c)) return 0;   // its six offsets and kind not there: the game's handler
-    const bool authority = link::is_authority();
-    if (!authority && (negated(cond) || !teammate_here())) return 0;   // a negated use, or alone in this area: the member's own answer
+    if (!link::is_authority()) return 0;
     bool own = false;
     const bool yes = r.fact == Fact::PlacedNear ? placed_near(c, cond, &own) : in_owner_area(c, &own);
-    const bool line = authority ? yes && !own : yes && own;
-    guest::wr<uint32_t>(out, authority && yes ? 1u : 0u);
-    if (!line) return 1;   // the handler's whole job is done
+    guest::wr<uint32_t>(out, yes ? 1u : 0u);
+    if (!yes || own) return 1;   // the handler's whole job is done
     char what[64];
     if (r.fact == Fact::PlacedNear) std::snprintf(what, sizeof what, "placed kind %u", guest::rd<uint32_t>(cond + 0x20));
     else std::snprintf(what, sizeof what, "owner area");
-    trigger_line(r, trigger_key(r, r.fact == Fact::PlacedNear ? cond : 0), !authority, what);
-    if (authority) {
-        if (first_log(r))
-            NXLOG_I(kTag, "Co-op party: %s at main+0x%llx answers for the party (%s: met by a teammate, not by this player)", r.tag,
-                    static_cast<unsigned long long>(r.site), what);
-    }
+    trigger_line(r, trigger_key(r, r.fact == Fact::PlacedNear ? cond : 0), what);
+    if (first_log(r))
+        NXLOG_I(kTag, "Co-op party: %s at main+0x%llx answers for the party (%s: met by a teammate, not by this player)", r.tag,
+                static_cast<unsigned long long>(r.site), what);
     return 1;   // the handler's whole job is done
 }
 
@@ -310,34 +281,24 @@ int on_fact(::Ctx* c, uint64_t site) {
 }
 
 int on_near(::Ctx* c, uint64_t site) {
-    if (!link::in_session()) return 0;
+    if (!link::in_session() || !link::is_authority()) return 0;   // a member: the game's own answer (it runs no record)
     const uint64_t from = c->x[30] - base();
-    const NearCaller* caller = std::find_if(std::begin(kNearAnswered), std::end(kNearAnswered),
-                                            [&](const NearCaller& n) { return n.ret == from; });
-    if (caller == std::end(kNearAnswered)) return 0;
+    if (std::find(std::begin(kNearAnswered), std::end(kNearAnswered), from) == std::end(kNearAnswered)) return 0;
     const Row* r = find(site);
     if (!r || !r->near) return 0;
-    const bool authority = link::is_authority();
-    if (!authority) {   // a negated use, or alone in this area: the member's own answer
-        const uint64_t cond = caller->in_reg ? c->x[caller->at] : guest::deref(c->x[31] + caller->at);
-        if (negated(cond) || !teammate_here()) return 0;
-    }
     const uint32_t data = static_cast<uint32_t>(c->x[0]) & 0xffff;
     const float radius = c->v[0].f[0];
     bool own = false;
     const bool yes = near_creature(c, data, radius, &own);
-    if (!authority && !(yes && own)) return 0;   // the game's own answer (false here too)
-    c->x[0] = authority && yes ? 1 : 0;
-    if (authority && (!yes || own)) return 1;   // the function's whole job is done; nothing to log
+    c->x[0] = yes ? 1 : 0;
+    if (!yes || own) return 1;   // the function's whole job is done; nothing to log
     char what[80];
     std::snprintf(what, sizeof what, "creature %u within %.0f (asked from main+0x%llx)", data, static_cast<double>(radius),
                   static_cast<unsigned long long>(from));
-    trigger_line(*r, trigger_key(*r, data), !authority, what);
-    if (authority) {
-        if (first_log(*r))
-            NXLOG_I(kTag, "Co-op party: %s at main+0x%llx answers for the party (%s: a teammate, not this player)", r->tag,
-                    static_cast<unsigned long long>(r->site), what);
-    }
+    trigger_line(*r, trigger_key(*r, data), what);
+    if (first_log(*r))
+        NXLOG_I(kTag, "Co-op party: %s at main+0x%llx answers for the party (%s: a teammate, not this player)", r->tag,
+                static_cast<unsigned long long>(r->site), what);
     return 1;   // the function's whole job is done
 }
 
@@ -383,33 +344,22 @@ int on_leader(::Ctx* c, uint64_t site) {
 }
 
 int on_where(::Ctx* c, uint64_t site) {
-    if (!link::in_session()) return 0;
-    const bool authority = link::is_authority();
+    if (!link::in_session() || !link::is_authority()) return 0;   // a member: the game's own answer
     const Row* r = find(site);
-    if (!r || !r->where || (!authority && r->member == Member::Own) || !good(*r)) return 0;
+    if (!r || !r->where || !good(*r)) return 0;
     if (!(c->x[0] & 1)) return 0;   // the game refused the own player's place (no player, or event slot 0): it stays refused
     int16_t box[6], cell[3];
     for (int i = 0; i < 6; ++i) box[i] = static_cast<int16_t>(c->x[r->box[i]] & 0xffff);
     const uint64_t at = c->x[31] + r->item_sp;
     if (!guest::read(at, cell, sizeof cell)) return 0;
-    const bool mine = box_holds(box, cell);
+    if (box_holds(box, cell)) return 0;   // this player is there: the game's own answer
     char what[80];
-    if (!authority) {
-        // The game's own answer: false anyway, a negated use, or this member is alone in the area.
-        if (!mine || negated(guest::deref(c->x[31] + r->cond_sp)) || !teammate_here()) return 0;
-        c->x[0] = 0;                               // the getter's refusal: the game's test reads false
-        std::snprintf(what, sizeof what, "box %d,%d,%d..%d,%d,%d, this player's cell %d,%d,%d", box[0], box[1], box[2], box[3], box[4],
-                      box[5], cell[0], cell[1], cell[2]);
-        trigger_line(*r, trigger_key(*r, box_key(box)), true, what);
-        return 0;
-    }
-    if (mine) return 0;   // this player is there: the game's own answer
     int16_t mate[3];
     if (!teammate_in_box(box, mate)) return 0;
     for (int i = 0; i < 3; ++i) guest::wr<int16_t>(at + i * 2, mate[i]);
     std::snprintf(what, sizeof what, "box %d,%d,%d..%d,%d,%d, a teammate's cell %d,%d,%d, this player's %d,%d,%d", box[0], box[1],
                   box[2], box[3], box[4], box[5], mate[0], mate[1], mate[2], cell[0], cell[1], cell[2]);
-    trigger_line(*r, trigger_key(*r, box_key(box)), false, what);
+    trigger_line(*r, trigger_key(*r, box_key(box)), what);
     if (first_log(*r))
         NXLOG_I(kTag, "Co-op party: %s at main+0x%llx answers for the party (a teammate's cell %d,%d,%d is in the box, this "
                 "player's %d,%d,%d is not)", r->tag, static_cast<unsigned long long>(r->site), mate[0], mate[1], mate[2], cell[0], cell[1],

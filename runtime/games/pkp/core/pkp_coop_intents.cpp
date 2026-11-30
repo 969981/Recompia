@@ -203,7 +203,7 @@ uint64_t scheduler() {
 bool member_here() { return link::in_session() && !link::is_authority(); }
 
 void journal_in(journal::Rec& r, const Intent& it) {
-    r.in("n%u seq=%u %s stage=%u a=%u b=0x%x%s", it.origin, it.seq, name_of(it.kind), it.stage, it.a, it.b, it.taken ? " taken" : "");
+    r.in("n%u seq=%u %s stage=%u a=%u b=0x%x", it.origin, it.seq, name_of(it.kind), it.stage, it.a, it.b);
 }
 
 // ---- the scheduler (RE-Q5-Q11-Q14-scheduler.md) ----
@@ -497,7 +497,6 @@ void member_tick() {
                                                                      .u8(o.it.stage)
                                                                      .u32(o.it.a)
                                                                      .u32(o.it.b)
-                                                                     .u8(o.it.taken ? 1 : 0)
                                                                      .take());
         if (!sent) break;   // kept for the next frame
         const bool first = o.sent_at == 0, quiet = o.acked && o.asked_end;
@@ -547,7 +546,7 @@ const char* post_block(::Ctx* c) {
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     State& s = st();
     if (!member_here()) return 0;
-    const Intent made{0, link::self(), kind, stage, a, b, false};
+    const Intent made{0, link::self(), kind, stage, a, b};
     for (Out& o : s.out) {
         // an equal one not sent yet is this one; a quest ask equal to one not retired yet waits already
         const bool equal = o.it.kind == kind && o.it.stage == stage && o.it.a == a && o.it.b == b && kind != Kind::Fed;
@@ -562,11 +561,6 @@ uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     journal_in(r, o.it);
     r.out("made here (%zu in this member's queue)", s.out.size());
     return o.it.seq;
-}
-
-void set_taken(uint32_t seq) {
-    for (Out& o : st().out)
-        if (o.it.seq == seq && o.sent_at == 0) o.it.taken = true;
 }
 
 void retire_matching(Kind kind, uint32_t a, const char* why) {
@@ -606,7 +600,6 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     it.stage = r.u8();
     it.a = r.u32();
     it.b = r.u32();
-    it.taken = r.u8() & 1;
     it.origin = origin;
     if (!r.ok() || !link::is_authority()) return;
     for (const Seen& seen : s.seen)
@@ -632,7 +625,6 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     uint32_t posts = 0;   // the replaced one's posts: a notice posted before is posted again, never a first post (kRecent)
     for (size_t i = 0; i < s.held.size(); ++i)
         if (same_target(s.held[i].it, it)) {
-            if (it.kind == Kind::Ended || it.kind == Kind::Used) it.taken = it.taken || s.held[i].it.taken;
             posts = s.held[i].posts;
             retire(i, Ack::Replaced, 0, journal::fmt("n%u seq=%u replaces it", origin, it.seq).c_str());
             waiting = true;
