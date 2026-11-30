@@ -134,9 +134,10 @@ enum class Site : uintptr_t {
     // ---- the PC menu's locks (pkp_coop_pclock.cpp) ----
     PaneNotice,       // the kind-28 notice of the PC's Shop / challenges pane: a lock still set after it is ended here
     // ---- the discoveries ----
-    DexScene,         // the "registered in the Pokédex" scene is queued on the finder's process: sent, so every member registers
-                      // the creature and sees the same scene (pkp_coop_discovery.cpp)
-    HabitatScene,     // the "new habitat" scene is queued likewise: every member finds the habitat, with its scene
+    DexScene,         // the "registered in the Pokédex" scene is queued on the finder's process: sent, so the other members
+                      // register the creature with the same scene; the authority takes the data only (pkp_coop_discovery.cpp)
+    HabitatScene,     // the "new habitat" scene is queued likewise (a member's goes as HabitatFind): the other members find the
+                      // habitat, with its scene where it fits their world; the authority takes the data only
     // ---- the contents ----
     PlacedNotice,     // the "object placed" notice to the contents (from the placement): on a member it waits until the object is in
                       // the member's world, so the contents' "placed near a character" tests see it (pkp_coop_placement.cpp)
@@ -697,8 +698,8 @@ void frame(bool in_game, double, play::GameFrame*) {
 // story flags, skits, friendship) and catchup, digest, fields, intents (a member's intents and the authority's apply of
 // them: nothing is applied or acknowledged in the window), deposit. The others run always: control
 // that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
-// builddone (its notice waits for its own safe moment, travel::moving and walk_block, and its repair must see every area_settled
-// edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
+// builddone (its notice waits out the trip window itself and then for intents::post_block, and its repair must see every
+// area_settled edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
 // scenes, contents, the gate, the trace, answers, the party, behalf, takeout, follow, carry, the talk record).
 void game_frame(::Ctx* c) {
     State& s = st();

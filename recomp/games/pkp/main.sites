@@ -696,6 +696,9 @@ entryhook 0x710010afc0
 entryhook 0x710010d260
 #   a closed quest's follow-ups into list C 0x710011c220 (QL, w1 the closed quest; caller the pump 0x710011b600)
 entryhook 0x710011c220
+#   the story update 0x71000ba660's "slot 0 is busy" test, `tbnz w0, #0, 0x71000ba764` right after `bl 0x71001186ec` (w0 = 0):
+#   set, the quest pump 0x710011b600 is skipped this frame
+midhook 0x71000ba728
 # ---- end of journal quests ----
 
 # ---- journal items (pkp_journal_items.cpp) ----

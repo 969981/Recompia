@@ -17,9 +17,10 @@
 //   0x86322c (midhook, buildstart's commit site too; pkp_coop.cpp dispatches here first): on the authority in a session, every
 //   commit with a sender (w2 != 0xff) is journalled; one of state 0xc over a build not yet at 0xc is queued with the type x28
 //   holds there (no guest call at the hook, no object read later). The frame tick drops one this process sent itself (x28 is the
-//   type only on the other-sender path) and posts the game's own 0x136308(SC, type) at the feed's safe moment (no talk of this
-//   player, can walk, no stage change): 0x1353a0 drops a notice silently when its own gate is closed. A wait ends at the stage
-//   change, with a refusal line. List SC+0xdb778's record count (+0x24) is read before and after the post (a one-shot record that
+//   type only on the other-sender path) and posts the game's own 0x136308(SC, type) when the contents scheduler can take a notice
+//   (intents::post_block: its gate open, as 0x1353a0 drops a notice silently when it is closed; no stage-change request; no
+//   autosave; never in this process's trip window), whatever this player does. A wait ends at the stage change, with a refusal
+//   line. List SC+0xdb778's record count (+0x24) is read before and after the post (a one-shot record that
 //   ran is unlinked); most completions have no record waiting, so the counts are shown, not judged.
 // Saves where the notice was lost already (the stuck chain): on the authority, once per area entry (the edge of
 // session::area_settled), in the quest's own stage (0x11ac38): the quest at 3, its scene not played, the building's history bit set
@@ -79,7 +80,7 @@ struct Done {
 };
 struct State {
     std::vector<Done> commits;     // seen at the commit site, the sender not checked yet
-    std::vector<Done> waiting;     // a member's, waiting for a safe moment
+    std::vector<Done> waiting;     // a member's, waiting until intents::post_block clears
     bool settled = false;          // session::area_settled at the last frame
     bool due = false;              // this area entry's stuck-chain check has not run yet
     uint8_t due_stage = 0;
@@ -103,7 +104,7 @@ uint32_t record_count(uint64_t sc) {
     return guest::ok(at, 4) ? guest::rd<uint32_t>(at) : 0;
 }
 
-// Why this is not the moment to post a notice (the feed's safe moment), or nullptr when it is.
+// Why this is not the moment for the stuck-chain repair (it may ask for a scene), or nullptr when it is.
 const char* busy(bool in_game) {
     if (talk::talking()) return "this player's own talk";
     if (travel::moving()) return "a stage change";
@@ -196,8 +197,8 @@ void resolve(::Ctx* c) {
     s.commits.clear();
 }
 
-// The queued notices: dropped at a stage change, posted one a frame at a safe moment (a move under way only holds them).
-void post(::Ctx* c, bool in_game, uint8_t here) {
+// The queued notices: dropped at a stage change, posted one a frame when the scheduler can take one (a trip window only holds them).
+void post(::Ctx* c, uint8_t here) {
     State& s = st();
     for (size_t i = 0; i < s.waiting.size();) {
         const Done& d = s.waiting[i];
@@ -206,10 +207,10 @@ void post(::Ctx* c, bool in_game, uint8_t here) {
             continue;
         }
         journal::Rec(journal::Area::Sync, "build notice")
-            .refused("type %d: the stage changed before a safe moment", d.type);
+            .refused("type %d: the stage changed before the scheduler could take it", d.type);
         s.waiting.erase(s.waiting.begin() + static_cast<std::ptrdiff_t>(i));
     }
-    if (s.waiting.empty() || busy(in_game)) return;
+    if (s.waiting.empty() || entry::in_trip() || intents::post_block(c)) return;   // a post in the trip window is reloaded away
     const uint64_t sc = scheduler();
     if (!sc) return;
     const Done d = s.waiting.front();
@@ -291,7 +292,7 @@ void tick(::Ctx* c, bool in_game) {
     }
     const uint8_t here = session::area_stage();
     resolve(c);
-    post(c, in_game, here);
+    post(c, here);
     repair(c, in_game, here);
 }
 

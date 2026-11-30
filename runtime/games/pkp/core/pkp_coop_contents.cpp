@@ -166,6 +166,8 @@ uint16_t scene_event(::Ctx* c, uint32_t scene) {
     return static_cast<uint16_t>(ev - 1) < kEventMax ? ev : 0;
 }
 
+}  // namespace
+
 // The stage-change request refuses the scene now (0x92210(GM+0x3bb600, 0), the test 0x45d5a0 makes for these events).
 bool stage_request(uint32_t* phase, uint32_t* kind) {
     const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
@@ -174,6 +176,8 @@ bool stage_request(uint32_t* phase, uint32_t* kind) {
     *kind = guest::rd<uint32_t>(game + kStageRequest + 4);
     return *phase < 5 && *kind != 0xf;
 }
+
+namespace {
 
 // Slot 0's runner is past its start with this event: the start did not abort (0x47bf80 and 0x476100 end it at +0xc = 6).
 bool started(uint16_t event) {

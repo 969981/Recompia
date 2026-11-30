@@ -26,7 +26,13 @@
 //   DexKnown    +2 u16 count n, then n times: u16 Pokédex number (1..999), u8 its entry's bits on the origin (0..0xf)
 //   DexScene    +2 u32 actor id, +6 u16 creature id (1..0x3ff), +8 u16 its Pokédex number   (the origin's "registered" scene)
 //   HabitatKnown +2 u16 count n, then n times: u16 habitat id (1..500), u8 its bits on the origin (bit 0 found, bit 1 scene shown)
-//   HabitatScene +2 u16 habitat id (1..500), +4 u16 placed habitat (0..0x3ff), +6 u8 flag (0..1)   (the origin's "new habitat" scene)
+//   HabitatScene +2 u16 habitat id (1..500), +4 u16 placed habitat (0..0x3ff), +6 u8 flag (0..1), +7 u8 the finder's stage,
+//                +8 u8 the finder's node   (the authority to every member: a "new habitat" scene that played on its finder, the
+//                authority's own or a member's HabitatFind; the finder skips it, a member plays it only in the same stage and when
+//                its own placed-habitat table names that habitat at that index)
+//   HabitatFind  +2 u16 habitat id (1..500), +4 u16 placed habitat (0..0x3ff), +6 u8 flag (0..1), +7 u8 the finder's stage
+//                (a member to the authority: its "new habitat" scene, played on that member; the authority plays none of it and
+//                passes it on as HabitatScene)
 //   EventHistory +2 u16 n, n bytes: the origin's played-scene bits (byte i bit j = scene id i * 8 + j, ids 1..2998), then u16 m,
 //                m bytes: its conversation rows (row 0..m-1, bit 0 kept)   (whole, when either grew; a receiver takes the union)
 //   StoryLines   +2 u8 count n, then n times: u8 story line (1..0xfe), u8 the line's id, s16 its step, u16 its condition bits
@@ -270,6 +276,8 @@ enum class Type : uint32_t {
     // ---- a member's intents (pkp_coop_intents.cpp) ----
     Intent = 77,
     IntentAck = 78,
+    // ---- a member's discovery scene, played on its finder (pkp_coop_discovery.cpp) ----
+    HabitatFind = 80,
 };
 
 // Builds one payload: the header, then the fields in order.

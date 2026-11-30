@@ -229,6 +229,10 @@ void retire_matching(Kind kind, uint32_t a, const char* why);
 // no record took is posted again after each.
 void on_quest_step();
 void on_area_entry();
+// Why this process's contents scheduler cannot take a notice now, or nullptr when it can (its gate GM+0x8c bit 0, 0x538750(),
+// 0xb530c(GM); no stage-change request; no autosave step 1..5). The authority posts members' notices and the building completions
+// (pkp_coop_builddone.cpp) at that moment, whatever its own player does.
+const char* post_block(::Ctx* c);
 // The messages (pkp_coop_link.cpp).
 void on_intent_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // the authority: a member's intent
 void on_ack_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // a member: the authority queued or retired one
@@ -507,8 +511,10 @@ int on_habitat_scene(::Ctx* c);   // entry 0x45f2a0: the "new habitat" scene (sl
 void on_dex_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_dex_scene_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_habitat_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-void on_habitat_scene_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+void on_habitat_scene_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the authority's pass-on
+void on_habitat_find_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);    // the authority: a member's own scene
 // Plays another member's scene or sets its finds at a safe moment, reads this player's lists and shares what grew (once a frame).
+// The authority plays no member's scene: a member's find plays on that member, the authority takes its bits only.
 void tick(::Ctx* c, bool in_game);
 void on_session_change();   // this process joined or left: the lists are read again, the whole lists sent
 void send_whole();   // a member pulled (link::full_send): the whole lists are sent at the next look
@@ -609,6 +615,8 @@ namespace contents {
 int on_play_scene(::Ctx* c);
 // The event slot 0's runner plays now (1..0x18ff), 0 when none (0x2946d0).
 uint16_t current_event(::Ctx* c);
+// A stage-change request refuses an event now (0x92210 on GM+0x3bb600: phase below 5, kind not 0xf); its phase and kind.
+bool stage_request(uint32_t* phase, uint32_t* kind);
 // The hook sites (pkp_coop.cpp): midhooks 0x4774e8 (the event setup's "every character ready" test) and 0x47bfe4 (the start's IsMine
 // of one character). A remembered scene refused for a long time by a character another player holds takes its characters.
 int on_scene_take(::Ctx* c);

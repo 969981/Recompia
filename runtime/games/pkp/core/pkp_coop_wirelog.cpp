@@ -161,6 +161,7 @@ const char* type_name(uint32_t type) {
     case wire::Type::FieldDigest: return "FieldDigest";
     case wire::Type::Intent: return "Intent";
     case wire::Type::IntentAck: return "IntentAck";
+    case wire::Type::HabitatFind: return "HabitatFind";
     }
     return "?";
 }
