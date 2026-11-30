@@ -10,6 +10,8 @@ namespace nxrt::games::pkp::layout {
 // ---- globals in main (qword pointers) ----
 constexpr uint64_t kPlayerManager = 0x3561928;   // the player manager (26344 bytes, made in 0x71000ae380)
 constexpr uint64_t kManagerPlayer = 0x30;        // player manager: the local player's character (+0x38 the second one)
+constexpr uint64_t kManagerPlayers = 4;          // player manager + kManagerPlayer + 8 * i: the session's player characters
+constexpr uint64_t kPlayerMemberIndex = 0x5a38;  // player character + : u8 its member index (its session slot)
 constexpr uint64_t kSaveRoot = 0x3561930;        // the save data (the save/options block)
 constexpr uint64_t kSaveStory = 0x4a26a0;         // save root: m_story, the story quest history (the story quest history)
 constexpr uint8_t kQuestDone = 4;                // m_story: a quest's state byte once it is completed

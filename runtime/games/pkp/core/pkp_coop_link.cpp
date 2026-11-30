@@ -264,6 +264,7 @@ void on_member(const ch::MemberEvent& e) {
         bags::on_member_joined(e.node);
     } else {
         entry::on_member_left(e.node);   // a pull it left behind is not answered
+        travel::on_member_left(e.node);  // its vote in an open area poll counts as yes
     }
     intents::on_member_change(e.node, e.joined);
     party::on_member_change(e.node, e.joined);

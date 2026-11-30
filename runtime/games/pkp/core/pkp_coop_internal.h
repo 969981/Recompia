@@ -111,6 +111,8 @@ uint8_t session_bits();
 uint8_t stage_here();
 // The local player's character (the player manager's first slot); 0 while there is none.
 uint64_t local_player();
+// Bit i: a player character with member index i (its session slot, character +0x5a38) is in this world (player manager +0x30..+0x48).
+uint32_t players_present();
 
 namespace session {
 // Opens or joins the session by role once the player is in the world (play mode's in_game); retries with a backoff; logs each step.
@@ -624,6 +626,13 @@ int on_area_move(::Ctx* c);
 int on_gate_entry(::Ctx* c);
 // The message (pkp_coop_link.cpp): the host opens the area poll a member asked for, in the member's name.
 void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+// The hook sites (pkp_coop.cpp), every process. Entry 0x5820bc, the poll's end (w1 requester, w2 kind, x3 u8[4] yes, x4 u8[4]
+// participants): an area poll's result. Entry 0x46a788, the solo result of a poll that did not open (w0 index, w1 kind): why.
+void on_poll_end(::Ctx* c);
+void on_poll_refused(::Ctx* c);
+// Another member left (pkp_coop_link.cpp on_member): on the host, an open poll of any kind goes on without every participant that
+// has no character here (the leaver's once the game removed it).
+void on_member_left(int node);
 // Watches the game's poll: a member's area poll that passed is carried out by the host; a held move of the host's runs (once a frame).
 void tick(::Ctx* c);
 void reset();
