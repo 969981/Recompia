@@ -79,6 +79,7 @@
 // pkp_coop_bags_credit.cpp (a source's gain); they share pkp_coop_bags_internal.h.
 #include "core/pkp_coop_bags_internal.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
@@ -486,7 +487,7 @@ void on_request_refused() {
 }
 
 int on_mirror_fill(::Ctx* c) {
-    if (role() != CoopRole::Host) return 0;
+    if (!link::acting_authority()) return 0;
     const int idx = static_cast<int>(c->x[0] & 0xff);
     for (const auto& [k, kept] : st().members) {
         if (!kept.rec.seq || mirror_index(kept.user) != idx) continue;
@@ -514,7 +515,7 @@ int on_bag_screen(::Ctx* c) {
 // item + payment, before the game's checks run: the balance holds, the lineup checks and the stand transaction 0x7d27e0 decide, and
 // a refusal returns the payment. The bought item is taken out only as far as the request bag holds it (an add that did not fit).
 int on_stand_trade(::Ctx* c) {
-    if (role() != CoopRole::Host) return 0;
+    if (!link::acting_authority()) return 0;
     constexpr uint64_t kKind = 0x3b8, kCounts = 0x2cf;                   // request: u16 kind; u8 count per slot (u32 words at +0)
     constexpr uint64_t kEntry = 0x28e, kPayWords = 0x278, kPayCounts = 0x291;   // {u16 entry, u8 flag}; 5 x u32 / 5 x u8
     constexpr uint32_t kPays = 5, kLastId = 0x11f7, kStandTradeKind = 0x1e;

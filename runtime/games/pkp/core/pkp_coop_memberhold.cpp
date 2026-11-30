@@ -39,6 +39,7 @@
 // The condition list A timers (0xba660), the condition passes 0x119920 and their asks, the list rebuild and the event bus steps of
 // 0xba660 run as before.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -67,8 +68,9 @@ State& st() {
     return s;
 }
 
-// A member in the host's world, by the game's own session bits.
-bool member_here() { return role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor); }
+// A member in the host's world (link::visiting: Joining or Member, the game's visitor bit, read live on this hook's thread): from the
+// GM reset that builds the bits, before the channel is up, every content record is the authority's.
+bool member_here() { return link::visiting(); }
 
 int hold(Held k) {
     st().held[k].fetch_add(1, std::memory_order_relaxed);

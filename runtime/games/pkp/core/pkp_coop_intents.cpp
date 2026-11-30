@@ -51,8 +51,16 @@
 // Or an owner retires it: done here already, or refused (a quest ask for a state the authority is past).
 // A member that leaves orphans its held intents: still applied, never answered, and their sequences are not remembered (a member
 // that joins on that node starts its sequences over).
+// Standing (pkp_coop_standing.h): add() takes an intent while Member, and while Joining (the game in the host's world, the channel
+// not up yet: an outcome handed in right after the join, B-R06) it keeps it unsent, with no node yet, and the channel's join keeps
+// it; the first Member tick stamps this node and sends it in order ("released"). Standing Solo or Authority at add() refuses it
+// (refuse "intents.not_member"). Intents kept while Joining that never reach Member (the game left the host's world first) end with
+// a refusal each ("intents.join_ended"), and a queue of the other side's kind (a member's out on the authority, the authority's
+// held on a member) ends with one each ("intents.role_flip", B-R07).
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -63,12 +71,14 @@
 #include <deque>
 #include <vector>
 
+#include "nxrt/log.h"
 #include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp::coop::intents {
 
 namespace {
 
+constexpr const char* kTag = "pkp";
 constexpr double kResend = 10.0;     // a member: an intent with no IntentAck this long is sent again (same sequence)
 constexpr double kAskEnd = 30.0;     // a member: a queued intent with no retiring IntentAck this long is sent again
 constexpr double kSendWait = 30.0;   // a member: a creature's intent waits for this player's talk to end, at most this long
@@ -77,6 +87,10 @@ constexpr double kNoTarget = 30.0;   // the authority: a creature not here this 
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
 constexpr size_t kSeenMax = 1024;    // the authority: retired sequences remembered, to answer a resend
 constexpr uint64_t kCondMax = 4096;  // bytes of one condition scanned
+
+constexpr refuse::Reason kNotMember{"intents.not_member", journal::Area::Sync, 10.0};
+constexpr refuse::Reason kJoinEnded{"intents.join_ended", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kRoleFlip{"intents.role_flip", journal::Area::Sync, 0.0};
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6 };
 
@@ -155,6 +169,7 @@ struct Out {
     double sent_at = 0;   // 0: not sent yet
     bool acked = false;   // the authority queued it: sent again only every kAskEnd, kept for its end line
     bool asked_end = false;   // sent again after it was queued (logged once)
+    bool joining = false;     // made while Joining: not sent yet, no node yet (released at the first Member tick)
 };
 
 // The authority's intent.
@@ -196,8 +211,6 @@ State& st() {
 uint64_t game_state() { return guest::rd<uint64_t>(base() + layout::kGameState); }
 
 uint64_t scheduler() { return contentslists::scheduler(base()); }
-
-bool member_here() { return link::in_session() && !link::is_authority(); }
 
 void journal_in(journal::Rec& r, const Intent& it) {
     r.in("n%u seq=%u %s stage=%u a=%u b=0x%x", it.origin, it.seq, name_of(it.kind), it.stage, it.a, it.b);
@@ -478,6 +491,18 @@ void authority_tick(::Ctx* c, bool in_game) {
 void member_tick() {
     State& s = st();
     const double now = qpc::seconds();
+    size_t released = 0;
+    for (Out& o : s.out) {
+        if (!o.joining) continue;
+        o.joining = false;
+        o.it.origin = link::self();
+        ++released;
+        journal::Rec r(journal::Area::Sync, "intent");
+        journal_in(r, o.it);
+        r.out("released: made while Joining %.1f s ago, standing Member now", now - o.made_at);
+    }
+    if (released)
+        NXLOG_I(kTag, "Co-op intents: %zu intents made while Joining released to the authority (node %u)", released, link::self());
     for (Out& o : s.out) {
         if (o.sent_at != 0 && now - o.sent_at < (o.acked ? kAskEnd : kResend)) continue;
         const Row* row = row_of(o.it.kind);
@@ -500,6 +525,32 @@ void member_tick() {
                     : o.acked ? "sent again: queued there, no end yet (asked again every 30 s, logged once)" : "sent again: no IntentAck yet");
         r.expect("an IntentAck, then its end");
     }
+}
+
+// The standing says this process is not the side a queue is for: each intent in it ends with a refusal. The authority holds no
+// member's out (B-R07: a role flip used to clear it silently), a non-authority no held; Solo keeps nothing made while Joining (the
+// game left the host's world before the channel came up).
+void end_other_side(link::Standing standing) {
+    State& s = st();
+    const char* now = link::standing_name(standing);
+    if (standing == link::Standing::Authority) {
+        for (const Out& o : s.out)
+            refuse::say(kRoleFlip, -1, "%s seq=%u stage=%u a=%u b=0x%x: this member's intent ends, standing %s (made %.1f s ago, %s)",
+                        name_of(o.it.kind), o.it.seq, o.it.stage, o.it.a, o.it.b, now, qpc::seconds() - o.made_at,
+                        o.sent_at ? "sent" : "never sent");
+        s.out.clear();
+    } else {
+        for (const Held& h : s.held)
+            refuse::say(kRoleFlip, h.it.origin, "%s seq=%u stage=%u a=%u b=0x%x: the authority's held intent ends, standing %s (%u posts)",
+                        name_of(h.it.kind), h.it.seq, h.it.stage, h.it.a, h.it.b, now, h.posts);
+        s.held.clear();
+    }
+    if (standing != link::Standing::Solo) return;
+    for (const Out& o : s.out)
+        if (o.joining)
+            refuse::say(kJoinEnded, -1, "%s stage=%u a=%u b=0x%x: made while Joining %.1f s ago, standing Solo before the channel came up",
+                        name_of(o.it.kind), o.it.stage, o.it.a, o.it.b, qpc::seconds() - o.made_at);
+    std::erase_if(s.out, [](const Out& o) { return o.joining; });
 }
 
 // The session ends: each intent still unanswered gets its end line.
@@ -536,8 +587,14 @@ const char* post_block(::Ctx* c) {
 
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     State& s = st();
-    if (!member_here()) return 0;
-    const Intent made{0, link::self(), kind, stage, a, b};
+    const link::Standing standing = link::standing();
+    const bool joining = standing == link::Standing::Joining;
+    if (standing != link::Standing::Member && !joining) {
+        refuse::say(kNotMember, -1, "%s stage=%u a=%u b=0x%x: standing %s, not a member", name_of(kind), stage, a, b,
+                    link::standing_name(standing));
+        return 0;
+    }
+    const Intent made{0, joining ? wire::kNobody : link::self(), kind, stage, a, b};
     for (Out& o : s.out) {
         // an equal one not sent yet is this one; a quest ask equal to one not retired yet waits already
         const bool equal = o.it.kind == kind && o.it.stage == stage && o.it.a == a && o.it.b == b && kind != Kind::Fed;
@@ -547,10 +604,13 @@ uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     o.it = made;
     o.it.seq = s.next_seq++;
     o.made_at = qpc::seconds();
+    o.joining = joining;
     s.out.push_back(o);
     journal::Rec r(journal::Area::Sync, "intent");
     journal_in(r, o.it);
-    r.out("made here (%zu in this member's queue)", s.out.size());
+    r.out(joining ? "made here while Joining: kept until the channel is up (%zu in this member's queue)" : "made here (%zu in this member's queue)",
+          s.out.size());
+    if (joining) r.expect("released at standing Member");
     return o.it.seq;
 }
 
@@ -670,10 +730,31 @@ void on_ack_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     }
 }
 
-void on_session_change() {
+void on_session_change(bool joined) {
     State& s = st();
+    // A join keeps the member's queue: a leave ended the last session's, so what is in it was made while Joining (or released in
+    // the frames before this join's event was drained). Each is sent again from the start; the authority answers a sequence it holds.
+    // A leave keeps those never released (the join's trip window holds the tick, so a channel that drops before this member's first
+    // Member tick would lose them): end_other_side ends them with a refusal if the standing falls to Solo.
+    std::vector<Out> keep;
+    if (joined) {
+        keep = std::move(s.out);
+        s.out.clear();
+        for (Out& o : keep) {
+            o.sent_at = 0;
+            o.acked = false;
+            o.asked_end = false;
+        }
+    } else {
+        for (const Out& o : s.out)
+            if (o.joining) keep.push_back(o);
+        std::erase_if(s.out, [](const Out& o) { return o.joining; });
+    }
+    if (!keep.empty())
+        NXLOG_I(kTag, "Co-op intents: %s the session's channel; %zu intents made while Joining kept for the send", joined ? "joined" : "left",
+                keep.size());
     end_unanswered("the session changed");
-    s.out.clear();
+    s.out = std::move(keep);
     s.held.clear();
     s.seen.clear();
     s.steps = 0;
@@ -689,14 +770,11 @@ void on_member_change(int node, bool) {
 }
 
 void tick(::Ctx* c, bool in_game) {
-    if (!c || !link::in_session()) return;
-    if (link::is_authority()) {
-        st().out.clear();
-        authority_tick(c, in_game);
-    } else {
-        st().held.clear();
-        member_tick();
-    }
+    if (!c) return;
+    const link::Standing standing = link::standing();
+    end_other_side(standing);
+    if (standing == link::Standing::Authority) authority_tick(c, in_game);
+    else if (standing == link::Standing::Member) member_tick();
 }
 
 void reset() { st() = State{}; }

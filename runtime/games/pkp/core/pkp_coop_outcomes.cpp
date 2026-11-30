@@ -62,6 +62,7 @@
 // elements 201..255 seen at their default 01 01 00 00 in a real save): element 201 holds kLedgerMagic, 202..208 hold one bit per
 // id (bit (id - 1) & 7 of byte (id - 1) / 8; 209..212 are pkp_coop_purchases.cpp's). Members never write it.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -133,7 +134,9 @@ uint64_t records() {
     return r && guest::ok(r + layout::kSaveUniqueRequests, kRecordCount * 4) ? r + layout::kSaveUniqueRequests : 0;
 }
 
-bool member_in_world() { return role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor); }
+// A member in the group's world, joined or still joining (link::visiting): the same test intents::add makes, so an outcome made
+// before the channel is up is queued there, never dropped between the two (B-R06, B-S01).
+bool member_in_world() { return link::visiting(); }
 
 // A bit set in the save's record array: its mark at element `mark` (magic), its bits from element mark + 1.
 bool save_bit(uint32_t mark, uint32_t magic, uint32_t id) {
@@ -173,7 +176,7 @@ Decision decide(uint32_t id) {
                 "its friendship is the authority's, reported", id);
         return {false, true};
     }
-    if (role() != CoopRole::Host) return {};
+    if (!link::acting_authority()) return {};
     if (done(id)) {
         NXLOG_I(kTag, "Co-op outcomes: request %u finished here; the group's town goal and friendship were applied before, skipped", id);
         return {true, true};
@@ -276,7 +279,7 @@ bool valid_intent(const intents::Intent& it) { return it.a >= 1 && it.a <= kIdMa
 intents::Result receive_intent(const intents::Intent& it, bool waiting) {
     using intents::Verdict;
     const uint32_t id = it.a;
-    if (role() != CoopRole::Host || requests::own_request(id)) return {Verdict::Refused, 0, "not a shared request of this host"};
+    if (!link::acting_authority() || requests::own_request(id)) return {Verdict::Refused, 0, "not a shared request of this host"};
     const uint64_t recs = records();
     if (!recs) return {Verdict::Wait, 0, ""};   // the save is not there: the apply looks again
     requests::close(id, it.origin);   // the group's hand-in: closed for every member

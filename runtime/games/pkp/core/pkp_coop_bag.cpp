@@ -26,6 +26,7 @@
 //     (bug 10), and the host sets that member's mirror to the bag before the trade instead (bags::on_stand_trade), which the
 //     reset then writes back, payment included.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -72,10 +73,10 @@ int on_bag_to_storage(::Ctx* c) {
     return 1;
 }
 
-int on_host_bag_store(::Ctx*) { return role() == CoopRole::Host ? 1 : 0; }
+int on_host_bag_store(::Ctx*) { return link::acting_authority() ? 1 : 0; }
 
 int on_refusal_reset(::Ctx* c, bool releases_wait) {
-    if (role() != CoopRole::Visit || !c->x[0]) return 0;
+    if (!link::visiting() || !c->x[0]) return 0;
     c->x[0] = 0;
     if (releases_wait) guest::call(c, base() + layout::kResourceWaitEnd, c->x[kOutcomeReg] & 1);
     else bags::on_request_refused();

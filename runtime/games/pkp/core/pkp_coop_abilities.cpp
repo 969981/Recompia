@@ -49,6 +49,7 @@
 // The ability check 0x113f10 makes a visitor read some abilities from the host's join-time record instead of these bits; on a co-op
 // member it reads its own (on_check), so the group's abilities count there as they do offline.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -224,7 +225,7 @@ int on_check(::Ctx* c) {
     // so an ability the group got after the join stayed off there (a teammate's PC menu lacked the Environment Level panel, ability
     // 133). A co-op member's own bits are the group's (the record): bit 2 cleared, the check takes the own-bits branch, as offline. w8
     // is reloaded at 0x114048, nothing else reads it. Every other case never reaches this site.
-    if (role() != CoopRole::Visit || !link::in_session() || !(c->x[8] & layout::kSessionVisitor)) return 0;
+    if (link::standing() != link::Standing::Member || !(c->x[8] & layout::kSessionVisitor)) return 0;
     c->x[8] &= ~static_cast<uint64_t>(layout::kSessionVisitor);
     State& s = st();
     if (!s.logged_check) {
