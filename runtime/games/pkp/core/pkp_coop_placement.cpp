@@ -13,6 +13,7 @@
 //   there and the player can walk, or after kWait seconds as the game would have raised it. It is dropped when the stage or the
 //   scheduler changed meanwhile, or after kDrop seconds without a safe moment. Every other case runs the game's own code.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -65,9 +66,7 @@ uint8_t stage() {
     return guest::ok(game, layout::kStateStage + 1) ? guest::rd<uint8_t>(game + layout::kStateStage) : 0;
 }
 
-bool member_here() {
-    return role() != CoopRole::Host && link::in_session() && !link::is_authority() && (session_bits() & layout::kSessionVisitor);
-}
+bool member_here() { return link::standing() == link::Standing::Member; }
 
 // The placed-object record at that cell in this process's grid, when it is that object (0: not there yet).
 uint64_t object_at(::Ctx* c, const Pending& p) {

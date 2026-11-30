@@ -107,6 +107,7 @@
 // the same call through effect 0x33's handler; the add keeps one slot per creature (0x5f9a3c overwrites the creature's slot), so
 // an appearance armed twice is armed once. The member's own call still runs, as before.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -275,9 +276,8 @@ void share_states() {
 
 // The game's own session is up, and on a member it is in the host's world: the condition the world effects' skip uses too.
 bool story_shared_here() {
-    const uint8_t bits = session_bits();
-    if (!(bits & layout::kSessionOnline) || !link::in_session()) return false;
-    return role() == CoopRole::Host || (bits & layout::kSessionVisitor);
+    if (!(session_bits() & layout::kSessionOnline) || !link::in_session()) return false;
+    return link::in_group_world();
 }
 
 uint64_t quest_lists() {
@@ -575,7 +575,7 @@ int on_mask_start(::Ctx* c) {
 }
 
 int on_mask_pattern(::Ctx* c) {
-    c->x[kPatternReg] = role() == CoopRole::Host ? kAuthorityPattern : kMemberPattern;
+    c->x[kPatternReg] = link::acting_authority() ? kAuthorityPattern : kMemberPattern;
     return 0;
 }
 
@@ -688,7 +688,7 @@ int on_quest_effect(::Ctx* c) {
     const uint8_t kind = guest::rd<uint8_t>(c->x[0]);
     if (kind < kEffectFirst || kind > kEffectLast) return 0;
 
-    const bool member = role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor);
+    const bool member = link::visiting();
     if (kind == kQuestMusicEffect) {
         st().music_at = qpc::seconds();
         if (guest::ok(c->x[0], 8)) st().music_flag[area_stage()] = guest::rd<uint16_t>(c->x[0] + 6) ? 2 : 1;
@@ -732,7 +732,7 @@ int on_town_action(::Ctx* c) {
     // another stage sets bit 4 (pending move), which on a member no reader acts on or clears. A member in the host's world leaves it to
     // the authority, as the world effects (the game's own session bits); the authority runs it when it applies the line
     // (pkp_coop_events.cpp apply_lines). Single player and the authority run the game's own code.
-    const bool member = role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor);
+    const bool member = link::visiting();
     if (!member) return 0;
     if (guest::ok(c->x[1], 0x10)) {
         const uint64_t node = guest::rd<uint64_t>(c->x[1] + 8);
@@ -746,7 +746,7 @@ int on_town_action(::Ctx* c) {
 
 int on_wild_pop(::Ctx* c) {
     // A member in the host's world (the game's own session bits, as the world effects' skip): the authority's world is the group's.
-    const bool member = role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor);
+    const bool member = link::visiting();
     if (!member) return 0;
     const uint16_t habitat = static_cast<uint16_t>(c->x[0]), creature = static_cast<uint16_t>(c->x[1]);
     if (static_cast<uint16_t>(habitat - 1) >= 500 || static_cast<uint16_t>(creature - 1) >= 0x3ff) return 0;   // the game's own bounds

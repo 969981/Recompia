@@ -47,6 +47,7 @@
 // same step gets the bits it lacks (kStep once all are set). A line that kStep does not move gets its own bits back, and is let go
 // after kStepTries tries; the record then shows the member the authority's line.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -171,8 +172,7 @@ bool shows(const Line& rec, const Line& asked) {
 
 bool shared_here() { return (session_bits() & layout::kSessionOnline) && link::in_session(); }
 bool safe_now(bool in_game) {
-    const bool in_world = role() == CoopRole::Host || (session_bits() & layout::kSessionVisitor);
-    return in_world && session::can_walk(in_game) && !talk::talking();
+    return link::in_group_world() && session::can_walk(in_game) && !talk::talking();
 }
 
 // EventHistory: the played bits and the conversation rows, whole (they are small), when anything grew since the last send or (all)

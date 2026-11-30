@@ -88,8 +88,10 @@ struct CoopLaunch {
 // 23: a member steps no quest and runs no content record (pkp_coop_memberhold.cpp, pkp_coop_story_steps.cpp; wire version 13); a
 // build without it would run the same records a second time and step quests its save still flags.
 // 24: ScenePolled is gone with the polled-scenes part (no member runs a content record since 23); the story's lost-scene rows ask with a bounded retry and give a scene up until its condition stops holding (pkp_coop_contents.cpp; wire version 14).
+// 26: the talk lock's holders are claims (pkp_coop_lease.h) the holder beats (ClaimBeat; wire version 16): the authority frees a
+// character whose holder went silent in 6 s; a build without it would not beat and lose every talk lock it holds 6 s after the grant.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 24";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 26";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

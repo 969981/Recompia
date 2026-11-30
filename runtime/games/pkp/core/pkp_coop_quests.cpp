@@ -44,6 +44,7 @@
 // again (the C and B passes ask again while they hold); a newer state of the same quest replaces the older on the authority. Single
 // player, and a process outside a session, run every set as the game does.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -151,10 +152,7 @@ Kind kind_of(::Ctx* c, uint64_t from, uint32_t id, uint8_t* type) {
 
 }  // namespace
 
-bool member_rules() {
-    if (role() != CoopRole::Visit || !(session_bits() & layout::kSessionOnline) || !(session_bits() & layout::kSessionVisitor)) return false;
-    return link::in_session() && !link::is_authority();
-}
+bool member_rules() { return link::standing() == link::Standing::Member; }
 
 void set_flag(::Ctx* c, uint64_t s, uint32_t id) { guest::call(c, base() + kSetFlag, s, id, 1); }
 

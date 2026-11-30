@@ -8,6 +8,7 @@
 //   counters have stood unequal, without the answers moving, for kStall seconds, the answer is "ready" (as at home). While they are
 //   equal, or still moving, the game's own test runs. 0x313418's other callers (UI and the Link Play screens) are not touched.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -37,8 +38,7 @@ State& st() {
 }  // namespace
 
 int on_visitor_sync(::Ctx* c) {
-    if (c->x[30] - base() != kReadyTestReturn || role() == CoopRole::Host || !link::in_session()) return 0;
-    if (!(session_bits() & layout::kSessionVisitor)) return 0;
+    if (c->x[30] - base() != kReadyTestReturn || link::standing() != link::Standing::Member) return 0;
     State& s = st();
     const uint64_t bm = guest::rd<uint64_t>(base() + layout::kWorld);
     if (!guest::ok(bm, 8) || !guest::ok(bm + layout::kWorldRequests, 4)) return 0;

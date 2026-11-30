@@ -51,6 +51,7 @@
 // Island (0x3b7cd0) and reads the points from the own records (0x3b7d44, no visitor select): a member in the session takes the host's
 // path there with the copy's points instead (midhook 0x3b7cd0).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -132,11 +133,9 @@ uint64_t record(uint64_t table, uint32_t chara) {
     return r && chara < layout::kFriendCount && guest::ok(at, layout::kFriendSize) ? at : 0;
 }
 
-bool member_here() {
-    return role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor) && link::in_session() && !link::is_authority();
-}
+bool member_here() { return link::standing() == link::Standing::Member; }
 
-bool authority_here() { return role() == CoopRole::Host && link::is_authority(); }
+bool authority_here() { return link::standing() == link::Standing::Authority; }
 
 void queue(const Ask& a) {
     State& s = st();

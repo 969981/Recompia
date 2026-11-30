@@ -27,6 +27,7 @@
 // player's world has loaded and the player is back in play (at most kLeaveCover; the game's own error popup when the host quits waits
 // for A under it, so the hint shows at once).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -77,6 +78,7 @@ struct State {
     unsigned warps = 0;
     // The trip home after the session ended (visit role): covered until the player is back in play.
     bool leaving = false, left_world = false;
+    bool visited = false;   // link::visiting() while the session was up: its end covers the trip home (the bits are gone by then)
     double left_at = 0.0;
     // The stage the player is in and since when (area_settled).
     int stage = -1;
@@ -243,7 +245,8 @@ void tick(::Ctx* c, bool in_game) {
         }
         s.step = Step::Up;
         s.backoff = kFirstWait;
-        if (role() == CoopRole::Visit) place(c, s, in_game, now);
+        s.visited = link::visiting();
+        if (s.visited) place(c, s, in_game, now);
         return;
     }
     if (s.step == Step::Up) {
@@ -252,7 +255,8 @@ void tick(::Ctx* c, bool in_game) {
         s.loaded = false;
         s.warps = 0;
         s.next_try = now + kFirstWait;
-        if (role() == CoopRole::Visit) {
+        if (s.visited) {
+            s.visited = false;
             s.leaving = true;
             s.left_world = false;
             s.left_at = now;
