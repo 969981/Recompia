@@ -162,6 +162,10 @@ const char* type_name(uint32_t type) {
     case wire::Type::IntentAck: return "IntentAck";
     case wire::Type::GroupState: return "GroupState";
     case wire::Type::HabitatFind: return "HabitatFind";
+    case wire::Type::SceneRoute: return "SceneRoute";
+    case wire::Type::SceneRouteEnd: return "SceneRouteEnd";
+    case wire::Type::SceneElsewhere: return "SceneElsewhere";
+    case wire::Type::ScenePolled: return "ScenePolled";
     case wire::Type::AbilitySet: return "AbilitySet";
     }
     return "?";

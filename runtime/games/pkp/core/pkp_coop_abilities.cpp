@@ -24,10 +24,10 @@
 // Who writes what in a session:
 //   0x11a100 runs at every process's stage start, a member's too: its writes there are not held or asked, so the record puts the
 //   group's bits back (the authority's own stage start runs the same writer on the group's save).
-//   the quest effects and 0x11a800 run on a member only as the catch-up's replay of a step the authority made (a member moves no quest
-//   by itself, pkp_coop_quests.cpp): the record already holds, or soon holds, what that step left, so the record puts the member's
-//   bits back to the group's; an old step a member replays late (quest 664 after the group passed 680) cannot take an ability from
-//   the group any more. Nothing is asked for them.
+//   the quest effects 0x01 / 0x19 and the close's 0x11a800 do not run on a member: its pump is held (pkp_coop_memberhold.cpp) and
+//   its own steps leave those kinds out (pkp_coop_story_steps.cpp), so the bits a step of the authority left reach it by the record
+//   alone; an old step a member takes late (quest 664 after the group passed 680) cannot take an ability from the group. Nothing is
+//   asked for them.
 //   step actions 2 and 8 run on a member for its own story line step (the line goes to the authority, which steps it and runs the
 //   action there, pkp_coop_events.cpp): the write is held over the record (group::hold) until the record shows it, renewed while a
 //   line of this member's is still asked of the authority (events::asking_lines: up to 2 min, the authority steps a line only in its

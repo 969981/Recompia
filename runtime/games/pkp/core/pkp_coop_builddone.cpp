@@ -38,6 +38,7 @@
 //   is asked for with the contents' own scene retry (pkp_coop_contents.cpp, the record's own command 2000);
 //   armed, still listed and no finished building here: a waiting line.
 // Nothing is persisted: the row stops holding once the scene played or the quest moved on.
+#include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -93,10 +94,7 @@ bool authority() { return link::in_session() && link::is_authority(); }
 
 uint64_t save_root() { return guest::rd<uint64_t>(base() + layout::kSaveRoot); }
 
-uint64_t scheduler() {
-    const uint64_t gm = guest::rd<uint64_t>(base() + layout::kGameState);
-    return guest::ok(gm + layout::kContentsScheduler, 8) ? guest::rd<uint64_t>(gm + layout::kContentsScheduler) : 0;
-}
+uint64_t scheduler() { return contentslists::scheduler(base()); }
 
 uint32_t record_count(uint64_t sc) {
     const uint64_t at = sc + layout::kBuildListDone + layout::kContentsListCount;

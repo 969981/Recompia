@@ -51,6 +51,7 @@
 // Or an owner retires it: done here already, or refused (a quest ask for a state the authority is past).
 // A member that leaves orphans its held intents: still applied, never answered, and their sequences are not remembered (a member
 // that joins on that node starts its sequences over).
+#include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -75,7 +76,6 @@ constexpr double kSettle = 1.0;      // the authority: rule 2's second look come
 constexpr double kNoTarget = 30.0;   // the authority: a creature not here this long after its area entry ends the intent (rule 4)
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
 constexpr size_t kSeenMax = 1024;    // the authority: retired sequences remembered, to answer a resend
-constexpr uint32_t kWalkMax = 4096;  // nodes walked in one trigger list
 constexpr uint64_t kCondMax = 4096;  // bytes of one condition scanned
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6 };
@@ -195,15 +195,12 @@ State& st() {
 
 uint64_t game_state() { return guest::rd<uint64_t>(base() + layout::kGameState); }
 
-uint64_t scheduler() {
-    const uint64_t gm = game_state();
-    return guest::ok(gm, layout::kContentsScheduler + 8) ? guest::rd<uint64_t>(gm + layout::kContentsScheduler) : 0;
-}
+uint64_t scheduler() { return contentslists::scheduler(base()); }
 
 bool member_here() { return link::in_session() && !link::is_authority(); }
 
 void journal_in(journal::Rec& r, const Intent& it) {
-    r.in("n%u seq=%u %s stage=%u a=%u b=0x%x%s", it.origin, it.seq, name_of(it.kind), it.stage, it.a, it.b, it.taken ? " taken" : "");
+    r.in("n%u seq=%u %s stage=%u a=%u b=0x%x", it.origin, it.seq, name_of(it.kind), it.stage, it.a, it.b);
 }
 
 // ---- the scheduler (RE-Q5-Q11-Q14-scheduler.md) ----
@@ -260,30 +257,24 @@ bool cond_has(uint64_t cond, const Leaf& l) {
 bool record_waits(uint64_t sc, const Intent& it) {
     const Leaf leaf = leaf_of(it);
     if (!leaf.list) return true;   // no list known: kept
-    const uint64_t l = sc + leaf.list;
-    if (!guest::ok(l, layout::kContentsListCount + 4)) return true;
-    const uint32_t n = guest::rd<uint32_t>(l + layout::kContentsListCount);
-    uint64_t node = guest::rd<uint64_t>(l + layout::kContentsListFirst);
-    for (uint32_t i = 0; i < n && i < kWalkMax && node && node != l; ++i) {
-        if (!guest::ok(node, layout::kContentsNodeNext + 8)) return true;
-        const uint64_t rec = guest::rd<uint64_t>(node);
-        node = guest::rd<uint64_t>(node + layout::kContentsNodeNext);
-        if (!guest::ok(rec, layout::kContentsRecCond + 8)) continue;
-        if (guest::rd<uint8_t>(rec + layout::kContentsRecOff) & 3) continue;   // disabled
-        const uint16_t state = guest::rd<uint16_t>(rec + layout::kContentsRecState);
-        if (state & 2) continue;                                              // queued: it runs this frame
-        const uint32_t index = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
-        if (index >= layout::kContentsEntryCount) continue;
-        const uint64_t entry = sc + layout::kContentsEntries + index * layout::kContentsEntrySize;
-        if (!guest::ok(entry, layout::kContentsEntryStatus + 4) ||
-            guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) >= layout::kContentsEntryAlive)
-            continue;                                                         // its content is not alive
-        if (guest::rd<uint32_t>(rec + layout::kContentsRecMode) == 1 && (state & 1)) continue;   // an edge record already done
-        if (!leaf.kind) return true;   // the leaf is not known: any live record counts
-        const uint64_t cond = guest::rd<uint64_t>(rec + layout::kContentsRecCond);
-        if (cond && cond_has(cond, leaf)) return true;
-    }
-    return false;
+    // A list or node that cannot be read keeps it, as a record found does.
+    return contentslists::each_record(sc, leaf.list, [sc, &leaf](uint64_t rec) {
+               if (!guest::ok(rec, layout::kContentsRecCond + 8)) return false;
+               if (guest::rd<uint8_t>(rec + layout::kContentsRecOff) & 3) return false;   // disabled
+               const uint16_t state = guest::rd<uint16_t>(rec + layout::kContentsRecState);
+               if (state & 2) return false;                                              // queued: it runs this frame
+               const uint32_t index = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
+               if (index >= layout::kContentsEntryCount) return false;
+               const uint64_t entry = sc + layout::kContentsEntries + index * layout::kContentsEntrySize;
+               if (!guest::ok(entry, layout::kContentsEntryStatus + 4) ||
+                   guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) >= layout::kContentsEntryAlive)
+                   return false;                                                         // its content is not alive
+               if (guest::rd<uint32_t>(rec + layout::kContentsRecMode) == 1 && (state & 1))
+                   return false;   // an edge record already done
+               if (!leaf.kind) return true;   // the leaf is not known: any live record counts
+               const uint64_t cond = guest::rd<uint64_t>(rec + layout::kContentsRecCond);
+               return cond && cond_has(cond, leaf);
+           }) != contentslists::Walk::Ended;
 }
 
 // The active contents entries as one value (FNV-1a over each entry's pointer, content id and status), and whether one is loading.
@@ -497,7 +488,6 @@ void member_tick() {
                                                                      .u8(o.it.stage)
                                                                      .u32(o.it.a)
                                                                      .u32(o.it.b)
-                                                                     .u8(o.it.taken ? 1 : 0)
                                                                      .take());
         if (!sent) break;   // kept for the next frame
         const bool first = o.sent_at == 0, quiet = o.acked && o.asked_end;
@@ -547,7 +537,7 @@ const char* post_block(::Ctx* c) {
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     State& s = st();
     if (!member_here()) return 0;
-    const Intent made{0, link::self(), kind, stage, a, b, false};
+    const Intent made{0, link::self(), kind, stage, a, b};
     for (Out& o : s.out) {
         // an equal one not sent yet is this one; a quest ask equal to one not retired yet waits already
         const bool equal = o.it.kind == kind && o.it.stage == stage && o.it.a == a && o.it.b == b && kind != Kind::Fed;
@@ -562,11 +552,6 @@ uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     journal_in(r, o.it);
     r.out("made here (%zu in this member's queue)", s.out.size());
     return o.it.seq;
-}
-
-void set_taken(uint32_t seq) {
-    for (Out& o : st().out)
-        if (o.it.seq == seq && o.sent_at == 0) o.it.taken = true;
 }
 
 void retire_matching(Kind kind, uint32_t a, const char* why) {
@@ -606,7 +591,6 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     it.stage = r.u8();
     it.a = r.u32();
     it.b = r.u32();
-    it.taken = r.u8() & 1;
     it.origin = origin;
     if (!r.ok() || !link::is_authority()) return;
     for (const Seen& seen : s.seen)
@@ -632,7 +616,6 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     uint32_t posts = 0;   // the replaced one's posts: a notice posted before is posted again, never a first post (kRecent)
     for (size_t i = 0; i < s.held.size(); ++i)
         if (same_target(s.held[i].it, it)) {
-            if (it.kind == Kind::Ended || it.kind == Kind::Used) it.taken = it.taken || s.held[i].it.taken;
             posts = s.held[i].posts;
             retire(i, Ack::Replaced, 0, journal::fmt("n%u seq=%u replaces it", origin, it.seq).c_str());
             waiting = true;

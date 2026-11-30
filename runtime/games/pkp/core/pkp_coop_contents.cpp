@@ -10,7 +10,12 @@
 //   0x12b544 (entry hook): a scene not played yet in this save is remembered. Every kEvery seconds at a safe moment (in the group's
 //   world, can walk, no talk, slot 0's runner idle, no stage-change request) the game's own 0x12b544 is called again for it, until
 //   the scene is played (its played bit, 0x117650) or its event is seen past its start (slot 0's runner in states 1..5); the queue
-//   drops a second copy while one is queued or running. Dropped on a stage change or after kGiveUp seconds.
+//   drops a second copy while one is queued or running. Dropped on a stage change or after kGiveUp seconds. A scene routed to this
+//   member (pkp_coop_scenes_route.cpp) has its first try at once and is given up after kRoutedTries starts (the authority plays it).
+//   A member's polled scene (pkp_coop_scenes_polled.cpp) is watched: only the game's own start (Watch), or one try of ours after
+//   it when the queue was seen refusing at the command (WatchRetry: a talk, a stage-change request); then the
+//   authority asks for it with kPolledTries starts (Polled), where a start that waited for a busy holder does not count (the
+//   kForceAfter last resort and kGiveUp bound it instead).
 //   A queued scene's start can abort too: the runner's setup 0x476100 and its start state 0x47bf80 end the event (+0xc = 6) when one
 //   of its characters is held by another player (Link Play's event ownership: a teammate's talk with the professor, or a teammate's
 //   own scene with him). Its record is gone all the same, so a scene seen running only at its start is not done. The hold is fair
@@ -53,6 +58,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 #include "nxrt/log.h"
@@ -63,20 +69,20 @@ namespace nxrt::games::pkp::coop::contents {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kPlayScene = 0x12b544;     // content command 2000: (cmd) -> queues scene u16 cmd +4
-constexpr uint64_t kCmdScene = 4;
 constexpr uint64_t kCurrentEvent = 0x2946d0;  // (slot) -> u16 the event slot's runner plays now (1..0x18ff), else none
 constexpr uint64_t kSceneTable = 0x300;       // the data-table manager: the scene table (row u16 +0x1a its event)
 constexpr uint64_t kSceneEvent = 0x1a;
 constexpr uint64_t kPlayedFlags = 0x4a2cec;   // save root +: the played-scene bits (m_playedContentsSkitFlag)
 constexpr uint64_t kStageRequest = 0x3bb600;  // game state: the stage-change request (u32 +0 phase, +4 kind); 0x92210 refuses events
                                               // without flag bit 4 while the phase is below 5 (slot 0 kind 0xf excepted)
-constexpr uint32_t kSceneMax = 2999;
 constexpr uint32_t kEventMax = 0x18ff;
 constexpr double kFirst = 3.0;                // the first retry after the refusal
 constexpr double kEvery = 3.0;
 constexpr double kGiveUp = 600.0;
 constexpr uint32_t kQuickTries = 3;           // retries before a start takes characters nobody is busy with (~9 s)
+constexpr uint32_t kRoutedTries = kQuickTries + 2;   // a routed scene's starts before it goes back to the authority (~15 s)
+constexpr uint32_t kPolledTries = kQuickTries + 3;   // a member's polled scene on the authority: six starts, the 3rd..6th take (~18 s)
+constexpr uint32_t kNoLimit = 0xffffffffu;           // given up after kGiveUp only
 constexpr double kGrace = 2.0;                // after the holder's talk or scene ended (seen free this long)
 constexpr double kForceAfter = 180.0;         // the last resort: asked for again this long, its start takes its characters
 constexpr uint64_t kRunners = 0x35650f8;      // main + : -> the event runners, one per slot (0x2010 each); slot 0 first
@@ -143,7 +149,21 @@ struct Pending {
     uint32_t tries;
     double busy_at, free_at;   // a held character last seen busy elsewhere / seen free since (0: not yet)
     uint8_t logged;            // the branches logged (Branch bits)
+    Ask how;                   // how it was asked for: the starts it gets (most_tries)
+    uint32_t waited, waited_try;   // Polled: the starts that waited for a busy holder (not counted), the last one counted
 };
+
+// The starts this retry makes for a scene before it is given up, by how it was asked for.
+uint32_t most_tries(Ask how) {
+    switch (how) {
+    case Ask::Routed: return kRoutedTries;
+    case Ask::Polled: return kPolledTries;
+    case Ask::WatchRetry: return 1;
+    case Ask::Watch: return 0;
+    case Ask::Retry: break;
+    }
+    return kNoLimit;
+}
 
 enum Branch : uint8_t { kWaits = 1, kNotBusy = 2, kEnded = 4, kLastResort = 8 };
 
@@ -286,25 +306,35 @@ bool take_now(::Ctx* c, Pending& p, uint64_t runner) {
     else if (h == Held::Idle && p.busy_at != 0.0 && now - p.free_at >= kGrace) b = kEnded;
     if (b == kWaits) {
         if (h == Held::Busy) log_branch(c, p, b, id);
+        if (h == Held::Busy && p.how == Ask::Polled && p.waited_try != p.tries) {   // a fair hold: this start does not count
+            p.waited_try = p.tries;
+            ++p.waited;
+        }
         return false;
     }
     log_branch(c, p, b, id);
     return true;
 }
 
-void remember(::Ctx* c, uint32_t scene, const char* why) {
+void remember(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry) {
     State& s = st();
     for (const Pending& p : s.pending)
         if (p.scene == scene) return;
     if (s.pending.size() >= kMax) return;
     const double now = qpc::seconds();
-    s.pending.push_back(Pending{scene, scene_event(c, scene), stage_here(), now, now + kFirst, 0, 0.0, 0.0, 0});
+    const bool routed = how == Ask::Routed;
+    s.pending.push_back(Pending{scene, scene_event(c, scene), stage_here(), now, routed ? now : now + kFirst, 0, 0.0, 0.0, 0, how,
+                                0, 0});
     uint32_t phase = 0, kind = 0;
     const bool refused = stage_request(&phase, &kind);
+    const uint32_t most = most_tries(how);
+    char limit[64] = "until it plays";
+    if (most == 0) std::snprintf(limit, sizeof limit, "never (only the game's own start is watched)");
+    else if (most != kNoLimit) std::snprintf(limit, sizeof limit, "at most %u times", most);
     NXLOG_I(kTag,
-            "Co-op contents: scene %u (event %u) %s; it is asked for again until it plays (now: talking %d, slot 0 plays event %u, "
+            "Co-op contents: scene %u (event %u) %s; it is asked for again %s (now: talking %d, slot 0 plays event %u, "
             "stage-change request phase %d kind %u%s)",
-            scene, s.pending.back().event, why, talk::talking() ? 1 : 0, current_event(c), static_cast<int>(phase), kind,
+            scene, s.pending.back().event, why, limit, talk::talking() ? 1 : 0, current_event(c), static_cast<int>(phase), kind,
             refused ? ", refuses it" : "");
 }
 
@@ -313,9 +343,9 @@ void play(::Ctx* c, uint32_t scene) {
     State& s = st();
     const uint64_t sp = (c->x[31] - 0x100) & ~uint64_t{0xf};
     guest::wr<uint32_t>(sp + 0x10, 2000);
-    guest::wr<uint32_t>(sp + 0x10 + kCmdScene, scene);
+    guest::wr<uint32_t>(sp + 0x10 + layout::kPlaySceneCmdScene, scene);
     s.replaying = true;
-    guest::call(c, base() + kPlayScene, sp + 0x10, 0, 0, 0, 0, sp);
+    guest::call(c, base() + layout::kPlayScene, sp + 0x10, 0, 0, 0, 0, sp);
     s.replaying = false;
 }
 
@@ -468,10 +498,11 @@ uint64_t listed(uint64_t list, uint16_t content, uint32_t record) {
 
 int on_play_scene(::Ctx* c) {
     State& s = st();
-    if (s.replaying || !link::in_session() || !c->x[0] || !guest::ok(c->x[0] + kCmdScene, 4)) return 0;
-    const uint32_t scene = guest::rd<uint32_t>(c->x[0] + kCmdScene) & 0xffff;
+    if (s.replaying || !link::in_session() || !c->x[0] || !guest::ok(c->x[0] + layout::kPlaySceneCmdScene, 4)) return 0;
+    const uint32_t scene = guest::rd<uint32_t>(c->x[0] + layout::kPlaySceneCmdScene) & 0xffff;
     if (gate_refusal(scene)) travel::on_gate_refused(c, scene, scene_event(c, scene));   // its records run on every press: played or not
-    if (scene - 1 >= kSceneMax || played(scene)) return 0;   // the game's own test refuses these; a played scene is a replay
+    // The game's own test refuses these; a played scene is a replay.
+    if (scene - 1 >= layout::kPlaySceneMax || played(scene)) return 0;
     remember(c, scene, "was queued by a content");
     return 0;   // the game's code runs: most of the time the queue takes it
 }
@@ -498,8 +529,17 @@ void tick(::Ctx* c, bool in_game) {
     }
     uint32_t phase = 0, kind = 0;
     if (!session::can_walk(in_game) || talk::talking() || running || stage_request(&phase, &kind)) return;   // not now
-    for (Pending& p : s.pending) {
+    for (size_t i = 0; i < s.pending.size(); ++i) {
+        Pending& p = s.pending[i];
         if (now < p.next) continue;
+        if (p.tries - p.waited >= most_tries(p.how)) {   // its last start is seen not past its start, the runner idle: given back
+            NXLOG_I(kTag,
+                    "Co-op contents: scene %u given up after %u starts, %u of them waiting for a busy holder (a routed, polled "
+                    "or watched scene: the authority decides)",
+                    p.scene, p.tries, p.waited);
+            s.pending.erase(s.pending.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
         p.next = now + kEvery;
         ++p.tries;
         play(c, p.scene);
@@ -509,10 +549,15 @@ void tick(::Ctx* c, bool in_game) {
     if (link::is_authority()) rescue(c, here, now);
 }
 
-void ask_scene(::Ctx* c, uint32_t scene, const char* why) {
-    if (scene - 1 >= kSceneMax || played(scene)) return;
-    remember(c, scene, why);
+void ask_scene(::Ctx* c, uint32_t scene, const char* why, Ask how) {
+    if (scene - 1 >= layout::kPlaySceneMax || played(scene)) return;
+    remember(c, scene, why, how);
 }
+
+bool scene_played(uint32_t scene) { return played(scene); }
+uint16_t event_of(::Ctx* c, uint32_t scene) { return scene - 1 < layout::kPlaySceneMax ? scene_event(c, scene) : 0; }
+bool asking(uint32_t scene) { return asked(scene); }
+bool playing(uint16_t event) { return started(event); }
 
 void on_object_used(uint16_t object, uint16_t use) {
     if (!link::is_authority()) return;

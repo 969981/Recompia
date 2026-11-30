@@ -20,9 +20,11 @@
 // which clears. 0x5d8774 returns nothing and 0x11d4a0's result does not depend on it, so a set skipped at its entry changes
 // nothing else in the caller.
 //
-// On a member in the session (the same condition the catch-up runs under), every set is skipped, except the catch-up's own
-// (set_flag): the pump then steps only what the authority's states bring. A set that stands for the member's own player is asked
-// of the authority instead (an intent, pkp_coop_intents.cpp: the quest and the member's state of it):
+// On a member in the session every set is skipped: its quests move only to the authority's states (pkp_coop_story_steps.cpp), and
+// its pump is held as well (pkp_coop_memberhold.cpp), so a flag its save still holds steps nothing. This gate stays: it is what
+// turns the member's own player's steps into asks, and the ask path walks the member's lists C and B (RE-Q9-Q10-pump.md section 4).
+// A set that stands for the member's own player is asked of the authority instead (an intent, pkp_coop_intents.cpp: the quest and
+// the member's state of it):
 // - the C and B passes when the condition is one that reads the member's own player or records (F4): 1 / 0x13 the unique request
 //   records, 5 the player stands in a box (0x117838: the player manager's +0x30 actor's position in 100-unit blocks, so not a clock;
 //   tested a0..a2 <= pos < a3..a5), 9 (save root +0x73b264), 0xe (save root +0x7416dc), 0x1a (a bit at save root +0x98), 0x11 the
@@ -78,7 +80,6 @@ constexpr uint8_t kPlayerTypes[] = {0x01, 0x05, 0x09, 0x0e, 0x11, 0x13, 0x1a};
 constexpr double kAskEvery = 2.0;      // a polled condition that still holds: asked again at most this often
 
 struct State {
-    bool own_set = false;                 // the catch-up's own set is running (set_flag)
     double asked_at[kQuestMax] = {};      // per quest (id - 1): when it was last asked, and for which state
     uint8_t asked_state[kQuestMax] = {};
     uint8_t logged_state[kQuestMax] = {}; // per quest: the state a skipped set was last logged for
@@ -155,16 +156,11 @@ bool member_rules() {
     return link::in_session() && !link::is_authority();
 }
 
-void set_flag(::Ctx* c, uint64_t s, uint32_t id) {
-    State& own = st();
-    own.own_set = true;
-    guest::call(c, base() + kSetFlag, s, id, 1);
-    own.own_set = false;
-}
+void set_flag(::Ctx* c, uint64_t s, uint32_t id) { guest::call(c, base() + kSetFlag, s, id, 1); }
 
 int on_quest_flag(::Ctx* c) {
     State& s = st();
-    if (s.own_set || !(c->x[2] & 1) || !member_rules()) return 0;
+    if (!(c->x[2] & 1) || !member_rules()) return 0;
     const uint64_t story_obj = story();
     const uint32_t id = static_cast<uint32_t>(c->x[1]) & 0xffff;
     if (!story_obj || c->x[0] != story_obj || !quest_id(id)) return 0;

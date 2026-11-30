@@ -363,6 +363,11 @@ constexpr uint32_t kContentsEntryLoaded = 2;
 // clear, kContentsPlayerHold(GM) bit 0 clear. Closed, the notifier returns 0 and queues nothing (the notice is lost).
 constexpr uint64_t kStateStoryOn = 0x8c;
 constexpr uint64_t kContentsHold = 0x538750, kContentsPlayerHold = 0xb530c;
+// ---- a content's "play scene" command 2000 (pkp_coop_contents.cpp, pkp_coop_scenes_route.cpp, pkp_coop_scenes_polled.cpp) ----
+// kPlayScene(cmd) queues the scene, u16 at cmd + kPlaySceneCmdScene (valid 1..kPlaySceneMax), with 0x2e6ce0. Its only caller is
+// the content interpreter's case 0x12fa1c, so a call that returns to kPlaySceneFromRecord is a record's run.
+constexpr uint64_t kPlayScene = 0x12b544, kPlaySceneCmdScene = 4, kPlaySceneFromRecord = 0x12fa20;
+constexpr uint32_t kPlaySceneMax = 2999;
 // ---- the session's doors and the start (pkp_coop_doors.cpp, pkp_coop_title.cpp) ----
 // The PC's Link Play screen: u32 +kLinkMenuState its state; kLinkMenuEnter(screen, state) enters one (it calls the entry 0xf282a8).
 constexpr uint64_t kLinkMenuEnter = 0xf266d0, kLinkMenuState = 0xa4;

@@ -83,8 +83,12 @@ struct CoopLaunch {
 // are the authority's too, a member's talk writes of abilities and its own line steps are asked of the authority (AbilitySet,
 // StoryLines); a build without them would keep the old union of abilities and lines, so a step one player's process took back
 // would come back from another.
+// 21: a content scene a member's talk caused plays on that member (pkp_coop_scenes_route.cpp; wire version 11); a build without it would play it on the host's screen as before.
+// 22: a polled scene whose start aborts on a member is asked of the authority once and started there with a bounded retry (pkp_coop_scenes_polled.cpp; wire version 12); a build without it would retry it on the member for ten minutes.
+// 23: a member steps no quest and runs no content record (pkp_coop_memberhold.cpp, pkp_coop_story_steps.cpp; wire version 13); a
+// build without it would run the same records a second time and step quests its save still flags.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 20";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 23";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);
