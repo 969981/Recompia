@@ -76,6 +76,8 @@
 #include "core/pkp_layout.h"
 
 #include <cstddef>
+#include <cstdio>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -121,7 +123,10 @@ constexpr uint64_t kStoryLeaveNpc = 2;      // 0x659bf8: x2 = &u16 the creature'
 constexpr uint64_t kTeardownLeave = 0x65a278;   // 0x659588's return into 0x65a100, the teardown of a leaving player's party
 constexpr uint64_t kTalkLeave = 0x551e60;   // 0x659588's return into 0x551b40, the leave a talk asks for (talk commands 0x21 / 0x3c
                                             // through 0x45596c -> 0x472460): the player tells the creature to stop following
+constexpr uint64_t kPartWays = 0x2df514;    // 0x659588's return from the Part Ways action (the player holds the follow key to
+                                            // dismiss the creature): the other way a player tells it to stop (TANGROWTH-FOLLOW-RE)
 constexpr double kRefusedLineGap = 30.0;
+constexpr double kListLineEvery = 60.0;     // every process's line of the record (and on every change of it)
 constexpr double kRetry = 2.0;              // the record is compared with the world this often
 constexpr double kSendEvery = 1.0;          // the record is sent at most this often
 constexpr double kGone = 30.0;              // a leader of unknown node absent this long has left
@@ -160,6 +165,8 @@ struct State {
     bool member = false;            // this process is a member of the session (its marks are in the visiting copy)
     std::vector<uint64_t> ended;    // the authority: the releases its content made, as record (content entry, id) and creature
     double sent_at = -1e9, looked_at = -1e9;
+    double listed_at = -1e9;        // the record's last line, and what it said (a change is logged at once)
+    std::string listed;
     bool own_call = false;          // this module calls the game's leave: the guard lets it run
     // The authority's refused leaves by (asker, creature, leader): a member's game sends the same leave again at each AI state change
     // of the creature, so a repeat is counted and logged with the next line of its key (at most every kRefusedLineGap).
@@ -551,10 +558,15 @@ int on_leave(::Ctx* c) {
     if (!e) return 0;
     const uint64_t from = c->x[30] - base();
     if (from == kTeardownLeave) return 0;
-    // An escort known only from the save's story mark (no story asked for it in this session) that its own player tells to stop:
-    // the mark can be left from an escort whose story ended (#991: 0.17 left it in a host's save), and no story release would
-    // ever come. The player's word ends it, mark and all; a story that still needs the creature asks for it again (0x2a1ed4).
-    if (from == kTalkLeave && link::is_authority() && e->from_save && e->slot == own_slot()) {
+    // An escort known only from the save's story mark (no story asked for it in this session) that its own player tells to stop,
+    // by a talk or by Part Ways: the mark can be left from an escort whose story ended or whose release found no creature to act on
+    // (#991: 0.17 left one in a host's save; 0.20.1: a mark re-adopted every session for hours, dismissed by Part Ways six times),
+    // and no story release would ever come. The player's word ends it, mark and all; a story that still needs the creature asks
+    // for it again (0x2a1ed4), and every release of it found only places it where it stands (TANGROWTH-FOLLOW-RE).
+    const bool told = from == kTalkLeave || from == kPartWays;
+    if (told && link::is_authority() && e->from_save && e->slot == own_slot()) {
+        NXLOG_I(kTag, "Co-op follow: character %u, known only from the save's story mark, dismissed by its player (%s, main+0x%llx): "
+                "released, mark and all", data, from == kPartWays ? "Part Ways" : "a talk", static_cast<unsigned long long>(from));
         release(c, data, "its player told it to stop");
         c->x[0] = 0;
         return 1;   // release() made the game's own leave
@@ -563,8 +575,15 @@ int on_leave(::Ctx* c) {
     const double now = qpc::seconds();
     if (line_at == 0.0 || now - line_at >= kRefusedLineGap) {
         line_at = now;
-        NXLOG_I(kTag, "Co-op follow: character %u stays the escort of player %u: a leave from main+0x%llx is not the story's release",
-                data, e->slot, static_cast<unsigned long long>(from));
+        // x4 / x5: 0x2a1dc0 passes its x2 & 1 / x3 & 1 there (a scripted release has w4 = 1, our own leave w5 = 1)
+        NXLOG_I(kTag, "Co-op follow: character %u stays the escort of player %u: a leave from main+0x%llx (w4 %u, w5 %u, caller's "
+                "caller main+0x%llx) is not the story's release; escort %s%s, node %u, save index %u, %s",
+                data, e->slot, static_cast<unsigned long long>(from), static_cast<unsigned>(c->x[4] & 1),
+                static_cast<unsigned>(c->x[5] & 1), static_cast<unsigned long long>(c->x[29] && guest::ok(c->x[29] + 8, 8)
+                                                                                         ? guest::rd<uint64_t>(c->x[29] + 8) - base()
+                                                                                         : 0),
+                e->from_save ? "from the save's mark" : "asked for by a story", e->by_default ? " (led by default)" : "", e->node,
+                e->index, link::is_authority() ? "here (the authority)" : "on a member");
     }
     c->x[0] = 0;
     return 1;
@@ -591,7 +610,8 @@ void story_released(::Ctx* c, uint16_t data) {
         }
         if (in_record && !again && s.ended.size() < kEnded) s.ended.push_back(key);
         release(c, data, "this process's content");
-    } else if (e->node == link::self()) {
+    } else if (e->node == link::self() || (e->node == wire::kNobody && e->slot == own_slot())) {
+        // a leader whose node the authority did not know (adopt: led here already by another slot) is told by its slot
         bool queued = false;
         for (uint16_t d : s.released) queued = queued || d == data;
         if (!queued && s.released.size() < kQueue) s.released.push_back(data);
@@ -688,7 +708,10 @@ void on_release_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     const uint16_t data = r.u16();
     if (!r.ok() || !link::is_authority() || !c) return;
     const Escort* e = escort_of(data);
-    if (e && e->node == origin) release(c, data, "its leader's content");
+    if (e && (e->node == origin || e->node == wire::kNobody)) release(c, data, "its leader's content");
+    else
+        NXLOG_I(kTag, "Co-op follow: node %u's release of character %u ignored: %s", origin, data,
+                e ? "another node leads it" : "it is no escort");
 }
 
 void on_record_message(::Ctx*, int, uint8_t, wire::Reader& r) {
@@ -726,6 +749,24 @@ void on_member_change(int node, bool joined) {
     }
 }
 
+// Every process: the record as it stands, at every change and every kListLineEvery, so a tester log shows who follows whom and why.
+void log_record(State& s, double now) {
+    std::string line;
+    for (const Escort& e : s.escorts) {
+        char one[192];
+        std::snprintf(one, sizeof one, " [character %u: player %u, node %u, save index %u, %s%s, marked in this save %u]", e.data, e.slot, e.node,
+                      e.index, e.from_save ? "from the save's mark" : s.member ? "the authority's record" : "asked for by a story",
+                      e.by_default ? ", by default" : "", e.index ? static_cast<unsigned>(marks::marked(e.index)) : 0u);
+        line += one;
+    }
+    if (line == s.listed && now - s.listed_at < kListLineEvery) return;
+    if (line.empty() && s.listed.empty()) return;
+    s.listed = line;
+    s.listed_at = now;
+    NXLOG_I(kTag, "Co-op follow: escorts %s (%zu):%s", s.member ? "here (the authority's copy)" : "on the authority", s.escorts.size(),
+            line.empty() ? " none" : line.c_str());
+}
+
 void tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (!c) return;
@@ -737,6 +778,7 @@ void tick(::Ctx* c, bool in_game) {
     }
     s.member = !link::is_authority();
     const double now = qpc::seconds();
+    log_record(s, now);
     const bool look = now - s.looked_at >= kRetry && session::can_walk(in_game) && !talk::talking() && !travel::moving();
     if (!link::is_authority()) {
         send();
