@@ -49,8 +49,8 @@
 //                                     door's vt+0x210, the can-enter test 0x7b0c50, which also needs the gate open: gate_refusal);
 //                                     any refusal there stands, else the group votes as at the gate's entry. Also after
 //                                     kRefusedWait with no chain end (the queue dropped the scene). Dropped at a stage change.
-// Threads: 0x539408 runs in a script command and 0xbe5f0 in Link Play's receive, so both only take what they need under a lock and
-// leave the work (the vote, the guest calls) to tick on the game thread.
+// Threads: 0x539408 runs in a script command and 0xbe5f0 in Link Play's receive, so both read only atomics and guest memory, take
+// what they need under a lock and leave the work (the vote, the guest calls) to tick on the game thread.
 // Lines (tag "Co-op travel:"): every held press and StageMove, the result written for a held script (with the done bytes read back),
 // the pass's every step and test with its value, the move made and the record after it, every call-off and why.
 #include <atomic>
@@ -224,7 +224,7 @@ struct State {
     uint32_t departing_id = 0;
     uint8_t departing_stage = 0;
     double departing_since = 0.0;
-    bool replaying = false;     // the hook's own call of the index move, the gate entry or the StageMove: let it run
+    bool replaying = false;     // the hook's own call of the index move or the gate entry: let it run
 };
 State& st() {
     static State s;
@@ -236,6 +236,8 @@ Pending& pending() {
 }
 std::atomic<bool> g_group{false};        // a group session (this process plays with others): the 0x539408 hook asks it
 std::atomic<uint8_t> g_voting{0};        // the stage of the vote or held script this process knows of (0: none)
+std::atomic<bool> g_member{false};       // this process is a member of a session: the 0xbe5f0 hook asks it (Link Play's thread)
+std::atomic<bool> g_replaying{false};    // the tick's own replay of a held StageMove runs: the 0xbe5f0 hook lets it through
 
 uint64_t game_state() {
     const uint64_t gm = guest::rd<uint64_t>(base() + layout::kGameState);
@@ -295,10 +297,26 @@ void answer_script(::Ctx* c, State& s, bool yes, const char* why) {
                       "slot 0 %u slot 1 %u, yes bits %02x / %02x",
                 qpc::seconds() - held.since, held.stage, yes ? "yes" : "no", why, own, here, done0, done1,
                 guest::rd<uint8_t>(result_block(er, 0) + 1), guest::rd<uint8_t>(result_block(er, 1) + 1));
-    else
+    else {
+        // Neither slot runs an event now, so 0x46a890 wrote nothing: the block is written as it would have (a held script never waits
+        // for good).
+        uint8_t yes_bits = 0, part_bits = 0;
+        for (uint8_t i = 0; i < kMaxMembers; ++i) {
+            yes_bits |= guest::rd<uint8_t>(sp + 0x10 + i) ? static_cast<uint8_t>(1u << i) : 0;
+            part_bits |= guest::rd<uint8_t>(sp + 0x14 + i) ? static_cast<uint8_t>(1u << i) : 0;
+        }
+        for (int slot = 0; slot < 2; ++slot) {
+            const uint64_t blk = result_block(er, slot);
+            guest::wr<uint8_t>(blk + 0, own);
+            guest::wr<uint8_t>(blk + 1, yes_bits);
+            guest::wr<uint8_t>(blk + 2, part_bits);
+            guest::wr<uint8_t>(blk + kResultDone, 1);
+            guest::wr<uint8_t>(blk + kResultRan, 1);
+        }
         NXLOG_W(kTag, "Co-op travel: the script held for the vote on stage %u got %s (%s), but 0x46a890 wrote no slot (neither runs an "
-                      "event now): its done bytes stay 0",
-                held.stage, yes ? "yes" : "no", why);
+                      "event now): both slots' kind-1 blocks written directly (yes %02x, participants %02x)",
+                held.stage, yes ? "yes" : "no", why, yes_bits, part_bits);
+    }
 }
 
 void set_departing(::Ctx* c, uint64_t gm, bool on) {
@@ -570,9 +588,9 @@ void replay_stage_move(::Ctx* c, State& s, uint64_t gm) {
     NXLOG_I(kTag, "Co-op travel: the held StageMove to area %u (arg %u, kind %u, w4 %u, w5 %u) is made now after %.1f s (held for: "
                   "%s; now: %s)",
             a[0], a[1], a[2], a[3], a[4], held, first.c_str(), why.empty() ? "it files" : "still refused, the game decides");
-    s.replaying = true;
+    g_replaying.store(true, std::memory_order_release);
     guest::call_n<6>(c, base() + kStageMove, {gm + layout::kTripRecord, a[0], a[1], a[2], a[3], a[4]}, scratch(c));
-    s.replaying = false;
+    g_replaying.store(false, std::memory_order_release);
     NXLOG_I(kTag, "Co-op travel: after the replayed StageMove: record phase %u, kind %u, stage %u", record_phase(gm),
             guest::rd<uint8_t>(gm + layout::kTripRecord + 4), guest::rd<uint8_t>(gm + layout::kTripRecord + 8));
 }
@@ -648,8 +666,10 @@ int on_poll_start(::Ctx* c) {
 }
 
 int on_stage_move(::Ctx* c) {
-    State& s = st();
-    if (s.replaying || link::standing() != link::Standing::Member || static_cast<uint32_t>(c->x[3]) != kStageMoveKind) return 0;
+    // Link Play's receive thread: only the atomics and guest memory are read here.
+    if (g_replaying.load(std::memory_order_acquire) || !g_member.load(std::memory_order_acquire) ||
+        static_cast<uint32_t>(c->x[3]) != kStageMoveKind)
+        return 0;
     const uint64_t gm = game_state();
     const std::string why = stage_move_refusal(gm);
     if (why.empty()) return 0;
@@ -663,6 +683,7 @@ int on_stage_move(::Ctx* c) {
     NXLOG_I(kTag, "Co-op travel: the host's StageMove to area %u (arg %u) would disconnect this member (%s); held, made again once "
                   "it would file (at most %.0f s)%s",
             p.move_args[0], p.move_args[1], why.c_str(), kMoveHoldMax, again ? "; it replaces a StageMove held before" : "");
+    c->x[0] = 0;   // 0xbe5f0 returns 0 (TRAVEL-OWN-VOTE-RE 2, row 6)
     return 1;
 }
 
@@ -677,6 +698,8 @@ void on_vote_decided(::Ctx* c, const vote::Decision& d) {
         if (d.passed) {
             s.passed_stage = d.stage;
             s.passed_at = qpc::seconds();
+        } else if (d.id != 0) {
+            s.passed_stage = 0;   // a departure called off after its pass (a second VoteResult): its stage is not let through
         }
         if (s.held.on && !d.passed && (d.stage == s.held.stage || d.why == vote::Why::Session)) {
             NXLOG_I(kTag, "Co-op travel: the host's held %s to stage %u stays %s: %s", s.held.kind == Kind::Gate ? "gate" : "move",
@@ -833,19 +856,31 @@ void tick(::Ctx* c) {
     const link::Standing standing = link::standing();
     g_group.store((standing == link::Standing::Authority && link::member_count() > 0) || standing == link::Standing::Member,
                   std::memory_order_release);
-    const uint64_t gm = in_session() ? game_state() : 0;
+    g_member.store(standing == link::Standing::Member, std::memory_order_release);
+    const uint64_t raw = game_state();
+    // A held StageMove is made while the channel is up, even when the game's online bit is down mid-load.
+    if (link::in_session() && raw) replay_stage_move(c, s, raw);
+    const uint64_t gm = in_session() ? raw : 0;
     if (!gm) {
-        // Out of the session: a held script still gets its answer (the vote ended with the session), a held StageMove goes.
+        // Out of the session: a held script still gets its answer (the vote ended with the session), a held StageMove goes, and a
+        // departure byte this file set is cleared again (no trip ran, nothing else clears it).
         {
             Pending& p = pending();
             std::lock_guard<std::mutex> g(p.lock);
-            if (p.move) NXLOG_I(kTag, "Co-op travel: the held StageMove to area %u is dropped: out of the session", p.move_args[0]);
+            if (p.move && !link::in_session()) {
+                NXLOG_I(kTag, "Co-op travel: the held StageMove to area %u is dropped: out of the session", p.move_args[0]);
+                p.move = false;
+            }
             if (p.press && !s.script.on) s.script = Script{true, p.press_stage, qpc::seconds(), qpc::seconds()};
             p.press = false;
-            p.move = false;
             p.refused = 0;
         }
         if (s.script.on) answer_script(c, s, false, "the session ended");
+        if (raw && ((s.leave.on && s.leave.kind != Kind::Gate) || s.pending_byte) && !s.changing) {
+            NXLOG_I(kTag, "Co-op travel: out of the session during the departure to stage %u: the departure-pending byte is cleared",
+                    s.leave.on ? s.leave.stage : s.departing_stage);
+            set_departing(c, raw, false);
+        }
         const bool replaying = s.replaying;
         s = State{};
         s.replaying = replaying;
@@ -853,7 +888,6 @@ void tick(::Ctx* c) {
         return;
     }
     take_press(c, s, gm);
-    replay_stage_move(c, s, gm);
     const uint8_t voting = vote::running_stage();
     g_voting.store(voting ? voting : s.script.on ? s.script.stage : 0, std::memory_order_release);
     if (s.script.on && qpc::seconds() - s.script.warned >= kScriptWarn) {
@@ -883,6 +917,8 @@ void reset() {
     p.refused = 0;
     g_group.store(false);
     g_voting.store(0);
+    g_member.store(false);
+    g_replaying.store(false);
 }
 
 }  // namespace nxrt::games::pkp::coop::travel

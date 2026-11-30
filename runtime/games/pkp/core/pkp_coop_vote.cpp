@@ -174,7 +174,7 @@ void deliver(::Ctx* c, const Decision& d) {
     NXLOG_I(kTag, "Co-op vote: %u %s for stage %u (presser n%d, %s)%s%s", d.id, d.passed ? "passed" : "called off", d.stage, d.presser,
             source_name(d.source), d.passed ? "" : ": ", d.passed ? "" : why_name(d.why));
     Mine& m = st().mine;
-    if (m.on && (m.id == d.id || d.id == 0)) m = Mine{};
+    if (m.on && m.id == d.id) m = Mine{};
     notices::post(kNotice, "", 0.0);
     show_result(d);
     travel::on_vote_decided(c, d);
