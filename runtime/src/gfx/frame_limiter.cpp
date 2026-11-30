@@ -438,6 +438,7 @@ std::vector<int> phone_frame_limits(const std::vector<float>& rates, bool arr, i
 }
 
 // The test vectors of the app's SettingsModel.selfCheck, kept identical so the two lists cannot drift
+#if defined(__cpp_lib_constexpr_vector)
 static_assert(even_frame_limits({60.f}) == std::vector<int>{20, 30, 60});
 static_assert(even_frame_limits({59.94f}) == std::vector<int>{20, 30, 60});
 static_assert(even_frame_limits({60.f, 90.f}) == std::vector<int>{20, 30, 45, 60, 90});
@@ -454,5 +455,6 @@ static_assert(refresh_rate_for(24, {10.f, 24.000002f, 30.000002f, 48.000004f, 60
               refresh_rate_for(40, {10.f, 24.000002f, 30.000002f, 48.000004f, 60.000004f, 80.f, 96.00001f, 120.00001f}) == 80.f);
 static_assert(refresh_rate_for(45, {60.f, 90.f}) == 90.f && refresh_rate_for(30, {60.f, 90.f}) == 60.f && refresh_rate_for(24, {60.f, 120.f}) == 120.f &&
               refresh_rate_for(0, {60.f, 90.f}) == 90.f && refresh_rate_for(30, {60.f, 120.f}, true) == 120.f);
+#endif
 
 }  // namespace nxrt
