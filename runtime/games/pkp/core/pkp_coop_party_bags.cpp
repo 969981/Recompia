@@ -183,6 +183,13 @@ void bags_tick() {
     if (s.dirty && link::member_count() && qpc::seconds() - s.sent_at >= kSendEvery) send(s);
 }
 
+// A member's pull (parts::full_send) heals a lost PartyBags (census B-W19): the table goes again at the next look, within kSendEvery.
+void bags_send_whole() {
+    if (link::is_authority()) st().dirty = true;
+}
+
+bool bags_whole_due() { return st().dirty && link::is_authority() && link::member_count(); }
+
 void bags_reset() { st() = State{}; }
 
 }  // namespace nxrt::games::pkp::coop::party

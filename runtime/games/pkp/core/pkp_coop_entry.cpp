@@ -19,8 +19,8 @@
 // session opens one too (its join trip files nothing here) that its first entry closes. Inside it the channel keeps every held
 // route's message (pkp_coop_link.cpp) and the held ticks (the parts that share state, pkp_coop.cpp game_frame) do not run. At the
 // entry the window closes, the kept messages run in arrival order, and a member sends EntryPull. The authority asks every part for
-// its whole state (link::full_send; inside its own window it does so at its own entry) and answers EntryDone once all of it has gone
-// out (link::whole_due() empty, one tick more), or with a warning after kAnswerMax seconds outside its window; a re-pull of the
+// its whole state (parts::full_send; inside its own window it does so at its own entry) and answers EntryDone once all of it has gone
+// out (parts::whole_due() empty, one tick more), or with a warning after kAnswerMax seconds outside its window; a re-pull of the
 // same epoch meanwhile asks nothing again. So EntryDone is sent after the whole state. A member without an answer pulls again after
 // kPullAgain seconds.
 // A window never stays open for good: it closes with a warning after kWindowMax seconds, and a join window once the area has been
@@ -35,6 +35,7 @@
 // pump steps them later through the game's own step, which arms itself, and a member's steps run outside the hook and arm nothing),
 // so the re-arm runs only if a later writer takes quest states at the entry.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_parts.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -115,10 +116,10 @@ bool answer(int node, uint32_t epoch) {
     for (Answer& a : s.answering)
         if (a.node == node) {
             if (a.epoch == epoch) return false;
-            a = Answer{node, epoch, link::full_send(node), 0, false};
+            a = Answer{node, epoch, parts::full_send(node), 0, false};
             return true;
         }
-    s.answering.push_back(Answer{node, epoch, link::full_send(node), 0, false});
+    s.answering.push_back(Answer{node, epoch, parts::full_send(node), 0, false});
     return true;
 }
 
@@ -143,7 +144,7 @@ void finish_answers(double dt) {
     State& s = st();
     if (s.answering.empty()) return;
     if (s.open) return;   // the held parts do not run: the clock stops
-    const std::string due = link::whole_due();
+    const std::string due = parts::whole_due();
     for (size_t i = 0; i < s.answering.size();) {
         Answer& a = s.answering[i];
         a.waited += dt;

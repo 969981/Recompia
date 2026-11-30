@@ -14,6 +14,7 @@
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_journal.h"
@@ -236,66 +237,21 @@ void deliver(const Route& route, const ch::Message& m) {
 void on_member(const ch::MemberEvent& e) {
     // Our own leave may be drained once the channel has no node for us any more.
     const bool self = e.node == ch::self() || ch::self() == ch::kNoNode;
-    talk::on_member(st().ctx, e.node, e.joined, e.authority, self);
-    gimmicks::on_member(e.node, e.joined, self);
-    savecopy::on_member(e.node, e.joined, self);
-    drop::on_member(e.node, e.joined, self);
-    scenes::on_member(e.node, e.joined, self);
-    stage::on_member(e.node, e.joined, self);
+    // Every part's member hook, then (our own join or leave) every part's session hook: one table (pkp_coop_parts.cpp). The shared
+    // state is not pushed at a join: the member pulls it after its own area entry (parts::full_send, pkp_coop_entry.cpp).
+    parts::on_member(parts::Member{st().ctx, e.node, e.joined, e.authority, self});
     if (self) {
         if (!e.joined) {   // what this process held for its trip window belongs to the session it left
             st().held.clear();
             st().held_dropped = 0;
         }
-        lease::on_session_change(e.joined);   // no claim outlives its session
-        vote::on_session_change(e.joined);    // nor a vote: a held script gets its answer next tick
-        refuse::on_session_change(e.joined);
-        entry::on_session_change(e.joined, e.authority);
-        intents::on_session_change(e.joined);
-        story::on_session_change();
-        steps::on_session_change();
-        memberhold::on_session_change(e.joined);
-        quests::on_session_change();
-        notice::on_session_change();
-        requests::on_session_change();
-        recipes::on_session_change();
-        events::on_session_change();
-        discovery::on_session_change();
-        unlocks::on_session_change();
-        tutorials::on_session_change();
-        hints::on_session_change();
-        purchases::on_session_change();
-        stock::on_session_change();
-        shoprows::on_session_change();
-        money::on_session_change();
-        digest::on_session_change();
-        fields::on_session_change();
-        records::on_session_change();
-        abilities::on_session_change();
-        storyflags::on_session_change();
-        group::on_session_change(e.joined, e.authority);
-        skits::on_session_change();
-        builddone::on_session_change();
-        repairs::on_session_change();
+        parts::on_session_change(e.joined, e.authority);   // the claims end first: no claim outlives its session
         NXLOG_I(kTag, "Co-op: %s the session's channel as node %d%s", e.joined ? "in" : "out of", e.node, e.authority ? " (the authority)" : "");
         if (e.joined && e.authority != (role() == CoopRole::Host))
             NXLOG_W(kTag, "Co-op: this process is %s of the session, but its launch role is %s", e.authority ? "the authority" : "a member",
                     role() == CoopRole::Host ? "host" : "visit");
         return;
     }
-    lease::on_member(e.node, e.joined);   // a node that left: every claim it owns is given up at once
-    // The shared state is not pushed at a join: the member pulls it after its own area entry (full_send, pkp_coop_entry.cpp).
-    if (e.joined) {
-        notice::on_member_joined();
-        bags::on_member_joined(e.node);
-    } else {
-        entry::on_member_left(e.node);   // a pull it left behind is not answered
-    }
-    polls::on_member(e.node, e.joined);   // the member records; a leaver is out of an open game poll (kinds 2..5)
-    intents::on_member_change(e.node, e.joined);
-    sceneroute::on_member_change(st().ctx, e.node, e.joined);
-    party::on_member_change(e.node, e.joined);
-    follow::on_member_change(e.node, e.joined);
     NXLOG_I(kTag, "Co-op: node %d %s the session%s", e.node, e.joined ? "joined" : "left", e.authority ? " (the authority)" : "");
 }
 
@@ -440,43 +396,6 @@ size_t replay_held(::Ctx* c) {
 }
 
 size_t held_count() { return st().held.size(); }
-
-namespace {
-
-// The parts that keep shared state: each sends its whole state at its next look, to every member, and says while that is owed.
-struct WholePart {
-    const char* name;
-    void (*send)();
-    bool (*due)();
-};
-constexpr WholePart kWholeParts[] = {
-    {"story", &story::send_whole, &story::whole_due},          {"requests", &requests::send_whole, &requests::whole_due},
-    {"recipes", &recipes::send_whole, &recipes::whole_due},    {"events", &events::send_whole, &events::whole_due},
-    {"discovery", &discovery::send_whole, &discovery::whole_due}, {"unlocks", &unlocks::send_whole, &unlocks::whole_due},
-    {"tutorials", &tutorials::send_whole, &tutorials::whole_due}, {"hints", &hints::send_whole, &hints::whole_due},
-    {"money", &money::send_whole, &money::whole_due},          {"stock", &stock::send_whole, &stock::whole_due},
-    {"shoprows", &shoprows::send_whole, &shoprows::whole_due}, {"records", &records::send_whole, &records::whole_due},
-    {"group", &group::send_whole, &group::whole_due},
-    {"skits", &skits::send_whole, &skits::whole_due},
-};
-
-}  // namespace
-
-int full_send(int node) {
-    for (const WholePart& part : kWholeParts) part.send();
-    friendship::send_whole(node);   // at once, to node alone
-    return static_cast<int>(sizeof kWholeParts / sizeof kWholeParts[0]) + 1;
-}
-
-std::string whole_due() {
-    std::string names;
-    for (const WholePart& part : kWholeParts)
-        if (part.due()) {
-            if (!names.empty()) names += ' ';
-            names += part.name;
-        }
-    return names;
-}
 
 void to_members(wire::Type type, const std::vector<uint8_t>& payload) {
     if (!in_session()) return;
