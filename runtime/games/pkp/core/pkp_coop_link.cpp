@@ -244,7 +244,7 @@ void on_member(const ch::MemberEvent& e) {
         lease::on_session_change(e.joined);   // no claim outlives its session
         refuse::on_session_change(e.joined);
         entry::on_session_change(e.joined, e.authority);
-        intents::on_session_change();
+        intents::on_session_change(e.joined);
         story::on_session_change();
         steps::on_session_change();
         memberhold::on_session_change(e.joined);
