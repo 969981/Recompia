@@ -227,6 +227,36 @@ void send_whole() { st().send_all = true; }
 
 bool whole_due() { return st().send_all; }
 
+// The digest's repair (pkp_coop_digest.cpp): the ids wait in the same queue TutorialKnown fills, set kSettle seconds later through
+// the game's own setter.
+size_t repair(const digest::Entries& theirs, int origin) {
+    State& s = st();
+    const uint64_t root = save_root();
+    if (!root || !shared_here()) return 0;
+    size_t queued = 0;
+    for (const digest::Entry& e : theirs) {
+        if (!valid(e.id) || !e.value || has(root, e.id) || s.pending.test(e.id)) continue;
+        s.pending.set(e.id);
+        s.origin[e.id] = static_cast<uint8_t>(origin);
+        s.at[e.id] = qpc::seconds();
+        ++queued;
+    }
+    return queued;
+}
+
 void reset() { st() = State{}; }
 
 }  // namespace nxrt::games::pkp::coop::tutorials
+
+// The digests' reader (pkp_coop_digest.cpp): the tips the save has shown (bit 0).
+namespace nxrt::games::pkp::coop::digest {
+
+bool tutorials(Entries& out) {
+    const uint64_t root = coop::tutorials::save_root();
+    if (!root) return false;
+    for (uint32_t id = 1; id <= coop::tutorials::kIdMax; ++id)
+        if (coop::tutorials::has(root, id)) out.push_back({id, 1});
+    return true;
+}
+
+}  // namespace nxrt::games::pkp::coop::digest

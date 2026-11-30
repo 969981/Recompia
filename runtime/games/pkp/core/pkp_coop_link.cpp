@@ -90,6 +90,7 @@ constexpr Route kRoutes[] = {
     {wire::Type::StateAsk, Path::ToAuthority, true, &digest::on_ask_message},
     {wire::Type::StateFull, Path::FromAuthority, true, &digest::on_full_message},
     {wire::Type::StateReport, Path::ToAuthority, true, &digest::on_report_message},
+    {wire::Type::FieldDigest, Path::FromAuthority, true, &fields::on_digest_message},
     {wire::Type::BagRecord, Path::ToAuthority, false, &bags::on_record_message},
     {wire::Type::BagRestore, Path::FromAuthority, false, &bags::on_restore_message},
     // the story records (pkp_coop_records.cpp)
@@ -246,6 +247,7 @@ void on_member(const ch::MemberEvent& e) {
         shoprows::on_session_change();
         money::on_session_change();
         digest::on_session_change();
+        fields::on_session_change();
         records::on_session_change();
         levels::on_session_change();
         storyflags::on_session_change();

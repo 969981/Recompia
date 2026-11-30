@@ -291,8 +291,10 @@ void apply_bits(::Ctx* c, uint64_t root) {
         if (want & kHabitatShown) guest::call(c, base() + kHabitatSeen, hab);
         if (want & kHabitatFound) {
             guest::call(c, base() + kHabitatFind, hab);
-            if (s.line_origin < 0) s.line_origin = s.hab_origin[hab];
-            ++s.hab_lines;
+            if (s.hab_origin[hab] != link::self()) {   // the digest's keep after a load is this player's own: no player line
+                if (s.line_origin < 0) s.line_origin = s.hab_origin[hab];
+                ++s.hab_lines;
+            }
         }
         s.hab_seen[hab] |= hab_bits(root, hab);
         ++done;
@@ -320,7 +322,8 @@ void apply_bits(::Ctx* c, uint64_t root) {
             if (!s.dex_refused.test(no)) NXLOG_W(kTag, "Co-op discovery: Pokedex no. %u: the game set 0x%x of 0x%x here", no, now_bits & want, want);
             s.dex_refused.set(no);
         }
-        if (fresh && (now_bits & kDexMet)) {
+        if (fresh && (now_bits & kDexMet) && s.dex_origin[no] != link::self()) {
+
             if (s.line_origin < 0) s.line_origin = s.dex_origin[no];
             ++s.dex_lines;
         }
@@ -440,6 +443,38 @@ void on_session_change() {
 void send_whole() { st().send_all = true; }
 
 bool whole_due() { return st().send_all; }
+
+// The digest's repairs (pkp_coop_digest.cpp): the entries go to the same wants DexKnown / HabitatKnown fill, set kSettle seconds later
+// through the game's own setters.
+size_t repair_dex(const digest::Entries& theirs, int origin) {
+    State& s = st();
+    const uint64_t root = save_root();
+    if (!root || !shared_here()) return 0;
+    size_t queued = 0;
+    for (const digest::Entry& e : theirs) {
+        if (e.id < 1 || e.id > kDexMax) continue;
+        const uint8_t before = s.dex_want[e.id];
+        want_bits(s.dex_want, s.dex_at, s.dex_origin, e.id, static_cast<uint8_t>(e.value & kDexBits), dex_bits(root, e.id),
+                  static_cast<uint8_t>(origin));
+        queued += s.dex_want[e.id] != before;
+    }
+    return queued;
+}
+
+size_t repair_habitats(const digest::Entries& theirs, int origin) {
+    State& s = st();
+    const uint64_t root = save_root();
+    if (!root || !shared_here()) return 0;
+    size_t queued = 0;
+    for (const digest::Entry& e : theirs) {
+        if (e.id < 1 || e.id > kHabitatMax) continue;
+        const uint8_t before = s.hab_want[e.id];
+        want_bits(s.hab_want, s.hab_at, s.hab_origin, e.id, static_cast<uint8_t>(e.value & kHabitatBits), hab_bits(root, e.id),
+                  static_cast<uint8_t>(origin));
+        queued += s.hab_want[e.id] != before;
+    }
+    return queued;
+}
 
 void reset() { st() = State{}; }
 

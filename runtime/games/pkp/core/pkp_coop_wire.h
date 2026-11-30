@@ -49,10 +49,14 @@
 //               member reads it as "the host has done it" (each member claims its own at the PC)
 //   StateDigest +2 u8 count n, then n times: u8 domain, u32 hash of the domain's entries, u16 how many entries are set
 //               (the authority's shared state, every kDigestEvery seconds; pkp_coop_digest.cpp: a member compares its own)
-//   StateAsk    +2 u8 domain                               (a member whose digest differed twice asks for the authority's entries)
-//   StateFull   +2 u8 domain, +3 u16 count n, then n times: u32 entry id, u32 its value   (the authority's set entries)
-//   StateReport +2 u8 domain, +3 u16 differing n, +5 u16 count m (m <= n), then m times: u32 entry id, u32 the authority's value,
-//               u32 the member's value                     (a member's differences, so the host's log shows them too)
+//   StateAsk    +2 u8 domain                               (a member whose digest differed asks for the authority's entries)
+//   StateFull   +2 u8 domain, +3 u16 count n, then n times: u32 entry id, u32 its value   (the authority's set entries; of a union
+//               or host domain the member takes the bits it lacks)
+//   StateReport +2 u8 domain, +3 u16 count n (<= 4096), then n times: u32 entry id, u32 the authority's value, u32 the member's
+//               value   (a member's differences: the host's log shows them, and of a union domain the authority takes the bits only
+//               the member has)
+//   FieldDigest +2 u16 first row, +4 u16 count n, then n times: u32 the authority's hash of that row of pkp_coop_schema.inc (0: not
+//               read)   (pkp_coop_fields.cpp: every row once a minute and after each EntryDone; a member compares, logs only)
 //   BagRecord   +2 u8[16] the member key the bag belongs to, +18 u64 its record's sequence (0: this process has no record), +26
 //               u8[16] the player's user id as the game keeps it (its row in the host's member table), +42 kBagRecordSlots x 16
 //               bytes, the bag's slots (pkp_coop_bags.cpp; each slot's first 8 bytes are 0, its last 8 the game's payload)
@@ -164,7 +168,8 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 4;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone
+constexpr uint8_t kVersion = 5;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+                                  // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -201,7 +206,7 @@ enum class Type : uint32_t {
     AbilityCleared = 25,
     AreaMusic = 26,
     ChallengesClaimed = 27,
-    StateDigest = 28,   // the shared-state digests (pkp_coop_digest.cpp), logging only
+    StateDigest = 28,   // the shared-state digests, audit and repair (pkp_coop_digest.cpp)
     StateAsk = 29,
     StateFull = 30,
     StateReport = 31,
@@ -263,6 +268,8 @@ enum class Type : uint32_t {
     // ---- the area entry (pkp_coop_entry.cpp) ----
     EntryPull = 74,
     EntryDone = 75,
+    // ---- the field audit (pkp_coop_fields.cpp) ----
+    FieldDigest = 76,
 };
 
 // Builds one payload: the header, then the fields in order.

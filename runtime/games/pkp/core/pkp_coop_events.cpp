@@ -361,6 +361,21 @@ void send_whole() { st().send_all = true; }
 
 bool whole_due() { return st().send_all; }
 
+// The digest's repair (pkp_coop_digest.cpp): the scenes wait in the same queue EventHistory fills, marked played at a safe moment.
+size_t repair_scenes(const digest::Entries& theirs, int origin) {
+    State& s = st();
+    const uint64_t root = save_root();
+    if (!root || !shared_here()) return 0;
+    size_t queued = 0;
+    for (const digest::Entry& e : theirs) {
+        if (e.id < 1 || e.id > kSceneMax || !e.value || played(root, e.id) || s.played_want.test(e.id)) continue;
+        s.played_want.set(e.id);
+        s.played_origin[e.id] = static_cast<uint8_t>(origin);
+        ++queued;
+    }
+    return queued;
+}
+
 void reset() { st() = State{}; }
 
 }  // namespace nxrt::games::pkp::coop::events
