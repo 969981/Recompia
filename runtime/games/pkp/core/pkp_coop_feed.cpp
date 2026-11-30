@@ -19,7 +19,7 @@
 //   0x1355ec (entry hook), on a member in the session (quests::member_rules()): when the game's own tests other than the visitor bit
 //   pass (0x286de4 called, the stage compared, 0x27d848 called), the event (this stage, the data id) becomes an intent for the
 //   authority (pkp_coop_intents.cpp: sent once this player's talk has ended, so a scene the record queues on the authority is not
-//   refused for the creature; it waits for its area and a safe moment there and is retired by its rules). The game's own code runs on
+//   refused for the creature; it waits for its area and for the authority's scheduler to take a notice, and is retired by its rules). The game's own code runs on
 //   and returns at its visitor test, as before. On the authority the game's own 0x1355ec runs with its copy of that character:
 //   0x28cc60(player manager, data id), the first live resident of that data id
 //   outside the special idx range (the same rule 0x286de4 applies), and its u16 actor id at actor +0x27fe (0x597820 passes that

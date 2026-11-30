@@ -26,7 +26,13 @@
 //   DexKnown    +2 u16 count n, then n times: u16 Pokédex number (1..999), u8 its entry's bits on the origin (0..0xf)
 //   DexScene    +2 u32 actor id, +6 u16 creature id (1..0x3ff), +8 u16 its Pokédex number   (the origin's "registered" scene)
 //   HabitatKnown +2 u16 count n, then n times: u16 habitat id (1..500), u8 its bits on the origin (bit 0 found, bit 1 scene shown)
-//   HabitatScene +2 u16 habitat id (1..500), +4 u16 placed habitat (0..0x3ff), +6 u8 flag (0..1)   (the origin's "new habitat" scene)
+//   HabitatScene +2 u16 habitat id (1..500), +4 u16 placed habitat (0..0x3ff), +6 u8 flag (0..1), +7 u8 the finder's stage,
+//                +8 u8 the finder's node   (the authority to every member: a "new habitat" scene that played on its finder, the
+//                authority's own or a member's HabitatFind; the finder skips it, a member plays it only in the same stage and when
+//                its own placed-habitat table names that habitat at that index)
+//   HabitatFind  +2 u16 habitat id (1..500), +4 u16 placed habitat (0..0x3ff), +6 u8 flag (0..1), +7 u8 the finder's stage
+//                (a member to the authority: its "new habitat" scene, played on that member; the authority plays none of it and
+//                passes it on as HabitatScene)
 //   EventHistory +2 u16 n, n bytes: the origin's played-scene bits (byte i bit j = scene id i * 8 + j, ids 1..2998), then u16 m,
 //                m bytes: its conversation rows (row 0..m-1, bit 0 kept)   (whole, when either grew; a receiver takes the union)
 //   StoryLines   +2 u8 count n, then n times: u8 story line (1..0xfe), u8 the line's id, s16 its step, u16 its condition bits
@@ -173,10 +179,11 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 8;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 9;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
-                                  // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10
+                                  // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
+                                  // 9: HabitatScene's layout (stage, finder), HabitatFind
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -275,6 +282,8 @@ enum class Type : uint32_t {
     IntentAck = 78,
     // ---- the group record (pkp_coop_group.cpp) ----
     GroupState = 79,
+    // ---- a member's discovery scene, played on its finder (pkp_coop_discovery.cpp) ----
+    HabitatFind = 80,
 };
 
 // Builds one payload: the header, then the fields in order.
