@@ -11,6 +11,8 @@
 // While this process is in its trip window (pkp_coop_entry.cpp: from its trip filing to its next stage play start) a message of a
 // held route is kept, not applied (nor, on the authority, passed on); the entry runs the kept ones in arrival order (replay_held).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
 
@@ -39,7 +41,7 @@ enum class Path : uint8_t {
 // Every message type, how it travels, whether it waits out the trip window, and the part that applies it, in one place.
 // hold: while this process is in its trip window (pkp_coop_entry.cpp) the message is kept and run after the area entry, in arrival
 // order. false only for the control messages that must flow during a load, whose handlers write no shared save memory: the talk
-// lock, names, the travel poll, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
+// lock and the claims' beats, names, the travel poll, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
 // by the bags part's own tick) and stage mode (its own load handling: an ask is answered only outside an area load, a table is
 // taken only while the mode asks).
 struct Route {
@@ -134,6 +136,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::SceneRoute, Path::FromAuthority, true, &sceneroute::on_route_message},
     {wire::Type::SceneRouteEnd, Path::ToAuthority, true, &sceneroute::on_end_message},
     {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
+    // the claims' beats: not held, so a member's beats reach the authority through either side's load
+    {wire::Type::ClaimBeat, Path::ToAuthority, false, &lease::on_beat_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped
@@ -235,6 +239,8 @@ void on_member(const ch::MemberEvent& e) {
             st().held.clear();
             st().held_dropped = 0;
         }
+        lease::on_session_change(e.joined);   // no claim outlives its session
+        refuse::on_session_change(e.joined);
         entry::on_session_change(e.joined, e.authority);
         intents::on_session_change();
         story::on_session_change();
@@ -268,6 +274,7 @@ void on_member(const ch::MemberEvent& e) {
                     role() == CoopRole::Host ? "host" : "visit");
         return;
     }
+    lease::on_member(e.node, e.joined);   // a node that left: every claim it owns is given up at once
     // The shared state is not pushed at a join: the member pulls it after its own area entry (full_send, pkp_coop_entry.cpp).
     if (e.joined) {
         notice::on_member_joined();
