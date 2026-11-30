@@ -13,6 +13,7 @@
 - Co-op: a teammate's discovery and habitat scenes play on their own screen; the host only takes the data, so the host is no longer held in a teammate's scene, and story steps a teammate causes no longer wait for the host to be able to walk
 - Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
 - Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
+- Co-op: only the host steps the story; teammates no longer run story records or quest steps of their own, they follow the host's quest states, so a teammate's copy can no longer run a step twice or step ahead of the group
 
 ### Fixed
 - Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it instead

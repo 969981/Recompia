@@ -240,6 +240,8 @@ void on_member(const ch::MemberEvent& e) {
         entry::on_session_change(e.joined, e.authority);
         intents::on_session_change();
         story::on_session_change();
+        steps::on_session_change();
+        memberhold::on_session_change(e.joined);
         quests::on_session_change();
         notice::on_session_change();
         requests::on_session_change();

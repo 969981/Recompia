@@ -128,16 +128,6 @@ bool any_player(Fn&& fn) {
 
 }  // namespace
 
-bool teammate_here() {
-    uint64_t chars[kPlayerCharacters];
-    const uint64_t own = local_player();
-    if (!own) return false;
-    const size_t n = player_characters(chars);
-    for (size_t i = 0; i < n; ++i)
-        if (chars[i] != own) return true;
-    return false;
-}
-
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]) {
     for (int a = 0; a < 3; ++a) {
         const int16_t lo = box[a], hi = box[a + 3];

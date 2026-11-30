@@ -31,9 +31,9 @@
 // group record later) can move a quest into or out of state 3 after that arm. So the quest states are marked when this hook starts
 // and compared after the tail; on the authority a change re-arms (0x11a2c0 again, idempotent) and cancels what left state 3
 // (0x11c3a0), before the hook returns, so before 0xb4240's own 0xb4b60, the first contents notice 0x1353a0 and tick 0xb50a0.
-// Nothing the entry applies today writes a quest state inside the hook (held story messages only raise the catch-up's targets; the
-// pump steps them later through the game's own step, which arms itself), so the re-arm runs once the group record (slice 3) writes
-// the quest states at the entry.
+// Nothing the entry applies today writes a quest state inside the hook (held story messages only raise the targets; the authority's
+// pump steps them later through the game's own step, which arms itself, and a member's steps run outside the hook and arm nothing),
+// so the re-arm runs only if a later writer takes quest states at the entry.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"

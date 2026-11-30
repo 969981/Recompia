@@ -147,8 +147,8 @@
 //   EntryDone   +2 u32 the pull's epoch, +6 u8 the authority's stage, +7 u16 how many parts sent their whole state   (once they
 //               all have, or after 20 s with some still due)
 //   ---- a member's intents (pkp_coop_intents.cpp) ----
-//   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..7), +7 u8 the origin's stage, +8 u32 a, +12 u32 b,
-//               +16 u8 flags (bit 0: a record on the origin took the notice)   (a member, in order; again every 10 s until an
+//   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..7), +7 u8 the origin's stage, +8 u32 a, +12 u32 b
+//               (a member, in order; again every 10 s until an
 //               IntentAck; the authority answers a sequence it has seen again and never applies it twice). a and b by kind:
 //               1 talked to: a the creature's data id (1..0x3ff), b 0; 2 event ended: a the ended value, b the notifier (0 scene
 //               1..0xbb7, 1 id 1..0x3e7, 2 n 1..5); 3 object used: a the object kind (1..0xfff), b bits 0..8 the use category
@@ -190,7 +190,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 12;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 13;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -198,7 +198,9 @@ constexpr uint8_t kVersion = 12;   // 2: StoryStates replaced 1's quest flag set
                                   // 10: GroupState fields 7..10 replaced Ability, AbilityCleared, AreaLevels and StoryDigest's
                                   // ability bits, StoryLines goes to the authority alone, AbilitySet;
                                   // 11: SceneRoute, SceneRouteEnd, SceneElsewhere;
-                                  // 12: ScenePolled
+                                  // 12: ScenePolled;
+                                  // 13: members step no quest and run no content record (StoryStates and StoryDigest take a
+                                  // member's quests to the authority's states directly), Intent lost its flags byte
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
