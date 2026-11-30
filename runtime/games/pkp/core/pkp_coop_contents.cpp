@@ -175,7 +175,7 @@ uint32_t most_tries(Ask how) {
     return kNoLimit;
 }
 
-enum Branch : uint8_t { kWaits = 1, kNotBusy = 2, kEnded = 4, kLastResort = 8 };
+enum Branch : uint8_t { kWaits = 1, kNotBusy = 2, kEnded = 4, kLastResort = 8, kAborts = 16 };
 
 struct State {
     std::vector<Pending> pending;
@@ -255,15 +255,21 @@ uint64_t actor_of(::Ctx* c, uint64_t id) {
 }
 
 // The runner's characters this process does not hold. Other: the refusal has another cause (an actor id it tests, kinds 1..4 as
-// 0x476100 skips the others, not in the world; a player held elsewhere; 4 or more requests). Busy: another member is in a talk or
-// a scene with one of them. Idle otherwise. *held = the busy one, else the first held id (0: none).
+// 0x476100 skips the others, not in the world; a player held elsewhere; 4 or more requests), *why says which and *held is that
+// character (0: none). Busy: another member is in a talk or a scene with one of them. Idle otherwise. *held = the busy one, else
+// the first held id (0: none).
 enum class Held { Idle, Busy, Other };
-Held characters(::Ctx* c, uint64_t runner, uint64_t* held) {
+Held characters(::Ctx* c, uint64_t runner, uint64_t* held, const char** why = nullptr) {
+    const char* unused = nullptr;
+    const char*& cause = why ? *why : unused;
     *held = 0;
+    cause = "4 or more requests on the runner";
     if (!guest::ok(runner + kRunRequests, 4) || guest::rd<uint32_t>(runner + kRunRequests) >= 4) return Held::Other;
     const uint64_t list = guest::rd<uint64_t>(runner + kRunActors);
     const uint64_t count = guest::rd<uint64_t>(runner + kRunActorCount);
+    cause = "its character list is not readable";
     if (count > 64 || (count && !guest::ok(list, count * 2))) return Held::Other;
+    cause = nullptr;
     bool busy = false;
     for (uint64_t i = 0; i < count; ++i) {
         const uint64_t id = list + i * 2;
@@ -271,9 +277,17 @@ Held characters(::Ctx* c, uint64_t runner, uint64_t* held) {
         const uint32_t kind = v >> 12;
         if ((v & 0x800) || kind < 1 || kind > 4) continue;
         const uint64_t actor = actor_of(c, id);
-        if (!actor) return Held::Other;
+        if (!actor) {
+            *held = id;
+            cause = "the character is not in this world";
+            return Held::Other;
+        }
         if (guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(actor) + kIsMine), actor) & 1) continue;
-        if (kind == 1) return Held::Other;
+        if (kind == 1) {
+            *held = id;
+            cause = "the character is a player held by another process";
+            return Held::Other;
+        }
         const uint32_t key = talk::character_key(c, id);
         if (!busy && (talk::held_elsewhere(key) || scenes::held_elsewhere(key))) {
             busy = true;
@@ -299,10 +313,24 @@ void log_branch(::Ctx* c, Pending& p, Branch b, uint64_t id) {
             p.event, p.tries, qpc::seconds() - p.at, id ? guest::rd<uint16_t>(id) : 0, owner, what);
 }
 
+// A start that aborts and is not taken (the game's abort stands): once per scene, the character, its holder and why.
+void log_abort(::Ctx* c, Pending& p, uint64_t id, const char* why) {
+    if (p.logged & kAborts) return;
+    p.logged |= kAborts;
+    const uint64_t actor = id ? actor_of(c, id) : 0;
+    const uint32_t owner =
+        actor ? static_cast<uint32_t>(guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(actor) + kOwnerOf), actor)) & 0xff : 0xff;
+    const uint32_t chara = id && guest::ok(id, 2) ? guest::rd<uint16_t>(id) : 0;
+    NXLOG_I(kTag, "Co-op contents: scene %u (event %u), start %u aborts: character 0x%04x (holder %u, 0xff none or not in the "
+            "world): %s; not taken (logged once per scene)", p.scene, p.event, p.tries, chara, owner, why ? why : "?");
+}
+
 // This retry's start takes the characters another player holds (the header's three branches).
 bool take_now(::Ctx* c, Pending& p, uint64_t runner) {
     uint64_t id = 0;
-    const Held h = characters(c, runner, &id);
+    const char* why = nullptr;
+    const Held h = characters(c, runner, &id, &why);
+    if (h == Held::Other) log_abort(c, p, id, why);
     if (h == Held::Other || !id) return false;   // the game's abort stands (or nothing is held)
     const double now = qpc::seconds();
     if (h == Held::Busy) {
@@ -643,7 +671,11 @@ int on_scene_start(::Ctx* c) {
     if (!p || !guest::ok(id, 2)) return 0;
     const uint32_t kind = guest::rd<uint16_t>(id) >> 12;
     if (kind < 2 || kind > 4) return 0;   // a player is never taken
-    if (!actor_of(c, id) || !take_now(c, *p, c->x[19])) return 0;   // not in the world: the game's abort
+    if (!actor_of(c, id)) {   // not in the world: the game's abort
+        log_abort(c, *p, id, "the character is not in this world (its IsMine answer is 0)");
+        return 0;
+    }
+    if (!take_now(c, *p, c->x[19])) return 0;
     c->x[0] = 1;
     return 0;
 }
