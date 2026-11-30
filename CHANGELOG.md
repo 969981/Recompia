@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 (build X: Xerus)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
+
+### Highlights
+- Co-op story rebuilt: the host is the one source of the story for the whole group, so the dex, habitats, missions, abilities and story steps are the same for every player
+- What a teammate does is kept until the host's world has made it happen, instead of being lost
+- A teammate's discovery scenes and the story scenes they start play on their own screen
+- Fixed the temple request, the area gate's "more for you to do", co-op travel, the Spectator Mode message and locked add-on content
+- Older co-op saves stuck in the story are repaired when the host loads them
 
 ### Changed
 - Co-op: nothing shared is applied while an area loads, and after every area move each teammate asks the host for the group's state
