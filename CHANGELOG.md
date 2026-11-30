@@ -7,6 +7,9 @@
 ### Fixed
 - Fixed co-op sessions getting stuck dropping and rejoining players every second after one player's connection hiccupped: "1 player is not here" kept showing although everyone was there, with stutter and players jumping around
 
+### Fixed
+- Split screen: each window keeps its own output device and volume from F1 > Audio across starts, instead of taking window 1's
+
 ## 0.20.0 (build X: Xerus)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
