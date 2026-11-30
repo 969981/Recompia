@@ -75,12 +75,16 @@ struct CoopLaunch {
 // rows, the trainer level and the story flags are the authority's record, kept outside save memory with sequence numbers, applied
 // on every process at each area load and carried in the group-state file with the save copy; a build without it would neither
 // send nor read GroupState, so a member would keep its own copies of them.
-// 18: the group record's fields 7..10 (wire version 9): the abilities, the story lines, the story's save flag and the area levels
+// 18: a member's discovery scene plays on the member, not on the authority's slot 0, and every receiver checks its own placed index (pkp_coop_discovery.cpp; wire version 9); intents post on the scheduler's own gate (pkp_coop_intents.cpp).
+// 19: where-a-player-is triggers (box, owner area, placed near, near a creature, quest condition 5) answer for every player on the
+// authority and a member defers to it when a teammate is present (pkp_coop_party_answers.cpp); a build without it would run
+// such a record on its own and the other build would run it again.
+// 20: the group record's fields 7..10 (wire version 10): the abilities, the story lines, the story's save flag and the area levels
 // are the authority's too, a member's talk writes of abilities and its own line steps are asked of the authority (AbilitySet,
 // StoryLines); a build without them would keep the old union of abilities and lines, so a step one player's process took back
 // would come back from another.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 18";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 20";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

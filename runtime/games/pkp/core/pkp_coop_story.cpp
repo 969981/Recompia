@@ -140,6 +140,11 @@ constexpr uint64_t kListAEntry = 8, kListATimer = 4;   // A's entry {u32 id (low
 constexpr uint32_t kListCap = 0x28;
 constexpr uint64_t kPrereqOf = 0x114e40, kUnlockFollowUps = 0x11c220;
 constexpr uint64_t kClearLists = 0x11933c, kListStage = 0x119640, kStoryBusy = 0x1186ec;
+// The stage start's contents arm 0x11a2c0(QL) (its only caller is 0xb2920's tail): for each quest of list B (state 3 here), the
+// quest's content (0x11a920) is armed fresh (0x11c4a0(SC, cid, 0)) unless a saved record slot or an active entry already holds it,
+// so it can be called again. The cancel 0x11c3a0(QL, id): the quest's content entry is cancelled (0x11ca60) and its talk records
+// cleared (0x3ad540); nothing happens for a content with no entry (RE-Q2d-Q4-Q11.md, Q2d).
+constexpr uint64_t kContentsArm = 0x11a2c0, kContentsCancel = 0x11c3a0;
 constexpr unsigned kPrereqs = 5;
 constexpr unsigned kPrereqDepth = 4;     // prerequisites of prerequisites looked through, at most
 constexpr double kRebuildGap = 60.0;     // the stage start's list rebuild, at most once per this many seconds
@@ -188,6 +193,8 @@ struct State {
     double stepping_since = 0.0;
     double digest_at = 0.0, story_line_at = -1e9;
     bool logged_state = false;
+    uint8_t entry_states[kQuestMax] = {};    // the quest states at the start of this area entry's hook (entry_mark)
+    bool entry_marked = false;
     struct WildPop {
         uint16_t habitat, creature;
         int16_t delay;
@@ -389,6 +396,44 @@ bool stage_listing_open(::Ctx* c) {
     return !(guest::call(c, guest::rd<uint64_t>(vt + kPmBusySlot), obj) & 1);
 }
 
+// The stage start's own list rebuild: 0x11933c clears the four lists, 0x119640(QL, this area) lists again (the caller checked its
+// gate, stage_listing_open). When it left all three lists empty that had something, the lists are put back as they were (returns
+// false).
+// 0x119640 starts every quest it puts in A with timer 0: a quest that was in A already keeps the timer it had (the catch-up runs on
+// the host too, so every started quest's wait would start over otherwise).
+bool rebuild_lists(::Ctx* c, uint64_t ql) {
+    uint8_t saved[kListsSize];
+    std::memcpy(saved, reinterpret_cast<const void*>(ql), sizeof saved);
+    const uint32_t before = list_counts(ql);
+    guest::call(c, base() + kClearLists, ql);
+    guest::call(c, base() + kListStage, ql, area_stage());
+    if (before && !list_counts(ql)) {
+        std::memcpy(reinterpret_cast<void*>(ql), saved, sizeof saved);
+        return false;
+    }
+    uint32_t old_a = 0;
+    std::memcpy(&old_a, saved + kListA, sizeof old_a);
+    old_a = std::min(old_a, kListCap);
+    const uint32_t new_a = std::min(guest::rd<uint32_t>(ql + kListA), kListCap);
+    unsigned kept = 0;
+    for (uint32_t k = 0; k < new_a; ++k) {
+        const uint64_t entry = ql + kListAEntries + k * kListAEntry;
+        const uint16_t quest = static_cast<uint16_t>(guest::rd<uint32_t>(entry));
+        for (uint32_t j = 0; j < old_a; ++j) {
+            uint32_t old_id = 0;
+            float timer = 0.0f;
+            std::memcpy(&old_id, saved + kListAEntries + j * kListAEntry, sizeof old_id);
+            if (static_cast<uint16_t>(old_id) != quest) continue;
+            std::memcpy(&timer, saved + kListAEntries + j * kListAEntry + kListATimer, sizeof timer);
+            guest::wr<float>(entry + kListATimer, timer);
+            ++kept;
+            break;
+        }
+    }
+    if (kept) NXLOG_I(kTag, "Co-op story: %u started quests kept their timers through the rebuild", kept);
+    return true;
+}
+
 // A stalled quest whose stage is this area's and whose prerequisites are all closed, but which is in no list: put in the list as the
 // game does (0x11c220 for each closed prerequisite; the stage start's rebuild when that does not do it). Only when the pump could
 // run now. True when it is listed afterwards.
@@ -413,39 +458,11 @@ bool list_quest(::Ctx* c, uint64_t words, uint64_t ql, uint32_t i, uint8_t state
     if (now - s.rebuilt_at < kRebuildGap || s.rebuilt_for[i] == state || !stage_listing_open(c)) return false;
     s.rebuilt_at = now;
     s.rebuilt_for[i] = state;
-    uint8_t saved[kListsSize];
-    std::memcpy(saved, reinterpret_cast<const void*>(ql), sizeof saved);
-    const uint32_t before = list_counts(ql);
-    guest::call(c, base() + kClearLists, ql);
-    guest::call(c, base() + kListStage, ql, area_stage());
-    if (before && !list_counts(ql)) {   // 0x119640 listed nothing after all: the lists as they were
-        std::memcpy(reinterpret_cast<void*>(ql), saved, sizeof saved);
+    if (!rebuild_lists(c, ql)) {
         NXLOG_W(kTag, "Co-op story: the quest list rebuild for quest %u listed nothing; the lists were put back", id);
         return false;
     }
-    // 0x119640 starts every quest it puts in A with timer 0: a quest that was in A already keeps the timer it had (the catch-up runs
-    // on the host too, so every started quest's wait would start over otherwise).
-    uint32_t old_a = 0;
-    std::memcpy(&old_a, saved + kListA, sizeof old_a);
-    old_a = std::min(old_a, kListCap);
-    const uint32_t new_a = std::min(guest::rd<uint32_t>(ql + kListA), kListCap);
-    unsigned kept = 0;
-    for (uint32_t k = 0; k < new_a; ++k) {
-        const uint64_t entry = ql + kListAEntries + k * kListAEntry;
-        const uint16_t quest = static_cast<uint16_t>(guest::rd<uint32_t>(entry));
-        for (uint32_t j = 0; j < old_a; ++j) {
-            uint32_t old_id = 0;
-            float timer = 0.0f;
-            std::memcpy(&old_id, saved + kListAEntries + j * kListAEntry, sizeof old_id);
-            if (static_cast<uint16_t>(old_id) != quest) continue;
-            std::memcpy(&timer, saved + kListAEntries + j * kListAEntry + kListATimer, sizeof timer);
-            guest::wr<float>(entry + kListATimer, timer);
-            ++kept;
-            break;
-        }
-    }
     const bool ok = listed(ql, id, state);
-    if (kept) NXLOG_I(kTag, "Co-op story: %u started quests kept their timers through the rebuild", kept);
     NXLOG_W(kTag, "Co-op story: this area's quest lists rebuilt as at a stage start, for quest %u at state %u: %s", id, state,
             ok ? "listed now" : "still not listed");
     return ok;
@@ -860,6 +877,42 @@ bool world_started() {
     const uint64_t words = quest_words();
     const uint32_t i = kFirstTalk - 1;
     return st().target[i] >= kClosed || (words && state_at(words, i) >= kClosed);
+}
+
+void entry_mark() {
+    State& s = st();
+    const uint64_t words = quest_words();
+    s.entry_marked = words != 0;
+    if (!words) return;
+    for (uint32_t i = 0; i < kQuestMax; ++i) s.entry_states[i] = state_at(words, i);
+}
+
+Rearm entry_rearm(::Ctx* c) {
+    State& s = st();
+    Rearm out;
+    const uint64_t words = quest_words(), ql = quest_lists();
+    const uint64_t gm = guest::rd<uint64_t>(base() + layout::kGameState);
+    const uint64_t sc = guest::ok(gm + layout::kContentsScheduler, 8) ? guest::rd<uint64_t>(gm + layout::kContentsScheduler) : 0;
+    const bool marked = s.entry_marked;
+    s.entry_marked = false;
+    if (!marked || !words || !ql || !guest::ok(sc, 4)) return out;
+    out.active = guest::rd<uint32_t>(sc);
+    std::vector<uint32_t> left;   // left state 3 (kComplete): their content's entry is cancelled
+    for (uint32_t i = 0; i < kQuestMax; ++i) {
+        const uint8_t was = s.entry_states[i], now = state_at(words, i);
+        if (was == now) continue;
+        ++out.changed;
+        if (was == kComplete) left.push_back(i + 1);
+    }
+    if (!out.changed || !link::is_authority()) return out;
+    out.rebuilt = stage_listing_open(c) && rebuild_lists(c, ql);
+    guest::call(c, base() + kContentsArm, ql);
+    const uint32_t armed_to = guest::rd<uint32_t>(sc);   // read before the cancels, which can lower it
+    out.armed = armed_to > out.active ? armed_to - out.active : 0;
+    for (const uint32_t id : left) guest::call(c, base() + kContentsCancel, ql, id);
+    out.left = static_cast<uint32_t>(left.size());
+    out.active = guest::rd<uint32_t>(sc);
+    return out;
 }
 
 void reset() { st() = State{}; }

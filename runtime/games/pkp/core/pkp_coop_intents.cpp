@@ -17,10 +17,15 @@
 // trip window (between the trip filing 0xbcde0 and the stage play start 0xb4240 the save block is reset and reloaded: what is
 // applied there is undone). A sequence seen before (a resend) is answered again and never applied twice. The queue waits:
 //   - for its area: an intent made in another stage than the authority's waits until the authority is there;
-//   - for a safe moment (the creature kinds and the outcome): no talk of the authority's own, the player can walk
-//     (session::walk_block), and for a notice the scheduler's own gate open (GM+0x8c bit 0 set, 0x538750() and 0xb530c(GM) clear:
-//     closed, 0x1353a0 returns 0 and the notice is lost). One such apply a frame (a record may queue a scene); quest asks need no
-//     safe moment (each is tried again kRetry after a wait).
+//   - for its moment, one such apply a frame (a record may queue a scene); quest asks need none (each is tried again kRetry after
+//     a wait). The notices and the feed (whose eat is the creature's world state, then the kind-29 notice) go when the authority's
+//     contents scheduler can take a notice (post_block, RE-Q5-Q11-Q14-scheduler.md 5.6): GM+0x8c bit 0 set, 0x538750() clear,
+//     0xb530c(GM) clear (called, not copied: closed, 0x1353a0 returns 0 and the notice is lost), no stage-change request
+//     (contents::stage_request: 0x45d5a0 would refuse the scene a record queues) and the autosave's step not 1..5 (a notice changes
+//     saved records). The authority's own player is not asked: the game posts notices from inside a slot-0 event itself, and the
+//     scene-class records (2000..5999) wait in the scheduler while slot 0 is busy (0x1186ec(0)), losing nothing. A first talk and a
+//     request outcome are no notice: they run the creature's talk-end and request steps, so they keep the walk moment (no talk of
+//     the authority's own, session::walk_block).
 // Retired only when (PLAN.md 3.6):
 //   1. it was applied, and for a notice a record took it: the notifier put a record into the run queue (0x1350c0 from 0x13552c /
 //      0x13559c while the feed posts it, pkp_coop_feed.cpp). A notice no record took stays: posted again after each quest step
@@ -75,12 +80,19 @@ constexpr uint64_t kCondMax = 4096;  // bytes of one condition scanned
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6 };
 
+// When the authority may apply an intent.
+enum class Moment : uint8_t {
+    Any,         // whenever its retry time has come (all of them a frame)
+    Scheduler,   // the contents scheduler can take a notice (post_block; one a frame)
+    Walk,        // no talk of the authority's own and its player can walk (one a frame)
+};
+
 // What each kind is and who applies it.
 struct Row {
     Kind kind;
     const char* name;
     bool area;         // waits for the origin's stage
-    bool safe;         // needs the authority's safe moment (one a frame)
+    Moment moment;
     bool notice;       // a contents notice: retired by rules 1 and 2
     bool after_talk;   // a member sends it once its talk has ended
     bool (*valid)(const Intent&);
@@ -88,13 +100,13 @@ struct Row {
     Result (*receive)(const Intent&, bool waiting);   // the authority, at receipt (nullptr: none)
 };
 constexpr Row kRows[] = {
-    {Kind::Talked, "talked to", true, true, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Ended, "event ended", true, true, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Used, "object used", true, true, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Fed, "fed", true, true, false, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Newcomer, "first talk", true, true, false, true, &newcomer::valid_intent, &newcomer::apply_intent, nullptr},
-    {Kind::QuestAsk, "quest ask", false, false, false, false, &quests::valid_intent, &quests::apply_intent, nullptr},
-    {Kind::Outcome, "request outcome", true, true, false, false, &outcomes::valid_intent, &outcomes::apply_intent,
+    {Kind::Talked, "talked to", true, Moment::Scheduler, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
+    {Kind::Ended, "event ended", true, Moment::Scheduler, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
+    {Kind::Used, "object used", true, Moment::Scheduler, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
+    {Kind::Fed, "fed", true, Moment::Scheduler, false, true, &feed::valid_intent, &feed::apply_intent, nullptr},
+    {Kind::Newcomer, "first talk", true, Moment::Walk, false, true, &newcomer::valid_intent, &newcomer::apply_intent, nullptr},
+    {Kind::QuestAsk, "quest ask", false, Moment::Any, false, false, &quests::valid_intent, &quests::apply_intent, nullptr},
+    {Kind::Outcome, "request outcome", true, Moment::Walk, false, false, &outcomes::valid_intent, &outcomes::apply_intent,
      &outcomes::receive_intent},
 };
 
@@ -195,16 +207,6 @@ void journal_in(journal::Rec& r, const Intent& it) {
 }
 
 // ---- the scheduler (RE-Q5-Q11-Q14-scheduler.md) ----
-
-// Why the scheduler's own gate is closed now (0x1353a0 would return 0 and queue nothing), or nullptr when it is open.
-const char* scheduler_closed(::Ctx* c) {
-    const uint64_t gm = game_state();
-    if (!guest::ok(gm, layout::kStateStoryOn + 1)) return "no game state";
-    if (!(guest::rd<uint8_t>(gm + layout::kStateStoryOn) & 1)) return "the story is off (GM+0x8c bit 0)";
-    if (guest::call(c, base() + layout::kContentsHold, 0) & 1) return "the contents are held (0x538750)";
-    if (guest::call(c, base() + layout::kContentsPlayerHold, gm) & 1) return "slot 0's player holds the contents (0xb530c)";
-    return nullptr;
-}
 
 // The trigger list a kind's notice evaluates, its leaf kind (0: not known) and the leaf's arguments to match.
 struct Leaf {
@@ -435,12 +437,12 @@ void authority_tick(::Ctx* c, bool in_game) {
     const double now = qpc::seconds();
     second_looks(now);
     const uint8_t here = stage_here();
-    // Quest asks: all of them, each when its retry time has come (no safe moment needed).
+    // Quest asks: all of them, each when its retry time has come (no moment needed).
     for (size_t i = 0; i < s.held.size();) {
         Held& h = s.held[i];
         const Row* row = row_of(h.it.kind);
         const size_t before = s.held.size();
-        if (row && !row->safe) {
+        if (row && row->moment == Moment::Any) {
             if (const char* why = not_ready(h, *row, here, now)) {
                 if (*why) waits(h, why);
             } else {
@@ -449,24 +451,30 @@ void authority_tick(::Ctx* c, bool in_game) {
         }
         if (s.held.size() == before) ++i;
     }
-    // The others: one a frame, at a safe moment.
-    const char* busy = talk::talking() ? "a safe moment (this player's own talk)" : session::walk_block(in_game);
-    const char* gate = busy ? nullptr : scheduler_closed(c);
+    // The others: one a frame, at their moment (each moment's test is made once, when an intent first needs it).
+    const char* gate = nullptr;
+    const char* walk = nullptr;
+    bool gate_read = false, walk_read = false;
     for (size_t i = 0; i < s.held.size(); ++i) {
         Held& h = s.held[i];
         const Row* row = row_of(h.it.kind);
-        if (!row || !row->safe) continue;
+        if (!row || row->moment == Moment::Any) continue;
         const char* why = not_ready(h, *row, here, now);
         if (why) {
             if (*why) waits(h, why);
             continue;
         }
-        if (busy) {
-            waits(h, busy);
-            continue;
+        if (row->moment == Moment::Scheduler) {
+            if (!gate_read) gate = post_block(c);
+            gate_read = true;
+            why = gate;
+        } else {
+            if (!walk_read) walk = talk::talking() ? "a safe moment (this player's own talk)" : session::walk_block(in_game);
+            walk_read = true;
+            why = walk;
         }
-        if (row->notice && gate) {
-            waits(h, gate);
+        if (why) {
+            waits(h, why);
             continue;
         }
         settle(c, i, *row, row->apply(c, h.it, h.posts > 0), now);
@@ -523,6 +531,18 @@ void end_unanswered(const char* why) {
 }
 
 }  // namespace
+
+const char* post_block(::Ctx* c) {
+    const uint64_t gm = game_state();
+    if (!guest::ok(gm, layout::kStateStoryOn + 1) || !guest::ok(gm + layout::kStateAutosave, 4)) return "no game state";
+    if (!(guest::rd<uint8_t>(gm + layout::kStateStoryOn) & 1)) return "the story is off (GM+0x8c bit 0)";
+    if (guest::call(c, base() + layout::kContentsHold, 0) & 1) return "the contents are held (0x538750)";
+    if (guest::call(c, base() + layout::kContentsPlayerHold, gm) & 1) return "slot 0's player holds the contents (0xb530c)";
+    uint32_t phase = 0, kind = 0;
+    if (contents::stage_request(&phase, &kind)) return "a stage-change request (GM+0x3bb600)";
+    if (guest::rd<uint32_t>(gm + layout::kStateAutosave) - 1 < 5) return "an autosave is running";
+    return nullptr;
+}
 
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     State& s = st();
