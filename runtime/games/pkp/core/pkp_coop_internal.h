@@ -223,7 +223,7 @@ struct Intent {
 };
 // What an owner's apply made of an intent on the authority.
 enum class Verdict : uint8_t {
-    Wait,       // not now (no scheduler, not listed yet, the creature's world part cannot run): tried again
+    Wait,       // not now (no scheduler, not listed yet, the request's close not written here yet): tried again
     Applied,    // done here (rule 1: retired)
     Posted,     // a notice was posted here; records says how many records it queued (0: rule 2 decides)
     NoTarget,   // a notice's, feed's or first talk's creature is not here (rule 4: retired 30 s after the authority's area entry)
