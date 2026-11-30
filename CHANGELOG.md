@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Co-op: the "connection is unstable" message and signal icon no longer show; a session over the internet with a high ping plays on as before
+
 ## 0.20.0 (build X: Xerus)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
