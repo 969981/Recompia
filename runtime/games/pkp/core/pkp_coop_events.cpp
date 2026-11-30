@@ -9,7 +9,8 @@
 // The game, 2.0.1 (modding-docs coop-v2/EVENT-END-RE.md). The event runner's state 4 (0x47e140) writes, for the scene id s (1..2998)
 // and the event id e of the slot's event:
 //   save root + 0x4a2cec + s / 8     m_playedContentsSkitFlag (CMNDAT): bit s & 7, set by kPlayed(s, 1), the runner its only caller.
-//   save root + 0x4a4100 + row       m_storyQuestUIState (CMNDAT): kQuestUi(s) moves the rows of table slot 0x1a9 tied to s to 5
+//   save root + 0x4a4100 + row       m_storyQuestUIState (CMNDAT; a group record field, pkp_coop_group.cpp, so on a member the
+//                                    authority's): kQuestUi(s) moves the rows of table slot 0x1a9 tied to s to 5
 //                                    (their first time also gives the row's character its friendship) or 3. Each row only once.
 //   save root + 0x73b2f8 + row       m_crossTalkV2 (CMNDAT), rows 1..300 (event id -> row, map 0xa59bc0): bit 0 at state 4 (bit 1, from
 //                                    the cleanup 0x47f360 and 0x2c6bc0, is not known well enough to share). The game has no setter
