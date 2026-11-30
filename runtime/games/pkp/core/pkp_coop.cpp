@@ -87,6 +87,8 @@ enum class Site : uintptr_t {
                       // record is idle (0xbaf54's tail call) and decides inside
     AreaMove,         // the area move by destination index: in a session it waits for the group's poll (pkp_coop_travel.cpp)
     GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's poll, before anything fades
+    PollEnd,          // the poll's end 0x5820bc, every process: the game's result of an area poll (pkp_coop_travel.cpp)
+    PollRefused,      // a poll's solo result 0x46a788 (StartPoll or the host opened none): why no area poll opened
     Error3103,        // the online error display 0x547278: error 3103 (the session was lost) is held back in a co-op session and its
                       // rejoin window says it instead (pkp_coop_drop.cpp)
     LinkMenu,         // the PC's Link Play screen's state entry: in a session, a state that makes a session call is refused, the
@@ -286,6 +288,8 @@ constexpr CoopSite kSites[] = {
     {{0xbca8c, kPacibsp, true}, Site::DropCheck},
     {{0xbda20, kPacibsp, true}, Site::AreaMove},
     {{0x7b0d80, kPacibsp, true}, Site::GateEntry},
+    {{0x5820bc, kPacibsp, true}, Site::PollEnd},
+    {{0x46a788, 0xf00187c8u, true}, Site::PollRefused},     // adrp x8, ... (a leaf, no pacibsp)
     {{0x547278, kPacibsp, true}, Site::Error3103},
     {{0xf282a8, kPacibsp, true}, Site::LinkMenu},
     {{0xfb9ea0, kPacibsp, true}, Site::PauseMenu},
@@ -493,6 +497,8 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::CleanCount: return coop::requests::on_clean_count(c);
         case Site::AreaMove: return coop::travel::on_area_move(c);
         case Site::GateEntry: return coop::travel::on_gate_entry(c);
+        case Site::PollEnd: coop::travel::on_poll_end(c); return 0;
+        case Site::PollRefused: coop::travel::on_poll_refused(c); return 0;
         case Site::ShopGrant: return coop::purchases::on_grant(c);
         case Site::OfflineGoods: return coop::purchases::on_offline_only(c);
         case Site::ShopTile: return coop::purchases::on_shop_tile(c);
@@ -836,6 +842,18 @@ uint64_t local_player() {
     if (!guest::ok(players, layout::kManagerPlayer + 8)) return 0;
     const uint64_t me = guest::rd<uint64_t>(players + layout::kManagerPlayer);
     return guest::ok(me, layout::kPosition + 16) ? me : 0;
+}
+
+uint32_t players_present() {
+    const uint64_t pm = guest::rd<uint64_t>(base() + layout::kPlayerManager);
+    if (!guest::ok(pm, layout::kManagerPlayer + layout::kManagerPlayers * 8)) return 0;
+    uint32_t bits = 0;
+    for (uint64_t i = 0; i < layout::kManagerPlayers; ++i) {
+        const uint64_t ch = guest::rd<uint64_t>(pm + layout::kManagerPlayer + i * 8);
+        uint8_t index = 0xff;
+        if (ch && guest::read(ch + layout::kPlayerMemberIndex, index) && index < layout::kManagerPlayers) bits |= 1u << index;
+    }
+    return bits;
 }
 
 }  // namespace coop
