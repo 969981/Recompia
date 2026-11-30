@@ -27,6 +27,7 @@
 //     shop reads the lineup from its copy of the host's shop, which pkp_coop_shop_rows.cpp fills.
 // The authority reads its own records once a second and sends them (StockState) when they changed, and to a member that asks.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -82,8 +83,7 @@ bool on_cloud_island() {
 // A member of a session, off Cloud Island, that has the authority's records: the group's stock is the authority's. Until the
 // first StockState of the session (or with an authority whose build sends none) the game's own paths run.
 bool member_here() {
-    constexpr uint8_t kMember = layout::kSessionOnline | layout::kSessionVisitor;
-    return st().have && link::in_session() && !link::is_authority() && (session_bits() & kMember) == kMember && !on_cloud_island();
+    return st().have && link::standing() == link::Standing::Member && !on_cloud_island();
 }
 
 bool valid(uint64_t e) { return e >= 1 && e <= kEntryMax; }

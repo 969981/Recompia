@@ -8,8 +8,9 @@
 // record waits only on that queue call, never on the scene's end: what waits on the end is another record, fed by the kind-2
 // "event ended" notice that the runner's end state 4 (0x47e140) posts on the process that played the scene.
 // On the authority, the records a member's intent queued (the feed's posts of "talked to", "event ended" and "object used",
-// pkp_coop_feed.cpp; behalf::running names the member) would play their scenes on the host's screen, for a player who did nothing
-// there. So at 0x12b544 (entry; the member's own copy of the record never runs, its matcher is held: pkp_coop_memberhold.cpp), for an
+// pkp_coop_feed.cpp) and the polled records that read a request the authority closed for a member's hand-in (pkp_coop_behalf.cpp;
+// behalf::running names the member either way) would play their scenes on the host's screen, for a player who did nothing there.
+// So at 0x12b544 (entry; the member's own copy of the record never runs, its matcher is held: pkp_coop_memberhold.cpp), for an
 // unplayed scene of such a record:
 //   - a scene of kRouted goes to that member (SceneRoute) and the command does not run here. The member asks for it with the
 //     contents scenes' retry (contents::ask_scene: the retry at a safe moment and the character take of a refused scene), so it
@@ -20,7 +21,8 @@
 // step loses it there (0x4e: a building's completion becomes the member's SyncGimmickParam state 0xc, whose apply on the authority
 // raises no kind-23 notice; pkp_coop_builddone.cpp posts it). So kRouted holds only the scenes judged from their scripts (LINKDATA
 // #12074 + the event table #1164 row byte +0x21; IMPL-4c-routed.md has the tool and the rule): an unplayed content scene a notice
-// record asks for (talked to, event ended, object used), whose script has no command that reaches the online state (IsOnline
+// record asks for (talked to, event ended, object used), or a polled record that reads a unique request (0x9c4: the reward's
+// follow-up, 1893 and 1895 of content 688, WATERFALL-MOVE-RE.md), whose script has no command that reaches the online state (IsOnline
 // 0x207b0, IsHost 0xa40bc, the send to the host 0x2cb584, within two calls), none whose handler itself tests the visitor bit 0x376c4
 // or those (but 0x4 and 0xb, read: their tests pick the actor or its motion), no item or drop, home or building (0x4e relayed),
 // text input or sub-command. Left out besides: the area gates' refusal and
@@ -61,8 +63,8 @@ constexpr double kTellGap = 30.0;            // a member is told of the same sce
 constexpr uint16_t kRouted[] = {
     12, 13, 16, 33, 38, 79, 80, 81, 92, 97, 107, 108, 110, 123, 124, 126, 132, 149, 155, 162, 163, 165, 168, 241, 242, 246, 247,
     272, 500, 503, 522, 603, 608, 613, 614, 684, 743, 772, 834, 840, 846, 869, 911, 918, 1148, 1149, 1163, 1168, 1184, 1194, 1328,
-    1329, 1759, 1760, 1763, 1765, 1766, 1767, 1769, 1771, 1773, 1780, 1794, 1809, 1826, 1827, 1867, 1868, 1875, 1972, 2095, 2218,
-    2227, 2255, 2256, 2304, 2321, 2365,
+    1329, 1759, 1760, 1763, 1765, 1766, 1767, 1769, 1771, 1773, 1780, 1794, 1809, 1826, 1827, 1867, 1868, 1875, 1893, 1895, 1972,
+    2095, 2218, 2227, 2255, 2256, 2304, 2321, 2365,
 };
 static_assert(std::is_sorted(std::begin(kRouted), std::end(kRouted)), "kRouted is searched by halves");
 
@@ -86,11 +88,19 @@ struct Told {
     double at;
 };
 
+// The authority: the last scene its own record asked for, logged (the same scene again within kTellGap is counted, not logged).
+struct Own {
+    uint16_t scene = 0;
+    double at = 0;
+    uint32_t unlogged = 0;
+};
+
 struct State {
     std::vector<Out> out;
     std::vector<Out> owed;    // the authority: a route handed back while it was in another stage, asked for when it is back there
     std::vector<In> in;
     std::vector<Told> told;   // the authority: SceneElsewhere sent lately, per member
+    Own own;
 };
 State& st() {
     static State s;
@@ -168,12 +178,24 @@ int on_play_scene(::Ctx* c) {
     if (static_cast<uint32_t>(scene - 1) >= layout::kPlaySceneMax || contents::scene_played(scene))
         return 0;   // the game's own way
     behalf::Run run;
-    if (!behalf::running(&run) || run.origin < 0 || run.origin == link::self()) return 0;   // the authority's own record
     State& s = st();
+    if (!behalf::running(&run) || run.origin < 0 || run.origin == link::self()) {   // the authority's own record
+        const double now = qpc::seconds();
+        if (s.own.scene == scene && now - s.own.at < kTellGap) {
+            ++s.own.unlogged;
+            return 0;
+        }
+        journal::Rec(journal::Area::Event, "content scene")
+            .in("scene=%u event=%u content=%u record=%u stage=%u", scene, contents::event_of(c, scene), run.content, run.id, stage_here())
+            .out("plays here: the authority's own record (polled, or its own player's notice)")
+            .note("%u more asks of it unlogged", s.own.scene == scene ? s.own.unlogged : 0u);
+        s.own = Own{scene, now, 0};
+        return 0;
+    }
     const uint8_t node = static_cast<uint8_t>(run.origin), stage = stage_here();
     journal::Rec rec(journal::Area::Event, "routed scene");
-    rec.in("scene=%u event=%u content entry=%u record=%u for n%u stage=%u", scene, contents::event_of(c, scene), run.entry, run.id,
-           node, stage);
+    rec.in("scene=%u event=%u content=%u record=%u for n%u (%s) stage=%u", scene, contents::event_of(c, scene), run.content, run.id,
+           node, run.outcome ? "its finished request" : "its notice", stage);
     for (const Out& o : s.out)
         if (o.scene == scene) {
             rec.out("routed to n%u already; not queued here", o.node).expect("it plays on n%u", o.node);

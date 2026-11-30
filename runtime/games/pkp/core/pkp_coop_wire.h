@@ -156,9 +156,10 @@
 //               0..12 the item (1..0x11f7), bit 15 the feed's flag; 5 newcomer: a the creature's actor handle | its chara (< 0x41a)
 //               << 16, b 0; 6 quest ask: a the quest id (1..1000), b the origin's state of it (1..3); 7 outcome: a the unique
 //               request id (1..200), b 0
-//   IntentAck   +2 u32 the intent's sequence, +6 u8 verdict (1 queued; retired: 2 applied, 3 nothing waits on it, 4 replaced by a
-//               newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict 2)
-//               (the authority to the origin: once at receipt, once at retirement)
+//   IntentAck   +2 u32 the intent's sequence, +6 u8 verdict (1 queued, 7 still waits; retired: 2 applied, 3 nothing waits on it, 4
+//               replaced by a newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict
+//               2), +9 u8 n, n bytes (at most 120, no terminator): why (what it waits for, or the retire's reason; may be empty)
+//               (the authority to the origin: once at receipt, at a new wait reason (at most every 10 s), once at retirement)
 //   ---- the group record (pkp_coop_group.cpp) ----
 //   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..10), u64 the sequence of
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
@@ -171,6 +172,9 @@
 //               member is in another stage, 4 its retry gave it up or the stage changed under it)   (the member to the authority;
 //               1 ends the route, the others hand the scene back to the authority's own retry)
 //   SceneElsewhere +2 u16 scene   (the authority to that member: a scene its intent caused stays on the authority, which plays it)
+//   ---- the claims (pkp_coop_lease.h) ----
+//   ClaimBeat   +2 u8 flags (bit 0: the sender is in its own trip window), +3 u8 count n, then n times: u8 kind (lease::KindId),
+//               u64 key   (a member to the authority every 2 s: the claims it still holds; not held by the trip window)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -186,7 +190,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 14;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 17;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -197,7 +201,9 @@ constexpr uint8_t kVersion = 14;   // 2: StoryStates replaced 1's quest flag set
                                   // 12: ScenePolled;
                                   // 13: members step no quest and run no content record (StoryStates and StoryDigest take a
                                   // member's quests to the authority's states directly), Intent lost its flags byte;
-                                  // 14: ScenePolled removed (members run no content record)
+                                  // 14: ScenePolled removed (members run no content record);
+                                  // 16: ClaimBeat (the talk lock's holders are claims their member beats)
+                                  // 17: IntentAck carries its reason, verdict 7 (still waits)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -303,6 +309,8 @@ enum class Type : uint32_t {
     SceneElsewhere = 83,
     // ---- the abilities (pkp_coop_abilities.cpp) ----
     AbilitySet = 90,
+    // ---- the claims (pkp_coop_lease.h) ----
+    ClaimBeat = 91,
 };
 
 // Builds one payload: the header, then the fields in order.

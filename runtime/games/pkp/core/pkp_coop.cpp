@@ -8,6 +8,8 @@
 // not the expected instruction, or a midhook site the lifted libraries lack, removes every co-op hook.
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -737,7 +739,7 @@ void frame(bool in_game, double, play::GameFrame*) {
 // its whole state (story, requests, recipes, events, discovery, unlocks, tutorials, hints, money, stock, shop rows, records, levels,
 // story flags, skits, friendship) and catchup, digest, fields, intents (a member's intents and the authority's apply of
 // them: nothing is applied or acknowledged in the window), deposit. The others run always: control
-// that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
+// that must flow during a load (the session, the channel, the claims and refusals, the talk lock, travel, drops, the save copy, the bags, stage mode),
 // builddone (its notice waits out the trip window itself and then for intents::post_block, and its repair must see every
 // area_settled edge), repairs (it must see every area_settled edge too, and checks entry::in_trip itself), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
 // scenes, contents, the gate, the trace, answers, the party, behalf, the member hold's lines, savenow, follow, carry, the talk record).
@@ -747,6 +749,8 @@ void game_frame(::Ctx* c) {
     coop::entry::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::session::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::link::tick(c);
+    coop::lease::tick();    // after the channel's handlers: this frame's beats count before a claim is looked at
+    coop::refuse::tick();
     const bool in_trip = coop::entry::in_trip();
     if (!in_trip) coop::story::tick(c);
     if (!in_trip) coop::steps::tick(c);   // after the story: a member takes the states its messages brought this frame
@@ -815,6 +819,8 @@ void remove() {   // the registry has removed the hooks
     s.launch = {};
     for (uint8_t& b : s.key) b = 0;
     coop::link::reset();
+    coop::lease::reset();
+    coop::refuse::reset();
     coop::story::reset();
     coop::quests::reset();
     coop::requests::reset();

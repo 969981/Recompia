@@ -3,7 +3,12 @@
 //
 // The authority keeps the table (character id -> the node that holds its talk) and is the only one that grants; every member keeps a
 // copy from the authority's TalkHolder messages, so a talk to a character someone else holds is refused at once, with our line, on
-// every process. A talk start cannot wait for the network on the game thread, so:
+// every process (refuse "talk.held"). The authority's table is its claims of lease kind talk (pkp_coop_lease.h): key the character,
+// owner the holder's node, beaten, ttl 6 s. The holder beats its claim while it holds the character (granted or talking), so a holder
+// whose TalkDone was lost, that went deaf or that crashed has its character given up within 6 s, and the authority tells every member
+// it is free (C-60 of the robustness census: before, such a character stayed held for everyone until the holder left). A member that
+// drops its hold without a TalkDone (the authority gave the character to another) only stops beating: the claim is not its own then.
+// A talk start cannot wait for the network on the game thread, so:
 //   - the authority's own player takes a free character's lock by direct call, and the talk runs on the same press;
 //   - a member's first press on a free character asks the authority (TalkAsk) and starts no talk; the grant comes back as a TalkHolder
 //     naming the member, and the next press talks. A grant not used within kLease is given back;
@@ -113,6 +118,8 @@
 // The refusal's line goes to the game's message log through notice::line (pkp_coop_notice.cpp), on the talker's slot; the slot of
 // this player's own talk starts is handed to the notices.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -164,7 +171,6 @@ constexpr double kOnlineLogEvery = 60.0;   // the selector probes every frame: o
 
 constexpr double kLease = 5.0;        // a grant not used for a talk by then is given back
 constexpr double kAskAgain = 2.0;     // a press on the same character asks again after this long without an answer
-constexpr double kHoldsLogEvery = 30.0;   // the authority's line of long holds
 constexpr int kIdleFrames = 90;       // a talk with no event running or waiting for this many frames has ended
 
 struct Held {
@@ -178,12 +184,10 @@ struct Held {
 };
 
 struct State {
-    std::unordered_map<uint32_t, uint8_t> holders;   // character -> node: the authority's table, or a member's copy of it
-    // the authority, for the log only: when each hold was taken and how often its holder asked for it again since (a member that
-    // asks again for what it holds never heard the grant: 0.20.1, a member deaf to the authority held every character it tried)
-    std::unordered_map<uint32_t, double> taken_at;
+    std::unordered_map<uint32_t, uint8_t> copy;   // a member: character -> node, its copy of the authority's claims
+    // the authority, for the log only: how often a holder asked again for what it holds (it never heard the grant: 0.20.1, a member
+    // deaf to the authority held every character it tried)
     std::unordered_map<uint32_t, uint32_t> asked_again;
-    double holds_logged = 0.0;
     std::optional<Held> held;                        // the lock this process holds
     uint32_t asked = 0;                              // a member's TalkAsk in flight
     double asked_at = 0.0;
@@ -224,25 +228,61 @@ void tell_members(uint32_t chara, uint8_t holder) {
     link::to_members(wire::Type::TalkHolder, wire::Writer(link::self()).u32(chara).u8(holder).take());
 }
 
-// The authority: the table changes and every member hears it.
-void set_holder(uint32_t chara, uint8_t node) {
+// The authority: a character is free again, by a normal end or a give-up of its claim (already out of the table); every member hears it.
+void freed(uint32_t chara, int holder, const char* why) {
     State& s = st();
-    if (node == wire::kNobody) {
-        s.holders.erase(chara);
-        const auto t = s.taken_at.find(chara);
-        if (t != s.taken_at.end())
-            NXLOG_I(kTag, "Co-op talk: character %u was held %.1f s, asked again %u time(s) by its holder", chara,
-                    qpc::seconds() - t->second, s.asked_again[chara]);
-        s.taken_at.erase(chara);
-        s.asked_again.erase(chara);
-    } else {
-        s.holders[chara] = node;
-        s.taken_at[chara] = qpc::seconds();
-        s.asked_again[chara] = 0;
+    const auto a = s.asked_again.find(chara);
+    NXLOG_I(kTag, "Co-op talk: character %u is free (%s), was node %d's, asked again %u time(s) by it", chara, why, holder,
+            a == s.asked_again.end() ? 0u : a->second);
+    s.asked_again.erase(chara);
+    if (s.held && s.held->chara == chara && holder == link::self()) s.held.reset();   // the authority's own hold, given up
+    tell_members(chara, wire::kNobody);
+}
+
+lease::Live check_claim(uint64_t key, int owner);
+void give_up_claim(uint64_t key, int owner, const char* why) { freed(static_cast<uint32_t>(key), owner, why); }
+
+// A press on a character another player holds (C-62): our line at once in the game's message log, the journal line at most every 2 s.
+constexpr refuse::Reason kHeldElsewhere{"talk.held", journal::Area::Talk, 2.0, refuse::Tell::Player, strings::Str::CoopTalkBusy};
+
+// A member's ask for a character another player holds: the asker's copy learns the holder; logged at most every 10 s.
+constexpr refuse::Reason kAskHeld{"talk.ask_held", journal::Area::Talk, 10.0};
+
+// The authority's claims: the holder beats it while it holds the character; the authority's own is checked against its own hold, a
+// member's has no state here to check (Unknown, renewed for as long as its beats come: renew_max 0). The give-up writes no save memory.
+constexpr lease::Kind kClaim{lease::KindId::Talk, "talk", 6.0, true, &check_claim, &give_up_claim, 0, true};
+
+lease::Live check_claim(uint64_t key, int owner) {
+    if (owner != link::self()) return lease::Live::Unknown;
+    const State& s = st();
+    return s.held && s.held->chara == key ? lease::Live::Yes : lease::Live::No;
+}
+
+// Who holds the character's talk: the authority's claims, or a member's copy of them; -1 for nobody.
+int holder_of(uint32_t chara) {
+    if (link::is_authority()) {
+        int owner = -1;
+        return lease::held(kClaim, chara, &owner) ? owner : -1;
     }
+    const State& s = st();
+    const auto it = s.copy.find(chara);
+    return it == s.copy.end() ? -1 : it->second;
+}
+
+// The authority: node holds the character now (a claim), and every member hears it.
+void grant(uint32_t chara, uint8_t node) {
+    lease::take(kClaim, chara, node);
+    st().asked_again[chara] = 0;
     tell_members(chara, node);
-    NXLOG_I(kTag, "Co-op talk: character %u %s", chara, node == wire::kNobody ? "is free" : "is taken");
-    NXLOG_I(kTag, "Co-op talk: character %u holder node %u", chara, node);
+    NXLOG_I(kTag, "Co-op talk: character %u is taken by node %u", chara, node);
+}
+
+// The authority: the holder let the character go.
+void let_go(uint32_t chara, const char* why) {
+    int owner = -1;
+    if (!lease::held(kClaim, chara, &owner)) return;   // given up already: the members heard it then
+    lease::end(lease::find(kClaim, chara), why);
+    freed(chara, owner, why);
 }
 
 void release(const char* why) {
@@ -251,7 +291,7 @@ void release(const char* why) {
     const uint32_t chara = s.held->chara;
     s.held.reset();
     NXLOG_I(kTag, "Co-op talk: character %u given back (%s)", chara, why);
-    if (link::is_authority()) set_holder(chara, wire::kNobody);
+    if (link::is_authority()) let_go(chara, why);
     else link::to_authority(wire::Type::TalkDone, wire::Writer(link::self()).u32(chara).take());
 }
 
@@ -295,12 +335,10 @@ int on_talk_start(::Ctx* c) {
     if (!chara || slot >= kSlots) return 0;
     notice::set_slot(slot);
     const uint8_t self = link::self();
-    const auto it = s.holders.find(chara);
-    if (it != s.holders.end() && it->second != self) {
-        notice::line(c, slot, strings::get(base(), strings::Str::CoopTalkBusy));
-        journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x (data id %u, idx %u) slot=%u", chara, chara >> 16 & 0x7fff,
-                                                     chara & 0xffff, slot)
-            .refused("held by n%u", it->second);
+    const int holder = holder_of(chara);
+    if (holder >= 0 && holder != self) {
+        refuse::say_now(c, slot, kHeldElsewhere, holder, "character 0x%08x (data id %u, idx %u) slot %u", chara, chara >> 16 & 0x7fff,
+                        chara & 0xffff, slot);
         c->x[0] = 0;
         return 1;
     }
@@ -313,8 +351,8 @@ int on_talk_start(::Ctx* c) {
     if (s.held) release("another character was talked to");
     const double now = qpc::seconds();
     if (link::is_authority()) {
-        set_holder(chara, self);
         s.held = Held{chara, slot, true, now, 0};
+        grant(chara, self);
         return 0;
     }
     if (!(c->x[kFlagsReg] & 1) && in_running_event(slot, c->x[kActorReg])) {   // chained from this player's own event with it
@@ -461,36 +499,34 @@ bool talking() {
 uint32_t character_key(::Ctx* c, uint64_t id) { return character_of(c, id); }
 
 bool held_elsewhere(uint32_t key) {
-    const State& s = st();
-    const auto it = key ? s.holders.find(key) : s.holders.end();
-    return it != s.holders.end() && it->second != link::self();
+    const int holder = key ? holder_of(key) : -1;
+    return holder >= 0 && holder != link::self();
 }
 
 void on_ask(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint32_t chara = r.u32();
     if (!r.ok() || !chara || !link::is_authority()) return;
-    const auto it = s.holders.find(chara);
-    if (it == s.holders.end()) set_holder(chara, origin);
-    else {
-        tell_members(chara, it->second);   // taken: the asker's copy learns who holds it
-        if (it->second == origin) {
-            const uint32_t n = ++s.asked_again[chara];
-            if (n == 1 || n % 10 == 0)
-                NXLOG_W(kTag, "Co-op talk: node %u asked again for character %u it already holds (%u time(s)): it has not heard the "
-                        "grant; sent again", origin, chara, n);
-        } else {
-            NXLOG_I(kTag, "Co-op talk: node %u asked for character %u, held by node %u: refused", origin, chara, it->second);
-        }
+    const int holder = holder_of(chara);
+    if (holder < 0) {
+        grant(chara, origin);
+        return;
+    }
+    tell_members(chara, static_cast<uint8_t>(holder));   // taken: the asker's copy learns who holds it
+    if (holder == origin) {
+        const uint32_t n = ++s.asked_again[chara];
+        if (n == 1 || n % 10 == 0)
+            NXLOG_W(kTag, "Co-op talk: node %u asked again for character %u it already holds (%u time(s)): it has not heard the "
+                    "grant; sent again", origin, chara, n);
+    } else {
+        refuse::say(kAskHeld, origin, "character %u held by node %d", chara, holder);
     }
 }
 
 void on_done(::Ctx*, int, uint8_t origin, wire::Reader& r) {
-    State& s = st();
     const uint32_t chara = r.u32();
     if (!r.ok() || !link::is_authority()) return;
-    const auto it = s.holders.find(chara);
-    if (it != s.holders.end() && it->second == origin) set_holder(chara, wire::kNobody);
+    if (holder_of(chara) == origin) let_go(chara, "TalkDone");
 }
 
 void on_holder(::Ctx*, int, uint8_t, wire::Reader& r) {
@@ -498,8 +534,8 @@ void on_holder(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint32_t chara = r.u32();
     const uint8_t holder = r.u8();
     if (!r.ok() || link::is_authority()) return;
-    if (holder == wire::kNobody) s.holders.erase(chara);
-    else s.holders[chara] = holder;
+    if (holder == wire::kNobody) s.copy.erase(chara);
+    else s.copy[chara] = holder;
     if (s.asked == chara) {
         s.asked = 0;
         if (holder == link::self()) {
@@ -511,62 +547,45 @@ void on_holder(::Ctx*, int, uint8_t, wire::Reader& r) {
     } else if (holder == link::self() && !(s.held && s.held->chara == chara)) {   // a grant asked for before another press: not wanted
         link::to_authority(wire::Type::TalkDone, wire::Writer(link::self()).u32(chara).take());
     }
-    if (s.held && s.held->chara == chara && holder != link::self()) {   // the authority's order gave it to another player
-        if (s.held->talking && holder != wire::kNobody)
-            journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", chara).out("held by n%u after all; the talk runs on", holder);
-        s.held.reset();
+    if (!s.held || s.held->chara != chara || holder == link::self()) return;
+    if (holder == wire::kNobody && s.held->talking) {
+        // The authority gave up this player's claim (its beats did not arrive for 6 s) while the talk still runs here: asked again, so
+        // the lock is this player's while the talk lasts; the grant comes back as a TalkHolder naming this player, or another holder.
+        link::to_authority(wire::Type::TalkAsk, wire::Writer(link::self()).u32(chara).take());
+        NXLOG_W(kTag, "Co-op talk: character %u freed by the authority while this player's talk runs: asked for it again", chara);
+        journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", chara).out("freed by the authority mid-talk; asked again");
+        return;
     }
+    // The authority's order gave it to another player, or freed a grant this player had not used: the hold goes with no TalkDone (the
+    // claim is not this player's any more), and the next beat leaves it out.
+    journal::Rec rec(journal::Area::Talk, "lock");
+    rec.in("character=0x%08x", chara);
+    if (holder == wire::kNobody) rec.out("grant freed by the authority before the talk");
+    else rec.out("held by n%u after all; the talk runs on", holder);
+    s.held.reset();
 }
 
 void on_member(::Ctx*, int node, bool joined, bool authority, bool self) {
     State& s = st();
-    if (self || (!joined && authority)) {   // this process joined or left a session, or the table left with its
-        s.holders.clear();                                   // authority: nothing of the old one holds
-        s.taken_at.clear();
+    if (self || (!joined && authority)) {   // this process joined or left a session, or the copy left with its authority: nothing of
+        s.copy.clear();                     // the old one holds (the authority's claims end with the session, pkp_coop_lease.cpp)
         s.asked_again.clear();
         s.held.reset();
         s.asked = 0;
         return;
     }
-    if (link::is_authority()) {
-        if (joined) {   // the newcomer's copy starts with the whole table
-            for (const auto& [chara, holder] : s.holders)
-                link::to_node(node, wire::Type::TalkHolder, wire::Writer(link::self()).u32(chara).u8(holder).take());
-            return;
-        }
-        for (auto it = s.holders.begin(); it != s.holders.end();) {
-            if (it->second != node) {
-                ++it;
-                continue;
-            }
-            const uint32_t chara = it->first;
-            ++it;
-            set_holder(chara, wire::kNobody);
-            NXLOG_I(kTag, "Co-op talk: character %u freed, its holder left", chara);
-        }
-    }
-}
-
-// The authority, every kHoldsLogEvery: every hold older than that, so a tester log shows a hold that never ends.
-void log_holds() {
-    State& s = st();
-    const double now = qpc::seconds();
-    if (now - s.holds_logged < kHoldsLogEvery) return;
-    s.holds_logged = now;
-    for (const auto& [chara, node] : s.holders) {
-        const auto t = s.taken_at.find(chara);
-        const double age = t == s.taken_at.end() ? -1.0 : now - t->second;
-        if (age < kHoldsLogEvery) continue;
-        const auto a = s.asked_again.find(chara);
-        NXLOG_I(kTag, "Co-op talk: character %u held by node %u for %.0f s, asked again %u time(s)%s", chara, node, age,
-                a == s.asked_again.end() ? 0u : a->second, node == link::self() ? " (this player)" : "");
-    }
+    // A member that left has its claims given up by the lease registry (freed() tells everyone). A newcomer's copy starts with the
+    // whole table.
+    if (!link::is_authority() || !joined) return;
+    for (const lease::Entry& e : lease::list(kClaim))
+        link::to_node(node, wire::Type::TalkHolder,
+                      wire::Writer(link::self()).u32(static_cast<uint32_t>(e.key)).u8(static_cast<uint8_t>(e.owner)).take());
 }
 
 void tick() {
     State& s = st();
-    if (link::is_authority()) log_holds();
     if (!s.held) return;
+    lease::beat_mine(kClaim, s.held->chara);   // granted or talking: the authority keeps this player's claim while the beats come
     if (!s.held->talking) {
         if (qpc::seconds() - s.held->since > kLease) {
             journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", s.held->chara).out("lease expired after %.0f s", kLease);

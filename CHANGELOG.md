@@ -7,10 +7,15 @@
 ### Added
 - Added Easy Setup in RecompLauncher: it asks for your .nup, checks that it is 2.0.1a before anything runs, sets the game up on its own setup screen, and builds again by itself after an update, even when the .nup is gone. Before, you chose the game files and pressed Set up in the Recompia launcher. Still not: Play in RecompLauncher opens the Recompia launcher (co-op, profiles and the save tools are there)
 - Added `--set-up` and `--play`: set the game up and start it without the launcher window, for your own shortcuts and scripts. Still not: neither checks for launcher updates; Steam shortcuts still open the launcher
+- Android: the game's rumble now plays on the phone's own vibration motor when no controller with motors is connected (touch controls, or a controller without motors); both rumble bands are merged into one, gentle rumble is lifted so it can be felt, and phones whose motor can change pitch play the game's pitch. The new **Vibration** slider in the app's Settings, or the game's Rumble Strength row, sets the strength, Off to 200 %
 ### Fixed
+- Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
 ### Linux & Steam Deck
 - NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only
+- Fixed a creature in co-op staying "in a conversation with someone" for everyone when the player talking to it lost their connection or their game stopped responding: it is free to talk to again within a few seconds
+- Fixed a request a co-op player handed in right after joining never closing for the group: its reward and the town's part of it now go through once the connection is up
+- Fixed a co-op teammate's request rewards that teach an ability (such as Waterfall) never being learned: the scene that follows the reward now plays for the teammate who handed the request in, instead of on the host's screen far away
 
 ## 0.20.1 (build X: Xerus Hotfix a1)
 
@@ -21,6 +26,9 @@
 
 ### Fixed
 - Split screen: each window keeps its own output device and volume from F1 > Audio across starts, instead of taking window 1's
+
+### Changed
+- Android: the screen now switches to a refresh rate that fits the frame limit (a 24 fps limit runs a 120 Hz screen at 120 Hz, a 30 fps limit lets it rest at 60 Hz), so every limit is shown with even frame times; the frame-limit lists in Settings and in the game's Display tab show only the limits your screen shows evenly (a saved limit outside them stays and is marked uneven); phones with an adaptive refresh rate (Android 16 and later) list any limit from 20 to 60 in steps of 5
 
 ## 0.20.0 (build X: Xerus)
 
@@ -43,7 +51,6 @@
 - Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
 - Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
 - Co-op: only the host steps the story; teammates no longer run story records or quest steps of their own, they follow the host's quest states, so a teammate's copy can no longer run a step twice or step ahead of the group
-- Android: the screen now switches to a refresh rate that fits the frame limit (a 24 fps limit runs a 120 Hz screen at 120 Hz, a 30 fps limit lets it rest at 60 Hz), so every limit is shown with even frame times; the frame-limit lists in Settings and in the game's Display tab show only the limits your screen shows evenly (a saved limit outside them stays and is marked uneven); phones with an adaptive refresh rate (Android 16 and later) list any limit from 20 to 60 in steps of 5
 - Co-op: the "connection is unstable" message and signal icon no longer show; a session over the internet with a high ping plays on as before
 
 ### Fixed

@@ -166,6 +166,7 @@ const char* type_name(uint32_t type) {
     case wire::Type::SceneRouteEnd: return "SceneRouteEnd";
     case wire::Type::SceneElsewhere: return "SceneElsewhere";
     case wire::Type::AbilitySet: return "AbilitySet";
+    case wire::Type::ClaimBeat: return "ClaimBeat";
     }
     return "?";
 }

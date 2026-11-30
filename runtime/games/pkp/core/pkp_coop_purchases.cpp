@@ -57,6 +57,7 @@
 //     its mark, and a save that lost one that way recovers by the normal replay (no side file of placed kits is needed). Another log
 //     (a new group's, or the authority's file lost) starts over at its first entry.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
@@ -314,11 +315,9 @@ std::string item_name(::Ctx* c, uint32_t item) {
     return name;
 }
 
-// A member in a session: the game gives a world-placed purchase to the process that holds the world, not to this one.
-bool member_in_session() {
-    const uint8_t bits = session_bits();
-    return (bits & layout::kSessionOnline) && !(bits & layout::kSessionHost);
-}
+// A member in the host's world (link::visiting): the game gives a world-placed purchase to the process that holds the world, not
+// to this one.
+bool member_in_session() { return link::visiting(); }
 
 enum class Result { Done, Retry, Wait };
 
@@ -480,8 +479,7 @@ int on_offline_only(::Ctx* c) {
 }
 
 int on_shop_tile(::Ctx* c) {
-    constexpr uint8_t kMember = layout::kSessionOnline | layout::kSessionVisitor;
-    if ((session_bits() & kMember) != kMember) return 0;
+    if (!link::visiting()) return 0;
     c->x[0] = 1;
     return 1;   // the function returns x0
 }

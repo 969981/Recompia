@@ -71,6 +71,7 @@
 //                  copy is dropped when it joins or leaves a session: the next copy comes from the next pull.
 // A member never changes the record; only the authority's save does.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -79,6 +80,7 @@
 #include <array>
 #include <cstring>
 #include <iterator>
+#include <string>
 #include <vector>
 
 #include "nxrt/log.h"
@@ -211,7 +213,7 @@ void read_field(uint64_t root, const Field& f, uint8_t* out) {
     for (size_t j = 0; j < f.size; ++j) out[j] &= mask_of(f, j);
 }
 
-bool member_here() { return link::in_session() && !link::is_authority() && (session_bits() & layout::kSessionVisitor); }
+bool member_here() { return link::standing() == link::Standing::Member; }
 
 bool safe_now(bool in_game) { return session::can_walk(in_game) && !talk::talking(); }
 
@@ -375,12 +377,23 @@ void look(uint64_t root) {
         if (c.have && !std::memcmp(c.bytes.data(), now.data(), f.size)) continue;
         size_t differ = 0;
         for (size_t j = 0; j < f.size; ++j) differ += now[j] != c.bytes[j];
+        // The abilities are bits (id & 7 of byte id >> 3): which ids went on and off, for the log.
+        std::string ids;
+        if (f.id == Domain::Abilities && c.have)
+            for (size_t j = 0; j < f.size && ids.size() < 200; ++j)
+                for (unsigned b = 0; b < 8; ++b)
+                    if (((now[j] ^ c.bytes[j]) >> b & 1) && (ability_bits(j) >> b & 1))
+                        ids += journal::fmt(" %c%zu", (now[j] >> b & 1) ? '+' : '-', j * 8 + b);
         c.bytes = now;
         c.have = true;
         c.seq = ++s.seq;
-        journal::Rec(journal::Area::Sync, "group change")
-            .in("%s: %zu bytes", f.name, differ)
-            .out("sequence %llu", static_cast<unsigned long long>(c.seq));
+        journal::Rec rec(journal::Area::Sync, "group change");
+        rec.in("%s: %zu bytes", f.name, differ).out("sequence %llu", static_cast<unsigned long long>(c.seq));
+        if (!ids.empty()) {
+            rec.note("ability ids:%s", ids.c_str());
+            NXLOG_I(kTag, "Co-op group: the abilities changed here (the group's record, sequence %llu):%s",
+                    static_cast<unsigned long long>(c.seq), ids.c_str());
+        }
     }
 }
 
@@ -570,7 +583,7 @@ bool image(std::vector<uint8_t>* out) {
 
 void on_session_change(bool joined, bool authority) {
     State& s = st();
-    const bool side = joined ? authority : role() == CoopRole::Host;
+    const bool side = joined ? authority : link::acting_authority();
     if (!(side && s.authority && s.seeded)) forget(s);   // a member's copy is the authority's; a new authority seeds its own
     s.authority = side;
     for (size_t i = 0; i < kCount; ++i) s.holds[i] = blank_hold(i);
