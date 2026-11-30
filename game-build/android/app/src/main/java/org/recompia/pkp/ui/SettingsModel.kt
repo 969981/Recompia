@@ -132,6 +132,10 @@ object SettingsModel {
         val game = Group(R.string.ui_set_game, listOf(
             Choice("language", c, "tweaks", "language", R.string.ui_set_language, controls.def("tweaks", "language"),
                 listOf(Option("auto", R.string.ui_set_automatic)) + LANGUAGES.map { Option(it.first, text = it.second) }),
+            // the game's rumble, on a pad with motors or else the phone's own vibrator; the in-game row is Controls > Rumble Strength
+            Choice("rumble_scale", c, "pad", "rumble_scale", R.string.ui_set_vibration, controls.def("pad", "rumble_scale"),
+                (0..200 step 10).map { val n = it.toBigDecimal().movePointLeft(2).stripTrailingZeros().toPlainString()
+                    if (it == 0) Option("0", R.string.ui_off) else Option(n, text = "$it%") }, slider = true),
         ))
         val rows = pkp.keys.filter { it.getString("_section") == "pkp" && it.optString("group") == "gameplay" && !it.optBoolean("hidden") }
         val gameplay = Group(R.string.ui_set_gameplay, rows.map { k ->

@@ -231,6 +231,7 @@
     <string name="ui_set_upscale_note">SGSR sharpens the enlarged 3D picture; menus and text stay sharp.</string>
     <string name="ui_set_game">Game</string>
     <string name="ui_set_language">Language</string>
+    <string name="ui_set_vibration">Vibration</string>
     <string name="ui_set_automatic">Automatic</string>
     <string name="ui_set_gameplay">Gameplay</string>
     <string name="ui_set_gameplay_note">New ways of playing: switch each one on or off here. They take effect the next time the game starts, and they need the game built with this version (Set up again once after an update).</string>
