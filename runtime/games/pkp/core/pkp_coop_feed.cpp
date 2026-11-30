@@ -24,7 +24,8 @@
 //   0x28cc60(player manager, data id), the first live resident of that data id
 //   outside the special idx range (the same rule 0x286de4 applies), and its u16 actor id at actor +0x27fe (0x597820 passes that
 //   address to the triad notifier 0x136548 as &actor id). The scheduler keys on the data id alone, so which of two residents of one
-//   data id is found does not change the event. No such character here: the intent's NoTarget.
+//   data id is found does not change the event. No such character here: the intent's NoTarget. The records the post queues are
+//   the member's (behalf::begin, nothing held back), so a scene one of them asks for can go to that member (pkp_coop_scenes_route.cpp).
 //
 // Kind 29, "fed": a field feed, the player holding food and using it on a creature. That is held-item command kind 9 (vtable
 // 0x325a5f8, bound by the command constructor 0x588d20), whose execute slot 3 0x597820(cmd, action component, &start params) the
@@ -329,7 +330,9 @@ intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again) {
         guest::call(c, base() + kFedNotice, sched, actor + kActorId, item);
         return {Verdict::Applied, 0, obj ? "it ate here" : food ? "no creature object here: the notice only" : "not food: the notice only"};
     }
+    behalf::begin(it.origin, false);   // a member's copy never posts kind 1 (its visitor test): nothing of it ran there
     const uint32_t ran = counted([&] { guest::call(c, base() + kTalkedTo, sched, actor + kActorId); });
+    behalf::end();
     return {Verdict::Posted, ran, "0x1355ec"};
 }
 

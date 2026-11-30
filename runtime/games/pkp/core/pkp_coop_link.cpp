@@ -130,6 +130,10 @@ constexpr Route kRoutes[] = {
     {wire::Type::IntentAck, Path::FromAuthority, true, &intents::on_ack_message},
     // the group record (pkp_coop_group.cpp)
     {wire::Type::GroupState, Path::FromAuthority, true, &group::on_state_message},
+    // a content scene on the member who caused it (pkp_coop_scenes_route.cpp)
+    {wire::Type::SceneRoute, Path::FromAuthority, true, &sceneroute::on_route_message},
+    {wire::Type::SceneRouteEnd, Path::ToAuthority, true, &sceneroute::on_end_message},
+    {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped
@@ -270,6 +274,7 @@ void on_member(const ch::MemberEvent& e) {
         travel::on_member_left(e.node);  // its vote in an open area poll counts as yes
     }
     intents::on_member_change(e.node, e.joined);
+    sceneroute::on_member_change(st().ctx, e.node, e.joined);
     party::on_member_change(e.node, e.joined);
     follow::on_member_change(e.node, e.joined);
     NXLOG_I(kTag, "Co-op: node %d %s the session%s", e.node, e.joined ? "joined" : "left", e.authority ? " (the authority)" : "");

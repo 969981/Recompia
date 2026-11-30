@@ -12,6 +12,7 @@
 - Co-op: abilities, story lines and area levels are now the host's on every teammate too; what a teammate's own talks and scenes change there is made by the host, so an ability the story took away no longer comes back from another player
 - Co-op: a teammate's discovery and habitat scenes play on their own screen; the host only takes the data, so the host is no longer held in a teammate's scene, and story steps a teammate causes no longer wait for the host to be able to walk
 - Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
+- Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
 
 ### Fixed
 - Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
