@@ -140,8 +140,10 @@ constexpr uint64_t kRecFlags = 3;                            // record + : u8 fl
 constexpr uint8_t kEventBit = 0x01;                          // flags: the event of an event-type request ran
 // Requests that are also a story step (LINKDATA #1209 +2 != 0): one completion closes them for the group. 73 is here by the repo
 // owner's rule, not the table: its state byte is read as story state (0x34b20, 0x4147c, 0x13aa20, 0x13aaf4 test 2..4 for the
-// creature that offers it), so a member must not stay at 4 after the group's 5 (STORY-RECORDS.md section 3).
-constexpr uint8_t kStoryIds[] = {2, 3, 7, 8, 9, 10, 11, 15, 17, 19, 20, 23, 28, 31, 54, 56, 65, 66, 73, 76, 77, 79, 80};
+// creature that offers it), so a member must not stay at 4 after the group's 5 (STORY-RECORDS.md section 3). 137 is here because
+// two story quests read it (514 closes on 137 done, 539 is ready on 137 at 3..5: WATERFALL-MOVE-RE.md); the quest rows are not a
+// replacement for this list: their close type 1 and ready type 0x13 ids are 146 requests, six of the table's ids are none of them.
+constexpr uint8_t kStoryIds[] = {2, 3, 7, 8, 9, 10, 11, 15, 17, 19, 20, 23, 28, 31, 54, 56, 65, 66, 73, 76, 77, 79, 80, 137};
 // Requests the game binds to one player (#1557 +0x2c != 0): never shared.
 constexpr uint8_t kOwnIds[] = {94, 95};
 // Requests the checker meets by the record's event bit (#1557 +0x5d 7, 8, 9, 0x10, 0x1b, 0x26, 0x29, 0x2a: the bit alone; 0x25,
