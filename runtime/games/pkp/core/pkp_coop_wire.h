@@ -5,14 +5,14 @@
 //   +1 u8 origin: the node of the process whose player did the thing (the authority passes a member's message on unchanged)
 // Then, by type (offsets from the start of the payload; a payload shorter than its layout is dropped):
 //   StoryStates +2 u16 count n, then n times: u16 quest id (1..1000), u8 that quest's state on the origin (2..4)
-//   Ability     +2 u8[0x14] the ability effect command as the quest effect gave it (+0 its type, 0x01 or 0x19)
+
 //   TalkAsk     +2 u32 character key                         (a member asks the authority for the talk lock)
 //   TalkDone    +2 u32 character key                         (the holder gives the lock back)
 //   TalkHolder  +2 u32 character key, +6 u8 holder node (kNobody: free)   (the authority tells every member who holds it)
 //               the key is one character, not its species: (data id << 16) | idx of a resident (pkp_coop_talk.cpp)
 //   NamePrompt  nothing more                                 (the talker entered their name in the game's name entry)
 //   Items       +2 u16 item id, +4 u8 count (1..255)         (the talker's event script gave items)
-//   StoryDigest +2 u16 count n (kQuestCount), n u8 quest states (id 1 first), then u8[kAbilityBytes] the ability bits
+//   StoryDigest +2 u16 count n (kQuestCount), n u8 quest states (id 1 first)
 //                                                            (the authority's whole story, to every member every few seconds)
 //   MemberName  +2 u8 length n, n bytes: the player's name as the game keeps it (UTF-8)
 //   ReqUnique   +2 u8 count n, then n times: u8 unique request id (1..200), u8 its state on the origin (3..5)
@@ -36,7 +36,8 @@
 //   EventHistory +2 u16 n, n bytes: the origin's played-scene bits (byte i bit j = scene id i * 8 + j, ids 1..2998), then u16 m,
 //                m bytes: its conversation rows (row 0..m-1, bit 0 kept)   (whole, when either grew; a receiver takes the union)
 //   StoryLines   +2 u8 count n, then n times: u8 story line (1..0xfe), u8 the line's id, s16 its step, u16 its condition bits
-//                                                            (the lines that changed on the origin; a receiver takes the furthest)
+//                                                            (a member to the authority: its lines ahead of the group record's,
+//                                                            which the authority steps on to; pkp_coop_events.cpp)
 //   TutorialKnown +2 u16 count n, then n times: u16 tip id (1..0x1f3) the origin has shown   (pkp_coop_tutorials.cpp)
 //   TipClosed   +2 u16 tip id (1..0x1f3): the waiting tip was closed on the origin
 //   HabitatHints +2 u16 count n, then n times: u16 creature id (1..0x3ff), u8[64] its habitat-hint bitmap on the origin   (pkp_coop_hints.cpp)
@@ -44,8 +45,7 @@
 //               lists: 1 moves (id 1..0x3c), 2 emotes (1..0x64), 3 areas visited (stage 1..5), 4 buildings built (0..0x7f),
 //               5 area gates opened (0..0x1f), 6 hairstyles learned (0..12: hair items 2460..2472), 7 looks learned (0..24: look
 //               items 2400..2424); another list is skipped
-//   AbilityCleared +2 u16 count n, then n u8 ability ids (1..0xf9) a step took away on the origin (pkp_coop_story.cpp): every
-//               receiver clears them and never gives them back in this co-op run
+
 //   AreaMusic   +2 u8 the authority's area (stage), +3 u8 that area's quest music there (m_contentsBGM; 0: none), +4 u8 the play flag
 //               of the quest step that set it (1 when not known)   (with every digest; pkp_coop_story.cpp)
 //   ChallengesClaimed +2 u16 count n, then n u16 challenge ids (1..0x4b0) claimed in the authority's save (pkp_coop_money.cpp): a
@@ -120,11 +120,11 @@
 //               unlock condition 0 / 1 met, 3 / 4 hint 0 / 1 met, 7 the row has an area), u16 lineup price, u32 lineup slot word, u16
 //               hint 0, u16 hint 1   (the authority's answer for every row, as the game's kind-8 record has it; when it changes,
 //               every 30 s and at a member's pull)
-//   ---- the Environment Levels (pkp_coop_levels.cpp) ----
-//   AreaLevels  +2 u8 count n (32), n bytes: the authority's own level of each stage 0..31   (at a member's pull, when a level
-//               changes and every 30 s)
 //   ---- the story flags (pkp_coop_story_flags.cpp; the flags themselves travel in the group record) ----
 //   StoryFlagSet +2 u8 flag n (1..20): a record of the origin's player set it   (a member to the authority)
+//   ---- the abilities (pkp_coop_abilities.cpp; the bits travel in the group record) ----
+//   AbilitySet  +2 u8 ability id (1..0xf9), +3 u8 1 set / 2 clear: the origin's talk ran script command 0x12c35c with them (a
+//               member to the authority, which runs the same command)
 //   ---- the escorts (pkp_coop_follow.cpp); the ask is StoryFollow, whose flag byte carries the asker's session slot + 1 in bits
 //   1..3 (bit 0 the attach's flag) ----
 //   PartyEscorts +2 u8 count n, then n times: u16 the creature's data id, u8 its leader's session slot, u8 its leader's node, u16
@@ -160,7 +160,7 @@
 //               newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict 2)
 //               (the authority to the origin: once at receipt, once at retirement)
 //   ---- the group record (pkp_coop_group.cpp) ----
-//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..6), u64 the sequence of
+//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..10), u64 the sequence of
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
 //               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
 //               and every 30 s; a member keeps each field whose sequence is newer than its copy's)
@@ -186,22 +186,25 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 9;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 11;   // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
-                                  // 9: HabitatScene's layout (stage, finder), HabitatFind
+                                  // 9: HabitatScene's layout (stage, finder), HabitatFind;
+                                  // 10: GroupState fields 7..10 replaced Ability, AbilityCleared, AreaLevels and StoryDigest's
+                                  // ability bits, StoryLines goes to the authority alone, AbilitySet;
+                                  // 11: SceneRoute, SceneRouteEnd, SceneElsewhere
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
-constexpr size_t kAbilityBytes = 0x20;   // ability ids 0..0xff, one bit each
+
 constexpr size_t kNameMax = 0x40;
 constexpr size_t kBagRecordSlots = 130;  // a whole bag as the game copies one (layout::kBagWholeSlots)
 constexpr size_t kBagSlotBytes = 16;
 
 enum class Type : uint32_t {
     StoryStates = 1,   // u16 count, then per quest: u16 id, u8 state
-    Ability = 2,
+
     TalkAsk = 3,
     TalkDone = 4,
     TalkHolder = 5,
@@ -222,7 +225,7 @@ enum class Type : uint32_t {
     EventHistory = 21,
     StoryLines = 22,
     UnlockKnown = 23,
-    AbilityCleared = 25,
+
     AreaMusic = 26,
     ChallengesClaimed = 27,
     StateDigest = 28,   // the shared-state digests, audit and repair (pkp_coop_digest.cpp)
@@ -267,8 +270,7 @@ enum class Type : uint32_t {
     StockAsk = 64,
     // ---- the shared shop rows (pkp_coop_shop_rows.cpp) ----
     ShopRows = 65,
-    // ---- the Environment Levels (pkp_coop_levels.cpp) ----
-    AreaLevels = 66,
+
     // ---- the party's bags (pkp_coop_party_bags.cpp) ----
     PartyBags = 67,
     // ---- the escorts (pkp_coop_follow.cpp) ----
@@ -295,6 +297,8 @@ enum class Type : uint32_t {
     SceneRoute = 81,
     SceneRouteEnd = 82,
     SceneElsewhere = 83,
+    // ---- the abilities (pkp_coop_abilities.cpp) ----
+    AbilitySet = 90,
 };
 
 // Builds one payload: the header, then the fields in order.

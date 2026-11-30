@@ -33,7 +33,7 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr char kMagic[4] = {'C', 'G', 'R', 'P'};
-constexpr uint8_t kFormat = 1;
+constexpr uint8_t kFormat = 2;   // 2: fields 7..10 (abilities, story lines, save flag, area levels)
 constexpr size_t kHead = sizeof kMagic + 1;
 
 }  // namespace

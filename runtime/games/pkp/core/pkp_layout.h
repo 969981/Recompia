@@ -169,7 +169,7 @@ constexpr uint64_t kAutosaveNow = 0x4577e4;       // (autosave, now, backup): as
 constexpr uint64_t kStateAutosave = 0x3bb5e0;     // game state: u32, the autosave's step: 0 idle, 1 snapshot, 2 writing, 3..5 finishing
 constexpr uint64_t kStateAutosaveFlags = 0x3bb5e8;   // game state: u32, bit 0 the autosave is on, bit 2 a save was asked for now
 constexpr uint64_t kWorldDirty = 0x3558bc4;       // main + : u8, "the world changed since the last save"; the autosave's step 1 stops
-                                                  // without writing while it is 0 (0x5adc94); saves clear it (pkp_coop_takeout.cpp)
+                                                  // without writing while it is 0 (0x5adc94); saves clear it (pkp_coop_savenow.cpp)
 constexpr uint64_t kSaveManager = 0x35619d0;      // main + : the save manager (its job queue; the autosave's step 2 waits on it)
 constexpr uint64_t kSaveMgrJob = 0xb8, kSaveJobResult = 0x608;   // manager + : the last job; job + : u32 its result, 0 written
                                                   // (the autosave's step 2 / 3, 0x5add04 / 0x5add68: null job or 0 = written)
@@ -207,7 +207,14 @@ constexpr uint64_t kQuestWordsEnd = kQuestDlcWords + (kQuestWordCount - kQuestBa
 constexpr uint64_t quest_word(uint32_t id) {
     return id <= kQuestBaseCount ? kQuestWords + (id - 1) * 2 : kQuestDlcWords + (id - kQuestBaseCount - 1) * 2;
 }
-constexpr uint64_t kSaveAbilities = 0x4a26a8;    // save root: the ability bits, id 1..0xf9 at byte id >> 3, bit id & 7 (0x20 bytes)
+constexpr uint64_t kSaveAbilities = 0x4a26a8;    // save root: the ability bits, id 1..0xf9 at byte id >> 3, bit id & 7
+constexpr size_t kAbilityBytes = 0x20;
+// m_story[b] (CMNDAT): story line b 1..0xfe at save root + kSaveStoryLines + b * kStoryLineSize; its data is +8 u16 m_StoryId (the
+// line id, the low byte read), +0xa s16 m_StoryCounter (its step, >= 0 valid), +0xc u16 m_StoryConditionFlags; +0..+7 are not data.
+constexpr uint64_t kSaveStoryLines = 0x4a4410;
+constexpr uint64_t kStoryLineSize = 0x10, kStoryLineData = 8, kStoryLineDataEnd = 0xe;
+constexpr uint32_t kStoryLineMax = 0xfe;
+constexpr size_t kStoryLinesBytes = 0x100 * kStoryLineSize;
 constexpr uint64_t kSaveUniqueRequests = 0x6fabd9;   // save root + id * 4: the record of unique request id 1..200 (+0 its state)
 constexpr uint32_t kUniqueRequestCount = 200;
 constexpr uint64_t kSaveRecipes = 0x6cfdec;      // save root + id * kRecipeSize: m_recipeHistory, the record of recipe id 1..0x5db
@@ -370,6 +377,7 @@ constexpr uint64_t kTitleNameMissing = 0xf71250;   // () -> bit 0: the player's 
 // Save root + kSaveFlags (the CMNDAT header copy): bit kSaveUncleanExit = the last save was written online ("did not disconnect").
 constexpr uint64_t kSaveFlags = 0xa0;
 constexpr uint8_t kSaveUncleanExit = 0x2;
+constexpr uint8_t kSaveFlagStory = 0x1;   // bit 0: story-line step action 9 sets it (L); a co-op group record field
 // ---- gimmick ownership, the tester log (pkp_coop_owner.cpp) ----
 constexpr uint64_t kPlacedObjects = 0x35616f0;      // [main+]: the placed-object manager (its map at +0x46d0)
 constexpr uint64_t kPlacedObjectAt = 0x753200;      // (manager, x, y, z) -> the placed object at the cell, 0 when none

@@ -9,9 +9,13 @@
 - Co-op: the dex, habitats, recipes, unlocks, played scenes and tips are checked against the host every 30 s and after every area move, and what is missing on either side is filled in; the rest of the shared save is compared and logged
 - Co-op: what a teammate does that the host's world must make happen (talks, finished scenes, presses, feeding, first talks with a new creature, quest steps, finished requests) is now kept until the host has made it happen, even across area moves, instead of being lost when the host was in another area or busy for too long
 - Co-op: the town's records, each area's story progress, the mission list, the trainer level and the story flags are the host's on every teammate, are put back after every area move, and are kept with the shared save for the next session
+- Co-op: abilities, story lines and area levels are now the host's on every teammate too; what a teammate's own talks and scenes change there is made by the host, so an ability the story took away no longer comes back from another player
 - Co-op: a teammate's discovery and habitat scenes play on their own screen; the host only takes the data, so the host is no longer held in a teammate's scene, and story steps a teammate causes no longer wait for the host to be able to walk
+- Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
+- Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
 
 ### Fixed
+- Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
 - Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op
 - Fixed "It seems like there's still more for you to do" stopping the host at an area gate while a teammate could pass: after the scene the whole group is asked about the gate, and the trainer level is now the group's
 - Fixed co-op area travel failing when a teammate had left or the group vote had only one player: the vote now reads the game's own result and leaves out players who are gone

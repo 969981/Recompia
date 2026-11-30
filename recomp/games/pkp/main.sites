@@ -282,10 +282,13 @@ entryhook 0x71003bcbc0
 #   Seamless co-op, the story lines (pkp_coop_story.cpp): step action 6 0x710010c270 (the town register and house arrival; no direct
 #   callers, row 6 of the step-action table 0x710322d658 that 0x710010afc0 calls through)
 entryhook 0x710010c270
-#   Seamless co-op, abilities taken away (pkp_coop_story.cpp): quest effect 0x19's handler 0x71001227fc (+4 value 0 clears the bit
-#   of +2) and the story-line step action 0x710010c0d0 (record *(x1 + 8): +6 value 0 clears the bit of +4)
-entryhook 0x71001227fc
+#   Seamless co-op, the abilities (pkp_coop_abilities.cpp): script command 0x710012c35c (x0 = its words: +4 u32 the id, +8 u32 1 sets /
+#   2 clears; a member's is asked of the authority) and the story-line step actions 0x710010c0d0 (record *(x1 + 8): +4 the id, +6
+#   value 0 clears) and 0x710010c33c (row 8 of the step-action table 0x710322d658: the next id of a tier ladder); a member's write
+#   is held over the group record
+entryhook 0x710012c35c
 entryhook 0x710010c0d0
+entryhook 0x710010c33c
 #   Seamless co-op, the requests (pkp_coop_requests.cpp): the bind gate of the unique request manager ("can this creature have requests
 #   here", the only caller 0x710061d068), which refuses every visitor
 entryhook 0x710011435c
@@ -476,12 +479,20 @@ midhook 0x7100fab940
 #   this player's bag: quest condition 0x11 at 0x710011d118, contents conditions 0x7da / 0x7e4 at 0x7100126e44 / 0x7100126f58,
 #   the request checker's two counts for request type 0xd at 0x7100614028 / 0x7100614560), an entry hook per predicate row (the
 #   game's own-creature test 0x7100284ef4: x0 the creature's component, x30 the caller), a midhook per leader row (the compare
-#   of a creature's leader with this player in the move-in talk option, 0x71004dbcbc: w8 the leader, w9 this player)
+#   of a creature's leader with this player in the move-in talk option, 0x71004dbcbc: w8 the leader, w9 this player), a midhook per
+#   where row (after the `bl 0x7100117838` that wrote this player's cell: quest condition 5 at 0x710011cdec, contents condition
+#   0xbb8 at 0x7100129d54), and the authority's "where the players are" leaves: the near predicate 0x71001106f0 (w0 the data id,
+#   s0 the radius, x30 the caller) and the condition handlers 0x71001280b4 (0xa41) and 0x7100128aa4 (0xb62)
+entryhook 0x71001106f0
+midhook 0x710011cdec
 midhook 0x710011d118
 midhook 0x7100126e44
 midhook 0x7100126f58
 entryhook 0x71001273a0
 entryhook 0x7100127480
+entryhook 0x71001280b4
+entryhook 0x7100128aa4
+midhook 0x7100129d54
 entryhook 0x7100284ef4
 midhook 0x710049abd0
 midhook 0x710049b584
@@ -781,7 +792,7 @@ entryhook 0x71003bcca8
 entryhook 0x71002f5860
 entryhook 0x71005c04d4
 # ---- end of journal services ----
-#   Seamless co-op, the ability check (pkp_coop_story.cpp): in 0x7100113f10(id, member), the `tbz w8, #2, 0x7100114048` (w8 = GM+0x90)
+#   Seamless co-op, the ability check (pkp_coop_abilities.cpp): in 0x7100113f10(id, member), the `tbz w8, #2, 0x7100114048` (w8 = GM+0x90)
 #   of the member-0xff branch, where a visitor goes on to read the host's join-time member record (0x71000b19d8) instead of its own bits
 midhook 0x71001140e8
 #   Seamless co-op, a member's talk gift (pkp_coop_friendship.cpp): in the host's talk-end apply 0x71002197a0, the `and w3, w0, #0x1`

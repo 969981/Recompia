@@ -26,6 +26,14 @@
 // A window never stays open for good: it closes with a warning after kWindowMax seconds, and a join window once the area has been
 // settled for kJoinSettled seconds (the channel joined after the entry). Every close runs the same tail; only reset() and leaving
 // the session drop what was kept. A member that leaves takes its pending answer with it.
+// The contents re-arm (RE-Q2d-Q4-Q11.md fix design 1, pkp_coop_story.cpp entry_rearm): the stage start 0xb2920 armed this area's
+// contents (0x11a2c0) from the quest states it loaded, before 0xb4240. Whatever the entry applies on top (the held messages now, the
+// group record later) can move a quest into or out of state 3 after that arm. So the quest states are marked when this hook starts
+// and compared after the tail; on the authority a change re-arms (0x11a2c0 again, idempotent) and cancels what left state 3
+// (0x11c3a0), before the hook returns, so before 0xb4240's own 0xb4b60, the first contents notice 0x1353a0 and tick 0xb50a0.
+// Nothing the entry applies today writes a quest state inside the hook (held story messages only raise the catch-up's targets; the
+// pump steps them later through the game's own step, which arms itself), so the re-arm runs once the group record (slice 3) writes
+// the quest states at the entry.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -202,6 +210,20 @@ void after_close(::Ctx* c) {
     }
 }
 
+// The contents re-arm after what the entry applied (story::entry_rearm), with its line when a quest state changed.
+void rearm(::Ctx* c, uint8_t stage) {
+    const story::Rearm a = story::entry_rearm(c);
+    if (!a.changed) return;
+    journal::Rec r(journal::Area::Sync, "rearm");
+    r.in("%s stage=%u changed=%u quests", role_name(), stage, a.changed);
+    if (!link::is_authority()) {
+        r.out("none here: the authority arms");
+        return;
+    }
+    r.out("armed=%u left-state-3=%u active=%u", a.armed, a.left, a.active);
+    if (!a.rebuilt) r.note("the quest lists were not rebuilt (gate closed, or nothing listed): only what list B held is armed");
+}
+
 // A close with no area entry (the time limit, a join after the entry): logged as a warning, with the same tail.
 void close_without_entry(::Ctx* c, const char* why) {
     const double open_for = qpc::seconds() - st().opened_at;
@@ -234,6 +256,7 @@ int on_play_start(::Ctx* c) {
     State& s = st();
     const uint64_t gm = c->x[0];
     const bool gm_ok = guest::ok(gm, layout::kStateLoadKind + 4);
+    story::entry_mark();
     ++s.epoch;
     const bool was_open = s.open;
     const double open_for = was_open ? qpc::seconds() - s.opened_at : 0;
@@ -247,6 +270,7 @@ int on_play_start(::Ctx* c) {
         r.step();
     }
     after_close(c);
+    rearm(c, gm_ok ? guest::rd<uint8_t>(gm + layout::kStateStage) : 0);
     return 0;
 }
 

@@ -55,9 +55,10 @@ enum class Site : uintptr_t {
                       // end leaves it to the authority, whose world is the group's; the line still steps
     WildPop,          // a wild creature's appearance armed or cleared (event-script command 0xc1e, quest effect 0x33): a member's goes
                       // to the authority, whose world is the group's
-    AbilityEffect,    // quest effect 0x19's handler (an ability set or cleared): a clear is kept for the co-op run and shared, so the
-                      // digest's merge never brings the ability back
-    AbilityStep,      // the story-line step action that sets or clears an ability: a clear likewise
+    AbilityScript,    // script command 0x12c35c, an ability set or cleared by a talk: a member's is held and asked of the authority
+                      // (pkp_coop_abilities.cpp)
+    AbilityStep,      // the story-line step action that sets or clears an ability: a member's write is held over the group record
+    AbilityTier,      // story-line step action 8, the next ability of a tier ladder: likewise
     NameEntry,        // event-script command 0x44, the name entry: after the talker's, every other member enters a name of their own
     ScriptItems,      // event-script command 0xbea, items given by a script: replayed for every member
     StoryFlag,        // contents action 0xbbd, a story flag set or cleared: a member's set is asked of the authority, its clear is
@@ -147,7 +148,7 @@ enum class Site : uintptr_t {
     // ---- the unlocks ----
     AreaGateRecord,   // the area gate record's "a session is open" guard: the write goes through, so a gate opened in a session can be
                       // entered, and is shared with the group (pkp_coop_unlocks.cpp)
-    // ---- the ability check (pkp_coop_story.cpp) ----
+    // ---- the ability check (pkp_coop_abilities.cpp) ----
     AbilityCheck,     // the ability check's "a visitor reads the host's record" branch: a member reads its own bits, which hold the
                       // group's abilities (the Environment Level panel on a teammate's PC menu)
     // ---- the role answers (pkp_coop_role.cpp) ----
@@ -160,7 +161,10 @@ enum class Site : uintptr_t {
     PartyCount,       // a count of an item in this player's bag listed there: in a session any one player's bag counts
     PartyPred,        // a predicate about one creature and this player listed there (the game's own-creature test): a member gets
                       // the party's answer, except for the callers the row keeps
+    PartyNear,        // the near predicate listed there (a creature near this player): for its contents callers, the authority
+                      // answers for any session player and a member with a teammate here answers no
     PartyLeader,      // a compare of a creature's leader with this player listed there: in a session any player's follower passes
+    PartyWhere,       // this player's cell tested against a box listed there: on the authority any session player's cell passes
     // ---- the creature jobs (pkp_coop_jobs.cpp) ----
     JobTick,          // the item-making tick's IsMine test: the authority also ticks a job on a creature a member holds, which
                       // otherwise no process ticks
@@ -274,8 +278,9 @@ constexpr CoopSite kSites[] = {
     {{0x11b214, 0x39400008u, true}, Site::QuestEffect},      // ldrb w8, [x0]
     {{0x1240dc, kPacibsp, true}, Site::WildPop},
     {{0x10c270, 0xf9400429u, true}, Site::TownAction},       // ldr x9, [x1, #8]
-    {{0x1227fc, kPacibsp, true}, Site::AbilityEffect},
+    {{0x12c35c, 0xb9400408u, true}, Site::AbilityScript},    // ldr w8, [x0, #4]
     {{0x10c0d0, kPacibsp, true}, Site::AbilityStep},
+    {{0x10c33c, kPacibsp, true}, Site::AbilityTier},
     {{0x43d3e0, kPacibsp, true}, Site::NameEntry},
     {{0x12c734, 0x79400808u, true}, Site::ScriptItems},      // ldrh w8, [x0, #4]
     {{0x12c46c, 0x39401009u, true}, Site::StoryFlag},        // ldrb w9, [x0, #4]
@@ -348,15 +353,19 @@ constexpr CoopSite kSites[] = {
     // ---- the party answers (pkp_coop_party_answers.cpp): an entry hook per fact row, a midhook (after its `bl`) per off row ----
 #define PKP_PARTY_FACT(entry, fact, word, tag, what) {{entry, word, true}, Site::PartyFact},
 #define PKP_PARTY_PRED(entry, fact, word, tag, what) {{entry, word, true}, Site::PartyPred},
+#define PKP_PARTY_NEAR(entry, word, tag, what) {{entry, word, true}, Site::PartyNear},
 #define PKP_PARTY_OFF(ret, callee, answer, word, tag, what) {{ret, word, false}, Site::PartyOff},
 #define PKP_PARTY_COUNT(ret, callee, item_sp, n_reg, op_reg, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_COUNT_OF(ret, callee, item_sp, kind_reg, kinds, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what) {{site, word, false}, Site::PartyLeader},
+#define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, member, cond_sp, word, tag, what) {{ret, word, false}, Site::PartyWhere},
 #include "core/pkp_coop_party_table.inc"
+#undef PKP_PARTY_WHERE
 #undef PKP_PARTY_LEADER
 #undef PKP_PARTY_COUNT_OF
 #undef PKP_PARTY_COUNT
 #undef PKP_PARTY_OFF
+#undef PKP_PARTY_NEAR
 #undef PKP_PARTY_PRED
 #undef PKP_PARTY_FACT
     // the creature jobs (pkp_coop_jobs.cpp)
@@ -495,8 +504,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::QuestEffect: return coop::story::on_quest_effect(c);
         case Site::WildPop: return coop::story::on_wild_pop(c);
         case Site::TownAction: return coop::story::on_town_action(c);
-        case Site::AbilityEffect: return coop::story::on_ability_effect(c);
-        case Site::AbilityStep: return coop::story::on_ability_step(c);
+        case Site::AbilityScript: return coop::abilities::on_script(c);
+        case Site::AbilityStep: return coop::abilities::on_line_step(c);
+        case Site::AbilityTier: return coop::abilities::on_tier_step(c);
         case Site::TalkStart: return coop::talk::on_talk_start(c);
         case Site::TalkNone: return coop::talk::on_no_talk(c);
         case Site::TalkEnd:
@@ -548,13 +558,15 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             coop::feed::on_record_queued(c);
             return coop::behalf::on_record_queued(c);
         case Site::AreaGateRecord: return coop::unlocks::on_area_gate_record(c);
-        case Site::AbilityCheck: return coop::story::on_ability_check(c);
+        case Site::AbilityCheck: return coop::abilities::on_check(c);
         case Site::RoleAnswer: return coop::answers::on_answer(c, addr - st().base);
         case Site::PartyFact: return coop::party::on_fact(c, addr - st().base);
         case Site::PartyOff: return coop::party::on_off(c, addr - st().base);
         case Site::PartyCount: return coop::party::on_count(c, addr - st().base);
         case Site::PartyPred: return coop::party::on_pred(c, addr - st().base);
+        case Site::PartyNear: return coop::party::on_near(c, addr - st().base);
         case Site::PartyLeader: return coop::party::on_leader(c, addr - st().base);
+        case Site::PartyWhere: return coop::party::on_where(c, addr - st().base);
         case Site::JobTick: return coop::jobs::on_job_tick(c);
         case Site::FriendGain: return coop::friendship::on_add_points(c);
         case Site::FriendFlag: return coop::friendship::on_flag_17a(c);
@@ -711,7 +723,7 @@ void frame(bool in_game, double, play::GameFrame*) {
 // that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
 // builddone (its notice waits out the trip window itself and then for intents::post_block, and its repair must see every
 // area_settled edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
-// scenes, contents, the gate, the trace, answers, the party, behalf, takeout, follow, carry, the talk record).
+// scenes, contents, the gate, the trace, answers, the party, behalf, savenow, follow, carry, the talk record).
 void game_frame(::Ctx* c) {
     State& s = st();
     if (!s.armed.load(std::memory_order_acquire)) return;
@@ -749,8 +761,9 @@ void game_frame(::Ctx* c) {
     if (!in_trip) coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::fields::tick();
     if (!in_trip) coop::records::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::levels::tick();
     if (!in_trip) coop::group::tick(s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::abilities::tick(c);   // after the group record: the fix-ups of what it wrote this frame
+    if (!in_trip) coop::levels::tick(c);
     if (!in_trip) coop::storyflags::tick();
     if (!in_trip) coop::skits::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::answers::tick();
@@ -760,7 +773,7 @@ void game_frame(::Ctx* c) {
     if (!in_trip) coop::intents::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::builddone::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::behalf::tick();
-    coop::takeout::tick(c);
+    coop::savenow::tick(c);
     if (!in_trip) coop::deposit::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::follow::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::carry::tick(c, s.in_game.load(std::memory_order_relaxed));
@@ -821,6 +834,7 @@ void remove() {   // the registry has removed the hooks
     coop::session::reset();
     coop::records::reset();
     coop::levels::reset();
+    coop::abilities::reset();
     coop::storyflags::reset();
     coop::group::reset();
     coop::skits::reset();
@@ -833,7 +847,7 @@ void remove() {   // the registry has removed the hooks
     coop::intents::reset();
     coop::doors::reset();
     coop::title::reset();
-    coop::takeout::reset();
+    coop::savenow::reset();
     coop::deposit::reset();
     coop::buildstart::reset();
     coop::builddone::reset();
@@ -874,14 +888,23 @@ uint64_t local_player() {
     return guest::ok(me, layout::kPosition + 16) ? me : 0;
 }
 
-uint32_t players_present() {
+size_t player_characters(uint64_t (&out)[kPlayerCharacters]) {
+    static_assert(kPlayerCharacters == layout::kManagerPlayers, "the player manager's slots");
     const uint64_t pm = guest::rd<uint64_t>(base() + layout::kPlayerManager);
     if (!guest::ok(pm, layout::kManagerPlayer + layout::kManagerPlayers * 8)) return 0;
+    size_t n = 0;
+    for (uint64_t i = 0; i < layout::kManagerPlayers; ++i)
+        if (const uint64_t ch = guest::rd<uint64_t>(pm + layout::kManagerPlayer + i * 8); guest::ok(ch, 8)) out[n++] = ch;
+    return n;
+}
+
+uint32_t players_present() {
+    uint64_t chars[kPlayerCharacters];
+    const size_t n = player_characters(chars);
     uint32_t bits = 0;
-    for (uint64_t i = 0; i < layout::kManagerPlayers; ++i) {
-        const uint64_t ch = guest::rd<uint64_t>(pm + layout::kManagerPlayer + i * 8);
+    for (size_t i = 0; i < n; ++i) {
         uint8_t index = 0xff;
-        if (ch && guest::read(ch + layout::kPlayerMemberIndex, index) && index < layout::kManagerPlayers) bits |= 1u << index;
+        if (guest::read(chars[i] + layout::kPlayerMemberIndex, index) && index < layout::kManagerPlayers) bits |= 1u << index;
     }
     return bits;
 }

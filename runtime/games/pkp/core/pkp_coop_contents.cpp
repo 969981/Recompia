@@ -26,9 +26,9 @@
 //   0x47bfe4 (midhook, in 0x47bf80)   `and w24, w24, w0`: w0 = the IsMine answer (vt+0x478) of the character whose u16 id is at x20
 //                                     (0 when it is not in the world), x19 = the runner. Only a character in the world is taken.
 //   Saves where it was lost already: a quest at 3 whose scene was lost is given it again when the record's own condition from its
-//   content's data holds (kLost: the player where the record asked, the press it waited for, or the scene before it played), in the
-//   quest's own area. Run on the authority only, like a quest step. Why a save keeps it lost: 0x134b80 takes a finished record out
-//   of its list through 0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did (0x12b544
+//   content's data holds (kLost: any session player where the record asked, the press it waited for, or the scene before it
+//   played), in the quest's own area. Run on the authority only, like a quest step. Why a save keeps it lost: 0x134b80 takes a
+//   finished record out of its list through 0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did (0x12b544
 //   is void), and its saved progress says done; the retry above lives in memory only (dropped at a stage change, after kGiveUp, at a
 //   quit, and missing on builds before it), so a refusal it did not outlast stays in the save.
 // An area gate refused by a content (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md): a record that waits for a gate's press
@@ -305,12 +305,10 @@ void play(::Ctx* c, uint32_t scene) {
     s.replaying = false;
 }
 
+// Any session player stands in the row's box (the authority asks for the group, as the condition 0xbb8 itself now does).
 bool in_box(const Lost& l) {
-    const uint64_t player = local_player();
-    if (!player || !guest::ok(player + layout::kPosition, 12)) return false;
-    const float x = guest::rd<float>(player + layout::kPosition), z = guest::rd<float>(player + layout::kPosition + 8);
-    const int cx = static_cast<int>((x + 102400.0f) / 100.0f), cz = static_cast<int>((z + 102400.0f) / 100.0f);
-    return cx >= l.x0 && cx < l.x1 && cz >= l.z0 && cz < l.z1;
+    const int16_t box[6] = {l.x0, -1, l.z0, l.x1, -1, l.z1};   // no y test
+    return party::anyone_in_box(box);
 }
 
 bool asked(uint32_t scene) {
