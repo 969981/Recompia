@@ -73,6 +73,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_fields.cpp"
         "${_pkp}/core/pkp_coop_records.cpp"
         "${_pkp}/core/pkp_coop_levels.cpp"
+        "${_pkp}/core/pkp_coop_abilities.cpp"
         "${_pkp}/core/pkp_coop_story_flags.cpp"
         "${_pkp}/core/pkp_coop_group.cpp"
         "${_pkp}/core/pkp_coop_groupfile.cpp"

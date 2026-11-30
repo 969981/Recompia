@@ -50,7 +50,7 @@ struct Route {
 };
 constexpr Route kRoutes[] = {
     {wire::Type::StoryStates, Path::Shared, true, &story::on_states_message},
-    {wire::Type::Ability, Path::Shared, true, &story::on_ability_message},
+
     {wire::Type::TalkAsk, Path::ToAuthority, false, &talk::on_ask},
     {wire::Type::TalkDone, Path::ToAuthority, false, &talk::on_done},
     {wire::Type::TalkHolder, Path::FromAuthority, false, &talk::on_holder},
@@ -67,11 +67,11 @@ constexpr Route kRoutes[] = {
     {wire::Type::StockAsk, Path::ToAuthority, true, &stock::on_ask_message},
     {wire::Type::StockState, Path::FromAuthority, true, &stock::on_state_message},
     {wire::Type::ShopRows, Path::FromAuthority, true, &shoprows::on_rows_message},
-    {wire::Type::AreaLevels, Path::FromAuthority, true, &levels::on_levels_message},
     {wire::Type::StoryFlagSet, Path::ToAuthority, true, &storyflags::on_set_message},
+    {wire::Type::AbilitySet, Path::ToAuthority, true, &abilities::on_set_message},
     {wire::Type::PartyBags, Path::FromAuthority, true, &party::on_bags_message},
     {wire::Type::EventHistory, Path::Shared, true, &events::on_history_message},
-    {wire::Type::StoryLines, Path::Shared, true, &events::on_lines_message},
+    {wire::Type::StoryLines, Path::ToAuthority, true, &events::on_lines_message},
     {wire::Type::DexKnown, Path::Shared, true, &discovery::on_dex_message},
     {wire::Type::DexScene, Path::Shared, true, &discovery::on_dex_scene_message},
     {wire::Type::HabitatKnown, Path::Shared, true, &discovery::on_habitat_message},
@@ -80,7 +80,7 @@ constexpr Route kRoutes[] = {
     {wire::Type::TutorialKnown, Path::Shared, true, &tutorials::on_known_message},
     {wire::Type::TipClosed, Path::Shared, true, &tutorials::on_closed_message},
     {wire::Type::HabitatHints, Path::Shared, true, &hints::on_message},
-    {wire::Type::AbilityCleared, Path::Shared, true, &story::on_cleared_message},
+
     {wire::Type::AreaMusic, Path::FromAuthority, true, &story::on_music_message},
     {wire::Type::ChallengesClaimed, Path::FromAuthority, true, &money::on_claimed_message},
     {wire::Type::StateDigest, Path::FromAuthority, true, &digest::on_digest_message},
@@ -249,7 +249,7 @@ void on_member(const ch::MemberEvent& e) {
         digest::on_session_change();
         fields::on_session_change();
         records::on_session_change();
-        levels::on_session_change();
+        abilities::on_session_change();
         storyflags::on_session_change();
         group::on_session_change(e.joined, e.authority);
         skits::on_session_change();
@@ -365,7 +365,7 @@ constexpr WholePart kWholeParts[] = {
     {"tutorials", &tutorials::send_whole, &tutorials::whole_due}, {"hints", &hints::send_whole, &hints::whole_due},
     {"money", &money::send_whole, &money::whole_due},          {"stock", &stock::send_whole, &stock::whole_due},
     {"shoprows", &shoprows::send_whole, &shoprows::whole_due}, {"records", &records::send_whole, &records::whole_due},
-    {"levels", &levels::send_whole, &levels::whole_due},       {"group", &group::send_whole, &group::whole_due},
+    {"group", &group::send_whole, &group::whole_due},
     {"skits", &skits::send_whole, &skits::whole_due},
 };
 

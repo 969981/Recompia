@@ -55,9 +55,10 @@ enum class Site : uintptr_t {
                       // end leaves it to the authority, whose world is the group's; the line still steps
     WildPop,          // a wild creature's appearance armed or cleared (event-script command 0xc1e, quest effect 0x33): a member's goes
                       // to the authority, whose world is the group's
-    AbilityEffect,    // quest effect 0x19's handler (an ability set or cleared): a clear is kept for the co-op run and shared, so the
-                      // digest's merge never brings the ability back
-    AbilityStep,      // the story-line step action that sets or clears an ability: a clear likewise
+    AbilityScript,    // script command 0x12c35c, an ability set or cleared by a talk: a member's is held and asked of the authority
+                      // (pkp_coop_abilities.cpp)
+    AbilityStep,      // the story-line step action that sets or clears an ability: a member's write is held over the group record
+    AbilityTier,      // story-line step action 8, the next ability of a tier ladder: likewise
     NameEntry,        // event-script command 0x44, the name entry: after the talker's, every other member enters a name of their own
     ScriptItems,      // event-script command 0xbea, items given by a script: replayed for every member
     StoryFlag,        // contents action 0xbbd, a story flag set or cleared: a member's set is asked of the authority, its clear is
@@ -145,7 +146,7 @@ enum class Site : uintptr_t {
     // ---- the unlocks ----
     AreaGateRecord,   // the area gate record's "a session is open" guard: the write goes through, so a gate opened in a session can be
                       // entered, and is shared with the group (pkp_coop_unlocks.cpp)
-    // ---- the ability check (pkp_coop_story.cpp) ----
+    // ---- the ability check (pkp_coop_abilities.cpp) ----
     AbilityCheck,     // the ability check's "a visitor reads the host's record" branch: a member reads its own bits, which hold the
                       // group's abilities (the Environment Level panel on a teammate's PC menu)
     // ---- the role answers (pkp_coop_role.cpp) ----
@@ -272,8 +273,9 @@ constexpr CoopSite kSites[] = {
     {{0x11b214, 0x39400008u, true}, Site::QuestEffect},      // ldrb w8, [x0]
     {{0x1240dc, kPacibsp, true}, Site::WildPop},
     {{0x10c270, 0xf9400429u, true}, Site::TownAction},       // ldr x9, [x1, #8]
-    {{0x1227fc, kPacibsp, true}, Site::AbilityEffect},
+    {{0x12c35c, 0xb9400408u, true}, Site::AbilityScript},    // ldr w8, [x0, #4]
     {{0x10c0d0, kPacibsp, true}, Site::AbilityStep},
+    {{0x10c33c, kPacibsp, true}, Site::AbilityTier},
     {{0x43d3e0, kPacibsp, true}, Site::NameEntry},
     {{0x12c734, 0x79400808u, true}, Site::ScriptItems},      // ldrh w8, [x0, #4]
     {{0x12c46c, 0x39401009u, true}, Site::StoryFlag},        // ldrb w9, [x0, #4]
@@ -493,8 +495,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::QuestEffect: return coop::story::on_quest_effect(c);
         case Site::WildPop: return coop::story::on_wild_pop(c);
         case Site::TownAction: return coop::story::on_town_action(c);
-        case Site::AbilityEffect: return coop::story::on_ability_effect(c);
-        case Site::AbilityStep: return coop::story::on_ability_step(c);
+        case Site::AbilityScript: return coop::abilities::on_script(c);
+        case Site::AbilityStep: return coop::abilities::on_line_step(c);
+        case Site::AbilityTier: return coop::abilities::on_tier_step(c);
         case Site::TalkStart: return coop::talk::on_talk_start(c);
         case Site::TalkNone: return coop::talk::on_no_talk(c);
         case Site::TalkEnd:
@@ -545,7 +548,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             coop::feed::on_record_queued(c);
             return coop::behalf::on_record_queued(c);
         case Site::AreaGateRecord: return coop::unlocks::on_area_gate_record(c);
-        case Site::AbilityCheck: return coop::story::on_ability_check(c);
+        case Site::AbilityCheck: return coop::abilities::on_check(c);
         case Site::RoleAnswer: return coop::answers::on_answer(c, addr - st().base);
         case Site::PartyFact: return coop::party::on_fact(c, addr - st().base);
         case Site::PartyOff: return coop::party::on_off(c, addr - st().base);
@@ -745,8 +748,9 @@ void game_frame(::Ctx* c) {
     if (!in_trip) coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
     if (!in_trip) coop::fields::tick();
     if (!in_trip) coop::records::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::levels::tick();
     if (!in_trip) coop::group::tick(s.in_game.load(std::memory_order_relaxed));
+    if (!in_trip) coop::abilities::tick(c);   // after the group record: the fix-ups of what it wrote this frame
+    if (!in_trip) coop::levels::tick(c);
     if (!in_trip) coop::storyflags::tick();
     if (!in_trip) coop::skits::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::answers::tick();
@@ -816,6 +820,7 @@ void remove() {   // the registry has removed the hooks
     coop::session::reset();
     coop::records::reset();
     coop::levels::reset();
+    coop::abilities::reset();
     coop::storyflags::reset();
     coop::group::reset();
     coop::skits::reset();

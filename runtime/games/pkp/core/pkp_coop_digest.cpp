@@ -22,8 +22,8 @@
 // play), never taken by the authority. Once a StateFull shows that a member differs only by such bits of its own, that pair of hashes
 // (the authority's, its own) counts as equal until either changes, so the member does not ask again every kAskEvery and the field audit
 // does not report that domain's rows (own_extras). A watch domain is logged only: it is carried by its own parts (the quest states by
-// the story's catch-up, the area levels by pkp_coop_levels.cpp, the open areas by story record 9 in pkp_coop_records.cpp, the
-// trainer level and the story flags by the group record (pkp_coop_group.cpp), the homes by
+// the story's catch-up, the open areas by story record 9 in pkp_coop_records.cpp, the trainer level, the story flags, the
+// abilities and the area levels by the group record (pkp_coop_group.cpp), the homes by
 // the game's own replication, the story flags by pkp_coop_story_flags.cpp), and a difference that stays is a real fault there.
 // Nothing is compared or applied while this process is in its trip window or, on a member, before the authority answered the pull
 // of its last area entry (entry::synced()).

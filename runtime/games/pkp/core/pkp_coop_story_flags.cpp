@@ -77,7 +77,7 @@ int on_flag_action(::Ctx* c) {
     const uint32_t bit = 1u << n;
     if (guest::rd<uint32_t>(words + kActionValue) == 1) {
         if (!in_record(n) && !(s.waiting & bit)) {
-            group::hold(kField, byte_of(n), bit_of(n));
+            group::hold(kField, byte_of(n), bit_of(n), bit_of(n));
             s.waiting |= bit;
             s.asked_at = qpc::seconds();
             ask(bit);
