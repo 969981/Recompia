@@ -80,7 +80,14 @@ void CoopStream::put_ack(uint8_t* block) const {
 
 void CoopStream::on_ack(const uint8_t* block, int64_t now_ms) {
     const uint32_t ack = get32(block), sack = get32(block + 4);
-    if (ack < una_ || ack > next_seq_) return;   // old, or for frames never sent
+    if (ack < una_) {   // an old copy, or a receiver that started over (Desync)
+        odd(now_ms, tx_);
+        return;
+    }
+    if (ack > next_seq_) {   // for frames never sent: we started over and it did not (Desync)
+        odd(now_ms, tx_);
+        return;
+    }
     for (uint32_t i = 0; i < 32; ++i) {
         if (!(sack >> i & 1)) continue;
         auto it = flight_.find(ack + 1 + i);
@@ -99,7 +106,16 @@ void CoopStream::on_ack(const uint8_t* block, int64_t now_ms) {
         it = flight_.erase(it);
     }
     una_ = ack;
+    tx_.progress(now_ms);
 }
+
+// Counted only kDesyncMs after that direction's last progress: copies the UDP legs deliver late arrive within a round trip or two.
+void CoopStream::odd(int64_t now_ms, Direction& d) {
+    if (d.progress_ms < 0) d.progress_ms = now_ms;
+    if (now_ms - d.progress_ms >= kDesyncMs) ++d.odd;
+}
+
+bool CoopStream::desynced() const { return rx_.odd >= kDesyncFrames || tx_.odd >= kDesyncFrames; }
 
 bool CoopStream::on_data(const uint8_t* p, size_t n, int64_t now_ms, const Done& done) {
     if (n < kDataHead) return false;
@@ -108,7 +124,10 @@ bool CoopStream::on_data(const uint8_t* p, size_t n, int64_t now_ms, const Done&
     if (seq == 0) return false;
     ack_due_ = true;
     if (seq < rx_next_) return true;               // a copy of a frame already consumed: acknowledged again
-    if (seq - rx_next_ >= kWindow) return true;    // beyond the window: the sender sends it again later
+    if (seq - rx_next_ >= kWindow) {   // beyond the window: the sender sends it again later, unless it started over (Desync)
+        odd(now_ms, rx_);
+        return true;
+    }
     bool bad = false;
     if (seq != rx_next_) {
         early_.emplace(seq, std::vector<uint8_t>(p, p + n));
@@ -116,6 +135,7 @@ bool CoopStream::on_data(const uint8_t* p, size_t n, int64_t now_ms, const Done&
     }
     consume(p, n, done, &bad);
     ++rx_next_;
+    rx_.progress(now_ms);
     for (auto it = early_.begin(); !bad && it != early_.end() && it->first == rx_next_; it = early_.erase(it)) {
         consume(it->second.data(), it->second.size(), done, &bad);
         ++rx_next_;

@@ -164,6 +164,7 @@ constexpr double kOnlineLogEvery = 60.0;   // the selector probes every frame: o
 
 constexpr double kLease = 5.0;        // a grant not used for a talk by then is given back
 constexpr double kAskAgain = 2.0;     // a press on the same character asks again after this long without an answer
+constexpr double kHoldsLogEvery = 30.0;   // the authority's line of long holds
 constexpr int kIdleFrames = 90;       // a talk with no event running or waiting for this many frames has ended
 
 struct Held {
@@ -178,6 +179,11 @@ struct Held {
 
 struct State {
     std::unordered_map<uint32_t, uint8_t> holders;   // character -> node: the authority's table, or a member's copy of it
+    // the authority, for the log only: when each hold was taken and how often its holder asked for it again since (a member that
+    // asks again for what it holds never heard the grant: 0.20.1, a member deaf to the authority held every character it tried)
+    std::unordered_map<uint32_t, double> taken_at;
+    std::unordered_map<uint32_t, uint32_t> asked_again;
+    double holds_logged = 0.0;
     std::optional<Held> held;                        // the lock this process holds
     uint32_t asked = 0;                              // a member's TalkAsk in flight
     double asked_at = 0.0;
@@ -221,8 +227,19 @@ void tell_members(uint32_t chara, uint8_t holder) {
 // The authority: the table changes and every member hears it.
 void set_holder(uint32_t chara, uint8_t node) {
     State& s = st();
-    if (node == wire::kNobody) s.holders.erase(chara);
-    else s.holders[chara] = node;
+    if (node == wire::kNobody) {
+        s.holders.erase(chara);
+        const auto t = s.taken_at.find(chara);
+        if (t != s.taken_at.end())
+            NXLOG_I(kTag, "Co-op talk: character %u was held %.1f s, asked again %u time(s) by its holder", chara,
+                    qpc::seconds() - t->second, s.asked_again[chara]);
+        s.taken_at.erase(chara);
+        s.asked_again.erase(chara);
+    } else {
+        s.holders[chara] = node;
+        s.taken_at[chara] = qpc::seconds();
+        s.asked_again[chara] = 0;
+    }
     tell_members(chara, node);
     NXLOG_I(kTag, "Co-op talk: character %u %s", chara, node == wire::kNobody ? "is free" : "is taken");
     NXLOG_I(kTag, "Co-op talk: character %u holder node %u", chara, node);
@@ -455,7 +472,17 @@ void on_ask(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     if (!r.ok() || !chara || !link::is_authority()) return;
     const auto it = s.holders.find(chara);
     if (it == s.holders.end()) set_holder(chara, origin);
-    else tell_members(chara, it->second);   // taken: the asker's copy learns who holds it
+    else {
+        tell_members(chara, it->second);   // taken: the asker's copy learns who holds it
+        if (it->second == origin) {
+            const uint32_t n = ++s.asked_again[chara];
+            if (n == 1 || n % 10 == 0)
+                NXLOG_W(kTag, "Co-op talk: node %u asked again for character %u it already holds (%u time(s)): it has not heard the "
+                        "grant; sent again", origin, chara, n);
+        } else {
+            NXLOG_I(kTag, "Co-op talk: node %u asked for character %u, held by node %u: refused", origin, chara, it->second);
+        }
+    }
 }
 
 void on_done(::Ctx*, int, uint8_t origin, wire::Reader& r) {
@@ -495,6 +522,8 @@ void on_member(::Ctx*, int node, bool joined, bool authority, bool self) {
     State& s = st();
     if (self || (!joined && authority)) {   // this process joined or left a session, or the table left with its
         s.holders.clear();                                   // authority: nothing of the old one holds
+        s.taken_at.clear();
+        s.asked_again.clear();
         s.held.reset();
         s.asked = 0;
         return;
@@ -518,8 +547,25 @@ void on_member(::Ctx*, int node, bool joined, bool authority, bool self) {
     }
 }
 
+// The authority, every kHoldsLogEvery: every hold older than that, so a tester log shows a hold that never ends.
+void log_holds() {
+    State& s = st();
+    const double now = qpc::seconds();
+    if (now - s.holds_logged < kHoldsLogEvery) return;
+    s.holds_logged = now;
+    for (const auto& [chara, node] : s.holders) {
+        const auto t = s.taken_at.find(chara);
+        const double age = t == s.taken_at.end() ? -1.0 : now - t->second;
+        if (age < kHoldsLogEvery) continue;
+        const auto a = s.asked_again.find(chara);
+        NXLOG_I(kTag, "Co-op talk: character %u held by node %u for %.0f s, asked again %u time(s)%s", chara, node, age,
+                a == s.asked_again.end() ? 0u : a->second, node == link::self() ? " (this player)" : "");
+    }
+}
+
 void tick() {
     State& s = st();
+    if (link::is_authority()) log_holds();
     if (!s.held) return;
     if (!s.held->talking) {
         if (qpc::seconds() - s.held->since > kLease) {
