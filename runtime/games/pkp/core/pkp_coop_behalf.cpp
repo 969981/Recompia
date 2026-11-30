@@ -95,6 +95,7 @@ int on_record_run(::Ctx* c) {
 bool running(Run* out) {
     const State& s = st();
     if (!guest::ok(s.running, kRecordFlags + 2)) return false;
+    out->record = s.running;
     out->entry = guest::rd<uint32_t>(s.running + kRecordContent);
     out->id = guest::rd<uint32_t>(s.running + kRecordId);
     const Quiet* q = find(s.running);

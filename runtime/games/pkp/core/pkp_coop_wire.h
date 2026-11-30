@@ -171,6 +171,10 @@
 //               member is in another stage, 4 its retry gave it up or the stage changed under it)   (the member to the authority;
 //               1 ends the route, the others hand the scene back to the authority's own retry)
 //   SceneElsewhere +2 u16 scene   (the authority to that member: a scene its intent caused stays on the authority, which plays it)
+//   ---- a polled content scene whose start aborts on a member (pkp_coop_scenes_polled.cpp) ----
+//   ScenePolled +2 u16 scene (1..2999), +4 u8 the member's stage, +5 u16 the record's content id, +7 u32 its record id   (a member
+//               to the authority, once per scene and session: its polled record's scene did not get past its start there; the
+//               authority keeps it and starts its own bounded retry once it is in that stage, or writes why not; no answer)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -297,6 +301,8 @@ enum class Type : uint32_t {
     SceneRoute = 81,
     SceneRouteEnd = 82,
     SceneElsewhere = 83,
+    // ---- a polled content scene whose start aborts on a member (pkp_coop_scenes_polled.cpp) ----
+    ScenePolled = 84,
     // ---- the abilities (pkp_coop_abilities.cpp) ----
     AbilitySet = 90,
 };

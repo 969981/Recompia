@@ -660,7 +660,11 @@ void on_object_used(uint16_t object, uint16_t use);
 // A scene a lost record would have queued (pkp_coop_builddone.cpp's stuck chains, a routed scene): asked for with the same retry as
 // a refused one. Routed (a scene the game's own queue never tried here, pkp_coop_scenes_route.cpp): its first try is at the next safe
 // moment, and it is given up after a few starts that did not get past their start (its start aborts here; the authority plays it).
-enum class Ask : uint8_t { Retry, Routed };
+// Polled (the authority, a scene a member's polled record could not start there, pkp_coop_scenes_polled.cpp): the same retry, given
+// up after a few starts (a start that waited for a busy holder does not count). Watch (a member's own polled record queued it):
+// no try of ours, the game's own start is watched until it is decided. WatchRetry: the same, and one try at a safe moment after
+// it (the queue was seen refusing at the command).
+enum class Ask : uint8_t { Retry, Routed, Polled, Watch, WatchRetry };
 void ask_scene(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry);
 // The scene's played bit in this save (0x117650's bit; an unreadable save counts as played), its event (scene table row +0x1a, 0:
 // none), and whether it is remembered for a retry here (asked for by a content, ask_scene or a lost-scene row, not played or
@@ -1110,8 +1114,10 @@ namespace behalf {
 // queues between the two were queued by that member's notice, and with taken they are run for that member.
 void begin(uint8_t origin, bool taken);
 void end();
-// The record whose actions run now: its content entry and id, and the member whose relayed notice queued it (-1: none did).
+// The record whose actions run now: the record, its content entry and id, and the member whose relayed notice queued it (-1: none
+// did).
 struct Run {
+    uint64_t record = 0;
     uint32_t entry = 0, id = 0;
     int origin = -1;
 };
@@ -1138,12 +1144,27 @@ int on_play_scene(::Ctx* c);
 void on_route_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);       // a member: play the scene here
 void on_end_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);         // the authority: how it ended there
 void on_elsewhere_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: it plays on the authority
+// The authority: the scene is routed to a member and waits for its end, or is owed here (one screen plays it).
+bool holds(uint16_t scene);
 // Another member joined or left (pkp_coop_link.cpp on_member): a leaver's routed scenes come back to the authority's own retry.
 void on_member_change(::Ctx* c, int node, bool joined);
 // A member: its routed scenes are watched until they play or are given up, and the end is sent (once a frame).
 void tick(::Ctx* c);
 void reset();
 }  // namespace sceneroute
+// ---- a polled content scene whose start aborts on a member (pkp_coop_scenes_polled.cpp) ----
+namespace scenepoll {
+// The hook site (pkp_coop.cpp): entry 0x12b544, after sceneroute's look and before the contents scenes'. On a member, an unplayed
+// scene of a mode-0 record on a polled list (0..2) is watched (contents::Ask::Watch, or WatchRetry when the queue refuses it
+// now), not retried for 600 s; returns 0 (the game's own queue runs).
+int on_play_scene(::Ctx* c);
+// The message (pkp_coop_link.cpp): the authority, a member's polled scene did not start there.
+void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+// Once a frame, after the contents scenes: a member asks the authority once for a watched scene that did not start; the authority
+// starts an asked scene's bounded retry when it is in that stage and the retry has room, and writes how it ended.
+void tick(::Ctx* c);
+void reset();
+}  // namespace scenepoll
 // ---- a gimmick press a story content took instead of the use (pkp_coop_owner.cpp) ----
 namespace owner {
 // The hook sites (pkp_coop.cpp): midhooks at the `tbz w0` after a use posts its press to the contents (0x765b54) in five gimmick
