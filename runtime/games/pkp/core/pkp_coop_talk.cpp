@@ -25,7 +25,10 @@
 // character of this player's own running event (its runner's actor list, slot w1) that no other player holds is this player's at
 // once: the talk runs on that call (0x48fd50 never presses again, so asking would lose it: a member's confirm talk with a creature
 // that just appeared at a habitat, event 3708 -> callback 11), and a member tells the authority with the same TalkAsk; an answer
-// naming another holder drops the claim (the talk already runs). Any other chained talk takes the lock as a press does. A member's talk takes
+// naming another holder drops the claim (the talk already runs). Any other chained talk takes the lock as a press does. A chained talk
+// to a second character keeps the first one's lock too (State::chain) until the slot's chain ends: before, the first was given back at
+// once, so another player could press it while this player's event still ran with it, and its late free could drop this player's
+// talk-end entry for it. A member's talk takes
 // the host's path in the talk handler (the role row at 0x4c06d8, pkp_coop_role_table.inc, census C-68), so a member gets the
 // character's own talk, quest talks too, instead of the visitor's stub; the lock above keeps it to one player.
 // Every TalkAsk carries the character's u16 actor id and the asker's Link Play index: a grant to a member also makes the game's owner
@@ -142,6 +145,7 @@
 #include <cstring>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
@@ -209,6 +213,7 @@ struct State {
     // deaf to the authority held every character it tried)
     std::unordered_map<uint32_t, uint32_t> asked_again;
     std::optional<Held> held;                        // the lock this process holds (its talk runs)
+    std::vector<Held> chain;                         // earlier characters of the same slot's running chain, kept until it ends
     struct Done {
         uint32_t chara;
         uint16_t actor;
@@ -267,11 +272,20 @@ void freed(uint32_t chara, int holder, const char* why) {
             a == s.asked_again.end() ? 0u : a->second);
     s.asked_again.erase(chara);
     if (s.held && s.held->chara == chara && holder == link::self()) s.held.reset();   // the authority's own hold, given up
+    if (holder == link::self()) std::erase_if(s.chain, [chara](const Held& h) { return h.chara == chara; });
     charown::let_go(holder, chara, charown::Cause::Talk, why);   // a member's: the game's byte is freed once its talk-end entry had time
     tell_members(chara, wire::kNobody);
 }
 
 lease::Live check_claim(uint64_t key, int owner);
+
+// This process holds the character's lock: its current talk, or an earlier character of the same chain.
+bool mine(uint32_t chara) {
+    const State& s = st();
+    if (s.held && s.held->chara == chara) return true;
+    return std::any_of(s.chain.begin(), s.chain.end(), [chara](const Held& h) { return h.chara == chara; });
+}
+
 void give_up_claim(uint64_t key, int owner, const char* why) { freed(static_cast<uint32_t>(key), owner, why); }
 
 // A press on a character another player holds (C-62): our line at once in the game's message log, the journal line at most every 2 s.
@@ -287,8 +301,7 @@ constexpr lease::Kind kClaim{lease::KindId::Talk, "talk", 6.0, true, &check_clai
 
 lease::Live check_claim(uint64_t key, int owner) {
     if (owner != link::self()) return lease::Live::Unknown;
-    const State& s = st();
-    return s.held && s.held->chara == key ? lease::Live::Yes : lease::Live::No;
+    return mine(static_cast<uint32_t>(key)) ? lease::Live::Yes : lease::Live::No;
 }
 
 // Who holds the character's talk: the authority's claims, or a member's copy of them; -1 for nobody.
@@ -325,12 +338,10 @@ void let_go(uint32_t chara, const char* why) {
     freed(chara, owner, why);
 }
 
-void release(const char* why) {
+void give_back(const Held& h, const char* why) {
     State& s = st();
-    if (!s.held) return;
-    const uint32_t chara = s.held->chara;
-    const uint16_t actor = s.held->actor;
-    s.held.reset();
+    const uint32_t chara = h.chara;
+    const uint16_t actor = h.actor;
     if (link::is_authority()) {
         NXLOG_I(kTag, "Co-op talk: character %u given back (%s)", chara, why);
         let_go(chara, why);
@@ -339,6 +350,28 @@ void release(const char* why) {
     std::erase_if(s.done, [chara](const State::Done& d) { return d.chara == chara; });
     s.done.push_back(State::Done{chara, actor, qpc::seconds(), 0});
     NXLOG_I(kTag, "Co-op talk: character %u given back (%s); its TalkDone waits for the talk-end record of actor 0x%04x", chara, why, actor);
+}
+
+void release(const char* why) {
+    State& s = st();
+    if (!s.held) return;
+    const Held h = *s.held;
+    s.held.reset();
+    give_back(h, why);
+}
+
+// Every earlier character of the slot's chain (State::chain) is given back.
+void release_chain(uint8_t slot, const char* why) {
+    State& s = st();
+    for (size_t i = 0; i < s.chain.size();) {
+        if (s.chain[i].slot != slot) {
+            ++i;
+            continue;
+        }
+        const Held h = s.chain[i];
+        s.chain.erase(s.chain.begin() + static_cast<std::ptrdiff_t>(i));
+        give_back(h, why);
+    }
 }
 
 // A member: each finished talk's TalkDone, once its talk-end record left (or none came), see kDoneFrames.
@@ -399,7 +432,7 @@ int on_talk_start(::Ctx* c) {
     const uint16_t actor = guest::ok(c->x[kActorReg], 2) ? guest::rd<uint16_t>(c->x[kActorReg]) : 0;
     // Chained from inside an event, to the character whose lock this player holds: it runs under that event's talk and its lock. A
     // chained talk to another character (the runner's actor need not be the event's) takes the lock path below like a press.
-    if (!(c->x[kFlagsReg] & 1) && chara && s.held && s.held->chara == chara) {
+    if (!(c->x[kFlagsReg] & 1) && chara && mine(chara)) {
         s.chained = true;
         return 0;
     }
@@ -427,6 +460,12 @@ int on_talk_start(::Ctx* c) {
         s.held->slot = slot;
         s.held->idle = 0;
         return 0;
+    }
+    if (s.held && !(c->x[kFlagsReg] & 1) && s.held->slot == slot && !slot_idle(slot)) {
+        // Chained from inside the running event to another character: the first stays this player's until the chain ends.
+        NXLOG_I(kTag, "Co-op talk: character %u kept while its chain talks to character %u too (slot %u)", s.held->chara, chara, slot);
+        s.chain.push_back(*s.held);
+        s.held.reset();
     }
     if (s.held) release("another character was talked to");
     if (std::erase_if(s.done, [chara](const State::Done& d) { return d.chara == chara; }))   // talked to again: the claim goes on
@@ -545,8 +584,10 @@ int on_cond_online(::Ctx* c) {
 int on_talk_end(::Ctx* c) {
     State& s = st();
     const uint64_t runner = c->x[0];
-    if (s.held && guest::ok(runner + kRunnerSlot, 1) && guest::rd<uint8_t>(runner + kRunnerSlot) == s.held->slot)
-        release("the talk ended");
+    if (!guest::ok(runner + kRunnerSlot, 1)) return 0;
+    const uint8_t slot = guest::rd<uint8_t>(runner + kRunnerSlot);
+    if (s.held && slot == s.held->slot) release("the talk ended");
+    release_chain(slot, "its chain ended");
     return 0;
 }
 
@@ -598,10 +639,21 @@ void on_holder(::Ctx*, int, uint8_t, wire::Reader& r) {
     const bool answer = s.asked == chara;
     if (answer) s.asked = 0;
     if (holder == link::self()) {
-        if (s.held && s.held->chara == chara) {
+        if (mine(chara)) {
             if (answer) journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", chara).out("confirmed by the authority");
         } else {   // the talk it was taken for is over here (its TalkDone may have crossed this grant): given back
             link::to_authority(wire::Type::TalkDone, wire::Writer(link::self()).u32(chara).take());
+        }
+        return;
+    }
+    const auto in_chain = std::find_if(s.chain.begin(), s.chain.end(), [chara](const Held& h) { return h.chara == chara; });
+    if (in_chain != s.chain.end()) {
+        if (holder == wire::kNobody) {
+            ask(chara, in_chain->actor);
+            NXLOG_W(kTag, "Co-op talk: character %u (kept by this player's chain) freed by the authority: asked for it again", chara);
+        } else {
+            NXLOG_W(kTag, "Co-op talk: character %u (kept by this player's chain) is n%u's after all: dropped from the chain", chara, holder);
+            s.chain.erase(in_chain);
         }
         return;
     }
@@ -627,6 +679,7 @@ void on_member(::Ctx*, int node, bool joined, bool authority, bool self) {
         s.copy.clear();                     // the old one holds (the authority's claims end with the session, pkp_coop_lease.cpp)
         s.asked_again.clear();
         s.held.reset();
+        s.chain.clear();
         s.asked = 0;
         return;
     }
@@ -647,6 +700,18 @@ void tick() {
         journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", s.asked).out("ask unanswered after %.0f s", kAskAgain);
     }
     if (!link::is_authority()) send_done();
+    for (size_t i = 0; i < s.chain.size();) {   // the chain's earlier characters: beaten while it runs, given back once it is idle
+        Held& h = s.chain[i];
+        lease::beat_mine(kClaim, h.chara);
+        h.idle = slot_idle(h.slot) ? h.idle + 1 : 0;
+        if (h.idle <= kIdleFrames) {
+            ++i;
+            continue;
+        }
+        const Held gone = h;
+        s.chain.erase(s.chain.begin() + static_cast<std::ptrdiff_t>(i));
+        give_back(gone, "no event of its chain is running");
+    }
     if (!s.held) return;
     lease::beat_mine(kClaim, s.held->chara);   // while the talk runs: the authority keeps this player's claim while the beats come
     s.held->idle = slot_idle(s.held->slot) ? s.held->idle + 1 : 0;

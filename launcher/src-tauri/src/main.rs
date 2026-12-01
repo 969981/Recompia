@@ -61,6 +61,7 @@ mod paths;
 mod play;
 mod play_run;
 mod play_time;
+mod player_settings;
 mod presence;
 mod proc_tree;
 mod preflight;

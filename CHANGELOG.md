@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher, then **Set up again** once (the runtime changed; saves and shaders are kept, no shader is rebuilt).
+
 ### Added
 - Each profile now has its own Cloud Islands account: a new profile signs in on its own, and the sign-in you had stays with your first profile.
+- Each player can keep their own controls (keys, mouse, controller feel, button icons, language) and their own gameplay, camera and online switches, while display, graphics and sound stay the same for everyone on the PC. A new player starts with every gameplay extra at its default
 - The frame rate counter's Full detail shows the screen's current refresh rate, whether vsync is on and, on Android 16 phones with adaptive refresh, ARR; its memory line also shows how much of the game's memory sits in swap (the compressed RAM phones call RAM Plus or memory extension), which the number before it leaves out
 - Added display, graphics, audio, controls and gameplay settings to the release's recomplauncher.json, so installs kept by RecompLauncher can change them there too (the same keys as the launcher's and the game's own Settings)
 - Added `--profile <name>` to `--play`, so a shortcut can start one profile's save directly (`--play --profile Jake`, one shortcut per player); the name works in any case
@@ -15,8 +18,11 @@
 
 ### Fixed
 - In co-op, a teammate's request no longer waits all session behind a request a creature only offered on your side
+- In co-op, a visitor's Part Ways the host refuses (the story still needs the creature) now says why instead of doing nothing
+- In co-op, a short connection hiccup or a rejoin no longer leaves objects "in use" or stops a visitor's talk results from reaching the host
 - In co-op, the materials drop no longer stays "in use" for the rest of the session when the host's own use of it fails to open
 - In co-op, a creature's job no longer pauses on the host for 30 seconds after some visitor talks, and a visitor's talk or event results that wait in the game's online queue are no longer dropped by the host
+- In co-op, a building kit the host refused no longer stays started on the visitor's side
 - In co-op, a visitor's talk results (jobs, rewards, items) keep reaching the host after one of the game's online requests is lost. Before, one lost request stopped them for the rest of the session
 - In co-op, the host can go through area gates again. After the group's vote passed, the walk through the gate ended without moving anyone
 - In co-op, a creature a visitor was talking to when they left is free for the host at once, not after 30 seconds

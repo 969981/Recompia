@@ -138,7 +138,11 @@ bool idle(uint64_t q) {
     return guest::rd<uint16_t>(q + kSent) == guest::rd<uint16_t>(q + kAnswered) && guest::rd<uint16_t>(q + kStrictKind) >= kStrictIdle;
 }
 
-bool member_in_session() { return link::standing() == link::Standing::Member; }
+// The game is in the host's world as a visitor (Joining or Member). Everything this file keeps and sends goes on the game's own Link Play,
+// not on the co-op channel, so a channel drop (Member -> Joining, pkp_coop_link.cpp) changes nothing for it; only the game leaving the
+// world does. Was Member only: a channel blip dropped every kept release unsent (its object stayed the member's on the host for the
+// session) and the stall watch and seq checks stopped.
+bool in_host_world() { return link::visiting(); }
 
 uint64_t counted(const Held& h) {
     uint64_t p;
@@ -239,7 +243,7 @@ void give_back_waiting(::Ctx* c) {
 
 int on_send_record(::Ctx* c) {
     State& s = st();
-    if (s.sending || !member_in_session()) return 0;
+    if (s.sending || !in_host_world()) return 0;
     const uint64_t q = c->x[0], rec = c->x[1], entries = c->x[2];
     if (!guest::ok(q, kStrictKind + 2) || !guest::ok(rec, kRecordSize) || !guest::ok(entries, kEntriesSize)) return 0;
     if (guest::rd<uint16_t>(rec + kRecordType) != kTalkEndItems || !local_player()) return 0;
@@ -249,7 +253,7 @@ int on_send_record(::Ctx* c) {
 }
 
 int on_release_gate(::Ctx* c, uint64_t site) {
-    if ((c->x[0] & 1) || !member_in_session()) return 0;
+    if ((c->x[0] & 1) || !in_host_world()) return 0;
     c->x[0] = 1;   // the release record is built; 0x214974's hook below keeps it until the queue takes it
     State& s = st();
     if (s.gates_opened++ < 8)
@@ -260,15 +264,16 @@ int on_release_gate(::Ctx* c, uint64_t site) {
 
 int on_send_request(::Ctx* c) {
     State& s = st();
-    if (s.sending || !member_in_session()) return 0;
+    if (s.sending || !in_host_world()) return 0;
     const uint64_t from = c->x[30] - base();
     bool release = false;
     for (uint64_t r : kReleaseSends) release = release || from == r;
     if (!release) return 0;
     const uint64_t q = c->x[0], rec = c->x[1];
     if (!guest::ok(q, kStrictKind + 2) || !guest::ok(rec, kRecordSize)) return 0;
-    if (s.held.empty() && idle(q)) return 0;   // the game sends it now
     const bool kit = from == kKitStartSend && guest::ok(rec + kRecordState, 1) && guest::rd<uint8_t>(rec + kRecordState) == kKitStart;
+    if (kit) buildstart::on_kit_start_sent(c, c->x[19], rec);   // 0x85b430 keeps the kit in x19 across the send
+    if (s.held.empty() && idle(q)) return 0;   // the game sends it now
     keep(c, Kind::Release, q, rec, 0, kit);
     c->x[0] = 0;   // every caller ignores the answer (each reads its record's counted object next)
     return 1;
@@ -295,7 +300,7 @@ void on_take(::Ctx* c, uint16_t kind, uint32_t cell) {
 
 namespace {
 
-bool co_op_session() { return link::in_session() && (link::is_authority() || member_in_session()); }
+bool co_op_session() { return link::is_authority() ? link::in_session() : in_host_world(); }
 
 void say_resync(const char* side, uint16_t seq, uint16_t had, uint16_t type, unsigned slot) {
     State& s = st();
@@ -309,7 +314,7 @@ void say_resync(const char* side, uint16_t seq, uint16_t had, uint16_t type, uns
 void watch_stall(::Ctx* c) {
     State& s = st();
     const uint64_t q = queue();
-    if (!q || !member_in_session()) return;
+    if (!q || !in_host_world()) return;
     const uint16_t sent = guest::rd<uint16_t>(q + kSent), answered = guest::rd<uint16_t>(q + kAnswered);
     const double now = qpc::seconds();
     if (sent == answered || sent != s.stall_sent || answered != s.stall_answered) {
@@ -379,7 +384,10 @@ int on_receive_check(::Ctx* c) {
 }
 
 int on_session_reset(::Ctx* c) {
-    if (!member_in_session()) return 0;
+    // The game's own reset at the start of a join (0x214954): the visitor bit and the channel come 10-20 s later, so this gates only
+    // on not being the authority (was Member only: never true here, a strict kind left from an earlier session stayed for good).
+    if (link::is_authority()) return 0;
+    NXLOG_I(kTag, "Co-op Link Play queue: the game reset its request queue (standing %s)", link::standing_name(link::standing()));
     clear(c, "a new Link Play session started");
     st().resyncs = st().behind = 0;
     st().stall_since = qpc::seconds();
@@ -396,7 +404,7 @@ void tick(::Ctx* c, bool in_game) {
     State& s = st();
     watch_stall(c);
     if (s.held.empty()) return;
-    if (!member_in_session()) return clear(c, "the session ended");
+    if (!in_host_world()) return clear(c, "the game left the host's world");
     const uint64_t q = queue();
     if (!q) return;
     if (!idle(q)) {
