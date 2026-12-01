@@ -71,19 +71,19 @@ constexpr refuse::Reason kQueueFull{"discovery.queue_full", journal::Area::Disco
 constexpr refuse::Reason kNotShared{"discovery.ignored", journal::Area::Discovery, 30.0};
 
 constexpr uint64_t kDexHistory = 0x6fa1a4;        // save root + dex no.: the entry's bits
-constexpr uint32_t kDexMax = 999;                 // dex no. 1..999 (the setters take dex no. - 1 <= 0x3e6)
+constexpr uint32_t kDexMax = layout::kDexMax;   // dex no. 1..999 (the setters take dex no. - 1 <= 0x3e6)
 constexpr uint8_t kDexBits = 0x0f;
 constexpr uint64_t kDexSet[4] = {0xa982b0, 0xa983d4, 0xa984e4, 0xa985c8};   // (creature id) -> 1: bit 0, 1, 2, 3 set
 constexpr uint8_t kDexMet = 0x02;                 // bit 1: the one the talk-end registration sets before its scene
 constexpr uint64_t kCreatureTable = 0x8d0;        // the creature table (slot 0x11a); +0 while the manager holds fewer
 constexpr uint64_t kCreatureDexNo = 0x28;         // creature row: u16 its Pokedex number
-constexpr uint32_t kCreatureMax = 0x3ff;          // creature ids 1..0x3ff
+constexpr uint32_t kCreatureMax = layout::kCreatureMax;
 constexpr uint64_t kCreatureOf = 0x285434;        // (&actor id) -> u16 creature id (0: no such actor here)
 constexpr uint64_t kDexScene = 0x3b9060;          // (slot, &actor id): queue the "registered" scene
 
 constexpr uint64_t kHabitatHistory = 0x6f89a4;    // save root + hab * kHabitatStride
 constexpr uint64_t kHabitatStride = 0xc;
-constexpr uint32_t kHabitatMax = 500;
+constexpr uint32_t kHabitatMax = layout::kHabitatMax;
 constexpr uint8_t kHabitatFound = 0x01, kHabitatShown = 0x02, kHabitatBits = 0x03;
 constexpr uint64_t kHabitatFind = 0xa96f5c;       // (hab): bit 0, the hints, the list's tip
 constexpr uint64_t kHabitatSeen = 0xa9802c;       // (hab): bit 1

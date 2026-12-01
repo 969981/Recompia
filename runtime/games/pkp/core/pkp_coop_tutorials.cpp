@@ -56,7 +56,7 @@ constexpr refuse::Reason kQueueFull{"tutorials.queue_full", journal::Area::Tip, 
 constexpr refuse::Reason kIgnored{"tutorials.ignored", journal::Area::Tip, 30.0};
 
 constexpr uint64_t kHistory = 0x6d7df5;       // R + this + id * 2: bit 0 shown
-constexpr uint32_t kIdMax = 0x1f3;            // ids 1..0x1f3
+constexpr uint32_t kIdMax = layout::kTipMax;   // ids 1..0x1f3
 constexpr uint64_t kSaveCommon = 0x108;       // R + this: the history setter's first argument
 constexpr uint64_t kHistorySet = 0x5d1620;    // (R + 0x108, id, on): bit 0 and the entries linked to it
 constexpr uint64_t kEffectRecord = 0x972ba0;  // W

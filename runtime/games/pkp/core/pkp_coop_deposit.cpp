@@ -95,7 +95,7 @@ constexpr uint64_t kCommonStore = 0x1050;           // holder +: the common stor
 constexpr uint64_t kSlotItem = 8, kSlotCount = 0xc, kSlotBytes = 16;
 constexpr uint32_t kItemMask = 0x1fff, kItemMax = 0x11f6;   // a valid slot: item 1..0x11f6 (the close's test)
 constexpr uint32_t kSlotKeep = 0x80000000u;          // 0x5b2f34 keeps only bit 31 of the item word
-constexpr uint32_t kSceneMax = 0xbb7;
+constexpr uint32_t kSceneMax = layout::kPlaySceneMax;
 constexpr uint32_t kRowCategory = 8, kRowCount = 0xc, kRowScene = 0, kRowExtra = 4, kRowNext = 6;
 constexpr uint32_t kItemRows = 101, kCatElectric = 1, kCatTest = 0x13, kCatFlagged = 0x14, kFlag = 0x91;
 constexpr size_t kMaxItems = 3;

@@ -68,7 +68,7 @@ constexpr const char* kTag = "pkp";
 constexpr refuse::Reason kLineInvalid{"events.line_invalid", journal::Area::Quest, 30.0};
 
 constexpr uint64_t kPlayedFlags = 0x4a2cec;   // save root +: the played-scene bits
-constexpr uint32_t kSceneMax = 2998;          // scene ids 1..2998
+constexpr uint32_t kSceneMax = layout::kPlaySceneMax;   // scene ids 1..2999 (it was 2998: scene 2999 was never shared)
 constexpr size_t kPlayedBytes = kSceneMax / 8 + 1;
 constexpr uint64_t kSeenRows = 0x73b2f8;      // save root +: the conversation rows
 constexpr size_t kRowCount = 301;             // rows 0..300 (1..300 used)
