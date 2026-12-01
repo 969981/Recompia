@@ -22,6 +22,12 @@
 //     one (a run cut by a reset or a load goes on at its saved pc, no end is sent); a mode-0 run of its own that already ended
 //     unfinished is asked again; any other resume is the authority's: spent here. On the authority: held or spent as its own
 //     queued records are (below), else inserted and run here.
+//   - a member's own mode-0 run that an area load or a scheduler reset cuts (its content went, or the flush 0x134580 took it out
+//     of the queue and its trigger list) ends its claim (Lost / NotRun, so the key is free on the authority) and is kept with its
+//     last pc for the visit: a visitor's save never loads STGDAT, so the game's own resume would never bring it back there (on
+//     the authority it does). Once its content is loaded here again (a fresh record, listed, progress 0) the member resumes it at
+//     that pc through 0x132a40 itself; the queue comes back as a resume and is asked again, so the authority picks one runner (a
+//     key that ran or is held elsewhere is refused and spent here). A new queue of the key by the game starts it over instead.
 //   - the authority answers each ask from its own state: a member's claim (lease kind "record", taken at the grant, beaten by its member while
 //     the record waits or runs there), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
 //     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), and its own copies
@@ -99,6 +105,14 @@ void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot);
 // The parked record into the run queue (the hook lets this call through): true when it is queued; false: refused (the queue is
 // full) and the record is let go as the game's callers let go of one (unlinked, its slot cleared).
 bool insert(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec);
+// The record is in its trigger list (0x134e2c(SC, rec)).
+bool listed(::Ctx* c, uint64_t sc, uint64_t rec);
+// A record re-queued at pc through the game's own resume 0x132a40(SC, rec, force 1), as a forced load re-queues one whose saved
+// progress is 1: unlinked first (0x132a40 lists it again), progress +0xc = 1 / +0xd = pc. Its queue reaches the hook as a resume.
+// Queued; Later (*why: not listed yet, the content was not loaded again; no free run slot); Never (*why: done in this save, ran
+// since its load, no progress, pc past the progress byte).
+enum class Requeue : uint8_t { Queued, Later, Never };
+Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** why);
 const lease::Kind& record_kind();   // "record": a member's claim, beaten by it
 void ran_there(uint64_t key, int from, bool mode1);   // the authority: a member ran key (pkp_coop_claims_grant.cpp)
 

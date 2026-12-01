@@ -25,6 +25,8 @@ constexpr const char* kTag = "pkp";
 constexpr uint64_t kQueueInsert = 0x1350c0;   // (SC, &slot) -> 1 queued, 0 the node pool is full
 constexpr uint64_t kListOf = 0x134e2c;        // (SC, record) -> the record's trigger list
 constexpr uint64_t kUnlink = 0x132f00;        // (list, record, 0): out of its list, unless mode 1
+constexpr uint64_t kResume = 0x132a40;        // (SC, record, force): list it (0x132dc0), then with force and progress +0xc 1 queue it at
+                                              // progress +0xd in the first free run slot (0x1350c0, returning to kResumedFrom)
 constexpr uint64_t kNotifiedFrom[] = {0x13552c, 0x13559c};           // the notifier 0x1353a0's returns from 0x1350c0
 constexpr uint64_t kPolledFrom[] = {0x13491c, 0x134a1c, 0x134b1c};   // the three pollers'
 constexpr uint64_t kResumedFrom = 0x132ba0;                          // the resume 0x132a40's
@@ -33,6 +35,7 @@ constexpr uint64_t kEntrySortedCount = 0x12e8, kEntrySorted = 0x12f0;   // entry
 constexpr uint32_t kSortedMax = 600;          // 0x131da0 loads 600 nodes at most
 constexpr uint64_t kRecRuns = 0x22, kRecMask = 0x30, kRecProgress = 0x48, kRecSize = 0x50;
 constexpr uint64_t kProgState = 0xc, kProgPc = 0xd, kProgFlags = 0xe;
+constexpr uint32_t kProgPcMax = 0x7f;         // progress +0xd is a byte that 0x132a40 reads signed (0x131200 writes it as pc + 1)
 constexpr uint64_t kSlotSize = 0x18, kSlotPc = 0x8;   // run slot {+0 record, +8 u32 pc, +0xc count, +0x10 command}
 constexpr uint16_t kQueuedBit = 0x2, kDoneBit = 0x1;
 constexpr double kResend = 1.0;        // a member: an unanswered ask again after this long
@@ -56,11 +59,21 @@ struct Ask {
     Verdict verdict = Verdict::Held;
     int node = -1;                           // the verdict's node (the holder, the one that ran it)
     const char* why = "";                    // Spend: why
+    uint32_t pc = 0;                         // its slot's pc: at its queue, then at each tick outside the window while it runs
+    Source origin = Source::Poll;            // how its run was first queued here (a resume that continues or re-asks it keeps it)
+    bool tripped = false;                    // Running through a trip window, not seen queued since: a load may have reloaded its
+                                             // content at the same node address (0x131da0 zeroes the queued bit and the run count)
 };
 
+// A mode-0 run of this member's own cut unfinished (note_cut): an area load took its content, or a scheduler reset emptied its slot.
+// A visitor's save never loads STGDAT, so the game's own resume (0x132a40 from a forced load) does not bring it back there; kept for
+// the visit until a resume of its key (the game's, or resume_cuts' own once its content is loaded here again) asks for it again, a
+// new queue of its key starts it over, or this save shows it done.
 struct Cut {
     uint64_t key;
-    uint32_t epoch;   // entry::epoch() when it was cut: its resume counts at this entry or the next
+    uint32_t pc;     // where it was cut (its slot's last pc): it goes on there
+    Source origin;   // how it was first queued (a notice of this player's runs here when the authority does not answer)
+    bool told;       // resume_cuts said why it waits
 };
 
 // A record its save resumed (0x132a40), held in its slot with no key yet: 0x131da0 fills the entry's sorted records as it goes and
@@ -76,7 +89,7 @@ struct Resumed {
 struct State {
     std::vector<Ask> asks;                // a member's parked, granted and running records
     std::vector<Resumed> resumed;         // both sides: resumed records waiting for their content's load to be done
-    std::vector<Cut> cut;                 // its mode-0 runs cut unfinished (note_cut): their resume asks again (member_resumed)
+    std::vector<Cut> cut;                 // its mode-0 runs cut unfinished (note_cut): resumed and asked again (resume_cuts, member_resumed)
     uint64_t pass = 0;                    // our own insert of this slot: let through
     bool let_go = false;                  // Joining kJoiningMax with no channel: nothing is parked
     double joining_since = 0;
@@ -145,17 +158,44 @@ bool live_ask(uint64_t sc, const Ask& a) {
     return a.step == Step::Running || detail::parked_in(a.slot, a.rec);
 }
 
-// A run of this player's that ended without a finished run (its record lost, or out of the queue unfinished): a resume of its key at
-// this entry or the next may continue it (settle_resumed). Mode 1 is not kept: the authority holds a mode-1 repeat back only for a
-// poller's copy, so a later ask could replay a record its own copy already ran.
-void note_cut(State& s, const Ask& a) {
-    if (a.mode1) return;
+// A record of this player's that an area load or a scheduler reset took before its run finished (its claim already ended Lost or
+// NotRun, so the authority's table frees the key): kept for its resume here (resume_cuts, member_resumed). Mode 1 is not kept: the
+// authority holds a mode-1 repeat back only for a poller's copy, so a later ask could replay a record its own copy already ran.
+void note_cut(State& s, const Ask& a, const char* how) {
+    if (a.mode1) {
+        NXLOG_I(kTag, "Co-op claims: record %s (mode 1) %s at pc %u: not kept for a resume (a mode-1 repeat is not held back)",
+                detail::name(a.key).c_str(), how, a.pc);
+        return;
+    }
     s.cut.erase(std::remove_if(s.cut.begin(), s.cut.end(), [&a](const Cut& k) { return k.key == a.key; }), s.cut.end());
-    if (s.cut.size() >= kCutMax) s.cut.erase(s.cut.begin());
-    s.cut.push_back(Cut{a.key, entry::epoch()});
+    if (s.cut.size() >= kCutMax) {
+        NXLOG_W(kTag, "Co-op claims: %zu cut runs kept: the oldest (%s) is forgotten", s.cut.size(),
+                detail::name(s.cut.front().key).c_str());
+        s.cut.erase(s.cut.begin());
+    }
+    s.cut.push_back(Cut{a.key, a.pc, a.origin, false});
+    NXLOG_I(kTag, "Co-op claims: record %s %s at pc %u (queued by %s): kept, it goes on there once its content is loaded here again "
+            "(%zu cut run(s) kept)", detail::name(a.key).c_str(), how, a.pc, source_name(a.origin), s.cut.size());
 }
 
 uint32_t slot_pc(uint64_t slot) { return slot && guest::ok(slot, kSlotSize) ? guest::rd<uint32_t>(slot + kSlotPc) : 0; }
+
+// The record's progress +0xc state and +0xd pc (left as they are when it has none).
+void progress_of(uint64_t rec, uint8_t* state, uint8_t* pc) {
+    if (!guest::ok(rec, kRecSize)) return;
+    const uint64_t prog = guest::rd<uint64_t>(rec + kRecProgress);
+    if (!prog || !guest::ok(prog, kProgFlags + 1)) return;
+    *state = guest::rd<uint8_t>(prog + kProgState);
+    *pc = guest::rd<uint8_t>(prog + kProgPc);
+}
+
+// A running record that left the queue unfinished: a scheduler reset's flush (0x134580 unlinks every slot's record from its trigger
+// list) rather than the game's own early leave (0x131200 x0 = 0: the run loop 0x134b80 keeps the record listed, unless it is a
+// 0x7fffffff record, which leaves that way only at pc 0 when its condition re-test fails).
+bool flushed(::Ctx* c, uint64_t sc, const Ask& a) {
+    if (detail::listed(c, sc, a.rec)) return false;
+    return a.pc > 0 || !guest::ok(a.rec, kRecSize) || guest::rd<uint32_t>(a.rec + layout::kContentsRecId) != 0x7fffffffu;
+}
 
 // Both sides: a record its save resumed is held in its slot unkeyed; settle_resumed() keys and decides it after its content's load.
 int park_resumed(::Ctx* c, uint64_t slot, uint64_t rec, uint64_t key, bool authority) {
@@ -181,6 +221,14 @@ int member_queued(::Ctx* c, uint64_t slot, uint64_t rec, uint64_t key, Source sr
     a.src = src;
     a.mode1 = detail::mode1(rec);
     a.made = now;
+    a.pc = slot_pc(slot);
+    a.origin = src;
+    const auto cut = std::find_if(s.cut.begin(), s.cut.end(), [key](const Cut& k) { return k.key == key; });
+    if (cut != s.cut.end()) {   // the game queued it again itself (its notice or poll again): this run replaces the cut one
+        NXLOG_I(kTag, "Co-op claims: record %s queued again by %s at pc %u: its cut run (pc %u) is not resumed, this run replaces it",
+                detail::name(key).c_str(), source_name(src), a.pc, cut->pc);
+        s.cut.erase(cut);
+    }
     const uint64_t sc = c->x[0];
     bool twice = false;
     for (size_t i = 0; i < s.asks.size();) {   // an ask of the same key: still live (this one is a second queue), or stale (dropped)
@@ -219,6 +267,7 @@ void member_decide(::Ctx* c, uint64_t sc, Ask& a) {
     }
     if (detail::record_of(sc, a.key) != a.rec) {   // its content went or was reloaded (A5.2 point 2): not inserted
         send_end(a.key, End::Lost);
+        note_cut(st(), a, "claimed, but its content went before its insert");
         a.step = Step::Spend;
         a.slot = 0;
         a.why = "claimed, but its content is gone or reloaded here";
@@ -262,6 +311,7 @@ void joining_edge(State& s, bool member, double now) {
 void member_wait(::Ctx* c, uint64_t sc, Ask& a, bool member, double now, double dt) {
     if (!detail::parked_in(a.slot, a.rec)) {
         if (a.sent) send_end(a.key, End::Lost);
+        note_cut(st(), a, "lost from its slot while it waited");
         a.step = Step::Spend;
         a.slot = 0;
         a.why = "lost from its slot before it ran (a scheduler reset or an area load)";
@@ -271,7 +321,7 @@ void member_wait(::Ctx* c, uint64_t sc, Ask& a, bool member, double now, double 
         a.waited += dt;
         if (a.waited >= kAskMax) {
             a.answered = true;
-            const bool notice = a.src == Source::Notice;
+            const bool notice = a.origin == Source::Notice;   // a cut run resumed here keeps how it was first queued
             a.verdict = notice ? Verdict::Granted : Verdict::Held;
             NXLOG_W(kTag, "Co-op claims: record %s: no answer from the authority in %.0f s: %s", detail::name(a.key).c_str(), kAskMax,
                     notice ? "its notice was this player's, so it runs here"
@@ -287,11 +337,11 @@ void member_wait(::Ctx* c, uint64_t sc, Ask& a, bool member, double now, double 
 // A member's resumed record, keyed after its load: matched with this member's own open ask on that key. A run of its own that a
 // scheduler reset or an area load cut (the flush 0x134580 leaves progress +0xc at 1, the next forced load's 0x132a40 re-queues it at
 // its pc: RE-A4-A5 A5.2 point 1) continues that ask: its grant and lease are kept (beaten through the load), no end is sent, and
-// member_decide inserts it at its saved pc. A mode-0 run of its own already ended unfinished (note_cut: the reset came outside a trip
-// window) is asked again: the authority grants it only when no claim, run or park holds the key and it did not run
-// (pkp_coop_claims_grant.cpp on_claim_message). Let go (joining with no channel) it runs here like every other record. Any other
-// resume is the authority's, spent here: the authority knows only this session, so a stale save's progress could be granted and
-// replayed.
+// member_decide inserts it at its saved pc. A mode-0 run of its own already ended unfinished (note_cut; resumed by the game's own
+// forced load or by resume_cuts) is asked again: the authority grants it only when no claim, run or park holds the key and it did
+// not run (pkp_coop_claims_grant.cpp on_claim_message), so one runner goes on with it. Let go (joining with no channel) it runs here
+// like every other record. Any other resume is the authority's, spent here: the authority knows only this session, so a stale
+// save's progress could be granted and replayed.
 void member_resumed(::Ctx* c, uint64_t sc, const Resumed& p, uint64_t key) {
     State& s = st();
     const uint32_t pc = slot_pc(p.slot);
@@ -306,16 +356,17 @@ void member_resumed(::Ctx* c, uint64_t sc, const Resumed& p, uint64_t key) {
     r.slot = p.slot;
     r.rec = p.rec;
     r.src = Source::Resume;
+    r.origin = Source::Resume;
     r.mode1 = detail::mode1(p.rec);
     r.made = qpc::seconds();
+    r.pc = pc;
     const auto own = std::find_if(s.asks.begin(), s.asks.end(), [key](const Ask& o) { return o.key == key && o.step != Step::Spend; });
     if (own == s.asks.end()) {
-        const uint32_t epoch = entry::epoch();
-        const auto cut =
-            std::find_if(s.cut.begin(), s.cut.end(), [key, epoch](const Cut& k) { return k.key == key && epoch - k.epoch <= 1; });
+        const auto cut = std::find_if(s.cut.begin(), s.cut.end(), [key](const Cut& k) { return k.key == key; });
         if (cut != s.cut.end()) {   // this player's own run of it, cut unfinished: the authority decides whether it goes on here
-            NXLOG_I(kTag, "Co-op claims: resumed record %s at pc %u: this player's run of it was cut unfinished (entry %u, now %u, "
-                    "mode 0): asked of the authority again", detail::name(key).c_str(), pc, cut->epoch, epoch);
+            NXLOG_I(kTag, "Co-op claims: resumed record %s at pc %u: this player's run of it was cut unfinished at pc %u (queued by "
+                    "%s, mode 0): asked of the authority again", detail::name(key).c_str(), pc, cut->pc, source_name(cut->origin));
+            r.origin = cut->origin;
             s.cut.erase(cut);
         } else {
             r.step = Step::Spend;   // the authority knows only this session: a stale save's resume could be granted and replayed
@@ -336,6 +387,7 @@ void member_resumed(::Ctx* c, uint64_t sc, const Resumed& p, uint64_t key) {
     r.verdict = ran_here ? Verdict::Granted : o.verdict;
     r.claimed = o.claimed;
     r.node = o.node;
+    r.origin = o.origin;
     NXLOG_I(kTag, "Co-op claims: resumed record %s at pc %u continues this player's %s (%s, %s, asked %.1f s ago): no end is sent; "
             "%s", detail::name(key).c_str(), pc, ran_here ? "run (a scheduler reset or an area load cut it)" : "ask",
             o.claimed ? "its claim held" : "no claim held", o.rec == r.rec ? "the same record" : "reloaded at another address",
@@ -392,12 +444,49 @@ void settle_resumed(::Ctx* c, uint64_t sc, bool authority) {
     }
 }
 
+// A member's cut runs whose content is loaded here again (outside the trip window): resumed at their pc through the game's own
+// resume, as a forced load resumes a record whose saved progress is 1 (on the authority, whose save holds STGDAT, that load does
+// it; a visitor's never does). The resume's queue comes back through the hook as Source::Resume: parked, keyed after the load,
+// and member_resumed finds the cut and asks the authority, which lets one runner go on with it (granted only while nothing holds
+// the key and it did not run). A key the game queued itself again is left to that queue (member_queued drops the cut).
+void resume_cuts(::Ctx* c, uint64_t sc) {
+    State& s = st();
+    for (size_t i = 0; i < s.cut.size();) {
+        Cut& k = s.cut[i];
+        const uint64_t rec = detail::record_of(sc, k.key);
+        if (!rec || !detail::entry_loaded(sc, rec) || detail::queued(rec)) {   // not loaded here, or queued (resumed or asked already)
+            ++i;
+            continue;
+        }
+        const char* why = "";
+        const detail::Requeue r = detail::resume(c, sc, rec, k.pc, &why);
+        if (r == detail::Requeue::Later) {
+            if (!k.told)
+                NXLOG_I(kTag, "Co-op claims: cut run of record %s (pc %u) waits: %s", detail::name(k.key).c_str(), k.pc, why);
+            k.told = true;
+            ++i;
+            continue;
+        }
+        if (r == detail::Requeue::Queued) {   // the cut stays until member_resumed asks with it
+            NXLOG_I(kTag, "Co-op claims: cut run of record %s resumed here at pc %u (queued by %s first): asked of the authority "
+                    "after its load", detail::name(k.key).c_str(), k.pc, source_name(k.origin));
+            ++i;
+            continue;
+        }
+        NXLOG_I(kTag, "Co-op claims: cut run of record %s (pc %u) is not resumed: %s", detail::name(k.key).c_str(), k.pc, why);
+        s.cut.erase(s.cut.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
 void member_tick(::Ctx* c, uint64_t sc, double dt) {
     State& s = st();
     if (!link::visiting()) {
         if (!s.asks.empty())
             NXLOG_I(kTag, "Co-op claims: out of the host's world: %zu parked record(s) dropped (the area load empties their slots)",
                     s.asks.size());
+        if (!s.cut.empty())
+            NXLOG_I(kTag, "Co-op claims: out of the host's world: %zu cut run(s) forgotten (their keys are free on the authority)",
+                    s.cut.size());
         s.asks.clear();
         s.cut.clear();
         s.let_go = false;
@@ -413,6 +502,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
         // A held claim is beaten while it waits too (a grant that came inside a trip window waits there for the whole window).
         if (a.claimed && a.step != Step::Spend) lease::beat_mine(detail::record_kind(), a.key);
         if (trip) {
+            if (a.step == Step::Running) a.tripped = true;
             ++i;
             continue;
         }
@@ -420,21 +510,32 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
             s.ran_at = now;   // running, or finished since the last tick: what this save shows now may be its write
             if (detail::record_of(sc, a.key) != a.rec) {   // an area load or a scheduler reset took it: no run is claimed
                 send_end(a.key, End::Lost);
-                note_cut(s, a);
-                NXLOG_I(kTag, "Co-op claims: record %s lost here while it ran (its content went: an area load or a scheduler reset)%s",
-                        detail::name(a.key).c_str(), a.mode1 ? "" : "; a resume of it here asks again");
+                NXLOG_I(kTag, "Co-op claims: record %s lost here while it ran at pc %u (its content went: an area load or a scheduler "
+                        "reset)", detail::name(a.key).c_str(), a.pc);
+                note_cut(s, a, "lost while it ran");
                 s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
                 continue;
             }
             if (detail::queued(a.rec)) {
+                if (detail::parked_in(a.slot, a.rec)) a.pc = slot_pc(a.slot);   // where a cut would leave it (0x131200 steps it)
+                a.tripped = false;                                              // it lived through the window
                 ++i;
                 continue;
             }
             const bool ran = detail::runs(a.rec) != a.runs;
             send_end(a.key, ran ? End::Ran : End::NotRun);
-            if (!ran) note_cut(s, a);   // a scheduler reset (the flush clears the queued bit) or the game's own early leave
-            NXLOG_I(kTag, "Co-op claims: record %s %s (%.1f s after its queue)", detail::name(a.key).c_str(),
-                    ran ? journal::fmt("ran on %d", link::self()).c_str() : "left the queue here without a finished run", now - a.made);
+            const bool listed = detail::listed(c, sc, a.rec);
+            const bool reset = !ran && (a.tripped || flushed(c, sc, a));
+            uint8_t state = 0xff, at = 0xff;
+            progress_of(a.rec, &state, &at);
+            NXLOG_I(kTag, "Co-op claims: record %s %s (%.1f s after its queue, last pc %u; %s a trip window, %s its trigger list, "
+                    "progress %u / pc %u)", detail::name(a.key).c_str(),
+                    ran       ? journal::fmt("ran on %d", link::self()).c_str()
+                    : a.tripped ? "left the queue here unfinished across a load (its content reloaded at the same address)"
+                    : reset     ? "left the queue here unfinished: a scheduler reset took it"
+                                : "left the queue here without a finished run (the game's own leave)",
+                    now - a.made, a.pc, a.tripped ? "after" : "outside", listed ? "in" : "out of", state, at);
+            if (reset) note_cut(s, a, a.tripped ? "cut by a load" : "cut by a scheduler reset");
             s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
@@ -450,6 +551,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
             NXLOG_I(kTag, "Co-op claims: record %s spent here, not run: %s", detail::name(a.key).c_str(), a.why);
         s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
     }
+    if (!trip) resume_cuts(c, sc);
 }
 
 }  // namespace
@@ -570,6 +672,47 @@ bool insert(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec) {
     return false;
 }
 
+bool listed(::Ctx* c, uint64_t sc, uint64_t rec) { return listed_in(sc, guest::call(c, base() + kListOf, sc, rec), rec); }
+
+Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** why) {
+    if (!guest::ok(rec, kRecSize)) {
+        *why = "its record is unreadable";
+        return Requeue::Never;
+    }
+    const uint64_t prog = guest::rd<uint64_t>(rec + kRecProgress);
+    if (!prog || !guest::ok(prog, kProgFlags + 1)) {
+        *why = "its record has no progress (0x132a40 resumes only through it)";
+        return Requeue::Never;
+    }
+    if (guest::rd<uint8_t>(prog + kProgState) == 2 || (guest::rd<uint16_t>(rec + layout::kContentsRecState) & kDoneBit)) {
+        *why = "this save has it done";
+        return Requeue::Never;
+    }
+    if (pc > kProgPcMax) {
+        *why = "its pc is past what the progress byte holds";
+        return Requeue::Never;
+    }
+    const uint64_t list = guest::call(c, base() + kListOf, sc, rec);
+    if (!listed_in(sc, list, rec)) {   // a reset's flush unlinked it; its content's next load lists a fresh record
+        *why = "not in its trigger list (its content was not loaded again yet)";
+        return Requeue::Later;
+    }
+    if (runs(rec)) {
+        *why = "it ran since its content's load";
+        return Requeue::Never;
+    }
+    const uint8_t state = guest::rd<uint8_t>(prog + kProgState), at = guest::rd<uint8_t>(prog + kProgPc);
+    guest::call(c, base() + kUnlink, list, rec, 0);   // 0x132a40 lists it first and 0x132dc0 has no "already listed" test
+    guest::wr<uint8_t>(prog + kProgState, 1);
+    guest::wr<uint8_t>(prog + kProgPc, static_cast<uint8_t>(pc));
+    guest::call(c, base() + kResume, sc, rec, 1);
+    if (queued(rec)) return Requeue::Queued;
+    guest::wr<uint8_t>(prog + kProgState, state);   // no free run slot: listed again as it was, its progress as its load left it
+    guest::wr<uint8_t>(prog + kProgPc, at);
+    *why = "no free run slot (tried again next tick)";
+    return Requeue::Later;
+}
+
 }  // namespace detail
 
 bool passing(const ::Ctx* c) { return c->x[1] && c->x[1] == st().pass; }
@@ -631,8 +774,12 @@ void tick(::Ctx* c) {
     const uint64_t sc = contentslists::scheduler(base());
     const bool authority = link::in_session() && link::is_authority();
     if (!entry::in_trip()) settle_resumed(c, sc, authority);   // before both sides' passes: what it parks or asks is seen this tick
-    if (authority) s.asks.clear();
-    else member_tick(c, sc, dt);
+    if (authority) {   // a member's tables: nothing of them lives on while this process is the authority
+        s.asks.clear();
+        s.cut.clear();
+    } else {
+        member_tick(c, sc, dt);
+    }
     detail::authority_tick(c, sc);
 }
 
