@@ -17,6 +17,7 @@
 - Community Achievements are now each player's own: every profile earns and shows its own achievements, and the first player to start after the update keeps the progress so far
 
 ### Fixed
+- In co-op, friendship a visitor earns in an event that is not a talk is no longer dropped
 - In co-op, a visitor's event cut short by a load is no longer lost for the group
 - In co-op, a story talk step a visitor makes is no longer undone a few seconds later
 - In co-op, a "do X" guide a visitor's talk shows no longer vanishes at once, and habitat hints a visitor unlocks reach everyone
