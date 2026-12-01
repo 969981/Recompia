@@ -140,7 +140,7 @@
 //               every 5 s; then every 60 s while its mode is on, to compare)
 //   StageTable  +2 u8 family, +3 u16 record count n, +5 u16 field bytes m, then n times m bytes: record i's fields in order (talk:
 //               n 0x41a, m 0xc, record i's +0x8..+0x13)   (the authority's Cloud set, to the node that asked; a member takes it while
-//               it asks, with n and m as its table has them, and again while on when its tally column differed in 2 answers in a row)
+//               it asks, with n and m as its table has them, and its tally bytes alone while on when that column differed in 2 answers in a row)
 //   ---- the area entry (pkp_coop_entry.cpp) ----
 //   EntryPull   +2 u32 the member's entry count (epoch), +6 u8 its stage   (a member, after its own stage play start 0xb4240: the
 //               authority has every part send its whole state, then answers EntryDone; again after 10 s with no answer)

@@ -16,7 +16,8 @@
 //   Check   while On, a member asks again every kCheckEvery seconds and compares the answer's tally column (the byte the game's
 //           replication carries, so the one that must stay equal; the other fields are per process or carried rounded) with its
 //           own Cloud set's: kRetakeAfter answers in a row that differ (one can be a mark still on its way) and the member takes the
-//           authority's fields again, as at the seed (its own Cloud fields, `before`, are kept for the mode's end). One re-take per
+//           authority's tally byte of every record (not while it talks: its own armed byte is on its way; the other fields stay
+//           per process; its own Cloud fields, `before`, are kept for the mode's end). One re-take per
 //           pair of columns: one that did not settle it is not made again until either column changes.
 //   The mode ends at the end of this process's channel session, at reset, and at Cloud Island (stage 0x11, which co-op never enters:
 //   pkp_coop_doors.cpp): the authority copies the Cloud fields into its own set (the Cloud set keeps the group's), a member writes
@@ -376,19 +377,26 @@ void check_table(const Desc& d, Fam& f, int from, const std::vector<uint8_t>& fi
         NXLOG_I(kTag, "Co-op stage: %s: taken again once at these columns already: not again until one changes", d.name);
         return;
     }
-    {
+    if (talk::talking()) {   // this member's own armed byte reaches the host only at its talk's end: the next check decides
+        NXLOG_I(kTag, "Co-op stage: %s: not taken again now: this member is talking (the next check decides)", d.name);
+        return;
+    }
+    {   // the tally byte alone: the other fields are per process (TALK-PILOT-DESIGN 1a), the seed's copy of them stays
         std::lock_guard<std::mutex> lock(st().copy);
-        if (!unpack(d, d.cloud, fields)) {
-            NXLOG_W(kTag, "Co-op stage: %s: node %d's Cloud fields not taken again: no save data (the next check asks again)", d.name, from);
+        const uint64_t at = set_at(d, d.cloud);
+        if (!at) {
+            NXLOG_W(kTag, "Co-op stage: %s: node %d's tally column not taken: no save data (the next check asks again)", d.name, from);
             return;
         }
+        for (uint32_t i = 0; i < d.count; ++i)
+            guest::wr<uint8_t>(at + i * d.size + d.tally, fields[i * d.bytes + (d.tally - d.at)]);
     }
     f.retook = true;
     f.retook_host = g.column;
     f.retook_here = h.column;
-    NXLOG_W(kTag, "Co-op stage: %s: the authority's Cloud fields taken again after %u differing checks: %zu bytes, sum %016llx, %u "
-            "with +0x%llx set (column %016llx; here it was sum %016llx, %u set); this member's own fields stay kept for the mode's end",
-            d.name, f.differs, fields.size(), g.hash, g.tally, static_cast<unsigned long long>(d.tally), g.column, h.hash, h.tally);
+    NXLOG_W(kTag, "Co-op stage: %s: the authority's tally column (+0x%llx) taken after %u differing checks: %u records written, %u "
+            "set now (column %016llx; here it was %016llx, %u set); this member's own fields stay kept for the mode's end", d.name,
+            static_cast<unsigned long long>(d.tally), f.differs, records, g.tally, g.column, h.column, h.tally);
 }
 
 // The set-aside fields back into the Cloud set after an area load: at the fix-up, or kLoadLate after a load whose fix-up never ran
