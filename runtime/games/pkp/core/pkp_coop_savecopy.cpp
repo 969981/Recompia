@@ -41,6 +41,7 @@
 // Fail safe: an older build on either side never sends or answers these types; a member then keeps today's behaviour.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_saveset.h"
 #include "core/pkp_save_files.h"
 
@@ -72,6 +73,10 @@ constexpr double kStable = 2.0;         // seconds the world files hold still be
 constexpr double kHelloEvery = 5.0;     // seconds between two hellos of a member no offer answered yet
 constexpr double kChunkWait = 60.0;     // seconds without a chunk after which a member gives the copy up
 constexpr size_t kChunk = 256 * 1024;   // bytes of a file per SaveChunk
+constexpr double kOutsideTellEvery = 300.0;
+constexpr refuse::Reason kOutside{"savecopy.held_outside", journal::Area::Sync, 300.0, refuse::Tell::Player, strings::Str::CoopSaveOutside};
+constexpr refuse::Reason kGivenUp{"savecopy.given_up", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kIgnored{"savecopy.ignored", journal::Area::Sync, 60.0};
 constexpr uint32_t kMaxFails = 2;       // failed checks of one copy before a member stops asking for it
 constexpr double kLastingWait = 60.0;   // a save point refused for a lasting reason is read again after this (or at the next save)
 constexpr refuse::Reason kReadRefused{"savecopy.read_refused", journal::Area::Sync, 300.0};
@@ -179,6 +184,7 @@ struct State {
     bool pending = false;           // a ready copy in incoming/ whose moves did not all run: only finish() touches incoming/ now
     double finish_at = -1e9;
     uint32_t held_logged = 0;
+    double outside_told = -1e9;   // the player's line about the outside hold, last shown
 };
 State& st() {
     static State s;
@@ -453,6 +459,7 @@ void on_apply_done(const JobResult& r) {
             r.why.c_str(), static_cast<unsigned long long>(s.own.seq), s.fails < kMaxFails ? ", asked for again" : "");
     refresh_own_files();
     if (s.fails < kMaxFails) send_have(HaveStatus::Failed);
+    else refuse::say(kGivenUp, -1, "copy %llu failed its check %u times: this PC stops asking for it until a newer copy is offered", static_cast<unsigned long long>(t.stamp.seq), s.fails);
 }
 
 void on_finish_done(const JobResult& r) {
@@ -491,7 +498,10 @@ void tick_member() {
 
 void on_have_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     State& s = st();
-    if (!s.installed || !link::is_authority()) return;
+    if (!s.installed || !link::is_authority()) {
+        refuse::say(kIgnored, from, "a SaveHave from node %d is ignored: %s", from, !s.installed ? "the shared save is not installed here" : "this process is not the authority");
+        return;
+    }
     uint8_t key[kMemberKeyBytes];
     r.bytes(key, kMemberKeyBytes);
     ss::Stamp stamp{r.u64(), 0};
@@ -527,7 +537,10 @@ void on_have_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
 
 void on_offer_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     State& s = st();
-    if (!s.installed || link::is_authority()) return;
+    if (!s.installed || link::is_authority()) {
+        refuse::say(kIgnored, -1, "a SaveOffer is ignored: %s", !s.installed ? "the shared save is not installed here" : "this process is the authority");
+        return;
+    }
     Transfer t;
     t.stamp.seq = r.u64();
     t.stamp.saved_at = r.u64();
@@ -556,8 +569,14 @@ void on_offer_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         if (id != member_key()) s.table[id] = stamp;
     if (!(s.own < t.stamp)) return;                                   // not newer than this PC's copy
     if (s.t.active && s.t.stamp == t.stamp) return;                   // being received
-    if (job_busy() || s.pending) return;                              // a copy is being put in place: its answer asks for this one
-    if (s.failed_seq == t.stamp.seq && s.fails >= kMaxFails) return;  // given up
+    if (job_busy() || s.pending) {                                     // a copy is being put in place: its answer asks for this one
+        refuse::say(kIgnored, -1, "the offer of copy %llu waits: a copy is being put in place here", static_cast<unsigned long long>(t.stamp.seq));
+        return;
+    }
+    if (s.failed_seq == t.stamp.seq && s.fails >= kMaxFails) {         // given up
+        refuse::say(kIgnored, -1, "the offer of copy %llu is not taken: this PC gave it up after %u failed checks", static_cast<unsigned long long>(t.stamp.seq), s.fails);
+        return;
+    }
     drop_transfer("a newer copy came");
     ss::drop_incoming();
     for (size_t i = 0; i < t.files.size(); ++i) {
@@ -656,6 +675,11 @@ void tick(::Ctx*) {
     if (const uint32_t n = hold().count.load(std::memory_order_relaxed); n != s.held_logged) {
         s.held_logged = n;
         NXLOG_I(kTag, "Co-op save: this member's own world writes kept off the group's copy: %u file change(s) so far", n);
+        // census C-100: the hold also stays on when this member plays outside a session: its world is never saved; said to the player
+        if (!link::in_session() && qpc::seconds() - s.outside_told >= kOutsideTellEvery) {
+            s.outside_told = qpc::seconds();
+            refuse::say(kOutside, -1, "a world write is kept off while this player is outside a session (%u file change(s) so far): it is not saved", n);
+        }
     }
     save_peers();
 }

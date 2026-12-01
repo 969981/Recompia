@@ -54,6 +54,7 @@
 // Island (0x3b7cd0) and reads the points from the own records (0x3b7d44, no visitor select): a member in the session takes the host's
 // path there with the copy's points instead (midhook 0x3b7cd0).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -70,6 +71,7 @@ namespace nxrt::games::pkp::coop::friendship {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kAskDropped{"friendship.ask_dropped", journal::Area::Service, 30.0};
 
 constexpr uint64_t kComponentOf = 0x333f10;   // (&u16 handle) -> the creature's component, or main + kNoComponent
 constexpr uint64_t kNoComponent = 0x3567db0;
@@ -313,9 +315,16 @@ void on_ask_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     a.chara = r.u32();
     a.amount = static_cast<int16_t>(r.u16());
     a.offset = r.u16();
-    if (!r.ok() || !c || !authority_here() || a.chara >= layout::kFriendCount) return;
+    if (!r.ok() || !c || !authority_here() || a.chara >= layout::kFriendCount) {
+        refuse::say(kAskDropped, origin, "a FriendAsk from node %u dropped: %s", origin,
+                    !r.ok() ? "short body" : !c ? "no context" : !authority_here() ? "this process is not the authority" : "the character is out of range");
+        return;
+    }
     if (a.kind == kAskGain) {
-        if (a.amount < 1 || (a.offset & ~kGateMask)) return;
+        if (a.amount < 1 || (a.offset & ~kGateMask)) {
+            refuse::say(kAskDropped, origin, "a FriendAsk gain of chara %u from node %u dropped: amount %d, gate bits 0x%x", a.chara, origin, a.amount, a.offset);
+            return;
+        }
         apply_gain(c, origin, a);
     } else if (a.kind == kAskFlag && a.offset == layout::kFriendFlag17a) {
         const uint64_t rec = record(layout::kFriendOwn, a.chara);

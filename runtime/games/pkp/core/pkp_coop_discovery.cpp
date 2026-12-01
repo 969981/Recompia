@@ -42,6 +42,7 @@
 // otherwise a line in the message log says what was found. A bit that arrives without a scene is set kSettle seconds later through
 // the game's own setter, so a scene on its way (or the game's own registration here) wins.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -65,6 +66,8 @@ namespace nxrt::games::pkp::coop::discovery {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kQueueFull{"discovery.queue_full", journal::Area::Discovery, 30.0};
+constexpr refuse::Reason kNotShared{"discovery.ignored", journal::Area::Discovery, 30.0};
 
 constexpr uint64_t kDexHistory = 0x6fa1a4;        // save root + dex no.: the entry's bits
 constexpr uint32_t kDexMax = 999;                 // dex no. 1..999 (the setters take dex no. - 1 <= 0x3e6)
@@ -392,6 +395,7 @@ int on_dex_scene(::Ctx* c) {
     const uint16_t no = row && guest::ok(row + kCreatureDexNo, 2) ? guest::rd<uint16_t>(row + kCreatureDexNo) : 0;
     if (static_cast<uint16_t>(creature - 1) >= kCreatureMax || no < 1 || no > kDexMax) return 0;
     if (s.dex_out.size() < kSceneQueue) s.dex_out.push_back({actor, creature, no, link::self()});
+    else refuse::say(kQueueFull, -1, "the dex scene of creature %u is not sent: %zu scenes wait already (the bits follow by the lists)", creature, s.dex_out.size());
     NXLOG_I(kTag, "Co-op discovery: Pokedex scene of creature %u (no. %u, actor 0x%x) here, sent to the group", creature, no, actor);
     return 0;   // the game's own scene runs
 }
@@ -404,6 +408,7 @@ int on_habitat_scene(::Ctx* c) {
     if (static_cast<uint16_t>(hab - 1) >= kHabitatMax || placed > kPlacedMax) return 0;
     const uint8_t flag = static_cast<uint8_t>(c->x[3] & 1), stage = session::area_stage();
     if (s.hab_out.size() < kSceneQueue) s.hab_out.push_back({hab, static_cast<uint16_t>(placed), flag, link::self(), stage});
+    else refuse::say(kQueueFull, -1, "the habitat scene of %u is not sent: %zu scenes wait already (the bits follow by the lists)", hab, s.hab_out.size());
     const uint64_t root = save_root();
     journal::Rec(journal::Area::Discovery, "habitat scene")
         .in("found here: hab=%u placed=%u flag=%u stage=%u here-row-hab=%u ret=0x%llx", hab, placed, flag, stage,
@@ -416,7 +421,10 @@ void on_dex_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint16_t n = r.u16();
     const uint64_t root = save_root();
-    if (!r.ok() || !root || !shared_here()) return;
+    if (!r.ok() || !root || !shared_here()) {
+        refuse::say(kNotShared, origin, "DexKnown from node %u ignored: %s", origin, !r.ok() ? "short body" : !root ? "no save" : "not shared here");
+        return;
+    }
     for (uint16_t k = 0; k < n; ++k) {
         const uint16_t no = r.u16();
         const uint8_t bits = r.u8() & kDexBits;
@@ -430,7 +438,10 @@ void on_habitat_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint16_t n = r.u16();
     const uint64_t root = save_root();
-    if (!r.ok() || !root || !shared_here()) return;
+    if (!r.ok() || !root || !shared_here()) {
+        refuse::say(kNotShared, origin, "HabitatKnown from node %u ignored: %s", origin, !r.ok() ? "short body" : !root ? "no save" : "not shared here");
+        return;
+    }
     for (uint16_t k = 0; k < n; ++k) {
         const uint16_t hab = r.u16();
         const uint8_t bits = r.u8() & kHabitatBits;
@@ -445,8 +456,10 @@ void on_dex_scene_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     const uint32_t actor = r.u32();
     const uint16_t creature = r.u16(), no = r.u16();
     const uint64_t root = save_root();
-    if (!r.ok() || !root || !shared_here() || static_cast<uint16_t>(creature - 1) >= kCreatureMax || no < 1 || no > kDexMax || actor > 0xffff)
+    if (!r.ok() || !root || !shared_here() || static_cast<uint16_t>(creature - 1) >= kCreatureMax || no < 1 || no > kDexMax || actor > 0xffff) {
+        refuse::say(kNotShared, origin, "DexScene from node %u ignored: %s", origin, !r.ok() ? "short body" : !root ? "no save" : !shared_here() ? "not shared here" : "creature, number or actor out of range");
         return;
+    }
     if (dex_bits(root, no) & kDexMet) return;   // registered here already: no scene
     if (link::is_authority()) {   // it played on its finder; the bits come with DexKnown
         journal::Rec(journal::Area::Discovery, "dex scene")
@@ -455,6 +468,7 @@ void on_dex_scene_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         return;
     }
     if (s.dex_in.size() < kSceneQueue) s.dex_in.push_back({actor, creature, no, origin});
+    else refuse::say(kQueueFull, origin, "the dex scene of creature %u from node %u is not shown: %zu scenes wait already (the bits arrive by the lists)", creature, origin, s.dex_in.size());
 }
 
 void on_habitat_scene_message(::Ctx*, int, uint8_t, wire::Reader& r) {

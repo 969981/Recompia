@@ -111,6 +111,12 @@
 //   DropClosing nothing more                                 (the authority's own Save and Quit closes the session for everyone)
 //   DropRevoke  nothing more                                 (the authority's Save and Quit filed with DropClosing never started its
 //               trip: its close is off, a later end of the session is a drop again)
+//   ---- a member's build the authority refused (pkp_coop_buildstart.cpp) ----
+//   BuildRefused +2 u8 the requester's Link Play index, +3 u8 the gate (1 no building object, 2 the owner test, 3 the bag balance, 4 the
+//               request's own test)   (the authority, to every member: the one whose own index it is says so to its player)
+//   ---- the Link Play health report (pkp_coop_linkhealth.cpp) ----
+//   LinkHealth  +2 u8 the sender's Link Play index, +3 u8 its area (stage), +4 f32 x3 its player's place (as u32 bits), +16 u16 the
+//               characters placed in its area, +18 u32 a hash of their data ids   (every process, shared: every minute and when the group changes)
 //   ---- the characters another member's scenes hold (pkp_coop_scenes.cpp) ----
 //   SceneHolds  +2 u8 the sender's Link Play index, +3 u8 count n (<= 16), then n times {u32 a character's talk-lock key, u16 its
 //               actor id}   (every process, shared: the characters its running events hold, at each change; n = 0: none)
@@ -336,6 +342,10 @@ enum class Type : uint32_t {
     VoteOpen = 93,
     VoteAnswer = 94,
     VoteResult = 95,
+    // ---- a member's build the authority refused (pkp_coop_buildstart.cpp): u8 the requester's Link Play index, u8 the gate ----
+    BuildRefused = 115,
+    // ---- the Link Play health report (pkp_coop_linkhealth.cpp) ----
+    LinkHealth = 116,
 };
 
 // Builds one payload: the header, then the fields in order.

@@ -19,6 +19,7 @@
 // The two unlock conditions are sent as the host answers them (its record's latch, else live), not live alone as 0x637988 does.
 // The stock (+0x548e, the own record +2) is pkp_coop_stock.cpp's.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -36,6 +37,7 @@ namespace nxrt::games::pkp::coop::shoprows {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kRowsDropped{"shop_rows.dropped", journal::Area::Service, 30.0};
 constexpr uint32_t kEntryMax = 0x7ff;        // entries 1..0x7ff
 constexpr uint32_t kPerFrame = 32;           // the authority: rows computed per frame (a pass takes about a second)
 constexpr double kPassEvery = 5.0;           // the authority: seconds between the starts of two passes (a pull starts one)
@@ -233,7 +235,11 @@ void tick_member() {
 void on_rows_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint8_t day = r.u8();
     const uint16_t first = r.u16(), n = r.u16();
-    if (!r.ok() || link::is_authority() || first != 1 || n > kEntryMax) return;
+    if (!r.ok() || link::is_authority() || first != 1 || n > kEntryMax) {
+        refuse::say(kRowsDropped, -1, "a ShopRows (first %u, %u rows) is dropped: %s", first, n,
+                    !r.ok() ? "short body" : link::is_authority() ? "this process is the authority" : first != 1 ? "it does not start at row 1" : "too many rows");
+        return;
+    }
     std::vector<Row> rows(n);
     for (Row& row : rows) {
         row.bits = r.u8();

@@ -17,6 +17,7 @@
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_coop_refuse.h"
@@ -184,6 +185,9 @@ constexpr Part kParts[] = {
     {.name = "sceneroute", .clears = Clears::Unread, .tick = &tick_of<&sceneroute::tick>, .trip = Trip::Waits},
     {.name = "gate", .clears = Clears::Unread, .tick = &tick_of<&gate::tick>, .trip = Trip::Runs},
     {.name = "trace", .clears = Clears::Unread, .tick = &tick_of<&trace::tick>, .trip = Trip::Runs},
+    // the Link Play health lines: after the parts whose counts they read this frame
+    {.name = "linkhealth", .clears = Clears::Hook, .session = &session_of<&linkhealth::on_session_change>,
+     .tick = &tick_of<&linkhealth::tick>, .trip = Trip::Runs},
     {.name = "digest", .clears = Clears::Hook, .session = &session_of<&digest::on_session_change>, .tick = &tick_of<&digest::tick>,
      .trip = Trip::Waits},
     {.name = "fields", .clears = Clears::Hook, .session = &session_of<&fields::on_session_change>, .tick = &tick_of<&fields::tick>,

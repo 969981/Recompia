@@ -29,6 +29,7 @@
 // player's world has loaded and the player is back in play (at most kLeaveCover; the game's own error popup when the host quits waits
 // for A under it, so the hint shows at once).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -61,6 +62,9 @@ constexpr double kOpenTimeout = 30.0, kSearchTimeout = 15.0, kJoinTimeout = 45.0
 // area_settled: the stage must have held this long before it counts as loaded without play mode's in_game (unverified: a rig run
 // should show the longest load that still leaves the stage-change record idle)
 constexpr double kAreaStable = 10.0;
+constexpr double kBlockedAfter = 20.0;   // a due try that waits this long for the player to walk is logged
+constexpr refuse::Reason kWalkBlocked{"session.walk_blocked", journal::Area::Session, 30.0};
+constexpr refuse::Reason kFallback{"session.settled_fallback", journal::Area::Session, 60.0};
 
 constexpr uint64_t kWarp = 0x275760;
 constexpr uint64_t kSecondSlot = layout::kManagerPlayer + 8;   // the player manager's second character: the fallback
@@ -90,6 +94,8 @@ struct State {
     // The stage the player is in and since when (area_settled).
     int stage = -1;
     double stage_since = 0.0;
+    int fallback_stage = -1;   // the stage whose settling by the stability fallback (not play mode) was logged
+    double blocked_since = 0.0;   // the next try is due and the session manager idle, but the player cannot walk: since when (0: not)
 };
 State& st() {
     static State s;
@@ -262,8 +268,13 @@ bool area_settled(bool in_game) {
     if (!guest::ok(game, layout::kStageRecord + 4)) return false;
     const State& s = st();
     // The record's phase is below kStageRecordReady while a stage change runs (0xffffffff: idle).
-    return guest::rd<uint8_t>(game + layout::kStateStage) == s.stage && qpc::seconds() - s.stage_since >= kAreaStable &&
-           guest::rd<uint32_t>(game + layout::kStageRecord) >= layout::kStageRecordReady;
+    const bool settled = guest::rd<uint8_t>(game + layout::kStateStage) == s.stage && qpc::seconds() - s.stage_since >= kAreaStable &&
+                         guest::rd<uint32_t>(game + layout::kStageRecord) >= layout::kStageRecordReady;
+    if (settled && s.fallback_stage != s.stage) {   // census C-93: the unverified path; the shop rows and skits wait on it
+        st().fallback_stage = s.stage;
+        refuse::say(kFallback, -1, "stage %d counts as settled by %.0f s of stability, play mode was not seen (the fallback)", s.stage, kAreaStable);
+    }
+    return settled;
 }
 
 void tick(::Ctx* c, bool in_game) {
@@ -319,7 +330,15 @@ void tick(::Ctx* c, bool in_game) {
     switch (s.step) {
         case Step::Wait:
             if (drop::closing()) return;   // a member's game is about to close: no new session
-            if (now >= s.next_try && idle && can_walk(in_game)) start(c, s, sm, now);
+            if (now < s.next_try || !idle) return;
+            if (const char* block = walk_block(in_game)) {   // census C-90: the next try is due, the player is not free
+                if (s.blocked_since == 0.0) s.blocked_since = now;
+                if (now - s.blocked_since >= kBlockedAfter)
+                    refuse::say(kWalkBlocked, -1, "the session's next try has waited %.0f s: %s", now - s.blocked_since, block);
+                return;
+            }
+            s.blocked_since = 0.0;
+            start(c, s, sm, now);
             return;
         case Step::Opening:
             if (now - s.started > kOpenTimeout) retry_later(s, now, "the session did not come up");

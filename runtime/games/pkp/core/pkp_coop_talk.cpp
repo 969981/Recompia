@@ -256,6 +256,7 @@ lease::Live check_claim(uint64_t key, int owner);
 void give_up_claim(uint64_t key, int owner, const char* why) { freed(static_cast<uint32_t>(key), owner, why); }
 
 // A press on a character another player holds (C-62): our line at once in the game's message log, the journal line at most every 2 s.
+constexpr refuse::Reason kNoKey{"talk.no_key", journal::Area::Talk, 10.0};
 constexpr refuse::Reason kHeldElsewhere{"talk.held", journal::Area::Talk, 2.0, refuse::Tell::Player, strings::Str::CoopTalkBusy};
 
 // A member's ask for a character another player holds: the asker's copy learns the holder; logged at most every 10 s.
@@ -357,8 +358,7 @@ int on_talk_start(::Ctx* c) {
         const double now = qpc::seconds();
         const uint32_t kind = actor >> 12u;
         if (actor && kind >= 2 && kind <= 4 && (actor != s.no_key || now - s.no_key_at >= kNoKeyLogEvery)) {
-            journal::Rec(journal::Area::Talk, "lock").in("actor=0x%04x slot=%u", actor, slot).out("no lock key (no data id): the talk runs "
-                                                                                                    "unlocked");
+            refuse::say(kNoKey, -1, "actor=0x%04x slot=%u: no lock key (no data id): the talk runs unlocked", actor, slot);
             s.no_key = actor;
             s.no_key_at = now;
         }

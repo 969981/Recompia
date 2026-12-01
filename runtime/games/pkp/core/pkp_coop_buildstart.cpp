@@ -24,7 +24,10 @@
 // host's own close (which writes +0x52 back) keeps it. States 0 and 1 (a close without a start) run as the game's.
 // Every outcome is journalled (j.sync "build start"): the refusals with their gate, no object found, the order test, the commit and
 // the state and record byte after it.
+#include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
+#include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -61,7 +64,16 @@ struct Pending {
 struct State {
     Pending p;
     const char* gate = nullptr;   // the refusal's gate, named by the midhook that saw it fail
+    uint8_t gate_id = 4;          // ... and its number in BuildRefused
 };
+
+constexpr refuse::Reason kRefusedBuild{"buildstart.refused", journal::Area::Sync, 10.0, refuse::Tell::Player, strings::Str::CoopBuildRefused};
+constexpr refuse::Reason kRefusedHere{"buildstart.refused_here", journal::Area::Sync, 10.0};
+
+// The authority: tells the members that this requester's build was refused (the requester's own process says so to its player).
+void tell_refused(uint8_t sender, uint8_t gate) {
+    link::to_members(wire::Type::BuildRefused, wire::Writer(link::self()).u8(sender).u8(gate).take());
+}
 State& st() {
     static State s;
     return s;
@@ -142,18 +154,25 @@ int on_found(::Ctx* c) {
     journal::Rec r(journal::Area::Sync, "build start");
     say_request(r, c->x[19], guest::rd<uint8_t>(c->x[31] + kSenderSlot));
     r.refused("no building object of that kind at the cell here (0x7716c0)");
+    refuse::say(kRefusedHere, -1, "a member's build start at cell %08x found no building object", guest::rd<uint32_t>(c->x[19] + kRecCell));
+    tell_refused(guest::rd<uint8_t>(c->x[31] + kSenderSlot), 1);
     return 0;
 }
 
 int on_refused(::Ctx* c) {
     State& s = st();
     const char* gate = s.gate;
+    const uint8_t gate_id = s.gate_id;
     s.gate = nullptr;
+    s.gate_id = 4;
     if (!authority()) return 0;
     const bool start = guest::rd<uint8_t>(c->x[19] + kRecState) == kStart;   // other kind 0x1a releases (chests) refused here too
     journal::Rec r(journal::Area::Sync, start ? "build start" : "release request");
     say_request(r, c->x[19], guest::rd<uint8_t>(c->x[31] + kSenderSlot));
     r.refused("%s", gate ? gate : "the request's kind or container test (0x221d00)");
+    refuse::say(kRefusedHere, -1, "a member's %s refused: %s", start ? "build start" : "release request",
+                gate ? gate : "the request's kind or container test");
+    if (start) tell_refused(guest::rd<uint8_t>(c->x[31] + kSenderSlot), gate_id);
     return 0;
 }
 
@@ -167,14 +186,22 @@ int on_site(::Ctx* c, uint64_t site) {
         case kApplyReturn: return on_done();
         case kFound: return on_found(c);
         case kOwner:
-            if (!(c->x[0] & 1)) st().gate = "the sender does not own the object here (0x538f60)";
+            if (!(c->x[0] & 1)) st().gate = "the sender does not own the object here (0x538f60)", st().gate_id = 2;
             return 0;
         case kBalance:
-            if (!(c->x[8] & 1)) st().gate = "the bag balance with the host's mirror";
+            if (!(c->x[8] & 1)) st().gate = "the bag balance with the host's mirror", st().gate_id = 3;
             return 0;
         case kRefused: return on_refused(c);
         default: return 0;
     }
+}
+
+void on_refused_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
+    const uint8_t sender = r.u8(), gate = r.u8();
+    if (!r.ok() || link::is_authority()) return;
+    if (sender != charown::own_index()) return;   // another member's build
+    refuse::say(kRefusedBuild, origin, "the authority refused this player's build (gate %u: %s)", gate,
+                gate == 1 ? "no building object at the cell" : gate == 2 ? "the owner test" : gate == 3 ? "the bag balance" : "the request's own test");
 }
 
 void reset() { st() = State{}; }

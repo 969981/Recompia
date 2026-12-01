@@ -27,6 +27,7 @@
 // unanswered request): an apply at a selection change does not wait for a hold, and the session can end before the save, so a record
 // without the item would later be written over the bag that has it.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -39,6 +40,7 @@ namespace nxrt::games::pkp::coop::takeout {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kKept{"takeout.kept", journal::Area::Box, 30.0};
 constexpr uint64_t kFromTakeAll = 0xe8d870;   // 0xe8d6a0's `bl 0x2ee774` returns here
 constexpr uint64_t kFromTakeOne = 0xe8db18;   // 0xe8d920's
 constexpr uint8_t kOrdered = 0x14, kGifts = 0x1a;
@@ -53,9 +55,17 @@ int on_remove_store(::Ctx* c) {
     const uint8_t kind = static_cast<uint8_t>(c->x[kKindReg]);
     if (kind != kOrdered && kind != kGifts) return 0;
     const uint64_t rec = c->x[kFpReg] + kCallerReturn;
-    if (!guest::ok(rec, 8)) return 0;
+    if (!guest::ok(rec, 8)) {
+        refuse::say(kKept, -1, "a kind %u removal: the caller's frame record 0x%llx is not readable, the game's answer is kept", kind,
+                    static_cast<unsigned long long>(rec));
+        return 0;
+    }
     const uint64_t from = guest::rd<uint64_t>(rec) - base();
-    if (from != kFromTakeAll && from != kFromTakeOne) return 0;
+    if (from != kFromTakeAll && from != kFromTakeOne) {
+        refuse::say(kKept, -1, "a kind %u removal from main+0x%llx is not a take-out listed here: the game's answer is kept", kind,
+                    static_cast<unsigned long long>(from));
+        return 0;
+    }
     c->x[0] = 0;
     const uint32_t n = savenow::owe();
     NXLOG_I(kTag, "Co-op take-out: %s taken out of this player's own box (%s); removed there, as listed; the game save is "

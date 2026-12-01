@@ -64,6 +64,7 @@
 // elements 201..255 seen at their default 01 01 00 00 in a real save): element 201 holds kLedgerMagic, 202..208 hold one bit per
 // id (bit (id - 1) & 7 of byte (id - 1) / 8; 209..212 are pkp_coop_purchases.cpp's). Members never write it.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -77,6 +78,8 @@ namespace nxrt::games::pkp::coop::outcomes {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kBadSlot{"outcomes.bad_slot", journal::Area::Service, 30.0};
+constexpr refuse::Reason kNoRole{"outcomes.no_role", journal::Area::Service, 30.0};
 
 constexpr uint32_t kIdMax = layout::kUniqueRequestCount;     // ids 1..200
 constexpr uint8_t kDone = 5;
@@ -165,7 +168,10 @@ void set_done(uint32_t id) { set_save_bit(kLedgerMagicAt, kLedgerMagic, id); }
 // The id of the slot in x19 (both sites), or 0 when it is not a shared unique request.
 uint32_t slot_id(::Ctx* c) {
     const uint64_t slot = c->x[19];
-    if (!guest::ok(slot, kSlotId + 1)) return 0;
+    if (!guest::ok(slot, kSlotId + 1)) {
+        refuse::say(kBadSlot, -1, "a completion step's request slot 0x%llx is not readable: not shared", static_cast<unsigned long long>(slot));
+        return 0;
+    }
     const uint32_t id = guest::rd<uint8_t>(slot + kSlotId);
     return id >= 1 && id <= kIdMax && !requests::own_request(id) ? id : 0;
 }
@@ -178,7 +184,10 @@ Decision decide(uint32_t id) {
                 "its friendship is the authority's, reported", id);
         return {false, true};
     }
-    if (!link::acting_authority()) return {};
+    if (!link::acting_authority()) {
+        if (link::in_session()) refuse::say(kNoRole, -1, "request %u finished here: this process is neither the authority nor a member in the group's world, the game's own run applies", id);
+        return {};
+    }
     if (done(id)) {
         NXLOG_I(kTag, "Co-op outcomes: request %u finished here; the group's town goal and friendship were applied before, skipped", id);
         return {true, true};
@@ -281,7 +290,10 @@ bool valid_intent(const intents::Intent& it) { return it.a >= 1 && it.a <= kIdMa
 intents::Result receive_intent(const intents::Intent& it, bool waiting) {
     using intents::Verdict;
     const uint32_t id = it.a;
-    if (!link::acting_authority() || requests::own_request(id)) return {Verdict::Refused, 0, "not a shared request of this host"};
+    if (!link::acting_authority() || requests::own_request(id)) {
+        refuse::say(kNoRole, it.origin, "request %u reported by node %u: refused, %s", id, it.origin, !link::acting_authority() ? "this process is not the authority" : "it is this host's own request");
+        return {Verdict::Refused, 0, "not a shared request of this host"};
+    }
     const uint64_t recs = records();
     if (!recs) return {Verdict::Wait, 0, ""};   // the save is not there: the apply looks again
     requests::close(id, it.origin);   // the group's hand-in: closed for every member

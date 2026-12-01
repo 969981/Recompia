@@ -11,6 +11,7 @@
 //   ER = [main+0x35650f8], slot * 0x2010: u32 +8 the state, u16 +0x10 the event, +0x1a88 the u16 actor ids, +0x1a90 their count
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ constexpr uint64_t kRunNow = 8, kRunEvent = 0x10, kRunActors = 0x1a88, kRunActor
 constexpr uint32_t kSlots = 2;
 constexpr uint32_t kFirstHeld = 1, kLastHeld = 5;   // wait .. callback; 0 is the start, 6.. end it
 constexpr size_t kMaxKeys = 16;
+constexpr refuse::Reason kCut{"scenes.holds_cut", journal::Area::Event, 30.0};
 
 struct Held {
     uint32_t key;
@@ -82,13 +84,22 @@ void tick(::Ctx* c) {
         const uint32_t now = guest::rd<uint32_t>(run + kRunNow);
         if (now < kFirstHeld || now > kLastHeld) continue;
         const uint64_t list = guest::rd<uint64_t>(run + kRunActors), count = guest::rd<uint64_t>(run + kRunActorCount);
-        if (count > 64 || (count && !guest::ok(list, count * 2))) continue;
-        for (uint64_t i = 0; i < count && keys.size() < kMaxKeys; ++i) {
+        if (count > 64 || (count && !guest::ok(list, count * 2))) {
+            refuse::say(kCut, -1, "runner %u (event %u) names %llu characters (list 0x%llx): its holds are not sent", slot, guest::rd<uint16_t>(run + kRunEvent),
+                        static_cast<unsigned long long>(count), static_cast<unsigned long long>(list));
+            continue;
+        }
+        for (uint64_t i = 0; i < count; ++i) {
             const uint16_t actor = guest::rd<uint16_t>(list + i * 2);
             const uint32_t kind = actor >> 12u;
             if (kind < 2 || kind > 4) continue;   // players and empty entries
             const uint32_t key = talk::character_key(c, list + i * 2);
-            if (key && !has(keys, key)) keys.push_back(Held{key, actor});
+            if (!key || has(keys, key)) continue;
+            if (keys.size() >= kMaxKeys) {
+                refuse::say(kCut, -1, "runner %u (event %u) holds more than %zu characters: the rest are not sent", slot, guest::rd<uint16_t>(run + kRunEvent), kMaxKeys);
+                break;
+            }
+            keys.push_back(Held{key, actor});
         }
     }
     if (keys == s.mine) return;

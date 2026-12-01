@@ -11,6 +11,7 @@
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_refuse.h"
@@ -219,6 +220,8 @@ enum class Site : uintptr_t {
     OwnerPress,       // the player's press on an object: remembered for the busy line's log
     OwnerNotice,      // the message log's post: "Someone else is using this right now." logged with the object
     OwnerRefused,     // a member's grant reply: a take the host turned down is logged
+    // ---- the Link Play health lines (pkp_coop_linkhealth.cpp) ----
+    LinkHealth,       // an entry counted: the block / parts senders and handlers, the creates, the gimmick params
     // ---- a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp) ----
     TakeoutStore,     // the shared move's choice of the store a taken item is removed from: the take-out screen's removal of a
                       // member's ordered item or gift uses the own store it listed, not the visitor's temp list
@@ -442,6 +445,19 @@ constexpr CoopSite kSites[] = {
     {{0x313eb4, 0xd63f0100u, false}, Site::OwnerPress},      // blr x8 (x0 = the object, x8 its slot 5 handler)
     {{0xa8fba0, kPacibsp, true}, Site::OwnerNotice},
     {{0x539620, kPacibsp, true}, Site::OwnerRefused},
+    // the Link Play health lines: entries counted, nothing changed (pkp_coop_linkhealth.cpp)
+    {{0x202760, kPacibsp, true}, Site::LinkHealth},          // the ChangeBlock builder (a member's block send)
+    {{0x549d8c, kPacibsp, true}, Site::LinkHealth},          // the host's ChangeBlock apply
+    {{0x54a62c, kPacibsp, true}, Site::LinkHealth},          // AddParts
+    {{0x54a97c, kPacibsp, true}, Site::LinkHealth},          // RemoveParts
+    {{0x54b1c0, kPacibsp, true}, Site::LinkHealth},          // ReplaceParts
+    {{0x5545b0, kPacibsp, true}, Site::LinkHealth},          // the pick up of placed parts
+    {{0x54ecc4, kPacibsp, true}, Site::LinkHealth},          // SyncPartsActivate's apply
+    {{0x20ea80, kPacibsp, true}, Site::LinkHealth},          // BlockReplication's receive on a member
+    {{0x3f4344, kPacibsp, true}, Site::LinkHealth},          // a cell queued for BlockReplication on the host
+    {{0x2c2480, kPacibsp, true}, Site::LinkHealth},          // create an NPC (a visitor's is RequestCreateNPC)
+    {{0x54bacc, kPacibsp, true}, Site::LinkHealth},          // the host's RequestCreateNPC handler
+    {{0x54d7e4, kPacibsp, true}, Site::LinkHealth},          // SyncGimmickParam's apply
     // a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp)
     {{0x2eea74, 0x12000003u, false}, Site::TakeoutStore},    // and w3, w0, #0x1 (w0 = IsVisitor's answer, w21 = the container kind)
     // a member's deposit into the story's materials drop (pkp_coop_deposit.cpp)
@@ -628,6 +644,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::OwnerPress: coop::pclock::on_press(c); return coop::owner::on_press(c);
         case Site::OwnerNotice: return coop::owner::on_notice(c);
         case Site::OwnerRefused: return coop::owner::on_grant_reply(c);
+        case Site::LinkHealth: return coop::linkhealth::on_site(c, addr - st().base);
         case Site::TakeoutStore: return coop::takeout::on_remove_store(c);
         case Site::DepositStore: return coop::deposit::on_store(c);
         case Site::DepositConfirm: return coop::deposit::on_confirm(c);

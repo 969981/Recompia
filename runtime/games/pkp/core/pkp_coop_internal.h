@@ -864,6 +864,9 @@ void reset();
 namespace trace {
 // Logs what changed since the last look (once a frame in a session): quest words, the players' and the characters' places.
 void tick(bool in_game);
+// The characters whose position is set (placed in this area): how many, and a hash of their record indexes and data ids; false when the
+// records are not readable. What the health lines compare between processes (pkp_coop_linkhealth.cpp).
+bool chara_census(uint32_t* placed, uint32_t* hash);
 void reset();
 }  // namespace trace
 
@@ -1291,6 +1294,8 @@ namespace buildstart {
 // requirement check: passed over for a member's start, returns 1), midhooks 0x86322c (the commit), 0x2227b0 (the apply's end), and in
 // 0x221d00 0x222778, 0x221d84, 0x22292c, 0x2229a8 (the gates, journalled). Every other site returns 0.
 int on_site(::Ctx* c, uint64_t site);
+// A member: the authority refused this player's build (BuildRefused): the player's line, when the requester's index is this player's.
+void on_refused_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void reset();
 }  // namespace buildstart
 // ---- a member's building completion, the host's notice on the authority (pkp_coop_builddone.cpp) ----

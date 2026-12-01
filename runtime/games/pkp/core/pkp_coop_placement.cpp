@@ -13,6 +13,7 @@
 //   there and the player can walk, or after kWait seconds as the game would have raised it. It is dropped when the stage or the
 //   scheduler changed meanwhile, or after kDrop seconds without a safe moment. Every other case runs the game's own code.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -28,6 +29,7 @@ namespace nxrt::games::pkp::coop::placement {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kQueueFull{"placement.queue_full", journal::Area::Interact, 10.0};
 constexpr uint64_t kPlacedNotice = 0x13596c;      // (scheduler, object, x, y, z, dir) -> 1 when a record ran
 constexpr uint64_t kPlaceReturn = 0x593d5c;       // 0x593120's `bl 0x13596c` returns here
 constexpr uint64_t kObjectAt = 0x14ebb8;          // (world, x, y, z) -> the placed-object record anchored at that cell, or 0
@@ -113,7 +115,11 @@ int on_placed_notice(::Ctx* c) {
     if (!c->x[0] || static_cast<uint16_t>(object - 1) >= kObjectMax || dir >= 4) return 0;   // the game's own test refuses these
     const Pending p{c->x[0], stage(), object, static_cast<int16_t>(c->x[2]), static_cast<int16_t>(c->x[3]), static_cast<int16_t>(c->x[4]), dir,
                     qpc::seconds()};
-    if (object_at(c, p) || s.waiting.size() >= kQueue) return 0;   // already in this world (or too many waiting): as the game does
+    if (object_at(c, p)) return 0;   // already in this world: as the game does
+    if (s.waiting.size() >= kQueue) {   // too many waiting: as the game does
+        refuse::say(kQueueFull, -1, "object %u at (%d, %d, %d) is not waited for: %zu placements wait already, the game's own path runs", object, p.x, p.y, p.z, s.waiting.size());
+        return 0;
+    }
     s.waiting.push_back(p);
     NXLOG_I(kTag, "Co-op placement: object %u at (%d, %d, %d) is not in this world yet (the host places it); its notice waits", object,
             p.x, p.y, p.z);
