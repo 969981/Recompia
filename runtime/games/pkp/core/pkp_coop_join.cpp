@@ -162,10 +162,10 @@ void leave(int node) {
         close(node, "left mid-join");
     }
     const std::vector<lease::Owned> owned = lease::owned(node);
-    size_t routes = 0;
-    for (const lease::Owned& o : owned) routes += o.kind == lease::KindId::Route;
-    NXLOG_I(kTag, "Co-op leave n%d: ended %zu claims, %zu escorts, %zu routes, vote %s", node, owned.size() - routes, follow::led_by(node),
-            routes, vote::part_of(node).c_str());
+    size_t records = 0;
+    for (const lease::Owned& o : owned) records += o.kind == lease::KindId::Record;
+    NXLOG_I(kTag, "Co-op leave n%d: ended %zu claims (%zu of them record claims), %zu escorts, vote %s", node, owned.size(), records,
+            follow::led_by(node), vote::part_of(node).c_str());
     for (const lease::Owned& o : owned)
         NXLOG_I(kTag, "Co-op leave n%d: %s 0x%llx ends (owner left)", node, o.name, static_cast<unsigned long long>(o.key));
 }
