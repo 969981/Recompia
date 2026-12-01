@@ -407,6 +407,7 @@ struct FileLoad {
     bool existed = false;           // the file was there
     bool ok = false;                // read and parsed; false: missing (err empty) or unreadable / invalid (err set), its part is the factory's
     bool made = false;              // the player's file was missing: its part comes from the shared file's player sections (or the factory's)
+    bool seeded = false;            // made from the shared file's player sections (false: the factory's)
     bool migrated = false;          // brought to the current defaults revision: keep the old file as .bak, then save
     std::string migration_added;    // what the migration added, for the log
     std::string err;

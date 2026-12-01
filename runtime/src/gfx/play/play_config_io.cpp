@@ -97,9 +97,10 @@ bool load_settings(const SettingsFiles& files, Settings* out, FileLoad* shared, 
         // A player's first start: the player's part of the shared file (today's bindings and mouse), the factory's when it has none
         // (a shared file without bindings sections was written for players with files of their own: its player keys are gone too).
         player->made = true;
+        player->seeded = have_shared && has_bindings(shared_text);
         FileLoad seed;
         seed.path = files.shared;
-        p = parse_file(shared_text, have_shared && has_bindings(shared_text), FilePart::Player, &seed);
+        p = parse_file(shared_text, player->seeded, FilePart::Player, &seed);
         player->migration_added = seed.migration_added;
     } else {
         p = default_settings();

@@ -102,9 +102,11 @@ bool load() {
             NXLOG_W(kTag, "%s (the factory settings are in use for its part)", f->err.c_str());
         } else if (!f->existed) {
             save = true;
-            if (f->made)
-                NXLOG_I(kTag, "the player's file %s is new: made from the player's part of %s%s", f->path.c_str(), st.files.shared.c_str(),
-                        shared.existed ? "" : " (none yet: the factory settings)");
+            if (f->made && f->seeded)
+                NXLOG_I(kTag, "the player's file %s is new: made from the player's part of %s", f->path.c_str(), st.files.shared.c_str());
+            else if (f->made)
+                NXLOG_I(kTag, "the player's file %s is new: the factory settings (%s has no player part%s)", f->path.c_str(),
+                        st.files.shared.c_str(), shared.existed ? "" : ", none yet");
         } else if (!f->ok) {
             NXLOG_W(kTag, "%s: %s (the factory settings are in use)", f->path.c_str(), f->err.c_str());
             // A later save (the F1 page, the exit) writes the factory settings over the file: keep what the player wrote first.
