@@ -208,7 +208,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 24;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 25;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -229,6 +229,7 @@ constexpr uint8_t kVersion = 24;  // 2: StoryStates replaced 1's quest flag sets
                                   // 22: StoryFollow + content, EscortRelease + op, PartyEscorts + owner content, quest and live state (20, 21: other slices)
                                   // 23: TalkAsk + actor id and the asker's Link Play index; SceneHolds + the sender's index and an actor id per key (20-22: other slices)
                                   // 24: BuildRefused (115), LinkHealth (116): a refused build is told to its member; each process reports its place, area and creatures
+                                  // 25: friendship gains and talk records are intents (kinds 8-10; FriendAsk and TalkRec messages retired), StageTable answers 'not now' (24: health report)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
