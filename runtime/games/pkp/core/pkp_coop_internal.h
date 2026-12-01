@@ -298,6 +298,11 @@ bool digest_taken();
 int quest_state(uint32_t id);
 bool pump_open(::Ctx* c);
 void run_set(::Ctx* c, uint32_t id, bool close);
+// A member's step (pkp_coop_story_steps.cpp), as the pump's: the complete's content post (r = 0x11a920(id); r in 1..1200 and no
+// live entry here holds content r -> 0x11c4a0(SC, r, 0)), and the close's content cancel 0x11c3a0(QL, id). The post's content id
+// (0: none posted, and why in *why).
+uint32_t post_content(::Ctx* c, uint32_t id, const char** why);
+void cancel_content(::Ctx* c, uint32_t id);
 bool write_state(::Ctx* c, uint32_t id, uint8_t state);
 bool relist(::Ctx* c);
 // This process joined or left a session: the other members' states are learnt again, and all of this process's are sent.
