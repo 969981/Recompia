@@ -33,7 +33,7 @@
 // the closed gate. By the time the exit calls 0xbda20 it has closed the screen (0xa9199c), locked the player (0x243ce0 id 0x12 at
 // 0x7ccd00) and faded out (0xa9fcc4).
 // The source of a move by index: the gate exit by its return address; the callbacks by a mark their tail call's midhook sets (the
-// dispatcher's x30 is shared by every callback), read and cleared by the very next 0xbda20 entry on the same (game) thread. A
+// dispatcher's x30 is shared by every callback), read and cleared by the very next 0xbda20 entry (the callback's own tail call). A
 // member's refused move logs the source, the fade test 0xa9ff4c for layers 0 and 1 (raw; its meaning is a guess) and the events
 // both runner slots run, to learn whether a member ever reaches one past its fade (it would need the screen reopened: not RE'd).
 // The Dream Island trips (0xbd5a0 from 0x99ae98 / 0x99bea8) run as they are: neither reaches 0xbda20 nor a kind-1 poll.
@@ -245,7 +245,8 @@ struct State {
     uint8_t departing_stage = 0;
     double departing_since = 0.0;
     bool replaying = false;     // the hook's own call of the gate entry: let it run
-    MoveFrom move_from = MoveFrom::Unknown;   // the mark of a callback's tail call into 0xbda20 (the game thread), for its next entry
+    MoveFrom move_from = MoveFrom::Unknown;   // the mark of a callback's tail call into 0xbda20, for the entry it makes next
+    double move_state_at = -1e9;              // a member's refused move: when its screen and events were last read for a line
 };
 State& st() {
     static State s;
@@ -398,7 +399,7 @@ void watch_departure(::Ctx* c, State& s, uint64_t gm) {
         NXLOG_W(kTag, "Co-op travel: no stage change began %.0f s after the group's followers were released for stage %u; the move "
                       "was called off", waited, s.departing_stage);
         if (s.pending_byte && is_host()) set_departing(c, gm, false);
-        if (link::is_authority()) vote::departure_off(c, s.departing_id, vote::Why::NoStart, -1, s.departing_stage);
+        if (link::is_authority() && s.departing_id) vote::departure_off(c, s.departing_id, vote::Why::NoStart, -1, s.departing_stage);
     } else {
         NXLOG_I(kTag, "Co-op travel: the group's move to stage %u is over (%.1f s; now at stage %u, rec+0x1c %u)", s.departing_stage,
                 waited, current_stage(gm), guest::rd<uint8_t>(gm + layout::kTripRecord + kRecDeparting));
@@ -661,7 +662,11 @@ void take_press(::Ctx* c, State& s, uint64_t gm) {
 }
 
 // A member's refused move: what its screen and events were doing (a move past a fade would leave it black).
-std::string member_move_state(::Ctx* c, MoveFrom from) {
+// Read at most once per kAreaHeld period (a step may try every frame; the refusal's line is rate-limited the same way).
+std::string member_move_state(::Ctx* c, State& s, MoveFrom from) {
+    const double now = qpc::seconds();
+    if (now - s.move_state_at < kAreaHeld.every) return journal::fmt("from %s; screen and events as last logged", move_from_name(from));
+    s.move_state_at = now;
     const uint64_t sp = scratch(c);
     const uint32_t fade0 = static_cast<uint32_t>(guest::call(c, base() + kFadeTest, 0, 0, 0, 0, 0, sp) & 0xff);
     const uint32_t fade1 = static_cast<uint32_t>(guest::call(c, base() + kFadeTest, 1, 0, 0, 0, 0, sp) & 0xff);
@@ -800,6 +805,7 @@ int on_area_move(::Ctx* c) {
             NXLOG_W(kTag, "Co-op travel: area move index %u stage %u from %s with no vote covering it (gate walk stage %u, last pass stage "
                           "%u %.1f s ago); past its fade it goes on and takes everyone, a refusal here would leave the screen black",
                     index, stage, move_from_name(from), s.walk_stage, s.passed_stage, qpc::seconds() - s.passed_at);
+            if (from != MoveFrom::GateExit) depart(c, s, 0, stage);   // the followers released and the move watched, as for a pass
         }
         if (from == MoveFrom::GateExit) s.walk_stage = 0;
         return 0;
@@ -810,14 +816,14 @@ int on_area_move(::Ctx* c) {
     if (passed_recently(s, stage) || busy(s) || asked_recently(s, stage)) {
         refuse::say(kAreaHeld, link::self(), "move by index %u to stage %u: %s (%s)", index, stage,
                     passed_recently(s, stage) ? "its vote passed (the host's move brings this player)" : busy(s) ? "a vote or move runs" : "asked just now",
-                    member_move_state(c, from).c_str());
+                    member_move_state(c, s, from).c_str());
         return 1;
     }
     s.asked_stage = stage;
     s.asked_at = qpc::seconds();
     vote::ask(vote::Source::Index, stage, current);
     NXLOG_I(kTag, "Co-op travel: this member's move to stage %u (index %u) is held; the group's vote is asked for (%s)", stage, index,
-            member_move_state(c, from).c_str());
+            member_move_state(c, s, from).c_str());
     return 1;
 }
 
