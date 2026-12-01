@@ -106,10 +106,13 @@ void close(int node, const char* how) {
     State& s = st();
     Joiner* j = find(node);
     if (!j) return;
-    size_t failed = 0;
-    for (Mark m : j->mark) failed += m == Mark::Failed;
+    size_t ok = 0, failed = 0;
+    for (Mark m : j->mark) {
+        ok += m == Mark::Ok;
+        failed += m == Mark::Failed;
+    }
     NXLOG_I(kTag, "Co-op join n%d (%s): %s after %.1f s, %zu of %zu steps ok%s", node, notice::name_of(static_cast<uint8_t>(node)).c_str(),
-            how, qpc::seconds() - j->at, kSteps - failed, kSteps, failed ? " (see the failed lines)" : "");
+            how, qpc::seconds() - j->at, ok, kSteps, failed ? " (see the failed lines)" : "");
     if (const lease::Id id = lease::find(kJoin, static_cast<uint64_t>(node))) lease::end(id, how);
     std::erase_if(s.joiners, [node](const Joiner& x) { return x.node == node; });
 }
