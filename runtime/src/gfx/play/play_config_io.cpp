@@ -116,13 +116,18 @@ bool save_settings(const SettingsFiles& files, const Settings& s, std::string* e
     if (!write_file_atomic(files.player, format_settings(s, FilePart::Player), err)) return false;
     // The shared file stays a whole controls.ini: the PC's part as it is now, and the player's sections it holds as they are on disk
     // (the controls of the players from before the files were split, for a start without a player's file: an older release, no
-    // profiles). They are read here again rather than kept from the load, so a launcher edit since then is not undone. A shared file
-    // that does not parse was kept as .bad at the load (play_startup.cpp) and gets the factory's player sections, as a whole file did.
+    // profiles). They are read here again rather than kept from the load, so a launcher edit since then is not undone. When they cannot
+    // be read (the file cannot be opened, or a player section does not parse) the file gets the factory's player sections, as a whole
+    // file did, and is first kept as .bad, as the load keeps an unreadable file (play_startup.cpp).
     std::string text;
     FileLoad on_disk;
     const bool have = read_file(files.shared, &text, &on_disk);
     Settings whole = s;
     take_player_part(parse_file(text, have, FilePart::Player, &on_disk), &whole);
+    if (on_disk.existed && !(have && on_disk.ok)) {
+        std::error_code ec;
+        fs::copy_file(files.shared, files.shared + ".bad", fs::copy_options::overwrite_existing, ec);
+    }
     return write_file_atomic(files.shared, format_settings(whole), err);
 }
 
