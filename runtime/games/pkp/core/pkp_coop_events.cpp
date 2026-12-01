@@ -88,6 +88,9 @@ constexpr double kAllEvery = 30.0;
 constexpr double kAgain = 5.0;                // a member: a line asked of the authority that the record does not show, asked again
 constexpr unsigned kAskTries = 24;            // and its hold renewed with each ask, this many times (2 min: the authority may be in
                                               // another area, where the line's bus entry is not loaded)
+constexpr double kWantEnd = 30.0;             // the authority: a member's asked line not asked again this long is let go (census
+                                              // A-190: the member lets go after kAskTries; the authority kept the want for ever)
+constexpr refuse::Reason kWantGivenUp{"events.line_want_given_up", journal::Area::Event, 0.0};
 constexpr group::Domain kLinesField = group::Domain::StoryLines;
 constexpr unsigned kApplyPerTick = 16;        // played scenes per frame
 constexpr unsigned kStepsPerTick = 4;         // kStep calls per frame
@@ -110,6 +113,7 @@ struct State {
     Line lines_want[kLineMax + 1];            // the furthest a member asked for (id 0: none)
     uint8_t line_origin[kLineMax + 1] = {};
     uint8_t line_tries[kLineMax + 1] = {};
+    double line_asked[kLineMax + 1] = {};     // its last ask
     std::bitset<kLineMax + 1> line_waits;     // logged once: a line a member asked for waits here (not started, not on the bus)
     // A member: its own lines asked of the authority.
     Line asked[kLineMax + 1];                 // the line last asked for (id 0: none)
@@ -323,6 +327,16 @@ void apply_rows(uint64_t root) {
 // Moves the story lines that are behind another member's, through the bus's own step, up to kStepsPerTick calls.
 void apply_lines(::Ctx* c, uint64_t root) {
     State& s = st();
+    const double now = qpc::seconds();
+    for (uint32_t b = 1; b <= kLineMax; ++b) {
+        if (!s.lines_want[b].id || now - s.line_asked[b] < kWantEnd) continue;
+        refuse::say(kWantGivenUp, s.line_origin[b], "story line %u (id %u, step %d) from n%u given up: not asked again for %.0f s (the "
+                    "member let it go; %s here)", b, s.lines_want[b].id, s.lines_want[b].step, s.line_origin[b], now - s.line_asked[b],
+                    s.line_waits.test(b) ? "it waited, not on this stage's bus" : "not stepped");
+        s.lines_want[b] = Line{};
+        s.line_tries[b] = 0;
+        s.line_waits.reset(b);
+    }
     const uint64_t gm_bus = bus();
     if (!gm_bus) return;
     unsigned steps = 0;
@@ -432,6 +446,7 @@ void on_lines_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         } else if (l.step == want.step) {
             want.bits |= l.bits;
         }
+        s.line_asked[b] = qpc::seconds();
     }
 }
 
