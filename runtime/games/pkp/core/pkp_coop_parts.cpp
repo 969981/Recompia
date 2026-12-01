@@ -4,7 +4,8 @@
 // The table is in tick order: that order is the frame's (steps after the story, the abilities' fix-ups after the group record,
 // the scene routes after the contents scenes, the claims right after the channel's drain, the entry first in the frame head). The
 // member and session fan-outs follow the same order. Before the registry they had their own hand-written orders (pkp_coop_link.cpp);
-// what moved against each other, read for this table: the lease and refuse hooks stay first (a refusal said by a later hook counts
+// what moved against each other, read for this table: the join row is first since slice DD (its leave summary counts what the rows
+// below then end; its join look is before any of them takes something for the joiner), then the lease and refuse hooks (a refusal said by a later hook counts
 // in the new session; the claims end before any part clears); the entry's session hook stays right after them; the intents', the
 // notices', the member hold's and the group's session hooks only clear or log their own state (the group reads link's standing,
 // which the channel has already set), so their place against the others does not matter; the member hooks of the leases, entry,

@@ -733,15 +733,19 @@ void on_session_change(bool joined) {
     s.entered_at = qpc::seconds();
 }
 
-void on_member_change(int node, bool) {
+void on_member_change(int node, bool joined) {
     State& s = st();
     // A member that leaves or joins starts its sequences over: its old ones are not answered, and are no resend of a new one.
     std::erase_if(s.seen, [node](const Seen& x) { return x.origin == node; });
+    size_t orphaned = 0;
     for (Held& h : s.held)
         if (h.it.origin == node && !h.orphan) {
             h.orphan = true;
             h.orphan_at = qpc::seconds();
+            ++orphaned;
         }
+    if (orphaned)   // census B-W04: each still applies once its area comes, never answered (each given up 60 s after, R9)
+        NXLOG_I(kTag, "Co-op intents: n%d %s: %zu of its held intents are orphans now", node, joined ? "joined again" : "left", orphaned);
 }
 
 void tick(::Ctx* c, bool in_game) {

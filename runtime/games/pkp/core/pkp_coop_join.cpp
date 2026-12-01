@@ -173,15 +173,15 @@ void leave(int node) {
 // A member: its standing reached Member after its join: the authority's sequence hears it.
 void tell_standing(State& s) {
     if (s.standing_told || link::standing() != link::Standing::Member) return;
-    s.standing_told = true;
     const double t = qpc::seconds() - s.joined_at;
     const bool sent = link::to_authority(wire::Type::JoinStep, wire::Writer(link::self())
                                                                    .u8(static_cast<uint8_t>(Step::Standing))
                                                                    .u8(static_cast<uint8_t>(Mark::Ok))
                                                                    .u16(static_cast<uint16_t>(t * 10.0 > 65535.0 ? 65535.0 : t * 10.0))
                                                                    .take());
-    NXLOG_I(kTag, "Co-op join (this member): standing Member ok (%.1f s after the channel's join)%s", t,
-            sent ? "" : "; the authority could not be told");
+    if (!sent) return;   // told again next frame
+    s.standing_told = true;
+    NXLOG_I(kTag, "Co-op join (this member): standing Member ok (%.1f s after the channel's join)", t);
 }
 
 }  // namespace

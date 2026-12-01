@@ -80,7 +80,8 @@
 //   pkp_coop_escort_marks.cpp the escort record in the save: the game's own story mark of a character, on every process
 //   pkp_coop_savecopy.cpp the one shared save: the authority's save points copied to every member's co-op folder, stamped
 //                         (pkp_coop_saveset.cpp: the folder's files on disk)
-//   pkp_coop_drop.cpp     a dropped player is waited for: the group holds while it comes back through the normal join
+//   pkp_coop_drop.cpp     a player's leave or drop told apart, the host's close, a lost session's rejoin window and a member's close
+//   pkp_coop_join.cpp     drop-in / drop-out: a joiner's steps as one sequence, a leaver's ends in one summary (pkp_coop_join.h)
 //   pkp_coop_cutoff.cpp   when a process is cut off is ours: the game's own self-disconnects are held in a session (logged), the
 //                         channel's watchdog and the drop path decide
 //   pkp_coop_stage.cpp    co-op stage mode: the game's Cloud Island test answers yes at the rows of pkp_coop_stage_table.inc, so
@@ -1505,7 +1506,7 @@ namespace talk {
 // the creature (its copy of the host's has parents), as for the host; returns 0.
 int on_swap_parent(::Ctx* c);
 }  // namespace talk
-// ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
+// ---- a player's leave and drop, a lost session (pkp_coop_drop.cpp) ----
 namespace drop {
 // The channel's member events (pkp_coop_link.cpp): the authority tells a member's drop from its leave (logged; nobody waits).
 void on_member(int node, bool joined, bool self);
