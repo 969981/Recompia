@@ -610,7 +610,8 @@ bool whole_due();   // that whole send has not gone out yet
 void reset();
 }  // namespace discovery
 namespace held {
-// The hook site (pkp_coop.cpp): entry 0x313418, the visitor's "requests answered" test, from the event queue's ready test only.
+// The hook site (pkp_coop.cpp): entry 0x313418, the visitor's "requests answered" test: true for every caller once the counters stood
+// unequal for 5 s.
 int on_visitor_sync(::Ctx* c);
 void on_session_change();   // this process joined or left: a stall of the counters is the old session's
 void reset();
@@ -627,10 +628,8 @@ bool unanswered();
 // A member: a record is kept here, not sent yet (a release, a talk-end); its request is still to come.
 bool kept();
 // ---- a gimmick's release record (pkp_coop_linkqueue.cpp) ----
-// The hook sites (pkp_coop.cpp): midhooks at the `tbz w0` after a close's `bl 0x313418` (site: its main offset), turned true on a
-// member in a session; entry 0x214974, the generic request send, whose release records (by return address) are kept when the queue
-// would refuse them. Each returns what the site's hook returns.
-int on_release_gate(::Ctx* c, uint64_t site);
+// The hook site (pkp_coop.cpp): entry 0x214974, the generic request send, whose release records (by return address) are kept when the
+// queue would refuse them. Returns what the site's hook returns.
 int on_send_request(::Ctx* c);
 // This member took the object (kind, packed cell) again: a release still kept for it is dropped.
 void on_take(::Ctx* c, uint16_t kind, uint32_t cell);

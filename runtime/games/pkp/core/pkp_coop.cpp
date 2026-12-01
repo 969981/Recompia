@@ -127,8 +127,8 @@ enum class Site : uintptr_t {
     // ---- the shops ----
     ShopGrant,        // a purchase's give on the buyer's process (the shop's buy, or a visitor's buy the host answered): logged for the
                       // group, so every member gets it too (pkp_coop_purchases.cpp)
-    VisitorSync,      // the visitor's "every Link Play request answered" test, from the event queue's ready test: a member's story events
-                      // are not held for counters that stopped meeting (pkp_coop_held.cpp)
+    VisitorSync,      // the visitor's "every Link Play request answered" test: for every caller, true once the counters stopped meeting
+                      // (a member's held story events, a close's release record; pkp_coop_held.cpp)
     RecordSend,       // the talk-end record's send: one with items the busy queue would drop is kept and sent later (pkp_coop_linkqueue.cpp)
     QueueReset,       // the visitor's request queue reset at session start: also clears a strict request an earlier session left out,
                       // which refused every talk-end record with items (pkp_coop_linkqueue.cpp)
@@ -214,7 +214,6 @@ enum class Site : uintptr_t {
                       // talk gives its ordinary talk, not the "they want to meet <world owner>" stand-in
     TalkCondVisitor,  // talk condition 0x25 (IsVisitor): false for a member, so it gets no visitor-only talk the host would not
     // ---- a gimmick's release on a member's busy request queue, the ownership log (pkp_coop_linkqueue.cpp, pkp_coop_owner.cpp) ----
-    ReleaseGate,      // a close's "every request answered" test before its release record: let through, the record is kept instead
     RequestSend,      // the generic request send: a release record the busy queue would refuse is kept and sent once it is idle
     OwnerApply,       // the ownership apply (take / release): logged; a member's new take drops a kept release of the same object
     OwnerPress,       // the player's press on an object: remembered for the busy line's log
@@ -428,12 +427,6 @@ constexpr CoopSite kSites[] = {
     {{0x4d0620, 0x17ed9c29u, true}, Site::TalkCondVisitor},  // b 0x376c4 (condition 0x25, all of it)
     {{0x4d04fc, 0x17ed40adu, true}, Site::TalkCondOnline},   // b 0x207b0 (condition 0x22, all of it; the journal's site too)
     // a gimmick's release on a member's busy request queue, the ownership log (pkp_coop_linkqueue.cpp, pkp_coop_owner.cpp)
-    {{0x7b8b68, 0x36000980u, false}, Site::ReleaseGate},     // tbz w0, #0, 0x7b8c98 (class 0x3268000's close 0x7b8960)
-    {{0x82a558, 0x36000920u, false}, Site::ReleaseGate},     // tbz w0, #0, 0x82a67c (class 0x32762f8's close 0x82a460)
-    {{0x7e20b0, 0x36000180u, false}, Site::ReleaseGate},     // tbz w0, #0, 0x7e20e0 (0x7e2030, class 0x326d7e0)
-    {{0x83bec0, 0x36000120u, false}, Site::ReleaseGate},     // tbz w0, #0, 0x83bee4 (0x83bc40, class 0x3278b08)
-    {{0x83c288, 0x36000180u, false}, Site::ReleaseGate},     // tbz w0, #0, 0x83c2b8 (0x83c228, class 0x3278b08)
-    {{0x83e310, 0x36000160u, false}, Site::ReleaseGate},     // tbz w0, #0, 0x83e33c (0x83e1c0)
     {{0x214974, kPacibsp, true}, Site::RequestSend},
     {{0x538f60, 0x79400008u, true}, Site::OwnerApply},       // ldrh w8, [x0]
     {{0x313eb4, 0xd63f0100u, false}, Site::OwnerPress},      // blr x8 (x0 = the object, x8 its slot 5 handler)
@@ -618,7 +611,6 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkCondParent: return coop::talk::on_cond_parent(c);
         case Site::TalkCondVisitor: return coop::talk::on_cond_visitor(c);
         case Site::TalkCondOnline: return coop::talk::on_cond_online(c);
-        case Site::ReleaseGate: return coop::linkqueue::on_release_gate(c, addr - st().base);
         case Site::RequestSend: return coop::linkqueue::on_send_request(c);
         case Site::OwnerApply: return coop::owner::on_owner_apply(c);
         case Site::OwnerPress: coop::pclock::on_press(c); return coop::owner::on_press(c);

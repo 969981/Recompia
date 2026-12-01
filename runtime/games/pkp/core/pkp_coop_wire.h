@@ -72,7 +72,7 @@
 //               +3 u8 the authority's area (stage), +4 u16 length n (the record's size; another is skipped), n bytes: the record as the
 //               authority's save holds it   (when it changed, and all of them at a pull and every so often; pkp_coop_records.cpp)
 //   FriendAsk   +2 u8 kind, +3 u16 the creature's actor handle (kind 1; 0 for 2), +5 u32 its chara (< 0x41a), +9 s16 amount (kind 1,
-//               >= 1; 0 for 2), +11 u16 a record byte (kind 1: the caller's once-gate, 0 none / 0x175 / 0x177 / 0x17d; kind 2: 0x17a)
+//               >= 1; 0 for 2), +11 u16 (kind 1: the mask of once-gate bytes that went 0 -> 1 around the gain, bit 0 +0x175, bit 1 +0x177, bit 3 +0x17d, 0 none; kind 2: the byte offset 0x17a)
 //               (kind 1: a member's friendship gain with that creature; kind 2: a member set that friend record flag;
 //               pkp_coop_friendship.cpp)
 //   FriendState +2 u16 count n, then n times: u16 chara (< 0x41a), u16 friendship points (+0x2c), u16 meter (+0x2e), u8 the bytes
