@@ -50,10 +50,10 @@ NO("kind 9 (0x1f21b8)", 0x1f21b8, 0x1f25fc, 9, "world upkeep: the poster skips o
 {"item used", 0x135bec, 0x135c38, 11, 31, kForward, 0.25, 0, -1, -1, -1, 1, {B(0x11aad0, 2, 0)}, ""},
 // ---- 12 ----
 NO("kind 12", 0x135c5c, 0x135cd0, 12, "caller's role branch not read (RE Q2)")
-// ---- 14: an object used (the first row also tells the contents scenes) ----
+// ---- 14: an object used ----
 {"used with mode", 0x135cf4, 0x135d64, 14, 14, kForward | kLasting, 0, layout::kCondUsedMode, 1, 0, 2, 3,
  {B(0x11aad6, 2, 0x1ff), B(0x11aad4, 2, 0xfff), B(0x11aad8, 4, 3)}, ""},
-{"used", 0x135d80, 0x135ddc, 14, 15, kForward | kLasting | kPress, 0, layout::kCondUsed, 1, 0, -1, 2,
+{"used", 0x135d80, 0x135ddc, 14, 15, kForward | kLasting, 0, layout::kCondUsed, 1, 0, -1, 2,
  {B(0x11aad6, 2, 0x1ff), B(0x11aad4, 2, 0xfff)}, ""},
 // ---- 15 ----
 {"kind 15", 0x135e00, 0x135e48, 15, 16, kForward, 0, 0, -1, -1, -1, 1, {B(0x11ab12, 2, 0)}, ""},

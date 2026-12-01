@@ -66,8 +66,7 @@
 // (a repeat; census A-203: keyed on the node, a second player's end of the same scene was dropped with its records and its routed
 // scene). The posters that return at the visitor test before they write the block (0x135ed8 kind 19 and 0x1363dc kind 26: every
 // member is a visitor) are hooked at their own entry (on_poster), and 0x135ed8's own rate counter is replaced by the row's gap.
-// The authority's own notices are never sent. Every 0x135d80 notice on the authority (its player's, or a member's posted there) is
-// also handed to the contents scenes (pkp_coop_contents.cpp), whose lost-scene rows include a press a lost record waited on.
+// The authority's own notices are never sent (a press a spent record waited on is the reconcile's, pkp_coop_reconcile.cpp).
 // A notice is posted on the member's own process too, but no record of the member's takes them there: its content matcher
 // 0x133020 is held (pkp_coop_memberhold.cpp), so the authority's copy is the only one that runs. What that record does to the
 // acting player is the member's, not the host's: its scenes are routed (pkp_coop_scenes_route.cpp), its warps and push are left
@@ -274,7 +273,6 @@ int on_notice(::Ctx* c) {
         return 0;
     }
     if (link::is_authority()) {
-        if (r.flags & posters::kPress) contents::on_object_used(static_cast<uint16_t>(v[1]), static_cast<uint16_t>(v[0]));   // a lost scene may wait on it
         if (r.flags & posters::kDedupe) {
             const double now = qpc::seconds();
             std::vector<Posted>& p = s.posted;

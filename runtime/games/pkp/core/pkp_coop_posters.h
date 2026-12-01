@@ -43,7 +43,6 @@ enum Flag : uint8_t {
     kLasting = 4,   // a record may arm after the post: an unaccepted post is made again after a quest step or an area entry (the
                     // intents' retire rules 1 and 2); without it the post is made once and the intent retires
     kDedupe = 8,    // the authority drops a member's notice that it posted for the same member with the same arguments this recently
-    kPress = 16,    // the authority also tells the contents scenes (contents::on_object_used)
 };
 
 struct Row {
