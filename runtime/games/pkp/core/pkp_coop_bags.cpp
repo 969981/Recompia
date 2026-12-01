@@ -67,7 +67,9 @@
 //     copy if that one wins. Every write-back logs how many slots it changed, how many credited gains it carried and how many items
 //     the bag held beyond the record (discarded), so tester logs show if a gain the game made on its own (a pickup's answer during a
 //     hold that ends in a refusal) is ever lost.
-//   - a member sends its record (sequence 0 when it has none) at session up, again every kHelloEvery until the authority answered;
+//   - a member sends its record (sequence 0 when it has none) at session up, again every kHelloEvery until the authority answered
+//     (a bounded ask, pkp_coop_lease_ask.h bags.hello: given up after kHelloTries with a refusal line, census A-024; a late
+//     BagRestore is still taken);
 //     the authority keeps the newer copy and answers the first record of each member's session (and any older than its copy) with a
 //     BagRestore. Until that answer a member takes nothing, so a stale bag never outbids the authority's copy.
 // The authority's mirror of each visitor:
@@ -80,6 +82,8 @@
 #include "core/pkp_coop_bags_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease_ask.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
@@ -105,6 +109,9 @@ constexpr const char* kTag = "pkp";
 
 constexpr double kSendEvery = 1.0;    // seconds between two BagRecords of a member
 constexpr double kHelloEvery = 5.0;   // seconds between two first BagRecords while the authority has not answered
+constexpr uint8_t kHelloTries = 36;   // and given up after this many (3 min: past the authority's longest trip window, 120 s)
+constexpr double kScreenWaitLog = 60.0;   // a write-back waiting on the open bag / container screen this long is logged (census A-026)
+constexpr refuse::Reason kNodeRange{"bags.node_range", journal::Area::Sync, 60.0};
 constexpr double kGrace = 3.0;        // seconds after an apply or a selection change in which no loss is taken
 constexpr uint32_t kMaxKindsGone = 8;
 constexpr double kRefuseLogEvery = 1.0;
@@ -330,7 +337,7 @@ void session_up() {
     Kept& o = own();
     s.active = true;
     s.answered = link::is_authority();
-    s.hello_at = -1e9;
+    s.hello_given_up = false;
     s.send = false;
     s.apply = o.rec.seq != 0;
     s.grace_until = qpc::seconds() + kGrace;
@@ -354,6 +361,17 @@ void session_down() {
     s.greeted = 0;
     NXLOG_I(kTag, "Co-op bags: out of the session; the records are written");
 }
+
+// The member's first record of a session: sent, then again until the authority's BagRestore (or given up).
+bool hello_answered(uint64_t) { return st().answered; }
+void hello_again(uint64_t) { send_record(); }
+void hello_given_up(uint64_t, const char*) {
+    st().hello_given_up = true;
+    NXLOG_W(kTag, "Co-op bags: no BagRestore came; this member takes nothing from its bag until one does (its record is not sent "
+            "again this session)");
+}
+constexpr lease::ask::Family kHello{lease::KindId::BagsHello, "bags.hello", kHelloEvery, kHelloTries, &hello_answered, &hello_again,
+                                    &hello_given_up, {"bags.hello_unanswered", journal::Area::Sync, 60.0}};
 
 void take_or_refuse(::Ctx* c, const Selection& sel, double now) {
     State& s = st();
@@ -436,9 +454,9 @@ void tick(::Ctx* c) {
         s.looked = true;
         s.seen = sel;
     }
-    if (!s.answered && now - s.hello_at >= kHelloEvery) {
-        s.hello_at = now;
+    if (!s.answered && !s.hello_given_up && !lease::ask::asking<kHello>()) {   // none out: this session's (a session change ends it)
         send_record();
+        lease::ask::start<kHello>();
     }
     // A member's bag is the online one once the host's world has loaded (the visitor test rises 10 to 20 s after the join,
     // pkp_coop_session.cpp); before that its selection is its own island's, which is neither applied to nor taken from.
@@ -455,6 +473,18 @@ void tick(::Ctx* c) {
     // the whole record: a change made meanwhile is the write-back's to overwrite (the record it brings is the newer one, or the bag
     // from before the refused request), except a source's gain, which is in the record already (the header's rule).
     // No grace after a write-back: it is play, and a loss right after it is the player's own.
+    if (can && (s.apply || s.restore) && screen_open()) {
+        if (s.screen_wait < 0) s.screen_wait = now;
+        if (!s.screen_wait_logged && now - s.screen_wait >= kScreenWaitLog) {
+            s.screen_wait_logged = true;
+            NXLOG_W(kTag, "Co-op bags: a %s has waited %.0f s for the bag / container screen to close (it goes once it closes)",
+                    s.apply ? "record's write" : "refused request's write-back", now - s.screen_wait);
+        }
+    } else {
+        if (s.screen_wait_logged) NXLOG_I(kTag, "Co-op bags: the screen closed after %.0f s", now - s.screen_wait);
+        s.screen_wait = -1.0;
+        s.screen_wait_logged = false;
+    }
     if (can && (s.apply || s.restore) && !screen_open()) {
         Record was;
         read_bag(sel.bag, &was);
@@ -610,6 +640,7 @@ void on_restore_message(::Ctx* c, int, uint8_t, wire::Reader& r) {
     State& s = st();
     Kept& o = own();
     s.answered = true;
+    lease::ask::done<kHello>(0, "a BagRestore came");
     const bool won = have && got.seq > o.rec.seq;   // the authority's copy replaces ours (an apply may also be pending for another reason)
     if (won) {
         o.rec = got;
