@@ -24,9 +24,9 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr const char* kNotice = "pkp.coop.vote";   // one overlay line for this process's view of the vote
-constexpr double kSilentYes = 30.0;   // a voter asked this long ago with no answer counts as yes (sync PLAN 7 (b), PLAN R7c)
+constexpr double kSilentYes = 15.0;   // a voter asked this long ago with no answer counts as yes (sync PLAN 7 (b), PLAN R7c)
 constexpr double kAutoYes = 5.0;      // a voter's countdown before it answers (there is no No button: see the header)
-constexpr double kAskWait = 10.0;     // a member's press with no VoteOpen or VoteResult by then is answered "no answer"
+constexpr double kAskWait = 5.0;      // a member's press with no VoteOpen or VoteResult by then is answered "no answer"
 constexpr double kLineShown = 2.0;    // a countdown line stays up this long unless renewed (it is, every second)
 constexpr double kResultShown = 5.0;  // the result line
 constexpr uint8_t kYes = 1, kNo = 2;          // VoteAnswer

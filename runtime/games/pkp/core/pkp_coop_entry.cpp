@@ -63,8 +63,8 @@ namespace {
 
 constexpr double kWindowMax = 120.0;   // a window open this long closes: one aborted trip must not mute the session for good
 constexpr double kJoinSettled = 2.0;   // a join window closes once the area has been settled this long (the entry came first)
-constexpr double kPullAgain = 10.0;    // a member's pull with no EntryDone this long is sent again (same epoch)
-constexpr uint8_t kPullLooks = 15;     // ... and given up after this many looks (150 s: above kWindowMax + kAnswerMax)
+constexpr double kPullAgain = 5.0;     // a member's pull with no EntryDone this long is sent again (same epoch)
+constexpr uint8_t kPullLooks = 30;     // ... and given up after this many looks (150 s: above kWindowMax + kAnswerMax)
 constexpr uint32_t kPullWarn = 6;      // asks without an answer before the warning line
 constexpr double kAnswerMax = 20.0;    // the authority answers after this long outside its window even with parts still due (the
                                        // slowest: shop rows wait for a settled area, then a pass of about a second)

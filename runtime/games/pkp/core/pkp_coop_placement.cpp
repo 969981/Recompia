@@ -37,7 +37,7 @@ constexpr uint64_t kObjectWord = 0x4;             // placed-object record: u32, 
 constexpr uint64_t kFirstOf = 0x28cc60;           // (actor manager, data id) -> the first live actor of that data id, or 0
 constexpr uint32_t kTangrowth = 0x2c;             // data id 44, for the log
 constexpr uint32_t kObjectMax = 0xfff;
-constexpr double kWait = 10.0;
+constexpr double kWait = 5.0;
 constexpr double kDrop = 60.0;
 constexpr size_t kQueue = 8;
 

@@ -34,6 +34,7 @@
 - Android: the game's rumble now plays on the phone's own vibration motor when no controller with motors is connected (touch controls, or a controller without motors); both rumble bands are merged into one, gentle rumble is lifted so it can be felt, and phones whose motor can change pitch play the game's pitch. The new **Vibration** slider in the app's Settings, or the game's Rumble Strength row, sets the strength, Off to 200 %
 
 ### Changed
+- In co-op, a failed step gives up sooner, so you wait less when something goes wrong: a vote with a silent player, a join, a gate departure, a locked PC menu, a material drop and a placed object's release
 - In co-op, the message log now tells you when the game has not been able to save for 2 minutes, so you know a quit right then could lose recent changes
 - Changed co-op so players can join and leave at any time while the group plays: a new world no longer waits for every member before the story starts, and when a player drops the others play on at once instead of waiting up to two minutes; the player who dropped can join again whenever they are back
 - Co-op area moves that an event makes after its fade: on the host they always go on and take everyone along, instead of waiting for a vote behind a black screen
