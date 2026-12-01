@@ -11,8 +11,12 @@
 //     StartPoll holds its script in its state 1 (it waits on that byte alone) until this file writes the result with 0x46a890; the
 //     press goes to the vote. Kinds 2..5 (Dream Island and the others) keep the game's poll (pkp_coop_polls.cpp has their lines);
 //   - a member never moves by itself: its area move by index (0xbda20) is refused and its gate entry (0x7b0d80) held, and its press
-//     goes to the authority as a VoteAsk; the host's own move by index or gate entry is held for the vote and made again (replay) on
-//     a pass;
+//     goes to the authority as a VoteAsk; the host's own gate entry is held for the vote and made again (replay) on a pass;
+//   - the host's area move by index is never refused or held (census C-80, RE-Q11-Q13 3): it has exactly three callers in this build,
+//     the gate passage's exit (0x7cbc88, x30 0x7cbf00) and the ends of event callbacks 0x52 / 0x53 (tail calls `b 0xbda20` at
+//     0x49bad8 / 0x49bb54, after events 0x107b / 0xe59 that their queuers start once the script's poll read its result), and every
+//     one of them runs after its fade, with no way back: a refusal there was a black screen for good. The move goes on, takes every
+//     member, and is logged with its source and whether a vote covers it (the gate's at its door, a script's poll for that stage);
 //   - on a pass the host departs in the RE's order (TRAVEL-OWN-VOTE-RE 6 rows 4..5): the departure-pending byte rec+0x1c (0xbdc60;
 //     not for a gate, whose passage contact step 0x7cc180 refuses a walk while it is set; it also makes the host's join check 0x534820
 //     refuse a join, which the poll did before), a bounded wait while any voter (or the host) is in its own trip window or the record
@@ -26,9 +30,12 @@
 //     and made again from tick once it would file, or after kMoveHoldMax (then the game decides). Only StageMove kind 2 (a move).
 // The area gate (as before the vote): the gate entry (0x7b0d80, which opens the gate's passage) is held and voted at its door; a pass
 // enters the gate (replay) and the passage's exit then moves the group (0x7cbc88 -> 0xbda20 at 0x7cbefc); a No leaves the player at
-// the closed gate. The exit itself is never refused on the host: by the time it calls 0xbda20 it has closed the screen (0xa9199c),
-// locked the player (0x243ce0 id 0x12 at 0x7ccd00) and faded out (0xa9fcc4), and it has no way back, so a refusal there was a black
-// screen for good.
+// the closed gate. By the time the exit calls 0xbda20 it has closed the screen (0xa9199c), locked the player (0x243ce0 id 0x12 at
+// 0x7ccd00) and faded out (0xa9fcc4).
+// The source of a move by index: the gate exit by its return address; the callbacks by a mark their tail call's midhook sets (the
+// dispatcher's x30 is shared by every callback), read and cleared by the very next 0xbda20 entry on the same (game) thread. A
+// member's refused move logs the source, the fade test 0xa9ff4c for layers 0 and 1 (raw; its meaning is a guess) and the events
+// both runner slots run, to learn whether a member ever reaches one past its fade (it would need the screen reopened: not RE'd).
 // The Dream Island trips (0xbd5a0 from 0x99ae98 / 0x99bea8) run as they are: neither reaches 0xbda20 nor a kind-1 poll.
 // The group's followers are released when the move is made (pkp_coop_follow.cpp), which is before the stage changes: at once for a
 // filed move, a passage's walk earlier for a gate, the departure event earlier for the host's map trip. From the pass the group is
@@ -88,10 +95,12 @@ constexpr uint8_t kMaxStage = 31;
 constexpr uint32_t kRecordReady = layout::kTripRecordReady;   // the trip record's phase from which a filer files
 
 constexpr uint64_t kMoveByStage = 0xbd5a0;       // (rec, stage, w2, w3, w4, w5): the area move by stage
-constexpr uint64_t kMoveByIndex = 0xbda20;       // (rec, index, w2): the area move by destination index (the hook)
 constexpr uint64_t kIndexStage = 0xa3ed34;       // (index) -> the stage
 constexpr uint64_t kGateEntry = 0x7b0d80;        // (trigger): an area gate's entry, opens its passage (the hook)
 constexpr uint64_t kGateExitCall = 0x7cbf00;     // the return address of the passage exit's 0xbda20 (0x7cbc88 state 3)
+constexpr uint64_t kCallback52Move = 0x49bad8;   // event callback 0x52 (0x49ba2c): its tail call `b 0xbda20` (the midhook)
+constexpr uint64_t kCallback53Move = 0x49bb54;   // event callback 0x53 (0x49badc): the same
+constexpr uint64_t kFadeTest = 0xa9ff4c;         // (w0 layer 0 / 1) -> bool; the exit's state 3 tests it before its fade (guess: a fade is up)
 constexpr uint64_t kRoomManager = 0x3577da0;     // *(main+this): the lookup 0x724680(rm, &{u32 trigger+0x18, u16 trigger+0x1c})
 constexpr uint64_t kRoomFind = 0x724680;         // -> the gate's door (as 0x7b0690 finds it)
 constexpr uint64_t kTriggerKey = 0x18;
@@ -136,14 +145,12 @@ constexpr refuse::Reason kAreaHeld{"travel.area_held", journal::Area::Travel, 10
 
 // What the host holds for the vote, and makes on a pass.
 enum class Kind : uint8_t {
-    Index,    // an area move by index (0xbda20 with its own arguments)
     Gate,     // an area gate's entry (0x7b0d80 on its trigger): the passage, whose exit then moves the group
     Stage,    // a member's press: the host files the move by stage (0xbd5a0)
     Script,   // the host's own script StartPoll: its result (yes) lets its cb 0x7c (or cb 0x52 / 0x53) depart
 };
 const char* kind_name(Kind k) {
     switch (k) {
-    case Kind::Index: return "by index";
     case Kind::Gate: return "through the gate";
     case Kind::Stage: return "by stage";
     case Kind::Script: return "by the host's own script";
@@ -151,13 +158,11 @@ const char* kind_name(Kind k) {
     return "?";
 }
 
-// The host's own move or gate entry, held for the vote.
+// The host's own gate entry, held for the vote.
 struct Held {
     bool on = false;
-    Kind kind = Kind::Index;
-    uint64_t trigger = 0;   // Gate: the gate's trigger
-    uint32_t index = 0;
-    uint32_t w2 = 0;
+    uint64_t trigger = 0;   // the gate's trigger
+    uint32_t index = 0;     // its destination index
     uint8_t stage = 0;
     uint8_t from = 0;       // the stage the player was in
 };
@@ -210,6 +215,18 @@ struct Pending {
     std::string move_why;
 };
 
+// Who called the area move by index (its three callers, RE-Q11-Q13 3).
+enum class MoveFrom : uint8_t { Unknown, GateExit, Callback52, Callback53 };
+const char* move_from_name(MoveFrom f) {
+    switch (f) {
+    case MoveFrom::GateExit: return "the gate exit 0x7cbc88";
+    case MoveFrom::Callback52: return "event callback 0x52";
+    case MoveFrom::Callback53: return "event callback 0x53";
+    case MoveFrom::Unknown: break;
+    }
+    return "an unknown caller";
+}
+
 struct State {
     Held held;
     Script script;
@@ -227,7 +244,8 @@ struct State {
     uint32_t departing_id = 0;
     uint8_t departing_stage = 0;
     double departing_since = 0.0;
-    bool replaying = false;     // the hook's own call of the index move or the gate entry: let it run
+    bool replaying = false;     // the hook's own call of the gate entry: let it run
+    MoveFrom move_from = MoveFrom::Unknown;   // the mark of a callback's tail call into 0xbda20 (the game thread), for its next entry
 };
 State& st() {
     static State s;
@@ -392,17 +410,16 @@ void watch_departure(::Ctx* c, State& s, uint64_t gm) {
 // A move this player wants to make that needs the group's vote first: false when one runs already (held, departing or voting).
 bool busy(const State& s) { return s.held.on || s.leave.on || s.script.on || vote::running_stage() != 0; }
 
-// The host holds its own move or gate entry for the vote (or joins the running one for the same stage).
+// The host holds its own gate entry for the vote (or joins the running one for the same stage).
 void hold_for_vote(::Ctx* c, State& s, uint64_t gm, const Held& what) {
-    const char* name = what.kind == Kind::Gate ? "gate" : "move";
     s.held = what;
-    if (!vote::open(c, link::self(), what.kind == Kind::Gate ? vote::Source::Gate : vote::Source::Index, what.stage, current_stage(gm))) {
+    if (!vote::open(c, link::self(), vote::Source::Gate, what.stage, current_stage(gm))) {
         s.held = Held{};
-        NXLOG_W(kTag, "Co-op travel: the host's %s to stage %u (index %u) is off: another vote runs; %s", name, what.stage, what.index,
-                what.kind == Kind::Gate ? "the gate stays closed" : "the move is off");
+        NXLOG_W(kTag, "Co-op travel: the host's gate to stage %u (index %u) is off: another vote runs; the gate stays closed", what.stage,
+                what.index);
         return;
     }
-    NXLOG_I(kTag, "Co-op travel: the host's %s to stage %u (index %u) waits for the group's vote", name, what.stage, what.index);
+    NXLOG_I(kTag, "Co-op travel: the host's gate to stage %u (index %u) waits for the group's vote", what.stage, what.index);
 }
 
 // The group is asked about an area gate (kind Gate): the host holds it for the vote, a member asks the authority. The caller has
@@ -469,9 +486,7 @@ void leave_off(::Ctx* c, State& s, uint64_t gm, vote::Why why, int node, const s
             vote::why_name(why), detail.c_str());
     if (l.kind != Kind::Gate && gm) set_departing(c, gm, false);
     answer_script(c, s, false, "the departure was called off");
-    if (l.kind == Kind::Index || l.kind == Kind::Gate)
-        NXLOG_I(kTag, "Co-op travel: the host's held %s stays %s", l.kind == Kind::Gate ? "gate" : "move",
-                l.kind == Kind::Gate ? "closed" : "off");
+    if (l.kind == Kind::Gate) NXLOG_I(kTag, "Co-op travel: the host's held gate stays closed");
     vote::departure_off(c, l.id, why, node, l.stage);
 }
 
@@ -528,12 +543,6 @@ void make_move(::Ctx* c, State& s, uint64_t gm) {
         depart(c, s, go.id, go.stage);
         s.pending_byte = true;   // the script's cb 0x7c sets it again before its departure event
         answer_script(c, s, true, "the group passed the vote");
-        break;
-    case Kind::Index:
-        depart(c, s, go.id, go.stage);
-        s.replaying = true;
-        guest::call(c, base() + kMoveByIndex, gm + layout::kTripRecord, go.what.index, go.what.w2, 0, 0, sp);
-        s.replaying = false;
         break;
     case Kind::Gate:
         if (current != go.what.from || !guest::ok(go.what.trigger + kTriggerKey, 6)) {
@@ -651,6 +660,18 @@ void take_press(::Ctx* c, State& s, uint64_t gm) {
     if (!vote::ask(vote::Source::Script, stage, current)) answer_script(c, s, false, "the ask could not be sent");
 }
 
+// A member's refused move: what its screen and events were doing (a move past a fade would leave it black).
+std::string member_move_state(::Ctx* c, MoveFrom from) {
+    const uint64_t sp = scratch(c);
+    const uint32_t fade0 = static_cast<uint32_t>(guest::call(c, base() + kFadeTest, 0, 0, 0, 0, 0, sp) & 0xff);
+    const uint32_t fade1 = static_cast<uint32_t>(guest::call(c, base() + kFadeTest, 1, 0, 0, 0, 0, sp) & 0xff);
+    const uint64_t er = event_runner();
+    const uint32_t ev0 = er ? guest::rd<uint16_t>(er + kRunnerEvent) : 0xffff;
+    const uint32_t ev1 = er && guest::ok(er + kSlotStride + kRunnerEvent, 2) ? guest::rd<uint16_t>(er + kSlotStride + kRunnerEvent) : 0xffff;
+    return journal::fmt("from %s; fade test 0xa9ff4c(0) %u, (1) %u; runner events slot 0 0x%x, slot 1 0x%x", move_from_name(from), fade0,
+                        fade1, ev0, ev1);
+}
+
 }  // namespace
 
 int on_poll_start(::Ctx* c) {
@@ -714,14 +735,13 @@ void on_vote_decided(::Ctx* c, const vote::Decision& d) {
             s.passed_stage = 0;   // a departure called off after its pass (a second VoteResult): its stage is not let through
         }
         if (s.held.on && !d.passed && (d.stage == s.held.stage || d.why == vote::Why::Session)) {
-            NXLOG_I(kTag, "Co-op travel: the host's held %s to stage %u stays %s: %s", s.held.kind == Kind::Gate ? "gate" : "move",
-                    s.held.stage, s.held.kind == Kind::Gate ? "closed" : "off", vote::why_name(d.why));
+            NXLOG_I(kTag, "Co-op travel: the host's held gate to stage %u stays closed: %s", s.held.stage, vote::why_name(d.why));
             s.held = Held{};
         }
         return;
     }
-    // The authority: a pass. The host's own held press for this stage is the move (its script, its move by index, its gate); a
-    // member's press is filed by stage.
+    // The authority: a pass. The host's own held press for this stage is the move (its script, its gate); a member's press is filed
+    // by stage.
     Leave l;
     l.on = true;
     l.id = d.id;
@@ -731,7 +751,7 @@ void on_vote_decided(::Ctx* c, const vote::Decision& d) {
     if (s.script.on && s.script.stage == d.stage) {
         l.kind = Kind::Script;
     } else if (s.held.on && s.held.stage == d.stage) {
-        l.kind = s.held.kind;
+        l.kind = Kind::Gate;
         l.what = s.held;
     } else {
         l.kind = Kind::Stage;
@@ -750,42 +770,54 @@ void on_vote_decided(::Ctx* c, const vote::Decision& d) {
     s.leave = l;
 }
 
+int on_move_source(::Ctx*, uint64_t site) {
+    st().move_from = site == kCallback52Move ? MoveFrom::Callback52 : site == kCallback53Move ? MoveFrom::Callback53 : MoveFrom::Unknown;
+    return 0;
+}
+
 int on_area_move(::Ctx* c) {
     State& s = st();
+    const MoveFrom from = c->x[30] - base() == kGateExitCall ? MoveFrom::GateExit : s.move_from;
+    s.move_from = MoveFrom::Unknown;   // a callback's mark is for this one entry only
     if (s.replaying || !in_session() || link::member_count() == 0) return 0;   // alone, the game's own move is enough
     const uint64_t gm = game_state();
     if (!gm) return 0;
     const uint32_t index = static_cast<uint32_t>(c->x[1]);
-    const uint32_t w2 = static_cast<uint32_t>(c->x[2]);
     const uint8_t stage = static_cast<uint8_t>(guest::call(c, base() + kIndexStage, index, 0, 0, 0, 0, scratch(c)));
     const uint8_t current = current_stage(gm);
     if (stage == 0 || stage > kMaxStage || stage == current) return 0;   // the game refuses or moves nowhere; let it decide
-    if (is_host() && c->x[30] - base() == kGateExitCall) {
-        // A gate's passage exit: voted at its door (on_gate_entry), and past the point of no return (see the header). The host's
-        // move takes every member along.
-        if (s.walk_stage != stage)
-            NXLOG_W(kTag, "Co-op travel: the host walked through a gate to stage %u that had no vote at its door (entered before a "
-                          "member joined); the move goes on and takes everyone, a refusal here would leave the screen black", stage);
-        s.walk_stage = 0;
+    if (is_host()) {
+        // Every caller is past its fade (see the header): the move goes on and the host's move takes every member along.
+        const bool gate_vote = from == MoveFrom::GateExit && s.walk_stage == stage;
+        const bool script_vote = passed_recently(s, stage);
+        if (gate_vote) {
+            NXLOG_I(kTag, "Co-op travel: area move index %u stage %u from %s; voted at the gate's door; the host's move takes everyone",
+                    index, stage, move_from_name(from));
+        } else if (script_vote) {
+            NXLOG_I(kTag, "Co-op travel: area move index %u stage %u from %s; the group's vote for it passed %.1f s ago; the host's move "
+                          "takes everyone", index, stage, move_from_name(from), qpc::seconds() - s.passed_at);
+        } else {
+            NXLOG_W(kTag, "Co-op travel: area move index %u stage %u from %s with no vote covering it (gate walk stage %u, last pass stage "
+                          "%u %.1f s ago); past its fade it goes on and takes everyone, a refusal here would leave the screen black",
+                    index, stage, move_from_name(from), s.walk_stage, s.passed_stage, qpc::seconds() - s.passed_at);
+        }
+        if (from == MoveFrom::GateExit) s.walk_stage = 0;
         return 0;
     }
-    if (is_host() && passed_recently(s, stage)) return 0;   // a script's own vote for it passed (StartPoll(4), then cb 0x53)
     c->x[0] = 0;
-    // Refused. A new vote only when none runs and this stage was not just asked about (a step may try every frame).
+    // A member never moves alone: refused, and the group's vote asked for unless one runs or this stage was just asked about (a step
+    // may try every frame).
     if (passed_recently(s, stage) || busy(s) || asked_recently(s, stage)) {
-        refuse::say(kAreaHeld, link::self(), "move by index %u to stage %u: %s", index, stage,
-                    passed_recently(s, stage) ? "its vote passed (the host's move brings this player)" : busy(s) ? "a vote or move runs" : "asked just now");
+        refuse::say(kAreaHeld, link::self(), "move by index %u to stage %u: %s (%s)", index, stage,
+                    passed_recently(s, stage) ? "its vote passed (the host's move brings this player)" : busy(s) ? "a vote or move runs" : "asked just now",
+                    member_move_state(c, from).c_str());
         return 1;
     }
     s.asked_stage = stage;
     s.asked_at = qpc::seconds();
-    if (!is_host()) {
-        // A member never moves alone: the host's move brings it, after the group's vote.
-        vote::ask(vote::Source::Index, stage, current);
-        NXLOG_I(kTag, "Co-op travel: this member's move to stage %u (index %u) is held; the group's vote is asked for", stage, index);
-        return 1;
-    }
-    hold_for_vote(c, s, gm, Held{true, Kind::Index, 0, index, w2, stage, current});
+    vote::ask(vote::Source::Index, stage, current);
+    NXLOG_I(kTag, "Co-op travel: this member's move to stage %u (index %u) is held; the group's vote is asked for (%s)", stage, index,
+            member_move_state(c, from).c_str());
     return 1;
 }
 
@@ -806,7 +838,7 @@ int on_gate_entry(::Ctx* c) {
     // Held: the gate stays closed and nothing fades until the group said yes. 0x7b0d80 returns nothing its caller (0x7b0690) uses.
     c->x[0] = 0;
     if (busy(s)) return 1;
-    ask_group_gate(c, s, gm, Held{true, Kind::Gate, trigger, index, 0, stage, current});
+    ask_group_gate(c, s, gm, Held{true, trigger, index, stage, current});
     return 1;
 }
 
@@ -820,7 +852,7 @@ int on_gate_press(::Ctx* c) {
     const uint8_t stage = gate_stage(c, trigger, &index);
     const uint8_t current = current_stage(gm);
     if (stage == 0 || stage == current) return 0;   // not an area gate (or not readable)
-    s.press = Press{Held{true, Kind::Gate, trigger, index, 0, stage, current}, qpc::seconds()};
+    s.press = Press{Held{true, trigger, index, stage, current}, qpc::seconds()};
     return 0;
 }
 

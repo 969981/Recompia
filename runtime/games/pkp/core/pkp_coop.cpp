@@ -97,7 +97,9 @@ enum class Site : uintptr_t {
     DropCheck,        // the drop check 0xbca8c: not handled, the game's own code runs (a process whose session ended is sent home,
                       // and pkp_coop_session.cpp joins again; pkp_coop_drop.cpp keeps that trip). It is entered every frame the trip
                       // record is idle (0xbaf54's tail call) and decides inside
-    AreaMove,         // the area move by destination index: in a session it waits for the group's vote (pkp_coop_travel.cpp)
+    AreaMove,         // the area move by destination index: in a session a member's is refused and asks the group's vote, the host's
+                      // goes on (every caller is past its fade) with a line naming its source (pkp_coop_travel.cpp)
+    MoveSource,       // the tail calls of event callbacks 0x52 / 0x53 into the area move by index: they name its source
     GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's vote, before anything fades
     GatePress,        // a door's interact 0x7b0420: an area gate's press is remembered, so a content's refusal scene for it is followed
                       // by the group's vote (pkp_coop_travel.cpp)
@@ -330,6 +332,8 @@ constexpr CoopSite kSites[] = {
     {{0xbe5f0, kPacibsp, true}, Site::TripFile},
     {{0xbca8c, kPacibsp, true}, Site::DropCheck},
     {{0xbda20, kPacibsp, true}, Site::AreaMove},
+    {{0x49bad8, 0x17f087d2u, false}, Site::MoveSource},     // b 0xbda20 (event callback 0x52's tail call)
+    {{0x49bb54, 0x17f087b3u, false}, Site::MoveSource},     // b 0xbda20 (event callback 0x53's tail call)
     {{0x7b0d80, kPacibsp, true}, Site::GateEntry},
     {{0x7b0420, kPacibsp, true}, Site::GatePress},           // the journal's entry site too
     {{0x539408, kPacibsp, true}, Site::PollStart},
@@ -574,6 +578,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::GeneralGoal: return coop::requests::on_general_goal(c);
         case Site::CleanCount: return coop::requests::on_clean_count(c);
         case Site::AreaMove: return coop::travel::on_area_move(c);
+        case Site::MoveSource: return coop::travel::on_move_source(c, addr - st().base);
         case Site::GateEntry: return coop::travel::on_gate_entry(c);
         case Site::GatePress: return coop::travel::on_gate_press(c);
         case Site::PollStart: return coop::travel::on_poll_start(c);
