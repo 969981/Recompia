@@ -661,7 +661,10 @@ int on_join_bag_send(::Ctx* c);    // midhook 0x5728b4, the host's side of a joi
 int on_stage_bag_clear(::Ctx* c);  // entry 0x5afee0: the stage load's clear of the online bag, skipped
 int on_bag_to_storage(::Ctx* c);   // entry 0x5affe0 / 0x5b0d60 (holder): the move of the bag into the PC, skipped; the share bit cleared
 int on_host_bag_store(::Ctx* c);   // entry 0x5b0a60 / 0x5af6a0: the host's moves between its per-user table and a bag, skipped
-int on_refusal_reset(::Ctx* c, bool releases_wait);   // midhooks in 0x226280: a member's bag reset to the host's copy, skipped
+int on_refusal_reset(::Ctx* c, bool releases_wait);
+// Once, when the sites are armed: finds every refusal reset in the reply handlers (a `bl 0x2ecc04` then `cbz x0` in 0x226280..0x22b4a0)
+// and logs whether one of the `count` hooked sites sits on it; a reset with no hook is a warning (RE-Q14-Q16-Q23.md Q16).
+void verify_refusal_sites(const uint64_t* hooked, size_t count);   // midhooks in 0x226280: a member's bag reset to the host's copy, skipped
                                                       // (the record is written back instead, pkp_coop_bags.cpp; not in kind 0xb;
                                                       // kind 0x1e keeps the game's reset, bags::on_stand_trade)
 }  // namespace bag

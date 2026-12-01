@@ -359,6 +359,7 @@ constexpr CoopSite kSites[] = {
     {{0x22a298, 0xb40002c0u, false}, Site::RefusalReset},     // kind 0x1a
     {{0x2267fc, 0xb4000660u, false}, Site::RefusalReset},     // kind 0x1d
     {{0x226868, 0xb4000300u, false}, Site::RefusalReset},     // kind 0x1f
+    {{0x22a118, 0xb4000660u, false}, Site::RefusalReset},     // kind 0x19 (RE-Q14-Q16-Q23.md Q16)
     {{0xfeee78, kPacibsp, true}, Site::BagScreen},
     {{0x223760, kPacibsp, true}, Site::StandTrade},
     {{0xe889f8, kPacibsp, true}, Site::ShopGrant},
@@ -780,6 +781,11 @@ void frame(bool in_game, double, play::GameFrame*) {
     }
     s.armed.store(true, std::memory_order_release);
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
+    uint64_t refusal[kSiteCount];
+    size_t refusals = 0;
+    for (size_t i = 0; i < kSiteCount; ++i)
+        if (kSites[i].kind == Site::RefusalReset || kSites[i].kind == Site::RefusalResetWait) refusal[refusals++] = kSites[i].at.site;
+    coop::bag::verify_refusal_sites(refusal, refusals);
     coop::stage::verify_sites();
     coop::answers::verify_sites();
 }
