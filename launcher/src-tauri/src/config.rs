@@ -141,18 +141,18 @@ fn with_player(cfg: Config, player: &Map<String, Value>) -> Config {
 }
 
 /// launcher.json (`raw`) as `game_dir` sees it: with the active player's values over it, or as it is without profiles. A player whose
-/// values were not taken over yet (a profile list just made or migrated) gets them now: the first profile launcher.json's own, every
-/// other the start of a new player.
+/// values were not taken over yet (the first profile of a list just made, or every profile of a migrated one, who all shared
+/// launcher.json until now) takes launcher.json's own. A player added on the Profiles page starts as `new_player_part` says.
 pub fn for_game(raw: Config, game_dir: &Path) -> Config {
-    let Some((id, player)) = profile_store::active_launcher(game_dir) else { return raw };
-    let start = |id: &str| if id == profile_store::DEFAULT_ID { player_part(&raw) } else { new_player_part(&raw) };
+    let Some((_, player)) = profile_store::active_launcher(game_dir) else { return raw };
     let player = match player {
         Some(p) => p,
         None => {
-            if let Err(e) = profile_store::take_over_launcher(game_dir, start) {
+            let shared = player_part(&raw);
+            if let Err(e) = profile_store::take_over_launcher(game_dir, &shared) {
                 eprintln!("profiles: the launcher settings could not be given to the profiles: {e}");
             }
-            start(&id)
+            shared
         }
     };
     with_player(raw, &player)
@@ -229,8 +229,14 @@ pub fn game_dir(app: &AppHandle) -> PathBuf {
     crate::paths::game_dir_of(&load_config(app))
 }
 
+/// A launcher.json that does not read gives the defaults, with the active player's values over them as always: the next save would
+/// otherwise give that player the defaults.
 pub fn load_config(_app: &AppHandle) -> Config {
-    load_config_from_disk().unwrap_or_default()
+    load_config_from_disk().unwrap_or_else(|_| {
+        let defaults = Config::default();
+        let game_dir = crate::paths::game_dir_of(&defaults);
+        for_game(defaults, &game_dir)
+    })
 }
 
 /// launcher.json, or the defaults when there is none. Err: it exists but cannot be read (the command line modes stop on that;
@@ -420,9 +426,10 @@ mod tests {
         let d = game_tmp("players");
         let raw = today();
         let jake = crate::profiles::add(&d, "Jake").unwrap().profiles.last().unwrap().id.clone();
-        // the first player takes today's values
+        // the first player takes today's values; Jake starts as profile_cmds profile_add starts a new player
         let first = for_game(raw.clone(), &d);
         assert_eq!(json(&first), json(&raw));
+        profile_store::set_launcher(&d, &jake, new_player_part(&first)).unwrap();
         // a change is the player's: launcher.json keeps its own value, the next load shows the player's
         let mut mine = first.clone();
         mine.online_name = "Ashley".into();
@@ -440,6 +447,21 @@ mod tests {
         // switching back brings the first player's values back
         crate::profiles::select(&d, profile_store::DEFAULT_ID).unwrap();
         assert_eq!(for_game(written, &d).online_name, "Ashley");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn every_profile_of_an_older_list_keeps_todays_values() {
+        let d = game_tmp("migrated");
+        fs::write(
+            d.join(profile_store::FILE),
+            r#"{"active":"p00112233","profiles":[{"id":"default","name":"Ash","uid":"","nickname":"Ash","net_uid":""},{"id":"p00112233","name":"Misty","uid":"00112233445566778899aabbccddeeff","nickname":"Misty","net_uid":"aaaabbbbccccddddeeeeffff00001111"}]}"#,
+        )
+        .unwrap();
+        let raw = today();
+        assert_eq!(json(&for_game(raw.clone(), &d)), json(&raw), "the active one, Misty, keeps Cloud Islands, Discord, the locks");
+        crate::profiles::select(&d, profile_store::DEFAULT_ID).unwrap();
+        assert_eq!(json(&for_game(Config::default(), &d)), json(&Config { dump_dir: String::new(), ..raw }), "so does the first");
         let _ = fs::remove_dir_all(&d);
     }
 

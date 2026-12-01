@@ -15,7 +15,7 @@
 
 ### Changed
 - Community Achievements are now each player's own: every profile earns and shows its own achievements, and the first player to start after the update keeps the progress so far
-- Once you have profiles, each profile keeps its own online name, Discord status, theme, Cloud Islands on or off, sign-in choice and achievements sharing lock; the first profile keeps your current ones, and a new profile starts from the defaults with the current profile's theme
+- Once you have profiles, each profile keeps its own online name, Discord status, chosen theme pack, Cloud Islands on or off, sign-in choice and achievements sharing lock; your existing profiles keep your current ones, and a new profile starts from the defaults with the current profile's theme pack
 - Each profile now has its own folder in the game folder (`profiles`), kept by updates and Repair; removing a profile still keeps its folder and its save
 - Switching profiles now waits while the shader files are repacked or DLSS is downloaded
 

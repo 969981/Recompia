@@ -8,7 +8,7 @@
 //!                                        content belongs to the runtime; pkp.ini [play] names them, profiles::apply_active)
 //!
 //! `launcher` holds the player's own launcher.json values (config.rs PLAYER_FIELDS); absent (`None`): not taken over yet, which
-//! config.rs does at its next load. Without profiles.json nothing here is read or written, and a folder is never removed with its
+//! config.rs does at its next load (launcher.json's values, which every profile shared until then). Without profiles.json nothing here is read or written, and a folder is never removed with its
 //! profile. Built into the examples with config.rs, so it uses only fsutil, ini, paths and settings.
 //!
 //! Version 1 (0.8.0 to this one) kept every player's record in profiles.json. The first load migrates it: the records are written
@@ -285,13 +285,13 @@ pub fn active_launcher(dir: &Path) -> Option<(String, Option<Map<String, Value>>
     Some((r.profile.id.clone(), r.launcher.clone()))
 }
 
-/// Gives every profile whose launcher values were not taken over yet the ones `start(id)` makes (config.rs decides them). Returns
-/// whether a record was written.
-pub fn take_over_launcher(dir: &Path, start: impl Fn(&str) -> Map<String, Value>) -> Result<bool, String> {
+/// Gives every profile whose launcher values were not taken over yet `shared` (launcher.json's, config.rs). Returns whether a record
+/// was written.
+pub fn take_over_launcher(dir: &Path, shared: &Map<String, Value>) -> Result<bool, String> {
     let Found::V2(_, records) = find(dir) else { return Ok(false) };
     let mut wrote = false;
     for mut r in records.into_iter().filter(|r| r.launcher.is_none()) {
-        r.launcher = Some(start(&r.profile.id));
+        r.launcher = Some(shared.clone());
         write_json(&record_path(dir, &r.profile.id), &r)?;
         wrote = true;
     }
@@ -434,20 +434,17 @@ mod tests {
         fs::write(d.join(FILE), v1(DEFAULT_ID)).unwrap();
         let mut s = load(&d);
         assert_eq!(active_launcher(&d), Some((DEFAULT_ID.to_string(), None)));
-        let start = |id: &str| {
-            let mut m = Map::new();
-            m.insert("who".into(), Value::String(id.into()));
-            m
-        };
-        assert!(take_over_launcher(&d, start).unwrap());
-        assert!(!take_over_launcher(&d, start).unwrap(), "only once");
+        let mut shared = Map::new();
+        shared.insert("online_name".into(), Value::String("Ash".into()));
+        assert!(take_over_launcher(&d, &shared).unwrap());
+        assert!(!take_over_launcher(&d, &shared).unwrap(), "only once");
         let mut mine = Map::new();
         mine.insert("theme".into(), Value::String("pack/blue".into()));
         set_launcher(&d, DEFAULT_ID, mine.clone()).unwrap();
         s.profiles[0].name = "Ashley".into();
         save(&d, &mut s).unwrap();
         assert_eq!(active_launcher(&d), Some((DEFAULT_ID.to_string(), Some(mine))), "a list save keeps them");
-        assert_eq!(record(&d, "p00112233")["launcher"]["who"], "p00112233");
+        assert_eq!(record(&d, "p00112233")["launcher"]["online_name"], "Ash", "every migrated profile shared them");
     }
 
     #[test]
