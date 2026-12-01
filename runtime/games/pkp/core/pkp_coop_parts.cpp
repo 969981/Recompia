@@ -188,7 +188,6 @@ constexpr Part kParts[] = {
     // after the contents scenes: it reads what their retry did this frame
     // a leaver's routes are given up by the lease registry (route claims, owner = that member)
     {.name = "sceneroute", .clears = Clears::Unread, .tick = &tick_of<&sceneroute::tick>, .trip = Trip::Waits},
-    {.name = "gate", .clears = Clears::Unread, .tick = &tick_of<&gate::tick>, .trip = Trip::Runs},
     {.name = "trace", .clears = Clears::Unread, .tick = &tick_of<&trace::tick>, .trip = Trip::Runs},
     // the Link Play health lines: after the parts whose counts they read this frame
     {.name = "linkhealth", .clears = Clears::Hook, .session = &session_of<&linkhealth::on_session_change>,

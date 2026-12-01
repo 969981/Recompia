@@ -21,7 +21,6 @@ struct CoopLaunch {
     CoopRole role = CoopRole::Host;
     std::string group;
     std::string member;   // 32 hex digits, lowercase
-    int members = 0;      // how many members the group has (coop_members); 0 or 1: the session does not wait for anyone
 };
 
 // The co-op rules this build plays a session by, as an entry of the session's mods fingerprint (services ldnapi::set_coop_mods,

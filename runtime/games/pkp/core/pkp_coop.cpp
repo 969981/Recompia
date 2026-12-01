@@ -718,7 +718,6 @@ void install(const FeatureInstall& in) {
         NXLOG_W(kTag, "Co-op ([pkp] coop): off, the launch's co-op facts are not usable: %s", why);
         return;
     }
-    launch.members = static_cast<int>(settings::get_int(settings::Key::CoopMembers));
     s.launch = launch;
     auto nib = [](char ch) { return ch <= '9' ? ch - '0' : ch - 'a' + 10; };   // coop_launch_parse left lower-case hex digits only
     for (size_t i = 0; i < coop::kMemberKeyBytes; ++i)
@@ -822,7 +821,6 @@ void remove() {   // the registry has removed the hooks
     coop::catchup::reset();
     coop::notice::reset();
     coop::curtain::reset();
-    coop::gate::reset();
     coop::trace::reset();
     coop::digest::reset();
     coop::fields::reset();
@@ -877,7 +875,6 @@ namespace coop {
 
 uint64_t base() { return st().base; }
 CoopRole role() { return st().launch.role; }
-int members() { return st().launch.members; }
 const std::string& member_key() { return st().launch.member; }
 const uint8_t* member_key_bytes() { return st().key; }
 

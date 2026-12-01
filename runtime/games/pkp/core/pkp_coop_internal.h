@@ -14,8 +14,7 @@
 //   pkp_coop_gimmicks.cpp a gimmick a member was using when it left: freed, so the others can use it again
 //   pkp_coop_owner.cpp    a gimmick whose press a story content took instead of its use: given back, so the others can use it
 //   pkp_coop_catchup.cpp  what the talker's talk gives the talker alone (a name, items) given to every other member too
-//   pkp_coop_gate.cpp     the wait for every member: this player's input is held until the whole group is in the session
-//   pkp_coop_lock.cpp     the input lock the catch-up's name prompt and the gate share
+//   pkp_coop_lock.cpp     the input lock the catch-up's name prompt and the drop wait share
 //   pkp_coop_trace.cpp    the trace for testers: quest words, players and characters that move, a wall clock, in the log
 //   pkp_coop_notice.cpp   lines in the game's own message log: what another member's event unlocked or moved on here, by name
 //   pkp_coop_curtain.cpp  the cover over the picture while a member joins or leaves (the PC, transfer, landing and warp)
@@ -110,10 +109,10 @@
 
 namespace nxrt::games::pkp::coop {
 
-// The launch's facts, fixed at install: main's base, this process's role and how many members the group has (0: not given).
+// The launch's facts, fixed at install: main's base and this process's role. Who is in the group is whoever is in the session
+// (drop-in / drop-out: no launch roster is waited for, census A-240 / A-241).
 uint64_t base();
 CoopRole role();
-int members();
 // This player's member key (the launch's 32 lower-case hex digits; the same on every launch of this player in the group).
 const std::string& member_key();
 // The same key as its 16 bytes (the hex pairs in order), as the messages carry it; all 0 before install.
@@ -853,17 +852,10 @@ void reset();
 
 namespace lock {
 // The local character's input lock, claimed by one part each: the bit stays set while any claim is on the character.
-enum class Holder : uint8_t { Name, Gate, Drop };
+enum class Holder : uint8_t { Name, Drop };
 void hold(Holder who, uint64_t chara);   // idempotent; a claim on another character is let go first
 void release(Holder who);                // no claim left on the character: the lock is cleared
 }  // namespace lock
-
-namespace gate {
-// Holds this player's input, with a notice, while fewer members than the group has are in the session and the group's world has not
-// started (once a frame).
-void tick(bool in_game);
-void reset();
-}  // namespace gate
 
 namespace trace {
 // Logs what changed since the last look (once a frame in a session): quest words, the players' and the characters' places.
