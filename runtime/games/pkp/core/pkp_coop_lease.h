@@ -41,8 +41,7 @@ namespace nxrt::games::pkp::coop::lease {
 enum class KindId : uint8_t {
     Talk = 1,   // the talk lock (pkp_coop_talk.cpp): key = the character key, owner = the node that holds its talk
     Vote = 2,   // the group's area vote (pkp_coop_vote.cpp): key = the vote's id, owner = the presser's node
-    Route = 3,  // a scene routed to a member (pkp_coop_scenes_route.cpp): key = the scene, owner = that member, beaten while it asks
-    Owed = 4,   // a routed scene handed back while the authority was elsewhere: key = the scene, owner = the authority (local)
+    // 3 and 4 were the routed scenes' kinds (route, owed), gone with slice R14: never reused
     Escort = 5,     // an escort (pkp_coop_follow.cpp): key = the creature's data id, owner = the authority (local; checked against its
                     // owning story step)
     EscortAsk = 6,  // a member's ask about an escort (pkp_coop_follow.cpp): key = data id | op << 16, owner = that member (local; re-sent

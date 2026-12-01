@@ -729,12 +729,10 @@ bool stage_request(uint32_t* phase, uint32_t* kind);
 int on_scene_take(::Ctx* c);
 // Asks the game again for a remembered scene at a safe moment until it plays (once a frame).
 void tick(::Ctx* c, bool in_game);
-// A scene a lost record would have queued (pkp_coop_reconcile.cpp's spent records, a routed scene): asked for with the same retry as
-// a refused one. Routed (a scene the game's own queue never tried here, pkp_coop_scenes_route.cpp): its first try is at the next safe
-// moment, and it is given up after a few starts that did not get past their start (its start aborts here; the authority plays it).
+// A scene a lost record would have queued (pkp_coop_reconcile.cpp's spent records): asked for with the same retry as a refused one.
 // Polled (the reconcile's lost scenes): the same retry, given up after a few starts (a start that waited for a busy holder does not
 // count), with a journal line. Other asks let go of are only logged.
-enum class Ask : uint8_t { Retry, Routed, Polled };
+enum class Ask : uint8_t { Retry, Polled };
 void ask_scene(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry);
 // The scene's played bit in this save (0x117650's bit; an unreadable save counts as played), its event (scene table row +0x1a, 0:
 // none), and whether it is remembered for a retry here (asked for by a content, ask_scene or the reconcile, not played or
@@ -1104,6 +1102,8 @@ bool owns(::Ctx* c, uint64_t comp);
 //   in_owner_area: some session player stands in the "kind 5 owner" area (condition 0xa41).
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]);
 bool anyone_in_box(const int16_t (&box)[6]);
+//   own_in_box: this process's own player's cell is in the box.
+bool own_in_box(const int16_t (&box)[6]);
 bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]);
 //   box_witness: another session player's cell is in the box and this process's own player's is not: *index is that player's
 //   session slot (its member index).
@@ -1207,24 +1207,6 @@ bool valid_intent(const intents::Intent& it);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void reset();
 }  // namespace feed
-// ---- a content scene on the member who caused it (pkp_coop_scenes_route.cpp) ----
-namespace sceneroute {
-// How a routed scene ended on its member (wire SceneRouteEnd's result).
-enum class End : uint8_t { Plays = 1, PlayedBefore = 2, OtherStage = 3, NotPlayed = 4 };
-// The hook site (pkp_coop.cpp): entry 0x12b544, before the contents scenes'. On the authority, a record that runs for a member
-// (actor::member_now) asks for an unplayed scene: an allowed scene goes to that member and the command does not run here (returns
-// 1); any other stays here, and the member is told (returns 0: the contents scenes' retry looks on).
-int on_play_scene(::Ctx* c);
-// The messages (pkp_coop_link.cpp).
-void on_route_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);       // a member: play the scene here
-void on_end_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);         // the authority: how it ended there
-void on_elsewhere_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: it plays on the authority
-// The authority: given-up routes come back to its own retry (a leaver's too: the lease gives its claims up), owed scenes are
-// asked once it is in their stage. A member: its routed scenes are watched until they play or are given up, the end is sent, and
-// each is beaten while it waits (once a frame).
-void tick(::Ctx* c);
-void reset();
-}  // namespace sceneroute
 // ---- a gimmick press a story content took instead of the use (pkp_coop_owner.cpp) ----
 namespace owner {
 // The hook sites (pkp_coop.cpp): midhooks at the `tbz w0` after a use posts its press to the contents (0x765b54) in five gimmick

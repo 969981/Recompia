@@ -174,13 +174,7 @@
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
 //               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
 //               and every 30 s; a member keeps each field whose sequence is newer than its copy's)
-//   ---- a content scene on the member who caused it (pkp_coop_scenes_route.cpp) ----
-//   SceneRoute  +2 u16 scene (1..2999), +4 u8 the authority's stage   (the authority to the member whose intent made its record
-//               queue the scene: the member plays it, the authority does not; answered by one SceneRouteEnd)
-//   SceneRouteEnd +2 u16 scene, +4 u8 result (sceneroute::End 1..4: 1 it plays or played there, 2 played there before, 3 that
-//               member is in another stage, 4 its retry gave it up or the stage changed under it)   (the member to the authority;
-//               1 ends the route, the others hand the scene back to the authority's own retry)
-//   SceneElsewhere +2 u16 scene   (the authority to that member: a scene its intent caused stays on the authority, which plays it)
+//   (81..83 were the routed scenes; a member runs its own records since slice R14, pkp_coop_claims.h. Not reused.)
 //   ---- a record the authority runs for a member (pkp_coop_warp.cpp) ----
 //   Warp        +2 u8 kind (1 warp to a cell 0x4a6: x, y, z, yaw; 2 warp to a stage point 0x4ab: point, second arg, yaw, 0; 3 push 0xe74:
 //               mode, 0, 0, 0), +3 u8 the authority's stage, +4 4 x u32 the words   (the authority to the member the record runs for;
@@ -345,10 +339,6 @@ enum class Type : uint32_t {
     GroupState = 79,
     // ---- a member's discovery scene, played on its finder (pkp_coop_discovery.cpp) ----
     HabitatFind = 80,
-    // ---- a content scene on the member who caused it (pkp_coop_scenes_route.cpp) ----
-    SceneRoute = 81,
-    SceneRouteEnd = 82,
-    SceneElsewhere = 83,
     // ---- the abilities (pkp_coop_abilities.cpp) ----
     AbilitySet = 90,
     // ---- the claims (pkp_coop_lease.h) ----

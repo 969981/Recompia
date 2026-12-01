@@ -10,12 +10,11 @@
 //   0x12b544 (entry hook): a scene not played yet in this save is remembered. Every kEvery seconds at a safe moment (in the group's
 //   world, can walk, no talk, slot 0's runner idle, no stage-change request) the game's own 0x12b544 is called again for it, until
 //   the scene is played (its played bit, 0x117650) or its event is seen past its start (slot 0's runner in states 1..5); the queue
-//   drops a second copy while one is queued or running. Dropped on a stage change or after kGiveUp seconds. A scene routed to this
-//   member (pkp_coop_scenes_route.cpp) has its first try at once and is given up after kRoutedTries starts (the authority plays it).
+//   drops a second copy while one is queued or running. Dropped on a stage change or after kGiveUp seconds.
 //   A lost scene asked with Polled (below) gets kPolledTries starts, where a start that waited for a busy holder does not count
 //   (the kForceAfter last resort and kGiveUp bound it instead). Such a scene let go of unplayed after at least one counted start (its
 //   starts or kGiveUp spent, not a stage change) is given up with a journal line; the reconcile asks once per area entry. Any other ask let
-//   go of (Retry, Routed, or a Polled one that never made a counted start) is only logged.
+//   go of (Retry, or a Polled one that never made a counted start) is only logged.
 //   A queued scene's start can abort too: the runner's setup 0x476100 ends the event (+0xc = 6) when one of its characters is held
 //   by another player (Link Play's event ownership, which a member's setup answers from our claims, pkp_coop_charown.h: a teammate's
 //   talk with the professor, or a teammate's own scene with him). Its record is gone all the same, so a scene seen running only at its start is not done. The hold is fair
@@ -30,11 +29,15 @@
 //                                     a member the claims' answer (pkp_coop_charown.cpp) comes first; this take is the last word.
 //   Saves where it was lost already (a one-shot record's scene spent without playing, a notice a listed record waited on never
 //   posted, a walk lost): pkp_coop_reconcile.cpp reads the game's own records and asks for such a scene with ask_scene (Polled: the
-//   retry above, given up after kPolledTries counted starts), once per area entry. Members run no content record (pkp_coop_memberhold.cpp),
-//   so a record the authority's save spent long ago is asked by nobody else. Why a save keeps a scene lost: 0x134b80 takes a finished
+//   retry above, given up after kPolledTries counted starts), once per area entry, on the authority (its save's records). Why a save keeps a scene lost: 0x134b80 takes a finished
 //   record out of its list through 0x132f00, which keeps only a mode-1 record (rec +0x10 == 1), whatever its 2000 command's queue did
 //   (0x12b544 is void), and its saved progress says done; the retry above lives in memory only (dropped at a stage change, after
 //   kGiveUp, at a quit, and missing on builds before it), so a refusal it did not outlast stays in the save.
+// A member plays the scenes of its own records (the record claims). The limit (sync-overhaul RE-Q3-Q4-Q6-scenes.md Q6): on a
+// member a scene's script runs as a visitor, and a command whose visitor branch leaves out a host-only step loses it there (0x4e:
+// a building's completion; pkp_coop_builddone.cpp raises its kind-23 notice on the authority). kVisitorJudged holds the scenes
+// judged from their scripts to lose nothing so (IMPL-4c-routed.md: the tool and the rule, once the routed set); any other scene a
+// member's record plays gets one warning line per scene and session, and plays all the same.
 // An area gate refused by a content (modding-docs coop-v2/sync-overhaul/RE-NS-moretodo.md): a record that waits for a gate's press
 // (its kind-14 notice, a = 461, b = the gate object) takes the press and plays a one-line scene, so the gate's go-through 0x7b0690
 // returns after 0x7659c8 and the gate entry 0x7b0d80, where co-op asks the group, never runs. The records test the presser's own
@@ -47,14 +50,17 @@
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <iterator>
 #include <vector>
 
 #include "nxrt/log.h"
@@ -79,7 +85,6 @@ constexpr double kFirst = 3.0;                // the first retry after the refus
 constexpr double kEvery = 3.0;
 constexpr double kGiveUp = 600.0;
 constexpr uint32_t kQuickTries = 3;           // retries before a start takes characters nobody is busy with (~9 s)
-constexpr uint32_t kRoutedTries = kQuickTries + 2;   // a routed scene's starts before it goes back to the authority (~15 s)
 constexpr uint32_t kPolledTries = kQuickTries + 3;   // a lost scene of the reconcile: six starts, the 3rd..6th take (~18 s)
 constexpr uint32_t kNoLimit = 0xffffffffu;           // given up after kGiveUp only
 constexpr double kGrace = 2.0;                // after the holder's talk or scene ended (seen free this long)
@@ -110,7 +115,6 @@ struct Pending {
 // The starts this retry makes for a scene before it is given up, by how it was asked for.
 uint32_t most_tries(Ask how) {
     switch (how) {
-    case Ask::Routed: return kRoutedTries;
     case Ask::Polled: return kPolledTries;
     case Ask::Retry: break;
     }
@@ -119,8 +123,19 @@ uint32_t most_tries(Ask how) {
 
 enum Branch : uint8_t { kWaits = 1, kNotBusy = 2, kEnded = 4, kLastResort = 8, kAborts = 16 };
 
+// The scenes judged safe to play as a visitor (the rule above, applied to every content file by the script in IMPL-4c-routed.md).
+constexpr uint16_t kVisitorJudged[] = {
+    12, 13, 16, 33, 38, 79, 80, 81, 92, 97, 107, 108, 110, 123, 124, 126, 132, 149, 155, 162, 163, 165, 168, 241, 242, 246, 247,
+    272, 500, 503, 522, 603, 608, 613, 614, 684, 743, 772, 834, 840, 846, 869, 911, 918, 1148, 1149, 1163, 1168, 1184, 1194, 1328,
+    1329, 1759, 1760, 1763, 1765, 1766, 1767, 1769, 1771, 1773, 1780, 1794, 1809, 1826, 1827, 1867, 1868, 1875, 1893, 1895, 1972,
+    2095, 2218, 2227, 2255, 2256, 2304, 2321, 2365,
+};
+static_assert(std::is_sorted(std::begin(kVisitorJudged), std::end(kVisitorJudged)), "kVisitorJudged is searched by halves");
+constexpr size_t kWarnedMax = 256;
+
 struct State {
     std::vector<Pending> pending;
+    std::vector<uint16_t> warned;      // a member: scenes off kVisitorJudged said this session
     bool replaying = false;   // our own call of the command: not remembered again
 };
 State& st() {
@@ -302,9 +317,7 @@ void remember(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry) {
         return;
     }
     const double now = qpc::seconds();
-    const bool routed = how == Ask::Routed;
-    s.pending.push_back(Pending{scene, scene_event(c, scene), stage_here(), now, routed ? now : now + kFirst, 0, 0.0, 0.0, 0, how,
-                                0, 0});
+    s.pending.push_back(Pending{scene, scene_event(c, scene), stage_here(), now, now + kFirst, 0, 0.0, 0.0, 0, how, 0, 0});
     uint32_t phase = 0, kind = 0;
     const bool refused = stage_request(&phase, &kind);
     const uint32_t most = most_tries(how);
@@ -345,6 +358,16 @@ void give_up(const Pending& p, const char* why) {
         .refused("%s; not asked for again in this area entry", why);
 }
 
+// A member's record plays a scene whose script was not judged for a visitor: one line per scene and session.
+void warn_visitor(uint32_t scene) {
+    if (std::binary_search(std::begin(kVisitorJudged), std::end(kVisitorJudged), static_cast<uint16_t>(scene))) return;
+    std::vector<uint16_t>& w = st().warned;
+    if (std::find(w.begin(), w.end(), scene) != w.end() || w.size() >= kWarnedMax) return;
+    w.push_back(static_cast<uint16_t>(scene));
+    NXLOG_W(kTag, "Co-op contents: scene %u plays here, on a member, as a visitor: its script was not judged for a visitor (a "
+            "host-only step of it may not happen; RE-Q3-Q4-Q6 Q6). Logged once per scene and session", scene);
+}
+
 }  // namespace
 
 uint16_t current_event(::Ctx* c) {
@@ -359,6 +382,7 @@ int on_play_scene(::Ctx* c) {
     if (travel::gate_press_taken()) travel::on_gate_refused(c, scene, scene_event(c, scene));   // its records run on every press: played or not
     // The game's own test refuses these; a played scene is a replay.
     if (scene - 1 >= layout::kPlaySceneMax || played(scene)) return 0;
+    if (link::visiting() && !link::is_authority()) warn_visitor(scene);
     remember(c, scene, "was queued by a content");
     return 0;   // the game's code runs: most of the time the queue takes it
 }
@@ -397,11 +421,7 @@ void tick(::Ctx* c, bool in_game) {
         Pending& p = s.pending[i];
         if (now < p.next) continue;
         if (p.tries - p.waited >= most_tries(p.how)) {   // its last start is seen not past its start, the runner idle: given back
-            if (p.how == Ask::Routed)   // handed back, not given up: the authority plays it
-                NXLOG_I(kTag, "Co-op contents: scene %u given back after %u starts (a routed scene: the authority plays it)",
-                        p.scene, p.tries);
-            else
-                give_up(p, "given up (its starts spent)");
+            give_up(p, "given up (its starts spent)");
             s.pending.erase(s.pending.begin() + static_cast<std::ptrdiff_t>(i));
             return;
         }

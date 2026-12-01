@@ -383,7 +383,7 @@ constexpr uint32_t kContentsFileMax = (kContentsPoolCount - kContentsFiles) / 8;
 constexpr uint64_t kSceneEndedNotice = 0x1356b8, kFirstResidentOf = 0x28cc60, kWalkToPoint = 0x11a544;
 constexpr uint32_t kCondRecordRan = 0x1, kCondBuildDone = 0x5eb, kCondCharInBox = 0xd52;
 constexpr uint32_t kActPlayScene = 0x7d0, kActWalk = 0xdc3;
-// ---- a content's "play scene" command 2000 (pkp_coop_contents.cpp, pkp_coop_scenes_route.cpp) ----
+// ---- a content's "play scene" command 2000 (pkp_coop_contents.cpp) ----
 // kPlayScene(cmd) queues the scene, u16 at cmd + kPlaySceneCmdScene (valid 1..kPlaySceneMax), with 0x2e6ce0. Its only caller is
 // the content interpreter's case 0x12fa1c, so a call that returns to kPlaySceneFromRecord is a record's run.
 constexpr uint64_t kPlayScene = 0x12b544, kPlaySceneCmdScene = 4, kPlaySceneFromRecord = 0x12fa20;

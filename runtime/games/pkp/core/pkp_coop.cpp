@@ -162,8 +162,8 @@ enum class Site : uintptr_t {
     PlacedNotice,     // the "object placed" notice to the contents (from the placement): on a member it waits until the object is in
                       // the member's world, so the contents' "placed near a character" tests see it (pkp_coop_placement.cpp)
     PlayScene,        // a content's "play scene" command: a scene the event queue refuses (a talk on) is asked for again until it
-                      // plays, so a one-shot record's scene is not lost (pkp_coop_contents.cpp); on the authority a scene a member's
-                      // intent caused plays on that member (pkp_coop_scenes_route.cpp)
+                      // plays, so a one-shot record's scene is not lost (pkp_coop_contents.cpp); a scene plays where its record ran
+                      // (pkp_coop_claims.cpp)
     // ---- the unlocks ----
     AreaGateRecord,   // the area gate record's "a session is open" guard: the write goes through, so a gate opened in a session can be
                       // entered, and is shared with the group (pkp_coop_unlocks.cpp)
@@ -264,7 +264,7 @@ enum class Site : uintptr_t {
                       // record a member claimed)
     RecordRun,        // a queued record's run: the record whose actions run from now
     ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member, sent to it
-                      // (the play scene action is the PlayScene site, routed by pkp_coop_scenes_route.cpp)
+                      // (pkp_coop_warp.cpp; a member's own records run on the member under the record claims, pkp_coop_claims.cpp)
     // ---- a member does not step the story (pkp_coop_memberhold.cpp) ----
     QuestPump,        // the quest pump: not on a member (its quests move by the authority's states)
     QuestFlagSteps,   // the flagged quests' start / complete walk (the pump's and the stage start's): not on a member
@@ -612,10 +612,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::RecordSend: return coop::linkqueue::on_send_record(c);
         case Site::QueueReset: return coop::linkqueue::on_session_reset(c);
         case Site::PlacedNotice: return coop::placement::on_placed_notice(c);
-        case Site::PlayScene:
-            // a member's notice no longer has a copy run on the member (slice 5): its scene is routed or plays here
-            if (coop::sceneroute::on_play_scene(c)) return 1;
-            return coop::contents::on_play_scene(c);
+        case Site::PlayScene: return coop::contents::on_play_scene(c);
         case Site::ActorAction: return coop::warp::on_action(c, addr - st().base);
         case Site::RecordRun: return coop::actor::on_record_run(c);
         case Site::QuestPump: return coop::memberhold::on_pump(c);
@@ -858,7 +855,6 @@ void remove() {   // the registry has removed the hooks
     coop::feed::reset();
     coop::actor::reset();
     coop::claims::reset();
-    coop::sceneroute::reset();
     coop::memberhold::reset();
     coop::steps::reset();
     coop::session::reset();

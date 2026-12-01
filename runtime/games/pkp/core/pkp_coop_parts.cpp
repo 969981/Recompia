@@ -187,9 +187,6 @@ constexpr Part kParts[] = {
     {.name = "charown", .clears = Clears::Member, .member = [](const Member& e) { charown::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&charown::tick>, .trip = Trip::Waits},
     {.name = "contents", .clears = Clears::Unread, .tick = &tick_of<&contents::tick>, .trip = Trip::Runs},
-    // after the contents scenes: it reads what their retry did this frame
-    // a leaver's routes are given up by the lease registry (route claims, owner = that member)
-    {.name = "sceneroute", .clears = Clears::Unread, .tick = &tick_of<&sceneroute::tick>, .trip = Trip::Waits},
     {.name = "trace", .clears = Clears::Unread, .tick = &tick_of<&trace::tick>, .trip = Trip::Runs},
     // the Link Play health lines: after the parts whose counts they read this frame
     {.name = "linkhealth", .clears = Clears::Hook, .session = &session_of<&linkhealth::on_session_change>,

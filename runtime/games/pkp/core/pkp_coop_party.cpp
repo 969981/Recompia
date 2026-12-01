@@ -144,6 +144,11 @@ bool anyone_in_box(const int16_t (&box)[6]) {
     return any_player([&](uint64_t ch, bool) { return cell_of(ch, cell) && box_holds(box, cell); });
 }
 
+bool own_in_box(const int16_t (&box)[6]) {
+    int16_t cell[3];
+    return any_player([&](uint64_t ch, bool own) { return own && cell_of(ch, cell) && box_holds(box, cell); });
+}
+
 bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]) {
     return any_player([&](uint64_t ch, bool own) { return !own && cell_of(ch, cell) && box_holds(box, cell); });
 }

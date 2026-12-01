@@ -146,10 +146,6 @@ constexpr Route kRoutes[] = {
     {wire::Type::IntentAck, Path::FromAuthority, true, &intents::on_ack_message},
     // the group record (pkp_coop_group.cpp)
     {wire::Type::GroupState, Path::FromAuthority, true, &group::on_state_message},
-    // a content scene on the member who caused it (pkp_coop_scenes_route.cpp)
-    {wire::Type::SceneRoute, Path::FromAuthority, true, &sceneroute::on_route_message},
-    {wire::Type::SceneRouteEnd, Path::ToAuthority, true, &sceneroute::on_end_message},
-    {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
     // a warp or push of a record the authority runs for a member (pkp_coop_warp.cpp)
     {wire::Type::Warp, Path::FromAuthority, true, &warp::on_message},
     // the claims' beats: not held, so a member's beats reach the authority through either side's load

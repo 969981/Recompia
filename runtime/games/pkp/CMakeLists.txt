@@ -104,7 +104,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_gives.cpp"
         "${_pkp}/core/pkp_coop_actor.cpp"
         "${_pkp}/core/pkp_coop_actor_ledger.cpp"
-        "${_pkp}/core/pkp_coop_scenes_route.cpp"
         "${_pkp}/core/pkp_coop_owner.cpp"
         "${_pkp}/core/pkp_coop_newcomer.cpp"
         "${_pkp}/core/pkp_coop_intents.cpp"
