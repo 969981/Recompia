@@ -212,6 +212,10 @@ enum class Kind : uint8_t {
     Newcomer = 5,   // a first talk's befriend 0x3b9674: a = the creature's actor handle | its chara << 16
     QuestAsk = 6,   // a quest flag set 0x5d8774 the member's player made: a = the quest id, b = the member's state of it (1..3)
     Outcome = 7,    // a unique request's world part (0x618304): a = the request id (1..200)
+    FriendGain = 8,   // a friendship gain 0x3a89fc (pkp_coop_friendship.cpp): a = the creature's actor handle | its chara << 16, b = the
+                      // amount (bits 0..15) | the once-gate mask << 16
+    FriendFlag = 9,   // script callback slot 175's friend record flag: a = the chara, b = the byte (0x17a)
+    TalkArmed = 10,   // script callback slot 195's talk record flag +0x10 (pkp_coop_talkrec.cpp): a = the chara
 };
 struct Intent {
     uint32_t seq = 0;       // the origin's own count (from 1)
@@ -1144,12 +1148,14 @@ void reset();
 // ---- friendship (pkp_coop_friendship.cpp): a member's friendship gains and flags made on the authority; its records shown to all ----
 namespace friendship {
 // The hook sites (pkp_coop.cpp).
-int on_add_points(::Ctx* c);   // entry 0x3a89fc: a member's gain is sent to the authority
-int on_flag_17a(::Ctx* c);     // midhook 0x4ab358: a member's friend record flag +0x17a is sent to the authority
+int on_add_points(::Ctx* c);   // entry 0x3a89fc: a member's gain is an intent for the authority
+int on_flag_17a(::Ctx* c);     // midhook 0x4ab358: a member's friend record flag +0x17a is an intent for the authority
 int on_name_tag(::Ctx* c);     // midhook 0x3b7cd0: a member's name-tag friendship test reads its copy of the host's records
 int on_gift_apply(::Ctx* c);   // midhook 0x21c46c: the authority's apply of a member's talk gift makes its friendship
-// The messages (pkp_coop_link.cpp).
-void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);     // the authority: a member's gain or flag
+// The authority, a member's gain or flag (intents::Kind FriendGain, FriendFlag; pkp_coop_intents.cpp): valid, and its apply.
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
+// The message (pkp_coop_link.cpp).
 void on_state_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the authority's friend records
 // A member pulled the group's state (its node; parts::full_send): the authority sends it every friend record it has, at once.
 void send_whole(int node);
@@ -1465,11 +1471,9 @@ namespace talkrec {
 // The hook site (pkp_coop.cpp): midhook 0x4ae7e8 in script callback slot 195 0x4ae68c, the `bl 0x77ecb0` after its store of the talk
 // record's +0x10 outside Cloud Island. On a member in the session the set is queued for the authority; returns 0.
 int on_armed(::Ctx* c);
-// The message (pkp_coop_link.cpp): the authority sets that flag in its own talk record.
-void on_armed_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// A member sends what waits (once a frame).
-void tick();
-void reset();
+// The authority, a member's set (intents::Kind::TalkArmed; pkp_coop_intents.cpp): valid, and its apply (the flag in its own record).
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 }  // namespace talkrec
 // ---- co-op stage mode (pkp_coop_stage.cpp): in a session every process uses Cloud Island's record set for the families of
 // pkp_coop_stage_table.inc, as Cloud Island does for host and visitor alike ----

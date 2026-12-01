@@ -45,8 +45,9 @@
 //      at the post (its records may be the ones that wait on it, the case the repost after a quest step exists for: 14.3.1) puts the
 //      second look off by kSettle until no entry loads, and then the notice is posted again against the loaded lists;
 //   3. a newer one replaces it: the same kind and target (talk, end, press: the same values from the same member; a first talk: the
-//      same chara; a quest ask: the same quest from the same member; an outcome: the same request). Feeds are never replaced (each is
-//      an eat). The newer takes over the older's posts, so a notice posted before is posted again at once;
+//      same chara; a quest ask: the same quest from the same member; an outcome: the same request; a friendship flag or a talk
+//      record flag: the same chara). Feeds and friendship gains are never replaced (each counts). The newer takes over the older's
+//      posts, so a notice posted before is posted again at once;
 //   4. a notice's, feed's or first talk's creature is not here kNoTarget seconds after the authority's last area entry, or after
 //      the intent arrived when that was later (logged as a refusal). A request outcome is never retired so: it waits for its close
 //      to run here (the record 5), and is then retired by its owner whatever its creature does (its world part waits for the
@@ -140,6 +141,13 @@ constexpr Row kRows[] = {
     // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
     {Kind::Outcome, "request outcome", false, Moment::Walk, false, false, actor::Why::Outcome, &outcomes::valid_intent,
      &outcomes::apply_intent, &outcomes::receive_intent},
+    // By area: its creature's actor handle is the world's where the gain was made (rule 4 then waits for the creature).
+    {Kind::FriendGain, "friendship gain", true, Moment::Any, false, false, actor::Why::Shared, &friendship::valid_intent,
+     &friendship::apply_intent, nullptr},
+    {Kind::FriendFlag, "friendship flag", false, Moment::Any, false, false, actor::Why::Shared, &friendship::valid_intent,
+     &friendship::apply_intent, nullptr},
+    {Kind::TalkArmed, "talk record armed", false, Moment::Any, false, false, actor::Why::Shared, &talkrec::valid_intent,
+     &talkrec::apply_intent, nullptr},
 };
 
 const Row* row_of(Kind kind) {
@@ -173,10 +181,13 @@ bool same_target(const Intent& a, const Intent& b) {
     case Kind::Talked:
     case Kind::Ended:
     case Kind::Used: return a.origin == b.origin && a.stage == b.stage && a.a == b.a && a.b == b.b;
-    case Kind::Fed: return false;
+    case Kind::Fed:
+    case Kind::FriendGain: return false;   // each counts
     case Kind::Newcomer: return (a.a >> 16) == (b.a >> 16);
     case Kind::QuestAsk: return a.origin == b.origin && a.a == b.a;
     case Kind::Outcome: return a.a == b.a;
+    case Kind::FriendFlag:
+    case Kind::TalkArmed: return a.a == b.a && a.b == b.b;
     }
     return false;
 }
@@ -539,7 +550,8 @@ uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     const Intent made{0, joining ? wire::kNobody : link::self(), kind, stage, a, b};
     for (Out& o : s.out) {
         // an equal one not sent yet is this one; a quest ask equal to one not retired yet waits already
-        const bool equal = o.it.kind == kind && o.it.stage == stage && o.it.a == a && o.it.b == b && kind != Kind::Fed;
+        const bool equal = o.it.kind == kind && o.it.stage == stage && o.it.a == a && o.it.b == b && kind != Kind::Fed &&
+                           kind != Kind::FriendGain;   // two equal feeds or gains are two
         if (equal && (o.sent_at == 0 || kind == Kind::QuestAsk)) return o.it.seq;
     }
     Out o;
