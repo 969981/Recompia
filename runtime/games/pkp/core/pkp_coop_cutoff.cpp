@@ -46,6 +46,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -107,6 +108,7 @@ struct State {
     uint32_t allowed[kReasonCount] = {};   // raises allowed since then
     uint32_t unknown = 0;                  // a reason the table does not know (allowed)
     double health = 0;
+    std::atomic<double> joining_since{0.0};   // when the standing last became Joining (0: not Joining), set by the game-thread tick
 };
 State& st() {
     static State s;
@@ -158,7 +160,15 @@ std::string reason_text(uint32_t r) {
 
 // Our judge: in a session of the channel the link-health reasons are held. Standing is the channel's and the game's session bits, read
 // live on any thread (pkp_coop_standing.h).
-bool judges(link::Standing s) { return s == link::Standing::Member || s == link::Standing::Authority; }
+// Joining (the game in the host's world, the channel not up yet or back again) is ours too, for kJoinHold: the joiner's 10-20 s world
+// load raises reason 0's ping (#936) and cut it off mid-join, and a channel blip of a member in the world is the drop path's to take.
+// Past kJoinHold with no channel the game's rule is the only exit left, so it applies again.
+constexpr double kJoinHold = 60.0;
+bool judges(link::Standing s) {
+    if (s == link::Standing::Member || s == link::Standing::Authority) return true;
+    const double since = st().joining_since.load();
+    return s == link::Standing::Joining && since > 0 && qpc::seconds() - since < kJoinHold;
+}
 
 std::string members_text() {
     std::string out;
@@ -243,6 +253,12 @@ int on_self_disconnect(::Ctx* c) {
 void tick(::Ctx*, bool) {
     State& s = st();
     const double now = qpc::seconds();
+    const bool joining = link::standing() == link::Standing::Joining;
+    if (joining != (s.joining_since.load() > 0)) {
+        s.joining_since = joining ? now : 0.0;
+        NXLOG_I(kTag, "Co-op cut-off: standing %s: the link-health cuts are %s", joining ? "Joining" : link::standing_name(link::standing()),
+                joining ? "held for up to 60 s (the join's load)" : judges(link::standing()) ? "held" : "the game's");
+    }
     // an episode that was not raised again ended: one line each
     struct End {
         uint32_t reason;
