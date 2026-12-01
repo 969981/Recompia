@@ -97,7 +97,9 @@ enum class Site : uintptr_t {
     DropCheck,        // the drop check 0xbca8c: not handled, the game's own code runs (a process whose session ended is sent home,
                       // and pkp_coop_session.cpp joins again; pkp_coop_drop.cpp keeps that trip). It is entered every frame the trip
                       // record is idle (0xbaf54's tail call) and decides inside
-    AreaMove,         // the area move by destination index: in a session it waits for the group's vote (pkp_coop_travel.cpp)
+    AreaMove,         // the area move by destination index: in a session a member's is refused and asks the group's vote, the host's
+                      // goes on (every caller is past its fade) with a line naming its source (pkp_coop_travel.cpp)
+    MoveSource,       // the tail calls of event callbacks 0x52 / 0x53 into the area move by index: they name its source
     GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's vote, before anything fades
     GatePress,        // a door's interact 0x7b0420: an area gate's press is remembered, so a content's refusal scene for it is followed
                       // by the group's vote (pkp_coop_travel.cpp)
@@ -187,9 +189,8 @@ enum class Site : uintptr_t {
                       // is the group's
     FriendFlag,       // script callback slot 175's friend record flag: a member's is set on the authority too
     FriendTag,        // the name tag's friendship test: a member reads its copy of the host's records, as the host reads its own
-    // ---- the challenges: per-player claims (pkp_coop_money.cpp), a member's actions counted (pkp_coop_challenges.cpp) ----
+    // ---- the challenges: per-player claims (pkp_coop_money.cpp; a member's shop buys count by a role row) ----
     ClaimVisitor,     // the PC's claim after its visitor test: a member's own claim pays it its coins (kPay's ledger keeps it to once)
-    BuyCount,         // the "buy items" challenge count after its visitor test: a member's buy counts for the group
     // ---- the creature events (pkp_coop_feed.cpp) ----
     TalkedTo,         // the contents scheduler's "talked to" notice, which skips a visitor: a member's talk is an intent posted on
                       // the authority (pkp_coop_intents.cpp), so content records waiting on that talk run for the group
@@ -330,6 +331,8 @@ constexpr CoopSite kSites[] = {
     {{0xbe5f0, kPacibsp, true}, Site::TripFile},
     {{0xbca8c, kPacibsp, true}, Site::DropCheck},
     {{0xbda20, kPacibsp, true}, Site::AreaMove},
+    {{0x49bad8, 0x17f087d2u, false}, Site::MoveSource},     // b 0xbda20 (event callback 0x52's tail call)
+    {{0x49bb54, 0x17f087b3u, false}, Site::MoveSource},     // b 0xbda20 (event callback 0x53's tail call)
     {{0x7b0d80, kPacibsp, true}, Site::GateEntry},
     {{0x7b0420, kPacibsp, true}, Site::GatePress},           // the journal's entry site too
     {{0x539408, kPacibsp, true}, Site::PollStart},
@@ -406,7 +409,6 @@ constexpr CoopSite kSites[] = {
     {{0x3b7cd0, 0x36000540u, false}, Site::FriendTag},       // tbz w0, #0, 0x3b7d78 (w0 = Cloud Island, on a visitor)
     // the challenges
     {{0x645d18, 0x37000080u, false}, Site::ClaimVisitor},    // tbnz w0, #0, 0x645d28 (w0 = the visitor test 0x376c4; kPay at 0x645d24)
-    {{0x643938, 0x37001220u, false}, Site::BuyCount},        // tbnz w0, #0, 0x643b7c (w0 = the visitor test 0x376c4)
     // the creature events (pkp_coop_feed.cpp)
     {{0x1355ec, kPacibsp, true}, Site::TalkedTo},
     {{0x136548, kPacibsp, true}, Site::Fed},
@@ -574,6 +576,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::GeneralGoal: return coop::requests::on_general_goal(c);
         case Site::CleanCount: return coop::requests::on_clean_count(c);
         case Site::AreaMove: return coop::travel::on_area_move(c);
+        case Site::MoveSource: return coop::travel::on_move_source(c, addr - st().base);
         case Site::GateEntry: return coop::travel::on_gate_entry(c);
         case Site::GatePress: return coop::travel::on_gate_press(c);
         case Site::PollStart: return coop::travel::on_poll_start(c);
@@ -631,7 +634,6 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::FriendFlag: return coop::friendship::on_flag_17a(c);
         case Site::FriendTag: return coop::friendship::on_name_tag(c);
         case Site::ClaimVisitor: return coop::money::on_claim_visitor(c);
-        case Site::BuyCount: return coop::challenges::on_buy_visitor(c);
         case Site::TalkedTo: return coop::feed::on_talked_to(c);
         case Site::Fed: return coop::feed::on_fed(c);
         case Site::FriendGift: return coop::friendship::on_gift_apply(c);
@@ -775,6 +777,7 @@ void frame(bool in_game, double, play::GameFrame*) {
     s.armed.store(true, std::memory_order_release);
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
     coop::stage::verify_sites();
+    coop::answers::verify_sites();
 }
 
 // The game thread, once a frame. The frame head first: the entry (it may close the trip window and run what it held), the session,

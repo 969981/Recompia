@@ -15,15 +15,16 @@
 //   answer takes writes it, or calls out, before any other read), so nothing else in the function sees the changed byte.
 // Each hook returns 0: the game's own code runs on with the answer. Only these sites change, so the cost is nil anywhere else.
 //
-// Each row is checked the first time it is reached: a getter row's instruction before it must be `bl` to its getter, a session-bit
-// row's must be the `ldrb wN, [.., #0x90]` and the row itself `tbz / tbnz wN, #bit` (the word the site check reads is only the row's
-// own). A row that fails is left off for the run and logged once. The first override of each row in a session is logged (tag + site),
-// so testers' logs show which gates fired; the marks clear when the session closes.
+// Each row is checked at arming (verify_sites; the answer is kept for the run): a getter row's instruction before it must be `bl` to
+// its getter, a session-bit row's must be the `ldrb wN, [.., #0x90]` and the row itself `tbz / tbnz wN, #bit` (the word the site
+// check reads is only the row's own). A row that fails is left off for the run and logged once. The first override of each row in a
+// session is logged (tag + site), so testers' logs show which gates fired; the marks clear when the session closes.
 // A row can have callers that must keep the game's answer (PKP_ROLE_KEEP: a caller that writes the member's own save from it). At
 // such a row the function's frame record (x29 + 8, its caller's x30) is read: a listed caller, or a frame that cannot be read,
 // keeps the game's answer. Each listed caller's `bl` is checked with the row; one that fails leaves the row off.
 // A row can wait for its copy (PKP_ROLE_READY): the host's answer reads what only the authority's records fill (the open areas, the
-// shop rows), so until that copy is in this member's save the game's own answer stands: a vanilla visitor's, not an empty host's.
+// shop rows, the story tables, the town flags), so until that copy is in this member's save the game's own answer stands: a vanilla
+// visitor's, not an empty host's.
 // A row still waiting for its copy kReadyLog after it was first reached in a session gets one W line naming the copy (census C-04;
 // the copy's own owner asks for it: the shop rows' whole send, the records' pull), and an I line when the copy came.
 #include "core/pkp_coop_internal.h"
@@ -86,8 +87,10 @@ constexpr Keep kKeeps[] = {
 };
 constexpr size_t kKeepCount = sizeof kKeeps / sizeof kKeeps[0] - 1;
 
-// The copies a row can wait for.
-enum class Ready : uint8_t { OpenAreas, ShopRows };
+// The copies a row can wait for: the open-areas record 9, the authority's shop rows in this copy of the shop, the effect-command
+// record 1 (the stage data R+0x972ba0: its story-scene and forced-specialty tables), each in this save; the group record's town
+// flags (R+0x4a27cc).
+enum class Ready : uint8_t { OpenAreas, ShopRows, EffectCommands, TownFlags };
 struct Wait {
     uint64_t site;
     Ready what;
@@ -180,7 +183,13 @@ State& st() {
 bool ready(const Row& r) {
     for (size_t k = 0; k < kWaitCount; ++k) {
         if (kWaits[k].site != r.site) continue;
-        return kWaits[k].what == Ready::OpenAreas ? records::applied(9) : shoprows::applied();
+        switch (kWaits[k].what) {
+        case Ready::OpenAreas: return records::applied(9);
+        case Ready::ShopRows: return shoprows::applied();
+        case Ready::EffectCommands: return records::applied(1);
+        case Ready::TownFlags: return group::have(group::Domain::TownFlags);
+        }
+        return false;
     }
     return true;
 }
@@ -282,6 +291,18 @@ int on_answer(::Ctx* c, uint64_t site) {
                 static_cast<unsigned long long>(was));
     }
     return 0;
+}
+
+void verify_sites() {
+    State& s = st();
+    size_t bad = 0, bits = 0;
+    for (size_t i = 0; i < kRowCount; ++i) {
+        const Row* r = &kRows[i];
+        if (r->kind == Kind::SessionBit) ++bits;
+        if (!s.marks.good(i, [r] { return check(*r); })) ++bad;   // check() warns for each row left off; its answer is kept
+    }
+    NXLOG_I(kTag, "Co-op role: %zu rows (%zu session-bit, %zu waiting for a copy, %zu kept callers) checked at start, %zu left off",
+            kRowCount, bits, kWaitCount, kKeepCount, bad);
 }
 
 bool answers_host(uint64_t site) {

@@ -67,7 +67,6 @@
 //   pkp_coop_story_flags.cpp the story flags (contents condition 0x32): set by any player's record (a member's set asked of the
 //                         authority), cleared by the authority's; the group record carries them
 //   pkp_coop_friendship.cpp a member's friendship gains with a creature made on the authority (the group's), its records shown to all
-//   pkp_coop_challenges.cpp what a member does counts toward the group's challenges (its shop buys)
 //   pkp_coop_feed.cpp     what a member's player did to a creature (talked to it), posted to the authority's contents scheduler
 //   pkp_coop_actor.cpp    who caused what the authority runs (pkp_coop_actor.h): the scopes, each queued record's cause, the
 //                         warps and push of a member's record left out on the host's player; pkp_coop_actor_ledger.cpp the credits
@@ -757,12 +756,15 @@ void reset();
 }  // namespace contents
 
 namespace travel {
-// The hook sites (pkp_coop.cpp). Entry 0xbda20, the area move by destination index: in a session it runs only after the group's vote
-// (pkp_coop_vote.h) passed; a member's never runs (the host's move brings it). Entry 0x7b0d80, an area gate's entry (its passage): in
+// The hook sites (pkp_coop.cpp). Entry 0xbda20, the area move by destination index: in a session a member's never runs (the host's
+// move brings it; its press asks the group's vote, pkp_coop_vote.h), the host's always does (its three callers are past their fade),
+// logged with its source and the vote that covers it. Midhooks 0x49bad8 / 0x49bb54, the tail calls of event callbacks 0x52 / 0x53
+// into it: they mark the source for the next entry (site: the main offset). Entry 0x7b0d80, an area gate's entry (its passage): in
 // a session it runs only after the group's vote for the gate's area passed, so the vote comes before anything fades. Entry 0x539408,
 // a poll's start (x0 poll, w1 kind, x2 &target; StartPoll's thread): kind 1 in a group opens no game poll, the script is held for
 // the vote. Entry 0xbe5f0 on a member, StageMove's receiver: a move that would self-disconnect is held and made again from tick.
 int on_area_move(::Ctx* c);
+int on_move_source(::Ctx* c, uint64_t site);
 int on_gate_entry(::Ctx* c);
 int on_poll_start(::Ctx* c);
 int on_stage_move(::Ctx* c);
@@ -1068,6 +1070,9 @@ namespace answers {
 int on_answer(::Ctx* c, uint64_t site);
 // The row at site is listed and its check passed: a member in a session gets the host's answer there.
 bool answers_host(uint64_t site);
+// At arming (main is loaded, every row's word already checked): each row's instruction before it (and its kept callers' `bl`) is
+// read once, a warn names each row left off, one summary line.
+void verify_sites();
 void tick();    // once a frame: the marks of the rows logged this session clear when the session closes
 void reset();
 }  // namespace answers
@@ -1172,11 +1177,6 @@ void send_whole(int node);
 void tick(::Ctx* c);
 void reset();
 }  // namespace friendship
-// ---- pkp_coop_challenges.cpp ----
-namespace challenges {
-// The hook site (pkp_coop.cpp): midhook 0x643938, the "buy items" challenge count after its visitor test: a member's buy counts.
-int on_buy_visitor(::Ctx* c);
-}  // namespace challenges
 namespace feed {
 // The hook site (pkp_coop.cpp): entry 0x1355ec, the contents scheduler's "talked to" notice. On a member in the session the talk is
 // queued for the authority; the game's own code runs everywhere (returns 0).
