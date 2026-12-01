@@ -40,7 +40,8 @@
 //                whether that path's index agrees with the table.
 // A receiver plays a scene at a safe moment (in the group's world, can walk, talks to no one) only when the entry is new here;
 // otherwise a line in the message log says what was found. A bit that arrives without a scene is set kSettle seconds later through
-// the game's own setter, so a scene on its way (or the game's own registration here) wins.
+// the game's own setter, so a scene on its way (or the game's own registration here) wins. A scene that found no safe moment
+// kSceneWait after it came is let go with a line, its entry left to the bits (census A-162: it waited with no end).
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
@@ -96,15 +97,18 @@ constexpr double kAllEvery = 30.0;
 constexpr double kSettle = 8.0;
 constexpr unsigned kApplyPerTick = 8;
 constexpr size_t kSceneQueue = 8;
+constexpr double kSceneWait = 120.0;   // a received scene with no safe moment this long: the bits only
 
 struct DexScene {
     uint32_t actor;
     uint16_t creature, dex_no;
     uint8_t origin;
+    double at = 0;   // when it came
 };
 struct HabScene {
     uint16_t hab, placed;
     uint8_t flag, origin, stage;
+    double at = 0;
 };
 
 struct State {
@@ -253,6 +257,33 @@ void batch_line() {
 }
 
 void want_bits(uint8_t* want, double* at, uint8_t* from, uint32_t id, uint8_t bits, uint8_t here, uint8_t origin);
+
+// The scenes that waited kSceneWait for a safe moment: let go, their entries the bits' (set at the next safe moment, or by the
+// game's own registration here).
+void expire_scenes(uint64_t root, double now) {
+    State& s = st();
+    std::erase_if(s.hab_in, [&](const HabScene& h) {
+        if (now - h.at < kSceneWait) return false;
+        journal::Rec(journal::Area::Discovery, "habitat scene")
+            .in("n%u hab=%u placed=%u stage=%u, waited %.0f s", h.origin, h.hab, h.placed, h.stage, now - h.at)
+            .refused("no safe moment came: the bits only");
+        if (!(hab_bits(root, h.hab) & kHabitatShown)) {
+            s.hab_want[h.hab] |= kHabitatFound | kHabitatShown;
+            s.hab_at[h.hab] = 0.0;
+            s.hab_origin[h.hab] = h.origin;
+        }
+        return true;
+    });
+    std::erase_if(s.dex_in, [&](const DexScene& d) {
+        if (now - d.at < kSceneWait) return false;
+        journal::Rec(journal::Area::Discovery, "dex scene")
+            .in("n%u creature=%u no=%u actor=0x%x, waited %.0f s", d.origin, d.creature, d.dex_no, d.actor, now - d.at)
+            .refused("no safe moment came: the bits only");
+        if (!(dex_bits(root, d.dex_no) & kDexMet))
+            want_bits(s.dex_want, s.dex_at, s.dex_origin, d.dex_no, kDexMet, dex_bits(root, d.dex_no), d.origin);
+        return true;
+    });
+}
 
 // One scene a safe moment (each is a queued event: the next waits for it to close in the game's own queue anyway).
 bool play_scene(::Ctx* c, uint64_t root) {
@@ -467,7 +498,7 @@ void on_dex_scene_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
             .out("data only here: the scene played on its finder");
         return;
     }
-    if (s.dex_in.size() < kSceneQueue) s.dex_in.push_back({actor, creature, no, origin});
+    if (s.dex_in.size() < kSceneQueue) s.dex_in.push_back({actor, creature, no, origin, qpc::seconds()});
     else refuse::say(kQueueFull, origin, "the dex scene of creature %u from node %u is not shown: %zu scenes wait already (the bits arrive by the lists)", creature, origin, s.dex_in.size());
 }
 
@@ -479,7 +510,7 @@ void on_habitat_scene_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     if (!r.ok() || !root || !shared_here() || hab < 1 || hab > kHabitatMax || placed > kPlacedMax || flag > 1) return;
     if (link::is_authority() || finder == link::self()) return;   // the authority plays none; the finder played its own
     if (hab_bits(root, hab) & kHabitatShown) return;   // its scene was shown here already (the game plays it only while bit 1 is clear)
-    const HabScene h{hab, placed, flag, finder, stage};
+    const HabScene h{hab, placed, flag, finder, stage, qpc::seconds()};
     journal::Rec rec(journal::Area::Discovery, "habitat scene");
     rec.in("n%u hab=%u placed=%u flag=%u stage=%u here-stage=%u here-row-hab=%u", finder, hab, placed, flag, stage,
            session::area_stage(), placed_habitat(root, placed));
@@ -512,7 +543,9 @@ void tick(::Ctx* c, bool in_game) {
     if (!c || !root || !shared_here()) return;
     read_creatures(c);
     send_scenes();
-    if (safe_now(in_game) && !play_scene(c, root)) apply_bits(c, root);
+    const bool safe = safe_now(in_game);
+    if (!safe) expire_scenes(root, qpc::seconds());   // a safe frame plays first: a scene that waited through a long load still plays
+    if (safe && !play_scene(c, root)) apply_bits(c, root);
     const double now = qpc::seconds();
     const bool all = s.send_all || now - s.all_at >= kAllEvery;
     if (!share(root, all) || !all) return;
