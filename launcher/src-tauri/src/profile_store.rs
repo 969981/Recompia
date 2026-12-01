@@ -2,10 +2,16 @@
 //! Where the profiles live on disk (#282, PROFILES-PLAN 3.1). profiles.rs holds the list logic (add, rename, remove, select); this file
 //! owns the layout, and everything else asks it for paths:
 //!
-//!   <game>/profiles.json                 { version: 2, active, order: [ids] }: the list, nothing about a player
+//!   <game>/profiles.json                 { version: 2, active, order: [ids], profiles: [...] }: the list
 //!   <game>/profiles/<id>/profile.json    { id, name, uid, nickname, net_uid, launcher: {...} }: one player
 //!   <game>/profiles/<id>/controls.ini    the player's controls, <game>/profiles/<id>/player.ini the player keys of pkp.ini (their
-//!                                        content belongs to the runtime; pkp.ini [play] names them, profiles::apply_active)
+//!                                        content belongs to the runtime and player_settings.rs; pkp.ini [play] names them,
+//!                                        profiles::apply_active; `rel` gives their names)
+//!
+//! profiles.json also keeps version 1's fields (`active` and `profiles`, each player's id, name, uid, nickname and Link Play uid),
+//! rewritten from the records at every save, so an older launcher still reads the list (it ignores `version` and `order`). The records
+//! are the truth for this one: it never reads `profiles` of a version 2 file. A list an older launcher wrote back has no `version` and is
+//! migrated again, its records' launcher values kept.
 //!
 //! `launcher` holds the player's own launcher.json values (config.rs PLAYER_FIELDS); absent (`None`): not taken over yet, which
 //! config.rs does at its next load (launcher.json's values, which every profile shared until then). Without profiles.json nothing here is read or written, and a folder is never removed with its
@@ -67,12 +73,14 @@ impl Store {
     }
 }
 
-/// profiles.json, version 2.
+/// profiles.json, version 2, with version 1's list beside it for an older launcher (never read here).
 #[derive(Serialize, Deserialize)]
 struct Index {
     version: u32,
     active: String,
     order: Vec<String>,
+    #[serde(default, skip_deserializing)]
+    profiles: Vec<Profile>,
 }
 
 /// profiles/<id>/profile.json.
@@ -114,7 +122,7 @@ fn record_path(dir: &Path, id: &str) -> PathBuf {
 
 /// An id that can be a folder name on every OS: letters, digits, `-` and `_`. profiles::add makes `p` and 8 hex digits; a hand-edited
 /// version 1 file may hold anything, and such an id gets a new one at migration.
-fn safe_id(id: &str) -> bool {
+pub fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
@@ -253,7 +261,8 @@ pub fn save(dir: &Path, s: &mut Store) -> Result<(), String> {
             write_json(&record_path(dir, &p.id), &record)?;
         }
     }
-    let index = Index { version: VERSION, active: s.active.clone(), order: s.profiles.iter().map(|p| p.id.clone()).collect() };
+    let order = s.profiles.iter().map(|p| p.id.clone()).collect();
+    let index = Index { version: VERSION, active: s.active.clone(), order, profiles: s.profiles.clone() };
     write_json(&dir.join(FILE), &index)
 }
 
@@ -306,6 +315,14 @@ pub fn set_launcher(dir: &Path, id: &str, launcher: Map<String, Value>) -> Resul
     }
     r.launcher = Some(launcher);
     write_json(&record_path(dir, id), &r)
+}
+
+/// The text profile `id`'s record would have with `launcher` as its launcher values (repair.rs resets them through its own backup),
+/// or None when the record does not read.
+pub fn record_text_with_launcher(dir: &Path, id: &str, launcher: Map<String, Value>) -> Option<String> {
+    let mut r = read_record(dir, id)?;
+    r.launcher = Some(launcher);
+    serde_json::to_string_pretty(&r).ok()
 }
 
 /// 32 hex digits from the OS random source (the relay's).
@@ -367,7 +384,8 @@ mod tests {
         assert_eq!(s.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Ash", "Misty", "Brock"], "the order is kept");
         let index: Value = serde_json::from_str(&fs::read_to_string(d.join(FILE)).unwrap()).unwrap();
         assert_eq!(index["version"], 2);
-        assert!(index.get("profiles").is_none(), "profiles.json keeps only the list");
+        assert_eq!(index["profiles"][1]["uid"], UID_A, "version 1's list stays in it for an older launcher");
+        assert_eq!(index["profiles"].as_array().unwrap().len(), 3);
         // the default keeps its Link Play identity: the runtime used coop-uid.txt for it
         assert_eq!(s.profiles[0].net_uid, COOP);
         assert_eq!(record(&d, DEFAULT_ID)["net_uid"], COOP);

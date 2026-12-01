@@ -72,11 +72,15 @@ fn identity_key(game_dir: &Path) -> String {
     crate::saveimport::account_key_of(pkp.get("account.uid").map(String::as_str).unwrap_or(""))
 }
 
-/// The mod's rule for the progress kept before 0.4.2, for the profile migration to run before the first start: when player `key`
-/// has no `earned.tsv`, the data folder has one and no player has a folder yet, the player's files move into `accounts/<key>/`.
-/// Ok(true) when they moved; Ok(false) when the rule says to leave them.
-#[allow(dead_code)] // until the profile migration (profiles.rs) calls it
-pub fn move_global_to_player(game_dir: &Path, key: &str) -> Result<bool, String> {
+/// Where a player's copy is put together before it becomes their folder (the same name in the mod), beside `accounts/`, so a copy cut
+/// off half way is never a player's folder.
+const ADOPT_DIR: &str = "accounts.adopt";
+
+/// The mod's rule for the progress kept before 0.4.2 (0.4.3 copies, as this does), for the profile migration to run before the first
+/// start: when player `key` has no `earned.tsv`, the data folder has one and no player has a folder yet, the player's files are copied
+/// into `accounts/<key>/`. The data folder keeps its own, so an older mod (0.4.1, one file for all) still shows them. The copy is made in
+/// `accounts.adopt/` and renamed into place whole. Ok(true) when copied; Ok(false) when the rule says to leave them.
+pub fn copy_global_to_player(game_dir: &Path, key: &str) -> Result<bool, String> {
     if key.is_empty() || !key.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("Not an account folder name: {key:?}"));
     }
@@ -84,13 +88,21 @@ pub fn move_global_to_player(game_dir: &Path, key: &str) -> Result<bool, String>
     if to.join("earned.tsv").exists() || !from.join("earned.tsv").is_file() || any_player_dir(game_dir) {
         return Ok(false);
     }
-    std::fs::create_dir_all(&to).map_err(|e| format!("Could not make {}: {e}", to.display()))?;
+    let part = from.join(ADOPT_DIR);
+    if part.exists() {
+        // an earlier copy cut off half way: only copies are in it
+        std::fs::remove_dir_all(&part).map_err(|e| format!("Could not clear {}: {e}", part.display()))?;
+    }
+    std::fs::create_dir_all(&part).map_err(|e| format!("Could not make {}: {e}", part.display()))?;
     for name in PLAYER_FILES {
         let file = from.join(name);
         if file.is_file() {
-            std::fs::rename(&file, to.join(name)).map_err(|e| format!("Could not move {} into {}: {e}", file.display(), to.display()))?;
+            std::fs::copy(&file, part.join(name)).map_err(|e| format!("Could not copy {} into {}: {e}", file.display(), part.display()))?;
         }
     }
+    let accounts = data_dir(game_dir).join("accounts");
+    std::fs::create_dir_all(&accounts).map_err(|e| format!("Could not make {}: {e}", accounts.display()))?;
+    std::fs::rename(&part, &to).map_err(|e| format!("Could not put {} in place: {e}", to.display()))?;
     Ok(true)
 }
 
@@ -392,22 +404,28 @@ mod tests {
     }
 
     #[test]
-    fn the_old_progress_moves_to_the_first_player_only() {
+    fn the_old_progress_is_copied_to_the_first_player_only() {
         let dir = temp_game("move");
         let (data, key) = (data_dir(&dir), "000000000000000170636552484e4341");
-        assert_eq!(move_global_to_player(&dir, key), Ok(false), "nothing to move");
+        assert_eq!(copy_global_to_player(&dir, key), Ok(false), "nothing to copy");
         for name in ["earned.tsv", "player.id", "list.tsv", "shared.tsv"] {
             std::fs::write(data.join(name), name).unwrap();
         }
-        assert!(move_global_to_player(&dir, "../x").is_err() && move_global_to_player(&dir, "").is_err());
-        assert_eq!(move_global_to_player(&dir, key), Ok(true));
+        // a copy cut off before: its leftovers are not a player's folder and are replaced
+        std::fs::create_dir_all(data.join(ADOPT_DIR)).unwrap();
+        std::fs::write(data.join(ADOPT_DIR).join("earned.tsv"), "half").unwrap();
+        assert!(copy_global_to_player(&dir, "../x").is_err() && copy_global_to_player(&dir, "").is_err());
+        assert_eq!(copy_global_to_player(&dir, key), Ok(true));
         let own = player_dir(&dir, key);
-        assert!(own.join("earned.tsv").is_file() && own.join("player.id").is_file() && !own.join("tracked.tsv").exists());
-        assert!(!data.join("earned.tsv").exists() && !data.join("player.id").exists());
-        assert!(data.join("list.tsv").is_file() && data.join("shared.tsv").is_file(), "the shared files stay");
+        assert_eq!(std::fs::read_to_string(own.join("earned.tsv")).unwrap(), "earned.tsv");
+        assert!(own.join("player.id").is_file() && !own.join("tracked.tsv").exists());
+        assert!(!data.join(ADOPT_DIR).exists());
+        assert_eq!(std::fs::read_to_string(data.join("earned.tsv")).unwrap(), "earned.tsv", "copy, never move: an older mod reads it");
+        assert!(data.join("player.id").is_file() && data.join("list.tsv").is_file() && data.join("shared.tsv").is_file());
         std::fs::write(data.join("earned.tsv"), "again").unwrap();
-        assert_eq!(move_global_to_player(&dir, "0011"), Ok(false), "a player has a folder: the old file stays");
-        assert_eq!(move_global_to_player(&dir, key), Ok(false), "the player has their own: nothing moves");
+        assert_eq!(copy_global_to_player(&dir, "0011"), Ok(false), "a player has a folder: nobody else gets a copy");
+        assert_eq!(copy_global_to_player(&dir, key), Ok(false), "the player has their own: nothing changes");
+        assert_eq!(std::fs::read_to_string(own.join("earned.tsv")).unwrap(), "earned.tsv");
         assert!(data.join("earned.tsv").is_file() && !player_dir(&dir, "0011").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

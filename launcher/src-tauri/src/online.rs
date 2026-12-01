@@ -40,8 +40,8 @@ const POLL: Duration = Duration::from_secs(5);
 /// How long `finish` waits for the leave before it lets go.
 const LEAVE_WAIT: Duration = Duration::from_secs(3);
 
-/// True when `[pkp] online_presence` in this game folder's pkp.ini (or the active player's player.ini over it) is on. Missing or
-/// anything else: off.
+/// True when `[pkp] online_presence` is on as the game reads it (pkp.ini, or the active player's player.ini once pkp.ini names one).
+/// Missing or anything else: off.
 pub fn switched_on(game_dir: &Path) -> bool {
     let v = crate::settings::read_pkp(game_dir).remove(&format!("pkp.{KEY}")).unwrap_or_default();
     matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")

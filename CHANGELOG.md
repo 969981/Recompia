@@ -6,7 +6,7 @@
 
 ### Added
 - Each profile now has its own Cloud Islands account: a new profile signs in on its own, and the sign-in you had stays with your first profile.
-- Each player can keep their own controls (keys, mouse, controller feel, button icons, language) and their own gameplay, camera and online switches, while display, graphics and sound stay the same for everyone on the PC. A new player starts with every gameplay extra at its default
+- Each player can keep their own controls (keys, mouse, controller feel, button icons, language) and their own gameplay, camera and online switches, while display, graphics and sound stay the same for everyone on the PC. Your existing profiles keep your current settings, and a new player starts with every gameplay extra at its default
 - The frame rate counter's Full detail shows the screen's current refresh rate, whether vsync is on and, on Android 16 phones with adaptive refresh, ARR; its memory line also shows how much of the game's memory sits in swap (the compressed RAM phones call RAM Plus or memory extension), which the number before it leaves out
 - Added display, graphics, audio, controls and gameplay settings to the release's recomplauncher.json, so installs kept by RecompLauncher can change them there too (the same keys as the launcher's and the game's own Settings)
 - Added `--profile <name>` to `--play`, so a shortcut can start one profile's save directly (`--play --profile Jake`, one shortcut per player); the name works in any case
@@ -14,7 +14,7 @@
 - Added one Steam shortcut per profile: with two or more profiles, **Add to Steam** also adds "Recompia Launcher (Jake)" and so on, which open the launcher with that profile selected (`--profile` without `--play`); press **Update** there after adding, renaming or removing a profile
 
 ### Changed
-- Community Achievements are now each player's own: every profile earns and shows its own achievements, and the first player to start after the update keeps the progress so far
+- Community Achievements are now each player's own: every profile earns and shows its own achievements, and your first profile keeps the progress so far
 - Once you have profiles, each profile keeps its own online name, Discord status, chosen theme pack, Cloud Islands on or off, sign-in choice and achievements sharing lock; your existing profiles keep your current ones, and a new profile starts from the defaults with the current profile's theme pack
 - Each profile now has its own folder in the game folder (`profiles`), kept by updates and Repair; removing a profile still keeps its folder and its save
 - Switching profiles now waits while the shader files are repacked or DLSS is downloaded

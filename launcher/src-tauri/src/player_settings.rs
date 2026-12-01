@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The active player's own settings files, and which file each key lives in.
 //!
-//! pkp.ini names them for the active player (the profiles code writes the two keys; without them everything stays in the shared files):
+//! pkp.ini names them for the active player (profiles::apply_active writes the two keys; without them everything stays in the shared
+//! files). Where they are is profile_store.rs's:
 //!   `[play] player_controls = profiles/<id>/controls.ini`   the player's part of controls.ini (runtime play_config_io.cpp)
 //!   `[play] player_ini = profiles/<id>/player.ini`          the player's [pkp] keys, layered over pkp.ini (runtime config_load_layer)
 //! Paths are relative to the game folder. Which keys are the player's comes from the runtime's generated schemas (`scope` per key,
 //! `section_scopes` for the sections without key rows: runtime/scripts/gen_settings_doc.ps1), so the launcher routes a key exactly as
 //! the game does:
 //!   controls.ini   a key's scope, else its section's; `player` keys go to the player's file, `file` ([meta]) is in both, the rest shared
-//!   pkp.ini        `[pkp]` keys with scope `player` go to player.ini; every other key and section stays in pkp.ini. The game reads
-//!                  every key of player.ini over pkp.ini, so a reading here does the same.
-//! A player's controls file that is not there yet is made from the shared file's player sections, as the game makes it at its start.
+//!   pkp.ini        `[pkp]` keys with scope `player` go to player.ini; every other key and section stays in pkp.ini.
+//! Copy, never move: an older release reads the shared files only, so they keep every value they had. Once a player's file is named,
+//! the player's keys are read from it alone (the game's rule: game::Info::player_key, and the controls file over the shared one) and
+//! written only there; the shared files' copies of them stay as they were and are used only to make a file that is not there yet (a
+//! controls file from the shared file's player sections, as the game makes it at its start; player.ini by `migrate_first_player`).
+
+use crate::profile_store::{self as store, CONTROLS, PLAYER_INI};
 
 use crate::ini::Ini;
 use crate::settings::{write_atomic, CONTROLS_INI, PKP_INI};
@@ -100,12 +105,11 @@ pub fn controls_shared_part(ini: &Ini) -> Ini {
     ini.filtered(|s, k| s.is_empty() || controls_scope(s, k) != Scope::Player)
 }
 
-#[allow(dead_code)] // the profiles code calls it (profile switch and add); until then the tests do
 fn pkp_player_part(ini: &Ini) -> Ini {
     ini.filtered(|s, k| k.is_some_and(|k| pkp_scope(s, k) == Scope::Player))
 }
 
-#[allow(dead_code)] // the profiles code calls it (profile switch and add); until then the tests do
+/// pkp.ini without the player's keys: what the game reads from it while a player's file is named.
 fn pkp_shared_part(ini: &Ini) -> Ini {
     ini.filtered(|s, k| k.map_or(true, |k| pkp_scope(s, k) != Scope::Player))
 }
@@ -117,16 +121,6 @@ fn pkp_shared_part(ini: &Ini) -> Ini {
 pub struct Files {
     pub controls: Option<PathBuf>,
     pub ini: Option<PathBuf>,
-}
-
-/// A player's two files, relative to the game folder (the values pkp.ini names them by).
-#[allow(dead_code)] // the profiles code calls it (profile switch and add); until then the tests do
-pub fn controls_rel(id: &str) -> String {
-    format!("profiles/{id}/{CONTROLS_INI}")
-}
-#[allow(dead_code)] // the profiles code calls it (profile switch and add); until then the tests do
-pub fn ini_rel(id: &str) -> String {
-    format!("profiles/{id}/player.ini")
 }
 
 fn read(path: &Path) -> Option<Ini> {
@@ -157,11 +151,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// pkp.ini with the player's file over it: every key of player.ini wins, as in the game (env aside).
+/// pkp.ini as the game reads it (env aside). With a player's file named: pkp.ini without the player's keys, and the player's file over
+/// it (a player key it lacks reads its default, as in the game, whatever pkp.ini still holds of it). Without one: pkp.ini as it is.
 pub fn effective_pkp(dir: &Path) -> Option<Ini> {
     let shared = read(&dir.join(PKP_INI));
-    let layer = files(dir).ini.and_then(|p| read(&p));
-    match (shared, layer) {
+    let Some(layer_path) = files(dir).ini else { return shared };
+    let shared = shared.map(|s| pkp_shared_part(&s));
+    match (shared, read(&layer_path)) {
         (Some(s), Some(l)) => Some(s.joined(&l)),
         (s, l) => s.or(l),
     }
@@ -216,67 +212,46 @@ fn write_new(path: &Path, ini: &Ini) -> Result<(), String> {
 
 // ---- for the profiles code ----------------------------------------------------------------------------------------------------------
 
+/// Whether player `id` has its player.ini: a player who has one is past `seed_new_player` or `migrate_first_player`.
+pub fn has_player_ini(game_dir: &Path, id: &str) -> bool {
+    game_dir.join(store::rel(id, PLAYER_INI)).exists()
+}
+
 /// A new player `to_id` starts with the controls of player `from_id` (bindings, mouse, pad, prompts, timing, tweaks; from the shared
-/// controls.ini while `from_id` has no file of its own) and no player.ini at all, so every [pkp] key, every extra included, reads its
-/// default. A `to_id` that already has a controls file keeps it. Nothing to copy (no controls.ini yet): the game makes the file at its
-/// first start.
-#[allow(dead_code)] // the profiles code calls it (profile switch and add); until then the tests do
+/// controls.ini while `from_id` has no file of its own) and an empty player.ini, so every [pkp] key, every extra included, reads its
+/// default (the game reads none of them from pkp.ini once player.ini is named). A file `to_id` already has is kept. No controls.ini
+/// yet: the game makes the controls file at its first start.
 pub fn seed_new_player(game_dir: &Path, from_id: &str, to_id: &str) -> Result<(), String> {
-    let dest = game_dir.join(controls_rel(to_id));
+    let ini = game_dir.join(store::rel(to_id, PLAYER_INI));
+    if !ini.exists() {
+        write_new(&ini, &Ini::empty())?;
+    }
+    let dest = game_dir.join(store::rel(to_id, CONTROLS));
     if dest.exists() {
         return Ok(());
     }
-    let source = read(&game_dir.join(controls_rel(from_id))).or_else(|| read(&game_dir.join(CONTROLS_INI)));
+    let source = read(&game_dir.join(store::rel(from_id, CONTROLS))).or_else(|| read(&game_dir.join(CONTROLS_INI)));
     match source {
         Some(src) => write_new(&dest, &controls_player_part(&src)),
         None => Ok(()),
     }
 }
 
-/// The first player `id` takes the player keys that are still in the shared files: the player's [pkp] keys of pkp.ini go to its
-/// player.ini (a key it already has keeps its value), the player's sections of controls.ini to its controls file (unless it has one).
-/// Only after those files are written are the keys taken out of pkp.ini and controls.ini, so a key left in the shared file cannot
-/// become every other player's default (an extra switched off included). Safe to run again: the second run moves nothing.
-#[allow(dead_code)] // the profiles code calls it (profile switch and add); until then the tests do
+/// A player who played before the files were split (the first profile, and every profile of a version 1 list: they all shared the
+/// shared files) gets copies of the player keys the shared files hold: pkp.ini's player [pkp] keys become its player.ini (empty when
+/// there are none), controls.ini's player sections its controls file. Copies only: pkp.ini and controls.ini are not changed, so an older
+/// release still reads every value there. A file the player already has is kept as it is, so running it again changes nothing. Done
+/// before pkp.ini names the files (profiles::apply_active), so the game never reads the player's keys from a file that misses them.
 pub fn migrate_first_player(game_dir: &Path, id: &str) -> Result<(), String> {
-    let pkp_path = game_dir.join(PKP_INI);
-    let controls_path = game_dir.join(CONTROLS_INI);
-    let pkp = read(&pkp_path);
-    let controls = read(&controls_path);
-
-    // 1. the player's files
-    if let Some(pkp) = &pkp {
-        let moving = pkp_player_part(pkp);
-        if !moving.is_empty() {
-            let path = game_dir.join(ini_rel(id));
-            let mut layer = read(&path).unwrap_or_else(Ini::empty);
-            for (sk, v) in moving.all() {
-                let (s, k) = sk.split_once('.').unwrap_or(("", &sk));
-                if layer.get(s, k).is_none() {
-                    layer.set(s, k, &v);
-                }
-            }
-            write_new(&path, &layer)?;
-        }
+    let ini = game_dir.join(store::rel(id, PLAYER_INI));
+    if !ini.exists() {
+        let copied = read(&game_dir.join(PKP_INI)).map(|pkp| pkp_player_part(&pkp)).unwrap_or_else(Ini::empty);
+        write_new(&ini, &copied)?;
     }
-    let player_controls = game_dir.join(controls_rel(id));
-    if let Some(controls) = &controls {
-        if !player_controls.exists() {
-            write_new(&player_controls, &controls_player_part(controls))?;
-        }
-    }
-
-    // 2. out of the shared files, only now
-    if let Some(pkp) = &pkp {
-        let rest = pkp_shared_part(pkp);
-        if rest.to_text() != pkp.to_text() {
-            write_atomic(&pkp_path, &rest.to_text())?;
-        }
-    }
-    if let Some(controls) = &controls {
-        let rest = controls_shared_part(controls);
-        if player_controls.exists() && rest.to_text() != controls.to_text() {
-            write_atomic(&controls_path, &rest.to_text())?;
+    let controls = game_dir.join(store::rel(id, CONTROLS));
+    if !controls.exists() {
+        if let Some(shared) = read(&game_dir.join(CONTROLS_INI)) {
+            write_new(&controls, &controls_player_part(&shared))?;
         }
     }
     Ok(())
@@ -339,29 +314,42 @@ mod tests {
         d
     }
 
+    // (CONTROLS is the test's controls.ini text here)
+    fn ini_of(d: &Path, id: &str) -> PathBuf {
+        d.join(store::rel(id, store::PLAYER_INI))
+    }
+    fn controls_of(d: &Path, id: &str) -> PathBuf {
+        d.join(store::rel(id, store::CONTROLS))
+    }
+
     #[test]
-    fn the_first_player_takes_the_player_keys_out_of_the_shared_files() {
+    fn the_first_player_gets_copies_and_the_shared_files_stay_as_they_were() {
         let d = game("migrate");
+        let (pkp_before, controls_before) = (fs::read(d.join(PKP_INI)).unwrap(), fs::read(d.join(CONTROLS_INI)).unwrap());
         migrate_first_player(&d, "p1").unwrap();
-        let layer = read(&d.join(ini_rel("p1"))).unwrap();
-        assert_eq!(layer.get("pkp", "camera_aim").as_deref(), Some("0"), "the player's own choice moves with them");
+        let layer = read(&ini_of(&d, "p1")).unwrap();
+        assert_eq!(layer.get("pkp", "camera_aim").as_deref(), Some("0"), "the player's own choice goes with them");
         assert_eq!(layer.get("pkp", "online_presence").as_deref(), Some("1"));
         assert_eq!(layer.get("pkp", "render_override"), None);
-        let pkp = read(&d.join(PKP_INI)).unwrap();
-        assert_eq!(pkp.get("pkp", "camera_aim"), None, "else it would be every new player's default");
-        assert_eq!(pkp.get("pkp", "render_override").as_deref(), Some("0"));
-        assert_eq!(pkp.get("fs", "exefs").as_deref(), Some("exefs"));
-        let mine = read(&d.join(controls_rel("p1"))).unwrap();
+        assert_eq!(fs::read(d.join(PKP_INI)).unwrap(), pkp_before, "copy, never move: an older release reads pkp.ini");
+        let mine = read(&controls_of(&d, "p1")).unwrap();
         assert_eq!(mine.get("mouse", "yaw").as_deref(), Some("0.001"));
         assert_eq!(mine.get("meta", "defaults_rev").as_deref(), Some("7"));
-        let shared = read(&d.join(CONTROLS_INI)).unwrap();
-        assert_eq!(shared.get("mouse", "yaw"), None);
-        assert_eq!(shared.get("pad", "controller").as_deref(), Some("2"));
-        // a second run moves nothing and keeps the player's files
-        let before = (fs::read_to_string(d.join(ini_rel("p1"))).unwrap(), fs::read_to_string(d.join(controls_rel("p1"))).unwrap());
+        assert_eq!(fs::read(d.join(CONTROLS_INI)).unwrap(), controls_before, "controls.ini keeps its player sections");
+        // a second run changes nothing, also after the player changed a value
+        fs::write(ini_of(&d, "p1"), "[pkp]\ncamera_aim = 1\n").unwrap();
+        let before = (fs::read(ini_of(&d, "p1")).unwrap(), fs::read(controls_of(&d, "p1")).unwrap());
         migrate_first_player(&d, "p1").unwrap();
-        assert_eq!(before, (fs::read_to_string(d.join(ini_rel("p1"))).unwrap(), fs::read_to_string(d.join(controls_rel("p1"))).unwrap()));
+        assert_eq!(before, (fs::read(ini_of(&d, "p1")).unwrap(), fs::read(controls_of(&d, "p1")).unwrap()));
+        assert_eq!(fs::read(d.join(PKP_INI)).unwrap(), pkp_before);
+        // no player key in pkp.ini: an empty player.ini all the same, so the game can be pointed at it
+        let e = temp("migrate-none");
+        fs::write(e.join(PKP_INI), "[fs]\nexefs = exefs\n").unwrap();
+        migrate_first_player(&e, "p1").unwrap();
+        assert_eq!(fs::read_to_string(ini_of(&e, "p1")).unwrap().trim(), "");
+        assert!(!controls_of(&e, "p1").exists(), "no controls.ini yet: the game makes the player's file at its start");
         let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&e);
     }
 
     #[test]
@@ -369,19 +357,20 @@ mod tests {
         let d = game("seed");
         migrate_first_player(&d, "p1").unwrap();
         seed_new_player(&d, "p1", "p2").unwrap();
-        let theirs = read(&d.join(controls_rel("p2"))).unwrap();
+        let theirs = read(&controls_of(&d, "p2")).unwrap();
         assert_eq!(theirs.get("mouse", "yaw").as_deref(), Some("0.001"));
         assert_eq!(theirs.get("bindings.play", "Mouse1").as_deref(), Some("btn_zr"));
         assert_eq!(theirs.get("display", "vsync"), None);
-        assert!(!d.join(ini_rel("p2")).exists(), "no [pkp] key: every extra reads its ON default");
+        assert_eq!(fs::read_to_string(ini_of(&d, "p2")).unwrap().trim(), "", "no [pkp] key: every extra reads its ON default");
+        assert!(has_player_ini(&d, "p2"));
         // a player who has controls keeps them
-        fs::write(d.join(controls_rel("p2")), "[mouse]\nyaw = 0.5\n").unwrap();
+        fs::write(controls_of(&d, "p2"), "[mouse]\nyaw = 0.5\n").unwrap();
         seed_new_player(&d, "p1", "p2").unwrap();
-        assert_eq!(read(&d.join(controls_rel("p2"))).unwrap().get("mouse", "yaw").as_deref(), Some("0.5"));
+        assert_eq!(read(&controls_of(&d, "p2")).unwrap().get("mouse", "yaw").as_deref(), Some("0.5"));
         // before any migration a new player copies the shared file's player part
         let e = game("seed-shared");
         seed_new_player(&e, "p1", "p3").unwrap();
-        assert_eq!(read(&e.join(controls_rel("p3"))).unwrap().get("tweaks", "language").as_deref(), Some("French"));
+        assert_eq!(read(&controls_of(&e, "p3")).unwrap().get("tweaks", "language").as_deref(), Some("French"));
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&e);
     }
@@ -390,12 +379,18 @@ mod tests {
     fn readings_layer_the_player_over_the_shared_files() {
         let d = game("read");
         migrate_first_player(&d, "p1").unwrap();
-        fs::write(d.join(ini_rel("p1")), "[pkp]\ncamera_aim = 1\n").unwrap();
+        fs::write(ini_of(&d, "p1"), "[pkp]\ncamera_aim = 1\n").unwrap();
         let pkp = effective_pkp(&d).unwrap();
         assert_eq!(pkp.get("pkp", "camera_aim").as_deref(), Some("1"));
+        assert_eq!(pkp.get("pkp", "online_presence"), None, "a player key the player's file lacks reads its default, not pkp.ini's copy");
         assert_eq!(pkp.get("pkp", "render_override").as_deref(), Some("0"));
+        assert_eq!(pkp.get("fs", "exefs").as_deref(), Some("exefs"));
+        // the player's file not there (yet): still none of pkp.ini's player keys
+        fs::remove_file(ini_of(&d, "p1")).unwrap();
+        assert_eq!(effective_pkp(&d).unwrap().get("pkp", "camera_aim"), None);
+        fs::write(controls_of(&d, "p1"), "[mouse]\nyaw = 0.5\n").unwrap();
         let controls = effective_controls(&d).unwrap();
-        assert_eq!(controls.get("mouse", "yaw").as_deref(), Some("0.001"));
+        assert_eq!(controls.get("mouse", "yaw").as_deref(), Some("0.5"), "the player's sections come from the player's file alone");
         assert_eq!(controls.get("pad", "controller").as_deref(), Some("2"));
         assert_eq!(controls.get("display", "vsync").as_deref(), Some("1"));
         // no pointers: the shared files as they are

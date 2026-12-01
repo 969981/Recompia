@@ -14,6 +14,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::ini::Ini;
+use crate::player_settings;
 use crate::profile_store::{self as store, save, MAX_NAME};
 use crate::settings::{write_atomic, PKP_INI};
 
@@ -62,15 +63,20 @@ pub fn is_id(s: &str) -> bool {
     s == DEFAULT_ID || s.strip_prefix('p').is_some_and(|h| h.len() == 8 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+/// A new profile. The player who is active now keeps what they have (`take_over_shared`: on the first add, the first profile gets
+/// its copies of today's settings and achievements), and the new one starts with that player's controls and every other player
+/// setting at its default (player_settings::seed_new_player), its files written before it is in the list.
 pub fn add(dir: &Path, name: &str) -> Result<Store, String> {
     let name = clean_name(name)?;
     let mut s = load(dir);
     if taken(&s, &name, None) {
         return Err(format!("There is already a profile called {}.", name));
     }
+    take_over_shared(dir, &s)?;
     let uids: Vec<&str> = s.profiles.iter().flat_map(|p| [p.uid.as_str(), p.net_uid.as_str()]).collect();
     let (uid, net_uid) = (new_uid(&uids)?, new_uid(&uids)?);
     let id = format!("p{}", &uid[..8]);
+    player_settings::seed_new_player(dir, &s.active_profile().id, &id)?;
     s.profiles.push(Profile { id, name: name.clone(), uid, nickname: nickname_of(&name), net_uid });
     save(dir, &mut s)?;
     Ok(s)
@@ -162,6 +168,29 @@ pub fn select_named(dir: &Path, wanted: &str) -> Result<Profile, String> {
     Ok(p)
 }
 
+/// Before pkp.ini names a player's files, the player has them, so the game never reads that player's keys from files that miss them.
+/// A player without a player.ini played before the files were split (the first profile when profiles come into being, every profile
+/// of a version 1 list, one an older launcher added: they all shared the shared files): it gets copies of the shared files' player
+/// keys (player_settings::migrate_first_player; the shared files are not changed). A player added here has its own files already
+/// (`add`). The first profile also gets a copy of the achievements so far, under the account the runtime plays for it
+/// (achievements::copy_global_to_player, the mod's own rule: once any player has a folder, nothing is copied). Safe to run again.
+fn take_over_shared(dir: &Path, s: &Store) -> Result<(), String> {
+    // (an id that cannot be a folder name is only there while a version 1 list could not be migrated: no files for it then)
+    for p in s.profiles.iter().filter(|p| store::safe_id(&p.id) && !player_settings::has_player_ini(dir, &p.id)) {
+        player_settings::migrate_first_player(dir, &p.id)?;
+        eprintln!("profiles: profile {} got copies of the shared settings files' player keys.", p.id);
+    }
+    if let Some(first) = s.get(DEFAULT_ID) {
+        // not a reason to stop: the mod copies them itself at its first start, for whoever plays then
+        match crate::achievements::copy_global_to_player(dir, &crate::saveimport::account_key_of(&first.uid)) {
+            Ok(true) => eprintln!("profiles: the achievements so far were copied to the first profile."),
+            Ok(false) => {}
+            Err(e) => eprintln!("profiles: the achievements so far were not copied to the first profile: {e}"),
+        }
+    }
+    Ok(())
+}
+
 /// pkp.ini [play] keys that name the active player's files, relative to the game folder (profile_store.rs). Only the names are
 /// written here: what is in the files is the runtime's (PROFILES-PLAN 3.2, 3.3).
 const POINTERS: [(&str, &str); 2] = [("player_controls", store::CONTROLS), ("player_ini", store::PLAYER_INI)];
@@ -185,6 +214,7 @@ pub fn apply_active(dir: &Path) -> Result<(), String> {
         return Ok(());
     }
     let s = load(dir);
+    take_over_shared(dir, &s)?;
     let p = s.active_profile().clone();
     let mut ini = load_ini(dir);
     let mut changed = !path.exists();
