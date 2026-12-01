@@ -17,8 +17,8 @@
 // Whoever moves a quest on moves it on for everyone: every process shares its quests' states (the low byte of each quest word, save
 // root + layout::quest_word(id); the DLC ids 801..1000 have their own run, as the game keeps them), all of them when it joins a
 // session (the authority also at a member's pull), then every state that rose since the last look.
-// A member does not step the story (slice 5): its pump, content matcher and stage-start contents arm are held
-// (pkp_coop_memberhold.cpp), and its quests move to the received states through pkp_coop_story_steps.cpp (target(): the effects a
+// A member does not step its quests (slice 5): its pump and flagged walk are held (pkp_coop_memberhold.cpp; its content records
+// run under the record claims since R14, pkp_coop_claims.h), and its quests move to the received states through pkp_coop_story_steps.cpp (target(): the effects a
 // member needs, then the state, written here by write_state). The catch-up below is the authority's.
 // An authority behind a received state catches up through its own pump: it sets the quest's flag in its own state, the pump makes the
 // step (state write, effects), and the next frame sets it again until the state is reached. So a step only one player could make (a

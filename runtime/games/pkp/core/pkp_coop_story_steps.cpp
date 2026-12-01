@@ -2,7 +2,8 @@
 // Game layer: seamless co-op, a member's quest steps (pkp_coop_internal.h). RE: modding-docs coop-v2/sync-overhaul (PLAN.md section 6
 // slice 5, RE-Q9-Q10-pump.md sections 2, 3, 5 and 6, IMPL-5-members.md).
 //
-// A member does not step its quests (pkp_coop_memberhold.cpp: its pump and its flagged walk are held). Its quests move to the states the authority shares (story::target: the StoryStates and StoryDigest messages,
+// A member does not step its quests (pkp_coop_memberhold.cpp: its pump and its flagged walk are held). Its quests move to the
+// states the authority shares (story::target: the StoryStates and StoryDigest messages,
 // pkp_coop_story.cpp), here, on the game thread outside the trip window, when the pump itself could run (story::pump_open: the
 // story bit, 0x538750() clear, the link wait, 0x1186ec(0) not busy). What a pump step writes, and who carries it on a member now
 // (RE-Q9-Q10 section 2 and 3):

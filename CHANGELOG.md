@@ -26,6 +26,7 @@
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
 - Fixed RecompLauncher opening an old Recompia launcher that an earlier update left in the game folder, so the launcher stayed on one version (and said it was the latest) while the game itself updated: the PokopiaRecomp download now starts its own launcher first, for Play and for Easy Setup
+- Fixed co-op story events a teammate starts (talking to a creature, a scene's end, entering an area, standing at a place) running on the host's game instead: each player's own story events now run on their own game, once for the group, and their scenes play on their own screen
 ### Linux & Steam Deck
 - Fixed the native Linux build closing at once, before the window opens, when the path to the game files has a non-ASCII character (such as `Pokémon Pokopia` on an SD card). Saves in such a folder work too
 - NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only

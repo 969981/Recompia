@@ -21,7 +21,8 @@
 // nothing else in the caller.
 //
 // On a member in the session every set is skipped: its quests move only to the authority's states (pkp_coop_story_steps.cpp), and
-// its pump is held as well (pkp_coop_memberhold.cpp), so a flag its save still holds steps nothing. This gate stays: it is what
+// its pump is held as well (pkp_coop_memberhold.cpp), so a flag its save still holds steps nothing. Its own records run (the
+// record claims), and their quest flag sets come here as asks. This gate stays: it is what
 // turns the member's own player's steps into asks, and the ask path walks the member's lists C and B (RE-Q9-Q10-pump.md section 4).
 // A set that stands for the member's own player is asked of the authority instead (an intent, pkp_coop_intents.cpp: the quest and
 // the member's state of it):

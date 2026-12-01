@@ -8,7 +8,8 @@
 //   pkp_coop_wire.h       the messages: type ids and payload layouts
 //   pkp_coop_story.cpp    the shared story: full permissions on every process, quest states shared
 //   pkp_coop_story_steps.cpp a member's quest steps: the authority's shared states taken, with the effects a member needs
-//   pkp_coop_memberhold.cpp what a member's game does not run of the story: its quest pump and flagged walk, content matcher, contents arm
+//   pkp_coop_memberhold.cpp what a member's game does not run of the story: its quest pump and flagged walk
+//   pkp_coop_claims.cpp   the record claims: each content record runs on one process, a member's own records on that member
 //   pkp_coop_quests.cpp   the quest authority: in a session only the authority moves quests on; a member asks it for its player's steps
 //   pkp_coop_talk.cpp     the talk lock: one player at a time talks to a character
 //   pkp_coop_gimmicks.cpp a gimmick a member was using when it left: freed, so the others can use it again

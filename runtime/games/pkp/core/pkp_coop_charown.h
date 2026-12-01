@@ -9,8 +9,7 @@
 // Here every member's event setup takes the host's branch (the role rows of 0x476100, pkp_coop_role_table.inc), with no ask, and:
 //   - member, at the setup's "every character ready" test: ready = every character of the event is in this world and none is held by
 //     another player in our claims: a talk lock (pkp_coop_talk.cpp, lease kind talk) or a running event of another process
-//     (SceneHolds, pkp_coop_scenes.cpp, which carries the characters of a routed scene too: the route lease names a scene, not its
-//     characters). A character with no lock key (no data id, census C-65) is answered from the game's own byte. The game's own answer
+//     (SceneHolds, pkp_coop_scenes.cpp). A character with no lock key (no data id, census C-65) is answered from the game's own byte. The game's own answer
 //     is logged when it differs.
 //   - authority: a member's claim on a character (its talk grant, a character of its running event) writes the game's byte with the
 //     member's index through the actor's own setter, which broadcasts it: the member's mirror then reads "mine", the host's IsMine is
