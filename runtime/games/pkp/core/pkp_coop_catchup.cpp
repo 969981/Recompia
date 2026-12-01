@@ -42,6 +42,11 @@
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 
+// Ends (census A-065, A-066): a name prompt the player cancels is asked again up to kCancelMax times, then given up (refuse
+// "catchup.name_given_up") until the next name entry asks again; a prompt that cannot open for kPromptLog gets one line saying why.
+// Received gives that wait kGivesLog for this player's actor get one line; they are kept (a give is the player's), and a session
+// that ends with some still waiting says how many.
+
 namespace nxrt::games::pkp::coop::catchup {
 
 namespace {
@@ -62,6 +67,10 @@ constexpr size_t kTextArgs = 0x28, kArgSize = 0x88, kArgCount = 6;
 constexpr uint64_t kAutosaveStep = 0x3bb5e0, kAutosaveDelay = 0x3bb5e4, kAutosaveFlags = 0x3bb5e8;   // game state +
 constexpr float kAutosaveSoon = 570.0f;
 constexpr double kWatchName = 600.0;   // how long after command 0x44 this player's name slot is watched
+constexpr uint8_t kCancelMax = 5;      // name prompts cancelled before it is given up
+constexpr double kPromptLog = 60.0;    // a wanted prompt that cannot open this long gets a line
+constexpr double kGivesLog = 120.0;    // received gives waiting this long for the player get a line
+constexpr refuse::Reason kNameGivenUp{"catchup.name_given_up", journal::Area::Session, 0.0};
 
 // The items
 constexpr uint64_t kGiveItems = 0x12c734;
@@ -80,6 +89,12 @@ struct State {
     uint8_t name_before[kNameSlotSize] = {};
     // the other members
     Prompt prompt = Prompt::None;
+    uint8_t cancels = 0;               // this prompt's cancels
+    double wanted_at = 0;              // the prompt is wanted and has not opened since then (0: not)
+    bool wanted_told = false;
+    double gives_at = 0;               // gives wait for this player's actor since then (0: none waits)
+    bool gives_told = false;
+    bool was_in = false;               // in a session at the last tick
     std::deque<std::pair<uint16_t, uint32_t>> gives;   // item, count; one give split over several messages is merged again
     alignas(16) uint8_t name[0x40] = {};
     alignas(16) uint8_t opts[0x20] = {};
@@ -156,10 +171,19 @@ void tick_prompt(::Ctx* c, bool in_game) {
     State& s = st();
     if (s.prompt == Prompt::Wanted) {
         const uint64_t me = local_player();
-        if (!in_game || !me || (guest::call_n<0>(c, base() + kKeyboardBusy, {}) & 1)) return;
-        if (open_prompt(c, me)) {
+        const double now = qpc::seconds();
+        if (s.wanted_at == 0) s.wanted_at = now;
+        const char* why = !in_game ? "not in the game" : !me ? "no player actor" : nullptr;
+        if (!why && (guest::call_n<0>(c, base() + kKeyboardBusy, {}) & 1)) why = "the keyboard is busy";
+        if (!why && !open_prompt(c, me)) why = "the prompt did not open";
+        if (!why) {
             s.prompt = Prompt::Open;
+            s.wanted_at = 0;
+            s.wanted_told = false;
             NXLOG_I(kTag, "Co-op catch-up: asking this player's name");
+        } else if (!s.wanted_told && now - s.wanted_at >= kPromptLog) {
+            s.wanted_told = true;
+            NXLOG_W(kTag, "Co-op catch-up: the name prompt is wanted but has not opened for %.0f s: %s", now - s.wanted_at, why);
         }
         return;
     }
@@ -170,8 +194,13 @@ void tick_prompt(::Ctx* c, bool in_game) {
     if (ok) {
         write_name(c);
         s.prompt = Prompt::None;
+        s.cancels = 0;
+    } else if (++s.cancels >= kCancelMax) {
+        s.prompt = Prompt::None;
+        refuse::say(kNameGivenUp, -1, "name prompt given up: cancelled %u times; asked again at the next name entry", s.cancels);
     } else {
         s.prompt = Prompt::Wanted;   // the name is needed: asked again
+        NXLOG_I(kTag, "Co-op catch-up: the name prompt was cancelled; asked again (%u/%u)", s.cancels + 1, kCancelMax);
     }
 }
 
@@ -192,7 +221,27 @@ void tick_watch() {
 
 void tick_gives(::Ctx* c) {
     State& s = st();
-    if (s.gives.empty() || !local_player()) return;
+    const bool in = link::in_session();
+    if (s.was_in && !in && !s.gives.empty())
+        NXLOG_W(kTag, "Co-op catch-up: the session ended with %zu received gives waiting for this player; kept", s.gives.size());
+    s.was_in = in;
+    if (s.gives.empty()) {
+        s.gives_at = 0;
+        s.gives_told = false;
+        return;
+    }
+    const double now = qpc::seconds();
+    if (s.gives_at == 0) s.gives_at = now;
+    if (!local_player()) {
+        if (!s.gives_told && now - s.gives_at >= kGivesLog) {
+            s.gives_told = true;
+            NXLOG_W(kTag, "Co-op catch-up: %zu received gives wait %.0f s for this player's actor; kept", s.gives.size(), now - s.gives_at);
+        }
+        return;
+    }
+    if (s.gives_told) NXLOG_I(kTag, "Co-op catch-up: %zu received gives given after %.0f s", s.gives.size(), now - s.gives_at);
+    s.gives_at = 0;
+    s.gives_told = false;
     while (!s.gives.empty()) {
         const auto [item, count] = s.gives.front();
         s.gives.pop_front();
@@ -260,6 +309,7 @@ void on_name_message(::Ctx*, int, uint8_t, wire::Reader&) {
         return;
     }
     s.prompt = Prompt::Wanted;
+    s.cancels = 0;
 }
 
 void on_items_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
