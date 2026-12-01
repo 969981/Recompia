@@ -73,6 +73,9 @@
 //               count, 9 the open areas (31 bytes: area 1..31's open byte of the challenge manager); another is skipped),
 //               +3 u8 the authority's area (stage), +4 u16 length n (the record's size; another is skipped), n bytes: the record as the
 //               authority's save holds it   (when it changed, and all of them at a pull and every so often; pkp_coop_records.cpp)
+//   StoryRecordBits +2 u8 record (a set-only bit record: 5 hint groups; another is skipped), +3 u16 length n (the record's size),
+//               n bytes: the bits the origin's own records set that the authority's copy did not show   (a member to the authority,
+//               every 5 s while it holds them; the authority ORs them into its save)
 //   FriendState +2 u16 count n, then n times: u16 chara (< 0x41a), u16 friendship points (+0x2c), u16 meter (+0x2e), u8 the bytes
 //               +0x175, +0x177, +0x17a, +0x17d   (the authority's friend records that changed, or all set ones to a member that pulls)
 //   DepositAsk  +2 u8[16] the asker's member key, +18 u64 ask id (the same on every resend), +26 u32 the drop's cell (x | y << 16),
@@ -214,7 +217,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 31;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 32;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -242,6 +245,7 @@ constexpr uint8_t kVersion = 31;  // 2: StoryStates replaced 1's quest flag sets
                                   // 29: RecordClaim (145), RecordVerdict (146), RecordEnd (147): a member runs its own content records under a claim; scene routing (81-83) and lease kinds 3, 4 retired (28: generic notice)
                                   // 30: BuildRefused + the request's cell (a member undoes its refused kit start)
                                   // 31: intent kind 11, a member's story talk (pkp_coop_skits.cpp) (30: refused kit cell)
+                                  // 32: StoryRecordBits (35): a member's own bits of a set-only story record reach the authority; record 1's tip id is each process's own (31: story talk intent)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -283,6 +287,7 @@ enum class Type : uint32_t {
     BagRecord = 32,
     BagRestore = 33,
     StoryRecord = 34,   // the story records (pkp_coop_records.cpp)
+    StoryRecordBits = 35,
     // ---- friendship (pkp_coop_friendship.cpp); 40 was FriendAsk (now the FriendGain / FriendFlag intents) ----
     FriendState = 41,
     // 42 was TravelAsk (the game's area poll asked of the host), retired at version 17

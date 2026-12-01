@@ -287,8 +287,15 @@ constexpr size_t kUserIdSize = 16;
 // ---- the story records (pkp_coop_records.cpp; modding-docs coop-v2/role-census/followup/STORY-RECORDS.md) ----
 // Save root +: m_effectCommandSaveData (STGDAT, m_saveStage R+0x7419b0 + 0x2311f0 = R+0x972ba0, serializer 0x5f82ec): its fields
 // m_flags +0x8 .. m_sRealTimer +0x1c4..+0x1eb; +0x0..+0x7 is the field object's vtable pointer, not data.
-constexpr uint64_t kSaveEffectCommands = 0x972ba8;
+constexpr uint64_t kSaveEffectRecord = 0x972ba0;    // W, the object (its getters and setters take W)
+constexpr uint64_t kSaveEffectCommands = 0x972ba8;  // W + 8: the record's data
 constexpr size_t kEffectCommandsBytes = 0x1e4;
+static_assert(kSaveEffectCommands == kSaveEffectRecord + 8);
+// W + this: u16 the waiting tip's id (0 none). Contents action 0x836 (0x12b94c; id [cmd+4] 1..500, mode [cmd+8] 1..2, anything else
+// returns with nothing done): mode 1 closes the stored tip, shows the new one with no time (0xa8cc30(0, id, 0, 1)) and stores it
+// (0x5fa240); mode 2 closes the stored tip and clears it (tail call 0x5fa260(W)); getter 0x5fa258. pkp_coop_tutorials.cpp owns it in
+// a session; story record 1 leaves it out of the copy.
+constexpr uint64_t kEffectTipId = 0x18e;
 // CMNDAT m_story (R+0x4a26a0) +0x12c m_charaTownFlag and +0xc40 m_targetStageForEnableMoveStage (u8 per chara index, raw 0x400 each),
 // +0x2c m_storyStageUniqueFlag (8 bytes per stage 0..31); the hint-group flags (128 group bits).
 constexpr uint64_t kSaveTownFlags = 0x4a27cc, kSaveTownTargets = 0x4a32e0;

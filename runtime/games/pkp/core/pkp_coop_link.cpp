@@ -105,6 +105,7 @@ constexpr Route kRoutes[] = {
     {wire::Type::BagRestore, Path::FromAuthority, false, &bags::on_restore_message},
     // the story records (pkp_coop_records.cpp)
     {wire::Type::StoryRecord, Path::FromAuthority, true, &records::on_record_message},
+    {wire::Type::StoryRecordBits, Path::ToAuthority, true, &records::on_bits_message},
     // the story talks (pkp_coop_skits.cpp)
     {wire::Type::StorySkits, Path::FromAuthority, true, &skits::on_skits_message},
     // friendship

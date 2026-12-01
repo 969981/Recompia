@@ -3,19 +3,23 @@
 // has done something) closes for every player once any player has done it, and a tip one player has seen is seen by all.
 //
 // The game, 2.0.1 (modding-docs coop-v2/TUTORIAL-RE.md). R = save root, `*(main+0x3561930)`; W = R + 0x972ba0, the stage's effect
-// command record (STGDAT, the record pkp_coop_records.cpp copies from the authority, W + 8 on):
+// command record (STGDAT, the record pkp_coop_records.cpp copies from the authority, W + 8 on, all but the waiting tip's id below,
+// which stays this process's own: a member's own record shows its tips since slice R14, and the authority's copy reverted them):
 //   R + 0x6d7df5 + id * 2   m_tutorialHistory, tip / tutorial id 1..0x1f3 (CMNDAT): bit 0 the tip was shown (0xa8cc30 and 0xa8a8c0 set
 //                           it through 0x5d1620(R + 0x108, id, 1) when their last argument is 1, and the callers that show a tip only
 //                           once test it first). The game's setters only set it; quest effect 0x30 may clear it and runs on every
 //                           process.
 //   W + 0x18e               u16, the id of the tip that waits (0 none): the contents action 0x836 (0x12b94c) closes the stored tip, then
 //                           stores the new id (0x5fa240) and shows it without a time (0xa8cc30(0, id, 0, 1)), or only closes and clears
-//                           it (0x5fa260) in its second mode. The per-frame tip tick 0x10d16c shows the stored tip again while it is
-//                           stored. A tip shown without a time stays until it is closed by id (0xa8cd70(0, id) -> 0xf6adb0), and
+//                           it (0x5fa260) in its second mode. The tip tick 0x10d16c (every 12th call, counter main+0x34efd58) reads a
+//                           pending id P (u16 main+0x34efd5c) and, when P is 1..500, GM+0x8c bit 0 is set and 0x538750 is false,
+//                           shows P (0xa8cc30(0, P, 0, 1)) if it equals the stored id (0x5fa258); it zeroes P every time. So it
+//                           re-shows a pending id once, never the stored id on its own (P's writer is not read).
+//                           A tip shown without a time stays until it is closed by id (0xa8cd70(0, id) -> 0xf6adb0), and
 //                           nothing closes it when the id in W changes.
 // Where the action that closes it runs depends on the contents record that waits for it (a notice posted on the process of the player
 // who did the action), so the others' tip stayed open until each did it. Each process watches W + 0x18e: when the stored id of a
-// tip leaves it (a script closed or replaced it here, or the authority's record copy cleared it), the tip is closed here too, and
+// tip leaves it (a script closed or replaced it here; no record copy writes it), the tip is closed here too, and
 // the group is told (TipClosed): every process closes that tip's widget and clears the id if it still holds it. The history's bit 0
 // is shared as a union (TutorialKnown) the way the unlock lists are, set through the game's own setter (quiet: it shows nothing).
 // A baseline is taken in the first frame of each stage, so a stage load's own reset of W is not taken for a close.
@@ -59,8 +63,8 @@ constexpr uint64_t kHistory = 0x6d7df5;       // R + this + id * 2: bit 0 shown
 constexpr uint32_t kIdMax = layout::kTipMax;   // ids 1..0x1f3
 constexpr uint64_t kSaveCommon = 0x108;       // R + this: the history setter's first argument
 constexpr uint64_t kHistorySet = 0x5d1620;    // (R + 0x108, id, on): bit 0 and the entries linked to it
-constexpr uint64_t kEffectRecord = 0x972ba0;  // W
-constexpr uint64_t kTipId = kEffectRecord + 0x18e;   // u16: the tip that waits
+constexpr uint64_t kEffectRecord = layout::kSaveEffectRecord;      // W
+constexpr uint64_t kTipId = kEffectRecord + layout::kEffectTipId;  // u16: the tip that waits
 constexpr uint64_t kTipClose = 0xa8cd70;      // (disabled flag 0, id): closes the tip with that id (shown or queued)
 constexpr uint64_t kTipClear = 0x5fa260;      // (W): the stored id = 0
 
