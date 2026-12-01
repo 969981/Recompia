@@ -1452,6 +1452,8 @@ void on_table_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   //
 // Seeds and ends each family's mode, asks for the authority's fields, logs the answer counts (once a frame).
 void tick(bool in_game);
 void reset();
+// At arming (main is loaded, every row's word already checked): each row's `bl 0x77ecb0` is read once, a warn names each row left off.
+void verify_sites();
 // The family's mode is on here: in the session, this process's Cloud set seeded, no area load in flight. Any thread.
 bool on(Family f);
 // Save root + : the record set the authority's game uses for the family (Cloud while its mode is on, else its own set).

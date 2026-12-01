@@ -581,6 +581,15 @@ void tick(bool in_game) {
     count_line(now, in);
 }
 
+void verify_sites() {
+    size_t bad = 0, resets = 0;
+    for (size_t i = 0; i < kRowCount; ++i) {
+        if (kRows[i].reset) ++resets;
+        if (!check(kRows[i])) ++bad;   // check() logs each row that has no `bl 0x77ecb0` behind it
+    }
+    NXLOG_I(kTag, "Co-op stage: %zu rows (%zu resets) checked at start, %zu left off", kRowCount, resets, bad);
+}
+
 void reset() {
     State& s = st();
     for (const Desc& d : kFamilies) end(d.id, "co-op reset");
