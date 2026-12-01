@@ -155,7 +155,11 @@ pub fn build_split(p: &Profile, root: &Path, singleplayer_save_dir: &Path, opt: 
             FIRST_LOG.into()
         } else {
             let folder = window_folder(window);
-            env.push(("NXRT_PLAY_CONTROLS", format!("{}/{}", folder, CONTROLS_INI)));
+            let controls = format!("{}/{}", folder, CONTROLS_INI);
+            env.push(("NXRT_PLAY_CONTROLS", controls.clone()));
+            // The window's copy is a whole controls.ini (prepare_windows): naming it as the player's file too makes it one file, so the
+            // active player's own file ([play] player_controls in pkp.ini) stays window 1's.
+            env.push(("NXRT_PLAY_PLAYER_CONTROLS", controls));
             // Only window 1 writes the shared pipeline cache.
             env.push(("NXRT_NVN_PIPELINE_CACHE_SAVE", "off".into()));
             format!("{}/{}", folder, FIRST_LOG)
@@ -204,11 +208,13 @@ fn window_folder(window: usize) -> String {
 const WINDOW_OWN: [(&str, &str); 2] = [("audio", "device"), ("audio", "volume")];
 
 /// Each extra window starts with the current controls.ini and its own WINDOW_OWN keys, or defaults when there is none (a partial
-/// controls.ini would lose the factory bindings, settings::apply).
+/// controls.ini would lose the factory bindings, settings::apply). With the active player's own controls file, the current
+/// controls.ini is the shared file with that player's part over it (player_settings::effective_controls), so a window starts with the
+/// same bindings as window 1.
 pub fn prepare_windows(game_dir: &Path, n: usize) -> Result<(), String> {
     let source = game_dir.join(CONTROLS_INI);
     let base = match fs::read_to_string(&source) {
-        Ok(text) => Some(text),
+        Ok(_) => crate::player_settings::effective_controls(game_dir).map(|i| i.to_text()),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(format!("The settings for the extra windows could not be read: {}", e)),
     };
@@ -416,6 +422,8 @@ mod tests {
         assert_eq!(group.first.get("NXRT_NVN_PIPELINE_CACHE_SAVE"), None);
         assert_eq!(group.others[0].log, "split/2/pkp.log");
         assert_eq!(group.others[0].get("NXRT_PLAY_CONTROLS"), Some("split/2/controls.ini"));
+        assert_eq!(group.others[0].get("NXRT_PLAY_PLAYER_CONTROLS"), Some("split/2/controls.ini"), "one whole file, not the player's");
+        assert_eq!(group.first.get("NXRT_PLAY_PLAYER_CONTROLS"), None);
         assert_eq!(group.others[0].get("NXRT_NVN_PIPELINE_CACHE_SAVE"), Some("off"));
     }
 
