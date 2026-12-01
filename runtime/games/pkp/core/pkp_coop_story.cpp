@@ -161,19 +161,46 @@ constexpr uint64_t kGmStory = 0x8c, kGmLinkWait = 0x98, kPlayerMgr = 0x3561928, 
 constexpr uint64_t kStoryOff = 0x538750;
 constexpr uint32_t kFirstTalk = 2;   // a new world: quest 1 closes on entering the first room, quest 2 at the first talk (run P0RE-2)
 
-constexpr uint8_t kMemberEffects[] = {0x02, 0x03, 0x1e, 0x1f, 0x30,   // personal
-                                      0x07,                           // quest music (local)
-                                      0x0a,                           // time of day (own clock override)
-                                      0x04, 0x14, 0x27, 0x29};        // story bytes
-constexpr uint8_t kReplaySkipped[] = {0x02, 0x03, 0x30, 0x07};   // a replayed step: popups whose bytes the union parts carry, the music
-constexpr uint8_t kQuestMusicEffect = 0x07, kTimeZoneEffect = 0x09;   // 0x09 runs on a member for zone 0 (u8 +2) only
+// Quest effect kinds by what they write (RE-Q19, the dispatcher 0x11b214, kinds 1..0x39; the kind is the index). A member runs a kind
+// itself iff its class is P, S, L or K; everything else is the authority's (the group record, kRecords and the game's replication
+// carry it). A kind with two classes is listed by its primary one. kSkipReplay: a replayed step does not run it (popups whose bytes
+// the union parts carry, the music).
+enum Effect : uint8_t {
+    None = 0,
+    P,   // personal: the process's own player (own bytes, bag, popups)
+    S,   // story byte: an idempotent bit write, the same value on every process
+    L,   // local presentation (music, fade)
+    K,   // a CMNDAT world field in no record that a member keeps by design: its own clock override
+    G,   // group field: the group record carries it, a member's write is put back
+    R,   // a field of a kRecords record
+    W,   // the live world: the authority's run reaches members by the game's replication
+    N,   // a CMNDAT world field in no record (a gap): stays with the authority
+    Q,   // closes or touches another quest: the authority's (0x15's close is complete for state writes; 0x02's event is a P kind)
+    U,   // no quest row uses it (0x23): not run on a member, harmless
+    kSkipReplay = 0x80,
+};
+constexpr uint8_t kEffectClass[0x3a] = {
+    None,   // 0 and 0x3a.. : none
+    G, P | kSkipReplay, P | kSkipReplay, S, R, G, L | kSkipReplay, W, L, K,   // 0x01..0x0a
+    W, W, W, W, W, G, W, None, R, S,                                         // 0x0b..0x14
+    Q, W, R, W, G, W, R, R, R, P,                                            // 0x15..0x1e
+    P, W, R, N, U, W, W, G, S, W,                                            // 0x1f..0x28
+    S, R, W, W, G, R, G, P | kSkipReplay, R, R,                              // 0x29..0x32
+    R, W, W, W, G, G, W,                                                     // 0x33..0x39
+};
+constexpr uint8_t kEffectBranch[0x39] = {   // main + 0x2805c68: the dispatcher's byte table, kind - 1 (sha1 prefix f2dcd9164782)
+    0x00, 0x01, 0x0c, 0x0d, 0x1d, 0x1e, 0x30, 0x31, 0x32, 0x34, 0x35, 0x36, 0x37, 0x39, 0x3a, 0x3b, 0xd0, 0xd9, 0x3c,
+    0x3d, 0x50, 0xda, 0x51, 0x52, 0x53, 0x54, 0x56, 0xdb, 0xdc, 0x57, 0x61, 0x71, 0x72, 0xdd, 0x81, 0x82, 0xde, 0x83,
+    0x84, 0x85, 0x86, 0x8c, 0x98, 0xe3, 0x99, 0xae, 0xaf, 0xb0, 0xe4, 0xba, 0xbb, 0xbc, 0xe5, 0xe6, 0xbd, 0xcf, 0xe7};
+constexpr uint64_t kEffectBranchTable = 0x2805c68;
+constexpr uint8_t kQuestMusicEffect = 0x07, kTimeZoneEffect = 0x09;   // 0x09 (L) runs on a member for zone 0 (u8 +2) only
 constexpr uint64_t kSetState = 0x5d865c;   // (S, id, state): the state setter the pump's steps call
 constexpr uint64_t kRunSet = 0x11c0a4;     // (QL, id, set: 1 A at the close, 0 B at the complete): a step's effect commands
 constexpr uint64_t kAreaMusic = 0x4a36e0;              // save root + stage: m_contentsBGM, the area's quest music (0: none)
 constexpr uint64_t kBgmPlayer = 0x3561910, kBgmPlayerObj = 0x10;   // 0x1222d4's music player: *(main + kBgmPlayer) + kBgmPlayerObj
 constexpr uint64_t kBgmPlay = 0xf9774, kBgmStop = 0xf99e0;          // (player, track u8, flag) / (player), as 0x1222d4 calls them
 constexpr double kMusicSettle = 3.0;   // a member takes the authority's music once no quest music step ran here for this long
-constexpr uint8_t kEffectFirst = 0x01, kEffectLast = 0x39;
+constexpr uint8_t kEffectLast = 0x39;
 
 
 constexpr double kDigestEvery = 5.0;                 // the authority's whole story to every member
@@ -681,12 +708,49 @@ void take_music(::Ctx* c) {
 
 }  // namespace
 
+namespace {
+
+// The dispatcher's byte table is read once and compared with the one the classes were derived from. A kind whose byte differs may be
+// another handler now: it is not run on a member and not guessed at; the others keep their class.
+bool effect_trusted(uint8_t kind) {
+    static bool read = false;
+    static bool same[sizeof kEffectBranch] = {};
+    if (!read) {
+        read = true;
+        unsigned differ = 0;
+        const bool mapped = guest::ok(base() + kEffectBranchTable, sizeof kEffectBranch);
+        for (unsigned i = 0; i < sizeof kEffectBranch; ++i) {
+            same[i] = mapped && guest::rd<uint8_t>(base() + kEffectBranchTable + i) == kEffectBranch[i];
+            if (!same[i]) {
+                ++differ;
+                NXLOG_W(kTag, "Co-op story: quest effect kind 0x%02x: the dispatcher's branch byte is not the one its class was derived from "
+                              "(not run on a member)", i + 1);
+            }
+        }
+        if (!differ) NXLOG_I(kTag, "Co-op story: the quest effect dispatcher's table (main+0x%llx) is the one the effect classes came from",
+                             static_cast<unsigned long long>(kEffectBranchTable));
+    }
+    return kind >= 1 && kind <= sizeof kEffectBranch && same[kind - 1];
+}
+
+}  // namespace
+
 int on_quest_effect(::Ctx* c) {
     // The game's own session bits, not the channel: a member in the host's world never runs a world effect, even before its channel
     // has learnt the authority.
     if (!guest::ok(c->x[0], 1)) return 0;
     const uint8_t kind = guest::rd<uint8_t>(c->x[0]);
-    if (kind < kEffectFirst || kind > kEffectLast) return 0;
+    if (kind == 0) return 0;   // the game's own "nothing to do"
+    if (kind > kEffectLast) {
+        // A kind this table does not know (a newer game): a member does not run it, said once per kind.
+        if (!link::visiting()) return 0;
+        static bool said[256] = {};
+        if (!said[kind]) {
+            said[kind] = true;
+            NXLOG_W(kTag, "Co-op story: effect kind 0x%02x is not in the effect class table (a newer game?): not run on a member", kind);
+        }
+        return 1;
+    }
 
     const bool member = link::visiting();
     if (kind == kQuestMusicEffect) {
@@ -706,10 +770,11 @@ int on_quest_effect(::Ctx* c) {
         return 0;
     }
     const bool replay = steps::running() && !steps::live();
-    bool needed = kind == kTimeZoneEffect && guest::ok(c->x[0], 3) && guest::rd<uint8_t>(c->x[0] + 2) == 0;
-    for (uint8_t k : kMemberEffects) needed |= kind == k;
-    bool replay_skip = false;
-    for (uint8_t k : kReplaySkipped) replay_skip |= replay && kind == k;
+    const bool trusted = effect_trusted(kind);
+    const uint8_t cls = kEffectClass[kind] & ~kSkipReplay;
+    bool needed = trusted && (cls == P || cls == S || cls == K || (cls == L && (kind != kTimeZoneEffect ||
+                    (guest::ok(c->x[0], 3) && guest::rd<uint8_t>(c->x[0] + 2) == 0))));
+    const bool replay_skip = trusted && replay && (kEffectClass[kind] & kSkipReplay);
     if (needed && !replay_skip) {
         NXLOG_I(kTag, "Co-op story: effect 0x%02x run here", kind);
         journal::Rec(journal::Area::Quest, "effect-decision")
@@ -717,7 +782,8 @@ int on_quest_effect(::Ctx* c) {
             .out("run here: a personal, music, time of day or story kind a member needs");
         return 0;
     }
-    NXLOG_I(kTag, "Co-op story: effect 0x%02x not run here%s", kind, replay_skip ? " (a replayed step)" : ", left to the authority");
+    NXLOG_I(kTag, "Co-op story: effect 0x%02x (class %u) not run here%s", kind, static_cast<unsigned>(cls),
+            !trusted ? " (the dispatcher's table changed)" : replay_skip ? " (a replayed step)" : ", left to the authority");
     journal::Rec(journal::Area::Quest, "effect-decision")
         .in("kind=0x%02x member=1 step=%s", kind, !steps::running() ? "none" : replay ? "replay" : "live")
         .out("%s", replay_skip ? "skipped: a replayed step's popup or music (the union parts carry its bytes)"

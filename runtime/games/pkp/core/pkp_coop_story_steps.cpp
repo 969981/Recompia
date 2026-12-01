@@ -54,7 +54,10 @@ constexpr uint32_t kQuestMax = layout::kQuestWordCount;
 constexpr uint8_t kComplete = 3, kClosed = 4;
 constexpr uint64_t kCommandOf = 0x11e520;   // (id, slot 0..3, set: 0 A / 1 B, out): the quest row's effect command (0x11c0a4's read)
 constexpr unsigned kSlots = 4;
-constexpr uint8_t kCloseOther = 0x15;       // effect 0x15: u16 +2 the quest it closes from state 1
+constexpr uint8_t kCloseOther = 0x15;       // effect 0x15: u16 +2 the quest it closes from state 1. The only kind that closes another quest
+                                            // (RE-Q19: no other kind reaches the state setter or the close; kind 0x02's event is a quest flag
+                                            // source, not a close). It closes with the close step alone: the pump's set A effects, the
+                                            // follow-up unlock 0x11c220 and the content cancel run only in the pump 0x11b660.
 constexpr size_t kCommandBytes = 0x20;      // out: u8 kind +0, u16 args +2 .. +0x11
 
 struct State {
