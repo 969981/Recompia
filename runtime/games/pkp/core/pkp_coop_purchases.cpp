@@ -32,7 +32,9 @@
 //     file next to its save (<save dir>/account/<key>.coop_purchases), so a later session still has it; each entry holds the buyer's
 //     member key (the launch's 32 hex digits, the same on every launch of that player);
 //   - every new entry goes to every member (PurchaseLog); a member asks for what it lacks (PurchaseAsk: the log it knows and the
-//     last entry it applied) when it joins a session and when it sees a gap, and gets the rest from the authority;
+//     last entry it applied) when it joins a session and when it sees a gap, and gets the rest from the authority. An ask that no
+//     PurchaseLog answered (the member still knows no log: the answer was lost, census B-W16) is asked again every kAskEvery, at
+//     most kAskMax times, then given up with a line (refuse "purchases.ask_unanswered");
 //   - every process (the authority too) applies the log, one entry per safe moment (it can walk, talks to no one): its own
 //     purchases are skipped, another's are given here through kGrant (no price), then the bought bit as the buy would. A bag give
 //     that fails (a full bag) is tried again later, kTries times, then skipped with a line. Each entry has its own tries and retry
@@ -58,6 +60,7 @@
 //     (a new group's, or the authority's file lost) starts over at its first entry.
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -109,6 +112,7 @@ constexpr size_t kEntryBytes = 4 + kKeyBytes + 2 + 2;   // seq, buyer, entry, co
 constexpr size_t kPerMessage = 32;                     // entries in one PurchaseLog
 constexpr char kFileMagic[8] = {'P', 'K', 'P', 'C', 'P', 'U', 'R', '1'};
 constexpr double kAskEvery = 10.0;   // seconds between two asks while a gap stays
+constexpr uint32_t kAskMax = 18;     // asks in a row that no PurchaseLog answered before they stop (3 min)
 constexpr double kRetryAfter = 30.0;
 constexpr int kTries = 5;
 
@@ -141,6 +145,7 @@ struct State {
     std::map<uint32_t, Retry> retries; // by seq: the tries of the entries that did not go through
     bool ask = true;
     double asked_at = -1e9;
+    uint32_t asks = 0;                 // asks since the last PurchaseLog
     double quiet_until = 0.0;          // a received upgrade's scripted event may still run until then
 };
 State& st() {
@@ -452,11 +457,27 @@ void tick_send() {
     }
 }
 
+constexpr refuse::Reason kAskUnanswered{"purchases.ask_unanswered", journal::Area::Sync, 0.0};
+
 void tick_ask() {
     State& s = st();
-    if (!s.ask || link::is_authority()) return;
+    if (link::is_authority()) return;
+    const bool unanswered = !s.ask && !s.known_log;   // asked, and no PurchaseLog came: its answer was lost
+    if (!s.ask && !unanswered) return;
+    if (unanswered && entry::in_trip()) return;   // the answer may be held by this process's own window (a join's): not lost
     const double now = qpc::seconds();
     if (now - s.asked_at < kAskEvery) return;
+    if (unanswered) {
+        if (s.asks == kAskMax)
+            refuse::say(kAskUnanswered, -1, "%u asks for the purchase log, no answer: no shared purchase reaches this player this session",
+                        s.asks);
+        if (s.asks >= kAskMax) {
+            s.asks = kAskMax + 1;   // said once
+            return;
+        }
+        NXLOG_I(kTag, "Co-op purchases: no purchase log from the authority %.0f s after the ask; asked again (%u of %u)",
+                now - s.asked_at, s.asks + 1, kAskMax);
+    }
     const uint64_t id = s.known_log ? s.known_log : marked_log();   // the log this player knows: only what it lacks is sent
     const uint32_t done = id ? applied(id) : 0;
     wire::Writer w(link::self());
@@ -464,6 +485,7 @@ void tick_ask() {
     if (!link::to_authority(wire::Type::PurchaseAsk, w.u32(done).take())) return;
     s.ask = false;
     s.asked_at = now;
+    ++s.asks;
 }
 
 }  // namespace
@@ -544,6 +566,7 @@ void on_log_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint32_t end = r.u32();
     const uint16_t n = r.u16();
     if (!r.ok() || !id || link::is_authority()) return;
+    s.asks = 0;
     if (id != s.known_log) {
         if (s.known_log) NXLOG_I(kTag, "Co-op purchases: the authority's purchase log is another one; this player starts at its first entry");
         s.known_log = id;
@@ -584,6 +607,7 @@ void on_session_change() {
     State& s = st();
     s.ask = true;
     s.asked_at = -1e9;
+    s.asks = 0;
     s.known_end = 0;
     s.pending.clear();
     s.retries.clear();
