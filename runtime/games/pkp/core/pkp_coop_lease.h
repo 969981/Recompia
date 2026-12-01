@@ -53,6 +53,12 @@ enum class KindId : uint8_t {
     DropClosing = 21,
     // a member's area entry pull (pkp_coop_entry.cpp, local): key = the entry's epoch, owner = this process; given up = synced anyway
     EntryPull = 22,
+    // The bounded asks (pkp_coop_lease_ask.h; local on the asker, never beaten; ids 70..89): each sent again until it is answered,
+    // given up after its family's tries. Key 0 unless said.
+    StockAsk = 70,      // a member asks the authority's shop stock (pkp_coop_stock.cpp)
+    BagsHello = 71,     // a member's first BagRecord, until the authority's BagRestore (pkp_coop_bags.cpp)
+    SaveHello = 72,     // a member's SaveHave hello, until a SaveOffer (pkp_coop_savecopy.cpp)
+    StageAsk = 73,      // a member's StageAsk, until a StageTable (pkp_coop_stage.cpp): key = the family's wire id
     // The reconcile's bounded asks (local, never beaten; ids 40.. kept apart from the other slices' kinds):
     DigestAsk = 40,   // a member asks the authority for a differing domain's entries (pkp_coop_digest.cpp): key = the domain id
     CatchUp = 41,     // the authority's catch-up chases a quest behind a member's state (pkp_coop_story_catchup.cpp): key = the quest id
@@ -83,6 +89,8 @@ bool end(Id id, const char* why);
 // The claim of kind k on key (0: none), and its owner.
 Id find(const Kind& k, uint64_t key);
 bool held(const Kind& k, uint64_t key, int* owner = nullptr);
+// The consecutive Unknown looks of a claim (what renew_max counts; 0 also for no such claim): the bounded asks' try count.
+uint32_t unknowns(Id id);
 // The claims of one kind, for a newcomer's copy (key and owner, oldest first).
 struct Entry {
     uint64_t key;

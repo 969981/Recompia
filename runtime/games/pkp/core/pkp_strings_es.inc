@@ -14,6 +14,7 @@ T(CoopDoorsSendHome, "En cooperativo no se puede mandar a casa a un compañero: 
 T(CoopTeammate, "Tu compañero")
 T(CoopTalkBusy, "{0} está hablando con este personaje.")
 T(CoopEscortStory, "Este personaje te acompaña por la historia.")
+T(CoopSaveOwed, "El juego lleva un rato sin guardar; los cambios del cooperativo se guardan en cuanto pueda.")
 T(CoopGivenItems, "{0} recibió objetos en una charla. ¡Tú también los tienes!")
 T(CoopHabitatFound, "{0} encontró un hábitat nuevo. ¡También está en tu lista!")
 T(CoopCreatureMet, "{0} conoció a una criatura nueva. ¡También está en tu lista!")

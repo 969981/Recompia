@@ -38,8 +38,11 @@
 //   is asked for with the contents' own scene retry (pkp_coop_contents.cpp, the record's own command 2000);
 //   armed, still listed and no finished building here: a waiting line.
 // Nothing is persisted: the row stops holding once the scene played or the quest moved on.
+// A queued notice still waiting kWaitLog after its commit gets one line naming what holds it, and is given up kWaitMax after it
+// (refuse "builddone.notice_given_up"; census A-048: it was bounded only by a stage change).
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -58,6 +61,10 @@ constexpr uint8_t kDone = 0xc, kNoSender = 0xff, kTypeMax = 0x7f;
 constexpr int kInWorkFirst = 7;   // build states kInWorkFirst..kDone - 1: under construction (0xb81 tests 7..9)
 constexpr int kNone = -1;   // building_state: no active build record holds a building of that type
 constexpr size_t kQueue = 16;
+constexpr double kWaitLog = 120.0;   // a queued notice waiting this long gets a line
+constexpr double kWaitMax = 600.0;   // and is given up this long after its commit
+constexpr refuse::Reason kLongWait{"builddone.notice_wait", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kGivenUp{"builddone.notice_given_up", journal::Area::Sync, 0.0};
 
 // A stuck chain: the quest at 3 waits on its scene, which the record wait_record of content plays on "building completed", after
 // before_record ran.
@@ -77,6 +84,7 @@ struct Done {
     int8_t type;
     uint8_t from, stage;
     double at;
+    bool told = false;   // its kWaitLog line was written
 };
 struct State {
     std::vector<Done> commits;     // seen at the commit site, the sender not checked yet
@@ -173,9 +181,24 @@ void resolve(::Ctx* c) {
 // The queued notices: dropped at a stage change, posted one a frame when the scheduler can take one (a trip window only holds them).
 void post(::Ctx* c, uint8_t here) {
     State& s = st();
+    const double now = qpc::seconds();
+    if (s.waiting.empty()) return;
+    const bool blocked = entry::in_trip() || intents::post_block(c);
     for (size_t i = 0; i < s.waiting.size();) {
-        const Done& d = s.waiting[i];
+        Done& d = s.waiting[i];
+        if (d.stage == here && now - d.at >= kWaitMax) {
+            refuse::say(kGivenUp, d.from, "build notice type %d from m%u given up: not posted %.0f s after its commit (%s)", d.type,
+                        static_cast<unsigned>(d.from), now - d.at, blocked ? "the scheduler's gate stayed closed" : "no scheduler");
+            s.waiting.erase(s.waiting.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
         if (d.stage == here) {
+            if (!d.told && now - d.at >= kWaitLog) {
+                d.told = true;
+                refuse::say(kLongWait, d.from, "build notice type %d from m%u still waits after %.0f s (%s); given up at %.0f s", d.type,
+                            static_cast<unsigned>(d.from), now - d.at,
+                            entry::in_trip() ? "a trip window" : blocked ? "the scheduler's gate is closed" : "no scheduler", kWaitMax);
+            }
             ++i;
             continue;
         }
@@ -183,7 +206,7 @@ void post(::Ctx* c, uint8_t here) {
             .refused("type %d: the stage changed before the scheduler could take it", d.type);
         s.waiting.erase(s.waiting.begin() + static_cast<std::ptrdiff_t>(i));
     }
-    if (s.waiting.empty() || entry::in_trip() || intents::post_block(c)) return;   // a post in the trip window is reloaded away
+    if (s.waiting.empty() || blocked) return;   // a post in the trip window is reloaded away
     const uint64_t sc = scheduler();
     if (!sc) return;
     const Done d = s.waiting.front();

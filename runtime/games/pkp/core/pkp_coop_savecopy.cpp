@@ -17,7 +17,9 @@
 //     never wait long behind a copy. A member whose copy is as new as the authority's or newer (it hosted a session this one did
 //     not see) gets the authority's world stamped above it: the session's world is the group's.
 // A member (every other process):
-//   - says hello at session up and again every kHelloEvery until an offer came (an older authority never answers: nothing changes).
+//   - says hello at session up and again every kHelloEvery until an offer came: a bounded ask (pkp_coop_lease_ask.h, savecopy.hello),
+//     given up after kHelloTries with a refusal line (census C-95); an offer after that is still taken, and a session or a dropped
+//     copy says hello anew.
 //   - an offer newer than its copy: incoming/ is emptied, the files whose bytes follow are written there as they arrive (in order,
 //     each chunk at the offset it says). Once all are in, a worker thread checks them (size, hash, a game save header) together with
 //     the files the copy shares with this PC's, then moves them over account/ and writes stamp.json last (saveset::apply). A copy
@@ -40,6 +42,7 @@
 // nothing is held, so the member's first world still reaches disk.
 // Fail safe: an older build on either side never sends or answers these types; a member then keeps today's behaviour.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease_ask.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_saveset.h"
@@ -71,6 +74,8 @@ constexpr const char* kTag = "pkp";
 constexpr double kPollEvery = 1.0;      // seconds between two looks at the world files' sizes and times
 constexpr double kStable = 2.0;         // seconds the world files hold still before a save point is read (one save commits several)
 constexpr double kHelloEvery = 5.0;     // seconds between two hellos of a member no offer answered yet
+constexpr uint8_t kHelloTries = 36;     // and given up after this many (3 min: past the authority's longest trip window, 120 s)
+constexpr double kPendingLog = 60.0;    // a ready copy not all in place is logged this often while it waits (census C-97)
 constexpr double kChunkWait = 60.0;     // seconds without a chunk after which a member gives the copy up
 constexpr size_t kChunk = 256 * 1024;   // bytes of a file per SaveChunk
 constexpr double kOutsideTellEvery = 300.0;
@@ -177,12 +182,14 @@ struct State {
     std::map<int, Node> nodes;
     // a member
     bool offered = false;           // an offer came this session
-    double hello_at = -1e9;
+    bool hello_given_up = false;    // this session's hello went unanswered (savecopy.hello given up): not said again
     Transfer t;
     uint64_t failed_seq = 0;
     uint32_t fails = 0;
     bool pending = false;           // a ready copy in incoming/ whose moves did not all run: only finish() touches incoming/ now
     double finish_at = -1e9;
+    double pending_since = 0, pending_logged = 0;   // since when it waits, and its last line
+    uint32_t finishes = 0;          // tries to complete it
     uint32_t held_logged = 0;
     double outside_told = -1e9;   // the player's line about the outside hold, last shown
 };
@@ -448,6 +455,8 @@ void on_apply_done(const JobResult& r) {
     }
     if (r.ready) {   // nothing may drop it now: the moves are completed from incoming/ (here, or at the next start)
         s.pending = true;
+        s.pending_since = s.pending_logged = qpc::seconds();
+        s.finishes = 0;
         NXLOG_W(kTag, "Co-op save: copy %llu is ready but not all in place (%s); it is completed as soon as it can be",
                 static_cast<unsigned long long>(t.stamp.seq), r.why.c_str());
         return;
@@ -466,7 +475,17 @@ void on_finish_done(const JobResult& r) {
     State& s = st();
     if (!r.ok) {
         s.pending = r.ready;   // still ready: tried again later; none left (it was not ready and is dropped): nothing waits
-        if (!s.pending) refresh_own_files();
+        ++s.finishes;
+        const double now = qpc::seconds();
+        if (!s.pending) {
+            NXLOG_W(kTag, "Co-op save: the ready copy left incoming/ unfinished after %.0f s (%u tries): %s", now - s.pending_since,
+                    s.finishes, r.why.c_str());
+            refresh_own_files();
+        } else if (now - s.pending_logged >= kPendingLog) {   // a file kept locked (an antivirus, the game) keeps it waiting
+            s.pending_logged = now;
+            NXLOG_W(kTag, "Co-op save: the ready copy is still not all in place after %.0f s (%u tries every %.0f s): %s; no offer is "
+                    "taken until it is", now - s.pending_since, s.finishes, kFinishEvery, r.why.c_str());
+        }
         return;
     }
     s.pending = false;
@@ -478,13 +497,20 @@ void on_finish_done(const JobResult& r) {
     if (link::in_session() && !link::is_authority()) send_have(HaveStatus::Applied);
 }
 
+// A member's hello: said, then again until an offer answers it (or given up).
+bool hello_answered(uint64_t) { return st().offered; }
+void hello_again(uint64_t) { send_have(HaveStatus::Hello); }
+void hello_given_up(uint64_t, const char*) { st().hello_given_up = true; }
+constexpr lease::ask::Family kHello{lease::KindId::SaveHello, "savecopy.hello", kHelloEvery, kHelloTries, &hello_answered, &hello_again,
+                                    &hello_given_up, {"savecopy.hello_unanswered", journal::Area::Sync, 60.0}};
+
 void tick_member() {
     State& s = st();
     if (!link::in_session()) return;
     const double now = qpc::seconds();
-    if (!s.offered && now - s.hello_at >= kHelloEvery) {
-        s.hello_at = now;
+    if (!s.offered && !s.hello_given_up && !lease::ask::asking<kHello>()) {   // none out: a new one (a session change ends it)
         send_have(HaveStatus::Hello);
+        lease::ask::start<kHello>();
     }
     if (s.t.active && !job_busy() && now - s.t.last_at > kChunkWait) {
         drop_transfer("no part of it came for a minute");
@@ -565,6 +591,8 @@ void on_offer_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         return;
     }
     s.offered = true;
+    s.hello_given_up = false;
+    lease::ask::done<kHello>(0, "a SaveOffer came");
     for (const auto& [id, stamp] : table)
         if (id != member_key()) s.table[id] = stamp;
     if (!(s.own < t.stamp)) return;                                   // not newer than this PC's copy
@@ -586,9 +614,7 @@ void on_offer_message(::Ctx*, int, uint8_t, wire::Reader& r) {
                     t.sent[i] ? why.c_str() : "this PC's files are not the ones the authority knows; it says so");
             ss::drop_incoming();
             refresh_own_files();
-            s.offered = false;   // hello again (now, and until an offer answers it)
-            s.hello_at = qpc::seconds();
-            send_have(HaveStatus::Hello);
+            s.offered = false;   // hello again (at the next tick, and until an offer answers it)
             return;
         }
     }
@@ -689,7 +715,7 @@ void on_member(int node, bool joined, bool self) {
     if (self) {   // this process joined or left a session: the members say hello again
         s.nodes.clear();
         s.offered = false;
-        s.hello_at = -1e9;
+        s.hello_given_up = false;
         if (!joined && !job_busy() && !s.pending) drop_transfer("the session ended");
         if (!joined) save_peers();
         return;

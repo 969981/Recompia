@@ -242,7 +242,6 @@ constexpr Part kParts[] = {
     {.name = "carry", .clears = Clears::Unread, .tick = &tick_of<&carry::tick>, .trip = Trip::Runs},
     {.name = "savecopy", .clears = Clears::Member, .member = [](const Member& e) { savecopy::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&savecopy::tick>, .trip = Trip::Runs},
-    {.name = "talkrec", .clears = Clears::Unread, .tick = &tick_of<&talkrec::tick>, .trip = Trip::Runs},
     {.name = "stage", .clears = Clears::Member, .member = [](const Member& e) { stage::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&stage::tick>, .trip = Trip::Runs},
     {.name = "drop", .clears = Clears::Member, .member = [](const Member& e) { drop::on_member(e.node, e.joined, e.self); },
@@ -252,6 +251,7 @@ constexpr Part kParts[] = {
     {.name = "cutoff", .clears = Clears::Hook, .session = &session_of<&cutoff::on_session_change>, .tick = &tick_of<&cutoff::tick>,
      .trip = Trip::Runs},
     // The parts with hooks only (no tick).
+    {.name = "talkrec", .clears = Clears::Nothing, .trip = Trip::Runs},   // a member's set is an intent at once
     {.name = "held", .clears = Clears::Hook, .session = &session_of<&held::on_session_change>, .trip = Trip::Runs},
     // the completion step's decision lives from its midhook to its friendship call, within one game call
     {.name = "outcomes", .clears = Clears::Nothing, .trip = Trip::Runs},

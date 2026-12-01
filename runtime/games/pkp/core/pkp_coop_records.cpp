@@ -125,6 +125,9 @@ static_assert(kOpenAreas.id == 9 && kOpenAreas.base == Base::Challenges);
 constexpr double kSendEvery = 5.0;   // the authority's look for changes: the story digest's period (pkp_coop_story.cpp)
 constexpr double kAllEvery = 30.0;   // every record again
 constexpr double kLogGap = 30.0;     // a member's "differed" line, at most once per this many seconds per record
+// A record this build cannot take (census B-W24: skipped silently before): another size, or an id it does not know.
+constexpr refuse::Reason kOtherSize{"records.other_size", journal::Area::Sync, 60.0};
+constexpr refuse::Reason kUnknownId{"records.unknown_id", journal::Area::Sync, 60.0};
 constexpr double kCheckFor = kAllEvery + 2 * kSendEvery;   // a confirm check's wait: a full copy has come by then
 constexpr size_t kCheckShown = 8;    // offsets named in a confirm line
 
@@ -334,7 +337,8 @@ void on_record_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     for (size_t i = 0; i < kCount; ++i) {
         if (kRecords[i].id != id) continue;
         if (n != kRecords[i].size) {   // a record of another size (another build's layout): skipped
-            refuse::say(kRecordSkipped, -1, "record %u has %u bytes, this build's has %zu: skipped (another build's layout)", id, n, kRecords[i].size);
+            refuse::say(kOtherSize, -1, "record %s (id %u, stage %u): %u bytes, this build's is %zu: skipped", kRecords[i].name, id,
+                        stage, n, kRecords[i].size);
             return;
         }
         Copy got;
@@ -351,7 +355,8 @@ void on_record_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         check_copy(i, t);
         return;
     }
-    refuse::say(kRecordSkipped, -1, "record %u is not one this build knows: skipped", id);
+    // A record this build does not know: skipped.
+    refuse::say(kUnknownId, -1, "record id %u (stage %u, %u bytes): not a record this build knows; skipped", id, stage, n);
 }
 
 void tick(bool in_game) {

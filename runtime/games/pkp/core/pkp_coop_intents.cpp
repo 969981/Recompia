@@ -8,6 +8,8 @@
 // pkp_coop_quests.cpp (the flag ask), pkp_coop_outcomes.cpp. A hook on a member calls add(); this part sends, acknowledges, waits
 // and retires; the owner's apply_intent() makes it happen on the authority and says what it made of it (intents::Verdict).
 // The apply runs in the origin's actor scope (pkp_coop_actor.h, Row::why): every record the game queues inside it is that member's.
+// Rule 2's look at the authority's contents scheduler is pkp_coop_intents_scan.cpp.
+// The kinds (what each is, who applies it, rule 3's same target) are pkp_coop_intents_kinds.cpp.
 //
 // A member: each intent gets the next sequence and is sent in order (a creature's intent once this player's talk has ended, or
 // kSendWait after it was made: the creature's ownership is back by then). It is sent again every kResend until the authority's
@@ -44,8 +46,9 @@
 //      at the post (its records may be the ones that wait on it, the case the repost after a quest step exists for: 14.3.1) puts the
 //      second look off by kSettle until no entry loads, and then the notice is posted again against the loaded lists;
 //   3. a newer one replaces it: the same kind and target (talk, end, press: the same values from the same member; a first talk: the
-//      same chara; a quest ask: the same quest from the same member; an outcome: the same request). Feeds are never replaced (each is
-//      an eat). The newer takes over the older's posts, so a notice posted before is posted again at once;
+//      same chara; a quest ask: the same quest from the same member; an outcome: the same request; a friendship flag or a talk
+//      record flag: the same chara). Feeds and friendship gains are never replaced (each counts). The newer takes over the older's
+//      posts, so a notice posted before is posted again at once;
 //   4. a notice's, feed's or first talk's creature is not here kNoTarget seconds after the authority's last area entry, or after
 //      the intent arrived when that was later (logged as a refusal). A request outcome is never retired so: it waits for its close
 //      to run here (the record 5), and is then retired by its owner whatever its creature does (its world part waits for the
@@ -55,6 +58,21 @@
 // reason it waits for (at most once per kTellGap per intent, the reasons left out counted), so the member's log says why it waits.
 // A member that leaves orphans its held intents: still applied, never answered, and their sequences are not remembered (a member
 // that joins on that node starts its sequences over).
+// Ends (census B-W01..B-W06, B-W21): no intent waits for ever.
+//   - the authority gives up an intent it has held kHeldMax (whatever it waits for: a record, its area, a quest state, its moment),
+//     retired with its member's IntentAck (a notice's Done: nothing more is done for it; any other kind Refused), the last wait
+//     reason in the line (refuse "intents.given_up"). Not an outcome: a unique request's world part waits for the authority's walk
+//     however long it takes (dropping it would lose the request for the group). Not an area-bound kind (talk, feed, newcomer,
+//     friendship gain): it keeps waiting for the authority to come to its area, where rule 4 bounds it (a player's progress is
+//     never dropped because the host was elsewhere; the session's end ends it);
+//   - an orphan is given up kOrphanMax after its member left (refuse "intents.orphan_given_up"), not applied for a node that may be
+//     another player by then;
+//   - an intent still waiting kLongWait after it came (its moment: the authority's own talk or walk, its scheduler; or a record, an
+//     area) gets one W line with what it waits for (refuse "intents.long_wait"); the moment is never forced (a notice posted while
+//     the scheduler is closed is lost);
+//   - a member gives up an intent kOutMax after it was made with no retiring IntentAck (refuse "intents.unanswered"): past the
+//     authority's own bound, so only a lost end; the rest of its queue is sent on. Not an outcome, and not an area-bound kind the
+//     authority has queued (as above).
 // Standing (pkp_coop_standing.h): add() takes an intent while Member, and while Joining (the game in the host's world, the channel
 // not up yet: an outcome handed in right after the join, B-R06) it keeps it unsent, with no node yet, and the channel's join keeps
 // it; the first Member tick stamps this node and sends it in order ("released"). Standing Solo or Authority at add() refuses it
@@ -63,6 +81,7 @@
 // held on a member) ends with one each ("intents.role_flip", B-R07).
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_intents_internal.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
@@ -93,6 +112,10 @@ constexpr double kNoTarget = 30.0;   // the authority: a creature not here this 
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
 constexpr size_t kSeenMax = 1024;    // the authority: retired sequences remembered, to answer a resend
 constexpr double kTellGap = 10.0;    // the authority: a waiting intent's new reason is told its member at most this often
+constexpr double kHeldMax = 600.0;   // the authority: an intent held this long is given up
+constexpr double kOrphanMax = 60.0;  // the authority: an orphan is given up this long after its member left
+constexpr double kLongWait = 60.0;   // the authority: an intent still waiting this long gets one line
+constexpr double kOutMax = 900.0;    // a member: an intent with no retiring IntentAck this long after it was made is given up
 constexpr size_t kWhyMax = 120;      // bytes of a reason in an IntentAck
 
 constexpr refuse::Reason kNotMember{"intents.not_member", journal::Area::Sync, 10.0};
@@ -100,56 +123,12 @@ constexpr refuse::Reason kJoinEnded{"intents.join_ended", journal::Area::Sync, 0
 constexpr refuse::Reason kMessageDropped{"intents.message_dropped", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kAuthorityRefused{"intents.refused", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kRoleFlip{"intents.role_flip", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kGivenUp{"intents.given_up", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kOrphanGivenUp{"intents.orphan_given_up", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kLongWaitLine{"intents.long_wait", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kUnanswered{"intents.unanswered", journal::Area::Sync, 0.0};
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6, Waits = 7 };
-
-// When the authority may apply an intent.
-enum class Moment : uint8_t {
-    Any,         // whenever its retry time has come (all of them a frame)
-    Scheduler,   // the contents scheduler can take a notice (post_block; one a frame)
-    Walk,        // no talk of the authority's own and its player can walk (one a frame)
-};
-
-// What each kind is and who applies it.
-struct Row {
-    Kind kind;
-    const char* name;
-    bool area;         // waits for the origin's stage
-    Moment moment;
-    bool notice;       // a contents notice: retired by rules 1 and 2
-    bool after_talk;   // a member sends it once its talk has ended
-    actor::Why why;    // its apply runs in the origin's actor scope (pkp_coop_actor.h): what the game queues there is that member's
-    bool (*valid)(const Intent&);
-    Result (*apply)(::Ctx*, const Intent&, bool again);
-    Result (*receive)(const Intent&, bool waiting);   // the authority, at receipt (nullptr: none)
-};
-constexpr Row kRows[] = {
-    {Kind::Talked, "talked to", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
-    {Kind::Ended, "event ended", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
-    {Kind::Used, "object used", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
-    {Kind::Fed, "fed", true, Moment::Scheduler, false, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Newcomer, "first talk", true, Moment::Walk, false, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
-     nullptr},
-    {Kind::QuestAsk, "quest ask", false, Moment::Any, false, false, actor::Why::QuestAsk, &quests::valid_intent, &quests::apply_intent,
-     nullptr},
-    // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
-    {Kind::Outcome, "request outcome", false, Moment::Walk, false, false, actor::Why::Outcome, &outcomes::valid_intent,
-     &outcomes::apply_intent, &outcomes::receive_intent},
-};
-
-const Row* row_of(Kind kind) {
-    for (const Row& r : kRows)
-        if (r.kind == kind) return &r;
-    return nullptr;
-}
-
-const char* name_of(Kind kind) {
-    const Row* r = row_of(kind);
-    return r ? r->name : "?";
-}
 
 const char* ack_name(Ack a) {
     switch (a) {
@@ -162,21 +141,6 @@ const char* ack_name(Ack a) {
     case Ack::Waits: return "waits";
     }
     return "?";
-}
-
-// Rule 3: b replaces a (a waits, b is newer).
-bool same_target(const Intent& a, const Intent& b) {
-    if (a.kind != b.kind) return false;
-    switch (a.kind) {
-    case Kind::Talked:
-    case Kind::Ended:
-    case Kind::Used: return a.origin == b.origin && a.stage == b.stage && a.a == b.a && a.b == b.b;
-    case Kind::Fed: return false;
-    case Kind::Newcomer: return (a.a >> 16) == (b.a >> 16);
-    case Kind::QuestAsk: return a.origin == b.origin && a.a == b.a;
-    case Kind::Outcome: return a.a == b.a;
-    }
-    return false;
 }
 
 // A member's intent.
@@ -203,6 +167,8 @@ struct Held {
     double clear_at = 0;
     uint64_t clear_sig = 0;
     bool orphan = false;      // its member left: still applied, never answered
+    double orphan_at = 0;     // since then
+    bool long_told = false;   // its kLongWait line was written
     const char* said = nullptr;   // the last wait reason logged for it
     double told_at = -1e9;    // its member was last told a wait reason then
     uint32_t untold = 0;      // new wait reasons since, not told
@@ -235,102 +201,6 @@ uint64_t scheduler() { return contentslists::scheduler(base()); }
 
 void journal_in(journal::Rec& r, const Intent& it) {
     r.in("n%u seq=%u %s stage=%u a=%u b=0x%x", it.origin, it.seq, name_of(it.kind), it.stage, it.a, it.b);
-}
-
-// ---- the scheduler (RE-Q5-Q11-Q14-scheduler.md) ----
-
-// The trigger list a kind's notice evaluates, its leaf kind (0: not known) and the leaf's arguments to match.
-struct Leaf {
-    uint64_t list = 0;
-    uint32_t kind = 0;
-    uint32_t arg8 = 0, arg12 = 0, arg16 = 0;
-    bool has12 = false, has16 = false;
-};
-
-Leaf leaf_of(const Intent& it) {
-    Leaf l;
-    switch (it.kind) {
-    case Kind::Talked: l = {layout::kContentsTalkedList, layout::kCondTalked, it.a}; break;
-    case Kind::Ended:
-        l = {layout::kContentsEndedList, it.b == 0 ? layout::kCondSceneEnded : it.b == 1 ? layout::kCondIdEnded : 0u, it.a};
-        break;
-    case Kind::Used: {
-        const uint32_t use = it.b & 0x1ff, mode = it.b >> 12 & 3;
-        if (!mode) l = {layout::kContentsUsedList, layout::kCondUsed, it.a, use, 0, true, false};
-        else l = {layout::kContentsUsedModeList, layout::kCondUsedMode, it.a, use, mode, true, true};
-        break;
-    }
-    default: break;
-    }
-    return l;
-}
-
-// The condition words at cond have the leaf with its arguments (not negated). Over-matching keeps an intent longer, never less;
-// words that cannot be read count as waiting.
-bool cond_has(uint64_t cond, const Leaf& l) {
-    constexpr uint64_t kLargestLeaf = 20;   // layout::kCondUsedMode
-    return contentslists::each_leaf(cond, l.kind, kLargestLeaf, [&l](uint64_t leaf, uint64_t left) {
-               if (guest::rd<uint16_t>(leaf + 8) != l.arg8) return false;
-               if (l.has12 && (left < 16 || guest::rd<uint16_t>(leaf + 12) != l.arg12)) return false;
-               if (l.has16) {
-                   if (left < 20) return false;
-                   const uint32_t mode = guest::rd<uint32_t>(leaf + 16);
-                   if (mode != 1 && mode != l.arg16) return false;
-               }
-               return true;
-           }) != contentslists::Scan::None;
-}
-
-// Q14: a live record of the notice's own list waits on this intent (a snapshot: it says nothing about contents armed later).
-bool record_waits(uint64_t sc, const Intent& it) {
-    const Leaf leaf = leaf_of(it);
-    if (!leaf.list) return true;   // no list known: kept
-    // A list or node that cannot be read keeps it, as a record found does.
-    return contentslists::each_record(sc, leaf.list, [sc, &leaf](uint64_t rec) {
-               if (!guest::ok(rec, layout::kContentsRecCond + 8)) return false;
-               if (guest::rd<uint8_t>(rec + layout::kContentsRecOff) & 3) return false;   // disabled
-               const uint16_t state = guest::rd<uint16_t>(rec + layout::kContentsRecState);
-               if (state & 2) return false;                                              // queued: it runs this frame
-               const uint32_t index = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
-               if (index >= layout::kContentsEntryCount) return false;
-               const uint64_t entry = sc + layout::kContentsEntries + index * layout::kContentsEntrySize;
-               if (!guest::ok(entry, layout::kContentsEntryStatus + 4) ||
-                   guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) >= layout::kContentsEntryAlive)
-                   return false;                                                         // its content is not alive
-               if (guest::rd<uint32_t>(rec + layout::kContentsRecMode) == 1 && (state & 1))
-                   return false;   // an edge record already done
-               if (!leaf.kind) return true;   // the leaf is not known: any live record counts
-               const uint64_t cond = guest::rd<uint64_t>(rec + layout::kContentsRecCond);
-               return cond && cond_has(cond, leaf);
-           }) != contentslists::Walk::Ended;
-}
-
-// The active contents entries as one value (FNV-1a over each entry's pointer, content id and status), and whether one is loading.
-uint64_t entries_sig(uint64_t sc, bool* loading) {
-    *loading = false;
-    uint64_t h = 0xcbf29ce484222325ull;
-    auto mix = [&h](uint64_t v) {
-        for (int i = 0; i < 8; ++i) {
-            h ^= (v >> (i * 8)) & 0xff;
-            h *= 0x100000001b3ull;
-        }
-    };
-    if (!guest::ok(sc + layout::kContentsActiveFirst, 8)) return h;
-    const uint32_t n = std::min(guest::rd<uint32_t>(sc + layout::kContentsActive), layout::kContentsEntryCount);
-    mix(n);
-    auto look = [&](uint64_t slot) {
-        const uint64_t e = guest::rd<uint64_t>(slot);
-        mix(e);
-        if (!e || !guest::ok(e, layout::kContentsEntryStatus + 4)) return;
-        const uint32_t status = guest::rd<uint32_t>(e + layout::kContentsEntryStatus);
-        if (status < layout::kContentsEntryLoaded) *loading = true;
-        mix(status);
-        mix(guest::rd<uint16_t>(e + layout::kContentsEntryId));
-    };
-    // the tick's loading pass reads every pointer from SC + 8 (entry 0's too); its free pass reads entry 0's at SC + 0x170
-    if (n) look(sc + layout::kContentsActiveFirst);
-    for (uint32_t i = 0; i < n; ++i) look(sc + layout::kContentsActiveList + i * 8ull);
-    return h;
 }
 
 // ---- the authority ----
@@ -409,8 +279,8 @@ void settle(::Ctx*, size_t i, const Row& row, const Result& res, double now) {
     if (res.records || !row.notice) return retire(i, Ack::Applied, res.records, res.why);
     const uint64_t sc = scheduler();
     bool loading = false;
-    const uint64_t sig = sc ? entries_sig(sc, &loading) : 0;
-    const bool waiting = !sc || record_waits(sc, h.it);
+    const uint64_t sig = sc ? scan::entries_sig(sc, &loading) : 0;
+    const bool waiting = !sc || scan::record_waits(sc, h.it);
     if (!waiting || loading) {
         h.clear = true;
         h.clear_at = now + kSettle;
@@ -433,7 +303,7 @@ void second_looks(double now) {
             continue;
         }
         bool loading = false;
-        const uint64_t sig = sc ? entries_sig(sc, &loading) : 0;
+        const uint64_t sig = sc ? scan::entries_sig(sc, &loading) : 0;
         if (h.load_wait) {
             if (loading) {   // still loading: looked at again later
                 h.clear_at = now + kSettle;
@@ -471,10 +341,44 @@ const char* not_ready(const Held& h, const Row& row, uint8_t here, double now) {
     return nullptr;
 }
 
+// The authority's ends (the header's Ends): given up, orphans, the long-wait line.
+void ends(double now) {
+    State& s = st();
+    for (size_t i = 0; i < s.held.size();) {
+        Held& h = s.held[i];
+        const Row* row = row_of(h.it.kind);
+        const char* last = h.said && *h.said ? h.said : "nothing said";
+        if (h.orphan && now - h.orphan_at >= kOrphanMax) {
+            refuse::say(kOrphanGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x given up: its member left %.0f s ago (held %.0f s, "
+                        "%u posts, last wait: %s)", h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b,
+                        now - h.orphan_at, now - h.got_at, h.posts, last);
+            retire(i, Ack::Refused, 0, "given up: its member left");
+            continue;
+        }
+        if (now - h.got_at >= kHeldMax && h.it.kind != Kind::Outcome && !(row && row->area)) {
+            const std::string why = journal::fmt("given up after %.0f s held here (last wait: %s)", now - h.got_at, last);
+            refuse::say(kGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x %s, %u posts", h.it.origin, h.it.seq,
+                        name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, why.c_str(), h.posts);
+            retire(i, row && row->notice ? Ack::Done : Ack::Refused, 0, why.c_str());
+            continue;
+        }
+        if (!h.long_told && now - h.got_at >= kLongWait) {
+            h.long_told = true;
+            refuse::say(kLongWaitLine, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x still waits after %.0f s: %s (%u posts; %s)",
+                        h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, now - h.got_at, last, h.posts,
+                        h.it.kind == Kind::Outcome ? "an outcome is never given up"
+                        : row && row->area         ? "waits for its area for the session"
+                                                   : "given up at 600 s");
+        }
+        ++i;
+    }
+}
+
 void authority_tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (s.held.empty()) return;
     const double now = qpc::seconds();
+    ends(now);
     second_looks(now);
     const uint8_t here = stage_here();
     // Quest asks: all of them, each when its retry time has come (no moment needed).
@@ -539,6 +443,15 @@ void member_tick() {
     }
     if (released)
         NXLOG_I(kTag, "Co-op intents: %zu intents made while Joining released to the authority (node %u)", released, link::self());
+    std::erase_if(s.out, [now](const Out& o) {
+        const Row* row = row_of(o.it.kind);
+        if (o.joining || o.it.kind == Kind::Outcome || (o.acked && row && row->area) || now - o.made_at < kOutMax) return false;
+        refuse::say(kUnanswered, -1, "seq=%u %s stage=%u a=%u b=0x%x given up: no end from the authority %.0f s after it was made (%s; "
+                    "its last wait: %s)", o.it.seq, name_of(o.it.kind), o.it.stage, o.it.a, o.it.b, now - o.made_at,
+                    o.acked ? "queued there" : o.sent_at ? "sent, never acknowledged" : "never sent",
+                    o.told.empty() ? "none told" : o.told.c_str());
+        return true;
+    });
     for (Out& o : s.out) {
         if (o.sent_at != 0 && now - o.sent_at < (o.acked ? kAskEnd : kResend)) continue;
         const Row* row = row_of(o.it.kind);
@@ -633,7 +546,8 @@ uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b) {
     const Intent made{0, joining ? wire::kNobody : link::self(), kind, stage, a, b};
     for (Out& o : s.out) {
         // an equal one not sent yet is this one; a quest ask equal to one not retired yet waits already
-        const bool equal = o.it.kind == kind && o.it.stage == stage && o.it.a == a && o.it.b == b && kind != Kind::Fed;
+        const bool equal = o.it.kind == kind && o.it.stage == stage && o.it.a == a && o.it.b == b && kind != Kind::Fed &&
+                           kind != Kind::FriendGain;   // two equal feeds or gains are two
         if (equal && (o.sent_at == 0 || kind == Kind::QuestAsk)) return o.it.seq;
     }
     Out o;
@@ -824,7 +738,10 @@ void on_member_change(int node, bool) {
     // A member that leaves or joins starts its sequences over: its old ones are not answered, and are no resend of a new one.
     std::erase_if(s.seen, [node](const Seen& x) { return x.origin == node; });
     for (Held& h : s.held)
-        if (h.it.origin == node) h.orphan = true;
+        if (h.it.origin == node && !h.orphan) {
+            h.orphan = true;
+            h.orphan_at = qpc::seconds();
+        }
 }
 
 void tick(::Ctx* c, bool in_game) {

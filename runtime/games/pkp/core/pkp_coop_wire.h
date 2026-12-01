@@ -72,10 +72,6 @@
 //               count, 9 the open areas (31 bytes: area 1..31's open byte of the challenge manager); another is skipped),
 //               +3 u8 the authority's area (stage), +4 u16 length n (the record's size; another is skipped), n bytes: the record as the
 //               authority's save holds it   (when it changed, and all of them at a pull and every so often; pkp_coop_records.cpp)
-//   FriendAsk   +2 u8 kind, +3 u16 the creature's actor handle (kind 1; 0 for 2), +5 u32 its chara (< 0x41a), +9 s16 amount (kind 1,
-//               >= 1; 0 for 2), +11 u16 (kind 1: the mask of once-gate bytes that went 0 -> 1 around the gain, bit 0 +0x175, bit 1 +0x177, bit 3 +0x17d, 0 none; kind 2: the byte offset 0x17a)
-//               (kind 1: a member's friendship gain with that creature; kind 2: a member set that friend record flag;
-//               pkp_coop_friendship.cpp)
 //   FriendState +2 u16 count n, then n times: u16 chara (< 0x41a), u16 friendship points (+0x2c), u16 meter (+0x2e), u8 the bytes
 //               +0x175, +0x177, +0x17a, +0x17d   (the authority's friend records that changed, or all set ones to a member that pulls)
 //   DepositAsk  +2 u8[16] the asker's member key, +18 u64 ask id (the same on every resend), +26 u32 the drop's cell (x | y << 16),
@@ -99,8 +95,6 @@
 //               byte), then u8 count m, m times: u8[16] member key, u64 seq, u64 saved_at (every copy the authority knows, its own too)
 //   SaveChunk   +2 u64 the copy's seq, +10 u8 file index (in the offer's list), +11 u32 offset, +15 u32 length n, +19 n bytes of the
 //               file   (in order, after the offer; a member writes them into incoming/)
-//   TalkRecArmed +2 u16 the creature's chara (< 0x41a)   (a member's talk set that creature's talk record flag +0x10; the authority
-//               sets it in its own record; pkp_coop_talkrec.cpp)
 //   ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
 //   DropHere    +2 u8[16] the member's key, +18 u8 1 once its player is in the world (0: in the session, still arriving)
 //               (a member, at each session join; the authority waits only for members that said it)
@@ -149,17 +143,18 @@
 //               joins or leaves)
 //   ---- co-op stage mode (pkp_coop_stage.cpp): a family's fields of Cloud Island's record set ----
 //   StageAsk    +2 u8 family (pkp_coop_stage_table.inc; 1 talk)   (a member in the session, until its StageTable arrives; again
-//               every 5 s; then every 60 s while its mode is on, to compare)
+//               every 5 s, at most 36 times; then every 60 s while its mode is on, to compare)
 //   StageTable  +2 u8 family, +3 u16 record count n, +5 u16 field bytes m, then n times m bytes: record i's fields in order (talk:
 //               n 0x41a, m 0xc, record i's +0x8..+0x13)   (the authority's Cloud set, to the node that asked; a member takes it while
 //               it asks, with n and m as its table has them, and its tally bytes alone while on when that column differed in 2 answers in a row)
+//               n 0: not now, m says why (1 the authority's mode is not on, 2 an area load in flight there): the member keeps asking
 //   ---- the area entry (pkp_coop_entry.cpp) ----
 //   EntryPull   +2 u32 the member's entry count (epoch), +6 u8 its stage   (a member, after its own stage play start 0xb4240: the
 //               authority has every part send its whole state, then answers EntryDone; again after 10 s with no answer)
 //   EntryDone   +2 u32 the pull's epoch, +6 u8 the authority's stage, +7 u16 how many parts sent their whole state   (once they
 //               all have, or after 20 s with some still due)
 //   ---- a member's intents (pkp_coop_intents.cpp) ----
-//   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..7), +7 u8 the origin's stage, +8 u32 a, +12 u32 b
+//   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..10), +7 u8 the origin's stage, +8 u32 a, +12 u32 b
 //               (a member, in order; again every 10 s until an
 //               IntentAck; the authority answers a sequence it has seen again and never applies it twice). a and b by kind:
 //               1 talked to: a the creature's data id (1..0x3ff), b 0; 2 event ended: a the ended value, b the notifier (0 scene
@@ -167,7 +162,10 @@
 //               (1..0x1ff), bits 12..13 the mode (0: the 0x135d80 notice, 1..3: the 0x135cf4 one); 4 fed: a the data id, b bits
 //               0..12 the item (1..0x11f7), bit 15 the feed's flag; 5 newcomer: a the creature's actor handle | its chara (< 0x41a)
 //               << 16, b 0; 6 quest ask: a the quest id (1..1000), b the origin's state of it (1..3); 7 outcome: a the unique
-//               request id (1..200), b 0
+//               request id (1..200), b 0; 8 friendship gain: a the creature's actor handle | its chara (< 0x41a) << 16, b the amount
+//               (bits 0..15, >= 1) | the mask of once-gate bytes that went 0 -> 1 around the gain << 16 (bit 0 +0x175, bit 1 +0x177,
+//               bit 3 +0x17d; 0 none); 9 friendship flag: a the chara, b the friend record byte set (0x17a); 10 talk record armed:
+//               a the chara, b 0
 //   IntentAck   +2 u32 the intent's sequence, +6 u8 verdict (1 queued, 7 still waits; retired: 2 applied, 3 nothing waits on it, 4
 //               replaced by a newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict
 //               2), +9 u8 n, n bytes (at most 120, no terminator): why (what it waits for, or the retire's reason; may be empty)
@@ -210,7 +208,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 24;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 25;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -231,6 +229,7 @@ constexpr uint8_t kVersion = 24;  // 2: StoryStates replaced 1's quest flag sets
                                   // 22: StoryFollow + content, EscortRelease + op, PartyEscorts + owner content, quest and live state (20, 21: other slices)
                                   // 23: TalkAsk + actor id and the asker's Link Play index; SceneHolds + the sender's index and an actor id per key (20-22: other slices)
                                   // 24: BuildRefused (115), LinkHealth (116): a refused build is told to its member; each process reports its place, area and creatures
+                                  // 25: friendship gains and talk records are intents (kinds 8-10; FriendAsk and TalkRec messages retired), StageTable answers 'not now' (24: health report)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -272,8 +271,7 @@ enum class Type : uint32_t {
     BagRecord = 32,
     BagRestore = 33,
     StoryRecord = 34,   // the story records (pkp_coop_records.cpp)
-    // ---- friendship (pkp_coop_friendship.cpp) ----
-    FriendAsk = 40,
+    // ---- friendship (pkp_coop_friendship.cpp); 40 was FriendAsk (now the FriendGain / FriendFlag intents) ----
     FriendState = 41,
     // 42 was TravelAsk (the game's area poll asked of the host), retired at version 17
     // ---- a member's deposit into the story's materials drop (pkp_coop_deposit.cpp) ----
@@ -285,8 +283,7 @@ enum class Type : uint32_t {
     SaveHave = 48,
     SaveOffer = 49,
     SaveChunk = 50,
-    // ---- a creature's talk record flag a member's talk arms (pkp_coop_talkrec.cpp) ----
-    TalkRecArmed = 46,
+    // 46 was TalkRecArmed (a member's talk record flag; now the TalkArmed intent)
     // ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
     DropHere = 52,
     DropLeaving = 53,

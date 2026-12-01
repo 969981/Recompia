@@ -27,6 +27,7 @@ S(CoopDoorsSendHome, Overlay, "In co-op, teammates can't be sent home: each play
 S(CoopTeammate, Log, "Your teammate")
 S(CoopTalkBusy, Log, "{0} is talking with this character.")
 S(CoopEscortStory, Log, "This NPC is with you for the story.")
+S(CoopSaveOwed, Log, "The game hasn't saved in a while; co-op changes are saved as soon as it can.")
 S(CoopGivenItems, Log, "{0} was given items in a talk. You got them too!")
 S(CoopHabitatFound, Log, "{0} found a new habitat. It's in your list too!")
 S(CoopCreatureMet, Log, "{0} met a new creature. It's in your creature list too!")

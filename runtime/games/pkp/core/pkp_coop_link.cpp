@@ -106,7 +106,6 @@ constexpr Route kRoutes[] = {
     // the story talks (pkp_coop_skits.cpp)
     {wire::Type::StorySkits, Path::FromAuthority, true, &skits::on_skits_message},
     // friendship
-    {wire::Type::FriendAsk, Path::ToAuthority, true, &friendship::on_ask_message},
     {wire::Type::FriendState, Path::FromAuthority, true, &friendship::on_state_message},
     // the group's vote on an area change (pkp_coop_vote.cpp)
     {wire::Type::VoteAsk, Path::ToAuthority, false, &vote::on_ask_message},
@@ -124,8 +123,6 @@ constexpr Route kRoutes[] = {
     {wire::Type::SaveHave, Path::ToAuthority, false, &savecopy::on_have_message},
     {wire::Type::SaveOffer, Path::FromAuthority, false, &savecopy::on_offer_message},
     {wire::Type::SaveChunk, Path::FromAuthority, false, &savecopy::on_chunk_message},
-    // a creature's talk record flag a member's talk arms
-    {wire::Type::TalkRecArmed, Path::ToAuthority, true, &talkrec::on_armed_message},
     // a dropped player is waited for
     {wire::Type::DropHere, Path::ToAuthority, false, &drop::on_here_message},
     {wire::Type::DropLeaving, Path::ToAuthority, false, &drop::on_leaving_message},

@@ -28,8 +28,10 @@
 // So outside Cloud Island a member's gains change nothing anywhere: the player report "friendship grows only for the host".
 //
 // Here, a member in the session, outside Cloud Island:
-//   - a gain from any caller (entry hook 0x3a89fc) is sent to the authority (FriendAsk kind 1: handle, chara, amount, the mask of
-//     once-gate bytes). The member's own call still runs (it stores nothing). There is no caller list: the once-gate is derived. At
+//   - a gain from any caller (entry hook 0x3a89fc) is the authority's to make: an intent (intents::Kind::FriendGain: handle, chara,
+//     amount, the mask of once-gate bytes), which pkp_coop_intents.cpp sends, acknowledges, waits with and retires, so a gain is not
+//     lost on the way (census A-235). The member's own call still runs (it stores nothing). There is no caller list: the once-gate
+//     is derived. At
 //     the hook the four flag bytes (+0x175 +0x177 +0x17a +0x17d) of the record the game selects (0x3b7708) are noted; at the next
 //     member tick they are read again and the mask is the gate bytes (0x175, 0x177, 0x17d) that went 0 -> 1 (the caller sets its
 //     byte after 0x3a89fc returns). A caller that sets none sends mask 0 (no dedupe). Not sent, the two exclusions: the request
@@ -37,16 +39,18 @@
 //     general one is run on the host by the game, 0x2197a0 -> 0x62e0a4 -> 0x6218e0, likely; a request bound to one player and
 //     0x118b04's call stay as the game has them), and the talk event step's gain (return 0x48224c) when this player holds no talk
 //     lock (an event this player did not start by a talk: kept out until it is known whether another process runs the same event);
-//   - script callback slot 175 (0x4ab268) sets +0x17a in the member's copy only (0x4ab37c..0x4ab3c0): sent likewise (kind 2).
+//   - script callback slot 175 (0x4ab268) sets +0x17a in the member's copy only (0x4ab37c..0x4ab3c0): an intent likewise (FriendFlag).
 //   - a gift made in a talk: the authority's apply of the member's talk record re-runs 0x46e308 with w3 = 1 (midhook 0x21c46c), as on
 //     Cloud Island, so its friendship part runs there once. That part tests the gift once-gate +0x175 of the record the authority
-//     selects (its own, 0x46e68c) and sets it after the gain (0x46e824); the FriendAsk path for 0x46e7c4 tests and sets the same byte
+//     selects (its own, 0x46e68c) and sets it after the gain (0x46e824); the intent path for 0x46e7c4 tests and sets the same byte
 //     of the same record (apply_gain), so a gift never counts twice, whichever way it arrives.
 // The authority finds the creature (0x333f10 on the handle: its component, or the static stand-in main+0x3567db0 when the actor is not
-// loaded here, which 0x3bb660 would dereference unchecked at 0x3bb7a4: dropped). When none of the mask's bytes is set in its own record
-// it makes the game's own gain 0x3a89fc(comp, amount, 0) (w2 = 0 as the game's apply 0x21ba5c passes) and sets the masked bytes, as the
-// caller does for its own player. A set masked byte means the group already had that once-gain: dropped, so a member's stale copy never
-// counts it twice. Kind 2 sets the byte in the authority's own record, as the game's host write does.
+// loaded here, which 0x3bb660 would dereference unchecked at 0x3bb7a4). A gain waits for the member's area and then for its creature
+// (intents rule 4: NoTarget, retired with a refusal 30 s after the authority's area entry; census A-232: it was dropped at once). When
+// none of the mask's bytes is set in its own record it makes the game's own gain 0x3a89fc(comp, amount, 0) (w2 = 0 as the game's apply
+// 0x21ba5c passes) and sets the masked bytes, as the caller does for its own player. A set masked byte means the group already had
+// that once-gain: retired as done, so a member's stale copy never counts it twice. FriendFlag sets the byte in the authority's own
+// record, as the game's host write does.
 // What the members see: the authority sends the records' friendship fields (FriendState: +0x2c, +0x2e, +0x175, +0x177, +0x17a,
 // +0x17d) to every member when they change (polled every kScanEvery seconds) and all of them to a member that pulls; a member writes
 // them into its copy of the host's records (R + kFriendHostCopy), which its game reads for the creature (kind 0xb's reader 0x57e3d4
@@ -83,7 +87,6 @@ constexpr uint64_t kGiftReturn = 0x46e7c4;   // the gift 0x46e308's bl 0x3a89fc 
 constexpr uint64_t kCompletionReturn = 0x6194b0;   // the request completion 0x619410's bl 0x3a89fc returns here: never sent
 constexpr uint64_t kTalkEventReturn = 0x48224c;    // the talk event step 0x481e2c's: sent only while this player holds a talk
 
-constexpr uint8_t kAskGain = 1, kAskFlag = 2;   // FriendAsk kinds
 constexpr size_t kQueueMax = 32;
 constexpr double kScanEvery = 1.0;
 
@@ -92,17 +95,15 @@ constexpr double kScanEvery = 1.0;
 constexpr uint64_t kFlagAt[4] = {layout::kFriendGift, layout::kFriendDaily, layout::kFriendFlag17a, layout::kFriendOnce17d};
 constexpr uint16_t kGateMask = 0x1 | 0x2 | 0x8;
 
-struct Ask {
-    uint8_t kind;
+// A member's gain, until its once-gate mask is derived at the next tick (then it is an intent).
+struct Gain {
     uint16_t handle;
     uint32_t chara;
     int16_t amount;
-    uint16_t offset;   // kind 1: the mask of once-gate bytes (bit k = kFlagAt[k]; 0: none); kind 2: the flag's byte
-    // kind 1, a member's, until its mask is derived at the next tick: the record the game selected and its flag bytes at the hook
-    uint64_t rec = 0;
+    uint8_t stage;       // this player's stage at the gain (the intent waits for the authority there)
+    uint64_t rec = 0;    // the record the game selected, and its flag bytes at the hook
     uint8_t before[4] = {};
     uint64_t from = 0;   // the caller's return address (main offset), for the log
-    bool pending = false;
 };
 
 // The friendship fields of one record, as FriendState carries them.
@@ -113,7 +114,7 @@ struct Fields {
 };
 
 struct State {
-    std::deque<Ask> asks;                // a member: gains and flags not sent yet, in order
+    std::deque<Gain> gains;              // a member: gains whose mask is derived at the next tick, in order
     bool have_snapshot = false;          // the authority: the fields last sent
     Fields snapshot[layout::kFriendCount];
     double next_scan = 0;
@@ -136,13 +137,14 @@ bool member_here() { return link::standing() == link::Standing::Member; }
 
 bool authority_here() { return link::standing() == link::Standing::Authority; }
 
-void queue(const Ask& a) {
+void queue(const Gain& g) {
     State& s = st();
-    if (s.asks.size() >= kQueueMax) {
-        NXLOG_W(kTag, "Co-op friendship: %zu asks wait for the channel; the oldest (chara %u) is dropped", s.asks.size(), s.asks.front().chara);
-        s.asks.pop_front();
+    if (s.gains.size() >= kQueueMax) {   // one frame's gains: a caller that loops
+        NXLOG_W(kTag, "Co-op friendship: %zu gains in one frame; the oldest (chara %u, %d) is dropped", s.gains.size(),
+                s.gains.front().chara, s.gains.front().amount);
+        s.gains.pop_front();
     }
-    s.asks.push_back(a);
+    s.gains.push_back(g);
 }
 
 Fields read_fields(uint64_t rec) {
@@ -182,50 +184,48 @@ void send_state(int node) {
     else link::to_members(wire::Type::FriendState, w.take());
 }
 
-void apply_gain(::Ctx* c, uint8_t origin, const Ask& a) {
+// The authority, a member's gain (FriendGain: a = handle | chara << 16, b = amount | mask << 16).
+intents::Result apply_gain(::Ctx* c, const intents::Intent& it) {
     State& s = st();
-    s.handle_arg = a.handle;
+    const uint16_t handle = static_cast<uint16_t>(it.a);
+    const uint32_t chara = it.a >> 16;
+    const int16_t amount = static_cast<int16_t>(it.b & 0xffff);
+    const uint16_t mask = static_cast<uint16_t>(it.b >> 16);
+    s.handle_arg = handle;
     const uint64_t comp = guest::call(c, base() + kComponentOf, reinterpret_cast<uint64_t>(&s.handle_arg));
-    if (!comp || comp == base() + kNoComponent || !guest::ok(comp, kCompChara + 4) || guest::rd<uint32_t>(comp + kCompChara) != a.chara) {
-        NXLOG_I(kTag, "Co-op friendship: node %u's gain of %d with chara %u (actor %04x) dropped: the creature is not loaded here", origin,
-                a.amount, a.chara, a.handle);
-        return;
-    }
+    if (!comp || comp == base() + kNoComponent || !guest::ok(comp, kCompChara + 4) || guest::rd<uint32_t>(comp + kCompChara) != chara)
+        return {intents::Verdict::NoTarget, 0, "the creature is not loaded here"};
     const uint64_t rec = guest::call(c, base() + kRecordOf, comp);
-    if (!guest::ok(rec, layout::kFriendSize)) return;
-    for (size_t k = 0; k < 4; ++k) {
-        if ((a.offset >> k & 1) && guest::rd<uint8_t>(rec + kFlagAt[k])) {
-            NXLOG_I(kTag, "Co-op friendship: node %u's gain of %d with chara %u dropped: the group had that once-gain (+0x%x) already",
-                    origin, a.amount, a.chara, static_cast<unsigned>(kFlagAt[k]));
-            return;
-        }
-    }
-    const uint16_t before = guest::rd<uint16_t>(rec + layout::kFriendPoints);
-    guest::call(c, base() + kAddPoints, comp, static_cast<uint64_t>(static_cast<int64_t>(a.amount)), 0);
+    if (!guest::ok(rec, layout::kFriendSize)) return {intents::Verdict::Refused, 0, "the creature has no friend record here"};
     for (size_t k = 0; k < 4; ++k)
-        if (a.offset >> k & 1) guest::wr<uint8_t>(rec + kFlagAt[k], 1);
-    NXLOG_I(kTag, "Co-op friendship: node %u's player gained %d with chara %u (once-gate mask 0x%x): points %u -> %u", origin, a.amount,
-            a.chara, a.offset, before, guest::rd<uint16_t>(rec + layout::kFriendPoints));
+        if ((mask >> k & 1) && guest::rd<uint8_t>(rec + kFlagAt[k])) return {intents::Verdict::Done, 0, "the group had that once-gain already"};
+    const uint16_t before = guest::rd<uint16_t>(rec + layout::kFriendPoints);
+    guest::call(c, base() + kAddPoints, comp, static_cast<uint64_t>(static_cast<int64_t>(amount)), 0);
+    for (size_t k = 0; k < 4; ++k)
+        if (mask >> k & 1) guest::wr<uint8_t>(rec + kFlagAt[k], 1);
+    NXLOG_I(kTag, "Co-op friendship: node %u's player gained %d with chara %u (once-gate mask 0x%x): points %u -> %u", it.origin, amount,
+            chara, mask, before, guest::rd<uint16_t>(rec + layout::kFriendPoints));
+    return {intents::Verdict::Applied, 0, "the gain is the group's"};
 }
 
 // A member's gain: the once-gate is the gate bytes that went 0 -> 1 in the record since the hook (the caller sets its byte after
-// 0x3a89fc returns, so the next tick sees it).
-void derive_mask(Ask& a) {
-    if (!a.pending) return;
-    a.pending = false;
+// 0x3a89fc returns, so the next tick sees it); then it is an intent.
+void send_gain(const Gain& g) {
     uint16_t mask = 0;
     uint8_t now[4] = {};
-    if (guest::ok(a.rec, layout::kFriendSize)) {
+    if (guest::ok(g.rec, layout::kFriendSize)) {
         for (size_t k = 0; k < 4; ++k) {
-            now[k] = guest::rd<uint8_t>(a.rec + kFlagAt[k]);
-            if (!a.before[k] && now[k]) mask |= static_cast<uint16_t>(1u << k);
+            now[k] = guest::rd<uint8_t>(g.rec + kFlagAt[k]);
+            if (!g.before[k] && now[k]) mask |= static_cast<uint16_t>(1u << k);
         }
     }
-    a.offset = mask & kGateMask;
+    mask &= kGateMask;
     NXLOG_I(kTag, "Co-op friendship: a gain of %d with chara %u (from main+0x%llx) is the group's: once-gate mask 0x%x derived (flag bytes "
-            "+0x175 +0x177 +0x17a +0x17d: %u%u%u%u -> %u%u%u%u); sent to the authority",
-            a.amount, a.chara, static_cast<unsigned long long>(a.from), a.offset, a.before[0], a.before[1], a.before[2], a.before[3],
+            "+0x175 +0x177 +0x17a +0x17d: %u%u%u%u -> %u%u%u%u); an intent for the authority",
+            g.amount, g.chara, static_cast<unsigned long long>(g.from), mask, g.before[0], g.before[1], g.before[2], g.before[3],
             now[0], now[1], now[2], now[3]);
+    intents::add(intents::Kind::FriendGain, g.stage, g.handle | g.chara << 16,
+                 static_cast<uint16_t>(g.amount) | static_cast<uint32_t>(mask) << 16);
 }
 
 }  // namespace
@@ -265,12 +265,11 @@ int on_add_points(::Ctx* c) {
                 static_cast<unsigned long long>(from));
         return 0;
     }
-    Ask a{kAskGain, guest::rd<uint16_t>(comp + kCompHandle), chara, amount, 0};
-    a.rec = rec;
-    a.from = from;
-    a.pending = true;
-    for (size_t k = 0; k < 4; ++k) a.before[k] = guest::rd<uint8_t>(rec + kFlagAt[k]);
-    queue(a);
+    Gain g{guest::rd<uint16_t>(comp + kCompHandle), chara, amount, stage_here()};
+    g.rec = rec;
+    g.from = from;
+    for (size_t k = 0; k < 4; ++k) g.before[k] = guest::rd<uint8_t>(rec + kFlagAt[k]);
+    queue(g);
     return 0;   // the member's own call runs too (it stores nothing here); the caller sets its once-gate after this returns
 }
 
@@ -279,8 +278,8 @@ int on_flag_17a(::Ctx* c) {
     if (!member_here() || (c->x[0] & 1)) return 0;
     const uint32_t chara = static_cast<uint32_t>(c->x[19]);
     if (chara >= layout::kFriendCount) return 0;
-    queue({kAskFlag, 0, chara, 0, static_cast<uint16_t>(layout::kFriendFlag17a)});
-    NXLOG_I(kTag, "Co-op friendship: chara %u's flag +0x%x set here: sent to the authority", chara,
+    intents::add(intents::Kind::FriendFlag, stage_here(), chara, static_cast<uint32_t>(layout::kFriendFlag17a));
+    NXLOG_I(kTag, "Co-op friendship: chara %u's flag +0x%x set here: an intent for the authority", chara,
             static_cast<unsigned>(layout::kFriendFlag17a));
     return 0;
 }
@@ -308,30 +307,22 @@ int on_gift_apply(::Ctx* c) {
     return 0;
 }
 
-void on_ask_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
-    Ask a{};
-    a.kind = r.u8();
-    a.handle = r.u16();
-    a.chara = r.u32();
-    a.amount = static_cast<int16_t>(r.u16());
-    a.offset = r.u16();
-    if (!r.ok() || !c || !authority_here() || a.chara >= layout::kFriendCount) {
-        refuse::say(kAskDropped, origin, "a FriendAsk from node %u dropped: %s", origin,
-                    !r.ok() ? "short body" : !c ? "no context" : !authority_here() ? "this process is not the authority" : "the character is out of range");
-        return;
+bool valid_intent(const intents::Intent& it) {
+    if (it.kind == intents::Kind::FriendGain) {
+        const int16_t amount = static_cast<int16_t>(it.b & 0xffff);
+        return (it.a >> 16) < layout::kFriendCount && amount >= 1 && !((it.b >> 16) & ~uint32_t{kGateMask});
     }
-    if (a.kind == kAskGain) {
-        if (a.amount < 1 || (a.offset & ~kGateMask)) {
-            refuse::say(kAskDropped, origin, "a FriendAsk gain of chara %u from node %u dropped: amount %d, gate bits 0x%x", a.chara, origin, a.amount, a.offset);
-            return;
-        }
-        apply_gain(c, origin, a);
-    } else if (a.kind == kAskFlag && a.offset == layout::kFriendFlag17a) {
-        const uint64_t rec = record(layout::kFriendOwn, a.chara);
-        if (!rec) return;
-        guest::wr<uint8_t>(rec + a.offset, 1);
-        NXLOG_I(kTag, "Co-op friendship: node %u set chara %u's flag +0x%x in the group's record", origin, a.chara, a.offset);
-    }
+    return it.kind == intents::Kind::FriendFlag && it.a < layout::kFriendCount && it.b == layout::kFriendFlag17a;
+}
+
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool) {
+    if (it.kind == intents::Kind::FriendGain) return apply_gain(c, it);
+    const uint64_t rec = record(layout::kFriendOwn, it.a);
+    if (!rec) return {intents::Verdict::Wait, 0, "no save data here yet"};
+    if (guest::rd<uint8_t>(rec + it.b)) return {intents::Verdict::Done, 0, "the group's record has that flag already"};
+    guest::wr<uint8_t>(rec + it.b, 1);
+    NXLOG_I(kTag, "Co-op friendship: node %u set chara %u's flag +0x%x in the group's record", it.origin, it.a, it.b);
+    return {intents::Verdict::Applied, 0, "set in the group's record"};
 }
 
 void on_state_message(::Ctx*, int, uint8_t, wire::Reader& r) {
@@ -359,19 +350,8 @@ void send_whole(int node) {
 void tick(::Ctx*) {
     State& s = st();
     if (member_here()) {
-        for (Ask& a : s.asks) derive_mask(a);
-        while (!s.asks.empty()) {
-            const Ask& a = s.asks.front();
-            if (!link::to_authority(wire::Type::FriendAsk, wire::Writer(link::self())
-                                                             .u8(a.kind)
-                                                             .u16(a.handle)
-                                                             .u32(a.chara)
-                                                             .u16(static_cast<uint16_t>(a.amount))
-                                                             .u16(a.offset)
-                                                             .take()))
-                break;   // kept for the next frame, in order
-            s.asks.pop_front();
-        }
+        for (const Gain& g : s.gains) send_gain(g);
+        s.gains.clear();
         return;
     }
     if (!authority_here() || !save_root()) return;

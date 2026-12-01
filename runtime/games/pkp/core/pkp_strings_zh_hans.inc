@@ -14,6 +14,7 @@ T(CoopDoorsSendHome, "合作时无法让队友回家：每位玩家用“保存�
 T(CoopTeammate, "你的队友")
 T(CoopTalkBusy, "这个角色正在和{0}说话。")
 T(CoopEscortStory, "这个角色正因剧情与你同行。")
+T(CoopSaveOwed, "游戏有一段时间未能存档；合作模式的变更会在可以存档时保存。")
 T(CoopGivenItems, "{0}在对话中获得了道具。你也拿到了！")
 T(CoopHabitatFound, "{0}发现了新的栖息地。你的列表里也有了！")
 T(CoopCreatureMet, "{0}遇见了新的生物。你的图鉴里也有了！")
