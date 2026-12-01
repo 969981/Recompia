@@ -4,15 +4,20 @@
 // The authority keeps the table (character id -> the node that holds its talk) and is the only one that grants; every member keeps a
 // copy from the authority's TalkHolder messages, so a talk to a character someone else holds is refused at once, with our line, on
 // every process (refuse "talk.held"). The authority's table is its claims of lease kind talk (pkp_coop_lease.h): key the character,
-// owner the holder's node, beaten, ttl 6 s. The holder beats its claim while it holds the character (granted or talking), so a holder
+// owner the holder's node, beaten, ttl 6 s. The holder beats its claim while its talk with the character runs, so a holder
 // whose TalkDone was lost, that went deaf or that crashed has its character given up within 6 s, and the authority tells every member
 // it is free (C-60 of the robustness census: before, such a character stayed held for everyone until the holder left). A member that
 // drops its hold without a TalkDone (the authority gave the character to another) only stops beating: the claim is not its own then.
-// A talk start cannot wait for the network on the game thread, so:
-//   - the authority's own player takes a free character's lock by direct call, and the talk runs on the same press;
-//   - a member's first press on a free character asks the authority (TalkAsk) and starts no talk; the grant comes back as a TalkHolder
-//     naming the member, and the next press talks. A grant not used within kLease is given back;
-//   - two members asking for one character: the authority's order decides, the other one's copy then names the holder.
+// A talk start cannot wait for the network on the game thread, so a press on a character no one holds in this process's view talks at
+// once, on every process:
+//   - the authority's own player takes the lock by direct call;
+//   - a member takes it here and tells the authority (TalkAsk); the authority's TalkHolder naming the member confirms it. Before, a
+//     member's first press only asked and started no talk, and the next press talked: a second press that found another target (a
+//     sign beside the creature) or came after the 5 s lease never talked, and each unused grant left the host's owner byte naming
+//     the member, so the host's own talk was refused by the game ("busy") until the byte's late free (0.21.0 report, 2026-12-01);
+//   - two players pressing one character within the time a message takes: the authority's order decides; the other's copy then
+//     names the holder and its talk runs on unlocked (its talk-end entry is dropped by the host's owner test, logged there). Rare,
+//     and a talk the player sees start is worth more than the race.
 // The lock is given back (TalkDone, or by the authority itself) when the talk's event chain ends, when the press started no talk after
 // all, when nothing of the talk is running any more (watchdog, below) and, on the authority, when its holder leaves the session.
 // A talk an event starts from inside its own chain (w3 = 0) to the character this player holds is never refused and takes no lock:
@@ -20,13 +25,15 @@
 // character of this player's own running event (its runner's actor list, slot w1) that no other player holds is this player's at
 // once: the talk runs on that call (0x48fd50 never presses again, so asking would lose it: a member's confirm talk with a creature
 // that just appeared at a habitat, event 3708 -> callback 11), and a member tells the authority with the same TalkAsk; an answer
-// naming another holder drops the claim (the talk already runs). Any other chained talk asks as a press does. A member's talk takes
+// naming another holder drops the claim (the talk already runs). Any other chained talk takes the lock as a press does. A member's talk takes
 // the host's path in the talk handler (the role row at 0x4c06d8, pkp_coop_role_table.inc, census C-68), so a member gets the
 // character's own talk, quest talks too, instead of the visitor's stub; the lock above keeps it to one player.
 // Every TalkAsk carries the character's u16 actor id and the asker's Link Play index: a grant to a member also makes the game's owner
 // byte name that member (pkp_coop_charown.h), so the host's apply of its talk-end entries takes them, and the end of the claim frees
 // it. A character with no lock key (no data id: neither a resident nor an "other" talk target, census C-65) is talked to unlocked,
-// with a line. A member's ask unanswered after kAskAgain is logged (C-63); the next press asks again.
+// with a line. A member's ask unanswered after kAskAgain is logged (C-63); the talk runs on, and the next press asks again.
+// The authority's own press on a character whose owner byte still names a member that let it go (the free waits for that member's
+// talk-end entry, pkp_coop_charown.cpp) frees the byte at once (charown::own_talk): the game's event setup would refuse the host.
 // A member is also the own player of every creature that lives in the group's town (on_talk_own, the party fact party::owns that the
 // game's other own test 0x284ef4 is answered with too, pkp_coop_party_table.inc): its talks with a resident go on to the same later
 // stages as the host's, outside Cloud Island (whose records and visitor rules are the game's own).
@@ -176,16 +183,13 @@ constexpr uint64_t kCondComp = 0x2ca0;         // resident part + : the componen
 constexpr double kOnlineLogEvery = 60.0;   // the selector probes every frame: one line, then one a minute with the count
 constexpr double kNoKeyLogEvery = 60.0;    // a talk target with no lock key: one line per actor, then one a minute
 
-constexpr double kLease = 5.0;        // a grant not used for a talk by then is given back
-constexpr double kAskAgain = 2.0;     // a press on the same character asks again after this long without an answer
+constexpr double kAskAgain = 2.0;     // a member's ask with no answer by then is logged (the talk runs on)
 constexpr int kIdleFrames = 90;       // a talk with no event running or waiting for this many frames has ended
 
 struct Held {
     uint32_t chara = 0;
     uint16_t actor = 0;     // its u16 actor id (the same on every process: the host's talk-end apply finds a member's by it)
     uint8_t slot = 0;
-    bool talking = false;   // false: granted, the talk has not started yet
-    double since = 0.0;
     int idle = 0;
     bool owned = false;    // the "own creature" line of this talk is written
 };
@@ -195,9 +199,8 @@ struct State {
     // the authority, for the log only: how often a holder asked again for what it holds (it never heard the grant: 0.20.1, a member
     // deaf to the authority held every character it tried)
     std::unordered_map<uint32_t, uint32_t> asked_again;
-    std::optional<Held> held;                        // the lock this process holds
-    uint32_t asked = 0;                              // a member's TalkAsk in flight, its actor id, when, and its late line
-    uint16_t asked_actor = 0;
+    std::optional<Held> held;                        // the lock this process holds (its talk runs)
+    uint32_t asked = 0;                              // a member's TalkAsk in flight, when, and its late line
     double asked_at = 0.0;
     bool asked_late = false;
     uint16_t no_key = 0;                             // the last talk target with no lock key logged, and when
@@ -374,48 +377,36 @@ int on_talk_start(::Ctx* c) {
         c->x[0] = 0;
         return 1;
     }
-    if (s.held && s.held->chara == chara) {   // granted (or still ours): the talk runs
-        s.held->talking = true;
+    if (s.held && s.held->chara == chara) {   // still ours: the talk runs
         s.held->slot = slot;
         s.held->idle = 0;
         return 0;
     }
     if (s.held) release("another character was talked to");
-    const double now = qpc::seconds();
+    s.held = Held{chara, actor, slot};
     if (link::is_authority()) {
-        s.held = Held{chara, actor, slot, true, now, 0};
+        charown::own_talk(c, chara);   // a member's old hold of it ends now, not at its late free (the game would refuse this talk)
         grant(chara, self, actor);
         return 0;
     }
-    if (!(c->x[kFlagsReg] & 1) && in_running_event(slot, c->x[kActorReg])) {   // chained from this player's own event with it
-        s.held = Held{chara, actor, slot, true, now, 0};
-        if (s.asked == chara) s.asked = 0;
-        ask(chara, actor);
-        NXLOG_I(kTag, "Co-op talk: character %u claimed for a talk chained from this player's event", chara);
-        journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x (data id %u, idx %u) slot=%u", chara, chara >> 16 & 0x7fff,
-                                                     chara & 0xffff, slot)
-            .out("chained from this player's own event: talk runs, the authority is told");
-        return 0;
-    }
-    if (s.asked != chara || now - s.asked_at > kAskAgain) {
-        s.asked = chara;
-        s.asked_actor = actor;
-        s.asked_at = now;
-        s.asked_late = false;
-        ask(chara, actor);
-        NXLOG_I(kTag, "Co-op talk: asking for character %u (actor 0x%04x, Link Play index %u)", chara, actor, charown::own_index());
-        journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x (data id %u, idx %u) slot=%u", chara, chara >> 16 & 0x7fff,
-                                                     chara & 0xffff, slot)
-            .out("asked the authority; no talk on this press");
-    }
-    c->x[0] = 0;
-    return 1;
+    // A member: the talk runs on this press; the authority is told and its TalkHolder confirms it (or names who won a race).
+    const bool chained = !(c->x[kFlagsReg] & 1) && in_running_event(slot, c->x[kActorReg]);
+    s.asked = chara;
+    s.asked_at = qpc::seconds();
+    s.asked_late = false;
+    ask(chara, actor);
+    NXLOG_I(kTag, "Co-op talk: character %u taken for a %s (actor 0x%04x, Link Play index %u); the authority is told", chara,
+            chained ? "talk chained from this player's event" : "talk", actor, charown::own_index());
+    journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x (data id %u, idx %u) slot=%u", chara, chara >> 16 & 0x7fff,
+                                                 chara & 0xffff, slot)
+        .out("%s: talk runs on this press, the authority is told", chained ? "chained from this player's own event" : "press");
+    return 0;
 }
 
 int on_no_talk(::Ctx* c) {
     State& s = st();
     if (s.chained) return 0;   // a chained talk that did not start: the event's own talk still runs, and its lock stays
-    if (s.held && s.held->talking && !(c->x[kTalkedReg] & 1) && s.held->slot == static_cast<uint8_t>(c->x[kNoTalkSlotReg]))
+    if (s.held && !(c->x[kTalkedReg] & 1) && s.held->slot == static_cast<uint8_t>(c->x[kNoTalkSlotReg]))
         release("no talk started");
     return 0;
 }
@@ -425,7 +416,7 @@ int on_talk_own(::Ctx* c) {
     // (its first talk is the IsHost split above, the role row at 0x4c06d8 and pkp_coop_newcomer.cpp), and Cloud Island keeps its own rules.
     if ((c->x[kOwnReg] & 1) || !party::owns(c, c->x[kCompReg])) return 0;
     State& s = st();
-    if (s.held && s.held->talking && !s.held->owned) {   // once per talk: the selector's probes may come through here too
+    if (s.held && !s.held->owned) {   // once per talk: the selector's probes may come through here too
         s.held->owned = true;
         journal::Rec(journal::Area::Talk, "own creature").in("character=0x%08x", s.held->chara).out("a resident of the town: later stages");
     }
@@ -507,15 +498,12 @@ int on_cond_online(::Ctx* c) {
 int on_talk_end(::Ctx* c) {
     State& s = st();
     const uint64_t runner = c->x[0];
-    if (s.held && s.held->talking && guest::ok(runner + kRunnerSlot, 1) && guest::rd<uint8_t>(runner + kRunnerSlot) == s.held->slot)
+    if (s.held && guest::ok(runner + kRunnerSlot, 1) && guest::rd<uint8_t>(runner + kRunnerSlot) == s.held->slot)
         release("the talk ended");
     return 0;
 }
 
-bool talking() {
-    const State& s = st();
-    return s.held && s.held->talking;
-}
+bool talking() { return st().held.has_value(); }
 
 uint32_t character_key(::Ctx* c, uint64_t id, uint64_t sp) { return character_of(c, id, sp); }
 
@@ -560,19 +548,18 @@ void on_holder(::Ctx*, int, uint8_t, wire::Reader& r) {
     if (!r.ok() || link::is_authority()) return;
     if (holder == wire::kNobody) s.copy.erase(chara);
     else s.copy[chara] = holder;
-    if (s.asked == chara) {
-        s.asked = 0;
-        if (holder == link::self()) {
-            if (s.held) release("another character was granted");
-            s.held = Held{chara, s.asked_actor, 0, false, qpc::seconds(), 0};
-            NXLOG_I(kTag, "Co-op talk: character %u granted; the next press talks", chara);
-            journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", chara).out("granted; the next press talks");
+    const bool answer = s.asked == chara;
+    if (answer) s.asked = 0;
+    if (holder == link::self()) {
+        if (s.held && s.held->chara == chara) {
+            if (answer) journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", chara).out("confirmed by the authority");
+        } else {   // the talk it was taken for is over here (its TalkDone may have crossed this grant): given back
+            link::to_authority(wire::Type::TalkDone, wire::Writer(link::self()).u32(chara).take());
         }
-    } else if (holder == link::self() && !(s.held && s.held->chara == chara)) {   // a grant asked for before another press: not wanted
-        link::to_authority(wire::Type::TalkDone, wire::Writer(link::self()).u32(chara).take());
+        return;
     }
-    if (!s.held || s.held->chara != chara || holder == link::self()) return;
-    if (holder == wire::kNobody && s.held->talking) {
+    if (!s.held || s.held->chara != chara) return;
+    if (holder == wire::kNobody) {
         // The authority gave up this player's claim (its beats did not arrive for 6 s) while the talk still runs here: asked again, so
         // the lock is this player's while the talk lasts; the grant comes back as a TalkHolder naming this player, or another holder.
         ask(chara, s.held->actor);
@@ -580,12 +567,10 @@ void on_holder(::Ctx*, int, uint8_t, wire::Reader& r) {
         journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", chara).out("freed by the authority mid-talk; asked again");
         return;
     }
-    // The authority's order gave it to another player, or freed a grant this player had not used: the hold goes with no TalkDone (the
-    // claim is not this player's any more), and the next beat leaves it out.
-    journal::Rec rec(journal::Area::Talk, "lock");
-    rec.in("character=0x%08x", chara);
-    if (holder == wire::kNobody) rec.out("grant freed by the authority before the talk");
-    else rec.out("held by n%u after all; the talk runs on", holder);
+    // The authority's order gave it to another player (both pressed it within a message's time): the hold goes with no TalkDone (the
+    // claim is not this player's), the next beat leaves it out, and this talk runs on unlocked.
+    NXLOG_W(kTag, "Co-op talk: character %u is n%u's after all (both took it at once): this talk runs on without the lock", chara, holder);
+    journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", chara).out("held by n%u after all; the talk runs on", holder);
     s.held.reset();
 }
 
@@ -610,19 +595,12 @@ void tick() {
     State& s = st();
     if (s.asked && !s.asked_late && qpc::seconds() - s.asked_at > kAskAgain) {   // census C-63: the ask has no ack of its own
         s.asked_late = true;
-        NXLOG_W(kTag, "Co-op talk: the ask for character %u has no answer after %.0f s (lost, or the authority is slow); the next press "
-                "asks again", s.asked, kAskAgain);
+        NXLOG_W(kTag, "Co-op talk: the ask for character %u has no answer after %.0f s (lost, or the authority is slow); the talk runs "
+                "on, the next press asks again", s.asked, kAskAgain);
         journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", s.asked).out("ask unanswered after %.0f s", kAskAgain);
     }
     if (!s.held) return;
-    lease::beat_mine(kClaim, s.held->chara);   // granted or talking: the authority keeps this player's claim while the beats come
-    if (!s.held->talking) {
-        if (qpc::seconds() - s.held->since > kLease) {
-            journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", s.held->chara).out("lease expired after %.0f s", kLease);
-            release("the grant was not used");
-        }
-        return;
-    }
+    lease::beat_mine(kClaim, s.held->chara);   // while the talk runs: the authority keeps this player's claim while the beats come
     s.held->idle = slot_idle(s.held->slot) ? s.held->idle + 1 : 0;
     if (s.held->idle > kIdleFrames) release("no event of the talk is running");
 }

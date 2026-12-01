@@ -92,8 +92,11 @@ mod setuplog;
 mod shader_archive;
 mod shaders;
 mod steam;
+mod steam_account;
 mod steam_cmds;
 mod steam_dirs;
+mod steam_entry;
+mod steam_profiles;
 mod steam_vdf;
 mod states;
 mod storage;
@@ -126,6 +129,11 @@ fn main() {
         std::process::exit(code);
     }
     readiness::UPDATED.store(args.iter().any(|a| a == "--updated"), Ordering::SeqCst);
+    // --profile (Steam's per-profile shortcuts) is selected before the page loads; a refusal is shown on the page
+    if let Err(why) = cli::select_window_profile(&args) {
+        eprintln!("--profile: {why}");
+        readiness::refuse_start_profile(why);
+    }
     // WebKitGTK's DMA-BUF renderer leaves the window blank or kills it ("Error 71 (Protocol error)") on NVIDIA's driver
     #[cfg(target_os = "linux")]
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::path::Path::new("/sys/module/nvidia").exists() {

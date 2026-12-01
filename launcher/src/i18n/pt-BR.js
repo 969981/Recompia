@@ -660,6 +660,8 @@ export default {
   'The name cannot have control characters.': 'O nome não pode ter caracteres de controle.',
   'There is already a profile called {1}.': 'Já existe um perfil chamado {1}.',
   'That profile does not exist.': 'Esse perfil não existe.',
+  'There is no profile called "{1}". Profiles: {2}.': 'Não existe um perfil chamado "{1}". Perfis: {2}.',
+  '"{1}" matches more than one profile ({2}). Type the name exactly.': '"{1}" corresponde a mais de um perfil ({2}). Digite o nome exato.',
   'The first profile holds the existing save and cannot be removed.': 'O primeiro perfil contém o save existente e não pode ser removido.',
   'Cannot open port {1}: {2}': 'Não foi possível abrir a porta {1}: {2}',
   'Pick at least one group of game settings to reset.': 'Escolha pelo menos um grupo de configurações do jogo para redefinir.',

@@ -660,6 +660,8 @@ export default {
   'The name cannot have control characters.': '名稱不能包含控制字元。',
   'There is already a profile called {1}.': '已經有名為 {1} 的設定檔。',
   'That profile does not exist.': '該設定檔不存在。',
+  'There is no profile called "{1}". Profiles: {2}.': '沒有名為「{1}」的設定檔。設定檔：{2}。',
+  '"{1}" matches more than one profile ({2}). Type the name exactly.': '「{1}」符合多個設定檔（{2}）。請準確輸入名稱。',
   'The first profile holds the existing save and cannot be removed.': '第一個設定檔包含現有存檔，不能移除。',
   'Cannot open port {1}: {2}': '無法開啟連接埠 {1}：{2}',
   'Pick at least one group of game settings to reset.': '請至少選擇一組要重設的遊戲設定。',

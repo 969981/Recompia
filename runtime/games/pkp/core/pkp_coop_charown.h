@@ -54,6 +54,9 @@ int node_of(uint8_t index);
 void hold(int node, uint32_t key, uint16_t actor, Cause cause);
 // The authority: node's hold for cause ended (why). With no cause left, the byte is freed after kClearAfter if it still names node.
 void let_go(int node, uint32_t key, Cause cause, const char* why);
+// The authority: its own player starts a talk with the character (lock key): a byte still waiting for its late free (a member let the
+// character go, its talk-end entry not seen) is freed now, so the game's event setup does not refuse the host's talk.
+void own_talk(::Ctx* c, uint32_t key);
 
 // The hook sites (pkp_coop.cpp).
 int on_setup_ready(::Ctx* c);    // midhook 0x4774e8, a member: the event setup's ownership, answered from the claims

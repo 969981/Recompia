@@ -221,6 +221,8 @@ function writeSensitivity(value) {
 
 // The Steam rows ('game' or 'launcher', steam.rs Status). A shortcut that starts the launcher's old file name (made before the release
 // rename, still working through the small starter left under that name) is offered Update: Add to Steam points it here, keeping its app id.
+// So is the launcher shortcut whose profile shortcuts (one per profile, steam_profiles.rs) are out of step: a profile was added, renamed or
+// removed since; Update adds, renames or removes them, and Remove beside it still takes them all out.
 function steamValue(env, kind, none) {
   const st = env.steam ?? {};
   if (st[`${kind}_added`]) return t('In Steam as {name}', { name: st[`${kind}_name`] });
@@ -228,11 +230,15 @@ function steamValue(env, kind, none) {
   return none;
 }
 
-function steamAction(env, kind) {
+function steamActions(env, kind) {
   const disabled = env.steamBusy;   // Steam running: the back end answers with what to do (Close Steam first)
-  if (env.steam?.[`${kind}_added`]) return { act: `steam-remove-${kind}`, label: t('Remove'), icon: 'trash-2', disabled };
-  if (env.steam?.[`${kind}_other_name`]) return { act: `steam-add-${kind}`, label: t('Update'), icon: 'refresh-cw', disabled };
-  return { act: `steam-add-${kind}`, label: t('Add to Steam'), icon: 'plus', disabled };
+  const update = { act: `steam-add-${kind}`, label: t('Update'), icon: 'refresh-cw', disabled };
+  if (env.steam?.[`${kind}_added`]) {
+    const remove = { act: `steam-remove-${kind}`, label: t('Remove'), icon: 'trash-2', disabled };
+    return kind === 'launcher' && env.steam.profiles_out_of_step ? [update, remove] : [remove];
+  }
+  if (env.steam?.[`${kind}_other_name`]) return [update];
+  return [{ act: `steam-add-${kind}`, label: t('Add to Steam'), icon: 'plus', disabled }];
 }
 
 // ---- the plain mapping of each type -------------------------------------------------------------------------------------------------
@@ -721,7 +727,7 @@ export const SECTIONS = [
           {
             id: 'steam_launcher', label: t('Launcher in Steam'), type: 'info', when: (v, env) => !!env.steam?.found,
             value: (env) => steamValue(env, 'launcher', t('Not in Steam. Opens this window.')),
-            actions: (env) => [steamAction(env, 'launcher')],
+            actions: (env) => steamActions(env, 'launcher'),
           },
           {
             // only for a shortcut an earlier launcher added: it started the game without the window, so updates were skipped. It is never added again.
