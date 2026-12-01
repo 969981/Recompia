@@ -8,9 +8,9 @@
 import './coop.css';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { PUBLIC_RELAY } from '../linkplay-model.js';
+import { PUBLIC_RELAY, RELAY_PORT, addressRows } from '../linkplay-model.js';
 import { formatDate } from '../markdown.js';
-import { MAX_PLAYERS, MAX_SCREENS, START_AS, askOnce, choosePad, chooseScreen, creatorName, hosting, isSplit, mismatchText, nameOf, needsPlayers, others, roleLine, runningLine, windowPads, windowScreens } from '../coop-model.js';
+import { MAX_PLAYERS, MAX_SCREENS, START_AS, askOnce, choosePad, chooseScreen, creatorName, hosting, isSplit, mismatchText, nameOf, needsPlayers, others, ownRelay, relayGuess, relayProblem, roleLine, runningLine, windowPads, windowScreens } from '../coop-model.js';
 import { askText, confirm, errCode, errText, esc, formDialog, icon, segmented, select, toast, toggle } from '../ui.js';
 import { store } from '../store.js';
 import { saveLogs } from '../log-bundle.js';
@@ -45,6 +45,11 @@ const split = (() => {
 })();
 const splitOptions = (n) => ({ side: split.side, screens: split.own ? windowScreens(n, split.screens) : [], pads: windowPads(n, split.pads), sound: split.sound });
 const keepSplit = () => { try { localStorage.setItem(SPLIT_LS, JSON.stringify(split)); } catch { /* private window: kept for this run */ } };
+
+// a save on the player's own relay (#1071): the address last typed, offered first next time; this PC's addresses come from lan_report
+const RELAY_LS = 'pkp.coop.relay';
+const lastRelay = () => { try { return localStorage.getItem(RELAY_LS) || ''; } catch { return ''; } };
+const keepRelay = (addr) => { try { localStorage.setItem(RELAY_LS, addr); } catch { /* private window */ } };
 
 function readLog(id, at) {
   return api.coopLastRun({ since: at }).then((f) => {
@@ -139,6 +144,7 @@ export async function render(el, ctx) {
     const meta = [
       isSplit(v) ? t('Split screen on this PC') : v.creator ? t('Made by you') : t('Made by {name}', { name: creatorName(v) }),
       v.saved_at ? t('Last played {date}', { date: formatDate(new Date(v.saved_at * 1000).toISOString()) }) : t('Not played yet'),
+      ...(ownRelay(v) ? [t('Relay {addr}', { addr: p.relay })] : []),
     ].join(' · ');
     const f = findings.get(p.id);
     const finding = f ? (() => {
@@ -218,8 +224,10 @@ export async function render(el, ctx) {
 
   // ---- the invite code -------------------------------------------------------------------------------------------------------------
   // The short code (coop_code.rs) when the public relay keeps one, and the long code always: it also works on another relay and after 6 hours.
+  // Joiners' launchers look short codes up on the public relay, so a save on its own relay gets none (codes_relay) and sends the long one.
   async function showInvite(id) {
     const v = saves.find((x) => x.profile.id === id);
+    const reach = ownRelay(v) ? `<p class="faint">${esc(t('Your friends need to reach the relay at {addr}: on the same network, or on the same Radmin VPN, Tailscale or ZeroTier network.', { addr: v.profile.relay }))}</p>` : '';
     const { long, short } = await api.coopInvite({ id, relay: PUBLIC_RELAY });
     const who = others(v).join(', ');
     const copy = async (code) => {
@@ -238,7 +246,7 @@ export async function render(el, ctx) {
       : `<p>${esc(t('Send this code to {names}. They press Join in Co-op and paste it.', { names: who }))}</p>${longBox}`;
     const ok = await confirm({
       title: t('Invite code for {name}', { name: v.profile.name }),
-      html: `${html}<p class="faint">${esc(t('It opens this save\'s private room, so send it only to these players. If you add a player later, send the new code to everyone.'))}</p>`,
+      html: `${html}${reach}<p class="faint">${esc(t('It opens this save\'s private room, so send it only to these players. If you add a player later, send the new code to everyone.'))}</p>`,
       ok: t('Copy code'), cancel: t('Close'),
       onAct: (b) => { if (b.dataset.act === 'copy-long') copy(long); },
     });
@@ -246,27 +254,51 @@ export async function render(el, ctx) {
   }
 
   // ---- create ------------------------------------------------------------------------------------------------------------------------
+  // The save's relay: the public one, or the group's own (Advanced, as Link Play's): an address every player reaches, this PC's on a LAN or
+  // a virtual LAN (Radmin VPN, Tailscale, ZeroTier) or another relay's; coop_play runs this PC's relay when the address is its own (#1071).
+  const relayHtml = (report) => {
+    const rows = addressRows(report, RELAY_PORT);
+    const guess = relayGuess(report, lastRelay());
+    return `<label class="coop-relay-own">${toggle('coop-own', false, { label: t('Use my own relay or address') })}<span>${esc(t('Use my own relay or address'))}</span></label>
+      <div class="coop-relay-addr" id="coop-relay-box" hidden>
+        <label class="form-field"><span>${esc(t('Relay address'))}</span>
+          <input class="input" id="coop-relay" type="text" maxlength="21" autocomplete="off" spellcheck="false" list="coop-relay-list" placeholder="192.0.2.10:${RELAY_PORT}" value="${esc(guess)}" /></label>
+        <datalist id="coop-relay-list">${rows.map((r) => `<option value="${esc(r.addr)}">${esc(r.label)}</option>`).join('')}</datalist>
+        <p class="faint">${esc(t('Everyone in the group needs to reach this address: on the same network, or on the same Radmin VPN, Tailscale or ZeroTier network. When it is this PC\'s, the launcher runs the relay once you press Play, and the others can play while this launcher is open.'))}</p>
+      </div>`;
+  };
+
   const create = () => inOrder(async () => {
+    const report = await api.lanReport().catch(() => null);
     const extra = [2, 3, 4].map((n) => field(`coop-p${n}`, t('Player {n}', { n }), { placeholder: n === 2 ? t('Name of a friend') : t('Optional') })).join('');
+    const own = (f) => f.querySelector('#coop-own').checked;
+    const relayOf = (f) => (own(f) ? f.querySelector('#coop-relay').value.trim() : PUBLIC_RELAY);
     const form = await formDialog({
       title: t('New co-op save'), ok: t('Create'), wide: true,
       html: `<p class="faint">${esc(t('This makes a new save that starts from the beginning. Your current save is not used or changed.'))}</p>
         <div class="form-grid">${field('coop-name', t('Name of the save'), { placeholder: t('For example: Our island') })}
         ${field('coop-me', t('Your name'), { hint: t('(you host first)') })}</div>
-        <p class="faint">${esc(t('Who else plays? Type each name once; each friend picks theirs when they join.'))}</p><div class="form-grid">${extra}</div>`,
+        <p class="faint">${esc(t('Who else plays? Type each name once; each friend picks theirs when they join.'))}</p><div class="form-grid">${extra}</div>
+        ${relayHtml(report)}`,
       check: (f) => {
+        f.querySelector('#coop-relay-box').hidden = !own(f);
         const val = (id) => f.querySelector(`#${id}`).value.trim();
+        if (own(f) && !val('coop-relay')) return '';
+        const bad = own(f) ? relayProblem(val('coop-relay')) : '';
+        if (bad) return bad;
         if (!val('coop-name') || !val('coop-me') || !val('coop-p2')) return '';
         const names = [val('coop-me'), val('coop-p2'), val('coop-p3'), val('coop-p4')].filter(Boolean).map((n) => n.toLowerCase());
         return new Set(names).size === names.length ? true : t('Every player needs a different name.');
       },
-      read: (f) => ['coop-name', 'coop-me', 'coop-p2', 'coop-p3', 'coop-p4'].map((id) => f.querySelector(`#${id}`).value.trim()),
+      read: (f) => [...['coop-name', 'coop-me', 'coop-p2', 'coop-p3', 'coop-p4'].map((id) => f.querySelector(`#${id}`).value.trim()), relayOf(f)],
     });
     if (!form) return;
+    const relay = form.pop();
     const [name, mine, ...friends] = form;
+    if (relay !== PUBLIC_RELAY) keepRelay(relay);
     const before = new Set(saves.map((v) => v.profile.id));
     try {
-      saves = await api.coopCreate({ name, myName: mine, relay: PUBLIC_RELAY });
+      saves = await api.coopCreate({ name, myName: mine, relay });
       const made = saves.find((v) => !before.has(v.profile.id));   // by id: Rust may tidy the name
       for (const friend of friends.filter(Boolean)) saves = await api.coopAddMember({ id: made.profile.id, name: friend });
       draw();

@@ -8,6 +8,8 @@
 
 ### Fixed
 - Fixed the game name in the recomplauncher.json dump prompt
+- Co-op saves can use your own relay: turn on **Use my own relay or address** under New co-op save and type an address everyone in the group reaches, such as this PC's on your network or on Radmin VPN, Tailscale or ZeroTier. When it is this PC's address, the launcher runs the relay when you press Play. Friends join with the long invite code
+- The launcher now lists Radmin VPN and Hamachi addresses next to Tailscale and ZeroTier ones, instead of hiding them as a VPN
 
 ## 0.21.0 (build Y: Yak)
 
