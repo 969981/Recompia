@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "nxrt/log.h"
+#include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp::coop::scenes {
 
@@ -35,6 +36,10 @@ constexpr size_t kMaxKeys = 16;
 // the Link Play queue (pkp_coop_linkqueue.cpp): the event's record is built at the chain's end (0x480b60, after state 5), and the host
 // frees the owner byte kClearAfter after the set drops it, so a record still to come was dropped whole by the host's owner test.
 constexpr int kLingerFrames = 10;
+// A non-empty set is sent again every kBeat, and a node's set not heard for kHoldTtl is gone: the talk claim's rule (6 s), for a
+// process whose game thread hangs while its channel stays up (the only way a set goes stale on a reliable channel: before, its
+// characters stayed held for every other player, and a lost scene waited contents' 180 s kForceAfter for them).
+constexpr double kBeat = 2.0, kHoldTtl = 8.0;
 constexpr refuse::Reason kCut{"scenes.holds_cut", journal::Area::Event, 30.0};
 
 struct Held {
@@ -48,6 +53,9 @@ struct State {
     std::vector<Held> mine;                                  // the characters last sent
     std::vector<std::pair<Held, int>> ending;                // a member: let go by its event, kept in the set a while (kLingerFrames)
     std::unordered_map<uint8_t, std::vector<Held>> others;   // node -> the characters its scenes hold
+    std::unordered_map<uint8_t, double> heard;               // node -> when its set last came
+    double sent_at = 0;
+    double ticked = 0;   // the last tick that looked at the others' sets
 };
 State& st() {
     static State s;
@@ -59,6 +67,28 @@ void send(const std::vector<Held>& keys) {
     w.u8(charown::own_index()).u8(static_cast<uint8_t>(keys.size()));
     for (const Held& k : keys) w.u32(k.key).u16(k.actor);
     link::share(wire::Type::SceneHolds, w.take());
+    st().sent_at = qpc::seconds();
+}
+
+// Every node's set not heard for kHoldTtl is dropped (on the authority its owner bytes are let go).
+void expire(double now) {
+    State& s = st();
+    if (now - s.ticked > 1.0)   // this process stalled (a load, its trip window: held routes wait): the others' beats wait too
+        for (auto& [node, at] : s.heard) at = std::max(at, now);
+    s.ticked = now;
+    for (auto it = s.others.begin(); it != s.others.end();) {
+        const auto h = s.heard.find(it->first);
+        if (h != s.heard.end() && now - h->second <= kHoldTtl) {
+            ++it;
+            continue;
+        }
+        NXLOG_W(kTag, "Co-op scenes: node %u's scene holds (%zu characters) not heard for %.0f s: dropped", it->first, it->second.size(),
+                h == s.heard.end() ? kHoldTtl : now - h->second);
+        if (link::is_authority())
+            for (const Held& held : it->second) charown::let_go(it->first, held.key, charown::Cause::Scene, "its holds stopped coming");
+        s.heard.erase(it->first);
+        it = s.others.erase(it);
+    }
 }
 
 bool has(const std::vector<Held>& v, uint32_t key) {
@@ -75,6 +105,9 @@ void tick(::Ctx* c) {
         s.ending.clear();
         return;
     }
+    const double at = qpc::seconds();
+    expire(at);
+    if (!s.mine.empty() && at - s.sent_at >= kBeat) send(s.mine);   // the beat
     const uint64_t got = base() + kRunners;
     const uint64_t er = guest::ok(got, 8) ? guest::rd<uint64_t>(got) : 0;
     if (!er || !guest::ok(er + kSlots * kRunnerSize - 8, 8)) return;
@@ -144,6 +177,7 @@ void on_holds_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         keys.push_back(Held{key, r.u16()});
     }
     if (!r.ok() || origin == link::self()) return;
+    s.heard[origin] = qpc::seconds();
     if (link::is_authority()) {   // the member's claim on its event's characters: the game's owner byte follows it
         charown::learn_index(origin, index, "scene holds");
         const auto was = s.others.find(origin);
@@ -152,20 +186,28 @@ void on_holds_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
                 if (!has(keys, h.key)) charown::let_go(origin, h.key, charown::Cause::Scene, "event ended");
         for (const Held& h : keys) charown::hold(origin, h.key, h.actor, charown::Cause::Scene);
     }
-    if (keys.empty()) s.others.erase(origin);
-    else s.others[origin] = std::move(keys);
+    if (keys.empty()) {
+        s.others.erase(origin);
+        s.heard.erase(origin);
+    } else {
+        s.others[origin] = std::move(keys);
+    }
 }
 
 void on_member(int node, bool joined, bool self) {
     State& s = st();
     if (self) {
         s.others.clear();
+        s.heard.clear();
         s.sign = 0;
         s.mine.clear();
         s.ending.clear();
         return;
     }
-    if (!joined) s.others.erase(static_cast<uint8_t>(node));
+    if (!joined) {
+        s.others.erase(static_cast<uint8_t>(node));
+        s.heard.erase(static_cast<uint8_t>(node));
+    }
     else if (!s.mine.empty()) send(s.mine);   // the newcomer learns what this process's scenes hold
 }
 
