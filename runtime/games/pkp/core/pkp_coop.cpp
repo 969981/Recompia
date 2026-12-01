@@ -140,6 +140,7 @@ enum class Site : uintptr_t {
     VisitorSync,      // the visitor's "every Link Play request answered" test: for every caller but the release gates (those have their
                       // own midhooks), true once the counters stopped meeting (a member's held story events; pkp_coop_held.cpp)
     RecordSend,       // the talk-end record's send: one with items the busy queue would drop is kept and sent later (pkp_coop_linkqueue.cpp)
+    QueueReceive,     // the receive check of a strict request / answer: a seq ahead of the counter brings it up (lost requests)
     QueueReset,       // the visitor's request queue reset at session start: also clears a strict request an earlier session left out,
                       // which refused every talk-end record with items (pkp_coop_linkqueue.cpp)
     ChallengePay,     // the coins of a claimed challenge: on a member (the host's goal update pays it) only once per challenge, the
@@ -376,6 +377,7 @@ constexpr CoopSite kSites[] = {
     {{0x313418, kPacibsp, true}, Site::VisitorSync},
     {{0x2159c0, 0x90019a68u, true}, Site::RecordSend},       // adrp x8, 0x3561000
     {{0x214954, 0xb0019a68u, true}, Site::QueueReset},       // adrp x8, 0x3561000
+    {{0x2148a0, 0xb0019a68u, true}, Site::QueueReceive},     // adrp x8, 0x3561000 (the journal's watch site too)
     {{0x13596c, 0x12003c29u, true}, Site::PlacedNotice},     // and w9, w1, #0xffff
     {{0x12b544, 0xb9400408u, true}, Site::PlayScene},        // ldr w8, [x0, #4]
     {{0x5c05c0, 0x37000140u, false}, Site::AreaGateRecord},  // tbnz w0, #0, 0x5c05e8 (w0 = IsOnline's answer)
@@ -611,6 +613,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::VisitorSync: return coop::held::on_visitor_sync(c);
         case Site::RecordSend: return coop::linkqueue::on_send_record(c);
         case Site::QueueReset: return coop::linkqueue::on_session_reset(c);
+        case Site::QueueReceive: return coop::linkqueue::on_receive_check(c);
         case Site::PlacedNotice: return coop::placement::on_placed_notice(c);
         case Site::PlayScene: return coop::contents::on_play_scene(c);
         case Site::ActorAction: return coop::warp::on_action(c, addr - st().base);

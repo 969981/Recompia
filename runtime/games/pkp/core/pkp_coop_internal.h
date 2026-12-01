@@ -635,6 +635,7 @@ namespace linkqueue {
 // The hook sites (pkp_coop.cpp).
 int on_send_record(::Ctx* c);     // entry 0x2159c0: the talk-end record's send, from the talk-end walk 0x480b60
 int on_session_reset(::Ctx* c);   // entry 0x214954: the visitor's request queue reset at session start
+int on_receive_check(::Ctx* c);   // entry 0x2148a0: a strict request's (host) or answer's (member) seq check: a seq ahead is caught up to
 // Sends a kept record once the queue is idle and the player walks (once a frame).
 void tick(::Ctx* c, bool in_game);
 void reset();
