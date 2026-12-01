@@ -150,7 +150,7 @@
 //   EntryDone   +2 u32 the pull's epoch, +6 u8 the authority's stage, +7 u16 how many parts sent their whole state   (once they
 //               all have, or after 20 s with some still due)
 //   ---- a member's intents (pkp_coop_intents.cpp) ----
-//   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..10), +7 u8 the origin's stage, +8 u32 a, +12 u32 b
+//   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..11), +7 u8 the origin's stage, +8 u32 a, +12 u32 b
 //               (a member, in order; again every 10 s until an
 //               IntentAck; the authority answers a sequence it has seen again and never applies it twice). a and b by kind:
 //               1 talked to: a the creature's data id (1..0x3ff), b 0; 2 event ended: a the ended value, b the notifier (0 scene
@@ -161,7 +161,8 @@
 //               request id (1..200), b 0; 8 friendship gain: a the creature's actor handle | its chara (< 0x41a) << 16, b the amount
 //               (bits 0..15, >= 1) | the mask of once-gate bytes that went 0 -> 1 around the gain << 16 (bit 0 +0x175, bit 1 +0x177,
 //               bit 3 +0x17d; 0 none); 9 friendship flag: a the chara, b the friend record byte set (0x17a); 10 talk record armed:
-//               a the chara, b 0
+//               a the chara, b 0; 11 story talk: a the data id (1..0x415) | the scene (0..0xbb7) << 16, b the content | the
+//               origin's scene before it << 16 (the authority sets it only over that scene)
 //   IntentAck   +2 u32 the intent's sequence, +6 u8 verdict (1 queued, 7 still waits; retired: 2 applied, 3 nothing waits on it, 4
 //               replaced by a newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict
 //               2), +9 u8 n, n bytes (at most 120, no terminator): why (what it waits for, or the retire's reason; may be empty)
@@ -213,7 +214,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 30;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 31;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -240,6 +241,7 @@ constexpr uint8_t kVersion = 30;  // 2: StoryStates replaced 1's quest flag sets
                                   // 28: intent kinds Ended and Used become one Notice kind replayed through the poster's row (27: member warps)
                                   // 29: RecordClaim (145), RecordVerdict (146), RecordEnd (147): a member runs its own content records under a claim; scene routing (81-83) and lease kinds 3, 4 retired (28: generic notice)
                                   // 30: BuildRefused + the request's cell (a member undoes its refused kit start)
+                                  // 31: intent kind 11, a member's story talk (pkp_coop_skits.cpp) (30: refused kit cell)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;

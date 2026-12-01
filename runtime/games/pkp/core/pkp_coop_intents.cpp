@@ -491,6 +491,13 @@ void retire_matching(Kind kind, uint32_t a, const char* why) {
     }
 }
 
+bool open(uint32_t seq) {
+    if (!seq) return false;
+    for (const Out& o : st().out)
+        if (o.it.seq == seq) return true;
+    return false;
+}
+
 void on_area_entry() {
     State& s = st();
     if (!link::is_authority()) return;

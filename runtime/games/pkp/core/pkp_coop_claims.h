@@ -33,6 +33,8 @@
 // process could have matched it: the notice was this player's), a polled one is spent (the authority's own poller has its copy).
 // Joining (the game in the host's world, the channel not up) the asks wait; after kJoiningMax with no channel every parked record
 // runs here and new ones are not parked until the channel is in (census B-W20).
+// A member's run's story talks reach the authority as intents (pkp_coop_skits.cpp, last_run): the authority's copy is spent, so
+// nothing else would make them there.
 //
 // Lines (tag "Co-op claims:"): parked (asked), claimed by node N, held here for node N, ran on N, not run on N, given up: the
 // authority runs it, spent here (why), inserted after <ms>, per player (once per key and session), and the lease's own lines.
@@ -60,6 +62,9 @@ void tick(::Ctx* c);                    // once a frame: asks, beats, inserts, s
 void on_member(int node, bool joined);  // the authority: a leaver's claims are given up by the lease registry; its runs are kept
 void on_session_change(bool joined);    // both sides: the parked records are released at the next tick
 void reset();
+// A member: the last tick at which a record of its claims was running here (inserted, still queued, or found finished at that
+// tick); 0: none. What changed in this save since a look at or before it may be that record's (pkp_coop_skits.cpp).
+double last_run();
 
 // How a record came to the run queue (RecordClaim +10).
 enum class Source : uint8_t { Notice = 1, Poll = 2, Resume = 3 };

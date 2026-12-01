@@ -62,6 +62,7 @@ struct State {
     bool let_go = false;                  // Joining kJoiningMax with no channel: nothing is parked
     double joining_since = 0;
     double ticked = 0;
+    double ran_at = 0;                    // last_run()
     std::vector<uint64_t> local_said;     // per-player keys said this session
 };
 State& st() {
@@ -183,6 +184,7 @@ void member_decide(::Ctx* c, uint64_t sc, Ask& a) {
     a.runs = detail::runs(a.rec);
     if (detail::insert(c, sc, a.slot, a.rec)) {
         a.step = Step::Running;
+        st().ran_at = qpc::seconds();
         NXLOG_I(kTag, "Co-op claims: record %s claimed: inserted here after %.0f ms; it runs on this player",
                 detail::name(a.key).c_str(), (qpc::seconds() - a.made) * 1000.0);
         return;
@@ -261,6 +263,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
             continue;
         }
         if (a.step == Step::Running) {
+            s.ran_at = now;   // running, or finished since the last tick: what this save shows now may be its write
             if (detail::record_of(sc, a.key) != a.rec) {   // an area load or a scheduler reset took it: no run is claimed
                 send_end(a.key, End::Lost);
                 NXLOG_I(kTag, "Co-op claims: record %s lost here while it ran (its content went: an area load or a scheduler reset)",
@@ -480,5 +483,7 @@ void reset() {
     st() = State{};
     detail::authority_reset();
 }
+
+double last_run() { return st().ran_at; }
 
 }  // namespace nxrt::games::pkp::coop::claims

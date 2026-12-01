@@ -17,6 +17,7 @@
 - Community Achievements are now each player's own: every profile earns and shows its own achievements, and the first player to start after the update keeps the progress so far
 
 ### Fixed
+- In co-op, a story talk step a visitor makes is no longer undone a few seconds later
 - In co-op, a long world load while joining no longer cuts the joining player off
 - In co-op, a teammate's request no longer waits all session behind a request a creature only offered on your side
 - In co-op, a visitor's Part Ways the host refuses (the story still needs the creature) now says why instead of doing nothing
