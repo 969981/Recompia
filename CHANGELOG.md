@@ -12,6 +12,10 @@
 - Fixed a co-op session ending for everyone when one player's connection was slow, a long load made the game think the link was lost, or too many messages piled up for a player who had stopped answering: the game no longer cuts anyone off by its own test, and a player who really stops answering is dropped by co-op's own check, which the group waits for as before
 - Fixed a co-op player's building kit being refused by the host in silence: the message log now says the host did not accept the build and that nothing was placed.
 - Fixed a co-op player who plays outside their group, after a session, not being told that changes to their world are not saved: the message log now says so.
+- Fixed friendship and talk progress a co-op teammate made with a creature being lost when the host's game had not loaded that creature yet: it now waits for the host to reach that area and counts once the creature is there
+- Fixed an ability a co-op teammate unlocked in a talk right after joining being taken away when the group's abilities arrived
+- Fixed a co-op teammate's story talk with a character staying out of step with the host's for good when it did not take the first time: it is now tried again a few times
+- Fixed a lost story scene the host had given up on never being tried again while its quest kept waiting for it: it is tried again after 10 minutes
 - Fixed a co-op player who stayed connected but stopped receiving anything keeping everyone else's shared actions waiting: they are now dropped after 15 seconds and can rejoin.
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
@@ -42,6 +46,7 @@
 - Fixed a co-op teammate not being able to send away a creature following them with Part Ways or by talking to it, when no story step needs it any more
 - Fixed a co-op teammate's scene or talk stopping because a character counted as busy when nobody was using it
 ### Changed
+- In co-op, the message log now tells you when the game has not been able to save for 2 minutes, so you know a quit right then could lose recent changes
 - Changed the co-op "busy" line to name the player who is talking with the character
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 - In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
