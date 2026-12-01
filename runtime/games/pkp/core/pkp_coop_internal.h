@@ -1029,6 +1029,8 @@ void reset();
 namespace records {
 // The message (pkp_coop_link.cpp): a member keeps the authority's copy of one record.
 void on_record_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+// The message (pkp_coop_link.cpp): the authority ORs the bits a member's own records set into its copy of a set-only bit record.
+void on_bits_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 // The authority sends the records that changed; a member writes the authority's copies into its save at a safe moment (once a frame).
 void tick(bool in_game);
 void on_session_change();   // this process joined or left: copies forgotten, all records sent again

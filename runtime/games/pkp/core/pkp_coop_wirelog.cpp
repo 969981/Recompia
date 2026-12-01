@@ -127,6 +127,7 @@ const char* type_name(uint32_t type) {
     case wire::Type::BagRecord: return "BagRecord";
     case wire::Type::BagRestore: return "BagRestore";
     case wire::Type::StoryRecord: return "StoryRecord";
+    case wire::Type::StoryRecordBits: return "StoryRecordBits";
     case wire::Type::FriendState: return "FriendState";
     case wire::Type::DepositAsk: return "DepositAsk";
     case wire::Type::DepositState: return "DepositState";
