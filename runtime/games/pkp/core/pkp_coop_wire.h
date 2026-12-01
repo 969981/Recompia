@@ -149,10 +149,11 @@
 //               joins or leaves)
 //   ---- co-op stage mode (pkp_coop_stage.cpp): a family's fields of Cloud Island's record set ----
 //   StageAsk    +2 u8 family (pkp_coop_stage_table.inc; 1 talk)   (a member in the session, until its StageTable arrives; again
-//               every 5 s; then every 60 s while its mode is on, to compare)
+//               every 5 s, at most 36 times; then every 60 s while its mode is on, to compare)
 //   StageTable  +2 u8 family, +3 u16 record count n, +5 u16 field bytes m, then n times m bytes: record i's fields in order (talk:
 //               n 0x41a, m 0xc, record i's +0x8..+0x13)   (the authority's Cloud set, to the node that asked; a member takes it while
 //               it asks, with n and m as its table has them, and its tally bytes alone while on when that column differed in 2 answers in a row)
+//               n 0: not now, m says why (1 the authority's mode is not on, 2 an area load in flight there): the member keeps asking
 //   ---- the area entry (pkp_coop_entry.cpp) ----
 //   EntryPull   +2 u32 the member's entry count (epoch), +6 u8 its stage   (a member, after its own stage play start 0xb4240: the
 //               authority has every part send its whole state, then answers EntryDone; again after 10 s with no answer)
