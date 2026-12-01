@@ -491,6 +491,18 @@ void on_member(int node, bool joined, bool self) {
     }
     if (joined) return;
     const double now = qpc::seconds();
+    // A leaver's frees queued before the leave are due now too: its talk ended or its claim was given up just before (the lease part
+    // runs first on a leave: its talk claim's give-up let_go queued a free kClearAfter later), and no talk-end entry of it comes any
+    // more. Before, the host's talk or event with that creature met the game's busy line for those 30 s, and the authority's setup
+    // could not take the byte (an index of no member once the index below is erased).
+    size_t early = 0;
+    for (Free& f : s.frees)
+        if (f.node == node && f.due > now) {
+            f.due = now;
+            f.why += ", due now: its member left";
+            ++early;
+        }
+    if (early) NXLOG_I(kTag, "Co-op ownership: n%d left: %zu queued free(s) of its characters run now", node, early);
     for (const Hold& h : s.holds)
         if (h.node == node && h.written) queue_free(h, "leave", now);   // no entry of it comes any more
     std::erase_if(s.holds, [node](const Hold& h) { return h.node == node; });

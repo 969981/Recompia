@@ -68,6 +68,11 @@ constexpr double kWaitLog = 10.0;
 constexpr double kReleaseWait = 3.0;   // a release answer takes well under 1 s; the forced give-back is the designed fallback
 // The return addresses of the release sends into 0x214974 (main offsets), see above.
 constexpr uint64_t kReleaseSends[] = {0x7b8df0, 0x7b8c60, 0x82a630, 0x767b88, 0x85b7e4};
+// 0x85b430's record (sent at 0x85b7e4) is also a building kit's start: state +0x367 = 6 (pkp_coop_buildstart.cpp). The host's apply
+// 0x221d00 tests the owner first (0x538f60 at 0x221d84), so a kit start given back by Sync before its record goes is refused there
+// ("The host did not accept that build", gate 2). Such a record waits for the queue with no timed give-back (only a drop gives it back).
+constexpr uint64_t kKitStartSend = 0x85b7e4, kRecordState = 0x367;
+constexpr uint8_t kKitStart = 6;
 
 enum class Kind : uint8_t { TalkEnd, Release };
 
@@ -78,6 +83,7 @@ struct Held {
     int tries = 0;
     double since = 0;      // kept at
     bool given = false;    // a release: given back by Sync after kReleaseWait
+    bool kit_start = false;   // a release that is a building kit's start: no timed give-back (see kKitStartSend)
 };
 
 struct State {
@@ -160,7 +166,7 @@ void give_back_unsent(::Ctx* c, Held& h, const char* why) {
 }
 
 // Keeps the record (and, for a talk-end record, its entries) at the back of the queue.
-void keep(::Ctx* c, Kind kind, uint64_t q, uint64_t rec, uint64_t entries) {
+void keep(::Ctx* c, Kind kind, uint64_t q, uint64_t rec, uint64_t entries, bool kit_start = false) {
     State& s = st();
     if (s.held.size() >= kHeldMax) {
         NXLOG_W(kTag, "Co-op Link Play queue: more than %zu records waiting; the oldest (%s) is dropped", kHeldMax,
@@ -175,13 +181,15 @@ void keep(::Ctx* c, Kind kind, uint64_t q, uint64_t rec, uint64_t entries) {
     if (entries) std::memcpy(h.entries.data(), reinterpret_cast<const void*>(entries), kEntriesSize);
     else h.entries.fill(0);
     hold_ref(counted(h));
+    h.kit_start = kit_start;
     h.since = qpc::seconds();
     if (s.held.empty()) s.since = h.since;
     s.held.push_back(h);
     if (kind == Kind::Release) {
         const uint32_t cell = field<uint32_t>(h, kRecordCell);
-        NXLOG_I(kTag, "Co-op Link Play queue: gimmick release kept (record type %u, kind %u, cell (%u,%u,%u); requests %u sent / %u "
-                "answered, strict kind %u; %zu kept)", field<uint16_t>(h, kRecordType), field<uint16_t>(h, kRecordKind), cell & 0xfff,
+        NXLOG_I(kTag, "Co-op Link Play queue: gimmick release%s kept (record type %u, kind %u, cell (%u,%u,%u); requests %u sent / %u "
+                "answered, strict kind %u; %zu kept)", kit_start ? " (a building kit's start: no timed give-back)" : "",
+                field<uint16_t>(h, kRecordType), field<uint16_t>(h, kRecordKind), cell & 0xfff,
                 (cell >> 12) & 0xff, cell >> 20, guest::rd<uint16_t>(q + kSent), guest::rd<uint16_t>(q + kAnswered),
                 guest::rd<uint16_t>(q + kStrictKind), s.held.size());
     } else {
@@ -196,7 +204,7 @@ void keep(::Ctx* c, Kind kind, uint64_t q, uint64_t rec, uint64_t entries) {
 void give_back_waiting(::Ctx* c) {
     const double now = qpc::seconds();
     for (Held& h : st().held)
-        if (now - h.since >= kReleaseWait) give_back_unsent(c, h, "waited for a busy queue");
+        if (!h.kit_start && now - h.since >= kReleaseWait) give_back_unsent(c, h, "waited for a busy queue");
 }
 
 }  // namespace
@@ -232,7 +240,8 @@ int on_send_request(::Ctx* c) {
     const uint64_t q = c->x[0], rec = c->x[1];
     if (!guest::ok(q, kStrictKind + 2) || !guest::ok(rec, kRecordSize)) return 0;
     if (s.held.empty() && idle(q)) return 0;   // the game sends it now
-    keep(c, Kind::Release, q, rec, 0);
+    const bool kit = from == kKitStartSend && guest::ok(rec + kRecordState, 1) && guest::rd<uint8_t>(rec + kRecordState) == kKitStart;
+    keep(c, Kind::Release, q, rec, 0, kit);
     c->x[0] = 0;   // every caller ignores the answer (each reads its record's counted object next)
     return 1;
 }
