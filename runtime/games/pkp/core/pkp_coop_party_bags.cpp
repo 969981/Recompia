@@ -33,6 +33,7 @@ namespace {
 constexpr const char* kTag = "pkp";
 constexpr double kSendEvery = 2.0;
 constexpr size_t kPlayers = link::kNodes;   // a row per node of the session's range
+constexpr refuse::Reason kCut{"party_bags.cut", journal::Area::Item, 60.0};
 constexpr size_t kKinds = 130;     // a bag's slots: at most this many item ids
 
 struct Bag {
