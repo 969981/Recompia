@@ -182,6 +182,16 @@ pub fn coop_play(app: AppHandle, id: String, start_as: Option<StartAs>, split: O
         coop_launch::prepare_windows(&dir, p.members.len())?;
         start
     } else {
+        // a save whose relay is this PC's own address (a LAN or Radmin/Tailscale/ZeroTier one, #1071) needs this PC's relay running
+        // a port already taken (a relay started with --host, another launcher) is not fatal: the game meets whatever relay listens there
+        let ran = match crate::relay_cmds::ensure_own(&app, &p.relay) {
+            Ok(true) => Some("the launcher's relay runs it".to_string()),
+            Ok(false) => None,
+            Err(e) => Some(format!("the launcher's relay did not start ({}); playing on with whatever listens there", e)),
+        };
+        if let Some(how) = ran {
+            crate::setuplog::SetupLog::open(&dir).line(&format!("co-op: the save's relay {} is this PC's: {}", p.relay, how));
+        }
         coop_launch::build(&p, &save, &singleplayer, start_as.unwrap_or_default())?
     };
     play::start(&app, &dir, &cfg, false, Some(go))
