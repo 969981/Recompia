@@ -75,6 +75,37 @@ pub fn game_dir_of(cfg: &Config) -> PathBuf {
     }
 }
 
+/// NXRT_FS_SAVE_DIR, which overrides [fs] save_dir in the runtime and so here too; empty when unset. The tests never see it: they
+/// work in folders of their own, and following the variable would point them at the real save of the PC they run on.
+pub fn env_save_dir() -> String {
+    if cfg!(test) {
+        return String::new();
+    }
+    std::env::var("NXRT_FS_SAVE_DIR").unwrap_or_default()
+}
+
+/// The runtime's [fs] save_dir: relative to the game folder; empty is the launcher's default `save`.
+pub fn save_dir_of(game_dir: &Path, ini_value: &str) -> PathBuf {
+    let v = ini_value.trim();
+    if v.is_empty() {
+        return game_dir.join("save");
+    }
+    let p = Path::new(v);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        game_dir.join(p)
+    }
+}
+
+/// The folder the runtime keeps its saves in for `game_dir`: NXRT_FS_SAVE_DIR, else pkp.ini [fs] save_dir, else `save` (the runtime's
+/// own rule; saveimport::locate and the profile store ask here).
+pub fn save_dir(game_dir: &Path) -> PathBuf {
+    let env = env_save_dir();
+    let ini = if env.trim().is_empty() { crate::settings::read_pkp(game_dir).get("fs.save_dir").cloned().unwrap_or_default() } else { env };
+    save_dir_of(game_dir, &ini)
+}
+
 /// The launcher file itself: the AppImage, not the program inside its mount.
 pub fn launcher_path() -> Option<PathBuf> {
     std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok())
