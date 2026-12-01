@@ -43,6 +43,7 @@ pub fn profile_rename(app: AppHandle, id: String, name: String) -> Result<profil
 pub fn profile_remove(app: AppHandle, id: String) -> Result<profiles::Store, String> {
     let dir = profiles_guard(&app)?;
     let profiles = profiles::remove(&dir, &id)?;
+    crate::cloud_signin::profile_switched();
     crate::mods::refresh_plan(&dir)?;
     Ok(profiles)
 }
@@ -51,6 +52,7 @@ pub fn profile_remove(app: AppHandle, id: String) -> Result<profiles::Store, Str
 pub fn profile_select(app: AppHandle, id: String) -> Result<profiles::Store, String> {
     let dir = profiles_guard(&app)?;
     let profiles = profiles::select(&dir, &id)?;
+    crate::cloud_signin::profile_switched();
     crate::mods::refresh_plan(&dir)?;
     Ok(profiles)
 }

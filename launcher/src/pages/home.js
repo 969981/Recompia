@@ -218,7 +218,8 @@ export function render(el, ctx) {
       toast(errText(err), 'error');
     }
   }
-  // the online account (cloud-signin.js): shown only while Cloud Islands are switched on (Settings > Game > Online); it opens the sign-in screen
+  // the online account (cloud-signin.js): shown only while Cloud Islands are switched on (Settings > Game > Online); it opens the sign-in
+  // screen. It is the playing profile's: read again after a pick below (Settings' Profiles list draws Home anew on the way back)
   const drawAccount = (st) => { accountChip = accountChipOf(st, icon); drawChips(); };
   drawChips();
   readAccount().then(drawAccount);
@@ -255,6 +256,7 @@ export function render(el, ctx) {
       toast(errText(err), 'error');
     }
     loadProfiles();
+    readAccount().then(drawAccount);   // each player has their own sign-in (cloud_account.rs device_dir)
   });
 
   ctx.on(draw);
