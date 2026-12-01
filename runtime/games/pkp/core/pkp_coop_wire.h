@@ -96,9 +96,6 @@
 //               byte), then u8 count m, m times: u8[16] member key, u64 seq, u64 saved_at (every copy the authority knows, its own too)
 //   SaveChunk   +2 u64 the copy's seq, +10 u8 file index (in the offer's list), +11 u32 offset, +15 u32 length n, +19 n bytes of the
 //               file   (in order, after the offer; a member writes them into incoming/)
-//   ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
-//   DropHere    +2 u8[16] the member's key, +18 u8 1 once its player is in the world (0: in the session, still arriving)
-//               (a member, at each session join; the authority waits only for members that said it)
 //   ---- a player's leave and the host's close (pkp_coop_drop.cpp) ----
 //   DropLeaving nothing more                                 (a member's own leave is filed: its leave that follows is no drop)
 //   DropClosing nothing more                                 (the authority's own Save and Quit closes the session for everyone)
@@ -296,8 +293,6 @@ enum class Type : uint32_t {
     SaveOffer = 49,
     SaveChunk = 50,
     // 46 was TalkRecArmed (a member's talk record flag; now the TalkArmed intent)
-    // ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
-    DropHere = 52,
     // ---- a player's leave and the host's close (pkp_coop_drop.cpp); 52 was DropHere and 54 DropWait (the wait for a dropped
     // member), retired by drop-in / drop-out ----
     DropLeaving = 53,
