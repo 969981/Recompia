@@ -628,8 +628,10 @@ bool unanswered();
 // A member: a record is kept here, not sent yet (a release, a talk-end); its request is still to come.
 bool kept();
 // ---- a gimmick's release record (pkp_coop_linkqueue.cpp) ----
-// The hook site (pkp_coop.cpp): entry 0x214974, the generic request send, whose release records (by return address) are kept when the
-// queue would refuse them. Returns what the site's hook returns.
+// The hook sites (pkp_coop.cpp): midhooks at the `tbz w0` after a close's `bl 0x313418` (site: its main offset), turned true on a
+// member in a session; entry 0x214974, the generic request send, whose release records (by return address) are kept when the queue
+// would refuse them. Each returns what the site's hook returns.
+int on_release_gate(::Ctx* c, uint64_t site);
 int on_send_request(::Ctx* c);
 // This member took the object (kind, packed cell) again: a release still kept for it is dropped.
 void on_take(::Ctx* c, uint16_t kind, uint32_t cell);

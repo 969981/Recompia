@@ -24,16 +24,18 @@
 // strict record (rec +0x274 bit 6 clear, as these memset records are) while q[0] != q[1] or q[4] < 0x23, silently. The host then
 // keeps the member as the object's owner (its record handler 0x221d00 is the release: 0x538f60 take 0, quiet 0, then the container
 // bookkeeping), so every other player's press shows "Someone else is using this right now." for the rest of the session. The gates
-// (the `tbz w0, #0` after `bl 0x313418`): 0x7b8b68 (class 0x3268000's close, records 0x19 / 0x1a / 0xf), 0x82a558 (0x32762f8, 0x1a),
-// 0x7e20b0, 0x83bec0, 0x83c288, 0x83e310 (vt+0x490's queued release, whose path in 0x76792c sends 0x1a at 0x767b84).
-// The gates are not hooked here any more: 0x313418 answers true for every caller once the counters stood unequal for 5 s (pkp_coop_held.cpp,
-// RE-Q14-Q16-Q23 Q15), so a release record is built only then, and the hook below keeps it. (0x85b430, the 0x327cf68 classes' release, sends
-// record 0x1a at 0x85b7e0 with no gate; 0x214974 can still refuse it.) Here, on a member in a session, 0x214974 called from one of those
-// sends (by its return address) keeps the record when the queue would refuse it or older records wait; the frame tick sends it with the
-// game's own 0x214974 once the queue is idle. A host's release needs the sender to be the owner (0x538f60), so a late or repeated release
-// of an object someone else took meanwhile changes nothing. Should the queue stay busy for kReleaseWait, the object is also given back at
-// once with the forced SyncGimmickOwnership the classes use elsewhere (owner::give_back_cell); the record still goes once it can. A new
-// take of the same object by this member drops a release still kept for it (that use ends with a release of its own).
+// (the `tbz w0, #0` after `bl 0x313418`; the false branch only skips the send and joins the true one after it):
+//   0x7b8b68 in 0x7b8960, class 0x3268000's close (slot 22 0x7b7860): records 0x19 / 0x1a sent at 0x7b8dec, 0xf at 0x7b8c5c
+//   0x82a558 in 0x82a460, class 0x32762f8's close: record 0x1a sent at 0x82a62c
+//   0x7e20b0 in 0x7e2030 (class 0x326d7e0), 0x83bec0 in 0x83bc40 and 0x83c288 in 0x83c228 (class 0x3278b08), 0x83e310 in 0x83e1c0:
+//     vt+0x490(g, force, 6, 1), whose queued path in 0x76792c builds record 0x1a and sends it at 0x767b84
+// (0x85b430, the 0x327cf68 classes' release, sends record 0x1a at 0x85b7e0 with no gate; 0x214974 can still refuse it.) Here, on a
+// member in a session, a false gate is turned true, and 0x214974 called from one of those sends (by its return address) keeps the
+// record when the queue would refuse it or older records wait; the frame tick sends it with the game's own 0x214974 once the queue is
+// idle. A host's release needs the sender to be the owner (0x538f60), so a late or repeated release of an object someone else took
+// meanwhile changes nothing. Should the queue stay busy for kReleaseWait, the object is also given back at once with the forced
+// SyncGimmickOwnership the classes use elsewhere (owner::give_back_cell); the record still goes once it can. A new take of the same
+// object by this member drops a release still kept for it (that use ends with a release of its own).
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -64,7 +66,7 @@ constexpr size_t kHeldMax = 16;   // the queue's own window for requests ahead o
 constexpr int kTries = 3;
 constexpr double kWaitLog = 10.0;
 constexpr double kReleaseWait = 10.0;
-// The return addresses of the release sends into 0x214974 (main offsets), see above: they tell a release from another request.
+// The return addresses of the release sends into 0x214974 (main offsets), see above.
 constexpr uint64_t kReleaseSends[] = {0x7b8df0, 0x7b8c60, 0x82a630, 0x767b88, 0x85b7e4};
 
 enum class Kind : uint8_t { TalkEnd, Release };
@@ -83,6 +85,7 @@ struct State {
     bool sending = false;   // our own call into 0x2159c0 / 0x214974 is running
     double since = 0;       // the front record waits since
     bool logged_wait = false;
+    uint32_t gates_opened = 0;   // gates turned true (logged the first few)
     alignas(16) std::array<uint8_t, kRecordSize> rec;   // the record and entries as the call reads them (guest addresses)
     alignas(16) std::array<uint8_t, kEntriesSize> entries;
 };
@@ -209,6 +212,16 @@ int on_send_record(::Ctx* c) {
     return 1;   // the game would have dropped it, or it waits behind an older one
 }
 
+int on_release_gate(::Ctx* c, uint64_t site) {
+    if ((c->x[0] & 1) || !member_in_session()) return 0;
+    c->x[0] = 1;   // the release record is built; 0x214974's hook below keeps it until the queue takes it
+    State& s = st();
+    if (s.gates_opened++ < 8)
+        NXLOG_I(kTag, "Co-op Link Play queue: a gimmick release at main+0x%llx found a request in flight; it is kept instead of skipped",
+                static_cast<unsigned long long>(site));
+    return 0;
+}
+
 int on_send_request(::Ctx* c) {
     State& s = st();
     if (s.sending || !member_in_session()) return 0;
@@ -308,6 +321,7 @@ bool kept() {
 
 void reset() {
     clear(nullptr, "co-op stopped");
+    st().gates_opened = 0;
 }
 
 }  // namespace nxrt::games::pkp::coop::linkqueue

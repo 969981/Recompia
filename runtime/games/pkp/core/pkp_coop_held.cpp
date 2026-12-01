@@ -8,7 +8,8 @@
 //   seconds, the answer is "ready" (as at home) for EVERY caller. While they are equal, or still moving, the game's own test runs.
 //   The nine callers (RE-Q14-Q16-Q23 Q15: the event queue's ready test 0x479c60, a state predicate, the release closes of the
 //   classes 0x3268000 / 0x32762f8 / 0x326d7e0 / 0x3278b08 and 0x83e1c0, and 0x841c40's per-frame release) are one stall seen by nine
-//   consumers; each tolerates the flip (a release record is kept by linkqueue, a retried block just runs). No caller list remains; each
+//   consumers; each tolerates the flip (a release record is kept by linkqueue, a retried block just runs). The six close gates also
+//   have their own midhooks (pkp_coop_linkqueue.cpp: true at once, as their close is one-shot). No caller list remains; each
 //   caller's first answer in a stall is logged, which also shows a tenth caller.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
