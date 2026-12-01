@@ -18,6 +18,10 @@
 //              while the other is stuck: 0.20.1, the member's sends arrived, nothing of the authority's did). desynced() is true at
 //              kDesyncFrames in either, and the channel then drops the member so both ends meet again with fresh streams. Late
 //              copies come within a round trip or two of progress, which resets the count.
+//   Stall      A member can keep the connection alive (its keepalives arrive) and still never move our sending on: its receive path is
+//              stuck, or every acknowledgement it sends is lost. That is no desync (nothing odd arrives), so it is watched on its own:
+//              tx_stalled() is true when frames have been in flight for kTxStallMs without one more of them being acknowledged
+//              (a cumulative acknowledgement or a sack bit counts), and the channel then drops the member like a silent one.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +59,11 @@ public:
     static constexpr int64_t kDesyncMs = 5000;
     // The ends no longer share this stream (Desync above).
     bool desynced() const;
+    // Frames in flight and no acknowledgement progress for kTxStallMs (Stall above).
+    static constexpr int64_t kTxStallMs = 15000;
+    bool tx_stalled(int64_t now_ms) const { return tx_busy_ms_ >= 0 && now_ms - tx_busy_ms_ >= kTxStallMs; }
+    int64_t tx_stall_for(int64_t now_ms) const { return tx_busy_ms_ < 0 ? 0 : now_ms - tx_busy_ms_; }
+    size_t flight_bytes() const;   // payload bytes in flight (sent, not yet acknowledged)
     // For the channel's log lines: the counters both ends' lines can be lined up by.
     uint32_t next_seq() const { return next_seq_; }
     uint32_t una() const { return una_; }
@@ -108,6 +117,8 @@ private:
     uint32_t msg_type_ = 0;
     uint64_t msg_total_ = 0;
     std::vector<uint8_t> msg_;
+    // when the frames now in flight last made progress (first sent, or an acknowledgement moved); -1: nothing in flight
+    int64_t tx_busy_ms_ = -1;
     // desync, per direction
     Direction rx_, tx_;
 };

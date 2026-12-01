@@ -9,6 +9,7 @@
 - Added `--set-up` and `--play`: set the game up and start it without the launcher window, for your own shortcuts and scripts. Still not: neither checks for launcher updates; Steam shortcuts still open the launcher
 - Android: the game's rumble now plays on the phone's own vibration motor when no controller with motors is connected (touch controls, or a controller without motors); both rumble bands are merged into one, gentle rumble is lifted so it can be felt, and phones whose motor can change pitch play the game's pitch. The new **Vibration** slider in the app's Settings, or the game's Rumble Strength row, sets the strength, Off to 200 %
 ### Fixed
+- Fixed a co-op player who stayed connected but stopped receiving anything keeping everyone else's shared actions waiting: they are now dropped after 15 seconds and can rejoin.
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
 ### Linux & Steam Deck
