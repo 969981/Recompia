@@ -16,8 +16,9 @@ the parent project's co-op protocol, so you can also play with players of the **
 - To play the story together, use **Recompia: Co-op** (the **Co-op** tab at the top of the launcher's sidebar): it is separate from Link Play and uses co-op saves of its own.
   A co-op save plays through the public relay unless its creator turns on **Use my own relay or address** under **New co-op save**:
   an address every player reaches, such as a PC's on your network or on Radmin VPN, Tailscale or ZeroTier. On the PC whose address
-  it is, the launcher runs the relay when that player presses **Play**, and it keeps running while the launcher is open. Friends join
-  such a save with the long invite code.
+  it is, the launcher runs the relay whenever it is open, so the others can play before that player does; each save's card says when
+  its relay does not answer. **Change relay** on a save's card moves an existing save: the creator sends the new invite code, and the
+  others paste it under **Join** to move their copies. Friends join such a save with the long invite code.
 
 ## Setting it up
 

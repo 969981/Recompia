@@ -50,6 +50,10 @@ const keepSplit = () => { try { localStorage.setItem(SPLIT_LS, JSON.stringify(sp
 const RELAY_LS = 'pkp.coop.relay';
 const lastRelay = () => { try { return localStorage.getItem(RELAY_LS) || ''; } catch { return ''; } };
 const keepRelay = (addr) => { try { localStorage.setItem(RELAY_LS, addr); } catch { /* private window */ } };
+// how each own relay answers (coop_relay_state: here, up, down), asked while the page is on screen, so a card says when the group's
+// relay is off before anyone presses Play
+const relayStates = new Map();
+const RELAY_POLL_MS = 15000;
 
 function readLog(id, at) {
   return api.coopLastRun({ since: at }).then((f) => {
@@ -154,6 +158,10 @@ export async function render(el, ctx) {
         <div class="cluster">${f.mismatch === 'mods' ? `<button class="btn sm" data-act="mods" data-id="${esc(p.id)}">${icon('puzzle')}${esc(t('Open Mods'))}</button>` : ''}
         <button class="btn quiet sm icon-only" data-act="dismiss" data-id="${esc(p.id)}" aria-label="${esc(t('Dismiss'))}" title="${esc(t('Dismiss'))}">${icon('x')}</button></div></div>`;
     })() : '';
+    const relayLine = !ownRelay(v) ? '' : relayStates.get(p.relay) === 'here'
+      ? `<p class="coop-role-line ok">${icon('circle-check')}<span>${esc(t('The relay runs on this PC while this launcher is open.'))}</span></p>`
+      : relayStates.get(p.relay) === 'down'
+        ? `<div class="banner warn coop-banner">${icon('triangle-alert')}<div class="grow">${esc(t('The relay at {addr} does not answer. The player whose PC it is opens their launcher: it starts the relay by itself.', { addr: p.relay }))}</div></div>` : '';
     const lonely = needsPlayers(v)
       ? `<div class="banner warn coop-banner">${icon('triangle-alert')}<div class="grow">${esc(isSplit(v) ? t('Add a second player to play split screen.') : t('Add the other players by name, then send them the invite code. Co-op needs at least two players.'))}</div></div>` : '';
     const playOff = busy(store.state) || !ready(store.state) || needsPlayers(v);
@@ -163,10 +171,11 @@ export async function render(el, ctx) {
     return `<article class="coop-save glass" data-save="${esc(p.id)}">
       <div class="coop-save-head">
         <div class="grow"><h2 class="clip">${esc(p.name)}</h2><p class="coop-meta">${esc(meta)}</p></div>
+        ${isSplit(v) ? '' : `<button class="btn quiet sm icon-only" data-act="relay" data-id="${esc(p.id)}" ${busy(store.state) ? 'disabled' : ''} aria-label="${esc(t('Change relay'))}" title="${esc(t('Change relay'))}">${icon('globe')}</button>`}
         <button class="btn quiet sm icon-only" data-act="delete" data-id="${esc(p.id)}" ${busy(store.state) ? 'disabled' : ''} aria-label="${esc(t('Delete {name} from this PC', { name: p.name }))}" title="${esc(t('Delete {name} from this PC', { name: p.name }))}">${icon('trash-2')}</button>
       </div>
       ${playersHtml(v, choice)}
-      ${lonely}${finding}${splitHtml(v)}
+      ${lonely}${relayLine}${finding}${splitHtml(v)}
       <div class="coop-start-row">
         <div class="coop-role">
           ${isSplit(v) ? '' : `<div class="coop-role-pick"><span class="coop-role-label">${esc(t('Start as'))}</span>${segmented(`start-${p.id}`, [['auto', t('Auto')], ['host', t('Host')], ['visit', t('Join')]], choice, { label: t('Start as'), disabled: running || needsPlayers(v) })}</div>`}
@@ -222,10 +231,18 @@ export async function render(el, ctx) {
   </div>`;
   draw();
 
+  const probeRelays = () => {
+    const relays = [...new Set(saves.filter(ownRelay).map((v) => v.profile.relay))];
+    return Promise.all(relays.map((relay) => api.coopRelayState({ relay }).then((st) => relayStates.set(relay, st), () => relayStates.delete(relay))))
+      .then(() => redraw());   // the page that is on screen, if any: an answer may land after it left
+  };
+  probeRelays();
+  const relayPoll = setInterval(probeRelays, RELAY_POLL_MS);
+
   // ---- the invite code -------------------------------------------------------------------------------------------------------------
   // The short code (coop_code.rs) when the public relay keeps one, and the long code always: it also works on another relay and after 6 hours.
   // Joiners' launchers look short codes up on the public relay, so a save on its own relay gets none (codes_relay) and sends the long one.
-  async function showInvite(id) {
+  async function showInvite(id, { moved = false } = {}) {
     const v = saves.find((x) => x.profile.id === id);
     const reach = ownRelay(v) ? `<p class="faint">${esc(t('Your friends need to reach the relay at {addr}: on the same network, or on the same Radmin VPN, Tailscale or ZeroTier network.', { addr: v.profile.relay }))}</p>` : '';
     const { long, short } = await api.coopInvite({ id, relay: PUBLIC_RELAY });
@@ -246,7 +263,7 @@ export async function render(el, ctx) {
       : `<p>${esc(t('Send this code to {names}. They press Join in Co-op and paste it.', { names: who }))}</p>${longBox}`;
     const ok = await confirm({
       title: t('Invite code for {name}', { name: v.profile.name }),
-      html: `${html}${reach}<p class="faint">${esc(t('It opens this save\'s private room, so send it only to these players. If you add a player later, send the new code to everyone.'))}</p>`,
+      html: `${moved ? `<p>${esc(t('Send the new code to everyone. They press Join and paste it, and their copy moves to the new relay.'))}</p>` : ''}${html}${reach}<p class="faint">${esc(t('It opens this save\'s private room, so send it only to these players. If you add a player later, send the new code to everyone.'))}</p>`,
       ok: t('Copy code'), cancel: t('Close'),
       onAct: (b) => { if (b.dataset.act === 'copy-long') copy(long); },
     });
@@ -256,23 +273,31 @@ export async function render(el, ctx) {
   // ---- create ------------------------------------------------------------------------------------------------------------------------
   // The save's relay: the public one, or the group's own (Advanced, as Link Play's): an address every player reaches, this PC's on a LAN or
   // a virtual LAN (Radmin VPN, Tailscale, ZeroTier) or another relay's; coop_play runs this PC's relay when the address is its own (#1071).
-  const relayHtml = (report) => {
+  const relayHtml = (report, current = '') => {
     const rows = addressRows(report, RELAY_PORT);
-    const guess = relayGuess(report, lastRelay());
-    return `<label class="coop-relay-own">${toggle('coop-own', false, { label: t('Use my own relay or address') })}<span>${esc(t('Use my own relay or address'))}</span></label>
-      <div class="coop-relay-addr" id="coop-relay-box" hidden>
+    const guess = current || relayGuess(report, lastRelay());
+    return `<label class="coop-relay-own">${toggle('coop-own', !!current, { label: t('Use my own relay or address') })}<span>${esc(t('Use my own relay or address'))}</span></label>
+      <div class="coop-relay-addr" id="coop-relay-box" ${current ? '' : 'hidden'}>
         <label class="form-field"><span>${esc(t('Relay address'))}</span>
           <input class="input" id="coop-relay" type="text" maxlength="21" autocomplete="off" spellcheck="false" list="coop-relay-list" placeholder="192.0.2.10:${RELAY_PORT}" value="${esc(guess)}" /></label>
         <datalist id="coop-relay-list">${rows.map((r) => `<option value="${esc(r.addr)}">${esc(r.label)}</option>`).join('')}</datalist>
-        <p class="faint">${esc(t('Everyone in the group needs to reach this address: on the same network, or on the same Radmin VPN, Tailscale or ZeroTier network. When it is this PC\'s, the launcher runs the relay once you press Play, and the others can play while this launcher is open.'))}</p>
+        <p class="faint">${esc(t('Everyone in the group needs to reach this address: on the same network, or on the same Radmin VPN, Tailscale or ZeroTier network. When it is this PC\'s, the launcher runs the relay whenever it is open, so the others can play even before you do.'))}</p>
       </div>`;
+  };
+
+  const own = (f) => f.querySelector('#coop-own').checked;
+  const relayOf = (f) => (own(f) ? f.querySelector('#coop-relay').value.trim() : PUBLIC_RELAY);
+  /** The relay part of a form for check(): true when fine, '' while the address is empty, else the problem. Shows the field when on. */
+  const relayCheck = (f) => {
+    f.querySelector('#coop-relay-box').hidden = !own(f);
+    if (!own(f)) return true;
+    const addr = f.querySelector('#coop-relay').value.trim();
+    return !addr ? '' : relayProblem(addr) || true;
   };
 
   const create = () => inOrder(async () => {
     const report = await api.lanReport().catch(() => null);
     const extra = [2, 3, 4].map((n) => field(`coop-p${n}`, t('Player {n}', { n }), { placeholder: n === 2 ? t('Name of a friend') : t('Optional') })).join('');
-    const own = (f) => f.querySelector('#coop-own').checked;
-    const relayOf = (f) => (own(f) ? f.querySelector('#coop-relay').value.trim() : PUBLIC_RELAY);
     const form = await formDialog({
       title: t('New co-op save'), ok: t('Create'), wide: true,
       html: `<p class="faint">${esc(t('This makes a new save that starts from the beginning. Your current save is not used or changed.'))}</p>
@@ -281,11 +306,9 @@ export async function render(el, ctx) {
         <p class="faint">${esc(t('Who else plays? Type each name once; each friend picks theirs when they join.'))}</p><div class="form-grid">${extra}</div>
         ${relayHtml(report)}`,
       check: (f) => {
-        f.querySelector('#coop-relay-box').hidden = !own(f);
+        const relayOk = relayCheck(f);
+        if (relayOk !== true) return relayOk;
         const val = (id) => f.querySelector(`#${id}`).value.trim();
-        if (own(f) && !val('coop-relay')) return '';
-        const bad = own(f) ? relayProblem(val('coop-relay')) : '';
-        if (bad) return bad;
         if (!val('coop-name') || !val('coop-me') || !val('coop-p2')) return '';
         const names = [val('coop-me'), val('coop-p2'), val('coop-p3'), val('coop-p4')].filter(Boolean).map((n) => n.toLowerCase());
         return new Set(names).size === names.length ? true : t('Every player needs a different name.');
@@ -306,6 +329,30 @@ export async function render(el, ctx) {
     } finally {
       draw();   // a player that could not be added still leaves the save on screen
     }
+  });
+
+  // ---- change the relay ------------------------------------------------------------------------------------------------------------
+  // Any member moves their own copy (coop::set_relay); the creator then sends the new invite, which moves the others' copies when they
+  // paste it under Join (coop::accept). The room code stays.
+  const changeRelay = (id) => inOrder(async () => {
+    const v = saves.find((x) => x.profile.id === id);
+    const report = await api.lanReport().catch(() => null);
+    const relay = await formDialog({
+      title: t('Change relay'), ok: t('Change'), wide: true,
+      html: relayHtml(report, ownRelay(v) ? v.profile.relay : ''),
+      check: (f) => {
+        const ok = relayCheck(f);
+        return ok === true ? relayOf(f) !== v.profile.relay || '' : ok;
+      },
+      read: relayOf,
+    });
+    if (!relay) return;
+    if (relay !== PUBLIC_RELAY) keepRelay(relay);
+    saves = await api.coopSetRelay({ id, relay });
+    draw();
+    probeRelays();
+    if (v.creator) await showInvite(id, { moved: true });
+    else toast(t('Relay changed. Everyone in the group needs the same relay: the creator sends a new invite code.'), 'ok');
   });
 
   // ---- split screen -------------------------------------------------------------------------------------------------------------
@@ -378,7 +425,7 @@ export async function render(el, ctx) {
           parsed = inv;
           const choices = inv.members.slice(1);
           who.innerHTML = have
-            ? `<p class="coop-note">${icon('refresh-cw')}${esc(t('You have this save already. Joining again brings its player list up to date.'))}</p>`
+            ? `<p class="coop-note">${icon('refresh-cw')}${esc(t('You have this save already. Joining again brings its players and relay up to date.'))}</p>`
             : choices.length ? `<fieldset class="coop-who"><legend>${esc(t('Which player are you?'))}</legend>${choices.map((m) => `<label class="backup-choice"><input type="radio" name="coop-who" value="${esc(m.id)}" /> <span>${esc(m.name)}</span></label>`).join('')}</fieldset>` : '';
         }
         if (have) return have.creator ? t('You made this save. Send the code to the others instead.') : true;
@@ -436,6 +483,7 @@ export async function render(el, ctx) {
     else if (act === 'remove') removePlayer(id, member);
     else if (act === 'invite') inOrder(() => showInvite(id));
     else if (act === 'delete') remove(id);
+    else if (act === 'relay') changeRelay(id);
     else if (act === 'play') play(id);
     else if (act === 'dismiss') { findings.delete(id); draw(); }
     else if (act === 'mods') ctx.go('mods', { scope: id });
@@ -466,5 +514,5 @@ export async function render(el, ctx) {
 
   ctx.on(() => draw());
   redraw = draw;
-  return () => { if (redraw === draw) redraw = () => {}; };
+  return () => { clearInterval(relayPoll); if (redraw === draw) redraw = () => {}; };
 }

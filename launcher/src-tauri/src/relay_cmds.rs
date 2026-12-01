@@ -54,6 +54,12 @@ pub fn ensure_own(app: &AppHandle, addr: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Relay `addr` (`IPv4[:port]`) takes links: one opens within `timeout` and is closed at once (a relay drops a link that sends no
+/// hello, engine.rs hello_ms).
+pub fn answers(addr: &str, timeout: std::time::Duration) -> bool {
+    relay::invite_client::addr(addr).is_some_and(|at| std::net::TcpStream::connect_timeout(&at, timeout).is_ok())
+}
+
 #[tauri::command]
 pub fn relay_stop(app: AppHandle) {
     stop_relay(&app);
