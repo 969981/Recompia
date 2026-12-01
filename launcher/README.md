@@ -108,26 +108,17 @@ updates before you play.
 
 ### Command line
 
-These commands run without the launcher window or launcher update checks. Use them from a terminal, a script, or your own desktop
-or Sunshine shortcut.
+Every option, in one table with examples: [docs/command-line.md](../docs/command-line.md) (`Recompia --help` prints the short
+version; the launcher links the page in Settings > About). In short:
 
 ```text
-Recompia --set-up [--game <dir>] [--dump=<.nup/.nx file or dump folder>] [--dlc=<.nsp file>]
 Recompia --play [--game <dir>] [--profile <name>]
+Recompia --set-up [--game <dir>] [--dump=<.nup/.nx file or dump folder>] [--dlc=<.nsp file>]
+Recompia --host [relay options]
 ```
 
-- `--game <dir>` selects the game folder for this run. Omit it to use the launcher's usual game folder. Quote paths with spaces.
-- `--set-up` builds the game and prepares its shaders without prompting. `--dump=` accepts a decrypted `.nup` or `.nx` package or
-  a dump folder. Set up remembers the chosen dump for later runs, so you can omit `--dump=` to keep using it. `--dlc=` adds the
-  add-on from a decrypted `.nsp`. Progress is printed on stdout as `progress 0.42 <message>`. Setup exits with 0 when complete or 1 on failure, with the reason
-  on the last line.
-- `--play` starts singleplayer with the usual mods after setup, waits for the game to close, and returns its exit code. If the
-  launcher cannot start the game, it prints the reason to stderr and exits with 1.
-- `--profile <name>` (or `--profile=<name>`) plays that profile's save: the name as on the Profiles page, in any case
-  (`--profile jake` plays "Jake"). Quote names with spaces. The profile stays selected afterwards, as when you pick it in the window.
-  A name that matches no profile prints the profiles there are and exits with 1. One shortcut per profile, for example in Steam:
-  add the launcher as a non-Steam game and set its launch options to `--play --profile Jake`.
-- Both commands exit with 2 for invalid arguments.
+They run without the launcher window and without launcher update checks: for terminals, scripts and your own shortcuts
+(`--play --profile Jake`: one shortcut per player).
 
 RecompLauncher runs `--set-up` as its setup step (`game-build/release_b/recomplauncher.json`); its Play opens the window. An install
 it keeps has its own `launcher.json` in `RECOMPLAUNCHER_DATA`, copied once from the shared one.

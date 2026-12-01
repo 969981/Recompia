@@ -485,6 +485,7 @@ export default {
   'Built with': 'Hecho con',
   'Tauri 2, Lucide (ISC), Inter (OFL)': 'Tauri 2, Lucide (ISC), Inter (OFL)',
   'Source code': 'Código fuente',
+  'Command line options': 'Opciones de línea de comandos',
   'Licences': 'Licencias',
   'Privacy': 'Privacidad',
   'Community': 'Comunidad',

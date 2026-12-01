@@ -485,6 +485,7 @@ export default {
   'Built with': 'Dibangun dengan',
   'Tauri 2, Lucide (ISC), Inter (OFL)': 'Tauri 2, Lucide (ISC), Inter (OFL)',
   'Source code': 'Kode sumber',
+  'Command line options': 'Opsi baris perintah',
   'Licences': 'Lisensi',
   'Privacy': 'Privasi',
   'Community': 'Komunitas',

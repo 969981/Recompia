@@ -115,13 +115,37 @@ fn parse_install<'a>(mode: Mode, args: impl IntoIterator<Item = &'a str>) -> Res
     Ok(options)
 }
 
+/// Where every option is described in full (Settings > About links it too). A test keeps it naming every option `--help` lists.
+pub const DOCS_PAGE: &str = "docs/command-line.md";
+
+/// `--help`: the modes and their options, the relay's options, and the page with the rest.
+fn help() -> String {
+    format!(
+        "Without options the launcher opens its window, which checks for updates.\n\n\
+         Usage:\n  Recompia {}\n  Recompia {}\n  Recompia --host {}\n  Recompia --help\n\n\
+         --play starts singleplayer without the window and returns the game's exit code. --profile plays that profile's save\n\
+         (the name in any case). --set-up builds the game without the window. --host runs the Link Play relay until Ctrl+C.\n\
+         None of them checks for launcher updates. Exit code 2: a wrong option.\n\n\
+         Every option, with examples: {} in the source code (launcher: Settings > About > Command line options).",
+        Mode::Play.options(),
+        Mode::Setup.options(),
+        relay::cli::OPTIONS,
+        DOCS_PAGE
+    )
+}
+
 /// The command line mode `args` ask for, run to its end: Some(exit code), or None for the window. `--set-up` and `--play` take
 /// no update of the launcher: an install RecompLauncher keeps takes none of its own (managed.rs), and a shortcut that should check
 /// opens the window (Steam's do, steam.rs).
 pub fn dispatch(args: &[String]) -> Option<i32> {
-    let (index, arg) = args.iter().enumerate().find(|(_, arg)| matches!(arg.as_str(), "--host" | "--set-up" | "--play"))?;
+    let (index, arg) = args.iter().enumerate().find(|(_, arg)| matches!(arg.as_str(), "--host" | "--set-up" | "--play" | "--help" | "-h"))?;
     let mode = match arg.as_str() {
         "--host" => return Some(run_headless(args)),
+        "--help" | "-h" => {
+            attach_console();
+            println!("{}", help());
+            return Some(0);
+        }
         "--set-up" => Mode::Setup,
         _ => Mode::Play,
     };
@@ -311,6 +335,28 @@ mod tests {
         assert_eq!(parse(Mode::Setup, &[]).unwrap(), InstallArgs::default());
         assert_eq!(parse(Mode::Play, &[]).unwrap(), InstallArgs::default());
         assert_eq!(parse(Mode::Play, &["--game", "my game"]).unwrap().game, options.game);
+    }
+
+    #[test]
+    fn the_docs_page_names_every_option_help_lists() {
+        let page = include_str!("../../../docs/command-line.md");
+        let help = help();
+        let options: Vec<&str> = help
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter(|w| w.starts_with("--") && w.len() > 2)
+            .collect();
+        assert!(options.len() > 25, "{options:?}");
+        for option in options {
+            assert!(page.contains(&format!("`{option}")), "{DOCS_PAGE} has no row for {option}");
+        }
+        assert!(help.contains(DOCS_PAGE));
+    }
+
+    #[test]
+    fn help_is_a_mode_of_its_own() {
+        assert_eq!(dispatch(&["--help".to_string()]), Some(0));
+        assert_eq!(dispatch(&["-h".to_string()]), Some(0));
+        assert_eq!(dispatch(&[]), None);
     }
 
     #[test]

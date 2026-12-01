@@ -485,6 +485,7 @@ export default {
   'Built with': '构建于',
   'Tauri 2, Lucide (ISC), Inter (OFL)': 'Tauri 2, Lucide (ISC), Inter (OFL)',
   'Source code': '源代码',
+  'Command line options': '命令行选项',
   'Licences': '许可证',
   'Privacy': '隐私',
   'Community': '社区',
