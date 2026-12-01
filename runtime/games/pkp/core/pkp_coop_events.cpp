@@ -347,6 +347,11 @@ void apply_lines(::Ctx* c, uint64_t root) {
         const Line here = line(root, b);
         const bool level = valid(here) && (here.step > want.step || (here.step == want.step && (here.bits & want.bits) == want.bits));
         if (level || (valid(here) && here.id != want.id)) {
+            // C-31 (RE-Q10-Q19-Q20 Q19): a step action 6 (the town register) ran on the process that stepped the line, and the
+            // authority's line is at or past the member's step: it stepped it itself (or loaded it from its save), so nothing runs here.
+            NXLOG_I(kTag, "Co-op events: story line %u (id %u) from node %u: step %d here %s the member's %d; no step run here (a "
+                    "town register of that step was made when this process stepped it)", b, want.id, s.line_origin[b], here.step,
+                    level ? "is at or past" : "is another line than", want.step);
             s.lines_want[b] = Line{};
             s.line_tries[b] = 0;
             s.line_waits.reset(b);
