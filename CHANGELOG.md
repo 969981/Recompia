@@ -17,6 +17,7 @@
 - Community Achievements are now each player's own: every profile earns and shows its own achievements, and the first player to start after the update keeps the progress so far
 
 ### Fixed
+- In co-op, a teammate's request no longer waits all session behind a request a creature only offered on your side
 - In co-op, a visitor's Part Ways the host refuses (the story still needs the creature) now says why instead of doing nothing
 - In co-op, a short connection hiccup or a rejoin no longer leaves objects "in use" or stops a visitor's talk results from reaching the host
 - In co-op, the materials drop no longer stays "in use" for the rest of the session when the host's own use of it fails to open
