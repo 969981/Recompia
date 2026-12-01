@@ -35,6 +35,7 @@
 //   once its scene was given up it is not asked again while its condition keeps holding: a start that aborts for a character not
 //   in the authority's world (Held::Other, no take) would otherwise repeat every kEvery for kGiveUp, then again kSettle after each
 //   give-up. Once the condition breaks the row is released and may ask again (one bounded try per stay in the box or the area).
+//   A row whose condition never breaks (a quest stuck at 3) is re-armed kRearm after its give-up, with a line (census A-075).
 //   A press row is asked once per press (the press is its bound). Members run no content record (pkp_coop_memberhold.cpp), so
 //   a polled record the authority's save spent long ago is asked by nobody: content 467 record 1 (mode 0, polled, condition
 //   AND{AND{}}: scene 1335, event 1714, quest 358 at 3 in stage 3; sync-overhaul IMPL-4d-polled.md deviation 5,
@@ -106,6 +107,7 @@ constexpr uint64_t kRunActors = 0x1a88, kRunActorCount = 0x1a90;   // the event'
 constexpr uint64_t kRunRequests = 0x1ab0;     // u32: 0x476100 refuses the start at 4 or more
 constexpr size_t kMax = 8;
 constexpr size_t kGivenUpMax = 64;            // scenes given up this session, kept at most
+constexpr double kRearm = 600.0;              // a given-up scene whose row still holds may be asked for again this long after
 constexpr uint64_t kSceneEnded = 0x1356b8;    // (SC, scene 1..0xbb7): the "scene ended" notice, kind 2 on SC + 0x8d0e0
 constexpr uint32_t kWalkMax = 4096;           // a contents list's records walked at most
 constexpr uint16_t kRecQueued = 2;            // record u16 +0x2c bit 1: queued to run
@@ -190,7 +192,11 @@ struct State {
     double pressed[kLostCount] = {};   // a Press row's object was used here at (0: not since it was looked at)
     double held[kLostCount] = {};      // a row's condition seen holding since (0: not holding)
     double posted[kLostCount] = {};    // an Ended row's notice was posted at (0: not yet)
-    std::vector<uint16_t> given_up;    // box / after rows' scenes let go of unplayed: not asked again while the row holds
+    struct GivenUp {
+        uint16_t scene;
+        double at;
+    };
+    std::vector<GivenUp> given_up;     // box / after rows' scenes let go of unplayed: not asked again while the row holds (or kRearm)
 };
 State& st() {
     static State s;
@@ -410,20 +416,25 @@ bool asked(uint32_t scene) {
     return false;
 }
 
-bool given_up(uint32_t scene) {
-    for (const uint16_t s : st().given_up)
-        if (s == scene) return true;
-    return false;
+const State::GivenUp* given_up(uint32_t scene) {
+    for (const State::GivenUp& g : st().given_up)
+        if (g.scene == scene) return &g;
+    return nullptr;
 }
 
-// A given-up row whose condition stopped holding: its scene may be asked for again the next time it holds.
-void release(uint32_t scene) {
-    std::vector<uint16_t>& g = st().given_up;
+// A given-up row whose condition stopped holding (or that has held kRearm since): its scene may be asked for again.
+void release(uint32_t scene, bool rearm) {
+    std::vector<State::GivenUp>& g = st().given_up;
     for (size_t i = 0; i < g.size(); ++i)
-        if (g[i] == scene) {
+        if (g[i].scene == scene) {
+            const double since = qpc::seconds() - g[i].at;
             g.erase(g.begin() + static_cast<std::ptrdiff_t>(i));
-            NXLOG_I(kTag, "Co-op contents: scene %u released (its row's condition stopped holding); asked again when it holds",
-                    scene);
+            if (rearm)
+                NXLOG_W(kTag, "Co-op contents: scene %u re-armed: its row's condition still holds %.0f s after the give-up; asked "
+                        "again", scene, since);
+            else
+                NXLOG_I(kTag, "Co-op contents: scene %u released (its row's condition stopped holding); asked again when it holds",
+                        scene);
             return;
         }
 }
@@ -443,11 +454,12 @@ void give_up(const Pending& p, const char* why) {
             p.waited);
     const Lost* l = lost_row(p.scene);
     if (p.how != Ask::Polled || p.tries == p.waited || !l) return;
-    if (!given_up(p.scene) && s.given_up.size() < kGivenUpMax) s.given_up.push_back(static_cast<uint16_t>(p.scene));
+    if (!given_up(p.scene) && s.given_up.size() < kGivenUpMax)
+        s.given_up.push_back({static_cast<uint16_t>(p.scene), qpc::seconds()});
     journal::Rec(journal::Area::Event, "lost scene")
         .in("quest=%u state=%u scene=%u event=%u starts=%u waited=%u after %.0f s", l->quest, quest_state(l->quest), p.scene,
             p.event, p.tries, p.waited, qpc::seconds() - p.at)
-        .refused("%s; not asked for again until its condition stops holding", why);
+        .refused("%s; not asked for again until its condition stops holding (or for %.0f s)", why, kRearm);
 }
 
 // The row's scene state: one of after played (or no such need), none of none played or asked for already.
@@ -529,8 +541,11 @@ void rescue(::Ctx* c, uint8_t here, double now) {
             continue;
         }
         const bool holding = holds(c, l, here);
-        if (l.when != When::Ended && given_up(l.scene)) {   // given up: not again while its condition keeps holding
-            if (!holding) release(l.scene);
+        const State::GivenUp* g = l.when != When::Ended ? given_up(l.scene) : nullptr;
+        if (g && holding && now - g->at >= kRearm) {
+            release(l.scene, true);
+        } else if (g) {   // given up: not again while its condition keeps holding
+            if (!holding) release(l.scene, false);
             s.held[i] = 0.0;
             continue;
         }
