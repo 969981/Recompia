@@ -452,6 +452,7 @@ midhook 0x7100051494
 midhook 0x71000519e4
 midhook 0x71000526a0
 midhook 0x710011418c
+#   the visitor tests of the notice posters 0x71001355ec, 0x7100135ed8, 0x71001363dc (a member's own notices, slice R14)
 midhook 0x7100135630
 midhook 0x7100135f28
 midhook 0x7100136420
@@ -549,9 +550,8 @@ midhook 0x71003b7cd0
 #   that returns before the pending add
 midhook 0x7100645d18
 midhook 0x7100643938
-#   Seamless co-op, creature events (pkp_coop_feed.cpp): the contents scheduler's "talked to" notice 0x71001355ec (SC, &actor id;
-#   only caller the A press 0x710031347c after a claimed talk), declared below under journal roles; and the "fed" notice 0x7100136548
-#   (SC, &actor id, item; only caller the field feed 0x7100597820, held-item command kind 9's execute)
+#   Seamless co-op, creature events (pkp_coop_feed.cpp): the "fed" notice 0x7100136548 (SC, &actor id, item; only caller the field
+#   feed 0x7100597820, held-item command kind 9's execute)
 entryhook 0x7100136548
 #   only caller the A press 0x710031347c after a claimed talk), declared below under journal roles
 #   Seamless co-op, gimmick ownership (pkp_coop_owner.cpp): the `tbz w0, #0` after a gimmick use posts its press to the contents
@@ -676,12 +676,9 @@ entryhook 0x7100131200
 entryhook 0x710012af00
 entryhook 0x710012b108
 entryhook 0x710012dbb8
-#   Seamless co-op, a member does not step the story (pkp_coop_memberhold.cpp): the content matcher 0x7100133020 (x0 the trigger
-#   list, x1 the run slot), the stage start's contents arm 0x710011a2c0 (x0 the quest lists; its only call is 0x71000b2b84), the
-#   quest pump 0x710011b600 (x0 the quest lists) and the flagged quests' walk of list C 0x7100119f60 (x0 the quest lists; calls
-#   0x71000b2b78, 0x710011b628)
-entryhook 0x7100133020
-entryhook 0x710011a2c0
+#   Seamless co-op, a member does not step its quests (pkp_coop_memberhold.cpp): the quest pump 0x710011b600 (x0 the quest lists)
+#   and the flagged quests' walk of list C 0x7100119f60 (x0 the quest lists; calls 0x71000b2b78, 0x710011b628). (The content
+#   matcher 0x7100133020 and the contents arm 0x710011a2c0 run on a member since slice R14: the record claims decide.)
 entryhook 0x710011b600
 entryhook 0x7100119f60
 # event runner state 4 (x0 runner): the end writes of an event (played bit, rows, story bus, notices)
@@ -1016,11 +1013,6 @@ entryhook 0x71003f4344
 entryhook 0x71002c2480
 entryhook 0x710054bacc
 entryhook 0x710054d7e4
-#   Seamless co-op, the notice posters that return at the visitor test (pkp_coop_feed.cpp, pkp_coop_posters.inc): the entries of
-#   0x7100135ed8 (SC, move, flag, &actor id: kind 19, a move hit a creature) and 0x71001363dc (SC, &actor id: kind 26), whose notices a
-#   member never reaches the notifier with. A member's is an intent for the authority from here
-entryhook 0x7100135ed8
-entryhook 0x71001363dc
 #   Seamless co-op, the give log (pkp_coop_gives.cpp): the entry of the funnel of an item entering a player's bag 0x71002e49c0
 #   (player, stack, ...) and of its three wrappers 0x71002e4970 (quiet), 0x71002e4ea4 (message and notice), 0x71002e4ed8 (notice); log only
 entryhook 0x71002e49c0
