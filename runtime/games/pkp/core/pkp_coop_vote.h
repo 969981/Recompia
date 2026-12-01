@@ -24,6 +24,7 @@
 // names, each member's countdown and answer, and every result received.
 #pragma once
 #include <cstdint>
+#include <string>
 
 #include "nxrt/abi.h"
 #include "core/pkp_coop_wire.h"
@@ -69,6 +70,9 @@ bool ask(Source source, uint8_t stage, uint8_t from);
 bool own_minigame(::Ctx* c);
 // The stage of the vote this process knows to run (the authority's own, a member's from VoteOpen), 0 when none.
 uint8_t running_stage();
+// The authority: node's part in the running vote, for a leaver's line (pkp_coop_join.cpp): "none", "presser of <id> (it ends)", or
+// "voter of <id>, <answer> (<n> -> <n-1> voters)". The vote's own tick takes the leaver out (its claim, its count) with its lines.
+std::string part_of(int node);
 // The authority: the departure after a passed vote was called off (travel); the members hear it as a second VoteResult.
 void departure_off(::Ctx* c, uint32_t id, Why why, int node, uint8_t stage);
 // The messages (pkp_coop_link.cpp).

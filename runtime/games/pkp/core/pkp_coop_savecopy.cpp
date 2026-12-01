@@ -42,6 +42,7 @@
 // nothing is held, so the member's first world still reaches disk.
 // Fail safe: an older build on either side never sends or answers these types; a member then keeps today's behaviour.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease_ask.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_refuse.h"
@@ -544,18 +545,34 @@ void on_have_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     n.files = std::move(files);
     n.hello = true;
     s.table[n.key] = stamp;
-    if (!s.have) return;   // offered once this process has a copy
+    const auto seq = [](const ss::Stamp& x) { return static_cast<unsigned long long>(x.seq); };
+    if (!s.have) {   // offered once this process has a copy
+        join::report(from, join::Step::SaveCopy, join::Mark::Wait, "it has copy %llu; this world has no save point read yet", seq(stamp));
+        return;
+    }
+    if (status == HaveStatus::Applied && !(stamp < s.own))
+        join::report(from, join::Step::SaveCopy, join::Mark::Ok, "copy %llu applied", seq(stamp));
+    else if (status == HaveStatus::Failed)
+        join::report(from, join::Step::SaveCopy, join::Mark::Wait, "its check of copy %llu failed: sent again", seq(s.own));
     if (status != HaveStatus::Applied && !(stamp < s.own)) {
         // the member's copy is as new or newer than the one this session plays: the session's world is stamped above it
         stamp_new();
         NXLOG_I(kTag, "Co-op save: node %d has copy %llu; this session's world is copy %llu", from, static_cast<unsigned long long>(stamp.seq),
                 static_cast<unsigned long long>(s.own.seq));
         offer_all();
+        join::report(from, join::Step::SaveCopy, join::Mark::Wait, "its copy %llu is as new as this session's: stamped above it (%llu), sent",
+                     seq(stamp), seq(s.own));
         return;
     }
     // Behind: what it lacks is sent (anew, unless a copy is on its way to it now: a hello that crossed the offer).
     if (stamp < s.own && !n.streaming) n.stream_seq = 0;
     send_offer(from, n);
+    if (status != HaveStatus::Applied || stamp < s.own) {
+        size_t lacks = 0;
+        for (uint8_t b : n.sent) lacks += b;
+        join::report(from, join::Step::SaveCopy, join::Mark::Wait, "it has copy %llu, the session's is %llu: %zu of %zu files sent to it",
+                     seq(stamp), seq(s.own), lacks, n.sent.size());
+    }
     if (status != HaveStatus::Applied) return;
     for (auto& [node, other] : s.nodes)   // every other member learns the new stamp; a copy on its way to one is not restarted
         if (node != from && other.hello) send_offer(node, other);

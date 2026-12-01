@@ -16,6 +16,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -98,6 +99,10 @@ void whole_of(int node) {
 }
 
 constexpr Part kParts[] = {
+    // Drop-in / drop-out: first, so a leaver's summary counts its claims, escorts, routes and vote before the parts below take it
+    // out, and a joiner's slate is looked at before any part takes something for it. Its tick tells a member's standing.
+    {.name = "join", .clears = Clears::Hook, .session = &session_of<&join::on_session_change>, .member = &join::on_member,
+     .tick = &tick_of<&join::tick>, .trip = Trip::Runs},
     // The claims and the refusals: right after the channel's drain, so this frame's beats count before a claim is looked at.
     {.name = "lease", .clears = Clears::Hook, .session = &session_of<&lease::on_session_change>,
      .member = [](const Member& e) { if (!e.self) lease::on_member(e.node, e.joined); },   // a leaver's claims are given up at once

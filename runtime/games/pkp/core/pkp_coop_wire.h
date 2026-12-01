@@ -193,6 +193,9 @@
 //   VoteAnswer  +2 u32 the vote's id, +6 u8 answer (1 yes, 2 no)   (a member to the authority, once per vote)
 //   VoteResult  +2 u32 the vote's id (0: a press refused before any vote opened), +6 u8 result (1 passed, 2 called off), +7 u8 why
 //               (vote::Why), +8 u8 the node the why names (0xff none)   (the authority to every member, or to the presser alone for id 0)
+//   ---- drop-in / drop-out (pkp_coop_join.cpp; not held by the trip window) ----
+//   JoinStep    +2 u8 step (join::Step), +3 u8 mark (join::Mark 1 ok, 2 waits, 3 failed), +4 u16 tenths of a second since the
+//               member's channel join   (a member to the authority: a step of its join only it can see; today its standing Member)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -344,6 +347,8 @@ enum class Type : uint32_t {
     BuildRefused = 115,
     // ---- the Link Play health report (pkp_coop_linkhealth.cpp) ----
     LinkHealth = 116,
+    // ---- drop-in / drop-out (pkp_coop_join.cpp; 100..104 are this part's) ----
+    JoinStep = 100,
 };
 
 // Builds one payload: the header, then the fields in order.

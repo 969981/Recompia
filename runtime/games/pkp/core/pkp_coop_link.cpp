@@ -12,6 +12,7 @@
 // held route is kept, not applied (nor, on the authority, passed on); the entry runs the kept ones in arrival order (replay_held).
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -152,6 +153,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
     // the claims' beats: not held, so a member's beats reach the authority through either side's load
     {wire::Type::ClaimBeat, Path::ToAuthority, false, &lease::on_beat_message},
+    // a member's own step of its join: not held, so its standing is told while its join window is still open
+    {wire::Type::JoinStep, Path::ToAuthority, false, &join::on_step_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped

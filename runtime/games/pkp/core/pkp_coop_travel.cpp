@@ -59,6 +59,7 @@
 
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
@@ -179,6 +180,7 @@ struct Leave {
     int presser = -1;
     double since = 0.0;
     std::string waiting;   // what the last line said it waits for
+    bool past_joiners = false;   // kLoadWait passed while a joiner loaded: the move goes without waiting for joiners' windows
 };
 
 // An area gate's last press, and the gate a content refused at that press (kind Gate: trigger, index, stage, from).
@@ -474,10 +476,12 @@ void leave_off(::Ctx* c, State& s, uint64_t gm, vote::Why why, int node, const s
 }
 
 // Who the departure waits for: this process's own trip window, a voter's (its beats say so), the record busy. Empty: nobody.
-std::string waiting_for(uint64_t gm, int* node) {
+// past_joiners: a member still joining (pkp_coop_join.h) is not waited for (drop-in: a joiner neither holds the group's move for
+// good nor stops it; it joins at the new area, its pull answered at the host's entry there).
+std::string waiting_for(uint64_t gm, int* node, bool past_joiners) {
     if (entry::in_trip()) return "the host's own trip window";
     for (int n : link::members())
-        if (lease::in_window(n)) {
+        if (lease::in_window(n) && !(past_joiners && join::joining(n))) {
             *node = n;
             return journal::fmt("n%d's trip window", n);
         }
@@ -490,7 +494,14 @@ void make_move(::Ctx* c, State& s, uint64_t gm) {
     if (!l.on) return;
     const double waited = qpc::seconds() - l.since;
     int node = -1;
-    const std::string wait = waiting_for(gm, &node);
+    std::string wait = waiting_for(gm, &node, l.past_joiners);
+    if (!wait.empty() && waited >= kLoadWait && node >= 0 && join::joining(node)) {
+        l.past_joiners = true;
+        NXLOG_I(kTag, "Co-op travel: the group's move to stage %u goes without waiting longer for n%d, still joining after %.0f s: it "
+                "joins at the new area", l.stage, node, waited);
+        node = -1;
+        wait = waiting_for(gm, &node, true);
+    }
     if (!wait.empty()) {
         if (wait != l.waiting) {
             NXLOG_I(kTag, "Co-op travel: the group's move to stage %u waits for %s (%.1f s so far, up to %.0f s)", l.stage, wait.c_str(),

@@ -279,15 +279,25 @@ void tick() {
     summary(now);
 }
 
+std::vector<Owned> owned(int node) {
+    std::vector<Owned> out;
+    for (const Claim& c : st().claims)
+        if (c.owner == node) out.push_back(Owned{c.kind->id, c.kind->name, c.key});
+    return out;
+}
+
+size_t give_up_owned(int node, const char* why) {
+    std::vector<Id> ids;
+    for (const Claim& c : st().claims)
+        if (c.owner == node) ids.push_back(c.id);
+    if (!ids.empty()) NXLOG_I(kTag, "Co-op lease: node %d: its %zu claim(s) are given up (%s)", node, ids.size(), why);
+    for (Id id : ids) give_up(id, why);
+    return ids.size();
+}
+
 void on_member(int node, bool joined) {
-    State& s = st();
-    s.windows.erase(node);
-    if (joined) return;
-    std::vector<Id> owned;
-    for (const Claim& c : s.claims)
-        if (c.owner == node) owned.push_back(c.id);
-    if (!owned.empty()) NXLOG_I(kTag, "Co-op lease: node %d left: its %zu claim(s) are given up", node, owned.size());
-    for (Id id : owned) give_up(id, "owner left");
+    st().windows.erase(node);
+    if (!joined) give_up_owned(node, "owner left");
 }
 
 void on_session_change(bool joined) {

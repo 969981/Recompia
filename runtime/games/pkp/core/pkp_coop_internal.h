@@ -1350,6 +1350,8 @@ void on_release_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_record_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 // A member joined or left (the authority): the record is sent again; a leader that left hands its escorts to the authority's player.
 void on_member_change(int node, bool joined);
+// The authority: the escorts whose leader is node (a leaver's count, pkp_coop_join.cpp).
+size_t led_by(int node);
 // The authority, when the group's agreed move to another area is made (pkp_coop_travel.cpp): every player's invited followers
 // leave their leaders through the game's own leave; an escort stays in the record. Nothing on a member or outside a session.
 void release_for_move(::Ctx* c);

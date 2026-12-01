@@ -10,6 +10,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -867,6 +868,7 @@ void remove() {   // the registry has removed the hooks
     coop::quality::reset();
     coop::cutoff::reset();
     coop::entry::reset();
+    coop::join::reset();
 }
 
 }  // namespace
