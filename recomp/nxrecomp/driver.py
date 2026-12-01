@@ -18,7 +18,7 @@ module_emit.py (funcs.h, module_<name>.cpp), outfiles.py, cover.py (coverage). T
 """
 import bisect
 import collections
-import multiprocessing
+import concurrent.futures
 import os
 import pickle
 import shutil
@@ -96,7 +96,7 @@ _worker_version = None
 
 
 def _worker_init(version_path):
-    """A worker's first spec (multiprocessing's initializer); later ones come with the tasks (driver._worker_spec)."""
+    """A worker's first spec (the pool's initializer); later ones come with the tasks (driver._worker_spec)."""
     _worker_spec(version_path)
 
 
@@ -332,14 +332,19 @@ def lift_module(spec, outdir, jobs=8, shards=0, bucket=0xC000, log=print, progre
 
     def stream(fn, items):
         """fn's results as they come, one task at a time: a slow function (a big one, with hundreds of calls) then holds
-        up its own shard only, not the end of the pass."""
-        return pool.imap_unordered(fn, items, chunksize=1) if pool else map(fn, items)
+        up its own shard only, not the end of the pass. A worker that dies (killed, out of memory, a crash of an unstable
+        CPU) raises BrokenProcessPool here; multiprocessing.Pool never notices one and waits for its task forever."""
+        if pool is None:
+            return map(fn, items)
+        return (f.result() for f in concurrent.futures.as_completed([pool.submit(fn, it) for it in items]))
 
     handed = hand_out(spec)
     known = set(starts)
     pending = list(starts)
     all_funcs, total, bad = [], 0, 0
-    pool = multiprocessing.Pool(jobs, _worker_init, (handed,)) if jobs > 1 else None
+    # Windows' process pools take at most 61 workers (WaitForMultipleObjects)
+    workers = min(jobs, 61) if os.name == 'nt' else jobs
+    pool = concurrent.futures.ProcessPoolExecutor(workers, initializer=_worker_init, initargs=(handed,)) if jobs > 1 else None
     if pool is None:
         _worker_init(handed)
     try:
@@ -435,8 +440,7 @@ def lift_module(spec, outdir, jobs=8, shards=0, bucket=0xC000, log=print, progre
             tick('text', done, len(all_funcs), 'writing the code')
     finally:
         if pool:
-            pool.close()
-            pool.join()
+            pool.shutdown(cancel_futures=True)
         if spec.get('lean_cache'):
             shutil.rmtree(spec['lean_cache'], ignore_errors=True)
         for n in os.listdir(outdir):

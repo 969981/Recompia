@@ -818,6 +818,10 @@ def lift(runner, exefs, gen, jobs, extra_sites, skip=()):
                 progress('lift', int((at + shards * int(done) / int(whole)) * 1000), total * 1000, said + ', ' + text)
 
         rc, tail = runner.run(cmd, cwd=RECOMP, on_line=on_line)
+        if rc != 0 and 'BrokenProcessPool' in tail:
+            raise Fail('Translating %s stopped: one of its worker processes ended abruptly (out of memory, or a crash of an '
+                       'unstable CPU: Intel 13th/14th generation CPUs need the BIOS with Intel\'s microcode fix). Try again: '
+                       'it continues where it stopped.\n%s' % (name, tail))
         if rc != 0:
             raise Fail('Translating %s failed (exit %d):\n%s' % (name, rc, tail))
         if TARGET:                           # Android: vector registers in locals, FCMP readers from operands (recomp/native)
