@@ -368,6 +368,10 @@ entryhook 0x7100223760
 #   visitor the host's answer to its buy, 0x7100226280, calls it), and "this shop row is for offline play only" 0x7100e87260 (the bag
 #   upgrades; its callers, the listing tests 0x7100e86494 / 0x7100e87424, hide such rows whenever the game is online)
 entryhook 0x7100e889f8
+#   The same shops: a kit's placement 0x710078b740 reads the local player's cell with 0x7100084f64 and keeps it at x29 + 0x18 (u32) /
+#   + 0x1c (u16); this midhook is the `ldrh w9, [x29, #0x1c]` right after it (B-S06: the host's replay of a member's kit writes the
+#   buyer's cell there, so the kit goes next to its buyer)
+midhook 0x710078b808
 entryhook 0x7100e87260
 #   and the PC menu's "a visitor may open the shop" test 0x7100e8d428 (only caller the PC menu's tile test 0x7100eff7a0, entry 0)
 entryhook 0x7100e8d428
