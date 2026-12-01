@@ -12,6 +12,9 @@
 
 ### Fixed
 - In co-op, the host can go through area gates again. After the group's vote passed, the walk through the gate ended without moving anyone
+- In co-op, a creature a visitor was talking to when they left is free for the host at once, not after 30 seconds
+- In co-op, a visitor's gate or map press right after a vote that did not pass asks again instead of doing nothing
+- In co-op, a visitor's building kit start is no longer refused by the host when the game's request queue is slow
 - Fixed the first profile's save backups, Restore, Import a save, the save editor and the creatures-at-home count using another profile's save once that profile had saved: they now always use the first profile's own save
 - In co-op, a visitor's first press on a creature now talks to it. Before, the first press only asked the host and a second press was needed, which often landed on something else nearby, and every such try left the creature "too busy to talk" for the host for 30 seconds
 - In co-op, the host can talk to a creature right after a visitor's talk or event with it ends. Before, some of them left it "too busy to talk" for the host for 30 seconds
