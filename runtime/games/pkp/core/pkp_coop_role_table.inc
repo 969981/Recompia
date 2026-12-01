@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Game layer: seamless co-op's role answer table (pkp_coop_role.cpp): the places where the game asks "am I the visitor / the host" for
-// a pure permission or display check that refuses or limits a member. At each, a member in a session gets the host's answer.
+// Game layer: seamless co-op's role answer table (pkp_coop_role.cpp): the places where the game asks "am I the visitor / the host"
+// and a member in a session gets the host's answer. GENERATED: do not edit. Made by modding-docs coop-v2/robustness/tools/
+// q11_role_inc.py from the HOST rows of q11-role-answers.tsv there (one decision per role-test site of main, 5616 sites: the census is
+// the closed universe, so every site not listed here keeps the game's answer for a named reason). A new row is a HOST decision in that
+// TSV (its q11-role-rows.tsv, then q11_gen.py), then this file regenerated; `q11_role_inc.py <checkout> --check` fails on any difference.
 //
-// One row per site, in groups by system (pkp_coop_role.cpp sorts them at compile time and refuses a site listed twice). Two kinds:
+// Two kinds of row:
 //   PKP_ROLE_ROW(ret, getter, word, tag, what)        a call of a role getter
 //     ret     main offset of the instruction after the `bl getter` (the guest x30 the call returns to); the midhook runs there, before
 //             that instruction, so w0 is still the getter's answer and whatever reads it next reads the host's
-//     getter  IsVisitor (0x376c4, GM+0x90 bit 2; the host's answer 0) or IsHost (0xa40bc, GM+0x90 bit 1; the host's answer 1)
+//     getter  IsVisitor (0x376c4, GM+0x90 bit 2; the host's answer 0) or IsHost (0xa40bc, GM+0x90 bit 1; the host's answer 1). IsHost
+//             is true only for the online host (never offline): a HOST answer on a member gives it online-host-only behaviour, so an
+//             IsHost row needs its arm read for that (RE-Q11-Q13 1a)
 //   PKP_ROLE_BIT(site, reg, bit, word, tag, what)     an inline read of the session bits: `ldrb wReg, [.., #0x90]` right before site
 //     site    main offset of the `tbz / tbnz wReg, #bit` that tests them; the midhook clears bit 2 (the visitor's) or sets bit 1 (the
-//             host's) in wReg before the test. Only a site where nothing but that test reads wReg (every path the host answer takes
-//             writes it or calls out first)
+//             host's) in wReg before the test. Only a site where nothing but that test reads wReg
 //   word      the instruction word at the site, checked with every co-op site before the hooks are armed
 //   tag       the system, short (shown in the log line the first time the row answers in a session)
 //   what      what changes for a member, in player terms
-// Never a tail call (`b getter`: it returns to the outer caller, whose x30 is not this site). The instruction before each site is
-// checked again at run time, the first time the row is reached (`bl getter`, or the `ldrb` of the session bits). Every row needs its
-// `midhook 0x71<site>` line in recomp/games/pkp/main.sites (the co-op role answer block, ascending).
-//
-// The pkp_coop.cpp site table includes this file too (each row one Site::RoleAnswer midhook).
+// Never a tail call (`b getter`: it returns to the outer caller, whose x30 is not this site). The instruction before each row is read
+// at arming (pkp_coop_role.cpp verify_sites: a warn per row left off, one summary line). Every row needs its `midhook 0x71<site>` line
+// in recomp/games/pkp/main.sites. pkp_coop.cpp's site table includes this file too (each row one Site::RoleAnswer midhook).
 
 // ---- TABLE rows ----
 PKP_ROLE_ROW(0x7596cc, IsVisitor, 0x37000300u, "effects", "this gimmick plays its type effect when it changes state (fx 0x25 / 0x27 / 0x3e)")
@@ -110,23 +112,6 @@ PKP_ROLE_BIT(0x34c68, 8, 2, 0x37100308u, "story request", "the creature of the s
 PKP_ROLE_BIT(0x13ab38, 8, 2, 0x37100548u, "story request", "the creature screen refuses its action for that creature while the request is open")
 PKP_ROLE_BIT(0x13aba8, 8, 2, 0x371001c8u, "story request", "the same, the inlined second test")
 
-#ifdef PKP_ROLE_READY
-// PKP_ROLE_READY(site, what): the row at site answers as the host only once the member's copy of what the host's answer reads exists
-// (pkp_coop_role.cpp ready()): until then the game's own answer stands. A row not listed is always ready. what is a `Ready`
-// enumerator: OpenAreas (the open-areas record 9 is in this save) or ShopRows (the authority's shop rows are in this copy of the shop).
-PKP_ROLE_READY(0x630fcc, OpenAreas)
-PKP_ROLE_READY(0xe85e0c, ShopRows)
-PKP_ROLE_READY(0xe86520, ShopRows)
-PKP_ROLE_READY(0x63e450, ShopRows)
-#endif
-#ifdef PKP_ROLE_KEEP
-// PKP_ROLE_KEEP(site, fn, from, why): at the row at site (in the function fn), when fn's frame record (x29 + 8, the caller's x30;
-// fn sets x29 before the row on every path) is main + from, the row keeps the game's answer. from - 4 is checked to be `bl fn`.
-PKP_ROLE_KEEP(0x4a3d0, 0x4a380, 0x119250, "stage start, creature 0xdb: writes the own R+0x4a2fb7")
-PKP_ROLE_KEEP(0x4a3d0, 0x4a380, 0x1192b0, "stage start, creature 0x7d: writes the own R+0x4a2f59")
-PKP_ROLE_KEEP(0x4a3d0, 0x4a380, 0x119310, "stage start, creature 0xdc: writes the own R+0x4a2fb8")
-PKP_ROLE_KEEP(0x1f0f84, 0x1f0f40, 0x49832c, "talk callback 75 changes the blocks it finds")
-#endif
 // ---- the Star Piece swap (coop-s7-starpiece) ----
 // Script callback slot 119 0x4a17fc (talk 0x1b3: a creature takes the held Star Piece and gives its item), online, off Cloud Island,
 // GM+0x11 bit 0 clear: `bl IsHost` at 0x4a1b6c, then `eor w8, w0, #1` is the flag that queues line 438 ("not a good time") instead
@@ -136,6 +121,7 @@ PKP_ROLE_ROW(0x4a1b70, IsHost, 0x52000008u, "talk", "a creature takes a teammate
 // The talk handler 0x4c024c, online and outside Cloud Island (census C-68): `orr w8, w25, w0` after `bl IsHost` at 0x4c06d4; w8 bit 0
 // clear takes the visitor path 0x4c07e4 (the stub talk kinds 10 / 11), set the host's 0x4c06e0. The talk lock keeps it to one player.
 PKP_ROLE_ROW(0x4c06d8, IsHost, 0x2a000328u, "talk", "a teammate gets the character's own talk (quest talks too), not the visitor's stub")
+
 // ---- event setup (census C-63..C-68 stage V2; RE: modding-docs coop-v2/robustness/RE-A4-A5.md A4) ----
 // The runner's setup 0x476100, online: both IsHost calls of its host branch. With only the first, the second sends every actor to the
 // take with no owner test (0x4774cc): a member would take characters another player holds. On a member the branch asks nothing
@@ -144,12 +130,14 @@ PKP_ROLE_ROW(0x4c06d8, IsHost, 0x2a000328u, "talk", "a teammate gets the charact
 // answer: a member never broadcasts, and its talk-end entries keep going to the host.
 PKP_ROLE_ROW(0x47720c, IsHost, 0x360004a0u, "event setup", "a teammate's event takes the host's branch: no ownership ask, no wait for it")
 PKP_ROLE_ROW(0x477264, IsHost, 0x36001340u, "event setup", "the same branch tests each character's owner instead of taking it whoever holds it")
+
 // ---- the campaign creatures' talk test ----
 // 0x29d910 (may this creature be talked to; 2 = no), for a creature the area test 0x284660 ties to an event campaign, online and with
 // GM+0x11 bit 0 clear: `bl IsHost` at 0x29dcc4, then `tbz w0, #0` sends a non-host to the short test (refused while the creature's
 // state is 4). The host's arm reads the campaign history of this process's save (R+0x6cec38 + slot * 6, bit 0), which is the group's
 // on a member (pkp_coop_records.cpp record 7), then 0x168e4 / 0x23fb4c. w0 is read by the `tbz` alone.
 PKP_ROLE_ROW(0x29dcc8, IsHost, 0x36000420u, "talk", "a campaign creature can be talked to by a teammate when the host could")
+
 // ---- the shop's rows and items (a14-shop) ----
 // 0xe85d70(entry), a shop row's state (0 hidden, 1 / 2 shown), for a row whose #70 byte +0x23 bit 1 is clear, off Cloud Island:
 // `bl IsVisitor` at 0xe85e08, then `tbz w0, #0` sends the host to state 2 and a visitor to `mov w0, wzr` (hidden). Every row the
@@ -163,9 +151,27 @@ PKP_ROLE_ROW(0xe86520, IsVisitor, 0x360000a0u, "shop", "a row is listed without 
 // host; a visitor reads its copy of the host's shop instead (manager + entry * 0x20 + 0x5480, bits 0..12), empty on a member. Read
 // by the buy screen's count (0xe88568) and the purchase log's names and categories (pkp_coop_purchases.cpp).
 PKP_ROLE_ROW(0x63e450, IsVisitor, 0x360001c0u, "shop", "a row's item is the table's, as on the host")
+
 // ---- the area-open gate, after the open-areas record (pkp_coop_records.cpp record 9, the same build) ----
 // 0x630fb0(CM, area), is the area open (the shop's rows 0xe86494 / 0xe87424 / 0xe85960 and the challenge lists 0xe52e8c / 0xe53500 /
 // 0xe560e0): `bl IsVisitor` at 0x630fc8, then `sub w9, w20, #1` here; w0 is moved to w8 for the `tbnz` that returns a visitor
 // "open" for every area 1..31, and ANDed into that answer. The host's arm reads CM + area * 10 + 0x17dde, which the record keeps the
 // authority's on a member.
 PKP_ROLE_ROW(0x630fcc, IsVisitor, 0x51000689u, "area open", "shop rows and challenges only from the areas the host has opened")
+
+#ifdef PKP_ROLE_READY
+// PKP_ROLE_READY(site, what): the row at site answers as the host only once the member's copy of what the host's answer reads exists
+// (pkp_coop_role.cpp ready()): until then the game's own answer stands. A row not listed is always ready. what is a `Ready` enumerator.
+PKP_ROLE_READY(0xe85e0c, ShopRows)
+PKP_ROLE_READY(0xe86520, ShopRows)
+PKP_ROLE_READY(0x63e450, ShopRows)
+PKP_ROLE_READY(0x630fcc, OpenAreas)
+#endif
+#ifdef PKP_ROLE_KEEP
+// PKP_ROLE_KEEP(site, fn, from, why): at the row at site (in the function fn), when fn's frame record (x29 + 8, the caller's x30;
+// fn sets x29 before the row on every path) is main + from, the row keeps the game's answer. from - 4 is checked to be `bl fn`.
+PKP_ROLE_KEEP(0x4a3d0, 0x4a380, 0x119250, "stage start, creature 0xdb: writes the own R+0x4a2fb7")
+PKP_ROLE_KEEP(0x4a3d0, 0x4a380, 0x1192b0, "stage start, creature 0x7d: writes the own R+0x4a2f59")
+PKP_ROLE_KEEP(0x4a3d0, 0x4a380, 0x119310, "stage start, creature 0xdc: writes the own R+0x4a2fb8")
+PKP_ROLE_KEEP(0x1f0f84, 0x1f0f40, 0x49832c, "talk callback 75 changes the blocks it finds")
+#endif
