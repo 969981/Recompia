@@ -393,6 +393,7 @@ bool whole_due();   // that whole send has not gone out yet
 void reset();
 // For the outcomes: the id's slot in the unique request manager (0: no manager), the request component of the creature bound to a
 // slot and loaded here (0: none), and the request lists.
+uint64_t request_manager();   // MU: the manager the completion step takes (slot = MU + id * 16)
 uint64_t request_slot(uint32_t id);
 uint64_t request_component(::Ctx* c, uint64_t slot);
 // The state byte of request id in this save (1..5; 0: no save), and its row (#1557) as the checker and the completion read it (0: no
@@ -420,6 +421,8 @@ namespace outcomes {
 // The hook sites (pkp_coop.cpp), in the completion step 0x618304.
 int on_goal_count(::Ctx* c);   // midhook 0x61858c: decides the run's town goal (+1) and friendship; x0 = 0 skips the goal
 int on_friendship(::Ctx* c);   // entry 0x619410: the step's friendship, skipped as decided
+int on_completion_ui(::Ctx* c);      // midhook 0x618884 `cbz w8`: while the authority runs a member's step, w8 = 0 (no UI trigger, #14)
+int on_completion_offer(::Ctx* c);   // midhook 0x619590 `cmp w9, #1`: the same run, w9 = 2 (no follow-up offer, #15)
 // The authority, a member's finished request (intents::Kind::Outcome; pkp_coop_intents.cpp): valid; its receipt (the request is
 // closed for the group, and whether a world part is still to run: Wait, or Done; waiting: one for the id waited already); its apply
 // once the close has run here (the world part now when the creature is bound and loaded here, else handed to

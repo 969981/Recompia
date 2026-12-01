@@ -735,6 +735,7 @@ bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 
+uint64_t request_manager() { return manager(); }
 uint64_t request_slot(uint32_t id) {
     const uint64_t mu = manager();
     return mu && id >= 1 && id <= kIdMax ? mu + id * kSlotSize : 0;

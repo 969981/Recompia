@@ -80,6 +80,8 @@ enum class Site : uintptr_t {
     GoalCount,        // a unique request's completion step, right before its town goal +1: the run's one-off world effects are
                       // decided (once for the group), the goal skipped when they are not this run's
     Friendship,       // the friendship that completion step adds: skipped as decided at GoalCount
+    CompletionUi,     // the completion step's UI trigger (#14): skipped while the authority runs the step for a member
+    CompletionOffer,  // the completion step's follow-up offer talk (#15): the same
     GeneralGoal,      // a general request's completion, right before its town goal +1: a replay of another player's hand-in skips
                       // it, so each hand-in counts once; the talker's own hand-in shares its reward with the group
     CleanCount,       // the sludge cleaning count's online gate (Lapras's request): the authority counts the group's cleanings
@@ -312,6 +314,8 @@ constexpr CoopSite kSites[] = {
     {{0x11435c, kPacibsp, true}, Site::GiverCheck},
     {{0x61858c, 0xb4000040u, false}, Site::GoalCount},       // cbz x0, 0x618594 (x0 = the challenge manager, before bl 0x618b00)
     {{0x619410, kPacibsp, true}, Site::Friendship},
+    {{0x618884, 0x34000628u, false}, Site::CompletionUi},    // cbz w8, 0x618948 (w8 = GM+0x12)
+    {{0x619590, 0x7100053fu, false}, Site::CompletionOffer}, // cmp w9, #1 (w9 = the offer's mode)
     {{0x621be8, 0xb4000040u, false}, Site::GeneralGoal},     // cbz x0, 0x621bf0 (x0 = the challenge manager, before bl 0x618b00)
     {{0x6522ec, 0x36000080u, false}, Site::CleanCount},      // tbz w0, #0, 0x6522fc (w0 = IsOnline's answer) in 0x6520e0
     {{0x652940, 0x36000080u, false}, Site::CleanCount},      // tbz w0, #0, 0x652950 in 0x652880
@@ -562,6 +566,8 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::GiverCheck: return coop::requests::on_giver_check(c);
         case Site::GoalCount: return coop::outcomes::on_goal_count(c);
         case Site::Friendship: return coop::outcomes::on_friendship(c);
+        case Site::CompletionUi: return coop::outcomes::on_completion_ui(c);
+        case Site::CompletionOffer: return coop::outcomes::on_completion_offer(c);
         case Site::GeneralGoal: return coop::requests::on_general_goal(c);
         case Site::CleanCount: return coop::requests::on_clean_count(c);
         case Site::AreaMove: return coop::travel::on_area_move(c);
