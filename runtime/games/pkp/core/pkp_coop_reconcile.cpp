@@ -96,6 +96,7 @@ struct State {
     std::vector<Todo> scenes;     // shape S, in the order they are asked for
     uint32_t current = 0;         // the scene asked for last, while the retry still holds it (0: none)
     std::vector<uint16_t> asked;  // scenes asked for in this area entry
+    std::vector<uint64_t> acted;  // (shape, content, record) already acted on this session: never again
 };
 State& st() {
     static State s;
@@ -222,6 +223,19 @@ const Rec* find(const Pool& p, uint16_t content, uint32_t id) {
     return nullptr;
 }
 
+// A record is acted on at most once a session, per shape; later area entries log the skip.
+uint64_t key_of(char shape, uint16_t content, uint32_t record) {
+    return uint64_t{static_cast<uint8_t>(shape)} << 56 | uint64_t{content} << 32 | record;
+}
+bool acted(uint64_t key) {
+    for (const uint64_t k : st().acted)
+        if (k == key) return true;
+    return false;
+}
+void mark(uint64_t key) {
+    if (st().acted.size() < 4096) st().acted.push_back(key);
+}
+
 bool already_asked(uint32_t scene) {
     for (const uint16_t a : st().asked)
         if (a == scene) return true;
@@ -255,13 +269,19 @@ void shape_scenes(::Ctx* c, const Pool& p, size_t& found) {
             journal::Rec rec(journal::Area::Sync, "stuck record");
             rec.in("shape S: content %u record %u ran its last action, its scene %u never played (scene row byte 0x20: %d)",
                    r.content, r.id, scene, contents::scene_flag(c, scene));
-            if (!link::in_session())
+            const uint64_t key = key_of('S', r.content, r.id);
+            if (acted(key))
+                rec.refused("already acted on this session: not again");
+            else if (contents::scene_flag(c, scene) == 1)
+                rec.refused("the scene row's byte 0x20 is 1: treated as repeatable, not asked for");
+            else if (!link::in_session())
                 rec.refused("not in a session: the scenes' retry lives there");
             else if (!contents::event_of(c, scene))
                 rec.refused("the scene has no event");
             else if (already_asked(scene) || contents::asking(scene))
                 rec.refused("asked for already in this area entry");
             else {
+                mark(key);
                 t.scenes.push_back(Todo{r.content, r.id, scene});
                 rec.out("queued to be asked for (%zu waiting)", t.scenes.size());
             }
@@ -333,6 +353,11 @@ void post_notices(::Ctx* c, uint64_t sc, uint64_t list, uint64_t notice, const c
             rec.out("the notice for %u is posted for the record before it", l.arg);
             continue;
         }
+        const uint64_t key = key_of('E', l.content, l.record);
+        if (acted(key)) {
+            rec.refused("already acted on this session: not again");
+            continue;
+        }
         bool edge = false;
         for (const Listener& o : found) edge = edge || (o.arg == l.arg && o.mode == 1);
         if (edge) {
@@ -344,6 +369,8 @@ void post_notices(::Ctx* c, uint64_t sc, uint64_t list, uint64_t notice, const c
             continue;
         }
         done.push_back(l.arg);
+        for (const Listener& o : found)
+            if (o.arg == l.arg) mark(key_of('E', o.content, o.record));
         ++posted;
         const uint32_t before = guest::rd<uint32_t>(sc + list + layout::kContentsListCount);
         guest::call(c, base() + notice, sc, l.arg);
