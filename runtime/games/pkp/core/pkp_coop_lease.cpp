@@ -243,6 +243,11 @@ bool held(const Kind& k, uint64_t key, int* owner) {
     return c != nullptr;
 }
 
+uint32_t unknowns(Id id) {
+    const Claim* c = by_id(id);
+    return c ? c->unknowns : 0;
+}
+
 std::vector<Entry> list(const Kind& k) {
     std::vector<Entry> out;
     for (const Claim& c : st().claims)

@@ -44,6 +44,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_lease.cpp"
         "${_pkp}/core/pkp_coop_linkhealth.cpp"
         "${_pkp}/core/pkp_coop_lease_beat.cpp"
+        "${_pkp}/core/pkp_coop_lease_ask.cpp"
         "${_pkp}/core/pkp_coop_refuse.cpp"
         "${_pkp}/core/pkp_coop_lock.cpp"
         "${_pkp}/core/pkp_coop_notice.cpp"
