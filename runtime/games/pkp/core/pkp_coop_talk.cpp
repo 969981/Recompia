@@ -185,6 +185,15 @@ constexpr double kNoKeyLogEvery = 60.0;    // a talk target with no lock key: on
 
 constexpr double kAskAgain = 2.0;     // a member's ask with no answer by then is logged (the talk runs on)
 constexpr int kIdleFrames = 90;       // a talk with no event running or waiting for this many frames has ended
+// A member's TalkDone waits for its talk-end record (sent by 0x480b60 inside the chain end, after our entry hook 0x47bd00): it goes once
+// kDoneFrames frames have passed and no record of the talk's creature is kept back in the Link Play queue (pkp_coop_linkqueue.cpp), at
+// most kDoneMax after the talk. Its claim is beaten meanwhile, so the host keeps the creature's owner byte for the member exactly as long
+// as a record of it is still to come; the host's late free (pkp_coop_charown.cpp kClearAfter) then only covers a record lost on the
+// way. Before, TalkDone went at the chain's start: a record kept back longer than the late free (30 s) was dropped whole by the host's
+// owner test (job, reward, item take), and a talk with no record at all (0x480b60's cut: 0x92210 a trip pending, runner +0x4022)
+// paused the creature's job tick on the host (0x3b39a4, gated on the byte) for those 30 s.
+constexpr int kDoneFrames = 2;
+constexpr double kDoneMax = 120.0;
 
 struct Held {
     uint32_t chara = 0;
@@ -200,6 +209,13 @@ struct State {
     // deaf to the authority held every character it tried)
     std::unordered_map<uint32_t, uint32_t> asked_again;
     std::optional<Held> held;                        // the lock this process holds (its talk runs)
+    struct Done {
+        uint32_t chara;
+        uint16_t actor;
+        double since;
+        int frames;
+    };
+    std::vector<Done> done;                          // a member: talks over whose TalkDone waits for the talk-end record
     uint32_t asked = 0;                              // a member's TalkAsk in flight, when, and its late line
     double asked_at = 0.0;
     bool asked_late = false;
@@ -313,10 +329,40 @@ void release(const char* why) {
     State& s = st();
     if (!s.held) return;
     const uint32_t chara = s.held->chara;
+    const uint16_t actor = s.held->actor;
     s.held.reset();
-    NXLOG_I(kTag, "Co-op talk: character %u given back (%s)", chara, why);
-    if (link::is_authority()) let_go(chara, why);
-    else link::to_authority(wire::Type::TalkDone, wire::Writer(link::self()).u32(chara).take());
+    if (link::is_authority()) {
+        NXLOG_I(kTag, "Co-op talk: character %u given back (%s)", chara, why);
+        let_go(chara, why);
+        return;
+    }
+    std::erase_if(s.done, [chara](const State::Done& d) { return d.chara == chara; });
+    s.done.push_back(State::Done{chara, actor, qpc::seconds(), 0});
+    NXLOG_I(kTag, "Co-op talk: character %u given back (%s); its TalkDone waits for the talk-end record of actor 0x%04x", chara, why, actor);
+}
+
+// A member: each finished talk's TalkDone, once its talk-end record left (or none came), see kDoneFrames.
+void send_done() {
+    State& s = st();
+    const double now = qpc::seconds();
+    for (size_t i = 0; i < s.done.size();) {
+        State::Done& d = s.done[i];
+        lease::beat_mine(kClaim, d.chara);   // the authority keeps the claim (and the owner byte) until the record is there
+        const bool kept = linkqueue::kept_talk_end(d.actor);
+        const bool late = now - d.since > kDoneMax;
+        if (++d.frames < kDoneFrames || (kept && !late)) {
+            ++i;
+            continue;
+        }
+        link::to_authority(wire::Type::TalkDone, wire::Writer(link::self()).u32(d.chara).take());
+        if (late && kept)
+            NXLOG_W(kTag, "Co-op talk: TalkDone of character %u sent %.0f s after its talk while its talk-end record is still kept back; the "
+                    "host may drop that record", d.chara, now - d.since);
+        else
+            NXLOG_I(kTag, "Co-op talk: TalkDone of character %u sent %.1f s after its talk (its talk-end record left, or none was made)",
+                    d.chara, now - d.since);
+        s.done.erase(s.done.begin() + static_cast<std::ptrdiff_t>(i));
+    }
 }
 
 // Nothing of the slot's talk runs or waits: its runner is idle and its queue empty.
@@ -383,6 +429,8 @@ int on_talk_start(::Ctx* c) {
         return 0;
     }
     if (s.held) release("another character was talked to");
+    if (std::erase_if(s.done, [chara](const State::Done& d) { return d.chara == chara; }))   // talked to again: the claim goes on
+        NXLOG_I(kTag, "Co-op talk: character %u talked to again before its TalkDone went: the claim goes on", chara);
     s.held = Held{chara, actor, slot};
     if (link::is_authority()) {
         grant(chara, self, actor);
@@ -598,6 +646,7 @@ void tick() {
                 "on, the next press asks again", s.asked, kAskAgain);
         journal::Rec(journal::Area::Talk, "lock").in("character=0x%08x", s.asked).out("ask unanswered after %.0f s", kAskAgain);
     }
+    if (!link::is_authority()) send_done();
     if (!s.held) return;
     lease::beat_mine(kClaim, s.held->chara);   // while the talk runs: the authority keeps this player's claim while the beats come
     s.held->idle = slot_idle(s.held->slot) ? s.held->idle + 1 : 0;

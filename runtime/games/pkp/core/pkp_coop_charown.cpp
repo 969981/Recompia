@@ -35,10 +35,10 @@ constexpr uint32_t kOtherKey = 0x80000000u;   // a lock key of an "other" talk t
                                               // (vt+0x468 answers 0xff, VISITOR-SERVICES-RE.md 7c), so nothing is written for it
 constexpr uint8_t kFree = 0xff;
 constexpr uint8_t kIndexMax = 3;           // 0x2af34c refuses idx + 1 > 4
-constexpr double kClearAfter = 30.0;       // a let-go frees the byte this late unless the host's apply of the member's talk-end
+constexpr double kClearAfter = 8.0;        // a let-go frees the byte this late unless the host's apply of the member's talk-end
                                            // entry for it came first (it frees the byte itself): the entry travels on Link Play apart
-                                           // from our end message (TalkDone, SceneHolds), and a member's Link Play queue may keep it
-                                           // back for several tries (pkp_coop_linkqueue.cpp, kReleaseWait 10 s)
+                                           // from our end message, but a member sends TalkDone only once its record left its Link Play
+                                           // queue (pkp_coop_talk.cpp kDoneFrames), so this covers a record on the way (was 30 s)
 constexpr double kRetryEvery = 1.0;        // a byte that cannot be written yet (index unknown, the authority's own event holds it)
 constexpr double kSetupLogEvery = 10.0;    // the same event's ready line, at most this often
 

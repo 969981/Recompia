@@ -14,6 +14,7 @@
 - Community Achievements are now each player's own: every profile earns and shows its own achievements, and the first player to start after the update keeps the progress so far
 
 ### Fixed
+- In co-op, a creature's job no longer pauses on the host for 30 seconds after some visitor talks, and a visitor's talk or event results that wait in the game's online queue are no longer dropped by the host
 - In co-op, a visitor's talk results (jobs, rewards, items) keep reaching the host after one of the game's online requests is lost. Before, one lost request stopped them for the rest of the session
 - In co-op, the host can go through area gates again. After the group's vote passed, the walk through the gate ended without moving anyone
 - In co-op, a creature a visitor was talking to when they left is free for the host at once, not after 30 seconds
