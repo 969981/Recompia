@@ -1182,6 +1182,13 @@ void send_whole(int node);
 void tick(::Ctx* c);
 void reset();
 }  // namespace friendship
+// ---- the give log (pkp_coop_gives.cpp) ----
+namespace gives {
+// The hook sites (pkp_coop.cpp; entry: the hooked function's main offset): the entry of the funnel 0x2e49c0 of an item entering a
+// player's bag, and of its three wrappers 0x2e4970, 0x2e4ea4, 0x2e4ed8. In a session each give is one log line (the item, the way in,
+// the caller's return address, the actor's cause); nothing is decided here. Returns 0.
+int on_give(::Ctx* c, uint64_t entry);
+}  // namespace gives
 namespace feed {
 // The hook site (pkp_coop.cpp): entry 0x1355ec, the contents scheduler's "talked to" notice. On a member in the session the talk is
 // queued for the authority; the game's own code runs everywhere (returns 0).
