@@ -207,10 +207,8 @@ void reset();
 namespace intents {
 // A member's action that only the authority's world and story may make happen (pkp_coop_intents.cpp). The kinds, and what a and b
 // carry (wire::Type::Intent):
+// 1 was "talked to", 2 a contents notice, 3 "object used": a member's own scheduler takes those since slice R14 (pkp_coop_claims.h).
 enum class Kind : uint8_t {
-    Talked = 1,     // the "talked to" notice 0x1355ec: a = the creature's data id (1..0x3ff)
-    Notice = 2,     // a contents notice a poster of pkp_coop_posters.inc posts (an event ended, an object used, an item, a move): a's low
-                    // byte the poster's row, its arguments in the rest of a and in b (posters::pack). 3 was "object used"
     Fed = 4,        // a field feed (0x333be0, then the notice 0x136548): a = the data id, b = the item | 0x8000 the feed's flag
     Newcomer = 5,   // a first talk's befriend 0x3b9674: a = the creature's actor handle | its chara << 16
     QuestAsk = 6,   // a quest flag set 0x5d8774 the member's player made: a = the quest id, b = the member's state of it (1..3)
@@ -223,7 +221,7 @@ enum class Kind : uint8_t {
 struct Intent {
     uint32_t seq = 0;       // the origin's own count (from 1)
     uint8_t origin = 0;     // the member's node
-    Kind kind = Kind::Talked;
+    Kind kind = Kind::Fed;
     uint8_t stage = 0;      // the origin's stage when it happened
     uint32_t a = 0, b = 0;
 };
@@ -231,8 +229,7 @@ struct Intent {
 enum class Verdict : uint8_t {
     Wait,       // not now (no scheduler, not listed yet, the request's close not written here yet): tried again
     Applied,    // done here (rule 1: retired)
-    Posted,     // a notice was posted here; records says how many records it queued (0: rule 2 decides)
-    NoTarget,   // a notice's, feed's or first talk's creature is not here (rule 4: retired 30 s after the authority's area entry)
+    NoTarget,   // a feed's or first talk's creature is not here (rule 3: retired 30 s after the authority's area entry)
     Done,       // nothing to do here (made before, or another way): retired
     Refused,    // not one this authority makes (the quest is past that state here): retired
 };
@@ -246,12 +243,10 @@ struct Result {
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b = 0);
 // The authority: a waiting intent of this kind for a is made another way (its own player's run): retired as done.
 void retire_matching(Kind kind, uint32_t a, const char* why);
-// The authority (pkp_coop.cpp's dispatch): a quest state was written (entry 0x5d865c), the stage play start 0xb4240. A posted intent
-// no record took is posted again after each.
-void on_quest_step();
+// The authority (pkp_coop.cpp's dispatch): the stage play start 0xb4240 (a creature's intent waits kNoTarget from here).
 void on_area_entry();
 // Why this process's contents scheduler cannot take a notice now, or nullptr when it can (its gate GM+0x8c bit 0, 0x538750(),
-// 0xb530c(GM); no stage-change request; no autosave step 1..5). The authority posts members' notices and the building completions
+// 0xb530c(GM); no stage-change request; no autosave step 1..5). The authority posts members' feed notices and the building completions
 // (pkp_coop_builddone.cpp) at that moment, whatever its own player does.
 const char* post_block(::Ctx* c);
 // The messages (pkp_coop_link.cpp).
@@ -1199,26 +1194,15 @@ namespace gives {
 int on_give(::Ctx* c, uint64_t entry);
 }  // namespace gives
 namespace feed {
-// The hook site (pkp_coop.cpp): entry 0x1355ec, the contents scheduler's "talked to" notice. On a member in the session the talk is
-// queued for the authority; the game's own code runs everywhere (returns 0).
-int on_talked_to(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x136548, the "fed" notice of a field feed (from 0x597820 only). On a member in the session the
 // feed is queued for the authority, which makes the creature eat it there; the game's own code runs everywhere (returns 0).
 int on_fed(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x1353a0, the contents notifier. The poster is found by its return address (a row of
-// pkp_coop_posters.inc; one in no row is a refusal): on a member in the session a forwarded row's notice is queued for the authority
-// (Kind::Notice); the authority remembers its kDedupe posts, so a member's of the same event is not posted twice. The game's own code
-// runs everywhere (returns 0).
+// pkp_coop_posters.inc; one in no row, or a list that differs from the row's, is a refusal); the authority's object use goes to the
+// contents scenes. The game's own code runs everywhere (returns 0).
 int on_notice(::Ctx* c);
-// The hook sites (pkp_coop.cpp): the entries of the posters that return at the visitor test before the notifier (0x135ed8, 0x1363dc;
-// entry = the poster's main offset): on a member in the session the notice is queued for the authority from here (returns 0).
-int on_poster(::Ctx* c, uint64_t entry);
-// The hook site (pkp_coop.cpp): entry 0x1350c0, a record put into the scheduler's run queue. On the authority, while the feed
-// posts an intent's notice: the record is counted (what "a record ran" means for the intent). Returns 0.
-int on_record_queued(::Ctx* c);
-// The authority, a member's creature intent (intents::Kind Talked, Notice, Fed; pkp_coop_intents.cpp): valid, and its apply
-// (the game's own notice, and for a feed the eat, for the authority's copy of the character; again: a notice posted before, posted
-// once more, never the eat).
+// The authority, a member's feed (intents::Kind::Fed; pkp_coop_intents.cpp): valid, and its apply (the eat for the authority's
+// copy of the character, then the game's own kind-29 notice).
 bool valid_intent(const intents::Intent& it);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void reset();

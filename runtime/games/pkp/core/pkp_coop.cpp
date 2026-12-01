@@ -196,8 +196,6 @@ enum class Site : uintptr_t {
     // ---- the challenges: per-player claims (pkp_coop_money.cpp; a member's shop buys count by a role row) ----
     ClaimVisitor,     // the PC's claim after its visitor test: a member's own claim pays it its coins (kPay's ledger keeps it to once)
     // ---- the creature events (pkp_coop_feed.cpp) ----
-    TalkedTo,         // the contents scheduler's "talked to" notice, which skips a visitor: a member's talk is an intent posted on
-                      // the authority (pkp_coop_intents.cpp), so content records waiting on that talk run for the group
     Fed,              // the "fed" notice of a field feed (held-item command kind 9), which skips a visitor: a member's feed is an
                       // intent made on the authority too, so the group's creature eats it
     // ---- a member's talk gift (pkp_coop_friendship.cpp) ----
@@ -254,17 +252,14 @@ enum class Site : uintptr_t {
     TalkRecArmed,     // script callback 195's set of the talk record's +0x10: a member's is set in the authority's record too
     // ---- the Star Piece swap in a member's talk (pkp_coop_talk.cpp) ----
     TalkSwapParent,   // script callback slot 119's parent term: a member's is the group's record of the creature, as for the host
-    // ---- an event's end, an object's use on a member (pkp_coop_feed.cpp) ----
-    ContentsNotice,   // the contents notifier, called by the three "event ended" notifiers and the two "object used" ones: a member's
-                      // is an intent posted on the authority too, so content records waiting on a scene a member played or an object a member
-                      // used (the PC) run for the group
-    NoticePoster,     // the entries of the two notice posters that return at the visitor test before they reach the notifier (0x135ed8: a
-                      // move hit a creature, 0x1363dc: kind 26): a member's notice is an intent posted on the authority too
+    // ---- the contents notices (pkp_coop_feed.cpp) ----
+    ContentsNotice,   // the contents notifier: each poster checked against its row (pkp_coop_posters.inc), the authority's object use
+                      // handed to the contents scenes; every process takes its own notices (the records run under the claims)
     // ---- the give log (pkp_coop_gives.cpp) ----
     GiveLog,          // the entries of the funnel of an item entering a player's bag (0x2e49c0) and of its three wrappers: log only
     // ---- who caused a record the authority runs (pkp_coop_actor.h, pkp_coop_feed.cpp) ----
-    RecordQueued,     // a record put into the contents scheduler's run queue: the authority counts the records its post of an intent
-                      // queued (the feed) and gives each queued record its cause (the actor); then the record claims decide where
+    RecordQueued,     // a record put into the contents scheduler's run queue: the authority gives each queued record its cause (the
+                      // actor); then the record claims decide where
                       // it runs (pkp_coop_claims.cpp: a member parks it and asks the authority, the authority holds its copy of a
                       // record a member claimed)
     RecordRun,        // a queued record's run: the record whose actions run from now
@@ -421,7 +416,6 @@ constexpr CoopSite kSites[] = {
     // the challenges
     {{0x645d18, 0x37000080u, false}, Site::ClaimVisitor},    // tbnz w0, #0, 0x645d28 (w0 = the visitor test 0x376c4; kPay at 0x645d24)
     // the creature events (pkp_coop_feed.cpp)
-    {{0x1355ec, kPacibsp, true}, Site::TalkedTo},
     {{0x136548, kPacibsp, true}, Site::Fed},
     // a member's talk gift (pkp_coop_friendship.cpp)
     {{0x21c46c, 0x12000003u, false}, Site::FriendGift},      // and w3, w0, #0x1 (w0 = Cloud Island, 0x46e308's w3 at 0x21c484)
@@ -503,10 +497,8 @@ constexpr CoopSite kSites[] = {
     {{0x4ae7e8, 0x940b4132u, false}, Site::TalkRecArmed},    // bl 0x77ecb0 (after strb w9, [x8, #0x10] off Cloud Island; w23 = chara)
     // the Star Piece swap in a member's talk (pkp_coop_talk.cpp)
     {{0x4a1adc, 0x2a0802d8u, false}, Site::TalkSwapParent},  // orr w24, w22, w8 (w8 = the parent term, w24 = the data id, in 0x4a17fc)
-    // an event's end on a member (pkp_coop_feed.cpp): the journal's entry site of the contents notifier, shared
+    // the contents notices (pkp_coop_feed.cpp): the journal's entry site of the contents notifier, shared
     {{0x1353a0, kPacibsp, true}, Site::ContentsNotice},
-    {{0x135ed8, kPacibsp, true}, Site::NoticePoster},        // (SC, move, flag, &actor id): kind 19, a move hit a creature
-    {{0x1363dc, kPacibsp, true}, Site::NoticePoster},        // (SC, &actor id): kind 26
     {{0x2e49c0, kPacibsp, true}, Site::GiveLog},             // (player, stack, ...): the funnel of an item entering a bag
     {{0x2e4970, kPacibsp, true}, Site::GiveLog},             // its quiet wrapper
     {{0x2e4ea4, kPacibsp, true}, Site::GiveLog},             // its wrapper with the message and the notice
@@ -564,9 +556,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
     switch (static_cast<Site>(reinterpret_cast<uintptr_t>(user))) {
         case Site::MaskStart: return coop::story::on_mask_start(c);
         case Site::MaskPattern: return coop::story::on_mask_pattern(c);
-        case Site::QuestState:
-            coop::intents::on_quest_step();   // the authority posts again what no record took
-            return coop::story::on_quest_state(c);
+        case Site::QuestState: return coop::story::on_quest_state(c);
         case Site::QuestFlag: return coop::quests::on_quest_flag(c) ? 1 : coop::story::on_quest_flag(c);
         case Site::QuestEffect: return coop::story::on_quest_effect(c);
         case Site::WildPop: return coop::story::on_wild_pop(c);
@@ -631,8 +621,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::QuestPump: return coop::memberhold::on_pump(c);
         case Site::QuestFlagSteps: return coop::memberhold::on_flag_steps(c);
         case Site::RecordQueued:
-            if (coop::claims::passing(c)) return 0;   // the claims' own insert of a record they held: counted and tagged already
-            coop::feed::on_record_queued(c);
+            if (coop::claims::passing(c)) return 0;   // the claims' own insert of a record they held: tagged already
             coop::actor::on_record_queued(c);
             return coop::claims::on_record_queued(c);
         case Site::AreaGateRecord: return coop::unlocks::on_area_gate_record(c);
@@ -651,7 +640,6 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::FriendFlag: return coop::friendship::on_flag_17a(c);
         case Site::FriendTag: return coop::friendship::on_name_tag(c);
         case Site::ClaimVisitor: return coop::money::on_claim_visitor(c);
-        case Site::TalkedTo: return coop::feed::on_talked_to(c);
         case Site::Fed: return coop::feed::on_fed(c);
         case Site::FriendGift: return coop::friendship::on_gift_apply(c);
         case Site::UseRefused: return coop::owner::on_use_refused(c, addr - st().base);
@@ -688,7 +676,6 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkRecArmed: return coop::talkrec::on_armed(c);
         case Site::TalkSwapParent: return coop::talk::on_swap_parent(c);
         case Site::ContentsNotice: return coop::feed::on_notice(c);
-        case Site::NoticePoster: return coop::feed::on_poster(c, addr - st().base);
         case Site::GiveLog: return coop::gives::on_give(c, addr - st().base);
         case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
         case Site::ApplyOwner: return coop::charown::on_apply_test(c);

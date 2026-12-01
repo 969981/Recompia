@@ -178,6 +178,15 @@ PKP_ROLE_ROW(0x951380, IsVisitor, 0x36000458u, "habitat box", "a placed building
 // 0x958500, writes the history into the own save on its host arm (0x9536a4 / 0x77cb40): RUN-ON-AUTHORITY, not a row.
 PKP_ROLE_ROW(0x643938, IsVisitor, 0x37001220u, "challenges", "a teammate's buy off Cloud Island counts for the town challenge 'buy items'")
 
+// ---- the contents notices a member's own scheduler takes (slice R14, pkp_coop_claims.h) ----
+// Three posters return at the visitor test before they write the notice block and call the notifier 0x1353a0: 0x1355ec "talked
+// to" (kind 1), 0x135ed8 "a move hits a creature" (kind 19) and 0x1363dc (kind 26). Each reads GM+0x90 into w8 right before the
+// test, and the fall-through goes on to the poster's own tests and a `bl`. With the host's answer the member's own notice reaches
+// its own scheduler, whose records it queues run under the record claims (they used to be intents posted on the authority).
+PKP_ROLE_BIT(0x135630, 8, 2, 0x371003a8u, "contents notice", "talking to a creature is this player's own contents notice (kind 1)")
+PKP_ROLE_BIT(0x135f28, 8, 2, 0x37100068u, "contents notice", "a move hitting a creature is this player's own contents notice (kind 19)")
+PKP_ROLE_BIT(0x136420, 8, 2, 0x37100388u, "contents notice", "this player's own contents notice of kind 26")
+
 #ifdef PKP_ROLE_READY
 // PKP_ROLE_READY(site, what): the row at site answers as the host only once the member's copy of what the host's answer reads exists
 // (pkp_coop_role.cpp ready()): until then the game's own answer stands. A row not listed is always ready. what is a `Ready` enumerator.

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: seamless co-op, a member's intents (pkp_coop_internal.h). What a member's player did that only the authority's world
-// and story may make happen travels as one acknowledged queue: talked to a creature, a contents notice (an event ended, an object used,
-// an item, a move), a creature fed,
-// a first talk with a new creature, a quest step asked for, a request's world part. RE: modding-docs coop-v2/sync-overhaul (PLAN.md
-// 3.6 and section 6 slice 2, RE-Q5-Q11-Q14-scheduler.md Q5 and Q14, RE-Q1-Q2-stage-entry.md on the trip window).
+// and story may make happen travels as one acknowledged queue: a creature fed, a first talk with a new creature, a quest step asked
+// for, a request's world part. (A member's talks and contents notices are no intents since slice R14: its own scheduler takes them
+// and its records run under the record claims, pkp_coop_claims.h; kinds 1 and 2 are not reused.)
+// RE: modding-docs coop-v2/sync-overhaul (PLAN.md 3.6 and section 6 slice 2, RE-Q5-Q11-Q14-scheduler.md Q5 and Q14,
+// RE-Q1-Q2-stage-entry.md on the trip window).
 //
-// The owners keep their hooks and their apply code: pkp_coop_feed.cpp (the contents notices and the feed), pkp_coop_newcomer.cpp,
+// The owners keep their hooks and their apply code: pkp_coop_feed.cpp (the feed), pkp_coop_newcomer.cpp,
 // pkp_coop_quests.cpp (the flag ask), pkp_coop_outcomes.cpp. A hook on a member calls add(); this part sends, acknowledges, waits
 // and retires; the owner's apply_intent() makes it happen on the authority and says what it made of it (intents::Verdict).
-// The apply runs in the origin's actor scope (pkp_coop_actor.h, Row::why): every record the game queues inside it is that member's.
-// Rule 2's look at the authority's contents scheduler is pkp_coop_intents_scan.cpp.
-// The kinds (what each is, who applies it, rule 3's same target) are pkp_coop_intents_kinds.cpp.
+// The apply runs in the origin's actor scope (pkp_coop_actor.h, Row::why): every record the game queues inside it is that member's
+// (the claims hold such a record for that member's own ask, pkp_coop_claims_grant.cpp).
 //
 // A member: each intent gets the next sequence and is sent in order (a creature's intent once this player's talk has ended, or
 // kSendWait after it was made: the creature's ownership is back by then). It is sent again every kResend until the authority's
@@ -22,7 +22,7 @@
 // applied there is undone). A sequence seen before (a resend) is answered again and never applied twice. The queue waits:
 //   - for its area: an intent made in another stage than the authority's waits until the authority is there;
 //   - for its moment, one such apply a frame (a record may queue a scene); quest asks need none (each is tried again kRetry after
-//     a wait). The notices and the feed (whose eat is the creature's world state, then the kind-29 notice) go when the authority's
+//     a wait). The feed (whose eat is the creature's world state, then the kind-29 notice) goes when the authority's
 //     contents scheduler can take a notice (post_block, RE-Q5-Q11-Q14-scheduler.md 5.6): GM+0x8c bit 0 set, 0x538750() clear,
 //     0xb530c(GM) clear (called, not copied: closed, 0x1353a0 returns 0 and the notice is lost), no stage-change request
 //     (contents::stage_request: 0x45d5a0 would refuse the scene a record queues) and the autosave's step not 1..5 (a notice changes
@@ -32,31 +32,13 @@
 //     player's talk, so they wait for a safe world only (World: in play, a player, no autosave), not for the authority's own talk or
 //     event (census B-S02: a member's first talk or hand-in waited behind them).
 // Retired only when (PLAN.md 3.6):
-//   1. it was applied, and for a notice a record took it: the notifier put a record into the run queue (0x1350c0 from 0x13552c /
-//      0x13559c while the feed posts it, pkp_coop_feed.cpp). A notice no record took stays: posted again after each quest step
-//      (any write through the state setter 0x5d865c on the authority) and after each of the authority's 0xb4240;
-//   2. nothing waits on it: after such a post the notice's own trigger list on the authority's SC = *(GM+0xd8) holds no live record
-//      whose condition has the notice's leaf with its value (Q14: a record sits in the list of the lowest bit of its trigger mask,
-//      and a notice evaluates only that list), and no active contents entry is loading (status below 2), and kSettle later the active
-//      entries (count SC+0, pointers SC+8.., ids and statuses) are unchanged and no quest step came. Lists and leaves (lift V):
-//      A notice's list and leaf are columns of its poster's row (pkp_coop_posters.inc); the rows with a leaf, and the others (any
-//      live record of the list counts as waiting; they are kLasting or posted once):
-//        talked to   SC+0x88ed8  leaf 0x3f2: u16 +8 the data id (== SC+0x11aaa0, kind 1)
-//        scene ended SC+0x8d0e0  leaf 0x3fc: u16 +8 the scene (== SC+0x11aaf2); id ended: leaf 0x406, u16 +8 (== SC+0x11aaf4); the
-//                                n notifier's leaf is not known: any live record of the list counts as waiting
-//        used        SC+0xb6530  leaf 0x51e (0x135d80): u16 +8 the object (== SC+0x11aad4), u16 +12 the use (== SC+0x11aad6)
-//                    SC+0xb2328  leaf 0x514 (0x135cf4): the same, and u32 +16 the mode (1: any, else == SC+0x11aad8)
-//      A clause that fails keeps it (until the session ends, or a later post's records or scan retire it). An entry still loading
-//      at the post (its records may be the ones that wait on it, the case the repost after a quest step exists for: 14.3.1) puts the
-//      second look off by kSettle until no entry loads, and then the notice is posted again against the loaded lists;
-//   3. a newer one replaces it: the same kind and target (talk, end, press: the same values from the same member; a first talk: the
-//      same chara; a quest ask: the same quest from the same member; an outcome: the same request; a friendship flag or a talk
-//      record flag: the same chara). Feeds and friendship gains are never replaced (each counts). The newer takes over the older's
-//      posts, so a notice posted before is posted again at once;
-//   4. a notice's, feed's or first talk's creature is not here kNoTarget seconds after the authority's last area entry, or after
-//      the intent arrived when that was later (logged as a refusal). A request outcome is never retired so: it waits for its close
-//      to run here (the record 5), and is then retired by its owner whatever its creature does (its world part waits for the
-//      creature in pkp_coop_requests.cpp, not in this queue).
+//   1. it was applied;
+//   2. a newer one replaces it: the same kind and target (a first talk: the same chara; a quest ask: the same quest from the same
+//      member; an outcome: the same request). Feeds are never replaced (each is an eat);
+//   3. a feed's or first talk's creature is not here kNoTarget seconds after the authority's last area entry, or after the intent
+//      arrived when that was later (logged as a refusal). A request outcome is never retired so: it waits for its close to run
+//      here (the record 5), and is then retired by its owner whatever its creature does (its world part waits for the creature in
+//      pkp_coop_requests.cpp, not in this queue).
 // Or an owner retires it: done here already, or refused (a quest ask for a state the authority is past).
 // What the authority makes of an intent is echoed to its member in the IntentAck, with the reason: the retire's, and each new
 // reason it waits for (at most once per kTellGap per intent, the reasons left out counted), so the member's log says why it waits.
@@ -83,11 +65,9 @@
 // (refuse "intents.not_member"). Intents kept while Joining that never reach Member (the game left the host's world first) end with
 // a refusal each ("intents.join_ended"), and a queue of the other side's kind (a member's out on the authority, the authority's
 // held on a member) ends with one each ("intents.role_flip", B-R07).
-#include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_intents_internal.h"
 #include "core/pkp_coop_internal.h"
-#include "core/pkp_coop_posters.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -112,8 +92,7 @@ constexpr const char* kTag = "pkp";
 constexpr double kResend = 10.0;     // a member: an intent with no IntentAck this long is sent again (same sequence)
 constexpr double kAskEnd = 30.0;     // a member: a queued intent with no retiring IntentAck this long is sent again
 constexpr double kSendWait = 30.0;   // a member: a creature's intent waits for this player's talk to end, at most this long
-constexpr double kSettle = 1.0;      // the authority: rule 2's second look comes this long after the scan
-constexpr double kNoTarget = 30.0;   // the authority: a creature not here this long after its area entry ends the intent (rule 4)
+constexpr double kNoTarget = 30.0;   // the authority: a creature not here this long after its area entry ends the intent (rule 3)
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
 constexpr size_t kSeenMax = 1024;    // the authority: retired sequences remembered, to answer a resend
 constexpr double kTellGap = 10.0;    // the authority: a waiting intent's new reason is told its member at most this often
@@ -135,6 +114,47 @@ constexpr refuse::Reason kUnanswered{"intents.unanswered", journal::Area::Sync, 
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6, Waits = 7 };
 
+// When the authority may apply an intent.
+enum class Moment : uint8_t {
+    Any,         // whenever its retry time has come (all of them a frame)
+    Scheduler,   // the contents scheduler can take a notice (post_block; one a frame): the feed's kind-29 notice
+    Walk,        // no talk of the authority's own and its player can walk (one a frame)
+};
+
+// What each kind is and who applies it.
+struct Row {
+    Kind kind;
+    const char* name;
+    bool area;         // waits for the origin's stage
+    Moment moment;
+    bool after_talk;   // a member sends it once its talk has ended
+    actor::Why why;    // its apply runs in the origin's actor scope (pkp_coop_actor.h): what the game queues there is that member's
+    bool (*valid)(const Intent&);
+    Result (*apply)(::Ctx*, const Intent&, bool again);
+    Result (*receive)(const Intent&, bool waiting);   // the authority, at receipt (nullptr: none)
+};
+constexpr Row kRows[] = {
+    {Kind::Fed, "fed", true, Moment::Scheduler, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
+    {Kind::Newcomer, "first talk", true, Moment::Walk, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
+     nullptr},
+    {Kind::QuestAsk, "quest ask", false, Moment::Any, false, actor::Why::QuestAsk, &quests::valid_intent, &quests::apply_intent,
+     nullptr},
+    // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
+    {Kind::Outcome, "request outcome", false, Moment::Walk, false, actor::Why::Outcome, &outcomes::valid_intent,
+     &outcomes::apply_intent, &outcomes::receive_intent},
+};
+
+const Row* row_of(Kind kind) {
+    for (const Row& r : kRows)
+        if (r.kind == kind) return &r;
+    return nullptr;
+}
+
+const char* name_of(Kind kind) {
+    const Row* r = row_of(kind);
+    return r ? r->name : "?";
+}
+
 const char* ack_name(Ack a) {
     switch (a) {
     case Ack::Queued: return "queued";
@@ -146,6 +166,18 @@ const char* ack_name(Ack a) {
     case Ack::Waits: return "waits";
     }
     return "?";
+}
+
+// Rule 2: b replaces a (a waits, b is newer).
+bool same_target(const Intent& a, const Intent& b) {
+    if (a.kind != b.kind) return false;
+    switch (a.kind) {
+    case Kind::Fed: return false;
+    case Kind::Newcomer: return (a.a >> 16) == (b.a >> 16);
+    case Kind::QuestAsk: return a.origin == b.origin && a.a == b.a;
+    case Kind::Outcome: return a.a == b.a;
+    }
+    return false;
 }
 
 // A member's intent.
@@ -164,13 +196,6 @@ struct Held {
     Intent it;
     double got_at = 0;
     double next_try = 0;      // not tried before this
-    uint32_t posts = 0;       // notices posted for it here
-    uint32_t posted_step = 0; // the quest-step count at the last post
-    bool repost = false;      // a quest step or an area entry came after a post no record took
-    bool clear = false;       // rule 2's scan found nothing waiting, or an entry was loading; the second look is due at clear_at
-    bool load_wait = false;   // that second look is for an entry that was loading (then posted again)
-    double clear_at = 0;
-    uint64_t clear_sig = 0;
     bool orphan = false;      // its member left: still applied, never answered
     double orphan_at = 0;     // since then
     bool long_told = false;   // its kLongWait line was written
@@ -192,7 +217,6 @@ struct State {
     std::vector<Out> out;           // a member's intents, in order
     std::vector<Held> held;         // the authority's queue
     std::deque<Seen> seen;          // the authority: retired sequences
-    uint32_t steps = 0;             // the authority: quest steps seen
     double entered_at = 0;          // the authority: its last area entry (or the session's start)
 };
 State& st() {
@@ -201,8 +225,6 @@ State& st() {
 }
 
 uint64_t game_state() { return guest::rd<uint64_t>(base() + layout::kGameState); }
-
-uint64_t scheduler() { return contentslists::scheduler(base()); }
 
 void journal_in(journal::Rec& r, const Intent& it) {
     r.in("n%u seq=%u %s stage=%u a=%u b=0x%x", it.origin, it.seq, name_of(it.kind), it.stage, it.a, it.b);
@@ -237,7 +259,7 @@ void retire(size_t i, Ack a, uint32_t records, const char* why) {
     journal_in(r, h.it);
     if (a == Ack::Refused) r.refused("%s", why);
     else r.out("%s%s%s", ack_name(a), *why ? ": " : "", why);
-    r.note("waited %.1f s, %u posts%s", qpc::seconds() - h.got_at, h.posts, h.orphan ? "; its member left: not answered" : "");
+    r.note("waited %.1f s%s", qpc::seconds() - h.got_at, h.orphan ? "; its member left: not answered" : "");
     if (a == Ack::Applied && records) r.note("%u records ran", records);
     if (h.orphan) return;   // its member left: a new one on that node reuses the sequence
     remember(h.it, a, records, why);
@@ -262,7 +284,7 @@ void waits(Held& h, const char* why) {
 }
 
 // What the owner's apply said, for intent i.
-void settle(::Ctx*, size_t i, const Row& row, const Result& res, double now) {
+void settle(::Ctx*, size_t i, const Result& res, double now) {
     State& s = st();
     Held& h = s.held[i];
     h.next_try = now + kRetry;
@@ -276,72 +298,18 @@ void settle(::Ctx*, size_t i, const Row& row, const Result& res, double now) {
             return retire(i, Ack::Refused, 0, "its creature is not here 30 s after the area entry (or its arrival)");
         waits(h, "its creature is not here (yet)");
         return;
-    case Verdict::Posted: break;
-    }
-    ++h.posts;
-    h.posted_step = s.steps;
-    h.repost = false;
-    if (res.records || !row.notice) return retire(i, Ack::Applied, res.records, res.why);
-    const uint64_t sc = scheduler();
-    bool loading = false;
-    const uint64_t sig = sc ? scan::entries_sig(sc, &loading) : 0;
-    const bool waiting = !sc || scan::record_waits(sc, h.it);
-    if (!waiting || loading) {
-        h.clear = true;
-        h.clear_at = now + kSettle;
-        h.clear_sig = sig;
-        h.load_wait = loading;
-        if (loading) waits(h, "posted, no record took it; a contents entry is loading (posted again once it has loaded)");
-        return;
-    }
-    waits(h, "posted, no record took it; a record of its list waits on it (posted again after a quest step or an area entry)");
-}
-
-// Rule 2's second look at the intents whose scan found nothing waiting.
-void second_looks(double now) {
-    State& s = st();
-    const uint64_t sc = scheduler();
-    for (size_t i = 0; i < s.held.size();) {
-        Held& h = s.held[i];
-        if (!h.clear || now < h.clear_at) {
-            ++i;
-            continue;
-        }
-        bool loading = false;
-        const uint64_t sig = sc ? scan::entries_sig(sc, &loading) : 0;
-        if (h.load_wait) {
-            if (loading) {   // still loading: looked at again later
-                h.clear_at = now + kSettle;
-                ++i;
-                continue;
-            }
-            h.clear = false;   // loaded: posted again against the loaded lists
-            h.load_wait = false;
-            h.repost = true;
-            ++i;
-            continue;
-        }
-        h.clear = false;
-        if (sc && sig == h.clear_sig && !loading && h.posted_step == s.steps) {
-            retire(i, Ack::NothingWaits, 0, "no record of its list waits on it, no entry loads, the entries and quests did not move");
-            continue;
-        }
-        h.repost = true;   // the contents moved since the scan: post again
-        ++i;
     }
 }
 
 // The owner's apply, in the origin's actor scope: every record the game queues inside it runs for that member (pkp_coop_actor.h).
 Result apply(::Ctx* c, const Row& row, const Held& h) {
     const actor::Scope as(actor::Cause{h.it.origin, row.why, h.it.a, h.it.seq});
-    return row.apply(c, h.it, h.posts > 0);
+    return row.apply(c, h.it, false);
 }
 
 // The intent can be tried now (its area, its post state, its retry time); why not, for the log.
 const char* not_ready(const Held& h, const Row& row, uint8_t here, double now) {
     if (row.area && h.it.stage != here) return "its area: another stage here";
-    if (h.clear) return "";
-    if (row.notice && h.posts && !h.repost) return "";
     if (now < h.next_try) return "";
     return nullptr;
 }
@@ -355,22 +323,22 @@ void ends(double now) {
         const char* last = h.said && *h.said ? h.said : "nothing said";
         if (h.orphan && now - h.orphan_at >= kOrphanMax) {
             refuse::say(kOrphanGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x given up: its member left %.0f s ago (held %.0f s, "
-                        "%u posts, last wait: %s)", h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b,
-                        now - h.orphan_at, now - h.got_at, h.posts, last);
+                        "last wait: %s)", h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b,
+                        now - h.orphan_at, now - h.got_at, last);
             retire(i, Ack::Refused, 0, "given up: its member left");
             continue;
         }
         if (now - h.got_at >= kHeldMax && h.it.kind != Kind::Outcome && !(row && row->area)) {
             const std::string why = journal::fmt("given up after %.0f s held here (last wait: %s)", now - h.got_at, last);
-            refuse::say(kGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x %s, %u posts", h.it.origin, h.it.seq,
-                        name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, why.c_str(), h.posts);
-            retire(i, row && row->notice ? Ack::Done : Ack::Refused, 0, why.c_str());
+            refuse::say(kGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x %s", h.it.origin, h.it.seq,
+                        name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, why.c_str());
+            retire(i, Ack::Refused, 0, why.c_str());
             continue;
         }
         if (!h.long_told && now - h.got_at >= kLongWait) {
             h.long_told = true;
-            refuse::say(kLongWaitLine, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x still waits after %.0f s: %s (%u posts; %s)",
-                        h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, now - h.got_at, last, h.posts,
+            refuse::say(kLongWaitLine, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x still waits after %.0f s: %s (%s)",
+                        h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, now - h.got_at, last,
                         h.it.kind == Kind::Outcome ? "an outcome is never given up"
                         : row && row->area         ? "waits for its area for the session"
                                                    : "given up at 600 s");
@@ -383,8 +351,6 @@ void authority_tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (s.held.empty()) return;
     const double now = qpc::seconds();
-    ends(now);
-    second_looks(now);
     const uint8_t here = stage_here();
     // Quest asks: all of them, each when its retry time has come (no moment needed).
     for (size_t i = 0; i < s.held.size();) {
@@ -395,7 +361,7 @@ void authority_tick(::Ctx* c, bool in_game) {
             if (const char* why = not_ready(h, *row, here, now)) {
                 if (*why) waits(h, why);
             } else {
-                settle(c, i, *row, apply(c, *row, h), now);
+                settle(c, i, apply(c, *row, h), now);
             }
         }
         if (s.held.size() == before) ++i;
@@ -426,7 +392,7 @@ void authority_tick(::Ctx* c, bool in_game) {
             waits(h, why);
             continue;
         }
-        settle(c, i, *row, apply(c, *row, h), now);
+        settle(c, i, apply(c, *row, h), now);
         return;
     }
 }
@@ -495,8 +461,8 @@ void end_other_side(link::Standing standing) {
         s.out.clear();
     } else {
         for (const Held& h : s.held)
-            refuse::say(kRoleFlip, h.it.origin, "%s seq=%u stage=%u a=%u b=0x%x: the authority's held intent ends, standing %s (%u posts)",
-                        name_of(h.it.kind), h.it.seq, h.it.stage, h.it.a, h.it.b, now, h.posts);
+            refuse::say(kRoleFlip, h.it.origin, "%s seq=%u stage=%u a=%u b=0x%x: the authority's held intent ends, standing %s",
+                        name_of(h.it.kind), h.it.seq, h.it.stage, h.it.a, h.it.b, now);
         s.held.clear();
     }
     if (standing != link::Standing::Solo) return;
@@ -520,7 +486,6 @@ void end_unanswered(const char* why) {
         journal::Rec r(journal::Area::Sync, "intent retired");
         journal_in(r, h.it);
         r.out("not retired: %s", why);
-        r.note("%u posts", h.posts);
         r.warn();
     }
 }
@@ -578,24 +543,10 @@ void retire_matching(Kind kind, uint32_t a, const char* why) {
     }
 }
 
-void on_quest_step() {
-    State& s = st();
-    if (!link::is_authority()) return;
-    ++s.steps;
-    for (Held& h : s.held)
-        if (h.posts) h.repost = true;
-}
-
 void on_area_entry() {
     State& s = st();
     if (!link::is_authority()) return;
     s.entered_at = qpc::seconds();
-    for (Held& h : s.held)
-        if (h.posts) {
-            h.repost = true;   // an applied, unretired intent is applied again after the load
-            h.clear = false;
-            h.load_wait = false;
-        }
 }
 
 void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
@@ -631,10 +582,8 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         return;
     }
     bool waiting = false;
-    uint32_t posts = 0;   // the replaced one's posts: a notice posted before is posted again, never a first post (kRecent)
     for (size_t i = 0; i < s.held.size(); ++i)
         if (same_target(s.held[i].it, it)) {
-            posts = s.held[i].posts;
             retire(i, Ack::Replaced, 0, journal::fmt("n%u seq=%u replaces it", origin, it.seq).c_str());
             waiting = true;
             break;
@@ -655,9 +604,6 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     Held h;
     h.it = it;
     h.got_at = qpc::seconds();
-    h.posts = posts;
-    h.repost = posts > 0;
-    h.posted_step = s.steps;
     s.held.push_back(h);
     ack(it, Ack::Queued, 0);
     journal::Rec rec(journal::Area::Sync, "intent");
@@ -734,7 +680,6 @@ void on_session_change(bool joined) {
     s.out = std::move(keep);
     s.held.clear();
     s.seen.clear();
-    s.steps = 0;
     s.entered_at = qpc::seconds();
 }
 

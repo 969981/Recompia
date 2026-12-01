@@ -109,7 +109,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_newcomer.cpp"
         "${_pkp}/core/pkp_coop_intents.cpp"
         "${_pkp}/core/pkp_coop_intents_kinds.cpp"
-        "${_pkp}/core/pkp_coop_intents_scan.cpp"
         "${_pkp}/core/pkp_coop_doors.cpp"
         "${_pkp}/core/pkp_coop_title.cpp"
         "${_pkp}/core/pkp_coop_takeout.cpp"
