@@ -71,9 +71,11 @@ constexpr uint8_t kWriteTries = 4;          // tries (the claim's looks) before 
 constexpr double kWaitLine = 30.0;          // owed states waiting on a closed pump this long: one line
 constexpr double kNoDigestLine = 30.0;      // targets but no StoryDigest this long after the first: one line
 
-// The claim of a write the setter did not take (key: the quest id); its looks count the tries, the give-up stops them.
+// The claim of a write the setter did not take (key: the quest id): a look counts (unknown) only when a try was refused since the
+// last one, so a closed pump does not use up the tries; the give-up stops them.
+lease::Live check_write(uint64_t key, int);
 void give_up_write(uint64_t key, int, const char* why);
-constexpr lease::Kind kWrite{lease::KindId::StepWrite, "step write", kRetryGap, false, nullptr, &give_up_write, kWriteTries, true};
+constexpr lease::Kind kWrite{lease::KindId::StepWrite, "step write", kRetryGap, false, &check_write, &give_up_write, kWriteTries, true};
 
 struct State {
     bool caught_up = false;   // a pass found nothing owed after a whole story (a digest): later steps are live
@@ -87,6 +89,7 @@ struct State {
     double retry_at[kQuestMax] = {};      // per quest: a refused write is tried again then
     uint8_t refused_to[kQuestMax] = {};   // per quest: the target a write was refused for (its claim is held)
     uint8_t gave_up_to[kQuestMax] = {};   // per quest: the target the write was given up for (0: none)
+    bool tried[kQuestMax] = {};           // per quest: a try was refused since the claim's last look
     double closed_since = 0;              // the pump closed (or the save unreadable) while states were owed (0: not waiting)
     const char* closed_why = nullptr;
     bool closed_logged = false;
@@ -111,6 +114,14 @@ void note_closes(::Ctx* c, uint32_t id, bool close) {
     }
 }
 
+lease::Live check_write(uint64_t key, int) {
+    State& s = st();
+    if (key - 1 >= kQuestMax) return lease::Live::Unknown;
+    const bool tried = s.tried[key - 1];
+    s.tried[key - 1] = false;
+    return tried ? lease::Live::Unknown : lease::Live::Yes;
+}
+
 void give_up_write(uint64_t key, int, const char* why) {
     State& s = st();
     if (key - 1 >= kQuestMax) return;
@@ -129,6 +140,7 @@ void give_up_write(uint64_t key, int, const char* why) {
 void refused(uint32_t id, uint8_t to, double now) {
     State& s = st();
     s.retry_at[id - 1] = now + kRetryGap;
+    s.tried[id - 1] = true;
     if (s.refused_to[id - 1] == to && lease::held(kWrite, id)) return;
     s.refused_to[id - 1] = to;
     lease::take(kWrite, id, link::self());
@@ -320,6 +332,7 @@ void on_session_change() {
     std::memset(s.retry_at, 0, sizeof s.retry_at);   // the claims end with the session (lease)
     std::memset(s.refused_to, 0, sizeof s.refused_to);
     std::memset(s.gave_up_to, 0, sizeof s.gave_up_to);
+    std::memset(s.tried, 0, sizeof s.tried);
     s.closed_since = 0;
     s.closed_logged = false;
     s.first_target_at = 0;

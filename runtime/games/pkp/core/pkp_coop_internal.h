@@ -273,7 +273,8 @@ void on_music_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 // The authority: moves the quests behind another member's state one step on; shares the quest states that rose here (once a
 // frame, after the channel's handlers).
 void tick(::Ctx* c);
-// For a member's steps (pkp_coop_story_steps.cpp). target: the highest state of quest id (1..1000) the authority shared (0: none).
+// For a member's steps (pkp_coop_story_steps.cpp). target: the authority's state of quest id (1..1000) as its last StoryDigest (or a
+// later StoryStates) had it (0: none).
 // quest_state: quest id's state in this save (-1: not readable). pump_open: the pump could run now (0x1186ec(0) not busy, and
 // 0x119640's own gate). run_set: the quest's effect commands of its close (set A) or its complete (set B), through the game's own
 // 0x11c0a4 and its dispatcher 0x11b214 (on_quest_effect). write_state: the state through the game's setter 0x5d865c, as a step's

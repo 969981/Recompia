@@ -33,7 +33,7 @@
 // the ones that can. The flag stays set while the quest is chased: the pump takes it whenever the quest can move. It runs only while
 // the game's own session is up (on a member: in the host's world), the same condition the world effects' skip uses.
 // The chase is bounded (lease kind CatchUp, one claim per quest flagged): a look every kChaseLook seconds renews it while the quest's
-// state rose since the last look; kChaseLooks looks in a row without a step give it up: its flag (ours, not a condition the game met)
+// state rose since the last look or it was not flagged since (passed over); kChaseLooks looks in a row with tries and no step give it up: its flag (ours, not a condition the game met)
 // is cleared, so a save written later does not carry it into solo play, and the quest is not chased again until its target changes,
 // one of its prerequisites closes here, or an area entry (another stage may list it). Every flag the catch-up set and the pump did
 // not take is cleared once the session ends (at the next tick: the clear runs the game's setter).
@@ -223,7 +223,8 @@ constexpr size_t kWildPopQueue = 16;   // a member's appearances waiting for the
 
 struct State {
     uint8_t sent[kQuestMax] = {};      // per quest (id - 1): the state last shared from here
-    uint8_t target[kQuestMax] = {};    // per quest: the highest state another member has, which this process catches up to
+    uint8_t target[kQuestMax] = {};    // per quest: the state this process catches up to (the authority: the highest a member shared;
+                                       // a member: the authority's, replaced by each StoryDigest, raised by StoryStates between)
     uint8_t logged[kQuestMax] = {};    // per quest: the target the catch-up was last logged for
     bool send_all = true;              // the next look shares every started quest (joined, or a member pulled)
     double stall_until[kQuestMax] = {};   // per quest: passed over by the catch-up until then
@@ -245,6 +246,7 @@ struct State {
     bool digest_taken = false;               // a StoryDigest (the authority's whole story) was taken this session
     bool chased[kQuestMax] = {};             // the authority, per quest: the catch-up holds its claim (CatchUp)
     uint8_t chase_seen[kQuestMax] = {};      // and the quest's state at the claim's last look
+    bool chase_tried[kQuestMax] = {};        // the catch-up flagged it since that look (a look counts only then)
     uint8_t gave_up_for[kQuestMax] = {};     // the target the chase was given up at (0: none); not chased while it is the target
     bool flagged[kQuestMax] = {};            // the catch-up set this quest's flag and the pump has not taken it yet
     std::vector<uint32_t> clear_due;         // flags of ours to clear at the next tick (a given-up chase, a session's end)
@@ -554,11 +556,13 @@ lease::Live check_chase(uint64_t key, int) {
     const uint32_t i = static_cast<uint32_t>(key) - 1;
     const uint8_t here = state_at(words, i);
     if (here >= s.target[i]) return lease::Live::Yes;   // reached: the next pass ends the claim
+    const bool tried = s.chase_tried[i];
+    s.chase_tried[i] = false;
     if (here > s.chase_seen[i]) {
         s.chase_seen[i] = here;
         return lease::Live::Yes;
     }
-    return lease::Live::Unknown;
+    return tried ? lease::Live::Unknown : lease::Live::Yes;   // passed over meanwhile (a stall's skip): the look does not count
 }
 
 void give_up_chase(uint64_t key, int, const char* why) {
@@ -663,6 +667,7 @@ void catch_up(::Ctx* c) {
             s.chase_seen[i] = state;
             lease::take(kChase, id, link::self());
         }
+        s.chase_tried[i] = true;
         if (!quest_flag(c, story_obj, id)) {
             quests::set_flag(c, story_obj, id);
             s.flagged[i] = true;
