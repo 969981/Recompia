@@ -13,6 +13,7 @@ T(CoopDoorsLinkMenu, "In co-op la sessione è gestita dal launcher: Link Play no
 T(CoopDoorsSendHome, "In co-op non puoi mandare a casa un compagno: ognuno esce con Salva ed esci")
 T(CoopTeammate, "Il tuo compagno")
 T(CoopTalkBusy, "Questo personaggio sta già parlando con qualcuno.")
+T(CoopEscortStory, "Questo personaggio ti accompagna per la storia.")
 T(CoopGivenItems, "{0} ha ricevuto degli oggetti parlando. Li hai anche tu!")
 T(CoopHabitatFound, "{0} ha trovato un nuovo habitat. È anche nella tua lista!")
 T(CoopCreatureMet, "{0} ha incontrato una nuova creatura. È anche nella tua lista!")

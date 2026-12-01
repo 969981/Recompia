@@ -85,9 +85,10 @@
 //               stage only, to every member; 1 accepted, 2 refused: the answer to one ask), +10 u8 reason (refused: 1 the stage
 //               differs, 2 the stage's needs are not met, 3 no drop at the cell), +11 u8[16] the asker's member key (0 for none),
 //               +27 u64 its ask id (0 for none)
-//   StoryFollow +2 u8 the origin's stage, +3 u16 the creature's data id (1..0x3ff), +5 u8 the attach's flag   (a member's story
-//               content asked the creature to follow its player; the authority attaches its own copy to its own player unless it
-//               follows someone already; pkp_coop_follow.cpp)
+//   StoryFollow +2 u8 the origin's stage, +3 u16 the creature's data id (1..0x3ff), +5 u8 the attach's flag, +6 u16 the content id
+//               of the record that asked (0: none ran)   (a member's story content asked the creature to follow its player; the
+//               authority makes it the asker's escort, owned by that content's quest, unless it follows someone already;
+//               pkp_coop_follow.cpp; sent again until the record shows it)
 // The shared save (pkp_coop_savecopy.cpp, pkp_coop_saveset.h). A file list is u8 count n (<= 32), then n times: u8 name length L
 // (1..40), L bytes of the name relative to the account folder ("G00/STGDAT01.BIN"; the world files, then "group.bin": the group-state file), u32 size, u64 hash
 // (saveset::hash), and in a SaveOffer one more u8: 1 when its bytes follow in SaveChunks to this member.
@@ -130,9 +131,11 @@
 //   ---- the escorts (pkp_coop_follow.cpp); the ask is StoryFollow, whose flag byte carries the asker's session slot + 1 in bits
 //   1..3 (bit 0 the attach's flag) ----
 //   PartyEscorts +2 u8 count n, then n times: u16 the creature's data id, u8 its leader's session slot, u8 its leader's node, u16
-//               the creature's save index (0: not seen yet)   (the authority's whole record; when it changes, and when a member
-//               joins or leaves)
-//   EscortRelease +2 u16 the creature's data id   (the member that leads an escort: the story released it there)
+//               the creature's save index (0: not seen yet), u16 its owner's content (0: none), u16 its owner's quest (0: none), u8
+//               the authority's check of that owner (lease::Live: 0 on, 1 over, 2 unknown)   (the authority's whole record; when it
+//               changes, and when a member joins or leaves)
+//   EscortRelease +2 u16 the creature's data id, +4 u8 1: the story released it there, 2: its leader dismissed it (Part Ways, a
+//               talk) (follow::Op)   (the member that leads an escort; sent again until the record no longer shows it)
 //   ---- the party's bags (pkp_coop_party_bags.cpp) ----
 //   PartyBags   +2 u8 players p, then p times: u8 the player's node, u8 kinds k, k times {u16 item id, u16 how many}   (the
 //               authority's sums of every present player's bag record; when one changes, at most every 2 s, and when a member
@@ -200,7 +203,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 21;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 22;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -218,6 +221,7 @@ constexpr uint8_t kVersion = 21;  // 2: StoryStates replaced 1's quest flag sets
                                   // 19: scene routes and owed scenes are lease claims (kinds 3, 4: the member beats its routes)
                                   // 20: FriendAsk +11 is the once-gate byte mask the member derived (was an offset)
                                   // 21: DropRevoke; a member's leave and the host's close are claims (kinds 20, 21) the leaver beats; EntryPull claim (22); copies of up to 128 files (20 is the friendship mask)
+                                  // 22: StoryFollow + content, EscortRelease + op, PartyEscorts + owner content, quest and live state (20, 21: other slices)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;

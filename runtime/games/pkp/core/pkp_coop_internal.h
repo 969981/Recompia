@@ -1318,7 +1318,8 @@ namespace follow {
 // is sent to the authority. 0 outside a session.
 int on_story_follow(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x659588, the leave every follower's leave ends in (x3 = &the creature's actor id). In a
-// session a creature in the escort record does not leave (returns 1); this module's own leaves and every other creature's run.
+// session a creature in the escort record leaves only as pkp_coop_follow_leave.cpp says (the story's release, its leader's word
+// when no live story step owns it, the teardown, our own); else it does not (returns 1). Every other creature's leave runs.
 int on_leave(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x659bf8, the story's own leave (x2 = &the creature's actor id). In a session, for an escort:
 // on the authority it is released; on the member that leads it the release is sent to the authority. Returns 0.
@@ -1345,6 +1346,12 @@ bool accept(::Ctx* c, uint64_t npc, uint16_t leader, uint8_t slot);
 // The actor id of the session player of `slot` here (0: none); the creature of data id `data` is in the escort record.
 uint16_t player_actor(uint8_t slot);
 bool is_escort(uint16_t data);
+// The creature of data id `data` (any data id outside 1..0x3ff: any creature) is an escort in the record here (on a member the
+// authority's copy); *slot its leader's session slot.
+bool escort_leader(uint16_t data, uint8_t* slot);
+// The escorts' owners between sessions, for the group-state file (pkp_coop_follow_owner.cpp; layout there). Every process keeps
+// the table it read, also outside a session, so a save point alone writes it back.
+bool owners_image(std::vector<uint8_t>* out);
 // A member sends its asks and releases and marks the escorts of the record it received; the authority finds the saved record's
 // creatures, attaches the escorts that do not follow their leader and sends the record (once a frame, after the channel's
 // handlers).
@@ -1421,10 +1428,12 @@ void send_whole();   // a member pulled (parts::full_send): the whole record goe
 bool whole_due();    // that whole send has not gone out yet
 void reset();
 }  // namespace group
-// ---- the group-state file (pkp_coop_groupfile.cpp): <save dir>/group.bin, the group record between sessions ----
+// ---- the group-state file (pkp_coop_groupfile.cpp): <save dir>/group.bin, the group record and the escort owners between sessions ----
 namespace groupfile {
 // The file's record image (group::image's layout); false: none, or not one of this build (logged).
 bool read(std::vector<uint8_t>* image);
+// The file's escort owners image (follow::owners_image's layout); false as read().
+bool escorts(std::vector<uint8_t>* image);
 // The authority, at a save point (pkp_coop_savecopy.cpp, before the copy is read): the record now, written whole. False: no record
 // yet, or the write failed (logged).
 bool write();

@@ -43,6 +43,10 @@ enum class KindId : uint8_t {
     Vote = 2,   // the group's area vote (pkp_coop_vote.cpp): key = the vote's id, owner = the presser's node
     Route = 3,  // a scene routed to a member (pkp_coop_scenes_route.cpp): key = the scene, owner = that member, beaten while it asks
     Owed = 4,   // a routed scene handed back while the authority was elsewhere: key = the scene, owner = the authority (local)
+    Escort = 5,     // an escort (pkp_coop_follow.cpp): key = the creature's data id, owner = the authority (local; checked against its
+                    // owning story step)
+    EscortAsk = 6,  // a member's ask about an escort (pkp_coop_follow.cpp): key = data id | op << 16, owner = that member (local; re-sent
+                    // until the authority's record answers it)
     // a filed Save and Quit (pkp_coop_drop.cpp): leaving on the authority, key = the member's node, beaten by it while its leave is
     // filed; closing on a member (local), key 0, owner = the authority, ended by DropRevoke or the session's end
     DropLeaving = 20,
