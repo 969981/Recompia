@@ -50,11 +50,16 @@
 //     this world (a replayed one once verified, or this process's own buy in a session at its grant) owes a written save at once
 //     (pkp_coop_savenow.cpp): the game wrote nothing after a placement until its next autosave, so a session that ended first lost
 //     the kit and its mark together (modding-docs coop-v2/SHOP-PLACED-ITEMS-RE.md 1(d));
+//   - a kit that waited for its area or was refused for kParkAfter is parked (census B-W17: it held the mark, and every purchase
+//     more than kWindow after it was never applied): it moves out of the window into the parked list of this save (below), the mark
+//     moves over it, and it is still tried whenever its area is reached (one parked give per safe moment, before the window's). At
+//     most kParkSlots are parked; a full list leaves the kit in the window, as before, with a line;
 //   - the entries applied are kept in this player's own save, in unused elements of the unique request record array
 //     (layout::kSaveUniqueRequests; pkp_coop_outcomes.cpp uses 201..208, readers check id <= 200): element 209 kMarkMagic, 210 the
 //     mark (every entry up to it is applied), 211..212 the log id; 213 kDoneMagic, 214 the entries applied past the mark (bit i =
 //     entry mark + 1 + i; at most kWindow ahead), 215 the mark that bitmap is relative to (a bitmap of another mark is not read). An
-//     old save has no 213 and reads as no entries past its mark; an old build reads the mark alone. It is saved with the bag AND
+//     old save has no 213 and reads as no entries past its mark; an old build reads the mark alone. 216 kParkMagic, 217 the low
+//     word of the log id the parked entries belong to, 218..225 the parked entries (0: a free slot). It is saved with the bag AND
 //     the world, so a give, a placed kit and the mark are kept or lost together: a kit lost with an unsaved session is replayed with
 //     its mark, and a save that lost one that way recovers by the normal replay (no side file of placed kits is needed). Another log
 //     (a new group's, or the authority's file lost) starts over at its first entry.
@@ -106,6 +111,10 @@ constexpr uint32_t kMarkMagic = 0x706f6873;   // "shop"; the default element is 
 constexpr uint32_t kDoneMagicAt = 213, kDoneBitsAt = 214, kDoneBaseAt = 215;   // the entries applied past the mark
 constexpr uint32_t kDoneMagic = 0x656e6f64;   // "done"
 constexpr uint32_t kWindow = 32;              // entries past the mark that are applied (the bitmap's width)
+constexpr uint32_t kParkMagicAt = 216, kParkLogAt = 217, kParkAt = 218;   // the parked kits
+constexpr uint32_t kParkMagic = 0x6b726170;   // "park"
+constexpr uint32_t kParkSlots = 8;            // 218..225
+constexpr double kParkAfter = 300.0;          // a kit waiting or refused this long is parked
 
 constexpr size_t kKeyBytes = kMemberKeyBytes;
 constexpr size_t kEntryBytes = 4 + kKeyBytes + 2 + 2;   // seq, buyer, entry, count
@@ -128,6 +137,8 @@ struct Retry {
     double retry_at = 0.0;
     bool waiting_logged = false;   // the "waits for its stage" line was written
     bool refused_noticed = false;  // the "not placed by the game" line and notice were written
+    double since = 0.0;            // a kit: first waited for its area or refused at (0: neither yet)
+    bool park_full_logged = false; // the "parked list is full" line was written
 };
 
 struct State {
@@ -201,6 +212,26 @@ void set_applied(uint64_t id, uint32_t seq) {
     bits |= 1u << (seq - mark - 1);
     for (; bits & 1; bits >>= 1) ++mark;
     write_mark(id, mark, bits);
+}
+
+// The parked kits of log `id` in this save (empty when the list belongs to another log).
+std::vector<uint32_t> parked(uint64_t id) {
+    std::vector<uint32_t> out;
+    const uint64_t recs = records();
+    if (!recs || guest::rd<uint32_t>(recs + kParkMagicAt * 4) != kParkMagic ||
+        guest::rd<uint32_t>(recs + kParkLogAt * 4) != static_cast<uint32_t>(id))
+        return out;
+    for (uint32_t i = 0; i < kParkSlots; ++i)
+        if (const uint32_t seq = guest::rd<uint32_t>(recs + (kParkAt + i) * 4)) out.push_back(seq);
+    return out;
+}
+
+void write_parked(uint64_t id, const std::vector<uint32_t>& seqs) {
+    const uint64_t recs = records();
+    if (!recs) return;
+    guest::wr<uint32_t>(recs + kParkMagicAt * 4, kParkMagic);
+    guest::wr<uint32_t>(recs + kParkLogAt * 4, static_cast<uint32_t>(id));
+    for (uint32_t i = 0; i < kParkSlots; ++i) guest::wr<uint32_t>(recs + (kParkAt + i) * 4, i < seqs.size() ? seqs[i] : 0);
 }
 
 bool mine(const Entry& e) {
@@ -343,6 +374,7 @@ Result give(::Ctx* c, const Entry& e) {
         }
         const uint8_t area = world::shop_area(c, e.entry);
         if (!world::in_stage(area)) {
+            if (r.since == 0.0) r.since = qpc::seconds();
             if (!r.waiting_logged) {
                 r.waiting_logged = true;
                 NXLOG_I(kTag, "Co-op purchases: purchase %u (shop entry %u) is placed in area %u; it waits until the player is there", e.seq,
@@ -365,6 +397,7 @@ Result give(::Ctx* c, const Entry& e) {
         // A kit the game refused to place (no room next to the player) is not in the world and cannot be bought again: it is never
         // given up, and its tries are not counted. Only a call that answered 1 with no new object counts (the object may be there).
         const bool refused = placed && !called;
+        if (refused && r.since == 0.0) r.since = qpc::seconds();
         if (refused || ++r.tries < kTries) {
             r.retry_at = qpc::seconds() + kRetryAfter;
             if (refused ? !r.refused_noticed : r.tries == 1) notice::post(strings::get(base(), strings::Str::CoopBuyRetry));
@@ -406,6 +439,59 @@ Result give(::Ctx* c, const Entry& e) {
     return Result::Done;
 }
 
+// The authority: a kit that waited or was refused for kParkAfter leaves the window (the header's rule); true when it was parked.
+bool park(uint32_t seq) {
+    State& s = st();
+    if (!link::is_authority()) return false;
+    Retry& r = s.retries[seq];
+    const double now = qpc::seconds();
+    if (r.since == 0.0 || now - r.since < kParkAfter) return false;
+    std::vector<uint32_t> list = parked(s.known_log);
+    if (list.size() >= kParkSlots) {
+        if (!r.park_full_logged)
+            NXLOG_W(kTag, "Co-op purchases: purchase %u waited %.0f s, but %u kits are parked already; it holds the window", seq,
+                    now - r.since, kParkSlots);
+        r.park_full_logged = true;
+        return false;
+    }
+    list.push_back(seq);
+    write_parked(s.known_log, list);
+    set_applied(s.known_log, seq);
+    s.pending.erase(seq);
+    NXLOG_W(kTag, "Co-op purchases: purchase %u (a kit) waited %.0f s; parked (%zu parked): the later purchases go on, it is still "
+                  "placed once its area is reached", seq, now - r.since, list.size());
+    return true;
+}
+
+// The authority: one parked kit given when its area is here (true when the grant was called: this safe moment is used).
+bool tick_parked(::Ctx* c) {
+    State& s = st();
+    if (!link::is_authority()) return false;
+    std::vector<uint32_t> list = parked(s.known_log);
+    const double now = qpc::seconds();
+    for (size_t i = 0; i < list.size(); ++i) {
+        const uint32_t seq = list[i];
+        if (seq == 0 || seq > s.log.size()) {
+            NXLOG_W(kTag, "Co-op purchases: parked purchase %u is not in the log (%zu entries); dropped", seq, s.log.size());
+            list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+            write_parked(s.known_log, list);
+            return false;
+        }
+        const auto r = s.retries.find(seq);
+        if (r != s.retries.end() && now < r->second.retry_at) continue;
+        const Result res = give(c, s.log[seq - 1]);
+        if (res == Result::Wait) continue;
+        if (res == Result::Done) {
+            list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+            write_parked(s.known_log, list);
+            s.retries.erase(seq);
+            NXLOG_I(kTag, "Co-op purchases: parked purchase %u applied (%zu still parked)", seq, list.size());
+        }
+        return true;
+    }
+    return false;
+}
+
 // One entry per call. The mark and the entries past it (set_applied) say what is applied; an entry that fails or waits never holds the
 // later ones back.
 void tick_apply(::Ctx* c, bool in_game) {
@@ -422,6 +508,7 @@ void tick_apply(::Ctx* c, bool in_game) {
     if (s.known_end > mark && !s.pending.count(mark + 1)) s.ask = true;   // a gap: the rest is asked for
     const bool safe = session::can_walk(in_game) && !talk::talking();
     const double now = qpc::seconds();
+    if (safe && tick_parked(c)) return;
     for (const auto& item : s.pending) {
         const uint32_t seq = item.first;
         const Entry e = item.second;
@@ -432,6 +519,7 @@ void tick_apply(::Ctx* c, bool in_game) {
             const auto r = s.retries.find(seq);
             if (r != s.retries.end() && now < r->second.retry_at) continue;   // its own retry time: the next entry goes on
             const Result res = give(c, e);
+            if (res != Result::Done && park(seq)) return;   // pending changed: the loop ends here
             if (res == Result::Wait) continue;
             if (res == Result::Retry) return;
         }

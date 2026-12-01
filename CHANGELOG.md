@@ -31,6 +31,7 @@
 - Fixed a new co-op world holding the host forever when a group member never joined: the wait now shows the time left, ends after two minutes, and Plus stops it at once
 - Fixed objects in co-op (such as the lighthouse) staying "Someone else is using this right now" after a player who was using them dropped out and was not waited for any more
 - Fixed a co-op player sometimes getting none of the group's shop purchases for a whole session when the host's first answer was lost: they now ask again
+- Fixed co-op shop purchases from teammates no longer reaching the host after a rebuilding kit had to wait a long time for its area: the kit waits on its own now and is still placed once the host is there
 ### Changed
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 
