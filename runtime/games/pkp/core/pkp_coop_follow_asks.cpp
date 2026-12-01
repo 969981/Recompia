@@ -61,6 +61,16 @@ lease::Live check_ask(uint64_t key, int) {
             s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
             return lease::Live::Yes;   // ended above: the lease finds no claim any more
         }
+        // A dismiss the authority refused (its story step is on there, on_release_message): it answers nothing, but its PartyEscorts
+        // copy says so (live, polled there). Ended with the leader's line; before, it was sent kAskTries times and given up silently.
+        const Escort* e = a.op == Op::Dismiss ? escort_of(a.data) : nullptr;
+        if (e && e->live == lease::Live::Yes) {
+            refuse::say(kStoryHolds, link::self(), "character %u: Part Ways by its leader, refused by the authority: its story step is on "
+                        "(owner %s)", a.data, owner::text(e->owner).c_str());
+            lease::end(a.claim, "the authority refused it: the story step is on");
+            s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
+            return lease::Live::Yes;
+        }
         a.sent = false;   // sent again at the next tick
         NXLOG_I(kTag, "Co-op follow: the %s of character %u is not in the authority's record yet; it is sent again", op_name(a.op), a.data);
         return lease::Live::Unknown;

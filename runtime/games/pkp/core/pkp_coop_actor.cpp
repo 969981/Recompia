@@ -42,7 +42,6 @@ constexpr uint64_t kCondWords = 10;    // words of a condition in the "no actor"
 
 constexpr refuse::Reason kNone{"actor.none", journal::Area::Event, 0.0};          // once per record, below
 constexpr refuse::Reason kTagsFull{"actor.tags_full", journal::Area::Event, 30.0};
-constexpr refuse::Reason kWarpKept{"actor.warp_kept", journal::Area::Event, 30.0};
 constexpr refuse::Reason kQueueFull{"queue.full", journal::Area::Event, 10.0};
 
 struct Tag {
@@ -50,7 +49,6 @@ struct Tag {
     Cause cause;
     double at = 0;
     bool ran = false;       // its first run was logged
-    bool action = false;    // a warp or push of it was said
 };
 
 struct State {
@@ -114,6 +112,20 @@ void say_none(uint64_t record, uint64_t from) {
                 r.content, r.id, r.entry, static_cast<unsigned long long>(from), cond_words(record).c_str());
 }
 
+// A poller queued the record with nothing credited: its condition holds a widened party leaf (pkp_coop_party_check.cpp) that a
+// teammate meets now and the authority's own player does not: that teammate's.
+bool check_of(uint64_t record, Cause* cause, std::string* source) {
+    if (!guest::ok(record, layout::kContentsRecCond + 8)) return false;
+    const uint64_t cond = guest::rd<uint64_t>(record + layout::kContentsRecCond);
+    uint8_t node = 0;
+    uint32_t kind = 0;
+    std::string what;
+    if (!cond || !party::check_of(cond, &node, &kind, &what)) return false;
+    *cause = Cause{node, Why::Check, kind, 0};
+    *source = "party check: " + what;
+    return true;
+}
+
 void put(uint64_t record, const Cause& cause, const std::string& source, uint64_t from) {
     State& s = st();
     if (s.tags.size() >= kTagsMax) {
@@ -122,7 +134,7 @@ void put(uint64_t record, const Cause& cause, const std::string& source, uint64_
                     s.tags.size(), old.content, old.id, qpc::seconds() - s.tags.front().at);
         s.tags.erase(s.tags.begin());
     }
-    s.tags.push_back(Tag{record, cause, qpc::seconds(), false, false});
+    s.tags.push_back(Tag{record, cause, qpc::seconds(), false});
     const Record r = record_of(record);
     NXLOG_I(kTag, "Co-op actor: record %u/%u queued for %s (%s; main+0x%llx)", r.content, r.id, name(cause).c_str(), source.c_str(),
             static_cast<unsigned long long>(from));
@@ -150,6 +162,13 @@ bool now(Cause* out) {
     return false;
 }
 
+bool tag_of(uint64_t record, Cause* out) {
+    const Tag* t = find(record);
+    if (!t) return false;
+    *out = t->cause;
+    return true;
+}
+
 bool member_now(Cause* out) { return now(out) && out->node >= 0 && out->node != link::self(); }
 
 const char* why_name(Why w) {
@@ -162,6 +181,8 @@ const char* why_name(Why w) {
     case Why::Chain: return "chain from record";
     case Why::Run: return "record run";
     case Why::Credit: return "credit of id";
+    case Why::Check: return "party check of leaf";
+    case Why::RanHere: return "record run here";
     }
     return "?";
 }
@@ -210,6 +231,7 @@ int on_record_queued(::Ctx* c) {
         }
     } else if (polled(from)) {
         have = credit_of(record, &cause, &source);
+        if (!have) have = check_of(record, &cause, &source);
     }
     if (guest::ok(sc + kQueueCap, 8) && guest::rd<uint32_t>(sc + kQueueCount) >= guest::rd<uint32_t>(sc + kQueueCap)) {
         const Record r = record_of(record);
@@ -252,27 +274,11 @@ int on_record_run(::Ctx* c) {
     // What it writes to its own content (its done bit, flags, vars, timers) is read by the content's polled records (leaves 0x1,
     // 0xa, 0x1e, 0x14, 0x1f; RE-Q1-Q25 Q1 item 3): credited coarsely, per record and per entry.
     Cause run = t->cause;
-    run.why = Why::Run;
+    run.why = Why::RanHere;   // the authority ran it: what follows it is not waited for on that player (pkp_coop_claims_grant.cpp)
     run.ref = r.id;
     credit(Domain::Record, uint64_t{r.entry} << 32 | r.id, run);
     credit(Domain::Content, r.entry, run);
     return 0;
-}
-
-int on_actor_action(::Ctx*) {
-    if (!link::in_session() || !link::is_authority()) return 0;
-    Cause cause;
-    if (!member_now(&cause)) return 0;
-    State& s = st();
-    Tag* t = find(s.running);
-    if (!t || !t->action) {
-        if (t) t->action = true;
-        const Record r = record_of(s.running);
-        refuse::say(kWarpKept, cause.node,
-                    "content %u record %u runs here for %s: its warp or push is that player's and is not made here (not sent to "
-                    "them either: RE Q9)", r.content, r.id, name(cause).c_str());
-    }
-    return 1;
 }
 
 void tick() {

@@ -1,33 +1,116 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 (build Z: Zebra)
 
-**Update:** press **Update** in the launcher, then **Set up again** once (a new hook site; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one. Co-op saves from earlier versions keep working.
+
+### Highlights
+- A large round of co-op fixes: what a visitor does in the story (talk steps, guide tips, habitat hints, events cut by a load) now sticks for the whole group, and the host's gates, the materials drop and creatures a visitor talked to no longer get stuck
+- A visitor's talks and events raise friendship for the group
+- Each profile is now its own player: its own folder, controls, gameplay switches, online name, Cloud Islands account and achievements
+
+### Added
+- Each profile now has its own Cloud Islands account: a new profile signs in on its own, and the sign-in you had stays with your first profile.
+- Each player can keep their own controls (keys, mouse, controller feel, button icons, language) and their own gameplay, camera and online switches, while display, graphics and sound stay the same for everyone on the PC. Your existing profiles keep your current settings, and a new player starts with every gameplay extra at its default
+- The frame rate counter's Full detail shows the screen's current refresh rate, whether vsync is on and, on Android 16 phones with adaptive refresh, ARR; its memory line also shows how much of the game's memory sits in swap (the compressed RAM phones call RAM Plus or memory extension), which the number before it leaves out
+- Added display, graphics, audio, controls and gameplay settings to the release's recomplauncher.json, so installs kept by RecompLauncher can change them there too (the same keys as the launcher's and the game's own Settings)
+- Added `--profile <name>` to `--play`, so a shortcut can start one profile's save directly (`--play --profile Jake`, one shortcut per player); the name works in any case
+- Added a page with every launcher command line option and examples (docs/command-line.md), `--help`, and a **Command line options** link in Settings > About
+- Added one Steam shortcut per profile: with two or more profiles, **Add to Steam** also adds "Recompia Launcher (Jake)" and so on, which open the launcher with that profile selected (`--profile` without `--play`); press **Update** there after adding, renaming or removing a profile
+
+### Changed
+- Community Achievements are now each player's own: every profile earns and shows its own achievements, and your first profile keeps the progress so far
+- Once you have profiles, each profile keeps its own online name, Discord status, chosen theme pack, Cloud Islands on or off, sign-in choice and achievements sharing lock; your existing profiles keep your current ones, and a new profile starts from the defaults with the current profile's theme pack
+- Each profile now has its own folder in the game folder (`profiles`), kept by updates and Repair; removing a profile still keeps its folder and its save
+- Switching profiles now waits while the shader files are repacked or DLSS is downloaded
+
+### Fixed
+- In co-op, a visitor's talks raise friendship for the group
+- In co-op, friendship a visitor earns in an event that is not a talk is no longer dropped
+- In co-op, a visitor's event cut short by a load is no longer lost for the group
+- In co-op, a story talk step a visitor makes is no longer undone a few seconds later
+- In co-op, a "do X" guide a visitor's talk shows no longer vanishes at once, and habitat hints a visitor unlocks reach everyone
+- In co-op, a visitor's event cut by an area change finishes after the load instead of being skipped
+- In co-op, a long world load while joining no longer cuts the joining player off
+- In co-op, a teammate's request no longer waits all session behind a request a creature only offered on your side
+- In co-op, a visitor's Part Ways the host refuses (the story still needs the creature) now says why instead of doing nothing
+- In co-op, a short connection hiccup or a rejoin no longer leaves objects "in use" or stops a visitor's talk results from reaching the host
+- In co-op, the materials drop no longer stays "in use" for the rest of the session when the host's own use of it fails to open
+- In co-op, a creature's job no longer pauses on the host for 30 seconds after some visitor talks, and a visitor's talk or event results that wait in the game's online queue are no longer dropped by the host
+- In co-op, a building kit the host refused no longer stays started on the visitor's side
+- In co-op, a visitor's talk results (jobs, rewards, items) keep reaching the host after one of the game's online requests is lost. Before, one lost request stopped them for the rest of the session
+- In co-op, the host can go through area gates again. After the group's vote passed, the walk through the gate ended without moving anyone
+- In co-op, a creature a visitor was talking to when they left is free for the host at once, not after 30 seconds
+- In co-op, a visitor's gate or map press right after a vote that did not pass asks again instead of doing nothing
+- In co-op, a visitor's building kit start is no longer refused by the host when the game's request queue is slow
+- Fixed Set up and updates that could sit at one percentage forever while translating the game code. A worker process that ends abruptly (out of memory, or a crash of an unstable CPU) now stops the translation at once with a message, and a part that finishes nothing for 20 minutes is ended the same way; trying again continues where it stopped. While a part waits, setup.log says which one every minute, and an update's preparing steps are written to setup.log too
+- Fixed the first profile's save backups, Restore, Import a save, the save editor and the creatures-at-home count using another profile's save once that profile had saved: they now always use the first profile's own save
+- In co-op, a visitor's first press on a creature now talks to it. Before, the first press only asked the host and a second press was needed, which often landed on something else nearby, and every such try left the creature "too busy to talk" for the host for 30 seconds
+- In co-op, the host can talk to a creature right after a visitor's talk or event with it ends. Before, some of them left it "too busy to talk" for the host for 30 seconds
+- Fixed the game name in the recomplauncher.json dump prompt
+- Co-op saves can use your own relay: turn on **Use my own relay or address** under New co-op save and type an address everyone in the group reaches, such as this PC's on your network or on Radmin VPN, Tailscale or ZeroTier. When it is this PC's address, the launcher runs the relay whenever it is open, so the others can play even before you do. Each card says when its relay does not answer, and the new **Change relay** button moves an existing save; the creator sends the new invite code. Friends join with the long invite code
+- The launcher now lists Radmin VPN and Hamachi addresses next to Tailscale and ZeroTier ones, instead of hiding them as a VPN
+
+## 0.21.0 (build Y: Yak)
+
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one. Co-op saves from earlier versions keep working; story steps they lost are repaired when the host loads them.
+
+### Highlights
+- Co-op drop-in and drop-out: players join and leave while the group plays, and a new world no longer waits for every member
+- A co-op session no longer ends for everyone when one player's connection is slow or stops answering
+- What a teammate does in the story (talks, scene ends, presses, places they stand) runs on their own game, under a claim the host grants, instead of being replayed on the host
+- Area moves use the group's own vote, with a short countdown everyone sees
+- Story steps older co-op saves lost (a scene that never played, a walk that never arrived) are found and repaired
 
 ### Added
 - Added Easy Setup in RecompLauncher: it asks for your .nup, checks that it is 2.0.1a before anything runs, sets the game up on its own setup screen, and builds again by itself after an update, even when the .nup is gone. Before, you chose the game files and pressed Set up in the Recompia launcher. Still not: Play in RecompLauncher opens the Recompia launcher (co-op, profiles and the save tools are there)
 - Added `--set-up` and `--play`: set the game up and start it without the launcher window, for your own shortcuts and scripts. Still not: neither checks for launcher updates; Steam shortcuts still open the launcher
 - Android: the game's rumble now plays on the phone's own vibration motor when no controller with motors is connected (touch controls, or a controller without motors); both rumble bands are merged into one, gentle rumble is lifted so it can be felt, and phones whose motor can change pitch play the game's pitch. The new **Vibration** slider in the app's Settings, or the game's Rumble Strength row, sets the strength, Off to 200 %
+
+### Changed
+- In co-op, a failed step gives up sooner, so you wait less when something goes wrong: a vote with a silent player, a join, a gate departure, a locked PC menu, a material drop and a placed object's release
+- In co-op, the message log now tells you when the game has not been able to save for 2 minutes, so you know a quit right then could lose recent changes
+- Changed co-op so players can join and leave at any time while the group plays: a new world no longer waits for every member before the story starts, and when a player drops the others play on at once instead of waiting up to two minutes; the player who dropped can join again whenever they are back
+- Co-op area moves that an event makes after its fade: on the host they always go on and take everyone along, instead of waiting for a vote behind a black screen
+- Changed the co-op "busy" line to name the player who is talking with the character
+- Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
+- In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
+
 ### Fixed
+- Fixed a co-op session ending for everyone when one player's connection was slow, a long load made the game think the link was lost, or too many messages piled up for a player who had stopped answering: the game no longer cuts anyone off by its own test, and a player who really stops answering is dropped by co-op's own check, which the group waits for as before
+- Fixed a co-op player's building kit being refused by the host in silence: the message log now says the host did not accept the build and that nothing was placed.
+- Fixed a co-op player who plays outside their group, after a session, not being told that changes to their world are not saved: the message log now says so.
+- Fixed friendship and talk progress a co-op teammate made with a creature being lost when the host's game had not loaded that creature yet: it now waits for the host to reach that area and counts once the creature is there
+- Fixed an ability a co-op teammate unlocked in a talk right after joining being taken away when the group's abilities arrived
+- Fixed a co-op teammate's story talk with a character staying out of step with the host's for good when it did not take the first time: it is now tried again a few times
+- Fixed a lost story scene the host had given up on never being tried again while its quest kept waiting for it: it is tried again after 10 minutes
+- Fixed a co-op area move being called off when a player was still joining: the group now goes after a short wait, and the joining player arrives in the new area
+- Fixed a rebuilding kit a co-op player bought being placed next to the host instead of next to the buyer
+- Fixed a co-op player's first talk with a creature and the request they hand in waiting on the host's own talk or scene before they take effect
+- Fixed a co-op story warp that a record runs for another player, which used to move the host's character instead: it now moves the player the record belongs to
+- Fixed a co-op teammate's placed buildings not widening the habitat and placement area around them by their effect, as the host's do
 - Fixed a co-op player who stayed connected but stopped receiving anything keeping everyone else's shared actions waiting: they are now dropped after 15 seconds and can rejoin.
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
 - Fixed RecompLauncher opening an old Recompia launcher that an earlier update left in the game folder, so the launcher stayed on one version (and said it was the latest) while the game itself updated: the PokopiaRecomp download now starts its own launcher first, for Play and for Easy Setup
-### Linux & Steam Deck
-- Fixed the native Linux build closing at once, before the window opens, when the path to the game files has a non-ASCII character (such as `Pokémon Pokopia` on an SD card). Saves in such a folder work too
-- NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only
+- Fixed co-op story events a teammate starts (talking to a creature, a scene's end, entering an area, standing at a place) running on the host's game instead: each player's own story events now run on their own game, once for the group, and their scenes play on their own screen
 - Fixed a creature in co-op staying "in a conversation with someone" for everyone when the player talking to it lost their connection or their game stopped responding: it is free to talk to again within a few seconds
 - Fixed a request a co-op player handed in right after joining never closing for the group: its reward and the town's part of it now go through once the connection is up
 - Fixed friendship a co-op player earns with a creature from any kind of action counting only for the host: it now counts for the group once a day or once, as at home
 - Fixed a co-op teammate's request rewards that teach an ability (such as Waterfall) never being learned: the scene that follows the reward now plays for the teammate who handed the request in, instead of on the host's screen far away
 - Fixed a co-op group that could not change areas with some players connected: the map, the return home and the area gates did nothing or said someone was busy
 - Fixed co-op story scenes that a teammate's action started later (a scene queued by another scene's step, or one waiting on a move, item, story step or purchase a teammate made) playing on the host's screen instead of for that teammate
-- Fixed a co-op story scene sent to a teammate whose game never answered staying stuck for everyone: it comes back to the host within about a minute
 - Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
+- Fixed co-op story steps that wait for something a teammate did (picking up or using an item, a move that hits a creature, using an object) staying stuck for the group: the host's story now sees those actions too
+- Fixed a co-op story scene that starts when a teammate stands at a place (and the host does not) sometimes playing on the host's screen instead of the teammate's
 - Fixed the cave creature staying stuck in its cave on co-op worlds where an earlier version lost the story scene before it: the scene now plays again when you next enter the area
 - Fixed a co-op player's quests staying out of step with the host's for good (ahead of the host, or behind a step the host later took back): after about a minute and a half the host's story is taken
 - Fixed a co-op player who opened Save and Quit but did not leave (or a host whose Save and Quit did not go through) being taken as having left on purpose when they lost their connection later: the group now waits for them again
 - Fixed the co-op black "Joining your group" or "Leaving the group" screen staying up for good when a join or leave ended in an unexpected way: it now lifts by itself after a minute and a half
+- Fixed co-op story steps that older saves lost (a scene that never played, a walk that never arrived, an event that already happened) being repaired only for a few known cases: the host now finds any such step in the game's own records at each area entry and plays it again
+- Fixed a co-op player's container close that the host refused wiping the player's bag back to the host's copy: the items stay
+- Fixed co-op area gates that a story step refuses ("more to do here first") being followed only for the scenes known so far: any scene such a step plays now lets the group decide about the gate
+- Fixed the last story scene of a co-op world (scene 2999) never being shared between players
 - Fixed a new co-op world holding the host forever when a group member never joined: the wait now shows the time left, ends after two minutes, and Plus stops it at once
 - Fixed objects in co-op (such as the lighthouse) staying "Someone else is using this right now" after a player who was using them dropped out and was not waited for any more
 - Fixed a co-op player sometimes getting none of the group's shop purchases for a whole session when the host's first answer was lost: they now ask again
@@ -38,10 +121,10 @@
 - Fixed a creature that follows a co-op player for the story staying with them after that story step was over: it now leaves on its own
 - Fixed a co-op teammate not being able to send away a creature following them with Part Ways or by talking to it, when no story step needs it any more
 - Fixed a co-op teammate's scene or talk stopping because a character counted as busy when nobody was using it
-### Changed
-- Changed the co-op "busy" line to name the player who is talking with the character
-- Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
-- In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
+
+### Linux & Steam Deck
+- Fixed the native Linux build closing at once, before the window opens, when the path to the game files has a non-ASCII character (such as `Pokémon Pokopia` on an SD card). Saves in such a folder work too
+- NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only
 
 ## 0.20.1 (build X: Xerus Hotfix a1)
 

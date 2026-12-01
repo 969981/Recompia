@@ -18,6 +18,8 @@
 //          still be queued (record + 0x2c bit 1, cleared by 0x134b80 when it finishes) and every chain line says so;
 //       3. a poller queued it (returns 0x13491c / 0x134a1c / 0x134b1c): Credit, its condition's leaves against the ledger (below),
 //          the newest credit within kCreditKeep;
+//          and none: Check, a widened party leaf in its condition that a teammate meets now and the authority's own player does not
+//          (pkp_coop_party_check.cpp; only the leaf kinds whose layout is read);
 //       4. the resume 0x132a40 queued it (return 0x132ba0, a content entry's load re-queues a saved record at its pc): the
 //          authority's own, no cause was ever saved; one Info line, no refusal;
 //       5. none: the authority's own (its player is player 1 there), said once per record with its condition words (refuse
@@ -32,13 +34,13 @@
 // The ledger (pkp_coop_actor_ledger.cpp): shared writes the authority made for a member, keyed by domain and id (the leaf table
 // pkp_coop_actor_leaves.inc says which leaf reads which). The ledger ends with the session.
 //
-// Consumers: the scene routing (pkp_coop_scenes_route.cpp: routes when member_now()), the warps and push here (on_actor_action),
-// the escorts' "released again" rule (pkp_coop_follow.cpp), the feed's repeat test (pkp_coop_feed.cpp: per cause node), the gate
-// refusal's line (pkp_coop_travel.cpp). Every decision line names the cause with name().
+// Consumers: the record claims (pkp_coop_claims_grant.cpp: a record a member caused through the ledger or a check waits for that
+// member's own claim), the warps and push (pkp_coop_warp.cpp: sent to the member), the escorts' "released again" rule (pkp_coop_follow.cpp), the
+// gate refusal's line (pkp_coop_travel.cpp). Every decision line names the cause with name().
 //
 // Lines (tag "Co-op actor:"): queued for <cause> (<source>), runs for <cause> (first run per record), resumed (no saved cause),
 // queued with no actor (refuse actor.none), the queue full (refuse queue.full), credit <domain> <id> for <cause>, credit table
-// full, a warp or push not made here (refuse actor.warp_kept).
+// full.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -57,6 +59,9 @@ enum class Why : uint8_t {
     Chain,      // queued by a record that runs for that player
     Run,        // a record that ran for that player (its Record / Content credits)
     Credit,     // queued by a poller; its condition reads a write the ledger holds for that player
+    Check,      // queued by a poller; its condition holds a leaf the party rows widen that this player met and the authority's did not
+    RanHere,    // a record the authority itself ran for that player (its Record / Content credits): a poller's record that reads it is
+                // that player's as a Chain, not a Credit, since that player's copy was spent there, not run, and asks for nothing
 };
 
 struct Cause {
@@ -76,6 +81,7 @@ public:
 };
 
 bool now(Cause* out);          // the open scope's cause, else the running record's tag; false: none
+bool tag_of(uint64_t record, Cause* out);   // the cause a queued record was tagged with (on the authority); false: none
 bool member_now(Cause* out);   // now(), and its node is a member (not this process)
 std::string name(const Cause& c);   // "n2 (Name) notice 137 seq 37", for every line that names a cause
 const char* why_name(Why w);
@@ -98,14 +104,10 @@ void credit(Domain d, uint64_t key, const Cause& c);
 // reads; *out the cause (why Credit, ref the id), *what a line's text for it ("leaf 0x9c4 reads request 137, credited 37.2 s ago").
 bool credit_of(uint64_t record, Cause* out, std::string* what);
 
-// The hook sites (pkp_coop.cpp), each returns 0 but the last. Entry 0x1350c0: the queued record's cause, on the authority (the
-// order above). Entry 0x131200: the record whose actions run from now. Entries 0x12af00, 0x12b108, 0x12dbb8, the actions on the
-// acting player (the two warps 0x4a6 / 0x4ab, the push 0xe74, each on this process's own player): on the authority, while
-// member_now(), the action does not run (returns 1: the handlers return nothing the interpreter reads, it steps by the action's own
-// length). Sending the warp to the member waits for RE Q9 (A-042).
+// The hook sites (pkp_coop.cpp), each returns 0 but the first. Entry 0x1350c0: the queued record's cause, on the authority (the
+// order above). Entry 0x131200: the record whose actions run from now.
 int on_record_queued(::Ctx* c);
 int on_record_run(::Ctx* c);
-int on_actor_action(::Ctx* c);
 
 void tick();                              // once a frame: the running record is let go, spent tags and old credits are dropped
 void on_member(int node, bool joined);    // a node left: its tags and credits go

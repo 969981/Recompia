@@ -24,7 +24,7 @@ namespace {
 
 constexpr double kFade = 0.3;   // seconds to fade in or out
 constexpr double kNever = std::numeric_limits<double>::infinity();
-constexpr double kHoldMax = 90.0;   // past every natural end: a join's 45 s timeout, then 16 s of arrival cover and the warp
+constexpr double kHoldMax = 60.0;   // past every natural end: a join's 30 s timeout, then 16 s of arrival cover and the warp
 
 struct State {
     std::mutex m;

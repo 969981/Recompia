@@ -71,9 +71,16 @@ void ask(uint32_t bits) {
 void credit_set(::Ctx* c) {
     actor::Cause who;
     const uint64_t words = c->x[0];
-    if (!link::is_authority() || !guest::ok(words, kActionValue + 4) || guest::rd<uint32_t>(words + kActionValue) != 1) return;
+    if (!link::is_authority() || !guest::ok(words, kActionValue + 4)) return;
     const uint32_t n = guest::rd<uint8_t>(words + kActionFlag);
-    if (n >= 1 && n <= layout::kStoryFlagMax && actor::member_now(&who)) actor::credit(actor::Domain::StoryFlag, n, who);
+    if (n < 1 || n > layout::kStoryFlagMax || !actor::member_now(&who)) return;
+    if (guest::rd<uint32_t>(words + kActionValue) == 1) {
+        actor::credit(actor::Domain::StoryFlag, n, who);
+        return;
+    }
+    // C-32: a member runs no content record (pkp_coop_memberhold.cpp), so a clear that only a member's record would make is made
+    // here, by the authority's run of that record for it: the group's flag.
+    NXLOG_I(kTag, "Co-op story flags: flag %u cleared for the group by a record that runs here for %s", n, actor::name(who).c_str());
 }
 
 }  // namespace

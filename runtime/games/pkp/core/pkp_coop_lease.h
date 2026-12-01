@@ -41,8 +41,7 @@ namespace nxrt::games::pkp::coop::lease {
 enum class KindId : uint8_t {
     Talk = 1,   // the talk lock (pkp_coop_talk.cpp): key = the character key, owner = the node that holds its talk
     Vote = 2,   // the group's area vote (pkp_coop_vote.cpp): key = the vote's id, owner = the presser's node
-    Route = 3,  // a scene routed to a member (pkp_coop_scenes_route.cpp): key = the scene, owner = that member, beaten while it asks
-    Owed = 4,   // a routed scene handed back while the authority was elsewhere: key = the scene, owner = the authority (local)
+    // 3 and 4 were the routed scenes' kinds (route, owed), gone with slice R14: never reused
     Escort = 5,     // an escort (pkp_coop_follow.cpp): key = the creature's data id, owner = the authority (local; checked against its
                     // owning story step)
     EscortAsk = 6,  // a member's ask about an escort (pkp_coop_follow.cpp): key = data id | op << 16, owner = that member (local; re-sent
@@ -53,10 +52,22 @@ enum class KindId : uint8_t {
     DropClosing = 21,
     // a member's area entry pull (pkp_coop_entry.cpp, local): key = the entry's epoch, owner = this process; given up = synced anyway
     EntryPull = 22,
+    // The bounded asks (pkp_coop_lease_ask.h; local on the asker, never beaten; ids 70..89): each sent again until it is answered,
+    // given up after its family's tries. Key 0 unless said.
+    StockAsk = 70,      // a member asks the authority's shop stock (pkp_coop_stock.cpp)
+    BagsHello = 71,     // a member's first BagRecord, until the authority's BagRestore (pkp_coop_bags.cpp)
+    SaveHello = 72,     // a member's SaveHave hello, until a SaveOffer (pkp_coop_savecopy.cpp)
+    StageAsk = 73,      // a member's StageAsk, until a StageTable (pkp_coop_stage.cpp): key = the family's wire id
     // The reconcile's bounded asks (local, never beaten; ids 40.. kept apart from the other slices' kinds):
     DigestAsk = 40,   // a member asks the authority for a differing domain's entries (pkp_coop_digest.cpp): key = the domain id
     CatchUp = 41,     // the authority's catch-up chases a quest behind a member's state (pkp_coop_story_catchup.cpp): key = the quest id
     StepWrite = 42,   // a member's step writes a state the setter did not take (pkp_coop_story_steps.cpp): key = the quest id
+    // drop-in / drop-out (ids 60..69): a joiner's sequence on the authority (pkp_coop_join.cpp, local): key = the joiner's node, owner
+    // = that node; given up = the steps not reached by then fail with their line, its leave ends it at once
+    Join = 60,
+    // a member's content record claim (pkp_coop_claims.cpp): key = content << 48 | its sorted index << 32 | its id, owner = that
+    // member, taken at the grant and beaten by it while the record runs there (ids 160.. this slice's)
+    Record = 160,
 };
 
 enum class Live : uint8_t { Yes, No, Unknown };
@@ -83,12 +94,24 @@ bool end(Id id, const char* why);
 // The claim of kind k on key (0: none), and its owner.
 Id find(const Kind& k, uint64_t key);
 bool held(const Kind& k, uint64_t key, int* owner = nullptr);
+// The consecutive Unknown looks of a claim (what renew_max counts; 0 also for no such claim): the bounded asks' try count.
+uint32_t unknowns(Id id);
 // The claims of one kind, for a newcomer's copy (key and owner, oldest first).
 struct Entry {
     uint64_t key;
     int owner;
 };
 std::vector<Entry> list(const Kind& k);
+// The claims one node owns, oldest first (a leaver's and a joiner's look, pkp_coop_join.cpp): its kind's id and name, the key.
+struct Owned {
+    KindId kind;
+    const char* name;
+    uint64_t key;
+};
+std::vector<Owned> owned(int node);
+// Gives up every claim node owns (each with its own "given up" line and the kind's release path); how many. A leaver's
+// ("owner left", on_member) and a joiner's that a node of the same number left behind.
+size_t give_up_owned(int node, const char* why);
 
 // The owner side: this process still holds (kind, key); it goes out in the next ClaimBeat (on the authority: beaten at once).
 void beat_mine(const Kind& k, uint64_t key);

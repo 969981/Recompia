@@ -137,7 +137,8 @@ bool credit_of(uint64_t record, Cause* out, std::string* what) {
         });   // words that cannot be read: no credit (the record stays the authority's own)
     if (!best) return false;
     *out = best->cause;
-    out->why = Why::Credit;
+    // A credit of the authority's own run for that player: that player's still, as a chain, but no ask of it is waited for.
+    out->why = best->cause.why == Why::RanHere ? Why::Chain : Why::Credit;
     out->ref = static_cast<uint32_t>(best->key);
     *what = journal::fmt("credit: leaf 0x%x reads %s %s, credited %.1f s ago for %s", by->kind, domain_name(best->domain),
                          key_text(best->domain, best->key).c_str(), now - best->at, name(best->cause).c_str());

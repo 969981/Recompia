@@ -40,6 +40,8 @@ mod lan;
 mod logbundle;
 mod logbundle_cmds;
 mod managed;
+#[cfg(test)]
+mod migration_tests;
 mod modtopia_ffi;
 mod mods;
 mod mods_additions;
@@ -61,11 +63,13 @@ mod paths;
 mod play;
 mod play_run;
 mod play_time;
+mod player_settings;
 mod presence;
 mod proc_tree;
 mod preflight;
 mod prompts;
 mod profile_cmds;
+mod profile_store;
 mod profiles;
 mod public_ip;
 mod readiness;
@@ -92,8 +96,11 @@ mod setuplog;
 mod shader_archive;
 mod shaders;
 mod steam;
+mod steam_account;
 mod steam_cmds;
 mod steam_dirs;
+mod steam_entry;
+mod steam_profiles;
 mod steam_vdf;
 mod states;
 mod storage;
@@ -126,6 +133,11 @@ fn main() {
         std::process::exit(code);
     }
     readiness::UPDATED.store(args.iter().any(|a| a == "--updated"), Ordering::SeqCst);
+    // --profile (Steam's per-profile shortcuts) is selected before the page loads; a refusal is shown on the page
+    if let Err(why) = cli::select_window_profile(&args) {
+        eprintln!("--profile: {why}");
+        readiness::refuse_start_profile(why);
+    }
     // WebKitGTK's DMA-BUF renderer leaves the window blank or kills it ("Error 71 (Protocol error)") on NVIDIA's driver
     #[cfg(target_os = "linux")]
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::path::Path::new("/sys/module/nvidia").exists() {
@@ -166,6 +178,9 @@ fn main() {
                     branding::on_start(&load_config(&handle));
                 });
             }
+            // a co-op save on this PC's own relay: the relay runs while the launcher is open, whoever in the group starts first (#1071)
+            let handle = app.handle().clone();
+            std::thread::spawn(move || coop_cmds::start_own_relays(&handle));
             // controllers read natively, for a webview without the Gamepad API (pad.rs)
             pad::start(app.handle().clone());
             #[cfg(debug_assertions)]
@@ -227,6 +242,8 @@ fn main() {
             profile_cmds::profile_select,
             coop_cmds::coop_list,
             coop_cmds::coop_create,
+            coop_cmds::coop_set_relay,
+            coop_cmds::coop_relay_state,
             coop_cmds::coop_create_split,
             coop_cmds::coop_add_member,
             coop_cmds::coop_remove_member,

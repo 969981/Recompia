@@ -24,9 +24,13 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr const char* kNotice = "pkp.coop.vote";   // one overlay line for this process's view of the vote
-constexpr double kSilentYes = 30.0;   // a voter asked this long ago with no answer counts as yes (sync PLAN 7 (b), PLAN R7c)
+constexpr double kSilentYes = 15.0;   // a voter asked this long ago with no answer counts as yes (sync PLAN 7 (b), PLAN R7c)
 constexpr double kAutoYes = 5.0;      // a voter's countdown before it answers (there is no No button: see the header)
-constexpr double kAskWait = 10.0;     // a member's press with no VoteOpen or VoteResult by then is answered "no answer"
+constexpr double kAskWait = 5.0;      // a member's press with no VoteOpen or VoteResult by then is answered "no answer"
+// A member's copy of an open vote with no VoteResult by then is off: the authority's own vote ends by kAutoYes + kSilentYes (a
+// voter's yes, or the silent yes), so a result this late is lost (an authority that went deaf; a crossed result). Before, the copy
+// stayed until the session ended, and running_stage() kept every travel press of this member busy.
+constexpr double kResultWait = 30.0;
 constexpr double kLineShown = 2.0;    // a countdown line stays up this long unless renewed (it is, every second)
 constexpr double kResultShown = 5.0;  // the result line
 constexpr uint8_t kYes = 1, kNo = 2;          // VoteAnswer
@@ -303,6 +307,13 @@ void own_tick(::Ctx* c, State& s) {
         deliver(c, Decision{0, false, Why::NoAnswer, -1, link::self(), a.source, a.stage});
     }
     if (!m.on) return;
+    if (!link::is_authority() && t - m.since > kResultWait) {
+        NXLOG_W(kTag, "Co-op vote: %u for stage %u (presser n%d, %s) has no result from the authority after %.0f s (answered %s, %u of %u "
+                "ready): this member's copy is off", m.id, m.stage, m.presser, source_name(m.source), t - m.since, m.answered ? "yes" : "no",
+                m.ready, m.count);
+        deliver(c, Decision{m.id, false, Why::NoAnswer, -1, m.presser, m.source, m.stage});
+        return;
+    }
     if (m.presser == link::self() && !link::is_authority()) lease::beat_mine(kClaim, m.id);
     if (!m.answered && t - m.since >= kAutoYes) {
         m.answered = true;
@@ -483,6 +494,18 @@ void tick(::Ctx* c) {
     if (!link::in_session()) return;
     if (link::is_authority()) authority_tick(c, s);
     own_tick(c, s);
+}
+
+std::string part_of(int node) {
+    const Vote& v = st().vote;
+    if (!v.on || !link::is_authority()) return "none";
+    if (v.presser == node) return journal::fmt("presser of %u (it ends)", v.id);
+    for (const Voter& x : v.voters)
+        if (x.node == node)
+            return journal::fmt("voter of %u, %s (%zu -> %zu voters)", v.id,
+                                x.answer == Answer::Yes ? "said yes" : x.answer == Answer::No ? "said no" : "not answered",
+                                v.voters.size(), v.voters.size() - 1);
+    return journal::fmt("not a voter of %u", v.id);
 }
 
 void on_session_change(bool joined) {

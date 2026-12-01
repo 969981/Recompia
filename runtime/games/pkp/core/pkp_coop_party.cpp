@@ -148,6 +148,24 @@ bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]) {
     return any_player([&](uint64_t ch, bool own) { return !own && cell_of(ch, cell) && box_holds(box, cell); });
 }
 
+bool box_witness(const int16_t (&box)[6], uint8_t* index) {
+    bool mine = false, other = false;
+    uint8_t found = 0;
+    any_player([&](uint64_t ch, bool own) {
+        int16_t cell[3];
+        if (!cell_of(ch, cell) || !box_holds(box, cell)) return false;
+        if (own) {
+            mine = true;
+        } else if (!other && guest::read(ch + layout::kPlayerMemberIndex, found)) {
+            other = true;
+        }
+        return false;
+    });
+    if (mine || !other) return false;
+    *index = found;
+    return true;
+}
+
 bool near_creature(::Ctx* c, uint32_t data, float radius, bool* own) {
     if (((data - 1) & 0xffff) >= kDataIdMaxNear) return false;
     const uint64_t pm = guest::deref(base() + layout::kPlayerManager);

@@ -17,8 +17,8 @@
 // Whoever moves a quest on moves it on for everyone: every process shares its quests' states (the low byte of each quest word, save
 // root + layout::quest_word(id); the DLC ids 801..1000 have their own run, as the game keeps them), all of them when it joins a
 // session (the authority also at a member's pull), then every state that rose since the last look.
-// A member does not step the story (slice 5): its pump, content matcher and stage-start contents arm are held
-// (pkp_coop_memberhold.cpp), and its quests move to the received states through pkp_coop_story_steps.cpp (target(): the effects a
+// A member does not step its quests (slice 5): its pump and flagged walk are held (pkp_coop_memberhold.cpp; its content records
+// run under the record claims since R14, pkp_coop_claims.h), and its quests move to the received states through pkp_coop_story_steps.cpp (target(): the effects a
 // member needs, then the state, written here by write_state). The catch-up below is the authority's.
 // An authority behind a received state catches up through its own pump: it sets the quest's flag in its own state, the pump makes the
 // step (state write, effects), and the next frame sets it again until the state is reached. So a step only one player could make (a
@@ -114,6 +114,8 @@
 // the same call through effect 0x33's handler; the add keeps one slot per creature (0x5f9a3c overwrites the creature's slot), so
 // an appearance armed twice is armed once. The member's own call still runs, as before.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_contents_lists.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_story_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
@@ -122,6 +124,7 @@
 #include "core/pkp_layout.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
@@ -136,6 +139,9 @@ namespace nxrt::games::pkp::coop::story {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kStrayWrite{"story.stray_write", journal::Area::Quest, 0.0};   // gated to one per quest id by the caller
+constexpr refuse::Reason kStatesDropped{"story.states_dropped", journal::Area::Quest, 30.0};
+constexpr refuse::Reason kTownLeft{"story.town_left", journal::Area::Quest, 30.0};
 
 constexpr uint64_t kSpectatorReg = 3, kSpecialReg = 4, kPatternReg = 13;
 constexpr uint64_t kAuthorityPattern = 0x7fffffffull;   // bits 0..30: the offline single player's permissions, story on
@@ -153,57 +159,25 @@ constexpr uint64_t kClearLists = 0x11933c, kListStage = 0x119640;
 // so it can be called again. The cancel 0x11c3a0(QL, id): the quest's content entry is cancelled (0x11ca60) and its talk records
 // cleared (0x3ad540); nothing happens for a content with no entry (RE-Q2d-Q4-Q11.md, Q2d).
 constexpr uint64_t kContentsArm = 0x11a2c0, kContentsCancel = 0x11c3a0;
+// The complete's content post (RE-Q9-Q10-pump.md section 2): r = 0x11a920(id) (the quest row's u16 +0x58), r in 1..1200 ->
+// 0x11c4a0(SC, r, 0). With w2 = 0 the post does not look for an entry that holds r already, so post_content looks first.
+constexpr uint64_t kContentOf = 0x11a920, kContentPost = 0x11c4a0;
+constexpr uint32_t kContentMax = 1200;
 constexpr uint64_t kListsSize = 0x258;   // QL + 0 .. : the four lists 0x11933c clears (their counts and entries)
 constexpr uint64_t kGmStory = 0x8c, kGmLinkWait = 0x98, kPlayerMgr = 0x3561928, kPmObject = 0x30, kPmBusySlot = 0x148;
 constexpr uint64_t kStoryOff = 0x538750;
 constexpr uint32_t kFirstTalk = 2;   // a new world: quest 1 closes on entering the first room, quest 2 at the first talk (run P0RE-2)
 
-// Quest effect kinds by what they write (RE-Q19, the dispatcher 0x11b214, kinds 1..0x39; the kind is the index). A member runs a kind
-// itself iff its class is P, S, L or K; everything else is the authority's (the group record, kRecords and the game's replication
-// carry it). A kind with two classes is listed by its primary one. kSkipReplay: a replayed step does not run it (popups whose bytes
-// the union parts carry, the music).
-enum Effect : uint8_t {
-    None = 0,
-    P,   // personal: the process's own player (own bytes, bag, popups)
-    S,   // story byte: an idempotent bit write, the same value on every process
-    L,   // local presentation (music, fade)
-    K,   // a CMNDAT world field in no record that a member keeps by design: its own clock override
-    G,   // group field: the group record carries it, a member's write is put back
-    R,   // a field of a kRecords record
-    W,   // the live world: the authority's run reaches members by the game's replication
-    N,   // a CMNDAT world field in no record (a gap): stays with the authority
-    Q,   // closes or touches another quest: the authority's (0x15's close is complete for state writes; 0x02's event is a P kind)
-    U,   // no quest row uses it (0x23): not run on a member, harmless
-    kSkipReplay = 0x80,
-};
-constexpr uint8_t kEffectClass[0x3a] = {
-    None,   // 0 and 0x3a.. : none
-    G, P | kSkipReplay, P | kSkipReplay, S, R, G, L | kSkipReplay, W, L, K,   // 0x01..0x0a
-    W, W, W, W, W, G, W, None, R, S,                                         // 0x0b..0x14
-    Q, W, R, W, G, W, R, R, R, P,                                            // 0x15..0x1e
-    P, W, R, N, U, W, W, G, S, W,                                            // 0x1f..0x28
-    S, R, W, W, G, R, G, P | kSkipReplay, R, R,                              // 0x29..0x32
-    R, W, W, W, G, G, W,                                                     // 0x33..0x39
-};
-constexpr uint8_t kEffectBranch[0x39] = {   // main + 0x2805c68: the dispatcher's byte table, kind - 1 (sha1 prefix f2dcd9164782)
-    0x00, 0x01, 0x0c, 0x0d, 0x1d, 0x1e, 0x30, 0x31, 0x32, 0x34, 0x35, 0x36, 0x37, 0x39, 0x3a, 0x3b, 0xd0, 0xd9, 0x3c,
-    0x3d, 0x50, 0xda, 0x51, 0x52, 0x53, 0x54, 0x56, 0xdb, 0xdc, 0x57, 0x61, 0x71, 0x72, 0xdd, 0x81, 0x82, 0xde, 0x83,
-    0x84, 0x85, 0x86, 0x8c, 0x98, 0xe3, 0x99, 0xae, 0xaf, 0xb0, 0xe4, 0xba, 0xbb, 0xbc, 0xe5, 0xe6, 0xbd, 0xcf, 0xe7};
-constexpr uint64_t kEffectBranchTable = 0x2805c68;
-constexpr uint8_t kQuestMusicEffect = 0x07, kTimeZoneEffect = 0x09;   // 0x09 (L) runs on a member for zone 0 (u8 +2) only
+#include "core/pkp_coop_story_effects.inc"
 constexpr uint64_t kSetState = 0x5d865c;   // (S, id, state): the state setter the pump's steps call
 constexpr uint64_t kRunSet = 0x11c0a4;     // (QL, id, set: 1 A at the close, 0 B at the complete): a step's effect commands
 constexpr uint64_t kAreaMusic = 0x4a36e0;              // save root + stage: m_contentsBGM, the area's quest music (0: none)
 constexpr uint64_t kBgmPlayer = 0x3561910, kBgmPlayerObj = 0x10;   // 0x1222d4's music player: *(main + kBgmPlayer) + kBgmPlayerObj
 constexpr uint64_t kBgmPlay = 0xf9774, kBgmStop = 0xf99e0;          // (player, track u8, flag) / (player), as 0x1222d4 calls them
 constexpr double kMusicSettle = 3.0;   // a member takes the authority's music once no quest music step ran here for this long
-constexpr uint8_t kEffectLast = 0x39;
-
 
 constexpr double kDigestEvery = 5.0;                 // the authority's whole story to every member
 constexpr double kNoticeGap = 4.0;                   // at most one "moved the story on" line per this many seconds
-constexpr uint64_t kWildPopEffectFn = 0x123008;   // effect 0x33's handler: the command's fields -> the call 0x1240dc
-constexpr uint8_t kWildPopEffect = 0x33;
 constexpr size_t kWildPopQueue = 16;   // a member's appearances waiting for the channel
 
 struct State {
@@ -212,7 +186,7 @@ struct State {
                                        // a member: the authority's, replaced by each StoryDigest, raised by StoryStates between)
     bool send_all = true;              // the next look shares every started quest (joined, or a member pulled)
     double digest_at = 0.0, story_line_at = -1e9;
-    bool logged_state = false;
+    std::bitset<kQuestMax> stray_logged;      // the quests whose stray state write was logged (one line each)
     uint8_t entry_states[kQuestMax] = {};    // the quest states at the start of this area entry's hook (entry_mark)
     bool entry_marked = false;
     bool own_write = false;                  // write_state's setter call runs (a member's step: not a stray write)
@@ -409,15 +383,16 @@ int on_quest_state(::Ctx* c) {
     if (s.own_write) return 0;   // a member's step (write_state)
     for (uint64_t site : kPumpStateWrites)
         if (from == site) return 0;
-    if (!s.logged_state && c->x[0] == story()) {
-        s.logged_state = true;
-        NXLOG_W(kTag, "Co-op story: quest %u's state was written outside the quest pump (from main+0x%llx); it is not shared",
-                static_cast<unsigned>(c->x[1] & 0xffff), static_cast<unsigned long long>(from));
+    const uint32_t quest = static_cast<uint32_t>(c->x[1] & 0xffff);
+    if (c->x[0] == story() && quest - 1u < kQuestMax && !s.stray_logged.test(quest - 1u)) {   // one line per quest id
+        s.stray_logged.set(quest - 1u);
+        refuse::say(kStrayWrite, -1, "quest %u's state was written outside the quest pump (from main+0x%llx); it is not shared", quest,
+                    static_cast<unsigned long long>(from));
         journal::Rec(journal::Area::Quest, "state-decision")
             .in("id=%u state=%u by=main+0x%llx", static_cast<unsigned>(c->x[1] & 0xffff), static_cast<unsigned>(c->x[2] & 0xff),
                 static_cast<unsigned long long>(from))
             .out("written, not shared: not one of the pump's steps")
-            .note("logged once per run")
+            .note("logged once per quest id")
             .warn();
     }
     return 0;
@@ -474,33 +449,6 @@ void take_music(::Ctx* c) {
         guest::call(c, base() + kBgmStop, bgm + kBgmPlayerObj);
         NXLOG_I(kTag, "Co-op story: the area has no quest music on the authority (track %d here); it stops here", here);
     }
-}
-
-}  // namespace
-
-namespace {
-
-// The dispatcher's byte table is read once and compared with the one the classes were derived from. A kind whose byte differs may be
-// another handler now: it is not run on a member and not guessed at; the others keep their class.
-bool effect_trusted(uint8_t kind) {
-    static bool read = false;
-    static bool same[sizeof kEffectBranch] = {};
-    if (!read) {
-        read = true;
-        unsigned differ = 0;
-        const bool mapped = guest::ok(base() + kEffectBranchTable, sizeof kEffectBranch);
-        for (unsigned i = 0; i < sizeof kEffectBranch; ++i) {
-            same[i] = mapped && guest::rd<uint8_t>(base() + kEffectBranchTable + i) == kEffectBranch[i];
-            if (!same[i]) {
-                ++differ;
-                NXLOG_W(kTag, "Co-op story: quest effect kind 0x%02x: the dispatcher's branch byte is not the one its class was derived from "
-                              "(not run on a member)", i + 1);
-            }
-        }
-        if (!differ) NXLOG_I(kTag, "Co-op story: the quest effect dispatcher's table (main+0x%llx) is the one the effect classes came from",
-                             static_cast<unsigned long long>(kEffectBranchTable));
-    }
-    return kind >= 1 && kind <= sizeof kEffectBranch && same[kind - 1];
 }
 
 }  // namespace
@@ -573,8 +521,8 @@ int on_town_action(::Ctx* c) {
     if (guest::ok(c->x[1], 0x10)) {
         const uint64_t node = guest::rd<uint64_t>(c->x[1] + 8);
         if (node && guest::ok(node, 8))
-            NXLOG_I(kTag, "Co-op story: story-line town register of index %u (on %u) left to the authority",
-                    guest::rd<uint16_t>(node + 4), guest::rd<uint16_t>(node + 6));
+            refuse::say(kTownLeft, -1, "story-line town register of index %u (on %u) left to the authority: it is written only if the authority applies that line",
+                        guest::rd<uint16_t>(node + 4), guest::rd<uint16_t>(node + 6));
     }
     c->x[0] = 1;   // the game's own return (every path returns 1): the line steps on as before
     return 1;
@@ -632,7 +580,12 @@ void on_states_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     for (uint16_t k = 0; k < n && r.ok(); ++k) {
         const uint16_t id = r.u16();
         const uint8_t state = r.u8();
-        if (!r.ok() || id - 1u >= kQuestMax || state < kStarted || state > kClosed || state <= s.target[id - 1]) continue;
+        if (r.ok() && (id - 1u >= kQuestMax || state < kStarted || state > kClosed)) {
+            refuse::say(kStatesDropped, origin, "a quest state from node %u is dropped: quest %u state %u is out of range (1..%u, state %u..%u)", origin, id,
+                        static_cast<unsigned>(state), static_cast<unsigned>(kQuestMax), static_cast<unsigned>(kStarted), static_cast<unsigned>(kClosed));
+            continue;
+        }
+        if (!r.ok() || state <= s.target[id - 1]) continue;
         s.target[id - 1] = state;
         const uint8_t here = words ? state_at(words, id - 1u) : 0;
         if (here < state) {
@@ -654,7 +607,11 @@ void on_digest_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint16_t n = r.u16();
     uint8_t states[kQuestMax];
-    if (!r.ok() || n != kQuestMax) return;
+    if (!r.ok() || n != kQuestMax) {
+        refuse::say(kStatesDropped, origin, "the quest digest from node %u is dropped: %s (this build has %u quests)", origin,
+                    !r.ok() ? "short body" : "it names another number of quests", static_cast<unsigned>(kQuestMax));
+        return;
+    }
     r.bytes(states, kQuestMax);
     const uint64_t words = quest_words();
     if (!r.ok() || !words || !story_shared_here()) return;
@@ -823,6 +780,34 @@ bool pump_open(::Ctx* c) { return !(guest::call(c, base() + kStoryBusy, 0) & 1) 
 
 void run_set(::Ctx* c, uint32_t id, bool close) {
     if (const uint64_t ql = quest_lists()) guest::call(c, base() + kRunSet, ql, id, close ? 1 : 0);
+}
+
+uint32_t post_content(::Ctx* c, uint32_t id, const char** why) {
+    const uint64_t sc = contentslists::scheduler(base());
+    const uint32_t content = static_cast<uint32_t>(guest::call(c, base() + kContentOf, id) & 0xffff);
+    if (content - 1u >= kContentMax) {
+        *why = "the quest has no content";
+        return 0;
+    }
+    if (!sc) {
+        *why = "no contents scheduler";
+        return 0;
+    }
+    for (uint32_t i = 0; i < layout::kContentsEntryCount; ++i) {
+        const uint64_t entry = sc + layout::kContentsEntries + i * layout::kContentsEntrySize;
+        if (!guest::ok(entry, layout::kContentsEntryStatus + 4)) continue;
+        if (guest::rd<uint16_t>(entry + layout::kContentsEntryId) == content &&
+            guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) < layout::kContentsEntryAlive) {
+            *why = "a live entry here holds it already";
+            return 0;
+        }
+    }
+    guest::call(c, base() + kContentPost, sc, content, 0);
+    return content;
+}
+
+void cancel_content(::Ctx* c, uint32_t id) {
+    if (const uint64_t ql = quest_lists()) guest::call(c, base() + kContentsCancel, ql, id);
 }
 
 bool write_state(::Ctx* c, uint32_t id, uint8_t state) {

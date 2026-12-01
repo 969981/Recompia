@@ -4,7 +4,8 @@
 // The table is in tick order: that order is the frame's (steps after the story, the abilities' fix-ups after the group record,
 // the scene routes after the contents scenes, the claims right after the channel's drain, the entry first in the frame head). The
 // member and session fan-outs follow the same order. Before the registry they had their own hand-written orders (pkp_coop_link.cpp);
-// what moved against each other, read for this table: the lease and refuse hooks stay first (a refusal said by a later hook counts
+// what moved against each other, read for this table: the join row is first since slice DD (its leave summary counts what the rows
+// below then end; its join look is before any of them takes something for the joiner), then the lease and refuse hooks (a refusal said by a later hook counts
 // in the new session; the claims end before any part clears); the entry's session hook stays right after them; the intents', the
 // notices', the member hold's and the group's session hooks only clear or log their own state (the group reads link's standing,
 // which the channel has already set), so their place against the others does not matter; the member hooks of the leases, entry,
@@ -16,7 +17,10 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_join.h"
+#include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_coop_refuse.h"
@@ -97,6 +101,10 @@ void whole_of(int node) {
 }
 
 constexpr Part kParts[] = {
+    // Drop-in / drop-out: first, so a leaver's summary counts its claims, escorts, routes and vote before the parts below take it
+    // out, and a joiner's slate is looked at before any part takes something for it. Its tick tells a member's standing.
+    {.name = "join", .clears = Clears::Hook, .session = &session_of<&join::on_session_change>, .member = &join::on_member,
+     .tick = &tick_of<&join::tick>, .trip = Trip::Runs},
     // The claims and the refusals: right after the channel's drain, so this frame's beats count before a claim is looked at.
     {.name = "lease", .clears = Clears::Hook, .session = &session_of<&lease::on_session_change>,
      .member = [](const Member& e) { if (!e.self) lease::on_member(e.node, e.joined); },   // a leaver's claims are given up at once
@@ -179,11 +187,10 @@ constexpr Part kParts[] = {
     {.name = "charown", .clears = Clears::Member, .member = [](const Member& e) { charown::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&charown::tick>, .trip = Trip::Waits},
     {.name = "contents", .clears = Clears::Unread, .tick = &tick_of<&contents::tick>, .trip = Trip::Runs},
-    // after the contents scenes: it reads what their retry did this frame
-    // a leaver's routes are given up by the lease registry (route claims, owner = that member)
-    {.name = "sceneroute", .clears = Clears::Unread, .tick = &tick_of<&sceneroute::tick>, .trip = Trip::Waits},
-    {.name = "gate", .clears = Clears::Unread, .tick = &tick_of<&gate::tick>, .trip = Trip::Runs},
     {.name = "trace", .clears = Clears::Unread, .tick = &tick_of<&trace::tick>, .trip = Trip::Runs},
+    // the Link Play health lines: after the parts whose counts they read this frame
+    {.name = "linkhealth", .clears = Clears::Hook, .session = &session_of<&linkhealth::on_session_change>,
+     .tick = &tick_of<&linkhealth::tick>, .trip = Trip::Runs},
     {.name = "digest", .clears = Clears::Hook, .session = &session_of<&digest::on_session_change>, .tick = &tick_of<&digest::tick>,
      .trip = Trip::Waits},
     {.name = "fields", .clears = Clears::Hook, .session = &session_of<&fields::on_session_change>, .tick = &tick_of<&fields::tick>,
@@ -218,15 +225,23 @@ constexpr Part kParts[] = {
     {.name = "intents", .clears = Clears::Hook, .session = &session_of<&intents::on_session_change>,
      .member = [](const Member& e) { if (!e.self) intents::on_member_change(e.node, e.joined); },
      .tick = &tick_of<&intents::tick>, .trip = Trip::Waits},
-    // its notice waits out the trip window itself and then for intents::post_block; its repair sees every area_settled edge
+    // its notice waits out the trip window itself and then for intents::post_block
     {.name = "builddone", .clears = Clears::Hook, .session = &session_of<&builddone::on_session_change>,
      .tick = &tick_of<&builddone::tick>, .trip = Trip::Runs},
     // every frame: it sees the area entry's edge, and checks entry::in_trip itself
     {.name = "repairs", .clears = Clears::Hook, .session = &session_of<&repairs::on_session_change>,
      .tick = &tick_of<&repairs::tick>, .trip = Trip::Runs},
+    // every frame: it sees the area entry's edge, and checks entry::in_trip itself
+    {.name = "reconcile", .clears = Clears::Hook, .session = &session_of<&reconcile::on_session_change>,
+     .tick = &tick_of<&reconcile::tick>, .trip = Trip::Runs},
     // the actor: the running record is let go once a frame; a leaver's tags and credits go; nothing of it outlives a session
     {.name = "actor", .clears = Clears::Hook, .session = &session_of<&actor::on_session_change>,
      .member = [](const Member& e) { if (!e.self) actor::on_member(e.node, e.joined); }, .tick = &tick_of<&actor::tick>,
+     .trip = Trip::Runs},
+    // the record claims: after the actor (its tags of this frame's queues are read); its tick inserts and spends outside the trip
+    // window itself, and releases the held records after a session ends
+    {.name = "claims", .clears = Clears::Hook, .session = &session_of<&claims::on_session_change>,
+     .member = [](const Member& e) { if (!e.self) claims::on_member(e.node, e.joined); }, .tick = &tick_of<&claims::tick>,
      .trip = Trip::Runs},
     {.name = "memberhold", .clears = Clears::Hook, .session = &session_of<&memberhold::on_session_change>,
      .tick = &tick_of<&memberhold::tick>, .trip = Trip::Runs},
@@ -238,12 +253,16 @@ constexpr Part kParts[] = {
     {.name = "carry", .clears = Clears::Unread, .tick = &tick_of<&carry::tick>, .trip = Trip::Runs},
     {.name = "savecopy", .clears = Clears::Member, .member = [](const Member& e) { savecopy::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&savecopy::tick>, .trip = Trip::Runs},
-    {.name = "talkrec", .clears = Clears::Unread, .tick = &tick_of<&talkrec::tick>, .trip = Trip::Runs},
     {.name = "stage", .clears = Clears::Member, .member = [](const Member& e) { stage::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&stage::tick>, .trip = Trip::Runs},
     {.name = "drop", .clears = Clears::Member, .member = [](const Member& e) { drop::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&drop::tick>, .trip = Trip::Runs},
+    // the game's self-disconnects held in a session: its episodes and counts start over with the session; it only reads, and its hook is
+    // the funnel's entry (any thread), so its tick also runs in the trip window
+    {.name = "cutoff", .clears = Clears::Hook, .session = &session_of<&cutoff::on_session_change>, .tick = &tick_of<&cutoff::tick>,
+     .trip = Trip::Runs},
     // The parts with hooks only (no tick).
+    {.name = "talkrec", .clears = Clears::Nothing, .trip = Trip::Runs},   // a member's set is an intent at once
     {.name = "held", .clears = Clears::Hook, .session = &session_of<&held::on_session_change>, .trip = Trip::Runs},
     // the completion step's decision lives from its midhook to its friendship call, within one game call
     {.name = "outcomes", .clears = Clears::Nothing, .trip = Trip::Runs},

@@ -11,7 +11,6 @@
 //!                                     screen save window 1 always hosts (coop_save::split_host)
 //!   NXRT_PKP_COOP_GROUP=<id>     the co-op save's id, also the name of its folder (`[pkp] coop_group`); equals `group` in coop.marker
 //!   NXRT_PKP_COOP_MEMBER=<id>    this window's member, as in coop.json (`[pkp] coop_member`); the same 32 hex digits are [net] uid
-//!   NXRT_PKP_COOP_MEMBERS=<n>    how many members the group has (`[pkp] coop_members`); the session waits for all of them
 //!   NXRT_FS_SAVE_DIR=<folder>    the co-op folder is the whole save folder of this run (coop_save.rs has its layout)
 //!   NXRT_ACCOUNT_UID, NXRT_ACCOUNT_NICKNAME    the shared account of the save, and this member's name. The account also picks the
 //!                                     group's own mod set: the Modtopia core reads the overrides of the save's account (mods_scope.rs)
@@ -39,7 +38,7 @@ use crate::settings::CONTROLS_INI;
 
 /// The switch variables of co-op mode: a singleplayer start never has them. The settings a co-op start also sets (NXRT_NET_*, NXRT_ACCOUNT_*,
 /// NXRT_FS_SAVE_DIR) are ordinary runtime overrides a player may use on their own, so they are left alone.
-const COOP_ONLY: [&str; 5] = ["NXRT_PKP_COOP", "NXRT_PKP_COOP_ROLE", "NXRT_PKP_COOP_GROUP", "NXRT_PKP_COOP_MEMBER", "NXRT_PKP_COOP_MEMBERS"];
+const COOP_ONLY: [&str; 4] = ["NXRT_PKP_COOP", "NXRT_PKP_COOP_ROLE", "NXRT_PKP_COOP_GROUP", "NXRT_PKP_COOP_MEMBER"];
 const SPLIT_ONLY: [&str; 6] = ["NXRT_SPLIT_WINDOW", "NXRT_SPLIT_COUNT", "NXRT_SPLIT_LAYOUT", "NXRT_SPLIT_DISPLAYS", "NXRT_SPLIT_PAD", "NXRT_SPLIT_MUTE"];
 const RELAY_ONLY: &[&str] = &["NXRT_NET_RELAY", "NXRT_NET_PRIVATE_ROOM"];
 /// Separate from a normal Link Play host (47600) and a relay (47610).
@@ -104,7 +103,6 @@ fn member_env(p: &Profile, member: &Member, dir: &Path, role: Role, nickname: St
         ("NXRT_PKP_COOP_ROLE", role.word().to_string()),
         ("NXRT_PKP_COOP_GROUP", p.id.clone()),
         ("NXRT_PKP_COOP_MEMBER", member.id.clone()),
-        ("NXRT_PKP_COOP_MEMBERS", p.members.len().to_string()),
         ("NXRT_FS_SAVE_DIR", dir.display().to_string()),
         ("NXRT_ACCOUNT_UID", p.account_uid.clone()),
         ("NXRT_ACCOUNT_NICKNAME", nickname),
@@ -157,7 +155,11 @@ pub fn build_split(p: &Profile, root: &Path, singleplayer_save_dir: &Path, opt: 
             FIRST_LOG.into()
         } else {
             let folder = window_folder(window);
-            env.push(("NXRT_PLAY_CONTROLS", format!("{}/{}", folder, CONTROLS_INI)));
+            let controls = format!("{}/{}", folder, CONTROLS_INI);
+            env.push(("NXRT_PLAY_CONTROLS", controls.clone()));
+            // The window's copy is a whole controls.ini (prepare_windows): naming it as the player's file too makes it one file, so the
+            // active player's own file ([play] player_controls in pkp.ini) stays window 1's.
+            env.push(("NXRT_PLAY_PLAYER_CONTROLS", controls));
             // Only window 1 writes the shared pipeline cache.
             env.push(("NXRT_NVN_PIPELINE_CACHE_SAVE", "off".into()));
             format!("{}/{}", folder, FIRST_LOG)
@@ -206,11 +208,13 @@ fn window_folder(window: usize) -> String {
 const WINDOW_OWN: [(&str, &str); 2] = [("audio", "device"), ("audio", "volume")];
 
 /// Each extra window starts with the current controls.ini and its own WINDOW_OWN keys, or defaults when there is none (a partial
-/// controls.ini would lose the factory bindings, settings::apply).
+/// controls.ini would lose the factory bindings, settings::apply). With the active player's own controls file, the current
+/// controls.ini is the shared file with that player's part over it (player_settings::effective_controls), so a window starts with the
+/// same bindings as window 1.
 pub fn prepare_windows(game_dir: &Path, n: usize) -> Result<(), String> {
     let source = game_dir.join(CONTROLS_INI);
     let base = match fs::read_to_string(&source) {
-        Ok(text) => Some(text),
+        Ok(_) => crate::player_settings::effective_controls(game_dir).map(|i| i.to_text()),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(format!("The settings for the extra windows could not be read: {}", e)),
     };
@@ -298,7 +302,6 @@ mod tests {
         assert_eq!(l.get("NXRT_PKP_COOP"), Some("1"));
         assert_eq!(l.get("NXRT_PKP_COOP_GROUP"), Some(p.id.as_str()));
         assert_eq!(l.get("NXRT_PKP_COOP_MEMBER"), Some(p.me.as_str()));
-        assert_eq!(l.get("NXRT_PKP_COOP_MEMBERS"), Some("2"));
         assert_eq!(l.get("NXRT_NET_UID"), Some(p.me.as_str()));
         assert_eq!(l.get("NXRT_FS_SAVE_DIR"), Some(dir.display().to_string().as_str()));
         assert_eq!(l.get("NXRT_NET_PRIVATE_ROOM"), Some(p.room_code.as_str()));
@@ -387,7 +390,6 @@ mod tests {
                 ("NXRT_PKP_COOP_ROLE", role),
                 ("NXRT_PKP_COOP_GROUP", &p.id),
                 ("NXRT_PKP_COOP_MEMBER", &member.id),
-                ("NXRT_PKP_COOP_MEMBERS", "2"),
                 ("NXRT_PKP_LINK_INTERACT_EVERYWHERE", "0"),
                 ("NXRT_FS_SAVE_DIR", &folder.display().to_string()),
                 ("NXRT_ACCOUNT_UID", &p.account_uid),
@@ -420,6 +422,8 @@ mod tests {
         assert_eq!(group.first.get("NXRT_NVN_PIPELINE_CACHE_SAVE"), None);
         assert_eq!(group.others[0].log, "split/2/pkp.log");
         assert_eq!(group.others[0].get("NXRT_PLAY_CONTROLS"), Some("split/2/controls.ini"));
+        assert_eq!(group.others[0].get("NXRT_PLAY_PLAYER_CONTROLS"), Some("split/2/controls.ini"), "one whole file, not the player's");
+        assert_eq!(group.first.get("NXRT_PLAY_PLAYER_CONTROLS"), None);
         assert_eq!(group.others[0].get("NXRT_NVN_PIPELINE_CACHE_SAVE"), Some("off"));
     }
 

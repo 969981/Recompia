@@ -35,10 +35,10 @@ constexpr uint32_t kOtherKey = 0x80000000u;   // a lock key of an "other" talk t
                                               // (vt+0x468 answers 0xff, VISITOR-SERVICES-RE.md 7c), so nothing is written for it
 constexpr uint8_t kFree = 0xff;
 constexpr uint8_t kIndexMax = 3;           // 0x2af34c refuses idx + 1 > 4
-constexpr double kClearAfter = 30.0;       // a let-go frees the byte this late unless the host's apply of the member's talk-end
+constexpr double kClearAfter = 8.0;        // a let-go frees the byte this late unless the host's apply of the member's talk-end
                                            // entry for it came first (it frees the byte itself): the entry travels on Link Play apart
-                                           // from our end message (TalkDone, SceneHolds), and a member's Link Play queue may keep it
-                                           // back for several tries (pkp_coop_linkqueue.cpp, kReleaseWait 10 s)
+                                           // from our end message, but a member sends TalkDone only once its record left its Link Play
+                                           // queue (pkp_coop_talk.cpp kDoneFrames), so this covers a record on the way (was 30 s)
 constexpr double kRetryEvery = 1.0;        // a byte that cannot be written yet (index unknown, the authority's own event holds it)
 constexpr double kSetupLogEvery = 10.0;    // the same event's ready line, at most this often
 
@@ -231,6 +231,8 @@ uint8_t own_index() {
     return nm && guest::read(nm + layout::kOwnMemberIndex, own) ? own : kFree;
 }
 
+int node_of(uint8_t index) { return node_of_index(index); }
+
 void learn_index(int node, uint8_t index, const char* from) {
     if (!link::is_authority() || node == link::self()) return;
     State& s = st();
@@ -294,9 +296,74 @@ void let_go(int node, uint32_t key, Cause cause, const char* why) {
     s.holds.erase(it);
 }
 
+namespace {
+
+// The authority's own event setup, refused by the game (w28 clear): the characters whose byte names a member with no live claim on
+// them are taken for this event now, and the setup made ready, when that was the only reason (see the header).
+void setup_stale(::Ctx* c) {
+    if (c->x[28] & 1) return;   // ready: nothing held it
+    const uint8_t own = own_index();
+    const uint64_t runner = c->x[19];
+    if (own == kFree || !guest::ok(runner + kRunActorCount, 8) || !guest::ok(runner + kRunSlot, 1)) return;
+    const uint64_t list = guest::rd<uint64_t>(runner + kRunActors), count = guest::rd<uint64_t>(runner + kRunActorCount);
+    if (!count || count > kMaxRunActors || !guest::ok(list, count * 2)) return;
+    const uint16_t event = guest::rd<uint16_t>(runner + kRunEvent);
+    struct Stale {
+        uint64_t actor;
+        uint32_t key;
+        uint16_t id;
+        uint8_t by;
+        int node;
+    };
+    std::vector<Stale> stale;
+    State& s = st();
+    for (uint64_t i = 0; i < count; ++i) {
+        const uint64_t id = list + i * 2;
+        const uint16_t v = guest::rd<uint16_t>(id);
+        const uint32_t kind = v >> 12;
+        if ((v & 0x800) || kind < 1 || kind > 4) continue;   // as 0x476100 skips them
+        const uint64_t actor = actor_at(c, id);
+        if (!actor) return;   // not in this world: the game's answer stands
+        const uint8_t by = owner(c, actor);
+        if (by == kFree || by == own) continue;
+        const uint32_t key = talk::character_key(c, id);
+        const int node = node_of_index(by);
+        const auto h = key ? find_hold(key) : s.holds.end();
+        const bool live = h != s.holds.end() || (key && (talk::holder_elsewhere(key) >= 0 || scenes::holder_elsewhere(key) >= 0));
+        if (!key || node < 0 || live) {   // no lock key (not ours to judge), an index we never gave, or a claim that still holds it
+            journal::Rec(journal::Area::Event, "event setup")
+                .in("event=%u, the authority's own: character 0x%04x (0x%08x) byte 0x%02x (n%d)", event, v, key, by, node)
+                .out("not ready, as the game said: %s", !key ? "no lock key" : node < 0 ? "an index of no member" : "a live claim holds it");
+            return;
+        }
+        stale.push_back(Stale{actor, key, v, by, node});
+    }
+    if (stale.empty()) return;   // refused for another reason: the game's answer stands
+    for (const Stale& x : stale) {
+        double due = 0.0;
+        std::erase_if(s.frees, [&](const Free& f) { return f.key == x.key && (due = f.due, true); });
+        set_owner(c, x.actor, own);
+        NXLOG_I(kTag, "Co-op ownership: character 0x%08x (actor 0x%04x) taken for the authority's event %u: byte 0x%02x (n%d, no claim "
+                "left%s) -> 0x%02x; a talk-end entry of n%d's for it after this is dropped", x.key, x.id, event, x.by, x.node,
+                due > 0.0 ? journal::fmt(", its free was due in %.1f s", due - qpc::seconds()).c_str() : ", no free queued",
+                owner(c, x.actor), x.node);
+    }
+    c->x[28] |= 1;
+    journal::Rec(journal::Area::Event, "event setup")
+        .in("event=%u, the authority's own: %zu character(s) still named a member with no claim on them", event, stale.size())
+        .out("ready: taken for this event")
+        .note("the game said not ready (it would show its busy line)");
+}
+
+}  // namespace
+
 int on_setup_ready(::Ctx* c) {
+    if (link::in_session() && link::is_authority()) {
+        setup_stale(c);
+        return 0;
+    }
     // Only where both role rows answered: otherwise this setup ran the visitor branch (its asks), whose answer stands.
-    if (!link::in_session() || link::is_authority() || !answers::answers_host(kSetupRole[0]) || !answers::answers_host(kSetupRole[1]))
+    if (!link::in_session() || !answers::answers_host(kSetupRole[0]) || !answers::answers_host(kSetupRole[1]))
         return 0;
     const uint64_t runner = c->x[19];
     if (!guest::ok(runner + kRunActorCount, 8) || !guest::ok(runner + kRunSlot, 1)) return 0;
@@ -424,6 +491,18 @@ void on_member(int node, bool joined, bool self) {
     }
     if (joined) return;
     const double now = qpc::seconds();
+    // A leaver's frees queued before the leave are due now too: its talk ended or its claim was given up just before (the lease part
+    // runs first on a leave: its talk claim's give-up let_go queued a free kClearAfter later), and no talk-end entry of it comes any
+    // more. Before, the host's talk or event with that creature met the game's busy line for those 30 s, and the authority's setup
+    // could not take the byte (an index of no member once the index below is erased).
+    size_t early = 0;
+    for (Free& f : s.frees)
+        if (f.node == node && f.due > now) {
+            f.due = now;
+            f.why += ", due now: its member left";
+            ++early;
+        }
+    if (early) NXLOG_I(kTag, "Co-op ownership: n%d left: %zu queued free(s) of its characters run now", node, early);
     for (const Hold& h : s.holds)
         if (h.node == node && h.written) queue_free(h, "leave", now);   // no entry of it comes any more
     std::erase_if(s.holds, [node](const Hold& h) { return h.node == node; });

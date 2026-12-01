@@ -97,6 +97,8 @@
 // that cleaned everything while nothing counted is repaired by pkp_coop_mud.cpp.
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_linkhealth.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -118,6 +120,7 @@ namespace nxrt::games::pkp::coop::requests {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kStateKept{"requests.state_kept", journal::Area::Service, 30.0};
 
 constexpr uint64_t kUnique = layout::kSaveUniqueRequests;   // save root + : the unique request records, 4 bytes each, by id
 constexpr uint64_t kManager = 0x3565160; // main + : the unique request manager MU
@@ -157,7 +160,7 @@ constexpr uint8_t kEventBit = 0x01;                          // flags: the event
 constexpr uint32_t kStoryExtra = 73;
 constexpr uint64_t kMissionTable = 0x1a9 * 8;              // #1209: mission rows 1..200
 constexpr uint64_t kMissionQuest = 2;                      // row + : u16 the story quest the request closes (0: none)
-constexpr uint32_t kQuestMax = 1000;                       // story quest ids 1..1000
+constexpr uint32_t kQuestMax = layout::kQuestWordCount;   // story quest ids 1..1000
 constexpr uint8_t kCondRequestDone = 1, kCondRequestState = 0x13;   // condition types that name a unique request in a0
 constexpr uint64_t kConditionOf = 0x11e1bc;                // (id, 0, set: 1 ready / 0 close, out[16]): out +0 the type, +2 the first arg
 constexpr uint64_t kRowOwner = 0x2c, kRowType = 0x5d;      // request row + : u8 owner slot, u8 type
@@ -170,6 +173,7 @@ constexpr uint64_t kDefaultRow = 0x34845e8;
 constexpr int kCleanOnlineReg = 0;                         // the cleaning count's gate: w0, IsOnline's answer
 constexpr double kCleanLogGap = 10.0;                      // a member's skipped-cleaning line, at most once per this many seconds
 constexpr uint8_t kWaiting = 1, kOffered = 2, kTaken = 3, kFulfilled = 4, kDone = 5;
+constexpr double kOfferHold = 30.0;   // a local offer (2) of the same creature holds a teammate's take-on this long at most
 constexpr double kAllEvery = 10.0;       // the whole list again (a member that missed a change)
 constexpr double kNoticeGap = 4.0;       // at most one line per this many seconds
 constexpr unsigned kApplyPerTick = 4;    // received ids applied in one frame, at most
@@ -180,7 +184,12 @@ struct Pending {
     uint8_t origin = 0;   // that member's node
     bool close = false;   // the group's completion: closed here (the rules above)
     bool logged = false;  // its wait for the creature was logged
+    bool long_told = false;   // its kBusyLog line (naming what holds the creature) was written
+    double busy_at = 0;   // its take-on waits for the creature since then (0: not)
 };
+constexpr double kBusyLog = 120.0;    // a take-on waiting this long for its creature gets a line naming what holds it (census B-W13)
+constexpr double kWorldLog = 300.0;   // a world part waiting for its creature is logged this often (census B-W02)
+constexpr uint32_t kGeneral = 0xffff; // busy_with: the creature's general request
 
 // The authority: a member's finished request whose world part (pkp_coop_outcomes.cpp) waits for its creature to be bound and
 // loaded here; the intent was retired at the close.
@@ -188,6 +197,7 @@ struct World {
     bool waits = false;
     uint8_t origin = 0;
     double since = 0;
+    double told = 0;   // its last waits line (0: none yet)
 };
 
 struct State {
@@ -418,7 +428,8 @@ bool general_busy(uint32_t chara) {
 // The creature that offers id is busy here: another of its ids (by the table, or the same bound actor) is offered, taken on or
 // fulfilled (its component holds that one), or its loaded actor (the one the take-on step writes to) has a general request. An
 // unbound slot is only queued, so the general check needs the actor's own chara; the #1081 key is another lookup (0x61d068).
-bool chara_busy(::Ctx* c, uint64_t recs, uint64_t mu, uint32_t id) {
+// What holds it: the other id, kGeneral for its general request, 0 for nothing.
+uint32_t busy_with(::Ctx* c, uint64_t recs, uint64_t mu, uint32_t id) {
     const State& s = st();
     const uint64_t slot = mu + id * kSlotSize;
     const bool is_bound = bound(slot);
@@ -428,10 +439,10 @@ bool chara_busy(::Ctx* c, uint64_t recs, uint64_t mu, uint32_t id) {
         const bool same = (s.chara[id] && s.chara[other] == s.chara[id]) ||
                           (is_bound && guest::rd<uint16_t>(mu + other * kSlotSize) == handle);
         const uint8_t state = same ? state_of(recs, other) : 0;
-        if (state >= kOffered && state <= kFulfilled) return true;
+        if (state >= kOffered && state <= kFulfilled) return other;
     }
     const uint64_t comp = component(c, slot);
-    return comp && general_busy(guest::rd<uint32_t>(comp + kCompChara));
+    return comp && general_busy(guest::rd<uint32_t>(comp + kCompChara)) ? kGeneral : 0;
 }
 
 bool shared_here() { return (session_bits() & layout::kSessionOnline) && link::in_session(); }
@@ -510,13 +521,36 @@ void apply(::Ctx* c, uint64_t recs) {
         const uint8_t here = state_of(recs, id);
         const uint8_t to = target(id, waiting, here);
         const bool take = here < kTaken && to == kTaken;   // only a take-on waits; a request held here is never held back
-        if (take && chara_busy(c, recs, mu, id)) {   // kept: taken on once the creature's other request is done here
+        uint32_t other = take ? busy_with(c, recs, mu, id) : 0;
+        if (other && other != kGeneral && state_of(recs, other) == kOffered && waiting.busy_at != 0 &&
+            qpc::seconds() - waiting.busy_at >= kOfferHold) {
+            // Only offered here (2: never taken on): a lingering offer would hold the teammate's request for the session. Passed over;
+            // the take-on writes the creature's component itself.
+            NXLOG_W(kTag, "Co-op requests: request %u from node %u waited %.0f s on request %u, only offered here (state 2): taken on "
+                    "over it", id, waiting.origin, qpc::seconds() - waiting.busy_at, other);
+            other = 0;
+        }
+        if (other) {   // kept: taken on once the other is done here
+            const double now = qpc::seconds();
             if (!waiting.logged)
                 NXLOG_I(kTag, "Co-op requests: request %u at state %u on node %u waits, its creature has another one here", id,
                         waiting.there, waiting.origin);
             waiting.logged = true;
+            if (waiting.busy_at == 0) waiting.busy_at = now;
+            if (!waiting.long_told && now - waiting.busy_at >= kBusyLog) {
+                waiting.long_told = true;
+                if (other == kGeneral)
+                    NXLOG_W(kTag, "Co-op requests: request %u from node %u still waits after %.0f s: its creature has a general request "
+                            "here (kept)", id, waiting.origin, now - waiting.busy_at);
+                else
+                    NXLOG_W(kTag, "Co-op requests: request %u from node %u still waits after %.0f s: its creature holds request %u at "
+                            "state %u here (kept)", id, waiting.origin, now - waiting.busy_at, other, state_of(recs, other));
+            }
             continue;
         }
+        if (to == here && waiting.there != here && !needs_event_bit(recs, id, waiting.there, here, to, take))
+            refuse::say(kStateKept, waiting.origin, "request %u: node %u's state %u is not applied here (here %u, held for the rules: another member's 5 on a member, or an event below 4)",
+                        id, waiting.origin, waiting.there, here);
         const Pending p = waiting;
         waiting = Pending{};
         const bool event_bit = needs_event_bit(recs, id, p.there, here, to, take);
@@ -560,9 +594,16 @@ void run_worlds(::Ctx* c) {
     if (!s.worlds || role() != CoopRole::Host) return;
     const uint64_t mu = manager();
     if (!mu) return;
+    const double now = qpc::seconds();
     for (uint32_t id = 1; id <= kIdMax && s.worlds; ++id) {
         World& w = s.world[id];
-        if (!w.waits || !component(c, mu + id * kSlotSize)) continue;
+        if (!w.waits) continue;
+        if (now - (w.told ? w.told : w.since) >= kWorldLog) {
+            w.told = now;
+            NXLOG_W(kTag, "Co-op requests: request %u's world part for node %u still waits for its creature after %.0f s (kept until "
+                    "the session ends)", id, w.origin, now - w.since);
+        }
+        if (!component(c, mu + id * kSlotSize)) continue;
         const char* how = nullptr;
         {
             const actor::Scope as(actor::Cause{w.origin, actor::Why::Outcome, id, 0});   // what its pieces queue is that member's
@@ -594,6 +635,7 @@ int on_general_goal(::Ctx* c) {
     // w21 bit 0: the game's own replay of a step (the talks pass 0). Replays only run online; offline nothing changes.
     if (!(c->x[21] & 1)) {
         // The talker's own step: w20 bit 0, its reward is given here next (0x621c94), to this player alone. Shared in a session.
+        if ((c->x[20] & 1) && link::in_session()) linkhealth::note(linkhealth::Note::GeneralStep);
         if (!(c->x[20] & 1) || !link::in_session() || !guest::ok(c->x[26] + kGoalChara, 4)) return 0;
         const uint64_t entry = general_entry(guest::rd<uint32_t>(c->x[26] + kGoalChara));
         if (!entry) return 0;
@@ -603,6 +645,7 @@ int on_general_goal(::Ctx* c) {
     }
     if (!(session_bits() & layout::kSessionOnline) || !c->x[0]) return 0;
     c->x[0] = 0;
+    linkhealth::note(linkhealth::Note::GeneralReplay);
     NXLOG_I(kTag, "Co-op requests: a general request's hand-in replayed here; its town goal counted on the process of the player who "
             "handed it in, skipped here");
     return 0;
@@ -702,6 +745,7 @@ bool whole_due() { return st().send_all; }
 
 void reset() { st() = State{}; }
 
+uint64_t request_manager() { return manager(); }
 uint64_t request_slot(uint32_t id) {
     const uint64_t mu = manager();
     return mu && id >= 1 && id <= kIdMax ? mu + id * kSlotSize : 0;
@@ -720,7 +764,7 @@ void await_creature(uint32_t id, uint8_t origin) {
     if (id < 1 || id > kIdMax || role() != CoopRole::Host) return;
     World& w = s.world[id];
     if (!w.waits) ++s.worlds;
-    w = World{true, origin, qpc::seconds()};
+    w = World{true, origin, qpc::seconds(), 0};
     NXLOG_I(kTag, "Co-op requests: request %u's world part for node %u waits for its creature to be bound and loaded here (%u wait)",
             id, origin, s.worlds);
 }

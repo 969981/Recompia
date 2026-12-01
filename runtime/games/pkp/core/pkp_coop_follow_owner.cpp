@@ -32,7 +32,7 @@ namespace nxrt::games::pkp::coop::follow::owner {
 namespace {
 
 constexpr uint64_t kContentOf = 0x11a920;   // (quest id) -> u16 the quest row's content id (+0x58), 0 out of range
-constexpr uint32_t kQuestMax = 1000;
+constexpr uint32_t kQuestMax = layout::kQuestWordCount;
 constexpr uint16_t kContentMax = 1201;      // the content ids 0x132758 maps to a file (1..1201)
 constexpr size_t kSavedMost = 64;           // owners kept between sessions (the record holds 16 at most at a time)
 

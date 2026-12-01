@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Game layer, seamless co-op (pkp_coop.cpp; [pkp] coop, coop_role, coop_group, coop_member, coop_members): a launch the launcher starts as one
+// Game layer, seamless co-op (pkp_coop.cpp; [pkp] coop, coop_role, coop_group, coop_member): a launch the launcher starts as one
 // member of a co-op group. The players share one story and one save; the process that opened the session (the authority) holds the save
 // files, runs the world effects, grants the talk locks and relays the story state.
 //
 // The switch is set by the launcher in the environment of one launch (NXRT_PKP_COOP=1, NXRT_PKP_COOP_ROLE=host|visit,
-// NXRT_PKP_COOP_GROUP=<id>, NXRT_PKP_COOP_MEMBER=<32 hex digits>, NXRT_PKP_COOP_MEMBERS=<n>); it has no row in the game's Settings, since it cannot change while the
+// NXRT_PKP_COOP_GROUP=<id>, NXRT_PKP_COOP_MEMBER=<32 hex digits>); it has no row in the game's Settings, since it cannot change while the
 // game runs. Without it the module registers no hook at all: every other launch keeps exactly the game's code paths.
 #pragma once
 #include <cstdint>
@@ -21,7 +21,6 @@ struct CoopLaunch {
     CoopRole role = CoopRole::Host;
     std::string group;
     std::string member;   // 32 hex digits, lowercase
-    int members = 0;      // how many members the group has (coop_members); 0 or 1: the session does not wait for anyone
 };
 
 // The co-op rules this build plays a session by, as an entry of the session's mods fingerprint (services ldnapi::set_coop_mods,
@@ -106,8 +105,18 @@ struct CoopLaunch {
 // send follow asks without the content and release escorts the authority still holds. 30, 31: other slices.
 // 33: event setup and talk ends answer from our talk and scene claims, not the game's character ownership (wire version 23); a
 // build without it would leave members' characters owned by the host and drop their talk outcomes. 30-32: other slices.
+// 34: a member is told when the authority refuses its build, and each process sends its Link Play health report (wire version 24).
+// 35: a member's friendship gains and talk records go through the intents queue and every ask has an end (wire version 25). 34: the health report.
+// 36: members join and leave at any time: no launch-roster gate, a member's drop holds no one, each join is one logged sequence (wire version 26). 35: intents.
+// 37: a record the authority runs for a member warps that member, and a kit is placed at its buyer (wire version 27). 36: drop-in.
+// 38: the role answers are one table generated from the role census (a member answers several "am I the host" checks
+// differently), and the host's area move by index is never held for a vote. 37: member warps.
+// 39: a member's notices are one generic kind the authority replays through the game's own poster (wire version 28). 38: role table.
+// 40: members run their own story records under a claim the authority grants, and scene routing is gone (wire version 29). 39: generic notice.
+// 43: a member keeps its own waiting tip and its records' hint-group bits, which reach the authority (StoryRecordBits, wire version 32);
+// a build without it would write the authority's tip id and hint bits back over a member's own. 42: a member's story talk.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 33";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 43";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

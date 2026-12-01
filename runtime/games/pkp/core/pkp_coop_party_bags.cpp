@@ -14,6 +14,8 @@
 //   no other bag, and a count row answers with its own bag alone.
 // A player's count of an item here is the sum over the whole record, the same sum the game makes over that player's bag.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_items.h"
 
 #include <cstddef>
@@ -30,7 +32,9 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr double kSendEvery = 2.0;
-constexpr size_t kPlayers = 8;     // more rows than a session has players
+constexpr size_t kPlayers = link::kNodes;   // a row per node of the session's range
+constexpr refuse::Reason kCut{"party_bags.cut", journal::Area::Item, 60.0};
+constexpr uint64_t kCategoryOf = 0x616630;   // (item id, category) -> bit 0: the item is of the category (item row +0x29 == category)
 constexpr size_t kKinds = 130;     // a bag's slots: at most this many item ids
 
 struct Bag {
@@ -92,6 +96,7 @@ void send(State& s) {
 void follow_records(State& s) {
     bags::View views[kPlayers];
     const size_t n = bags::records(views, kPlayers);
+    if (n >= kPlayers) refuse::say(kCut, -1, "the bag table holds %zu rows: records of players beyond them are not in it", kPlayers);
     for (size_t i = 0; i < s.bags.size();) {   // a player with no record or no longer present
         bool keep = false;
         for (size_t v = 0; v < n; ++v)
@@ -135,6 +140,21 @@ uint32_t teammates_most(uint32_t id, uint8_t* node) {
     return most;
 }
 
+uint32_t teammates_most_of_category(::Ctx* c, uint32_t category, uint8_t* node) {
+    uint32_t most = 0;
+    for (const Bag& b : st().bags) {
+        if (b.node == link::self()) continue;
+        uint32_t sum = 0;
+        for (const auto& item : b.items)
+            if (guest::call(c, base() + kCategoryOf, item.first, category) & 1) sum += item.second;
+        if (sum > most) {
+            most = sum;
+            *node = b.node;
+        }
+    }
+    return most;
+}
+
 bool teammate_holds(uint32_t id, uint32_t exactly, uint8_t* node) {
     for (const Bag& b : st().bags) {
         if (b.node == link::self() || count_in(b, id) != exactly) continue;
@@ -149,17 +169,23 @@ void on_bags_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     State& s = st();
     std::vector<Bag> got;
     const uint8_t players = r.u8();
-    for (uint8_t p = 0; p < players && r.ok() && p < kPlayers; ++p) {
+    size_t cut_kinds = 0;
+    for (uint8_t p = 0; p < players && r.ok(); ++p) {
         Bag b;
         b.node = r.u8();
         const uint8_t kinds = r.u8();
-        for (uint8_t k = 0; k < kinds && r.ok() && k < kKinds; ++k) {
+        for (uint8_t k = 0; k < kinds && r.ok(); ++k) {   // read whole, so the rows after a long one stay in step
             const uint16_t id = r.u16(), count = r.u16();
-            b.items.emplace_back(id, count);
+            if (k < kKinds) b.items.emplace_back(id, count);
+            else ++cut_kinds;
         }
-        if (b.node != link::self()) got.push_back(std::move(b));
+        if (b.node == link::self() || !link::node_in_range(b.node, "a party bag row")) continue;
+        if (got.size() < kPlayers) got.push_back(std::move(b));
     }
     if (!r.ok()) return;
+    if (players > kPlayers || cut_kinds)   // census B-R21: said, not silent
+        NXLOG_W(kTag, "Co-op party: a bag table of %u rows (%zu kept, at most %zu) with %zu item kinds past %zu per bag cut", players,
+                got.size(), kPlayers, cut_kinds, kKinds);
     s.bags = std::move(got);
     if (!s.logged) {
         s.logged = true;
@@ -169,7 +195,7 @@ void on_bags_message(::Ctx*, int, uint8_t, wire::Reader& r) {
 
 void on_member_change(int node, bool joined) {
     State& s = st();
-    if (!link::is_authority() || node < 0 || node >= 32) return;
+    if (!link::is_authority() || !link::node_in_range(node, "the party bags' member set")) return;
     s.present = joined ? s.present | (1u << node) : s.present & ~(1u << node);
     s.dirty = true;   // a newcomer needs the table; a player who left is taken out of everyone's
 }

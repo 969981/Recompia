@@ -52,6 +52,7 @@
 // pull, through the authority.
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_schema.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -117,6 +118,43 @@ constexpr List kLists[] = {
      "look", "looks", S::CoopSharedLook, S::CoopLooksOne, S::CoopLooksMany},
 };
 constexpr size_t kListCount = sizeof kLists / sizeof kLists[0];
+// The first four lists (moves, emotes, areas, buildings) are rows of the generated table (pkp_coop_schema.h); the gates, hairstyles
+// and looks are not, so they are not checked. Each list's id ranges (the ids first..last, less the skipped ones) must be rows with the
+// list's stride and bit, and every row of the table in the unlock domains (6, and 15 for the areas) must lie in one of those ranges:
+// a new history array added to the table without a list here stops the build (census C-119).
+constexpr size_t kTableLists = 4;
+struct IdRange {
+    uint64_t own;
+    uint32_t count;
+};
+constexpr size_t ranges_of(const List& l, IdRange (&out)[2]) {
+    size_t n = 0;
+    const bool skips = l.skip_first <= l.skip_last;
+    const uint32_t end = skips ? l.skip_first : l.last + 1u;   // the first range: first .. end - 1
+    if (end > l.first) out[n++] = IdRange{l.field + uint64_t{l.first} * l.stride, static_cast<uint32_t>(end - l.first)};
+    if (skips && l.skip_last < l.last) out[n++] = IdRange{l.field + uint64_t{l.skip_last + 1u} * l.stride, static_cast<uint32_t>(l.last - l.skip_last)};
+    return n;
+}
+constexpr bool schema_ok() {
+    for (size_t i = 0; i < kTableLists; ++i) {
+        IdRange r[2] = {};
+        const size_t n = ranges_of(kLists[i], r);
+        for (size_t k = 0; k < n; ++k)
+            if (!schema::has_run(r[k].own, r[k].count, kLists[i].stride, kLists[i].bit)) return false;
+    }
+    for (const schema::Row& row : schema::kRows) {
+        if (row.domain != 6 && row.domain != 15) continue;
+        bool listed = false;
+        for (size_t i = 0; i < kTableLists; ++i) {
+            IdRange r[2] = {};
+            const size_t n = ranges_of(kLists[i], r);
+            for (size_t k = 0; k < n; ++k) listed = listed || (row.own == r[k].own && row.count == r[k].count);
+        }
+        if (!listed) return false;
+    }
+    return true;
+}
+static_assert(schema_ok(), "an unlock list is not the generated table's (pkp_coop_schema.inc), or a table row of the unlock domains has no list");
 constexpr const List& kGateList = kLists[4];
 static_assert(kGateList.set == Set::AreaGate);
 constexpr const List& kBuildingList = kLists[3];

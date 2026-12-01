@@ -38,7 +38,9 @@
 //   again every kAgain while the record does not show it, let go when the hold ends (the authority's story wrote the bit since). A
 //   clear (value 2) is asked as a set is: the talk is the member's, and no other writer of the group would make it.
 // Before the record's bits first arrive (the frames between a member's world load and the first GroupState) a member's writers
-// write its own save's bits as the game does; the arrival then replaces them, and nothing written in that window is asked.
+// write its own save's bits as the game does; the arrival then replaces them. A talk's write (0x12c35c) in that window is noted, and
+// once the record is here each one the record does not show is held and asked as a later one is (census A-015: it was lost). The
+// story's writes in that window are not asked (the authority's story makes them for the group).
 // After the record wrote a member's bits (Field::applied), this part makes at its next tick what the writers make beside the byte:
 // the map refresh when id 0x95 or 0x96 changed (at an area entry too), and, for a live write, a line in the message log for the ids
 // that turned on and were not this member's own held write ("<the authority's player> unlocked ..."; the authority's story or another
@@ -99,6 +101,8 @@ struct State {
     std::bitset<kIdMax + 1> waiting;   // ids asked of the authority that the record does not show yet
     uint8_t asked[kIdMax + 1] = {};    // per id: the value asked (kSet / kClear)
     double asked_at = -1e9;
+    std::bitset<kIdMax + 1> early;     // ids this member's talk wrote before the record's bits first arrived: asked once they are here
+    uint8_t early_value[kIdMax + 1] = {};
     std::bitset<kIdMax + 1> stepped;   // ids this member's own line step wrote, held while its line is asked
     uint8_t step_value[kIdMax + 1] = {};
     double stepped_at[kIdMax + 1] = {};
@@ -196,7 +200,7 @@ void step_hold(uint32_t id, uint8_t v, const char* by) {
 }  // namespace
 
 int on_script(::Ctx* c) {
-    if (!quests::member_rules() || !group::have(kField)) return 0;   // the authority, a game outside a session, no record yet
+    if (!quests::member_rules()) return 0;   // the authority, a game outside a session
     const uint64_t words = c->x[0];
     if (!guest::ok(words, kScriptValue + 4)) return 0;
     const uint32_t id = guest::rd<uint32_t>(words + kScriptId) & 0xff;
@@ -204,6 +208,13 @@ int on_script(::Ctx* c) {
     if (!valid(id) || (value != kSet && value != kClear)) return 0;   // the command's own guards: it writes nothing
     State& s = st();
     const uint8_t v = static_cast<uint8_t>(value);
+    if (!group::have(kField)) {   // no record yet: asked once it is here
+        s.early.set(id);
+        s.early_value[id] = v;
+        NXLOG_I(kTag, "Co-op abilities: ability %u %s by this player's talk before the group's record arrived; asked once it is here", id,
+                v == kSet ? "set" : "cleared");
+        return 0;
+    }
     hold(id, v);
     if (record_shows(id, v) || (s.waiting.test(id) && s.asked[id] == v)) return 0;
     s.waiting.set(id);
@@ -314,6 +325,26 @@ void tick(::Ctx* c) {
     State& s = st();
     check_map_compare();
     s.baseline = !group::have(kField);   // after the group record's tick: a write in the frame the bits arrive is still the join's
+    if (!quests::member_rules()) s.early.reset();
+    if (!s.baseline && s.early.any()) {   // the talk's writes made before the record: each one asked now, as a later one is
+        for (uint32_t id = 1; id <= kIdMax; ++id) {
+            if (!s.early.test(id)) continue;
+            const uint8_t v = s.early_value[id];
+            journal::Rec r(journal::Area::Sync, "ability ask");
+            r.in("id=%u %s by this player's talk before the group's record arrived", id, v == kSet ? "set" : "cleared");
+            if (record_shows(id, v)) {
+                r.out("the group's record shows it already").ok(true);
+                continue;
+            }
+            hold(id, v);
+            s.waiting.set(id);
+            s.asked[id] = v;
+            s.asked_at = qpc::seconds();
+            ask(id, v);
+            r.out("held over the group's record, asked of the authority").note("its end: an \"ability shown\" line");
+        }
+        s.early.reset();
+    }
     if (s.refresh) {
         s.refresh = false;
         refresh_map(c);

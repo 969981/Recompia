@@ -30,7 +30,7 @@ constexpr const char* kTag = "pkp";
 
 constexpr uint64_t kHints = 0x6d85a4;      // R + this + creature * kStride: the hint bitmap
 constexpr uint64_t kStride = 0x81;
-constexpr uint32_t kCreatureMax = 0x3ff;
+constexpr uint32_t kCreatureMax = layout::kCreatureMax;
 constexpr size_t kBytes = 0x40;            // 512 habitat bits; habitats 1..499 are real
 constexpr size_t kChunk = 12;              // creatures in one message
 constexpr double kAllEvery = 30.0;

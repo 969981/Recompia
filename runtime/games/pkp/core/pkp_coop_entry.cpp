@@ -30,6 +30,8 @@
 // A window never stays open for good: it closes with a warning after kWindowMax seconds, and a join window once the area has been
 // settled for kJoinSettled seconds (the channel joined after the entry). Every close runs the same tail; only reset() and leaving
 // the session drop what was kept. A member that leaves takes its pending answer with it.
+// A joining member's first pull (or its wait for the authority's window), the whole send it causes and its EntryDone are steps of
+// its join (pkp_coop_join.h); it is placed when its pull's stage is the authority's when EntryDone goes.
 // The contents re-arm (RE-Q2d-Q4-Q11.md fix design 1, pkp_coop_story.cpp entry_rearm): the stage start 0xb2920 armed this area's
 // contents (0x11a2c0) from the quest states it loaded, before 0xb4240. Whatever the entry applies on top (the held messages now, the
 // group record later) can move a quest into or out of state 3 after that arm. So the quest states are marked when this hook starts
@@ -39,6 +41,7 @@
 // pump steps them later through the game's own step, which arms itself, and a member's steps run outside the hook and arm nothing),
 // so the re-arm runs only if a later writer takes quest states at the entry.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_refuse.h"
@@ -60,8 +63,8 @@ namespace {
 
 constexpr double kWindowMax = 120.0;   // a window open this long closes: one aborted trip must not mute the session for good
 constexpr double kJoinSettled = 2.0;   // a join window closes once the area has been settled this long (the entry came first)
-constexpr double kPullAgain = 10.0;    // a member's pull with no EntryDone this long is sent again (same epoch)
-constexpr uint8_t kPullLooks = 15;     // ... and given up after this many looks (150 s: above kWindowMax + kAnswerMax)
+constexpr double kPullAgain = 5.0;     // a member's pull with no EntryDone this long is sent again (same epoch)
+constexpr uint8_t kPullLooks = 30;     // ... and given up after this many looks (150 s: above kWindowMax + kAnswerMax)
 constexpr uint32_t kPullWarn = 6;      // asks without an answer before the warning line
 constexpr double kAnswerMax = 20.0;    // the authority answers after this long outside its window even with parts still due (the
                                        // slowest: shop rows wait for a settled area, then a pass of about a second)
@@ -73,11 +76,13 @@ enum class Why : uint8_t { None = 0, Trip = 1, Joined = 2 };
 struct Deferred {
     int node;
     uint32_t epoch;
+    uint8_t stage;   // the member's stage at its entry
 };
 // A pull whose parts were asked for their whole state: EntryDone goes out once all of it has.
 struct Answer {
     int node;
     uint32_t epoch;
+    uint8_t stage;   // the member's stage its pull came from (a joiner is placed when it is the group's at EntryDone)
     int parts;
     double waited;   // seconds outside the authority's window since the parts were asked
     bool sent_seen;  // the parts had all sent at the last tick: EntryDone goes now, after the drain forwarded what they shared
@@ -133,15 +138,18 @@ bool member_here() { return link::in_session() && !link::is_authority(); }
 
 // The authority: the parts are asked for node's whole state; EntryDone follows from tick(). The re-pull of a pull under way (the
 // same epoch) asks nothing again (returns false); a newer entry's pull asks again and takes over the answer.
-bool answer(int node, uint32_t epoch) {
+bool answer(int node, uint32_t epoch, uint8_t stage) {
     State& s = st();
-    for (Answer& a : s.answering)
-        if (a.node == node) {
-            if (a.epoch == epoch) return false;
-            a = Answer{node, epoch, parts::full_send(node), 0, false};
-            return true;
+    Answer* a = nullptr;
+    for (Answer& have : s.answering)
+        if (have.node == node) {
+            if (have.epoch == epoch) return false;
+            a = &have;
         }
-    s.answering.push_back(Answer{node, epoch, parts::full_send(node), 0, false});
+    const Answer next{node, epoch, stage, parts::full_send(node), 0, false};
+    if (a) *a = next;
+    else s.answering.push_back(next);
+    join::report(node, join::Step::FullSend, join::Mark::Ok, "%d parts asked for their whole state (epoch %u)", next.parts, epoch);
     return true;
 }
 
@@ -188,6 +196,15 @@ void finish_answers(double dt) {
         else if (due.empty()) r.out("answered after %.1f s, %d parts", a.waited, sent);
         else r.out("answered after %.0f s, %d of %d parts sent", a.waited, sent, a.parts).note("still due: %s", due.c_str()).warn();
         if (ok) fields::on_entry_done();   // the field audit's round follows the whole state
+        if (!ok) join::report(a.node, join::Step::Done, join::Mark::Failed, "EntryDone could not be sent (epoch %u)", a.epoch);
+        else if (due.empty()) join::report(a.node, join::Step::Done, join::Mark::Ok, "EntryDone after %.1f s, %d parts", a.waited, sent);
+        else
+            join::report(a.node, join::Step::Done, join::Mark::Failed, "EntryDone after %.0f s with %d of %d parts sent; still due: %s",
+                         a.waited, sent, a.parts, due.c_str());
+        if (const uint8_t here = stage_of(game_state()); ok && a.stage == here)
+            join::report(a.node, join::Step::Placed, join::Mark::Ok, "at the group's area (stage %u)", here);
+        else if (ok)
+            join::report(a.node, join::Step::Placed, join::Mark::Failed, "its pull came from stage %u, the group is at stage %u", a.stage, here);
         s.answering.erase(s.answering.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }
@@ -234,7 +251,10 @@ void after_close(::Ctx* c) {
     } else if (link::is_authority()) {
         std::vector<Deferred> due = std::move(s.deferred);
         s.deferred.clear();
-        for (const Deferred& d : due) log_pull(d.node, d.epoch, 0, true, answer(d.node, d.epoch));
+        for (const Deferred& d : due) {
+            join::report(d.node, join::Step::Pull, join::Mark::Ok, "epoch %u from stage %u, answered at the group's own entry", d.epoch, d.stage);
+            log_pull(d.node, d.epoch, d.stage, true, answer(d.node, d.epoch, d.stage));
+        }
     }
 }
 
@@ -371,16 +391,19 @@ void on_pull_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     if (!r.ok() || !link::is_authority()) return;
     State& s = st();
     if (!s.open) {
-        log_pull(from, epoch, stage, false, answer(from, epoch));
+        join::report(from, join::Step::Pull, join::Mark::Ok, "epoch %u from stage %u", epoch, stage);
+        log_pull(from, epoch, stage, false, answer(from, epoch, stage));
         return;
     }
+    join::report(from, join::Step::Pull, join::Mark::Wait, "the group is in an area move (the authority's trip window): answered at its entry");
     bool replaced = false;
     for (Deferred& d : s.deferred)
         if (d.node == from) {
             d.epoch = epoch;
+            d.stage = stage;
             replaced = true;
         }
-    if (!replaced) s.deferred.push_back(Deferred{from, epoch});
+    if (!replaced) s.deferred.push_back(Deferred{from, epoch, stage});
     journal::Rec(journal::Area::Sync, "entry pull")
         .in("from n%d epoch=%u stage=%u", from, epoch, stage)
         .out("deferred: this process is in a trip");
