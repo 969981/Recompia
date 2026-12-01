@@ -651,10 +651,17 @@ void take_press(::Ctx* c, State& s, uint64_t gm) {
     }
     s.script = Script{true, stage, qpc::seconds(), qpc::seconds()};
     if (s.leave.on || s.departing) {
-        // The group is already on its way (a vote passed): a second vote would be a second departure.
-        NXLOG_I(kTag, "Co-op travel: a script poll for stage %u while the group departs for stage %u (vote %u)", stage,
-                s.leave.on ? s.leave.stage : s.departing_stage, s.leave.on ? s.leave.id : s.departing_id);
-        answer_script(c, s, false, "the group is already departing");
+        // The group is already on its way (a vote passed). A poll for the same stage is that departure's own step: a gate's passage
+        // ends in its exit event (3742 for gate index 9), whose script asks StartPoll for the gate's stage and files the move only on
+        // a yes. Answering it no left the host's gate walk with no move (0.21.0 report, 2026-12-01: "the second part of the gate does
+        // nothing"; the member's gate goes by stage and has no such step). A poll for another stage would be a second departure.
+        const uint8_t going = s.leave.on ? s.leave.stage : s.departing_stage;
+        const uint32_t id = s.leave.on ? s.leave.id : s.departing_id;
+        const bool same = stage == going || stage == s.walk_stage;
+        NXLOG_I(kTag, "Co-op travel: a script poll for stage %u while the group departs for stage %u (vote %u, gate walk stage %u, %.1f s "
+                      "after the pass): %s", stage, going, id, s.walk_stage, qpc::seconds() - s.passed_at,
+                same ? "the departure's own step, answered yes" : "another stage, answered no");
+        answer_script(c, s, same, same ? "the group's vote for this stage passed" : "the group is already departing for another stage");
         return;
     }
     NXLOG_I(kTag, "Co-op travel: a script poll (StartPoll, kind 1) for stage %u from stage %u is held for the group's vote; the game "
