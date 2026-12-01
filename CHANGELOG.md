@@ -26,6 +26,7 @@
 - Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
 - Fixed the cave creature staying stuck in its cave on co-op worlds where an earlier version lost the story scene before it: the scene now plays again when you next enter the area
 - Fixed a co-op player's quests staying out of step with the host's for good (ahead of the host, or behind a step the host later took back): after about a minute and a half the host's story is taken
+- Fixed a co-op player who opened Save and Quit but did not leave (or a host whose Save and Quit did not go through) being taken as having left on purpose when they lost their connection later: the group now waits for them again
 ### Changed
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 

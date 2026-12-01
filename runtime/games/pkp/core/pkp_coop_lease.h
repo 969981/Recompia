@@ -43,6 +43,10 @@ enum class KindId : uint8_t {
     Vote = 2,   // the group's area vote (pkp_coop_vote.cpp): key = the vote's id, owner = the presser's node
     Route = 3,  // a scene routed to a member (pkp_coop_scenes_route.cpp): key = the scene, owner = that member, beaten while it asks
     Owed = 4,   // a routed scene handed back while the authority was elsewhere: key = the scene, owner = the authority (local)
+    // a filed Save and Quit (pkp_coop_drop.cpp): leaving on the authority, key = the member's node, beaten by it while its leave is
+    // filed; closing on a member (local), key 0, owner = the authority, ended by DropRevoke or the session's end
+    DropLeaving = 20,
+    DropClosing = 21,
     // The reconcile's bounded asks (local, never beaten; ids 40.. kept apart from the other slices' kinds):
     DigestAsk = 40,   // a member asks the authority for a differing domain's entries (pkp_coop_digest.cpp): key = the domain id
     CatchUp = 41,     // the authority's catch-up chases a quest behind a member's state (pkp_coop_story_catchup.cpp): key = the quest id

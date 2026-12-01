@@ -14,6 +14,12 @@
 //     from its state 0x10): it says so first (DropClosing), so no member takes the close for the host's drop, and the authority
 //     waits for no one that leaves after it;
 //   - the authority decides: a member that said it and left without announcing it dropped.
+//   A filed leave or close whose trip never starts (refused, kFiledMax) is taken back, so a later real drop is waited for again
+//   (census A-180 / A-181). Each is a claim (pkp_coop_lease.h): the member's `drop.leaving` lives on the authority and is beaten by
+//   the member while its leave is filed (its beats carry its trip window, so a slow trip home keeps it); a member that takes its
+//   leave back stops beating and the authority gives the claim up one ttl (kLeavingTtl) later. The host's `drop.closing` lives on each member,
+//   taken at DropClosing and ended by DropRevoke, which the host sends when it takes its close back; kClosingMax bounds it when the
+//   revoke is lost (a real close ends the session well within it).
 //
 // The wait (the players still connected stay in the world; nobody is sent home). The authority keeps each dropped member for kLimit
 // from the drop, on its own clock, and tells every member who is awaited and how many seconds are left (DropWait, every second and at
@@ -82,6 +88,7 @@
 // stays held and the countdown says it is joining. Its DropHere with an awaited key ends that wait: the bag and the catch-up are the
 // join's own (pkp_coop_bags.cpp, and the member's pull after its entry: pkp_coop_entry.cpp).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_strings.h"
@@ -113,6 +120,7 @@ constexpr double kNoticeSeconds = 2.5, kNoticeEvery = 1.0;
 constexpr double kLogEvery = 30.0;      // the countdown in the log
 constexpr double kArrivalMax = 60.0;    // a node that joined during a wait runs the world this long at most until it is in
 constexpr double kFiledMax = 3.0;       // a leave or close filed whose trip has not started by then was refused
+constexpr double kClosingMax = 60.0;    // a member: the host's close with no revoke and no session end this long is taken back
 constexpr double kRejoin = 90.0;        // a member that lost its session has this long at most to be back in one before its game closes
 constexpr unsigned kNoHost = 2;         // ... and closes at once after this many searches in a row that found no session
 constexpr double kCloseSettle = 3.0;    // a member's game closes once nothing was in flight for this long
@@ -128,6 +136,7 @@ std::string say(Str key, const std::string& a = {}, const std::string& b = {}) {
 struct Node {
     bool known = false;     // it said DropHere this session
     bool leaving = false;   // it announced its own leave
+    bool take_back = false; // its leave claim was given up: leaving clears at the next tick (a leave in the same drain reads it first)
     bool ready = false;     // its player is in the world
     uint8_t key[kMemberKeyBytes] = {};
 };
@@ -184,6 +193,25 @@ State& st() {
     static State s;
     return s;
 }
+
+// The claims of a filed leave and a filed close (the header's paragraph): their give-up takes the leave or close back.
+// The leave is taken back at the next tick, not here: the lease registry's member hook runs before this part's (pkp_coop_parts.cpp),
+// so a real leave gives the claim up ("owner left") before on_member reads the flag; on_member resets the node, so nothing is due.
+void leaving_given_up(uint64_t, int owner, const char* why) {
+    if (owner < 0 || owner >= kNodes || !st().nodes[owner].leaving) return;
+    st().nodes[owner].take_back = true;
+    NXLOG_I(kTag, "Co-op drop: node %d's leave claim given up (%s); its leave is taken back unless it left", owner, why);
+}
+void closing_given_up(uint64_t, int, const char* why) {
+    if (!st().closing) return;
+    st().closing = false;
+    NXLOG_W(kTag, "Co-op drop: the host's filed close is taken back (%s): the session's end from now on is a drop again", why);
+}
+// ttl past the channel's own 6 s receive timeout plus a beat: a real leave's last beat is never later than its last packet, so the
+// channel's leave (on_member, which ends the claim) must come before the beats count as missing.
+constexpr double kLeavingTtl = 14.0;
+constexpr lease::Kind kLeaving{lease::KindId::DropLeaving, "drop.leaving", kLeavingTtl, true, nullptr, &leaving_given_up, 0, true};
+constexpr lease::Kind kClosing{lease::KindId::DropClosing, "drop.closing", kClosingMax, false, nullptr, &closing_given_up, 1, true};
 
 std::string hex_key(const uint8_t* k) {
     static const char* d = "0123456789abcdef";
@@ -489,6 +517,7 @@ void on_member(int node, bool joined, bool self) {
                 s.closing ? " (the host closes the session)" : "");
     else
         start_wait(s, n, node, qpc::seconds());
+    if (const lease::Id id = lease::find(kLeaving, static_cast<uint64_t>(node))) lease::end(id, "the node left");
     n = Node{};
 }
 
@@ -542,13 +571,27 @@ void on_here_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
 void on_leaving_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     if (!r.ok() || from < 0 || from >= kNodes) return;
     st().nodes[from].leaving = true;
+    st().nodes[from].take_back = false;
+    lease::take(kLeaving, static_cast<uint64_t>(from), from);   // beaten by the member while its leave is filed
     NXLOG_I(kTag, "Co-op drop: node %d files its own leave", from);
 }
 
 void on_closing_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     if (!r.ok()) return;
     st().closing = true;
+    // Owned by this process (a local claim): the authority's own leave must not take the close back before this part reads it.
+    lease::take(kClosing, 0, link::self());
     NXLOG_I(kTag, "Co-op drop: the host closes the session for everyone (its Save and Quit): no drop");
+}
+
+void on_revoke_message(::Ctx*, int, uint8_t, wire::Reader& r) {
+    if (!r.ok()) return;
+    State& s = st();
+    const bool was = s.closing;
+    s.closing = false;
+    if (const lease::Id id = lease::find(kClosing, 0)) lease::end(id, "the host took its close back");
+    NXLOG_W(kTag, "Co-op drop: the host's Save and Quit never started its trip%s: the session's end from now on is a drop again",
+            was ? "" : " (no close was known here)");
 }
 
 void on_wait_message(::Ctx*, int, uint8_t, wire::Reader& r) {
@@ -643,16 +686,24 @@ void tick(::Ctx*, bool in_game) {
     const double now = qpc::seconds();
     if (s.in && link::in_session()) {
         if (!in_game) s.loaded = true;
-        if ((s.leaving || s.closing) && s.filed_at > 0.0) {
+        // filed_at is this process's own filing: a member's leave, the authority's close (a member's closing is the host's word).
+        const bool own_filed = s.member ? s.leaving : s.closing;
+        if (own_filed && s.filed_at > 0.0) {
             if (record_phase() < layout::kTripRecordReady) {
                 s.filed_ran = true;
             } else if (!s.filed_ran && now - s.filed_at > kFiledMax) {
-                NXLOG_W(kTag, "Co-op drop: the %s filed %.0f s ago never started its trip; a leave from now on is a drop again",
-                        s.leaving ? "leave" : "close", kFiledMax);
-                s.leaving = s.closing = false;
+                NXLOG_W(kTag, "Co-op drop: the %s filed %.0f s ago never started its trip; a leave from now on is a drop again (%s)",
+                        s.member ? "leave" : "close", kFiledMax,
+                        s.member ? "the authority's claim ends with this member's beats" : "the members are told");
+                if (s.member) s.leaving = false;
+                else {
+                    s.closing = false;
+                    link::to_members(wire::Type::DropRevoke, wire::Writer(link::self()).take());
+                }
                 s.filed_at = 0.0;
             }
         }
+        if (s.member && s.leaving) lease::beat_mine(kLeaving, static_cast<uint64_t>(link::self()));
         if (session::can_walk(in_game)) {
             if (s.walk_since < 0.0) s.walk_since = now;
         } else if (!s.paused) {
@@ -675,6 +726,14 @@ void tick(::Ctx*, bool in_game) {
                 s.awaited.clear();
             }
         } else {
+            for (int i = 0; i < kNodes; ++i) {
+                Node& n = s.nodes[i];
+                if (!n.take_back) continue;
+                n.take_back = false;
+                if (!n.leaving) continue;
+                n.leaving = false;
+                NXLOG_W(kTag, "Co-op drop: node %d's filed leave is taken back (no beat): its leave from now on is a drop again", i);
+            }
             authority_tick(s, now);
         }
     }

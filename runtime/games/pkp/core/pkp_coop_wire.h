@@ -107,6 +107,8 @@
 //               seconds left on the authority's clock, u8 name length m, m bytes the player's name (UTF-8)   (the authority, every
 //               second while anyone is awaited and at each change; count 0: no one is)
 //   DropClosing nothing more                                 (the authority's own Save and Quit closes the session for everyone)
+//   DropRevoke  nothing more                                 (the authority's Save and Quit filed with DropClosing never started its
+//               trip: its close is off, a later end of the session is a drop again)
 //   ---- the characters another member's scenes hold (pkp_coop_scenes.cpp) ----
 //   SceneHolds  +2 u8 count n (<= 16), then n times u32 a character's talk-lock key   (every process, shared: the characters its
 //               running events hold, at each change; n = 0: none)
@@ -276,6 +278,7 @@ enum class Type : uint32_t {
     DropLeaving = 53,
     DropWait = 54,
     DropClosing = 55,
+    DropRevoke = 99,
     // ---- the story talks (pkp_coop_skits.cpp): u8 the authority's stage, u16 count, then per character u16 data id, u16 scene,
     // u16 content, u8 timer on, u32 timer (f32 bits) ----
     StorySkits = 56,
