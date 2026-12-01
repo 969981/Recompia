@@ -291,17 +291,15 @@ pub fn apply_active(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The save folder name the active profile plays, when it is not the first profile: its own uid, never "the newest save".
+/// The save folder name the active profile plays, once there are profiles: its own uid's, or the runtime's built-in user's for a
+/// profile without one (the first profile of an install that never set [account] uid), as the runtime picks it (account_key_of).
+/// Never "the newest save": that was the first profile's rule, and once another profile had saved later, the first profile's
+/// backups, restore, import, save editor and creatures-at-home count used the other profile's folder.
 pub fn strict_save_key(dir: &Path) -> Option<String> {
     if !exists(dir) {
         return None;
     }
-    let s = load(dir);
-    let p = s.active_profile();
-    if p.id == DEFAULT_ID {
-        return None;
-    }
-    crate::saveimport::uid_key(&p.uid)
+    Some(crate::saveimport::account_key_of(&load(dir).active_profile().uid))
 }
 
 #[cfg(test)]
@@ -419,7 +417,7 @@ mod tests {
         assert_eq!(ini_of(&d, "net", "uid").as_deref().map(str::trim), Some(""));
         assert_eq!(ini_of(&d, "video", "width").as_deref(), Some("1920"));
         assert_eq!(ini_of(&d, "account", "nickname").as_deref(), Some("Player"));
-        assert_eq!(strict_save_key(&d), None);
+        assert_eq!(strict_save_key(&d), Some(crate::saveimport::account_key_of("")));
     }
 
     #[test]

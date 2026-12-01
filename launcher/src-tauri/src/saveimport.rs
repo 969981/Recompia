@@ -410,6 +410,32 @@ save_dir = second
     }
 
     #[test]
+    fn the_first_profile_keeps_its_own_save_when_another_profile_saved_later() {
+        let dir = std::env::temp_dir().join(format!("pkp-locate-prof-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let own = "0123456789abcdef0123456789abcdef";
+        fs::create_dir_all(dir.join("save").join("account")).unwrap();
+        fs::write(dir.join("pkp.ini"), format!("[fs]
+save_dir = save
+[account]
+uid = {own}
+nickname = Ash
+")).unwrap();
+        let first = account_key_of(own);
+        fs::write(dir.join("save").join("account").join(format!("{first}.meta")), meta_text(&first)).unwrap();
+        let jake = crate::profiles::add(&dir, "Jake").unwrap().profiles.into_iter().find(|p| p.name == "Jake").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let theirs = account_key_of(&jake.uid);
+        fs::write(dir.join("save").join("account").join(format!("{theirs}.meta")), meta_text(&theirs)).unwrap();
+        let (_, key) = locate(&dir);
+        crate::profiles::select(&dir, &jake.id).unwrap();
+        let (_, jake_key) = locate(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(key, first, "the first profile's backups, import and editor must use its own folder, not the newest one");
+        assert_eq!(jake_key, theirs);
+    }
+
+    #[test]
     fn an_account_meta_of_the_game_matches() {
         let attr = format!("{}{}{}01{}", app_hex(), "ab".repeat(16), "00".repeat(8), "00".repeat(31));
         assert!(meta_with(&attr));
