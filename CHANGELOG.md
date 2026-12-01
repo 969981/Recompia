@@ -29,6 +29,7 @@
 - Fixed a co-op player who opened Save and Quit but did not leave (or a host whose Save and Quit did not go through) being taken as having left on purpose when they lost their connection later: the group now waits for them again
 - Fixed the co-op black "Joining your group" or "Leaving the group" screen staying up for good when a join or leave ended in an unexpected way: it now lifts by itself after a minute and a half
 - Fixed a new co-op world holding the host forever when a group member never joined: the wait now shows the time left, ends after two minutes, and Plus stops it at once
+- Fixed objects in co-op (such as the lighthouse) staying "Someone else is using this right now" after a player who was using them dropped out and was not waited for any more
 ### Changed
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 
