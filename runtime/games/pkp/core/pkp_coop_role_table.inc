@@ -141,6 +141,15 @@ PKP_ROLE_ROW(0x477264, IsHost, 0x36001340u, "event setup", "the same branch test
 // on a member (pkp_coop_records.cpp record 7), then 0x168e4 / 0x23fb4c. w0 is read by the `tbz` alone.
 PKP_ROLE_ROW(0x29dcc8, IsHost, 0x36000420u, "talk", "a campaign creature can be talked to by a teammate when the host could")
 
+// ---- the talk event step's friendship gain (coop-member-talk-gain; RE: modding-docs coop-v2/robustness/RE-MEMBER-WRITES-1201.md 4) ----
+// 0x481e2c, after the slot-0x4f event map hit (0xa599e0, events 0x11b / 0x1dd..0x1ee): comp = 0x333f10(&subject); offline (0x207b0) or
+// GM+0x11 bit 0 or `bl IsHost` at 0x482214 then `tbnz w0, #0` here all go to 0x482228: 0x286de4(&subject) (the actor's u16 +0x39f2
+// below 0x400 or from 0x416), then 0x3a89fc(comp, tuning +0x658, 1). A non-host first needs 0x28538c(comp), record +0x178 (set on Cloud
+// Island for a creature acquainted without parents), so a member outside Cloud Island almost never gained. The host's arm is the offline
+// one, not online-host-only; w0 is read by the `tbnz` alone (0x48221c and 0x482228 overwrite x0). The member's gain then reaches the
+// entry hook 0x3a89fc (pkp_coop_friendship.cpp: a FriendGain intent off Cloud Island). On Cloud Island too: the host skips +0x178 there.
+PKP_ROLE_ROW(0x482218, IsHost, 0x37000080u, "friendship", "a teammate's talk event raises friendship with any creature, not only one acquainted without parents (record +0x178)")
+
 // ---- the shop's rows and items (a14-shop) ----
 // 0xe85d70(entry), a shop row's state (0 hidden, 1 / 2 shown), for a row whose #70 byte +0x23 bit 1 is clear, off Cloud Island:
 // `bl IsVisitor` at 0xe85e08, then `tbz w0, #0` sends the host to state 2 and a visitor to `mov w0, wzr` (hidden). Every row the

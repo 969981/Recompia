@@ -466,6 +466,8 @@ midhook 0x710013af80
 midhook 0x710013b294
 midhook 0x71001f0f84
 midhook 0x710029dcc8
+#   the talk event step 0x7100481e2c's friendship gain gate (`tbnz w0, #0` after IsHost at 0x7100482214): a member skips the +0x178 test
+midhook 0x7100482218
 midhook 0x71004a1b70
 midhook 0x71004c03e4
 midhook 0x7100630fcc
