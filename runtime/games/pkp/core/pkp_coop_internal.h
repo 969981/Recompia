@@ -1153,6 +1153,7 @@ void bags_reset();
 int on_fact(::Ctx* c, uint64_t site);
 int on_off(::Ctx* c, uint64_t site);
 int on_count(::Ctx* c, uint64_t site);
+int on_category(::Ctx* c, uint64_t site);   // a count-by-category row's midhook on the `bl`: the category is kept for on_count
 int on_pred(::Ctx* c, uint64_t site);
 int on_near(::Ctx* c, uint64_t site);
 // A leader row's midhook at a compare of a creature's leader with this player: in a session a leader that is any player of the

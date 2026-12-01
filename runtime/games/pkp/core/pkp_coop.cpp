@@ -177,6 +177,7 @@ enum class Site : uintptr_t {
                       // creature following): in a session it answers for every player
     PartyOff,         // a refusal listed there whose reason a session does not have: in a session it does not refuse
     PartyCount,       // a count of an item in this player's bag listed there: in a session any one player's bag counts
+    PartyCategory,    // the `bl` that counts the items of a category in this player's bag: the category is kept for the count row's hook
     PartyPred,        // a predicate about one creature and this player listed there (the game's own-creature test): a member gets
                       // the party's answer, except for the callers the row keeps
     PartyNear,        // the near predicate listed there (a creature near this player): for its contents callers, the authority
@@ -398,11 +399,13 @@ constexpr CoopSite kSites[] = {
 #define PKP_PARTY_OFF(ret, callee, answer, word, tag, what) {{ret, word, false}, Site::PartyOff},
 #define PKP_PARTY_COUNT(ret, callee, item_sp, n_reg, op_reg, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_COUNT_OF(ret, callee, item_sp, kind_reg, kinds, word, tag, what) {{ret, word, false}, Site::PartyCount},
+#define PKP_PARTY_COUNT_CAT(pre, ret, callee, n_reg, op_reg, word_pre, word_ret, tag, what)     {{pre, word_pre, false}, Site::PartyCategory}, {{ret, word_ret, false}, Site::PartyCount},
 #define PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what) {{site, word, false}, Site::PartyLeader},
 #define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, word, tag, what) {{ret, word, false}, Site::PartyWhere},
 #include "core/pkp_coop_party_table.inc"
 #undef PKP_PARTY_WHERE
 #undef PKP_PARTY_LEADER
+#undef PKP_PARTY_COUNT_CAT
 #undef PKP_PARTY_COUNT_OF
 #undef PKP_PARTY_COUNT
 #undef PKP_PARTY_OFF
@@ -640,6 +643,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PartyFact: return coop::party::on_fact(c, addr - st().base);
         case Site::PartyOff: return coop::party::on_off(c, addr - st().base);
         case Site::PartyCount: return coop::party::on_count(c, addr - st().base);
+        case Site::PartyCategory: return coop::party::on_category(c, addr - st().base);
         case Site::PartyPred: return coop::party::on_pred(c, addr - st().base);
         case Site::PartyNear: return coop::party::on_near(c, addr - st().base);
         case Site::PartyLeader: return coop::party::on_leader(c, addr - st().base);

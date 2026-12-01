@@ -152,6 +152,8 @@ struct Row {
     bool where = false;            // a where row: item_sp is the cell's stack offset, box the registers of min x, y, z, max x, y, z
     uint8_t box[6] = {};
     bool near = false;             // the near row
+    bool cat_pre = false;          // a count-by-category row's first hook: the midhook on the `bl` itself (x2 = the category)
+    bool cat = false;              // its second: the count row after the `bl` (the category the first one kept)
 };
 
 // The rows as the table lists them, then one sentinel past every address.
@@ -164,6 +166,9 @@ constexpr Row kListed[] = {
 #define PKP_PARTY_COUNT(ret, callee, item_sp, n_reg, op_reg, word, tag, what) {ret, Fact::None, callee, 0, tag, true, item_sp, n_reg, op_reg},
 #define PKP_PARTY_COUNT_OF(ret, callee, item_sp, kind_reg, kinds, word, tag, what) \
     {ret, Fact::None, callee, 0, tag, true, item_sp, 0, kAtLeast, kind_reg, kinds},
+#define PKP_PARTY_COUNT_CAT(pre, ret, callee, n_reg, op_reg, word_pre, word_ret, tag, what) \
+    {pre, Fact::None, callee, 0, tag, false, 0, 0, 0, kAnyKind, 0, false, false, {}, false, true, false}, \
+    {ret, Fact::None, callee, 0, tag, true, 0, n_reg, op_reg, kAnyKind, 0, false, false, {}, false, false, true},
 #define PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what) \
     {site, Fact::None, 0, 0, tag, false, 0, leader_reg, mine_reg, kAnyKind, 0, true},
 #define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, word, tag, what) \
@@ -171,6 +176,7 @@ constexpr Row kListed[] = {
 #include "core/pkp_coop_party_table.inc"
 #undef PKP_PARTY_WHERE
 #undef PKP_PARTY_LEADER
+#undef PKP_PARTY_COUNT_CAT
 #undef PKP_PARTY_COUNT_OF
 #undef PKP_PARTY_COUNT
 #undef PKP_PARTY_OFF
@@ -220,6 +226,7 @@ constexpr size_t kTriggersMost = 256;   // trigger lines a session writes at mos
 struct State {
     std::atomic<uint8_t> checked[kRowCount + 1] = {};   // off rows: kUnchecked / kGood / kBad, once per run
     std::atomic<bool> logged[kRowCount + 1] = {};       // this session's first changed answer written
+    std::atomic<uint32_t> category{0};                  // a count-by-category row: the category the `bl` was called with (0: none kept)
     std::atomic<uint8_t> satisfier[kRowCount + 1] = {}; // a count row: the node whose bag last gave the answer (wire::kNobody: none)
     bool was_open = false;                              // game thread (tick)
     std::mutex triggers_lock;                           // guards the two below
@@ -348,9 +355,10 @@ void clear_unknown() {
 
 bool check(const Row& r) {
     uint32_t before = 0;
-    if (guest::read(base() + r.site - 4, before) && is_bl_to(before, r.site - 4, r.callee)) return true;
+    const uint64_t at = r.cat_pre ? r.site : r.site - 4;   // a category row's first hook sits on the `bl`, the others after it
+    if (guest::read(base() + at, before) && is_bl_to(before, at, r.callee)) return true;
     NXLOG_W(kTag, "Co-op party: %s at main+0x%llx left off: main+0x%llx is %08x, not bl main+0x%llx", r.tag,
-            static_cast<unsigned long long>(r.site), static_cast<unsigned long long>(r.site - 4), before,
+            static_cast<unsigned long long>(r.site), static_cast<unsigned long long>(at), before,
             static_cast<unsigned long long>(r.callee));
     return false;
 }
@@ -511,10 +519,38 @@ int on_where(::Ctx* c, uint64_t site) {
     return 0;
 }
 
+// The count of items of a category (condition 0x7e5, at 0x6161e0's return): the largest sum any one player holds, as for an item.
+// Every record of the row asks "at least" (RE-Q5-Q6-Q26.md Q26); the other compares keep the game's own count.
+int count_category(::Ctx* c, const Row& r) {
+    State& s = st();
+    const uint32_t category = s.category.exchange(0, std::memory_order_relaxed);
+    if (!category) return 0;   // the first hook did not run for this call: the game's own count
+    const uint32_t own = static_cast<uint32_t>(c->x[0]);
+    const uint32_t n = static_cast<uint32_t>(c->x[r.n_reg]), op = static_cast<uint32_t>(c->x[r.op_reg]);
+    if (op != kMore && op != kLeast) return 0;
+    uint8_t node = wire::kNobody;
+    const uint32_t most = teammates_most_of_category(c, category, &node);
+    if (most <= own) return 0;
+    c->x[0] = most;
+    if (first_log(r))
+        NXLOG_I(kTag, "Co-op party: %s at main+0x%llx counts items of category %u in the party's bags (node %u holds %u, this player %u; "
+                "wanted %u, compare %u)", r.tag, static_cast<unsigned long long>(r.site), category, node, most, own, n, op);
+    return 0;
+}
+
+int on_category(::Ctx* c, uint64_t site) {
+    if (!link::in_session()) return 0;
+    const Row* r = find(site);
+    if (!r || !r->cat_pre || !good(*r) || c->x[1] != base() + 0x616630) return 0;   // x1 = the category callback
+    st().category.store(static_cast<uint32_t>(c->x[2]) & 0xffff, std::memory_order_relaxed);
+    return 0;
+}
+
 int on_count(::Ctx* c, uint64_t site) {
     if (!link::in_session()) return 0;
     const Row* r = find(site);
     if (!r || !r->count || !good(*r)) return 0;
+    if (r->cat) return count_category(c, *r);
     if (r->kind_reg != kAnyKind && !(r->kinds >> (c->x[r->kind_reg] & 0x3f) & 1)) return 0;
     uint32_t word = 0;
     if (!guest::read(c->x[31] + r->item_sp, word)) return 0;

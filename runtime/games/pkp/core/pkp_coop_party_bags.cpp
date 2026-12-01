@@ -34,6 +34,7 @@ constexpr const char* kTag = "pkp";
 constexpr double kSendEvery = 2.0;
 constexpr size_t kPlayers = link::kNodes;   // a row per node of the session's range
 constexpr refuse::Reason kCut{"party_bags.cut", journal::Area::Item, 60.0};
+constexpr uint64_t kCategoryOf = 0x616630;   // (item id, category) -> bit 0: the item is of the category (item row +0x29 == category)
 constexpr size_t kKinds = 130;     // a bag's slots: at most this many item ids
 
 struct Bag {
@@ -133,6 +134,21 @@ uint32_t teammates_most(uint32_t id, uint8_t* node) {
         const uint32_t have = count_in(b, id);
         if (have > most) {
             most = have;
+            *node = b.node;
+        }
+    }
+    return most;
+}
+
+uint32_t teammates_most_of_category(::Ctx* c, uint32_t category, uint8_t* node) {
+    uint32_t most = 0;
+    for (const Bag& b : st().bags) {
+        if (b.node == link::self()) continue;
+        uint32_t sum = 0;
+        for (const auto& item : b.items)
+            if (guest::call(c, base() + kCategoryOf, item.first, category) & 1) sum += item.second;
+        if (sum > most) {
+            most = sum;
             *node = b.node;
         }
     }
