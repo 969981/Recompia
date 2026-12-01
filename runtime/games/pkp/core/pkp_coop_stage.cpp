@@ -13,6 +13,12 @@
 //   On      the rows answer Cloud. The authority got there by copying its own fields into the Cloud set once its area was settled
 //           (nothing in the join snapshot carries these records: 0x570bfc / 0x571f40 / 0x572200 read no talk offset), a member by
 //           writing the authority's StageTable over its Cloud set (its own Cloud fields kept, written back when the mode ends)
+//   Check   while On, a member asks again every kCheckEvery seconds and compares the answer's tally column (the byte the game's
+//           replication carries, so the one that must stay equal; the other fields are per process or carried rounded) with its
+//           own Cloud set's: kRetakeAfter answers in a row that differ (one can be a mark still on its way) and the member takes the
+//           authority's tally byte of every record (not while it talks: its own armed byte is on its way; the other fields stay
+//           per process; its own Cloud fields, `before`, are kept for the mode's end). One re-take per
+//           pair of columns: one that did not settle it is not made again until either column changes.
 //   The mode ends at the end of this process's channel session, at reset, and at Cloud Island (stage 0x11, which co-op never enters:
 //   pkp_coop_doors.cpp): the authority copies the Cloud fields into its own set (the Cloud set keeps the group's), a member writes
 //   back what its Cloud set held before the seed.
@@ -56,6 +62,8 @@ constexpr double kAskEvery = 5.0;       // a member asks again until the authori
 constexpr unsigned kAskLogEvery = 12;   // a member that still asks logs it once a minute
 constexpr double kCountEvery = 60.0;    // the answer counts in the log
 constexpr double kLoadLate = 30.0;      // a set-aside load whose fix-up has not run this long after, once settled, is logged
+constexpr double kCheckEvery = 60.0;    // a member whose mode is on asks again for the authority's fields, to compare
+constexpr unsigned kRetakeAfter = 2;    // answers in a row whose tally column differs: the fields are taken again
 constexpr uint32_t kLoadStageData = 0;  // 0x5a8748's w2: the stage data load
 constexpr uint8_t kEntryVisited = 1;    // GM+0x24 at a load job: a visited area (its STGDAT is read)
 
@@ -133,6 +141,10 @@ struct Fam {
     bool late_logged = false;               // game thread: the missing fix-up of this load was logged
     std::vector<uint8_t> aside;             // under State::copy: the group's fields at the load job
     std::vector<uint8_t> before;            // under State::copy, a member: its Cloud fields before the seed
+    double checked_at = 0.0;                // game thread, a member: its last check ask while on
+    unsigned checks = 0, differs = 0;       // game thread, a member: check answers, and how many in a row differed
+    bool retook = false;                    // game thread, a member: a re-take was made at these two columns
+    unsigned long long retook_host = 0, retook_here = 0;
 };
 struct State {
     std::array<Fam, kFamilyCount> fam;
@@ -258,6 +270,9 @@ void end(Family id, const char* why) {
     f.answered = 0;
     f.asks = 0;
     f.late_logged = false;
+    f.checked_at = 0.0;
+    f.checks = f.differs = 0;
+    f.retook = false;
     bool any = false;
     for (const Fam& o : s.fam) any = any || o.mode.load(std::memory_order_acquire) != Mode::Off;
     if (!any) {
@@ -331,6 +346,57 @@ void count_line(double now, bool in) {
                     f.loading.load(std::memory_order_acquire) ? ", an area load in flight" : "");
         if (settled_on(mode, f)) log_live(kFamilies[i], "now");
     }
+}
+
+// A member whose mode is on: the authority's answer to its check ask against its own Cloud set (game thread).
+void check_table(const Desc& d, Fam& f, int from, const std::vector<uint8_t>& fields, const Sum& g) {
+    std::vector<uint8_t> live;
+    {
+        std::lock_guard<std::mutex> lock(st().copy);
+        if (!pack(d, d.cloud, &live)) return;
+    }
+    const Sum h = sum_of(d, live);
+    ++f.checks;
+    if (h.column == g.column) {
+        if (f.differs)
+            NXLOG_I(kTag, "Co-op stage: %s: the Cloud set's tally column equals the authority's again (column %016llx, %u set) after %u "
+                    "differing checks", d.name, g.column, g.tally, f.differs);
+        f.differs = 0;
+        f.retook = false;
+        return;
+    }
+    ++f.differs;
+    unsigned records = 0;
+    for (uint32_t i = 0; i < d.count; ++i)
+        records += fields[i * d.bytes + (d.tally - d.at)] != live[i * d.bytes + (d.tally - d.at)];
+    NXLOG_W(kTag, "Co-op stage: %s: check %u: the Cloud set's tally column differs from node %d's (here %016llx, %u set; the "
+            "authority's %016llx, %u set; %u records differ; %u checks in a row)", d.name, f.checks, from, h.column, h.tally, g.column,
+            g.tally, records, f.differs);
+    if (f.differs < kRetakeAfter) return;
+    if (f.retook && f.retook_host == g.column && f.retook_here == h.column) {
+        NXLOG_I(kTag, "Co-op stage: %s: taken again once at these columns already: not again until one changes", d.name);
+        return;
+    }
+    if (talk::talking()) {   // this member's own armed byte reaches the host only at its talk's end: the next check decides
+        NXLOG_I(kTag, "Co-op stage: %s: not taken again now: this member is talking (the next check decides)", d.name);
+        return;
+    }
+    {   // the tally byte alone: the other fields are per process (TALK-PILOT-DESIGN 1a), the seed's copy of them stays
+        std::lock_guard<std::mutex> lock(st().copy);
+        const uint64_t at = set_at(d, d.cloud);
+        if (!at) {
+            NXLOG_W(kTag, "Co-op stage: %s: node %d's tally column not taken: no save data (the next check asks again)", d.name, from);
+            return;
+        }
+        for (uint32_t i = 0; i < d.count; ++i)
+            guest::wr<uint8_t>(at + i * d.size + d.tally, fields[i * d.bytes + (d.tally - d.at)]);
+    }
+    f.retook = true;
+    f.retook_host = g.column;
+    f.retook_here = h.column;
+    NXLOG_W(kTag, "Co-op stage: %s: the authority's tally column (+0x%llx) taken after %u differing checks: %u records written, %u "
+            "set now (column %016llx; here it was %016llx, %u set); this member's own fields stay kept for the mode's end", d.name,
+            static_cast<unsigned long long>(d.tally), f.differs, records, g.tally, g.column, h.column, h.tally);
 }
 
 // The set-aside fields back into the Cloud set after an area load: at the fix-up, or kLoadLate after a load whose fix-up never ran
@@ -522,6 +588,10 @@ void on_table_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     Fam& f = fam(d->id);
     const Mode mode = f.mode.load(std::memory_order_acquire);
     const Sum g = sum_of(*d, fields);
+    if (mode == Mode::On) {
+        check_table(*d, f, from, fields, g);
+        return;
+    }
     if (mode != Mode::Asking) {
         NXLOG_I(kTag, "Co-op stage: %s: node %d's Cloud fields (sum %016llx) not taken: the mode here is %s", d->name, from, g.hash,
                 mode_name(mode));
@@ -571,6 +641,14 @@ void tick(bool in_game) {
             }
         }
         if (mode == Mode::Asking) ask(d.id);
+        if (mode == Mode::On && !s.authority.load(std::memory_order_acquire) && now - f.checked_at >= kCheckEvery) {
+            if (!f.checked_at) {
+                f.checked_at = now;   // the first check a kCheckEvery after the seed: its replication has had time
+            } else {
+                f.checked_at = now;
+                link::to_authority(wire::Type::StageAsk, wire::Writer(link::self()).u8(d.wire).take());
+            }
+        }
         if (f.loading.load(std::memory_order_acquire) && !f.late_logged &&
             now - f.loading_since.load(std::memory_order_relaxed) > kLoadLate && session::area_settled(in_game)) {
             f.late_logged = true;
