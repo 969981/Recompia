@@ -753,6 +753,11 @@ void on_vote_decided(::Ctx* c, const vote::Decision& d) {
         } else if (d.id != 0) {
             s.passed_stage = 0;   // a departure called off after its pass (a second VoteResult): its stage is not let through
         }
+        if (!d.passed && s.asked_stage == d.stage) {   // the ask is answered: this player's next press asks again at once
+            NXLOG_I(kTag, "Co-op travel: the vote on stage %u did not pass (%s): this player's next move there asks again", d.stage,
+                    vote::why_name(d.why));
+            s.asked_stage = 0;   // before, a press within kAskAgain of the ask was refused silently (log only)
+        }
         if (s.held.on && !d.passed && (d.stage == s.held.stage || d.why == vote::Why::Session)) {
             NXLOG_I(kTag, "Co-op travel: the host's held gate to stage %u stays closed: %s", s.held.stage, vote::why_name(d.why));
             s.held = Held{};
