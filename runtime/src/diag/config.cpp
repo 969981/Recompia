@@ -37,6 +37,8 @@ std::unordered_map<std::string, std::string> g_ini;
 // The layer (config_load_layer): the same kind of map, looked up before g_ini, and the file it came from ("" = no layer).
 std::unordered_map<std::string, std::string> g_layer;
 std::string g_layer_path;
+// The keys the layer owns (config_set_layer_owner): never read from g_ini while a layer is loaded.
+bool (*g_layer_owner)(const char* section, const char* key) = nullptr;
 // every key read so far, keyed by canonical id, ordered for a stable dump.
 std::map<std::string, Seen> g_seen;
 
@@ -115,13 +117,14 @@ void cache_put(const char* section, const char* key, const Found& f, uint64_t ge
 
 void bump_gen() { g_gen.fetch_add(1, std::memory_order_acq_rel); }
 
-// env > layer > ini > nothing. Does not touch g_seen.
+// env > layer > ini > nothing; a key the layer owns skips the ini while a layer is loaded. Does not touch g_seen.
 Found lookup(const std::string& section, const std::string& key) {
     std::string env = config_env_name(section.c_str(), key.c_str());
     if (const char* e = std::getenv(env.c_str())) return {true, e, "env"};
     const std::string id = canon_id(section, key);
     std::lock_guard<std::mutex> g(g_mu);
     if (auto it = g_layer.find(id); it != g_layer.end()) return {true, it->second, "layer"};
+    if (!g_layer_path.empty() && g_layer_owner && g_layer_owner(section.c_str(), key.c_str())) return {false, std::string(), "default"};
     if (auto it = g_ini.find(id); it != g_ini.end()) return {true, it->second, "ini"};
     return {false, std::string(), "default"};
 }
@@ -270,6 +273,14 @@ bool config_load_layer(const char* path) {
     }
     bump_gen();
     return ok;
+}
+
+void config_set_layer_owner(bool (*owns)(const char* section, const char* key)) {
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_layer_owner = owns;
+    }
+    bump_gen();
 }
 
 std::string config_layer_path() {

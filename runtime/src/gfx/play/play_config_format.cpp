@@ -19,7 +19,7 @@ std::string format_settings(const Settings& s, FilePart part) {
     };
 
     const char* title = game::info().title;
-    const char* what = part == FilePart::Player ? "this player's controls" : part == FilePart::Pc ? "display (each player's controls are in their own file)"
+    const char* what = part == FilePart::Player ? "this player's controls" : part == FilePart::Pc ? "this PC's display and devices"
                                                                                                    : "controls and display";
     o += (title && *title) ? std::string("# ") + title + ", play mode: " + what + ".\n" : std::string("# Play mode: ") + what + ".\n";
     for (const SettingSection& sec : setting_sections()) {

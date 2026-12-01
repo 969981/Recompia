@@ -5,7 +5,7 @@
 // Lookup order for config_get_*("diag", "watchdog_seconds", def):
 //   1. environment variable NXRT_DIAG_WATCHDOG_SECONDS   (NXRT_ + upper-case section + '_' + upper-case key)
 //   2. the layer's value (config_load_layer): a file of the same grammar whose keys win over the ini's
-//   3. the ini value (config_set values included)
+//   3. the ini value (config_set values included), except for a key the layer owns (config_set_layer_owner) while a layer is loaded
 //   4. the default
 // Keys outside any section use the section name "" and the env name NXRT_<KEY>.
 #pragma once
@@ -31,6 +31,10 @@ std::string config_layer_path();
 // (nxrt/ini_edit.h; the rest of the file kept, the file and its folder created when missing, written atomically). False with *err when
 // no layer is loaded or the file could not be written; the value stays in force either way when a layer is loaded.
 bool config_layer_store(const char* section, const char* key, const char* value, std::string* err);
+// The keys the layer owns (nxrt::init sets it from game::Info::player_key; null: none). While a layer is loaded, such a key is read from
+// env and the layer only: a value in the ini (or config_set) is not used, and a key the layer lacks reads its default. The ini keeps its
+// own value of the key untouched, for a start without a layer (an older release, no player named). `owns` gets the names as queried.
+void config_set_layer_owner(bool (*owns)(const char* section, const char* key));
 
 std::string config_get_str(const char* section, const char* key, const char* def = "");
 int64_t config_get_int(const char* section, const char* key, int64_t def = 0);      // decimal, 0x hex, optional k/m/g suffix not supported

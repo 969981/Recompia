@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Play mode: the settings files on disk (load_settings, save_settings): controls.ini alone, or the shared controls.ini and the active
-// player's own file ([play] player_controls, nxrt/play_files.h), each holding its part of the settings (play_config_table.h
-// SettingScope). The file format is described in play_types.h.
+// player's own file ([play] player_controls, nxrt/play_files.h). The player's part (play_config_table.h SettingScope) is read from the
+// player's file alone; the shared file's player sections are only its seed and are never taken out of it. The file format is described
+// in play_types.h.
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -94,8 +95,8 @@ bool load_settings(const SettingsFiles& files, Settings* out, FileLoad* shared, 
     if (read_file(files.player, &player_text, player)) {
         p = parse_file(player_text, true, FilePart::Player, player);
     } else if (!player->existed && player->err.empty()) {
-        // A player's first start: the player's part of the shared file (today's bindings and mouse), the factory's when it has none
-        // (a shared file without bindings sections was written for players with files of their own: its player keys are gone too).
+        // A player's first start: the player's part of the shared file (the bindings and mouse from before the split), the factory's
+        // when it has none (a hand-made file without bindings sections).
         player->made = true;
         player->seeded = have_shared && has_bindings(shared_text);
         FileLoad seed;
@@ -113,7 +114,16 @@ bool load_settings(const SettingsFiles& files, Settings* out, FileLoad* shared, 
 bool save_settings(const SettingsFiles& files, const Settings& s, std::string* err) {
     if (!files.split()) return write_file_atomic(files.shared, format_settings(s), err);
     if (!write_file_atomic(files.player, format_settings(s, FilePart::Player), err)) return false;
-    return write_file_atomic(files.shared, format_settings(s, FilePart::Pc), err);
+    // The shared file stays a whole controls.ini: the PC's part as it is now, and the player's sections it holds as they are on disk
+    // (the controls of the players from before the files were split, for a start without a player's file: an older release, no
+    // profiles). They are read here again rather than kept from the load, so a launcher edit since then is not undone. A shared file
+    // that does not parse was kept as .bad at the load (play_startup.cpp) and gets the factory's player sections, as a whole file did.
+    std::string text;
+    FileLoad on_disk;
+    const bool have = read_file(files.shared, &text, &on_disk);
+    Settings whole = s;
+    take_player_part(parse_file(text, have, FilePart::Player, &on_disk), &whole);
+    return write_file_atomic(files.shared, format_settings(whole), err);
 }
 
 }  // namespace nxrt::play

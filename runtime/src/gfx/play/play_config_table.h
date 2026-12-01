@@ -83,8 +83,9 @@ const SettingSection* find_section(const std::string& lower_name);   // nullptr:
 bool retired_section(const std::string& lower_name);                 // [aim] [camera]: older sections, skipped without a warning
 
 // ---- the player's own file --------------------------------------------------------------------------------------------------------
-// With [play] player_controls (nxrt/play.h) the settings live in two files: the shared controls.ini holds the PC's sections and keys, the
-// player's file the player's (play_config_io.cpp). Each file has its own [meta], so a defaults revision is applied to each file once.
+// With [play] player_controls (nxrt/play.h) the settings live in two files: the PC's sections and keys are read from the shared
+// controls.ini, the player's from the player's file (play_config_io.cpp); the shared file keeps its own player sections untouched, for a
+// start without a player's file. Each file has its own [meta], so a defaults revision is applied to each file once.
 // A section's scope covers its keys unless a row names its own (SettingDef::scope); every [bindings.<ctx>] is the player's.
 SettingScope setting_scope(const SettingDef& d);                // the row's, else its section's
 SettingScope section_scope(const std::string& lower_name);      // a fixed section's; Player for bindings.<ctx>; Pc for any other
