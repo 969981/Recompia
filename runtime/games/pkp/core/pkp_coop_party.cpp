@@ -148,6 +148,22 @@ bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]) {
     return any_player([&](uint64_t ch, bool own) { return !own && cell_of(ch, cell) && box_holds(box, cell); });
 }
 
+uint8_t box_cause(const int16_t (&box)[6]) {
+    int16_t cell[3];
+    uint8_t who = kBoxNobody;
+    any_player([&](uint64_t ch, bool own) {
+        if (!cell_of(ch, cell) || !box_holds(box, cell)) return false;
+        if (own) {
+            who = kBoxOwn;
+            return true;   // own first: the authority's own player in the box is the cause
+        }
+        const uint8_t index = guest::rd<uint8_t>(ch + layout::kPlayerMemberIndex);
+        if (who == kBoxNobody && index < layout::kManagerPlayers) who = index;
+        return false;
+    });
+    return who;
+}
+
 bool near_creature(::Ctx* c, uint32_t data, float radius, bool* own) {
     if (((data - 1) & 0xffff) >= kDataIdMaxNear) return false;
     const uint64_t pm = guest::deref(base() + layout::kPlayerManager);

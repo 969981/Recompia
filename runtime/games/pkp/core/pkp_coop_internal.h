@@ -1093,6 +1093,10 @@ bool owns(::Ctx* c, uint64_t comp);
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]);
 bool anyone_in_box(const int16_t (&box)[6]);
 bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]);
+//   box_cause: who stands in the box: kBoxOwn when this process's own player does, else a teammate's member index (its session slot,
+//   character +0x5a38), else kBoxNobody.
+constexpr uint8_t kBoxOwn = 0xfe, kBoxNobody = 0xff;
+uint8_t box_cause(const int16_t (&box)[6]);
 bool near_creature(::Ctx* c, uint32_t data, float radius, bool* own);
 bool placed_near(::Ctx* c, uint64_t cond, bool* own);
 bool in_owner_area(::Ctx* c, bool* own);
