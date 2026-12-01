@@ -20,10 +20,11 @@
 //   RecipeKnown +2 u16 count n, then n times: u16 recipe id (1..0x5db) the origin's player knows
 //   WildPop     +2 u16 habitat id (1..500), +4 u16 creature data id (1..0x3ff), +6 s16 delay in seconds, +8 u8 1 add / 0 remove
 //                                                            (a member's event script armed or cleared a wild creature's appearance)
-//   Purchase    +2 u16 shop entry (1..0x7ff), +4 u16 count (1..999), +6 u8[16] the buyer's member key   (a member bought it)
+//   Purchase    +2 u16 shop entry (1..0x7ff), +4 u16 count (1..999), +6 u8[16] the buyer's member key, +22 u32 the buyer's cell (x | y <<
+//               16), +26 u16 its z, +28 u8 the buyer's stage (0: none; only a kit carries a place)   (a member bought it)
 //   PurchaseAsk +2 u64 the purchase log this member knows (0: none), +10 u32 the last entry it applied
 //   PurchaseLog +2 u64 the authority's purchase log id, +10 u32 its last entry, +14 u16 count n, then n times: u32 entry number,
-//               u8[16] buyer's member key, u16 shop entry, u16 count     (new purchases, or the answer to a PurchaseAsk)
+//               u8[16] buyer's member key, u16 shop entry, u16 count, u32 the buyer's cell, u16 its z, u8 its stage     (new purchases, or the answer to a PurchaseAsk)
 //   DexKnown    +2 u16 count n, then n times: u16 Pokédex number (1..999), u8 its entry's bits on the origin (0..0xf)
 //   DexScene    +2 u32 actor id, +6 u16 creature id (1..0x3ff), +8 u16 its Pokédex number   (the origin's "registered" scene)
 //   HabitatKnown +2 u16 count n, then n times: u16 habitat id (1..500), u8 its bits on the origin (bit 0 found, bit 1 scene shown)

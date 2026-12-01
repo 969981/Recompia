@@ -130,6 +130,8 @@ enum class Site : uintptr_t {
     // ---- the shops ----
     ShopGrant,        // a purchase's give on the buyer's process (the shop's buy, or a visitor's buy the host answered): logged for the
                       // group, so every member gets it too (pkp_coop_purchases.cpp)
+    PlaceCell,        // a kit's placement 0x78b740 right after it read the player's cell: the host's replay of a member's kit puts it
+                      // next to that member's cell (pkp_coop_purchase_world.cpp)
     VisitorSync,      // the visitor's "every Link Play request answered" test: for every caller but the release gates (those have their
                       // own midhooks), true once the counters stopped meeting (a member's held story events; pkp_coop_held.cpp)
     RecordSend,       // the talk-end record's send: one with items the busy queue would drop is kept and sent later (pkp_coop_linkqueue.cpp)
@@ -354,6 +356,7 @@ constexpr CoopSite kSites[] = {
     {{0xfeee78, kPacibsp, true}, Site::BagScreen},
     {{0x223760, kPacibsp, true}, Site::StandTrade},
     {{0xe889f8, kPacibsp, true}, Site::ShopGrant},
+    {{0x78b808, 0x79403ba9u, false}, Site::PlaceCell},       // ldrh w9, [x29, #0x1c] (0x78b740 after 0x84f64: the cell it places at)
     {{0xe87260, kPacibsp, true}, Site::OfflineGoods},
     {{0xe8d428, kPacibsp, true}, Site::ShopTile},
     {{0x646864, kPacibsp, true}, Site::StockGet},
@@ -577,6 +580,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PollEnd: coop::polls::on_poll_end(c); return 0;
         case Site::PollRefused: coop::polls::on_solo_result(c); return 0;
         case Site::ShopGrant: return coop::purchases::on_grant(c);
+        case Site::PlaceCell: return coop::purchases::world::on_place_cell(c);
         case Site::OfflineGoods: return coop::purchases::on_offline_only(c);
         case Site::ShopTile: return coop::purchases::on_shop_tile(c);
         case Site::StockGet: return coop::stock::on_get(c);

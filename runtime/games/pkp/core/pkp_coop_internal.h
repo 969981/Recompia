@@ -538,6 +538,12 @@ bool is_place_class(::Ctx* c, uint32_t item, uint8_t category);
 uint8_t shop_area(::Ctx* c, uint16_t entry);
 // This process's player stands in that stage (and exists).
 bool in_stage(uint8_t area);
+// The buyer's place: this process's own player's cell as the game's 0x84f64 gives it (u32 x | y << 16, u16 z); false without a player.
+bool buyer_cell(::Ctx* c, uint32_t* cell, uint16_t* z);
+// The replay of a kit: while armed, the game's placement 0x78b740 puts it next to that cell instead of next to the local player.
+void arm(uint32_t cell, uint16_t z);
+void disarm();
+int on_place_cell(::Ctx* c);   // midhook 0x78b808 in 0x78b740, right after its read of the player's cell
 // The occupied cabinet records of the world; added_since() says whether a record was occupied after the snapshot that was free before.
 struct Snapshot {
     bool valid = false;
