@@ -175,6 +175,14 @@
 //   ---- the claims (pkp_coop_lease.h) ----
 //   ClaimBeat   +2 u8 flags (bit 0: the sender is in its own trip window), +3 u8 count n, then n times: u8 kind (lease::KindId),
 //               u64 key   (a member to the authority every 2 s: the claims it still holds; not held by the trip window)
+//   ---- the group's vote on an area change (pkp_coop_vote.cpp); none of them is held by the trip window ----
+//   VoteAsk     +2 u8 source (vote::Source 1 a held script poll, 2 a move by index, 3 an area gate), +3 u8 the stage, +4 u8 the
+//               member's stage   (a member's press to the authority; answered by a VoteOpen, or a VoteResult with id 0)
+//   VoteOpen    +2 u32 the vote's id (from 1), +6 u8 the presser's node, +7 u8 the stage, +8 u8 source, +9 u8 voters ready, +10 u8
+//               voters   (the authority to every member at the open, again at every change of the count, and to a node that joins)
+//   VoteAnswer  +2 u32 the vote's id, +6 u8 answer (1 yes, 2 no)   (a member to the authority, once per vote)
+//   VoteResult  +2 u32 the vote's id (0: a press refused before any vote opened), +6 u8 result (1 passed, 2 called off), +7 u8 why
+//               (vote::Why), +8 u8 the node the why names (0xff none)   (the authority to every member, or to the presser alone for id 0)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -190,7 +198,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 17;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 18;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -204,6 +212,7 @@ constexpr uint8_t kVersion = 17;  // 2: StoryStates replaced 1's quest flag sets
                                   // 14: ScenePolled removed (members run no content record);
                                   // 16: ClaimBeat (the talk lock's holders are claims their member beats)
                                   // 17: IntentAck carries its reason, verdict 7 (still waits)
+                                  // 18: VoteAsk, VoteOpen, VoteAnswer, VoteResult replaced TravelAsk (the group's own area vote)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -248,8 +257,7 @@ enum class Type : uint32_t {
     // ---- friendship (pkp_coop_friendship.cpp) ----
     FriendAsk = 40,
     FriendState = 41,
-    // the group travel (pkp_coop_travel.cpp): u8 the member's player index in the session, u8 the stage
-    TravelAsk = 42,
+    // 42 was TravelAsk (the game's area poll asked of the host), retired at version 17
     // ---- a member's deposit into the story's materials drop (pkp_coop_deposit.cpp) ----
     DepositAsk = 44,
     DepositState = 45,
@@ -311,6 +319,11 @@ enum class Type : uint32_t {
     AbilitySet = 90,
     // ---- the claims (pkp_coop_lease.h) ----
     ClaimBeat = 91,
+    // ---- the group's vote on an area change (pkp_coop_vote.cpp) ----
+    VoteAsk = 92,
+    VoteOpen = 93,
+    VoteAnswer = 94,
+    VoteResult = 95,
 };
 
 // Builds one payload: the header, then the fields in order.

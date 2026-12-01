@@ -9,7 +9,9 @@
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_vote.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -85,16 +87,19 @@ enum class Site : uintptr_t {
                       // (pkp_coop_drop.cpp); the network and the menus run on
     TripFile,         // the trip filers (0xbd45c, 0xbdc68, 0xbdd28, the kick 0x5483a0, the host's StageMove 0xbe5f0): Save and Quit
                       // and the group's moves run (a member's leave and the host's close are announced first); the kick's "go
-                      // home" filing is refused in a session (pkp_coop_drop.cpp)
+                      // home" filing is refused in a session (pkp_coop_drop.cpp); a member's StageMove that would self-disconnect
+                      // mid-load is held and made again (pkp_coop_travel.cpp)
     DropCheck,        // the drop check 0xbca8c: not handled, the game's own code runs (a process whose session ended is sent home,
                       // and pkp_coop_session.cpp joins again; pkp_coop_drop.cpp keeps that trip). It is entered every frame the trip
                       // record is idle (0xbaf54's tail call) and decides inside
-    AreaMove,         // the area move by destination index: in a session it waits for the group's poll (pkp_coop_travel.cpp)
-    GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's poll, before anything fades
+    AreaMove,         // the area move by destination index: in a session it waits for the group's vote (pkp_coop_travel.cpp)
+    GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's vote, before anything fades
     GatePress,        // a door's interact 0x7b0420: an area gate's press is remembered, so a content's refusal scene for it is followed
-                      // by the group's poll (pkp_coop_travel.cpp)
-    PollEnd,          // the poll's end 0x5820bc, every process: the game's result of an area poll (pkp_coop_travel.cpp)
-    PollRefused,      // a poll's solo result 0x46a788 (StartPoll or the host opened none): why no area poll opened
+                      // by the group's vote (pkp_coop_travel.cpp)
+    PollStart,        // a poll's start 0x539408 (StartPoll's opener): in a group the area poll (kind 1) opens no game poll, its script
+                      // is held for the group's vote (pkp_coop_travel.cpp)
+    PollEnd,          // the poll's end 0x5820bc, every process: the result of a game poll of kinds 2..5 (pkp_coop_polls.cpp)
+    PollRefused,      // a poll's solo result 0x46a788 (StartPoll or the host opened none): why no poll of kinds 2..5 opened
     Error3103,        // the online error display 0x547278: error 3103 (the session was lost) is held back in a co-op session and its
                       // rejoin window says it instead (pkp_coop_drop.cpp)
     LinkMenu,         // the PC's Link Play screen's state entry: in a session, a state that makes a session call is refused, the
@@ -312,6 +317,7 @@ constexpr CoopSite kSites[] = {
     {{0xbda20, kPacibsp, true}, Site::AreaMove},
     {{0x7b0d80, kPacibsp, true}, Site::GateEntry},
     {{0x7b0420, kPacibsp, true}, Site::GatePress},           // the journal's entry site too
+    {{0x539408, kPacibsp, true}, Site::PollStart},
     {{0x5820bc, kPacibsp, true}, Site::PollEnd},
     {{0x46a788, 0xf00187c8u, true}, Site::PollRefused},     // adrp x8, ... (a leaf, no pacibsp)
     {{0x547278, kPacibsp, true}, Site::Error3103},
@@ -538,8 +544,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::AreaMove: return coop::travel::on_area_move(c);
         case Site::GateEntry: return coop::travel::on_gate_entry(c);
         case Site::GatePress: return coop::travel::on_gate_press(c);
-        case Site::PollEnd: coop::travel::on_poll_end(c); return 0;
-        case Site::PollRefused: coop::travel::on_poll_refused(c); return 0;
+        case Site::PollStart: return coop::travel::on_poll_start(c);
+        case Site::PollEnd: coop::polls::on_poll_end(c); return 0;
+        case Site::PollRefused: coop::polls::on_solo_result(c); return 0;
         case Site::ShopGrant: return coop::purchases::on_grant(c);
         case Site::OfflineGoods: return coop::purchases::on_offline_only(c);
         case Site::ShopTile: return coop::purchases::on_shop_tile(c);
@@ -656,7 +663,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             return r;
         }
         // a dropped player is waited for (pkp_coop_drop.cpp)
-        case Site::TripFile: return coop::drop::on_trip_file(c, addr - st().base);
+        case Site::TripFile:
+            if (addr - st().base == 0xbe5f0 && coop::travel::on_stage_move(c)) return 1;
+            return coop::drop::on_trip_file(c, addr - st().base);
         case Site::SimStep:
             coop::quality::on_sim_step(c);   // never handled: the step goes on
             return coop::drop::on_sim_step(c);
@@ -770,7 +779,9 @@ void game_frame(::Ctx* c) {
     coop::bags::tick(c);
     coop::talk::tick();
     coop::gimmicks::tick(c, s.in_game.load(std::memory_order_relaxed));
+    coop::vote::tick(c);     // before travel: a vote's end this frame reaches the held script and the departure at once
     coop::travel::tick(c);
+    coop::polls::tick(c);
     if (!in_trip) coop::catchup::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::linkqueue::tick(c, s.in_game.load(std::memory_order_relaxed));
     coop::notice::tick(c, s.in_game.load(std::memory_order_relaxed));
@@ -839,7 +850,9 @@ void remove() {   // the registry has removed the hooks
     coop::money::reset();
     coop::talk::reset();
     coop::gimmicks::reset();
+    coop::vote::reset();
     coop::travel::reset();
+    coop::polls::reset();
     coop::catchup::reset();
     coop::notice::reset();
     coop::curtain::reset();

@@ -300,6 +300,12 @@ void reset() {
     detail::beat_reset();
 }
 
+bool in_window(int node) {
+    const State& s = st();
+    const auto it = s.windows.find(node);
+    return it != s.windows.end() && !it->second.capped;
+}
+
 namespace detail {
 
 void beaten(int node, uint8_t kind, uint64_t key) {

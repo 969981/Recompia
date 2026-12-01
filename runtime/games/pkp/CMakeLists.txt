@@ -73,6 +73,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_contents.cpp"
         "${_pkp}/core/pkp_coop_scenes.cpp"
         "${_pkp}/core/pkp_coop_travel.cpp"
+        "${_pkp}/core/pkp_coop_vote.cpp"
+        "${_pkp}/core/pkp_coop_polls.cpp"
         "${_pkp}/core/pkp_coop_wirelog.cpp"
         "${_pkp}/core/pkp_coop_digest.cpp"
         "${_pkp}/core/pkp_coop_fields.cpp"

@@ -129,7 +129,6 @@ const char* type_name(uint32_t type) {
     case wire::Type::StoryRecord: return "StoryRecord";
     case wire::Type::FriendAsk: return "FriendAsk";
     case wire::Type::FriendState: return "FriendState";
-    case wire::Type::TravelAsk: return "TravelAsk";
     case wire::Type::DepositAsk: return "DepositAsk";
     case wire::Type::DepositState: return "DepositState";
     case wire::Type::StoryFollow: return "StoryFollow";
@@ -167,6 +166,10 @@ const char* type_name(uint32_t type) {
     case wire::Type::SceneElsewhere: return "SceneElsewhere";
     case wire::Type::AbilitySet: return "AbilitySet";
     case wire::Type::ClaimBeat: return "ClaimBeat";
+    case wire::Type::VoteAsk: return "VoteAsk";
+    case wire::Type::VoteOpen: return "VoteOpen";
+    case wire::Type::VoteAnswer: return "VoteAnswer";
+    case wire::Type::VoteResult: return "VoteResult";
     }
     return "?";
 }
