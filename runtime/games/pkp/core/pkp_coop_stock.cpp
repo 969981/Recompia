@@ -26,7 +26,10 @@
 //     (pkp_coop_purchases.cpp gives it there), so a buying member's bit is the group's. The lineup (+0) is not sent: a member's
 //     shop reads the lineup from its copy of the host's shop, which pkp_coop_shop_rows.cpp fills.
 // The authority reads its own records once a second and sends them (StockState) when they changed, and to a member that asks.
+// A member asks once per session (StockAsk's want flag) under a bounded ask (pkp_coop_lease_ask.h, stock.ask): again every kAskEvery
+// until a StockState came, given up after kAskTries (census C-107); a StockState after that (the authority's next change) is taken.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease_ask.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -51,6 +54,7 @@ constexpr uint32_t kEntryMax = 0x7ff;     // entries 1..0x7ff (0x646864's own ch
 constexpr uint32_t kCountMax = 999;
 constexpr double kReadEvery = 1.0;        // the authority: seconds between two reads of its records
 constexpr double kAskEvery = 5.0;         // a member: seconds between two asks until a state arrives
+constexpr uint8_t kAskTries = 36;         // and given up after this many (3 min: past the authority's longest trip window, 120 s)
 constexpr size_t kTakesPerMessage = 64;
 
 struct Take {
@@ -65,7 +69,8 @@ struct State {
     // a member
     bool have = false;         // a StockState arrived in this session
     bool restock_told = false; // the skipped restock's line was written in this session
-    double asked_at = -1e9;
+    bool gave_up = false;      // this session's ask went unanswered: not asked again (a later StockState is still taken)
+    bool want = false;         // the next StockAsk asks for the state
     std::vector<Take> takes;   // counts taken here, not yet with the authority
 };
 State& st() {
@@ -126,10 +131,17 @@ void tick_authority() {
     s.sent_hash = h;
 }
 
+bool answered(uint64_t) { return st().have; }
+void ask_again(uint64_t) { st().want = true; }
+void ask_given_up(uint64_t, const char*) { st().gave_up = true; }
+constexpr lease::ask::Family kAsk{lease::KindId::StockAsk, "stock.ask", kAskEvery, kAskTries, &answered, &ask_again, &ask_given_up,
+                                  {"stock.ask_unanswered", journal::Area::Sync, 60.0}};
+
 void tick_member() {
     State& s = st();
-    const double now = qpc::seconds();
-    const bool want = !s.have && now - s.asked_at >= kAskEvery;
+    const bool first = !s.have && !s.gave_up && !lease::ask::asking<kAsk>();   // none out: this session's (a session change ended it)
+    if (first) s.want = true;
+    const bool want = s.want;
     if (!want && s.takes.empty()) return;
     const size_t n = std::min(s.takes.size(), kTakesPerMessage);
     wire::Writer w(link::self());
@@ -137,7 +149,11 @@ void tick_member() {
     for (size_t i = 0; i < n; ++i) w.u16(s.takes[i].entry).u16(s.takes[i].count);
     if (!link::to_authority(wire::Type::StockAsk, w.take())) return;
     s.takes.erase(s.takes.begin(), s.takes.begin() + static_cast<std::ptrdiff_t>(n));
-    if (want) s.asked_at = now;
+    if (!want) return;
+    s.want = false;
+    if (!first) return;
+    lease::ask::start<kAsk>();
+    NXLOG_I(kTag, "Co-op stock: the authority's shop stock asked for (node %d)", link::authority());
 }
 
 }  // namespace
@@ -222,6 +238,7 @@ void on_state_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     }
     if (!s.have) NXLOG_I(kTag, "Co-op stock: the authority's shop stock is in this player's records");
     s.have = true;
+    lease::ask::done<kAsk>(0, "a StockState came");
 }
 
 void tick(::Ctx* c) {
@@ -234,7 +251,7 @@ void on_session_change() {
     State& s = st();
     s.have = false;
     s.restock_told = false;
-    s.asked_at = -1e9;
+    s.gave_up = s.want = false;   // the lease ended the last session's claim: asked anew
     s.sent = false;
     s.read_at = -1e9;
 }
