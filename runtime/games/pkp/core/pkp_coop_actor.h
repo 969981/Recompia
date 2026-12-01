@@ -60,6 +60,8 @@ enum class Why : uint8_t {
     Run,        // a record that ran for that player (its Record / Content credits)
     Credit,     // queued by a poller; its condition reads a write the ledger holds for that player
     Check,      // queued by a poller; its condition holds a leaf the party rows widen that this player met and the authority's did not
+    RanHere,    // a record the authority itself ran for that player (its Record / Content credits): a poller's record that reads it is
+                // that player's as a Chain, not a Credit, since that player's copy was spent there, not run, and asks for nothing
 };
 
 struct Cause {

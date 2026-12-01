@@ -182,6 +182,7 @@ const char* why_name(Why w) {
     case Why::Run: return "record run";
     case Why::Credit: return "credit of id";
     case Why::Check: return "party check of leaf";
+    case Why::RanHere: return "record run here";
     }
     return "?";
 }
@@ -273,7 +274,7 @@ int on_record_run(::Ctx* c) {
     // What it writes to its own content (its done bit, flags, vars, timers) is read by the content's polled records (leaves 0x1,
     // 0xa, 0x1e, 0x14, 0x1f; RE-Q1-Q25 Q1 item 3): credited coarsely, per record and per entry.
     Cause run = t->cause;
-    run.why = Why::Run;
+    run.why = Why::RanHere;   // the authority ran it: what follows it is not waited for on that player (pkp_coop_claims_grant.cpp)
     run.ref = r.id;
     credit(Domain::Record, uint64_t{r.entry} << 32 | r.id, run);
     credit(Domain::Content, r.entry, run);
