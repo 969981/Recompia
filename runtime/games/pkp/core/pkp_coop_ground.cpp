@@ -10,8 +10,9 @@
 // the host's item replayed, so these local gates went stale on it: a tester's crops that Cut dropped never got one request out.
 //
 // Rebuilt our way (project rule 6.7): on a member the game's walk-over of world items is off (entry 0x93f348, kind 0x80, returns at
-// once) and this part asks for every fallen world item the player reaches: every few frames it walks the pool, and for a fallen
-// item (bit 1) not taken (bit 3) and touchable (bit 4) within reach it sets the latch as 0x93f348 would and runs the game's own
+// once) and this part asks for every fallen world item the player touches: every few frames it walks the pool, and for a fallen
+// item (bit 1) not taken (bit 3) and touchable (bit 4) inside the game's own walk-over touch shape (the shape table row 0x2da9c0
+// builds with 0x9d878, tested with 0x9d16c's tests; no reach of ours) it sets the latch as 0x93f348 would and runs the game's own
 // 0x93f7c0 (its bag check, its request). The host's 0x218758 decides with the host's state of the item; its answer comes back in
 // 0x227b08. No answer, or a refusal, is asked again after kRetry, kTries times, then parked until the item's flags change. The
 // press (kind 0x100, 0x93fc80) and the plant's hand pick (0x805280) are the game's own and stay.
@@ -30,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "nxrt/log.h"
@@ -52,17 +54,29 @@ constexpr uint64_t kVtPos = 0x28;               // vtable + : (entity) -> &posit
 constexpr uint64_t kObject = 0x60, kIndex = 0x80, kItem = 0x90, kFlags = 0x92, kClaim = 0x94, kLatch = 0x95;
 constexpr uint16_t kFallen = 0x2, kInGrid = 0x4, kTaken = 0x8, kNoTouch = 0x10, kReplicated = 0x800;
 constexpr uint16_t kItemMax = 0x11f7, kObjectMax = 0xfff;
+constexpr uint64_t kTouchRadius = 0x88;         // entity + : f32, what its vt+0x50 returns (the touch node's vt+0x40)
 // the character
-constexpr uint64_t kVtCanTake = 0x1e0, kVtPlayer = 0x3e8, kVtPosition = 0x10;
+constexpr uint64_t kVtCanTake = 0x1e0, kVtPlayer = 0x3e8;
+constexpr uint64_t kVtYaw = 0x18, kVtFeet = 0x140, kVtBig = 0x238;   // -> s0 yaw; -> q0 position by value; -> nonzero when doubled
 // the game's functions
 constexpr uint64_t kWalkTake = 0x93f7c0;        // (entity, player): the walk-over's take; on a visitor the bag check and request 5
 constexpr uint16_t kWalkKind = 0x80;
+// The walk-over's touch shape, as the chara's contact update 0x2da9c0 builds it every frame and its touch-grid query 0x9d16c (from
+// 0x24b860) tests each world item against it. Nothing about it is a constant of ours: the shape is a row of the game's shape table.
+constexpr uint64_t kSlope = 0x6f77b0;           // (chara, &offset vec4, &state u8, 1): the ground state (3, 5 or other) and offset
+constexpr uint64_t kShapeBuild = 0x9d878;       // (s0 yaw, s1 scale; x0 shape, w1 shape row id, x2 &centre vec4)
+constexpr uint64_t kShapeHeight = 0x9b724;      // (shape) -> s0, the height 0x2da9c0 lifts the centre by in states 3 and 5
+constexpr uint64_t kTestBox = 0x111c4c4, kTestSphere = 0x111c480, kTestFan = 0x111d610;   // 0x9d16c's tests for kinds 1, 2, 5
+constexpr uint32_t kShapeWalk = 0x14, kShapeState3 = 0x8c, kShapeState5 = 0x8b;
+constexpr float kLift = 60.0f, kLiftBig = 120.0f, kLiftState5 = 5.0f;   // 0x2da9c0's centre heights above the feet
+constexpr uint64_t kShapeSize = 0xa8, kShapeKind = 0xa6;   // the shape: kind u8 +0xa6 (the row's +0x1c), the world box from +0x80
+constexpr uint8_t kNoKind = 0xff;
 // the request record (0x214974's): u32 index +0x264, u32 item word +0x26c (item in bits 0..12), u32 flags +0x274, u16 type +0x3b8
 constexpr uint64_t kRecIndex = 0x264, kRecItem = 0x26c, kRecFlags = 0x274, kRecCount = 0x2ca, kRecType = 0x3b8;
 constexpr uint32_t kRecWorldItem = 0x20, kRecWalk = 0x40, kRecClaim = 0x4;
 constexpr uint32_t kStrictTypes = 0xa0000c00;   // 0x218758's "walk kind" test leaves these types out
-// the reach and the pace
-constexpr float kReach = 150.0f, kReachUp = 200.0f, kNear = 400.0f;
+// the pace (kNear only decides which items' state the logs follow)
+constexpr float kNear = 400.0f;
 constexpr double kScan = 0.1, kRetry = 2.5;
 constexpr uint8_t kTries = 3;
 constexpr uint32_t kAsksPerScan = 4;
@@ -87,6 +101,7 @@ struct State {
     double budget_at = 0;
     uint32_t budget_used = 0, budget_dropped = 0;
     uint64_t handed = 0;
+    uint32_t shape_said = 0;   // row << 16 | kind << 8 | state of the touch shape last logged (0: none yet, ~0u: none built)
 };
 State& st() {
     static State s;
@@ -143,13 +158,128 @@ bool budget() {
 
 const char* role() { return link::is_authority() ? "host" : member_here() ? "member" : "solo"; }
 
-bool position(::Ctx* c, uint64_t obj, uint64_t slot, float out[3]) {
+bool position(::Ctx* c, uint64_t obj, uint64_t slot, float out[4]) {
     const uint64_t vt = guest::deref(obj);
     const uint64_t fn = vt ? guest::deref(vt + slot) : 0;
     const uint64_t p = fn ? guest::call(c, fn, obj) : 0;
-    if (!guest::ok(p, 12)) return false;
-    for (int i = 0; i < 3; ++i) out[i] = guest::rd<float>(p + 4 * i);
+    if (!guest::ok(p, 16)) return false;
+    for (int i = 0; i < 4; ++i) out[i] = guest::rd<float>(p + 4 * i);
     return true;
+}
+
+// Guest scratch below the frame tick's stack for the touch shape and the tests' arguments; every call that uses it runs on this sp,
+// so its frame stays below the data. Offsets from the sp:
+uint64_t scratch_sp(::Ctx* c) { return guest::scratch(c, 0x400); }
+constexpr uint64_t kAtShape = 0x10, kAtCentre = 0xc0, kAtState = 0xd0, kAtA = 0x100, kAtB = 0x140;
+constexpr uint64_t kZeroVec = 0x3483b08;        // main + : -> the vec4 0x2da9c0 resets the state-3 offset to (main+0x28bc6d0, zeros)
+void put(uint64_t a, const float* f, size_t n) { std::memcpy(reinterpret_cast<void*>(a), f, n * sizeof(float)); }
+
+// The walk-over's touch shape this frame, made by the game's own code exactly as 0x2da9c0 makes it before its touch-grid query.
+struct Touch {
+    uint8_t shape[kShapeSize] = {};
+    uint32_t row = 0;
+    uint8_t state = 0;
+    bool big = false;
+    float feet[4] = {}, centre[4] = {};
+    uint8_t kind() const { return shape[kShapeKind]; }
+    float at(uint64_t off) const { float f; std::memcpy(&f, shape + off, 4); return f; }
+};
+
+bool touch_shape(::Ctx* c, uint64_t chara, Touch& t) {
+    const uint64_t vt = guest::deref(chara);
+    const uint64_t big_fn = vt ? guest::deref(vt + kVtBig) : 0, feet_fn = vt ? guest::deref(vt + kVtFeet) : 0;
+    const uint64_t yaw_fn = vt ? guest::deref(vt + kVtYaw) : 0;
+    if (!big_fn || !feet_fn || !yaw_fn) return false;
+    const uint64_t sp = scratch_sp(c), shape = sp + kAtShape, centre = sp + kAtCentre, state = sp + kAtState;
+    const float zero[4] = {};
+    put(centre, zero, 4);
+    guest::wr<uint8_t>(state, 6);
+    if (!(guest::call(c, base() + kSlope, chara, centre, state, 1, 0, sp) & 1)) return false;   // the chara's vt+0x1e0 says no
+    t.state = guest::rd<uint8_t>(state);
+    float off[4];
+    std::memcpy(off, reinterpret_cast<const void*>(centre), sizeof off);
+    t.big = (guest::call(c, big_fn, chara, 0, 0, 0, 0, sp) & 0xffffffffu) != 0;
+    float lift = t.big ? kLiftBig : kLift;
+    t.row = kShapeWalk;
+    const uint64_t zero_vec = guest::deref(base() + kZeroVec);
+    if (!guest::ok(zero_vec, 16)) return false;
+    ::Ctx after;
+    if (t.state == 3 || t.state == 5) {   // 0x2da9c0 lifts the centre by that state's own shape, built at the zero vector
+        t.row = t.state == 3 ? kShapeState3 : kShapeState5;
+        std::memcpy(reinterpret_cast<void*>(centre), reinterpret_cast<const void*>(zero_vec), 16);
+        guest::wr<uint8_t>(shape + kShapeKind, kNoKind);
+        guest::call_nf<3, 2>(c, base() + kShapeBuild, {shape, t.row, centre}, {0.0f, 1.0f}, nullptr, sp);
+        if (guest::rd<uint8_t>(shape + kShapeKind) == kNoKind) return false;   // no such row
+        guest::call_nf<1, 0>(c, base() + kShapeHeight, {shape}, {}, &after, sp);
+        const float h = after.v[0].f[0];
+        lift = t.state == 3 ? h * -0.5f : h + kLiftState5;
+        if (t.state == 3) std::memcpy(off, reinterpret_cast<const void*>(zero_vec), sizeof off);
+    }
+    guest::call_nf<1, 0>(c, feet_fn, {chara}, {}, &after, sp);   // a 16-byte struct by value: x, y in x0; z, w in x1
+    std::memcpy(t.feet, &after.x[0], 8);
+    std::memcpy(t.feet + 2, &after.x[1], 8);
+    guest::call_nf<1, 0>(c, yaw_fn, {chara}, {}, &after, sp);
+    const float yaw = after.v[0].f[0];
+    t.centre[0] = t.feet[0] + off[0];
+    t.centre[1] = t.feet[1] + off[1] + lift;
+    t.centre[2] = t.feet[2] + off[2];
+    t.centre[3] = t.feet[3];
+    put(centre, t.centre, 4);
+    guest::wr<uint8_t>(shape + kShapeKind, kNoKind);
+    guest::call_nf<3, 2>(c, base() + kShapeBuild, {shape, t.row, centre}, {yaw, t.big ? 2.0f : 1.0f}, nullptr, sp);
+    std::memcpy(t.shape, reinterpret_cast<const void*>(shape), kShapeSize);
+    return t.kind() != kNoKind;
+}
+
+// One of the game's shape tests on two packed arguments; 0x9d16c reads its bool as w0 != 0.
+bool hit(::Ctx* c, uint64_t test, uint64_t a, uint64_t b, uint64_t sp) {
+    return static_cast<uint32_t>(guest::call(c, base() + test, a, b, 0, 0, 0, sp)) != 0;
+}
+
+// 0x9d16c's test of one world item (a sphere: its position, the radius its vt+0x50 gives) against the shape, by the shape's kind,
+// with the game's own test and the arguments packed as 0x9d16c packs them. Any other kind touches nothing there either.
+bool touches(::Ctx* c, const Touch& t, uint64_t e, const float at[4]) {
+    const float r = guest::rd<float>(e + kTouchRadius);
+    const uint64_t sp = scratch_sp(c), a = sp + kAtA, b = sp + kAtB;
+    const float item[5] = {at[0], at[1], at[2], at[3], r};
+    switch (t.kind()) {
+    case 1: {   // box: the world box +0x80..+0x94 (min, max)
+        const float box[8] = {t.at(0x80), t.at(0x84), t.at(0x88), 1.0f, t.at(0x8c), t.at(0x90), t.at(0x94), 1.0f};
+        put(a, item, 5);
+        put(b, box, 8);
+        return hit(c, kTestBox, a, b, sp);
+    }
+    case 2: {   // sphere: centre +0x80, radius +0x8c
+        const float ball[5] = {t.at(0x80), t.at(0x84), t.at(0x88), 1.0f, t.at(0x8c)};
+        put(a, ball, 5);
+        put(b, item, 5);
+        return hit(c, kTestSphere, a, b, sp);
+    }
+    case 5: {   // fan: centre +0x80, facing +0x8c/+0x90, radius +0x98, angle +0x9c, height +0x94; the item's centre lifted by r
+        const float fan[11] = {t.at(0x80), t.at(0x84), t.at(0x88), 1.0f, t.at(0x8c), 0.0f, t.at(0x90), 0.0f, t.at(0x98), t.at(0x9c), t.at(0x94)};
+        const float lifted[5] = {at[0], at[1] + r, at[2], at[3], r};
+        put(a, fan, 11);
+        put(b, lifted, 5);
+        return hit(c, kTestFan, a, b, sp);
+    }
+    default: return false;
+    }
+}
+
+// The shape's line, when its row, kind or state changes.
+void say_shape(State& s, const Touch* t) {
+    const uint32_t key = t ? (t->row << 16 | static_cast<uint32_t>(t->kind()) << 8 | t->state) : ~0u;
+    if (key == s.shape_said) return;
+    s.shape_said = key;
+    if (!t) {
+        NXLOG_I(kTag, "Co-op ground: no walk-over touch shape this scan (the chara refused 0x6f77b0, or the shape table has no row): "
+                      "nothing is asked for");
+        return;
+    }
+    NXLOG_I(kTag, "Co-op ground: walk-over touch shape: shape table row 0x%x, kind %u, ground state %u%s; centre (%.1f, %.1f, %.1f), "
+                  "feet (%.1f, %.1f, %.1f); shape +0x80: %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.3f", t->row, t->kind(), t->state,
+            t->big ? ", doubled" : "", t->centre[0], t->centre[1], t->centre[2], t->feet[0], t->feet[1], t->feet[2], t->at(0x80), t->at(0x84),
+            t->at(0x88), t->at(0x8c), t->at(0x90), t->at(0x94), t->at(0x98), t->at(0x9c));
 }
 
 void forget(State& s) {
@@ -180,8 +310,9 @@ bool ask(::Ctx* c, State& s, uint32_t idx, uint64_t e, uint16_t flags, uint64_t 
     if (!sent) guest::wr<uint8_t>(e + kLatch, 0);   // nothing in flight: no answer will clear it
     if (sent) a.tries++;   // only a request the host can answer counts toward parking; a full bag waits kRetry and asks again
     a.at = now;
-    NXLOG_I(kTag, "Co-op ground: asks the host for world item #%u (%s, flags %s, claim %u) at %.0f units, request %u of %u: %s", idx,
-            item_text(e, it, sizeof it), flags_text(flags, fl, sizeof fl), guest::rd<uint8_t>(e + kClaim), dist, a.tries, kTries,
+    NXLOG_I(kTag, "Co-op ground: asks the host for world item #%u (%s, flags %s, claim %u, touch radius %.1f) at %.0f units, request %u "
+                  "of %u: %s", idx, item_text(e, it, sizeof it), flags_text(flags, fl, sizeof fl), guest::rd<uint8_t>(e + kClaim),
+            guest::rd<float>(e + kTouchRadius), dist, a.tries, kTries,
             sent ? "request 5 sent"
                  : latch ? "not sent (0x93f7c0 returned early: no item to take, or no drop manager)"
                          : "not sent (the bag is full, or the queue refused it)");
@@ -201,8 +332,8 @@ void watch(State& s, uint32_t idx, uint64_t e, uint16_t flags, float dist, bool 
     if (!budget()) return;   // not stored: said at the next scan with budget left
     w = now;
     char it[96], fl[96];
-    NXLOG_I(kTag, "Co-op ground: near world item #%u: %s, flags %s, claim %u, latch %u, %.0f units away", idx, item_text(e, it, sizeof it),
-            flags_text(flags, fl, sizeof fl), now.claim, now.latch, dist);
+    NXLOG_I(kTag, "Co-op ground: near world item #%u: %s, flags %s, claim %u, latch %u, touch radius %.1f, %.0f units away", idx,
+            item_text(e, it, sizeof it), flags_text(flags, fl, sizeof fl), now.claim, now.latch, guest::rd<float>(e + kTouchRadius), dist);
 }
 
 }  // namespace
@@ -227,8 +358,12 @@ void tick(::Ctx* c, bool in_game) {
         NXLOG_I(kTag, "Co-op ground: the player %s take world items now (chara vt+0x1e0)", can_take ? "can" : "cannot");
     }
     const uint64_t player = can_take ? guest::call(c, guest::deref(vt + kVtPlayer), chara) : 0;
-    float me[3];
-    if (!player || !position(c, chara, kVtPosition, me)) return;
+    if (!player) return;
+    Touch t;
+    const bool shaped = touch_shape(c, chara, t);
+    say_shape(s, shaped ? &t : nullptr);
+    if (!shaped) return;
+    const float* me = t.feet;
     uint32_t asked = 0;
     for (uint32_t idx = 0; idx < kCount; ++idx) {
         if (!live(p, idx)) {
@@ -244,12 +379,12 @@ void tick(::Ctx* c, bool in_game) {
             if (s.seen[idx].close) s.seen[idx] = Seen{};
             continue;
         }
-        float at[3];
+        float at[4];
         if (!position(c, e, kVtPos, at)) continue;
-        const float dx = at[0] - me[0], dy = at[1] - me[1], dz = at[2] - me[2];
+        const float dx = at[0] - me[0], dz = at[2] - me[2];
         const float flat = std::sqrt(dx * dx + dz * dz);
         watch(s, idx, e, flags, flat, flat <= kNear);
-        if ((flags & (kTaken | kNoTouch)) || flat > kReach || std::fabs(dy) > kReachUp) {
+        if ((flags & (kTaken | kNoTouch)) || !touches(c, t, e, at)) {
             Ask& a = s.asks[idx];
             if (a.tries && !(flags & kTaken)) a = Ask{};   // out of reach: asked afresh when the player comes back
             continue;
