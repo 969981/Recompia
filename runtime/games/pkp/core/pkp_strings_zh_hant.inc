@@ -13,6 +13,7 @@ T(CoopDoorsLinkMenu, "合作時由啟動器管理連線：Link Play 無法變更
 T(CoopDoorsSendHome, "合作時無法請隊友回家：每位玩家用「儲存並結束」離開")
 T(CoopTeammate, "你的隊友")
 T(CoopTalkBusy, "這個角色正在和別人說話。")
+T(CoopEscortStory, "這個角色正因劇情與你同行。")
 T(CoopGivenItems, "{0}在對話中獲得了道具。你也拿到了！")
 T(CoopHabitatFound, "{0}發現了新的棲息地。你的清單裡也有了！")
 T(CoopCreatureMet, "{0}遇見了新的生物。你的圖鑑裡也有了！")

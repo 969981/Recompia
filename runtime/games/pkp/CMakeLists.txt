@@ -110,6 +110,9 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_builddone.cpp"
         "${_pkp}/core/pkp_coop_repairs.cpp"
         "${_pkp}/core/pkp_coop_follow.cpp"
+        "${_pkp}/core/pkp_coop_follow_asks.cpp"
+        "${_pkp}/core/pkp_coop_follow_leave.cpp"
+        "${_pkp}/core/pkp_coop_follow_owner.cpp"
         "${_pkp}/core/pkp_coop_carry.cpp"
         "${_pkp}/core/pkp_coop_escort_marks.cpp"
         # the one shared save

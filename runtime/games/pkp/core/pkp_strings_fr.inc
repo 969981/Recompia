@@ -13,6 +13,7 @@ T(CoopDoorsLinkMenu, "En coop, le lanceur gère la session : Link Play ne peut p
 T(CoopDoorsSendHome, "En coop, on ne peut pas renvoyer un coéquipier : chacun part avec Sauvegarder et quitter")
 T(CoopTeammate, "Ton coéquipier")
 T(CoopTalkBusy, "Ce personnage parle déjà avec quelqu'un.")
+T(CoopEscortStory, "Ce personnage t'accompagne pour l'histoire.")
 T(CoopGivenItems, "{0} a reçu des objets en parlant. Toi aussi !")
 T(CoopHabitatFound, "{0} a trouvé un nouvel habitat. Il est aussi dans ta liste !")
 T(CoopCreatureMet, "{0} a rencontré une nouvelle créature. Elle est aussi dans ta liste !")

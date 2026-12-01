@@ -26,6 +26,7 @@ S(CoopDoorsSendHome, Overlay, "In co-op, teammates can't be sent home: each play
 // co-op: the message log (pkp_coop_notice.cpp and the modules that post to it)
 S(CoopTeammate, Log, "Your teammate")
 S(CoopTalkBusy, Log, "This NPC is in a conversation with someone.")
+S(CoopEscortStory, Log, "This NPC is with you for the story.")
 S(CoopGivenItems, Log, "{0} was given items in a talk. You got them too!")
 S(CoopHabitatFound, Log, "{0} found a new habitat. It's in your list too!")
 S(CoopCreatureMet, Log, "{0} met a new creature. It's in your creature list too!")

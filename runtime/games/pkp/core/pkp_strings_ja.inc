@@ -13,6 +13,7 @@ T(CoopDoorsLinkMenu, "協力プレイではランチャーがセッションを�
 T(CoopDoorsSendHome, "協力プレイでは仲間を帰らせることはできません：各プレイヤーは「セーブして終了」で抜けます")
 T(CoopTeammate, "仲間")
 T(CoopTalkBusy, "このキャラクターは今、ほかの人と話しています。")
+T(CoopEscortStory, "このキャラクターはストーリーのために同行しています。")
 T(CoopGivenItems, "{0}が会話で道具をもらいました。あなたにも届きました！")
 T(CoopHabitatFound, "{0}が新しい生息地を見つけました。あなたのリストにも追加！")
 T(CoopCreatureMet, "{0}が新しいいきものに出会いました。あなたの図鑑にも追加！")
