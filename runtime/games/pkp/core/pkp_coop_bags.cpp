@@ -111,7 +111,6 @@ constexpr double kSendEvery = 1.0;    // seconds between two BagRecords of a mem
 constexpr double kHelloEvery = 5.0;   // seconds between two first BagRecords while the authority has not answered
 constexpr uint8_t kHelloTries = 36;   // and given up after this many (3 min: past the authority's longest trip window, 120 s)
 constexpr double kScreenWaitLog = 60.0;   // a write-back waiting on the open bag / container screen this long is logged (census A-026)
-constexpr refuse::Reason kNodeRange{"bags.node_range", journal::Area::Sync, 60.0};
 constexpr double kGrace = 3.0;        // seconds after an apply or a selection change in which no loss is taken
 constexpr uint32_t kMaxKindsGone = 8;
 constexpr double kRefuseLogEvery = 1.0;

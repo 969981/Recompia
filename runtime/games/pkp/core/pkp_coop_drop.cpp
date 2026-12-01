@@ -89,7 +89,6 @@ namespace nxrt::games::pkp::coop::drop {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr refuse::Reason kNodeBeyond{"drop.node_beyond", journal::Area::Session, 30.0};
 constexpr const char* kNotice = "pkp.coop_drop";
 constexpr int kNodes = link::kNodes;
 constexpr double kLimit = 120.0;        // the authority that lost its session (every member is gone) says so this long

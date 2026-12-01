@@ -76,7 +76,6 @@ namespace nxrt::games::pkp::coop::friendship {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr refuse::Reason kAskDropped{"friendship.ask_dropped", journal::Area::Service, 30.0};
 
 constexpr uint64_t kComponentOf = 0x333f10;   // (&u16 handle) -> the creature's component, or main + kNoComponent
 constexpr uint64_t kNoComponent = 0x3567db0;
