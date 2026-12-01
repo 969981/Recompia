@@ -66,6 +66,12 @@ void record(const Reason& r, int node, const char* fmt, va_list ap) {
     n.written = now;
 }
 
+// The player's line, {0} filled with the node's name (a teammate's stand-in when it is not known).
+std::string player_line(const Reason& r, int node) {
+    return strings::fmt(base(), r.line, node >= 0 && node < wire::kNobody ? notice::name_of(static_cast<uint8_t>(node))
+                                                                         : std::string(strings::get(base(), strings::Str::CoopTeammate)));
+}
+
 void summary(const char* when, bool session) {
     State& s = st();
     std::string line;
@@ -84,7 +90,7 @@ void say(const Reason& r, int node, const char* fmt, ...) {
     va_start(ap, fmt);
     record(r, node, fmt, ap);
     va_end(ap);
-    if (r.tell == Tell::Player) notice::post(strings::get(base(), r.line));
+    if (r.tell == Tell::Player) notice::post(player_line(r, node));
 }
 
 void say_now(::Ctx* c, uint8_t slot, const Reason& r, int node, const char* fmt, ...) {
@@ -92,7 +98,7 @@ void say_now(::Ctx* c, uint8_t slot, const Reason& r, int node, const char* fmt,
     va_start(ap, fmt);
     record(r, node, fmt, ap);
     va_end(ap);
-    if (r.tell == Tell::Player) notice::line(c, slot, strings::get(base(), r.line));
+    if (r.tell == Tell::Player) notice::line(c, slot, player_line(r, node).c_str());
 }
 
 void tick() {

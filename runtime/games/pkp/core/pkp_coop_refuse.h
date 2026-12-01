@@ -32,7 +32,7 @@ struct Reason {
     journal::Area area;          // the journal area the line goes to (the refusing part's own, so its greps keep finding it)
     double every;                // the first line at once, then at most one per `every` s with "(+k since <t> s)"; 0: every one
     Tell tell = Tell::Log;
-    strings::Str line = {};      // the player's line (Tell::Player only)
+    strings::Str line = {};      // the player's line (Tell::Player only); {0} is the name of the refusal's node
 };
 
 // A refusal: the journal line (rate-limited per reason) and the counts; node is the player it is about (its name goes in the line),
