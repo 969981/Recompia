@@ -88,8 +88,9 @@ constexpr double kAllEvery = 30.0;
 constexpr double kAgain = 5.0;                // a member: a line asked of the authority that the record does not show, asked again
 constexpr unsigned kAskTries = 24;            // and its hold renewed with each ask, this many times (2 min: the authority may be in
                                               // another area, where the line's bus entry is not loaded)
-constexpr double kWantEnd = 30.0;             // the authority: a member's asked line not asked again this long is let go (census
-                                              // A-190: the member lets go after kAskTries; the authority kept the want for ever)
+constexpr double kWantEnd = 150.0;            // the authority: a member's asked line not asked again this long is let go (census
+                                              // A-190: the member lets go after kAskTries; the authority kept the want for ever);
+                                              // past the trip window, so a want held over the authority's own area load stays
 constexpr refuse::Reason kWantGivenUp{"events.line_want_given_up", journal::Area::Event, 0.0};
 constexpr group::Domain kLinesField = group::Domain::StoryLines;
 constexpr unsigned kApplyPerTick = 16;        // played scenes per frame
