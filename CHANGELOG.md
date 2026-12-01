@@ -20,6 +20,7 @@
 - Switching profiles now waits while the shader files are repacked or DLSS is downloaded
 
 ### Fixed
+- In co-op, a visitor's talks raise friendship for the group
 - In co-op, friendship a visitor earns in an event that is not a talk is no longer dropped
 - In co-op, a visitor's event cut short by a load is no longer lost for the group
 - In co-op, a story talk step a visitor makes is no longer undone a few seconds later

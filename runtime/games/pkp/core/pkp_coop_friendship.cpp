@@ -12,6 +12,7 @@
 //                       the gift 0x46e308 (after its +0x178 / +0x175 tests)                                  +0x175 (0x46e7c4)
 //                       0x3a83a0 (0x3a8954 reads +0x17d, 0x3a8d44(comp, 1) sets it)                         +0x17d (0x3a8714)
 //                       the talk event step 0x481e2c (event runner state 5; online non-host: +0x178 set)     none   (0x48224c)
+//                         (a member in a session gets the host's answer at its IsHost, role row 0x482218: no +0x178 test)
 //                       the request completion 0x619410 (two calls)                                          none
 //   0x3bb660(comp, points, flag)  the store: clamps to the row's cap (+0x26), returns when unchanged, and on a visitor outside Cloud
 //                     Island (0x376c4 true, 0x77ecb0 false: 0x3bb838..0x3bb844) returns before any store. Else +0x2c = points; on a
@@ -40,8 +41,10 @@
 //     0x118b04's call stay as the game has them), and the talk event step's gain (return 0x48224c) for a creature whose talk another
 //     player holds (two presses in one message's time: that player's talk is the group's). The rest of that step is sent: it gains
 //     only for the events of table slot 0x4f (#79 row u16 +2: 0x11b, 0x1dd..0x1ee; map [main+0x35616e0]+0x790, 0xa599e0; its sub-id
-//     map +0x778 is empty), and on a non-host only for a creature whose record +0x178 is set (0x28538c: no parents but acquainted,
-//     0x296770 on Cloud / 0x3b83c4; kind 0xb's reader 0x57e3d4 copies it), and the event runs on this process's runner only;
+//     map +0x778 is empty). The game gains there on a non-host only for a creature whose record +0x178 is set (0x28538c: no parents
+//     but acquainted, 0x296770 on Cloud / 0x3b83c4; kind 0xb's reader 0x57e3d4 copies it), which a resident likely lacks;
+//     a member in a session gets the host's answer at that IsHost (pkp_coop_role_table.inc row 0x482218: the host's arm is the
+//     offline one), so its gain reaches this hook for any creature. The event runs on this process's runner only;
 //   - script callback slot 175 (0x4ab268) sets +0x17a in the member's copy only (0x4ab37c..0x4ab3c0): an intent likewise (FriendFlag).
 //   - a gift made in a talk: the authority's apply of the member's talk record re-runs 0x46e308 with w3 = 1 (midhook 0x21c46c), as on
 //     Cloud Island, so its friendship part runs there once. That part tests the gift once-gate +0x175 of the record the authority
@@ -286,6 +289,11 @@ int on_add_points(::Ctx* c) {
         NXLOG_W(kTag, "Co-op friendship: a gain of %d with chara %u (from main+0x%llx) has no record here; not sent", amount, chara,
                 static_cast<unsigned long long>(from));
         return 0;
+    }
+    if (from == kTalkEventReturn) {   // the record 0x28538c tests on a member (its copy), the test role row 0x482218 skips
+        const unsigned acquainted = guest::rd<uint8_t>(rec + layout::kFriendAcquainted);
+        NXLOG_I(kTag, "Co-op friendship: the talk event's gain of %d with chara %u: record +0x178 is %u (%s)", amount, chara, acquainted,
+                acquainted ? "the game's own non-host test passes too" : "the game's own non-host test would refuse it");
     }
     Gain g{guest::rd<uint16_t>(comp + kCompHandle), chara, amount, stage_here()};
     g.rec = rec;
