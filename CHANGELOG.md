@@ -4,6 +4,10 @@
 
 ### Added
 - The frame rate counter's Full detail shows the screen's current refresh rate, whether vsync is on and, on Android 16 phones with adaptive refresh, ARR; its memory line also shows how much of the game's memory sits in swap (the compressed RAM phones call RAM Plus or memory extension), which the number before it leaves out
+- Added display, graphics, audio, controls and gameplay settings to the release's recomplauncher.json, so installs kept by RecompLauncher can change them there too (the same keys as the launcher's and the game's own Settings)
+
+### Fixed
+- Fixed the game name in the recomplauncher.json dump prompt
 
 ## 0.21.0 (build Y: Yak)
 
