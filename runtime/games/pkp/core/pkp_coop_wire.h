@@ -180,6 +180,10 @@
 //               member is in another stage, 4 its retry gave it up or the stage changed under it)   (the member to the authority;
 //               1 ends the route, the others hand the scene back to the authority's own retry)
 //   SceneElsewhere +2 u16 scene   (the authority to that member: a scene its intent caused stays on the authority, which plays it)
+//   ---- a record the authority runs for a member (pkp_coop_warp.cpp) ----
+//   Warp        +2 u8 kind (1 warp to a cell 0x4a6: x, y, z, yaw; 2 warp to a stage point 0x4ab: point, second arg, yaw, 0; 3 push 0xe74:
+//               mode, 0, 0, 0), +3 u8 the authority's stage, +4 4 x u32 the words   (the authority to the member the record runs for;
+//               the member makes it in that stage only)
 //   ---- the claims (pkp_coop_lease.h) ----
 //   ClaimBeat   +2 u8 flags (bit 0: the sender is in its own trip window), +3 u8 count n, then n times: u8 kind (lease::KindId),
 //               u64 key   (a member to the authority every 2 s: the claims it still holds; not held by the trip window)
@@ -349,6 +353,8 @@ enum class Type : uint32_t {
     LinkHealth = 116,
     // ---- drop-in / drop-out (pkp_coop_join.cpp; 100..104 are this part's) ----
     JoinStep = 100,
+    // ---- a record the authority runs for a member: its warp or push, made on that member (pkp_coop_warp.cpp) ----
+    Warp = 125,
 };
 
 // Builds one payload: the header, then the fields in order.

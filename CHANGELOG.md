@@ -18,6 +18,7 @@
 - Fixed a lost story scene the host had given up on never being tried again while its quest kept waiting for it: it is tried again after 10 minutes
 - Fixed a co-op area move being called off when a player was still joining: the group now goes after a short wait, and the joining player arrives in the new area
 - Fixed a co-op area move being called off when a player was still joining: the group now goes after a short wait instead
+- Fixed a co-op story warp that a record runs for another player, which used to move the host's character instead: it now moves the player the record belongs to
 - Fixed a co-op player who stayed connected but stopped receiving anything keeping everyone else's shared actions waiting: they are now dropped after 15 seconds and can rejoin.
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone

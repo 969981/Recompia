@@ -124,6 +124,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_saveset.cpp"
         "${_pkp}/core/pkp_coop_savecopy.cpp"
         "${_pkp}/core/pkp_coop_talkrec.cpp"
+        "${_pkp}/core/pkp_coop_warp.cpp"
         "${_pkp}/core/pkp_coop_stage.cpp"
         "${_pkp}/core/pkp_coop_drop.cpp"
         "${_pkp}/core/pkp_coop_entry.cpp"

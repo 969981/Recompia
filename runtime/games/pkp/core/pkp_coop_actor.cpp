@@ -42,7 +42,6 @@ constexpr uint64_t kCondWords = 10;    // words of a condition in the "no actor"
 
 constexpr refuse::Reason kNone{"actor.none", journal::Area::Event, 0.0};          // once per record, below
 constexpr refuse::Reason kTagsFull{"actor.tags_full", journal::Area::Event, 30.0};
-constexpr refuse::Reason kWarpKept{"actor.warp_kept", journal::Area::Event, 30.0};
 constexpr refuse::Reason kQueueFull{"queue.full", journal::Area::Event, 10.0};
 
 struct Tag {
@@ -50,7 +49,6 @@ struct Tag {
     Cause cause;
     double at = 0;
     bool ran = false;       // its first run was logged
-    bool action = false;    // a warp or push of it was said
 };
 
 struct State {
@@ -122,7 +120,7 @@ void put(uint64_t record, const Cause& cause, const std::string& source, uint64_
                     s.tags.size(), old.content, old.id, qpc::seconds() - s.tags.front().at);
         s.tags.erase(s.tags.begin());
     }
-    s.tags.push_back(Tag{record, cause, qpc::seconds(), false, false});
+    s.tags.push_back(Tag{record, cause, qpc::seconds(), false});
     const Record r = record_of(record);
     NXLOG_I(kTag, "Co-op actor: record %u/%u queued for %s (%s; main+0x%llx)", r.content, r.id, name(cause).c_str(), source.c_str(),
             static_cast<unsigned long long>(from));
@@ -257,22 +255,6 @@ int on_record_run(::Ctx* c) {
     credit(Domain::Record, uint64_t{r.entry} << 32 | r.id, run);
     credit(Domain::Content, r.entry, run);
     return 0;
-}
-
-int on_actor_action(::Ctx*) {
-    if (!link::in_session() || !link::is_authority()) return 0;
-    Cause cause;
-    if (!member_now(&cause)) return 0;
-    State& s = st();
-    Tag* t = find(s.running);
-    if (!t || !t->action) {
-        if (t) t->action = true;
-        const Record r = record_of(s.running);
-        refuse::say(kWarpKept, cause.node,
-                    "content %u record %u runs here for %s: its warp or push is that player's and is not made here (not sent to "
-                    "them either: RE Q9)", r.content, r.id, name(cause).c_str());
-    }
-    return 1;
 }
 
 void tick() {

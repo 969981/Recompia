@@ -1464,6 +1464,15 @@ void on_member(int node, bool joined, bool self);
 void tick(::Ctx* c);
 void reset();
 }  // namespace savecopy
+// ---- a record the authority runs for a member: its warp or push is made on that member (pkp_coop_warp.cpp) ----
+namespace warp {
+// The hook sites (pkp_coop.cpp), entries 0x12af00 (warp to a cell), 0x12b108 (warp to a stage point), 0x12dbb8 (push), site = the
+// entry's main offset: on the authority, while a record runs for a member, the action is sent to that member and not made here
+// (returns 1); everything else returns 0.
+int on_action(::Ctx* c, uint64_t site);
+// The message (pkp_coop_link.cpp): the member makes the action, in the stage it names only.
+void on_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+}  // namespace warp
 // ---- a creature's talk record flag a member's talk arms (pkp_coop_talkrec.cpp) ----
 namespace talkrec {
 // The hook site (pkp_coop.cpp): midhook 0x4ae7e8 in script callback slot 195 0x4ae68c, the `bl 0x77ecb0` after its store of the talk

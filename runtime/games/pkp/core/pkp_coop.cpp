@@ -256,7 +256,7 @@ enum class Site : uintptr_t {
                       // queued (the feed) and gives each queued record its cause (the actor); on a member nothing is queued
                       // (pkp_coop_memberhold.cpp: a record its save resumes stays parked)
     RecordRun,        // a queued record's run: the record whose actions run from now
-    ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member
+    ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member, sent to it
                       // (the play scene action is the PlayScene site, routed by pkp_coop_scenes_route.cpp)
     // ---- a member does not step the story (pkp_coop_memberhold.cpp) ----
     ContentsMatch,    // the content matcher: on a member nothing matches, so no record runs there
@@ -603,7 +603,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             // a member's notice no longer has a copy run on the member (slice 5): its scene is routed or plays here
             if (coop::sceneroute::on_play_scene(c)) return 1;
             return coop::contents::on_play_scene(c);
-        case Site::ActorAction: return coop::actor::on_actor_action(c);
+        case Site::ActorAction: return coop::warp::on_action(c, addr - st().base);
         case Site::RecordRun: return coop::actor::on_record_run(c);
         case Site::ContentsMatch: return coop::memberhold::on_match(c);
         case Site::ContentsArm: return coop::memberhold::on_arm(c);
