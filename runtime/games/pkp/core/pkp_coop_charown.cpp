@@ -296,6 +296,23 @@ void let_go(int node, uint32_t key, Cause cause, const char* why) {
     s.holds.erase(it);
 }
 
+void own_talk(::Ctx* c, uint32_t key) {
+    if (!c || !link::is_authority()) return;
+    State& s = st();
+    for (size_t i = 0; i < s.frees.size();)
+        if (s.frees[i].key == key) {
+            Free f = s.frees[i];
+            s.frees.erase(s.frees.begin() + static_cast<std::ptrdiff_t>(i));
+            NXLOG_I(kTag, "Co-op ownership: character 0x%08x: the free after n%u's %s is done early (%.1f s before due): the "
+                    "authority's own player talks to it; a talk-end entry of n%u's for it after this is dropped", key, f.node,
+                    f.why.c_str(), f.due - qpc::seconds(), f.node);
+            f.why += ", early for the authority's talk";
+            free_now(c, f);
+        } else {
+            ++i;
+        }
+}
+
 int on_setup_ready(::Ctx* c) {
     // Only where both role rows answered: otherwise this setup ran the visitor branch (its asks), whose answer stands.
     if (!link::in_session() || link::is_authority() || !answers::answers_host(kSetupRole[0]) || !answers::answers_host(kSetupRole[1]))
