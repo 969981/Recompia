@@ -22,8 +22,12 @@
 // it: a late or repeated request), the display calls after it and vt+0x928 run as the game's. The presser's screen side (0x872160,
 // event 4230) already ran on the member. Over a host whose own kit screen is open (+0x51 == 3) +0x52 becomes the start too, so the
 // host's own close (which writes +0x52 back) keeps it. States 0 and 1 (a close without a start) run as the game's.
+// The hooks sit on that shared body, so every class that reaches it is covered, whatever its slot (the kit class 0x327cf68 and
+// 0x327e248 point vt+0x4e0 at 0x8603dc; class 0x327d8d8's slot holds 0x87d940, read in the lift: a status query over a list that returns 3 / 4 /
+// 5 and writes no build state, so a start of that class does not come through here). The slot cap below (the facility record table
+// holds 16 slots) only decides the journal's "record" value: a kit with a higher slot is handled the same, its record shows "-".
 // Every outcome is journalled (j.sync "build start"): the refusals with their gate, no object found, the order test, the commit and
-// the state and record byte after it.
+// the state and record byte after it, with the sender, the object's class (vtable) and its vt+0x4e0 body.
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
@@ -33,6 +37,7 @@
 #include "core/pkp_layout.h"
 
 #include <cstdint>
+#include <cstdio>
 
 namespace nxrt::games::pkp::coop::buildstart {
 
@@ -51,7 +56,7 @@ constexpr uint64_t kRefused = 0x2229a8;    // midhook: the refusal (answer 0xf2)
 // The request record and the kit.
 constexpr uint64_t kRecCell = 0x258, kRecKind = 0x2be, kRecState = 0x367;
 constexpr uint64_t kSenderSlot = 8;        // 0x221d00's sp + : u8 the requester's Link Play index
-constexpr uint64_t kBefore = 0x52;
+constexpr uint64_t kBefore = 0x52, kApplySlot = 0x4e0;
 constexpr uint8_t kStart = 6, kScreen = 3, kMaxSlot = 0xf;
 
 struct Pending {
@@ -59,6 +64,7 @@ struct Pending {
     uint64_t rec = 0;
     uint8_t state = 0, sender = 0;
     int8_t before = 0;
+    uint64_t vt = 0, apply = 0;   // the object's class and its vt+0x4e0 body, main-relative
     bool checked = false, committed = false;
 };
 struct State {
@@ -106,6 +112,9 @@ int on_apply(::Ctx* c) {
     s.p.state = static_cast<uint8_t>(c->x[1]);
     s.p.sender = sender;
     s.p.before = guest::rd<int8_t>(c->x[0] + layout::kBuildState);
+    const uint64_t vt = guest::rd<uint64_t>(c->x[0]);
+    s.p.vt = vt ? vt - base() : 0;
+    s.p.apply = vt && guest::ok(vt + kApplySlot, 8) ? guest::rd<uint64_t>(vt + kApplySlot) - base() : 0;
     return 0;
 }
 
@@ -135,8 +144,12 @@ int on_done() {
     const int8_t after = guest::rd<int8_t>(p.obj + layout::kBuildState);
     journal::Rec r(journal::Area::Sync, "build start");
     say_request(r, p.rec, p.sender);
-    r.out("build %d -> %d, slot %u record %d", p.before, after, static_cast<unsigned>(guest::rd<uint8_t>(p.obj + layout::kBuildSlot)),
-          record_byte(p.obj));
+    const int record = record_byte(p.obj);
+    char shown[16] = "-";
+    if (record >= 0) std::snprintf(shown, sizeof shown, "%d", record);
+    r.out("build %d -> %d, slot %u record %s, class main+0x%llx apply main+0x%llx", p.before, after,
+          static_cast<unsigned>(guest::rd<uint8_t>(p.obj + layout::kBuildSlot)), shown, static_cast<unsigned long long>(p.vt),
+          static_cast<unsigned long long>(p.apply));
     if (p.state != kStart) {
         r.note("not a start: the game's own route");
     } else if (!p.committed) {
