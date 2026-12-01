@@ -100,7 +100,7 @@ constexpr uint32_t kRowCategory = 8, kRowCount = 0xc, kRowScene = 0, kRowExtra =
 constexpr uint32_t kItemRows = 101, kCatElectric = 1, kCatTest = 0x13, kCatFlagged = 0x14, kFlag = 0x91;
 constexpr size_t kMaxItems = 3;
 constexpr double kResend = 2.0;      // a member's ask, again while no answer came
-constexpr double kGiveUp = 120.0;    // a member's ask with no answer in the session for this long: its items stay, the ask is dropped
+constexpr double kGiveUp = 60.0;     // a member's ask with no answer in the session for this long: its items stay, the ask is dropped
 constexpr double kOpenWait = 3.0;    // the use's open timer is 0.5 s: no screen after this long is a failed open
 constexpr double kStateEvery = 3.0;  // the authority's stage message
 constexpr double kLookEvery = 0.5;   // the authority looks at its drop's stage this often

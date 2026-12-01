@@ -65,7 +65,7 @@ constexpr uint16_t kNoKind = 0xffff, kStrictIdle = 0x23;          // q[4] >= kSt
 constexpr size_t kHeldMax = 16;   // the queue's own window for requests ahead of their answers
 constexpr int kTries = 3;
 constexpr double kWaitLog = 10.0;
-constexpr double kReleaseWait = 10.0;
+constexpr double kReleaseWait = 3.0;   // a release answer takes well under 1 s; the forced give-back is the designed fallback
 // The return addresses of the release sends into 0x214974 (main offsets), see above.
 constexpr uint64_t kReleaseSends[] = {0x7b8df0, 0x7b8c60, 0x82a630, 0x767b88, 0x85b7e4};
 

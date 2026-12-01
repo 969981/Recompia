@@ -65,7 +65,7 @@ constexpr double kScanEvery = 0.5;
 constexpr double kHold = 15.0;
 constexpr size_t kApplyMax = 16;                 // setter calls per look
 constexpr double kLogGap = 5.0;                  // a look's "set" lines after its first: at most once per this many seconds
-constexpr double kStuckRetry = 30.0;             // a stuck value is tried again this long after its last try
+constexpr double kStuckRetry = 10.0;             // a stuck value is tried again this long after its last try
 constexpr uint8_t kStuckTries = 4;               // tries in all before it is given up
 constexpr refuse::Reason kStuckGivenUp{"skits.stuck_given_up", journal::Area::Talk, 0.0};
 

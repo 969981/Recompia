@@ -132,8 +132,8 @@ constexpr uint32_t kStageMoveKind = 2;           // StageMove's kind of an area 
 constexpr double kPassedFor = 15.0;   // a passed vote lets its stage's move through this long (a script's StartPoll(4), then cb 0x53)
 constexpr double kAskAgain = 10.0;    // the same stage is not asked about again this soon (a step that tries every frame)
 constexpr double kLoadWait = 20.0;    // a pass waits this long for every voter's trip window and a ready record, then is called off
-constexpr double kDepartWait = 30.0;  // a departure whose stage change did not begin by then was called off
-constexpr double kPassageWait = 60.0; // the same while a gate's passage is walked (4 to 16 s of walking, then its exit files the move)
+constexpr double kDepartWait = 20.0;  // a departure whose stage change did not begin by then was called off
+constexpr double kPassageWait = 30.0; // the same while a gate's passage is walked (4 to 16 s of walking, then its exit files the move)
 constexpr double kMoveHoldMax = 60.0; // a held StageMove is made anyway after this (the game decides: its own drop path)
 constexpr double kScriptWarn = 60.0;  // a script held this long for a vote is logged again
 

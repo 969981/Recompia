@@ -89,8 +89,8 @@ namespace nxrt::games::pkp::coop::intents {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr double kResend = 10.0;     // a member: an intent with no IntentAck this long is sent again (same sequence)
-constexpr double kAskEnd = 30.0;     // a member: a queued intent with no retiring IntentAck this long is sent again
+constexpr double kResend = 3.0;      // a member: an intent with no IntentAck this long is sent again (same sequence)
+constexpr double kAskEnd = 10.0;     // a member: a queued intent with no retiring IntentAck this long is sent again
 constexpr double kSendWait = 30.0;   // a member: a creature's intent waits for this player's talk to end, at most this long
 constexpr double kNoTarget = 30.0;   // the authority: a creature not here this long after its area entry ends the intent (rule 3)
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
@@ -390,7 +390,7 @@ void member_tick() {
         journal::Rec r(journal::Area::Sync, "intent");
         journal_in(r, o.it);
         r.out(first ? "sent to the authority"
-                    : o.acked ? "sent again: queued there, no end yet (asked again every 30 s, logged once)" : "sent again: no IntentAck yet");
+                    : o.acked ? "sent again: queued there, no end yet (asked again every 10 s, logged once)" : "sent again: no IntentAck yet");
         r.expect("an IntentAck, then its end");
     }
 }

@@ -57,7 +57,7 @@ constexpr uint32_t kSmSearched = 1u << 4;
 constexpr double kFirstWait = 3.0, kMaxWait = 30.0;      // backoff between tries
 constexpr double kSearchWait = 2.0;                      // between a visitor's searches that found nothing
 constexpr double kArrivalCover = 16.0, kHintAfter = 6.0, kWarpWait = 1.0, kWarpHold = 0.6, kLeaveCover = 6.0;
-constexpr double kOpenTimeout = 30.0, kSearchTimeout = 15.0, kJoinTimeout = 45.0;
+constexpr double kOpenTimeout = 30.0, kSearchTimeout = 15.0, kJoinTimeout = 30.0;
 
 // area_settled: the stage must have held this long before it counts as loaded without play mode's in_game (unverified: a rig run
 // should show the longest load that still leaves the stage-change record idle)
