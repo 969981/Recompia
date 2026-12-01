@@ -23,6 +23,10 @@ constexpr Row kRows[] = {
      &friendship::apply_intent, nullptr},
     {Kind::TalkArmed, "talk record armed", false, Moment::Any, false, actor::Why::Shared, &talkrec::valid_intent,
      &talkrec::apply_intent, nullptr},
+    // Not by area: the talk records are the save's, not a stage's (the professor's, stage data, waits in its apply). World: the
+    // setter refreshes the professor's talk mark through his actor.
+    {Kind::StorySkit, "story talk", false, Moment::World, false, actor::Why::Shared, &skits::valid_intent, &skits::apply_intent,
+     nullptr},
 };
 
 }  // namespace
@@ -43,7 +47,8 @@ bool same_target(const Intent& a, const Intent& b) {
     if (a.kind != b.kind) return false;
     switch (a.kind) {
     case Kind::Fed:
-    case Kind::FriendGain: return false;   // each counts
+    case Kind::FriendGain:
+    case Kind::StorySkit: return false;   // each counts (a story talk: each is one step over the one before)
     case Kind::Newcomer: return (a.a >> 16) == (b.a >> 16);
     case Kind::QuestAsk: return a.origin == b.origin && a.a == b.a;
     case Kind::Outcome: return a.a == b.a;

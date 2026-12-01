@@ -218,6 +218,8 @@ enum class Kind : uint8_t {
                       // amount (bits 0..15) | the once-gate mask << 16
     FriendFlag = 9,   // script callback slot 175's friend record flag: a = the chara, b = the byte (0x17a)
     TalkArmed = 10,   // script callback slot 195's talk record flag +0x10 (pkp_coop_talkrec.cpp): a = the chara
+    StorySkit = 11,   // a story talk a record of the member's claims set (pkp_coop_skits.cpp): a = the data id | the scene << 16,
+                      // b = the content | the member's scene before it << 16 (the authority sets it only over that one)
 };
 struct Intent {
     uint32_t seq = 0;       // the origin's own count (from 1)
@@ -242,6 +244,8 @@ struct Result {
 // A member (standing Member; Joining: kept until Member), from a hook site: one intent queued for the authority, sent in order by
 // tick(). Its sequence (0: neither, refused with a line). An equal one not sent yet is that one (QuestAsk: one not retired yet).
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b = 0);
+// A member: the intent of this sequence is not retired yet (0: false).
+bool open(uint32_t seq);
 // The authority: a waiting intent of this kind for a is made another way (its own player's run): retired as done.
 void retire_matching(Kind kind, uint32_t a, const char* why);
 // The authority (pkp_coop.cpp's dispatch): the stage play start 0xb4240 (a creature's intent waits kNoTarget from here).
@@ -1060,6 +1064,10 @@ namespace skits {
 void on_skits_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 // The authority sends the story talks that changed; a member sets the authority's through the game's setter at a safe moment.
 void tick(::Ctx* c, bool in_game);
+// The authority, a member's story talk (intents::Kind::StorySkit; pkp_coop_intents.cpp): valid, and its apply (the game's setter,
+// over the member's base scene only).
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void on_session_change();   // this process joined or left: copies forgotten, all sent again
 void send_whole();   // a member pulled (parts::full_send): all are sent at the next look
 bool whole_due();   // that whole send has not gone out yet

@@ -113,8 +113,10 @@ struct CoopLaunch {
 // differently), and the host's area move by index is never held for a vote. 37: member warps.
 // 39: a member's notices are one generic kind the authority replays through the game's own poster (wire version 28). 38: role table.
 // 40: members run their own story records under a claim the authority grants, and scene routing is gone (wire version 29). 39: generic notice.
+// 42: a story talk a member's claimed record sets is the group's (pkp_coop_skits.cpp, intent kind 11; wire version 31); a build
+// without it would hold the member's step 15 s and then write the authority's old talk back over it. 41: refused kit cell.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 41";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 42";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);
