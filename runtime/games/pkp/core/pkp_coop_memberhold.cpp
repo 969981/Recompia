@@ -38,6 +38,9 @@
 //     so the hold returns the same way.
 // The condition list A timers (0xba660), the condition passes 0x119920 and their asks, the list rebuild and the event bus steps of
 // 0xba660 run as before.
+// The holds wait for a channel that never comes for at most kJoiningMax (census B-W20: a member in the host's world whose co-op
+// channel never joined its session ran no story, and no authority stepped it for it): Joining (pkp_coop_standing.h) that long, the
+// game's own machines run again with a warning line, and they are held again as soon as the channel is in (Member).
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -47,11 +50,14 @@
 #include <atomic>
 #include <cstdint>
 
+#include "nxrt/qpc.h"
+
 namespace nxrt::games::pkp::coop::memberhold {
 
 namespace {
 
 constexpr uint64_t kListCursor = 0x4200;   // a trigger list + : the matcher's cursor (u64; 0 when nothing matched)
+constexpr double kJoiningMax = 60.0;       // Joining this long: the holds let the game's own machines run
 
 enum Held : unsigned { kMatch, kQueue, kArm, kPump, kFlagSteps, kKinds };
 constexpr const char* kWhat[kKinds] = {"the content matcher 0x133020", "the run queue insert 0x1350c0",
@@ -62,6 +68,8 @@ struct State {
     std::atomic<uint32_t> held[kKinds] = {};   // since the last tick (the arm and the stage start's walk run on the GmSetupSub thread)
     uint32_t total[kKinds] = {};               // this session (game thread)
     bool told[kKinds] = {};                    // this session's first hold of each kind has its line
+    std::atomic<bool> let_go{false};           // Joining for kJoiningMax: nothing is held (read on the hooks' threads)
+    double joining_since = 0;                  // game thread: Joining since (0: not Joining)
 };
 State& st() {
     static State s;
@@ -70,7 +78,9 @@ State& st() {
 
 // A member in the host's world (link::visiting: Joining or Member, the game's visitor bit, read live on this hook's thread): from the
 // GM reset that builds the bits, before the channel is up, every content record is the authority's.
-bool member_here() { return link::visiting(); }
+bool member_here() {
+    return link::visiting() && !(st().let_go.load(std::memory_order_relaxed) && link::standing() == link::Standing::Joining);
+}
 
 int hold(Held k) {
     st().held[k].fetch_add(1, std::memory_order_relaxed);
@@ -99,8 +109,34 @@ int on_pump(::Ctx*) { return member_here() ? hold(kPump) : 0; }
 
 int on_flag_steps(::Ctx*) { return member_here() ? hold(kFlagSteps) : 0; }
 
+namespace {
+
+// Joining with no channel for kJoiningMax lets go; the channel in (or the visit over) holds again.
+void joining_tick(State& s) {
+    const bool joining = link::standing() == link::Standing::Joining;
+    const double now = qpc::seconds();
+    if (!joining) {
+        s.joining_since = 0;
+        if (s.let_go.exchange(false, std::memory_order_relaxed))
+            journal::Rec(journal::Area::Quest, "member hold")
+                .in("standing %s", link::standing_name(link::standing()))
+                .out("held again: the authority steps the story");
+        return;
+    }
+    if (s.joining_since == 0) s.joining_since = now;
+    if (s.let_go.load(std::memory_order_relaxed) || now - s.joining_since < kJoiningMax) return;
+    s.let_go.store(true, std::memory_order_relaxed);
+    journal::Rec(journal::Area::Quest, "member hold")
+        .in("in the host's world %.0f s with no co-op channel (standing Joining)", now - s.joining_since)
+        .out("let go: this game's own story machines run until the channel is in")
+        .warn();
+}
+
+}  // namespace
+
 void tick() {
     State& s = st();
+    joining_tick(s);
     for (unsigned k = 0; k < kKinds; ++k) {
         const uint32_t n = s.held[k].exchange(0, std::memory_order_relaxed);
         if (!n) continue;
@@ -136,6 +172,8 @@ void reset() {
         s.total[k] = 0;
         s.told[k] = false;
     }
+    s.let_go.store(false, std::memory_order_relaxed);
+    s.joining_since = 0;
 }
 
 }  // namespace nxrt::games::pkp::coop::memberhold
