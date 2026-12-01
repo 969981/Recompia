@@ -134,6 +134,7 @@ constexpr int kAnswerReg = 0, kGimmickReg = 19, kSlotReg = 21;
 constexpr int kReplyReg = 19, kGrantGimmickReg = 23;    // at 0x539b44
 constexpr uint64_t kReplySlot = 0x10;                   // reply +: the granted slot (u8)
 constexpr uint64_t kReplyKind = 0xc, kReplyCell = 0;     // reply +: the kind (u16), the packed cell (u32)
+constexpr uint64_t kHostDropUse = 0x7e78f4;   // the drop's use 0x7e77a4: the `tbz` after the press posting (a UseRefused site)
 constexpr uint64_t kNoGrantUseClass = 0x326dc98;        // main +: the vtable of the class that runs no use from a grant
 constexpr int kGimmickArg = 0;                          // at 0x7e67c0's entry: x0 = the gimmick
 constexpr uint64_t kKindOf = 0x50;                      // gimmick vtable +: its kind (u16)
@@ -281,7 +282,13 @@ uint8_t owner_now(::Ctx* c, uint64_t g, uint8_t slot) {
 }  // namespace
 
 int on_use_refused(::Ctx* c, uint64_t site) {
-    if (c->x[kAnswerReg] & 1) return 0;   // no content took the press: the use goes on, the class keeps the object until its end
+    if (c->x[kAnswerReg] & 1) {   // no content took the press: the use goes on, the class keeps the object until its end
+        const uint64_t g = c->x[kGimmickReg];
+        if (site == kHostDropUse && link::in_session() && link::is_authority() && guest::ok(g, 0x60) &&
+            guest::deref(g) == base() + kNoGrantUseClass)
+            deposit::on_host_use(c, g);   // the host's own use of the drop: its open is watched (a failed one has no close)
+        return 0;
+    }
     if (!link::in_session()) return 0;
     size_t i = 0;
     while (i < kUseCount && kUses[i].at != site) ++i;
@@ -340,16 +347,19 @@ int on_grant_no_use(::Ctx* c) {
     return 0;
 }
 
-int on_host_use_end(::Ctx* c) {
-    if (!link::in_session() || !link::is_authority()) return 0;
-    const uint64_t g = c->x[kGimmickArg];
-    if (!guest::ok(g, 0x60) || guest::deref(g) != base() + kNoGrantUseClass) return 0;
+bool give_back_host_use(::Ctx* c, uint64_t g) {
+    if (!link::in_session() || !link::is_authority()) return false;
+    if (!guest::ok(g, 0x60) || guest::deref(g) != base() + kNoGrantUseClass) return false;
     const uint64_t owner_of = guest::deref(guest::deref(g) + kOwnerOf);
-    if (!owner_of) return 0;
+    if (!owner_of) return false;
     const uint8_t own = static_cast<uint8_t>(guest::call(c, base() + layout::kOwnIndexOf, 0));
-    if (static_cast<uint8_t>(guest::call(c, owner_of, g, 0)) != own) return 0;   // free, or not taken by the host's own use
+    if (static_cast<uint8_t>(guest::call(c, owner_of, g, 0)) != own) return false;   // free, or not taken by the host's own use
     give_back(c, g, kAnySlot);
-    if (!st().end_logged) {
+    return true;
+}
+
+int on_host_use_end(::Ctx* c) {
+    if (give_back_host_use(c, c->x[kGimmickArg]) && !st().end_logged) {
         st().end_logged = true;
         NXLOG_I(kTag, "Co-op owner: the host's use of a kind 0x1d9 object ended; the object is given back");
     }
