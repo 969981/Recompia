@@ -173,6 +173,7 @@ constexpr uint64_t kDefaultRow = 0x34845e8;
 constexpr int kCleanOnlineReg = 0;                         // the cleaning count's gate: w0, IsOnline's answer
 constexpr double kCleanLogGap = 10.0;                      // a member's skipped-cleaning line, at most once per this many seconds
 constexpr uint8_t kWaiting = 1, kOffered = 2, kTaken = 3, kFulfilled = 4, kDone = 5;
+constexpr double kOfferHold = 30.0;   // a local offer (2) of the same creature holds a teammate's take-on this long at most
 constexpr double kAllEvery = 10.0;       // the whole list again (a member that missed a change)
 constexpr double kNoticeGap = 4.0;       // at most one line per this many seconds
 constexpr unsigned kApplyPerTick = 4;    // received ids applied in one frame, at most
@@ -520,7 +521,16 @@ void apply(::Ctx* c, uint64_t recs) {
         const uint8_t here = state_of(recs, id);
         const uint8_t to = target(id, waiting, here);
         const bool take = here < kTaken && to == kTaken;   // only a take-on waits; a request held here is never held back
-        if (const uint32_t other = take ? busy_with(c, recs, mu, id) : 0) {   // kept: taken on once the other is done here
+        uint32_t other = take ? busy_with(c, recs, mu, id) : 0;
+        if (other && other != kGeneral && state_of(recs, other) == kOffered && waiting.busy_at != 0 &&
+            qpc::seconds() - waiting.busy_at >= kOfferHold) {
+            // Only offered here (2: never taken on): a lingering offer would hold the teammate's request for the session. Passed over;
+            // the take-on writes the creature's component itself.
+            NXLOG_W(kTag, "Co-op requests: request %u from node %u waited %.0f s on request %u, only offered here (state 2): taken on "
+                    "over it", id, waiting.origin, qpc::seconds() - waiting.busy_at, other);
+            other = 0;
+        }
+        if (other) {   // kept: taken on once the other is done here
             const double now = qpc::seconds();
             if (!waiting.logged)
                 NXLOG_I(kTag, "Co-op requests: request %u at state %u on node %u waits, its creature has another one here", id,
