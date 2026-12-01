@@ -166,6 +166,9 @@ fn main() {
                     branding::on_start(&load_config(&handle));
                 });
             }
+            // a co-op save on this PC's own relay: the relay runs while the launcher is open, whoever in the group starts first (#1071)
+            let handle = app.handle().clone();
+            std::thread::spawn(move || coop_cmds::start_own_relays(&handle));
             // controllers read natively, for a webview without the Gamepad API (pad.rs)
             pad::start(app.handle().clone());
             #[cfg(debug_assertions)]
@@ -227,6 +230,8 @@ fn main() {
             profile_cmds::profile_select,
             coop_cmds::coop_list,
             coop_cmds::coop_create,
+            coop_cmds::coop_set_relay,
+            coop_cmds::coop_relay_state,
             coop_cmds::coop_create_split,
             coop_cmds::coop_add_member,
             coop_cmds::coop_remove_member,
