@@ -9,6 +9,7 @@
 // and retires; the owner's apply_intent() makes it happen on the authority and says what it made of it (intents::Verdict).
 // The apply runs in the origin's actor scope (pkp_coop_actor.h, Row::why): every record the game queues inside it is that member's.
 // Rule 2's look at the authority's contents scheduler is pkp_coop_intents_scan.cpp.
+// The kinds (what each is, who applies it, rule 3's same target) are pkp_coop_intents_kinds.cpp.
 //
 // A member: each intent gets the next sequence and is sent in order (a creature's intent once this player's talk has ended, or
 // kSendWait after it was made: the creature's ownership is back by then). It is sent again every kResend until the authority's
@@ -129,61 +130,6 @@ constexpr refuse::Reason kUnanswered{"intents.unanswered", journal::Area::Sync, 
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6, Waits = 7 };
 
-// When the authority may apply an intent.
-enum class Moment : uint8_t {
-    Any,         // whenever its retry time has come (all of them a frame)
-    Scheduler,   // the contents scheduler can take a notice (post_block; one a frame)
-    Walk,        // no talk of the authority's own and its player can walk (one a frame)
-};
-
-// What each kind is and who applies it.
-struct Row {
-    Kind kind;
-    const char* name;
-    bool area;         // waits for the origin's stage
-    Moment moment;
-    bool notice;       // a contents notice: retired by rules 1 and 2
-    bool after_talk;   // a member sends it once its talk has ended
-    actor::Why why;    // its apply runs in the origin's actor scope (pkp_coop_actor.h): what the game queues there is that member's
-    bool (*valid)(const Intent&);
-    Result (*apply)(::Ctx*, const Intent&, bool again);
-    Result (*receive)(const Intent&, bool waiting);   // the authority, at receipt (nullptr: none)
-};
-constexpr Row kRows[] = {
-    {Kind::Talked, "talked to", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
-    {Kind::Ended, "event ended", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
-    {Kind::Used, "object used", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
-    {Kind::Fed, "fed", true, Moment::Scheduler, false, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Newcomer, "first talk", true, Moment::Walk, false, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
-     nullptr},
-    {Kind::QuestAsk, "quest ask", false, Moment::Any, false, false, actor::Why::QuestAsk, &quests::valid_intent, &quests::apply_intent,
-     nullptr},
-    // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
-    {Kind::Outcome, "request outcome", false, Moment::Walk, false, false, actor::Why::Outcome, &outcomes::valid_intent,
-     &outcomes::apply_intent, &outcomes::receive_intent},
-    // By area: its creature's actor handle is the world's where the gain was made (rule 4 then waits for the creature).
-    {Kind::FriendGain, "friendship gain", true, Moment::Any, false, false, actor::Why::Shared, &friendship::valid_intent,
-     &friendship::apply_intent, nullptr},
-    {Kind::FriendFlag, "friendship flag", false, Moment::Any, false, false, actor::Why::Shared, &friendship::valid_intent,
-     &friendship::apply_intent, nullptr},
-    {Kind::TalkArmed, "talk record armed", false, Moment::Any, false, false, actor::Why::Shared, &talkrec::valid_intent,
-     &talkrec::apply_intent, nullptr},
-};
-
-const Row* row_of(Kind kind) {
-    for (const Row& r : kRows)
-        if (r.kind == kind) return &r;
-    return nullptr;
-}
-
-const char* name_of(Kind kind) {
-    const Row* r = row_of(kind);
-    return r ? r->name : "?";
-}
-
 const char* ack_name(Ack a) {
     switch (a) {
     case Ack::Queued: return "queued";
@@ -195,24 +141,6 @@ const char* ack_name(Ack a) {
     case Ack::Waits: return "waits";
     }
     return "?";
-}
-
-// Rule 3: b replaces a (a waits, b is newer).
-bool same_target(const Intent& a, const Intent& b) {
-    if (a.kind != b.kind) return false;
-    switch (a.kind) {
-    case Kind::Talked:
-    case Kind::Ended:
-    case Kind::Used: return a.origin == b.origin && a.stage == b.stage && a.a == b.a && a.b == b.b;
-    case Kind::Fed:
-    case Kind::FriendGain: return false;   // each counts
-    case Kind::Newcomer: return (a.a >> 16) == (b.a >> 16);
-    case Kind::QuestAsk: return a.origin == b.origin && a.a == b.a;
-    case Kind::Outcome: return a.a == b.a;
-    case Kind::FriendFlag:
-    case Kind::TalkArmed: return a.a == b.a && a.b == b.b;
-    }
-    return false;
 }
 
 // A member's intent.
