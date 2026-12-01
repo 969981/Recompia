@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Configuration: an ini file plus environment-variable switches.
+// Configuration: an ini file, optionally a second file layered over it, plus environment-variable switches.
 //   [section]
 //   key = value        ; comment    # comment
 // Lookup order for config_get_*("diag", "watchdog_seconds", def):
 //   1. environment variable NXRT_DIAG_WATCHDOG_SECONDS   (NXRT_ + upper-case section + '_' + upper-case key)
-//   2. the ini value
-//   3. the default
+//   2. the layer's value (config_load_layer): a file of the same grammar whose keys win over the ini's
+//   3. the ini value (config_set values included)
+//   4. the default
 // Keys outside any section use the section name "" and the env name NXRT_<KEY>.
 #pragma once
 #include <cstdint>
@@ -13,11 +14,23 @@
 
 namespace nxrt {
 
-// Loads (replaces) the ini from a file. Returns false when the file cannot be read (the config stays empty).
+// Loads (replaces) the ini from a file. Returns false when the file cannot be read (the config stays empty). The layer is kept.
 bool config_load_file(const char* path);
+// Empties the ini and drops the layer (its keys and its path).
 void config_clear();
-// Programmatic override, as if it were in the ini (tests, command-line options). Env still wins over it.
+// Programmatic override, as if it were in the ini (tests, command-line options). Env and the layer still win over it.
 void config_set(const char* section, const char* key, const char* value);
+
+// The layer: a second file whose keys win over the ini's (and lose to env), loaded once at start (nxrt::init, InitOptions::layer_key).
+// Loading replaces the previous layer. The path is kept even when the file does not exist yet: the layer is then empty and the first
+// config_layer_store creates the file. False when there is no such file or it cannot be read (the layer is empty then).
+bool config_load_layer(const char* path);
+// The layer's file, or "" when none was loaded.
+std::string config_layer_path();
+// A value saved to the layer: in force at once (it wins over the ini and config_set) and written into the layer's file in place
+// (nxrt/ini_edit.h; the rest of the file kept, the file and its folder created when missing, written atomically). False with *err when
+// no layer is loaded or the file could not be written; the value stays in force either way when a layer is loaded.
+bool config_layer_store(const char* section, const char* key, const char* value, std::string* err);
 
 std::string config_get_str(const char* section, const char* key, const char* def = "");
 int64_t config_get_int(const char* section, const char* key, int64_t def = 0);      // decimal, 0x hex, optional k/m/g suffix not supported
@@ -25,7 +38,7 @@ double config_get_double(const char* section, const char* key, double def = 0.0)
 bool config_get_bool(const char* section, const char* key, bool def = false);       // 1/0 true/false yes/no on/off, case-insensitive
 bool config_has(const char* section, const char* key);                              // set by env or ini
 
-// Where a value came from: "env", "ini" or "default". For the startup dump.
+// Where a value came from: "env", "layer", "ini" or "default". For the startup dump.
 const char* config_source(const char* section, const char* key);
 // Logs (Info, tag "config") every key read so far with its effective value and source.
 void config_log_effective();
