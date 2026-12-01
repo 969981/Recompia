@@ -15,7 +15,7 @@
 //               member reports for its own area; entry hooks count the create calls (a visitor's is a RequestCreateNPC) and the
 //               host's handler
 //   gimmicks    the host-side apply of SyncGimmickParam (entry hook); its twelve senders are per class and are not counted
-//   requests    the general requests' steps and replays (pkp_coop_requests.cpp) and the challenge buys (pkp_coop_challenges.cpp)
+//   requests    the general requests' steps and replays (pkp_coop_requests.cpp) and the challenge buys (a role row, pkp_coop_role_table.inc)
 //   session     the game's network manager: pending queue depth, the quality level, the worst member's loss and ping; our channel's
 //               queued bytes per member. The resend and duplicate counts are V5a's hooks (0x5618a0, 0x547980).
 // Every process sends a LinkHealth (its Link Play index, its area, its place, its characters' count and hash) every kEvery seconds

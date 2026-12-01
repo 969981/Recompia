@@ -23,7 +23,8 @@
 // such a row the function's frame record (x29 + 8, its caller's x30) is read: a listed caller, or a frame that cannot be read,
 // keeps the game's answer. Each listed caller's `bl` is checked with the row; one that fails leaves the row off.
 // A row can wait for its copy (PKP_ROLE_READY): the host's answer reads what only the authority's records fill (the open areas, the
-// shop rows), so until that copy is in this member's save the game's own answer stands: a vanilla visitor's, not an empty host's.
+// shop rows, the story tables, the town flags), so until that copy is in this member's save the game's own answer stands: a vanilla
+// visitor's, not an empty host's.
 // A row still waiting for its copy kReadyLog after it was first reached in a session gets one W line naming the copy (census C-04;
 // the copy's own owner asks for it: the shop rows' whole send, the records' pull), and an I line when the copy came.
 #include "core/pkp_coop_internal.h"
@@ -87,8 +88,9 @@ constexpr Keep kKeeps[] = {
 constexpr size_t kKeepCount = sizeof kKeeps / sizeof kKeeps[0] - 1;
 
 // The copies a row can wait for: the open-areas record 9, the authority's shop rows in this copy of the shop, the effect-command
-// record 1 (the stage data R+0x972ba0: its per-chara story tables), each in this save.
-enum class Ready : uint8_t { OpenAreas, ShopRows, EffectCommands };
+// record 1 (the stage data R+0x972ba0: its story-scene and forced-specialty tables), each in this save; the group record's town
+// flags (R+0x4a27cc).
+enum class Ready : uint8_t { OpenAreas, ShopRows, EffectCommands, TownFlags };
 struct Wait {
     uint64_t site;
     Ready what;
@@ -185,6 +187,7 @@ bool ready(const Row& r) {
         case Ready::OpenAreas: return records::applied(9);
         case Ready::ShopRows: return shoprows::applied();
         case Ready::EffectCommands: return records::applied(1);
+        case Ready::TownFlags: return group::have(group::Domain::TownFlags);
         }
         return false;
     }

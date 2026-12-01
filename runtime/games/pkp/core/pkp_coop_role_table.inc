@@ -47,7 +47,10 @@ PKP_ROLE_ROW(0xfab940, IsVisitor, 0x360000e0u, "requests app", "the 'new' badge 
 
 // ---- session-bit rows, after the story-record mirror (pkp_coop_records.cpp, the same build) ----
 // The host's path reads the member's own copy of the story records (stage data R+0x972ba0, the town flags R+0x4a27cc), which the
-// mirror keeps the authority's; without it these would read stale records.
+// mirror keeps the authority's; without it these would read stale records. So each row waits for the copy it reads (RE-Q11 1d
+// point 3): EffectCommands (record 1, the stage data's story-scene / forced-specialty tables; per area: after each area load until
+// the authority's copy is written) or TownFlags (the group record's town flags); the story request 73 rows, the present limit and the
+// block grid row read other data and are not gated.
 PKP_ROLE_BIT(0x16b70, 8, 2, 0x371002e8u, "story scene", "a creature the story holds in a scene or forced work counts as busy (availability, talk prompt)")
 PKP_ROLE_BIT(0x16c44, 8, 2, 0x37100288u, "town flags", "town flag bit 5 of a creature leaves it out of the availability check")
 PKP_ROLE_BIT(0x31c84, 8, 2, 0x37100348u, "story scene", "a creature in a story scene is reported as such")
@@ -178,6 +181,33 @@ PKP_ROLE_ROW(0x643938, IsVisitor, 0x37001220u, "challenges", "a teammate's buy o
 #ifdef PKP_ROLE_READY
 // PKP_ROLE_READY(site, what): the row at site answers as the host only once the member's copy of what the host's answer reads exists
 // (pkp_coop_role.cpp ready()): until then the game's own answer stands. A row not listed is always ready. what is a `Ready` enumerator.
+PKP_ROLE_READY(0x16b70, EffectCommands)
+PKP_ROLE_READY(0x16c44, TownFlags)
+PKP_ROLE_READY(0x31c84, EffectCommands)
+PKP_ROLE_READY(0x3f650, EffectCommands)
+PKP_ROLE_READY(0x3f6e0, TownFlags)
+PKP_ROLE_READY(0x3f7a0, TownFlags)
+PKP_ROLE_READY(0x47b9c, EffectCommands)
+PKP_ROLE_READY(0x485d8, EffectCommands)
+PKP_ROLE_READY(0x48820, EffectCommands)
+PKP_ROLE_READY(0x49f90, TownFlags)
+PKP_ROLE_READY(0x4a028, TownFlags)
+PKP_ROLE_READY(0x4a0a0, TownFlags)
+PKP_ROLE_READY(0x4a114, TownFlags)
+PKP_ROLE_READY(0x4a808, EffectCommands)
+PKP_ROLE_READY(0x4a9c0, EffectCommands)
+PKP_ROLE_READY(0x4a9f0, EffectCommands)
+PKP_ROLE_READY(0x4ab5c, EffectCommands)
+PKP_ROLE_READY(0x51494, EffectCommands)
+PKP_ROLE_READY(0x519e4, TownFlags)
+PKP_ROLE_READY(0x526a0, TownFlags)
+PKP_ROLE_READY(0x11418c, EffectCommands)
+PKP_ROLE_READY(0x13a774, EffectCommands)
+PKP_ROLE_READY(0x13a834, EffectCommands)
+PKP_ROLE_READY(0x13a8f4, EffectCommands)
+PKP_ROLE_READY(0x13ae48, EffectCommands)
+PKP_ROLE_READY(0x13af80, EffectCommands)
+PKP_ROLE_READY(0x4a3d0, TownFlags)
 PKP_ROLE_READY(0xe85e0c, ShopRows)
 PKP_ROLE_READY(0xe86520, ShopRows)
 PKP_ROLE_READY(0x63e450, ShopRows)
