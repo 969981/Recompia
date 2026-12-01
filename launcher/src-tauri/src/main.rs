@@ -40,6 +40,8 @@ mod lan;
 mod logbundle;
 mod logbundle_cmds;
 mod managed;
+#[cfg(test)]
+mod migration_tests;
 mod modtopia_ffi;
 mod mods;
 mod mods_additions;
