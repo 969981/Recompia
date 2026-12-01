@@ -14,6 +14,7 @@ T(CoopDoorsSendHome, "Im Koop kann niemand nach Hause geschickt werden: Jeder ge
 T(CoopTeammate, "Dein Mitspieler")
 T(CoopTalkBusy, "{0} spricht gerade mit diesem Charakter.")
 T(CoopEscortStory, "Dieser Charakter begleitet dich für die Geschichte.")
+T(CoopSaveOwed, "Das Spiel konnte eine Weile nicht speichern; Koop-Änderungen werden gespeichert, sobald es geht.")
 T(CoopGivenItems, "{0} hat in einem Gespräch Items bekommen. Du hast sie auch!")
 T(CoopHabitatFound, "{0} hat ein neues Habitat gefunden. Es ist auch in deiner Liste!")
 T(CoopCreatureMet, "{0} hat ein neues Wesen getroffen. Es ist auch in deiner Liste!")

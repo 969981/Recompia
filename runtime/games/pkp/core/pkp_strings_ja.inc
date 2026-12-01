@@ -14,6 +14,7 @@ T(CoopDoorsSendHome, "協力プレイでは仲間を帰らせることはでき�
 T(CoopTeammate, "仲間")
 T(CoopTalkBusy, "このキャラクターは今、{0}と話しています。")
 T(CoopEscortStory, "このキャラクターはストーリーのために同行しています。")
+T(CoopSaveOwed, "しばらくセーブできていません。協力プレイの変更はセーブでき次第保存されます。")
 T(CoopGivenItems, "{0}が会話で道具をもらいました。あなたにも届きました！")
 T(CoopHabitatFound, "{0}が新しい生息地を見つけました。あなたのリストにも追加！")
 T(CoopCreatureMet, "{0}が新しいいきものに出会いました。あなたの図鑑にも追加！")

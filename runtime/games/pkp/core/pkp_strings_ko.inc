@@ -14,6 +14,7 @@ T(CoopDoorsSendHome, "협동에서는 동료를 집으로 보낼 수 없습니�
 T(CoopTeammate, "동료")
 T(CoopTalkBusy, "이 캐릭터는 지금 {0} 님과 대화 중입니다.")
 T(CoopEscortStory, "이 캐릭터는 스토리를 위해 함께하고 있습니다.")
+T(CoopSaveOwed, "한동안 저장하지 못했습니다. 협동 플레이 변경 사항은 저장할 수 있을 때 저장됩니다.")
 T(CoopGivenItems, "{0} 님이 대화에서 도구를 받았습니다. 당신도 받았어요!")
 T(CoopHabitatFound, "{0} 님이 새 서식지를 찾았습니다. 당신의 목록에도 있어요!")
 T(CoopCreatureMet, "{0} 님이 새 생물을 만났습니다. 당신의 도감에도 있어요!")
