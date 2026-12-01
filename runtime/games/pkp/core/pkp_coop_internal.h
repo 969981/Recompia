@@ -209,8 +209,8 @@ namespace intents {
 // carry (wire::Type::Intent):
 enum class Kind : uint8_t {
     Talked = 1,     // the "talked to" notice 0x1355ec: a = the creature's data id (1..0x3ff)
-    Ended = 2,      // an "event ended" notice (0x1356b8 / 0x135720 / 0x135788): a = the ended value, b = the notifier (0..2)
-    Used = 3,       // an "object used" notice (0x135d80 / 0x135cf4): a = the object kind, b = its use category | the mode << 12
+    Notice = 2,     // a contents notice a poster of pkp_coop_posters.inc posts (an event ended, an object used, an item, a move): a's low
+                    // byte the poster's row, its arguments in the rest of a and in b (posters::pack). 3 was "object used"
     Fed = 4,        // a field feed (0x333be0, then the notice 0x136548): a = the data id, b = the item | 0x8000 the feed's flag
     Newcomer = 5,   // a first talk's befriend 0x3b9674: a = the creature's actor handle | its chara << 16
     QuestAsk = 6,   // a quest flag set 0x5d8774 the member's player made: a = the quest id, b = the member's state of it (1..3)
@@ -1109,10 +1109,9 @@ bool owns(::Ctx* c, uint64_t comp);
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]);
 bool anyone_in_box(const int16_t (&box)[6]);
 bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]);
-//   box_cause: who stands in the box: kBoxOwn when this process's own player does, else a teammate's member index (its session slot,
-//   character +0x5a38), else kBoxNobody.
-constexpr uint8_t kBoxOwn = 0xfe, kBoxNobody = 0xff;
-uint8_t box_cause(const int16_t (&box)[6]);
+//   box_witness: another session player's cell is in the box and this process's own player's is not: *index is that player's
+//   session slot (its member index).
+bool box_witness(const int16_t (&box)[6], uint8_t* index);
 bool near_creature(::Ctx* c, uint32_t data, float radius, bool* own);
 bool placed_near(::Ctx* c, uint64_t cond, bool* own);
 bool in_owner_area(::Ctx* c, bool* own);
@@ -1126,6 +1125,14 @@ size_t followers_of(uint8_t slot, uint16_t* ids, size_t most);
 // `exactly` of it (*node: that player's).
 uint32_t teammates_most(uint32_t id, uint8_t* node);
 bool teammate_holds(uint32_t id, uint32_t exactly, uint8_t* node);
+// The largest count of items of one category (the game's own category test 0x616630 on each item id) any other player holds
+// (*node: that player's, written when the count is above 0).
+uint32_t teammates_most_of_category(::Ctx* c, uint32_t category, uint8_t* node);
+// The player a record's condition waits on, for the authority's actor (pkp_coop_actor.cpp: the cause "check"): the record's condition
+// words hold a leaf of a widened kind (pkp_coop_party_table.inc) that a teammate meets and this process's own player does not. Only the
+// kinds whose argument layout is read are derived (0xbb8, the box); a widened kind of another layout is said once per kind (*what is
+// the line's text, *kind the leaf's kind) and gives no cause. False: no teammate is the witness.
+bool check_of(uint64_t cond, uint8_t* node, uint32_t* kind, std::string* what);
 // The message (pkp_coop_link.cpp): the authority's sums of every player's bag. A member joined or left (the authority).
 void on_bags_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_member_change(int node, bool joined);
@@ -1146,6 +1153,7 @@ void bags_reset();
 int on_fact(::Ctx* c, uint64_t site);
 int on_off(::Ctx* c, uint64_t site);
 int on_count(::Ctx* c, uint64_t site);
+int on_category(::Ctx* c, uint64_t site);   // a count-by-category row's midhook on the `bl`: the category is kept for on_count
 int on_pred(::Ctx* c, uint64_t site);
 int on_near(::Ctx* c, uint64_t site);
 // A leader row's midhook at a compare of a creature's leader with this player: in a session a leader that is any player of the
@@ -1182,6 +1190,13 @@ void send_whole(int node);
 void tick(::Ctx* c);
 void reset();
 }  // namespace friendship
+// ---- the give log (pkp_coop_gives.cpp) ----
+namespace gives {
+// The hook sites (pkp_coop.cpp; entry: the hooked function's main offset): the entry of the funnel 0x2e49c0 of an item entering a
+// player's bag, and of its three wrappers 0x2e4970, 0x2e4ea4, 0x2e4ed8. In a session each give is one log line (the item, the way in,
+// the caller's return address, the actor's cause); nothing is decided here. Returns 0.
+int on_give(::Ctx* c, uint64_t entry);
+}  // namespace gives
 namespace feed {
 // The hook site (pkp_coop.cpp): entry 0x1355ec, the contents scheduler's "talked to" notice. On a member in the session the talk is
 // queued for the authority; the game's own code runs everywhere (returns 0).
@@ -1189,15 +1204,18 @@ int on_talked_to(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x136548, the "fed" notice of a field feed (from 0x597820 only). On a member in the session the
 // feed is queued for the authority, which makes the creature eat it there; the game's own code runs everywhere (returns 0).
 int on_fed(::Ctx* c);
-// The hook site (pkp_coop.cpp): entry 0x1353a0, the contents notifier. From one of the three "event ended" notifiers (0x1356b8,
-// 0x135720, 0x135788): on a member in the session the event's end is queued for the authority; the authority remembers its own
-// posts, so a member's of the same event is not posted twice. From one of the two "object used" notifiers (0x135d80, 0x135cf4): on a
-// member in the session the notice is queued for the authority. The game's own code runs everywhere (returns 0).
+// The hook site (pkp_coop.cpp): entry 0x1353a0, the contents notifier. The poster is found by its return address (a row of
+// pkp_coop_posters.inc; one in no row is a refusal): on a member in the session a forwarded row's notice is queued for the authority
+// (Kind::Notice); the authority remembers its kDedupe posts, so a member's of the same event is not posted twice. The game's own code
+// runs everywhere (returns 0).
 int on_notice(::Ctx* c);
+// The hook sites (pkp_coop.cpp): the entries of the posters that return at the visitor test before the notifier (0x135ed8, 0x1363dc;
+// entry = the poster's main offset): on a member in the session the notice is queued for the authority from here (returns 0).
+int on_poster(::Ctx* c, uint64_t entry);
 // The hook site (pkp_coop.cpp): entry 0x1350c0, a record put into the scheduler's run queue. On the authority, while the feed
 // posts an intent's notice: the record is counted (what "a record ran" means for the intent). Returns 0.
 int on_record_queued(::Ctx* c);
-// The authority, a member's creature intent (intents::Kind Talked, Ended, Used, Fed; pkp_coop_intents.cpp): valid, and its apply
+// The authority, a member's creature intent (intents::Kind Talked, Notice, Fed; pkp_coop_intents.cpp): valid, and its apply
 // (the game's own notice, and for a feed the eat, for the authority's copy of the character; again: a notice posted before, posted
 // once more, never the eat).
 bool valid_intent(const intents::Intent& it);

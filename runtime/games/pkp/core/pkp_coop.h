@@ -111,8 +111,9 @@ struct CoopLaunch {
 // 37: a record the authority runs for a member warps that member, and a kit is placed at its buyer (wire version 27). 36: drop-in.
 // 38: the role answers are one table generated from the role census (a member answers several "am I the host" checks
 // differently), and the host's area move by index is never held for a vote. 37: member warps.
+// 39: a member's notices are one generic kind the authority replays through the game's own poster (wire version 28). 38: role table.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 38";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 39";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

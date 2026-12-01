@@ -57,6 +57,7 @@
 // does not carry these fields; what the join copies into the records was not read). The name tag's friendship test 0x3b7bd8 (caller 0xead130) answers false at once on a visitor outside Cloud
 // Island (0x3b7cd0) and reads the points from the own records (0x3b7d44, no visitor select): a member in the session takes the host's
 // path there with the copy's points instead (midhook 0x3b7cd0).
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"

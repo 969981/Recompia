@@ -214,7 +214,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 27;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 28;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -238,6 +238,7 @@ constexpr uint8_t kVersion = 27;  // 2: StoryStates replaced 1's quest flag sets
                                   // 25: friendship gains and talk records are intents (kinds 8-10; FriendAsk and TalkRec messages retired), StageTable answers 'not now' (24: health report)
                                   // 26: JoinStep (100); DropHere (52) and DropWait (54) retired: a member's drop holds nobody (25: intents kinds)
                                   // 27: Warp (125); Purchase and PurchaseLog carry the buyer's cell and stage (26: drop-in)
+                                  // 28: intent kinds Ended and Used become one Notice kind replayed through the poster's row (27: member warps)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;

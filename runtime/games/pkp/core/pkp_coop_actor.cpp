@@ -112,6 +112,20 @@ void say_none(uint64_t record, uint64_t from) {
                 r.content, r.id, r.entry, static_cast<unsigned long long>(from), cond_words(record).c_str());
 }
 
+// A poller queued the record with nothing credited: its condition holds a widened party leaf (pkp_coop_party_check.cpp) that a
+// teammate meets now and the authority's own player does not: that teammate's.
+bool check_of(uint64_t record, Cause* cause, std::string* source) {
+    if (!guest::ok(record, layout::kContentsRecCond + 8)) return false;
+    const uint64_t cond = guest::rd<uint64_t>(record + layout::kContentsRecCond);
+    uint8_t node = 0;
+    uint32_t kind = 0;
+    std::string what;
+    if (!cond || !party::check_of(cond, &node, &kind, &what)) return false;
+    *cause = Cause{node, Why::Check, kind, 0};
+    *source = "party check: " + what;
+    return true;
+}
+
 void put(uint64_t record, const Cause& cause, const std::string& source, uint64_t from) {
     State& s = st();
     if (s.tags.size() >= kTagsMax) {
@@ -160,6 +174,7 @@ const char* why_name(Why w) {
     case Why::Chain: return "chain from record";
     case Why::Run: return "record run";
     case Why::Credit: return "credit of id";
+    case Why::Check: return "party check of leaf";
     }
     return "?";
 }
@@ -208,6 +223,7 @@ int on_record_queued(::Ctx* c) {
         }
     } else if (polled(from)) {
         have = credit_of(record, &cause, &source);
+        if (!have) have = check_of(record, &cause, &source);
     }
     if (guest::ok(sc + kQueueCap, 8) && guest::rd<uint32_t>(sc + kQueueCount) >= guest::rd<uint32_t>(sc + kQueueCap)) {
         const Record r = record_of(record);

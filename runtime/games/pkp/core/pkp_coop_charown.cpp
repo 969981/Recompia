@@ -225,13 +225,13 @@ void free_now(::Ctx* c, const Free& f) {
 
 }  // namespace
 
-int node_for_index(uint8_t index) { return node_of_index(index); }
-
 uint8_t own_index() {
     const uint64_t nm = guest::deref(guest::deref(base() + layout::kOwnMemberIndexRef));
     uint8_t own = kFree;
     return nm && guest::read(nm + layout::kOwnMemberIndex, own) ? own : kFree;
 }
+
+int node_of(uint8_t index) { return node_of_index(index); }
 
 void learn_index(int node, uint8_t index, const char* from) {
     if (!link::is_authority() || node == link::self()) return;

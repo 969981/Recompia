@@ -497,7 +497,8 @@ midhook 0x7100fab940
 #   entry hook per fact row (a condition handler that checks one player for what the party has), a midhook per off row (the
 #   instruction after the `bl` whose result decides a refusal a session does not have, or after the `bl` that counted an item in
 #   this player's bag: quest condition 0x11 at 0x710011d118, contents conditions 0x7da / 0x7e4 at 0x7100126e44 / 0x7100126f58,
-#   the request checker's two counts for request type 0xd at 0x7100614028 / 0x7100614560), an entry hook per predicate row (the
+#   the request checker's two counts for request type 0xd at 0x7100614028 / 0x7100614560; the count of items by category, contents
+#   condition 0x7e5: a midhook on the `bl 0x71006161e0` at 0x7100127038 and one after it at 0x710012703c), an entry hook per predicate row (the
 #   game's own-creature test 0x7100284ef4: x0 the creature's component, x30 the caller), a midhook per leader row (the compare
 #   of a creature's leader with this player in the move-in talk option, 0x71004dbcbc: w8 the leader, w9 this player), a midhook per
 #   where row (after the `bl 0x7100117838` that wrote this player's cell: quest condition 5 at 0x710011cdec, contents condition
@@ -508,6 +509,8 @@ midhook 0x710011cdec
 midhook 0x710011d118
 midhook 0x7100126e44
 midhook 0x7100126f58
+midhook 0x7100127038
+midhook 0x710012703c
 entryhook 0x71001273a0
 entryhook 0x7100127480
 entryhook 0x71001280b4
@@ -1010,3 +1013,14 @@ entryhook 0x71003f4344
 entryhook 0x71002c2480
 entryhook 0x710054bacc
 entryhook 0x710054d7e4
+#   Seamless co-op, the notice posters that return at the visitor test (pkp_coop_feed.cpp, pkp_coop_posters.inc): the entries of
+#   0x7100135ed8 (SC, move, flag, &actor id: kind 19, a move hit a creature) and 0x71001363dc (SC, &actor id: kind 26), whose notices a
+#   member never reaches the notifier with. A member's is an intent for the authority from here
+entryhook 0x7100135ed8
+entryhook 0x71001363dc
+#   Seamless co-op, the give log (pkp_coop_gives.cpp): the entry of the funnel of an item entering a player's bag 0x71002e49c0
+#   (player, stack, ...) and of its three wrappers 0x71002e4970 (quiet), 0x71002e4ea4 (message and notice), 0x71002e4ed8 (notice); log only
+entryhook 0x71002e49c0
+entryhook 0x71002e4970
+entryhook 0x71002e4ea4
+entryhook 0x71002e4ed8

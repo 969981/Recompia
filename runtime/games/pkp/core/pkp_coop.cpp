@@ -177,6 +177,7 @@ enum class Site : uintptr_t {
                       // creature following): in a session it answers for every player
     PartyOff,         // a refusal listed there whose reason a session does not have: in a session it does not refuse
     PartyCount,       // a count of an item in this player's bag listed there: in a session any one player's bag counts
+    PartyCategory,    // the `bl` that counts the items of a category in this player's bag: the category is kept for the count row's hook
     PartyPred,        // a predicate about one creature and this player listed there (the game's own-creature test): a member gets
                       // the party's answer, except for the callers the row keeps
     PartyNear,        // the near predicate listed there (a creature near this player): for its contents callers, the authority
@@ -256,6 +257,10 @@ enum class Site : uintptr_t {
     ContentsNotice,   // the contents notifier, called by the three "event ended" notifiers and the two "object used" ones: a member's
                       // is an intent posted on the authority too, so content records waiting on a scene a member played or an object a member
                       // used (the PC) run for the group
+    NoticePoster,     // the entries of the two notice posters that return at the visitor test before they reach the notifier (0x135ed8: a
+                      // move hit a creature, 0x1363dc: kind 26): a member's notice is an intent posted on the authority too
+    // ---- the give log (pkp_coop_gives.cpp) ----
+    GiveLog,          // the entries of the funnel of an item entering a player's bag (0x2e49c0) and of its three wrappers: log only
     // ---- who caused a record the authority runs (pkp_coop_actor.h, pkp_coop_feed.cpp) ----
     RecordQueued,     // a record put into the contents scheduler's run queue: the authority counts the records its post of an intent
                       // queued (the feed) and gives each queued record its cause (the actor); on a member nothing is queued
@@ -394,11 +399,13 @@ constexpr CoopSite kSites[] = {
 #define PKP_PARTY_OFF(ret, callee, answer, word, tag, what) {{ret, word, false}, Site::PartyOff},
 #define PKP_PARTY_COUNT(ret, callee, item_sp, n_reg, op_reg, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_COUNT_OF(ret, callee, item_sp, kind_reg, kinds, word, tag, what) {{ret, word, false}, Site::PartyCount},
+#define PKP_PARTY_COUNT_CAT(pre, ret, callee, n_reg, op_reg, word_pre, word_ret, tag, what)     {{pre, word_pre, false}, Site::PartyCategory}, {{ret, word_ret, false}, Site::PartyCount},
 #define PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what) {{site, word, false}, Site::PartyLeader},
 #define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, word, tag, what) {{ret, word, false}, Site::PartyWhere},
 #include "core/pkp_coop_party_table.inc"
 #undef PKP_PARTY_WHERE
 #undef PKP_PARTY_LEADER
+#undef PKP_PARTY_COUNT_CAT
 #undef PKP_PARTY_COUNT_OF
 #undef PKP_PARTY_COUNT
 #undef PKP_PARTY_OFF
@@ -498,6 +505,12 @@ constexpr CoopSite kSites[] = {
     {{0x4a1adc, 0x2a0802d8u, false}, Site::TalkSwapParent},  // orr w24, w22, w8 (w8 = the parent term, w24 = the data id, in 0x4a17fc)
     // an event's end on a member (pkp_coop_feed.cpp): the journal's entry site of the contents notifier, shared
     {{0x1353a0, kPacibsp, true}, Site::ContentsNotice},
+    {{0x135ed8, kPacibsp, true}, Site::NoticePoster},        // (SC, move, flag, &actor id): kind 19, a move hit a creature
+    {{0x1363dc, kPacibsp, true}, Site::NoticePoster},        // (SC, &actor id): kind 26
+    {{0x2e49c0, kPacibsp, true}, Site::GiveLog},             // (player, stack, ...): the funnel of an item entering a bag
+    {{0x2e4970, kPacibsp, true}, Site::GiveLog},             // its quiet wrapper
+    {{0x2e4ea4, kPacibsp, true}, Site::GiveLog},             // its wrapper with the message and the notice
+    {{0x2e4ed8, kPacibsp, true}, Site::GiveLog},             // its wrapper with the notice
     {{0x1350c0, 0xf940002bu, true}, Site::RecordQueued},     // ldr x11, [x1] (x1 = the run slot, its first u64 the record)
     {{0x131200, kPacibsp, true}, Site::RecordRun},           // x0 = the run slot
     {{0x12af00, 0xb9400409u, true}, Site::ActorAction},      // ldr w9, [x0, #4] (action 0x4a6: warp to a cell)
@@ -630,6 +643,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PartyFact: return coop::party::on_fact(c, addr - st().base);
         case Site::PartyOff: return coop::party::on_off(c, addr - st().base);
         case Site::PartyCount: return coop::party::on_count(c, addr - st().base);
+        case Site::PartyCategory: return coop::party::on_category(c, addr - st().base);
         case Site::PartyPred: return coop::party::on_pred(c, addr - st().base);
         case Site::PartyNear: return coop::party::on_near(c, addr - st().base);
         case Site::PartyLeader: return coop::party::on_leader(c, addr - st().base);
@@ -676,6 +690,8 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkRecArmed: return coop::talkrec::on_armed(c);
         case Site::TalkSwapParent: return coop::talk::on_swap_parent(c);
         case Site::ContentsNotice: return coop::feed::on_notice(c);
+        case Site::NoticePoster: return coop::feed::on_poster(c, addr - st().base);
+        case Site::GiveLog: return coop::gives::on_give(c, addr - st().base);
         case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
         case Site::ApplyOwner: return coop::charown::on_apply_test(c);
         case Site::ApplyNoTest: return coop::charown::on_apply_bypass(c);

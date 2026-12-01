@@ -118,6 +118,14 @@ PKP_PARTY_COUNT(0x126f58, 0x2e9d74, 0x18, 21, 22, 0x710012dfu, "bag", "a story s
 PKP_PARTY_COUNT(0x126e44, 0x5b253c, 0x08, 20, 21, 0x710012bfu, "bag", "the same for the story's other item test (condition 0x7da)")
 PKP_PARTY_COUNT(0x11d118, 0x2e9d74, 0x18, 20, 0xff, 0x6b20229fu, "bag", "a quest that waits for an item is met when any one player holds it (quest condition 0x11)")
 
+// ---- a player has items of a category: any one player's bag (contents condition 0x7e5, 0x126fd0; RE-Q5-Q6-Q26.md Q26) ----
+// 0x6161e0(player, 0x616630, category 1..12) sums the count of every bag slot whose item the category callback 0x616630(item,
+// category) accepts (pure item data, row +0x29 == category). The category is lost after the call (only the count, the wanted number in
+// w20 and the compare in w21 survive), so the row is two hooks: a midhook on the `bl` itself (x2 = the category) and the one after
+// it (x0 = the count). All three records ask "at least". Its paired actions are the player-subject ones (a recipe 0xbcc, a lot 0xf46);
+// the cause of the record is the player whose bag satisfied it (pkp_coop_party_check.cpp does not read this leaf yet).
+PKP_PARTY_COUNT_CAT(0x127038, 0x12703c, 0x6161e0, 20, 21, 0x9413bc6au, 0x710012bfu, "bag category", "a story step that asks for items of a category counts them in any one player's bag (condition 0x7e5)")
+
 // ---- a creature's request for items the players hold (request types 1 and 0xd; the checker 0x613c9c) ----
 // The request checker counts this player's bag for four request types at one site (w21 the type) and for type 0xd a second
 // item right after. Type 0xd only asks to have two items: nothing in the request code raises its progress or takes them, the
@@ -130,6 +138,14 @@ PKP_PARTY_COUNT(0x11d118, 0x2e9d74, 0x18, 20, 0xff, 0x6b20229fu, "bag", "a quest
 PKP_PARTY_COUNT_OF(0x614028, 0x2e9d74, 0x28, 21, 1ull << 0xd | 1ull << 1, 0x12003c16u, "request", "a creature's request for an item is ready, and can be handed in, when any one player of the session holds it (request types 1 and 0xd, the first item)")
 PKP_PARTY_COUNT_OF(0x614560, 0x2e9d74, 0x28, 21, 1ull << 0xd, 0x0b2022d6u, "request", "the second item of a request to have two items (request type 0xd)")
 
+// ---- left out on purpose: this player's own controller state ----
+// Contents conditions 0x889 (the A button is held on an object, +0x53a8 == 2), 0x88e (holding a kind of item), 0x96a (the held item's
+// words, the player object's vt+0x1d0 state) and 0xe7e (the process's camera) read what this player's hand, action or screen is doing
+// right now. Their paired actions are HUD guides, a story talk set and scenes on slot 0 of the process that evaluates them: they are
+// about the player who is holding or looking, so the right evaluator is that player's own process (stage V4, members run their own
+// records). A teammate's controller fields are not carried to the authority (L), and a fed copy would add a feed for 12 records
+// whose actions are local prompts. Until V4 these records answer for the authority's own player. Not widened: 0x1186ec (the busy
+// test, a hold and not a trigger: widening it would hold the authority's story for every player's busy moment).
 // ---- this player befriended the creature: the group's town did (0x284ef4, 47 call sites) ----
 // 0x284ef4(comp) compares the parents of the creature's friend record (as selected: Cloud Island's, on a visitor the copy of the
 // host's, else the own) with this process's user id. On a member that is false for every creature of the group's town, so a
@@ -161,9 +177,8 @@ PKP_PARTY_LEADER(0x4dbcbc, 8, 9, 0x6b09011fu, "move in", "a creature that follow
 // host is the one warped or moved and sees the scene, and the member sees the story move on with no scene of its own (slice 4c
 // routes scenes to the player who caused them; item and warp actions become "step owed"). Accepted: the group's progress comes
 // first.
-// Left out on purpose (RE-Q12-Q15 1.2): 0x7e5 (a count by item category, later), the held-item and action kinds 0x88e, 0x96a,
-// 0x889 (a teammate's character may not carry those live fields), 0xe7e (the camera is this process's), the busy test 0x1186ec
-// (a hold, not a trigger: widening it would hold the authority's story for every player's busy moment).
+// Left out on purpose: the controller-state kinds 0x889, 0x88e, 0x96a, 0xe7e and the busy test 0x1186ec (the reason is below, at "left
+// out on purpose: this player's own controller state"; 0x7e5 has its row, "a player has items of a category").
 // Quest condition 5 (0x11ccb8, the box at its call of 0x117838): the cell, then min x, y, z in w23, w21, w19 and max in w24, w22,
 // w20 (s16, sign-extended).
 PKP_PARTY_WHERE(0x11cdec, 0x117838, 0x10, 23, 21, 19, 24, 22, 20, 0x2a0003e8u, "place", "a quest that waits for the player at a place is met when any player is there (quest condition 5)")
