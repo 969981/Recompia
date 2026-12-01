@@ -243,13 +243,19 @@ void place(::Ctx* c, State& s, bool in_game, double now) {
 
 }  // namespace
 
-const char* walk_block(bool in_game) {
+const char* world_block(bool in_game) {
     if (!in_game) return "not in play (a game menu over play, a load, or no input)";
     if (!local_player()) return "no local player";
     const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
     if (!guest::ok(game, layout::kStateAutosave + 4)) return "no game state";
     const uint32_t autosave = guest::rd<uint32_t>(game + layout::kStateAutosave);
     if (autosave - 1 < 5) return "an autosave is running";
+    return nullptr;
+}
+
+const char* walk_block(bool in_game) {
+    if (const char* why = world_block(in_game)) return why;
+    const uint64_t game = guest::rd<uint64_t>(base() + layout::kGameState);
     const uint64_t event = guest::rd<uint64_t>(game + layout::kStateEvent);
     if (event && guest::ok(event, layout::kEventBusy + 1) && guest::rd<uint8_t>(event + layout::kEventBusy)) return "the event bus is busy";
     return nullptr;

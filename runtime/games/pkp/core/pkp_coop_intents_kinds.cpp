@@ -15,12 +15,12 @@ constexpr Row kRows[] = {
     {Kind::Used, "object used", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
      nullptr},
     {Kind::Fed, "fed", true, Moment::Scheduler, false, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Newcomer, "first talk", true, Moment::Walk, false, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
+    {Kind::Newcomer, "first talk", true, Moment::World, false, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
      nullptr},
     {Kind::QuestAsk, "quest ask", false, Moment::Any, false, false, actor::Why::QuestAsk, &quests::valid_intent, &quests::apply_intent,
      nullptr},
     // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
-    {Kind::Outcome, "request outcome", false, Moment::Walk, false, false, actor::Why::Outcome, &outcomes::valid_intent,
+    {Kind::Outcome, "request outcome", false, Moment::World, false, false, actor::Why::Outcome, &outcomes::valid_intent,
      &outcomes::apply_intent, &outcomes::receive_intent},
     // By area: its creature's actor handle is the world's where the gain was made (rule 4 then waits for the creature).
     {Kind::FriendGain, "friendship gain", true, Moment::Any, false, false, actor::Why::Shared, &friendship::valid_intent,

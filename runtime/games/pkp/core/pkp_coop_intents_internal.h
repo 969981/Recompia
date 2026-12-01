@@ -13,7 +13,7 @@ namespace nxrt::games::pkp::coop::intents {
 enum class Moment : uint8_t {
     Any,         // whenever its retry time has come (all of them a frame)
     Scheduler,   // the contents scheduler can take a notice (post_block; one a frame)
-    Walk,        // no talk of the authority's own and its player can walk (one a frame)
+    World,       // the world is safe to change: in play, a player, no autosave (session::world_block; one a frame)
 };
 
 // What each kind is and who applies it.
