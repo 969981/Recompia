@@ -364,6 +364,9 @@ midhook 0x7100228f38
 midhook 0x710022a298
 midhook 0x71002267fc
 midhook 0x7100226868
+#   and the sixth of the family, kind 0x19 (the container close's release): the `cbz x0` after the bag selector in 0x710022a0e0's
+#   refusal path (RE-Q14-Q16-Q23.md Q16: the bag selector's seven callers in the reply are kinds 0xb, 0xf, 0x19, 0x1a, 0x1d, 0x1e, 0x1f)
+midhook 0x710022a118
 #   and the host's stand trade 0x7100223760 (sender, request; kind 0x1e from the dispatch 0x7100216860): the member's working copy of
 #   its bag is set to the bag before the trade (pkp_coop_bags.cpp)
 entryhook 0x7100223760
@@ -786,6 +789,10 @@ entryhook 0x71007b0d80
 #   `ldr x8, [x0, #8]` after `bl 0x710028ebb0` (x0 = the presser's invited followers, walked next)
 entryhook 0x71007b0c50
 midhook 0x71007b09b0
+#   and a content record that took the gate's press (RE-Q17-Q22.md Q18): in 0x71007b0420, the `tbz w0, #0` after `bl 0x71007659c8`
+#   (w0 bit 0 clear: a record took the press, so the gate's go-through never runs); co-op follows the refusal
+#   or hint scene that record plays (pkp_coop_travel.cpp)
+midhook 0x71007b06fc
 # ---- end of journal travel ----
 
 # ---- journal services (pkp_journal_services*.cpp) ----
