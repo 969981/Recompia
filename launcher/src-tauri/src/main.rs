@@ -67,6 +67,7 @@ mod proc_tree;
 mod preflight;
 mod prompts;
 mod profile_cmds;
+mod profile_store;
 mod profiles;
 mod public_ip;
 mod readiness;
