@@ -57,6 +57,18 @@
 // reason it waits for (at most once per kTellGap per intent, the reasons left out counted), so the member's log says why it waits.
 // A member that leaves orphans its held intents: still applied, never answered, and their sequences are not remembered (a member
 // that joins on that node starts its sequences over).
+// Ends (census B-W01..B-W06, B-W21): no intent waits for ever.
+//   - the authority gives up an intent it has held kHeldMax (whatever it waits for: a record, its area, a quest state, its moment),
+//     retired with its member's IntentAck (a notice's Done: nothing more is done for it; any other kind Refused), the last wait
+//     reason in the line (refuse "intents.given_up"). Not an outcome: a unique request's world part waits for the authority's walk
+//     however long it takes (dropping it would lose the request for the group);
+//   - an orphan is given up kOrphanMax after its member left (refuse "intents.orphan_given_up"), not applied for a node that may be
+//     another player by then;
+//   - an intent still waiting kLongWait after it came (its moment: the authority's own talk or walk, its scheduler; or a record, an
+//     area) gets one W line with what it waits for (refuse "intents.long_wait"); the moment is never forced (a notice posted while
+//     the scheduler is closed is lost);
+//   - a member gives up an intent kOutMax after it was made with no retiring IntentAck (refuse "intents.unanswered"): past the
+//     authority's own bound, so only a lost end; the rest of its queue is sent on. Not an outcome (as above).
 // Standing (pkp_coop_standing.h): add() takes an intent while Member, and while Joining (the game in the host's world, the channel
 // not up yet: an outcome handed in right after the join, B-R06) it keeps it unsent, with no node yet, and the channel's join keeps
 // it; the first Member tick stamps this node and sends it in order ("released"). Standing Solo or Authority at add() refuses it
@@ -96,6 +108,10 @@ constexpr double kNoTarget = 30.0;   // the authority: a creature not here this 
 constexpr double kRetry = 1.0;       // the authority: an intent that had to wait is tried again after this long
 constexpr size_t kSeenMax = 1024;    // the authority: retired sequences remembered, to answer a resend
 constexpr double kTellGap = 10.0;    // the authority: a waiting intent's new reason is told its member at most this often
+constexpr double kHeldMax = 600.0;   // the authority: an intent held this long is given up
+constexpr double kOrphanMax = 60.0;  // the authority: an orphan is given up this long after its member left
+constexpr double kLongWait = 60.0;   // the authority: an intent still waiting this long gets one line
+constexpr double kOutMax = 900.0;    // a member: an intent with no retiring IntentAck this long after it was made is given up
 constexpr size_t kWhyMax = 120;      // bytes of a reason in an IntentAck
 
 constexpr refuse::Reason kNotMember{"intents.not_member", journal::Area::Sync, 10.0};
@@ -103,6 +119,10 @@ constexpr refuse::Reason kJoinEnded{"intents.join_ended", journal::Area::Sync, 0
 constexpr refuse::Reason kMessageDropped{"intents.message_dropped", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kAuthorityRefused{"intents.refused", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kRoleFlip{"intents.role_flip", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kGivenUp{"intents.given_up", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kOrphanGivenUp{"intents.orphan_given_up", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kLongWaitLine{"intents.long_wait", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kUnanswered{"intents.unanswered", journal::Area::Sync, 0.0};
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6, Waits = 7 };
 
@@ -216,6 +236,8 @@ struct Held {
     double clear_at = 0;
     uint64_t clear_sig = 0;
     bool orphan = false;      // its member left: still applied, never answered
+    double orphan_at = 0;     // since then
+    bool long_told = false;   // its kLongWait line was written
     const char* said = nullptr;   // the last wait reason logged for it
     double told_at = -1e9;    // its member was last told a wait reason then
     uint32_t untold = 0;      // new wait reasons since, not told
@@ -388,10 +410,42 @@ const char* not_ready(const Held& h, const Row& row, uint8_t here, double now) {
     return nullptr;
 }
 
+// The authority's ends (the header's Ends): given up, orphans, the long-wait line.
+void ends(double now) {
+    State& s = st();
+    for (size_t i = 0; i < s.held.size();) {
+        Held& h = s.held[i];
+        const Row* row = row_of(h.it.kind);
+        const char* last = h.said && *h.said ? h.said : "nothing said";
+        if (h.orphan && now - h.orphan_at >= kOrphanMax) {
+            refuse::say(kOrphanGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x given up: its member left %.0f s ago (held %.0f s, "
+                        "%u posts, last wait: %s)", h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b,
+                        now - h.orphan_at, now - h.got_at, h.posts, last);
+            retire(i, Ack::Refused, 0, "given up: its member left");
+            continue;
+        }
+        if (now - h.got_at >= kHeldMax && h.it.kind != Kind::Outcome) {
+            const std::string why = journal::fmt("given up after %.0f s held here (last wait: %s)", now - h.got_at, last);
+            refuse::say(kGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x %s, %u posts", h.it.origin, h.it.seq,
+                        name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, why.c_str(), h.posts);
+            retire(i, row && row->notice ? Ack::Done : Ack::Refused, 0, why.c_str());
+            continue;
+        }
+        if (!h.long_told && now - h.got_at >= kLongWait) {
+            h.long_told = true;
+            refuse::say(kLongWaitLine, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x still waits after %.0f s: %s (%u posts; %s)",
+                        h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, now - h.got_at, last, h.posts,
+                        h.it.kind == Kind::Outcome ? "an outcome is never given up" : "given up at 600 s");
+        }
+        ++i;
+    }
+}
+
 void authority_tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (s.held.empty()) return;
     const double now = qpc::seconds();
+    ends(now);
     second_looks(now);
     const uint8_t here = stage_here();
     // Quest asks: all of them, each when its retry time has come (no moment needed).
@@ -456,6 +510,14 @@ void member_tick() {
     }
     if (released)
         NXLOG_I(kTag, "Co-op intents: %zu intents made while Joining released to the authority (node %u)", released, link::self());
+    std::erase_if(s.out, [now](const Out& o) {
+        if (o.joining || o.it.kind == Kind::Outcome || now - o.made_at < kOutMax) return false;
+        refuse::say(kUnanswered, -1, "seq=%u %s stage=%u a=%u b=0x%x given up: no end from the authority %.0f s after it was made (%s; "
+                    "its last wait: %s)", o.it.seq, name_of(o.it.kind), o.it.stage, o.it.a, o.it.b, now - o.made_at,
+                    o.acked ? "queued there" : o.sent_at ? "sent, never acknowledged" : "never sent",
+                    o.told.empty() ? "none told" : o.told.c_str());
+        return true;
+    });
     for (Out& o : s.out) {
         if (o.sent_at != 0 && now - o.sent_at < (o.acked ? kAskEnd : kResend)) continue;
         const Row* row = row_of(o.it.kind);
@@ -742,7 +804,10 @@ void on_member_change(int node, bool) {
     // A member that leaves or joins starts its sequences over: its old ones are not answered, and are no resend of a new one.
     std::erase_if(s.seen, [node](const Seen& x) { return x.origin == node; });
     for (Held& h : s.held)
-        if (h.it.origin == node) h.orphan = true;
+        if (h.it.origin == node && !h.orphan) {
+            h.orphan = true;
+            h.orphan_at = qpc::seconds();
+        }
 }
 
 void tick(::Ctx* c, bool in_game) {
