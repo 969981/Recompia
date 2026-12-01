@@ -9,6 +9,7 @@
 - Added a page with every launcher command line option and examples (docs/command-line.md), `--help`, and a **Command line options** link in Settings > About
 
 ### Fixed
+- Fixed the first profile's save backups, Restore, Import a save, the save editor and the creatures-at-home count using another profile's save once that profile had saved: they now always use the first profile's own save
 - Fixed the game name in the recomplauncher.json dump prompt
 - Co-op saves can use your own relay: turn on **Use my own relay or address** under New co-op save and type an address everyone in the group reaches, such as this PC's on your network or on Radmin VPN, Tailscale or ZeroTier. When it is this PC's address, the launcher runs the relay whenever it is open, so the others can play even before you do. Each card says when its relay does not answer, and the new **Change relay** button moves an existing save; the creator sends the new invite code. Friends join with the long invite code
 - The launcher now lists Radmin VPN and Hamachi addresses next to Tailscale and ZeroTier ones, instead of hiding them as a VPN
