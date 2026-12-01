@@ -1220,6 +1220,8 @@ int on_grant_no_use(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x7e67c0, class 0x326dc98's close. On the authority in a session, the host's own use is
 // given back (nothing in the class frees it); returns 0.
 int on_host_use_end(::Ctx* c);
+// The authority: the host's own use of the drop g (class 0x326dc98) is given back when the host owns it; false otherwise.
+bool give_back_host_use(::Ctx* c, uint64_t g);
 void reset();
 // ---- the release a member's queue held too long, the tester log (pkp_coop_owner.cpp) ----
 // A member: gives the object (kind, packed cell as the release record and SyncGimmickOwnership carry it) back with the forced Sync.
@@ -1280,6 +1282,10 @@ namespace deposit {
 // pkp_coop_owner.cpp, at a member's grant of the drop (class 0x326dc98, x23 = g, owned here): true when this module runs the use
 // (at the next frame); false: the grant is given back as before (no session, or an ask of this member's is still waiting).
 bool take_grant(::Ctx* c, uint64_t g);
+// pkp_coop_owner.cpp, the authority: the host's own use of the drop g went on past its press. Watched: an open that finds no container
+// record (0x7e6680 leaves +0x4c clear) never reaches the close 0x7e67c0, whose hook is the only give-back of the host's use, so the
+// drop stayed the host's for the session (every member's press: "Someone else is using this right now."). Given back then.
+void on_host_use(::Ctx* c, uint64_t g);
 // The hook sites (pkp_coop.cpp). Entry 0x5b1c84, the container slice: on a member, a type 0x11 slice asked with the visitor's temp
 // list resolves to the own store. Midhook 0x7e693c in the drop's close, the `tbz w0` after the screen's confirm flag: a member's
 // confirm does not go on (x0 = 0) and is asked of the authority. Each returns 0.

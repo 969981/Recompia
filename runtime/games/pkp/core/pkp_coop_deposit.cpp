@@ -148,6 +148,8 @@ struct State {
     uint16_t hi = 0;
     uint64_t g = 0;
     double use_at = 0;
+    uint64_t host_g = 0;          // the authority: its own use of a drop, watched until its screen opens (or the open failed)
+    double host_at = 0;
     bool asking = false;
     Ask ask;
     double ask_in_session = 0;   // seconds the ask has waited in a session
@@ -316,9 +318,35 @@ bool decide(::Ctx* c, const Ask& a) {
     return true;
 }
 
+// The authority's own use of the drop (on_host_use): the screen up is a use that will close (the close gives it back); an open timer
+// run out, or kOpenWait, with no screen is an open that found no container record: shut as a member's failed open is, and given back.
+void shut(::Ctx* c, uint64_t g);
+
+void host_use_tick(::Ctx* c) {
+    State& s = st();
+    const uint64_t g = s.host_g;
+    if (!g) return;
+    if (!guest::ok(g, layout::kDropTimer + 4) || guest::deref(g) != base() + layout::kDropClass) {
+        s.host_g = 0;   // the object went (a stage change)
+        return;
+    }
+    if (guest::rd<uint8_t>(g + layout::kDropScreen)) {
+        s.host_g = 0;   // open: its close gives it back
+        return;
+    }
+    const double waited = qpc::seconds() - s.host_at;
+    if (guest::rd<float>(g + layout::kDropTimer) > 0.0f && waited <= kOpenWait) return;
+    s.host_g = 0;
+    shut(c, g);
+    const bool given = owner::give_back_host_use(c, g);
+    NXLOG_W(kTag, "Co-op deposit: the host's use of the drop opened no screen after %.1f s (no container record at its cell): %s", waited,
+            given ? "shut and given back, so the others can use it" : "shut; it was not the host's any more");
+}
+
 void authority_tick(::Ctx* c, bool in_game) {
     State& s = st();
     const double now = qpc::seconds();
+    host_use_tick(c);
     if (!session::can_walk(in_game)) return;   // in its world, no load: the asks and the stage message wait
     while (!s.incoming.empty()) {
         Ask& a = s.incoming.front();
@@ -651,6 +679,13 @@ void tick(::Ctx* c, bool in_game) {
     if (!c) return;
     if (link::is_authority()) authority_tick(c, in_game);
     else member_tick(c, in_game);
+}
+
+void on_host_use(::Ctx*, uint64_t g) {
+    State& s = st();
+    s.host_g = g;
+    s.host_at = qpc::seconds();
+    NXLOG_I(kTag, "Co-op deposit: the host uses the drop (stage %u); its open is watched", guest::rd<uint8_t>(g + layout::kDropStage));
 }
 
 void reset() { st() = State{}; }
