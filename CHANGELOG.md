@@ -36,7 +36,6 @@
 - Fixed a co-op teammate's request rewards that teach an ability (such as Waterfall) never being learned: the scene that follows the reward now plays for the teammate who handed the request in, instead of on the host's screen far away
 - Fixed a co-op group that could not change areas with some players connected: the map, the return home and the area gates did nothing or said someone was busy
 - Fixed co-op story scenes that a teammate's action started later (a scene queued by another scene's step, or one waiting on a move, item, story step or purchase a teammate made) playing on the host's screen instead of for that teammate
-- Fixed a co-op story scene sent to a teammate whose game never answered staying stuck for everyone: it comes back to the host within about a minute
 - Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
 - Fixed co-op story steps that wait for something a teammate did (picking up or using an item, a move that hits a creature, using an object) staying stuck for the group: the host's story now sees those actions too
 - Fixed a co-op story scene that starts when a teammate stands at a place (and the host does not) sometimes playing on the host's screen instead of the teammate's
