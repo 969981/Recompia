@@ -34,6 +34,7 @@
 - Fixed co-op shop purchases from teammates no longer reaching the host after a rebuilding kit had to wait a long time for its area: the kit waits on its own now and is still placed once the host is there
 - Fixed a co-op player whose connection to the group did not come up after joining the host's world getting no story progress at all: after a minute their own story runs again until the connection is back
 - Fixed a co-op player joining a group of three or more sometimes landing next to another teammate instead of the host
+- Fixed a co-op world with many islands and photos never being copied to teammates: a copy now carries up to 127 files
 ### Changed
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 
