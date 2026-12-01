@@ -47,6 +47,7 @@
 // same step gets the bits it lacks (kStep once all are set). A line that kStep does not move gets its own bits back, and is let go
 // after kStepTries tries; the record then shows the member the authority's line.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -64,6 +65,7 @@ namespace nxrt::games::pkp::coop::events {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kLineInvalid{"events.line_invalid", journal::Area::Quest, 30.0};
 
 constexpr uint64_t kPlayedFlags = 0x4a2cec;   // save root +: the played-scene bits
 constexpr uint32_t kSceneMax = 2998;          // scene ids 1..2998
@@ -405,7 +407,11 @@ void on_history_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
 void on_lines_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint8_t n = r.u8();
-    if (!r.ok() || !shared_here() || !link::is_authority()) return;
+    if (!r.ok() || !shared_here() || !link::is_authority()) {
+        refuse::say(kLineInvalid, origin, "StoryLines from node %u ignored: %s", origin,
+                    !r.ok() ? "short body" : !shared_here() ? "not shared here" : "this process is not the authority");
+        return;
+    }
     for (uint8_t k = 0; k < n; ++k) {
         const uint8_t b = r.u8();
         Line l;
@@ -413,7 +419,10 @@ void on_lines_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
         l.step = static_cast<int16_t>(r.u16());
         l.bits = r.u16();
         if (!r.ok()) return;
-        if (b < 1 || b > kLineMax || !valid(l)) continue;
+        if (b < 1 || b > kLineMax || !valid(l)) {
+            refuse::say(kLineInvalid, origin, "a story line from node %u skipped: slot %u id %u step %d bits 0x%x", origin, b, l.id, l.step, l.bits);
+            continue;
+        }
         Line& want = s.lines_want[b];
         const bool further = !want.id || want.id != l.id || l.step > want.step;
         if (further) {

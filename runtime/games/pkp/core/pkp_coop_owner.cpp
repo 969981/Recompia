@@ -114,6 +114,7 @@
 // to 0x539754, which never takes the byte and, for kind 0x93, tests the object's free check again; the take is 0x539adc, reached
 // only with w1 set).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -146,6 +147,8 @@ constexpr uint64_t kReleaseReason = 6;                       // as the classes p
 
 // The tester log.
 constexpr int kLinesPerMinute = 30;
+constexpr refuse::Reason kTakeRefused{"owner.take_refused", journal::Area::Interact, 10.0};
+constexpr refuse::Reason kBusyShown{"owner.busy_shown", journal::Area::Interact, 10.0};
 constexpr double kPressWindow = 1.0;                         // a busy line names the press this many seconds back at most
 constexpr uint32_t kNoticeCategory = 0x44, kBusyText = 0x10d;
 constexpr uint64_t kNoticeText = 8;                          // the notice's u16 text id
@@ -191,7 +194,7 @@ struct State {
     alignas(16) uint8_t msg[kMsgBytes] = {};   // guest addresses are host addresses
     alignas(8) uint16_t kind = 0;
     alignas(8) uint8_t index = 0;
-    Limit takes, releases, busy, refusals;
+    Limit takes, releases;
     uint64_t press = 0;       // the object this player pressed last, and when
     double press_at = -1e9;
 };
@@ -381,15 +384,15 @@ int on_owner_apply(::Ctx* c) {
 int on_grant_reply(::Ctx* c) {
     if (!link::in_session() || link::is_authority() || (c->x[1] & 1)) return 0;
     const uint64_t reply = c->x[0];
-    if (!guest::ok(reply, kReplySlot + 1) || !allow(st().refusals, "refusal")) return 0;
+    if (!guest::ok(reply, kReplySlot + 1)) return 0;
     const uint32_t cell = guest::rd<uint32_t>(reply + kReplyCell);
     const uint16_t kind = guest::rd<uint16_t>(reply + kReplyKind);
     const uint8_t slot = guest::rd<uint8_t>(reply + kReplySlot);
     const uint32_t x = cell & 0xfff, y = (cell >> 12) & 0xff, z = cell >> 20;
     const uint8_t here = owner_now(c, gimmick_at(c, kind, x, y, z), slot);
-    NXLOG_I(kTag, "Co-op owner: the host refused the take of kind %u at (%u,%u,%u) slot %u (owner here %u%s; this process index %u, "
-            "member)", kind, x, y, z, slot, here, here == kAnySlot ? " free" : here == kUnknown ? " unknown" : "",
-            static_cast<uint8_t>(guest::call(c, base() + layout::kOwnIndexOf, 0)));
+    refuse::say(kTakeRefused, link::authority(), "the host refused the take of kind %u at (%u,%u,%u) slot %u (owner here %u%s; this process index %u, member)",
+                kind, x, y, z, slot, here, here == kAnySlot ? " free" : here == kUnknown ? " unknown" : "",
+                static_cast<uint8_t>(guest::call(c, base() + layout::kOwnIndexOf, 0)));
     return 0;
 }
 
@@ -406,12 +409,11 @@ int on_notice(::Ctx* c) {
     if (!guest::ok(n, kNoticeText + 2) || guest::rd<uint32_t>(n) != kNoticeCategory || guest::rd<uint16_t>(n + kNoticeText) != kBusyText)
         return 0;
     State& s = st();
-    if (!allow(s.busy, "busy")) return 0;
     const uint8_t own = static_cast<uint8_t>(guest::call(c, base() + layout::kOwnIndexOf, 0));
     const char* who = link::is_authority() ? "host" : "member";
     const uint64_t g = s.press;
     if (qpc::seconds() - s.press_at > kPressWindow || !guest::ok(g, 0x60)) {
-        NXLOG_I(kTag, "Co-op owner: busy line shown, no recent press (this process index %u, %s)", own, who);
+        refuse::say(kBusyShown, -1, "busy line shown, no recent press (this process index %u, %s)", own, who);
         return 0;
     }
     const uint64_t vt = guest::deref(g);
@@ -421,13 +423,13 @@ int on_notice(::Ctx* c) {
     // vtable has no kind slot to call.
     const uint64_t found = gimmick_at_object(c, g, x, y, z);
     if (!found) {
-        NXLOG_I(kTag, "Co-op owner: busy line shown after a press on class main+0x%llx at (%u,%u,%u), not a placed gimmick (this "
-                "process index %u, %s)", static_cast<unsigned long long>(vt - base()), x, y, z, own, who);
+        refuse::say(kBusyShown, -1, "busy line shown after a press on class main+0x%llx at (%u,%u,%u), not a placed gimmick (this process index %u, %s)",
+                    static_cast<unsigned long long>(vt - base()), x, y, z, own, who);
         return 0;
     }
-    NXLOG_I(kTag, "Co-op owner: busy line shown for kind %u (class main+0x%llx) at (%u,%u,%u), owner %u (this process index %u, %s)",
-            static_cast<unsigned>(guest::call(c, guest::deref(vt + kKindOf), g) & 0xffff), static_cast<unsigned long long>(vt - base()),
-            x, y, z, owner_now(c, g, 0), own, who);
+    refuse::say(kBusyShown, -1, "busy line shown for kind %u (class main+0x%llx) at (%u,%u,%u), owner index %u (this process index %u, %s)",
+                static_cast<unsigned>(guest::call(c, guest::deref(vt + kKindOf), g) & 0xffff), static_cast<unsigned long long>(vt - base()),
+                x, y, z, owner_now(c, g, 0), own, who);
     return 0;
 }
 
@@ -435,7 +437,7 @@ void reset() {
     for (bool& b : st().logged) b = false;
     for (bool& b : st().grant_logged) b = false;
     st().end_logged = false;
-    st().takes = st().releases = st().busy = st().refusals = Limit{};
+    st().takes = st().releases = Limit{};
     st().press = 0;
     st().press_at = -1e9;
 }

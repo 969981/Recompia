@@ -29,6 +29,7 @@
 // reward and the member nothing. Its item is shared like a script give; its moves, emotes and recipes are shared already
 // (pkp_coop_unlocks.cpp, pkp_coop_recipes.cpp). RE: modding-docs coop-v2/VISITOR-SERVICES-RE.md section 10.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_language.h"
@@ -46,6 +47,8 @@ namespace nxrt::games::pkp::coop::catchup {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kGiveNotShared{"catchup.give_not_shared", journal::Area::Item, 30.0};
+constexpr refuse::Reason kGiveDropped{"catchup.give_dropped", journal::Area::Item, 30.0};
 
 // The name
 constexpr uint64_t kNameSlot = 0x741799, kNameSlotSize = 0x19;   // save root + L * 0x19
@@ -212,7 +215,10 @@ void tick_gives(::Ctx* c) {
 // A give that ran on this process for its own player (a script's, or a reward list's): every other member gets it too.
 void share_give(uint16_t item, uint32_t count) {
     if (st().remote || purchases::replaying() || !link::in_session()) return;
-    if (item < 1 || item > kItemMax || !count) return;
+    if (item < 1 || item > kItemMax || !count) {
+        refuse::say(kGiveNotShared, -1, "a give of item %u x%u is not shared: %s", item, count, !count ? "no count" : "the item is not in 1..0x11f6");
+        return;
+    }
     if (count > kGiveMax) NXLOG_W(kTag, "Co-op catch-up: item %u x%u given here; shared as x%u", item, count, kGiveMax);
     const uint32_t total = std::min(count, kGiveMax);
     for (uint32_t left = total; left;) {
@@ -259,7 +265,11 @@ void on_name_message(::Ctx*, int, uint8_t, wire::Reader&) {
 void on_items_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     const uint16_t item = r.u16();
     const uint8_t count = r.u8();
-    if (!r.ok() || item < 1 || item > kItemMax || !count) return;
+    if (!r.ok() || item < 1 || item > kItemMax || !count) {
+        refuse::say(kGiveDropped, origin, "a give of item %u x%u from node %u is dropped: %s", item, count, origin,
+                    !r.ok() ? "short body" : !count ? "no count" : "the item is not in 1..0x11f6");
+        return;
+    }
     auto& gives = st().gives;
     if (!gives.empty() && gives.back().first == item) {   // the next part of one give (a count past kItemsPerMessage): one line
         gives.back().second += count;

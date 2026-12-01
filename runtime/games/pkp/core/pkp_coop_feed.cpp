@@ -86,6 +86,7 @@
 //   and it is posted again (again: the notice only, never a feed's eat, never the kRecent test).
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_tables.h"
@@ -99,6 +100,8 @@
 namespace nxrt::games::pkp::coop::feed {
 
 namespace {
+
+constexpr refuse::Reason kNoticeUnshared{"feed.notice_unshared", journal::Area::Service, 60.0};
 
 constexpr uint64_t kTalkedTo = 0x1355ec;    // (SC, &u16 actor id) -> 1 when a record was queued
 constexpr uint64_t kFedNotice = 0x136548;   // (SC, &u16 actor id, u16 item) -> 1 when a record was queued
@@ -262,12 +265,15 @@ int on_notice(::Ctx* c) {
         on_used(sc, c->x[1], c->x[30]);
         return 0;   // the game's own notice runs here as well
     }
-    if (c->x[1] != sc + layout::kContentsEndedList || kind != kEndedKind) return 0;
+    if (c->x[1] != sc + layout::kContentsEndedList || kind != kEndedKind) return 0;   // every other kind of notice is not the feed's
     for (size_t i = 0; i < kEnderCount; ++i) {
         const Ender& n = kEnders[i];
         if (c->x[30] != base() + n.ret || !guest::ok(sc + kNotice + n.field, n.size)) continue;
         const uint16_t value = n.size == 1 ? guest::rd<uint8_t>(sc + kNotice + n.field) : guest::rd<uint16_t>(sc + kNotice + n.field);
-        if (static_cast<uint16_t>(value - 1) >= n.max) return 0;
+        if (static_cast<uint16_t>(value - 1) >= n.max) {
+            refuse::say(kNoticeUnshared, -1, "notice kind %zu value %u is out of range (1..%u): not forwarded", i, value, static_cast<unsigned>(n.max));
+            return 0;
+        }
         if (link::is_authority()) {
             const double now = qpc::seconds();
             std::vector<Posted>& p = s.posted;
@@ -281,6 +287,8 @@ int on_notice(::Ctx* c) {
         }
         return 0;   // the game's own notice runs here as well
     }
+    refuse::say(kNoticeUnshared, -1, "an ended-list notice from main+0x%llx is not one of the %zu notifiers the feed knows: not forwarded",
+                static_cast<unsigned long long>(c->x[30] - base()), kEnderCount);
     return 0;
 }
 

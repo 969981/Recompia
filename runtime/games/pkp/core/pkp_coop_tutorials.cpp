@@ -35,6 +35,7 @@
 // writes a j.tip line with the caller (lr), the running event, the stage and the session bits, once per kTipLogGap per caller and
 // id (the tip tick asks every frame), so the next log names the caller.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -51,6 +52,8 @@ namespace nxrt::games::pkp::coop::tutorials {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kQueueFull{"tutorials.queue_full", journal::Area::Tip, 30.0};
+constexpr refuse::Reason kIgnored{"tutorials.ignored", journal::Area::Tip, 30.0};
 
 constexpr uint64_t kHistory = 0x6d7df5;       // R + this + id * 2: bit 0 shown
 constexpr uint32_t kIdMax = 0x1f3;            // ids 1..0x1f3
@@ -211,6 +214,7 @@ void watch_tip(::Ctx* c, uint64_t root, bool in_game) {
     if (!valid(gone)) return;
     guest::call(c, base() + kTipClose, 0, gone);
     if (s.out.size() < kQueue) s.out.push_back(gone);
+    else refuse::say(kQueueFull, -1, "tip %u closed here is not sent: %zu closes wait for the channel already (it stays open for the others)", gone, s.out.size());
     NXLOG_I(kTag, "Co-op tutorials: the waiting tip %u closed here (stored id now %u), sent to the group", gone, cur);
 }
 
@@ -253,7 +257,10 @@ int on_tip_show(::Ctx* c, uint64_t site) {
 void on_known_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint16_t n = r.u16();
-    if (!r.ok() || !shared_here()) return;
+    if (!r.ok() || !shared_here()) {
+        refuse::say(kIgnored, origin, "TutorialKnown from node %u ignored: %s", origin, !r.ok() ? "short body" : "not shared here");
+        return;
+    }
     const uint64_t root = save_root();
     if (!root) return;
     for (uint16_t i = 0; i < n; ++i) {
@@ -269,8 +276,12 @@ void on_known_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
 void on_closed_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint16_t id = r.u16();
-    if (!r.ok() || !shared_here() || !valid(id)) return;
+    if (!r.ok() || !shared_here() || !valid(id)) {
+        refuse::say(kIgnored, origin, "TipClosed %u from node %u ignored: %s", id, origin, !r.ok() ? "short body" : !shared_here() ? "not shared here" : "not a tip id");
+        return;
+    }
     if (s.in.size() < kQueue) s.in.push_back({id, origin});
+    else refuse::say(kQueueFull, origin, "TipClosed %u from node %u is not applied: %zu closes wait already", id, origin, s.in.size());
 }
 
 void tick(::Ctx* c, bool in_game) {

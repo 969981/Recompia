@@ -114,6 +114,7 @@
 // the same call through effect 0x33's handler; the add keeps one slot per creature (0x5f9a3c overwrites the creature's slot), so
 // an appearance armed twice is armed once. The member's own call still runs, as before.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_story_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
@@ -122,6 +123,7 @@
 #include "core/pkp_layout.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
@@ -136,6 +138,9 @@ namespace nxrt::games::pkp::coop::story {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kStrayWrite{"story.stray_write", journal::Area::Quest, 0.0};   // gated to one per quest id by the caller
+constexpr refuse::Reason kStatesDropped{"story.states_dropped", journal::Area::Quest, 30.0};
+constexpr refuse::Reason kTownLeft{"story.town_left", journal::Area::Quest, 30.0};
 
 constexpr uint64_t kSpectatorReg = 3, kSpecialReg = 4, kPatternReg = 13;
 constexpr uint64_t kAuthorityPattern = 0x7fffffffull;   // bits 0..30: the offline single player's permissions, story on
@@ -212,7 +217,7 @@ struct State {
                                        // a member: the authority's, replaced by each StoryDigest, raised by StoryStates between)
     bool send_all = true;              // the next look shares every started quest (joined, or a member pulled)
     double digest_at = 0.0, story_line_at = -1e9;
-    bool logged_state = false;
+    std::bitset<kQuestMax> stray_logged;      // the quests whose stray state write was logged (one line each)
     uint8_t entry_states[kQuestMax] = {};    // the quest states at the start of this area entry's hook (entry_mark)
     bool entry_marked = false;
     bool own_write = false;                  // write_state's setter call runs (a member's step: not a stray write)
@@ -409,15 +414,16 @@ int on_quest_state(::Ctx* c) {
     if (s.own_write) return 0;   // a member's step (write_state)
     for (uint64_t site : kPumpStateWrites)
         if (from == site) return 0;
-    if (!s.logged_state && c->x[0] == story()) {
-        s.logged_state = true;
-        NXLOG_W(kTag, "Co-op story: quest %u's state was written outside the quest pump (from main+0x%llx); it is not shared",
-                static_cast<unsigned>(c->x[1] & 0xffff), static_cast<unsigned long long>(from));
+    const uint32_t quest = static_cast<uint32_t>(c->x[1] & 0xffff);
+    if (c->x[0] == story() && quest - 1u < kQuestMax && !s.stray_logged.test(quest - 1u)) {   // one line per quest id
+        s.stray_logged.set(quest - 1u);
+        refuse::say(kStrayWrite, -1, "quest %u's state was written outside the quest pump (from main+0x%llx); it is not shared", quest,
+                    static_cast<unsigned long long>(from));
         journal::Rec(journal::Area::Quest, "state-decision")
             .in("id=%u state=%u by=main+0x%llx", static_cast<unsigned>(c->x[1] & 0xffff), static_cast<unsigned>(c->x[2] & 0xff),
                 static_cast<unsigned long long>(from))
             .out("written, not shared: not one of the pump's steps")
-            .note("logged once per run")
+            .note("logged once per quest id")
             .warn();
     }
     return 0;
@@ -573,8 +579,8 @@ int on_town_action(::Ctx* c) {
     if (guest::ok(c->x[1], 0x10)) {
         const uint64_t node = guest::rd<uint64_t>(c->x[1] + 8);
         if (node && guest::ok(node, 8))
-            NXLOG_I(kTag, "Co-op story: story-line town register of index %u (on %u) left to the authority",
-                    guest::rd<uint16_t>(node + 4), guest::rd<uint16_t>(node + 6));
+            refuse::say(kTownLeft, -1, "story-line town register of index %u (on %u) left to the authority: it is written only if the authority applies that line",
+                        guest::rd<uint16_t>(node + 4), guest::rd<uint16_t>(node + 6));
     }
     c->x[0] = 1;   // the game's own return (every path returns 1): the line steps on as before
     return 1;
@@ -632,7 +638,12 @@ void on_states_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     for (uint16_t k = 0; k < n && r.ok(); ++k) {
         const uint16_t id = r.u16();
         const uint8_t state = r.u8();
-        if (!r.ok() || id - 1u >= kQuestMax || state < kStarted || state > kClosed || state <= s.target[id - 1]) continue;
+        if (r.ok() && (id - 1u >= kQuestMax || state < kStarted || state > kClosed)) {
+            refuse::say(kStatesDropped, origin, "a quest state from node %u is dropped: quest %u state %u is out of range (1..%u, state %u..%u)", origin, id,
+                        static_cast<unsigned>(state), static_cast<unsigned>(kQuestMax), static_cast<unsigned>(kStarted), static_cast<unsigned>(kClosed));
+            continue;
+        }
+        if (!r.ok() || state <= s.target[id - 1]) continue;
         s.target[id - 1] = state;
         const uint8_t here = words ? state_at(words, id - 1u) : 0;
         if (here < state) {
@@ -654,7 +665,11 @@ void on_digest_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint16_t n = r.u16();
     uint8_t states[kQuestMax];
-    if (!r.ok() || n != kQuestMax) return;
+    if (!r.ok() || n != kQuestMax) {
+        refuse::say(kStatesDropped, origin, "the quest digest from node %u is dropped: %s (this build has %u quests)", origin,
+                    !r.ok() ? "short body" : "it names another number of quests", static_cast<unsigned>(kQuestMax));
+        return;
+    }
     r.bytes(states, kQuestMax);
     const uint64_t words = quest_words();
     if (!r.ok() || !words || !story_shared_here()) return;

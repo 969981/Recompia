@@ -618,11 +618,17 @@ int on_grant(::Ctx* c) {
     return 0;
 }
 
+constexpr refuse::Reason kMessageDropped{"purchases.message_dropped", journal::Area::Sync, 10.0};
+
 void on_purchase_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     const uint16_t entry = r.u16(), count = r.u16();
     uint8_t buyer[kKeyBytes];
     r.bytes(buyer, kKeyBytes);
-    if (!r.ok() || !link::is_authority() || entry < 1 || entry > kEntryMax || count < 1 || count > kCountMax) return;
+    if (!r.ok() || !link::is_authority() || entry < 1 || entry > kEntryMax || count < 1 || count > kCountMax) {
+        refuse::say(kMessageDropped, origin, "a Purchase from node %u (entry %u x%u) is dropped: %s", origin, entry, count,
+                    !r.ok() ? "short body" : !link::is_authority() ? "this process is not the authority" : "entry or count out of range");
+        return;
+    }
     NXLOG_I(kTag, "Co-op purchases: node %u bought shop entry %u x%u", origin, entry, count);
     // Its bought bit is set here when the purchase is given (kBought); leaf 0x9d3 reads it: the polled records that do run for it.
     actor::credit(actor::Domain::Purchase, entry, actor::Cause{origin, actor::Why::Shared, entry, 0});
@@ -634,7 +640,10 @@ void on_ask_message(::Ctx*, int from, uint8_t origin, wire::Reader& r) {
     uint64_t id = 0;
     for (int i = 0; i < 8; ++i) id |= uint64_t{r.u8()} << (8 * i);
     const uint32_t done = r.u32();
-    if (!r.ok() || !link::is_authority()) return;
+    if (!r.ok() || !link::is_authority()) {
+        refuse::say(kMessageDropped, from, "a PurchaseAsk from node %d is dropped: %s", from, !r.ok() ? "short body" : "this process is not the authority");
+        return;
+    }
     load_log();
     size_t from_at = id == s.log_id ? std::min<size_t>(done, s.log.size()) : 0;
     if (from_at == s.log.size()) {   // nothing to send: the end is named, so the member knows the log
@@ -653,7 +662,10 @@ void on_log_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     for (int i = 0; i < 8; ++i) id |= uint64_t{r.u8()} << (8 * i);
     const uint32_t end = r.u32();
     const uint16_t n = r.u16();
-    if (!r.ok() || !id || link::is_authority()) return;
+    if (!r.ok() || !id || link::is_authority()) {
+        refuse::say(kMessageDropped, -1, "a PurchaseLog is dropped: %s", !r.ok() ? "short body" : !id ? "no log id" : "this process is the authority");
+        return;
+    }
     s.asks = 0;
     if (id != s.known_log) {
         if (s.known_log) NXLOG_I(kTag, "Co-op purchases: the authority's purchase log is another one; this player starts at its first entry");

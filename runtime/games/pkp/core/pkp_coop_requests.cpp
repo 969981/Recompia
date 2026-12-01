@@ -97,6 +97,8 @@
 // that cleaned everything while nothing counted is repaired by pkp_coop_mud.cpp.
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_linkhealth.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -118,6 +120,7 @@ namespace nxrt::games::pkp::coop::requests {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kStateKept{"requests.state_kept", journal::Area::Service, 30.0};
 
 constexpr uint64_t kUnique = layout::kSaveUniqueRequests;   // save root + : the unique request records, 4 bytes each, by id
 constexpr uint64_t kManager = 0x3565160; // main + : the unique request manager MU
@@ -517,6 +520,9 @@ void apply(::Ctx* c, uint64_t recs) {
             waiting.logged = true;
             continue;
         }
+        if (to == here && waiting.there != here && !needs_event_bit(recs, id, waiting.there, here, to, take))
+            refuse::say(kStateKept, waiting.origin, "request %u: node %u's state %u is not applied here (here %u, held for the rules: another member's 5 on a member, or an event below 4)",
+                        id, waiting.origin, waiting.there, here);
         const Pending p = waiting;
         waiting = Pending{};
         const bool event_bit = needs_event_bit(recs, id, p.there, here, to, take);
@@ -594,6 +600,7 @@ int on_general_goal(::Ctx* c) {
     // w21 bit 0: the game's own replay of a step (the talks pass 0). Replays only run online; offline nothing changes.
     if (!(c->x[21] & 1)) {
         // The talker's own step: w20 bit 0, its reward is given here next (0x621c94), to this player alone. Shared in a session.
+        if ((c->x[20] & 1) && link::in_session()) linkhealth::note(linkhealth::Note::GeneralStep);
         if (!(c->x[20] & 1) || !link::in_session() || !guest::ok(c->x[26] + kGoalChara, 4)) return 0;
         const uint64_t entry = general_entry(guest::rd<uint32_t>(c->x[26] + kGoalChara));
         if (!entry) return 0;
@@ -603,6 +610,7 @@ int on_general_goal(::Ctx* c) {
     }
     if (!(session_bits() & layout::kSessionOnline) || !c->x[0]) return 0;
     c->x[0] = 0;
+    linkhealth::note(linkhealth::Note::GeneralReplay);
     NXLOG_I(kTag, "Co-op requests: a general request's hand-in replayed here; its town goal counted on the process of the player who "
             "handed it in, skipped here");
     return 0;

@@ -15,10 +15,12 @@
 // Rules:
 //   - a member's own buy counts once, through the game's pending add (on_buy_visitor: the visitor answer reads 0 in a session).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_linkhealth.h"
 
 namespace nxrt::games::pkp::coop::challenges {
 
 int on_buy_visitor(::Ctx* c) {
+    if (link::in_session()) linkhealth::note(linkhealth::Note::ChallengeBuy);
     if (link::in_session() && !link::is_authority()) c->x[0] = 0;
     return 0;
 }

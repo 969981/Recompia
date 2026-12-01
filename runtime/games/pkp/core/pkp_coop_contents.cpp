@@ -59,6 +59,7 @@
 // group travels together: each of these scenes is told to travel (kGateRefusals), which lets it play and then asks the group about
 // the gate the player pressed that frame.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -76,6 +77,8 @@ namespace nxrt::games::pkp::coop::contents {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kFull{"contents.full", journal::Area::Event, 10.0};
+constexpr refuse::Reason kAllDropped{"contents.all_dropped", journal::Area::Event, 10.0};
 constexpr uint64_t kCurrentEvent = 0x2946d0;  // (slot) -> u16 the event slot's runner plays now (1..0x18ff), else none
 constexpr uint64_t kSceneTable = 0x300;       // the data-table manager: the scene table (row u16 +0x1a its event)
 constexpr uint64_t kSceneEvent = 0x1a;
@@ -363,7 +366,11 @@ void remember(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry) {
     State& s = st();
     for (const Pending& p : s.pending)
         if (p.scene == scene) return;
-    if (s.pending.size() >= kMax) return;
+    if (s.pending.size() >= kMax) {
+        refuse::say(kFull, -1, "scene %u (%s) is not remembered: %zu scenes wait already; it is lost until a record asks for it again", scene, why,
+                    s.pending.size());
+        return;
+    }
     const double now = qpc::seconds();
     const bool routed = how == Ask::Routed;
     s.pending.push_back(Pending{scene, scene_event(c, scene), stage_here(), now, routed ? now : now + kFirst, 0, 0.0, 0.0, 0, how,
@@ -598,6 +605,9 @@ int on_play_scene(::Ctx* c) {
 void tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (!c || !link::in_session() || !story::world_started()) {
+        if (!s.pending.empty())
+            refuse::say(kAllDropped, -1, "%zu waiting scenes dropped: %s (first: scene %u)", s.pending.size(),
+                        !c ? "no context" : !link::in_session() ? "not in a session" : "the world has not started", s.pending.front().scene);
         s = State{};
         return;
     }

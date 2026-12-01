@@ -72,6 +72,7 @@
 //     which notice and run which action is in the contents data (not parsed), so nothing is forwarded or skipped here; the check
 //     below logs, for every own write the copy reverts, whether the authority's next copies carry it.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -89,6 +90,7 @@ namespace nxrt::games::pkp::coop::records {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kRecordSkipped{"records.skipped", journal::Area::Sync, 30.0};
 
 enum class Base : uint8_t { Save, Challenges };   // the save root (layout::kSaveRoot), the challenge manager (layout::kChallengeManager)
 
@@ -325,13 +327,22 @@ void take(bool in_game) {
 void on_record_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint8_t id = r.u8(), stage = r.u8();
     const uint16_t n = r.u16();
-    if (!r.ok() || link::is_authority()) return;
+    if (!r.ok() || link::is_authority()) {
+        refuse::say(kRecordSkipped, -1, "a StoryRecord (id %u) is ignored: %s", id, !r.ok() ? "short body" : "this process is the authority");
+        return;
+    }
     for (size_t i = 0; i < kCount; ++i) {
         if (kRecords[i].id != id) continue;
-        if (n != kRecords[i].size) return;   // a record of another size (another build's layout): skipped
+        if (n != kRecords[i].size) {   // a record of another size (another build's layout): skipped
+            refuse::say(kRecordSkipped, -1, "record %u has %u bytes, this build's has %zu: skipped (another build's layout)", id, n, kRecords[i].size);
+            return;
+        }
         Copy got;
         r.bytes(got.bytes.data(), n);
-        if (!r.ok()) return;
+        if (!r.ok()) {
+            refuse::say(kRecordSkipped, -1, "record %u: the body is short: skipped", id);
+            return;
+        }
         Copy& t = st().theirs[i];
         got.have = true;
         got.stage = stage;
@@ -340,7 +351,7 @@ void on_record_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         check_copy(i, t);
         return;
     }
-    // A record this build does not know: skipped.
+    refuse::say(kRecordSkipped, -1, "record %u is not one this build knows: skipped", id);
 }
 
 void tick(bool in_game) {

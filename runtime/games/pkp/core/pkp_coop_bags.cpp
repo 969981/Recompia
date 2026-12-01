@@ -78,6 +78,7 @@
 // The module's files: this one (the apply, the take, the safeguard, the messages); pkp_coop_bags_store.cpp (the records' files);
 // pkp_coop_bags_credit.cpp (a source's gain); they share pkp_coop_bags_internal.h.
 #include "core/pkp_coop_bags_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -107,6 +108,7 @@ constexpr double kHelloEvery = 5.0;   // seconds between two first BagRecords wh
 constexpr double kGrace = 3.0;        // seconds after an apply or a selection change in which no loss is taken
 constexpr uint32_t kMaxKindsGone = 8;
 constexpr double kRefuseLogEvery = 1.0;
+constexpr refuse::Reason kRecordDropped{"bags.record_dropped", journal::Area::Item, 30.0};
 constexpr double kNotReadyLog = 15.0; // seconds in a session with the player in the world but the bag never ready: logged once
 constexpr double kScreenGap = 0.3;    // seconds without a bag / container screen frame: the screen is closed
 constexpr double kAnswerWait = 5.0;   // seconds a member's take waits for an unanswered request (the answer comes in well under 1 s)
@@ -564,7 +566,12 @@ void on_record_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     got.seq = r.u64();
     UserId user;
     r.bytes(user.data(), user.size());
-    if (!read_slots(r, &got) || !link::is_authority() || from < 0 || from >= 32) return;
+    if (!read_slots(r, &got) || !link::is_authority() || from < 0 || from >= 32) {
+        refuse::say(kRecordDropped, from, "a bag record from node %d dropped: %s", from,
+                    !link::is_authority() ? "this process is not the authority"
+                    : (from < 0 || from >= 32) ? "the node is outside 0..31" : "the body is short");
+        return;
+    }
     if (k == own_key()) {
         NXLOG_W(kTag, "Co-op bags: node %d sent a record under this player's own key; it is not kept", from);
         return;

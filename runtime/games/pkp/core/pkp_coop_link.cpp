@@ -13,6 +13,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_parts.h"
@@ -35,6 +36,8 @@ namespace {
 
 namespace ch = nxrt::coop_channel;
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kSendFailed{"link.send_failed", journal::Area::Sync, 10.0};
+constexpr refuse::Reason kHeldFull{"link.held_full", journal::Area::Sync, 30.0};
 
 // How a message type travels, which also says who may have sent it.
 enum class Path : uint8_t {
@@ -129,6 +132,10 @@ constexpr Route kRoutes[] = {
     {wire::Type::DropWait, Path::FromAuthority, false, &drop::on_wait_message},
     {wire::Type::DropClosing, Path::FromAuthority, false, &drop::on_closing_message},
     {wire::Type::DropRevoke, Path::FromAuthority, false, &drop::on_revoke_message},
+    // the authority refused a member's build
+    {wire::Type::BuildRefused, Path::FromAuthority, true, &buildstart::on_refused_message},
+    // the Link Play health report: every process's own side, for the others' lines
+    {wire::Type::LinkHealth, Path::Shared, false, &linkhealth::on_report_message},
     // the characters another member's scenes hold
     {wire::Type::SceneHolds, Path::Shared, false, &scenes::on_holds_message},
     // co-op stage mode: a family's fields of Cloud Island's record set
@@ -218,7 +225,7 @@ void deliver(const Route& route, const ch::Message& m) {
         if (s.held.size() >= kHeldMax) {
             s.held.pop_front();
             if (s.held_dropped++ == 0)
-                NXLOG_W(kTag, "Co-op: more than %zu messages arrived in this trip window; the oldest are dropped", kHeldMax);
+                refuse::say(kHeldFull, -1, "more than %zu messages arrived in this trip window; the oldest are dropped", kHeldMax);
         }
         s.held.push_back(Held{&route, m.from, m.type, std::vector<uint8_t>(m.data, m.data + m.size)});
         return;
@@ -228,7 +235,11 @@ void deliver(const Route& route, const ch::Message& m) {
         if (origin != ch::self()) route.apply(s.ctx, m.from, origin, r);
         std::string to;
         for (int node : ch::members())
-            if (node != origin) to += journal::fmt(" n%d%s", node, ch::send(node, m.type, m.data, m.size) ? "" : " (not taken)");
+            if (node != origin) {
+                const bool taken = ch::send(node, m.type, m.data, m.size);
+                to += journal::fmt(" n%d%s", node, taken ? "" : " (not taken)");
+                if (!taken) refuse::say(kSendFailed, node, "%s from node %u was not passed on to node %d", wirelog::type_name(m.type), origin, node);
+            }
         wirelog::forwarded(m.type, origin, m.data, m.size, to.c_str());
         return;
     }
@@ -374,6 +385,9 @@ bool to_node(int node, wire::Type type, std::vector<uint8_t>&& payload) {
     wirelog::Pending log = wirelog::sending(t, node, payload.data(), payload.size());
     const bool queued = in_session() && ch::send(node, t, std::move(payload));
     wirelog::sent(log, queued);
+    if (!queued && in_session())
+        refuse::say(kSendFailed, node, "%s to node %d was not taken by the channel (%s)", wirelog::type_name(t), node,
+                    ch::is_authority() ? "this process is the authority" : "this process is a member");
     return queued;
 }
 
@@ -403,6 +417,9 @@ void to_members(wire::Type type, const std::vector<uint8_t>& payload) {
     if (!in_session()) return;
     const int count = ch::send_all(static_cast<uint32_t>(type), payload.data(), payload.size());
     wirelog::sent_all(static_cast<uint32_t>(type), payload.data(), payload.size(), count);
+    const size_t others = ch::members().size();
+    if (static_cast<size_t>(count) < others)
+        refuse::say(kSendFailed, -1, "%s to all: %d of %zu other members took it", wirelog::type_name(static_cast<uint32_t>(type)), count, others);
 }
 
 }  // namespace nxrt::games::pkp::coop::link

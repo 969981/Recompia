@@ -25,6 +25,7 @@
 // A row can wait for its copy (PKP_ROLE_READY): the host's answer reads what only the authority's records fill (the open areas, the
 // shop rows), so until that copy is in this member's save the game's own answer stands: a vanilla visitor's, not an empty host's.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_site_check.h"
@@ -41,6 +42,7 @@ namespace nxrt::games::pkp::coop::answers {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kFrameUnreadable{"role.frame_unreadable", journal::Area::Role, 30.0};
 
 enum class Kind : uint8_t { IsVisitor, IsHost, SessionBit };
 
@@ -194,7 +196,11 @@ bool check_keeps(const Row& r) {
 bool kept(const Row& r, const ::Ctx* c) {
     if (!has_keeps(r.site)) return false;
     const uint64_t rec = c->x[29] + kFrameCaller;
-    if (!guest::ok(rec, 8)) return true;
+    if (!guest::ok(rec, 8)) {
+        refuse::say(kFrameUnreadable, -1, "%s at main+0x%llx: the caller's frame record 0x%llx is not readable, the game's answer is kept", r.tag,
+                    static_cast<unsigned long long>(r.site), static_cast<unsigned long long>(rec));
+        return true;
+    }
     const uint64_t from = guest::rd<uint64_t>(rec) - base();
     for (size_t k = 0; k < kKeepCount; ++k)
         if (kKeeps[k].site == r.site && kKeeps[k].from == from) return true;

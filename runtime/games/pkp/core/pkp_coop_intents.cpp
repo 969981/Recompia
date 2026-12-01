@@ -97,6 +97,8 @@ constexpr size_t kWhyMax = 120;      // bytes of a reason in an IntentAck
 
 constexpr refuse::Reason kNotMember{"intents.not_member", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kJoinEnded{"intents.join_ended", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kMessageDropped{"intents.message_dropped", journal::Area::Sync, 10.0};
+constexpr refuse::Reason kAuthorityRefused{"intents.refused", journal::Area::Sync, 10.0};
 constexpr refuse::Reason kRoleFlip{"intents.role_flip", journal::Area::Sync, 0.0};
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6, Waits = 7 };
@@ -686,7 +688,10 @@ void on_intent_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     it.a = r.u32();
     it.b = r.u32();
     it.origin = origin;
-    if (!r.ok() || !link::is_authority()) return;
+    if (!r.ok() || !link::is_authority()) {
+        refuse::say(kMessageDropped, origin, "an Intent from node %u is ignored: %s", origin, !r.ok() ? "short body" : "this process is not the authority");
+        return;
+    }
     for (const Seen& seen : s.seen)
         if (seen.origin == origin && seen.seq == it.seq) {
             ack(it, seen.ack, seen.records, seen.why);   // a resend of a retired one
@@ -749,7 +754,10 @@ void on_ack_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     char why[kWhyMax + 1] = {};
     const uint8_t n = r.u8();
     r.bytes(reinterpret_cast<uint8_t*>(why), std::min<size_t>(n, kWhyMax));
-    if (!r.ok() || link::is_authority()) return;
+    if (!r.ok() || link::is_authority()) {
+        refuse::say(kMessageDropped, -1, "an IntentAck (seq %u) is ignored: %s", seq, !r.ok() ? "short body" : "this process is the authority");
+        return;
+    }
     for (size_t i = 0; i < s.out.size(); ++i) {
         Out& o = s.out[i];
         if (o.it.seq != seq) continue;
@@ -767,7 +775,10 @@ void on_ack_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         }
         journal::Rec rec(journal::Area::Sync, "intent done");
         journal_in(rec, o.it);
-        if (a == Ack::Refused) rec.refused("the authority refused it: %s", *why ? why : "(no reason given)");
+        if (a == Ack::Refused) {
+            rec.refused("the authority refused it: %s", *why ? why : "(no reason given)");
+            refuse::say(kAuthorityRefused, -1, "%s seq=%u: the authority refused it: %s", name_of(o.it.kind), seq, *why ? why : "(no reason given)");
+        }
         else
             rec.out("%s on the authority%s%s%s", ack_name(a), a == Ack::Applied ? journal::fmt(", %u records ran", records).c_str() : "",
                     *why ? ": " : "", why);

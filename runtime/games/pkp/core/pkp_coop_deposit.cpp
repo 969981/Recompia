@@ -60,6 +60,7 @@
 // electricity, the R+0x1718bb0 test and flag 0x91 read on the authority (the group's) -> refused when not met. Accepted: +0x4a + 1
 // and R+0x73b264 as the close writes them; no scene and no clear here (the items are the member's, in the member's store).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_strings.h"
@@ -79,6 +80,7 @@ namespace nxrt::games::pkp::coop::deposit {
 namespace {
 
 constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kAskDropped{"deposit.ask_dropped", journal::Area::Sync, 10.0};
 constexpr int kGimmickReg = 19, kRecordReg = 20, kAnswerReg = 0;   // at 0x7e693c
 constexpr int kTypeReg = 1, kTempReg = 3;                          // at 0x5b1c84's entry
 constexpr uint64_t kKindOf = 0x50, kOwnerOf = 0x2c8;   // gimmick vtable +: its kind (u16), the owner of a slot (g, slot)
@@ -591,16 +593,26 @@ void on_ask_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     a.hi = r.u16();
     a.stage = r.u8();
     a.n = r.u8();
-    if (!r.ok() || a.n > kMaxItems || !link::is_authority()) return;
+    if (!r.ok() || a.n > kMaxItems || !link::is_authority()) {
+        refuse::say(kAskDropped, from, "a DepositAsk from node %d dropped: %s", from,
+                    !r.ok() ? "short body" : a.n > kMaxItems ? "too many items" : "this process is not the authority");
+        return;
+    }
     for (uint8_t k = 0; k < a.n; ++k) {
         a.items[k].item = r.u16();
         a.items[k].count = r.u8();
     }
-    if (!r.ok()) return;
+    if (!r.ok()) {
+        refuse::say(kAskDropped, from, "a DepositAsk from node %d dropped: short item list", from);
+        return;
+    }
     State& s = st();
     for (const Ask& q : s.incoming)
         if (q.id == a.id && !std::memcmp(q.key, a.key, kMemberKeyBytes)) return;   // a resend of one still waiting
-    if (s.incoming.size() >= kIncoming) return;
+    if (s.incoming.size() >= kIncoming) {
+        refuse::say(kAskDropped, from, "a DepositAsk from node %d dropped: %zu asks wait already (the member resends)", from, s.incoming.size());
+        return;
+    }
     a.node = from;
     a.at = qpc::seconds();
     s.incoming.push_back(a);
