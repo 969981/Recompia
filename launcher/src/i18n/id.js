@@ -660,6 +660,8 @@ export default {
   'The name cannot have control characters.': 'Nama tidak boleh mengandung karakter kontrol.',
   'There is already a profile called {1}.': 'Sudah ada profil bernama {1}.',
   'That profile does not exist.': 'Profil itu tidak ada.',
+  'There is no profile called "{1}". Profiles: {2}.': 'Tidak ada profil bernama "{1}". Profil: {2}.',
+  '"{1}" matches more than one profile ({2}). Type the name exactly.': '"{1}" cocok dengan lebih dari satu profil ({2}). Ketik namanya dengan tepat.',
   'The first profile holds the existing save and cannot be removed.': 'Profil pertama menyimpan save yang sudah ada dan tidak dapat dihapus.',
   'Cannot open port {1}: {2}': 'Tidak dapat membuka port {1}: {2}',
   'Pick at least one group of game settings to reset.': 'Pilih minimal satu kelompok pengaturan game untuk direset.',

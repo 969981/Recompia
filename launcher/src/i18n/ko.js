@@ -660,6 +660,8 @@ export default {
   'The name cannot have control characters.': '이름에는 제어 문자를 쓸 수 없습니다.',
   'There is already a profile called {1}.': '{1}(이)라는 프로필이 이미 있습니다.',
   'That profile does not exist.': '해당 프로필이 없습니다.',
+  'There is no profile called "{1}". Profiles: {2}.': '"{1}"(이)라는 프로필이 없습니다. 프로필: {2}.',
+  '"{1}" matches more than one profile ({2}). Type the name exactly.': '"{1}"이(가) 둘 이상의 프로필({2})과 일치합니다. 이름을 정확히 입력하세요.',
   'The first profile holds the existing save and cannot be removed.': '첫 번째 프로필에는 기존 세이브가 있어 삭제할 수 없습니다.',
   'Cannot open port {1}: {2}': '포트 {1}을(를) 열 수 없습니다: {2}',
   'Pick at least one group of game settings to reset.': '초기화할 게임 설정 그룹을 하나 이상 선택하세요.',
