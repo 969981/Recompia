@@ -775,6 +775,7 @@ void frame(bool in_game, double, play::GameFrame*) {
     s.armed.store(true, std::memory_order_release);
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
     coop::stage::verify_sites();
+    coop::answers::verify_sites();
 }
 
 // The game thread, once a frame. The frame head first: the entry (it may close the trip window and run what it held), the session,

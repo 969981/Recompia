@@ -15,10 +15,10 @@
 //   answer takes writes it, or calls out, before any other read), so nothing else in the function sees the changed byte.
 // Each hook returns 0: the game's own code runs on with the answer. Only these sites change, so the cost is nil anywhere else.
 //
-// Each row is checked the first time it is reached: a getter row's instruction before it must be `bl` to its getter, a session-bit
-// row's must be the `ldrb wN, [.., #0x90]` and the row itself `tbz / tbnz wN, #bit` (the word the site check reads is only the row's
-// own). A row that fails is left off for the run and logged once. The first override of each row in a session is logged (tag + site),
-// so testers' logs show which gates fired; the marks clear when the session closes.
+// Each row is checked at arming (verify_sites; the answer is kept for the run): a getter row's instruction before it must be `bl` to
+// its getter, a session-bit row's must be the `ldrb wN, [.., #0x90]` and the row itself `tbz / tbnz wN, #bit` (the word the site
+// check reads is only the row's own). A row that fails is left off for the run and logged once. The first override of each row in a
+// session is logged (tag + site), so testers' logs show which gates fired; the marks clear when the session closes.
 // A row can have callers that must keep the game's answer (PKP_ROLE_KEEP: a caller that writes the member's own save from it). At
 // such a row the function's frame record (x29 + 8, its caller's x30) is read: a listed caller, or a frame that cannot be read,
 // keeps the game's answer. Each listed caller's `bl` is checked with the row; one that fails leaves the row off.
@@ -282,6 +282,18 @@ int on_answer(::Ctx* c, uint64_t site) {
                 static_cast<unsigned long long>(was));
     }
     return 0;
+}
+
+void verify_sites() {
+    State& s = st();
+    size_t bad = 0, bits = 0;
+    for (size_t i = 0; i < kRowCount; ++i) {
+        const Row* r = &kRows[i];
+        if (r->kind == Kind::SessionBit) ++bits;
+        if (!s.marks.good(i, [r] { return check(*r); })) ++bad;   // check() warns for each row left off; its answer is kept
+    }
+    NXLOG_I(kTag, "Co-op role: %zu rows (%zu session-bit, %zu waiting for a copy, %zu kept callers) checked at start, %zu left off",
+            kRowCount, bits, kWaitCount, kKeepCount, bad);
 }
 
 bool answers_host(uint64_t site) {

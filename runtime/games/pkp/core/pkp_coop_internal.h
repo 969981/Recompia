@@ -1068,6 +1068,9 @@ namespace answers {
 int on_answer(::Ctx* c, uint64_t site);
 // The row at site is listed and its check passed: a member in a session gets the host's answer there.
 bool answers_host(uint64_t site);
+// At arming (main is loaded, every row's word already checked): each row's instruction before it (and its kept callers' `bl`) is
+// read once, a warn names each row left off, one summary line.
+void verify_sites();
 void tick();    // once a frame: the marks of the rows logged this session clear when the session closes
 void reset();
 }  // namespace answers
