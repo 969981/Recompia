@@ -297,6 +297,10 @@ entryhook 0x710011435c
 #   return to 0x7100618710 / 0x7100618758)
 midhook 0x710061858c
 entryhook 0x7100619410
+#   The same completion step run by the authority for a member's hand-in (B-L14, co-op robustness R12y): the `cbz w8` before its UI
+#   trigger (w8 = GM+0x12; w8 = 0 skips it) and the `cmp w9, #1` of its follow-up offer (w9 = 2 skips the talk)
+midhook 0x7100618884
+midhook 0x7100619590
 #   Seamless co-op, the requests (pkp_coop_requests.cpp): in a general request's completion 0x71006218e0, the `cbz x0` before its town
 #   goal +1 0x7100618b00 (x0 = the challenge manager, w21 = the replay flag)
 midhook 0x7100621be8
