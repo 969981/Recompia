@@ -67,7 +67,6 @@
 //   pkp_coop_story_flags.cpp the story flags (contents condition 0x32): set by any player's record (a member's set asked of the
 //                         authority), cleared by the authority's; the group record carries them
 //   pkp_coop_friendship.cpp a member's friendship gains with a creature made on the authority (the group's), its records shown to all
-//   pkp_coop_challenges.cpp what a member does counts toward the group's challenges (its shop buys)
 //   pkp_coop_feed.cpp     what a member's player did to a creature (talked to it), posted to the authority's contents scheduler
 //   pkp_coop_actor.cpp    who caused what the authority runs (pkp_coop_actor.h): the scopes, each queued record's cause, the
 //                         warps and push of a member's record left out on the host's player; pkp_coop_actor_ledger.cpp the credits
@@ -1178,11 +1177,6 @@ void send_whole(int node);
 void tick(::Ctx* c);
 void reset();
 }  // namespace friendship
-// ---- pkp_coop_challenges.cpp ----
-namespace challenges {
-// The hook site (pkp_coop.cpp): midhook 0x643938, the "buy items" challenge count after its visitor test: a member's buy counts.
-int on_buy_visitor(::Ctx* c);
-}  // namespace challenges
 namespace feed {
 // The hook site (pkp_coop.cpp): entry 0x1355ec, the contents scheduler's "talked to" notice. On a member in the session the talk is
 // queued for the authority; the game's own code runs everywhere (returns 0).

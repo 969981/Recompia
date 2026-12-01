@@ -86,8 +86,9 @@ constexpr Keep kKeeps[] = {
 };
 constexpr size_t kKeepCount = sizeof kKeeps / sizeof kKeeps[0] - 1;
 
-// The copies a row can wait for.
-enum class Ready : uint8_t { OpenAreas, ShopRows };
+// The copies a row can wait for: the open-areas record 9, the authority's shop rows in this copy of the shop, the effect-command
+// record 1 (the stage data R+0x972ba0: its per-chara story tables), each in this save.
+enum class Ready : uint8_t { OpenAreas, ShopRows, EffectCommands };
 struct Wait {
     uint64_t site;
     Ready what;
@@ -180,7 +181,12 @@ State& st() {
 bool ready(const Row& r) {
     for (size_t k = 0; k < kWaitCount; ++k) {
         if (kWaits[k].site != r.site) continue;
-        return kWaits[k].what == Ready::OpenAreas ? records::applied(9) : shoprows::applied();
+        switch (kWaits[k].what) {
+        case Ready::OpenAreas: return records::applied(9);
+        case Ready::ShopRows: return shoprows::applied();
+        case Ready::EffectCommands: return records::applied(1);
+        }
+        return false;
     }
     return true;
 }

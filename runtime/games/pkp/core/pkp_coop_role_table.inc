@@ -159,6 +159,22 @@ PKP_ROLE_ROW(0x63e450, IsVisitor, 0x360001c0u, "shop", "a row's item is the tabl
 // authority's on a member.
 PKP_ROLE_ROW(0x630fcc, IsVisitor, 0x51000689u, "area open", "shop rows and challenges only from the areas the host has opened")
 
+// ---- RE-Q11 1c: the placed building's cell box ----
+// 0x9512d8 (a placed building's cell box): `bl IsVisitor` at 0x95137c, then `tbz w24, #0` here (w0 read by the `tbnz w0` at
+// 0x951384 alone; both later paths overwrite x0 at 0x951418 / 0x95142c). The host arm only reads the effect-command record
+// (R+0x972ba0 +0x30..+0x3b through 0x5f91b4 / 0x5f915c) and writes the out box; record 1 of pkp_coop_records.cpp keeps it the
+// authority's on a member, so the row waits for it. Callers 0x15190, 0x12a6f8, 0x377008, 0x377a98, 0x378580 (habitat, placement area).
+PKP_ROLE_ROW(0x951380, IsVisitor, 0x36000458u, "habitat box", "a placed building's area is widened by its effect, as on the host")
+
+// ---- challenge counts (census A-068) ----
+// The role census names exactly two challenge handlers that never count a member's action (ROLE-CENSUS "Challenge progress"); the
+// nine others run on the host for it. 0x6438c0(CM, count), "buy items" (goal type 0x29), callers the shop's buy 0xe88868 on the
+// buyer's process and the host's request case 0x21f38c: off Cloud Island `bl IsVisitor; tbnz w0, #0` (0x643934 / here) returns before
+// the pending add 0x54fd60, the same add the host makes for its own buy; a member's pending adds reach the host by the manager's
+// frame (0x631020 -> 0x633150, RequestChallengeProgress), so the host answer counts the buy once. The other one, habitat detection
+// 0x958500, writes the history into the own save on its host arm (0x9536a4 / 0x77cb40): RUN-ON-AUTHORITY, not a row.
+PKP_ROLE_ROW(0x643938, IsVisitor, 0x37001220u, "challenges", "a teammate's buy off Cloud Island counts for the town challenge 'buy items'")
+
 #ifdef PKP_ROLE_READY
 // PKP_ROLE_READY(site, what): the row at site answers as the host only once the member's copy of what the host's answer reads exists
 // (pkp_coop_role.cpp ready()): until then the game's own answer stands. A row not listed is always ready. what is a `Ready` enumerator.
@@ -166,6 +182,7 @@ PKP_ROLE_READY(0xe85e0c, ShopRows)
 PKP_ROLE_READY(0xe86520, ShopRows)
 PKP_ROLE_READY(0x63e450, ShopRows)
 PKP_ROLE_READY(0x630fcc, OpenAreas)
+PKP_ROLE_READY(0x951380, EffectCommands)
 #endif
 #ifdef PKP_ROLE_KEEP
 // PKP_ROLE_KEEP(site, fn, from, why): at the row at site (in the function fn), when fn's frame record (x29 + 8, the caller's x30;
