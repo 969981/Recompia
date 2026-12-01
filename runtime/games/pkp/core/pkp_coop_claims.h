@@ -15,10 +15,13 @@
 //     no u64 +0x30: done bit +0x2c bit 0 and progress +0xe bit 0; progress +0xc 0 / +0xd 0 for mode 1, +0xc 2 for mode 0), unlinked
 //     from its trigger list (0x132f00(0x134e2c(SC, rec), rec, 0), which keeps a mode-1 record) and its slot cleared. It ends the
 //     claim with RecordEnd once its run is over (ran: +0x22 went up; not run: the queue refused it or the slot was emptied, a
-//     scheduler reset 0x134580 or an area load). A record its save resumes (0x132a40, inside its content's load) is parked and keyed
-//     after that load (the entry's sorted records are still filling at the resume). With an open ask or claim of this member's on
-//     its key it continues that one (a run cut by a reset or a load goes on at its saved pc, no end is sent); a mode-0 run of its
-//     own that already ended unfinished is asked again; any other resume is the authority's: spent here.
+//     scheduler reset 0x134580 or an area load).
+//   - on both sides a record its save resumes (0x132a40, inside its content's load 0x131da0) is parked unkeyed and keyed once its
+//     entry is loaded (status 2) outside the trip window: the entry's sorted records are still filling at the resume, so a key
+//     taken there may name another record. Then, on a member: with an open ask or claim of its own on that key it continues that
+//     one (a run cut by a reset or a load goes on at its saved pc, no end is sent); a mode-0 run of its own that already ended
+//     unfinished is asked again; any other resume is the authority's: spent here. On the authority: held or spent as its own
+//     queued records are (below), else inserted and run here.
 //   - the authority answers each ask from its own state: a member's claim (lease kind "record", taken at the grant, beaten by its member while
 //     the record waits or runs there), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
 //     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), and its own copies
@@ -88,6 +91,9 @@ uint16_t runs(uint64_t rec);                     // record u16 +0x22: its finish
 bool mode1(uint64_t rec);
 // The slot still holds this record, still queued.
 bool parked_in(uint64_t slot, uint64_t rec);
+// The record's content entry is loaded and live (status 2: 0x131b40 writes it right after 0x131da0 returns, so the entry's sorted
+// records, and with them the record's key, are final).
+bool entry_loaded(uint64_t sc, uint64_t rec);
 // The record spent as its run's end spends it, unlinked from its trigger list, and its slot (0: none) cleared.
 void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot);
 // The parked record into the run queue (the hook lets this call through): true when it is queued; false: refused (the queue is
@@ -98,6 +104,9 @@ void ran_there(uint64_t key, int from, bool mode1);   // the authority: a member
 
 // The authority's side (pkp_coop_claims_grant.cpp).
 int authority_queued(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec, uint64_t key, Source src);
+// Its own resumed record, keyed after its content's load (claims.cpp settle_resumed, outside the trip window): held or spent as
+// authority_queued decides, else inserted here at its saved pc and run here.
+void authority_resumed(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec, uint64_t key);
 void authority_tick(::Ctx* c, uint64_t sc);
 void authority_session(bool joined);
 void authority_reset();
