@@ -114,47 +114,6 @@ constexpr refuse::Reason kUnanswered{"intents.unanswered", journal::Area::Sync, 
 
 enum class Ack : uint8_t { Queued = 1, Applied = 2, NothingWaits = 3, Replaced = 4, Done = 5, Refused = 6, Waits = 7 };
 
-// When the authority may apply an intent.
-enum class Moment : uint8_t {
-    Any,         // whenever its retry time has come (all of them a frame)
-    Scheduler,   // the contents scheduler can take a notice (post_block; one a frame): the feed's kind-29 notice
-    Walk,        // no talk of the authority's own and its player can walk (one a frame)
-};
-
-// What each kind is and who applies it.
-struct Row {
-    Kind kind;
-    const char* name;
-    bool area;         // waits for the origin's stage
-    Moment moment;
-    bool after_talk;   // a member sends it once its talk has ended
-    actor::Why why;    // its apply runs in the origin's actor scope (pkp_coop_actor.h): what the game queues there is that member's
-    bool (*valid)(const Intent&);
-    Result (*apply)(::Ctx*, const Intent&, bool again);
-    Result (*receive)(const Intent&, bool waiting);   // the authority, at receipt (nullptr: none)
-};
-constexpr Row kRows[] = {
-    {Kind::Fed, "fed", true, Moment::Scheduler, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Newcomer, "first talk", true, Moment::Walk, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
-     nullptr},
-    {Kind::QuestAsk, "quest ask", false, Moment::Any, false, actor::Why::QuestAsk, &quests::valid_intent, &quests::apply_intent,
-     nullptr},
-    // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
-    {Kind::Outcome, "request outcome", false, Moment::Walk, false, actor::Why::Outcome, &outcomes::valid_intent,
-     &outcomes::apply_intent, &outcomes::receive_intent},
-};
-
-const Row* row_of(Kind kind) {
-    for (const Row& r : kRows)
-        if (r.kind == kind) return &r;
-    return nullptr;
-}
-
-const char* name_of(Kind kind) {
-    const Row* r = row_of(kind);
-    return r ? r->name : "?";
-}
-
 const char* ack_name(Ack a) {
     switch (a) {
     case Ack::Queued: return "queued";
@@ -166,18 +125,6 @@ const char* ack_name(Ack a) {
     case Ack::Waits: return "waits";
     }
     return "?";
-}
-
-// Rule 2: b replaces a (a waits, b is newer).
-bool same_target(const Intent& a, const Intent& b) {
-    if (a.kind != b.kind) return false;
-    switch (a.kind) {
-    case Kind::Fed: return false;
-    case Kind::Newcomer: return (a.a >> 16) == (b.a >> 16);
-    case Kind::QuestAsk: return a.origin == b.origin && a.a == b.a;
-    case Kind::Outcome: return a.a == b.a;
-    }
-    return false;
 }
 
 // A member's intent.
@@ -351,6 +298,7 @@ void authority_tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (s.held.empty()) return;
     const double now = qpc::seconds();
+    ends(now);
     const uint8_t here = stage_here();
     // Quest asks: all of them, each when its retry time has come (no moment needed).
     for (size_t i = 0; i < s.held.size();) {
