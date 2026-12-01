@@ -89,6 +89,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_strings.h"
@@ -112,7 +113,7 @@ namespace {
 constexpr const char* kTag = "pkp";
 constexpr refuse::Reason kNodeBeyond{"drop.node_beyond", journal::Area::Session, 30.0};
 constexpr const char* kNotice = "pkp.coop_drop";
-constexpr int kNodes = 8;
+constexpr int kNodes = link::kNodes;
 constexpr double kSettle = 3.0;         // the player walks this long after a session join before it counts as in the world
 constexpr double kLimit = 120.0;        // how long the group waits for a dropped player
 constexpr double kSendEvery = 1.0;      // the authority's DropWait while anyone is awaited
@@ -199,7 +200,7 @@ State& st() {
 // The leave is taken back at the next tick, not here: the lease registry's member hook runs before this part's (pkp_coop_parts.cpp),
 // so a real leave gives the claim up ("owner left") before on_member reads the flag; on_member resets the node, so nothing is due.
 void leaving_given_up(uint64_t, int owner, const char* why) {
-    if (owner < 0 || owner >= kNodes || !st().nodes[owner].leaving) return;
+    if (!link::node_in_range(owner, "a leave claim") || !st().nodes[owner].leaving) return;
     st().nodes[owner].take_back = true;
     NXLOG_I(kTag, "Co-op drop: node %d's leave claim given up (%s); its leave is taken back unless it left", owner, why);
 }
@@ -492,8 +493,7 @@ void on_member(int node, bool joined, bool self) {
         release(s, "this process is out of the session");
         return;
     }
-    if (node >= kNodes && s.in && !s.member) refuse::say(kNodeBeyond, node, "node %d %s: the drop table holds %d nodes, so its drop is not waited for", node, joined ? "joined" : "left", kNodes);
-    if (node < 0 || node >= kNodes || !s.in || s.member) return;
+    if (!s.in || s.member || !link::node_in_range(node, "a member's join or leave")) return;
     if (joined) {
         if (!s.awaited.empty()) {
             s.arrival_at[node] = qpc::seconds();
@@ -544,10 +544,7 @@ void on_here_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     uint8_t key[kMemberKeyBytes];
     r.bytes(key, sizeof key);
     const bool ready = r.u8() != 0;
-    if (!r.ok() || from < 0 || from >= kNodes) {
-        refuse::say(kNodeBeyond, from, "DropHere from node %d ignored: %s", from, !r.ok() ? "short body" : "beyond the drop table");
-        return;
-    }
+    if (!r.ok() || !link::node_in_range(from, "DropHere")) return;
     Node& n = st().nodes[from];
     if (!n.known || std::memcmp(n.key, key, sizeof key) != 0 || ready != n.ready)
         NXLOG_I(kTag, "Co-op drop: node %d is member %s%s", from, hex_key(key).c_str(), ready ? ", in the world" : ", arriving");
@@ -570,10 +567,7 @@ void on_here_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
 }
 
 void on_leaving_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
-    if (!r.ok() || from < 0 || from >= kNodes) {
-        refuse::say(kNodeBeyond, from, "DropLeaving from node %d ignored: %s", from, !r.ok() ? "short body" : "beyond the drop table");
-        return;
-    }
+    if (!r.ok() || !link::node_in_range(from, "DropLeaving")) return;
     st().nodes[from].leaving = true;
     st().nodes[from].take_back = false;
     lease::take(kLeaving, static_cast<uint64_t>(from), from);   // beaten by the member while its leave is filed

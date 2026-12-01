@@ -371,6 +371,16 @@ bool acting_authority() {
 
 bool in_group_world() { return acting_authority() || visiting(); }
 
+namespace {
+constexpr refuse::Reason kNodeRange{"link.node_range", journal::Area::Sync, 30.0};
+}  // namespace
+
+bool node_in_range(int node, const char* where) {
+    if (node >= 0 && node < kNodes) return true;
+    refuse::say(kNodeRange, -1, "node %d at %s: outside the session's node range 0..%d, cut", node, where, kNodes - 1);
+    return false;
+}
+
 int authority() { return ch::authority(); }
 
 bool to_authority(wire::Type type, std::vector<uint8_t>&& payload) { return to_node(ch::authority(), type, std::move(payload)); }
