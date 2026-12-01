@@ -54,7 +54,7 @@
 //               (the authority's shared state, every kDigestEvery seconds; pkp_coop_digest.cpp: a member compares its own)
 //   StateAsk    +2 u8 domain                               (a member whose digest differed asks for the authority's entries)
 //   StateFull   +2 u8 domain, +3 u16 count n, then n times: u32 entry id, u32 its value   (the authority's set entries; of a union
-//               or host domain the member takes the bits it lacks)
+//               or host domain the member takes the bits it lacks; of a pull domain that differed in 3 digests, all of them)
 //   StateReport +2 u8 domain, +3 u16 count n (<= 4096), then n times: u32 entry id, u32 the authority's value, u32 the member's
 //               value   (a member's differences: the host's log shows them, and of a union domain the authority takes the bits only
 //               the member has)
@@ -137,10 +137,10 @@
 //               joins or leaves)
 //   ---- co-op stage mode (pkp_coop_stage.cpp): a family's fields of Cloud Island's record set ----
 //   StageAsk    +2 u8 family (pkp_coop_stage_table.inc; 1 talk)   (a member in the session, until its StageTable arrives; again
-//               every 5 s)
+//               every 5 s; then every 60 s while its mode is on, to compare)
 //   StageTable  +2 u8 family, +3 u16 record count n, +5 u16 field bytes m, then n times m bytes: record i's fields in order (talk:
-//               n 0x41a, m 0xc, record i's +0x8..+0x13)   (the authority's Cloud set, to the node that asked; a member takes it only
-//               while it asks, with n and m as its table has them)
+//               n 0x41a, m 0xc, record i's +0x8..+0x13)   (the authority's Cloud set, to the node that asked; a member takes it while
+//               it asks, with n and m as its table has them, and again while on when its tally column differed in 2 answers in a row)
 //   ---- the area entry (pkp_coop_entry.cpp) ----
 //   EntryPull   +2 u32 the member's entry count (epoch), +6 u8 its stage   (a member, after its own stage play start 0xb4240: the
 //               authority has every part send its whole state, then answers EntryDone; again after 10 s with no answer)

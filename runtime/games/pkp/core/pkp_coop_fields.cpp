@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Game layer: seamless co-op's field audit (pkp_coop_internal.h fields, FieldDigest in pkp_coop_wire.h). Compare and log only: nothing
-// here writes the game or a save. The digests (pkp_coop_digest.cpp) cover the domains a co-op part carries; the field table maps
+// Game layer: seamless co-op's field audit (pkp_coop_internal.h fields, FieldDigest in pkp_coop_wire.h). Nothing here writes the game
+// or a save: a row that differs for good (its line below) whose digest domain has a repair path asks that domain's repair or pull
+// (digest::request_pull: the authority's entries, taken through the domain's part); a row with no domain, or a watch domain's, is
+// logged only. The digests (pkp_coop_digest.cpp) cover the domains a co-op part carries; the field table maps
 // every shared save field of CMNDAT, and most have no part (RE: modding-docs coop-v2/sync-overhaul, PLAN.md 3.4 and 5.2,
 // RE-Q7-Q8-fields.md). This audit turns a "state differs" report into a named field and copy in the log, before any part writes it.
 //
@@ -164,12 +166,14 @@ void compare(State& s, uint64_t root, size_t i, uint32_t auth, double now) {
     v.logged = true;
     v.auth = auth;
     v.here = here;
+    const bool asked = w.domain && digest::request_pull(w.domain, w.name);   // the digest writes its own line of the ask
     journal::Rec(journal::Area::Sync, "sync audit")
         .in("field=%s auth=%08x here=%08x copy=%s covered=%s age=%.0f", w.name, auth, here, mirror ? "mirror" : "own", covered(w).c_str(),
             now - v.first_at)
         .expect("the host's")
         .ok(false)
-        .note("#%08x, %u rounds", w.tag, v.differs);
+        .note("#%08x, %u rounds; %s", w.tag, v.differs,
+              asked ? "its domain's repair asked" : w.domain ? "its domain has no repair path: logged only" : "no domain: logged only");
 }
 
 }  // namespace

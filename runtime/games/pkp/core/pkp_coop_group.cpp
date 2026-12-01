@@ -70,6 +70,9 @@
 //                  for the fix-ups a byte write does not make (the map refresh of abilities 0x95 / 0x96, the level-up cue). Its
 //                  copy is dropped when it joins or leaves a session: the next copy comes from the next pull.
 // A member never changes the record; only the authority's save does.
+// The digests' pull (pkp_coop_digest.cpp, pull_field): a member whose digest of a field's domain differs for good lets go of every
+// hold on that field and writes the copy over its save at the next safe moment (a live field at the next tick) with no rise rule
+// (the authority is the truth, an area level above the record's comes down too), with one line of what it wrote.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -184,6 +187,8 @@ struct State {
     double look_at = -1e9, all_at = -1e9;
     // A member.
     std::array<Hold, kCount> holds;
+    bool pull_due[kCount] = {};     // the digests' pull: the copy goes over the save at the next safe moment, no rise rule
+    const char* pull_why[kCount] = {};
     double logged_at[kCount] = {};
     unsigned unlogged[kCount] = {};
     State() {
@@ -440,12 +445,29 @@ size_t take_field(uint64_t root, size_t i, double now) {
     return n;
 }
 
+// A member: field i's pulled copy over its save (no rise rule), with its line.
+void pull_now(uint64_t root, size_t i, double now) {
+    State& s = st();
+    s.pull_due[i] = false;
+    const size_t n = apply_field(root, i, now, true, false);
+    NXLOG_I(kTag, "Co-op group: %s pulled (%s): %zu bytes here written to the group's record (sequence %llu)", kFields[i].name,
+            s.pull_why[i] ? s.pull_why[i] : "?", n, static_cast<unsigned long long>(s.rec[i].seq));
+    journal::Rec(journal::Area::Sync, "group pull")
+        .in("field=%s by=%s sequence=%llu", kFields[i].name, s.pull_why[i] ? s.pull_why[i] : "?", static_cast<unsigned long long>(s.rec[i].seq))
+        .out("%zu bytes written", n)
+        .note(n ? "the save differed from the record" : "the save held the record: the difference is outside this field");
+    s.pull_why[i] = nullptr;
+}
+
 // A member: the copy into its save; outside a safe moment only the live fields.
 void take(uint64_t root, bool safe) {
     State& s = st();
     const double now = qpc::seconds();
-    for (size_t i = 0; i < kCount; ++i)
-        if (s.rec[i].have && (safe || kFields[i].live) && field_ok(root, kFields[i])) take_field(root, i, now);
+    for (size_t i = 0; i < kCount; ++i) {
+        if (!s.rec[i].have || !(safe || kFields[i].live) || !field_ok(root, kFields[i])) continue;
+        if (s.pull_due[i]) pull_now(root, i, now);
+        else take_field(root, i, now);
+    }
 }
 
 // The record into the save at a load (the journal line names where, the area entry it belongs to, and whose). The authority's
@@ -570,6 +592,20 @@ bool held(Domain d, size_t at, uint8_t mask) {
     return (h.mask[at] & mask) && qpc::seconds() < h.until[at];
 }
 
+bool pull_field(Domain d, const char* why) {
+    State& s = st();
+    const size_t i = index_of(d);
+    if (link::acting_authority() || !s.rec[i].have) {
+        journal::Rec(journal::Area::Sync, "group pull").in("field=%s by=%s", kFields[i].name, why)
+            .out("not pulled: %s", link::acting_authority() ? "this process keeps the record" : "no copy of the field yet");
+        return false;
+    }
+    s.holds[i] = blank_hold(i);   // the authority's value wins over what this member asked for
+    s.pull_due[i] = true;
+    s.pull_why[i] = why;
+    return true;
+}
+
 bool image(std::vector<uint8_t>* out) {
     if (!st().seeded) return false;
     bool all[kCount];
@@ -587,6 +623,7 @@ void on_session_change(bool joined, bool authority) {
     if (!(side && s.authority && s.seeded)) forget(s);   // a member's copy is the authority's; a new authority seeds its own
     s.authority = side;
     for (size_t i = 0; i < kCount; ++i) s.holds[i] = blank_hold(i);
+    std::fill(std::begin(s.pull_due), std::end(s.pull_due), false);
     std::fill(std::begin(s.sent), std::end(s.sent), 0);
     std::fill(std::begin(s.unlogged), std::end(s.unlogged), 0);
     s.send_all = true;
