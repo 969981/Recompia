@@ -118,6 +118,14 @@ PKP_PARTY_COUNT(0x126f58, 0x2e9d74, 0x18, 21, 22, 0x710012dfu, "bag", "a story s
 PKP_PARTY_COUNT(0x126e44, 0x5b253c, 0x08, 20, 21, 0x710012bfu, "bag", "the same for the story's other item test (condition 0x7da)")
 PKP_PARTY_COUNT(0x11d118, 0x2e9d74, 0x18, 20, 0xff, 0x6b20229fu, "bag", "a quest that waits for an item is met when any one player holds it (quest condition 0x11)")
 
+// ---- a player has items of a category: any one player's bag (contents condition 0x7e5, 0x126fd0; RE-Q5-Q6-Q26.md Q26) ----
+// 0x6161e0(player, 0x616630, category 1..12) sums the count of every bag slot whose item the category callback 0x616630(item,
+// category) accepts (pure item data, row +0x29 == category). The category is lost after the call (only the count, the wanted number in
+// w20 and the compare in w21 survive), so the row is two hooks: a midhook on the `bl` itself (x2 = the category) and the one after
+// it (x0 = the count). All three records ask "at least". Its paired actions are the player-subject ones (a recipe 0xbcc, a lot 0xf46);
+// the cause of the record is the player whose bag satisfied it (pkp_coop_party_check.cpp does not read this leaf yet).
+PKP_PARTY_COUNT_CAT(0x127038, 0x12703c, 0x6161e0, 20, 21, 0x9413bc6au, 0x710012bfu, "bag category", "a story step that asks for items of a category counts them in any one player's bag (condition 0x7e5)")
+
 // ---- a creature's request for items the players hold (request types 1 and 0xd; the checker 0x613c9c) ----
 // The request checker counts this player's bag for four request types at one site (w21 the type) and for type 0xd a second
 // item right after. Type 0xd only asks to have two items: nothing in the request code raises its progress or takes them, the
