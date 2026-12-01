@@ -1,13 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.21.0 (build Y: Yak)
 
-**Update:** press **Update** in the launcher, then **Set up again** once (a new hook site; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one. Co-op saves from earlier versions keep working; story steps they lost are repaired when the host loads them.
+
+### Highlights
+- Co-op drop-in and drop-out: players join and leave while the group plays, and a new world no longer waits for every member
+- A co-op session no longer ends for everyone when one player's connection is slow or stops answering
+- What a teammate does in the story (talks, scene ends, presses, places they stand) runs on their own game, under a claim the host grants, instead of being replayed on the host
+- Area moves use the group's own vote, with a short countdown everyone sees
+- Story steps older co-op saves lost (a scene that never played, a walk that never arrived) are found and repaired
 
 ### Added
 - Added Easy Setup in RecompLauncher: it asks for your .nup, checks that it is 2.0.1a before anything runs, sets the game up on its own setup screen, and builds again by itself after an update, even when the .nup is gone. Before, you chose the game files and pressed Set up in the Recompia launcher. Still not: Play in RecompLauncher opens the Recompia launcher (co-op, profiles and the save tools are there)
 - Added `--set-up` and `--play`: set the game up and start it without the launcher window, for your own shortcuts and scripts. Still not: neither checks for launcher updates; Steam shortcuts still open the launcher
 - Android: the game's rumble now plays on the phone's own vibration motor when no controller with motors is connected (touch controls, or a controller without motors); both rumble bands are merged into one, gentle rumble is lifted so it can be felt, and phones whose motor can change pitch play the game's pitch. The new **Vibration** slider in the app's Settings, or the game's Rumble Strength row, sets the strength, Off to 200 %
+
+### Changed
+- In co-op, the message log now tells you when the game has not been able to save for 2 minutes, so you know a quit right then could lose recent changes
+- Changed co-op so players can join and leave at any time while the group plays: a new world no longer waits for every member before the story starts, and when a player drops the others play on at once instead of waiting up to two minutes; the player who dropped can join again whenever they are back
+- Co-op area moves that an event makes after its fade: on the host they always go on and take everyone along, instead of waiting for a vote behind a black screen
+- Changed the co-op "busy" line to name the player who is talking with the character
+- Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
+- In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
+
 ### Fixed
 - Fixed a co-op session ending for everyone when one player's connection was slow, a long load made the game think the link was lost, or too many messages piled up for a player who had stopped answering: the game no longer cuts anyone off by its own test, and a player who really stops answering is dropped by co-op's own check, which the group waits for as before
 - Fixed a co-op player's building kit being refused by the host in silence: the message log now says the host did not accept the build and that nothing was placed.
@@ -17,7 +33,6 @@
 - Fixed a co-op teammate's story talk with a character staying out of step with the host's for good when it did not take the first time: it is now tried again a few times
 - Fixed a lost story scene the host had given up on never being tried again while its quest kept waiting for it: it is tried again after 10 minutes
 - Fixed a co-op area move being called off when a player was still joining: the group now goes after a short wait, and the joining player arrives in the new area
-- Fixed a co-op area move being called off when a player was still joining: the group now goes after a short wait instead
 - Fixed a rebuilding kit a co-op player bought being placed next to the host instead of next to the buyer
 - Fixed a co-op player's first talk with a creature and the request they hand in waiting on the host's own talk or scene before they take effect
 - Fixed a co-op story warp that a record runs for another player, which used to move the host's character instead: it now moves the player the record belongs to
@@ -27,9 +42,6 @@
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
 - Fixed RecompLauncher opening an old Recompia launcher that an earlier update left in the game folder, so the launcher stayed on one version (and said it was the latest) while the game itself updated: the PokopiaRecomp download now starts its own launcher first, for Play and for Easy Setup
 - Fixed co-op story events a teammate starts (talking to a creature, a scene's end, entering an area, standing at a place) running on the host's game instead: each player's own story events now run on their own game, once for the group, and their scenes play on their own screen
-### Linux & Steam Deck
-- Fixed the native Linux build closing at once, before the window opens, when the path to the game files has a non-ASCII character (such as `Pokémon Pokopia` on an SD card). Saves in such a folder work too
-- NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only
 - Fixed a creature in co-op staying "in a conversation with someone" for everyone when the player talking to it lost their connection or their game stopped responding: it is free to talk to again within a few seconds
 - Fixed a request a co-op player handed in right after joining never closing for the group: its reward and the town's part of it now go through once the connection is up
 - Fixed friendship a co-op player earns with a creature from any kind of action counting only for the host: it now counts for the group once a day or once, as at home
@@ -57,13 +69,10 @@
 - Fixed a creature that follows a co-op player for the story staying with them after that story step was over: it now leaves on its own
 - Fixed a co-op teammate not being able to send away a creature following them with Part Ways or by talking to it, when no story step needs it any more
 - Fixed a co-op teammate's scene or talk stopping because a character counted as busy when nobody was using it
-### Changed
-- In co-op, the message log now tells you when the game has not been able to save for 2 minutes, so you know a quit right then could lose recent changes
-- Changed co-op so players can join and leave at any time while the group plays: a new world no longer waits for every member before the story starts, and when a player drops the others play on at once instead of waiting up to two minutes; the player who dropped can join again whenever they are back
-- Co-op area moves that an event makes after its fade: on the host they always go on and take everyone along, instead of waiting for a vote behind a black screen
-- Changed the co-op "busy" line to name the player who is talking with the character
-- Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
-- In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
+
+### Linux & Steam Deck
+- Fixed the native Linux build closing at once, before the window opens, when the path to the game files has a non-ASCII character (such as `Pokémon Pokopia` on an SD card). Saves in such a folder work too
+- NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only
 
 ## 0.20.1 (build X: Xerus Hotfix a1)
 
