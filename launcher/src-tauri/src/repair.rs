@@ -3,8 +3,10 @@
 //! versions left behind. Every action is planned first (what exactly would change), the small text files it changes are copied to
 //! `reset-backup/<date-time>/` before anything is touched, and `undo` puts them back.
 //!
-//! What it never touches, whatever the action: the saves, the profile list, the shader cache, the game build, the dump, the update's own
-//! folder. Paths come only from the fixed lists below or from the install folder's own file names, never from the caller.
+//! What it never touches, whatever the action: the saves, the profile list and the profiles' folders, the shader cache, the game build,
+//! the dump, the update's own folder. Paths come only from the fixed lists below or from the install folder's own file names, never
+//! from the caller. So "Reset launcher preferences" resets launcher.json only: a player's own values in profiles/<id>/profile.json
+//! (config.rs PLAYER_FIELDS) stay.
 
 use crate::ini::Ini;
 use crate::settings::{write_atomic, CONTROLS_INI, PKP_INI};
@@ -67,7 +69,7 @@ const VERSIONED: [&str; 10] = [
     "Recompia.exe", "Recompia.AppImage", "Recompia", "PokopiaLauncher.exe", "PokopiaLauncher.AppImage",
 ];
 /// Never a target of any action (a unit test checks that no plan names one).
-pub const PROTECTED: [&str; 14] = ["save", "save-backups", "rollback-backups", "profiles.json", "shader_cache", "build", "nup_dump", ".update", "tools", "pkp.exe", "pkp", "pkp_rt.dll", "libpkp_rt.so", "libpkp_rt.dylib"];
+pub const PROTECTED: [&str; 15] = ["save", "save-backups", "rollback-backups", "profiles.json", "profiles", "shader_cache", "build", "nup_dump", ".update", "tools", "pkp.exe", "pkp", "pkp_rt.dll", "libpkp_rt.so", "libpkp_rt.dylib"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Root {
@@ -463,7 +465,7 @@ mod tests {
             fs::write(game.join(f), f.as_bytes()).unwrap();
         }
         fs::write(game.join("profiles.json"), "{\"active\":\"default\"}").unwrap();
-        for d in ["save", "shader_cache", "build", "nup_dump", ".update", "tools"] {
+        for d in ["save", "profiles", "shader_cache", "build", "nup_dump", ".update", "tools"] {
             fs::create_dir_all(game.join(d).join("inner")).unwrap();
             fs::write(game.join(d).join("inner").join("data.bin"), d.as_bytes()).unwrap();
         }
@@ -563,7 +565,7 @@ mouse = 1
     #[test]
     fn apply_changes_only_its_files_and_leaves_everything_protected_untouched() {
         let (game, cfg) = install();
-        let guarded = ["save", "shader_cache", "build", "nup_dump", ".update", "tools"];
+        let guarded = ["save", "profiles", "shader_cache", "build", "nup_dump", ".update", "tools"];
         let before: Vec<_> = guarded.iter().map(|d| snapshot(&game.join(d))).collect();
         let profiles = fs::read(game.join("profiles.json")).unwrap();
         let report = apply(&game, &cfg, &all("")).unwrap();

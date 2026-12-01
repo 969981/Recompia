@@ -9,7 +9,8 @@
 //!                                         the host choice, and whether it plays on the public relay, a custom relay, or without one
 //!   system.txt                            launcher version, OS, CPU, RAM, GPUs
 //!
-//! Never in it: save data, launcher.json (the online salt), profiles.json, coop.json. The logs, the ini, system.txt and the save names
+//! Never in it: save data, launcher.json (the online salt), profiles.json and the profiles' folders (profiles/<id>/: names, uids and
+//! the players' launcher values), coop.json. The logs, the ini, system.txt and the save names
 //! in coop-saves.json are also passed through `redact`, with what this PC knows to be private (`Private::of`): co-op room codes, account and player uids (and the account folder names made
 //! from them), group ids (as the same hash coop-saves.json shows), the home folder (as `~`), the OS user name and the players' names
 //! (whole words), plus anything shaped like a room code, a `PKCOOP1.` invite or an IPv4 or IPv6 address.
