@@ -18,7 +18,7 @@
 //                                                    are the absence tests: they pass only when they pass for every player
 //   exactly n                                        this player's own when it is n, else a teammate's that is n
 // A predicate row is an entry hook on a function many places call: on a member the fact answers it (x0 = 1, the function does
-// not run), except for the callers listed with the fact below, which keep the game's own answer.
+// not run), except for the callers the Own rows of pkp_coop_party_callers.inc name, which keep the game's own answer.
 // A leader row is a midhook at a compare of a creature's leader id with this player's id: when the leader is a player of the
 // session, this player's id in its register becomes the leader's, so the compare holds.
 // A where row is a midhook after the `bl 0x117838` that wrote this player's cell to the stack, with the box's bounds still in
@@ -30,6 +30,7 @@
 // a where-the-players-are trigger also writes one journal line (Sync "party trigger") per row and box (or creature, or condition)
 // per session, the first time a teammate meets it on the authority.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_site_check.h"
@@ -57,20 +58,80 @@ enum class Fact : uint8_t { Follows, FollowerAbility, Owns, PlacedNear, OwnerAre
 // any session player; a member keeps the game's own answer.
 constexpr bool is_trigger(Fact f) { return f == Fact::PlacedNear || f == Fact::OwnerArea; }
 
-// 0x1106f0's callers (main + the return address of their call) that get the party's answer: the contents conditions 0xc80
-// (0x1257cc, both lifted copies return there) and 0xc81 (0x129e90). Every other caller keeps the game's own answer: the story-line
-// step tip 0x110448 (return 0x11048c) shows this player a hint about its own place.
-constexpr uint64_t kNearAnswered[] = {0x1257e0, 0x129f58};
+// The callers of the two predicates, as closed tables (pkp_coop_party_callers.inc, the full rule there): every call site of 0x1106f0
+// (3) and 0x284ef4 (47) in the game, each with the answer it gets. A call from a return address in neither table is the one
+// `refuse` line party.caller (once per address and session) and the default answer: the party's for 0x284ef4 on a member, this
+// player's own for 0x1106f0. The tables are checked against the image the first time a session is open (check_callers).
+enum class Caller : uint8_t { Party, Own, NR };
+enum class Shape : uint8_t { NearBl, OwnsBl, Via };   // the `bl` to 0x1106f0 / 0x284ef4 at from - 4, or a bl / blr to a tail-calling function
 
-// 0x284ef4's callers (main + the return address of their call) that keep the game's answer on a member:
-//   0x3bb744  the friendship store 0x3bb660: "own" goes on to 0x3bb7a4 `bl 0x281360` and loads through its answer with no null
-//             check (an actor that is not loaded), and stores nothing on a visitor anyway (0x3bb838)
-//   0x3bc118  the meter store 0x3bc034: no effect either way (it returns at 0x3bc170 on a visitor)
-//   0x3b8ee8  0x3b88b4's second site and
-//   0x3b9500  0x3b91c0: steps of the talk-end walk 0x481e2c that the authority applies itself from the talk-end record
-//   0x23f2c8  the per-frame actor scan 0x23f000, which queues events on the local runner
-// The tail-call wrapper 0x23fb4c (callers 0x1bfec0, 0x29d910) is never reached on a member in a session.
-constexpr uint64_t kOwnsKept[] = {0x23f2c8, 0x3b8ee8, 0x3b9500, 0x3bb744, 0x3bc118};
+struct CallerRow {
+    uint64_t from;   // main offset of the return address the hook sees in x30
+    Caller cls;
+    Shape shape;
+    const char* what;
+};
+
+constexpr CallerRow kNearListed[] = {
+#define PKP_NEAR_CALL(site, cls, what) {(site) + 4, Caller::cls, Shape::NearBl, what},
+#define PKP_OWNS_CALL(site, cls, what)
+#define PKP_OWNS_VIA(from, cls, what)
+#define PKP_OWNS_TAIL(site)
+#include "core/pkp_coop_party_callers.inc"
+#undef PKP_NEAR_CALL
+#undef PKP_OWNS_CALL
+#undef PKP_OWNS_VIA
+#undef PKP_OWNS_TAIL
+};
+constexpr CallerRow kOwnsListed[] = {
+#define PKP_NEAR_CALL(site, cls, what)
+#define PKP_OWNS_CALL(site, cls, what) {(site) + 4, Caller::cls, Shape::OwnsBl, what},
+#define PKP_OWNS_VIA(from, cls, what) {from, Caller::cls, Shape::Via, what},
+#define PKP_OWNS_TAIL(site)
+#include "core/pkp_coop_party_callers.inc"
+#undef PKP_NEAR_CALL
+#undef PKP_OWNS_CALL
+#undef PKP_OWNS_VIA
+#undef PKP_OWNS_TAIL
+};
+constexpr uint64_t kOwnsTails[] = {   // the `b 0x284ef4` tail calls: checked, never a key (x30 is their function's caller)
+#define PKP_NEAR_CALL(site, cls, what)
+#define PKP_OWNS_CALL(site, cls, what)
+#define PKP_OWNS_VIA(from, cls, what)
+#define PKP_OWNS_TAIL(site) site,
+#include "core/pkp_coop_party_callers.inc"
+#undef PKP_NEAR_CALL
+#undef PKP_OWNS_CALL
+#undef PKP_OWNS_VIA
+#undef PKP_OWNS_TAIL
+};
+
+template <size_t N>
+constexpr std::array<CallerRow, N> sort_callers(const CallerRow (&in)[N]) {
+    std::array<CallerRow, N> a{};
+    for (size_t i = 0; i < N; ++i) {
+        size_t j = i;
+        for (; j > 0 && a[j - 1].from > in[i].from; --j) a[j] = a[j - 1];
+        a[j] = in[i];
+    }
+    return a;
+}
+constexpr auto kNear = sort_callers(kNearListed);
+constexpr auto kOwns = sort_callers(kOwnsListed);
+
+template <size_t N>
+constexpr bool callers_ok(const std::array<CallerRow, N>& t, size_t bl, size_t via) {
+    size_t nbl = 0, nvia = 0;
+    for (size_t i = 0; i < N; ++i) {
+        if (i + 1 < N && t[i].from >= t[i + 1].from) return false;   // a return address listed twice
+        if (t[i].from % 4 != 0 || t[i].from < 4) return false;
+        (t[i].shape == Shape::Via ? nvia : nbl)++;
+    }
+    return nbl == bl && nvia == via;
+}
+static_assert(callers_ok(kNear, 3, 0), "pkp_coop_party_callers.inc: 0x1106f0 has 3 call sites");
+static_assert(callers_ok(kOwns, 43, 7) && std::size(kOwnsTails) == 4,
+              "pkp_coop_party_callers.inc: 0x284ef4 has 43 bl sites, 4 b tails (their 7 callers listed by return address)");
 
 constexpr uint8_t kAnyKind = 0xff;   // a count row's kind register: none, the row answers whatever reached the site
 constexpr uint8_t kAtLeast = 0xff;   // a count row's compare register: none, the site compares "at least n"
@@ -153,6 +214,7 @@ static_assert(well_formed(), "pkp_coop_party_table.inc: a site or a callee is no
 
 enum : uint8_t { kUnchecked = 0, kGood = 1, kBad = 2 };
 
+constexpr size_t kUnknownMost = 32;     // unknown callers a session lists at most
 constexpr size_t kTriggersMost = 256;   // trigger lines a session writes at most (the 0xbb8 row alone covers about 100 boxes)
 
 struct State {
@@ -163,10 +225,77 @@ struct State {
     std::mutex triggers_lock;                           // guards the two below
     uint64_t triggers[kTriggersMost] = {};              // this session's trigger lines written: row and key (trigger_key)
     size_t trigger_count = 0;
+    std::atomic<bool> callers_checked{false};           // check_callers ran this run
+    std::mutex unknown_lock;                            // guards the two below
+    uint64_t unknown[kUnknownMost] = {};                // this session's callers in no table, by return address
+    size_t unknown_count = 0;
 };
 State& st() {
     static State s;
     return s;
+}
+
+constexpr refuse::Reason kUnknownCaller{"party.caller", journal::Area::Sync, 0.0};
+constexpr uint64_t kNearFn = 0x1106f0, kOwnsFn = 0x284ef4;
+
+template <size_t N>
+const CallerRow* find_caller(const std::array<CallerRow, N>& t, uint64_t from) {
+    const CallerRow* end = t.data() + N;
+    const CallerRow* r = std::lower_bound(t.data(), end, from, [](const CallerRow& row, uint64_t a) { return row.from < a; });
+    return r != end && r->from == from ? r : nullptr;
+}
+
+constexpr bool is_b_to(uint32_t word, uint64_t at, uint64_t to) {   // `b` at main+at jumps to main+to
+    if ((word & 0xfc000000u) != 0x14000000u) return false;
+    return at + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(word << 6) >> 6) * 4) == to;
+}
+constexpr bool is_call(uint32_t word) { return (word & 0xfc000000u) == 0x94000000u || (word & 0xfffffc1fu) == 0xd63f0000u; }   // bl, blr
+static_assert(is_b_to(0x14000002u, 0x100, 0x108) && !is_b_to(0x94000002u, 0x100, 0x108) && is_call(0x94000002u) && is_call(0xd63f0120u) &&
+              !is_call(0xd61f0120u), "party callers: b / bl / blr words");
+
+// One caller row against the image: the instruction there is the call it names. False and one warning line when it is not.
+bool caller_ok(const CallerRow& r, uint64_t fn) {
+    uint32_t w = 0;
+    const uint64_t at = r.from - 4;
+    const bool read = guest::read(base() + at, w);
+    const bool good = read && (r.shape == Shape::Via ? is_call(w) : is_bl_to(w, at, fn));
+    if (!good)
+        NXLOG_W(kTag, "Co-op party: caller table row main+0x%llx (%s) is %08x there, not a call to %s", static_cast<unsigned long long>(at), r.what, w,
+                r.shape == Shape::Via ? "its function" : fn == kNearFn ? "main+0x1106f0" : "main+0x284ef4");
+    return good;
+}
+
+// The first time a session is open: every caller row and tail site against the image. A mismatch is logged and the table stays as it
+// is (another build of the game would show here, before a caller is answered wrongly).
+void check_callers() {
+    State& s = st();
+    bool want = false;
+    if (!s.callers_checked.compare_exchange_strong(want, true, std::memory_order_acq_rel)) return;
+    size_t bad = 0;
+    for (const CallerRow& r : kNear) bad += !caller_ok(r, kNearFn);
+    for (const CallerRow& r : kOwns) bad += !caller_ok(r, kOwnsFn);
+    for (const uint64_t t : kOwnsTails) {
+        uint32_t w = 0;
+        if (!guest::read(base() + t, w) || !is_b_to(w, t, kOwnsFn)) {
+            NXLOG_W(kTag, "Co-op party: caller table tail main+0x%llx is %08x there, not b main+0x284ef4", static_cast<unsigned long long>(t), w);
+            ++bad;
+        }
+    }
+    NXLOG_I(kTag, "Co-op party: caller tables checked against the image: %zu + %zu rows, %zu tails, %zu not as listed", kNear.size(), kOwns.size(),
+            std::size(kOwnsTails), bad);
+}
+
+// A call from an address in no table: one refuse line per address and session; the caller then gets the default answer.
+void unknown_caller(const char* fn, uint64_t from) {
+    State& s = st();
+    {
+        std::lock_guard<std::mutex> lock(s.unknown_lock);
+        if (std::find(s.unknown, s.unknown + s.unknown_count, from) != s.unknown + s.unknown_count) return;
+        if (s.unknown_count == kUnknownMost) return;
+        s.unknown[s.unknown_count++] = from;
+    }
+    refuse::say(kUnknownCaller, -1, "%s called from main+0x%llx, which is in no caller table: the default answer", fn,
+                static_cast<unsigned long long>(from));
 }
 
 const Row* find(uint64_t site) {
@@ -209,6 +338,12 @@ void clear_triggers() {
     State& s = st();
     std::lock_guard<std::mutex> lock(s.triggers_lock);
     s.trigger_count = 0;
+}
+
+void clear_unknown() {
+    State& s = st();
+    std::lock_guard<std::mutex> lock(s.unknown_lock);
+    s.unknown_count = 0;
 }
 
 bool check(const Row& r) {
@@ -282,8 +417,14 @@ int on_fact(::Ctx* c, uint64_t site) {
 
 int on_near(::Ctx* c, uint64_t site) {
     if (!link::in_session() || !link::is_authority()) return 0;   // a member: the game's own answer (it runs no record)
+    check_callers();
     const uint64_t from = c->x[30] - base();
-    if (std::find(std::begin(kNearAnswered), std::end(kNearAnswered), from) == std::end(kNearAnswered)) return 0;
+    const CallerRow* caller = find_caller(kNear, from);
+    if (!caller) {
+        unknown_caller("the near predicate 0x1106f0", from);
+        return 0;   // the default: this player's own answer
+    }
+    if (caller->cls != Caller::Party) return 0;
     const Row* r = find(site);
     if (!r || !r->near) return 0;
     const uint32_t data = static_cast<uint32_t>(c->x[0]) & 0xffff;
@@ -307,8 +448,11 @@ int on_pred(::Ctx* c, uint64_t site) {
     if (!quests::member_rules()) return 0;
     const Row* r = find(site);
     if (!r || r->fact != Fact::Owns) return 0;
+    check_callers();
     const uint64_t from = c->x[30] - base();
-    if (std::find(std::begin(kOwnsKept), std::end(kOwnsKept), from) != std::end(kOwnsKept)) return 0;
+    const CallerRow* caller = find_caller(kOwns, from);
+    if (!caller) unknown_caller("the own-creature predicate 0x284ef4", from);   // the default: the party's answer
+    else if (caller->cls == Caller::Own) return 0;
     if (!owns(c, c->x[0])) return 0;
     c->x[0] = 1;
     if (first_log(*r))
@@ -403,6 +547,7 @@ void tick() {
     if (s.was_open && !open) {
         for (auto& l : s.logged) l.store(false, std::memory_order_relaxed);
         clear_triggers();
+        clear_unknown();
     }
     s.was_open = open;
 }
@@ -412,6 +557,8 @@ void reset() {
     for (auto& v : s.checked) v.store(kUnchecked, std::memory_order_relaxed);
     for (auto& l : s.logged) l.store(false, std::memory_order_relaxed);
     clear_triggers();
+    clear_unknown();
+    s.callers_checked.store(false, std::memory_order_relaxed);
     s.was_open = false;
 }
 
