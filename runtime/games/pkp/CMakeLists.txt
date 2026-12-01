@@ -93,6 +93,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_role.cpp"
         "${_pkp}/core/pkp_coop_party.cpp"
         "${_pkp}/core/pkp_coop_party_answers.cpp"
+        "${_pkp}/core/pkp_coop_party_check.cpp"
         "${_pkp}/core/pkp_coop_party_bags.cpp"
         "${_pkp}/core/pkp_coop_jobs.cpp"
         "${_pkp}/core/pkp_coop_friendship.cpp"

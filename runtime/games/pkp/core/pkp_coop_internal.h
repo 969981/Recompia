@@ -1109,10 +1109,9 @@ bool owns(::Ctx* c, uint64_t comp);
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]);
 bool anyone_in_box(const int16_t (&box)[6]);
 bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]);
-//   box_cause: who stands in the box: kBoxOwn when this process's own player does, else a teammate's member index (its session slot,
-//   character +0x5a38), else kBoxNobody.
-constexpr uint8_t kBoxOwn = 0xfe, kBoxNobody = 0xff;
-uint8_t box_cause(const int16_t (&box)[6]);
+//   box_witness: another session player's cell is in the box and this process's own player's is not: *index is that player's
+//   session slot (its member index).
+bool box_witness(const int16_t (&box)[6], uint8_t* index);
 bool near_creature(::Ctx* c, uint32_t data, float radius, bool* own);
 bool placed_near(::Ctx* c, uint64_t cond, bool* own);
 bool in_owner_area(::Ctx* c, bool* own);
@@ -1126,6 +1125,14 @@ size_t followers_of(uint8_t slot, uint16_t* ids, size_t most);
 // `exactly` of it (*node: that player's).
 uint32_t teammates_most(uint32_t id, uint8_t* node);
 bool teammate_holds(uint32_t id, uint32_t exactly, uint8_t* node);
+// The largest count of items of one category (the game's own category test 0x616630 on each item id) any other player holds
+// (*node: that player's, written when the count is above 0).
+uint32_t teammates_most_of_category(::Ctx* c, uint32_t category, uint8_t* node);
+// The player a record's condition waits on, for the authority's actor (pkp_coop_actor.cpp: the cause "check"): the record's condition
+// words hold a leaf of a widened kind (pkp_coop_party_table.inc) that a teammate meets and this process's own player does not. Only the
+// kinds whose argument layout is read are derived (0xbb8, the box); a widened kind of another layout is said once per kind (*what is
+// the line's text, *kind the leaf's kind) and gives no cause. False: no teammate is the witness.
+bool check_of(uint64_t cond, uint8_t* node, uint32_t* kind, std::string* what);
 // The message (pkp_coop_link.cpp): the authority's sums of every player's bag. A member joined or left (the authority).
 void on_bags_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_member_change(int node, bool joined);

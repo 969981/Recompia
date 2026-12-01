@@ -18,6 +18,8 @@
 //          still be queued (record + 0x2c bit 1, cleared by 0x134b80 when it finishes) and every chain line says so;
 //       3. a poller queued it (returns 0x13491c / 0x134a1c / 0x134b1c): Credit, its condition's leaves against the ledger (below),
 //          the newest credit within kCreditKeep;
+//          and none: Check, a widened party leaf in its condition that a teammate meets now and the authority's own player does not
+//          (pkp_coop_party_check.cpp; only the leaf kinds whose layout is read);
 //       4. the resume 0x132a40 queued it (return 0x132ba0, a content entry's load re-queues a saved record at its pc): the
 //          authority's own, no cause was ever saved; one Info line, no refusal;
 //       5. none: the authority's own (its player is player 1 there), said once per record with its condition words (refuse
@@ -57,6 +59,7 @@ enum class Why : uint8_t {
     Chain,      // queued by a record that runs for that player
     Run,        // a record that ran for that player (its Record / Content credits)
     Credit,     // queued by a poller; its condition reads a write the ledger holds for that player
+    Check,      // queued by a poller; its condition holds a leaf the party rows widen that this player met and the authority's did not
 };
 
 struct Cause {
