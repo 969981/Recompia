@@ -16,8 +16,8 @@
 //     from its trigger list (0x132f00(0x134e2c(SC, rec), rec, 0), which keeps a mode-1 record) and its slot cleared. It ends the
 //     claim with RecordEnd once its run is over (ran: +0x22 went up; not run: the queue refused it or the slot was emptied, a
 //     scheduler reset 0x134580 or an area load). A record its save resumes (0x132a40) is the authority's: spent here.
-//   - the authority answers each ask from its own state: a member's claim (lease kind "record", beaten by its member while the
-//     record waits or runs), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
+//   - the authority answers each ask from its own state: a member's claim (lease kind "record", taken at the grant, beaten by its member while
+//     the record runs there), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
 //     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), and its own copies
 //     it parked. Its own record whose key a member holds is parked here ("held here") until that claim ends: ran there -> spent here;
 //     not run there, or the claim given up (no beat, the member left) -> it runs here ("given up: the authority runs it"). Its own
@@ -86,6 +86,7 @@ void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot);
 // full) and the record is let go as the game's callers let go of one (unlinked, its slot cleared).
 bool insert(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec);
 const lease::Kind& record_kind();   // "record": a member's claim, beaten by it
+void ran_there(uint64_t key, int from, bool mode1);   // the authority: a member ran key (pkp_coop_claims_grant.cpp)
 
 // The authority's side (pkp_coop_claims_grant.cpp).
 int authority_queued(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec, uint64_t key, Source src);

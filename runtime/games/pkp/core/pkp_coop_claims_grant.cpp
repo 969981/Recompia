@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
@@ -121,10 +122,10 @@ void record_gave_up(uint64_t key, int owner, const char* why) {
     Parked* p = parked_of(key);
     if (p) {
         p->todo = Todo::Insert;
-        p->why = journal::fmt("n%d's claim given up (%s)", owner, why);
+        p->why = journal::fmt("node %d's claim given up (%s)", owner, why);
     }
-    NXLOG_W(kTag, "Co-op claims: record %s given up (n%d, %s): the authority runs it%s", name(key).c_str(), owner, why,
-            p ? " (its copy here is queued)" : " (nothing of it is queued here: its trigger was that player's)");
+    NXLOG_W(kTag, "Co-op claims: record %s given up: authority runs it (node %d's claim, %s)%s", name(key).c_str(), owner, why,
+            p ? "; its copy here is queued" : "; nothing of it is queued here: its trigger was that player's");
     if (link::in_session()) send_verdict(owner, key, Verdict::GivenUp, -1);
 }
 
@@ -144,14 +145,38 @@ void own_take(uint64_t key, uint64_t rec, uint64_t slot, Source src, const char*
 
 const lease::Kind& record_kind() { return kRecord; }
 
+// A member's run of key: noted, the authority's copy spent (parked, or by key), and the run credited to that member as the actor
+// credits a record that runs for a member (its Record and Content), so the polled records that follow it wait for that member.
+void ran_there(uint64_t key, int from, bool one) {
+    State& s = st();
+    note_ran(key, from, one);
+    Parked* p = parked_of(key);
+    if (p) {
+        p->todo = Todo::Spend;
+        p->why = journal::fmt("ran on node %d", from);
+    } else {
+        s.spend_keys.push_back(key);
+    }
+    const uint64_t rec = record_of(contentslists::scheduler(base()), key);
+    if (rec) {
+        const uint32_t entry = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
+        const uint32_t id = static_cast<uint32_t>(key);
+        const actor::Cause run{from, actor::Why::Run, id, 0};
+        actor::credit(actor::Domain::Record, uint64_t{entry} << 32 | id, run);
+        actor::credit(actor::Domain::Content, entry, run);
+    }
+    NXLOG_I(kTag, "Co-op claims: record %s ran on %d%s%s", name(key).c_str(), from,
+            p ? ": its copy here is spent" : ": this save's copy is spent", rec ? ", the run credited to that player" : "");
+}
+
 int authority_queued(::Ctx* c, uint64_t, uint64_t slot, uint64_t rec, uint64_t key, Source src) {
     int holder = -1, node = -1;
     double ago = 0;
     const std::string n = name(key);
     if (lease::held(kRecord, key, &holder) && holder != link::self()) {
         park(key, rec, slot, holder, 0, Todo::Wait, {});
-        NXLOG_I(kTag, "Co-op claims: record %s held here: n%d holds its claim (it runs there; this copy waits for its end)", n.c_str(),
-                holder);
+        NXLOG_I(kTag, "Co-op claims: record %s held here: node %d holds its claim (it runs there; this copy waits for its end)",
+                n.c_str(), holder);
         c->x[0] = 1;
         return 1;
     }
@@ -194,12 +219,20 @@ void authority_tick(::Ctx* c, uint64_t sc) {
     }
     for (size_t i = 0; i < s.own.size();) {
         const Own& o = s.own[i];
+        if (record_of(sc, o.key) != o.rec) {   // an area load or a scheduler reset took it: no run is noted
+            NXLOG_I(kTag, "Co-op claims: record %s lost here while it ran (its content went)", name(o.key).c_str());
+            s.own.erase(s.own.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
         if (queued(o.rec)) {
             ++i;
             continue;
         }
         const bool ran = runs(o.rec) != o.runs;
-        if (ran) note_ran(o.key, link::self(), o.mode1);
+        if (ran) {
+            note_ran(o.key, link::self(), o.mode1);
+            NXLOG_I(kTag, "Co-op claims: record %s ran on %d (here)", name(o.key).c_str(), link::self());
+        }
         if (!ran) NXLOG_I(kTag, "Co-op claims: record %s left the queue here without a finished run", name(o.key).c_str());
         s.own.erase(s.own.begin() + static_cast<std::ptrdiff_t>(i));
     }
@@ -333,8 +366,10 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     int holder = -1;
     const lease::Id id = lease::find(kRecord, key);
     if (!id || !lease::held(kRecord, key, &holder) || holder != from) {
-        refuse::say(kEndUnheld, from, "record %s: an end (%u) for a claim it does not hold (held by n%d)", name(key).c_str(),
-                    static_cast<unsigned>(how), id ? holder : -1);
+        refuse::say(kEndUnheld, from, "record %s: an end (%u) for a claim it does not hold (held by node %d)%s", name(key).c_str(),
+                    static_cast<unsigned>(how), id ? holder : -1, how == End::Ran ? ": its run still counts here" : "");
+        if (how != End::Ran) return;
+        ran_there(key, from, false);
         return;
     }
     const auto m = s.granted_mode1.find(key);
@@ -343,15 +378,7 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     Parked* p = parked_of(key);
     if (how == End::Ran) {
         lease::end(id, "ran there");
-        note_ran(key, from, one);
-        if (p) {
-            p->todo = Todo::Spend;
-            p->why = journal::fmt("ran on n%d", from);
-        } else {
-            s.spend_keys.push_back(key);
-        }
-        NXLOG_I(kTag, "Co-op claims: record %s ran on n%d%s", name(key).c_str(), from,
-                p ? ": its copy here is spent" : ": this save's copy is spent");
+        ran_there(key, from, one);
         return;
     }
     const char* what = how == End::NotRun ? "not run there (its queue refused it, or it left the queue unfinished)"
@@ -360,9 +387,9 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     lease::end(id, what);
     if (p) {
         p->todo = Todo::Insert;
-        p->why = journal::fmt("n%d: %s", from, what);
+        p->why = journal::fmt("node %d: %s", from, what);
     }
-    NXLOG_I(kTag, "Co-op claims: record %s on n%d: %s%s", name(key).c_str(), from, what,
+    NXLOG_I(kTag, "Co-op claims: record %s on node %d: %s%s", name(key).c_str(), from, what,
             p ? "; its copy here runs" : "; nothing of it is queued here");
 }
 

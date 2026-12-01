@@ -66,7 +66,7 @@ enum class KindId : uint8_t {
     // = that node; given up = the steps not reached by then fail with their line, its leave ends it at once
     Join = 60,
     // a member's content record claim (pkp_coop_claims.cpp): key = content << 48 | its sorted index << 32 | its id, owner = that
-    // member, beaten by it while the record waits for the answer or runs there (ids 160.. this slice's)
+    // member, taken at the grant and beaten by it while the record runs there (ids 160.. this slice's)
     Record = 160,
 };
 

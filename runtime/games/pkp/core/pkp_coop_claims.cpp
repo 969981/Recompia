@@ -50,6 +50,7 @@ struct Ask {
     double made = 0, sent = 0, waited = 0;   // waited: seconds as a Member with no answer
     uint16_t runs = 0;                       // Running: the record's finished runs before its insert
     bool answered = false;
+    bool claimed = false;                    // the authority granted it (its lease lives there): beaten while it runs
     Verdict verdict = Verdict::Held;
     int node = -1;                           // the verdict's node (the holder, the one that ran it)
     const char* why = "";                    // Spend: why
@@ -117,6 +118,13 @@ void say_local(uint64_t key, uint32_t kind) {
             "record and session)", detail::name(key).c_str(), kind);
 }
 
+// An ask whose record is still the key's and still queued (parked in its slot, or running).
+bool live_ask(uint64_t sc, const Ask& a) {
+    if (a.step == Step::Spend) return false;
+    if (detail::record_of(sc, a.key) != a.rec || !detail::queued(a.rec)) return false;
+    return a.step == Step::Running || detail::parked_in(a.slot, a.rec);
+}
+
 // A member: the record waits in its slot for the authority's answer.
 int member_queued(::Ctx* c, uint64_t slot, uint64_t rec, uint64_t key, Source src) {
     State& s = st();
@@ -129,7 +137,24 @@ int member_queued(::Ctx* c, uint64_t slot, uint64_t rec, uint64_t key, Source sr
     a.src = src;
     a.mode1 = detail::mode1(rec);
     a.made = now;
-    const bool twice = std::any_of(s.asks.begin(), s.asks.end(), [key](const Ask& o) { return o.key == key; });
+    const uint64_t sc = c->x[0];
+    bool twice = false;
+    for (size_t i = 0; i < s.asks.size();) {   // an ask of the same key: still live (this one is a second queue), or stale (dropped)
+        Ask& o = s.asks[i];
+        if (o.key != key) {
+            ++i;
+            continue;
+        }
+        if (live_ask(sc, o)) {
+            twice = true;
+            ++i;
+            continue;
+        }
+        if (o.sent && o.step != Step::Spend) send_end(o.key, End::Lost);
+        NXLOG_I(kTag, "Co-op claims: record %s: its earlier ask is stale (its record or slot went, an area load or a scheduler "
+                "reset): dropped for this new queue", detail::name(key).c_str());
+        s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
+    }
     if (src == Source::Resume || twice) {
         a.step = Step::Spend;
         a.why = twice ? "queued again while its claim is open" : "resumed from this save: the authority's own resume runs it";
@@ -146,6 +171,13 @@ void member_decide(::Ctx* c, uint64_t sc, Ask& a) {
     if (a.verdict != Verdict::Granted) {
         a.step = Step::Spend;
         a.why = verdict_name(a.verdict);
+        return;
+    }
+    if (detail::record_of(sc, a.key) != a.rec) {   // its content went or was reloaded (A5.2 point 2): not inserted
+        send_end(a.key, End::Lost);
+        a.step = Step::Spend;
+        a.slot = 0;
+        a.why = "claimed, but its content is gone or reloaded here";
         return;
     }
     a.runs = detail::runs(a.rec);
@@ -223,20 +255,27 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
     const bool trip = entry::in_trip();   // the save block reloads: nothing is inserted or spent, a lost slot is seen after
     for (size_t i = 0; i < s.asks.size();) {
         Ask& a = s.asks[i];
-        if (a.step != Step::Spend) lease::beat_mine(detail::record_kind(), a.key);
+        if (a.claimed && a.step == Step::Running) lease::beat_mine(detail::record_kind(), a.key);
         if (trip) {
             ++i;
             continue;
         }
         if (a.step == Step::Running) {
+            if (detail::record_of(sc, a.key) != a.rec) {   // an area load or a scheduler reset took it: no run is claimed
+                send_end(a.key, End::Lost);
+                NXLOG_I(kTag, "Co-op claims: record %s lost here while it ran (its content went: an area load or a scheduler reset)",
+                        detail::name(a.key).c_str());
+                s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
             if (detail::queued(a.rec)) {
                 ++i;
                 continue;
             }
             const bool ran = detail::runs(a.rec) != a.runs;
             send_end(a.key, ran ? End::Ran : End::NotRun);
-            NXLOG_I(kTag, "Co-op claims: record %s %s here (%.1f s after its queue)", detail::name(a.key).c_str(),
-                    ran ? "ran" : "left the queue without a finished run", now - a.made);
+            NXLOG_I(kTag, "Co-op claims: record %s %s (%.1f s after its queue)", detail::name(a.key).c_str(),
+                    ran ? journal::fmt("ran on %d", link::self()).c_str() : "left the queue here without a finished run", now - a.made);
             s.asks.erase(s.asks.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
@@ -292,7 +331,7 @@ uint64_t record_of(uint64_t sc, uint64_t key) {
 }
 
 std::string name(uint64_t key) {
-    return journal::fmt("content %u record %u (#%u)", static_cast<unsigned>(key >> 48), static_cast<uint32_t>(key),
+    return journal::fmt("%u/%u (#%u)", static_cast<unsigned>(key >> 48), static_cast<uint32_t>(key),
                         static_cast<unsigned>(key >> 32 & 0xffff));
 }
 
@@ -307,6 +346,7 @@ bool mode1(uint64_t rec) { return guest::ok(rec, kRecSize) && guest::rd<uint32_t
 bool parked_in(uint64_t slot, uint64_t rec) {
     return slot && guest::ok(slot, kSlotSize) && guest::rd<uint64_t>(slot) == rec && queued(rec);
 }
+
 
 namespace {
 
@@ -398,6 +438,7 @@ void on_verdict_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         if (a.step == Step::Waiting && !a.answered) {
             a.answered = true;
             a.verdict = v;
+            a.claimed = v == Verdict::Granted;
             a.node = node == wire::kNobody ? -1 : node;
             return;
         }
