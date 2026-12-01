@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- The frame rate counter's Full detail shows the screen's current refresh rate, whether vsync is on and, on Android 16 phones with adaptive refresh, ARR; its memory line also shows how much of the game's memory sits in swap (the compressed RAM phones call RAM Plus or memory extension), which the number before it leaves out
+
 ## 0.21.0 (build Y: Yak)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one. Co-op saves from earlier versions keep working; story steps they lost are repaired when the host loads them.

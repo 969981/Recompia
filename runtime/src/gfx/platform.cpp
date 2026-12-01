@@ -23,6 +23,7 @@
 #include "nxrt/host_device.h"
 #include "nxrt/input.h"
 #include "nxrt/log.h"
+#include "../os/os_android_display.h"
 #include "../os/os_android_vkdriver.h"
 
 #if defined(__ANDROID__)
@@ -701,6 +702,16 @@ float display_refresh_hz() {
     if (!rates.empty()) hz = rates.back();
 #endif
     return hz;
+}
+
+float display_current_hz() {
+#if defined(__ANDROID__)
+    return os::display::refresh_hz();
+#else
+    if (!g_window) return 0.f;
+    const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(g_window));
+    return m ? m->refresh_rate : 0.f;
+#endif
 }
 
 std::vector<float> display_refresh_rates() {
