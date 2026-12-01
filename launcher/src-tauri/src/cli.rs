@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::cli_progress::{self, Output};
 use crate::config::{self, Config};
-use crate::{dump, lan, nsp, paths, play_run, relay, settings, setup_run, shaders, themes, unpack};
+use crate::{dump, lan, nsp, paths, play_run, profiles, relay, saveimport, settings, setup_run, shaders, themes, unpack};
 
 /// `--host [options]`: the relay alone, no window, log lines on stdout, until Ctrl+C. Listens on 0.0.0.0:47610 by default. The options are
 /// the relay crate's (pokopia_relay::cli, shared with the standalone `pokopia-relay` server); `--no-udp`: no relay UDP (game datagrams stay
@@ -61,7 +61,7 @@ impl Mode {
     fn options(self) -> &'static str {
         match self {
             Self::Setup => "--set-up [--game <dir>] [--dump=<.nup/.nx file or dump folder>] [--dlc=<.nsp file>]",
-            Self::Play => "--play [--game <dir>]",
+            Self::Play => "--play [--game <dir>] [--profile <name>]",
         }
     }
 }
@@ -71,12 +71,31 @@ struct InstallArgs {
     game: Option<PathBuf>,
     dump: Option<PathBuf>,
     dlc: Option<PathBuf>,
+    /// `--play` only: the profile to play, by name in any case or by id (profiles::find)
+    profile: Option<String>,
 }
 
 fn parse_install<'a>(mode: Mode, args: impl IntoIterator<Item = &'a str>) -> Result<InstallArgs, String> {
     let mut options = InstallArgs::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
+        let profile = match arg {
+            "--profile" => Some(args.next().filter(|s| !s.starts_with("--")).ok_or("--profile needs a name.")?),
+            _ => arg.strip_prefix("--profile="),
+        };
+        if let Some(name) = profile {
+            if mode != Mode::Play {
+                return Err(format!("Unknown option: {arg}"));
+            }
+            if options.profile.is_some() {
+                return Err("Use --profile only once.".into());
+            }
+            if name.trim().is_empty() {
+                return Err("--profile needs a name.".into());
+            }
+            options.profile = Some(name.to_string());
+            continue;
+        }
         let (slot, path) = match arg {
             "--game" => (&mut options.game, args.next().filter(|s| !s.starts_with("--")).ok_or("--game needs a folder.")?),
             _ => match arg.split_once('=') {
@@ -198,6 +217,16 @@ fn set_up(options: InstallArgs, out: &Output) -> Result<String, String> {
 /// `--play`: what the window's Play does for a singleplayer start with mods, waiting for the game. Ok: the game's exit code.
 fn play(options: InstallArgs) -> Result<i32, String> {
     let (dir, cfg) = install(options.game)?;
+    // before prepare: it writes the active profile's ids into pkp.ini (play_run apply_active). Stays active afterwards, as a pick on
+    // the Profiles page does (pkp.ini holds one account).
+    if let Some(name) = &options.profile {
+        // the Profiles page's refusal (profile_cmds profiles_guard): a running game holds the save of the profile pkp.ini names
+        if saveimport::game_running() {
+            return Err("The game is running. Close it first, then change profiles.".into());
+        }
+        let p = profiles::select_named(&dir, name)?;
+        println!("Profile: {}", p.name);
+    }
     // the game icon follows the player's theme (branding.rs), whose pictures live in the themes folder
     themes::init_default();
     play_run::prepare(&dir, &cfg, |notice| println!("{notice}"))?;
@@ -282,6 +311,16 @@ mod tests {
         assert_eq!(parse(Mode::Setup, &[]).unwrap(), InstallArgs::default());
         assert_eq!(parse(Mode::Play, &[]).unwrap(), InstallArgs::default());
         assert_eq!(parse(Mode::Play, &["--game", "my game"]).unwrap().game, options.game);
+    }
+
+    #[test]
+    fn play_takes_a_profile_name_as_typed() {
+        assert_eq!(parse(Mode::Play, &["--profile", "jake"]).unwrap().profile.as_deref(), Some("jake"));
+        assert_eq!(parse(Mode::Play, &["--profile=Mary Jane", "--game", "g"]).unwrap().profile.as_deref(), Some("Mary Jane"));
+        for args in [&["--profile"][..], &["--profile", "--game", "g"], &["--profile="], &["--profile", " "], &["--profile", "a", "--profile=b"]] {
+            assert!(parse(Mode::Play, args).is_err(), "{args:?}");
+        }
+        assert!(parse(Mode::Setup, &["--profile", "jake"]).is_err());
     }
 
     #[test]

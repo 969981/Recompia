@@ -113,7 +113,7 @@ or Sunshine shortcut.
 
 ```text
 Recompia --set-up [--game <dir>] [--dump=<.nup/.nx file or dump folder>] [--dlc=<.nsp file>]
-Recompia --play [--game <dir>]
+Recompia --play [--game <dir>] [--profile <name>]
 ```
 
 - `--game <dir>` selects the game folder for this run. Omit it to use the launcher's usual game folder. Quote paths with spaces.
@@ -123,6 +123,10 @@ Recompia --play [--game <dir>]
   on the last line.
 - `--play` starts singleplayer with the usual mods after setup, waits for the game to close, and returns its exit code. If the
   launcher cannot start the game, it prints the reason to stderr and exits with 1.
+- `--profile <name>` (or `--profile=<name>`) plays that profile's save: the name as on the Profiles page, in any case
+  (`--profile jake` plays "Jake"). Quote names with spaces. The profile stays selected afterwards, as when you pick it in the window.
+  A name that matches no profile prints the profiles there are and exits with 1. One shortcut per profile, for example in Steam:
+  add the launcher as a non-Steam game and set its launch options to `--play --profile Jake`.
 - Both commands exit with 2 for invalid arguments.
 
 RecompLauncher runs `--set-up` as its setup step (`game-build/release_b/recomplauncher.json`); its Play opens the window. An install
