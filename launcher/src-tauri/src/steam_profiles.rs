@@ -22,7 +22,9 @@ pub struct Wanted {
     pub name: String,
 }
 
-/// The profile shortcuts to make beside `launcher_name`'s: one per profile when the player has made two or more, else none.
+/// The profile shortcuts to make beside `launcher_name`'s: one per profile when the player has made two or more, else none. A profile
+/// whose id lacks the id shape (a hand-edited profiles.json) gets none: its entry would never be known as ours again, and every Add
+/// would make another.
 pub fn wanted(dir: &Path, launcher_name: &str) -> Vec<Wanted> {
     if !profiles::exists(dir) {
         return Vec::new();
@@ -31,7 +33,7 @@ pub fn wanted(dir: &Path, launcher_name: &str) -> Vec<Wanted> {
     if store.profiles.len() < 2 {
         return Vec::new();
     }
-    store.profiles.iter().map(|p| Wanted { id: p.id.clone(), name: format!("{launcher_name} ({})", p.name) }).collect()
+    store.profiles.iter().filter(|p| profiles::is_id(&p.id)).map(|p| Wanted { id: p.id.clone(), name: format!("{launcher_name} ({})", p.name) }).collect()
 }
 
 /// The app id a new profile entry gets: from its launch option, which holds the profile's id, not from its name. A renamed profile's
@@ -271,8 +273,11 @@ mod tests {
         assert_eq!(w[0], Wanted { id: "default".into(), name: "Recompia Launcher (Testing) (Player)".into() });
         assert_eq!(w[1].name, "Recompia Launcher (Testing) (Jake)");
         assert!(profiles::is_id(&w[1].id));
-        let jake = w[1].id.clone();
-        profiles::remove(&dir, &jake).unwrap();
+        // an id of another shape gets no shortcut
+        let json = std::fs::read_to_string(dir.join(profiles::FILE)).unwrap().replace(&w[1].id, "jake");
+        std::fs::write(dir.join(profiles::FILE), json).unwrap();
+        assert_eq!(wanted(&dir, "Recompia Launcher").len(), 1);
+        profiles::remove(&dir, "jake").unwrap();
         assert!(wanted(&dir, "Recompia Launcher").is_empty(), "one profile left");
         let _ = std::fs::remove_dir_all(&dir);
     }
