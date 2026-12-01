@@ -10,6 +10,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_polls.h"
+#include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_strings.h"
@@ -742,80 +743,18 @@ void frame(bool in_game, double, play::GameFrame*) {
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
 }
 
-// The game thread, once a frame: the parts' per-frame work, in this order. The entry part goes first (it may close the trip window
-// and run what it held). The ticks behind `!in_trip` are skipped while this process is in its trip window (pkp_coop_entry.cpp): its
-// save block is reset and reloaded then, so they would apply into it or send from it. They are every part link::full_send asks for
-// its whole state (story, requests, recipes, events, discovery, unlocks, tutorials, hints, money, stock, shop rows, records, levels,
-// story flags, skits, friendship) and catchup, digest, fields, intents (a member's intents and the authority's apply of
-// them: nothing is applied or acknowledged in the window), deposit. The others run always: control
-// that must flow during a load (the session, the channel, the claims and refusals, the talk lock, travel, drops, the save copy, the bags, stage mode),
-// builddone (its notice waits out the trip window itself and then for intents::post_block, and its repair must see every
-// area_settled edge), repairs (it must see every area_settled edge too, and checks entry::in_trip itself), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
-// scenes, contents, the gate, the trace, answers, the party, behalf, the member hold's lines, savenow, follow, carry, the talk record).
+// The game thread, once a frame. The frame head first: the entry (it may close the trip window and run what it held), the session,
+// the channel's drain (a join opens a member's window). Then every part's tick in the registry's order, inside this process's trip
+// window only the parts that run there (pkp_coop_parts.cpp: each row says so; the others would apply into the save block the window
+// resets and reloads, or send from it).
 void game_frame(::Ctx* c) {
     State& s = st();
     if (!s.armed.load(std::memory_order_acquire)) return;
-    coop::entry::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::session::tick(c, s.in_game.load(std::memory_order_relaxed));
+    const bool in_game = s.in_game.load(std::memory_order_relaxed);
+    coop::entry::tick(c, in_game);
+    coop::session::tick(c, in_game);
     coop::link::tick(c);
-    coop::lease::tick();    // after the channel's handlers: this frame's beats count before a claim is looked at
-    coop::refuse::tick();
-    const bool in_trip = coop::entry::in_trip();
-    if (!in_trip) coop::story::tick(c);
-    if (!in_trip) coop::steps::tick(c);   // after the story: a member takes the states its messages brought this frame
-    if (!in_trip) coop::requests::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::mud::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::recipes::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::events::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::discovery::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::unlocks::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::tutorials::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::hints::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::purchases::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::stock::tick(c);
-    if (!in_trip) coop::shoprows::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::pclock::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::money::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::bags::tick(c);
-    coop::talk::tick();
-    coop::gimmicks::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::vote::tick(c);     // before travel: a vote's end this frame reaches the held script and the departure at once
-    coop::travel::tick(c);
-    coop::polls::tick(c);
-    if (!in_trip) coop::catchup::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::linkqueue::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::notice::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::placement::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::scenes::tick(c);
-    coop::contents::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::sceneroute::tick(c);   // after the contents scenes: it reads what their retry did this frame
-    coop::gate::tick(s.in_game.load(std::memory_order_relaxed));
-    coop::trace::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::fields::tick();
-    if (!in_trip) coop::records::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::group::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::abilities::tick(c);   // after the group record: the fix-ups of what it wrote this frame
-    if (!in_trip) coop::levels::tick(c);
-    if (!in_trip) coop::storyflags::tick();
-    if (!in_trip) coop::skits::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::answers::tick();
-    coop::party::tick();
-    coop::party::bags_tick();
-    if (!in_trip) coop::friendship::tick(c);
-    if (!in_trip) coop::intents::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::builddone::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::repairs::tick(c, s.in_game.load(std::memory_order_relaxed));   // every frame: it sees the area entry's edge
-    coop::behalf::tick();
-    coop::memberhold::tick();
-    coop::savenow::tick(c);
-    if (!in_trip) coop::deposit::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::follow::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::carry::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::savecopy::tick(c);
-    coop::talkrec::tick();
-    coop::stage::tick(s.in_game.load(std::memory_order_relaxed));
-    coop::drop::tick(c, s.in_game.load(std::memory_order_relaxed));
+    coop::parts::tick(c, in_game);
 }
 
 void remove() {   // the registry has removed the hooks
@@ -830,6 +769,7 @@ void remove() {   // the registry has removed the hooks
     s.launch = {};
     for (uint8_t& b : s.key) b = 0;
     coop::link::reset();
+    coop::parts::reset();
     coop::lease::reset();
     coop::refuse::reset();
     coop::story::reset();

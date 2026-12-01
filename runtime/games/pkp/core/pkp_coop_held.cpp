@@ -70,6 +70,15 @@ int on_visitor_sync(::Ctx* c) {
     return 1;
 }
 
+// A stall's clock is the session's whose counters it read: a session that starts while one stood unequal starts its own.
+void on_session_change() {
+    State& s = st();
+    if (s.unequal)
+        NXLOG_I(kTag, "Co-op held events: the session changed while the request counters stood at %u sent / %u answered (%u held events "
+                "let through); the stall is forgotten", s.sent, s.answered, s.passed);
+    s = State{};
+}
+
 void reset() { st() = State{}; }
 
 }  // namespace nxrt::games::pkp::coop::held

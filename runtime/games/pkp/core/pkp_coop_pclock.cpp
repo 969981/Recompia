@@ -163,6 +163,10 @@ void tick(::Ctx* c, bool in_game) {
     }
 }
 
+// A lock time or a waiting press is the session's it was seen in (census B-L05: a shut time kept from the last session would
+// call this session's lock stuck at its first look).
+void on_session_change() { st() = State{}; }
+
 void reset() { st() = State{}; }
 
 }  // namespace nxrt::games::pkp::coop::pclock
