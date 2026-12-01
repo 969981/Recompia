@@ -61,14 +61,17 @@
 //   - the authority gives up an intent it has held kHeldMax (whatever it waits for: a record, its area, a quest state, its moment),
 //     retired with its member's IntentAck (a notice's Done: nothing more is done for it; any other kind Refused), the last wait
 //     reason in the line (refuse "intents.given_up"). Not an outcome: a unique request's world part waits for the authority's walk
-//     however long it takes (dropping it would lose the request for the group);
+//     however long it takes (dropping it would lose the request for the group). Not an area-bound kind (talk, feed, newcomer,
+//     friendship gain): it keeps waiting for the authority to come to its area, where rule 4 bounds it (a player's progress is
+//     never dropped because the host was elsewhere; the session's end ends it);
 //   - an orphan is given up kOrphanMax after its member left (refuse "intents.orphan_given_up"), not applied for a node that may be
 //     another player by then;
 //   - an intent still waiting kLongWait after it came (its moment: the authority's own talk or walk, its scheduler; or a record, an
 //     area) gets one W line with what it waits for (refuse "intents.long_wait"); the moment is never forced (a notice posted while
 //     the scheduler is closed is lost);
 //   - a member gives up an intent kOutMax after it was made with no retiring IntentAck (refuse "intents.unanswered"): past the
-//     authority's own bound, so only a lost end; the rest of its queue is sent on. Not an outcome (as above).
+//     authority's own bound, so only a lost end; the rest of its queue is sent on. Not an outcome, and not an area-bound kind the
+//     authority has queued (as above).
 // Standing (pkp_coop_standing.h): add() takes an intent while Member, and while Joining (the game in the host's world, the channel
 // not up yet: an outcome handed in right after the join, B-R06) it keeps it unsent, with no node yet, and the channel's join keeps
 // it; the first Member tick stamps this node and sends it in order ("released"). Standing Solo or Authority at add() refuses it
@@ -424,7 +427,7 @@ void ends(double now) {
             retire(i, Ack::Refused, 0, "given up: its member left");
             continue;
         }
-        if (now - h.got_at >= kHeldMax && h.it.kind != Kind::Outcome) {
+        if (now - h.got_at >= kHeldMax && h.it.kind != Kind::Outcome && !(row && row->area)) {
             const std::string why = journal::fmt("given up after %.0f s held here (last wait: %s)", now - h.got_at, last);
             refuse::say(kGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x %s, %u posts", h.it.origin, h.it.seq,
                         name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, why.c_str(), h.posts);
@@ -435,7 +438,9 @@ void ends(double now) {
             h.long_told = true;
             refuse::say(kLongWaitLine, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x still waits after %.0f s: %s (%u posts; %s)",
                         h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, now - h.got_at, last, h.posts,
-                        h.it.kind == Kind::Outcome ? "an outcome is never given up" : "given up at 600 s");
+                        h.it.kind == Kind::Outcome ? "an outcome is never given up"
+                        : row && row->area         ? "waits for its area for the session"
+                                                   : "given up at 600 s");
         }
         ++i;
     }
@@ -511,7 +516,8 @@ void member_tick() {
     if (released)
         NXLOG_I(kTag, "Co-op intents: %zu intents made while Joining released to the authority (node %u)", released, link::self());
     std::erase_if(s.out, [now](const Out& o) {
-        if (o.joining || o.it.kind == Kind::Outcome || now - o.made_at < kOutMax) return false;
+        const Row* row = row_of(o.it.kind);
+        if (o.joining || o.it.kind == Kind::Outcome || (o.acked && row && row->area) || now - o.made_at < kOutMax) return false;
         refuse::say(kUnanswered, -1, "seq=%u %s stage=%u a=%u b=0x%x given up: no end from the authority %.0f s after it was made (%s; "
                     "its last wait: %s)", o.it.seq, name_of(o.it.kind), o.it.stage, o.it.a, o.it.b, now - o.made_at,
                     o.acked ? "queued there" : o.sent_at ? "sent, never acknowledged" : "never sent",
