@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 
+#include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -299,8 +300,12 @@ void on_member(int node, bool joined) {
     // By the character, not the node number (node == member index is only likely): the game's MemberDelete removes the leaver's
     // character, and until then the tally waits for it; tick sweeps again every frame.
     if (poll_open(gm))
-        NXLOG_I(kTag, "Co-op polls: node %d left during a poll (kind %u); the poll goes on without its player once its character is gone",
-                node, guest::rd<uint8_t>(gm + kPoll));
+        NXLOG_I(kTag, "Co-op polls: node %d left during a poll (kind %u); the poll goes on without its player", node,
+                guest::rd<uint8_t>(gm + kPoll));
+    // The leaver's Link Play index as its asks stated it (pkp_coop_charown.h): out at once, also while the group departs (drop_absent
+    // waits then) and before the game's MemberDelete takes its character. Unlearned: the character sweep below and in tick.
+    for (uint8_t i = 0; i < kMaxMembers; ++i)
+        if (charown::node_of(i) == node) drop_participant(gm, i, journal::fmt("left the session (node %d)", node).c_str());
     drop_absent(gm);
 }
 
