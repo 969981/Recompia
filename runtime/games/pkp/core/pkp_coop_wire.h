@@ -107,6 +107,8 @@
 //               seconds left on the authority's clock, u8 name length m, m bytes the player's name (UTF-8)   (the authority, every
 //               second while anyone is awaited and at each change; count 0: no one is)
 //   DropClosing nothing more                                 (the authority's own Save and Quit closes the session for everyone)
+//   DropRevoke  nothing more                                 (the authority's Save and Quit filed with DropClosing never started its
+//               trip: its close is off, a later end of the session is a drop again)
 //   ---- the characters another member's scenes hold (pkp_coop_scenes.cpp) ----
 //   SceneHolds  +2 u8 count n (<= 16), then n times u32 a character's talk-lock key   (every process, shared: the characters its
 //               running events hold, at each change; n = 0: none)
@@ -198,7 +200,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 20;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 21;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -215,6 +217,7 @@ constexpr uint8_t kVersion = 20;  // 2: StoryStates replaced 1's quest flag sets
                                   // 18: VoteAsk, VoteOpen, VoteAnswer, VoteResult replaced TravelAsk (the group's own area vote)
                                   // 19: scene routes and owed scenes are lease claims (kinds 3, 4: the member beats its routes)
                                   // 20: FriendAsk +11 is the once-gate byte mask the member derived (was an offset)
+                                  // 21: DropRevoke; a member's leave and the host's close are claims (kinds 20, 21) the leaver beats; EntryPull claim (22); copies of up to 128 files (20 is the friendship mask)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -276,6 +279,7 @@ enum class Type : uint32_t {
     DropLeaving = 53,
     DropWait = 54,
     DropClosing = 55,
+    DropRevoke = 99,
     // ---- the story talks (pkp_coop_skits.cpp): u8 the authority's stage, u16 count, then per character u16 data id, u16 scene,
     // u16 content, u8 timer on, u32 timer (f32 bits) ----
     StorySkits = 56,

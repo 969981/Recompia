@@ -100,8 +100,10 @@ struct CoopLaunch {
 // beats (wire version 19); a build without it would not beat its routes and lose each one 6 s after it starts. 28 is the travel vote.
 // 30: a friendship gain carries the once-gate bytes it set as a mask (FriendAsk, wire version 20); a build without it would send an
 // offset the authority reads as a mask and count a gain twice or not at all.
+// 31: a filed leave or close is a claim that ends unless beaten, and is taken back with DropRevoke (wire version 21); a build
+// without it would never beat its leave and be counted as dropped 14 s after filing it. 30 is the friendship mask.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 30";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 31";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

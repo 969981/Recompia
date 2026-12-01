@@ -128,6 +128,7 @@ constexpr Route kRoutes[] = {
     {wire::Type::DropLeaving, Path::ToAuthority, false, &drop::on_leaving_message},
     {wire::Type::DropWait, Path::FromAuthority, false, &drop::on_wait_message},
     {wire::Type::DropClosing, Path::FromAuthority, false, &drop::on_closing_message},
+    {wire::Type::DropRevoke, Path::FromAuthority, false, &drop::on_revoke_message},
     // the characters another member's scenes hold
     {wire::Type::SceneHolds, Path::Shared, false, &scenes::on_holds_message},
     // co-op stage mode: a family's fields of Cloud Island's record set

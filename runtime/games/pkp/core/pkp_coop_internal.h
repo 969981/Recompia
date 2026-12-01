@@ -1500,6 +1500,7 @@ void on_here_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      
 void on_leaving_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // the authority: a member's own leave is filed
 void on_wait_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // a member: who the authority waits for
 void on_closing_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the host closes the session
+void on_revoke_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);    // a member: ... no longer (its trip never started)
 // A member whose session ended and whose game is about to close: the session part starts no search then.
 bool closing();
 // The session part's search finished (found: there is a session to join). A member that lost its session and finds none closes.

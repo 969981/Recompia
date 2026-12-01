@@ -457,6 +457,8 @@ constexpr uint32_t kAutosaveAskedNow = 0x4;
 // The network manager NM = *(main + kNetManager); NM + kNetQualityTimer: f32 seconds a member's ping has been over 1499 (0x53ca60;
 // at 20 s it self-disconnects, reason 0).
 constexpr uint64_t kNetManager = 0x3561a20, kNetQualityTimer = 0xb3374;
+// NM + kNetHostIndex: u8 the session host's member index, 0..3 (> 3: no host; modding-docs coop/online/SESSION-RE.md 1).
+constexpr uint64_t kNetHostIndex = 0xb3380;
 // The same step's results: the level (u32; 0 good, 1 and 2 "unstable", 3 the self-disconnect), the signal bars (f32), the worst
 // member's loss (10000 minus its received / sent ratio in 1/10000, i32) and ping (ms, i32).
 constexpr uint64_t kNetQualityLevel = 0xb336c, kNetQualityBars = 0xb3370, kNetQualityLoss = 0xb3378, kNetQualityPing = 0xb337c;

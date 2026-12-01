@@ -26,6 +26,15 @@
 - Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
 - Fixed the cave creature staying stuck in its cave on co-op worlds where an earlier version lost the story scene before it: the scene now plays again when you next enter the area
 - Fixed a co-op player's quests staying out of step with the host's for good (ahead of the host, or behind a step the host later took back): after about a minute and a half the host's story is taken
+- Fixed a co-op player who opened Save and Quit but did not leave (or a host whose Save and Quit did not go through) being taken as having left on purpose when they lost their connection later: the group now waits for them again
+- Fixed the co-op black "Joining your group" or "Leaving the group" screen staying up for good when a join or leave ended in an unexpected way: it now lifts by itself after a minute and a half
+- Fixed a new co-op world holding the host forever when a group member never joined: the wait now shows the time left, ends after two minutes, and Plus stops it at once
+- Fixed objects in co-op (such as the lighthouse) staying "Someone else is using this right now" after a player who was using them dropped out and was not waited for any more
+- Fixed a co-op player sometimes getting none of the group's shop purchases for a whole session when the host's first answer was lost: they now ask again
+- Fixed co-op shop purchases from teammates no longer reaching the host after a rebuilding kit had to wait a long time for its area: the kit waits on its own now and is still placed once the host is there
+- Fixed a co-op player whose connection to the group did not come up after joining the host's world getting no story progress at all: after a minute their own story runs again until the connection is back
+- Fixed a co-op player joining a group of three or more sometimes landing next to another teammate instead of the host
+- Fixed a co-op world with many islands and photos never being copied to teammates: a copy now carries up to 127 files
 ### Changed
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 
