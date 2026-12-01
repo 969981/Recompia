@@ -770,6 +770,11 @@ int on_stage_move(::Ctx* c);
 // right after the press) marks the gate refused; once the scene's event chain ends (entry 0x47bd00, pkp_coop.cpp), the group is asked about
 // the gate as at its entry, whoever pressed. Each returns 0 / nothing: the game's code runs on.
 int on_gate_press(::Ctx* c);
+// Midhook 0x7b06fc, the `tbz w0, #0` after the content notice 0x7659c8 in the gate's press: w0 bit 0 clear is "a content record took
+// the press" (the game's gate never goes on), so the press is a refusal or hint of the gate, and the scene it plays within
+// kTakenWindow is the one gate_press_taken() tells on_play_scene about (journal "gate press taken"). No scene list.
+int on_gate_taken(::Ctx* c);
+bool gate_press_taken();
 void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event);
 void on_chain_end(::Ctx* c);
 // The held presses and StageMoves, the host's departure after a pass (once a frame, after vote::tick).

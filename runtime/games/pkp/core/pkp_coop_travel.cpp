@@ -48,8 +48,11 @@
 // group travels together, so the refusal no longer depends on who pressed:
 //   0x7b0420 (entry, door slot 5: x0 the door, w1 the action)   a press (w1 4, the only action that reaches 0x7b0690, which hands
 //                                     the same door to 0x7b0d80) of a gate to another area is remembered with its stage
-//   0x12b544 (pkp_coop_contents.cpp)  one of the gate refusal or hint scenes right after (kPressFresh; the press posts the notice,
-//                                     the scheduler runs the record at its next run, a frame later): the gate is refused,
+//   0x7b06fc (midhook, in 0x7b0690)  w0 bit 0 clear after the press's notice 0x7659c8: a content record took the press (journal
+//                                     "gate press taken"); any scene a record plays within kTakenWindow is the press's, whichever
+//                                     it is (no list of scene ids; none within the window is logged, RE-Q17-Q22.md Q18)
+//   0x12b544 (pkp_coop_contents.cpp)  a scene such a record plays right after (the press posts the notice, the scheduler runs the
+//                                     record at its next run, a frame later): the gate is refused,
 //                                     the scene plays (the player reads why); a second scene of the same press takes its place
 //   0x47bd00 (entry, a slot's event chain end; another guest thread)   the refused scene's event ended: marked only
 //   tick                              then the tests 0x7b0690 makes between the content step and 0x7b0d80 run on the presser (the
@@ -137,7 +140,8 @@ constexpr double kScriptWarn = 60.0;  // a script held this long for a vote is l
 // A gate a content refused.
 constexpr uint32_t kActionPress = 4;             // 0x7b0420's w1: the press that goes on to 0x7b0690
 constexpr uint64_t kRunnerEvent = 0x10;          // event runner + : u16 its event (still set at 0x47bd00)
-constexpr double kPressFresh = 0.5;   // a refusal scene this soon after a gate's press is that press's (one frame later in the logs)
+constexpr double kPressFresh = 0.5;   // the press's notice (0x7b06fc) comes within this long of its entry (0x7b0420), in the same call
+constexpr double kTakenWindow = 2.0;  // a scene a record plays this soon after a press it took is that press's (a frame later in the logs)
 constexpr double kRefusedWait = 30.0; // no chain end of the refused scene by then: the group is asked anyway
 
 constexpr refuse::Reason kScriptBusy{"travel.script_busy", journal::Area::Travel, 5.0};
@@ -192,6 +196,9 @@ struct Leave {
 struct Press {
     Held gate;
     double at = -1e9;
+    bool taken = false;       // a content record took the press (0x7b06fc)
+    double taken_at = -1e9;
+    bool scene_seen = false;  // a scene played inside the window
 };
 struct Refused {
     bool on = false;
@@ -862,6 +869,28 @@ int on_gate_press(::Ctx* c) {
     return 0;
 }
 
+// 0x7b06fc: the press's notice 0x7659c8 returned in w0; bit 0 clear = a record took it.
+int on_gate_taken(::Ctx* c) {
+    State& s = st();
+    if (!in_session() || (c->x[0] & 1)) return 0;
+    const double now = qpc::seconds();
+    if (!s.press.gate.on || now - s.press.at > kPressFresh) return 0;   // not the area gate press remembered at 0x7b0420
+    s.press.taken = true;
+    s.press.taken_at = now;
+    s.press.scene_seen = false;
+    const Held& g = s.press.gate;
+    journal::Rec(journal::Area::Travel, "gate press taken")
+        .in("trigger=0x%llx stage=%u index=%u from=%u", static_cast<unsigned long long>(g.trigger), g.stage, g.index, g.from)
+        .out("a content record took the press: the gate's go-through does not run; a scene a record plays within %.1f s is its refusal",
+             kTakenWindow);
+    return 0;
+}
+
+bool gate_press_taken() {
+    const State& s = st();
+    return s.press.gate.on && s.press.taken && qpc::seconds() - s.press.taken_at <= kTakenWindow;
+}
+
 void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event) {
     State& s = st();
     if (!in_session()) return;
@@ -869,10 +898,11 @@ void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event) {
     if (!gm) return;
     const double now = qpc::seconds();
     const Held& gate = s.press.gate;
-    if (!gate.on || now - s.press.at > kPressFresh || current_stage(gm) != gate.from) {
+    if (!gate.on || !s.press.taken || now - s.press.taken_at > kTakenWindow || current_stage(gm) != gate.from) {
         NXLOG_I(kTag, "Co-op travel: a gate refusal scene %u played with no gate press just before; nothing asked", scene);
         return;
     }
+    s.press.scene_seen = true;
     const bool alone = link::member_count() == 0;
     actor::Record run;
     const bool known = actor::running(&run);
@@ -906,6 +936,14 @@ void on_chain_end(::Ctx* c) {
 
 void tick(::Ctx* c) {
     State& s = st();
+    if (s.press.taken && qpc::seconds() - s.press.taken_at > kTakenWindow) {   // the window is over: one line if no scene came
+        if (!s.press.scene_seen)
+            journal::Rec(journal::Area::Travel, "gate press taken")
+                .in("trigger=0x%llx stage=%u", static_cast<unsigned long long>(s.press.gate.trigger), s.press.gate.stage)
+                .note("no scene within %.1f s: the group is not asked (a record that took the press silently would show here)",
+                      kTakenWindow);
+        s.press.taken = false;
+    }
     const link::Standing standing = link::standing();
     g_group.store((standing == link::Standing::Authority && link::member_count() > 0) || standing == link::Standing::Member,
                   std::memory_order_release);
