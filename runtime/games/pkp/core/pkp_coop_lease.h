@@ -47,6 +47,8 @@ enum class KindId : uint8_t {
     // filed; closing on a member (local), key 0, owner = the authority, ended by DropRevoke or the session's end
     DropLeaving = 20,
     DropClosing = 21,
+    // a member's area entry pull (pkp_coop_entry.cpp, local): key = the entry's epoch, owner = this process; given up = synced anyway
+    EntryPull = 22,
     // The reconcile's bounded asks (local, never beaten; ids 40.. kept apart from the other slices' kinds):
     DigestAsk = 40,   // a member asks the authority for a differing domain's entries (pkp_coop_digest.cpp): key = the domain id
     CatchUp = 41,     // the authority's catch-up chases a quest behind a member's state (pkp_coop_story_catchup.cpp): key = the quest id
