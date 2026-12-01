@@ -950,11 +950,15 @@ entryhook 0x71005af540
 #   Seamless co-op, the Star Piece swap in a member's talk (pkp_coop_talk.cpp): in script callback slot 119 0x71004a17fc, the
 #   `orr w24, w22, w8` that joins its row and parent terms (w24 = the data id off Cloud Island)
 midhook 0x71004a1adc
-#   Seamless co-op, a content's scene refused by a character another player holds (pkp_coop_contents.cpp): in the event setup
-#   0x7100476100 the `tbz w28, #0` after its per-character ownership loop (w28 = every character ready, x19 = the runner), and in
-#   the event start 0x710047bf80 the `and w24, w24, w0` after each character's IsMine (x20 = &actor id)
+#   Seamless co-op, event setup off the game's character ownership (pkp_coop_charown.cpp): in the event setup 0x7100476100 its
+#   two IsHost rows 0x710047720c and 0x7100477264, and the `tbz w28, #0` after its per-character ownership loop (w28 = every
+#   character ready, x19 = the runner); in the talk-end apply 0x71002197a0 the `tbz w0, #0` after the owner test 0x71002cb7ec
+#   (sp+0x240 &actor id) and the `tbz w8, #26` on the entry's flag word (applied with no owner test)
+midhook 0x710047720c
+midhook 0x7100477264
 midhook 0x71004774e8
-midhook 0x710047bfe4
+midhook 0x710021b970
+midhook 0x710021b97c
 #   Seamless co-op, a member's building kit start (pkp_coop_buildstart.cpp): entry 0x71008603dc (vt+0x4e0 of class 0x327cf68, the
 #   apply of request kind 0x1a), entry 0x710086bc20 (the requirement check vt+0x7d8), in 0x7100862ee0 the `blr` to SetBuildState at
 #   0x710086322c, and in the authority's apply 0x7100221d00 the return from vt+0x4e0 0x71002227b0, the `cbz x0` after the object
