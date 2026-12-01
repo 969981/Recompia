@@ -485,6 +485,18 @@ void tick(::Ctx* c) {
     own_tick(c, s);
 }
 
+std::string part_of(int node) {
+    const Vote& v = st().vote;
+    if (!v.on || !link::is_authority()) return "none";
+    if (v.presser == node) return journal::fmt("presser of %u (it ends)", v.id);
+    for (const Voter& x : v.voters)
+        if (x.node == node)
+            return journal::fmt("voter of %u, %s (%zu -> %zu voters)", v.id,
+                                x.answer == Answer::Yes ? "said yes" : x.answer == Answer::No ? "said no" : "not answered",
+                                v.voters.size(), v.voters.size() - 1);
+    return journal::fmt("not a voter of %u", v.id);
+}
+
 void on_session_change(bool joined) {
     State& s = st();
     // Every vote this process was part of ends here (its claim ended with the session); travel answers a held script next tick.

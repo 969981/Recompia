@@ -10,6 +10,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -686,13 +687,12 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             coop::intents::on_area_entry();
             return r;
         }
-        // a dropped player is waited for (pkp_coop_drop.cpp)
+        // a player's leave and drop, a lost session (pkp_coop_drop.cpp)
         case Site::TripFile:
             if (addr - st().base == 0xbe5f0 && coop::travel::on_stage_move(c)) return 1;
             return coop::drop::on_trip_file(c, addr - st().base);
         case Site::SimStep:
-            coop::quality::on_sim_step(c);   // never handled: the step goes on
-            return coop::drop::on_sim_step(c);
+            return coop::quality::on_sim_step(c);   // never handled: the step goes on
         case Site::Error3103: return coop::drop::on_error(c);
         case Site::TipShow: return coop::tutorials::on_tip_show(c, addr - st().base);
         case Site::SelfCut: return coop::cutoff::on_self_disconnect(c);
@@ -717,7 +717,6 @@ void install(const FeatureInstall& in) {
         NXLOG_W(kTag, "Co-op ([pkp] coop): off, the launch's co-op facts are not usable: %s", why);
         return;
     }
-    launch.members = static_cast<int>(settings::get_int(settings::Key::CoopMembers));
     s.launch = launch;
     auto nib = [](char ch) { return ch <= '9' ? ch - '0' : ch - 'a' + 10; };   // coop_launch_parse left lower-case hex digits only
     for (size_t i = 0; i < coop::kMemberKeyBytes; ++i)
@@ -821,7 +820,6 @@ void remove() {   // the registry has removed the hooks
     coop::catchup::reset();
     coop::notice::reset();
     coop::curtain::reset();
-    coop::gate::reset();
     coop::trace::reset();
     coop::digest::reset();
     coop::fields::reset();
@@ -867,6 +865,7 @@ void remove() {   // the registry has removed the hooks
     coop::quality::reset();
     coop::cutoff::reset();
     coop::entry::reset();
+    coop::join::reset();
 }
 
 }  // namespace
@@ -875,7 +874,6 @@ namespace coop {
 
 uint64_t base() { return st().base; }
 CoopRole role() { return st().launch.role; }
-int members() { return st().launch.members; }
 const std::string& member_key() { return st().launch.member; }
 const uint8_t* member_key_bytes() { return st().key; }
 

@@ -21,7 +21,6 @@ struct CoopLaunch {
     CoopRole role = CoopRole::Host;
     std::string group;
     std::string member;   // 32 hex digits, lowercase
-    int members = 0;      // how many members the group has (coop_members); 0 or 1: the session does not wait for anyone
 };
 
 // The co-op rules this build plays a session by, as an entry of the session's mods fingerprint (services ldnapi::set_coop_mods,
@@ -108,8 +107,9 @@ struct CoopLaunch {
 // build without it would leave members' characters owned by the host and drop their talk outcomes. 30-32: other slices.
 // 34: a member is told when the authority refuses its build, and each process sends its Link Play health report (wire version 24).
 // 35: a member's friendship gains and talk records go through the intents queue and every ask has an end (wire version 25). 34: the health report.
+// 36: members join and leave at any time: no launch-roster gate, a member's drop holds no one, each join is one logged sequence (wire version 26). 35: intents.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 35";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 36";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

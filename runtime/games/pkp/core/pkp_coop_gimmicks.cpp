@@ -61,7 +61,7 @@ constexpr uint64_t kSharedLeave2 = 0x74cc60;     // vt+0x228 of class 0x3262c80 
 constexpr uint64_t kUsers2 = 0x3d, kUsers13 = 0x58;   // object +: u8 per member index, set while that member uses it
 constexpr uint64_t kEndUse = 0x74d5e0;           // (part, on, idx): the per-member step of a use (0 = its end)
 
-constexpr double kSweepMax = 180.0;     // after a leave: past the drop wait's 120 s, after which the game deletes the character
+constexpr double kSweepMax = 180.0;     // after a leave: the game deletes a dropped member's character late (MemberDelete)
 constexpr double kSweepEvery = 1.0;
 
 struct State {

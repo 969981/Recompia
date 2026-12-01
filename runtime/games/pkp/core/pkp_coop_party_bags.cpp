@@ -15,6 +15,7 @@
 // A player's count of an item here is the sum over the whole record, the same sum the game makes over that player's bag.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_items.h"
 
 #include <cstddef>
@@ -31,7 +32,7 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr double kSendEvery = 2.0;
-constexpr size_t kPlayers = 8;     // more rows than a session has players
+constexpr size_t kPlayers = link::kNodes;   // a row per node of the session's range
 constexpr refuse::Reason kCut{"party_bags.cut", journal::Area::Item, 60.0};
 constexpr size_t kKinds = 130;     // a bag's slots: at most this many item ids
 
@@ -152,19 +153,23 @@ void on_bags_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     State& s = st();
     std::vector<Bag> got;
     const uint8_t players = r.u8();
-    if (players > kPlayers) refuse::say(kCut, -1, "PartyBags names %u players: those beyond %zu are cut", players, kPlayers);
-    for (uint8_t p = 0; p < players && r.ok() && p < kPlayers; ++p) {
+    size_t cut_kinds = 0;
+    for (uint8_t p = 0; p < players && r.ok(); ++p) {
         Bag b;
         b.node = r.u8();
         const uint8_t kinds = r.u8();
-        if (kinds > kKinds) refuse::say(kCut, b.node, "PartyBags: node %u has %u item kinds: those beyond %zu are cut", b.node, kinds, kKinds);
-        for (uint8_t k = 0; k < kinds && r.ok() && k < kKinds; ++k) {
+        for (uint8_t k = 0; k < kinds && r.ok(); ++k) {   // read whole, so the rows after a long one stay in step
             const uint16_t id = r.u16(), count = r.u16();
-            b.items.emplace_back(id, count);
+            if (k < kKinds) b.items.emplace_back(id, count);
+            else ++cut_kinds;
         }
-        if (b.node != link::self()) got.push_back(std::move(b));
+        if (b.node == link::self() || !link::node_in_range(b.node, "a party bag row")) continue;
+        if (got.size() < kPlayers) got.push_back(std::move(b));
     }
     if (!r.ok()) return;
+    if (players > kPlayers || cut_kinds)   // census B-R21: said, not silent
+        NXLOG_W(kTag, "Co-op party: a bag table of %u rows (%zu kept, at most %zu) with %zu item kinds past %zu per bag cut", players,
+                got.size(), kPlayers, cut_kinds, kKinds);
     s.bags = std::move(got);
     if (!s.logged) {
         s.logged = true;
@@ -174,8 +179,7 @@ void on_bags_message(::Ctx*, int, uint8_t, wire::Reader& r) {
 
 void on_member_change(int node, bool joined) {
     State& s = st();
-    if (link::is_authority() && node >= 32) refuse::say(kCut, node, "node %d %s: the bag table's presence mask holds 32 nodes", node, joined ? "joined" : "left");
-    if (!link::is_authority() || node < 0 || node >= 32) return;
+    if (!link::is_authority() || !link::node_in_range(node, "the party bags' member set")) return;
     s.present = joined ? s.present | (1u << node) : s.present & ~(1u << node);
     s.dirty = true;   // a newcomer needs the table; a player who left is taken out of everyone's
 }

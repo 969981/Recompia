@@ -617,6 +617,13 @@ void on_record_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     settle_asks();
 }
 
+size_t led_by(int node) {
+    if (!link::is_authority()) return 0;
+    size_t n = 0;
+    for (const Escort& e : st().escorts) n += e.node == node;
+    return n;
+}
+
 void on_member_change(int node, bool joined) {
     State& s = st();
     if (!link::is_authority()) return;
@@ -624,8 +631,8 @@ void on_member_change(int node, bool joined) {
     if (joined) return;
     for (Escort& e : s.escorts) {
         if (e.node != node) continue;
-        NXLOG_I(kTag, "Co-op follow: player %u left; its escort, character %u, is this process's player's now (owner %s)", e.slot, e.data,
-                owner::text(e.owner).c_str());
+        NXLOG_I(kTag, "Co-op follow: player %u (n%d) left; its escort, character %u, is this process's player's now (owner %s)", e.slot,
+                node, e.data, owner::text(e.owner).c_str());
         e.slot = own_slot();
         e.node = link::self();
         e.by_default = true;

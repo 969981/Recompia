@@ -14,8 +14,7 @@
 //   pkp_coop_gimmicks.cpp a gimmick a member was using when it left: freed, so the others can use it again
 //   pkp_coop_owner.cpp    a gimmick whose press a story content took instead of its use: given back, so the others can use it
 //   pkp_coop_catchup.cpp  what the talker's talk gives the talker alone (a name, items) given to every other member too
-//   pkp_coop_gate.cpp     the wait for every member: this player's input is held until the whole group is in the session
-//   pkp_coop_lock.cpp     the input lock the catch-up's name prompt and the gate share
+//   pkp_coop_lock.cpp     the input lock the catch-up's name prompt holds
 //   pkp_coop_trace.cpp    the trace for testers: quest words, players and characters that move, a wall clock, in the log
 //   pkp_coop_notice.cpp   lines in the game's own message log: what another member's event unlocked or moved on here, by name
 //   pkp_coop_curtain.cpp  the cover over the picture while a member joins or leaves (the PC, transfer, landing and warp)
@@ -81,7 +80,8 @@
 //   pkp_coop_escort_marks.cpp the escort record in the save: the game's own story mark of a character, on every process
 //   pkp_coop_savecopy.cpp the one shared save: the authority's save points copied to every member's co-op folder, stamped
 //                         (pkp_coop_saveset.cpp: the folder's files on disk)
-//   pkp_coop_drop.cpp     a dropped player is waited for: the group holds while it comes back through the normal join
+//   pkp_coop_drop.cpp     a player's leave or drop told apart, the host's close, a lost session's rejoin window and a member's close
+//   pkp_coop_join.cpp     drop-in / drop-out: a joiner's steps as one sequence, a leaver's ends in one summary (pkp_coop_join.h)
 //   pkp_coop_cutoff.cpp   when a process is cut off is ours: the game's own self-disconnects are held in a session (logged), the
 //                         channel's watchdog and the drop path decide
 //   pkp_coop_stage.cpp    co-op stage mode: the game's Cloud Island test answers yes at the rows of pkp_coop_stage_table.inc, so
@@ -110,10 +110,10 @@
 
 namespace nxrt::games::pkp::coop {
 
-// The launch's facts, fixed at install: main's base, this process's role and how many members the group has (0: not given).
+// The launch's facts, fixed at install: main's base and this process's role. Who is in the group is whoever is in the session
+// (drop-in / drop-out: no launch roster is waited for, census A-240 / A-241).
 uint64_t base();
 CoopRole role();
-int members();
 // This player's member key (the launch's 32 lower-case hex digits; the same on every launch of this player in the group).
 const std::string& member_key();
 // The same key as its 16 bytes (the hex pairs in order), as the messages carry it; all 0 before install.
@@ -853,17 +853,10 @@ void reset();
 
 namespace lock {
 // The local character's input lock, claimed by one part each: the bit stays set while any claim is on the character.
-enum class Holder : uint8_t { Name, Gate, Drop };
+enum class Holder : uint8_t { Name };
 void hold(Holder who, uint64_t chara);   // idempotent; a claim on another character is let go first
 void release(Holder who);                // no claim left on the character: the lock is cleared
 }  // namespace lock
-
-namespace gate {
-// Holds this player's input, with a notice, while fewer members than the group has are in the session and the group's world has not
-// started (once a frame).
-void tick(bool in_game);
-void reset();
-}  // namespace gate
 
 namespace trace {
 // Logs what changed since the last look (once a frame in a session): quest words, the players' and the characters' places.
@@ -1350,6 +1343,8 @@ void on_release_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_record_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 // A member joined or left (the authority): the record is sent again; a leader that left hands its escorts to the authority's player.
 void on_member_change(int node, bool joined);
+// The authority: the escorts whose leader is node (a leaver's count, pkp_coop_join.cpp).
+size_t led_by(int node);
 // The authority, when the group's agreed move to another area is made (pkp_coop_travel.cpp): every player's invited followers
 // leave their leaders through the game's own leave; an escort stays in the record. Nothing on a member or outside a session.
 void release_for_move(::Ctx* c);
@@ -1511,14 +1506,12 @@ namespace talk {
 // the creature (its copy of the host's has parents), as for the host; returns 0.
 int on_swap_parent(::Ctx* c);
 }  // namespace talk
-// ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
+// ---- a player's leave and drop, a lost session (pkp_coop_drop.cpp) ----
 namespace drop {
-// The channel's member events (pkp_coop_link.cpp): the authority tells a member's drop from its leave.
+// The channel's member events (pkp_coop_link.cpp): the authority tells a member's drop from its leave (logged; nobody waits).
 void on_member(int node, bool joined, bool self);
 // The messages (pkp_coop_link.cpp).
-void on_here_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // the authority: a member's key, it is in the world
 void on_leaving_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // the authority: a member's own leave is filed
-void on_wait_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // a member: who the authority waits for
 void on_closing_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the host closes the session
 void on_revoke_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);    // a member: ... no longer (its trip never started)
 // A member whose session ended and whose game is about to close: the session part starts no search then.
@@ -1528,12 +1521,10 @@ void on_search(bool found);
 // The hook sites (pkp_coop.cpp): the entries of the trip filers (site: its main offset). A member's filed leave and the host's
 // close are announced (returns 0); the kick's filing on a member is refused (returns 1).
 int on_trip_file(::Ctx* c, uint64_t site);
-// Entry 0x231890, the simulation step: skipped (returns 1, x0 = 1) while the wait pauses the world on this process.
-int on_sim_step(::Ctx* c);
 // Entry 0x547278, the online error display: error 3103 held back in a co-op session and its rejoin window (returns 1), anything else shown.
 int on_error(::Ctx* c);
-// Announces this member to the authority; the authority's waits, countdown and their ends; this player's hold while anyone is
-// awaited (once a frame, after the channel's handlers).
+// A filed leave's or close's take-back, the leave claim's beat, the rejoin window and a member's close (once a frame, after the
+// channel's handlers).
 void tick(::Ctx* c, bool in_game);
 void reset();
 }  // namespace drop

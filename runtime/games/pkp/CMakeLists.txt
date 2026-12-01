@@ -38,7 +38,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_catchup.cpp"
         "${_pkp}/core/pkp_coop_curtain.cpp"
         "${_pkp}/core/pkp_coop_events.cpp"
-        "${_pkp}/core/pkp_coop_gate.cpp"
+        "${_pkp}/core/pkp_coop_join.cpp"
         "${_pkp}/core/pkp_coop_link.cpp"
         "${_pkp}/core/pkp_coop_parts.cpp"
         "${_pkp}/core/pkp_coop_lease.cpp"

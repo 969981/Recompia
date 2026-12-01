@@ -134,10 +134,8 @@ const char* type_name(uint32_t type) {
     case wire::Type::SaveHave: return "SaveHave";
     case wire::Type::SaveOffer: return "SaveOffer";
     case wire::Type::SaveChunk: return "SaveChunk";
-    // a dropped player is waited for
-    case wire::Type::DropHere: return "DropHere";
+    // a player's leave and the host's close
     case wire::Type::DropLeaving: return "DropLeaving";
-    case wire::Type::DropWait: return "DropWait";
     case wire::Type::DropClosing: return "DropClosing";
     case wire::Type::DropRevoke: return "DropRevoke";
     case wire::Type::BuildRefused: return "BuildRefused";
@@ -171,6 +169,7 @@ const char* type_name(uint32_t type) {
     case wire::Type::VoteOpen: return "VoteOpen";
     case wire::Type::VoteAnswer: return "VoteAnswer";
     case wire::Type::VoteResult: return "VoteResult";
+    case wire::Type::JoinStep: return "JoinStep";
     }
     return "?";
 }

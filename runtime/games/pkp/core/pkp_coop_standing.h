@@ -37,4 +37,11 @@ bool visiting();
 // is up) or visiting().
 bool in_group_world();
 
+// The session's node range. A node is its virtual address's last byte minus 1 (nxrt/coop_channel.h), and the game's session
+// network has 8 stations, so nodes are 0..7 (players are at most the game's 4 slots, census A-256). Every per-node array and bit set
+// of the co-op parts is sized by it (census A-182, B-L30, B-R21: three private 8s and a 32). A node outside it is cut with a line.
+constexpr int kNodes = 8;
+// node is inside the range; false, with a refusal line naming where it was cut ("link.node_range", rate-limited), when it is not.
+bool node_in_range(int node, const char* where);
+
 }  // namespace nxrt::games::pkp::coop::link

@@ -16,6 +16,7 @@
 // cutscene and two do not cover each other.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 
@@ -40,7 +41,7 @@ constexpr uint32_t kTextPlain = 0, kTextString = 0xa8, kArgString = 7, kArgNone 
 constexpr size_t kTextArgs = 0x28, kArgSize = 0x88, kArgCount = 6, kArgText = 0x80;
 constexpr double kGap = 2.5;              // seconds between two queued lines
 constexpr size_t kQueueMax = 8;           // older lines are dropped past this many
-constexpr size_t kNodes = 8;
+constexpr size_t kNodes = link::kNodes;   // a name per node of the session's range
 
 struct State {
     alignas(16) uint8_t text[kTextArgs + kArgCount * kArgSize] = {};   // the line's text, guest-readable
@@ -109,9 +110,9 @@ void set_slot(uint8_t slot) { st().slot = slot; }
 
 void on_name_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     const uint8_t n = r.u8();
-    if (!r.ok() || n == 0 || n > wire::kNameMax || origin >= kNodes) {
+    if (!r.ok() || n == 0 || n > wire::kNameMax || !link::node_in_range(origin, "a member's name")) {
         refuse::say(kBadName, origin, "a MemberName from node %u is ignored: %s", origin,
-                    !r.ok() ? "short body" : n == 0 ? "no name" : n > wire::kNameMax ? "the name is too long" : "the node is beyond the name table");
+                    !r.ok() ? "short body" : n == 0 ? "no name" : n > wire::kNameMax ? "the name is too long" : "the node is outside the session's range");
         return;
     }
     char buf[wire::kNameMax];

@@ -63,6 +63,9 @@ enum class KindId : uint8_t {
     DigestAsk = 40,   // a member asks the authority for a differing domain's entries (pkp_coop_digest.cpp): key = the domain id
     CatchUp = 41,     // the authority's catch-up chases a quest behind a member's state (pkp_coop_story_catchup.cpp): key = the quest id
     StepWrite = 42,   // a member's step writes a state the setter did not take (pkp_coop_story_steps.cpp): key = the quest id
+    // drop-in / drop-out (ids 60..69): a joiner's sequence on the authority (pkp_coop_join.cpp, local): key = the joiner's node, owner
+    // = that node; given up = the steps not reached by then fail with their line, its leave ends it at once
+    Join = 60,
 };
 
 enum class Live : uint8_t { Yes, No, Unknown };
@@ -97,6 +100,16 @@ struct Entry {
     int owner;
 };
 std::vector<Entry> list(const Kind& k);
+// The claims one node owns, oldest first (a leaver's and a joiner's look, pkp_coop_join.cpp): its kind's id and name, the key.
+struct Owned {
+    KindId kind;
+    const char* name;
+    uint64_t key;
+};
+std::vector<Owned> owned(int node);
+// Gives up every claim node owns (each with its own "given up" line and the kind's release path); how many. A leaver's
+// ("owner left", on_member) and a joiner's that a node of the same number left behind.
+size_t give_up_owned(int node, const char* why);
 
 // The owner side: this process still holds (kind, key); it goes out in the next ClaimBeat (on the authority: beaten at once).
 void beat_mine(const Kind& k, uint64_t key);

@@ -4,7 +4,8 @@
 // The table is in tick order: that order is the frame's (steps after the story, the abilities' fix-ups after the group record,
 // the scene routes after the contents scenes, the claims right after the channel's drain, the entry first in the frame head). The
 // member and session fan-outs follow the same order. Before the registry they had their own hand-written orders (pkp_coop_link.cpp);
-// what moved against each other, read for this table: the lease and refuse hooks stay first (a refusal said by a later hook counts
+// what moved against each other, read for this table: the join row is first since slice DD (its leave summary counts what the rows
+// below then end; its join look is before any of them takes something for the joiner), then the lease and refuse hooks (a refusal said by a later hook counts
 // in the new session; the claims end before any part clears); the entry's session hook stays right after them; the intents', the
 // notices', the member hold's and the group's session hooks only clear or log their own state (the group reads link's standing,
 // which the channel has already set), so their place against the others does not matter; the member hooks of the leases, entry,
@@ -16,6 +17,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -98,6 +100,10 @@ void whole_of(int node) {
 }
 
 constexpr Part kParts[] = {
+    // Drop-in / drop-out: first, so a leaver's summary counts its claims, escorts, routes and vote before the parts below take it
+    // out, and a joiner's slate is looked at before any part takes something for it. Its tick tells a member's standing.
+    {.name = "join", .clears = Clears::Hook, .session = &session_of<&join::on_session_change>, .member = &join::on_member,
+     .tick = &tick_of<&join::tick>, .trip = Trip::Runs},
     // The claims and the refusals: right after the channel's drain, so this frame's beats count before a claim is looked at.
     {.name = "lease", .clears = Clears::Hook, .session = &session_of<&lease::on_session_change>,
      .member = [](const Member& e) { if (!e.self) lease::on_member(e.node, e.joined); },   // a leaver's claims are given up at once
@@ -183,7 +189,6 @@ constexpr Part kParts[] = {
     // after the contents scenes: it reads what their retry did this frame
     // a leaver's routes are given up by the lease registry (route claims, owner = that member)
     {.name = "sceneroute", .clears = Clears::Unread, .tick = &tick_of<&sceneroute::tick>, .trip = Trip::Waits},
-    {.name = "gate", .clears = Clears::Unread, .tick = &tick_of<&gate::tick>, .trip = Trip::Runs},
     {.name = "trace", .clears = Clears::Unread, .tick = &tick_of<&trace::tick>, .trip = Trip::Runs},
     // the Link Play health lines: after the parts whose counts they read this frame
     {.name = "linkhealth", .clears = Clears::Hook, .session = &session_of<&linkhealth::on_session_change>,

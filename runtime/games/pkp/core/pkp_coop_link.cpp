@@ -12,6 +12,7 @@
 // held route is kept, not applied (nor, on the authority, passed on); the entry runs the kept ones in arrival order (replay_held).
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -49,7 +50,7 @@ enum class Path : uint8_t {
 // Every message type, how it travels, whether it waits out the trip window, and the part that applies it, in one place.
 // hold: while this process is in its trip window (pkp_coop_entry.cpp) the message is kept and run after the area entry, in arrival
 // order. false only for the control messages that must flow during a load, whose handlers write no shared save memory: the talk
-// lock and the claims' beats, names, the group's vote, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
+// lock and the claims' beats, names, the group's vote, the save copy (files on disk), a leave and the host's close, scene holds, the pulls, the bag records (applied
 // by the bags part's own tick) and stage mode (its own load handling: an ask is answered only outside an area load, a table is
 // taken only while the mode asks).
 struct Route {
@@ -123,10 +124,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::SaveHave, Path::ToAuthority, false, &savecopy::on_have_message},
     {wire::Type::SaveOffer, Path::FromAuthority, false, &savecopy::on_offer_message},
     {wire::Type::SaveChunk, Path::FromAuthority, false, &savecopy::on_chunk_message},
-    // a dropped player is waited for
-    {wire::Type::DropHere, Path::ToAuthority, false, &drop::on_here_message},
+    // a player's leave and the host's close (pkp_coop_drop.cpp)
     {wire::Type::DropLeaving, Path::ToAuthority, false, &drop::on_leaving_message},
-    {wire::Type::DropWait, Path::FromAuthority, false, &drop::on_wait_message},
     {wire::Type::DropClosing, Path::FromAuthority, false, &drop::on_closing_message},
     {wire::Type::DropRevoke, Path::FromAuthority, false, &drop::on_revoke_message},
     // the authority refused a member's build
@@ -152,6 +151,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
     // the claims' beats: not held, so a member's beats reach the authority through either side's load
     {wire::Type::ClaimBeat, Path::ToAuthority, false, &lease::on_beat_message},
+    // a member's own step of its join: not held, so its standing is told while its join window is still open
+    {wire::Type::JoinStep, Path::ToAuthority, false, &join::on_step_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped
@@ -370,6 +371,16 @@ bool acting_authority() {
 }
 
 bool in_group_world() { return acting_authority() || visiting(); }
+
+namespace {
+constexpr refuse::Reason kNodeRange{"link.node_range", journal::Area::Sync, 30.0};
+}  // namespace
+
+bool node_in_range(int node, const char* where) {
+    if (node >= 0 && node < kNodes) return true;
+    refuse::say(kNodeRange, -1, "node %d at %s: outside the session's node range 0..%d, cut", node, where, kNodes - 1);
+    return false;
+}
 
 int authority() { return ch::authority(); }
 

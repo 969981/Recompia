@@ -98,10 +98,8 @@
 //   ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
 //   DropHere    +2 u8[16] the member's key, +18 u8 1 once its player is in the world (0: in the session, still arriving)
 //               (a member, at each session join; the authority waits only for members that said it)
+//   ---- a player's leave and the host's close (pkp_coop_drop.cpp) ----
 //   DropLeaving nothing more                                 (a member's own leave is filed: its leave that follows is no drop)
-//   DropWait    +2 u8 count n, then n times: u8[16] member key, u8 state (1 awaited, 2 joining again, 3 back, 4 no longer awaited), u16
-//               seconds left on the authority's clock, u8 name length m, m bytes the player's name (UTF-8)   (the authority, every
-//               second while anyone is awaited and at each change; count 0: no one is)
 //   DropClosing nothing more                                 (the authority's own Save and Quit closes the session for everyone)
 //   DropRevoke  nothing more                                 (the authority's Save and Quit filed with DropClosing never started its
 //               trip: its close is off, a later end of the session is a drop again)
@@ -193,6 +191,9 @@
 //   VoteAnswer  +2 u32 the vote's id, +6 u8 answer (1 yes, 2 no)   (a member to the authority, once per vote)
 //   VoteResult  +2 u32 the vote's id (0: a press refused before any vote opened), +6 u8 result (1 passed, 2 called off), +7 u8 why
 //               (vote::Why), +8 u8 the node the why names (0xff none)   (the authority to every member, or to the presser alone for id 0)
+//   ---- drop-in / drop-out (pkp_coop_join.cpp; not held by the trip window) ----
+//   JoinStep    +2 u8 step (join::Step), +3 u8 mark (join::Mark 1 ok, 2 waits, 3 failed), +4 u16 tenths of a second since the
+//               member's channel join   (a member to the authority: a step of its join only it can see; today its standing Member)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -208,7 +209,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 25;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 26;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -230,6 +231,7 @@ constexpr uint8_t kVersion = 25;  // 2: StoryStates replaced 1's quest flag sets
                                   // 23: TalkAsk + actor id and the asker's Link Play index; SceneHolds + the sender's index and an actor id per key (20-22: other slices)
                                   // 24: BuildRefused (115), LinkHealth (116): a refused build is told to its member; each process reports its place, area and creatures
                                   // 25: friendship gains and talk records are intents (kinds 8-10; FriendAsk and TalkRec messages retired), StageTable answers 'not now' (24: health report)
+                                  // 26: JoinStep (100); DropHere (52) and DropWait (54) retired: a member's drop holds nobody (25: intents kinds)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -286,8 +288,9 @@ enum class Type : uint32_t {
     // 46 was TalkRecArmed (a member's talk record flag; now the TalkArmed intent)
     // ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
     DropHere = 52,
+    // ---- a player's leave and the host's close (pkp_coop_drop.cpp); 52 was DropHere and 54 DropWait (the wait for a dropped
+    // member), retired by drop-in / drop-out ----
     DropLeaving = 53,
-    DropWait = 54,
     DropClosing = 55,
     DropRevoke = 99,
     // ---- the story talks (pkp_coop_skits.cpp): u8 the authority's stage, u16 count, then per character u16 data id, u16 scene,
@@ -344,6 +347,8 @@ enum class Type : uint32_t {
     BuildRefused = 115,
     // ---- the Link Play health report (pkp_coop_linkhealth.cpp) ----
     LinkHealth = 116,
+    // ---- drop-in / drop-out (pkp_coop_join.cpp; 100..104 are this part's) ----
+    JoinStep = 100,
 };
 
 // Builds one payload: the header, then the fields in order.
