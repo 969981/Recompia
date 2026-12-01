@@ -47,7 +47,11 @@ bool check_of(uint64_t cond, uint8_t* node, uint32_t* kind, std::string* what) {
         uint8_t index = 0;
         if (!box_witness(box, &index)) return false;
         const int n = charown::node_of(index);
-        if (n < 0) return false;
+        if (n < 0) {   // the member's index is learned from its claim asks: not yet, or it is the authority's own
+            NXLOG_I(kTag, "Co-op party check: a teammate with member index %u stands in a 0xbb8 box, but no node has that index here yet: "
+                    "the record runs as the authority's own", index);
+            return false;
+        }
         *node = static_cast<uint8_t>(n);
         *kind = kBoxKind;
         *what = "leaf 0xbb8: the box " + std::to_string(box[0]) + "," + std::to_string(box[1]) + "," + std::to_string(box[2]) + ".." +

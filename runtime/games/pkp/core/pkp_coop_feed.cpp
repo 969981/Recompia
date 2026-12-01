@@ -133,7 +133,7 @@ struct State {
     std::vector<Posted> posted;   // the authority's kDedupe posts of the last kRecent seconds
     bool posting = false;         // the authority, inside one of its posts: the records the notifier queues are counted
     uint32_t queued = 0;
-    std::vector<double> entry_at;     // a member: when each kEntry row last forwarded (its gap)
+    std::vector<double> entry_at;     // a member: when each row last forwarded (its gap)
     std::vector<uint64_t> unknown;    // posters seen that are in no row (said once each)
 };
 State& st() {
@@ -197,6 +197,14 @@ bool read_block(uint64_t sc, const posters::Row& r, uint32_t v[posters::kMaxArgs
 
 // A member: the notice of row i with its arguments is one intent for the authority.
 void forward(int i, const uint32_t v[posters::kMaxArgs]) {
+    const posters::Row& r = posters::row(i);
+    if (r.gap > 0) {   // the row's rate: a stream of instants is thinned here, not queued
+        State& s = st();
+        if (s.entry_at.size() != posters::count()) s.entry_at.assign(posters::count(), 0.0);
+        const double now = qpc::seconds();
+        if (now - s.entry_at[i] < r.gap) return;
+        s.entry_at[i] = now;
+    }
     uint32_t a = 0, b = 0;
     posters::pack(i, v, &a, &b);
     intents::add(intents::Kind::Notice, stage_here(), a, b);
@@ -302,13 +310,6 @@ int on_poster(::Ctx* c, uint64_t entry) {
             v[k] = static_cast<uint32_t>(a.size == 1 ? (c->x[a.at] & 0xff) : (c->x[a.at] & 0xffff));
             if (a.max && !in_bounds(a, v[k])) return 0;
         }
-    }
-    State& s = st();
-    if (r.gap > 0) {
-        if (s.entry_at.size() != posters::count()) s.entry_at.assign(posters::count(), 0.0);
-        const double now = qpc::seconds();
-        if (now - s.entry_at[i] < r.gap) return 0;
-        s.entry_at[i] = now;
     }
     forward(i, v);
     return 0;

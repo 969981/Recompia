@@ -53,7 +53,7 @@ struct Row {
     uint8_t kind;          // the notice kind it writes
     uint8_t list;          // the trigger list's index (SC + kContentsLists + list * kContentsListSize; the notifier's x1)
     uint8_t flags;
-    double gap;            // kEntry rows: a member forwards at most one per this many seconds (0: all)
+    double gap;            // a member forwards at most one notice of the row per this many seconds (0: all)
     uint32_t leaf;         // the contents condition leaf that reads the payload (0: none known: any live record of the list counts)
     int8_t l8, l12, l16;   // the argument the leaf compares at +8, +12 (u16) and +16 (the mode, 1 = any): -1 none
     uint8_t nargs;

@@ -9,6 +9,8 @@
 //   not forwarded  per player (stage entry, input mode, UI, own clock), the authority's own world upkeep (the poster skips on a
 //                  visitor by design), or a poster whose caller has a role branch not read yet (RE Q2: kinds 3, 5, 7, 8, 12, 20..23,
 //                  31 wait for a two-level caller read, one row each); a row turned on is one line here
+// A row's gap: a member forwards at most one notice of the row per gap seconds (the instants fire many times a second while mining or
+// moving; the intents' queue takes one apply a frame). Rows without a gap forward every notice.
 // A forwarded row without kLasting is posted once: the notice is an instant (a pickup, a move, a hit), so a post no record takes is
 // lost as the game loses it, and the intent retires.
 // Argument sources: B(offset, size, max) a field of the notice block (SC + offset), R(register, size, max) a register of the poster at
@@ -44,8 +46,8 @@ NO("kind 8", 0x136174, 0x1361ac, 8, "caller's role branch not read (RE Q2)")
 NO("kind 9 (0x17d6b4)", 0x17d6b4, 0x17d86c, 9, "world upkeep: the poster skips on a visitor by design")
 NO("kind 9 (0x1f21b8)", 0x1f21b8, 0x1f25fc, 9, "world upkeep: the poster skips on a visitor by design")
 // ---- 10, 11: an item got, an item used ----
-{"item got", 0x135b7c, 0x135bc8, 10, 30, kForward, 0, 0, -1, -1, -1, 1, {B(0x11aad0, 2, 0)}, ""},
-{"item used", 0x135bec, 0x135c38, 11, 31, kForward, 0, 0, -1, -1, -1, 1, {B(0x11aad0, 2, 0)}, ""},
+{"item got", 0x135b7c, 0x135bc8, 10, 30, kForward, 0.25, 0, -1, -1, -1, 1, {B(0x11aad0, 2, 0)}, ""},
+{"item used", 0x135bec, 0x135c38, 11, 31, kForward, 0.25, 0, -1, -1, -1, 1, {B(0x11aad0, 2, 0)}, ""},
 // ---- 12 ----
 NO("kind 12", 0x135c5c, 0x135cd0, 12, "caller's role branch not read (RE Q2)")
 // ---- 14: an object used (the first row also tells the contents scenes) ----
@@ -58,14 +60,14 @@ NO("kind 12", 0x135c5c, 0x135cd0, 12, "caller's role branch not read (RE Q2)")
 // ---- 17: the authority's world upkeep ----
 NO("kind 17", 0x1f9f60, 0x1fa098, 17, "world upkeep: the poster skips on a visitor by design")
 // ---- 18: a move used ----
-{"move used", 0x135e6c, 0x135eb4, 18, 19, kForward, 0, 0, -1, -1, -1, 1, {B(0x11ab0c, 1, 0)}, ""},
+{"move used", 0x135e6c, 0x135eb4, 18, 19, kForward, 0.5, 0, -1, -1, -1, 1, {B(0x11ab0c, 1, 0)}, ""},
 // ---- 19: a move hits ----
 // 0x135ed8 returns at the visitor test (and the resident test) before it writes the block: forwarded from its entry (move, flag,
 // &actor id). The game's own counter (u32 SC+0x11ab1c, set to 2 after a post, counted down by the tick 0xb50a0) rate-limits it where
 // it posts; a member never posts, so the row's gap does (decision R12x-2: one a second).
 {"move hit creature", 0x135ed8, 0x135fc8, 19, 20, kForward | kEntry, 1.0, 0, -1, -1, -1, 3, {R(1, 1, 0), R(2, 1, 0), A(3)}, ""},
-{"move hit object", 0x135fe8, 0x136044, 19, 20, kForward, 0, 0, -1, -1, -1, 2, {B(0x11ab0c, 1, 0), B(0x11aae6, 2, 0)}, ""},
-{"move hit block", 0x13606c, 0x1360c8, 19, 20, kForward, 0, 0, -1, -1, -1, 2, {B(0x11ab0c, 1, 0), B(0x11aae4, 2, 0)}, ""},
+{"move hit object", 0x135fe8, 0x136044, 19, 20, kForward, 0.5, 0, -1, -1, -1, 2, {B(0x11ab0c, 1, 0), B(0x11aae6, 2, 0)}, ""},
+{"move hit block", 0x13606c, 0x1360c8, 19, 20, kForward, 0.5, 0, -1, -1, -1, 2, {B(0x11ab0c, 1, 0), B(0x11aae4, 2, 0)}, ""},
 // ---- 20..23 ----
 NO("kind 20", 0x1361c4, 0x13620c, 20, "caller's role branch not read (RE Q2)")
 NO("kind 21", 0x136230, 0x136278, 21, "caller's role branch not read (RE Q2)")

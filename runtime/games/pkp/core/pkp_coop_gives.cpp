@@ -76,9 +76,9 @@ int on_give(::Ctx* c, uint64_t entry) {
     const int item = guest::ok(stack + kItemOf, 2) ? guest::rd<uint16_t>(stack + kItemOf) & kItemMask : -1;
     actor::Cause who;
     const bool have = actor::now(&who);
-    NXLOG_I(kTag, "Co-op give: item %d to %s via %s from main+0x%llx (%u so far from there)%s%s", item,
-            c->x[0] == local_player() ? "this process's player" : "another player here", via_name(entry), static_cast<unsigned long long>(from), n,
-            have ? ", run for " : "", have ? actor::name(who).c_str() : "");
+    NXLOG_I(kTag, "Co-op give: item %d to player object 0x%llx%s via %s from main+0x%llx (%u so far from there)%s%s", item,
+            static_cast<unsigned long long>(c->x[0]), c->x[0] == local_player() ? " (this process's own player)" : "", via_name(entry),
+            static_cast<unsigned long long>(from), n, have ? ", run for " : "", have ? actor::name(who).c_str() : "");
     return 0;
 }
 
