@@ -75,7 +75,7 @@
 //   0x1353a0 (entry hook, as for kind 2), called from one of the two: on a member the intent (stage, b, a | mode << 12, mode 0
 //   for 0x135d80) is made as kind 1's. On the authority it is posted with the same notifier. The authority's own notices are
 //   never sent, so nothing comes back to it. Every 0x135d80 notice on the authority (its player's, or a member's posted there) is
-//   also handed to the contents scenes (pkp_coop_contents.cpp), whose lost-scene rows include a press a lost record waited on.
+//   also handed to the contents scenes (pkp_coop_contents.cpp), whose reconcile asks the scenes of spent records.
 // Kinds 2 and 14 are posted on the member's own process too, but no record of the member's takes them there: its content matcher
 // 0x133020 is held (pkp_coop_memberhold.cpp), so the authority's copy is the only one that runs. What that record does to the
 // acting player is the member's, not the host's: its scenes are routed (pkp_coop_scenes_route.cpp), its warps and push are left
@@ -219,9 +219,7 @@ void on_used(uint64_t sc, uint64_t list, uint64_t ret) {
     uint16_t object = 0, use = 0;
     if (!guest::read(sc + kUsedObject, object) || !guest::read(sc + kUsedUse, use)) return;
     if (static_cast<uint16_t>(object - 1) >= kObjectMax || static_cast<uint16_t>(use - 1) >= kUseMax) return;   // the notifiers' bounds
-    if (link::is_authority()) {
-        if (!mode) contents::on_object_used(object, use);   // its own press or a member's posted here: a lost scene may wait on it
-    } else if (quests::member_rules()) {
+    if (!link::is_authority() && quests::member_rules()) {
         intents::add(intents::Kind::Used, stage_here(), object, use | mode << kModeShift);
     }
 }

@@ -40,6 +40,7 @@
 // Every look writes a line (j.sync digest) when a domain's own hash changed, on every process, so logs can also be compared by hand.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_schema.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -111,6 +112,17 @@ constexpr bool domains_ok() {
     return true;
 }
 static_assert(domains_ok(), "kDomains: a union or host domain has a repair, a pull domain a pull, each its part; a watch domain none");
+// Every digest domain the generated field table names (pkp_coop_schema.h; the field audit hashes those rows) is a domain here, so a
+// field the table classes shared under a domain this list lacks stops the build (census A-150). Domain 11, the open areas, has no row.
+constexpr bool schema_domains_ok() {
+    for (const schema::Row& r : schema::kRows) {
+        bool known = r.domain == 0;
+        for (const Domain& d : kDomains) known = known || d.id == r.domain;
+        if (!known) return false;
+    }
+    return true;
+}
+static_assert(schema_domains_ok(), "pkp_coop_schema.inc names a digest domain that kDomains does not have");
 constexpr bool kept(const Domain& d) { return d.mode == Mode::Union || d.mode == Mode::FromHost; }
 
 // A domain's ask claim (key: its id), taken when it starts to differ: renewed (unknown) at each look, given up after kAskMax of them

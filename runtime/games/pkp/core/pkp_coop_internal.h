@@ -85,10 +85,11 @@
 //                         channel's watchdog and the drop path decide
 //   pkp_coop_stage.cpp    co-op stage mode: the game's Cloud Island test answers yes at the rows of pkp_coop_stage_table.inc, so
 //                         every process uses Cloud Island's record set for those families, kept the group's (seeded, saved, carried)
-//   pkp_coop_builddone.cpp a member's building completion made the host's "building completed" notice on the authority; the stuck
-//                         chains of saves that lost it repaired
+//   pkp_coop_builddone.cpp a member's building completion made the host's "building completed" notice on the authority
+//   pkp_coop_reconcile.cpp records that wait on a state that is already true: a spent record's scene never played, a notice
+//                         that already happened, a walk that never arrived (one generic check, no per-content rows)
 //   pkp_coop_repairs.cpp  old saves' stuck story states repaired on the authority: the stage flags at each area load, the area-1
-//                         kit offer, the missing walking character and its stuck walk after the stage start
+//                         kit offer and the missing walking character after the stage start
 //   pkp_coop_entry.cpp    the area entry: the trip window (nothing applied while an area loads) and a member's pull of the group's
 //                         state after each of its own area entries
 //   pkp_coop_intents.cpp  a member's actions only the authority may make happen (talks, scene ends, presses, feeds, first talks,
@@ -660,7 +661,10 @@ int on_join_bag_send(::Ctx* c);    // midhook 0x5728b4, the host's side of a joi
 int on_stage_bag_clear(::Ctx* c);  // entry 0x5afee0: the stage load's clear of the online bag, skipped
 int on_bag_to_storage(::Ctx* c);   // entry 0x5affe0 / 0x5b0d60 (holder): the move of the bag into the PC, skipped; the share bit cleared
 int on_host_bag_store(::Ctx* c);   // entry 0x5b0a60 / 0x5af6a0: the host's moves between its per-user table and a bag, skipped
-int on_refusal_reset(::Ctx* c, bool releases_wait);   // midhooks in 0x226280: a member's bag reset to the host's copy, skipped
+int on_refusal_reset(::Ctx* c, bool releases_wait);
+// Once, when the sites are armed: finds every refusal reset in the reply handlers (a `bl 0x2ecc04` then `cbz x0` in 0x226280..0x22b4a0)
+// and logs whether one of the `count` hooked sites sits on it; a reset with no hook is a warning (RE-Q14-Q16-Q23.md Q16).
+void verify_refusal_sites(const uint64_t* hooked, size_t count);   // midhooks in 0x226280: a member's bag reset to the host's copy, skipped
                                                       // (the record is written back instead, pkp_coop_bags.cpp; not in kind 0xb;
                                                       // kind 0x1e keeps the game's reset, bags::on_stand_trade)
 }  // namespace bag
@@ -727,31 +731,27 @@ bool stage_request(uint32_t* phase, uint32_t* kind);
 // The hook site (pkp_coop.cpp): midhook 0x4774e8 (the event setup's "every character ready" test). A remembered scene refused for a
 // long time by a character another player holds takes its characters.
 int on_scene_take(::Ctx* c);
-// Asks the game again for a remembered scene at a safe moment until it plays (once a frame); on the authority, gives a quest a
-// scene it was waiting on that an older save lost.
+// Asks the game again for a remembered scene at a safe moment until it plays (once a frame).
 void tick(::Ctx* c, bool in_game);
-// The authority's contents got an "object used" notice (0x135d80: object kind, use category), its own player's or a member's
-// (pkp_coop_feed.cpp): a lost scene whose record waited on that use is looked at once, after the game's own records had their chance.
-void on_object_used(uint16_t object, uint16_t use);
-// A scene a lost record would have queued (pkp_coop_builddone.cpp's stuck chains, a routed scene): asked for with the same retry as
+// A scene a lost record would have queued (pkp_coop_reconcile.cpp's spent records, a routed scene): asked for with the same retry as
 // a refused one. Routed (a scene the game's own queue never tried here, pkp_coop_scenes_route.cpp): its first try is at the next safe
 // moment, and it is given up after a few starts that did not get past their start (its start aborts here; the authority plays it).
-// Polled (the authority's lost-scene rows of a box or an after condition, which keeps holding): the same retry, given up after a
-// few starts (a start that waited for a busy holder does not count); let go of unplayed after a counted start, its row does not
-// ask for it again until the row's condition stops holding. Other asks let go of are only logged.
+// Polled (the reconcile's lost scenes): the same retry, given up after a few starts (a start that waited for a busy holder does not
+// count), with a journal line. Other asks let go of are only logged.
 enum class Ask : uint8_t { Retry, Routed, Polled };
 void ask_scene(::Ctx* c, uint32_t scene, const char* why, Ask how = Ask::Retry);
 // The scene's played bit in this save (0x117650's bit; an unreadable save counts as played), its event (scene table row +0x1a, 0:
-// none), and whether it is remembered for a retry here (asked for by a content, ask_scene or a lost-scene row, not played or
+// none), and whether it is remembered for a retry here (asked for by a content, ask_scene or the reconcile, not played or
 // started yet), and whether slot 0's runner is past the start of this event (states 1..5: the start did not abort).
 bool scene_played(uint32_t scene);
+// The save's played bit of the scene is readable (scene 1..2999, the save root there): false is "unknown", where scene_played says
+// played. The scene row's byte +0x20 (-1 when the row is not readable), shown in the reconcile's lines: whether it tells a repeatable
+// scene from a one-time one is not known.
+bool scene_known(uint32_t scene);
+int scene_flag(::Ctx* c, uint32_t scene);
 uint16_t event_of(::Ctx* c, uint32_t scene);
 bool asking(uint32_t scene);
 bool playing(uint16_t event);
-// Record `record` of content `content` waits in the scheduler's list SC + `list` (layout::kContents*List, kBuildListDone), its
-// content alive (entry status below layout::kContentsEntryAlive): the record's address, else 0. A one-shot record that ran (or that
-// the run queue refused) is unlinked: 0 then, and with no scheduler.
-uint64_t listed(uint64_t list, uint16_t content, uint32_t record);
 void reset();
 }  // namespace contents
 
@@ -773,6 +773,11 @@ int on_stage_move(::Ctx* c);
 // right after the press) marks the gate refused; once the scene's event chain ends (entry 0x47bd00, pkp_coop.cpp), the group is asked about
 // the gate as at its entry, whoever pressed. Each returns 0 / nothing: the game's code runs on.
 int on_gate_press(::Ctx* c);
+// Midhook 0x7b06fc, the `tbz w0, #0` after the content notice 0x7659c8 in the gate's press: w0 bit 0 clear is "a content record took
+// the press" (the game's gate never goes on), so the press is a refusal or hint of the gate, and the scene it plays within
+// kTakenWindow is the one gate_press_taken() tells on_play_scene about (journal "gate press taken"). No scene list.
+int on_gate_taken(::Ctx* c);
+bool gate_press_taken();
 void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event);
 void on_chain_end(::Ctx* c);
 // The held presses and StageMoves, the host's departure after a pass (once a frame, after vote::tick).
@@ -1318,9 +1323,13 @@ namespace builddone {
 // The hook site (pkp_coop.cpp): midhook 0x86322c, 0x862ee0's commit (SetBuildState; x0 obj, w1 state, w2 sender), before
 // buildstart's. On the authority in a session a member's commit is journalled and a completion (state 0xc) queued. Returns 0.
 int on_commit(::Ctx* c);
-// Posts the queued completions' notices at a safe moment; once per area entry, the stuck chains (once a frame, the authority).
+// Posts the queued completions' notices at a safe moment (once a frame, the authority).
 void tick(::Ctx* c, bool in_game);
-void on_session_change();   // this process joined or left: the queue dropped, the next area entry checked again
+// The building (1..0x7f) was completed in this save (its history bit, unlocks::building_built) and does not stand unfinished (build
+// state 7..0xb) in this world, found as the game's condition 0xb81 finds it: the reconcile's fact for a record that waits for the
+// "building completed" notice.
+bool completed(::Ctx* c, uint8_t building);
+void on_session_change();   // this process joined or left: the queue dropped
 void reset();
 }  // namespace builddone
 // ---- old saves' stuck story states, repaired on the authority (pkp_coop_repairs.cpp) ----
@@ -1333,6 +1342,16 @@ void tick(::Ctx* c, bool in_game);
 void on_session_change();   // this process joined or left: the next settled area runs the repairs again
 void reset();
 }  // namespace repairs
+// ---- records that wait on a state that is already true, on the authority (pkp_coop_reconcile.cpp) ----
+namespace reconcile {
+// Once per area entry, kAfter seconds after it settled, at a safe moment: a spent record's scene that never played is asked for with
+// contents::ask_scene (one at a time, once per area entry), a notice a listed record waits for that already happened is posted again, a
+// walk a waiting record needs is issued again. Every detection and repair is one journal line "stuck record" (once a frame, the
+// acting authority).
+void tick(::Ctx* c, bool in_game);
+void on_session_change();   // this process joined or left: the queue and the asked scenes are forgotten
+void reset();
+}  // namespace reconcile
 // ---- a story follow on a member (pkp_coop_follow.cpp) ----
 namespace follow {
 // The hook site (pkp_coop.cpp): entry 0x2a1ed4, the contents' "follow this player" attach (command 0xdac mode 3, through 0x117b18).

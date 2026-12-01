@@ -160,7 +160,7 @@ constexpr uint8_t kEventBit = 0x01;                          // flags: the event
 constexpr uint32_t kStoryExtra = 73;
 constexpr uint64_t kMissionTable = 0x1a9 * 8;              // #1209: mission rows 1..200
 constexpr uint64_t kMissionQuest = 2;                      // row + : u16 the story quest the request closes (0: none)
-constexpr uint32_t kQuestMax = 1000;                       // story quest ids 1..1000
+constexpr uint32_t kQuestMax = layout::kQuestWordCount;   // story quest ids 1..1000
 constexpr uint8_t kCondRequestDone = 1, kCondRequestState = 0x13;   // condition types that name a unique request in a0
 constexpr uint64_t kConditionOf = 0x11e1bc;                // (id, 0, set: 1 ready / 0 close, out[16]): out +0 the type, +2 the first arg
 constexpr uint64_t kRowOwner = 0x2c, kRowType = 0x5d;      // request row + : u8 owner slot, u8 type

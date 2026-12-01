@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: seamless co-op, a member's deposit into the story's materials drop, stepped once for the group on the authority
 // (pkp_coop_internal.h; RE: modding-docs coop-v2/role-census/build/materials-deposit.md, use-start.md, owner.md).
+// One class by design of the game: the deposit screen manager ([0x3561780] + 0x11d8, open 0xa94b38) has three callers (0x7e6680, the
+// same object's re-open 0x7e7e20, a HUD query 0xfa4258), 0x7e6680 has one caller (0x7e638c, a slot of this class) and the confirm
+// flag 0xa94bbc one (the close 0x7e67c0), so no other gimmick class uses this screen, flag or container type 0x11 slice in 2.0.1a
+// (RE-Q17-Q22.md Q21): there is no general "confirm a screen on the authority" form to derive, and a second class with a screen would
+// bring its own open and close and take a row of its own here (class vtable, container type, stage table). What is general is the ask
+// and replay protocol below.
 //
 // The game, 2.0.1a. The drop is class 0x326dc98 (placed kind 0x1d9, container type 0x11: one container record, index 677, local id 0,
 // slots 1295..1297 of the common store), ten stages in gimmick +0x4a (table #1108, slot 0x144 of the data-table manager):
@@ -89,7 +95,7 @@ constexpr uint64_t kCommonStore = 0x1050;           // holder +: the common stor
 constexpr uint64_t kSlotItem = 8, kSlotCount = 0xc, kSlotBytes = 16;
 constexpr uint32_t kItemMask = 0x1fff, kItemMax = 0x11f6;   // a valid slot: item 1..0x11f6 (the close's test)
 constexpr uint32_t kSlotKeep = 0x80000000u;          // 0x5b2f34 keeps only bit 31 of the item word
-constexpr uint32_t kSceneMax = 0xbb7;
+constexpr uint32_t kSceneMax = layout::kPlaySceneMax;
 constexpr uint32_t kRowCategory = 8, kRowCount = 0xc, kRowScene = 0, kRowExtra = 4, kRowNext = 6;
 constexpr uint32_t kItemRows = 101, kCatElectric = 1, kCatTest = 0x13, kCatFlagged = 0x14, kFlag = 0x91;
 constexpr size_t kMaxItems = 3;

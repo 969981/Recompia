@@ -74,6 +74,7 @@
 // hold on that field and writes the copy over its save at the next safe moment (a live field at the next tick) with no rise rule
 // (the authority is the truth, an area level above the record's comes down too), with one line of what it wrote.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_schema.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -145,6 +146,17 @@ constexpr bool ids_in_order() {
     return true;
 }
 static_assert(ids_in_order(), "domain d is row d - 1");
+// The fields the generated table maps (pkp_coop_schema.h) have their place, size and visitor copy checked against it at build time
+// (census A-244 / A-255: no second hand copy of a save offset that can drift). The mission UI, the story lines and the save flag are
+// not rows of the table; the per-byte masks of the group's bits (the *_bits functions) are this part's own, the table has none for them.
+constexpr bool schema_ok() {
+    for (const Field& f : kFields) {
+        if (f.id == Domain::MissionUi || f.id == Domain::StoryLines || f.id == Domain::SaveFlag) continue;
+        if (!schema::has_block(f.own, f.size, f.mirror)) return false;
+    }
+    return true;
+}
+static_assert(schema_ok(), "a group field's offset, size or visitor copy is not the generated table's (pkp_coop_schema.inc)");
 
 constexpr double kLookEvery = 1.0;   // the authority's look for changes
 constexpr double kAllEvery = 30.0;   // every field to the members again

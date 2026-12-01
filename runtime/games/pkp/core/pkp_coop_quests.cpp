@@ -69,7 +69,7 @@ constexpr uint64_t kGameMgr = 0x3561710, kGmQuestLists = 0x3b9328;
 constexpr uint64_t kListC = 0x0, kListCIds = 0x4, kListA = 0x60, kListAEntries = 0x64, kListB = 0x1b8, kListBIds = 0x1bc;
 constexpr uint64_t kListsEnd = 0x258;
 constexpr uint32_t kListCap = 0x28;
-constexpr uint32_t kQuestMax = 1000;
+constexpr uint32_t kQuestMax = layout::kQuestWordCount;
 constexpr uint8_t kListed = 1, kStarted = 2, kComplete = 3;
 
 // The setter's return addresses (main +), by what the set stands for.

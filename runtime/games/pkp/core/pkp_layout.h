@@ -363,11 +363,34 @@ constexpr uint32_t kContentsEntryLoaded = 2;
 // clear, kContentsPlayerHold(GM) bit 0 clear. Closed, the notifier returns 0 and queues nothing (the notice is lost).
 constexpr uint64_t kStateStoryOn = 0x8c;
 constexpr uint64_t kContentsHold = 0x538750, kContentsPlayerHold = 0xb530c;
+// ---- the pool of every loaded content's records, and the content files (RE-Q17-Q22.md Q17; self-checked by pkp_coop_reconcile.cpp) ----
+// SC + kContentsPoolCount u32 the pool's records (< kContentsPoolMax), record i at SC + kContentsPool + i * kContentsPoolRecSize; the pool
+// is never compacted, a spent record stays in it. A record: u32 +0 its entry index, +4 its id, +0x10 its mode, u64 +0x40 its action
+// list (in the content file), +0x48 its progress (the save's record: u8 +0xc the state, 2 = a mode-0 record that ran its last action).
+// Each active entry holds its records: u32 entry + kContentsEntryRecCount their count, u64 pointers from entry + kContentsEntryRecs.
+// A content's file: SC + kContentsFiles + content * 8 -> a descriptor (u8 +kContentsFileLoaded set), u64 +kContentsFilePtr the file:
+// u32 [0] the record count, [1 + i] the byte offset of header i; a header's words: [0] id, [3] mode, [9] the action list's offset,
+// [10] its action count (actions.md section 0).
+constexpr uint64_t kContentsPoolCount = 0x6cb30, kContentsPool = 0x6cb38, kContentsPoolRecSize = 0x50;
+constexpr uint32_t kContentsPoolMax = 600;
+constexpr uint64_t kContentsRecActions = 0x40, kContentsRecProgress = 0x48, kContentsProgId = 8, kContentsProgState = 0xc;
+constexpr uint8_t kContentsProgSpent = 2;
+constexpr uint64_t kContentsEntryRecCount = 0x12e8, kContentsEntryRecs = 0x12f0;
+constexpr uint64_t kContentsFiles = 0x6a5a8, kContentsFileLoaded = 0x28, kContentsFilePtr = 0x30;
+constexpr uint32_t kContentsFileMax = (kContentsPoolCount - kContentsFiles) / 8;   // the table ends at the pool's count
+// The notices a record waits on again: "scene ended" 0x1356b8(SC, scene) on kContentsEndedList, "building completed" kBuildDoneNotice
+// on kBuildListDone; the first live creature of a data id 0x28cc60(player manager, id); a walk to a block point 0x11a544.
+constexpr uint64_t kSceneEndedNotice = 0x1356b8, kFirstResidentOf = 0x28cc60, kWalkToPoint = 0x11a544;
+constexpr uint32_t kCondRecordRan = 0x1, kCondBuildDone = 0x5eb, kCondCharInBox = 0xd52;
+constexpr uint32_t kActPlayScene = 0x7d0, kActWalk = 0xdc3;
 // ---- a content's "play scene" command 2000 (pkp_coop_contents.cpp, pkp_coop_scenes_route.cpp) ----
 // kPlayScene(cmd) queues the scene, u16 at cmd + kPlaySceneCmdScene (valid 1..kPlaySceneMax), with 0x2e6ce0. Its only caller is
 // the content interpreter's case 0x12fa1c, so a call that returns to kPlaySceneFromRecord is a record's run.
 constexpr uint64_t kPlayScene = 0x12b544, kPlaySceneCmdScene = 4, kPlaySceneFromRecord = 0x12fa20;
-constexpr uint32_t kPlaySceneMax = 2999;
+constexpr uint32_t kPlaySceneMax = 2999;   // scene ids 1..2999 (0x3ad540's bound 0xbb7 too)
+// ---- id bounds, one definition each (census A-251; pkp_coop_schema.h checks the ones the generated field table counts) ----
+constexpr uint32_t kCreatureMax = 0x3ff;   // creature data ids 1..0x3ff
+constexpr uint32_t kDexMax = 999, kHabitatMax = 500, kTipMax = 0x1f3;   // dex no. 1..999, habitat 1..500, tip / tutorial id 1..0x1f3
 // ---- the session's doors and the start (pkp_coop_doors.cpp, pkp_coop_title.cpp) ----
 // The PC's Link Play screen: u32 +kLinkMenuState its state; kLinkMenuEnter(screen, state) enters one (it calls the entry 0xf282a8).
 constexpr uint64_t kLinkMenuEnter = 0xf266d0, kLinkMenuState = 0xa4;

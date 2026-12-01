@@ -41,6 +41,10 @@
 - Fixed a co-op player's quests staying out of step with the host's for good (ahead of the host, or behind a step the host later took back): after about a minute and a half the host's story is taken
 - Fixed a co-op player who opened Save and Quit but did not leave (or a host whose Save and Quit did not go through) being taken as having left on purpose when they lost their connection later: the group now waits for them again
 - Fixed the co-op black "Joining your group" or "Leaving the group" screen staying up for good when a join or leave ended in an unexpected way: it now lifts by itself after a minute and a half
+- Fixed co-op story steps that older saves lost (a scene that never played, a walk that never arrived, an event that already happened) being repaired only for a few known cases: the host now finds any such step in the game's own records at each area entry and plays it again
+- Fixed a co-op player's container close that the host refused wiping the player's bag back to the host's copy: the items stay
+- Fixed co-op area gates that a story step refuses ("more to do here first") being followed only for the scenes known so far: any scene such a step plays now lets the group decide about the gate
+- Fixed the last story scene of a co-op world (scene 2999) never being shared between players
 - Fixed a new co-op world holding the host forever when a group member never joined: the wait now shows the time left, ends after two minutes, and Plus stops it at once
 - Fixed objects in co-op (such as the lighthouse) staying "Someone else is using this right now" after a player who was using them dropped out and was not waited for any more
 - Fixed a co-op player sometimes getting none of the group's shop purchases for a whole session when the host's first answer was lost: they now ask again

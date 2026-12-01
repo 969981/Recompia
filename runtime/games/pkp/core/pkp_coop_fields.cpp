@@ -27,6 +27,7 @@
 // this process is in its trip window or before the authority answered the pull of its last area entry (entry::synced()); an area
 // entry starts the rows' counts over.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_schema.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -47,21 +48,9 @@ constexpr size_t kBudget = size_t{256} << 10;   // bytes hashed a frame on the a
 constexpr double kRoundEvery = 60.0;            // seconds from one round's start to the next
 constexpr double kMinAge = kRoundEvery / 2;     // a row differs this long, over two rounds, before its line
 
-struct Row {
-    const char* name;
-    uint32_t tag;       // the field table's hash of the field's directory name
-    uint64_t own;       // R + : the first element
-    uint32_t size, count, stride;
-    uint64_t mirror;    // R + : the visitor's copy's first element (0: none)
-    uint32_t mask;      // 0: every bit; else byte j keeps (mask >> 8 * (j & 3)) & 0xff
-    uint8_t domain;     // the digest domain that covers it (0: none)
-};
-constexpr Row kRows[] = {
-#define PKP_FIELD(name, tag, own, size, count, stride, mirror, mask, domain) {name, tag, own, size, count, stride, mirror, mask, domain},
-#include "core/pkp_coop_schema.inc"
-#undef PKP_FIELD
-};
-constexpr size_t kRowCount = sizeof kRows / sizeof kRows[0];
+using schema::Row;
+constexpr const auto& kRows = schema::kRows;   // pkp_coop_schema.h: the generated table, shared with the checks of the hand tables
+constexpr size_t kRowCount = schema::kRowCount;
 constexpr uint64_t span(const Row& w) { return uint64_t{w.count - 1} * w.stride + w.size; }
 constexpr uint64_t hashed(const Row& w) { return uint64_t{w.count} * w.size; }
 constexpr bool rows_ok() {

@@ -101,6 +101,8 @@ enum class Site : uintptr_t {
                       // goes on (every caller is past its fade) with a line naming its source (pkp_coop_travel.cpp)
     MoveSource,       // the tail calls of event callbacks 0x52 / 0x53 into the area move by index: they name its source
     GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's vote, before anything fades
+    GateTaken,        // a content record took the gate's press (w0 bit 0 clear after its notice 0x7659c8, in 0x7b0690): the scene
+                      // it plays is the gate's refusal or hint, so the group is asked about the gate (pkp_coop_travel.cpp)
     GatePress,        // a door's interact 0x7b0420: an area gate's press is remembered, so a content's refusal scene for it is followed
                       // by the group's vote (pkp_coop_travel.cpp)
     PollStart,        // a poll's start 0x539408 (StartPoll's opener): in a group the area poll (kind 1) opens no game poll, its script
@@ -335,6 +337,7 @@ constexpr CoopSite kSites[] = {
     {{0x49bb54, 0x17f087b3u, false}, Site::MoveSource},     // b 0xbda20 (event callback 0x53's tail call)
     {{0x7b0d80, kPacibsp, true}, Site::GateEntry},
     {{0x7b0420, kPacibsp, true}, Site::GatePress},           // the journal's entry site too
+    {{0x7b06fc, 0x36000220u, false}, Site::GateTaken},       // tbz w0, #0 after bl 0x7659c8 in 0x7b0690 (w0 = the press notice's answer)
     {{0x539408, kPacibsp, true}, Site::PollStart},
     {{0x5820bc, kPacibsp, true}, Site::PollEnd},
     {{0x46a788, 0xf00187c8u, true}, Site::PollRefused},     // adrp x8, ... (a leaf, no pacibsp)
@@ -356,6 +359,7 @@ constexpr CoopSite kSites[] = {
     {{0x22a298, 0xb40002c0u, false}, Site::RefusalReset},     // kind 0x1a
     {{0x2267fc, 0xb4000660u, false}, Site::RefusalReset},     // kind 0x1d
     {{0x226868, 0xb4000300u, false}, Site::RefusalReset},     // kind 0x1f
+    {{0x22a118, 0xb4000660u, false}, Site::RefusalReset},     // kind 0x19 (RE-Q14-Q16-Q23.md Q16)
     {{0xfeee78, kPacibsp, true}, Site::BagScreen},
     {{0x223760, kPacibsp, true}, Site::StandTrade},
     {{0xe889f8, kPacibsp, true}, Site::ShopGrant},
@@ -579,6 +583,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::MoveSource: return coop::travel::on_move_source(c, addr - st().base);
         case Site::GateEntry: return coop::travel::on_gate_entry(c);
         case Site::GatePress: return coop::travel::on_gate_press(c);
+        case Site::GateTaken: return coop::travel::on_gate_taken(c);
         case Site::PollStart: return coop::travel::on_poll_start(c);
         case Site::PollEnd: coop::polls::on_poll_end(c); return 0;
         case Site::PollRefused: coop::polls::on_solo_result(c); return 0;
@@ -776,6 +781,11 @@ void frame(bool in_game, double, play::GameFrame*) {
     }
     s.armed.store(true, std::memory_order_release);
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
+    uint64_t refusal[kSiteCount];
+    size_t refusals = 0;
+    for (size_t i = 0; i < kSiteCount; ++i)
+        if (kSites[i].kind == Site::RefusalReset || kSites[i].kind == Site::RefusalResetWait) refusal[refusals++] = kSites[i].at.site;
+    coop::bag::verify_refusal_sites(refusal, refusals);
     coop::stage::verify_sites();
     coop::answers::verify_sites();
 }
