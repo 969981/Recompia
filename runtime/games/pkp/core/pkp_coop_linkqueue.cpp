@@ -80,6 +80,7 @@ constexpr uint32_t kSeqLogMax = 32;     // resync lines per session, then counte
 constexpr uint64_t kSendRequest = 0x214974;  // (q, rec): the generic request send
 constexpr uint64_t kFreeCounted = 0x1ad7290;  // (object): a counted object whose count reached 0
 constexpr size_t kRecordSize = 0x3c0, kEntriesSize = 4 * 0x50;
+constexpr size_t kEntrySize = 0x50, kEntryActor = 0xe;   // a talk-end entry and its u16 actor id
 constexpr uint64_t kRecordCounted = 0x3b0, kRecordType = 0x3b8, kCount = 0x20;
 constexpr uint64_t kRecordCell = 0x258, kRecordKind = 0x2be;   // release records: packed cell u32 (x 12, y 8, z 12 bits), kind u16
 constexpr uint16_t kTalkEndItems = 0xb;
@@ -441,6 +442,19 @@ bool unanswered() {
 
 bool kept() {
     return !st().held.empty();
+}
+
+bool kept_talk_end(uint16_t actor) {
+    if (!actor) return false;
+    for (const Held& h : st().held) {
+        if (h.kind != Kind::TalkEnd) continue;
+        for (size_t e = 0; e < 4; ++e) {   // the up to four 0x50-byte entries, the u16 actor id at +0xe (0x2159c0's send)
+            uint16_t id;
+            std::memcpy(&id, h.entries.data() + e * kEntrySize + kEntryActor, sizeof id);
+            if (id == actor) return true;
+        }
+    }
+    return false;
 }
 
 void reset() {

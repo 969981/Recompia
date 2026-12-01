@@ -19,6 +19,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "nxrt/log.h"
+
 namespace nxrt::games::pkp::coop::scenes {
 
 namespace {
@@ -27,7 +29,12 @@ constexpr uint64_t kRunners = 0x35650f8, kRunnerSize = 0x2010;
 constexpr uint64_t kRunNow = 8, kRunEvent = 0x10, kRunActors = 0x1a88, kRunActorCount = 0x1a90;
 constexpr uint32_t kSlots = 2;
 constexpr uint32_t kFirstHeld = 1, kLastHeld = 5;   // wait .. callback; 0 is the start, 6.. end it
+constexpr const char* kTag = "pkp";
 constexpr size_t kMaxKeys = 16;
+// A member: a character its event let go stays in the set kLingerFrames more frames, and while a talk-end record of it is kept back in
+// the Link Play queue (pkp_coop_linkqueue.cpp): the event's record is built at the chain's end (0x480b60, after state 5), and the host
+// frees the owner byte kClearAfter after the set drops it, so a record still to come was dropped whole by the host's owner test.
+constexpr int kLingerFrames = 10;
 constexpr refuse::Reason kCut{"scenes.holds_cut", journal::Area::Event, 30.0};
 
 struct Held {
@@ -39,6 +46,7 @@ struct Held {
 struct State {
     uint64_t sign = 0;                                       // the runners' (event, busy) last looked at
     std::vector<Held> mine;                                  // the characters last sent
+    std::vector<std::pair<Held, int>> ending;                // a member: let go by its event, kept in the set a while (kLingerFrames)
     std::unordered_map<uint8_t, std::vector<Held>> others;   // node -> the characters its scenes hold
 };
 State& st() {
@@ -64,6 +72,7 @@ void tick(::Ctx* c) {
     if (!c || !link::in_session()) {
         s.sign = 0;
         s.mine.clear();
+        s.ending.clear();
         return;
     }
     const uint64_t got = base() + kRunners;
@@ -76,7 +85,7 @@ void tick(::Ctx* c) {
         const bool busy = now >= kFirstHeld && now <= kLastHeld;
         sign = sign << 32 | (busy ? 0x10000u | guest::rd<uint16_t>(run + kRunEvent) : 0);
     }
-    if (sign == s.sign) return;
+    if (sign == s.sign && s.ending.empty()) return;
     s.sign = sign;
     std::vector<Held> keys;
     for (uint32_t slot = 0; slot < kSlots; ++slot) {
@@ -100,6 +109,24 @@ void tick(::Ctx* c) {
                 break;
             }
             keys.push_back(Held{key, actor});
+        }
+    }
+    if (!link::is_authority()) {
+        for (const Held& h : s.mine)
+            if (!has(keys, h.key) && std::none_of(s.ending.begin(), s.ending.end(), [&](const auto& e) { return e.first.key == h.key; }))
+                s.ending.emplace_back(h, 0);
+        for (size_t i = 0; i < s.ending.size();) {
+            auto& [h, frames] = s.ending[i];
+            const bool kept = linkqueue::kept_talk_end(h.actor);
+            if (has(keys, h.key) || (++frames >= kLingerFrames && !kept)) {
+                if (!has(keys, h.key))
+                    NXLOG_I(kTag, "Co-op scenes: character 0x%08x (actor 0x%04x) let go %d frames after its event%s", h.key, h.actor, frames,
+                            frames > kLingerFrames ? " (its talk-end record was kept back until now)" : "");
+                s.ending.erase(s.ending.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+            if (keys.size() < kMaxKeys) keys.push_back(h);
+            ++i;
         }
     }
     if (keys == s.mine) return;
@@ -135,6 +162,7 @@ void on_member(int node, bool joined, bool self) {
         s.others.clear();
         s.sign = 0;
         s.mine.clear();
+        s.ending.clear();
         return;
     }
     if (!joined) s.others.erase(static_cast<uint8_t>(node));

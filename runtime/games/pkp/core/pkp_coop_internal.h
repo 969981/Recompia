@@ -643,6 +643,8 @@ void reset();
 bool unanswered();
 // A member: a record is kept here, not sent yet (a release, a talk-end); its request is still to come.
 bool kept();
+// A member: a talk-end record with an entry of this actor id is kept here, not sent yet.
+bool kept_talk_end(uint16_t actor);
 // ---- a gimmick's release record (pkp_coop_linkqueue.cpp) ----
 // The hook sites (pkp_coop.cpp): midhooks at the `tbz w0` after a close's `bl 0x313418` (site: its main offset), turned true on a
 // member in a session; entry 0x214974, the generic request send, whose release records (by return address) are kept when the queue
