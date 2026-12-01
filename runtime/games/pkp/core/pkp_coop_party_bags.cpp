@@ -43,6 +43,7 @@ struct State {
     std::vector<Bag> bags;   // the authority: every present player's, its own too; a member: the other players'
     uint32_t present = 0;    // the authority: a bit per member node in the session
     bool dirty = false;      // the authority: the table changed since the last send
+    bool owed = false;       // the authority: a member's pull asked for the table and it has not gone out yet
     double sent_at = -1e9;
     bool logged = false;     // a member: the first table of the session was logged
 };
@@ -83,6 +84,7 @@ void send(State& s) {
     }
     link::to_members(wire::Type::PartyBags, w.take());
     s.dirty = false;
+    s.owed = false;
     s.sent_at = qpc::seconds();
 }
 
@@ -185,10 +187,13 @@ void bags_tick() {
 
 // A member's pull (parts::full_send) heals a lost PartyBags (census B-W19): the table goes again at the next look, within kSendEvery.
 void bags_send_whole() {
-    if (link::is_authority()) st().dirty = true;
+    if (!link::is_authority()) return;
+    st().dirty = true;
+    st().owed = true;
 }
 
-bool bags_whole_due() { return st().dirty && link::is_authority() && link::member_count(); }
+// Only the pull's own send is owed: an ordinary bag change (dirty alone) never holds a member's EntryDone.
+bool bags_whole_due() { return st().owed && link::is_authority() && link::member_count(); }
 
 void bags_reset() { st() = State{}; }
 

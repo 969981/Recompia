@@ -4,6 +4,7 @@
 //   pkp_coop_session.cpp  the session: opened (host role) or searched and joined (visit role) by call once the player is in the world;
 //                         a joining member is then put next to the host
 //   pkp_coop_link.cpp     the co-op channel: opened with the session, drained once a frame; every rule change goes through the authority
+//   pkp_coop_parts.cpp    the registry of parts (pkp_coop_parts.h): each part's session clear, member hook, whole send and tick
 //   pkp_coop_wire.h       the messages: type ids and payload layouts
 //   pkp_coop_story.cpp    the shared story: full permissions on every process, quest states shared
 //   pkp_coop_story_steps.cpp a member's quest steps: the authority's shared states taken, with the effects a member needs
@@ -567,6 +568,7 @@ int on_pane_notice(::Ctx* c);
 void on_press(::Ctx* c);
 // Ends a PC menu lock the game's own way cannot end here (once a frame).
 void tick(::Ctx* c, bool in_game);
+void on_session_change();   // this process joined or left: the lock times and a waiting press are forgotten
 void reset();
 }  // namespace pclock
 

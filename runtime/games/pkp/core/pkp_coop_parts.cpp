@@ -142,8 +142,7 @@ constexpr Part kParts[] = {
     {.name = "shoprows", .clears = Clears::Hook, .session = &session_of<&shoprows::on_session_change>,
      .send_whole = &whole_of<&shoprows::send_whole>, .whole_due = &shoprows::whole_due, .tick = &tick_of<&shoprows::tick>,
      .trip = Trip::Waits},
-    // the press it waits on is dropped out of a session; the lock times follow the lock bits
-    {.name = "pclock", .clears = Clears::Tick, .tick = &tick_of<&pclock::tick>, .trip = Trip::Runs},
+    {.name = "pclock", .clears = Clears::Hook, .session = &session_of<&pclock::on_session_change>, .tick = &tick_of<&pclock::tick>, .trip = Trip::Runs},
     {.name = "money", .clears = Clears::Hook, .session = &session_of<&money::on_session_change>,
      .send_whole = &whole_of<&money::send_whole>, .whole_due = &money::whole_due, .tick = &tick_of<&money::tick>,
      .trip = Trip::Waits},
@@ -204,7 +203,7 @@ constexpr Part kParts[] = {
     {.name = "answers", .clears = Clears::Unread, .tick = &tick_of<&answers::tick>, .trip = Trip::Runs},
     {.name = "party", .clears = Clears::Unread, .tick = &tick_of<&party::tick>, .trip = Trip::Runs},
     // the bags' sums (pkp_coop_party_bags.cpp): its tick forgets the table out of a session
-    {.name = "party bags", .clears = Clears::Tick,
+    {.name = "partybags", .clears = Clears::Tick,
      .member = [](const Member& e) { if (!e.self) party::on_member_change(e.node, e.joined); },
      .send_whole = &whole_of<&party::bags_send_whole>, .whole_due = &party::bags_whole_due, .tick = &tick_of<&party::bags_tick>,
      .trip = Trip::Runs},
