@@ -33,6 +33,7 @@ constexpr unsigned kAskSlotShift = 1;       // StoryFollow's flag byte: bit 0 th
 constexpr refuse::Reason kAskInvalid{"follow.ask_invalid", journal::Area::Quest, 10.0};
 constexpr refuse::Reason kAskUnanswered{"follow.ask_unanswered", journal::Area::Quest, 10.0};
 constexpr refuse::Reason kDismissNotLeader{"follow.dismiss_not_leader", journal::Area::Quest, 30.0};
+constexpr refuse::Reason kDismissHeld{"follow.dismiss_held", journal::Area::Quest, 10.0};   // a member's, here: its own line was shown there
 // The leader's own Part Ways or talk, of an escort whose story step is still on: the player's line, so the refusal is not silent.
 constexpr refuse::Reason kStoryHolds{"follow.story_holds", journal::Area::Quest, 10.0, refuse::Tell::Player, strings::Str::CoopEscortStory};
 
@@ -192,7 +193,7 @@ void on_release_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     }
     int state = -1;
     if (owner::live(e->owner, &state) == lease::Live::Yes) {
-        refuse::say(kStoryHolds, origin, "character %u: node %u's leader's dismiss refused: its story step is on (owner %s)", data,
+        refuse::say(kDismissHeld, origin, "character %u: node %u's leader's dismiss refused: its story step is on (owner %s)", data,
                     origin, owner::text(e->owner).c_str());
         return;
     }
