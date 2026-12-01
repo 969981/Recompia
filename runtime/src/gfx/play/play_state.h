@@ -83,7 +83,7 @@ struct G {
     Settings pending;
     bool have_pending = false;
     bool dirty = false;                  // settings changed in the game (Alt+Enter): written at stop
-    std::string path;
+    SettingsFiles files;                 // controls.ini, and the player's own file when there is one (play_config_io.cpp)
     bool loaded = false, started = false, load_ok = true;
 
     FrameLimiter limiter;
