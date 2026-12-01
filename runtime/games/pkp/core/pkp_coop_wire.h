@@ -6,7 +6,8 @@
 // Then, by type (offsets from the start of the payload; a payload shorter than its layout is dropped):
 //   StoryStates +2 u16 count n, then n times: u16 quest id (1..1000), u8 that quest's state on the origin (2..4)
 
-//   TalkAsk     +2 u32 character key                         (a member asks the authority for the talk lock)
+//   TalkAsk     +2 u32 character key, +6 u16 its actor id, +8 u8 the asker's Link Play index   (a member asks the authority for
+//               the talk lock; the grant names the asker in the game's owner byte of that actor)
 //   TalkDone    +2 u32 character key                         (the holder gives the lock back)
 //   TalkHolder  +2 u32 character key, +6 u8 holder node (kNobody: free)   (the authority tells every member who holds it)
 //               the key is one character, not its species: (data id << 16) | idx of a resident (pkp_coop_talk.cpp)
@@ -111,8 +112,8 @@
 //   DropRevoke  nothing more                                 (the authority's Save and Quit filed with DropClosing never started its
 //               trip: its close is off, a later end of the session is a drop again)
 //   ---- the characters another member's scenes hold (pkp_coop_scenes.cpp) ----
-//   SceneHolds  +2 u8 count n (<= 16), then n times u32 a character's talk-lock key   (every process, shared: the characters its
-//               running events hold, at each change; n = 0: none)
+//   SceneHolds  +2 u8 the sender's Link Play index, +3 u8 count n (<= 16), then n times {u32 a character's talk-lock key, u16 its
+//               actor id}   (every process, shared: the characters its running events hold, at each change; n = 0: none)
 //   ---- the shared shop stock (pkp_coop_stock.cpp) ----
 //   StockState  +2 u16 first shop entry (1), +4 u16 count n (0x7ff), then n times: u8 the record's flags (+1), u8 stock left (+2)
 //               (the authority's own shop records; when they change, and to a member that asks)

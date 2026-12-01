@@ -9,6 +9,7 @@
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_parts.h"
@@ -48,8 +49,6 @@ enum class Site : uintptr_t {
                       // "no talk after all" path (the function then returns 0), where the lock is given back
     TalkEnd,          // the end of a talk's event chain: the lock of that talk slot is given back; a gate a content refused is asked
                       // of the group once its refusal scene's chain ended (pkp_coop_travel.cpp)
-    TalkKind,         // the talk handler's "is this the host" test: a member answers yes, so it gets the character's own talk (quest
-                      // talks too) and not the visitor's stub
     QuestState,       // a story quest's state is set: every write comes from the quest pump's own steps, which every process runs on
                       // the flag alone, so nothing is sent; a write from anywhere else is logged once. On the authority each write is
                       // a quest step for the intents (pkp_coop_intents.cpp): a notice no record took is posted again
@@ -258,9 +257,11 @@ enum class Site : uintptr_t {
     ContentsArm,      // the stage start's contents arm: not on a member
     QuestPump,        // the quest pump: not on a member (its quests move by the authority's states)
     QuestFlagSteps,   // the flagged quests' start / complete walk (the pump's and the stage start's): not on a member
-    // ---- a content's scene refused by a character another player holds (pkp_coop_contents.cpp) ----
-    SceneTake,        // the event setup's "every character is ready" test: a remembered scene refused long enough starts anyway
-    SceneStart,       // the event start's IsMine of one character: the same scene takes a character another player holds
+    // ---- the event setup's characters (pkp_coop_charown.cpp, then pkp_coop_contents.cpp) ----
+    SceneTake,        // the event setup's "every character is ready" test: a member's is answered from the talk and scene claims; a
+                      // remembered scene refused long enough starts anyway
+    ApplyOwner,       // the host's apply of a member's talk-end entry: its owner test passed (applied) or failed (dropped whole)
+    ApplyNoTest,      // the same apply: an entry with flag bit 25, applied with no owner test
     // ---- co-op stage mode (pkp_coop_stage.cpp) ----
     StageAnswer,      // a Cloud Island test's call listed in pkp_coop_stage_table.inc: while the family's mode is on, it answers Cloud
                       // Island, so every process uses that set of records
@@ -287,7 +288,6 @@ constexpr CoopSite kSites[] = {
     {{0x3180e0, kPacibsp, true}, Site::TalkStart},
     {{0x3181cc, 0x2a1f03e0u, false}, Site::TalkNone},        // mov w0, wzr (after the talk event call 0x4bf7c0)
     {{0x47bd00, kPacibsp, true}, Site::TalkEnd},
-    {{0x4c06d8, 0x2a000328u, false}, Site::TalkKind},        // orr w8, w25, w0 (w0 = IsHost's answer)
     {{0x5d865c, 0x51000428u, true}, Site::QuestState},       // sub w8, w1, #1
     {{0x5d8774, 0x51000428u, true}, Site::QuestFlag},        // sub w8, w1, #1
     {{0x11b214, 0x39400008u, true}, Site::QuestEffect},      // ldrb w8, [x0]
@@ -476,7 +476,8 @@ constexpr CoopSite kSites[] = {
     {{0x11b600, kPacibsp, true}, Site::QuestPump},           // x0 = the quest lists
     {{0x119f60, 0xb9400008u, true}, Site::QuestFlagSteps},   // ldr w8, [x0] (x0 = the quest lists; calls: 0xb2b78, 0x11b628)
     {{0x4774e8, 0x3600013cu, false}, Site::SceneTake},       // tbz w28, #0, 0x47750c (w28 = all characters ready, x19 = the runner)
-    {{0x47bfe4, 0x0a000318u, false}, Site::SceneStart},      // and w24, w24, w0 (w0 = IsMine, x20 = &actor id, x19 = the runner)
+    {{0x21b970, 0x3607fac0u, false}, Site::ApplyOwner},      // tbz w0, #0, 0x21b8c8 (w0 = 0x2cb7ec's answer, sp+0x240 &actor id)
+    {{0x21b97c, 0x36d000e8u, false}, Site::ApplyNoTest},     // tbz w8, #26, 0x21b998 (w8 = the entry's flag word)
     // ---- co-op stage mode (pkp_coop_stage.cpp): one midhook per row (after its `bl 0x77ecb0`), the save and area-load points ----
 #define PKP_STAGE_ROW(ret, word, family, what) {{ret, word, false}, Site::StageAnswer},
 #define PKP_STAGE_RESET(ret, word, family, reg, what) {{ret, word, false}, Site::StageAnswer},
@@ -533,7 +534,6 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkEnd:
             coop::travel::on_chain_end(c);
             return coop::talk::on_talk_end(c);
-        case Site::TalkKind: return coop::talk::on_talk_kind(c);
         case Site::NameEntry: return coop::catchup::on_name_entry(c);
         case Site::ScriptItems: return coop::catchup::on_script_items(c);
         case Site::StoryFlag: return coop::storyflags::on_flag_action(c);
@@ -637,8 +637,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkRecArmed: return coop::talkrec::on_armed(c);
         case Site::TalkSwapParent: return coop::talk::on_swap_parent(c);
         case Site::ContentsNotice: return coop::feed::on_notice(c);
-        case Site::SceneTake: return coop::contents::on_scene_take(c);
-        case Site::SceneStart: return coop::contents::on_scene_start(c);
+        case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
+        case Site::ApplyOwner: return coop::charown::on_apply_test(c);
+        case Site::ApplyNoTest: return coop::charown::on_apply_bypass(c);
         // co-op stage mode (pkp_coop_stage.cpp)
         case Site::StageAnswer: return coop::stage::on_answer(c, addr - st().base);
         case Site::StagePresave:
@@ -807,6 +808,7 @@ void remove() {   // the registry has removed the hooks
     coop::linkqueue::reset();
     coop::placement::reset();
     coop::scenes::reset();
+    coop::charown::reset();
     coop::contents::reset();
     coop::friendship::reset();
     coop::feed::reset();

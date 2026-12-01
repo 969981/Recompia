@@ -17,9 +17,9 @@
 //   start (its starts or kGiveUp spent, not a stage change) is given up: its row does not ask for it again until the row's
 //   condition stops holding (the box left, the quest's area left, the quest moved on). Any other ask let go of (Retry, Routed, or
 //   a Polled one that never made a counted start) is only logged.
-//   A queued scene's start can abort too: the runner's setup 0x476100 and its start state 0x47bf80 end the event (+0xc = 6) when one
-//   of its characters is held by another player (Link Play's event ownership: a teammate's talk with the professor, or a teammate's
-//   own scene with him). Its record is gone all the same, so a scene seen running only at its start is not done. The hold is fair
+//   A queued scene's start can abort too: the runner's setup 0x476100 ends the event (+0xc = 6) when one of its characters is held
+//   by another player (Link Play's event ownership, which a member's setup answers from our claims, pkp_coop_charown.h: a teammate's
+//   talk with the professor, or a teammate's own scene with him). Its record is gone all the same, so a scene seen running only at its start is not done. The hold is fair
 //   only while the holder is busy with that character: a talk (the talk lock's table, pkp_coop_talk.cpp) or a running event of its
 //   own (SceneHolds, pkp_coop_scenes.cpp). So at each retry's start, for the characters it does not hold:
 //     none busy elsewhere, never seen busy   from the kQuickTries-th retry (~9 s) its start takes them ("not busy");
@@ -27,9 +27,8 @@
 //     asked for again kForceAfter seconds    it takes them whatever the holder does ("last resort").
 //   Taken as the authority takes a free one:
 //   0x4774e8 (midhook, in 0x476100)   `tbz w28, #0`: w28 = every character of the event is ready, x19 = the runner. Taken only when
-//                                     every actor is in the world, none it does not hold is a player and requests are under 4
-//   0x47bfe4 (midhook, in 0x47bf80)   `and w24, w24, w0`: w0 = the IsMine answer (vt+0x478) of the character whose u16 id is at x20
-//                                     (0 when it is not in the world), x19 = the runner. Only a character in the world is taken.
+//                                     every actor is in the world, none it does not hold is a player and requests are under 4. On
+//                                     a member the claims' answer (pkp_coop_charown.cpp) comes first; this take is the last word.
 //   Saves where it was lost already: a quest at 3 whose scene was lost is given it again when the record's own condition from its
 //   content's data holds (kLost: any session player where the record asked, the press it waited for, or the scene before it
 //   played), in the quest's own area. Run on the authority only, like a quest step. A box or after row is asked with Polled, and
@@ -294,7 +293,7 @@ Held characters(::Ctx* c, uint64_t runner, uint64_t* held, const char** why = nu
             return Held::Other;
         }
         const uint32_t key = talk::character_key(c, id);
-        if (!busy && (talk::held_elsewhere(key) || scenes::held_elsewhere(key))) {
+        if (!busy && (talk::holder_elsewhere(key) >= 0 || scenes::holder_elsewhere(key) >= 0)) {
             busy = true;
             *held = id;
         }
@@ -666,22 +665,6 @@ int on_scene_take(::Ctx* c) {
     Pending* p = retried(c->x[19]);
     if (!p || !take_now(c, *p, c->x[19])) return 0;
     c->x[28] |= 1;
-    return 0;
-}
-
-int on_scene_start(::Ctx* c) {
-    if (c->x[0] & 1) return 0;    // this character is ours (or the game's own answer)
-    Pending* p = retried(c->x[19]);
-    const uint64_t id = c->x[20];
-    if (!p || !guest::ok(id, 2)) return 0;
-    const uint32_t kind = guest::rd<uint16_t>(id) >> 12;
-    if (kind < 2 || kind > 4) return 0;   // a player is never taken
-    if (!actor_of(c, id)) {   // not in the world: the game's abort
-        log_abort(c, *p, id, "the character is not in this world (its IsMine answer is 0)");
-        return 0;
-    }
-    if (!take_now(c, *p, c->x[19])) return 0;
-    c->x[0] = 1;
     return 0;
 }
 

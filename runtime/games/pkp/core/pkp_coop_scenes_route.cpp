@@ -14,7 +14,7 @@
 // unplayed scene of such a record:
 //   - a scene of kRouted goes to that member (SceneRoute) and the command does not run here. The member asks for it with the
 //     contents scenes' retry (contents::ask_scene: the retry at a safe moment and the character take of a refused scene), so it
-//     plays on the member's own runner (0x2e6ce0 -> 0x45d5a0; the setup 0x476100 asks the authority for the characters). Its end
+//     plays on the member's own runner (0x2e6ce0 -> 0x45d5a0; the setup 0x476100 takes the characters on the claims' answer, pkp_coop_charown.h). Its end
 //     reaches the authority as the member's kind-2 intent (pkp_coop_feed.cpp) and its played bit with the event history.
 //   - any other scene stays here, with the contents scenes' retry, and the member gets a line in its message log (SceneElsewhere).
 // The limit (Q6): on the member the scene's script runs as a visitor, and a command whose visitor branch leaves out a host-only
