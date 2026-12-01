@@ -31,7 +31,10 @@ namespace {
 constexpr const char* kTag = "pkp";
 constexpr double kRecordTtl = 6.0;    // a member's claim: three of its 2 s beats (the channel's own receive timeout)
 constexpr double kCauseWait = 5.0;    // a record a member caused through the ledger or a party check waits this long for its ask
-constexpr double kRepeatGap = 5.0;    // a mode-1 record another node ran this recently is refused (one run per trigger)
+constexpr double kRepeatGap = 5.0;    // a mode-1 record another node ran this recently is refused (one run per trigger), when a poller
+                                      // queued it: a poller's copy of one trigger fires on every process. A notice is a player's own
+                                      // new trigger (its press, its event's end) and is never a repeat; before, one posted within 5 s
+                                      // of another player's run of the record was swallowed (spent, or refused Ran)
 constexpr size_t kRanMax = 4096;      // keys that ran this session (then the oldest half is forgotten)
 
 constexpr refuse::Reason kEndUnheld{"claims.end_unheld", journal::Area::Event, 10.0};
@@ -96,14 +99,14 @@ void note_ran(uint64_t key, int node, bool one) {
 }
 
 // A key that ran on another node than `asker` and may not run again now: *node the one that ran it.
-bool ran_elsewhere(uint64_t key, int asker, bool one, int* node, double* ago) {
+bool ran_elsewhere(uint64_t key, int asker, bool one, Source src, int* node, double* ago) {
     const State& s = st();
     const auto it = s.ran.find(key);
     if (it == s.ran.end()) return false;
     *node = it->second.node;
     *ago = qpc::seconds() - it->second.at;
     if (!one) return true;   // mode 0: it runs once
-    return it->second.node != asker && *ago < kRepeatGap;
+    return src == Source::Poll && it->second.node != asker && *ago < kRepeatGap;
 }
 
 void park(uint64_t key, uint64_t rec, uint64_t slot, int node, double until, Todo todo, const std::string& why) {
@@ -180,7 +183,7 @@ int authority_queued(::Ctx* c, uint64_t, uint64_t slot, uint64_t rec, uint64_t k
         c->x[0] = 1;
         return 1;
     }
-    if (ran_elsewhere(key, link::self(), mode1(rec), &node, &ago) && node != link::self()) {
+    if (ran_elsewhere(key, link::self(), mode1(rec), src, &node, &ago) && node != link::self()) {
         park(key, rec, slot, node, 0, Todo::Spend, journal::fmt("ran on n%d %.1f s ago", node, ago));
         c->x[0] = 1;
         return 1;
@@ -334,7 +337,7 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         NXLOG_I(kTag, "Co-op claims: record %s: n%d's ask (%s) refused: it runs here", n.c_str(), from, how);
         return;
     }
-    if (ran_elsewhere(key, from, one, &node, &ago)) {
+    if (ran_elsewhere(key, from, one, src, &node, &ago)) {
         send_verdict(from, key, Verdict::Ran, node);
         NXLOG_I(kTag, "Co-op claims: record %s: n%d's ask (%s) refused: it ran on n%d %.1f s ago (mode %u)", n.c_str(), from, how, node,
                 ago, one ? 1 : 0);
