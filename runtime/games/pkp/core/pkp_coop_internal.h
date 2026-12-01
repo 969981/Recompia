@@ -691,11 +691,11 @@ void reset();
 
 namespace scenes {
 // Shares the talk-lock keys of the characters this process's running events hold (SceneHolds, on a change; once a frame) and keeps
-// the other members' sets: held_elsewhere(key) is true while another member's scene holds that character.
+// the other members' sets: holder_elsewhere(key) is the node whose scene holds that character, -1 for none.
 void tick(::Ctx* c);
 void on_holds_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_member(int node, bool joined, bool self);
-bool held_elsewhere(uint32_t key);
+int holder_elsewhere(uint32_t key);
 void reset();
 }  // namespace scenes
 
@@ -707,10 +707,9 @@ int on_play_scene(::Ctx* c);
 uint16_t current_event(::Ctx* c);
 // A stage-change request refuses an event now (0x92210 on GM+0x3bb600: phase below 5, kind not 0xf); its phase and kind.
 bool stage_request(uint32_t* phase, uint32_t* kind);
-// The hook sites (pkp_coop.cpp): midhooks 0x4774e8 (the event setup's "every character ready" test) and 0x47bfe4 (the start's IsMine
-// of one character). A remembered scene refused for a long time by a character another player holds takes its characters.
+// The hook site (pkp_coop.cpp): midhook 0x4774e8 (the event setup's "every character ready" test). A remembered scene refused for a
+// long time by a character another player holds takes its characters.
 int on_scene_take(::Ctx* c);
-int on_scene_start(::Ctx* c);
 // Asks the game again for a remembered scene at a safe moment until it plays (once a frame); on the authority, gives a quest a
 // scene it was waiting on that an older save lost.
 void tick(::Ctx* c, bool in_game);
@@ -769,17 +768,16 @@ namespace talk {
 int on_talk_start(::Ctx* c);   // entry 0x3180e0: the lock is asked; refused, the busy line and no talk
 int on_no_talk(::Ctx* c);      // midhook 0x3181cc: no talk started after all
 int on_talk_end(::Ctx* c);     // entry 0x47bd00: a slot's event chain ended
-int on_talk_kind(::Ctx* c);    // midhook 0x4c06d8: a member's talk takes the host's path in the talk handler
 int on_talk_own(::Ctx* c);     // midhook 0x4c0574: a member is the own player of a creature living in the group's town
 int on_cond_parent(::Ctx* c);   // midhook 0x4d35f8: talk condition 0x52 answers a member as the host
 int on_cond_visitor(::Ctx* c);  // entry 0x4d0620: talk condition 0x25 (IsVisitor) is false for a member
 int on_cond_online(::Ctx* c);   // entry 0x4d04fc: talk condition 0x22 (IsOnline) is false in the session for a character with no parents
 // This process's player holds a character's talk and the talk runs.
 bool talking();
-// The lock key of the character whose u16 actor id is at id (guest), 0 for none; another member holds that character's talk (a
-// grant or a talk, until its event chain ends), as this process's table or copy says.
-uint32_t character_key(::Ctx* c, uint64_t id);
-bool held_elsewhere(uint32_t key);
+// The lock key of the character whose u16 actor id is at id (guest; sp: the calls' stack for an id below the caller's, else 0), 0 for
+// none; the node holding that character's talk (a grant or a talk, until its event chain ends) if not this one, else -1.
+uint32_t character_key(::Ctx* c, uint64_t id, uint64_t sp = 0);
+int holder_elsewhere(uint32_t key);
 // The messages and member events (pkp_coop_link.cpp).
 void on_ask(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_done(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
@@ -1054,6 +1052,8 @@ namespace answers {
 // session bits (site: its main offset). A member in a session gets the host's answer (x0, or the tested register); returns 0 (the
 // game's code runs on).
 int on_answer(::Ctx* c, uint64_t site);
+// The row at site is listed and its check passed: a member in a session gets the host's answer there.
+bool answers_host(uint64_t site);
 void tick();    // once a frame: the marks of the rows logged this session clear when the session closes
 void reset();
 }  // namespace answers

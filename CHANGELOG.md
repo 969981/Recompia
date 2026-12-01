@@ -37,7 +37,9 @@
 - Fixed a co-op world with many islands and photos never being copied to teammates: a copy now carries up to 127 files
 - Fixed a creature that follows a co-op player for the story staying with them after that story step was over: it now leaves on its own
 - Fixed a co-op teammate not being able to send away a creature following them with Part Ways or by talking to it, when no story step needs it any more
+- Fixed a co-op teammate's scene or talk stopping because a character counted as busy when nobody was using it
 ### Changed
+- Changed the co-op "busy" line to name the player who is talking with the character
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 - In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
 

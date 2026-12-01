@@ -15,6 +15,7 @@
 
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
@@ -174,6 +175,9 @@ constexpr Part kParts[] = {
     {.name = "placement", .clears = Clears::Tick, .tick = &tick_of<&placement::tick>, .trip = Trip::Runs},
     {.name = "scenes", .clears = Clears::Member, .member = [](const Member& e) { scenes::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&scenes::tick>, .trip = Trip::Runs},
+    // the game's owner bytes from the talk and scene claims: written by the authority outside its trip window (its actors reload)
+    {.name = "charown", .clears = Clears::Member, .member = [](const Member& e) { charown::on_member(e.node, e.joined, e.self); },
+     .tick = &tick_of<&charown::tick>, .trip = Trip::Waits},
     {.name = "contents", .clears = Clears::Unread, .tick = &tick_of<&contents::tick>, .trip = Trip::Runs},
     // after the contents scenes: it reads what their retry did this frame
     // a leaver's routes are given up by the lease registry (route claims, owner = that member)

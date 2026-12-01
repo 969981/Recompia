@@ -244,6 +244,11 @@ int on_answer(::Ctx* c, uint64_t site) {
     return 0;
 }
 
+bool answers_host(uint64_t site) {
+    const Row* r = site_rows::find(kRows.data(), kRowCount, site);
+    return r && st().marks.good(static_cast<size_t>(r - kRows.data()), [r] { return check(*r); });
+}
+
 void tick() {
     State& s = st();
     const bool open = link::in_session();

@@ -12,7 +12,7 @@ T(CoopAbsentMany, "플레이어 {0}명이 없습니다. 언제든 참가할 수 
 T(CoopDoorsLinkMenu, "협동에서는 런처가 세션을 관리합니다: Link Play로 바꿀 수 없습니다")
 T(CoopDoorsSendHome, "협동에서는 동료를 집으로 보낼 수 없습니다: 각자 저장하고 종료로 나갑니다")
 T(CoopTeammate, "동료")
-T(CoopTalkBusy, "이 캐릭터는 지금 다른 사람과 대화 중입니다.")
+T(CoopTalkBusy, "이 캐릭터는 지금 {0} 님과 대화 중입니다.")
 T(CoopEscortStory, "이 캐릭터는 스토리를 위해 함께하고 있습니다.")
 T(CoopGivenItems, "{0} 님이 대화에서 도구를 받았습니다. 당신도 받았어요!")
 T(CoopHabitatFound, "{0} 님이 새 서식지를 찾았습니다. 당신의 목록에도 있어요!")

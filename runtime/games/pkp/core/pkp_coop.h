@@ -104,8 +104,10 @@ struct CoopLaunch {
 // without it would never beat its leave and be counted as dropped 14 s after filing it. 30 is the friendship mask.
 // 32: an escort has an owner (content, quest) and is a claim its quest state keeps (wire version 22); a build without it would
 // send follow asks without the content and release escorts the authority still holds. 30, 31: other slices.
+// 33: event setup and talk ends answer from our talk and scene claims, not the game's character ownership (wire version 23); a
+// build without it would leave members' characters owned by the host and drop their talk outcomes. 30-32: other slices.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 32";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 33";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

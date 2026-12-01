@@ -6,7 +6,8 @@
 // Then, by type (offsets from the start of the payload; a payload shorter than its layout is dropped):
 //   StoryStates +2 u16 count n, then n times: u16 quest id (1..1000), u8 that quest's state on the origin (2..4)
 
-//   TalkAsk     +2 u32 character key                         (a member asks the authority for the talk lock)
+//   TalkAsk     +2 u32 character key, +6 u16 its actor id, +8 u8 the asker's Link Play index   (a member asks the authority for
+//               the talk lock; the grant names the asker in the game's owner byte of that actor)
 //   TalkDone    +2 u32 character key                         (the holder gives the lock back)
 //   TalkHolder  +2 u32 character key, +6 u8 holder node (kNobody: free)   (the authority tells every member who holds it)
 //               the key is one character, not its species: (data id << 16) | idx of a resident (pkp_coop_talk.cpp)
@@ -111,8 +112,8 @@
 //   DropRevoke  nothing more                                 (the authority's Save and Quit filed with DropClosing never started its
 //               trip: its close is off, a later end of the session is a drop again)
 //   ---- the characters another member's scenes hold (pkp_coop_scenes.cpp) ----
-//   SceneHolds  +2 u8 count n (<= 16), then n times u32 a character's talk-lock key   (every process, shared: the characters its
-//               running events hold, at each change; n = 0: none)
+//   SceneHolds  +2 u8 the sender's Link Play index, +3 u8 count n (<= 16), then n times {u32 a character's talk-lock key, u16 its
+//               actor id}   (every process, shared: the characters its running events hold, at each change; n = 0: none)
 //   ---- the shared shop stock (pkp_coop_stock.cpp) ----
 //   StockState  +2 u16 first shop entry (1), +4 u16 count n (0x7ff), then n times: u8 the record's flags (+1), u8 stock left (+2)
 //               (the authority's own shop records; when they change, and to a member that asks)
@@ -203,7 +204,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 22;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 23;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -222,6 +223,7 @@ constexpr uint8_t kVersion = 22;  // 2: StoryStates replaced 1's quest flag sets
                                   // 20: FriendAsk +11 is the once-gate byte mask the member derived (was an offset)
                                   // 21: DropRevoke; a member's leave and the host's close are claims (kinds 20, 21) the leaver beats; EntryPull claim (22); copies of up to 128 files (20 is the friendship mask)
                                   // 22: StoryFollow + content, EscortRelease + op, PartyEscorts + owner content, quest and live state (20, 21: other slices)
+                                  // 23: TalkAsk + actor id and the asker's Link Play index; SceneHolds + the sender's index and an actor id per key (20-22: other slices)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
