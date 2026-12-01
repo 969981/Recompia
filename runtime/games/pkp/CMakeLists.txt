@@ -67,6 +67,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_story_catchup.cpp"
         "${_pkp}/core/pkp_coop_story_steps.cpp"
         "${_pkp}/core/pkp_coop_memberhold.cpp"
+        "${_pkp}/core/pkp_coop_claims.cpp"
+        "${_pkp}/core/pkp_coop_claims_grant.cpp"
         "${_pkp}/core/pkp_coop_quests.cpp"
         "${_pkp}/core/pkp_coop_talk.cpp"
         "${_pkp}/core/pkp_coop_gimmicks.cpp"

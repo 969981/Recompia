@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Game layer: seamless co-op's record claims (co-op robustness plan, slice R14, stage V4): every process runs its own player's
+// content records, and a record runs on one process only, the one the authority granted it to. RE: modding-docs
+// coop-v2/robustness/RE-A4-A5.md (A5: the park at 0x1350c0), quests/QUEST-START-RE.md (the content entry and its sorted records).
+//
+// The contents scheduler SC (pkp_coop_actor.cpp header): a matched record sits in a run slot {+0 the record, +8 u32 pc, +0xc u32
+// count, +0x10 the command} with its queued bit (record u16 +0x2c bit 1) set; 0x1350c0(SC, slot) puts it into the run queue, and
+// x0 = 1 with nothing queued leaves it parked in its slot: the slot and the queued bit keep the matcher off it (no second run here)
+// and nothing in the run loop waits on it (A5.2). So at 0x1350c0's entry (after the feed and the actor, which only count and tag):
+//   - a record queued by the notifier for a per-player notice (the posters' kLocal rows: a stage entry, the input mode, a pane, the
+//     own clock; its warps and pushes move this process's player) runs on every process as the game queues it, with no claim;
+//   - a member parks every other record and asks the authority for it (RecordClaim: the key, how it was queued, its mode). Granted,
+//     it inserts the record itself (the hook lets that one call through) and the record runs here; refused (another process holds
+//     or ran it, or the authority gave the claim up), it is spent as 0x131200's end spends a record (rec u16 +0x22 + 1; mode 1 and
+//     no u64 +0x30: done bit +0x2c bit 0 and progress +0xe bit 0; progress +0xc 0 / +0xd 0 for mode 1, +0xc 2 for mode 0), unlinked
+//     from its trigger list (0x132f00(0x134e2c(SC, rec), rec, 0), which keeps a mode-1 record) and its slot cleared. It ends the
+//     claim with RecordEnd once its run is over (ran: +0x22 went up; not run: the queue refused it or the slot was emptied, a
+//     scheduler reset 0x134580 or an area load). A record its save resumes (0x132a40) is the authority's: spent here.
+//   - the authority answers each ask from its own state: a member's claim (lease kind "record", beaten by its member while the
+//     record waits or runs), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
+//     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), and its own copies
+//     it parked. Its own record whose key a member holds is parked here ("held here") until that claim ends: ran there -> spent here;
+//     not run there, or the claim given up (no beat, the member left) -> it runs here ("given up: the authority runs it"). Its own
+//     record that the actor says a member caused through the ledger or a party check (Credit, Check: a poller matched it, so that
+//     member's own poller can too) is parked for that member's ask for kCauseWait, then runs here: its scene plays where its player
+//     is. A key a member ran is spent in the authority's copy too, queued or not (the authority's copy is the group's save).
+// No record runs on two processes: the authority is the one arbiter. A member runs a record only with a live grant, and the
+// authority grants a key only while no claim of its own or another member's lives on it and it did not run; it never runs (it
+// parks) a record whose key a member's live claim holds, until that claim ends. The one way left to a double run is a claim lost
+// both ways (the member's beats lost for a ttl while its record still runs: the authority gives up and runs its copy); its line
+// says so on both sides.
+// A member asks again every kResend while it waits; an ask with no answer for kAskMax: a notice's record runs here (no other
+// process could have matched it: the notice was this player's), a polled one is spent (the authority's own poller has its copy).
+// Joining (the game in the host's world, the channel not up) the asks wait; after kJoiningMax with no channel every parked record
+// runs here and new ones are not parked until the channel is in (census B-W20).
+//
+// Lines (tag "Co-op claims:"): parked (asked), claimed by node N, held here for node N, ran on N, not run on N, given up: the
+// authority runs it, spent here (why), inserted after <ms>, per player (once per key and session), and the lease's own lines.
+#pragma once
+#include <cstdint>
+#include <string>
+
+#include "nxrt/abi.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_wire.h"
+
+namespace nxrt::games::pkp::coop::claims {
+
+// The entry hook at 0x1350c0 (pkp_coop.cpp, after feed and actor): 1 when the record is parked (x0 = 1: "queued", not queued).
+int on_record_queued(::Ctx* c);
+// This 0x1350c0 is the claims' own insert of a record they held (granted, or released here): it runs as the game's.
+bool passing(const ::Ctx* c);
+
+// RecordClaim, RecordVerdict, RecordEnd (pkp_coop_link.cpp; none is held by the trip window).
+void on_claim_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+void on_verdict_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+void on_end_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+
+void tick(::Ctx* c);                    // once a frame: asks, beats, inserts, spends (game memory only outside the trip window)
+void on_member(int node, bool joined);  // the authority: a leaver's claims are given up by the lease registry; its runs are kept
+void on_session_change(bool joined);    // both sides: the parked records are released at the next tick
+void reset();
+
+// How a record came to the run queue (RecordClaim +10).
+enum class Source : uint8_t { Notice = 1, Poll = 2, Resume = 3 };
+// The authority's answer to an ask (RecordVerdict +10).
+enum class Verdict : uint8_t { Granted = 1, Held = 2, Ran = 3, GivenUp = 4 };
+// How a member's claim ended (RecordEnd +10).
+enum class End : uint8_t { Ran = 1, NotRun = 2, Lost = 3, NotTaken = 4 };
+
+// For pkp_coop_claims.cpp and pkp_coop_claims_grant.cpp only.
+namespace detail {
+// A record's key: content id << 48 | its index in the entry's sorted records (entry + 0x12f0) << 32 | its id (record + 4). The id
+// alone repeats (0x7fffffff); the index is the same on every process (one LINKDATA file, sorted by the id).
+bool key_of(uint64_t sc, uint64_t rec, uint64_t* key);
+uint64_t record_of(uint64_t sc, uint64_t key);   // the record of a key in a live entry here, or 0
+std::string name(uint64_t key);                  // "content 151 record 9 (#3)"
+bool queued(uint64_t rec);
+uint16_t runs(uint64_t rec);                     // record u16 +0x22: its finished runs
+bool mode1(uint64_t rec);
+// The slot still holds this record, still queued.
+bool parked_in(uint64_t slot, uint64_t rec);
+// The record spent as its run's end spends it, unlinked from its trigger list, and its slot (0: none) cleared.
+void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot);
+// The parked record into the run queue (the hook lets this call through): true when it is queued; false: refused (the queue is
+// full) and the record is let go as the game's callers let go of one (unlinked, its slot cleared).
+bool insert(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec);
+const lease::Kind& record_kind();   // "record": a member's claim, beaten by it
+
+// The authority's side (pkp_coop_claims_grant.cpp).
+int authority_queued(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec, uint64_t key, Source src);
+void authority_tick(::Ctx* c, uint64_t sc);
+void authority_session(bool joined);
+void authority_reset();
+}  // namespace detail
+
+}  // namespace nxrt::games::pkp::coop::claims

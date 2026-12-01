@@ -171,6 +171,9 @@ const char* type_name(uint32_t type) {
     case wire::Type::VoteAnswer: return "VoteAnswer";
     case wire::Type::VoteResult: return "VoteResult";
     case wire::Type::JoinStep: return "JoinStep";
+    case wire::Type::RecordClaim: return "RecordClaim";
+    case wire::Type::RecordVerdict: return "RecordVerdict";
+    case wire::Type::RecordEnd: return "RecordEnd";
     }
     return "?";
 }

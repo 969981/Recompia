@@ -162,6 +162,13 @@ bool now(Cause* out) {
     return false;
 }
 
+bool tag_of(uint64_t record, Cause* out) {
+    const Tag* t = find(record);
+    if (!t) return false;
+    *out = t->cause;
+    return true;
+}
+
 bool member_now(Cause* out) { return now(out) && out->node >= 0 && out->node != link::self(); }
 
 const char* why_name(Why w) {

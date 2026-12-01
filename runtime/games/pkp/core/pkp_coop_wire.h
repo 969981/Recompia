@@ -199,6 +199,14 @@
 //   ---- drop-in / drop-out (pkp_coop_join.cpp; not held by the trip window) ----
 //   JoinStep    +2 u8 step (join::Step), +3 u8 mark (join::Mark 1 ok, 2 waits, 3 failed), +4 u16 tenths of a second since the
 //               member's channel join   (a member to the authority: a step of its join only it can see; today its standing Member)
+//   ---- the record claims (pkp_coop_claims.cpp); none of them is held by the trip window ----
+//   RecordClaim +2 u64 the record's key (content << 48 | its sorted index << 32 | its id), +10 u8 how it was queued (claims::Source
+//               1 a notice, 2 a poller, 3 a resume), +11 u8 1 for a mode-1 record (0 mode 0), +12 u8 the asker's stage   (a member, for
+//               a record it parked; again every 1 s until a RecordVerdict)
+//   RecordVerdict +2 u64 key, +10 u8 verdict (claims::Verdict 1 granted, 2 held by another node, 3 ran on another node, 4 the
+//               authority gave the claim up), +11 u8 the node it names (0xff none)   (the authority to the asker)
+//   RecordEnd   +2 u64 key, +10 u8 how (claims::End 1 it ran there, 2 not run, 3 lost from its slot, 4 not taken: the grant came
+//               late)   (a member, once for each grant it had)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -358,6 +366,10 @@ enum class Type : uint32_t {
     JoinStep = 100,
     // ---- a record the authority runs for a member: its warp or push, made on that member (pkp_coop_warp.cpp) ----
     Warp = 125,
+    // ---- the record claims (pkp_coop_claims.cpp; 145.. this slice's) ----
+    RecordClaim = 145,
+    RecordVerdict = 146,
+    RecordEnd = 147,
 };
 
 // Builds one payload: the header, then the fields in order.

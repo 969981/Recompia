@@ -43,6 +43,7 @@ enum Flag : uint8_t {
     kLasting = 4,   // a record may arm after the post: an unaccepted post is made again after a quest step or an area entry (the
                     // intents' retire rules 1 and 2); without it the post is made once and the intent retires
     kDedupe = 8,    // the authority drops a member's notice that it posted for the same member with the same arguments this recently
+    kLocal = 32,    // per player: a record its notice queues runs on every process, with no claim (pkp_coop_claims.cpp)
 };
 
 struct Row {
@@ -66,6 +67,8 @@ const Row& row(size_t i);
 int by_ret(uint64_t ret);
 int by_entry(uint64_t entry);
 uint64_t list_offset(const Row& r);   // SC + this
+// A notice kind whose posters are per player (kLocal): its records act on the process's own player (a stage entry's warps).
+bool local_kind(uint32_t kind);
 
 // One forwarded notice's arguments in an intent's a and b, and back (false: a row that is not forwarded, or a value past its bound).
 void pack(int row, const uint32_t v[kMaxArgs], uint32_t* a, uint32_t* b);

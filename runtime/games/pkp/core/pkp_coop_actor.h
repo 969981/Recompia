@@ -79,6 +79,7 @@ public:
 };
 
 bool now(Cause* out);          // the open scope's cause, else the running record's tag; false: none
+bool tag_of(uint64_t record, Cause* out);   // the cause a queued record was tagged with (on the authority); false: none
 bool member_now(Cause* out);   // now(), and its node is a member (not this process)
 std::string name(const Cause& c);   // "n2 (Name) notice 137 seq 37", for every line that names a cause
 const char* why_name(Why w);

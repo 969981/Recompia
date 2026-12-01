@@ -9,6 +9,7 @@
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
@@ -263,14 +264,13 @@ enum class Site : uintptr_t {
     GiveLog,          // the entries of the funnel of an item entering a player's bag (0x2e49c0) and of its three wrappers: log only
     // ---- who caused a record the authority runs (pkp_coop_actor.h, pkp_coop_feed.cpp) ----
     RecordQueued,     // a record put into the contents scheduler's run queue: the authority counts the records its post of an intent
-                      // queued (the feed) and gives each queued record its cause (the actor); on a member nothing is queued
-                      // (pkp_coop_memberhold.cpp: a record its save resumes stays parked)
+                      // queued (the feed) and gives each queued record its cause (the actor); then the record claims decide where
+                      // it runs (pkp_coop_claims.cpp: a member parks it and asks the authority, the authority holds its copy of a
+                      // record a member claimed)
     RecordRun,        // a queued record's run: the record whose actions run from now
     ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member, sent to it
                       // (the play scene action is the PlayScene site, routed by pkp_coop_scenes_route.cpp)
     // ---- a member does not step the story (pkp_coop_memberhold.cpp) ----
-    ContentsMatch,    // the content matcher: on a member nothing matches, so no record runs there
-    ContentsArm,      // the stage start's contents arm: not on a member
     QuestPump,        // the quest pump: not on a member (its quests move by the authority's states)
     QuestFlagSteps,   // the flagged quests' start / complete walk (the pump's and the stage start's): not on a member
     // ---- the event setup's characters (pkp_coop_charown.cpp, then pkp_coop_contents.cpp) ----
@@ -517,8 +517,6 @@ constexpr CoopSite kSites[] = {
     {{0x12b108, kPacibsp, true}, Site::ActorAction},         // action 0x4ab: warp to a stage point
     {{0x12dbb8, kPacibsp, true}, Site::ActorAction},         // action 0xe74: push
     // a member does not step the story (pkp_coop_memberhold.cpp)
-    {{0x133020, kPacibsp, true}, Site::ContentsMatch},       // x0 = the trigger list, x1 = the run slot
-    {{0x11a2c0, kPacibsp, true}, Site::ContentsArm},         // x0 = the quest lists (its only call: 0xb2920 at 0xb2b84)
     {{0x11b600, kPacibsp, true}, Site::QuestPump},           // x0 = the quest lists
     {{0x119f60, 0xb9400008u, true}, Site::QuestFlagSteps},   // ldr w8, [x0] (x0 = the quest lists; calls: 0xb2b78, 0x11b628)
     {{0x4774e8, 0x3600013cu, false}, Site::SceneTake},       // tbz w28, #0, 0x47750c (w28 = all characters ready, x19 = the runner)
@@ -630,13 +628,13 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             return coop::contents::on_play_scene(c);
         case Site::ActorAction: return coop::warp::on_action(c, addr - st().base);
         case Site::RecordRun: return coop::actor::on_record_run(c);
-        case Site::ContentsMatch: return coop::memberhold::on_match(c);
-        case Site::ContentsArm: return coop::memberhold::on_arm(c);
         case Site::QuestPump: return coop::memberhold::on_pump(c);
         case Site::QuestFlagSteps: return coop::memberhold::on_flag_steps(c);
         case Site::RecordQueued:
+            if (coop::claims::passing(c)) return 0;   // the claims' own insert of a record they held: counted and tagged already
             coop::feed::on_record_queued(c);
-            return coop::actor::on_record_queued(c) ? 1 : coop::memberhold::on_queue(c);
+            coop::actor::on_record_queued(c);
+            return coop::claims::on_record_queued(c);
         case Site::AreaGateRecord: return coop::unlocks::on_area_gate_record(c);
         case Site::AbilityCheck: return coop::abilities::on_check(c);
         case Site::RoleAnswer: return coop::answers::on_answer(c, addr - st().base);
@@ -872,6 +870,7 @@ void remove() {   // the registry has removed the hooks
     coop::friendship::reset();
     coop::feed::reset();
     coop::actor::reset();
+    coop::claims::reset();
     coop::sceneroute::reset();
     coop::memberhold::reset();
     coop::steps::reset();

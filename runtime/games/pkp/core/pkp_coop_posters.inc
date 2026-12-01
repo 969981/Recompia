@@ -13,11 +13,13 @@
 // moving; the intents' queue takes one apply a frame). Rows without a gap forward every notice.
 // A forwarded row without kLasting is posted once: the notice is an instant (a pickup, a move, a hit), so a post no record takes is
 // lost as the game loses it, and the intent retires.
+// A per-player row (LOCAL) is not forwarded either: the records its notice queues act on the notifying process's own player (a
+// stage entry's warps, RE-Q7-Q9 Q9.2), so they run on every process with no record claim (pkp_coop_claims.cpp).
 // Argument sources: B(offset, size, max) a field of the notice block (SC + offset), R(register, size, max) a register of the poster at
 // its entry, A(register) a register holding &u16 actor id. max: the poster's own bound (value 1..max; 0: none checked here).
 
 // ---- 0: a stage's entry ----
-NO("stage entry", 0xb4240, 0xb44a0, 0, "per player: its own stage entry")
+LOCAL("stage entry", 0xb4240, 0xb44a0, 0, "per player: its own stage entry")
 // ---- 1: talked to (an own hook: a creature) ----
 NO("talked to", 0x1355ec, 0x135680, 1, "own hook (on_talked_to: carries the creature)")
 // ---- 2: an event ended ----
@@ -77,11 +79,11 @@ NO("building done", 0x136308, 0x13634c, 23, "own hook (pkp_coop_builddone.cpp: t
 {"kind 25", 0x136370, 0x1363b8, 25, 26, kForward, 0, 0, -1, -1, -1, 1, {B(0x11ab11, 1, 0)}, ""},
 {"kind 26", 0x1363dc, 0x136470, 26, 27, kForward | kEntry, 0, 0, -1, -1, -1, 1, {A(1)}, ""},
 // ---- 27, 28 ----
-NO("kind 27", 0x1364a4, 0x1364dc, 27, "per player: input mode")
-NO("pane", 0x1364f4, 0x13652c, 28, "per player: its own UI pane")
+LOCAL("kind 27", 0x1364a4, 0x1364dc, 27, "per player: input mode")
+LOCAL("pane", 0x1364f4, 0x13652c, 28, "per player: its own UI pane")
 // ---- 29: fed (an own hook: a creature, its eat) ----
 NO("fed", 0x136548, 0x13661c, 29, "own hook (on_fed: carries the creature and its eat)")
 // ---- 30, 31, 35 ----
 NO("kind 30", 0x13664c, 0x1366e0, 30, "already reaches the authority: talk-end event 0x1e via 0x2197a0")
 NO("kind 31", 0x13a2b8, 0x13a3f8, 31, "effect-command flag setters: whether they run on the authority for a member is unread (RE Q2)")
-NO("kind 35", 0x1f97d0, 0x1f9a58, 35, "per player: its own clock")
+LOCAL("kind 35", 0x1f97d0, 0x1f9a58, 35, "per player: its own clock")

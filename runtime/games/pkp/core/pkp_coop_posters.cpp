@@ -13,10 +13,12 @@ constexpr Arg R(uint32_t reg, uint8_t size, uint16_t max) { return Arg{Src::Reg,
 constexpr Arg A(uint32_t reg) { return Arg{Src::Actor, reg, 2, 0x3ff}; }
 
 #define NO(name, entry, ret, kind, why) {name, entry, ret, kind, 0, 0, 0.0, 0, -1, -1, -1, 0, {}, why},
+#define LOCAL(name, entry, ret, kind, why) {name, entry, ret, kind, 0, kLocal, 0.0, 0, -1, -1, -1, 0, {}, why},
 
 const Row kRows[] = {
 #include "core/pkp_coop_posters.inc"
 };
+#undef LOCAL
 #undef NO
 
 constexpr size_t kRowCount = sizeof kRows / sizeof kRows[0];
@@ -49,6 +51,12 @@ int by_entry(uint64_t entry) {
 }
 
 uint64_t list_offset(const Row& r) { return list_at(r.list); }
+
+bool local_kind(uint32_t kind) {
+    for (const Row& r : kRows)
+        if (r.kind == kind && (r.flags & kLocal)) return true;
+    return false;
+}
 
 void pack(int row, const uint32_t v[kMaxArgs], uint32_t* a, uint32_t* b) {
     *a = static_cast<uint32_t>(row) | (v[2] & 0xffffu) << 8;

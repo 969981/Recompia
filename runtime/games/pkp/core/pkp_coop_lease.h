@@ -66,6 +66,9 @@ enum class KindId : uint8_t {
     // drop-in / drop-out (ids 60..69): a joiner's sequence on the authority (pkp_coop_join.cpp, local): key = the joiner's node, owner
     // = that node; given up = the steps not reached by then fail with their line, its leave ends it at once
     Join = 60,
+    // a member's content record claim (pkp_coop_claims.cpp): key = content << 48 | its sorted index << 32 | its id, owner = that
+    // member, beaten by it while the record waits for the answer or runs there (ids 160.. this slice's)
+    Record = 160,
 };
 
 enum class Live : uint8_t { Yes, No, Unknown };

@@ -343,13 +343,9 @@ void reset();
 }  // namespace steps
 
 namespace memberhold {
-// The hook sites (pkp_coop.cpp), on a member in the host's world (the game's session bits): entry 0x133020 the content matcher
-// (x0 = 1: nothing matched), entry 0x1350c0 the run queue insert (x0 = 1, nothing queued; after the feed and actor parts), entry
-// 0x11a2c0 the stage start's contents arm, entry 0x11b600 the quest pump, entry 0x119f60 the flagged quests' walk of list C; each
-// returns 1 there (the function does not run), 0 everywhere else. The arm and the stage start's walk run on the GmSetupSub thread.
-int on_match(::Ctx* c);
-int on_queue(::Ctx* c);
-int on_arm(::Ctx* c);
+// The hook sites (pkp_coop.cpp), on a member in the host's world (the game's session bits): entry 0x11b600 the quest pump, entry
+// 0x119f60 the flagged quests' walk of list C; each returns 1 there (the function does not run), 0 everywhere else. The stage
+// start's walk runs on the GmSetupSub thread. (A member's content records run under the record claims, pkp_coop_claims.h.)
 int on_pump(::Ctx* c);
 int on_flag_steps(::Ctx* c);
 void tick();                            // the game thread: the first hold of each kind in a session, in the journal
