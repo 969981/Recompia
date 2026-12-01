@@ -141,6 +141,11 @@ constexpr Lost kLost[] = {
     // Content 467 record 1: mode 0, polled list, `AND{AND{}} -> 2000 scene 1335` (event 1714, quest 358 in stage 3). No condition but
     // the quest at 3 in its area: on a save whose authority spent the record, nothing else asks for it (members run no records).
     {358, 1335, When::After, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {1335, 0, 0}, 0, 0},
+    // Content 90 (quest 61, stage 1) record 15: one-shot, no player condition, `2000 scene 156` right after record 16's preset, once
+    // quest 61 opens (scene 155 ends quest 60). Scene 156 closes quests 51 and 61, which opens the cave creature's own quest 110 (its
+    // exit, scene 158, waits on that). Saves whose authority spent record 15 without playing the scene stay at 61 = 3 for good:
+    // nothing the player does can play 156 (mappings ONIX-CAVE-RE.md).
+    {61, 156, When::After, 0, 0, 0, 0, 0, 0, 0, {155, 0}, {156, 0, 0}, 0, 0},
     // The walking character's town chains, record 4 `3fc scene N ended` of each (then record 1 `AND{ran 4, ran 5} -> dc3`): content
     // 125 (#7223, quest 96, closes on 2656), 345 (#7406, quest 276, closes on 2657), 515 (#7499, quest 406, closes on 2658).
     {96, 2651, When::Ended, 0, 0, 0, 0, 0, 0, 0, {2651, 0}, {2656, 0, 0}, 125, 4},
