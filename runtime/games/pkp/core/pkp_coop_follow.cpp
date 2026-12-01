@@ -71,6 +71,7 @@
 //   is the sender's member index. The asker's player is the session player character (player manager +0x30..+0x48) whose member
 //   index (u8 +0x5a38) is that; the leader's is the one whose actor id (+0x27fe) leads the creature. Both found and different:
 //   refused, as handled (returns 0, so it is not sent again) and logged. Anything that cannot be told apart is the game's own.
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -598,14 +599,16 @@ void story_released(::Ctx* c, uint16_t data) {
     const Escort* e = escort_of(data);
     if (!e) return;
     if (link::is_authority()) {
-        behalf::Run run;
-        const bool in_record = behalf::running(&run);
+        actor::Record run;
+        const bool in_record = actor::running(&run);
+        actor::Cause cause;   // the record's cause (its notice, a chain or a credit), not only a notice's (census A-217)
+        const int origin = actor::now(&cause) ? cause.node : -1;
         const uint64_t key = (uint64_t{run.entry} << 40) ^ (uint64_t{run.id} << 16) ^ data;
         bool again = false;
         for (uint64_t k : s.ended) again = again || k == key;
-        if (in_record && again && run.origin >= 0 && e->node != wire::kNobody && run.origin != e->node) {
-            NXLOG_I(kTag, "Co-op follow: content entry %u record %u releases character %u again, for node %d's notice; node %u leads "
-                    "it, it stays an escort", run.entry, run.id, data, run.origin, e->node);
+        if (in_record && again && origin >= 0 && e->node != wire::kNobody && origin != e->node) {
+            NXLOG_I(kTag, "Co-op follow: content entry %u record %u releases character %u again, for %s; node %u leads it, it stays "
+                    "an escort", run.entry, run.id, data, actor::name(cause).c_str(), e->node);
             return;
         }
         if (in_record && !again && s.ended.size() < kEnded) s.ended.push_back(key);

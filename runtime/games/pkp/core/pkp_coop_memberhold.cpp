@@ -14,7 +14,7 @@
 //     / 0x135588, the three pollers 0x134880 / 0x134980 / 0x134a80 at 0x134908 / 0x134a08 / 0x134b08, which call it only for an
 //     empty slot). Its "nothing matched" end: x0 = 1 (every caller branches past its queue call 0x1350c0 on bit 0) and the list's
 //     cursor +0x4200 cleared. A slot that already holds a record stays as it is.
-//   0x1350c0(SC, &run slot), the queue insert, after the co-op parts that watch it (pkp_coop_feed.cpp, pkp_coop_behalf.cpp): the
+//   0x1350c0(SC, &run slot), the queue insert, after the co-op parts that watch it (pkp_coop_feed.cpp, pkp_coop_actor.cpp): the
 //     resume 0x132a40 calls it straight (at 0x132b9c, no matcher) for a record the member's save left mid-run (0xb2d20's force
 //     arm). x0 = 1, "queued", without queueing: on 0 its callers free the record and clear the slot (0x134e2c, 0x132f00), on 1
 //     they go on to the next slot, so the record stays parked in its slot and never runs here.

@@ -7,9 +7,9 @@
 // (0x45d5a0), and returns nothing. Its only caller, the interpreter case 0x12fa1c, steps to cmd +8 at once (return 0x12fa20). So a
 // record waits only on that queue call, never on the scene's end: what waits on the end is another record, fed by the kind-2
 // "event ended" notice that the runner's end state 4 (0x47e140) posts on the process that played the scene.
-// On the authority, the records a member's intent queued (the feed's posts of "talked to", "event ended" and "object used",
-// pkp_coop_feed.cpp) and the polled records that read a request the authority closed for a member's hand-in (pkp_coop_behalf.cpp;
-// behalf::running names the member either way) would play their scenes on the host's screen, for a player who did nothing there.
+// On the authority, the records that run for a member (pkp_coop_actor.h: queued inside a member's intent apply, chained from such a
+// record, or polled and credited by the ledger, such as a record that reads a request the authority closed for a member's hand-in;
+// actor::member_now names the member) would play their scenes on the host's screen, for a player who did nothing there.
 // So at 0x12b544 (entry; the member's own copy of the record never runs, its matcher is held: pkp_coop_memberhold.cpp), for an
 // unplayed scene of such a record:
 //   - a scene of kRouted goes to that member (SceneRoute) and the command does not run here. The member asks for it with the
@@ -35,10 +35,17 @@
 // answers each route once (SceneRouteEnd): "it plays" (its runner is past the event's start, or its played bit is set) ends the
 // route; "played here before", "in another stage" and "not played" (its retry gave it up, or a stage change dropped it) hand the
 // scene back: the authority asks for it with its own retry, at once when it is in the route's stage, else it is owed until the
-// authority is back in that stage (the record is spent and saved as done, so nothing else would ask for it again). A member that
-// leaves hands its routes back the same way. Nothing here is dropped by a timer; routes and owed scenes live in memory (a quit
-// loses them).
+// authority is back in that stage (the record is spent and saved as done, so nothing else would ask for it again).
+// Every route is a claim (pkp_coop_lease.h, kind "route", census C-43): its member beats it while its retry still asks for the
+// scene; no beat for 6 s (a lost SceneRoute, a hung or deaf member), the member left, or kRouteUnknowns looks (~1 min) with no end:
+// given up and handed back the same way, with the lease's line. A route whose played bit came here without its end ends as played.
+// Every owed scene is a claim too (kind "owed", local, census C-44): looked at every kOwedTtl, given up once it was played here,
+// ended with the session (a quit loses it, as the lease's session line says). Routes and owed scenes are kMax each; one more stays
+// here with a refusal line (route.full, route.owed_full).
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -48,6 +55,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <string>
 #include <vector>
 
 #include "nxrt/qpc.h"
@@ -56,8 +64,15 @@ namespace nxrt::games::pkp::coop::sceneroute {
 
 namespace {
 
-constexpr size_t kMost = 16;                 // routes waiting for their end, on either side
+constexpr size_t kMax = 64;                  // routes waiting for their end, owed scenes, a member's asked routes (was 16, C-43)
 constexpr double kTellGap = 30.0;            // a member is told of the same scene staying on the authority at most this often
+constexpr size_t kToldMax = 16;
+constexpr double kRouteTtl = 6.0;            // a beaten claim: three of the member's 2 s beats (the channel's own receive timeout)
+constexpr uint8_t kRouteUnknowns = 10;       // looks with beats but no end before the route is given up anyway (~1 min)
+constexpr double kOwedTtl = 30.0;
+
+constexpr refuse::Reason kRoutesFull{"route.full", journal::Area::Event, 10.0};
+constexpr refuse::Reason kOwedFull{"route.owed_full", journal::Area::Event, 10.0};
 
 // The routed scenes (the header's rule, applied to every content file by the script in IMPL-4c-routed.md).
 constexpr uint16_t kRouted[] = {
@@ -68,11 +83,12 @@ constexpr uint16_t kRouted[] = {
 };
 static_assert(std::is_sorted(std::begin(kRouted), std::end(kRouted)), "kRouted is searched by halves");
 
-// The authority: a scene sent to a member, until its end.
+// The authority: a scene sent to a member, until its end (claim: its route lease), or owed back here (claim: its owed lease).
 struct Out {
     uint16_t scene;
     uint8_t node, stage;
     double at;
+    lease::Id claim = 0;
 };
 
 // A member: a scene the authority sent here, until it plays or is given up.
@@ -95,9 +111,16 @@ struct Own {
     uint32_t unlogged = 0;
 };
 
+// The authority: a route the lease gave up, handed back at the next tick (the give-up has no game context).
+struct Back {
+    Out out;
+    std::string why;
+};
+
 struct State {
     std::vector<Out> out;
     std::vector<Out> owed;    // the authority: a route handed back while it was in another stage, asked for when it is back there
+    std::vector<Back> back;
     std::vector<In> in;
     std::vector<Told> told;   // the authority: SceneElsewhere sent lately, per member
     Own own;
@@ -106,6 +129,16 @@ State& st() {
     static State s;
     return s;
 }
+
+lease::Live check_route(uint64_t key, int owner);
+void give_up_route(uint64_t key, int owner, const char* why);
+lease::Live check_owed(uint64_t key, int owner);
+void give_up_owed(uint64_t key, int owner, const char* why);
+// A route: beaten by its member while its retry asks for the scene; no real state here says more (Unknown) until its end or its
+// played bit comes. The give-up only queues the hand back (no save write: trip_safe).
+constexpr lease::Kind kRoute{lease::KindId::Route, "route", kRouteTtl, true, &check_route, &give_up_route, kRouteUnknowns, true};
+// An owed scene: live while unplayed here; ended when asked here or at the session's end.
+constexpr lease::Kind kOwed{lease::KindId::Owed, "owed", kOwedTtl, false, &check_owed, &give_up_owed, 0, true};
 
 bool routed(uint16_t scene) { return std::binary_search(std::begin(kRouted), std::end(kRouted), scene); }
 
@@ -119,6 +152,53 @@ const char* end_name(End e) {
     return "?";
 }
 
+std::vector<Out>::iterator find_out(uint16_t scene, int node) {
+    std::vector<Out>& v = st().out;
+    return std::find_if(v.begin(), v.end(), [&](const Out& o) { return o.scene == scene && (node < 0 || o.node == node); });
+}
+
+lease::Live check_route(uint64_t key, int owner) {
+    const uint16_t scene = static_cast<uint16_t>(key);
+    if (!contents::scene_played(scene)) return lease::Live::Unknown;
+    State& s = st();
+    const auto it = find_out(scene, owner);   // played (the event history brought its bit) with no end: the end was lost
+    if (it != s.out.end()) {
+        journal::Rec(journal::Area::Event, "routed scene end")
+            .in("scene=%u node=%u stage=%u after %.0f s", it->scene, it->node, it->stage, qpc::seconds() - it->at)
+            .out("its played bit came with no SceneRouteEnd: played there");
+        lease::end(it->claim, "played (its played bit came)");
+        s.out.erase(it);
+    }
+    return lease::Live::Yes;   // ended above: the lease finds no claim any more
+}
+
+void give_up_route(uint64_t key, int owner, const char* why) {
+    State& s = st();
+    const auto it = find_out(static_cast<uint16_t>(key), owner);
+    if (it == s.out.end()) return;
+    Out o = *it;
+    s.out.erase(it);
+    o.claim = 0;
+    s.back.push_back(Back{o, journal::fmt("route given up: %s", why)});
+}
+
+lease::Live check_owed(uint64_t key, int) {
+    return contents::scene_played(static_cast<uint16_t>(key)) ? lease::Live::No : lease::Live::Yes;
+}
+
+void give_up_owed(uint64_t key, int, const char* why) {
+    State& s = st();
+    const uint16_t scene = static_cast<uint16_t>(key);
+    for (size_t i = 0; i < s.owed.size(); ++i)
+        if (s.owed[i].scene == scene) {
+            journal::Rec(journal::Area::Event, "routed scene owed")
+                .in("scene=%u node=%u stage=%u after %.0f s", scene, s.owed[i].node, s.owed[i].stage, qpc::seconds() - s.owed[i].at)
+                .out("no longer owed: %s (played here already: nothing to ask)", why);
+            s.owed.erase(s.owed.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
+}
+
 void send_end(uint16_t scene, End e) {
     link::to_authority(wire::Type::SceneRouteEnd, wire::Writer(link::self()).u16(scene).u8(static_cast<uint8_t>(e)).take());
 }
@@ -129,7 +209,7 @@ void ask_here(::Ctx* c, const Out& o) {
 
 // The authority: a route that did not play on its member comes back to the authority's own retry (unplayed; in the route's stage
 // now, else owed until it is).
-void hand_back(::Ctx* c, const Out& o, const char* why) {
+void hand_back(::Ctx* c, Out o, const char* why) {
     State& s = st();
     journal::Rec rec(journal::Area::Event, "routed scene end");
     rec.in("scene=%u node=%u stage=%u here=%u after %.0f s: %s", o.scene, o.node, o.stage, stage_here(), qpc::seconds() - o.at, why);
@@ -147,10 +227,13 @@ void hand_back(::Ctx* c, const Out& o, const char* why) {
             rec.out("owed here already");
             return;
         }
-    if (s.owed.size() >= kMost) {
+    if (s.owed.size() >= kMax) {
         rec.out("not asked here: %zu scenes are owed already", s.owed.size()).expect("lost until a record asks for it again");
+        refuse::say(kOwedFull, o.node, "scene %u (stage %u): %zu scenes are owed already; lost until a record asks for it again",
+                    o.scene, o.stage, s.owed.size());
         return;
     }
+    o.claim = lease::take(kOwed, o.scene, link::self());
     s.owed.push_back(o);
     rec.out("owed: the authority is not in that stage now").expect("asked for here when the authority is back in stage %u", o.stage);
 }
@@ -163,9 +246,41 @@ bool tell_elsewhere(int node, uint16_t scene) {
     for (const Told& t : s.told)
         if (t.scene == scene && t.node == node) return false;
     if (!link::to_node(node, wire::Type::SceneElsewhere, wire::Writer(link::self()).u16(scene).take())) return false;
-    if (s.told.size() >= kMost) s.told.erase(s.told.begin());
+    if (s.told.size() >= kToldMax) s.told.erase(s.told.begin());
     s.told.push_back(Told{scene, static_cast<uint8_t>(node), now});
     return true;
+}
+
+// The authority: its routes and owed scenes whose claim ended without this part (the session's end) are dropped.
+void prune(State& s) {
+    std::erase_if(s.out, [](const Out& o) { return lease::find(kRoute, o.scene) != o.claim; });
+    std::erase_if(s.owed, [](const Out& o) { return lease::find(kOwed, o.scene) != o.claim; });
+}
+
+void authority_tick(::Ctx* c) {
+    State& s = st();
+    prune(s);
+    std::vector<Back> back = std::move(s.back);
+    s.back.clear();
+    for (const Back& b : back) hand_back(c, b.out, b.why.c_str());
+    for (size_t i = 0; i < s.owed.size();) {   // an owed scene is asked for once the authority is back in its stage
+        const Out o = s.owed[i];
+        const bool played = contents::scene_played(o.scene);
+        if (!played && stage_here() != o.stage) {
+            ++i;
+            continue;
+        }
+        s.owed.erase(s.owed.begin() + static_cast<std::ptrdiff_t>(i));
+        lease::end(o.claim, played ? "played here already" : "back in its stage: asked for here");
+        journal::Rec rec(journal::Area::Event, "routed scene owed");
+        rec.in("scene=%u node=%u stage=%u after %.0f s", o.scene, o.node, o.stage, qpc::seconds() - o.at);
+        if (played) {
+            rec.out("played here already: nothing to ask");
+            continue;
+        }
+        ask_here(c, o);
+        rec.out("back in its stage: asked for here with the contents scenes' retry").expect("it plays on the authority");
+    }
 }
 
 }  // namespace
@@ -177,9 +292,11 @@ int on_play_scene(::Ctx* c) {
     const uint16_t scene = guest::rd<uint16_t>(c->x[0] + layout::kPlaySceneCmdScene);
     if (static_cast<uint32_t>(scene - 1) >= layout::kPlaySceneMax || contents::scene_played(scene))
         return 0;   // the game's own way
-    behalf::Run run;
+    actor::Record run;
+    actor::running(&run);
+    actor::Cause cause;
     State& s = st();
-    if (!behalf::running(&run) || run.origin < 0 || run.origin == link::self()) {   // the authority's own record
+    if (!actor::member_now(&cause)) {   // the authority's own record
         const double now = qpc::seconds();
         if (s.own.scene == scene && now - s.own.at < kTellGap) {
             ++s.own.unlogged;
@@ -187,15 +304,16 @@ int on_play_scene(::Ctx* c) {
         }
         journal::Rec(journal::Area::Event, "content scene")
             .in("scene=%u event=%u content=%u record=%u stage=%u", scene, contents::event_of(c, scene), run.content, run.id, stage_here())
-            .out("plays here: the authority's own record (polled, or its own player's notice)")
+            .out("plays here: the authority's own record (no member caused it)")
             .note("%u more asks of it unlogged", s.own.scene == scene ? s.own.unlogged : 0u);
         s.own = Own{scene, now, 0};
         return 0;
     }
-    const uint8_t node = static_cast<uint8_t>(run.origin), stage = stage_here();
+    prune(s);
+    const uint8_t node = static_cast<uint8_t>(cause.node), stage = stage_here();
     journal::Rec rec(journal::Area::Event, "routed scene");
-    rec.in("scene=%u event=%u content=%u record=%u for n%u (%s) stage=%u", scene, contents::event_of(c, scene), run.content, run.id,
-           node, run.outcome ? "its finished request" : "its notice", stage);
+    rec.in("scene=%u event=%u content=%u record=%u for %s stage=%u", scene, contents::event_of(c, scene), run.content, run.id,
+           actor::name(cause).c_str(), stage);
     for (const Out& o : s.out)
         if (o.scene == scene) {
             rec.out("routed to n%u already; not queued here", o.node).expect("it plays on n%u", o.node);
@@ -212,15 +330,17 @@ int on_play_scene(::Ctx* c) {
         rec.out("stays here: %s", stays).expect("it plays here; n%u %s", node, told ? "is told" : "was told lately");
         return 0;
     }
-    if (s.out.size() >= kMost) {
+    if (s.out.size() >= kMax) {
         rec.out("stays here: %zu routes wait for their end", s.out.size()).expect("it plays here");
+        refuse::say(kRoutesFull, node, "scene %u for %s: %zu routes wait for their end; it plays here", scene,
+                    actor::name(cause).c_str(), s.out.size());
         return 0;
     }
-    if (!link::to_node(run.origin, wire::Type::SceneRoute, wire::Writer(link::self()).u16(scene).u8(stage).take())) {
+    if (!link::to_node(node, wire::Type::SceneRoute, wire::Writer(link::self()).u16(scene).u8(stage).take())) {
         rec.out("stays here: the route could not be sent").expect("it plays here");
         return 0;
     }
-    s.out.push_back(Out{scene, node, stage, qpc::seconds()});
+    s.out.push_back(Out{scene, node, stage, qpc::seconds(), lease::take(kRoute, scene, node)});
     rec.out("routed to n%u; not queued here", node).expect("it plays on n%u; its end comes back as n%u's event-ended intent", node, node);
     return 1;
 }
@@ -247,7 +367,7 @@ void on_route_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
             rec.out("asked for here already");
             return;
         }
-    const char* no = !c ? "no game context at this message" : s.in.size() >= kMost ? "too many routes wait here" : nullptr;
+    const char* no = !c ? "no game context at this message" : s.in.size() >= kMax ? "too many routes wait here" : nullptr;
     if (!no) {
         contents::ask_scene(c, scene, "was routed here: the authority's record queued it for this player's action",
                             contents::Ask::Routed);
@@ -259,6 +379,7 @@ void on_route_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
         return;
     }
     s.in.push_back(In{scene, contents::event_of(c, scene), stage, qpc::seconds()});
+    lease::beat_mine(kRoute, scene);
     rec.out("asked for here with the contents scenes' retry").expect("it plays here; its end goes to the authority as an intent");
 }
 
@@ -268,20 +389,24 @@ void on_end_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     if (!r.ok() || !link::is_authority() || result < 1 || result > 4) return;
     State& s = st();
     const End e = static_cast<End>(result);
-    for (size_t i = 0; i < s.out.size(); ++i) {
-        const Out o = s.out[i];
-        if (o.scene != scene || o.node != origin) continue;
-        s.out.erase(s.out.begin() + static_cast<std::ptrdiff_t>(i));
-        if (e == End::Plays) {
-            journal::Rec(journal::Area::Event, "routed scene end")
-                .in("scene=%u node=%u stage=%u after %.0f s", o.scene, o.node, o.stage, qpc::seconds() - o.at)
-                .out("%s", end_name(e))
-                .expect("its end comes as that member's event-ended intent");
-            return;
-        }
-        hand_back(c, o, end_name(e));
+    const auto it = find_out(scene, origin);
+    if (it == s.out.end()) {
+        journal::Rec(journal::Area::Event, "routed scene end")
+            .in("scene=%u node=%u: %s", scene, origin, end_name(e))
+            .out("no route of it waits here (given up before: it was handed back then)");
         return;
     }
+    const Out o = *it;
+    s.out.erase(it);
+    lease::end(o.claim, end_name(e));
+    if (e == End::Plays) {
+        journal::Rec(journal::Area::Event, "routed scene end")
+            .in("scene=%u node=%u stage=%u after %.0f s", o.scene, o.node, o.stage, qpc::seconds() - o.at)
+            .out("%s", end_name(e))
+            .expect("its end comes as that member's event-ended intent");
+        return;
+    }
+    hand_back(c, o, end_name(e));
 }
 
 void on_elsewhere_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
@@ -294,21 +419,6 @@ void on_elsewhere_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     notice::post(strings::fmt(base(), strings::Str::CoopSceneOnHost, notice::name_of(origin)));
 }
 
-void on_member_change(::Ctx* c, int node, bool joined) {
-    State& s = st();
-    if (joined || !link::is_authority()) return;
-    std::vector<Out> back;
-    for (size_t i = 0; i < s.out.size();) {
-        if (s.out[i].node == node) {
-            back.push_back(s.out[i]);
-            s.out.erase(s.out.begin() + static_cast<std::ptrdiff_t>(i));
-            continue;
-        }
-        ++i;
-    }
-    for (const Out& o : back) hand_back(c, o, "that member left");
-}
-
 void tick(::Ctx* c) {
     State& s = st();
     if (!link::in_session()) {
@@ -316,30 +426,15 @@ void tick(::Ctx* c) {
         return;
     }
     if (!c) return;
-    if (link::is_authority()) {   // an owed scene is asked for once the authority is back in its stage
-        for (size_t i = 0; i < s.owed.size();) {
-            const Out o = s.owed[i];
-            const bool played = contents::scene_played(o.scene);
-            if (!played && stage_here() != o.stage) {
-                ++i;
-                continue;
-            }
-            s.owed.erase(s.owed.begin() + static_cast<std::ptrdiff_t>(i));
-            journal::Rec rec(journal::Area::Event, "routed scene owed");
-            rec.in("scene=%u node=%u stage=%u after %.0f s", o.scene, o.node, o.stage, qpc::seconds() - o.at);
-            if (played) {
-                rec.out("played here already: nothing to ask");
-                continue;
-            }
-            ask_here(c, o);
-            rec.out("back in its stage: asked for here with the contents scenes' retry").expect("it plays on the authority");
-        }
+    if (link::is_authority()) {
+        authority_tick(c);
         return;
     }
     for (size_t i = 0; i < s.in.size();) {
         const In& in = s.in[i];
         const bool plays = contents::scene_played(in.scene) || (in.event && contents::playing(in.event));
-        if (!plays && contents::asking(in.scene)) {   // still asked for: the retry goes on
+        if (!plays && contents::asking(in.scene)) {   // still asked for: the retry goes on, and the route is beaten
+            lease::beat_mine(kRoute, in.scene);
             ++i;
             continue;
         }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: seamless co-op's claims (co-op robustness plan, module lease). Every hold one process keeps for a player (a talk lock
-// today; later scene routes, escorts, votes, object owners, asks) is a claim here: a kind, a key, an owner node, a ttl and a check
+// and scene routes; later escorts, votes, object owners, asks) is a claim here: a kind, a key, an owner node, a ttl and a check
 // against the real state, so no hold outlives the player, the message or the session it was for. Nothing ends only on a message.
 //
 // Rules (the model for every kind):
@@ -41,6 +41,8 @@ namespace nxrt::games::pkp::coop::lease {
 enum class KindId : uint8_t {
     Talk = 1,   // the talk lock (pkp_coop_talk.cpp): key = the character key, owner = the node that holds its talk
     Vote = 2,   // the group's area vote (pkp_coop_vote.cpp): key = the vote's id, owner = the presser's node
+    Route = 3,  // a scene routed to a member (pkp_coop_scenes_route.cpp): key = the scene, owner = that member, beaten while it asks
+    Owed = 4,   // a routed scene handed back while the authority was elsewhere: key = the scene, owner = the authority (local)
 };
 
 enum class Live : uint8_t { Yes, No, Unknown };

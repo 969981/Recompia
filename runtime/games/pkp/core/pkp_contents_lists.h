@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: the contents scheduler's trigger lists and records (modding-docs coop-v2/sync-overhaul/RE-Q5-Q11-Q14-scheduler.md
 // 14.1), read as the game walks them. One walk for every co-op file that looks for a record in a list (the building-done repair, the
-// intents' "a record waits" test), and one scan of a record's condition words (the intents' test, the behalf credit of a request
+// intents' "a record waits" test), and one scan of a record's condition words (the intents' test, the actor ledger's credit of a request
 // outcome's follow-up record).
 //
 // SC = *(*(main + layout::kGameState) + layout::kContentsScheduler). A list at SC + layout::kContentsLists + i * kContentsListSize:

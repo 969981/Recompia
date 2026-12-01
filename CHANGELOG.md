@@ -18,6 +18,9 @@
 - Fixed a request a co-op player handed in right after joining never closing for the group: its reward and the town's part of it now go through once the connection is up
 - Fixed a co-op teammate's request rewards that teach an ability (such as Waterfall) never being learned: the scene that follows the reward now plays for the teammate who handed the request in, instead of on the host's screen far away
 - Fixed a co-op group that could not change areas with some players connected: the map, the return home and the area gates did nothing or said someone was busy
+- Fixed co-op story scenes that a teammate's action started later (a scene queued by another scene's step, or one waiting on a move, item, story step or purchase a teammate made) playing on the host's screen instead of for that teammate
+- Fixed a co-op story scene sent to a teammate whose game never answered staying stuck for everyone: it comes back to the host within about a minute
+- Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
 ### Changed
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 

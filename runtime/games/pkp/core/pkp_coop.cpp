@@ -8,6 +8,7 @@
 // not the expected instruction, or a midhook site the lifted libraries lack, removes every co-op hook.
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_parts.h"
@@ -245,13 +246,13 @@ enum class Site : uintptr_t {
     ContentsNotice,   // the contents notifier, called by the three "event ended" notifiers and the two "object used" ones: a member's
                       // is an intent posted on the authority too, so content records waiting on a scene a member played or an object a member
                       // used (the PC) run for the group
-    // ---- a record the authority runs for a member's notice (pkp_coop_behalf.cpp, pkp_coop_feed.cpp) ----
+    // ---- who caused a record the authority runs (pkp_coop_actor.h, pkp_coop_feed.cpp) ----
     RecordQueued,     // a record put into the contents scheduler's run queue: the authority counts the records its post of an intent
-                      // queued and remembers them for the behalf runs; on a member nothing is queued (pkp_coop_memberhold.cpp: a
-                      // record its save resumes stays parked)
+                      // queued (the feed) and gives each queued record its cause (the actor); on a member nothing is queued
+                      // (pkp_coop_memberhold.cpp: a record its save resumes stays parked)
     RecordRun,        // a queued record's run: the record whose actions run from now
-    ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member's
-                      // notice (the play scene action is the PlayScene site, routed by pkp_coop_scenes_route.cpp)
+    ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member
+                      // (the play scene action is the PlayScene site, routed by pkp_coop_scenes_route.cpp)
     // ---- a member does not step the story (pkp_coop_memberhold.cpp) ----
     ContentsMatch,    // the content matcher: on a member nothing matches, so no record runs there
     ContentsArm,      // the stage start's contents arm: not on a member
@@ -575,15 +576,15 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             // a member's notice no longer has a copy run on the member (slice 5): its scene is routed or plays here
             if (coop::sceneroute::on_play_scene(c)) return 1;
             return coop::contents::on_play_scene(c);
-        case Site::ActorAction: return coop::behalf::on_actor_action(c);
-        case Site::RecordRun: return coop::behalf::on_record_run(c);
+        case Site::ActorAction: return coop::actor::on_actor_action(c);
+        case Site::RecordRun: return coop::actor::on_record_run(c);
         case Site::ContentsMatch: return coop::memberhold::on_match(c);
         case Site::ContentsArm: return coop::memberhold::on_arm(c);
         case Site::QuestPump: return coop::memberhold::on_pump(c);
         case Site::QuestFlagSteps: return coop::memberhold::on_flag_steps(c);
         case Site::RecordQueued:
             coop::feed::on_record_queued(c);
-            return coop::behalf::on_record_queued(c) ? 1 : coop::memberhold::on_queue(c);
+            return coop::actor::on_record_queued(c) ? 1 : coop::memberhold::on_queue(c);
         case Site::AreaGateRecord: return coop::unlocks::on_area_gate_record(c);
         case Site::AbilityCheck: return coop::abilities::on_check(c);
         case Site::RoleAnswer: return coop::answers::on_answer(c, addr - st().base);
@@ -808,7 +809,7 @@ void remove() {   // the registry has removed the hooks
     coop::contents::reset();
     coop::friendship::reset();
     coop::feed::reset();
-    coop::behalf::reset();
+    coop::actor::reset();
     coop::sceneroute::reset();
     coop::memberhold::reset();
     coop::steps::reset();

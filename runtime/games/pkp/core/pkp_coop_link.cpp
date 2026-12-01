@@ -11,6 +11,7 @@
 // While this process is in its trip window (pkp_coop_entry.cpp: from its trip filing to its next stage play start) a message of a
 // held route is kept, not applied (nor, on the authority, passed on); the entry runs the kept ones in arrival order (replay_held).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_refuse.h"

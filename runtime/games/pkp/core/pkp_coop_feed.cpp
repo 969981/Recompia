@@ -25,7 +25,8 @@
 //   outside the special idx range (the same rule 0x286de4 applies), and its u16 actor id at actor +0x27fe (0x597820 passes that
 //   address to the triad notifier 0x136548 as &actor id). The scheduler keys on the data id alone, so which of two residents of one
 //   data id is found does not change the event. No such character here: the intent's NoTarget. The records the post queues are
-//   the member's (behalf::begin), so a scene one of them asks for can go to that member (pkp_coop_scenes_route.cpp).
+//   the member's (the intents' apply runs in its actor scope, pkp_coop_actor.h), so a scene one of them asks for can go to that
+//   member (pkp_coop_scenes_route.cpp).
 //
 // Kind 29, "fed": a field feed, the player holding food and using it on a creature. That is held-item command kind 9 (vtable
 // 0x325a5f8, bound by the command constructor 0x588d20), whose execute slot 3 0x597820(cmd, action component, &start params) the
@@ -60,9 +61,10 @@
 // (condition 0x3fc: a story talk's follow-up, the professor's next talk, the habitat confirm's step) never ran on the authority, and
 // the story talks they set (pkp_coop_skits.cpp) stayed the old ones for the whole group.
 //   0x1353a0 (entry hook, the journal's site too), called from one of the three: on a member the intent (stage, the value, the field)
-//   is made as kind 1's. The authority remembers each kind 2 posted in its scheduler (kRecent), and posts a member's with the game's
-//   own notifier, unless at its first post the same one was posted there in the last kRecent seconds (an event every process played:
-//   the authority's own end came first; the intent is then done).
+//   is made as kind 1's. The authority remembers each kind 2 posted in its scheduler (kRecent) with the player it was posted for
+//   (actor::now: a member's inside its intent's scope, else its own player), and posts a member's with the game's own notifier,
+//   unless at its first post the same one was posted there for that same member in the last kRecent seconds (a repeat; census
+//   A-203: keyed on the time alone, a second player's end of the same scene was dropped with its records and its routed scene).
 // Kind 14, "object used" (RE: modding-docs coop-v2/TANGROWTH-SOFTLOCK-RE.md section A): a player's use of a gimmick or object posts
 // it through two notifiers, each writing u16 b (the object kind) at SC+0x11aad4 and u16 a (its use category) at +0x11aad6 before
 // 0x1353a0 and clearing the block after: 0x135d80(SC, a 1..0x1ff, b 1..0xfff) to list SC+0xb6530 (condition 0x51e, return 0x135ddc),
@@ -77,11 +79,12 @@
 // Kinds 2 and 14 are posted on the member's own process too, but no record of the member's takes them there: its content matcher
 // 0x133020 is held (pkp_coop_memberhold.cpp), so the authority's copy is the only one that runs. What that record does to the
 // acting player is the member's, not the host's: its scenes are routed (pkp_coop_scenes_route.cpp), its warps and push are left
-// out on the authority (pkp_coop_behalf.cpp).
+// out on the authority (pkp_coop_actor.cpp).
 //   0x1350c0 (entry hook), on the authority, while one of its posts below runs, each record the notifier queues (from 0x13552c /
 //   0x13559c) is counted: the intent's "a record ran" (the three "event ended" notifiers return their range test, not 0x1353a0's
 //   result, so the return is not that signal). A post that queued none leaves the intent to its retire rules (pkp_coop_intents.cpp),
 //   and it is posted again (again: the notice only, never a feed's eat, never the kRecent test).
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -139,7 +142,7 @@ constexpr uint64_t kUsedHow = 0x11aad8;      // SC + : u32 the mode (1..3; 0x135
 constexpr uint16_t kObjectMax = 0xfff, kUseMax = 0x1ff;
 constexpr uint8_t kModeMax = 3;
 constexpr unsigned kModeShift = 12;          // a used intent's b: a | mode << 12 (mode 0: 0x135d80's notice)
-constexpr double kRecent = 30.0;            // the authority: the same kind 2 posted there this recently makes a member's a repeat
+constexpr double kRecent = 30.0;            // the authority: the same kind 2 posted there for the same player this recently: a repeat
 constexpr size_t kPostedMax = 32;
 constexpr uint64_t kQueuedFromA = 0x13552c, kQueuedFromB = 0x13559c;   // the notifier 0x1353a0's two returns from 0x1350c0
 
@@ -148,6 +151,7 @@ uint32_t mode_of(uint32_t b) { return b >> kModeShift; }
 
 // The authority: a kind 2 posted in its scheduler (its own or a member's), for the repeat test.
 struct Posted {
+    int node;   // the player it was posted for (actor::now, else this process's own)
     uint16_t arg, value;
     double at;
 };
@@ -182,11 +186,11 @@ bool is_food(::Ctx* c, uint16_t item) {
     return guest::ok(rec + kItemKind, 1) && guest::rd<uint8_t>(rec + kItemKind) == kFood;
 }
 
-// The authority: the same kind 2 was posted in its scheduler in the last kRecent seconds.
-bool posted_recently(uint16_t arg, uint16_t value) {
+// The authority: the same kind 2 was posted in its scheduler for node in the last kRecent seconds.
+bool posted_recently(int node, uint16_t arg, uint16_t value) {
     const double now = qpc::seconds();
     for (const Posted& p : st().posted)
-        if (p.arg == arg && p.value == value && now - p.at < kRecent) return true;
+        if (p.node == node && p.arg == arg && p.value == value && now - p.at < kRecent) return true;
     return false;
 }
 
@@ -269,7 +273,9 @@ int on_notice(::Ctx* c) {
             std::vector<Posted>& p = s.posted;
             p.erase(std::remove_if(p.begin(), p.end(), [now](const Posted& q) { return now - q.at >= kRecent; }), p.end());
             if (p.size() >= kPostedMax) p.erase(p.begin());
-            p.push_back(Posted{static_cast<uint16_t>(i), value, now});
+            actor::Cause who;
+            const int node = actor::now(&who) && who.node >= 0 ? who.node : link::self();
+            p.push_back(Posted{node, static_cast<uint16_t>(i), value, now});
         } else if (quests::member_rules()) {
             intents::add(intents::Kind::Ended, stage_here(), value, static_cast<uint32_t>(i));
         }
@@ -297,21 +303,17 @@ intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again) {
     if (!sched) return {Verdict::Wait, 0, "no contents scheduler here"};
     if (it.kind == intents::Kind::Ended) {   // no character: the event's own notifier (on_notice remembers the post)
         const Ender& n = kEnders[it.b];
-        if (!again && posted_recently(static_cast<uint16_t>(it.b), static_cast<uint16_t>(it.a)))
-            return {Verdict::Done, 0, "the same end was posted here in the last 30 s"};
-        behalf::begin(it.origin);
+        if (!again && posted_recently(it.origin, static_cast<uint16_t>(it.b), static_cast<uint16_t>(it.a)))
+            return {Verdict::Done, 0, "the same end was posted here for this member in the last 30 s"};
         const uint32_t ran = counted([&] { guest::call(c, base() + n.entry, sched, it.a); });
-        behalf::end();
         return {Verdict::Posted, ran, n.name};
     }
     if (it.kind == intents::Kind::Used) {   // no character either: the notifier the member's process called
         const uint32_t mode = mode_of(it.b);
-        behalf::begin(it.origin);
         const uint32_t ran = counted([&] {
             if (mode) guest::call(c, base() + kUsedMode, sched, use_of(it.b), it.a, mode);
             else guest::call(c, base() + kUsedNotice, sched, use_of(it.b), it.a);
         });
-        behalf::end();
         return {Verdict::Posted, ran, mode ? "0x135cf4" : "0x135d80"};
     }
     const uint64_t pm = guest::rd<uint64_t>(base() + layout::kPlayerManager);
@@ -326,9 +328,7 @@ intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again) {
         guest::call(c, base() + kFedNotice, sched, actor + kActorId, item);
         return {Verdict::Applied, 0, obj ? "it ate here" : food ? "no creature object here: the notice only" : "not food: the notice only"};
     }
-    behalf::begin(it.origin);
     const uint32_t ran = counted([&] { guest::call(c, base() + kTalkedTo, sched, actor + kActorId); });
-    behalf::end();
     return {Verdict::Posted, ran, "0x1355ec"};
 }
 

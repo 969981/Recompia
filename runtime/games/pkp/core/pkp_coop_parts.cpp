@@ -14,6 +14,7 @@
 #include "core/pkp_coop_parts.h"
 
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
@@ -175,9 +176,8 @@ constexpr Part kParts[] = {
      .tick = &tick_of<&scenes::tick>, .trip = Trip::Runs},
     {.name = "contents", .clears = Clears::Unread, .tick = &tick_of<&contents::tick>, .trip = Trip::Runs},
     // after the contents scenes: it reads what their retry did this frame
-    {.name = "sceneroute", .clears = Clears::Unread,
-     .member = [](const Member& e) { if (!e.self) sceneroute::on_member_change(e.ctx, e.node, e.joined); },
-     .tick = &tick_of<&sceneroute::tick>, .trip = Trip::Waits},
+    // a leaver's routes are given up by the lease registry (route claims, owner = that member)
+    {.name = "sceneroute", .clears = Clears::Unread, .tick = &tick_of<&sceneroute::tick>, .trip = Trip::Waits},
     {.name = "gate", .clears = Clears::Unread, .tick = &tick_of<&gate::tick>, .trip = Trip::Runs},
     {.name = "trace", .clears = Clears::Unread, .tick = &tick_of<&trace::tick>, .trip = Trip::Runs},
     {.name = "digest", .clears = Clears::Hook, .session = &session_of<&digest::on_session_change>, .tick = &tick_of<&digest::tick>,
@@ -220,7 +220,10 @@ constexpr Part kParts[] = {
     // every frame: it sees the area entry's edge, and checks entry::in_trip itself
     {.name = "repairs", .clears = Clears::Hook, .session = &session_of<&repairs::on_session_change>,
      .tick = &tick_of<&repairs::tick>, .trip = Trip::Runs},
-    {.name = "behalf", .clears = Clears::Unread, .tick = &tick_of<&behalf::tick>, .trip = Trip::Runs},
+    // the actor: the running record is let go once a frame; a leaver's tags and credits go; nothing of it outlives a session
+    {.name = "actor", .clears = Clears::Hook, .session = &session_of<&actor::on_session_change>,
+     .member = [](const Member& e) { if (!e.self) actor::on_member(e.node, e.joined); }, .tick = &tick_of<&actor::tick>,
+     .trip = Trip::Runs},
     {.name = "memberhold", .clears = Clears::Hook, .session = &session_of<&memberhold::on_session_change>,
      .tick = &tick_of<&memberhold::tick>, .trip = Trip::Runs},
     {.name = "savenow", .clears = Clears::Unread, .tick = &tick_of<&savenow::tick>, .trip = Trip::Runs},

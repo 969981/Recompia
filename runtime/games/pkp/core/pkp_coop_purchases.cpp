@@ -56,6 +56,7 @@
 //     the world, so a give, a placed kit and the mark are kept or lost together: a kit lost with an unsaved session is replayed with
 //     its mark, and a save that lost one that way recovers by the normal replay (no side file of placed kits is needed). Another log
 //     (a new group's, or the authority's file lost) starts over at its first entry.
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
@@ -513,6 +514,8 @@ void on_purchase_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     r.bytes(buyer, kKeyBytes);
     if (!r.ok() || !link::is_authority() || entry < 1 || entry > kEntryMax || count < 1 || count > kCountMax) return;
     NXLOG_I(kTag, "Co-op purchases: node %u bought shop entry %u x%u", origin, entry, count);
+    // Its bought bit is set here when the purchase is given (kBought); leaf 0x9d3 reads it: the polled records that do run for it.
+    actor::credit(actor::Domain::Purchase, entry, actor::Cause{origin, actor::Why::Shared, entry, 0});
     append(buyer, entry, count);
 }
 
