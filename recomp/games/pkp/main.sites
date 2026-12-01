@@ -1015,3 +1015,9 @@ entryhook 0x710054d7e4
 #   member never reaches the notifier with. A member's is an intent for the authority from here
 entryhook 0x7100135ed8
 entryhook 0x71001363dc
+#   Seamless co-op, the give log (pkp_coop_gives.cpp): the entry of the funnel of an item entering a player's bag 0x71002e49c0
+#   (player, stack, ...) and of its three wrappers 0x71002e4970 (quiet), 0x71002e4ea4 (message and notice), 0x71002e4ed8 (notice); log only
+entryhook 0x71002e49c0
+entryhook 0x71002e4970
+entryhook 0x71002e4ea4
+entryhook 0x71002e4ed8

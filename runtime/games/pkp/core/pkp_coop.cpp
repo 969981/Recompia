@@ -258,6 +258,8 @@ enum class Site : uintptr_t {
                       // used (the PC) run for the group
     NoticePoster,     // the entries of the two notice posters that return at the visitor test before they reach the notifier (0x135ed8: a
                       // move hit a creature, 0x1363dc: kind 26): a member's notice is an intent posted on the authority too
+    // ---- the give log (pkp_coop_gives.cpp) ----
+    GiveLog,          // the entries of the funnel of an item entering a player's bag (0x2e49c0) and of its three wrappers: log only
     // ---- who caused a record the authority runs (pkp_coop_actor.h, pkp_coop_feed.cpp) ----
     RecordQueued,     // a record put into the contents scheduler's run queue: the authority counts the records its post of an intent
                       // queued (the feed) and gives each queued record its cause (the actor); on a member nothing is queued
@@ -502,6 +504,10 @@ constexpr CoopSite kSites[] = {
     {{0x1353a0, kPacibsp, true}, Site::ContentsNotice},
     {{0x135ed8, kPacibsp, true}, Site::NoticePoster},        // (SC, move, flag, &actor id): kind 19, a move hit a creature
     {{0x1363dc, kPacibsp, true}, Site::NoticePoster},        // (SC, &actor id): kind 26
+    {{0x2e49c0, kPacibsp, true}, Site::GiveLog},             // (player, stack, ...): the funnel of an item entering a bag
+    {{0x2e4970, kPacibsp, true}, Site::GiveLog},             // its quiet wrapper
+    {{0x2e4ea4, kPacibsp, true}, Site::GiveLog},             // its wrapper with the message and the notice
+    {{0x2e4ed8, kPacibsp, true}, Site::GiveLog},             // its wrapper with the notice
     {{0x1350c0, 0xf940002bu, true}, Site::RecordQueued},     // ldr x11, [x1] (x1 = the run slot, its first u64 the record)
     {{0x131200, kPacibsp, true}, Site::RecordRun},           // x0 = the run slot
     {{0x12af00, 0xb9400409u, true}, Site::ActorAction},      // ldr w9, [x0, #4] (action 0x4a6: warp to a cell)
@@ -681,6 +687,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkSwapParent: return coop::talk::on_swap_parent(c);
         case Site::ContentsNotice: return coop::feed::on_notice(c);
         case Site::NoticePoster: return coop::feed::on_poster(c, addr - st().base);
+        case Site::GiveLog: return coop::gives::on_give(c, addr - st().base);
         case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
         case Site::ApplyOwner: return coop::charown::on_apply_test(c);
         case Site::ApplyNoTest: return coop::charown::on_apply_bypass(c);
