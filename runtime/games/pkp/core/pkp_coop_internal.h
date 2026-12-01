@@ -280,6 +280,10 @@ void tick(::Ctx* c);
 // own write; true when the save holds it then. relist: the stage start's list rebuild behind its gate (true when it listed).
 // digest_taken: a StoryDigest (every quest's state) was taken this session, so target() holds the authority's whole story.
 uint8_t target(uint32_t id);
+// lower_due: the digests' pull (story::pull) found this member ahead of the authority on quest id: its steps write the target, a
+// lower state, through the setter alone (no sets), then lower_done.
+bool lower_due(uint32_t id);
+void lower_done(uint32_t id);
 bool digest_taken();
 int quest_state(uint32_t id);
 bool pump_open(::Ctx* c);
@@ -349,6 +353,8 @@ namespace quests {
 int on_quest_flag(::Ctx* c);
 // Sets quest id's flag in S as co-op's own step, on the authority (its catch-up, its answer to an ask).
 void set_flag(::Ctx* c, uint64_t s, uint32_t id);
+// Clears it again (the same setter, value 0): the authority's catch-up, a flag of its own it gave up or the session ended on.
+void clear_flag(::Ctx* c, uint64_t s, uint32_t id);
 // This process is a member in the session (the visit role, the game's visitor bits, the channel up and not the authority): it
 // moves no quest by itself (its pump is held, pkp_coop_memberhold.cpp) and shares no quest state.
 bool member_rules();
@@ -902,7 +908,8 @@ bool story_flags(Entries& out);    // pkp_coop_digest.cpp: flag 1..20 -> 1 (m_st
 bool homes(Entries& out);          // pkp_coop_digest.cpp: character index -> (kind << 8) | stage of its home, as read here
 bool tutorials(Entries& out);      // pkp_coop_tutorials.cpp: tip id -> 1 (m_tutorialHistory bit 0)
 // The authority sends its digest every few seconds; a member compares, and a union domain that differs is repaired both ways
-// through its part's own queue (once a frame, in a session, outside the trip window).
+// through its part's own queue, a pull domain that differs in 3 digests in a row takes the authority's entries through its part
+// (once a frame, in a session, outside the trip window). The asks are bounded (lease kind DigestAsk).
 void tick(::Ctx* c, bool in_game);
 void on_digest_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_ask_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
@@ -913,11 +920,16 @@ void on_report_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_trip_filed();
 void on_area_entry();
 // A domain's name for another part's log line ("none" for 0 or an unknown id), and how it is kept equal: "union" (repaired both
-// ways), "from host" (a member takes the authority's), "watch" (logged only).
+// ways), "from host" (a member takes the authority's), "pull" (a member that differs for good takes the authority's value through
+// the domain's part), "watch" (logged only).
 const char* describe(uint8_t id);
 const char* mode_of(uint8_t id);
 // A member: the last digest of this host domain differed only by this member's own extra entries (not a difference to report).
 bool own_extras(uint8_t id);
+// A member: another audit (the field audit's row of this domain differs) asks for the domain's repair or pull now: the authority's
+// entries are asked for, and its answer repairs (union, from host) or is pulled (pull). False: the domain has no repair path (watch,
+// unknown), nothing is asked.
+bool request_pull(uint8_t id, const char* why);
 
 void on_session_change();
 void reset();
@@ -925,6 +937,14 @@ void reset();
 constexpr uint32_t kFnvBasis = 2166136261u;
 uint32_t fnv(uint32_t h, const uint8_t* p, size_t n);
 }  // namespace digest
+
+// ---- the pull domains' parts (pkp_coop_digest.cpp hands them the authority's entries; the authority is the truth) ----
+namespace story {
+// A member: every quest's target becomes the authority's state in host (quest id -> state; an absent quest is 0), and a quest this
+// member is ahead on is lowered to it by its steps (pkp_coop_story_steps.cpp, story::lower_due). How many quests it changed.
+size_t pull(const digest::Entries& host);
+}  // namespace story
+// The group record's fields (abilities, area levels, trainer level, story flags): group::pull_field below.
 
 // ---- the union domains' repairs (each next to its part's digest reader): another member's (or, after a load, this process's own
 // kept) entries are fed to the part's own queue with their origin, exactly as its message handler does; the part sets them through
@@ -947,7 +967,8 @@ namespace tutorials {
 size_t repair(const digest::Entries& theirs, int origin);   // tip id -> 1
 }  // namespace tutorials
 
-// ---- the field audit (pkp_coop_fields.cpp): every shared save field of the field table, compared and logged, never written ----
+// ---- the field audit (pkp_coop_fields.cpp): every shared save field of the field table, compared and logged; a row that differs
+// for good asks its digest domain's repair or pull (digest::request_pull), it never writes itself ----
 namespace fields {
 // The authority hashes the fields' rows (a budget a frame) and sends them; a member compares (once a frame, outside the trip window).
 void tick();
@@ -1387,6 +1408,9 @@ void hold(Domain d, size_t at, uint8_t mask, uint8_t value);
 void hold_bytes(Domain d, size_t at, const uint8_t* values, size_t n);
 void let_go(Domain d, size_t at, size_t n);
 bool held(Domain d, size_t at, uint8_t mask);
+// A member (the digest's pull): field d's copy goes over its save at the next safe moment (its live fields at the next tick), its
+// holds let go and with no rise rule (the authority is the truth); one line says what was written. False without a copy of d.
+bool pull_field(Domain d, const char* why);
 // The authority: the whole record's image for the group-state file (false: no record yet).
 bool image(std::vector<uint8_t>* out);
 // This process joined or left a session (pkp_coop_link.cpp on_member): a member's copy is dropped; the authority keeps its record.

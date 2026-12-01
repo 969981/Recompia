@@ -30,8 +30,13 @@
 // known to follow the story's order; it is only the usual case). The pump runs every frame, so a step it will make comes within
 // frames: a flag it leaves for kStall seconds (the quest is in none of its lists: another stage, a prerequisite unmet, a cutscene) is
 // passed over, for kStallSkip seconds doubled on each stall of that quest up to kStallSkipMax, so quests that cannot move never hold up
-// the ones that can. The flag stays set: the pump takes it whenever the quest can move. It runs only while the game's own session is
-// up (on a member: in the host's world), the same condition the world effects' skip uses.
+// the ones that can. The flag stays set while the quest is chased: the pump takes it whenever the quest can move. It runs only while
+// the game's own session is up (on a member: in the host's world), the same condition the world effects' skip uses.
+// The chase is bounded (lease kind CatchUp, one claim per quest flagged): a look every kChaseLook seconds renews it while the quest's
+// state rose since the last look; kChaseLooks looks in a row without a step give it up: its flag (ours, not a condition the game met)
+// is cleared, so a save written later does not carry it into solo play, and the quest is not chased again until its target changes,
+// one of its prerequisites closes here, or an area entry (another stage may list it). Every flag the catch-up set and the pump did
+// not take is cleared once the session ends (at the next tick: the clear runs the game's setter).
 // The pump steps only quests in its lists (QL = GM+0x3b9328, the object 0x118d44 also keeps in *(main+0x34efd60): C, state 1, count
 // +0, u16 ids +4, 40 at most; A, state 2, count +0x60, {u32 id, f32 timer} at +0x64; B, state 3, count +0x1b8, u16 ids +0x1bc). A quest
 // is listed only when its prerequisites (5 u16 at the quest row +0x4e, 0x114e40(id, 0..4)) are all closed (0x11af60) and its stage
@@ -50,8 +55,10 @@
 //   0x538750() clear, and not GM+0x98 with the player manager's +0x30 vt+0x148 true): the rebuild runs only when that gate is open,
 //   and the lists are put back as they were if it left all three empty.
 // - Why a stalled quest is not listed (its stage, a prerequisite, a full list) is logged once per reason.
-// The safety net (StoryDigest): every kDigestEvery seconds the authority sends every member its whole story (every quest's state). A
-// member behind it takes it as above (its steps); a member ahead of it keeps its own state (it shares none, pkp_coop_quests.cpp).
+// The safety net (StoryDigest): every kDigestEvery seconds the authority sends every member its whole story (every quest's state). It
+// replaces the member's targets (a target the authority went back on, effect 0x30's clear or a DLC re-run, is not chased); a member
+// behind it takes it as above (its steps); a member ahead of it keeps its own state (it shares none, pkp_coop_quests.cpp) until the
+// digests' quests domain differs for good (pkp_coop_digest.cpp pull: the authority is the truth), which lowers it to the authority's.
 // The quest states stay this share and are not a group record field: the record's apply raw-writes its fields into the authority's
 // own save at every load and at the group-state file's seed, and a quest state written there with no step run would skip the
 // steps' world effects on the authority (IMPL-5-members.md). Received states are taken only in the
@@ -107,6 +114,7 @@
 // the same call through effect 0x33's handler; the add keeps one slot per creature (0x5f9a3c overwrites the creature's slot), so
 // an appearance armed twice is armed once. The member's own call still runs, as before.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -206,6 +214,8 @@ constexpr uint8_t kEffectLast = 0x39;
 constexpr double kDigestEvery = 5.0;                 // the authority's whole story to every member
 constexpr double kStall = 1.0, kStallSkip = 5.0, kStallSkipMax = 120.0;   // a catch-up flag the pump leaves: passed over
 constexpr double kNoticeGap = 4.0;                   // at most one "moved the story on" line per this many seconds
+constexpr double kChaseLook = 30.0;                  // the catch-up's claim of a quest: looked at this often
+constexpr uint8_t kChaseLooks = 4;                   // looks in a row without a step: the quest is given up
 constexpr uint8_t kComplete = 3;
 constexpr uint64_t kWildPopEffectFn = 0x123008;   // effect 0x33's handler: the command's fields -> the call 0x1240dc
 constexpr uint8_t kWildPopEffect = 0x33;
@@ -233,6 +243,12 @@ struct State {
     bool entry_marked = false;
     bool own_write = false;                  // write_state's setter call runs (a member's step: not a stray write)
     bool digest_taken = false;               // a StoryDigest (the authority's whole story) was taken this session
+    bool chased[kQuestMax] = {};             // the authority, per quest: the catch-up holds its claim (CatchUp)
+    uint8_t chase_seen[kQuestMax] = {};      // and the quest's state at the claim's last look
+    uint8_t gave_up_for[kQuestMax] = {};     // the target the chase was given up at (0: none); not chased while it is the target
+    bool flagged[kQuestMax] = {};            // the catch-up set this quest's flag and the pump has not taken it yet
+    std::vector<uint32_t> clear_due;         // flags of ours to clear at the next tick (a given-up chase, a session's end)
+    bool lower_due[kQuestMax] = {};          // a member: the digests' pull lowers this quest to its target (story_steps)
     struct WildPop {
         uint16_t habitat, creature;
         int16_t delay;
@@ -362,7 +378,7 @@ uint32_t prereq_to_step(::Ctx* c, uint64_t words, uint32_t i, double now, unsign
         const uint32_t p = pre[k] - 1u;
         if (state_at(words, p) >= kClosed) continue;
         if (const uint32_t deeper = prereq_to_step(c, words, p, now, depth + 1)) return deeper;
-        if (s.target[p] > state_at(words, p) && now >= s.stall_until[p]) return p + 1;
+        if (s.target[p] > state_at(words, p) && now >= s.stall_until[p] && s.gave_up_for[p] != s.target[p]) return p + 1;
     }
     return 0;
 }
@@ -516,12 +532,81 @@ uint8_t closed_prereqs(::Ctx* c, uint64_t words, uint32_t i) {
 void retry_on_prereq_close(::Ctx* c, uint64_t words, double now) {
     State& s = st();
     for (uint32_t i = 0; i < kQuestMax; ++i) {
-        if (!s.target[i] || s.stall_until[i] <= now) continue;
+        const bool given_up = s.gave_up_for[i] && s.gave_up_for[i] == s.target[i];
+        if (!s.target[i] || (s.stall_until[i] <= now && !given_up)) continue;
         if (closed_prereqs(c, words, i) <= s.closed_prereqs[i]) continue;
         s.stall_until[i] = 0.0;
         s.stalls[i] = 0;
-        NXLOG_I(kTag, "Co-op story: a prerequisite of quest %u closed here; it is tried again", i + 1);
+        s.gave_up_for[i] = 0;
+        NXLOG_I(kTag, "Co-op story: a prerequisite of quest %u closed here; it is tried again%s", i + 1, given_up ? " (it was given up)" : "");
     }
+}
+
+// The catch-up's claim of quest (key = id): live while its state rose since the last look; the give-up clears our flag.
+lease::Live check_chase(uint64_t key, int);
+void give_up_chase(uint64_t key, int, const char* why);
+constexpr lease::Kind kChase{lease::KindId::CatchUp, "catch-up", kChaseLook, false, &check_chase, &give_up_chase, kChaseLooks, true};
+
+lease::Live check_chase(uint64_t key, int) {
+    State& s = st();
+    const uint64_t words = quest_words();
+    if (!quest_id(static_cast<uint16_t>(key)) || !words) return lease::Live::Unknown;
+    const uint32_t i = static_cast<uint32_t>(key) - 1;
+    const uint8_t here = state_at(words, i);
+    if (here >= s.target[i]) return lease::Live::Yes;   // reached: the next pass ends the claim
+    if (here > s.chase_seen[i]) {
+        s.chase_seen[i] = here;
+        return lease::Live::Yes;
+    }
+    return lease::Live::Unknown;
+}
+
+void give_up_chase(uint64_t key, int, const char* why) {
+    State& s = st();
+    if (!quest_id(static_cast<uint16_t>(key))) return;
+    const uint32_t i = static_cast<uint32_t>(key) - 1;
+    s.chased[i] = false;
+    s.gave_up_for[i] = s.target[i];
+    if (s.stepping == i + 1) s.stepping = 0;
+    if (s.flagged[i]) {
+        s.flagged[i] = false;
+        s.clear_due.push_back(i + 1);
+    }
+    const uint64_t words = quest_words();
+    const unsigned here = words ? state_at(words, i) : 0;
+    NXLOG_W(kTag, "Co-op story: quest %u given up by the catch-up (%s): it stays at state %u here (%u wanted, %u stalls); its flag is "
+            "cleared; chased again when its target changes, a prerequisite closes here or at an area entry", i + 1, why, here,
+            s.target[i], s.stalls[i]);
+    journal::Rec(journal::Area::Quest, "catch-up")
+        .in("id=%u state=%u target=%u stalls=%u", i + 1, here, s.target[i], s.stalls[i])
+        .out("given up: %s; flag cleared", why)
+        .warn();
+}
+
+// The chase of quest (index i) ends: it reached its target.
+void end_chase(uint32_t i, const char* why) {
+    State& s = st();
+    s.flagged[i] = false;
+    if (!s.chased[i]) return;
+    s.chased[i] = false;
+    lease::end(lease::find(kChase, i + 1), why);
+}
+
+// Our flags to clear (a given-up chase, the session's end), once the save is there: through the game's own setter, value 0.
+void clear_flags(::Ctx* c) {
+    State& s = st();
+    const uint64_t story_obj = story();
+    if (s.clear_due.empty() || !story_obj) return;
+    unsigned cleared = 0, left = 0;
+    for (const uint32_t id : s.clear_due)
+        if (quest_flag(c, story_obj, id)) {
+            quests::clear_flag(c, story_obj, id);
+            ++cleared;
+            left += quest_flag(c, story_obj, id);
+        }
+    NXLOG_I(kTag, "Co-op story: %u of %zu catch-up flags were still set and are cleared here (%u still set after the clear)", cleared,
+            s.clear_due.size(), left);
+    s.clear_due.clear();
 }
 
 // Moves the lowest quest that is behind another member's state one pump step on (its flag set in this process's own state), and
@@ -534,8 +619,12 @@ void catch_up(::Ctx* c) {
     const double now = qpc::seconds();
     retry_on_prereq_close(c, words, now);
     for (uint32_t q = 0; q < kQuestMax; ++q) {
-        if (!s.target[q] || now < s.stall_until[q]) continue;
-        if (state_at(words, q) >= s.target[q]) continue;
+        if (!s.target[q]) continue;
+        if (state_at(words, q) >= s.target[q]) {
+            if (s.chased[q] || s.flagged[q]) end_chase(q, "reached its target");
+            continue;
+        }
+        if (now < s.stall_until[q] || s.gave_up_for[q] == s.target[q]) continue;
         // Its prerequisites first: a quest is listed only once they are closed here. i is the quest moved on now.
         uint32_t i = q;
         if (const uint32_t first = prereq_to_step(c, words, q, now)) i = first - 1;
@@ -569,7 +658,15 @@ void catch_up(::Ctx* c) {
             s.logged[i] = s.target[i];
             NXLOG_I(kTag, "Co-op story: quest %u catching up here, state %u -> %u", id, state, s.target[i]);
         }
-        if (!quest_flag(c, story_obj, id)) quests::set_flag(c, story_obj, id);
+        if (!s.chased[i]) {
+            s.chased[i] = true;
+            s.chase_seen[i] = state;
+            lease::take(kChase, id, link::self());
+        }
+        if (!quest_flag(c, story_obj, id)) {
+            quests::set_flag(c, story_obj, id);
+            s.flagged[i] = true;
+        }
         return;   // one quest at a time
     }
 }
@@ -878,15 +975,17 @@ void on_digest_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     const uint64_t words = quest_words();
     if (!r.ok() || !words || !story_shared_here()) return;
     s.digest_taken = true;
-    unsigned behind = 0;
+    unsigned behind = 0, lowered = 0;
     for (uint32_t i = 0; i < kQuestMax; ++i) {
         if (states[i] > kClosed) continue;
-        if (states[i] > state_at(words, i) && states[i] > s.target[i]) {
-            s.target[i] = states[i];
-            ++behind;
-        }
+        if (states[i] > state_at(words, i) && states[i] > s.target[i]) ++behind;   // newly behind: the notice below
+        if (states[i] < s.target[i]) ++lowered;
+        s.target[i] = states[i];   // the authority's story replaces the targets (it may have gone back on a state)
     }
     if (behind) NXLOG_I(kTag, "Co-op story: the authority's story (node %u): %u quests behind it here", origin, behind);
+    if (lowered)
+        NXLOG_I(kTag, "Co-op story: the authority's story (node %u): %u quests' targets lowered to its states (not chased past them)",
+                origin, lowered);
     if (behind) {
         const double now = qpc::seconds();
         if (now - s.story_line_at >= kNoticeGap) {
@@ -924,6 +1023,7 @@ static void send_wild_pops() {
 }
 
 void tick(::Ctx* c) {
+    clear_flags(c);
     take_music(c);
     send_wild_pops();
     catch_up(c);
@@ -933,6 +1033,14 @@ void tick(::Ctx* c) {
 
 void on_session_change() {
     State& s = st();
+    for (uint32_t i = 0; i < kQuestMax; ++i)   // the claims end with the session (lease); our flags are cleared at the next tick
+        if (s.flagged[i]) s.clear_due.push_back(i + 1);
+    if (!s.clear_due.empty())
+        NXLOG_I(kTag, "Co-op story: the session changed: %zu catch-up flags the pump did not take are cleared", s.clear_due.size());
+    std::memset(s.flagged, 0, sizeof s.flagged);
+    std::memset(s.chased, 0, sizeof s.chased);
+    std::memset(s.gave_up_for, 0, sizeof s.gave_up_for);
+    std::memset(s.lower_due, 0, sizeof s.lower_due);
     std::memset(s.target, 0, sizeof s.target);
     std::memset(s.logged, 0, sizeof s.logged);
     std::fill(std::begin(s.stall_until), std::end(s.stall_until), 0.0);
@@ -959,6 +1067,14 @@ bool world_started() {
 
 void entry_mark() {
     State& s = st();
+    unsigned rearmed = 0;
+    for (uint32_t i = 0; i < kQuestMax; ++i)   // another area may list a given-up quest: it is chased again
+        if (s.gave_up_for[i]) {
+            s.gave_up_for[i] = 0;
+            s.stalls[i] = 0;
+            ++rearmed;
+        }
+    if (rearmed) NXLOG_I(kTag, "Co-op story: area entry: %u given-up quests are chased again", rearmed);
     const uint64_t words = quest_words();
     s.entry_marked = words != 0;
     if (!words) return;
@@ -994,6 +1110,41 @@ Rearm entry_rearm(::Ctx* c) {
 }
 
 uint8_t target(uint32_t id) { return id - 1u < kQuestMax ? st().target[id - 1] : 0; }
+
+bool lower_due(uint32_t id) { return id - 1u < kQuestMax && st().lower_due[id - 1]; }
+
+void lower_done(uint32_t id) {
+    if (id - 1u < kQuestMax) st().lower_due[id - 1] = false;
+}
+
+size_t pull(const digest::Entries& host) {
+    State& s = st();
+    const uint64_t words = quest_words();
+    if (!words) return 0;
+    uint8_t want[kQuestMax] = {};
+    for (const digest::Entry& e : host)
+        if (e.id - 1u < kQuestMax && e.value <= kClosed) want[e.id - 1] = static_cast<uint8_t>(e.value);
+    size_t changed = 0, lower = 0, raise = 0;
+    std::vector<std::string> items;
+    for (uint32_t i = 0; i < kQuestMax; ++i) {
+        const uint8_t here = state_at(words, i), was = s.target[i];
+        s.target[i] = want[i];
+        changed += was != want[i];
+        if (here < want[i]) ++raise;
+        // A state above the authority's is lowered to it; the authority's 0 (never listed) is not written (target 0 is "none").
+        if (here > want[i] && want[i] >= kListed && !s.lower_due[i]) {
+            s.lower_due[i] = true;
+            ++lower;
+            if (items.size() < 64) items.push_back(journal::fmt("%u here=%u host=%u", i + 1, here, want[i]));
+        } else if (here > want[i] && !want[i] && items.size() < 64) {
+            items.push_back(journal::fmt("%u here=%u host=0 (not written)", i + 1, here));
+        }
+    }
+    NXLOG_I(kTag, "Co-op story: pulled the authority's story: %zu targets changed, %zu quests behind (stepped), %zu ahead (lowered)",
+            changed, raise, lower);
+    if (!items.empty()) journal::list(journal::Area::Quest, "story pull (id here host)", items);
+    return changed + lower;
+}
 
 int quest_state(uint32_t id) {
     const uint64_t words = quest_words();

@@ -235,6 +235,8 @@ bool member_rules() { return link::standing() == link::Standing::Member; }
 
 void set_flag(::Ctx* c, uint64_t s, uint32_t id) { guest::call(c, base() + kSetFlag, s, id, 1); }
 
+void clear_flag(::Ctx* c, uint64_t s, uint32_t id) { guest::call(c, base() + kSetFlag, s, id, 0); }
+
 int on_quest_flag(::Ctx* c) {
     State& s = st();
     if (!(c->x[2] & 1) || !member_rules()) return 0;
