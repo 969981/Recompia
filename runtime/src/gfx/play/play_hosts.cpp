@@ -134,7 +134,7 @@ public:
         s.input_calls = st.pi_calls.load();
         return s;
     }
-    std::string settings_path() const override { return g().path; }
+    std::string settings_path() const override { return g().files.shared; }
     void begin_capture() override { capture_begin(); }
     bool capturing() const override { return capture_active(); }
     bool capture_result(InputId* out) override { return capture_take(out); }

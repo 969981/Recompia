@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher, then **Set up again** once (the runtime changed; saves and shaders are kept, no shader is rebuilt).
+
 ### Added
 - Each profile now has its own Cloud Islands account: a new profile signs in on its own, and the sign-in you had stays with your first profile.
+- Each player can keep their own controls (keys, mouse, controller feel, button icons, language) and their own gameplay, camera and online switches, while display, graphics and sound stay the same for everyone on the PC. A new player starts with every gameplay extra at its default
 - The frame rate counter's Full detail shows the screen's current refresh rate, whether vsync is on and, on Android 16 phones with adaptive refresh, ARR; its memory line also shows how much of the game's memory sits in swap (the compressed RAM phones call RAM Plus or memory extension), which the number before it leaves out
 - Added display, graphics, audio, controls and gameplay settings to the release's recomplauncher.json, so installs kept by RecompLauncher can change them there too (the same keys as the launcher's and the game's own Settings)
 - Added `--profile <name>` to `--play`, so a shortcut can start one profile's save directly (`--play --profile Jake`, one shortcut per player); the name works in any case

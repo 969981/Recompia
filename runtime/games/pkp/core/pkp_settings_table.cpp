@@ -54,6 +54,7 @@ std::vector<setting_doc::Row> doc_rows() {
         if (sp.parent != Key::Count) r.parent = table::at(sp.parent).name;
         r.opt_in = sp.opt_in;
         r.hidden = sp.hidden;
+        r.scope = sp.scope == Scope::Player ? "player" : "pc";
         r.doc = sp.doc;
         if (sp.applies == Applies::AtStart) r.doc += " Next start.";
         rows.push_back(std::move(r));

@@ -100,7 +100,7 @@ public:
     std::string settings_text() override {
         G& st = g();
         std::string text;
-        if (FILE* f = std::fopen(st.path.c_str(), "rb")) {
+        if (FILE* f = std::fopen(st.files.shared.c_str(), "rb")) {
             char buf[4096];
             size_t n;
             while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
