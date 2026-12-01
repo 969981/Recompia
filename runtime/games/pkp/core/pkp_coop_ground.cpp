@@ -12,7 +12,8 @@
 // Rebuilt our way (project rule 6.7): on a member the game's walk-over of world items is off (entry 0x93f348, kind 0x80, returns at
 // once) and this part asks for every fallen world item the player touches: every few frames it walks the pool, and for a fallen
 // item (bit 1) not taken (bit 3) and touchable (bit 4) inside the game's own walk-over touch shape (the shape table row 0x2da9c0
-// builds with 0x9d878, tested with 0x9d16c's tests; no reach of ours) it sets the latch as 0x93f348 would and runs the game's own
+// builds with 0x9d878, tested with 0x9d16c's tests; no reach of ours), only while 0x2da9c0's own gates are open and the touch grid's
+// node filter would keep the item, it sets the latch as 0x93f348 would and runs the game's own
 // 0x93f7c0 (its bag check, its request). The host's 0x218758 decides with the host's state of the item; its answer comes back in
 // 0x227b08. No answer, or a refusal, is asked again after kRetry, kTries times, then parked until the item's flags change. The
 // press (kind 0x100, 0x93fc80) and the plant's hand pick (0x805280) are the game's own and stay.
@@ -71,6 +72,14 @@ constexpr uint32_t kShapeWalk = 0x14, kShapeState3 = 0x8c, kShapeState5 = 0x8b;
 constexpr float kLift = 60.0f, kLiftBig = 120.0f, kLiftState5 = 5.0f;   // 0x2da9c0's centre heights above the feet
 constexpr uint64_t kShapeSize = 0xa8, kShapeKind = 0xa6;   // the shape: kind u8 +0xa6 (the row's +0x1c), the world box from +0x80
 constexpr uint8_t kNoKind = 0xff;
+// 0x2da9c0's gates before that query, in its order: chara vt+0x200, then 0x3fc81c(_, chara, &mask) (0: no query; on 1 the mask
+// bits, 0x480002 when chara vt+0x4b0 is 1), then the chara's u32 at +0xa75*8 must be 0 or 2. The query's mask is kMaskBase | those.
+constexpr uint64_t kVtActive = 0x200, kWalkGate = 0x3fc81c, kCharaState = 0xa75 * 8;
+constexpr uint32_t kMaskBase = 0x4120000;
+// node vt+0x10 (0x248814), the touch grid's filter for each node under the mask: bit 26 needed; bit 7: entity vt+0x20 must be 0;
+// bits 0x102: entity vt+0x78 bit 0 must be 1; then node+0xc8 must not be > 0 (0x24a240 makes every node with 0).
+constexpr uint32_t kMaskGrid = 0x4000000, kMaskVt20 = 0x80, kMaskVt78 = 0x102;
+constexpr uint64_t kVtSkip = 0x20, kVtTouchable = 0x78;
 // the request record (0x214974's): u32 index +0x264, u32 item word +0x26c (item in bits 0..12), u32 flags +0x274, u16 type +0x3b8
 constexpr uint64_t kRecIndex = 0x264, kRecItem = 0x26c, kRecFlags = 0x274, kRecCount = 0x2ca, kRecType = 0x3b8;
 constexpr uint32_t kRecWorldItem = 0x20, kRecWalk = 0x40, kRecClaim = 0x4;
@@ -102,6 +111,7 @@ struct State {
     uint32_t budget_used = 0, budget_dropped = 0;
     uint64_t handed = 0;
     uint32_t shape_said = 0;   // row << 16 | kind << 8 | state of the touch shape last logged (0: none yet, ~0u: none built)
+    uint64_t gate_said = ~0ull;   // gate << 32 | its value (mask or state word) last logged
 };
 State& st() {
     static State s;
@@ -170,7 +180,7 @@ bool position(::Ctx* c, uint64_t obj, uint64_t slot, float out[4]) {
 // Guest scratch below the frame tick's stack for the touch shape and the tests' arguments; every call that uses it runs on this sp,
 // so its frame stays below the data. Offsets from the sp:
 uint64_t scratch_sp(::Ctx* c) { return guest::scratch(c, 0x400); }
-constexpr uint64_t kAtShape = 0x10, kAtCentre = 0xc0, kAtState = 0xd0, kAtA = 0x100, kAtB = 0x140;
+constexpr uint64_t kAtShape = 0x10, kAtCentre = 0xc0, kAtState = 0xd0, kAtMask = 0xd8, kAtA = 0x100, kAtB = 0x140;
 constexpr uint64_t kZeroVec = 0x3483b08;        // main + : -> the vec4 0x2da9c0 resets the state-3 offset to (main+0x28bc6d0, zeros)
 void put(uint64_t a, const float* f, size_t n) { std::memcpy(reinterpret_cast<void*>(a), f, n * sizeof(float)); }
 
@@ -266,6 +276,46 @@ bool touches(::Ctx* c, const Touch& t, uint64_t e, const float at[4]) {
     }
 }
 
+// 0x2da9c0's gates before its walk-over query (see kVtActive). Open: mask is the query's mask.
+enum class Gate : uint8_t { Open, Inactive, Refused, Busy, Unreadable };
+Gate walk_gates(::Ctx* c, uint64_t chara, uint64_t vt, uint32_t& mask, uint32_t& word) {
+    const uint64_t active = guest::deref(vt + kVtActive);
+    if (!active || !guest::ok(chara + kCharaState, 4)) return Gate::Unreadable;
+    if (!(guest::call(c, active, chara) & 0xffffffffu)) return Gate::Inactive;
+    const uint64_t sp = scratch_sp(c), out = sp + kAtMask;
+    guest::wr<uint32_t>(out, 0);
+    if (!(guest::call(c, base() + kWalkGate, 0, chara, out, 0, 0, sp) & 0xffffffffu)) return Gate::Refused;   // x0 unused by it
+    mask = kMaskBase | guest::rd<uint32_t>(out);
+    word = guest::rd<uint32_t>(chara + kCharaState);
+    return (word | 2) == 2 ? Gate::Open : Gate::Busy;
+}
+
+// The gates' line, when the gate or its value changes (not stored without budget: said at the next scan with budget left).
+void say_gate(State& s, Gate g, uint32_t mask, uint32_t word) {
+    const uint32_t value = g == Gate::Open ? mask : g == Gate::Busy ? word : 0;
+    const uint64_t key = static_cast<uint64_t>(g) << 32 | value;
+    if (key == s.gate_said || !budget()) return;
+    s.gate_said = key;
+    switch (g) {
+    case Gate::Open: NXLOG_I(kTag, "Co-op ground: the walk-over's gates are open (chara vt+0x200, 0x3fc81c, state word 0x%x): mask 0x%x", word, mask); break;
+    case Gate::Inactive: NXLOG_I(kTag, "Co-op ground: no walk-over: chara vt+0x200 is 0 (0x2da9c0 skips its contacts)"); break;
+    case Gate::Refused: NXLOG_I(kTag, "Co-op ground: no walk-over: 0x3fc81c says no (an event, the map or another flag; or chara vt+0x4b0 is 0)"); break;
+    case Gate::Busy: NXLOG_I(kTag, "Co-op ground: no walk-over: the chara's state word +0x%llx is 0x%x (0x2da9c0 needs 0 or 2)",
+                             static_cast<unsigned long long>(kCharaState), word); break;
+    case Gate::Unreadable: NXLOG_I(kTag, "Co-op ground: no walk-over: the chara's vt+0x200 or state word is unreadable"); break;
+    }
+}
+
+// node vt+0x10's verdict on a world item under the mask (nullptr: passes), asked of the item's own vtable as the node forwards it.
+const char* filtered(::Ctx* c, uint64_t e, uint32_t mask) {
+    if (!(mask & kMaskGrid)) return "mask bit 26 clear";
+    const uint64_t vt = guest::deref(e);
+    if (!vt) return "no vtable";
+    if ((mask & kMaskVt20) && (guest::call(c, guest::deref(vt + kVtSkip), e) & 0xffffffffu)) return "entity vt+0x20 is nonzero";
+    if ((mask & kMaskVt78) && !(guest::call(c, guest::deref(vt + kVtTouchable), e) & 1)) return "entity vt+0x78 is 0";
+    return nullptr;
+}
+
 // The shape's line, when its row, kind or state changes.
 void say_shape(State& s, const Touch* t) {
     const uint32_t key = t ? (t->row << 16 | static_cast<uint32_t>(t->kind()) << 8 | t->state) : ~0u;
@@ -359,6 +409,10 @@ void tick(::Ctx* c, bool in_game) {
     }
     const uint64_t player = can_take ? guest::call(c, guest::deref(vt + kVtPlayer), chara) : 0;
     if (!player) return;
+    uint32_t mask = 0, word = 0;
+    const Gate gate = walk_gates(c, chara, vt, mask, word);
+    say_gate(s, gate, mask, word);
+    if (gate != Gate::Open) return;
     Touch t;
     const bool shaped = touch_shape(c, chara, t);
     say_shape(s, shaped ? &t : nullptr);
@@ -387,6 +441,10 @@ void tick(::Ctx* c, bool in_game) {
         if ((flags & (kTaken | kNoTouch)) || !touches(c, t, e, at)) {
             Ask& a = s.asks[idx];
             if (a.tries && !(flags & kTaken)) a = Ask{};   // out of reach: asked afresh when the player comes back
+            continue;
+        }
+        if (const char* why = filtered(c, e, mask)) {   // the grid's filter would drop it before the walk-over sees it
+            if (budget()) NXLOG_I(kTag, "Co-op ground: world item #%u touches the shape but the touch grid's filter drops it (mask 0x%x): %s", idx, mask, why);
             continue;
         }
         if (asked < kAsksPerScan && ask(c, s, idx, e, flags, player, flat)) ++asked;
