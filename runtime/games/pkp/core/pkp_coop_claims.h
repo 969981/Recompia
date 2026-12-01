@@ -20,7 +20,7 @@
 //     its key it continues that one (a run cut by a reset or a load goes on at its saved pc, no end is sent); a mode-0 run of its
 //     own that already ended unfinished is asked again; any other resume is the authority's: spent here.
 //   - the authority answers each ask from its own state: a member's claim (lease kind "record", taken at the grant, beaten by its member while
-//     the record runs there), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
+//     the record waits or runs there), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
 //     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), and its own copies
 //     it parked. Its own record whose key a member holds is parked here ("held here") until that claim ends: ran there -> spent here;
 //     not run there, or the claim given up (no beat, the member left) -> it runs here ("given up: the authority runs it"). Its own

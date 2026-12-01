@@ -51,7 +51,7 @@ struct Ask {
     double made = 0, sent = 0, waited = 0;   // waited: seconds as a Member with no answer
     uint16_t runs = 0;                       // Running: the record's finished runs before its insert
     bool answered = false;
-    bool claimed = false;                    // the authority granted it (its lease lives there): beaten while it runs
+    bool claimed = false;                    // the authority granted it (its lease lives there): beaten until the ask ends
     Verdict verdict = Verdict::Held;
     int node = -1;                           // the verdict's node (the holder, the one that ran it)
     const char* why = "";                    // Spend: why
@@ -385,7 +385,8 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
     if (!trip) settle_resumed(c, sc);
     for (size_t i = 0; i < s.asks.size();) {
         Ask& a = s.asks[i];
-        if (a.claimed && a.step == Step::Running) lease::beat_mine(detail::record_kind(), a.key);
+        // A held claim is beaten while it waits too (a grant that came inside a trip window waits there for the whole window).
+        if (a.claimed && a.step != Step::Spend) lease::beat_mine(detail::record_kind(), a.key);
         if (trip) {
             ++i;
             continue;
