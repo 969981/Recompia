@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::AppHandle;
 
-use crate::config::game_dir;
+use crate::config::{self, game_dir, load_config};
 use crate::guard::{ensure_idle, Need};
-use crate::{play_time, profiles};
+use crate::{play_time, profile_store, profiles};
 
 /// The profiles (names and ids) and which one plays.
 #[tauri::command]
@@ -28,7 +28,14 @@ pub fn profiles_guard(app: &AppHandle) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub fn profile_add(app: AppHandle, name: String) -> Result<profiles::Store, String> {
-    profiles::add(&profiles_guard(&app)?, &name)
+    let dir = profiles_guard(&app)?;
+    // the player who is active now decides what the new one starts with (config.rs new_player_part: the theme)
+    let current = load_config(&app);
+    let s = profiles::add(&dir, &name)?;
+    if let Some(new) = s.profiles.last() {
+        profile_store::set_launcher(&dir, &new.id, config::new_player_part(&current))?;
+    }
+    Ok(s)
 }
 
 #[tauri::command]

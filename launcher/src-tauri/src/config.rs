@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The launcher's own options (launcher.json in the user's app config folder).
+//!
+//! launcher.json is shared by every install on the machine. Once an install has profiles, the fields in `PLAYER_FIELDS` are the
+//! active player's: `load_config_from_disk` lays the player's values (profile_store.rs, profiles/<id>/profile.json `launcher`) over
+//! launcher.json, and `store_config_on_disk` writes them back there, leaving launcher.json's own values of those fields as they
+//! were. Every reader keeps calling load_config and every page keeps saving the whole object; without profiles nothing changes.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
-use crate::settings;
+use crate::{profile_store, settings};
 
 /// The launcher's own options, stored in the user's app config folder.
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -99,6 +105,67 @@ impl Config {
     }
 }
 
+/// The fields that are the active player's once the install has profiles. Everything else (dump, build, window, channel, mods,
+/// the online salt) belongs to the machine.
+pub const PLAYER_FIELDS: [&str; 7] =
+    ["online_name", "discord_presence", "online_asked", "cloud_islands", "signin_skipped", "theme", "achievements_sharing_unlocked"];
+/// What a new player takes from the player who was active when it was added; every other player field starts at its default.
+const NEW_PLAYER_KEEPS: [&str; 1] = ["theme"];
+
+fn fields_of(cfg: &Config, names: &[&str]) -> Map<String, Value> {
+    let Ok(Value::Object(all)) = serde_json::to_value(cfg) else { return Map::new() };
+    all.into_iter().filter(|(k, _)| names.contains(&k.as_str())).collect()
+}
+
+/// The player fields of `cfg`, as a profile record keeps them.
+pub fn player_part(cfg: &Config) -> Map<String, Value> {
+    fields_of(cfg, &PLAYER_FIELDS)
+}
+
+/// What a player added while `current` is active starts with.
+pub fn new_player_part(current: &Config) -> Map<String, Value> {
+    fields_of(current, &NEW_PLAYER_KEEPS)
+}
+
+/// `cfg` with its player fields from `player`: one missing there, or of another type (a hand edit), is its default.
+fn with_player(cfg: Config, player: &Map<String, Value>) -> Config {
+    let (Ok(Value::Object(mut all)), Ok(Value::Object(defaults))) = (serde_json::to_value(&cfg), serde_json::to_value(Config::default())) else {
+        return cfg;
+    };
+    for name in PLAYER_FIELDS {
+        let default = defaults.get(name).cloned().unwrap_or(Value::Null);
+        let value = player.get(name).filter(|v| std::mem::discriminant(*v) == std::mem::discriminant(&default)).cloned();
+        all.insert(name.to_string(), value.unwrap_or(default));
+    }
+    serde_json::from_value(Value::Object(all)).unwrap_or(cfg)
+}
+
+/// launcher.json (`raw`) as `game_dir` sees it: with the active player's values over it, or as it is without profiles. A player whose
+/// values were not taken over yet (a profile list just made or migrated) gets them now: the first profile launcher.json's own, every
+/// other the start of a new player.
+pub fn for_game(raw: Config, game_dir: &Path) -> Config {
+    let Some((id, player)) = profile_store::active_launcher(game_dir) else { return raw };
+    let start = |id: &str| if id == profile_store::DEFAULT_ID { player_part(&raw) } else { new_player_part(&raw) };
+    let player = match player {
+        Some(p) => p,
+        None => {
+            if let Err(e) = profile_store::take_over_launcher(game_dir, start) {
+                eprintln!("profiles: the launcher settings could not be given to the profiles: {e}");
+            }
+            start(&id)
+        }
+    };
+    with_player(raw, &player)
+}
+
+/// What launcher.json gets when `cfg` is saved for `game_dir`: with profiles, the player fields go to the active player's record and
+/// launcher.json keeps its own values of them (`stored`, as it is on disk), which the other installs on the machine share.
+fn split_for_game(cfg: &Config, stored: &Config, game_dir: &Path) -> Result<Config, String> {
+    let Some((id, _)) = profile_store::active_launcher(game_dir) else { return Ok(cfg.clone()) };
+    profile_store::set_launcher(game_dir, &id, player_part(cfg))?;
+    Ok(with_player(cfg.clone(), &player_part(stored)))
+}
+
 pub const APP_IDENTIFIER: &str = "org.pkp-recomp.launcher";
 const FILE: &str = "launcher.json";
 
@@ -169,6 +236,18 @@ pub fn load_config(_app: &AppHandle) -> Config {
 /// launcher.json, or the defaults when there is none. Err: it exists but cannot be read (the command line modes stop on that;
 /// the window starts from the defaults, as it always has).
 pub fn load_config_from_disk() -> Result<Config, String> {
+    let raw = load_raw()?;
+    let game_dir = crate::paths::game_dir_of(&raw);
+    Ok(for_game(raw, &game_dir))
+}
+
+/// The settings as a command working on `game_dir` sees them (`--play --game`): that install's active player's values.
+pub fn load_config_for(game_dir: &Path) -> Result<Config, String> {
+    Ok(for_game(load_raw()?, game_dir))
+}
+
+/// launcher.json as it is on disk, without a player's values.
+fn load_raw() -> Result<Config, String> {
     let path = config_path_on_disk()?;
     match fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text).map(migrate).map_err(|e| format!("Cannot read launcher settings at {}: {e}", path.display())),
@@ -209,8 +288,12 @@ pub fn store_config(_app: &AppHandle, config: &Config) -> Result<(), String> {
     store_config_on_disk(config)
 }
 
+/// The player fields go to the active player of the install the stored settings name (the one `load_config_from_disk` read them
+/// from), when it has profiles. A launcher.json that does not read counts as the defaults here, as at load.
 pub fn store_config_on_disk(config: &Config) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    let stored = load_raw().unwrap_or_default();
+    let config = split_for_game(config, &stored, &crate::paths::game_dir_of(&stored))?;
+    let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     settings::write_atomic(&config_path_on_disk()?, &text).map_err(|e| format!("cannot save launcher settings: {}", e))
 }
 
@@ -285,5 +368,89 @@ mod tests {
         let cfg = read(r#"{"channel":"stable","picked_version":"v0.15.0"}"#);
         assert_eq!((cfg.channel.as_str(), cfg.picked_version.as_str()), ("stable", "v0.15.0"), "a pinned Stable version is kept");
         assert_eq!(read("{}").channel, "", "no channel: Stable, as before");
+    }
+
+    fn game_tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("recompia-config-player-{}-{}", tag, std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn today() -> Config {
+        Config {
+            dump_dir: "D:/dump".into(),
+            online_name: "Ash".into(),
+            discord_presence: true,
+            online_asked: true,
+            cloud_islands: true,
+            signin_skipped: true,
+            theme: "pack/blue".into(),
+            achievements_sharing_unlocked: true,
+            ..Config::default()
+        }
+    }
+
+    fn json(cfg: &Config) -> String {
+        serde_json::to_string(cfg).unwrap()
+    }
+
+    #[test]
+    fn every_player_field_is_a_launcher_setting() {
+        let all = fields_of(&Config::default(), &PLAYER_FIELDS);
+        assert_eq!(all.len(), PLAYER_FIELDS.len(), "{:?}", all.keys().collect::<Vec<_>>());
+        assert!(NEW_PLAYER_KEEPS.iter().all(|k| PLAYER_FIELDS.contains(k)));
+    }
+
+    #[test]
+    fn without_profiles_the_settings_are_launcher_json_and_nothing_is_written() {
+        let d = game_tmp("none");
+        let raw = today();
+        assert_eq!(json(&for_game(raw.clone(), &d)), json(&raw));
+        let mut changed = raw.clone();
+        changed.theme = "other/red".into();
+        changed.online_name = "Misty".into();
+        assert_eq!(json(&split_for_game(&changed, &raw, &d).unwrap()), json(&changed), "launcher.json gets everything, as before");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "no profiles.json, no profiles folder");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn each_player_has_their_own_values_and_launcher_json_keeps_its_own() {
+        let d = game_tmp("players");
+        let raw = today();
+        let jake = crate::profiles::add(&d, "Jake").unwrap().profiles.last().unwrap().id.clone();
+        // the first player takes today's values
+        let first = for_game(raw.clone(), &d);
+        assert_eq!(json(&first), json(&raw));
+        // a change is the player's: launcher.json keeps its own value, the next load shows the player's
+        let mut mine = first.clone();
+        mine.online_name = "Ashley".into();
+        mine.discord_presence = false;
+        mine.dump_dir = "E:/dump".into();
+        let written = split_for_game(&mine, &raw, &d).unwrap();
+        assert_eq!((written.online_name.as_str(), written.discord_presence, written.dump_dir.as_str()), ("Ash", true, "E:/dump"), "shared fields are saved, player fields stay");
+        let again = for_game(written.clone(), &d);
+        assert_eq!((again.online_name.as_str(), again.discord_presence, again.dump_dir.as_str()), ("Ashley", false, "E:/dump"));
+        // a new player starts from the defaults, with the theme
+        crate::profiles::select(&d, &jake).unwrap();
+        let j = for_game(written.clone(), &d);
+        let expect = Config { dump_dir: "E:/dump".into(), theme: "pack/blue".into(), ..Config::default() };
+        assert_eq!(json(&j), json(&expect));
+        // switching back brings the first player's values back
+        crate::profiles::select(&d, profile_store::DEFAULT_ID).unwrap();
+        assert_eq!(for_game(written, &d).online_name, "Ashley");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hand_edited_player_value_of_the_wrong_type_is_its_default() {
+        let mut player = player_part(&today());
+        player.insert("discord_presence".into(), Value::String("yes".into()));
+        player.remove("online_name");
+        let cfg = with_player(today(), &player);
+        assert!(!cfg.discord_presence);
+        assert_eq!(cfg.online_name, "");
+        assert_eq!(cfg.theme, "pack/blue");
     }
 }

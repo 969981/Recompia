@@ -277,7 +277,7 @@ fn set_up(options: InstallArgs, out: &Output) -> Result<String, String> {
 
 /// `--play`: what the window's Play does for a singleplayer start with mods, waiting for the game. Ok: the game's exit code.
 fn play(options: InstallArgs) -> Result<i32, String> {
-    let (dir, cfg) = install(options.game)?;
+    let (dir, _) = install(options.game)?;
     // before prepare: it writes the active profile's ids into pkp.ini (play_run apply_active). Stays active afterwards, as a pick on
     // the Profiles page does (pkp.ini holds one account).
     if let Some(name) = &options.profile {
@@ -287,6 +287,8 @@ fn play(options: InstallArgs) -> Result<i32, String> {
         let p = profiles::select_named(&dir, name)?;
         println!("Profile: {}", p.name);
     }
+    // the settings of the player who plays, in the install played (`--game` can name another than launcher.json's)
+    let cfg = config::load_config_for(&dir)?;
     // the game icon follows the player's theme (branding.rs), whose pictures live in the themes folder
     themes::init_default();
     play_run::prepare(&dir, &cfg, |notice| println!("{notice}"))?;

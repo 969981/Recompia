@@ -271,9 +271,16 @@ fn own_net_uid(dir: &Path, taken: &[&str]) -> Result<String, String> {
 }
 
 /// The launcher values of the active profile (None: not taken over yet) and its id. None when there are no usable profiles: a missing,
-/// damaged or not yet migrated list (its next load migrates it).
+/// or damaged list. A version 1 list is migrated first.
 pub fn active_launcher(dir: &Path) -> Option<(String, Option<Map<String, Value>>)> {
-    let Found::V2(index, records) = find(dir) else { return None };
+    let found = match find(dir) {
+        Found::V1(_) => {
+            load(dir);
+            find(dir)
+        }
+        other => other,
+    };
+    let Found::V2(index, records) = found else { return None };
     let r = records.iter().find(|r| r.profile.id == index.active).unwrap_or(&records[0]);
     Some((r.profile.id.clone(), r.launcher.clone()))
 }
