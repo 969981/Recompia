@@ -203,7 +203,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 21;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 22;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -221,6 +221,7 @@ constexpr uint8_t kVersion = 21;  // 2: StoryStates replaced 1's quest flag sets
                                   // 19: scene routes and owed scenes are lease claims (kinds 3, 4: the member beats its routes)
                                   // 20: FriendAsk +11 is the once-gate byte mask the member derived (was an offset)
                                   // 21: DropRevoke; a member's leave and the host's close are claims (kinds 20, 21) the leaver beats; EntryPull claim (22); copies of up to 128 files (20 is the friendship mask)
+                                  // 22: StoryFollow + content, EscortRelease + op, PartyEscorts + owner content, quest and live state (20, 21: other slices)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
