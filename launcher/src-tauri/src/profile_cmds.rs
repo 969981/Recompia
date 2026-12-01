@@ -21,8 +21,18 @@ pub fn profiles_play_time(app: AppHandle) -> HashMap<String, u64> {
     play_time::of_profiles(&game_dir(&app))
 }
 
+/// A running game holds the save of the profile pkp.ini names (the command line says the same, cli.rs).
+pub const PROFILE_GAME_RUNNING: &str = "The game is running. Close it first, then change profiles.";
+
+/// A change of profiles rewrites pkp.ini, the profile's files and the mods' plan: nothing that reads or writes the game folder may run.
 pub fn profiles_guard(app: &AppHandle) -> Result<PathBuf, String> {
-    ensure_idle(app, &[Need::Game("The game is running. Close it first, then change profiles."), Need::Setup("Setup is running. Wait for it to finish, then change your mods."), Need::Update])?;
+    ensure_idle(app, &[
+        Need::Game(PROFILE_GAME_RUNNING),
+        Need::Setup("Setup is running. Wait for it to finish, then change your mods."),
+        Need::Update,
+        Need::Storage,
+        Need::Dlss,
+    ])?;
     Ok(game_dir(app))
 }
 

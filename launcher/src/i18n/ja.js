@@ -530,6 +530,7 @@ export default {
   'Setup is running. Pause it first, then update.': 'セットアップを実行中です。先に一時停止してから、更新してください。',
   'An update is being installed. Wait for it to finish.': 'アップデートをインストール中です。終わるまでお待ちください。',
   'The shader files are being repacked. Wait for it to finish, or stop it in Settings.': 'シェーダーファイルをまとめ直しています。終わるまで待つか、設定で停止してください。',
+  'The DLSS file is being downloaded. Wait for it to finish.': 'DLSS ファイルをダウンロードしています。終わるまで待ってください。',
   'The add-on content folder was not found, so add-on areas, creatures and shop items stay locked. Choose game files that include the add-ons on the Set up page.': 'アドオンコンテンツのフォルダーが見つからないため、アドオンのエリア、生き物、ショップのアイテムはロックされたままです。セットアップページで、アドオンを含むゲームファイルを選んでください。',
   'The add-on content folder was not found, so it now points at the add-ons in your chosen game files.': 'アドオンコンテンツのフォルダーが見つからないため、選んだゲームファイル内のアドオンを指すようにしました。',
   'The add-on content folder was not found, so it now points at the add-ons found next to your game files.': 'アドオンコンテンツのフォルダーが見つからないため、ゲームファイルの隣で見つかったアドオンを指すようにしました。',
