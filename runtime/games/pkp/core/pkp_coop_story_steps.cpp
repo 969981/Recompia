@@ -2,8 +2,8 @@
 // Game layer: seamless co-op, a member's quest steps (pkp_coop_internal.h). RE: modding-docs coop-v2/sync-overhaul (PLAN.md section 6
 // slice 5, RE-Q9-Q10-pump.md sections 2, 3, 5 and 6, IMPL-5-members.md).
 //
-// A member does not step the story (pkp_coop_memberhold.cpp: its pump, its content matcher and its stage-start contents arm are
-// held). Its quests move to the states the authority shares (story::target: the StoryStates and StoryDigest messages,
+// A member does not step its quests (pkp_coop_memberhold.cpp: its pump and its flagged walk are held). Its quests move to the
+// states the authority shares (story::target: the StoryStates and StoryDigest messages,
 // pkp_coop_story.cpp), here, on the game thread outside the trip window, when the pump itself could run (story::pump_open: the
 // story bit, 0x538750() clear, the link wait, 0x1186ec(0) not busy). What a pump step writes, and who carries it on a member now
 // (RE-Q9-Q10 section 2 and 3):
@@ -13,7 +13,9 @@
 //                                          does; its dispatcher 0x11b214 runs on a member only the kinds a member needs
 //                                          (story::on_quest_effect): the personal kinds' popups and the skill switch, the quest
 //                                          music, the clock override, the story bytes 0x04 0x14 0x27 0x29
-//   the content post (3) and cancel (4)    the authority's (its scheduler is the group's)
+//   the content post (3) and cancel (4)    here too, after the set (story::post_content, story::cancel_content): every process
+//                                          runs its own content records now, under the record claims (pkp_coop_claims.h); not
+//                                          for a quest a 0x15 closes alone (the game's 0x1226c0 posts and cancels nothing)
 //   story lines and step actions, the mission UI byte, the quest abilities (close)
 //                                          group record fields (pkp_coop_group.cpp: story lines, trainer level, save flag, stage
 //                                          and town flags, mission UI, abilities with their map refresh)
@@ -190,6 +192,18 @@ void wait_edge(bool waiting, const char* why) {
     journal::Rec(journal::Area::Quest, "member steps").in("waiting %.0f s", now - s.closed_since).out("not run: %s", why).warn();
 }
 
+// The complete's content post on this member: 1 when posted; its line either way.
+unsigned post(::Ctx* c, uint32_t id) {
+    const char* why = "";
+    const uint32_t content = story::post_content(c, id, &why);
+    if (content)
+        NXLOG_I(kTag, "Co-op story: quest %u complete here: its content %u posted (its records run here under the record claims)", id,
+                content);
+    else
+        NXLOG_I(kTag, "Co-op story: quest %u complete here: no content posted (%s)", id, why);
+    return content ? 1 : 0;
+}
+
 void run_set(::Ctx* c, uint32_t id, bool close, bool live) {
     State& s = st();
     s.running = true;
@@ -267,7 +281,7 @@ void tick(::Ctx* c) {
         if (o.from < kComplete && o.to >= kComplete) note_closes(c, o.id, false);
         if (o.from < kClosed && o.to >= kClosed) note_closes(c, o.id, true);
     }
-    unsigned completes = 0, closes = 0, alone = 0, wrote = 0, live_steps = 0, lowered = 0, refusals = 0;
+    unsigned completes = 0, closes = 0, alone = 0, wrote = 0, live_steps = 0, lowered = 0, refusals = 0, posts = 0, cancels = 0;
     for (const Owed& o : owed) {
         if (o.lower) {   // the authority is the truth: its lower state through the setter alone; the sets from it run again later
             ++lowered;
@@ -293,11 +307,14 @@ void tick(::Ctx* c) {
                 run_set(c, o.id, false, live);
                 ++completes;
                 live_steps += live;
+                if (o.to == kComplete) posts += post(c, o.id);   // a quest that closes in the same pass has its content cancelled
             }
             if (from < kClosed && o.to >= kClosed) {
                 run_set(c, o.id, true, s.caught_up);
                 ++closes;
                 live_steps += s.caught_up;
+                story::cancel_content(c, o.id);
+                ++cancels;
             }
         }
         s.ran_to[o.id - 1] = std::max(s.ran_to[o.id - 1], o.to);
@@ -316,8 +333,9 @@ void tick(::Ctx* c) {
     if (owed.size() > 8) NXLOG_I(kTag, "Co-op story: %zu quests moved here to the authority's states", owed.size());
     journal::Rec rec(journal::Area::Quest, "member steps");
     rec.in("quests=%zu %s", owed.size(), s.caught_up ? "live" : "replay (joining)")
-        .out("set B %u, set A %u (%u live), state alone %u, lowered %u, written %u of %zu, lists %s", completes, closes, live_steps, alone,
-             lowered, wrote, owed.size(), relisted ? "rebuilt" : "not rebuilt (their gate is closed)");
+        .out("set B %u, set A %u (%u live), state alone %u, lowered %u, written %u of %zu, contents posted %u cancelled %u, lists %s",
+             completes, closes, live_steps, alone, lowered, wrote, owed.size(), posts, cancels,
+             relisted ? "rebuilt" : "not rebuilt (their gate is closed)");
     if (refusals) rec.note("%u states the setter did not take: tried again in %.0f s (%u tries at most)", refusals, kRetryGap, kWriteTries);
 }
 

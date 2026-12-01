@@ -6,9 +6,9 @@
 // condition's u32 words {kind, negate, arguments...} and x8 = the u32 result; it applies the negate word itself after the leaf
 // returns. So the leaf answers "some player has it", and a script's negated use reads "no player has it" with no work here.
 // A leaf runs on every process for its own records, so in a session each process gives the same answer; the contents triggers
-// about where the players are (pkp_coop_party_table.inc) answer for the party on the authority only. A member runs no content
-// record (its matcher is held, pkp_coop_memberhold.cpp), so it keeps the game's own answer: a member's own answer counts only when
-// it is alone outside a session, where no row acts.
+// about where the players are (pkp_coop_party_table.inc) answer for the party on the authority only. A member keeps the game's own
+// answer: its own records run for its own player (the record claims, pkp_coop_claims.h), and a record the authority's party answer
+// matched for a member waits there for that member's own claim (actor Why::Check) before it runs on the authority.
 // An off row is a midhook after one `bl`: x0 holds the callee's answer and nothing has read it yet; the hook writes the answer that
 // does not refuse. A count row is a midhook after the `bl` that counted an item in this player's bag: x0 holds that count, the
 // item is on the handler's stack and the wanted number and the compare are in registers. The hook leaves x0, or writes the count
@@ -385,7 +385,7 @@ bool good(const Row& r) {
 namespace {
 
 // A contents trigger's leaf (PlacedNear, OwnerArea; cond = the condition's words, out = the u32 result). The authority answers for
-// any session player; a member runs the game's own handler (it runs no record).
+// any session player; a member runs the game's own handler (its own player's records).
 int trigger_fact(::Ctx* c, const Row& r, uint64_t cond, uint64_t out) {
     if (r.fact == Fact::PlacedNear && !guest::ok(cond + 8, 0x1c)) return 0;   // its six offsets and kind not there: the game's handler
     if (!link::is_authority()) return 0;
@@ -424,7 +424,7 @@ int on_fact(::Ctx* c, uint64_t site) {
 }
 
 int on_near(::Ctx* c, uint64_t site) {
-    if (!link::in_session() || !link::is_authority()) return 0;   // a member: the game's own answer (it runs no record)
+    if (!link::in_session() || !link::is_authority()) return 0;   // a member: the game's own answer (its own player's)
     check_callers();
     const uint64_t from = c->x[30] - base();
     const CallerRow* caller = find_caller(kNear, from);

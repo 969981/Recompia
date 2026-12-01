@@ -6,9 +6,9 @@
 // What is a row and what is not. A check of what a player HAS (a creature following, an item, something unlocked) is the party's:
 // true when it is true of any player. A story trigger on WHERE a player is (its cell in a box, its distance to a creature, its area)
 // is the party's too, on the authority only (owner rule: a game check of one player that moves the game on looks at every active
-// player): true when any session player is there. A member in the host's world runs no contents record (its matcher is held,
-// pkp_coop_memberhold.cpp), so the authority alone answers a contents trigger for the party and its record runs once, there; a
-// member keeps the game's own answer, which nothing there acts on. A quest condition keeps the member's own answer too (a quest
+// player): true when any session player is there. A member keeps the game's own answer, for its own player's records (the record
+// claims, pkp_coop_claims.h): a record the authority matched for a member waits there for that member's claim, and runs once,
+// on the one process the claims say. A quest condition keeps the member's own answer too (a quest
 // step is a state both reach, with no action of its own). What a player is DOING right now (busy, the thing in its hand,
 // "this player pressed / talked") names who is acting and stays that player's: no row. A refusal is never widened to the party: it
 // either stays the acting player's (no row) or, when its reason does not exist in a session, is switched off for everyone (a
@@ -169,8 +169,8 @@ PKP_PARTY_LEADER(0x4dbcbc, 8, 9, 0x6b09011fu, "move in", "a creature that follow
 // The conditions read this process's own player (player manager +0x30), so the authority's records never saw a member at the
 // spot: a story step that waits for "the player" at a place waited for the host. On the authority the answer is now any session
 // player's. The game's own refusal while event slot 0 plays one of its refusing events (0x117838, 0x1106f0) is kept.
-// A member keeps the game's own answer at every row here: it runs no content record and steps no quest (its matcher and its pump
-// are held, pkp_coop_memberhold.cpp), so the record fires once, on the authority.
+// A member keeps the game's own answer at every row here: its records are its own player's, and the record claims let one process
+// run each record (pkp_coop_claims.h), so the record fires once.
 // What does not follow yet: the action a record runs when its condition holds lands on the authority, the process that ran it, so
 // a scene command (2000) plays on the authority's slot 0, an item (0xbea / 0xf46) goes to the authority's bag, and a warp (0x4a6 /
 // 0x4ab) or a character move (0x3e8 / 0x3f2, 0x12aebc) moves the authority's player: when only a member reached the spot, the

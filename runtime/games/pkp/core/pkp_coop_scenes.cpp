@@ -6,7 +6,7 @@
 // runner is in states 1..5 (past its start, to its callback; a start that aborts goes 0 to 6 and is not sent). Sent on a change,
 // again when a member joins; a leaver's set is dropped. Each key goes with its u16 actor id, and the set with the sender's Link Play
 // index: on the authority a member's set is its claim on those characters (pkp_coop_charown.h), so the game's owner byte names the
-// member while its event (a routed scene too: the route lease names the scene, not its characters) runs, and its talk-end entries
+// member while its event runs, and its talk-end entries
 // are taken by the host's apply.
 //   ER = [main+0x35650f8], slot * 0x2010: u32 +8 the state, u16 +0x10 the event, +0x1a88 the u16 actor ids, +0x1a90 their count
 #include "core/pkp_coop_charown.h"

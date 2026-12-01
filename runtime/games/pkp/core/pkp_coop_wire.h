@@ -174,13 +174,7 @@
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
 //               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
 //               and every 30 s; a member keeps each field whose sequence is newer than its copy's)
-//   ---- a content scene on the member who caused it (pkp_coop_scenes_route.cpp) ----
-//   SceneRoute  +2 u16 scene (1..2999), +4 u8 the authority's stage   (the authority to the member whose intent made its record
-//               queue the scene: the member plays it, the authority does not; answered by one SceneRouteEnd)
-//   SceneRouteEnd +2 u16 scene, +4 u8 result (sceneroute::End 1..4: 1 it plays or played there, 2 played there before, 3 that
-//               member is in another stage, 4 its retry gave it up or the stage changed under it)   (the member to the authority;
-//               1 ends the route, the others hand the scene back to the authority's own retry)
-//   SceneElsewhere +2 u16 scene   (the authority to that member: a scene its intent caused stays on the authority, which plays it)
+//   (81..83 were the routed scenes; a member runs its own records since slice R14, pkp_coop_claims.h. Not reused.)
 //   ---- a record the authority runs for a member (pkp_coop_warp.cpp) ----
 //   Warp        +2 u8 kind (1 warp to a cell 0x4a6: x, y, z, yaw; 2 warp to a stage point 0x4ab: point, second arg, yaw, 0; 3 push 0xe74:
 //               mode, 0, 0, 0), +3 u8 the authority's stage, +4 4 x u32 the words   (the authority to the member the record runs for;
@@ -199,6 +193,14 @@
 //   ---- drop-in / drop-out (pkp_coop_join.cpp; not held by the trip window) ----
 //   JoinStep    +2 u8 step (join::Step), +3 u8 mark (join::Mark 1 ok, 2 waits, 3 failed), +4 u16 tenths of a second since the
 //               member's channel join   (a member to the authority: a step of its join only it can see; today its standing Member)
+//   ---- the record claims (pkp_coop_claims.cpp); none of them is held by the trip window ----
+//   RecordClaim +2 u64 the record's key (content << 48 | its sorted index << 32 | its id), +10 u8 how it was queued (claims::Source
+//               1 a notice, 2 a poller, 3 a resume), +11 u8 1 for a mode-1 record (0 mode 0), +12 u8 the asker's stage   (a member, for
+//               a record it parked; again every 1 s until a RecordVerdict)
+//   RecordVerdict +2 u64 key, +10 u8 verdict (claims::Verdict 1 granted, 2 held by another node, 3 ran on another node, 4 the
+//               authority gave the claim up), +11 u8 the node it names (0xff none)   (the authority to the asker)
+//   RecordEnd   +2 u64 key, +10 u8 how (claims::End 1 it ran there, 2 not run, 3 lost from its slot, 4 not taken: the grant came
+//               late)   (a member, once for each grant it had)
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
 // optional and none has an older layout beside it.
@@ -214,7 +216,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 28;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 29;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -239,6 +241,7 @@ constexpr uint8_t kVersion = 28;  // 2: StoryStates replaced 1's quest flag sets
                                   // 26: JoinStep (100); DropHere (52) and DropWait (54) retired: a member's drop holds nobody (25: intents kinds)
                                   // 27: Warp (125); Purchase and PurchaseLog carry the buyer's cell and stage (26: drop-in)
                                   // 28: intent kinds Ended and Used become one Notice kind replayed through the poster's row (27: member warps)
+                                  // 29: RecordClaim (145), RecordVerdict (146), RecordEnd (147): a member runs its own content records under a claim; scene routing (81-83) and lease kinds 3, 4 retired (28: generic notice)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -337,10 +340,6 @@ enum class Type : uint32_t {
     GroupState = 79,
     // ---- a member's discovery scene, played on its finder (pkp_coop_discovery.cpp) ----
     HabitatFind = 80,
-    // ---- a content scene on the member who caused it (pkp_coop_scenes_route.cpp) ----
-    SceneRoute = 81,
-    SceneRouteEnd = 82,
-    SceneElsewhere = 83,
     // ---- the abilities (pkp_coop_abilities.cpp) ----
     AbilitySet = 90,
     // ---- the claims (pkp_coop_lease.h) ----
@@ -358,6 +357,10 @@ enum class Type : uint32_t {
     JoinStep = 100,
     // ---- a record the authority runs for a member: its warp or push, made on that member (pkp_coop_warp.cpp) ----
     Warp = 125,
+    // ---- the record claims (pkp_coop_claims.cpp; 145.. this slice's) ----
+    RecordClaim = 145,
+    RecordVerdict = 146,
+    RecordEnd = 147,
 };
 
 // Builds one payload: the header, then the fields in order.

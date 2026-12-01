@@ -17,8 +17,8 @@
 // Whoever moves a quest on moves it on for everyone: every process shares its quests' states (the low byte of each quest word, save
 // root + layout::quest_word(id); the DLC ids 801..1000 have their own run, as the game keeps them), all of them when it joins a
 // session (the authority also at a member's pull), then every state that rose since the last look.
-// A member does not step the story (slice 5): its pump, content matcher and stage-start contents arm are held
-// (pkp_coop_memberhold.cpp), and its quests move to the received states through pkp_coop_story_steps.cpp (target(): the effects a
+// A member does not step its quests (slice 5): its pump and flagged walk are held (pkp_coop_memberhold.cpp; its content records
+// run under the record claims since R14, pkp_coop_claims.h), and its quests move to the received states through pkp_coop_story_steps.cpp (target(): the effects a
 // member needs, then the state, written here by write_state). The catch-up below is the authority's.
 // An authority behind a received state catches up through its own pump: it sets the quest's flag in its own state, the pump makes the
 // step (state write, effects), and the next frame sets it again until the state is reached. So a step only one player could make (a
@@ -114,6 +114,7 @@
 // the same call through effect 0x33's handler; the add keeps one slot per creature (0x5f9a3c overwrites the creature's slot), so
 // an appearance armed twice is armed once. The member's own call still runs, as before.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_story_internal.h"
 #include "core/pkp_coop_standing.h"
@@ -158,6 +159,10 @@ constexpr uint64_t kClearLists = 0x11933c, kListStage = 0x119640;
 // so it can be called again. The cancel 0x11c3a0(QL, id): the quest's content entry is cancelled (0x11ca60) and its talk records
 // cleared (0x3ad540); nothing happens for a content with no entry (RE-Q2d-Q4-Q11.md, Q2d).
 constexpr uint64_t kContentsArm = 0x11a2c0, kContentsCancel = 0x11c3a0;
+// The complete's content post (RE-Q9-Q10-pump.md section 2): r = 0x11a920(id) (the quest row's u16 +0x58), r in 1..1200 ->
+// 0x11c4a0(SC, r, 0). With w2 = 0 the post does not look for an entry that holds r already, so post_content looks first.
+constexpr uint64_t kContentOf = 0x11a920, kContentPost = 0x11c4a0;
+constexpr uint32_t kContentMax = 1200;
 constexpr uint64_t kListsSize = 0x258;   // QL + 0 .. : the four lists 0x11933c clears (their counts and entries)
 constexpr uint64_t kGmStory = 0x8c, kGmLinkWait = 0x98, kPlayerMgr = 0x3561928, kPmObject = 0x30, kPmBusySlot = 0x148;
 constexpr uint64_t kStoryOff = 0x538750;
@@ -775,6 +780,34 @@ bool pump_open(::Ctx* c) { return !(guest::call(c, base() + kStoryBusy, 0) & 1) 
 
 void run_set(::Ctx* c, uint32_t id, bool close) {
     if (const uint64_t ql = quest_lists()) guest::call(c, base() + kRunSet, ql, id, close ? 1 : 0);
+}
+
+uint32_t post_content(::Ctx* c, uint32_t id, const char** why) {
+    const uint64_t sc = contentslists::scheduler(base());
+    const uint32_t content = static_cast<uint32_t>(guest::call(c, base() + kContentOf, id) & 0xffff);
+    if (content - 1u >= kContentMax) {
+        *why = "the quest has no content";
+        return 0;
+    }
+    if (!sc) {
+        *why = "no contents scheduler";
+        return 0;
+    }
+    for (uint32_t i = 0; i < layout::kContentsEntryCount; ++i) {
+        const uint64_t entry = sc + layout::kContentsEntries + i * layout::kContentsEntrySize;
+        if (!guest::ok(entry, layout::kContentsEntryStatus + 4)) continue;
+        if (guest::rd<uint16_t>(entry + layout::kContentsEntryId) == content &&
+            guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) < layout::kContentsEntryAlive) {
+            *why = "a live entry here holds it already";
+            return 0;
+        }
+    }
+    guest::call(c, base() + kContentPost, sc, content, 0);
+    return content;
+}
+
+void cancel_content(::Ctx* c, uint32_t id) {
+    if (const uint64_t ql = quest_lists()) guest::call(c, base() + kContentsCancel, ql, id);
 }
 
 bool write_state(::Ctx* c, uint32_t id, uint8_t state) {

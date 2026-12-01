@@ -160,9 +160,6 @@ const char* type_name(uint32_t type) {
     case wire::Type::IntentAck: return "IntentAck";
     case wire::Type::GroupState: return "GroupState";
     case wire::Type::HabitatFind: return "HabitatFind";
-    case wire::Type::SceneRoute: return "SceneRoute";
-    case wire::Type::SceneRouteEnd: return "SceneRouteEnd";
-    case wire::Type::SceneElsewhere: return "SceneElsewhere";
     case wire::Type::AbilitySet: return "AbilitySet";
     case wire::Type::Warp: return "Warp";
     case wire::Type::ClaimBeat: return "ClaimBeat";
@@ -171,6 +168,9 @@ const char* type_name(uint32_t type) {
     case wire::Type::VoteAnswer: return "VoteAnswer";
     case wire::Type::VoteResult: return "VoteResult";
     case wire::Type::JoinStep: return "JoinStep";
+    case wire::Type::RecordClaim: return "RecordClaim";
+    case wire::Type::RecordVerdict: return "RecordVerdict";
+    case wire::Type::RecordEnd: return "RecordEnd";
     }
     return "?";
 }

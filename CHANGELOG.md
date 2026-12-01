@@ -26,6 +26,7 @@
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
 - Fixed RecompLauncher opening an old Recompia launcher that an earlier update left in the game folder, so the launcher stayed on one version (and said it was the latest) while the game itself updated: the PokopiaRecomp download now starts its own launcher first, for Play and for Easy Setup
+- Fixed co-op story events a teammate starts (talking to a creature, a scene's end, entering an area, standing at a place) running on the host's game instead: each player's own story events now run on their own game, once for the group, and their scenes play on their own screen
 ### Linux & Steam Deck
 - Fixed the native Linux build closing at once, before the window opens, when the path to the game files has a non-ASCII character (such as `Pokémon Pokopia` on an SD card). Saves in such a folder work too
 - NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only
@@ -35,7 +36,6 @@
 - Fixed a co-op teammate's request rewards that teach an ability (such as Waterfall) never being learned: the scene that follows the reward now plays for the teammate who handed the request in, instead of on the host's screen far away
 - Fixed a co-op group that could not change areas with some players connected: the map, the return home and the area gates did nothing or said someone was busy
 - Fixed co-op story scenes that a teammate's action started later (a scene queued by another scene's step, or one waiting on a move, item, story step or purchase a teammate made) playing on the host's screen instead of for that teammate
-- Fixed a co-op story scene sent to a teammate whose game never answered staying stuck for everyone: it comes back to the host within about a minute
 - Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
 - Fixed co-op story steps that wait for something a teammate did (picking up or using an item, a move that hits a creature, using an object) staying stuck for the group: the host's story now sees those actions too
 - Fixed a co-op story scene that starts when a teammate stands at a place (and the host does not) sometimes playing on the host's screen instead of the teammate's

@@ -13,6 +13,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_join.h"
+#include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -145,16 +146,16 @@ constexpr Route kRoutes[] = {
     {wire::Type::IntentAck, Path::FromAuthority, true, &intents::on_ack_message},
     // the group record (pkp_coop_group.cpp)
     {wire::Type::GroupState, Path::FromAuthority, true, &group::on_state_message},
-    // a content scene on the member who caused it (pkp_coop_scenes_route.cpp)
-    {wire::Type::SceneRoute, Path::FromAuthority, true, &sceneroute::on_route_message},
-    {wire::Type::SceneRouteEnd, Path::ToAuthority, true, &sceneroute::on_end_message},
-    {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
     // a warp or push of a record the authority runs for a member (pkp_coop_warp.cpp)
     {wire::Type::Warp, Path::FromAuthority, true, &warp::on_message},
     // the claims' beats: not held, so a member's beats reach the authority through either side's load
     {wire::Type::ClaimBeat, Path::ToAuthority, false, &lease::on_beat_message},
     // a member's own step of its join: not held, so its standing is told while its join window is still open
     {wire::Type::JoinStep, Path::ToAuthority, false, &join::on_step_message},
+    // the record claims: not held, so an ask is answered through either side's load (the answer touches no save memory)
+    {wire::Type::RecordClaim, Path::ToAuthority, false, &claims::on_claim_message},
+    {wire::Type::RecordVerdict, Path::FromAuthority, false, &claims::on_verdict_message},
+    {wire::Type::RecordEnd, Path::ToAuthority, false, &claims::on_end_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped
