@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Game layer, seamless co-op (pkp_coop.cpp; [pkp] coop, coop_role, coop_group, coop_member, coop_members): a launch the launcher starts as one
+// Game layer, seamless co-op (pkp_coop.cpp; [pkp] coop, coop_role, coop_group, coop_member): a launch the launcher starts as one
 // member of a co-op group. The players share one story and one save; the process that opened the session (the authority) holds the save
 // files, runs the world effects, grants the talk locks and relays the story state.
 //
 // The switch is set by the launcher in the environment of one launch (NXRT_PKP_COOP=1, NXRT_PKP_COOP_ROLE=host|visit,
-// NXRT_PKP_COOP_GROUP=<id>, NXRT_PKP_COOP_MEMBER=<32 hex digits>, NXRT_PKP_COOP_MEMBERS=<n>); it has no row in the game's Settings, since it cannot change while the
+// NXRT_PKP_COOP_GROUP=<id>, NXRT_PKP_COOP_MEMBER=<32 hex digits>); it has no row in the game's Settings, since it cannot change while the
 // game runs. Without it the module registers no hook at all: every other launch keeps exactly the game's code paths.
 #pragma once
 #include <cstdint>
