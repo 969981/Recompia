@@ -610,7 +610,8 @@ bool whole_due();   // that whole send has not gone out yet
 void reset();
 }  // namespace discovery
 namespace held {
-// The hook site (pkp_coop.cpp): entry 0x313418, the visitor's "requests answered" test, from the event queue's ready test only.
+// The hook site (pkp_coop.cpp): entry 0x313418, the visitor's "requests answered" test: true for every caller once the counters stood
+// unequal for 5 s.
 int on_visitor_sync(::Ctx* c);
 void on_session_change();   // this process joined or left: a stall of the counters is the old session's
 void reset();

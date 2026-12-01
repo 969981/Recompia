@@ -127,8 +127,8 @@ enum class Site : uintptr_t {
     // ---- the shops ----
     ShopGrant,        // a purchase's give on the buyer's process (the shop's buy, or a visitor's buy the host answered): logged for the
                       // group, so every member gets it too (pkp_coop_purchases.cpp)
-    VisitorSync,      // the visitor's "every Link Play request answered" test, from the event queue's ready test: a member's story events
-                      // are not held for counters that stopped meeting (pkp_coop_held.cpp)
+    VisitorSync,      // the visitor's "every Link Play request answered" test: for every caller but the release gates (those have their
+                      // own midhooks), true once the counters stopped meeting (a member's held story events; pkp_coop_held.cpp)
     RecordSend,       // the talk-end record's send: one with items the busy queue would drop is kept and sent later (pkp_coop_linkqueue.cpp)
     QueueReset,       // the visitor's request queue reset at session start: also clears a strict request an earlier session left out,
                       // which refused every talk-end record with items (pkp_coop_linkqueue.cpp)
