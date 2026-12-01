@@ -32,8 +32,8 @@
 // byte name that member (pkp_coop_charown.h), so the host's apply of its talk-end entries takes them, and the end of the claim frees
 // it. A character with no lock key (no data id: neither a resident nor an "other" talk target, census C-65) is talked to unlocked,
 // with a line. A member's ask unanswered after kAskAgain is logged (C-63); the talk runs on, and the next press asks again.
-// The authority's own press on a character whose owner byte still names a member that let it go (the free waits for that member's
-// talk-end entry, pkp_coop_charown.cpp) frees the byte at once (charown::own_talk): the game's event setup would refuse the host.
+// The authority's own talk with a character whose owner byte still names a member that let it go (its free waits for that member's
+// talk-end entry) is not refused: its event setup takes the byte then (pkp_coop_charown.cpp, the authority at 0x4774e8).
 // A member is also the own player of every creature that lives in the group's town (on_talk_own, the party fact party::owns that the
 // game's other own test 0x284ef4 is answered with too, pkp_coop_party_table.inc): its talks with a resident go on to the same later
 // stages as the host's, outside Cloud Island (whose records and visitor rules are the game's own).
@@ -385,7 +385,6 @@ int on_talk_start(::Ctx* c) {
     if (s.held) release("another character was talked to");
     s.held = Held{chara, actor, slot};
     if (link::is_authority()) {
-        charown::own_talk(c, chara);   // a member's old hold of it ends now, not at its late free (the game would refuse this talk)
         grant(chara, self, actor);
         return 0;
     }

@@ -18,6 +18,11 @@
 //     back to 0xff once the host applied that member's entry for it (the apply frees it itself), or after kClearAfter, only if it still
 //     names that member: our end message and the game's entry travel apart, so the free waits for the entry. An "other" talk target
 //     (lock key bit 31) has no owner byte in its class: nothing is written.
+//   - authority, at its own setup's test, when the game said not ready: a character whose byte names a member that holds no claim on
+//     it any more (its free waits for a talk-end entry, or was lost) is taken for the authority's event now, as the game takes a free
+//     one, and the setup is ready when no live claim holds any of them. Before, every talk or event of a member left the byte naming
+//     it until the late free (kClearAfter, 30 s), and the host's own talk or event with that character was refused by the game
+//     ("busy") meanwhile (0.21.0 report, 2026-12-01). A talk-end entry of that member for it arriving after this is dropped (logged).
 //   - the member's index is its own NM+0xb3381, sent with every claim ask (TalkAsk, SceneHolds).
 //
 // The game, 2.0.1a:
@@ -54,12 +59,9 @@ int node_of(uint8_t index);
 void hold(int node, uint32_t key, uint16_t actor, Cause cause);
 // The authority: node's hold for cause ended (why). With no cause left, the byte is freed after kClearAfter if it still names node.
 void let_go(int node, uint32_t key, Cause cause, const char* why);
-// The authority: its own player starts a talk with the character (lock key): a byte still waiting for its late free (a member let the
-// character go, its talk-end entry not seen) is freed now, so the game's event setup does not refuse the host's talk.
-void own_talk(::Ctx* c, uint32_t key);
 
 // The hook sites (pkp_coop.cpp).
-int on_setup_ready(::Ctx* c);    // midhook 0x4774e8, a member: the event setup's ownership, answered from the claims
+int on_setup_ready(::Ctx* c);    // midhook 0x4774e8: a member's event setup answered from the claims; the authority's freed of stale bytes
 int on_apply_test(::Ctx* c);     // midhook 0x21b970, the authority: a member's talk-end entry applied or dropped by its owner test
 int on_apply_bypass(::Ctx* c);   // midhook 0x21b97c, the authority: an entry applied with no owner test (flag bit 25)
 
