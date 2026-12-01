@@ -15,8 +15,10 @@
 
 ### Fixed
 - In co-op, a visitor's Part Ways the host refuses (the story still needs the creature) now says why instead of doing nothing
+- In co-op, a short connection hiccup or a rejoin no longer leaves objects "in use" or stops a visitor's talk results from reaching the host
 - In co-op, the materials drop no longer stays "in use" for the rest of the session when the host's own use of it fails to open
 - In co-op, a creature's job no longer pauses on the host for 30 seconds after some visitor talks, and a visitor's talk or event results that wait in the game's online queue are no longer dropped by the host
+- In co-op, a building kit the host refused no longer stays started on the visitor's side
 - In co-op, a visitor's talk results (jobs, rewards, items) keep reaching the host after one of the game's online requests is lost. Before, one lost request stopped them for the rest of the session
 - In co-op, the host can go through area gates again. After the group's vote passed, the walk through the gate ended without moving anyone
 - In co-op, a creature a visitor was talking to when they left is free for the host at once, not after 30 seconds

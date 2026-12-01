@@ -114,7 +114,7 @@ struct CoopLaunch {
 // 39: a member's notices are one generic kind the authority replays through the game's own poster (wire version 28). 38: role table.
 // 40: members run their own story records under a claim the authority grants, and scene routing is gone (wire version 29). 39: generic notice.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 40";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 41";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

@@ -1309,6 +1309,9 @@ namespace buildstart {
 int on_site(::Ctx* c, uint64_t site);
 // A member: the authority refused this player's build (BuildRefused): the player's line, when the requester's index is this player's.
 void on_refused_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+// pkp_coop_linkqueue.cpp, a member: its kit start's request (0x85b430's send at 0x85b7e4; obj its x19, rec the record) is going out
+// (now or kept): kept so a refusal can undo the member's own copy.
+void on_kit_start_sent(::Ctx* c, uint64_t obj, uint64_t rec);
 void reset();
 }  // namespace buildstart
 // ---- a member's building completion, the host's notice on the authority (pkp_coop_builddone.cpp) ----

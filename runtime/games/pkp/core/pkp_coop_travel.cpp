@@ -860,6 +860,17 @@ int on_gate_entry(::Ctx* c) {
         if (is_host()) s.walk_stage = stage;        // entered alone: its exit is this player's own move
         return 0;
     }
+    // The group is departing (the vote passed, the gate's replay ran, held / leave / vote are clear, so busy() is false): an entry
+    // for the stage it is going to is that move's own walk (the game's), one for another stage stays closed. Without this a
+    // re-entry during the passage walk opened a second vote for the same stage, whose pass found the host gone ("called off").
+    if (s.departing) {
+        const bool same = stage == s.departing_stage || stage == s.walk_stage;
+        NXLOG_I(kTag, "Co-op travel: gate entry for stage %u (index %u) while the group departs for stage %u: %s", stage, index,
+                s.departing_stage, same ? "the move's own walk, the game's entry runs" : "another stage, the gate stays closed");
+        if (same) return 0;
+        c->x[0] = 0;
+        return 1;
+    }
     // Held: the gate stays closed and nothing fades until the group said yes. 0x7b0d80 returns nothing its caller (0x7b0690) uses.
     c->x[0] = 0;
     if (busy(s)) return 1;
