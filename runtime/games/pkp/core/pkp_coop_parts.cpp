@@ -243,6 +243,10 @@ constexpr Part kParts[] = {
      .tick = &tick_of<&stage::tick>, .trip = Trip::Runs},
     {.name = "drop", .clears = Clears::Member, .member = [](const Member& e) { drop::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&drop::tick>, .trip = Trip::Runs},
+    // the game's self-disconnects held in a session: its episodes and counts start over with the session; it only reads, and its hook is
+    // the funnel's entry (any thread), so its tick also runs in the trip window
+    {.name = "cutoff", .clears = Clears::Hook, .session = &session_of<&cutoff::on_session_change>, .tick = &tick_of<&cutoff::tick>,
+     .trip = Trip::Runs},
     // The parts with hooks only (no tick).
     {.name = "held", .clears = Clears::Hook, .session = &session_of<&held::on_session_change>, .trip = Trip::Runs},
     // the completion step's decision lives from its midhook to its friendship call, within one game call

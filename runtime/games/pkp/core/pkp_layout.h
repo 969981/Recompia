@@ -457,9 +457,13 @@ constexpr uint32_t kAutosaveAskedNow = 0x4;
 // The network manager NM = *(main + kNetManager); NM + kNetQualityTimer: f32 seconds a member's ping has been over 1499 (0x53ca60;
 // at 20 s it self-disconnects, reason 0).
 constexpr uint64_t kNetManager = 0x3561a20, kNetQualityTimer = 0xb3374;
+// NM + kNetPending: u64 the reliable-send queue's count (0x53be50 self-disconnects at more than 511). The self-disconnect's own fields
+// (0x5373b8 arms them): NM + kNetCutState u32 (0 armed, 1 leaving, 2 left, -1 idle) and kNetCutReason u32 (0..9); kNetStartFsm u32 the
+// online start-up step (the arm needs >= 6); kNetOwnIndex u8 this player's member index (pkp_coop_cutoff.cpp).
+constexpr uint64_t kNetPending = 0x28, kNetCutState = 0xb3360, kNetCutReason = 0xb3364, kNetStartFsm = 0xb334c, kNetOwnIndex = 0xb3381;
 // NM + kNetHostIndex: u8 the session host's member index, 0..3 (> 3: no host; modding-docs coop/online/SESSION-RE.md 1).
 constexpr uint64_t kNetHostIndex = 0xb3380;
-// The same step's results: the level (u32; 0 good, 1 and 2 "unstable", 3 the self-disconnect), the signal bars (f32), the worst
+// The same step's results: the level (u32; 0 good, 1 and 2 "unstable", 3 the warning before the game's self-disconnect), the signal bars (f32), the worst
 // member's loss (10000 minus its received / sent ratio in 1/10000, i32) and ping (ms, i32).
 constexpr uint64_t kNetQualityLevel = 0xb336c, kNetQualityBars = 0xb3370, kNetQualityLoss = 0xb3378, kNetQualityPing = 0xb337c;
 // Error 3103: KTGL_ONLINE_E_SESSIONP2P_NETWORK_LOST, the result 0x547278 shows when the session's network is gone.
