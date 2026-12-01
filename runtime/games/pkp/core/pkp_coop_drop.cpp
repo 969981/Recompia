@@ -30,8 +30,7 @@
 //     0x9154a8 (the session manager, the menus) and the feature registry's game-frame tick run after it, so the network and this part
 //     go on. What stops is in 0x231890: the pad, the trip manager 0x113b4dc, the GM frame 0xb80c0 (story, trip record 0xbaf54, drop
 //     check, autosave, clock), the save task runner and the characters (Link Play's snapshots). The game's own self-disconnect on bad
-//     quality (0x53ca60 adds dt to NM+0xb3374 while a member's ping is over 1499; at 20 s it disconnects, reason 0) still counts, so its
-//     timer is cleared every paused frame;
+//     quality (0x53ca60, reason 0) is held in a session (pkp_coop_cutoff.cpp), so the pause needs nothing of it;
 //   - the pause starts only when nothing is in flight that a skipped step would leave half done: the player can walk (in the world, no
 //     event running, the autosave idle), the trip record is idle (phase >= 5) and no save was asked for (the autosave's "now" bit).
 //     Once on it holds until the wait ends, the player lets go, or one of those turns busy (a Save and Quit filed from the menu, a save
@@ -380,10 +379,6 @@ void hold_tick(State& s, bool in_game, double now) {
     if (pause != s.paused) {
         s.paused = pause;
         NXLOG_I(kTag, "Co-op drop: the world's simulation is %s", pause ? "paused" : arriving ? "running for the arrival" : "running (a trip or save is in flight)");
-    }
-    if (s.paused) {
-        const uint64_t nm = guest::rd<uint64_t>(base() + layout::kNetManager);
-        if (guest::ok(nm, layout::kNetQualityTimer + 4)) guest::wr<uint32_t>(nm + layout::kNetQualityTimer, 0);   // 0.0f
     }
     show(s, now);
 }

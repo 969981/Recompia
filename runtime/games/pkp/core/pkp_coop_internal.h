@@ -82,6 +82,8 @@
 //   pkp_coop_savecopy.cpp the one shared save: the authority's save points copied to every member's co-op folder, stamped
 //                         (pkp_coop_saveset.cpp: the folder's files on disk)
 //   pkp_coop_drop.cpp     a dropped player is waited for: the group holds while it comes back through the normal join
+//   pkp_coop_cutoff.cpp   when a process is cut off is ours: the game's own self-disconnects are held in a session (logged), the
+//                         channel's watchdog and the drop path decide
 //   pkp_coop_stage.cpp    co-op stage mode: the game's Cloud Island test answers yes at the rows of pkp_coop_stage_table.inc, so
 //                         every process uses Cloud Island's record set for those families, kept the group's (seeded, saved, carried)
 //   pkp_coop_builddone.cpp a member's building completion made the host's "building completed" notice on the authority; the stuck
@@ -1528,10 +1530,22 @@ void reset();
 }  // namespace drop
 
 namespace quality {
-// Entry 0x231890, the simulation step (pkp_coop.cpp): hides the game's "connection is unstable" levels 1 and 2 and logs a change of
+// Entry 0x231890, the simulation step (pkp_coop.cpp): hides the game's "connection is unstable" levels 1, 2 and 3 and logs a change of
 // its link-quality level (never handled: returns 0).
 int on_sim_step(::Ctx* c);
 void reset();
 }  // namespace quality
+
+namespace cutoff {
+// Entry 0x5373b8 (NM x0, reason x1), the funnel every one of the game's self-disconnects passes (pkp_coop.cpp). In a session of the
+// channel a reason that judges the link (0, 1, 2, 6) is held (returns 1: nothing is armed) and logged; the other reasons, and every
+// reason outside a session, run (returns 0). Any thread the game's code runs on.
+int on_self_disconnect(::Ctx* c);
+// The game thread, once a frame (the registry): an episode's end, and the health line.
+void tick(::Ctx* c, bool in_game);
+// This process joined or left a session's channel: the counts and episodes start over.
+void on_session_change(bool joined, bool authority);
+void reset();
+}  // namespace cutoff
 
 }  // namespace nxrt::games::pkp::coop

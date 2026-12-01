@@ -278,6 +278,9 @@ enum class Site : uintptr_t {
     // ---- the Spectator Mode tips (pkp_coop_tutorials.cpp) ----
     TipShow,          // the tip queue 0xa8cc30 and the tip message box 0xa8a8b0: in a session the Spectator Mode tips are not
                       // shown (every member counts as player 1, and co-op has no Spectator Mode)
+    // ---- when a process is cut off (pkp_coop_cutoff.cpp) ----
+    SelfCut,          // the self-disconnect funnel 0x5373b8 (the journal hooks it too): in a session the game's link-health reasons are
+                      // held, so the channel's watchdog and the drop path decide who is cut
 };
 
 struct CoopSite {
@@ -493,6 +496,7 @@ constexpr CoopSite kSites[] = {
     // the Spectator Mode tips (pkp_coop_tutorials.cpp): both start with the flag test, no pacibsp
     {{0xa8cc30, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip queue)
     {{0xa8a8b0, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip message box)
+    {{0x5373b8, kPacibsp, true}, Site::SelfCut},
 };
 constexpr size_t kSiteCount = sizeof kSites / sizeof kSites[0];
 
@@ -674,6 +678,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             return coop::drop::on_sim_step(c);
         case Site::Error3103: return coop::drop::on_error(c);
         case Site::TipShow: return coop::tutorials::on_tip_show(c, addr - st().base);
+        case Site::SelfCut: return coop::cutoff::on_self_disconnect(c);
         default: return 0;
     }
 }
@@ -844,6 +849,7 @@ void remove() {   // the registry has removed the hooks
     coop::stage::reset();
     coop::drop::reset();
     coop::quality::reset();
+    coop::cutoff::reset();
     coop::entry::reset();
 }
 
