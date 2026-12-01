@@ -96,6 +96,7 @@ mod steam_account;
 mod steam_cmds;
 mod steam_dirs;
 mod steam_entry;
+mod steam_profiles;
 mod steam_vdf;
 mod states;
 mod storage;

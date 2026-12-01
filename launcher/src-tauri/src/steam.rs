@@ -2,6 +2,7 @@
 //! channel), with no launch options, and copies the artwork into Steam's `grid` folder, so Game Mode and Big Picture show it without a
 //! search. The shortcut opens the launcher window, which checks for updates before Play. Older launchers also added a game shortcut
 //! ("Recompia") that started the game without the window; it is no longer added, but it is still found and can be removed.
+//! With two or more profiles, Add to Steam also adds one shortcut per profile that opens the window on it (steam_profiles.rs).
 //!
 //! steam_entry.rs has the entry we add and how one is found to be ours, steam_account.rs the files of one account.
 use std::fs;
@@ -12,9 +13,10 @@ use crate::branding::Branding;
 use serde::Serialize;
 
 use crate::release_names::{self, Host};
-use crate::steam_account::{add_to_account, art_files, load_root, remove_from_account, repoint_account, write_atomic};
+use crate::steam_account::{add_to_account, art_files, load_root, profiles_out_of_step, remove_from_account, repoint_account, write_atomic};
 use crate::steam_dirs::{accounts, roots, steam_running};
 use crate::steam_entry::{art_ids, has, has_entry, Ours, Spec};
+use crate::steam_profiles;
 
 // ---- what the launcher calls ----
 #[derive(Serialize, Default, Clone, Debug)]
@@ -30,6 +32,9 @@ pub struct Status {
     /// release rename; the small starter under the old name keeps it working). Add to Steam points it here and keeps its app id.
     pub game_other_name: usize,
     pub launcher_other_name: usize,
+    /// Accounts with the launcher shortcut whose profile shortcuts are not the ones Add to Steam makes (one per profile when there are
+    /// two or more, steam_profiles.rs): one is missing, renamed, or for a profile that is gone. The page offers Update.
+    pub profiles_out_of_step: usize,
     pub game_name: String,
     pub launcher_name: String,
 }
@@ -100,11 +105,20 @@ fn count_added(accs: &[PathBuf], spec: &Result<Spec, String>) -> (usize, usize) 
     (here, other)
 }
 
-pub fn status(look: &Branding) -> Status {
+/// Accounts with our launcher entry whose profile entries Add to Steam would change.
+fn count_out_of_step(accs: &[PathBuf], spec: &Result<Spec, String>, game_dir: &Path) -> usize {
+    let Ok(s) = spec else { return 0 };
+    let wanted = steam_profiles::wanted(game_dir, &s.name);
+    accs.iter().filter(|a| profiles_out_of_step(a, s, &wanted)).count()
+}
+
+/// `game_dir`: where profiles.json is (the profile shortcuts).
+pub fn status(look: &Branding, game_dir: &Path) -> Status {
     let testing = look.testing;
     let accs = all_accounts();
     let (game_added, game_other_name) = count_added(&accs, &spec_here(look, Target::Game));
-    let (launcher_added, launcher_other_name) = count_added(&accs, &spec_here(look, Target::Launcher));
+    let launcher = spec_here(look, Target::Launcher);
+    let (launcher_added, launcher_other_name) = count_added(&accs, &launcher);
     Status {
         found: !roots().is_empty() && !accs.is_empty(),
         running: steam_running(),
@@ -113,13 +127,14 @@ pub fn status(look: &Branding) -> Status {
         launcher_added,
         game_other_name,
         launcher_other_name,
+        profiles_out_of_step: count_out_of_step(&accs, &launcher, game_dir),
         game_name: shortcut_name(testing, Target::Game),
         launcher_name: shortcut_name(testing, Target::Launcher),
     }
 }
 
-/// Adds the launcher shortcut for every Steam account.
-pub fn add(look: &Branding) -> Result<String, String> {
+/// Adds the launcher shortcut for every Steam account, and one per profile when `game_dir` has two or more (steam_profiles.rs).
+pub fn add(look: &Branding, game_dir: &Path) -> Result<String, String> {
     if steam_running() {
         return Err("Close Steam first (Steam, Exit), then press the button again. Steam only saves its shortcut list when it closes.".into());
     }
@@ -128,12 +143,14 @@ pub fn add(look: &Branding) -> Result<String, String> {
         return Err("Steam was not found on this PC, or nobody has signed in to it yet. Start Steam once, sign in, close it, and try again.".into());
     }
     let spec = spec_here(look, Target::Launcher)?;
+    let profiles = steam_profiles::wanted(game_dir, &spec.name);
     for a in &accs {
-        add_to_account(a, &spec)?;
+        add_to_account(a, &spec, &profiles)?;
     }
     Ok(format!("Added \"{}\" to Steam for {} account{}. Start Steam again to see it, with its artwork.", spec.name, accs.len(), if accs.len() == 1 { "" } else { "s" }))
 }
 
+/// Removing the launcher shortcut also removes its profile shortcuts.
 pub fn remove(look: &Branding, target: Target) -> Result<String, String> {
     if steam_running() {
         return Err("Close Steam first (Steam, Exit), then press the button again.".into());
@@ -141,7 +158,7 @@ pub fn remove(look: &Branding, target: Target) -> Result<String, String> {
     let spec = spec_here(look, target)?;
     let mut n = 0;
     for a in all_accounts() {
-        if remove_from_account(&a, &spec)? {
+        if remove_from_account(&a, &spec, target == Target::Launcher)? {
             n += 1;
         }
     }
@@ -158,7 +175,11 @@ pub fn refresh_art(look: &Branding) -> Result<(), String> {
             // read only: Steam may run
             let root = load_root(&cfg.join("shortcuts.vdf")).unwrap_or_default();
             let grid = cfg.join("grid");
-            for (path, kind) in art_ids(&root, &spec).into_iter().flat_map(|id| art_files(&grid, id)) {
+            let mut ids = art_ids(&root, &spec);
+            if target == Target::Launcher {
+                ids.extend(steam_profiles::art_ids(&root, &spec));
+            }
+            for (path, kind) in ids.into_iter().flat_map(|id| art_files(&grid, id)) {
                 let want = look.steam_art(kind);
                 match fs::read(&path) {
                     Ok(cur) if cur != want && look.is_our_steam_art(kind, &cur) => {
@@ -226,13 +247,13 @@ mod tests {
         let game = Spec { name: g, exe: exe.clone(), start_dir: "\"/h\"".into(), launch: "--play".into(), look: LOOK, other_exe: None };
         let launcher = Spec { name: l, exe, start_dir: "\"/h\"".into(), launch: String::new(), look: LOOK, other_exe: None };
         assert_ne!(short_id(&game.exe, &game.name), short_id(&launcher.exe, &launcher.name));
-        add_to_account(&acc, &game).unwrap();
-        add_to_account(&acc, &launcher).unwrap();
+        add_to_account(&acc, &game, &[]).unwrap();
+        add_to_account(&acc, &launcher, &[]).unwrap();
         let root = parse(&fs::read(acc.join("config/shortcuts.vdf")).unwrap()).unwrap();
         assert!(has_entry(&root, &game) && has_entry(&root, &launcher));
         // removing one leaves the other
         let plain = Spec { name: game.name.clone(), exe: game.exe.clone(), start_dir: game.start_dir.clone(), launch: String::new(), look: LOOK, other_exe: None };
-        assert!(remove_from_account(&acc, &plain).unwrap());
+        assert!(remove_from_account(&acc, &plain, false).unwrap());
         let root = parse(&fs::read(acc.join("config/shortcuts.vdf")).unwrap()).unwrap();
         assert!(!has_entry(&root, &game) && has_entry(&root, &launcher));
         let _ = fs::remove_dir_all(&acc);

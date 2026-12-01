@@ -161,6 +161,12 @@ fn taken(s: &Store, name: &str, except: Option<&str>) -> bool {
     s.profiles.iter().any(|p| Some(p.id.as_str()) != except && p.name.eq_ignore_ascii_case(name))
 }
 
+/// The shape of a profile id: the first profile's, or the one `add` makes ("p" and 8 lower-case hex digits). Steam's per-profile
+/// shortcuts (steam_entry::profile_entry) are known by it, also once their profile is gone.
+pub fn is_id(s: &str) -> bool {
+    s == DEFAULT_ID || s.strip_prefix('p').is_some_and(|h| h.len() == 8 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 pub fn add(dir: &Path, name: &str) -> Result<Store, String> {
     let name = clean_name(name)?;
     let mut s = load(dir);
@@ -326,6 +332,17 @@ mod tests {
         let e = select_named(&d, "Amy").unwrap_err();
         assert!(e.contains("Jake") && e.contains("Ash"), "{e}");
         assert_eq!(load(&d).active, DEFAULT_ID, "a name that matches nothing changes nothing");
+    }
+
+    #[test]
+    fn every_id_a_profile_gets_has_the_id_shape() {
+        let d = tmp("ids", "");
+        add(&d, "Jake").unwrap();
+        let s = add(&d, "Amy").unwrap();
+        assert!(s.profiles.len() == 3 && s.profiles.iter().all(|p| is_id(&p.id)), "{s:?}");
+        for not in ["", "Jake", "p", "p1234567", "p123456789", "pABCDEF12", "q12345678", "p1234567g", "Default"] {
+            assert!(!is_id(not), "{not}");
+        }
     }
 
     #[test]

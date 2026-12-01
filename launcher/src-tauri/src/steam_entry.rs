@@ -2,6 +2,7 @@
 //! Add to Steam, one shortcuts.vdf entry: the app id rule, the entry we add, and how an entry is found to be ours (steam.rs has the
 //! calls the launcher makes, steam_account.rs the files of one account).
 use crate::branding::Branding;
+use crate::profiles;
 use crate::steam_vdf::{get_int, get_str, set_str, shortcuts, shortcuts_mut, Val};
 
 // ---- the app id ----
@@ -36,11 +37,12 @@ pub struct Spec {
     pub other_exe: Option<String>,
 }
 
-fn entry_for(spec: &Spec, icon_path: &str) -> Vec<(String, Val)> {
+/// A new entry for `spec` with app id `appid` (short_id of the exe and name for the launcher, steam_profiles::new_id for a profile's).
+pub fn entry_for(spec: &Spec, appid: u32, icon_path: &str) -> Vec<(String, Val)> {
     let s = |k: &str, v: &str| (k.to_string(), Val::Str(v.to_string()));
     let n = |k: &str, v: u32| (k.to_string(), Val::Int(v));
     vec![
-        n("appid", short_id(&spec.exe, &spec.name)),
+        n("appid", appid),
         s("AppName", &spec.name),
         s("Exe", &spec.exe),
         s("StartDir", &spec.start_dir),
@@ -67,15 +69,34 @@ pub enum Ours {
     OtherName,
 }
 
-pub fn ours(entry: &[(String, Val)], spec: &Spec) -> Option<Ours> {
-    if get_str(entry, "AppName") != Some(spec.name.as_str()) {
-        return None;
-    }
+/// Whether the entry starts this launcher file, or the same launcher under its other file name.
+fn exe_of(entry: &[(String, Val)], spec: &Spec) -> Option<Ours> {
     match get_str(entry, "Exe") {
         Some(exe) if exe == spec.exe => Some(Ours::Here),
         Some(exe) if spec.other_exe.as_deref() == Some(exe) => Some(Ours::OtherName),
         _ => None,
     }
+}
+
+/// The launch option of a profile's shortcut (steam_profiles.rs): the window opens on that profile (cli::window_profile).
+pub fn profile_launch(id: &str) -> String {
+    format!("--profile {id}")
+}
+
+/// The profile a shortcut of `spec`'s launcher file opens the window on: LaunchOptions exactly `--profile <id>` with the shape of a
+/// profile id (profiles::is_id). A player's own `--profile Jake` or `--play --profile ...` shortcut has another shape and is never ours.
+pub fn profile_entry<'a>(entry: &'a [(String, Val)], spec: &Spec) -> Option<(Ours, &'a str)> {
+    let id = get_str(entry, "LaunchOptions")?.strip_prefix("--profile ").filter(|id| profiles::is_id(id))?;
+    Some((exe_of(entry, spec)?, id))
+}
+
+/// `spec`'s own entry: its name and launcher file. A profile's shortcut is never one, whatever its name: a profile called "Testing"
+/// makes "Recompia Launcher (Testing)", the Testing channel's launcher name.
+pub fn ours(entry: &[(String, Val)], spec: &Spec) -> Option<Ours> {
+    if get_str(entry, "AppName") != Some(spec.name.as_str()) || profile_entry(entry, spec).is_some() {
+        return None;
+    }
+    exe_of(entry, spec)
 }
 
 pub fn has(root: &[(String, Val)], spec: &Spec, how: Ours) -> bool {
@@ -106,7 +127,7 @@ pub fn art_ids(root: &[(String, Val)], spec: &Spec) -> Vec<u32> {
 }
 
 /// Points an entry at `spec`'s launcher file and folder. Everything else in it stays: the app id, and what Steam or the player set.
-fn point_at(entry: &mut Vec<(String, Val)>, spec: &Spec) {
+pub fn point_at(entry: &mut Vec<(String, Val)>, spec: &Spec) {
     set_str(entry, "Exe", &spec.exe);
     set_str(entry, "StartDir", &spec.start_dir);
 }
@@ -124,8 +145,13 @@ pub fn add_entry(root: &mut Vec<(String, Val)>, spec: &Spec, icon_path: &str) {
         }
         return;
     }
-    let next = list.iter().filter_map(|(k, _)| k.parse::<u32>().ok()).max().map_or(0, |m| m + 1);
-    list.push((next.to_string(), Val::Map(entry_for(spec, icon_path))));
+    let entry = entry_for(spec, short_id(&spec.exe, &spec.name), icon_path);
+    list.push((next_key(list), Val::Map(entry)));
+}
+
+/// The number a new entry is listed under: one past the highest.
+pub fn next_key(list: &[(String, Val)]) -> String {
+    list.iter().filter_map(|(k, _)| k.parse::<u32>().ok()).max().map_or(0, |m| m + 1).to_string()
 }
 
 /// Takes our entries out (under either file name); the numbers of the others are kept (Steam does not need them without gaps). True
@@ -180,6 +206,11 @@ pub mod testkit {
             look: Branding { testing, art: None },
             other_exe: Some("\"/home/deck/Games/Recompia/PokopiaLauncher.AppImage\"".into()),
         }
+    }
+
+    /// The launcher shortcut's spec ("Recompia Launcher"), the one profile shortcuts are made from.
+    pub fn launcher(testing: bool) -> Spec {
+        Spec { name: if testing { "Recompia Launcher (Testing)" } else { "Recompia Launcher" }.into(), ..spec(testing) }
     }
 
     pub fn tmp(tag: &str) -> PathBuf {
@@ -308,7 +339,7 @@ mod tests {
         let added = write(&root);
         assert_eq!(&added[..steam.len() - 2], &steam[..steam.len() - 2]);
         let mut ours = b"\x002\0".to_vec();
-        write_map(&mut ours, &entry_for(&spec(false), ""));
+        write_map(&mut ours, &entry_for(&spec(false), short_id(&spec(false).exe, &spec(false).name), ""));
         assert_eq!(&added[steam.len() - 2..added.len() - 2], &ours[..]);
         assert_eq!(&added[added.len() - 2..], &[8, 8]);
         // the stored app id is the one the art is named after
