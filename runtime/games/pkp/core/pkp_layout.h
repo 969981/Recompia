@@ -387,7 +387,10 @@ constexpr uint32_t kActPlayScene = 0x7d0, kActWalk = 0xdc3;
 // kPlayScene(cmd) queues the scene, u16 at cmd + kPlaySceneCmdScene (valid 1..kPlaySceneMax), with 0x2e6ce0. Its only caller is
 // the content interpreter's case 0x12fa1c, so a call that returns to kPlaySceneFromRecord is a record's run.
 constexpr uint64_t kPlayScene = 0x12b544, kPlaySceneCmdScene = 4, kPlaySceneFromRecord = 0x12fa20;
-constexpr uint32_t kPlaySceneMax = 2999;
+constexpr uint32_t kPlaySceneMax = 2999;   // scene ids 1..2999 (0x3ad540's bound 0xbb7 too)
+// ---- id bounds, one definition each (census A-251; pkp_coop_schema.h checks the ones the generated field table counts) ----
+constexpr uint32_t kCreatureMax = 0x3ff;   // creature data ids 1..0x3ff
+constexpr uint32_t kDexMax = 999, kHabitatMax = 500, kTipMax = 0x1f3;   // dex no. 1..999, habitat 1..500, tip / tutorial id 1..0x1f3
 // ---- the session's doors and the start (pkp_coop_doors.cpp, pkp_coop_title.cpp) ----
 // The PC's Link Play screen: u32 +kLinkMenuState its state; kLinkMenuEnter(screen, state) enters one (it calls the entry 0xf282a8).
 constexpr uint64_t kLinkMenuEnter = 0xf266d0, kLinkMenuState = 0xa4;
