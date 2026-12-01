@@ -98,8 +98,10 @@ struct CoopLaunch {
 // build without it would open the game's poll, which this one no longer answers.
 // 29: what the authority runs has one cause (pkp_coop_actor.h: scope, chain, credit), scene routes are lease claims the member
 // beats (wire version 19); a build without it would not beat its routes and lose each one 6 s after it starts. 28 is the travel vote.
+// 30: a friendship gain carries the once-gate bytes it set as a mask (FriendAsk, wire version 20); a build without it would send an
+// offset the authority reads as a mask and count a gain twice or not at all.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 29";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 30";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);
