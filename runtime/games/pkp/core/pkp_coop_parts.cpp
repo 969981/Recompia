@@ -227,12 +227,15 @@ constexpr Part kParts[] = {
     {.name = "intents", .clears = Clears::Hook, .session = &session_of<&intents::on_session_change>,
      .member = [](const Member& e) { if (!e.self) intents::on_member_change(e.node, e.joined); },
      .tick = &tick_of<&intents::tick>, .trip = Trip::Waits},
-    // its notice waits out the trip window itself and then for intents::post_block; its repair sees every area_settled edge
+    // its notice waits out the trip window itself and then for intents::post_block
     {.name = "builddone", .clears = Clears::Hook, .session = &session_of<&builddone::on_session_change>,
      .tick = &tick_of<&builddone::tick>, .trip = Trip::Runs},
     // every frame: it sees the area entry's edge, and checks entry::in_trip itself
     {.name = "repairs", .clears = Clears::Hook, .session = &session_of<&repairs::on_session_change>,
      .tick = &tick_of<&repairs::tick>, .trip = Trip::Runs},
+    // every frame: it sees the area entry's edge, and checks entry::in_trip itself
+    {.name = "reconcile", .clears = Clears::Hook, .session = &session_of<&reconcile::on_session_change>,
+     .tick = &tick_of<&reconcile::tick>, .trip = Trip::Runs},
     // the actor: the running record is let go once a frame; a leaver's tags and credits go; nothing of it outlives a session
     {.name = "actor", .clears = Clears::Hook, .session = &session_of<&actor::on_session_change>,
      .member = [](const Member& e) { if (!e.self) actor::on_member(e.node, e.joined); }, .tick = &tick_of<&actor::tick>,

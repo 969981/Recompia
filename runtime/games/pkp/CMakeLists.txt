@@ -113,6 +113,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_buildstart.cpp"
         "${_pkp}/core/pkp_coop_builddone.cpp"
         "${_pkp}/core/pkp_coop_repairs.cpp"
+        "${_pkp}/core/pkp_coop_reconcile.cpp"
         "${_pkp}/core/pkp_coop_follow.cpp"
         "${_pkp}/core/pkp_coop_follow_asks.cpp"
         "${_pkp}/core/pkp_coop_follow_leave.cpp"
