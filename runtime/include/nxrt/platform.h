@@ -56,6 +56,9 @@ enum class FullscreenMode { Windowed, Borderless, Exclusive };
 bool set_fullscreen(FullscreenMode mode, int w = 0, int h = 0, float hz = 0.f);
 FullscreenMode fullscreen_mode();
 float display_refresh_hz();                   // refresh rate of the display the window is on (desktop mode), 0 if unknown
+// The rate the screen runs at now, 0 if unknown. Android: Display.getRefreshRate (the mode the system picked after the frame rate vote,
+// battery saver and the player's peak rate; JNI, so about once a second); else the desktop mode of the window's display.
+float display_current_hz();
 // Every refresh rate the window's display can run at (Android: the modes the app passes, none above the player's peak; else its
 // fullscreen modes, else its current rate), deduplicated, ascending; empty without a window.
 std::vector<float> display_refresh_rates();
