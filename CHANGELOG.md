@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 (build Z: Zebra)
 
-**Update:** press **Update** in the launcher, then **Set up again** once (the runtime changed; saves and shaders are kept, no shader is rebuilt).
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one. Co-op saves from earlier versions keep working.
+
+### Highlights
+- A large round of co-op fixes: what a visitor does in the story (talk steps, guide tips, habitat hints, events cut by a load) now sticks for the whole group, and the host's gates, the materials drop and creatures a visitor talked to no longer get stuck
+- A visitor's talks and events raise friendship for the group
+- Each profile is now its own player: its own folder, controls, gameplay switches, online name, Cloud Islands account and achievements
 
 ### Added
 - Each profile now has its own Cloud Islands account: a new profile signs in on its own, and the sign-in you had stays with your first profile.
