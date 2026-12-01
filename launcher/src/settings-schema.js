@@ -818,6 +818,8 @@ export const SECTIONS = [
           { id: 'licence', label: t('Licence'), type: 'info', value: 'GPL-3.0-or-later' },
           { id: 'built_with', label: t('Built with'), type: 'info', value: t('Tauri 2, Lucide (ISC), Inter (OFL)') },
           { id: 'repo', label: t('Source code'), type: 'info', actions: (env) => [open(`${SOURCE_URL}/tree/v${env.version}`, 'GitHub')] },
+          // every launcher option (--play --profile, --set-up, --host) in one table; cli.rs --help points at the same page
+          { id: 'command_line', label: t('Command line options'), type: 'info', actions: (env) => [open(`${SOURCE_URL}/blob/v${env.version}/docs/command-line.md`, 'GitHub')] },
           { id: 'licences', label: t('Licences'), type: 'info', actions: [{ act: 'licences-open', label: t('Open folder'), icon: 'folder-open' }] },
           { id: 'privacy', label: t('Privacy'), type: 'info', actions: [open(PRIVACY_URL, 'GitHub')] },
           { id: 'community', label: t('Community'), type: 'info', value: t('Recompia Discord: help, testing and chat'), actions: [open(DISCORD_URL, t('Join Discord'))] },

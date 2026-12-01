@@ -5,6 +5,8 @@
 ### Added
 - The frame rate counter's Full detail shows the screen's current refresh rate, whether vsync is on and, on Android 16 phones with adaptive refresh, ARR; its memory line also shows how much of the game's memory sits in swap (the compressed RAM phones call RAM Plus or memory extension), which the number before it leaves out
 - Added display, graphics, audio, controls and gameplay settings to the release's recomplauncher.json, so installs kept by RecompLauncher can change them there too (the same keys as the launcher's and the game's own Settings)
+- Added `--profile <name>` to `--play`, so a shortcut can start one profile's save directly (`--play --profile Jake`, one shortcut per player); the name works in any case
+- Added a page with every launcher command line option and examples (docs/command-line.md), `--help`, and a **Command line options** link in Settings > About
 
 ### Fixed
 - Fixed the game name in the recomplauncher.json dump prompt

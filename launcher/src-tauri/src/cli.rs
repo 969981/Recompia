@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::cli_progress::{self, Output};
 use crate::config::{self, Config};
-use crate::{dump, lan, nsp, paths, play_run, relay, settings, setup_run, shaders, themes, unpack};
+use crate::{dump, lan, nsp, paths, play_run, profiles, relay, saveimport, settings, setup_run, shaders, themes, unpack};
 
 /// `--host [options]`: the relay alone, no window, log lines on stdout, until Ctrl+C. Listens on 0.0.0.0:47610 by default. The options are
 /// the relay crate's (pokopia_relay::cli, shared with the standalone `pokopia-relay` server); `--no-udp`: no relay UDP (game datagrams stay
@@ -61,7 +61,7 @@ impl Mode {
     fn options(self) -> &'static str {
         match self {
             Self::Setup => "--set-up [--game <dir>] [--dump=<.nup/.nx file or dump folder>] [--dlc=<.nsp file>]",
-            Self::Play => "--play [--game <dir>]",
+            Self::Play => "--play [--game <dir>] [--profile <name>]",
         }
     }
 }
@@ -71,12 +71,31 @@ struct InstallArgs {
     game: Option<PathBuf>,
     dump: Option<PathBuf>,
     dlc: Option<PathBuf>,
+    /// `--play` only: the profile to play, by name in any case or by id (profiles::find)
+    profile: Option<String>,
 }
 
 fn parse_install<'a>(mode: Mode, args: impl IntoIterator<Item = &'a str>) -> Result<InstallArgs, String> {
     let mut options = InstallArgs::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
+        let profile = match arg {
+            "--profile" => Some(args.next().filter(|s| !s.starts_with("--")).ok_or("--profile needs a name.")?),
+            _ => arg.strip_prefix("--profile="),
+        };
+        if let Some(name) = profile {
+            if mode != Mode::Play {
+                return Err(format!("Unknown option: {arg}"));
+            }
+            if options.profile.is_some() {
+                return Err("Use --profile only once.".into());
+            }
+            if name.trim().is_empty() {
+                return Err("--profile needs a name.".into());
+            }
+            options.profile = Some(name.to_string());
+            continue;
+        }
         let (slot, path) = match arg {
             "--game" => (&mut options.game, args.next().filter(|s| !s.starts_with("--")).ok_or("--game needs a folder.")?),
             _ => match arg.split_once('=') {
@@ -96,13 +115,37 @@ fn parse_install<'a>(mode: Mode, args: impl IntoIterator<Item = &'a str>) -> Res
     Ok(options)
 }
 
+/// Where every option is described in full (Settings > About links it too). A test keeps it naming every option `--help` lists.
+pub const DOCS_PAGE: &str = "docs/command-line.md";
+
+/// `--help`: the modes and their options, the relay's options, and the page with the rest.
+fn help() -> String {
+    format!(
+        "Without options the launcher opens its window, which checks for updates.\n\n\
+         Usage:\n  Recompia {}\n  Recompia {}\n  Recompia --host {}\n  Recompia --help\n\n\
+         --play starts singleplayer without the window and returns the game's exit code. --profile plays that profile's save\n\
+         (the name in any case). --set-up builds the game without the window. --host runs the Link Play relay until Ctrl+C.\n\
+         None of them checks for launcher updates. Exit code 2: a wrong option.\n\n\
+         Every option, with examples: {} in the source code (launcher: Settings > About > Command line options).",
+        Mode::Play.options(),
+        Mode::Setup.options(),
+        relay::cli::OPTIONS,
+        DOCS_PAGE
+    )
+}
+
 /// The command line mode `args` ask for, run to its end: Some(exit code), or None for the window. `--set-up` and `--play` take
 /// no update of the launcher: an install RecompLauncher keeps takes none of its own (managed.rs), and a shortcut that should check
 /// opens the window (Steam's do, steam.rs).
 pub fn dispatch(args: &[String]) -> Option<i32> {
-    let (index, arg) = args.iter().enumerate().find(|(_, arg)| matches!(arg.as_str(), "--host" | "--set-up" | "--play"))?;
+    let (index, arg) = args.iter().enumerate().find(|(_, arg)| matches!(arg.as_str(), "--host" | "--set-up" | "--play" | "--help" | "-h"))?;
     let mode = match arg.as_str() {
         "--host" => return Some(run_headless(args)),
+        "--help" | "-h" => {
+            attach_console();
+            println!("{}", help());
+            return Some(0);
+        }
         "--set-up" => Mode::Setup,
         _ => Mode::Play,
     };
@@ -198,6 +241,16 @@ fn set_up(options: InstallArgs, out: &Output) -> Result<String, String> {
 /// `--play`: what the window's Play does for a singleplayer start with mods, waiting for the game. Ok: the game's exit code.
 fn play(options: InstallArgs) -> Result<i32, String> {
     let (dir, cfg) = install(options.game)?;
+    // before prepare: it writes the active profile's ids into pkp.ini (play_run apply_active). Stays active afterwards, as a pick on
+    // the Profiles page does (pkp.ini holds one account).
+    if let Some(name) = &options.profile {
+        // the Profiles page's refusal (profile_cmds profiles_guard): a running game holds the save of the profile pkp.ini names
+        if saveimport::game_running() {
+            return Err("The game is running. Close it first, then change profiles.".into());
+        }
+        let p = profiles::select_named(&dir, name)?;
+        println!("Profile: {}", p.name);
+    }
     // the game icon follows the player's theme (branding.rs), whose pictures live in the themes folder
     themes::init_default();
     play_run::prepare(&dir, &cfg, |notice| println!("{notice}"))?;
@@ -282,6 +335,38 @@ mod tests {
         assert_eq!(parse(Mode::Setup, &[]).unwrap(), InstallArgs::default());
         assert_eq!(parse(Mode::Play, &[]).unwrap(), InstallArgs::default());
         assert_eq!(parse(Mode::Play, &["--game", "my game"]).unwrap().game, options.game);
+    }
+
+    #[test]
+    fn the_docs_page_names_every_option_help_lists() {
+        let page = include_str!("../../../docs/command-line.md");
+        let help = help();
+        let options: Vec<&str> = help
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter(|w| w.starts_with("--") && w.len() > 2)
+            .collect();
+        assert!(options.len() > 25, "{options:?}");
+        for option in options {
+            assert!(page.contains(&format!("`{option}")), "{DOCS_PAGE} has no row for {option}");
+        }
+        assert!(help.contains(DOCS_PAGE));
+    }
+
+    #[test]
+    fn help_is_a_mode_of_its_own() {
+        assert_eq!(dispatch(&["--help".to_string()]), Some(0));
+        assert_eq!(dispatch(&["-h".to_string()]), Some(0));
+        assert_eq!(dispatch(&[]), None);
+    }
+
+    #[test]
+    fn play_takes_a_profile_name_as_typed() {
+        assert_eq!(parse(Mode::Play, &["--profile", "jake"]).unwrap().profile.as_deref(), Some("jake"));
+        assert_eq!(parse(Mode::Play, &["--profile=Mary Jane", "--game", "g"]).unwrap().profile.as_deref(), Some("Mary Jane"));
+        for args in [&["--profile"][..], &["--profile", "--game", "g"], &["--profile="], &["--profile", " "], &["--profile", "a", "--profile=b"]] {
+            assert!(parse(Mode::Play, args).is_err(), "{args:?}");
+        }
+        assert!(parse(Mode::Setup, &["--profile", "jake"]).is_err());
     }
 
     #[test]

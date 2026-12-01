@@ -221,6 +221,41 @@ pub fn select(dir: &Path, id: &str) -> Result<Store, String> {
     Ok(s)
 }
 
+/// The profile a typed name stands for (`--play --profile <name>`, typed by hand in shortcuts): the exact name, else the name in any
+/// case (Unicode, so "ágata" finds "Ágata"), else the id. Two names that differ only in case are refused rather than guessed: `taken`
+/// compares ASCII case only, so "Ä" and "ä" can both exist.
+pub fn find<'a>(s: &'a Store, wanted: &str) -> Result<&'a Profile, String> {
+    let wanted = wanted.trim();
+    if let Some(p) = s.profiles.iter().find(|p| p.name == wanted) {
+        return Ok(p);
+    }
+    let lower = wanted.to_lowercase();
+    let same: Vec<&Profile> = s.profiles.iter().filter(|p| p.name.to_lowercase() == lower).collect();
+    match same[..] {
+        [p] => return Ok(p),
+        [_, _, ..] => {
+            let names: Vec<&str> = same.iter().map(|p| p.name.as_str()).collect();
+            return Err(format!("\"{}\" matches more than one profile ({}). Type the name exactly.", wanted, names.join(", ")));
+        }
+        [] => {}
+    }
+    s.get(wanted).ok_or_else(|| {
+        let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
+        format!("There is no profile called \"{}\". Profiles: {}.", wanted, names.join(", "))
+    })
+}
+
+/// Makes the profile `wanted` names (`find`) the active one, as the Profiles page does. Without profiles.json the only profile is
+/// today's save: naming it changes nothing and writes nothing (a player who never added a profile keeps no profiles.json).
+pub fn select_named(dir: &Path, wanted: &str) -> Result<Profile, String> {
+    let s = load(dir);
+    let p = find(&s, wanted)?.clone();
+    if exists(dir) && s.active != p.id {
+        select(dir, &p.id)?;
+    }
+    Ok(p)
+}
+
 /// Writes the active profile's uid, nickname and Link Play uid into pkp.ini. Does nothing until the player has made a profile.
 pub fn apply_active(dir: &Path) -> Result<(), String> {
     if !exists(dir) {
@@ -275,6 +310,45 @@ mod tests {
 
     fn ini_of(d: &Path, s: &str, k: &str) -> Option<String> {
         Ini::parse(&fs::read_to_string(d.join(PKP_INI)).unwrap_or_default()).get(s, k)
+    }
+
+    #[test]
+    fn a_typed_name_finds_its_profile_in_any_case() {
+        let d = tmp("named", "[account]\nnickname = Ash\n");
+        add(&d, "Jake").unwrap();
+        add(&d, "Ágata").unwrap();
+        for typed in ["Jake", "jake", "JAKE", " jake "] {
+            assert_eq!(select_named(&d, typed).unwrap().name, "Jake", "{typed}");
+            assert_eq!(load(&d).active_profile().name, "Jake");
+        }
+        assert_eq!(select_named(&d, "ágata").unwrap().name, "Ágata");
+        assert_eq!(select_named(&d, DEFAULT_ID).unwrap().name, "Ash");
+        let e = select_named(&d, "Amy").unwrap_err();
+        assert!(e.contains("Jake") && e.contains("Ash"), "{e}");
+        assert_eq!(load(&d).active, DEFAULT_ID, "a name that matches nothing changes nothing");
+    }
+
+    #[test]
+    fn names_that_differ_only_in_case_need_the_exact_one() {
+        let d = tmp("ambig", "");
+        add(&d, "Ä").unwrap();
+        add(&d, "ä").unwrap();
+        assert_eq!(select_named(&d, "ä").unwrap().name, "ä");
+        assert!(select_named(&d, "Ä").is_ok());
+        let mut s = load(&d);
+        for p in s.profiles.iter_mut().filter(|p| p.name == "Ä") {
+            p.name = "Äb".into();
+        }
+        s.profiles.push(Profile { id: "pfake".into(), name: "äB".into(), uid: String::new(), nickname: String::new(), net_uid: String::new() });
+        assert!(find(&s, "äb").unwrap_err().contains("more than one"));
+    }
+
+    #[test]
+    fn naming_todays_save_without_profiles_writes_nothing() {
+        let d = tmp("nofile", "[account]\nnickname = Ash\n");
+        assert_eq!(select_named(&d, "ash").unwrap().id, DEFAULT_ID);
+        assert!(!exists(&d));
+        assert!(select_named(&d, "Jake").is_err());
     }
 
     #[test]
