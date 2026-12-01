@@ -141,6 +141,9 @@ void reset();
 bool can_walk(bool in_game);
 // Why can_walk is false (its first failing test, for a log line), or nullptr when it is true.
 const char* walk_block(bool in_game);
+// Why the world is not safe to change now (not in play, no player, an autosave running), or nullptr: can_walk without the event
+// bus. For what the authority applies for a member that touches neither its own player's talk nor its scene queue.
+const char* world_block(bool in_game);
 // The stage the player is in (GM+0x18; 0 while the game state is not there).
 uint8_t area_stage();
 // The area's data is loaded and still: play ran in it (play mode's in_game), or its stage has held for a while and the stage-change
@@ -393,6 +396,7 @@ bool whole_due();   // that whole send has not gone out yet
 void reset();
 // For the outcomes: the id's slot in the unique request manager (0: no manager), the request component of the creature bound to a
 // slot and loaded here (0: none), and the request lists.
+uint64_t request_manager();   // MU: the manager the completion step takes (slot = MU + id * 16)
 uint64_t request_slot(uint32_t id);
 uint64_t request_component(::Ctx* c, uint64_t slot);
 // The state byte of request id in this save (1..5; 0: no save), and its row (#1557) as the checker and the completion read it (0: no
@@ -420,6 +424,8 @@ namespace outcomes {
 // The hook sites (pkp_coop.cpp), in the completion step 0x618304.
 int on_goal_count(::Ctx* c);   // midhook 0x61858c: decides the run's town goal (+1) and friendship; x0 = 0 skips the goal
 int on_friendship(::Ctx* c);   // entry 0x619410: the step's friendship, skipped as decided
+int on_completion_ui(::Ctx* c);      // midhook 0x618884 `cbz w8`: while the authority runs a member's step, w8 = 0 (no UI trigger, #14)
+int on_completion_offer(::Ctx* c);   // midhook 0x619590 `cmp w9, #1`: the same run, w9 = 2 (no follow-up offer, #15)
 // The authority, a member's finished request (intents::Kind::Outcome; pkp_coop_intents.cpp): valid; its receipt (the request is
 // closed for the group, and whether a world part is still to run: Wait, or Done; waiting: one for the id waited already); its apply
 // once the close has run here (the world part now when the creature is bound and loaded here, else handed to
@@ -532,6 +538,12 @@ bool is_place_class(::Ctx* c, uint32_t item, uint8_t category);
 uint8_t shop_area(::Ctx* c, uint16_t entry);
 // This process's player stands in that stage (and exists).
 bool in_stage(uint8_t area);
+// The buyer's place: this process's own player's cell as the game's 0x84f64 gives it (u32 x | y << 16, u16 z); false without a player.
+bool buyer_cell(::Ctx* c, uint32_t* cell, uint16_t* z);
+// The replay of a kit: while armed, the game's placement 0x78b740 puts it next to that cell instead of next to the local player.
+void arm(uint32_t cell, uint16_t z);
+void disarm();
+int on_place_cell(::Ctx* c);   // midhook 0x78b808 in 0x78b740, right after its read of the player's cell
 // The occupied cabinet records of the world; added_since() says whether a record was occupied after the snapshot that was free before.
 struct Snapshot {
     bool valid = false;
@@ -1087,6 +1099,10 @@ bool owns(::Ctx* c, uint64_t comp);
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]);
 bool anyone_in_box(const int16_t (&box)[6]);
 bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]);
+//   box_cause: who stands in the box: kBoxOwn when this process's own player does, else a teammate's member index (its session slot,
+//   character +0x5a38), else kBoxNobody.
+constexpr uint8_t kBoxOwn = 0xfe, kBoxNobody = 0xff;
+uint8_t box_cause(const int16_t (&box)[6]);
 bool near_creature(::Ctx* c, uint32_t data, float radius, bool* own);
 bool placed_near(::Ctx* c, uint64_t cond, bool* own);
 bool in_owner_area(::Ctx* c, bool* own);
@@ -1461,6 +1477,15 @@ void on_member(int node, bool joined, bool self);
 void tick(::Ctx* c);
 void reset();
 }  // namespace savecopy
+// ---- a record the authority runs for a member: its warp or push is made on that member (pkp_coop_warp.cpp) ----
+namespace warp {
+// The hook sites (pkp_coop.cpp), entries 0x12af00 (warp to a cell), 0x12b108 (warp to a stage point), 0x12dbb8 (push), site = the
+// entry's main offset: on the authority, while a record runs for a member, the action is sent to that member and not made here
+// (returns 1); everything else returns 0.
+int on_action(::Ctx* c, uint64_t site);
+// The message (pkp_coop_link.cpp): the member makes the action, in the stage it names only.
+void on_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
+}  // namespace warp
 // ---- a creature's talk record flag a member's talk arms (pkp_coop_talkrec.cpp) ----
 namespace talkrec {
 // The hook site (pkp_coop.cpp): midhook 0x4ae7e8 in script callback slot 195 0x4ae68c, the `bl 0x77ecb0` after its store of the talk

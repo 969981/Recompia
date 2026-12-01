@@ -32,13 +32,13 @@
 // The ledger (pkp_coop_actor_ledger.cpp): shared writes the authority made for a member, keyed by domain and id (the leaf table
 // pkp_coop_actor_leaves.inc says which leaf reads which). The ledger ends with the session.
 //
-// Consumers: the scene routing (pkp_coop_scenes_route.cpp: routes when member_now()), the warps and push here (on_actor_action),
+// Consumers: the scene routing (pkp_coop_scenes_route.cpp: routes when member_now()), the warps and push (pkp_coop_warp.cpp: sent to the member),
 // the escorts' "released again" rule (pkp_coop_follow.cpp), the feed's repeat test (pkp_coop_feed.cpp: per cause node), the gate
 // refusal's line (pkp_coop_travel.cpp). Every decision line names the cause with name().
 //
 // Lines (tag "Co-op actor:"): queued for <cause> (<source>), runs for <cause> (first run per record), resumed (no saved cause),
 // queued with no actor (refuse actor.none), the queue full (refuse queue.full), credit <domain> <id> for <cause>, credit table
-// full, a warp or push not made here (refuse actor.warp_kept).
+// full.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -98,14 +98,10 @@ void credit(Domain d, uint64_t key, const Cause& c);
 // reads; *out the cause (why Credit, ref the id), *what a line's text for it ("leaf 0x9c4 reads request 137, credited 37.2 s ago").
 bool credit_of(uint64_t record, Cause* out, std::string* what);
 
-// The hook sites (pkp_coop.cpp), each returns 0 but the last. Entry 0x1350c0: the queued record's cause, on the authority (the
-// order above). Entry 0x131200: the record whose actions run from now. Entries 0x12af00, 0x12b108, 0x12dbb8, the actions on the
-// acting player (the two warps 0x4a6 / 0x4ab, the push 0xe74, each on this process's own player): on the authority, while
-// member_now(), the action does not run (returns 1: the handlers return nothing the interpreter reads, it steps by the action's own
-// length). Sending the warp to the member waits for RE Q9 (A-042).
+// The hook sites (pkp_coop.cpp), each returns 0 but the first. Entry 0x1350c0: the queued record's cause, on the authority (the
+// order above). Entry 0x131200: the record whose actions run from now.
 int on_record_queued(::Ctx* c);
 int on_record_run(::Ctx* c);
-int on_actor_action(::Ctx* c);
 
 void tick();                              // once a frame: the running record is let go, spent tags and old credits are dropped
 void on_member(int node, bool joined);    // a node left: its tags and credits go

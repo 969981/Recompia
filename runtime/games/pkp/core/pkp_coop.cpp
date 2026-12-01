@@ -80,6 +80,8 @@ enum class Site : uintptr_t {
     GoalCount,        // a unique request's completion step, right before its town goal +1: the run's one-off world effects are
                       // decided (once for the group), the goal skipped when they are not this run's
     Friendship,       // the friendship that completion step adds: skipped as decided at GoalCount
+    CompletionUi,     // the completion step's UI trigger (#14): skipped while the authority runs the step for a member
+    CompletionOffer,  // the completion step's follow-up offer talk (#15): the same
     GeneralGoal,      // a general request's completion, right before its town goal +1: a replay of another player's hand-in skips
                       // it, so each hand-in counts once; the talker's own hand-in shares its reward with the group
     CleanCount,       // the sludge cleaning count's online gate (Lapras's request): the authority counts the group's cleanings
@@ -128,6 +130,8 @@ enum class Site : uintptr_t {
     // ---- the shops ----
     ShopGrant,        // a purchase's give on the buyer's process (the shop's buy, or a visitor's buy the host answered): logged for the
                       // group, so every member gets it too (pkp_coop_purchases.cpp)
+    PlaceCell,        // a kit's placement 0x78b740 right after it read the player's cell: the host's replay of a member's kit puts it
+                      // next to that member's cell (pkp_coop_purchase_world.cpp)
     VisitorSync,      // the visitor's "every Link Play request answered" test: for every caller but the release gates (those have their
                       // own midhooks), true once the counters stopped meeting (a member's held story events; pkp_coop_held.cpp)
     RecordSend,       // the talk-end record's send: one with items the busy queue would drop is kept and sent later (pkp_coop_linkqueue.cpp)
@@ -254,7 +258,7 @@ enum class Site : uintptr_t {
                       // queued (the feed) and gives each queued record its cause (the actor); on a member nothing is queued
                       // (pkp_coop_memberhold.cpp: a record its save resumes stays parked)
     RecordRun,        // a queued record's run: the record whose actions run from now
-    ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member
+    ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member, sent to it
                       // (the play scene action is the PlayScene site, routed by pkp_coop_scenes_route.cpp)
     // ---- a member does not step the story (pkp_coop_memberhold.cpp) ----
     ContentsMatch,    // the content matcher: on a member nothing matches, so no record runs there
@@ -312,6 +316,8 @@ constexpr CoopSite kSites[] = {
     {{0x11435c, kPacibsp, true}, Site::GiverCheck},
     {{0x61858c, 0xb4000040u, false}, Site::GoalCount},       // cbz x0, 0x618594 (x0 = the challenge manager, before bl 0x618b00)
     {{0x619410, kPacibsp, true}, Site::Friendship},
+    {{0x618884, 0x34000628u, false}, Site::CompletionUi},    // cbz w8, 0x618948 (w8 = GM+0x12)
+    {{0x619590, 0x7100053fu, false}, Site::CompletionOffer}, // cmp w9, #1 (w9 = the offer's mode)
     {{0x621be8, 0xb4000040u, false}, Site::GeneralGoal},     // cbz x0, 0x621bf0 (x0 = the challenge manager, before bl 0x618b00)
     {{0x6522ec, 0x36000080u, false}, Site::CleanCount},      // tbz w0, #0, 0x6522fc (w0 = IsOnline's answer) in 0x6520e0
     {{0x652940, 0x36000080u, false}, Site::CleanCount},      // tbz w0, #0, 0x652950 in 0x652880
@@ -350,6 +356,7 @@ constexpr CoopSite kSites[] = {
     {{0xfeee78, kPacibsp, true}, Site::BagScreen},
     {{0x223760, kPacibsp, true}, Site::StandTrade},
     {{0xe889f8, kPacibsp, true}, Site::ShopGrant},
+    {{0x78b808, 0x79403ba9u, false}, Site::PlaceCell},       // ldrh w9, [x29, #0x1c] (0x78b740 after 0x84f64: the cell it places at)
     {{0xe87260, kPacibsp, true}, Site::OfflineGoods},
     {{0xe8d428, kPacibsp, true}, Site::ShopTile},
     {{0x646864, kPacibsp, true}, Site::StockGet},
@@ -562,6 +569,8 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::GiverCheck: return coop::requests::on_giver_check(c);
         case Site::GoalCount: return coop::outcomes::on_goal_count(c);
         case Site::Friendship: return coop::outcomes::on_friendship(c);
+        case Site::CompletionUi: return coop::outcomes::on_completion_ui(c);
+        case Site::CompletionOffer: return coop::outcomes::on_completion_offer(c);
         case Site::GeneralGoal: return coop::requests::on_general_goal(c);
         case Site::CleanCount: return coop::requests::on_clean_count(c);
         case Site::AreaMove: return coop::travel::on_area_move(c);
@@ -571,6 +580,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PollEnd: coop::polls::on_poll_end(c); return 0;
         case Site::PollRefused: coop::polls::on_solo_result(c); return 0;
         case Site::ShopGrant: return coop::purchases::on_grant(c);
+        case Site::PlaceCell: return coop::purchases::world::on_place_cell(c);
         case Site::OfflineGoods: return coop::purchases::on_offline_only(c);
         case Site::ShopTile: return coop::purchases::on_shop_tile(c);
         case Site::StockGet: return coop::stock::on_get(c);
@@ -597,7 +607,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             // a member's notice no longer has a copy run on the member (slice 5): its scene is routed or plays here
             if (coop::sceneroute::on_play_scene(c)) return 1;
             return coop::contents::on_play_scene(c);
-        case Site::ActorAction: return coop::actor::on_actor_action(c);
+        case Site::ActorAction: return coop::warp::on_action(c, addr - st().base);
         case Site::RecordRun: return coop::actor::on_record_run(c);
         case Site::ContentsMatch: return coop::memberhold::on_match(c);
         case Site::ContentsArm: return coop::memberhold::on_arm(c);

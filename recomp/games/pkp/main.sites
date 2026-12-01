@@ -297,6 +297,10 @@ entryhook 0x710011435c
 #   return to 0x7100618710 / 0x7100618758)
 midhook 0x710061858c
 entryhook 0x7100619410
+#   The same completion step run by the authority for a member's hand-in (B-L14, co-op robustness R12y): the `cbz w8` before its UI
+#   trigger (w8 = GM+0x12; w8 = 0 skips it) and the `cmp w9, #1` of its follow-up offer (w9 = 2 skips the talk)
+midhook 0x7100618884
+midhook 0x7100619590
 #   Seamless co-op, the requests (pkp_coop_requests.cpp): in a general request's completion 0x71006218e0, the `cbz x0` before its town
 #   goal +1 0x7100618b00 (x0 = the challenge manager, w21 = the replay flag)
 midhook 0x7100621be8
@@ -364,6 +368,10 @@ entryhook 0x7100223760
 #   visitor the host's answer to its buy, 0x7100226280, calls it), and "this shop row is for offline play only" 0x7100e87260 (the bag
 #   upgrades; its callers, the listing tests 0x7100e86494 / 0x7100e87424, hide such rows whenever the game is online)
 entryhook 0x7100e889f8
+#   The same shops: a kit's placement 0x710078b740 reads the local player's cell with 0x7100084f64 and keeps it at x29 + 0x18 (u32) /
+#   + 0x1c (u16); this midhook is the `ldrh w9, [x29, #0x1c]` right after it (B-S06: the host's replay of a member's kit writes the
+#   buyer's cell there, so the kit goes next to its buyer)
+midhook 0x710078b808
 entryhook 0x7100e87260
 #   and the PC menu's "a visitor may open the shop" test 0x7100e8d428 (only caller the PC menu's tile test 0x7100eff7a0, entry 0)
 entryhook 0x7100e8d428

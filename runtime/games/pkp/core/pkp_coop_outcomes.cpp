@@ -3,7 +3,7 @@
 // group (the repo owner's call, 2026-11-20): the first hand-in closes it for every member (pkp_coop_requests.cpp), and what the
 // hand-in adds to the world is applied once per request for the whole group, in the authority's world.
 //
-// The game, 2.0.1: the completion step 0x618304(MU, slot, w3) of unique request id (slot = MU + id * 16, +2 u8 the id, +0 u16 the
+// The game, 2.0.1: the completion step 0x618304(MU, slot, w2) of unique request id (slot = MU + id * 16, +2 u8 the id, +0 u16 the
 // bound creature's actor handle h) runs, after the record write (5) and its re-sort:
 //   #6  0x618b00(CM)            CM = *(main + 0x3565170): +1 on every active "complete requests" town goal of the current area (it
 //                               never reads the id: any completion counts). Accumulates: one +1 per run. On a member the +1
@@ -23,6 +23,13 @@
 //   #13 the general entry       row +0x5d == 1 or 0x39: chara = request component +0xc; +0x22 = row +0x40, +0x24 = 0, +0x26 = the
 //                               date, in the entry the 3-way select picks (0x77ecb0: R + 0xc81488, else 0x376c4: R + 0x16f2af8, else
 //                               R + 0x22fef0; + chara * 0x30 while chara < 0x41a). Idempotent but the date.
+//
+// The authority's world part for a member's hand-in is the game's own step, run in an Outcome scope (co-op robustness plan R12, B-L14;
+// RE-Q7-Q9.md Q8): 0x618304(MU, slot, w2 = -1) with the three pieces that read the local player or the local screen steered off
+// while it runs (#6 the town goal: the member's own run counted it; #14 the UI trigger, midhook 0x618884 `cbz w8`, w8 = 0; #15 the
+// follow-up offer, midhook 0x619590 `cmp w9, #1`, w9 = 2); #7 (the reward) is not reached (w2 = -1 returns before it for id 11, and no
+// other row pays). Pieces #8 (the escort's end) to #13 are the game's own, so a row type with another world piece is covered too.
+// Accepted side effects on the authority (RE Q8): the record write #4 (it is 5 already, by the close) and #5's play report.
 //
 // The two accumulating ones (#6, #11) are what the rules below steer: #11 once for the group, #6 on the authority once for the
 // group and on each member's own hand-in (the game forwards it). Two hook sites (pkp_coop.cpp) steer them in the game's own step,
@@ -47,10 +54,8 @@
 //     world part in its own world once, when the creature is bound and loaded here; when it is not, the intent is retired all the
 //     same (the member's queue does not wait on a creature for the session) and the world part waits in requests::await_creature
 //     (per id, memory only, for the session: the request is closed already, so nothing else could make the world part later),
-//     which calls world_part() once the creature is loaded. A request with no row here has none to make: done. In the step's
-//     order: #9, #10, #11, #12, #13 (not #6: the member's run counted it), then sets the bit;
-//     for #10 the component's id is cleared for that one call and put back, or 0x117320 sees this creature's open request and
-//     clears nothing. Not replayed: #7 (the gift: personal), #8 (above), the play report, the UI trigger and the follow-up offer;
+//     which calls world_part() once the creature is loaded. A request with no row here has none to make: done. The step runs as the
+//     game has it (not #6: the member's run counted it, nor #14 / #15), then sets the bit;
 //   - a report of an id whose bit is set adds nothing (done), one whose replay already waits takes its place; a non-story id whose
 //     record is 5 on the authority when no replay waits (its own hand-in, maybe from before this ledger) only sets the bit. Once a
 //     replay waits (in the intent queue or in requests::await_creature), the record's 5 is the close's own, so it proves nothing
@@ -92,24 +97,13 @@ constexpr size_t kLedgerBytes = 7 * 4;                         // elements 202..
 constexpr uint64_t kFriendshipFrom[] = {0x618710, 0x618758};
 constexpr uint64_t kSlotId = 2;   // slot + : u8 the id
 
-// The world pieces of the step (main +), called as 0x618304 calls them (#6, 0x618b00, is the member's own run's).
-constexpr uint64_t kMoveIn = 0x6191e8;          // (&h, u16 row +0x40, &f[6])
-constexpr uint64_t kPopFlags = 0x11752c;        // (u16 row +0x2a)
-constexpr uint64_t kFriendship = 0x619410;      // (&h)
-constexpr uint64_t kBulbasaur = 0x13a9b0;       // (&h), id 73
-constexpr uint32_t kBulbasaurId = 0x49;
-constexpr uint64_t kStage11 = 0x77ecb0, kOnline = layout::kOnline;   // () -> bit 0: the general entry's select
-// The request row (#1557, requests::request_row).
-constexpr uint64_t kRowGoal = 0x2a, kRowKind = 0x40, kRowType = 0x5d;   // u16 pop-flag key, u16 kind, u8 type
-constexpr uint64_t kRowHouse[6] = {0xc, 0x10, 0x14, 0x0, 0x4, 0x8};     // f[0..5] = (u16) row + these (0x618654..0x618674)
-constexpr uint8_t kTypeMoveIn = 0x14, kTypeEntryA = 1, kTypeEntryB = 0x39;
-// The general entry (#13).
-constexpr uint64_t kEntryStage11 = 0xc81488, kEntryMirror = 0x16f2af8, kEntryOwn = 0x22fef0;   // save root +
-constexpr uint32_t kEntryCharaMax = 0x41a;
-constexpr uint64_t kEntrySize = 0x30, kEntryItem = 0x22, kEntryFlag = 0x24, kEntryDate = 0x26;
-constexpr uint64_t kDate = 0x13d3640;   // save root + : u32 the date the entry keeps
+// The completion step itself (main +): (MU, slot, w2: mov w21, w2, passed on to 0x618dd0); w2 = -1 keeps #7 from paying anyone.
+constexpr uint64_t kCompletion = 0x618304;
+constexpr uint64_t kNoReward = 0xffffffff;
+// The request row (#1557, requests::request_row): u8 type, logged only.
+constexpr uint64_t kRowType = 0x5d;
+constexpr uint32_t kCharaMax = 0x41a;
 constexpr uint64_t kCompChara = 0xc;    // request component + : u32 the creature's chara
-constexpr uint64_t kCompId = 0x10;      // request component + : u8 the id it holds
 // Logged only: the friend level (per-chara 0x180 record, CMNDAT).
 constexpr uint64_t kFriendRecords = 0x120, kFriendSize = 0x180, kFriendLevel = 0x2e;   // save root +
 
@@ -122,10 +116,7 @@ struct Decision {
 struct State {
     uint32_t run_id = 0;               // the completion step that passed the midhook last (0: none) and its decision
     Decision run;
-    bool replaying = false;            // our own calls of the pieces: the hooks pass
-    // The pieces' guest-readable arguments (guest addresses are host addresses).
-    alignas(8) uint16_t handle_arg = 0;
-    alignas(8) uint16_t house_arg[6] = {};
+    bool replaying = false;            // our own run of the step for a member: #6, #14 and #15 are steered off, #11 applies
 };
 State& st() {
     static State s;
@@ -202,61 +193,28 @@ uint16_t friend_level(uint64_t comp) {
     const uint64_t r = save_root();
     const uint32_t chara = comp ? guest::rd<uint32_t>(comp + kCompChara) : 0;
     const uint64_t at = r + kFriendRecords + chara * kFriendSize + kFriendLevel;
-    return chara && chara < kEntryCharaMax && guest::ok(at, 2) ? guest::rd<uint16_t>(at) : 0;
+    return chara && chara < kCharaMax && guest::ok(at, 2) ? guest::rd<uint16_t>(at) : 0;
 }
 
-// #13: the three general-entry stores, with the entry the game's select picks on this process.
-void general_entry(::Ctx* c, uint64_t comp, uint16_t kind) {
-    const uint64_t r = save_root();
-    uint64_t entry = r + kEntryOwn;
-    if (guest::call(c, base() + kStage11, 0) & 1) entry = r + kEntryStage11;
-    else if (guest::call(c, base() + kOnline, 0) & 1) entry = r + kEntryMirror;
-    const uint32_t chara = guest::rd<uint32_t>(comp + kCompChara);
-    if (chara < kEntryCharaMax) entry += chara * kEntrySize;
-    if (!guest::ok(entry + kEntryDate, 4) || !guest::ok(r + kDate, 4)) return;
-    guest::wr<uint16_t>(entry + kEntryItem, kind);
-    guest::wr<uint8_t>(entry + kEntryFlag, 0);
-    guest::wr<uint32_t>(entry + kEntryDate, guest::rd<uint32_t>(r + kDate));
-}
-
-// The world part of request id's completion on the authority (the rules above).
+// The world part of request id's completion on the authority: the game's own step for the member's hand-in (the rules above).
 enum class Replay : uint8_t { Ran, NotLoaded, NoRow };
 Replay replay(::Ctx* c, uint32_t id, uint8_t origin) {
     State& s = st();
     const uint64_t slot = requests::request_slot(id);
     const uint64_t comp = slot ? requests::request_component(c, slot) : 0;
-    if (!comp) return Replay::NotLoaded;   // the creature is not bound and loaded here (yet)
+    if (!comp) return Replay::NotLoaded;   // the creature is not bound and loaded here (yet): the step needs its actor (0x3bb7a4)
     const uint64_t row = requests::request_row(c, id);   // none: the step itself returns before its world part (0x6184e4)
     if (!row || !guest::ok(row, kRowType + 1)) return Replay::NoRow;
     const uint8_t type = guest::rd<uint8_t>(row + kRowType);
-    const uint16_t goal = guest::rd<uint16_t>(row + kRowGoal), kind = guest::rd<uint16_t>(row + kRowKind);
     const uint16_t level = friend_level(comp);
-    s.handle_arg = guest::rd<uint16_t>(slot);
-    const uint64_t h = reinterpret_cast<uint64_t>(&s.handle_arg);
+    NXLOG_I(kTag, "Co-op outcomes: request %u (type 0x%x) finished first on node %u: running the game's completion step here "
+            "(town goal, UI trigger and follow-up offer steered off)", id, type, origin);
     s.replaying = true;
-    if (type == kTypeMoveIn) {
-        for (size_t k = 0; k < 6; ++k) s.house_arg[k] = guest::rd<uint16_t>(row + kRowHouse[k]);
-        guest::call(c, base() + kMoveIn, h, kind, reinterpret_cast<uint64_t>(s.house_arg));
-    }
-    if (goal >= 1 && goal <= 0x1f4) {
-        // 0x117320 would find this creature's own open request (the host keeps it) and clear nothing: its id is let go
-        // for this one call, as the step has let it go by then (0x6183b0), and put back.
-        const uint8_t held = guest::rd<uint8_t>(comp + kCompId);
-        guest::wr<uint8_t>(comp + kCompId, 0);
-        guest::call(c, base() + kPopFlags, goal);
-        guest::wr<uint8_t>(comp + kCompId, held);
-    }
-    s.handle_arg = guest::rd<uint16_t>(slot);
-    guest::call(c, base() + kFriendship, h);
-    if (id == kBulbasaurId) {
-        s.handle_arg = guest::rd<uint16_t>(slot);
-        guest::call(c, base() + kBulbasaur, h);
-    }
-    if (type == kTypeEntryA || type == kTypeEntryB) general_entry(c, comp, kind);
+    guest::call(c, base() + kCompletion, requests::request_manager(), slot, kNoReward);
     s.replaying = false;
     set_done(id);
-    NXLOG_I(kTag, "Co-op outcomes: request %u (type 0x%x) finished first on node %u: its world part ran here (the town goal was the "
-            "member's); friend level %u -> %u", id, type, origin, level, friend_level(comp));
+    NXLOG_I(kTag, "Co-op outcomes: request %u's completion step ran here for node %u; friend level %u -> %u", id, origin, level,
+            friend_level(comp));
     return Replay::Ran;
 }
 
@@ -265,7 +223,10 @@ Replay replay(::Ctx* c, uint32_t id, uint8_t origin) {
 int on_goal_count(::Ctx* c) {
     State& s = st();
     s.run_id = 0;
-    if (s.replaying) return 0;
+    if (s.replaying) {   // the member's own run counted the town goal; the friendship below applies once for the group
+        c->x[0] = 0;
+        return 0;
+    }
     const uint32_t id = slot_id(c);
     if (!id) return 0;
     s.run_id = id;
@@ -283,6 +244,16 @@ int on_friendship(::Ctx* c) {
     const bool skip = id && id == s.run_id && s.run.friendship;
     s.run_id = 0;
     return skip ? 1 : 0;
+}
+
+int on_completion_ui(::Ctx* c) {
+    if (st().replaying) c->x[8] = 0;   // GM+0x12 == 0 skips the UI trigger (#14)
+    return 0;
+}
+
+int on_completion_offer(::Ctx* c) {
+    if (st().replaying) c->x[9] = 2;   // `b.hi` returns before the follow-up offer's talk (#15)
+    return 0;
 }
 
 bool valid_intent(const intents::Intent& it) { return it.a >= 1 && it.a <= kIdMax && it.b == 0; }

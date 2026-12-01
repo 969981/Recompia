@@ -149,6 +149,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::SceneRoute, Path::FromAuthority, true, &sceneroute::on_route_message},
     {wire::Type::SceneRouteEnd, Path::ToAuthority, true, &sceneroute::on_end_message},
     {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
+    // a warp or push of a record the authority runs for a member (pkp_coop_warp.cpp)
+    {wire::Type::Warp, Path::FromAuthority, true, &warp::on_message},
     // the claims' beats: not held, so a member's beats reach the authority through either side's load
     {wire::Type::ClaimBeat, Path::ToAuthority, false, &lease::on_beat_message},
     // a member's own step of its join: not held, so its standing is told while its join window is still open

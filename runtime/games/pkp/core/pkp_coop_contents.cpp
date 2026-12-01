@@ -59,6 +59,8 @@
 // 1 / 2 -> 2033, 405. The records are mode 1 (kept): they run on every press. A failed prerequisite never blocks the group, and the
 // group travels together: each of these scenes is told to travel (kGateRefusals), which lets it play and then asks the group about
 // the gate the player pressed that frame.
+#include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
@@ -68,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "nxrt/log.h"
@@ -190,6 +193,7 @@ struct State {
     std::vector<Pending> pending;
     bool replaying = false;   // our own call of the command: not remembered again
     double pressed[kLostCount] = {};   // a Press row's object was used here at (0: not since it was looked at)
+    int pressed_by[kLostCount] = {};   // and by which node (-1: this process's own player)
     double held[kLostCount] = {};      // a row's condition seen holding since (0: not holding)
     double posted[kLostCount] = {};    // an Ended row's notice was posted at (0: not yet)
     struct GivenUp {
@@ -410,6 +414,24 @@ bool in_box(const Lost& l) {
     return party::anyone_in_box(box);
 }
 
+// Who a lost-scene row is for (census A-076, A-077): the member whose place or press holds its condition, else the authority's own
+// player or the group (-1). The scene plays on the authority's runner either way: routing it to that member waits on its script
+// being judged for a visitor (pkp_coop_scenes_route.cpp kRouted), which no lost-scene row's scene is; members' own records and
+// this retry go with R14. The line says whose scene it is and where it plays.
+int row_cause(const Lost& l, size_t i) {
+    if (l.when == When::Press) return st().pressed_by[i];
+    if (l.when != When::InBox) return -1;
+    const int16_t box[6] = {l.x0, -1, l.z0, l.x1, -1, l.z1};
+    const uint8_t who = party::box_cause(box);
+    return who < layout::kManagerPlayers ? charown::node_for_index(who) : -1;
+}
+
+std::string cause_text(int node) {
+    return node < 0 ? std::string("the authority's own player or the group")
+                    : journal::fmt("node %d, a member (the scene plays here on the authority's runner: its script is not judged for a "
+                                   "visitor, so it is not routed)", node);
+}
+
 bool asked(uint32_t scene) {
     for (const Pending& p : st().pending)
         if (p.scene == scene) return true;
@@ -533,8 +555,10 @@ void rescue(::Ctx* c, uint8_t here, double now) {
             journal::Rec rec(journal::Area::Event, "lost scene");
             rec.in("quest=%u state=%u object=0x%x use=0x%x scene=%u", l.quest, quest_state(l.quest), l.object, l.use, l.scene);
             if (lost) {
-                rec.out("asked for again").expect("the record's scene, which this save lost");
+                const std::string who = cause_text(s.pressed_by[i]);
+                rec.out("asked for again").expect("the record's scene, which this save lost").note("for %s", who.c_str());
                 remember(c, l.scene, "was lost in this save (the quest still waits on it; the record's press came again)");
+                NXLOG_I(kTag, "Co-op contents: lost scene %u (press): for %s", l.scene, who.c_str());
                 return;
             }
             rec.out(stale ? "no safe moment in time" : "not needed: the record ran, or its condition is not met");
@@ -560,10 +584,13 @@ void rescue(::Ctx* c, uint8_t here, double now) {
             post_ended(c, i, now);
             continue;   // nothing asked for: the next row may still run this frame
         }
+        const std::string who = cause_text(row_cause(l, i));
         journal::Rec(journal::Area::Event, "lost scene")
             .in("quest=%u state=3 scene=%u", l.quest, l.scene)
             .out("asked for again, at most %u starts that did not wait for a busy holder", kPolledTries)
-            .expect("the record's scene, which this save lost");
+            .expect("the record's scene, which this save lost")
+            .note("for %s", who.c_str());
+        NXLOG_I(kTag, "Co-op contents: lost scene %u: for %s", l.scene, who.c_str());
         remember(c, l.scene, "was lost in this save (quest is still waiting on it)", Ask::Polled);
         return;
     }
@@ -681,8 +708,13 @@ bool playing(uint16_t event) { return started(event); }
 void on_object_used(uint16_t object, uint16_t use) {
     if (!link::is_authority()) return;
     State& s = st();
+    actor::Cause by;
+    const int node = actor::member_now(&by) ? by.node : -1;   // a member's press applied here (its intent's scope) or the authority's own
     for (size_t i = 0; i < kLostCount; ++i)
-        if (kLost[i].when == When::Press && kLost[i].object == object && kLost[i].use == use) s.pressed[i] = qpc::seconds();
+        if (kLost[i].when == When::Press && kLost[i].object == object && kLost[i].use == use) {
+            s.pressed[i] = qpc::seconds();
+            s.pressed_by[i] = node;
+        }
 }
 
 int on_scene_take(::Ctx* c) {

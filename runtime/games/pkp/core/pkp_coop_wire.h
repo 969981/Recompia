@@ -20,10 +20,11 @@
 //   RecipeKnown +2 u16 count n, then n times: u16 recipe id (1..0x5db) the origin's player knows
 //   WildPop     +2 u16 habitat id (1..500), +4 u16 creature data id (1..0x3ff), +6 s16 delay in seconds, +8 u8 1 add / 0 remove
 //                                                            (a member's event script armed or cleared a wild creature's appearance)
-//   Purchase    +2 u16 shop entry (1..0x7ff), +4 u16 count (1..999), +6 u8[16] the buyer's member key   (a member bought it)
+//   Purchase    +2 u16 shop entry (1..0x7ff), +4 u16 count (1..999), +6 u8[16] the buyer's member key, +22 u32 the buyer's cell (x | y <<
+//               16), +26 u16 its z, +28 u8 the buyer's stage (0: none; only a kit carries a place)   (a member bought it)
 //   PurchaseAsk +2 u64 the purchase log this member knows (0: none), +10 u32 the last entry it applied
 //   PurchaseLog +2 u64 the authority's purchase log id, +10 u32 its last entry, +14 u16 count n, then n times: u32 entry number,
-//               u8[16] buyer's member key, u16 shop entry, u16 count     (new purchases, or the answer to a PurchaseAsk)
+//               u8[16] buyer's member key, u16 shop entry, u16 count, u32 the buyer's cell, u16 its z, u8 its stage     (new purchases, or the answer to a PurchaseAsk)
 //   DexKnown    +2 u16 count n, then n times: u16 Pokédex number (1..999), u8 its entry's bits on the origin (0..0xf)
 //   DexScene    +2 u32 actor id, +6 u16 creature id (1..0x3ff), +8 u16 its Pokédex number   (the origin's "registered" scene)
 //   HabitatKnown +2 u16 count n, then n times: u16 habitat id (1..500), u8 its bits on the origin (bit 0 found, bit 1 scene shown)
@@ -180,6 +181,10 @@
 //               member is in another stage, 4 its retry gave it up or the stage changed under it)   (the member to the authority;
 //               1 ends the route, the others hand the scene back to the authority's own retry)
 //   SceneElsewhere +2 u16 scene   (the authority to that member: a scene its intent caused stays on the authority, which plays it)
+//   ---- a record the authority runs for a member (pkp_coop_warp.cpp) ----
+//   Warp        +2 u8 kind (1 warp to a cell 0x4a6: x, y, z, yaw; 2 warp to a stage point 0x4ab: point, second arg, yaw, 0; 3 push 0xe74:
+//               mode, 0, 0, 0), +3 u8 the authority's stage, +4 4 x u32 the words   (the authority to the member the record runs for;
+//               the member makes it in that stage only)
 //   ---- the claims (pkp_coop_lease.h) ----
 //   ClaimBeat   +2 u8 flags (bit 0: the sender is in its own trip window), +3 u8 count n, then n times: u8 kind (lease::KindId),
 //               u64 key   (a member to the authority every 2 s: the claims it still holds; not held by the trip window)
@@ -209,7 +214,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 26;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 27;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -232,6 +237,7 @@ constexpr uint8_t kVersion = 26;  // 2: StoryStates replaced 1's quest flag sets
                                   // 24: BuildRefused (115), LinkHealth (116): a refused build is told to its member; each process reports its place, area and creatures
                                   // 25: friendship gains and talk records are intents (kinds 8-10; FriendAsk and TalkRec messages retired), StageTable answers 'not now' (24: health report)
                                   // 26: JoinStep (100); DropHere (52) and DropWait (54) retired: a member's drop holds nobody (25: intents kinds)
+                                  // 27: Warp (125); Purchase and PurchaseLog carry the buyer's cell and stage (26: drop-in)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -349,6 +355,8 @@ enum class Type : uint32_t {
     LinkHealth = 116,
     // ---- drop-in / drop-out (pkp_coop_join.cpp; 100..104 are this part's) ----
     JoinStep = 100,
+    // ---- a record the authority runs for a member: its warp or push, made on that member (pkp_coop_warp.cpp) ----
+    Warp = 125,
 };
 
 // Builds one payload: the header, then the fields in order.

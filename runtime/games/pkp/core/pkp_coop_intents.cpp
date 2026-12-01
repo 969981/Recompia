@@ -27,8 +27,9 @@
 //     (contents::stage_request: 0x45d5a0 would refuse the scene a record queues) and the autosave's step not 1..5 (a notice changes
 //     saved records). The authority's own player is not asked: the game posts notices from inside a slot-0 event itself, and the
 //     scene-class records (2000..5999) wait in the scheduler while slot 0 is busy (0x1186ec(0)), losing nothing. A first talk and a
-//     request outcome are no notice: they run the creature's talk-end and request steps, so they keep the walk moment (no talk of
-//     the authority's own, session::walk_block).
+//     request outcome are no notice: they run the creature's talk-end and request steps, which the game itself runs inside its own
+//     player's talk, so they wait for a safe world only (World: in play, a player, no autosave), not for the authority's own talk or
+//     event (census B-S02: a member's first talk or hand-in waited behind them).
 // Retired only when (PLAN.md 3.6):
 //   1. it was applied, and for a notice a record took it: the notifier put a record into the run queue (0x1350c0 from 0x13552c /
 //      0x13559c while the feed posts it, pkp_coop_feed.cpp). A notice no record took stays: posted again after each quest step
@@ -397,8 +398,8 @@ void authority_tick(::Ctx* c, bool in_game) {
     }
     // The others: one a frame, at their moment (each moment's test is made once, when an intent first needs it).
     const char* gate = nullptr;
-    const char* walk = nullptr;
-    bool gate_read = false, walk_read = false;
+    const char* world = nullptr;
+    bool gate_read = false, world_read = false;
     for (size_t i = 0; i < s.held.size(); ++i) {
         Held& h = s.held[i];
         const Row* row = row_of(h.it.kind);
@@ -413,9 +414,9 @@ void authority_tick(::Ctx* c, bool in_game) {
             gate_read = true;
             why = gate;
         } else {
-            if (!walk_read) walk = talk::talking() ? "a safe moment (this player's own talk)" : session::walk_block(in_game);
-            walk_read = true;
-            why = walk;
+            if (!world_read) world = session::world_block(in_game);
+            world_read = true;
+            why = world;
         }
         if (why) {
             waits(h, why);
