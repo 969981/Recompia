@@ -224,6 +224,7 @@ struct State {
         uint8_t add;
     };
     std::vector<WildPop> wild_pops;          // a member's appearances not sent yet (the channel was not up)
+    uint32_t wild_pops_dropped = 0;          // ... and the ones a full queue dropped (this launch)
     alignas(8) uint8_t pop_command[wire::kEffectSize] = {};   // a received appearance as an effect 0x33 command, guest-readable
     double music_at = -1e9;                  // the last quest music step (0x07) seen here, run or muted
     uint8_t music_flag[256] = {};            // the authority: per area, the play flag of the last 0x07 seen there (+1; 0 = none)
@@ -590,9 +591,20 @@ int on_wild_pop(::Ctx* c) {
                        static_cast<int16_t>(delay > 30000.0f ? 30000 : delay < -30000.0f ? -30000 : static_cast<int>(delay)),
                        static_cast<uint8_t>(c->x[2] & 1)};
     State& s = st();
-    if (s.wild_pops.size() < kWildPopQueue) s.wild_pops.push_back(pop);
-    NXLOG_I(kTag, "Co-op story: wild appearance of creature %u at habitat %u %s here (from main+0x%llx), sent to the authority",
-            creature, habitat, pop.add ? "armed" : "cleared", static_cast<unsigned long long>(c->x[30] - base()));
+    // Kept across a session change: one launch is one group, so a pop queued while the channel was down is the same world's, and
+    // the authority's add keeps one slot per creature (an appearance armed twice is armed once). A full queue drops (census C-30).
+    if (s.wild_pops.size() >= kWildPopQueue) {
+        ++s.wild_pops_dropped;
+        NXLOG_W(kTag, "Co-op story: wild appearance of creature %u at habitat %u %s here (from main+0x%llx), NOT sent: %zu wait for "
+                      "the channel already (%u dropped this launch)",
+                creature, habitat, pop.add ? "armed" : "cleared", static_cast<unsigned long long>(c->x[30] - base()), s.wild_pops.size(),
+                s.wild_pops_dropped);
+        return 0;
+    }
+    s.wild_pops.push_back(pop);
+    NXLOG_I(kTag, "Co-op story: wild appearance of creature %u at habitat %u %s here (from main+0x%llx), queued for the authority "
+                  "(%zu waiting)",
+            creature, habitat, pop.add ? "armed" : "cleared", static_cast<unsigned long long>(c->x[30] - base()), s.wild_pops.size());
     return 0;   // the member's own call runs too, as before
 }
 
@@ -690,6 +702,7 @@ static void send_wild_pops() {
                                                     .take()))
             break;   // kept for the next frame, in order
         ++sent;
+        NXLOG_I(kTag, "Co-op story: wild appearance of creature %u at habitat %u sent to the authority", p.creature, p.habitat);
     }
     s.wild_pops.erase(s.wild_pops.begin(), s.wild_pops.begin() + static_cast<std::ptrdiff_t>(sent));
 }
