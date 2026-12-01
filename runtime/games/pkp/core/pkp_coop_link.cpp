@@ -50,7 +50,7 @@ enum class Path : uint8_t {
 // Every message type, how it travels, whether it waits out the trip window, and the part that applies it, in one place.
 // hold: while this process is in its trip window (pkp_coop_entry.cpp) the message is kept and run after the area entry, in arrival
 // order. false only for the control messages that must flow during a load, whose handlers write no shared save memory: the talk
-// lock and the claims' beats, names, the group's vote, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
+// lock and the claims' beats, names, the group's vote, the save copy (files on disk), a leave and the host's close, scene holds, the pulls, the bag records (applied
 // by the bags part's own tick) and stage mode (its own load handling: an ask is answered only outside an area load, a table is
 // taken only while the mode asks).
 struct Route {
@@ -124,10 +124,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::SaveHave, Path::ToAuthority, false, &savecopy::on_have_message},
     {wire::Type::SaveOffer, Path::FromAuthority, false, &savecopy::on_offer_message},
     {wire::Type::SaveChunk, Path::FromAuthority, false, &savecopy::on_chunk_message},
-    // a dropped player is waited for
-    {wire::Type::DropHere, Path::ToAuthority, false, &drop::on_here_message},
+    // a player's leave and the host's close (pkp_coop_drop.cpp)
     {wire::Type::DropLeaving, Path::ToAuthority, false, &drop::on_leaving_message},
-    {wire::Type::DropWait, Path::FromAuthority, false, &drop::on_wait_message},
     {wire::Type::DropClosing, Path::FromAuthority, false, &drop::on_closing_message},
     {wire::Type::DropRevoke, Path::FromAuthority, false, &drop::on_revoke_message},
     // the authority refused a member's build

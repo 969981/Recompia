@@ -687,13 +687,12 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             coop::intents::on_area_entry();
             return r;
         }
-        // a dropped player is waited for (pkp_coop_drop.cpp)
+        // a player's leave and drop, a lost session (pkp_coop_drop.cpp)
         case Site::TripFile:
             if (addr - st().base == 0xbe5f0 && coop::travel::on_stage_move(c)) return 1;
             return coop::drop::on_trip_file(c, addr - st().base);
         case Site::SimStep:
-            coop::quality::on_sim_step(c);   // never handled: the step goes on
-            return coop::drop::on_sim_step(c);
+            return coop::quality::on_sim_step(c);   // never handled: the step goes on
         case Site::Error3103: return coop::drop::on_error(c);
         case Site::TipShow: return coop::tutorials::on_tip_show(c, addr - st().base);
         case Site::SelfCut: return coop::cutoff::on_self_disconnect(c);

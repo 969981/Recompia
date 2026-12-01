@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "nxrt/log.h"
+#include "nxrt/notices.h"
 #include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp::coop::join {
@@ -26,6 +27,12 @@ constexpr const char* kTag = "pkp";
 constexpr double kJoinMax = 300.0;   // a join's steps not reached this long after its channel join fail (a large world's copy can
                                      // take minutes over a relay; every other step takes seconds)
 constexpr size_t kSteps = static_cast<size_t>(Step::Count);
+constexpr const char* kNotice = "pkp.coop_join";   // the overlay line "Playing on without <name>."
+
+// Every process: its player is told the group plays on without the leaver (the overlay, as the string's kind says).
+void tell_left(int node) {
+    notices::post(kNotice, strings::fmt(base(), strings::Str::CoopDropGivenUp, notice::name_of(static_cast<uint8_t>(node))), 4.0);
+}
 
 const char* step_name(Step s) {
     switch (s) {
@@ -215,7 +222,7 @@ void on_member(const parts::Member& e) {
         const std::vector<int> nodes = link::members();
         const bool host_here = std::find(nodes.begin(), nodes.end(), link::authority()) != nodes.end();
         if (!e.joined && !e.authority && host_here)
-            notice::post(strings::fmt(base(), strings::Str::CoopDropGivenUp, notice::name_of(static_cast<uint8_t>(e.node))));
+            tell_left(e.node);
         return;
     }
     if (!link::node_in_range(e.node, "a member's join or leave")) return;
@@ -224,7 +231,7 @@ void on_member(const parts::Member& e) {
         return;
     }
     leave(e.node);
-    notice::post(strings::fmt(base(), strings::Str::CoopDropGivenUp, notice::name_of(static_cast<uint8_t>(e.node))));
+    tell_left(e.node);
 }
 
 void on_session_change(bool, bool) {

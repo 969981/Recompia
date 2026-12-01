@@ -14,7 +14,7 @@
 //   pkp_coop_gimmicks.cpp a gimmick a member was using when it left: freed, so the others can use it again
 //   pkp_coop_owner.cpp    a gimmick whose press a story content took instead of its use: given back, so the others can use it
 //   pkp_coop_catchup.cpp  what the talker's talk gives the talker alone (a name, items) given to every other member too
-//   pkp_coop_lock.cpp     the input lock the catch-up's name prompt and the drop wait share
+//   pkp_coop_lock.cpp     the input lock the catch-up's name prompt holds
 //   pkp_coop_trace.cpp    the trace for testers: quest words, players and characters that move, a wall clock, in the log
 //   pkp_coop_notice.cpp   lines in the game's own message log: what another member's event unlocked or moved on here, by name
 //   pkp_coop_curtain.cpp  the cover over the picture while a member joins or leaves (the PC, transfer, landing and warp)
@@ -852,7 +852,7 @@ void reset();
 
 namespace lock {
 // The local character's input lock, claimed by one part each: the bit stays set while any claim is on the character.
-enum class Holder : uint8_t { Name, Drop };
+enum class Holder : uint8_t { Name };
 void hold(Holder who, uint64_t chara);   // idempotent; a claim on another character is let go first
 void release(Holder who);                // no claim left on the character: the lock is cleared
 }  // namespace lock
@@ -1507,12 +1507,10 @@ int on_swap_parent(::Ctx* c);
 }  // namespace talk
 // ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
 namespace drop {
-// The channel's member events (pkp_coop_link.cpp): the authority tells a member's drop from its leave.
+// The channel's member events (pkp_coop_link.cpp): the authority tells a member's drop from its leave (logged; nobody waits).
 void on_member(int node, bool joined, bool self);
 // The messages (pkp_coop_link.cpp).
-void on_here_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // the authority: a member's key, it is in the world
 void on_leaving_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // the authority: a member's own leave is filed
-void on_wait_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);      // a member: who the authority waits for
 void on_closing_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: the host closes the session
 void on_revoke_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);    // a member: ... no longer (its trip never started)
 // A member whose session ended and whose game is about to close: the session part starts no search then.
@@ -1522,12 +1520,10 @@ void on_search(bool found);
 // The hook sites (pkp_coop.cpp): the entries of the trip filers (site: its main offset). A member's filed leave and the host's
 // close are announced (returns 0); the kick's filing on a member is refused (returns 1).
 int on_trip_file(::Ctx* c, uint64_t site);
-// Entry 0x231890, the simulation step: skipped (returns 1, x0 = 1) while the wait pauses the world on this process.
-int on_sim_step(::Ctx* c);
 // Entry 0x547278, the online error display: error 3103 held back in a co-op session and its rejoin window (returns 1), anything else shown.
 int on_error(::Ctx* c);
-// Announces this member to the authority; the authority's waits, countdown and their ends; this player's hold while anyone is
-// awaited (once a frame, after the channel's handlers).
+// A filed leave's or close's take-back, the leave claim's beat, the rejoin window and a member's close (once a frame, after the
+// channel's handlers).
 void tick(::Ctx* c, bool in_game);
 void reset();
 }  // namespace drop

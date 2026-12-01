@@ -98,10 +98,8 @@
 //   ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
 //   DropHere    +2 u8[16] the member's key, +18 u8 1 once its player is in the world (0: in the session, still arriving)
 //               (a member, at each session join; the authority waits only for members that said it)
+//   ---- a player's leave and the host's close (pkp_coop_drop.cpp) ----
 //   DropLeaving nothing more                                 (a member's own leave is filed: its leave that follows is no drop)
-//   DropWait    +2 u8 count n, then n times: u8[16] member key, u8 state (1 awaited, 2 joining again, 3 back, 4 no longer awaited), u16
-//               seconds left on the authority's clock, u8 name length m, m bytes the player's name (UTF-8)   (the authority, every
-//               second while anyone is awaited and at each change; count 0: no one is)
 //   DropClosing nothing more                                 (the authority's own Save and Quit closes the session for everyone)
 //   DropRevoke  nothing more                                 (the authority's Save and Quit filed with DropClosing never started its
 //               trip: its close is off, a later end of the session is a drop again)
@@ -289,8 +287,9 @@ enum class Type : uint32_t {
     // 46 was TalkRecArmed (a member's talk record flag; now the TalkArmed intent)
     // ---- a dropped player is waited for (pkp_coop_drop.cpp) ----
     DropHere = 52,
+    // ---- a player's leave and the host's close (pkp_coop_drop.cpp); 52 was DropHere and 54 DropWait (the wait for a dropped
+    // member), retired by drop-in / drop-out ----
     DropLeaving = 53,
-    DropWait = 54,
     DropClosing = 55,
     DropRevoke = 99,
     // ---- the story talks (pkp_coop_skits.cpp): u8 the authority's stage, u16 count, then per character u16 data id, u16 scene,
