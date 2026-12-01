@@ -16,6 +16,7 @@
 - Fixed an ability a co-op teammate unlocked in a talk right after joining being taken away when the group's abilities arrived
 - Fixed a co-op teammate's story talk with a character staying out of step with the host's for good when it did not take the first time: it is now tried again a few times
 - Fixed a lost story scene the host had given up on never being tried again while its quest kept waiting for it: it is tried again after 10 minutes
+- Fixed a co-op area move being called off when a player was still joining: the group now goes after a short wait, and the joining player arrives in the new area
 - Fixed a co-op player who stayed connected but stopped receiving anything keeping everyone else's shared actions waiting: they are now dropped after 15 seconds and can rejoin.
 - Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
 - Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
@@ -47,6 +48,7 @@
 - Fixed a co-op teammate's scene or talk stopping because a character counted as busy when nobody was using it
 ### Changed
 - In co-op, the message log now tells you when the game has not been able to save for 2 minutes, so you know a quit right then could lose recent changes
+- Changed co-op so players can join and leave at any time while the group plays: a new world no longer waits for every member before the story starts, and when a player drops the others play on at once instead of waiting up to two minutes; the player who dropped can join again whenever they are back
 - Changed the co-op "busy" line to name the player who is talking with the character
 - Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
 - In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
