@@ -660,6 +660,8 @@ export default {
   'The name cannot have control characters.': '名称不能包含控制字符。',
   'There is already a profile called {1}.': '已经有名为 {1} 的配置文件。',
   'That profile does not exist.': '该配置文件不存在。',
+  'There is no profile called "{1}". Profiles: {2}.': '没有名为“{1}”的配置文件。配置文件：{2}。',
+  '"{1}" matches more than one profile ({2}). Type the name exactly.': '“{1}”与多个配置文件匹配（{2}）。请准确输入名称。',
   'The first profile holds the existing save and cannot be removed.': '第一个配置文件包含现有存档，不能移除。',
   'Cannot open port {1}: {2}': '无法打开端口 {1}：{2}',
   'Pick at least one group of game settings to reset.': '请至少选择一组要重置的游戏设置。',

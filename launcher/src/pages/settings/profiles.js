@@ -1,10 +1,11 @@
 // Save profiles: add, switch, rename, remove. Each goes through changeProfiles: flush pending edits, run the command, reload the
-// settings (a profile has its own save folder), say what happened.
+// settings (a profile has its own save folder), read the Steam row again (its profile shortcuts may be out of step now), say what
+// happened.
 import { api } from '../../api.js';
 import { num, t } from '../../i18n.js';
 import { askText, confirm, errText, toast } from '../../ui.js';
 
-export function createProfileActions(h) {
+export function createProfileActions(h, steam) {
   const { st } = h;
 
   async function changeProfiles(command, args, done) {
@@ -12,6 +13,7 @@ export function createProfileActions(h) {
       await h.flush();
       st.profiles = await command(args);
       await h.reload();
+      steam.load();
       toast(done, 'ok');
     } catch (e) {
       toast(errText(e), 'error');

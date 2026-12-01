@@ -251,6 +251,8 @@ const TEXTS = [
   msg('The name cannot have control characters.'),
   msg('There is already a profile called {1}.'),
   msg('That profile does not exist.'),
+  msg('There is no profile called "{1}". Profiles: {2}.'),   // profiles::find: --play --profile, or a window start's --profile
+  msg('"{1}" matches more than one profile ({2}). Type the name exactly.'),
   msg('The first profile holds the existing save and cannot be removed.'),
 
   // relay_cmds.rs

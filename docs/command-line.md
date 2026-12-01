@@ -12,7 +12,7 @@ One mode per start. Without one, the window opens.
 
 | Mode | What it does | Exit code |
 |---|---|---|
-| *(none)* | Opens the launcher window. | |
+| *(none)* | Opens the launcher window. With `--profile <name>` it opens with that profile selected; Play and the update check are as always. | |
 | `--play` | Starts singleplayer with your mods, without the window, after the same checks as Play. Waits for the game to close. | the game's exit code; 1 if it could not start |
 | `--set-up` | Builds the game and its shaders from your game files, without the window. Prints `progress <0..1> <text>` lines. | 0 done, 1 failed (the reason is the last line) |
 | `--host` | Runs the Link Play relay alone, no window, until Ctrl+C. Listens on port 47610 by default. | 0 |
@@ -21,14 +21,14 @@ One mode per start. Without one, the window opens.
 Every mode exits with 2 when an option is wrong or unknown.
 
 `--play` and `--set-up` never check for launcher updates. A shortcut that uses them stays on its version until you open the window
-(the shortcut **Add to Steam** makes opens it).
+(the shortcuts **Add to Steam** makes open it).
 
 ## Options
 
 | Option | With | What it does |
 |---|---|---|
 | `--game <dir>` | `--play`, `--set-up` | The game folder for this start. Without it, the launcher's usual game folder. Quote paths with spaces. |
-| `--profile <name>` / `--profile=<name>` | `--play` | Plays that profile's save. The name as on the **Profiles** page, in any case: `--profile jake` plays "Jake". Quote names with spaces. The profile stays selected afterwards, as when you pick it in the window. A name that matches no profile prints the profiles there are. Refused while the game is running. |
+| `--profile <name>` / `--profile=<name>` | `--play`, *(none)* | Plays that profile's save, or, without `--play`, opens the window with it selected. The name as on the **Profiles** page, in any case: `--profile jake` plays "Jake". The profile's id works too, and goes before a name that looks like one. Quote names with spaces. The profile stays selected afterwards, as when you pick it in the window. A name that matches no profile prints the profiles there are (the window shows it). Refused while the game is running. |
 | `--dump=<file or folder>` | `--set-up` | The game files: a decrypted `.nup` or `.nx` package, or a dump folder. Remembered, so later runs can leave it out. |
 | `--dlc=<.nsp file>` | `--set-up` | Adds the add-on (DLC) from a decrypted `.nsp`. |
 
@@ -60,7 +60,12 @@ Every mode exits with 2 when an option is wrong or unknown.
 
 ## Examples
 
-**One shortcut per player.** Make the profiles in the launcher (**Profiles**), then one shortcut each:
+**One shortcut per player.** Make the profiles in the launcher (**Profiles**). In Steam you need nothing else: with two or more
+profiles, **Add to Steam** (Settings) makes one shortcut per profile by itself, such as "Recompia Launcher (Jake)". Each opens the
+window with that profile selected, so the update check still runs, and you press Play. After you add, rename or remove a profile,
+press **Update** there.
+
+For shortcuts that start the game straight away, without the window and its update check, make one each:
 
 ```text
 Recompia --play --profile Jake

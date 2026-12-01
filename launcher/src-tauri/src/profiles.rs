@@ -161,6 +161,12 @@ fn taken(s: &Store, name: &str, except: Option<&str>) -> bool {
     s.profiles.iter().any(|p| Some(p.id.as_str()) != except && p.name.eq_ignore_ascii_case(name))
 }
 
+/// The shape of a profile id: the first profile's, or the one `add` makes ("p" and 8 lower-case hex digits). Steam's per-profile
+/// shortcuts (steam_entry::profile_entry) are known by it, also once their profile is gone.
+pub fn is_id(s: &str) -> bool {
+    s == DEFAULT_ID || s.strip_prefix('p').is_some_and(|h| h.len() == 8 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 pub fn add(dir: &Path, name: &str) -> Result<Store, String> {
     let name = clean_name(name)?;
     let mut s = load(dir);
@@ -221,11 +227,15 @@ pub fn select(dir: &Path, id: &str) -> Result<Store, String> {
     Ok(s)
 }
 
-/// The profile a typed name stands for (`--play --profile <name>`, typed by hand in shortcuts): the exact name, else the name in any
-/// case (Unicode, so "ágata" finds "Ágata"), else the id. Two names that differ only in case are refused rather than guessed: `taken`
-/// compares ASCII case only, so "Ä" and "ä" can both exist.
+/// The profile a typed name stands for (`--play --profile <name>`, typed by hand in shortcuts, or the id in the shortcuts Add to Steam
+/// makes): a profile's id (`is_id`), else the exact name, else the name in any case (Unicode, so "ágata" finds "Ágata"). The id comes
+/// first so a profile named "Default" cannot take the first profile's shortcut. Two names that differ only in case are refused rather
+/// than guessed: `taken` compares ASCII case only, so "Ä" and "ä" can both exist.
 pub fn find<'a>(s: &'a Store, wanted: &str) -> Result<&'a Profile, String> {
     let wanted = wanted.trim();
+    if let Some(p) = s.get(wanted).filter(|_| is_id(wanted)) {
+        return Ok(p);
+    }
     if let Some(p) = s.profiles.iter().find(|p| p.name == wanted) {
         return Ok(p);
     }
@@ -239,6 +249,7 @@ pub fn find<'a>(s: &'a Store, wanted: &str) -> Result<&'a Profile, String> {
         }
         [] => {}
     }
+    // an id of another shape (a hand-edited profiles.json)
     s.get(wanted).ok_or_else(|| {
         let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
         format!("There is no profile called \"{}\". Profiles: {}.", wanted, names.join(", "))
@@ -326,6 +337,21 @@ mod tests {
         let e = select_named(&d, "Amy").unwrap_err();
         assert!(e.contains("Jake") && e.contains("Ash"), "{e}");
         assert_eq!(load(&d).active, DEFAULT_ID, "a name that matches nothing changes nothing");
+        // an id goes before a name that looks like one: the first profile's Steam shortcut (`--profile default`) stays its own
+        add(&d, "Default").unwrap();
+        assert_eq!(select_named(&d, DEFAULT_ID).unwrap().name, "Ash");
+        assert_eq!(select_named(&d, "Default").unwrap().name, "Default");
+    }
+
+    #[test]
+    fn every_id_a_profile_gets_has_the_id_shape() {
+        let d = tmp("ids", "");
+        add(&d, "Jake").unwrap();
+        let s = add(&d, "Amy").unwrap();
+        assert!(s.profiles.len() == 3 && s.profiles.iter().all(|p| is_id(&p.id)), "{s:?}");
+        for not in ["", "Jake", "p", "p1234567", "p123456789", "pABCDEF12", "q12345678", "p1234567g", "Default"] {
+            assert!(!is_id(not), "{not}");
+        }
     }
 
     #[test]

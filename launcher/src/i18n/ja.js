@@ -660,6 +660,8 @@ export default {
   'The name cannot have control characters.': '名前に制御文字は使えません。',
   'There is already a profile called {1}.': '{1} というプロファイルはすでに存在します。',
   'That profile does not exist.': 'そのプロファイルは存在しません。',
+  'There is no profile called "{1}". Profiles: {2}.': '「{1}」というプロファイルはありません。プロファイル: {2}。',
+  '"{1}" matches more than one profile ({2}). Type the name exactly.': '「{1}」は複数のプロファイル ({2}) に一致します。名前を正確に入力してください。',
   'The first profile holds the existing save and cannot be removed.': '最初のプロファイルには既存のセーブがあるため、削除できません。',
   'Cannot open port {1}: {2}': 'ポート {1} を開けません: {2}',
   'Pick at least one group of game settings to reset.': 'リセットするゲーム設定のグループを少なくとも1つ選んでください。',
