@@ -100,7 +100,15 @@ uint64_t pool() {
     return owner ? owner + kPool : 0;
 }
 uint64_t entity(uint64_t p, uint32_t idx) { return p + kPoolItems + idx * kStride; }
-bool live(uint64_t p, uint32_t idx) { return idx < kCount && guest::ok(p + kPoolLive + idx * 8, 8) && guest::rd<uint64_t>(p + kPoolLive + idx * 8); }
+// The pool's entities and its live table, checked once (the tick then reads them raw).
+bool pool_ok(uint64_t p) { return p && guest::ok(p + kPoolItems, kCount * kStride) && guest::ok(p + kPoolLive, kCount * 8); }
+bool live(uint64_t p, uint32_t idx) { return idx < kCount && guest::rd<uint64_t>(p + kPoolLive + idx * 8); }
+
+// Requests this member has sent: q[0] of the Link Play request queue (pkp_journal_services_queue.cpp).
+uint16_t sent_count() {
+    const uint64_t world = guest::deref(base() + layout::kWorld);
+    return world && guest::ok(world + layout::kWorldRequests, 2) ? guest::rd<uint16_t>(world + layout::kWorldRequests) : 0;
+}
 
 // A world item's item as 0x93f7c0 takes it: +0x90 when it is an item id, else its object (resolved by the game, 0x940480).
 const char* item_text(uint64_t e, char* buf, size_t n) {
@@ -156,7 +164,7 @@ bool ask(::Ctx* c, State& s, uint32_t idx, uint64_t e, uint16_t flags, uint64_t 
     if (a.item != item || a.object != object || a.flags != flags) a = Ask{item, object, flags, 0, false, 0};
     if (a.parked) return false;
     const double now = qpc::seconds();
-    if (a.tries && now - a.at < kRetry) return false;
+    if (a.at > 0 && now - a.at < kRetry) return false;
     char it[96], fl[96];
     if (a.tries >= kTries) {
         a.parked = true;
@@ -165,13 +173,18 @@ bool ask(::Ctx* c, State& s, uint32_t idx, uint64_t e, uint16_t flags, uint64_t 
         return false;
     }
     guest::wr<uint8_t>(e + kLatch, 1);   // as the game's touch 0x93f348 sets it; 0x93f7c0 and the answer clear it
+    const uint16_t before = sent_count();
     guest::call(c, base() + kWalkTake, e, player);
-    const bool sent = guest::rd<uint8_t>(e + kLatch) != 0;
-    a.tries++;
+    const bool sent = sent_count() != before;
+    const uint8_t latch = guest::rd<uint8_t>(e + kLatch);
+    if (!sent) guest::wr<uint8_t>(e + kLatch, 0);   // nothing in flight: no answer will clear it
+    if (sent) a.tries++;   // only a request the host can answer counts toward parking; a full bag waits kRetry and asks again
     a.at = now;
-    NXLOG_I(kTag, "Co-op ground: asks the host for world item #%u (%s, flags %s, claim %u) at %.0f units, try %u of %u: %s", idx,
+    NXLOG_I(kTag, "Co-op ground: asks the host for world item #%u (%s, flags %s, claim %u) at %.0f units, request %u of %u: %s", idx,
             item_text(e, it, sizeof it), flags_text(flags, fl, sizeof fl), guest::rd<uint8_t>(e + kClaim), dist, a.tries, kTries,
-            sent ? "request 5 queued (or no item to take: see the line above)" : "not sent (the bag is full, or the queue refused it)");
+            sent ? "request 5 sent"
+                 : latch ? "not sent (0x93f7c0 returned early: no item to take, or no drop manager)"
+                         : "not sent (the bag is full, or the queue refused it)");
     return true;
 }
 
@@ -181,8 +194,12 @@ void watch(State& s, uint32_t idx, uint64_t e, uint16_t flags, float dist, bool 
     const Seen now{flags, guest::rd<uint16_t>(e + kItem), guest::rd<uint8_t>(e + kClaim), guest::rd<uint8_t>(e + kLatch), close};
     if (w.close == now.close && (!close || (w.flags == now.flags && w.item == now.item && w.claim == now.claim && w.latch == now.latch)))
         return;
+    if (!close) {
+        w = now;
+        return;
+    }
+    if (!budget()) return;   // not stored: said at the next scan with budget left
     w = now;
-    if (!close || !budget()) return;
     char it[96], fl[96];
     NXLOG_I(kTag, "Co-op ground: near world item #%u: %s, flags %s, claim %u, latch %u, %.0f units away", idx, item_text(e, it, sizeof it),
             flags_text(flags, fl, sizeof fl), now.claim, now.latch, dist);
@@ -201,7 +218,7 @@ void tick(::Ctx* c, bool in_game) {
     s.next = now + kScan;
     if (s.asks.empty()) forget(s);
     const uint64_t chara = local_player(), p = pool();
-    if (!chara || !p || !session::can_walk(in_game) || talk::talking()) return;
+    if (!chara || !pool_ok(p) || !session::can_walk(in_game) || talk::talking()) return;
     if (guest::ok(chara + layout::kInputLock, 1) && (guest::rd<uint8_t>(chara + layout::kInputLock) & layout::kInputLockBit)) return;
     const uint64_t vt = guest::deref(chara);
     const bool can_take = vt && (guest::call(c, guest::deref(vt + kVtCanTake), chara) & 0xffffffffu) != 0;
@@ -232,7 +249,11 @@ void tick(::Ctx* c, bool in_game) {
         const float dx = at[0] - me[0], dy = at[1] - me[1], dz = at[2] - me[2];
         const float flat = std::sqrt(dx * dx + dz * dz);
         watch(s, idx, e, flags, flat, flat <= kNear);
-        if ((flags & (kTaken | kNoTouch)) || flat > kReach || std::fabs(dy) > kReachUp) continue;
+        if ((flags & (kTaken | kNoTouch)) || flat > kReach || std::fabs(dy) > kReachUp) {
+            Ask& a = s.asks[idx];
+            if (a.tries && !(flags & kTaken)) a = Ask{};   // out of reach: asked afresh when the player comes back
+            continue;
+        }
         if (asked < kAsksPerScan && ask(c, s, idx, e, flags, player, flat)) ++asked;
     }
 }
@@ -267,7 +288,7 @@ int on_host_apply(::Ctx* c) {
     const char* why = nullptr;
     char buf[128], fl_text[96] = "-";
     uint8_t claim = 0xff, latch = 0;
-    if (!p || !live(p, idx)) {
+    if (!pool_ok(p) || !live(p, idx)) {
         why = "no such world item here (gone): refused, the member's latch is cleared by the answer";
     } else {
         const uint64_t e = entity(p, idx);
@@ -311,9 +332,10 @@ int on_state(::Ctx* c) {
     const uint8_t mask = guest::ok(c->x[3], 1) ? guest::rd<uint8_t>(c->x[3]) : 0;
     const uint64_t p = c->x[0];
     char fl[96] = "-";
-    if (idx < kCount && live(p, idx)) flags_text(guest::rd<uint16_t>(entity(p, idx) + kFlags), fl, sizeof fl);
+    const bool here = pool_ok(p) && live(p, idx);
+    if (here) flags_text(guest::rd<uint16_t>(entity(p, idx) + kFlags), fl, sizeof fl);
     NXLOG_I(kTag, "Co-op ground: %s applies world item #%u's update (mask 0x%x:%s%s); before: %s", role(), idx, mask,
-            (mask & 1) ? " create" : "", (mask & 2) ? " state" : "", idx < kCount && live(p, idx) ? fl : "no item in that slot");
+            (mask & 1) ? " create" : "", (mask & 2) ? " state" : "", here ? fl : "no item in that slot");
     return 0;
 }
 

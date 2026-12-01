@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version.
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
 
 ### Fixed
 - In co-op, a visitor can pick up crops that Cut drops on the ground, and every other fallen fruit or item the visitor walks over now goes through one pickup the host decides
