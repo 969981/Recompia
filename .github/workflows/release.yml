@@ -493,6 +493,10 @@ jobs:
             if ("PokopiaRecomp-$env:VERSION/$f" -notin $old) { throw "missing $f in the old-name zip" }
           }
           if ("PokopiaRecomp-$env:VERSION/Recompia.exe" -in $old) { throw 'the old-name zip carries Recompia.exe' }
+          # RecompLauncher starts the first program its recomplauncher.json names that is there: in the old-name zip, its own launcher
+          $a = [IO.Compression.ZipFile]::OpenRead((Resolve-Path "build/rel/PokopiaRecomp-$env:VERSION-win64.zip").Path)
+          try { $r = [IO.StreamReader]::new($a.GetEntry("PokopiaRecomp-$env:VERSION/recomplauncher.json").Open()); $m = $r.ReadToEnd() | ConvertFrom-Json; $r.Dispose() } finally { $a.Dispose() }
+          foreach ($part in $m.start, $m.prepare) { if ($part -and $part.program[0] -ne 'PokopiaLauncher.exe') { throw "the old-name zip's recomplauncher.json starts $($part.program[0]) first" } }
           if ($new.Count -ne $old.Count + 1) { throw "the two zips differ by more than the starter ($($new.Count) and $($old.Count) entries)" }
           Get-ChildItem build/rel/*.zip | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
 
@@ -797,6 +801,9 @@ jobs:
           [ "$(head -c 2 "$new/PokopiaLauncher.AppImage")" = '#!' ] || { echo "::error::the starter is not a script"; exit 1; }
           cmp -s "$new/Recompia.AppImage" "$old/PokopiaLauncher.AppImage" || { echo "::error::the old-name copy's launcher differs"; exit 1; }
           test ! -e "$old/Recompia.AppImage" || { echo "::error::the old-name copy carries Recompia.AppImage"; exit 1; }
+          # RecompLauncher starts the first program its recomplauncher.json names that is there: in the old-name copy, its own launcher
+          python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); sys.exit(any(not m[p]["program"][0].startswith("PokopiaLauncher") for p in ("start", "prepare") if p in m))' "$old/recomplauncher.json" \
+            || { echo "::error::the old-name copy's recomplauncher.json starts another launcher first"; exit 1; }
           ls -la build/rel
 
       - name: Smoke test (the AppImage starts and finds tools/)
@@ -1107,6 +1114,9 @@ jobs:
           [ "$(head -c 2 "$new/PokopiaLauncher.AppImage")" = '#!' ] || { echo "::error::the starter is not a script"; exit 1; }
           cmp -s "$new/Recompia.AppImage" "$old/PokopiaLauncher.AppImage" || { echo "::error::the old-name copy's launcher differs"; exit 1; }
           test ! -e "$old/Recompia.AppImage" || { echo "::error::the old-name copy carries Recompia.AppImage"; exit 1; }
+          # RecompLauncher starts the first program its recomplauncher.json names that is there: in the old-name copy, its own launcher
+          python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); sys.exit(any(not m[p]["program"][0].startswith("PokopiaLauncher") for p in ("start", "prepare") if p in m))' "$old/recomplauncher.json" \
+            || { echo "::error::the old-name copy's recomplauncher.json starts another launcher first"; exit 1; }
           ls -la build/rel
 
       - name: Smoke test (the AppImage starts and finds tools/)
@@ -1372,6 +1382,9 @@ jobs:
           [ "$(head -c 2 "$new/PokopiaLauncher")" = '#!' ] || { echo "the starter is not a script"; exit 1; }
           cmp -s "$new/Recompia" "$old/PokopiaLauncher" || { echo "the old-name copy's launcher differs"; exit 1; }
           test ! -e "$old/Recompia" || { echo "the old-name copy carries Recompia"; exit 1; }
+          # RecompLauncher starts the first program its recomplauncher.json names that is there: in the old-name copy, its own launcher
+          python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); sys.exit(any(not m[p]["program"][0].startswith("PokopiaLauncher") for p in ("start", "prepare") if p in m))' "$old/recomplauncher.json" \
+            || { echo "the old-name copy's recomplauncher.json starts another launcher first"; exit 1; }
 
       - name: Checksums
         run: |
