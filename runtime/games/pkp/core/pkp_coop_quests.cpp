@@ -44,6 +44,7 @@
 // again (the C and B passes ask again while they hold); a newer state of the same quest replaces the older on the authority. Single
 // player, and a process outside a session, run every set as the game does.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -75,8 +76,77 @@ constexpr uint8_t kListed = 1, kStarted = 2, kComplete = 3;
 constexpr uint64_t kStartPass = 0x119c0c, kTimerPass = 0x119d94, kClosePass = 0x119f38;
 constexpr uint64_t kNewDay = 0x1fbad8;   // the event matches and 0x11598c are asked, as any other caller
 
-// Condition types that read the member's own player or records.
-constexpr uint8_t kPlayerTypes[] = {0x01, 0x05, 0x09, 0x0e, 0x11, 0x13, 0x1a};
+// The condition types (0x11ccb8, types 1..0x1e; 0 = the quest has no condition) by the subject their handler reads: Table A1 of
+// modding-docs/coop-v2/party-checks/quest-types.md, the three U rows (0xb, 0x14, 0x1a) read in RE-Q5-Q6-Q26.md section 6. A member
+// asks the authority for a step when the subject is the member's own (Local: this process's player object; Save: its own CMNDAT
+// bytes); every other subject is the authority's own pass to decide:
+//   Local  PM+0x30, the local player: its position (5), its bag (0x11)
+//   Save   this process's own save block: the request records (1, 0x13), bytes at save root +0x73b264 (9) / +0x7416dc (0xe), and
+//          the per-process bit array at save root +0x98 (0x1a: not serialized, nobody found that writes it)
+//   World  creature records, the stage, the building manager, this process's actors and scheduler: the authority's copy is the group's
+//   Arg    a creature's actor, found by data id (never a player)
+//   Event  fed by an event match (0x11d4a0), which a member asks for as an event
+//   Never  the evaluator returns false
+//   None   type 0: no condition (the authority's own pass decides)
+enum class Subject : uint8_t { None, Local, Save, World, Arg, Event, Never };
+struct TypeRow {
+    uint8_t type;
+    Subject subject;
+    const char* note;   // what the member's ask line says about the type, or null
+};
+constexpr TypeRow kTypes[] = {
+    {0x00, Subject::None, nullptr},
+    {0x01, Subject::Save, nullptr},   // byte R+0x6fabd9 + id*4 == 5, a unique request done
+    {0x02, Subject::Event, nullptr},
+    {0x03, Subject::World, nullptr},  // a creature has a home / parents
+    {0x04, Subject::World, nullptr},  // creatures with parents counted
+    {0x05, Subject::Local, nullptr},  // the local player's cell in a box (0x117838)
+    {0x06, Subject::Arg, nullptr},
+    {0x07, Subject::World, nullptr},  // stage level
+    {0x08, Subject::Arg, nullptr},
+    {0x09, Subject::Save, nullptr},   // byte R+0x73b264
+    {0x0a, Subject::World, nullptr},  // a creature actor is loaded
+    {0x0b, Subject::World, nullptr},  // the stage-2 save block (R+0xa50700), a filling percentage
+    {0x0c, Subject::World, nullptr},  // the stage save
+    {0x0d, Subject::Event, nullptr},
+    {0x0e, Subject::Save, nullptr},   // byte R+0x7416dc
+    {0x0f, Subject::World, nullptr},  // a building manager slot
+    {0x10, Subject::Arg, nullptr},
+    {0x11, Subject::Local, nullptr},  // the local player's bag holds >= n of an item
+    {0x12, Subject::Event, nullptr},
+    {0x13, Subject::Save, nullptr},   // byte R+0x6fabd9 + id*4 in 3..5
+    {0x14, Subject::World, nullptr},  // the stage save block R+0xa5138c
+    {0x15, Subject::World, nullptr},  // this process's contents scheduler and actors
+    {0x16, Subject::Never, nullptr},
+    {0x17, Subject::Never, nullptr},
+    {0x18, Subject::Never, nullptr},
+    {0x19, Subject::Never, nullptr},
+    {0x1a, Subject::Save, "type 0x1a reads R+0x98, per-process bits"},
+    {0x1b, Subject::World, nullptr},  // a creature AI record
+    {0x1c, Subject::Event, nullptr},
+    {0x1d, Subject::Never, nullptr},
+    {0x1e, Subject::Never, nullptr},
+};
+constexpr uint8_t kTypeMax = 0x1e;
+constexpr bool types_ok() {
+    for (size_t i = 0; i < sizeof kTypes / sizeof kTypes[0]; ++i)
+        if (kTypes[i].type != i) return false;
+    return sizeof kTypes / sizeof kTypes[0] == kTypeMax + 1u;
+}
+static_assert(types_ok(), "pkp_coop_quests.cpp: kTypes lists the condition types 0..0x1e in order");
+constexpr bool asks(Subject s) { return s == Subject::Local || s == Subject::Save; }
+// The types the member asks for: 1, 5, 9, 0xe, 0x11, 0x13, 0x1a (the hand list this table replaces).
+constexpr bool asks_the_old_list() {
+    constexpr uint8_t old[] = {0x01, 0x05, 0x09, 0x0e, 0x11, 0x13, 0x1a};
+    size_t n = 0;
+    for (const TypeRow& t : kTypes) n += asks(t.subject);
+    for (const uint8_t o : old)
+        if (!asks(kTypes[o].subject)) return false;
+    return n == sizeof old;
+}
+static_assert(asks_the_old_list(), "pkp_coop_quests.cpp: Table A1's Local / Save types are the seven the member asks for");
+
+constexpr refuse::Reason kUnknownType{"quest.type", journal::Area::Quest, 0.0};
 
 constexpr double kAskEvery = 2.0;      // a polled condition that still holds: asked again at most this often
 
@@ -84,6 +154,7 @@ struct State {
     double asked_at[kQuestMax] = {};      // per quest (id - 1): when it was last asked, and for which state
     uint8_t asked_state[kQuestMax] = {};
     uint8_t logged_state[kQuestMax] = {}; // per quest: the state a skipped set was last logged for
+    bool type_refused[256] = {};          // per condition type outside the table: its refuse line written this session
     alignas(8) uint8_t cond[0x20] = {};   // 0x11e1bc's out, guest-readable
 };
 State& st() {
@@ -131,11 +202,19 @@ uint8_t condition_type(::Ctx* c, uint32_t id, uint32_t set) {
     return s.cond[0];
 }
 
-bool player_type(uint8_t type) {
-    for (uint8_t t : kPlayerTypes)
-        if (t == type) return true;
-    return false;
+// A condition type's answer on a member: the authority is asked when the type's subject is the member's own. A type the table does not
+// name asks too (the safe side) and writes one refuse line per type and session.
+bool player_type(uint8_t type, uint32_t id) {
+    if (type <= kTypeMax) return asks(kTypes[type].subject);
+    State& s = st();
+    if (!s.type_refused[type]) {
+        s.type_refused[type] = true;
+        refuse::say(kUnknownType, -1, "quest %u: condition type 0x%02x is not in the type table: asked of the authority", id, type);
+    }
+    return true;
 }
+
+const char* type_note(uint8_t type) { return type <= kTypeMax && kTypes[type].note ? kTypes[type].note : ""; }
 
 enum class Kind : uint8_t { Ask, Skip };
 
@@ -144,7 +223,7 @@ Kind kind_of(::Ctx* c, uint64_t from, uint32_t id, uint8_t* type) {
     *type = 0;
     if (from == kStartPass || from == kClosePass) {
         *type = condition_type(c, id, from == kStartPass ? 1 : 0);
-        return player_type(*type) ? Kind::Ask : Kind::Skip;
+        return player_type(*type, id) ? Kind::Ask : Kind::Skip;
     }
     if (from == kTimerPass || from == kNewDay) return Kind::Skip;
     return Kind::Ask;   // 0x11d4a0, 0x11598c, or a caller not known: the authority checks its state and lists
@@ -185,8 +264,8 @@ int on_quest_flag(::Ctx* c) {
     const bool again = s.asked_state[i] == state && now - s.asked_at[i] < kAskEvery;
     if (!again) {
         if (s.asked_state[i] != state) {
-            NXLOG_I(kTag, "Co-op quests: quest %u's step at state %u made here (from main+0x%llx, condition type %u), asked of the authority",
-                    id, state, static_cast<unsigned long long>(from), type);
+            NXLOG_I(kTag, "Co-op quests: quest %u's step at state %u made here (from main+0x%llx, condition type %u%s%s), asked of the authority",
+                    id, state, static_cast<unsigned long long>(from), type, type_note(type)[0] ? ": " : "", type_note(type));
             journal::Rec(journal::Area::Quest, "flag-decision")
                 .in("id=%u state=%u by=main+0x%llx condition type=0x%02x", id, state, static_cast<unsigned long long>(from), type)
                 .out("asked of the authority (an intent), the set itself skipped here")
@@ -220,6 +299,7 @@ void on_session_change() {
     State& s = st();
     std::memset(s.asked_state, 0, sizeof s.asked_state);
     std::memset(s.logged_state, 0, sizeof s.logged_state);
+    std::memset(s.type_refused, 0, sizeof s.type_refused);
 }
 
 void reset() { st() = State{}; }

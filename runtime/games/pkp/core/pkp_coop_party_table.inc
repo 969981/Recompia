@@ -39,11 +39,11 @@
 //   PKP_PARTY_PRED(entry, fact, word, tag, what)        a predicate function about one creature and this player, answered whole
 //     entry   main offset of the function's first instruction (an entry hook: x0 its argument, x30 its caller)
 //     fact    the party fact that answers it (pkp_coop_party.cpp): Owns. Members only: the authority's own answer already is the
-//             group's; the callers that keep the game's answer, by their return address, are listed with the fact in
-//             pkp_coop_party_answers.cpp
+//             group's; the callers that keep the game's answer, by their return address, are the Own rows of pkp_coop_party_callers.inc (every call site is listed;
+//             an unlisted caller is refused and answered by default)
 //   PKP_PARTY_NEAR(entry, word, tag, what)              the near predicate (data id, radius), answered whole for the contents
 //     entry   main offset of the function's first instruction (an entry hook: w0 the data id, s0 the radius, x30 its caller). Only the
-//             callers listed with it in pkp_coop_party_answers.cpp; a contents trigger, as PlacedNear
+//             callers the Party rows of pkp_coop_party_callers.inc name; a contents trigger, as PlacedNear
 //   PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what)  a compare of a creature's leader with this player
 //     site        main offset of the compare (a midhook: it runs before the compare)
 //     leader_reg  the register holding the actor id of the creature's leader
@@ -137,7 +137,7 @@ PKP_PARTY_COUNT_OF(0x614560, 0x2e9d74, 0x28, 21, 1ull << 0xd, 0x0b2022d6u, "requ
 // conditions for one's own creatures (talk conditions 0x7, 0x26, 0x27, 0x46, 0x47, 0x52), the friendship points and meter (they
 // read 0 through 0x31fb00 / 0x3b7ee8), the "has something to say" balloon (0x3af3ec) and its flag (script callback 0x4ab268,
 // whose send to the authority in pkp_coop_friendship.cpp sits behind this test), list availability (0x3bcf9c). A member
-// answers 1 for a creature that has parents, as the host does. Five callers keep the game's answer (kOwnsKept): a member must
+// answers 1 for a creature that has parents, as the host does. Five callers keep the game's answer (the Own rows of pkp_coop_party_callers.inc): a member must
 // not run their step.
 PKP_PARTY_PRED(0x284ef4, Owns, 0xd503237fu, "own creature", "a teammate has the town's creatures as its own, as the host does: the move-in talk option, the talk rows for one's own creatures, their friendship values")
 
