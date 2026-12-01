@@ -14,7 +14,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::ini::Ini;
-use crate::profile_store::{save, MAX_NAME};
+use crate::profile_store::{self as store, save, MAX_NAME};
 use crate::settings::{write_atomic, PKP_INI};
 
 pub use crate::profile_store::{exists, load, new_uid, Profile, Store, DEFAULT_ID, DEFAULT_NICKNAME};
@@ -162,14 +162,30 @@ pub fn select_named(dir: &Path, wanted: &str) -> Result<Profile, String> {
     Ok(p)
 }
 
-/// Writes the active profile's uid, nickname and Link Play uid into pkp.ini. Does nothing until the player has made a profile.
+/// pkp.ini [play] keys that name the active player's files, relative to the game folder (profile_store.rs). Only the names are
+/// written here: what is in the files is the runtime's (PROFILES-PLAN 3.2, 3.3).
+const POINTERS: [(&str, &str); 2] = [("player_controls", store::CONTROLS), ("player_ini", store::PLAYER_INI)];
+
+/// Writes the active profile's uid, nickname and Link Play uid into pkp.ini, and the names of its files. Until the player has made a
+/// profile only the file names are removed, if there are any (a profiles.json deleted by hand).
 pub fn apply_active(dir: &Path) -> Result<(), String> {
+    let path = dir.join(PKP_INI);
     if !exists(dir) {
+        if !path.is_file() {
+            return Ok(());
+        }
+        let mut ini = load_ini(dir);
+        let mut changed = false;
+        for (key, _) in POINTERS {
+            changed |= ini.remove("play", key);
+        }
+        if changed {
+            write_atomic(&path, &ini.to_text())?;
+        }
         return Ok(());
     }
     let s = load(dir);
     let p = s.active_profile().clone();
-    let path = dir.join(PKP_INI);
     let mut ini = load_ini(dir);
     let mut changed = !path.exists();
     for (sec, key, val) in [("account", "uid", &p.uid), ("account", "nickname", &p.nickname), ("net", "uid", &p.net_uid)] {
@@ -177,6 +193,13 @@ pub fn apply_active(dir: &Path) -> Result<(), String> {
         // a key the profile leaves empty is not created, but one left by another profile is cleared
         if cur.trim() != val.as_str() && !(cur.trim().is_empty() && val.is_empty()) {
             ini.set(sec, key, val);
+            changed = true;
+        }
+    }
+    for (key, file) in POINTERS {
+        let val = store::rel(&p.id, file);
+        if ini.get("play", key).as_deref().map(str::trim) != Some(val.as_str()) {
+            ini.set("play", key, &val);
             changed = true;
         }
     }
@@ -307,6 +330,8 @@ mod tests {
         assert_eq!(ini_of(&d, "account", "nickname").as_deref(), Some("Misty"));
         assert_eq!(ini_of(&d, "net", "uid"), Some(misty.net_uid.clone()));
         assert_eq!(strict_save_key(&d), crate::saveimport::uid_key(&misty.uid));
+        assert_eq!(ini_of(&d, "play", "player_controls"), Some(format!("profiles/{}/controls.ini", misty.id)));
+        assert_eq!(ini_of(&d, "play", "player_ini"), Some(format!("profiles/{}/player.ini", misty.id)));
         select(&d, DEFAULT_ID).unwrap();
         // the default had no uid: the key is cleared so the runtime's built-in user plays the existing save again
         assert_eq!(ini_of(&d, "account", "uid").as_deref().map(str::trim), Some(""));
@@ -314,9 +339,31 @@ mod tests {
         let own = load(&d).get(DEFAULT_ID).unwrap().net_uid.clone();
         assert!(own.len() == 32 && own != misty.net_uid);
         assert_eq!(ini_of(&d, "net", "uid"), Some(own));
+        assert_eq!(ini_of(&d, "play", "player_controls").as_deref(), Some("profiles/default/controls.ini"));
         assert_eq!(ini_of(&d, "video", "width").as_deref(), Some("1920"));
         assert_eq!(ini_of(&d, "account", "nickname").as_deref(), Some("Player"));
         assert_eq!(strict_save_key(&d), Some(crate::saveimport::account_key_of("")));
+    }
+
+    #[test]
+    fn the_file_names_go_when_there_are_no_profiles() {
+        let d = tmp("pointers", "[play]
+player_controls = profiles/p1/controls.ini
+player_ini = profiles/p1/player.ini
+foo = 1
+[video]
+width = 1
+");
+        apply_active(&d).unwrap();
+        assert_eq!(fs::read_to_string(d.join(PKP_INI)).unwrap(), "[play]
+foo = 1
+[video]
+width = 1
+");
+        assert!(!exists(&d) && !d.join(store::DIR).exists(), "nothing is created");
+        let none = tmp("pointers-none", "");
+        apply_active(&none).unwrap();
+        assert!(!none.join(PKP_INI).exists(), "no pkp.ini is created");
     }
 
     #[test]

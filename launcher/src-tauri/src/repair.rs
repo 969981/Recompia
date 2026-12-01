@@ -149,10 +149,13 @@ fn base_path(root: Root, game: &Path, cfg: &Path) -> PathBuf {
     }
 }
 
-/// Which pkp.ini values survive a reset: the places the launcher put (the game files and shader folders), the profile's identity and the
-/// Link Play uid. Everything else is a tuning choice and goes back to the runtime's default by being absent.
+/// Which pkp.ini values survive a reset: the places the launcher put (the game files and shader folders), the profile's identity, the
+/// Link Play uid and the names of the profile's own files (profiles.rs apply_active). Everything else is a tuning choice and goes back to
+/// the runtime's default by being absent.
 fn keep_key(key: &str) -> bool {
-    key.starts_with("fs.") || key.starts_with("account.") || matches!(key, "net.uid" | "nvn.shader_cache" | "nvn.dump_missing")
+    key.starts_with("fs.")
+        || key.starts_with("account.")
+        || matches!(key, "net.uid" | "nvn.shader_cache" | "nvn.dump_missing" | "play.player_controls" | "play.player_ini")
 }
 
 pub fn reset_ini_text(old: &str) -> String {
@@ -497,6 +500,16 @@ mod tests {
         for (k, v) in [("fs.exefs", "/g/exefs"), ("fs.romfs", "/g/romfs"), ("fs.save_dir", "save"), ("net.uid", "aaaa"), ("account.nickname", "Koi"), ("account.uid", "bbbb"), ("nvn.shader_cache", "shader_cache/spirv"), ("nvn.dump_missing", "shader_cache/missing")] {
             assert_eq!(ini.get(k.split('.').next().unwrap(), k.split('.').nth(1).unwrap()).as_deref(), Some(v), "{}", k);
         }
+        // the profile's own files stay named through a reset of every group, gameplay ([play]) included
+        let named = reset_ini_text("[play]
+player_controls = profiles/p1/controls.ini
+player_ini = profiles/p1/player.ini
+mouse = 1
+");
+        let named = Ini::parse(&named);
+        assert_eq!(named.get("play", "player_controls").as_deref(), Some("profiles/p1/controls.ini"));
+        assert_eq!(named.get("play", "player_ini").as_deref(), Some("profiles/p1/player.ini"));
+        assert_eq!(named.get("play", "mouse"), None);
         for (s, k) in [("nvn", "pool_mirror"), ("nvn", "tex_write_watch"), ("net", "server"), ("time", "clock_offset"), ("time", "event_preset"), ("pkp", "jump_momentum")] {
             assert_eq!(ini.get(s, k), None, "{}.{}", s, k);
         }
