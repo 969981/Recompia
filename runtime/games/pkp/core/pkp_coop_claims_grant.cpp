@@ -172,7 +172,11 @@ void ran_there(uint64_t key, int from, bool one) {
             p ? ": its copy here is spent" : ": this save's copy is spent", rec ? ", the run credited to that player" : "");
 }
 
-int authority_queued(::Ctx* c, uint64_t, uint64_t slot, uint64_t rec, uint64_t key, Source src) {
+namespace {
+
+// The authority's own queued record: parked here (a member's claim holds its key, it ran on another node, or a member caused it
+// and may ask for it) -> true; false: it runs here.
+bool hold_here(uint64_t key, uint64_t rec, uint64_t slot, Source src) {
     int holder = -1, node = -1;
     double ago = 0;
     const std::string n = name(key);
@@ -180,13 +184,11 @@ int authority_queued(::Ctx* c, uint64_t, uint64_t slot, uint64_t rec, uint64_t k
         park(key, rec, slot, holder, 0, Todo::Wait, {});
         NXLOG_I(kTag, "Co-op claims: record %s held here: node %d holds its claim (it runs there; this copy waits for its end)",
                 n.c_str(), holder);
-        c->x[0] = 1;
-        return 1;
+        return true;
     }
     if (ran_elsewhere(key, link::self(), mode1(rec), src, &node, &ago) && node != link::self()) {
         park(key, rec, slot, node, 0, Todo::Spend, journal::fmt("ran on n%d %.1f s ago", node, ago));
-        c->x[0] = 1;
-        return 1;
+        return true;
     }
     actor::Cause cause;
     if (actor::tag_of(rec, &cause) && cause.node >= 0 && cause.node != link::self() &&
@@ -194,11 +196,30 @@ int authority_queued(::Ctx* c, uint64_t, uint64_t slot, uint64_t rec, uint64_t k
         park(key, rec, slot, cause.node, qpc::seconds() + kCauseWait, Todo::Wait, {});
         NXLOG_I(kTag, "Co-op claims: record %s held here for %s: its own copy may run there (asked within %.0f s), else here", n.c_str(),
                 actor::name(cause).c_str(), kCauseWait);
-        c->x[0] = 1;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+int authority_queued(::Ctx* c, uint64_t, uint64_t slot, uint64_t rec, uint64_t key, Source src) {
+    if (hold_here(key, rec, slot, src)) {
+        c->x[0] = 1;   // "queued": the record stays in its slot
         return 1;
     }
     own_take(key, rec, slot, src, "own");
     return 0;
+}
+
+void authority_resumed(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec, uint64_t key) {
+    if (hold_here(key, rec, slot, Source::Resume)) return;   // the parked pass below (authority_tick) decides it from here
+    if (insert(c, sc, slot, rec)) {
+        own_take(key, rec, slot, Source::Resume, "own, keyed after its content's load");
+        return;
+    }
+    NXLOG_W(kTag, "Co-op claims: record %s (its resume, keyed after its load) could not be queued here: the run queue is full, the "
+            "game lets it go", name(key).c_str());
 }
 
 void authority_tick(::Ctx* c, uint64_t sc) {
