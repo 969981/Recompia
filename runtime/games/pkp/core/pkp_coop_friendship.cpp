@@ -17,7 +17,7 @@
 //                     Island (0x376c4 true, 0x77ecb0 false: 0x3bb838..0x3bb844) returns before any store. Else +0x2c = points; on a
 //                     level-up (0x3380bc before / after) the meter 0x3bc034(comp, tuning +0x218) and, with flag, 0x3e8dec marks per local
 //                     player. The host marks the actor dirty only on Cloud Island (0x3bb93c), so no replication carries +0x2c elsewhere;
-//                     GameReplication kind 0xb's reader 0x57e3d4 takes only +0x8..+0x1a of the record.
+//                     GameReplication kind 0xb's reader 0x57e3d4 takes +0x8..+0x1a, +0x178 and +0x17b of the record.
 //   The game's own forward to the host is Cloud Island's only: there 0x3bb660 / 0x3bc034 also stash the value in the actor (+0x20
 //   object +0x1ac / +0x1b0, the only writers 0x3bb874 / 0x3bc1b0), the talk-end walk 0x480b60 copies both into its entries and the
 //   host's apply 0x2197a0 runs 0x3bb660 / 0x3bc034 with them (0x21ba5c, 0x21ba8c; 0 skips). The host's apply also re-runs a member's
@@ -37,8 +37,11 @@
 //     byte after 0x3a89fc returns). A caller that sets none sends mask 0 (no dedupe). Not sent, the two exclusions: the request
 //     completion 0x619410 (return 0x6194b0; pkp_coop_outcomes.cpp applies a unique request's friendship once for the group; a
 //     general one is run on the host by the game, 0x2197a0 -> 0x62e0a4 -> 0x6218e0, likely; a request bound to one player and
-//     0x118b04's call stay as the game has them), and the talk event step's gain (return 0x48224c) when this player holds no talk
-//     lock (an event this player did not start by a talk: kept out until it is known whether another process runs the same event);
+//     0x118b04's call stay as the game has them), and the talk event step's gain (return 0x48224c) for a creature whose talk another
+//     player holds (two presses in one message's time: that player's talk is the group's). The rest of that step is sent: it gains
+//     only for the events of table slot 0x4f (#79 row u16 +2: 0x11b, 0x1dd..0x1ee; map [main+0x35616e0]+0x790, 0xa599e0; its sub-id
+//     map +0x778 is empty), and on a non-host only for a creature whose record +0x178 is set (0x28538c: no parents but acquainted,
+//     0x296770 on Cloud / 0x3b83c4; kind 0xb's reader 0x57e3d4 copies it), and the event runs on this process's runner only;
 //   - script callback slot 175 (0x4ab268) sets +0x17a in the member's copy only (0x4ab37c..0x4ab3c0): an intent likewise (FriendFlag).
 //   - a gift made in a talk: the authority's apply of the member's talk record re-runs 0x46e308 with w3 = 1 (midhook 0x21c46c), as on
 //     Cloud Island, so its friendship part runs there once. That part tests the gift once-gate +0x175 of the record the authority
@@ -85,7 +88,10 @@ constexpr uint64_t kStage11 = 0x77ecb0;       // () -> bit 0: Cloud Island
 constexpr uint64_t kCompHandle = 8, kCompChara = 0xc;
 constexpr uint64_t kGiftReturn = 0x46e7c4;   // the gift 0x46e308's bl 0x3a89fc returns here
 constexpr uint64_t kCompletionReturn = 0x6194b0;   // the request completion 0x619410's bl 0x3a89fc returns here: never sent
-constexpr uint64_t kTalkEventReturn = 0x48224c;    // the talk event step 0x481e2c's: sent only while this player holds a talk
+constexpr uint64_t kTalkEventReturn = 0x48224c;    // the talk event step 0x481e2c's: dropped when another player holds the talk
+// Event runner (ER + slot * 0x2010): u16 +0x1a86 the subject, u16 +0x10 the event, u8 +0x2000 the slot. At 0x48224c x19 is
+// &runner+0x1a86: 0x481e2c's x2, moved to x19 before its first call (0x481e94) and callee-saved to this bl.
+constexpr uint64_t kRunnerSubject = 0x1a86, kRunnerEvent = 0x10, kRunnerSlot = 0x2000;
 
 constexpr size_t kQueueMax = 32;
 constexpr double kScanEvery = 1.0;
@@ -255,9 +261,25 @@ int on_add_points(::Ctx* c) {
                 chara);
         return 0;
     }
-    if (from == kTalkEventReturn && !talk::talking()) {
-        NXLOG_I(kTag, "Co-op friendship: the talk event's gain of %d with chara %u is not sent: this player holds no talk", amount, chara);
-        return 0;
+    if (from == kTalkEventReturn) {
+        const uint64_t runner = c->x[19] - kRunnerSubject;
+        const bool known = guest::ok(runner, kRunnerSlot + 1);
+        const unsigned event = known ? guest::rd<uint16_t>(runner + kRunnerEvent) : 0;
+        const unsigned slot = known ? guest::rd<uint8_t>(runner + kRunnerSlot) : 0xff;
+        const uint32_t key = known ? talk::character_key(c, c->x[19]) : 0;
+        const int talk_other = talk::holder_elsewhere(key), scene_other = key ? scenes::holder_elsewhere(key) : -1;
+        const int other = talk_other >= 0 ? talk_other : scene_other;
+        const bool in_talk = talk::talking();
+        if (other >= 0 || (!key && !in_talk)) {
+            NXLOG_I(kTag, "Co-op friendship: the talk event's gain of %d with chara %u (event %u, slot %u, character 0x%08x, held by node "
+                    "%d) is not sent: %s", amount, chara, event, slot, key, other,
+                    other < 0                ? "its character is not known and this player holds no talk"
+                    : talk_other >= 0        ? "another player holds its talk"
+                                             : "another player's running scene holds it");
+            return 0;
+        }
+        NXLOG_I(kTag, "Co-op friendship: the talk event's gain of %d with chara %u (event %u, slot %u, character 0x%08x) is the group's: "
+                "%s", amount, chara, event, slot, key, in_talk ? "in this player's talk" : "no talk held (an event of this process's runner)");
     }
     const uint64_t rec = guest::call(c, base() + kRecordOf, comp);
     if (!guest::ok(rec, layout::kFriendSize)) {

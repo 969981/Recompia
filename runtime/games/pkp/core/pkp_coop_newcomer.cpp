@@ -93,7 +93,7 @@ int on_befriend(::Ctx* c) {
         refuse::say(kSkipped, -1, "a first-talk end of chara %u is not sent: it is befriended already", chara);
         return 0;
     }
-    if (!talk::talking()) {   // an event this player did not start by a talk: kept out, as pkp_coop_friendship.cpp keeps its gain
+    if (!talk::talking()) {   // an event this player did not start by a talk: kept out (pkp_coop_friendship.cpp sends that step's gain: its table gate limits it; this befriend has no such gate)
         NXLOG_I(kTag, "Co-op newcomer: chara %u's first-talk end ran here, but this player holds no talk: not sent", chara);
         return 0;
     }
