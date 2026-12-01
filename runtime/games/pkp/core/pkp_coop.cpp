@@ -8,6 +8,13 @@
 // not the expected instruction, or a midhook site the lifted libraries lack, removes every co-op hook.
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_polls.h"
+#include "core/pkp_coop_parts.h"
+#include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_vote.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -42,8 +49,6 @@ enum class Site : uintptr_t {
                       // "no talk after all" path (the function then returns 0), where the lock is given back
     TalkEnd,          // the end of a talk's event chain: the lock of that talk slot is given back; a gate a content refused is asked
                       // of the group once its refusal scene's chain ended (pkp_coop_travel.cpp)
-    TalkKind,         // the talk handler's "is this the host" test: a member answers yes, so it gets the character's own talk (quest
-                      // talks too) and not the visitor's stub
     QuestState,       // a story quest's state is set: every write comes from the quest pump's own steps, which every process runs on
                       // the flag alone, so nothing is sent; a write from anywhere else is logged once. On the authority each write is
                       // a quest step for the intents (pkp_coop_intents.cpp): a notice no record took is posted again
@@ -83,16 +88,19 @@ enum class Site : uintptr_t {
                       // (pkp_coop_drop.cpp); the network and the menus run on
     TripFile,         // the trip filers (0xbd45c, 0xbdc68, 0xbdd28, the kick 0x5483a0, the host's StageMove 0xbe5f0): Save and Quit
                       // and the group's moves run (a member's leave and the host's close are announced first); the kick's "go
-                      // home" filing is refused in a session (pkp_coop_drop.cpp)
+                      // home" filing is refused in a session (pkp_coop_drop.cpp); a member's StageMove that would self-disconnect
+                      // mid-load is held and made again (pkp_coop_travel.cpp)
     DropCheck,        // the drop check 0xbca8c: not handled, the game's own code runs (a process whose session ended is sent home,
                       // and pkp_coop_session.cpp joins again; pkp_coop_drop.cpp keeps that trip). It is entered every frame the trip
                       // record is idle (0xbaf54's tail call) and decides inside
-    AreaMove,         // the area move by destination index: in a session it waits for the group's poll (pkp_coop_travel.cpp)
-    GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's poll, before anything fades
+    AreaMove,         // the area move by destination index: in a session it waits for the group's vote (pkp_coop_travel.cpp)
+    GateEntry,        // an area gate's entry (its passage): in a session it waits for the group's vote, before anything fades
     GatePress,        // a door's interact 0x7b0420: an area gate's press is remembered, so a content's refusal scene for it is followed
-                      // by the group's poll (pkp_coop_travel.cpp)
-    PollEnd,          // the poll's end 0x5820bc, every process: the game's result of an area poll (pkp_coop_travel.cpp)
-    PollRefused,      // a poll's solo result 0x46a788 (StartPoll or the host opened none): why no area poll opened
+                      // by the group's vote (pkp_coop_travel.cpp)
+    PollStart,        // a poll's start 0x539408 (StartPoll's opener): in a group the area poll (kind 1) opens no game poll, its script
+                      // is held for the group's vote (pkp_coop_travel.cpp)
+    PollEnd,          // the poll's end 0x5820bc, every process: the result of a game poll of kinds 2..5 (pkp_coop_polls.cpp)
+    PollRefused,      // a poll's solo result 0x46a788 (StartPoll or the host opened none): why no poll of kinds 2..5 opened
     Error3103,        // the online error display 0x547278: error 3103 (the session was lost) is held back in a co-op session and its
                       // rejoin window says it instead (pkp_coop_drop.cpp)
     LinkMenu,         // the PC's Link Play screen's state entry: in a session, a state that makes a session call is refused, the
@@ -118,8 +126,8 @@ enum class Site : uintptr_t {
     // ---- the shops ----
     ShopGrant,        // a purchase's give on the buyer's process (the shop's buy, or a visitor's buy the host answered): logged for the
                       // group, so every member gets it too (pkp_coop_purchases.cpp)
-    VisitorSync,      // the visitor's "every Link Play request answered" test, from the event queue's ready test: a member's story events
-                      // are not held for counters that stopped meeting (pkp_coop_held.cpp)
+    VisitorSync,      // the visitor's "every Link Play request answered" test: for every caller but the release gates (those have their
+                      // own midhooks), true once the counters stopped meeting (a member's held story events; pkp_coop_held.cpp)
     RecordSend,       // the talk-end record's send: one with items the busy queue would drop is kept and sent later (pkp_coop_linkqueue.cpp)
     QueueReset,       // the visitor's request queue reset at session start: also clears a strict request an earlier session left out,
                       // which refused every talk-end record with items (pkp_coop_linkqueue.cpp)
@@ -144,8 +152,7 @@ enum class Site : uintptr_t {
                       // the member's world, so the contents' "placed near a character" tests see it (pkp_coop_placement.cpp)
     PlayScene,        // a content's "play scene" command: a scene the event queue refuses (a talk on) is asked for again until it
                       // plays, so a one-shot record's scene is not lost (pkp_coop_contents.cpp); on the authority a scene a member's
-                      // intent caused plays on that member (pkp_coop_scenes_route.cpp); a member's polled scene whose start aborts
-                      // there is asked of the authority once, not retried on the member (pkp_coop_scenes_polled.cpp)
+                      // intent caused plays on that member (pkp_coop_scenes_route.cpp)
     // ---- the unlocks ----
     AreaGateRecord,   // the area gate record's "a session is open" guard: the write goes through, so a gate opened in a session can be
                       // entered, and is shared with the group (pkp_coop_unlocks.cpp)
@@ -163,7 +170,7 @@ enum class Site : uintptr_t {
     PartyPred,        // a predicate about one creature and this player listed there (the game's own-creature test): a member gets
                       // the party's answer, except for the callers the row keeps
     PartyNear,        // the near predicate listed there (a creature near this player): for its contents callers, the authority
-                      // answers for any session player and a member with a teammate here answers no
+                      // answers for any session player; a member keeps the game's own
     PartyLeader,      // a compare of a creature's leader with this player listed there: in a session any player's follower passes
     PartyWhere,       // this player's cell tested against a box listed there: on the authority any session player's cell passes
     // ---- the creature jobs (pkp_coop_jobs.cpp) ----
@@ -238,15 +245,23 @@ enum class Site : uintptr_t {
     ContentsNotice,   // the contents notifier, called by the three "event ended" notifiers and the two "object used" ones: a member's
                       // is an intent posted on the authority too, so content records waiting on a scene a member played or an object a member
                       // used (the PC) run for the group
-    // ---- a record run for a member whose own copy ran (pkp_coop_behalf.cpp), the member's mark for it (pkp_coop_feed.cpp) ----
-    RecordQueued,     // a record put into the contents scheduler's run queue: a member marks the intent of the notice as taken here;
-                      // the authority counts the records its post of an intent queued and remembers them for the behalf runs
+    // ---- who caused a record the authority runs (pkp_coop_actor.h, pkp_coop_feed.cpp) ----
+    RecordQueued,     // a record put into the contents scheduler's run queue: the authority counts the records its post of an intent
+                      // queued (the feed) and gives each queued record its cause (the actor); on a member nothing is queued
+                      // (pkp_coop_memberhold.cpp: a record its save resumes stays parked)
     RecordRun,        // a queued record's run: the record whose actions run from now
     ActorAction,      // a content's warp or push of this process's player: not made by a record the authority runs for a member
-                      // whose own copy ran (the play scene action is the PlayScene site)
-    // ---- a content's scene refused by a character another player holds (pkp_coop_contents.cpp) ----
-    SceneTake,        // the event setup's "every character is ready" test: a remembered scene refused long enough starts anyway
-    SceneStart,       // the event start's IsMine of one character: the same scene takes a character another player holds
+                      // (the play scene action is the PlayScene site, routed by pkp_coop_scenes_route.cpp)
+    // ---- a member does not step the story (pkp_coop_memberhold.cpp) ----
+    ContentsMatch,    // the content matcher: on a member nothing matches, so no record runs there
+    ContentsArm,      // the stage start's contents arm: not on a member
+    QuestPump,        // the quest pump: not on a member (its quests move by the authority's states)
+    QuestFlagSteps,   // the flagged quests' start / complete walk (the pump's and the stage start's): not on a member
+    // ---- the event setup's characters (pkp_coop_charown.cpp, then pkp_coop_contents.cpp) ----
+    SceneTake,        // the event setup's "every character is ready" test: a member's is answered from the talk and scene claims; a
+                      // remembered scene refused long enough starts anyway
+    ApplyOwner,       // the host's apply of a member's talk-end entry: its owner test passed (applied) or failed (dropped whole)
+    ApplyNoTest,      // the same apply: an entry with flag bit 25, applied with no owner test
     // ---- co-op stage mode (pkp_coop_stage.cpp) ----
     StageAnswer,      // a Cloud Island test's call listed in pkp_coop_stage_table.inc: while the family's mode is on, it answers Cloud
                       // Island, so every process uses that set of records
@@ -273,7 +288,6 @@ constexpr CoopSite kSites[] = {
     {{0x3180e0, kPacibsp, true}, Site::TalkStart},
     {{0x3181cc, 0x2a1f03e0u, false}, Site::TalkNone},        // mov w0, wzr (after the talk event call 0x4bf7c0)
     {{0x47bd00, kPacibsp, true}, Site::TalkEnd},
-    {{0x4c06d8, 0x2a000328u, false}, Site::TalkKind},        // orr w8, w25, w0 (w0 = IsHost's answer)
     {{0x5d865c, 0x51000428u, true}, Site::QuestState},       // sub w8, w1, #1
     {{0x5d8774, 0x51000428u, true}, Site::QuestFlag},        // sub w8, w1, #1
     {{0x11b214, 0x39400008u, true}, Site::QuestEffect},      // ldrb w8, [x0]
@@ -305,6 +319,7 @@ constexpr CoopSite kSites[] = {
     {{0xbda20, kPacibsp, true}, Site::AreaMove},
     {{0x7b0d80, kPacibsp, true}, Site::GateEntry},
     {{0x7b0420, kPacibsp, true}, Site::GatePress},           // the journal's entry site too
+    {{0x539408, kPacibsp, true}, Site::PollStart},
     {{0x5820bc, kPacibsp, true}, Site::PollEnd},
     {{0x46a788, 0xf00187c8u, true}, Site::PollRefused},     // adrp x8, ... (a leaf, no pacibsp)
     {{0x547278, kPacibsp, true}, Site::Error3103},
@@ -359,7 +374,7 @@ constexpr CoopSite kSites[] = {
 #define PKP_PARTY_COUNT(ret, callee, item_sp, n_reg, op_reg, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_COUNT_OF(ret, callee, item_sp, kind_reg, kinds, word, tag, what) {{ret, word, false}, Site::PartyCount},
 #define PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what) {{site, word, false}, Site::PartyLeader},
-#define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, member, cond_sp, word, tag, what) {{ret, word, false}, Site::PartyWhere},
+#define PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, word, tag, what) {{ret, word, false}, Site::PartyWhere},
 #include "core/pkp_coop_party_table.inc"
 #undef PKP_PARTY_WHERE
 #undef PKP_PARTY_LEADER
@@ -455,8 +470,14 @@ constexpr CoopSite kSites[] = {
     {{0x12af00, 0xb9400409u, true}, Site::ActorAction},      // ldr w9, [x0, #4] (action 0x4a6: warp to a cell)
     {{0x12b108, kPacibsp, true}, Site::ActorAction},         // action 0x4ab: warp to a stage point
     {{0x12dbb8, kPacibsp, true}, Site::ActorAction},         // action 0xe74: push
+    // a member does not step the story (pkp_coop_memberhold.cpp)
+    {{0x133020, kPacibsp, true}, Site::ContentsMatch},       // x0 = the trigger list, x1 = the run slot
+    {{0x11a2c0, kPacibsp, true}, Site::ContentsArm},         // x0 = the quest lists (its only call: 0xb2920 at 0xb2b84)
+    {{0x11b600, kPacibsp, true}, Site::QuestPump},           // x0 = the quest lists
+    {{0x119f60, 0xb9400008u, true}, Site::QuestFlagSteps},   // ldr w8, [x0] (x0 = the quest lists; calls: 0xb2b78, 0x11b628)
     {{0x4774e8, 0x3600013cu, false}, Site::SceneTake},       // tbz w28, #0, 0x47750c (w28 = all characters ready, x19 = the runner)
-    {{0x47bfe4, 0x0a000318u, false}, Site::SceneStart},      // and w24, w24, w0 (w0 = IsMine, x20 = &actor id, x19 = the runner)
+    {{0x21b970, 0x3607fac0u, false}, Site::ApplyOwner},      // tbz w0, #0, 0x21b8c8 (w0 = 0x2cb7ec's answer, sp+0x240 &actor id)
+    {{0x21b97c, 0x36d000e8u, false}, Site::ApplyNoTest},     // tbz w8, #26, 0x21b998 (w8 = the entry's flag word)
     // ---- co-op stage mode (pkp_coop_stage.cpp): one midhook per row (after its `bl 0x77ecb0`), the save and area-load points ----
 #define PKP_STAGE_ROW(ret, word, family, what) {{ret, word, false}, Site::StageAnswer},
 #define PKP_STAGE_RESET(ret, word, family, reg, what) {{ret, word, false}, Site::StageAnswer},
@@ -513,7 +534,6 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkEnd:
             coop::travel::on_chain_end(c);
             return coop::talk::on_talk_end(c);
-        case Site::TalkKind: return coop::talk::on_talk_kind(c);
         case Site::NameEntry: return coop::catchup::on_name_entry(c);
         case Site::ScriptItems: return coop::catchup::on_script_items(c);
         case Site::StoryFlag: return coop::storyflags::on_flag_action(c);
@@ -526,8 +546,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::AreaMove: return coop::travel::on_area_move(c);
         case Site::GateEntry: return coop::travel::on_gate_entry(c);
         case Site::GatePress: return coop::travel::on_gate_press(c);
-        case Site::PollEnd: coop::travel::on_poll_end(c); return 0;
-        case Site::PollRefused: coop::travel::on_poll_refused(c); return 0;
+        case Site::PollStart: return coop::travel::on_poll_start(c);
+        case Site::PollEnd: coop::polls::on_poll_end(c); return 0;
+        case Site::PollRefused: coop::polls::on_solo_result(c); return 0;
         case Site::ShopGrant: return coop::purchases::on_grant(c);
         case Site::OfflineGoods: return coop::purchases::on_offline_only(c);
         case Site::ShopTile: return coop::purchases::on_shop_tile(c);
@@ -552,14 +573,18 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::QueueReset: return coop::linkqueue::on_session_reset(c);
         case Site::PlacedNotice: return coop::placement::on_placed_notice(c);
         case Site::PlayScene:
-            if (coop::behalf::on_actor_action(c) || coop::sceneroute::on_play_scene(c)) return 1;
-            coop::scenepoll::on_play_scene(c);   // first: a scene it watches is remembered once, so the contents' retry skips it
+            // a member's notice no longer has a copy run on the member (slice 5): its scene is routed or plays here
+            if (coop::sceneroute::on_play_scene(c)) return 1;
             return coop::contents::on_play_scene(c);
-        case Site::ActorAction: return coop::behalf::on_actor_action(c);
-        case Site::RecordRun: return coop::behalf::on_record_run(c);
+        case Site::ActorAction: return coop::actor::on_actor_action(c);
+        case Site::RecordRun: return coop::actor::on_record_run(c);
+        case Site::ContentsMatch: return coop::memberhold::on_match(c);
+        case Site::ContentsArm: return coop::memberhold::on_arm(c);
+        case Site::QuestPump: return coop::memberhold::on_pump(c);
+        case Site::QuestFlagSteps: return coop::memberhold::on_flag_steps(c);
         case Site::RecordQueued:
             coop::feed::on_record_queued(c);
-            return coop::behalf::on_record_queued(c);
+            return coop::actor::on_record_queued(c) ? 1 : coop::memberhold::on_queue(c);
         case Site::AreaGateRecord: return coop::unlocks::on_area_gate_record(c);
         case Site::AbilityCheck: return coop::abilities::on_check(c);
         case Site::RoleAnswer: return coop::answers::on_answer(c, addr - st().base);
@@ -612,8 +637,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::TalkRecArmed: return coop::talkrec::on_armed(c);
         case Site::TalkSwapParent: return coop::talk::on_swap_parent(c);
         case Site::ContentsNotice: return coop::feed::on_notice(c);
-        case Site::SceneTake: return coop::contents::on_scene_take(c);
-        case Site::SceneStart: return coop::contents::on_scene_start(c);
+        case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
+        case Site::ApplyOwner: return coop::charown::on_apply_test(c);
+        case Site::ApplyNoTest: return coop::charown::on_apply_bypass(c);
         // co-op stage mode (pkp_coop_stage.cpp)
         case Site::StageAnswer: return coop::stage::on_answer(c, addr - st().base);
         case Site::StagePresave:
@@ -640,7 +666,9 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
             return r;
         }
         // a dropped player is waited for (pkp_coop_drop.cpp)
-        case Site::TripFile: return coop::drop::on_trip_file(c, addr - st().base);
+        case Site::TripFile:
+            if (addr - st().base == 0xbe5f0 && coop::travel::on_stage_move(c)) return 1;
+            return coop::drop::on_trip_file(c, addr - st().base);
         case Site::SimStep:
             coop::quality::on_sim_step(c);   // never handled: the step goes on
             return coop::drop::on_sim_step(c);
@@ -715,76 +743,21 @@ void frame(bool in_game, double, play::GameFrame*) {
     }
     s.armed.store(true, std::memory_order_release);
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
+    coop::stage::verify_sites();
 }
 
-// The game thread, once a frame: the parts' per-frame work, in this order. The entry part goes first (it may close the trip window
-// and run what it held). The ticks behind `!in_trip` are skipped while this process is in its trip window (pkp_coop_entry.cpp): its
-// save block is reset and reloaded then, so they would apply into it or send from it. They are every part link::full_send asks for
-// its whole state (story, requests, recipes, events, discovery, unlocks, tutorials, hints, money, stock, shop rows, records, levels,
-// story flags, skits, friendship) and catchup, digest, fields, intents (a member's intents and the authority's apply of
-// them: nothing is applied or acknowledged in the window), deposit. The others run always: control
-// that must flow during a load (the session, the channel, the talk lock, travel, drops, the save copy, the bags, stage mode),
-// builddone (its notice waits out the trip window itself and then for intents::post_block, and its repair must see every
-// area_settled edge), and the parts not yet read for the window (mud, purchases, the PC lock, gimmicks, the link queue, notices, placement,
-// scenes, contents, the gate, the trace, answers, the party, behalf, savenow, follow, carry, the talk record).
+// The game thread, once a frame. The frame head first: the entry (it may close the trip window and run what it held), the session,
+// the channel's drain (a join opens a member's window). Then every part's tick in the registry's order, inside this process's trip
+// window only the parts that run there (pkp_coop_parts.cpp: each row says so; the others would apply into the save block the window
+// resets and reloads, or send from it).
 void game_frame(::Ctx* c) {
     State& s = st();
     if (!s.armed.load(std::memory_order_acquire)) return;
-    coop::entry::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::session::tick(c, s.in_game.load(std::memory_order_relaxed));
+    const bool in_game = s.in_game.load(std::memory_order_relaxed);
+    coop::entry::tick(c, in_game);
+    coop::session::tick(c, in_game);
     coop::link::tick(c);
-    const bool in_trip = coop::entry::in_trip();
-    if (!in_trip) coop::story::tick(c);
-    if (!in_trip) coop::requests::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::mud::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::recipes::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::events::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::discovery::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::unlocks::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::tutorials::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::hints::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::purchases::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::stock::tick(c);
-    if (!in_trip) coop::shoprows::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::pclock::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::money::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::bags::tick(c);
-    coop::talk::tick();
-    coop::gimmicks::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::travel::tick(c);
-    if (!in_trip) coop::catchup::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::linkqueue::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::notice::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::placement::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::scenes::tick(c);
-    coop::contents::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::sceneroute::tick(c);   // after the contents scenes: it reads what their retry did this frame
-    if (!in_trip) coop::scenepoll::tick(c);    // the same
-    coop::gate::tick(s.in_game.load(std::memory_order_relaxed));
-    coop::trace::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::digest::tick(c, s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::fields::tick();
-    if (!in_trip) coop::records::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::group::tick(s.in_game.load(std::memory_order_relaxed));
-    if (!in_trip) coop::abilities::tick(c);   // after the group record: the fix-ups of what it wrote this frame
-    if (!in_trip) coop::levels::tick(c);
-    if (!in_trip) coop::storyflags::tick();
-    if (!in_trip) coop::skits::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::answers::tick();
-    coop::party::tick();
-    coop::party::bags_tick();
-    if (!in_trip) coop::friendship::tick(c);
-    if (!in_trip) coop::intents::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::builddone::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::behalf::tick();
-    coop::savenow::tick(c);
-    if (!in_trip) coop::deposit::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::follow::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::carry::tick(c, s.in_game.load(std::memory_order_relaxed));
-    coop::savecopy::tick(c);
-    coop::talkrec::tick();
-    coop::stage::tick(s.in_game.load(std::memory_order_relaxed));
-    coop::drop::tick(c, s.in_game.load(std::memory_order_relaxed));
+    coop::parts::tick(c, in_game);
 }
 
 void remove() {   // the registry has removed the hooks
@@ -799,6 +772,9 @@ void remove() {   // the registry has removed the hooks
     s.launch = {};
     for (uint8_t& b : s.key) b = 0;
     coop::link::reset();
+    coop::parts::reset();
+    coop::lease::reset();
+    coop::refuse::reset();
     coop::story::reset();
     coop::quests::reset();
     coop::requests::reset();
@@ -817,7 +793,9 @@ void remove() {   // the registry has removed the hooks
     coop::money::reset();
     coop::talk::reset();
     coop::gimmicks::reset();
+    coop::vote::reset();
     coop::travel::reset();
+    coop::polls::reset();
     coop::catchup::reset();
     coop::notice::reset();
     coop::curtain::reset();
@@ -830,12 +808,14 @@ void remove() {   // the registry has removed the hooks
     coop::linkqueue::reset();
     coop::placement::reset();
     coop::scenes::reset();
+    coop::charown::reset();
     coop::contents::reset();
     coop::friendship::reset();
     coop::feed::reset();
-    coop::behalf::reset();
+    coop::actor::reset();
     coop::sceneroute::reset();
-    coop::scenepoll::reset();
+    coop::memberhold::reset();
+    coop::steps::reset();
     coop::session::reset();
     coop::records::reset();
     coop::levels::reset();
@@ -856,6 +836,7 @@ void remove() {   // the registry has removed the hooks
     coop::deposit::reset();
     coop::buildstart::reset();
     coop::builddone::reset();
+    coop::repairs::reset();
     coop::follow::reset();
     coop::carry::reset();
     coop::savecopy::reset();

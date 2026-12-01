@@ -5,6 +5,12 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 
+/// Tauri's app_local_data_dir (dirs::data_local_dir joined with the bundle identifier), known without an AppHandle so the
+/// window and the command line modes find the same themes.
+pub fn local_data_dir() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|dir| dir.join(crate::config::APP_IDENTIFIER))
+}
+
 /// The launcher's folder, where `tools/` is. An AppImage runs from a temporary mount: there it is the folder of the
 /// .AppImage file itself ($APPIMAGE, set by the AppImage runtime). Linux: an AppImage unpacked into a plain folder and started from
 /// its AppRun has no $APPIMAGE (RecompLauncher installs every game so, its docs/DEVELOPERS.md "AppImages"); the program is then
@@ -54,8 +60,8 @@ pub fn default_game_dir() -> PathBuf {
 }
 
 pub fn game_dir_of(cfg: &Config) -> PathBuf {
-    // An install RecompLauncher keeps is its own game folder (managed.rs). launcher.json is shared by every install on the machine,
-    // and an Install folder chosen in another one must not send this one's Set up and Play there.
+    // An install RecompLauncher keeps is its own game folder (managed.rs). Its own folder is used even if launcher.json
+    // was seeded with an Install folder chosen elsewhere.
     if crate::managed::by_recomplauncher() {
         return default_game_dir();
     }

@@ -2,7 +2,70 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher, then **Set up again** once (a new hook site; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
+
+### Added
+- Added Easy Setup in RecompLauncher: it asks for your .nup, checks that it is 2.0.1a before anything runs, sets the game up on its own setup screen, and builds again by itself after an update, even when the .nup is gone. Before, you chose the game files and pressed Set up in the Recompia launcher. Still not: Play in RecompLauncher opens the Recompia launcher (co-op, profiles and the save tools are there)
+- Added `--set-up` and `--play`: set the game up and start it without the launcher window, for your own shortcuts and scripts. Still not: neither checks for launcher updates; Steam shortcuts still open the launcher
+- Android: the game's rumble now plays on the phone's own vibration motor when no controller with motors is connected (touch controls, or a controller without motors); both rumble bands are merged into one, gentle rumble is lifted so it can be felt, and phones whose motor can change pitch play the game's pitch. The new **Vibration** slider in the app's Settings, or the game's Rumble Strength row, sets the strength, Off to 200 %
+### Fixed
+- Fixed a co-op player who stayed connected but stopped receiving anything keeping everyone else's shared actions waiting: they are now dropped after 15 seconds and can rejoin.
+- Fixed a co-op host being followed forever by a creature left over from an old story step (through area changes and fainting): telling it to stop with Part Ways now lets it go
+- Fixed a co-op player who stayed in the session after another player left no longer hearing the host: creatures they tried to talk to stayed "in a conversation with someone else" for everyone
+- Fixed RecompLauncher opening an old Recompia launcher that an earlier update left in the game folder, so the launcher stayed on one version (and said it was the latest) while the game itself updated: the PokopiaRecomp download now starts its own launcher first, for Play and for Easy Setup
+### Linux & Steam Deck
+- Fixed the native Linux build closing at once, before the window opens, when the path to the game files has a non-ASCII character (such as `Pokémon Pokopia` on an SD card). Saves in such a folder work too
+- NixOS (`flake.nix`): enabled native Wayland display support (falling back to XWayland), bundled the Save Editor (`pokohex`), and enabled WebKitGTK DMA-BUF scrolling by default (`WEBKIT_DISABLE_DMABUF_RENDERER=0`, override with `=1`). Before, the Nix package ran over X11/XWayland, lacked the Save Editor, and hit WebKitGTK scrolling stutter on NVIDIA. Still not: `x86_64-linux` only
+- Fixed a creature in co-op staying "in a conversation with someone" for everyone when the player talking to it lost their connection or their game stopped responding: it is free to talk to again within a few seconds
+- Fixed a request a co-op player handed in right after joining never closing for the group: its reward and the town's part of it now go through once the connection is up
+- Fixed friendship a co-op player earns with a creature from any kind of action counting only for the host: it now counts for the group once a day or once, as at home
+- Fixed a co-op teammate's request rewards that teach an ability (such as Waterfall) never being learned: the scene that follows the reward now plays for the teammate who handed the request in, instead of on the host's screen far away
+- Fixed a co-op group that could not change areas with some players connected: the map, the return home and the area gates did nothing or said someone was busy
+- Fixed co-op story scenes that a teammate's action started later (a scene queued by another scene's step, or one waiting on a move, item, story step or purchase a teammate made) playing on the host's screen instead of for that teammate
+- Fixed a co-op story scene sent to a teammate whose game never answered staying stuck for everyone: it comes back to the host within about a minute
+- Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
+- Fixed the cave creature staying stuck in its cave on co-op worlds where an earlier version lost the story scene before it: the scene now plays again when you next enter the area
+- Fixed a co-op player's quests staying out of step with the host's for good (ahead of the host, or behind a step the host later took back): after about a minute and a half the host's story is taken
+- Fixed a co-op player who opened Save and Quit but did not leave (or a host whose Save and Quit did not go through) being taken as having left on purpose when they lost their connection later: the group now waits for them again
+- Fixed the co-op black "Joining your group" or "Leaving the group" screen staying up for good when a join or leave ended in an unexpected way: it now lifts by itself after a minute and a half
+- Fixed a new co-op world holding the host forever when a group member never joined: the wait now shows the time left, ends after two minutes, and Plus stops it at once
+- Fixed objects in co-op (such as the lighthouse) staying "Someone else is using this right now" after a player who was using them dropped out and was not waited for any more
+- Fixed a co-op player sometimes getting none of the group's shop purchases for a whole session when the host's first answer was lost: they now ask again
+- Fixed co-op shop purchases from teammates no longer reaching the host after a rebuilding kit had to wait a long time for its area: the kit waits on its own now and is still placed once the host is there
+- Fixed a co-op player whose connection to the group did not come up after joining the host's world getting no story progress at all: after a minute their own story runs again until the connection is back
+- Fixed a co-op player joining a group of three or more sometimes landing next to another teammate instead of the host
+- Fixed a co-op world with many islands and photos never being copied to teammates: a copy now carries up to 127 files
+- Fixed a creature that follows a co-op player for the story staying with them after that story step was over: it now leaves on its own
+- Fixed a co-op teammate not being able to send away a creature following them with Part Ways or by talking to it, when no story step needs it any more
+- Fixed a co-op teammate's scene or talk stopping because a character counted as busy when nobody was using it
+### Changed
+- Changed the co-op "busy" line to name the player who is talking with the character
+- Changed area moves in co-op to use the group's own vote: everyone sees who wants to go and a short countdown, then the group goes together; a player in a minigame or still loading stops the move, and a player who leaves no longer holds it up
+- In co-op, Part Ways or "stop following" on a creature an ongoing story step needs now says "This NPC is with you for the story." instead of doing nothing
+
+## 0.20.1 (build X: Xerus Hotfix a1)
+
+**Update:** press **Update** in the launcher, then **Set up again** once (the runtime is relinked; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update: the fix works best when every player has it.
+
+### Fixed
+- Fixed co-op sessions getting stuck dropping and rejoining players every second after one player's connection hiccupped: "1 player is not here" kept showing although everyone was there, with stutter and players jumping around
+
+### Fixed
+- Split screen: each window keeps its own output device and volume from F1 > Audio across starts, instead of taking window 1's
+
+### Changed
+- Android: the screen now switches to a refresh rate that fits the frame limit (a 24 fps limit runs a 120 Hz screen at 120 Hz, a 30 fps limit lets it rest at 60 Hz), so every limit is shown with even frame times; the frame-limit lists in Settings and in the game's Display tab show only the limits your screen shows evenly (a saved limit outside them stays and is marked uneven); phones with an adaptive refresh rate (Android 16 and later) list any limit from 20 to 60 in steps of 5
+
+## 0.20.0 (build X: Xerus)
+
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op session needs this version: an older build cannot join a newer one.
+
+### Highlights
+- Co-op story rebuilt: the host is the one source of the story for the whole group, so the dex, habitats, missions, abilities and story steps are the same for every player
+- What a teammate does is kept until the host's world has made it happen, instead of being lost
+- A teammate's discovery scenes and the story scenes they start play on their own screen
+- Fixed the temple request, the area gate's "more for you to do", co-op travel, the Spectator Mode message and locked add-on content
+- Older co-op saves stuck in the story are repaired when the host loads them
 
 ### Changed
 - Co-op: nothing shared is applied while an area loads, and after every area move each teammate asks the host for the group's state
@@ -13,15 +76,28 @@
 - Co-op: a teammate's discovery and habitat scenes play on their own screen; the host only takes the data, so the host is no longer held in a teammate's scene, and story steps a teammate causes no longer wait for the host to be able to walk
 - Co-op: story steps that wait for the player to stand somewhere (in an area, near a creature, near something placed) now go ahead when any player is there, not only the host
 - Co-op: a story scene started by a teammate's talk plays on that teammate's screen instead of the host's; when a scene has to stay on the host, the teammate is told
+- Co-op: only the host steps the story; teammates no longer run story records or quest steps of their own, they follow the host's quest states, so a teammate's copy can no longer run a step twice or step ahead of the group
+- Co-op: the "connection is unstable" message and signal icon no longer show; a session over the internet with a high ping plays on as before
 
 ### Fixed
-- Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it instead
+- Fixed Drifloon sending co-op players into the fog and back when asked for a Dream Island in a story area: the trip is now refused there with a notice
+- Fixed the save editor's unclear "cannot hold" error on Write to Game for a save opened from a folder: it now says that only the singleplayer save can be written
+- Co-op: a story scene that cannot start on a teammate (such as a legendary creature's scene) is no longer asked for again and again on that teammate; the host starts it, also on saves where its first chance was missed
 - Co-op: a building kit bought from the shop is saved right after it is placed, so it is no longer lost when the session ends before the next save
 - Fixed the "Spectator Mode" message appearing for teammates on every area load in co-op
 - Fixed "It seems like there's still more for you to do" stopping the host at an area gate while a teammate could pass: after the scene the whole group is asked about the gate, and the trainer level is now the group's
 - Fixed co-op area travel failing when a teammate had left or the group vote had only one player: the vote now reads the game's own result and leaves out players who are gone
 - Fixed add-on content (shop items, add-on areas and creatures) staying locked after the game folder moved: the launcher now finds the add-ons next to your game files again
 - Fixed the story stopping in co-op when a teammate (not the host) finished a building whose completion the story waits for: the host's game now hears about every teammate's finished building, and a save stuck there already moves on at the next area entry
+- Co-op: older saves stuck in the story are repaired when the host loads them: the second area's building kit is offered when a teammate bought the den kit, the character who walks between the towns is back where the story needs him, and a walk he never finished is started again
+
+### Known issues
+- Co-op: Dream Islands can't be visited from a story area yet
+- The save editor can't edit co-op saves yet
+- Co-op: the "too busy" text and the HUD flicker should be much rarer, but can still show
+- Co-op: a building kit lost before this version is not given back
+- Co-op: one rarer escort walk between the towns is not repaired yet on older saves
+- Co-op: the story sharing is rebuilt in this version; please report anything that differs between players, with `pkp.log` from every player
 
 ## 0.19.0 (build W: Wombat)
 

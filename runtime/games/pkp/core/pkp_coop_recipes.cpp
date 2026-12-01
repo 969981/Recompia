@@ -18,13 +18,14 @@
 //                                    player manager's +0x30 character (local_player()), as 0x3bcb38 passes it.
 // Rules on a receiver: another member's known recipe is learned here through kLearn, at a safe moment (in the group's world, can
 // walk, talks to no one), kSettle seconds after it arrived and only if bit 1 is still clear: the game's own path may teach it here
-// meanwhile (quest effect 3 runs on every process, through the story's catch-up of the same step; an item give through the catch-up's
+// meanwhile (quest effect 3 runs on every process, a member's through its live step of the same quest, pkp_coop_story_steps.cpp; an item give through the catch-up's
 // items), and it must win, since its learn on a known id shows "already known" instead of its scene. A few at a time are taught with the game's own notice, one per safe moment (the notice is an event, so the next
 // one waits for it to close); a larger batch (a join's whole list) is taught quietly, kApplyPerTick a frame, with one line in the
 // message log when it is done.
 // Each process reads bit 1 of every record each frame and sends the ids that became known (one that could not be sent goes at the
 // next frame), and its whole known list every kAllEvery seconds and when it joins and at a member's pull, through the authority.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -78,8 +79,7 @@ bool shared_here() { return (session_bits() & layout::kSessionOnline) && link::i
 
 // This player is in the group's world (the host, or a member once the visitor bit is set), can walk and talks to no one.
 bool safe_now(bool in_game) {
-    const bool in_world = role() == CoopRole::Host || (session_bits() & layout::kSessionVisitor);
-    return in_world && session::can_walk(in_game) && !talk::talking();
+    return link::in_group_world() && session::can_walk(in_game) && !talk::talking();
 }
 
 // Sends (u16 count, u16 id...) for every id that became known since the last read, or (all) every known id. An id is marked seen

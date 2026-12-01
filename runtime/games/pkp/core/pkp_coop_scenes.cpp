@@ -4,8 +4,12 @@
 // meanwhile is refused at its start (pkp_coop_contents.cpp waits for it). The holder's reason is not in the game's shared state, so
 // every process shares its own: the talk-lock keys (pkp_coop_talk.cpp) of the characters its event runners' events list, while a
 // runner is in states 1..5 (past its start, to its callback; a start that aborts goes 0 to 6 and is not sent). Sent on a change,
-// again when a member joins; a leaver's set is dropped.
+// again when a member joins; a leaver's set is dropped. Each key goes with its u16 actor id, and the set with the sender's Link Play
+// index: on the authority a member's set is its claim on those characters (pkp_coop_charown.h), so the game's owner byte names the
+// member while its event (a routed scene too: the route lease names the scene, not its characters) runs, and its talk-end entries
+// are taken by the host's apply.
 //   ER = [main+0x35650f8], slot * 0x2010: u32 +8 the state, u16 +0x10 the event, +0x1a88 the u16 actor ids, +0x1a90 their count
+#include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 
@@ -24,21 +28,31 @@ constexpr uint32_t kSlots = 2;
 constexpr uint32_t kFirstHeld = 1, kLastHeld = 5;   // wait .. callback; 0 is the start, 6.. end it
 constexpr size_t kMaxKeys = 16;
 
+struct Held {
+    uint32_t key;
+    uint16_t actor;
+    bool operator==(const Held&) const = default;
+};
+
 struct State {
     uint64_t sign = 0;                                       // the runners' (event, busy) last looked at
-    std::vector<uint32_t> mine;                              // the keys last sent
-    std::unordered_map<uint8_t, std::vector<uint32_t>> others;   // node -> the keys its scenes hold
+    std::vector<Held> mine;                                  // the characters last sent
+    std::unordered_map<uint8_t, std::vector<Held>> others;   // node -> the characters its scenes hold
 };
 State& st() {
     static State s;
     return s;
 }
 
-void send(const std::vector<uint32_t>& keys) {
+void send(const std::vector<Held>& keys) {
     wire::Writer w(link::self());
-    w.u8(static_cast<uint8_t>(keys.size()));
-    for (uint32_t k : keys) w.u32(k);
+    w.u8(charown::own_index()).u8(static_cast<uint8_t>(keys.size()));
+    for (const Held& k : keys) w.u32(k.key).u16(k.actor);
     link::share(wire::Type::SceneHolds, w.take());
+}
+
+bool has(const std::vector<Held>& v, uint32_t key) {
+    return std::find_if(v.begin(), v.end(), [key](const Held& h) { return h.key == key; }) != v.end();
 }
 
 }  // namespace
@@ -62,7 +76,7 @@ void tick(::Ctx* c) {
     }
     if (sign == s.sign) return;
     s.sign = sign;
-    std::vector<uint32_t> keys;
+    std::vector<Held> keys;
     for (uint32_t slot = 0; slot < kSlots; ++slot) {
         const uint64_t run = er + slot * kRunnerSize;
         const uint32_t now = guest::rd<uint32_t>(run + kRunNow);
@@ -70,10 +84,11 @@ void tick(::Ctx* c) {
         const uint64_t list = guest::rd<uint64_t>(run + kRunActors), count = guest::rd<uint64_t>(run + kRunActorCount);
         if (count > 64 || (count && !guest::ok(list, count * 2))) continue;
         for (uint64_t i = 0; i < count && keys.size() < kMaxKeys; ++i) {
-            const uint32_t kind = guest::rd<uint16_t>(list + i * 2) >> 12;
+            const uint16_t actor = guest::rd<uint16_t>(list + i * 2);
+            const uint32_t kind = actor >> 12u;
             if (kind < 2 || kind > 4) continue;   // players and empty entries
             const uint32_t key = talk::character_key(c, list + i * 2);
-            if (key && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+            if (key && !has(keys, key)) keys.push_back(Held{key, actor});
         }
     }
     if (keys == s.mine) return;
@@ -83,10 +98,22 @@ void tick(::Ctx* c) {
 
 void on_holds_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
+    const uint8_t index = r.u8();
     const uint8_t n = r.u8();
-    std::vector<uint32_t> keys;
-    for (uint8_t i = 0; i < n && r.ok(); ++i) keys.push_back(r.u32());
+    std::vector<Held> keys;
+    for (uint8_t i = 0; i < n && r.ok(); ++i) {
+        const uint32_t key = r.u32();
+        keys.push_back(Held{key, r.u16()});
+    }
     if (!r.ok() || origin == link::self()) return;
+    if (link::is_authority()) {   // the member's claim on its event's characters: the game's owner byte follows it
+        charown::learn_index(origin, index, "scene holds");
+        const auto was = s.others.find(origin);
+        if (was != s.others.end())
+            for (const Held& h : was->second)
+                if (!has(keys, h.key)) charown::let_go(origin, h.key, charown::Cause::Scene, "event ended");
+        for (const Held& h : keys) charown::hold(origin, h.key, h.actor, charown::Cause::Scene);
+    }
     if (keys.empty()) s.others.erase(origin);
     else s.others[origin] = std::move(keys);
 }
@@ -103,11 +130,11 @@ void on_member(int node, bool joined, bool self) {
     else if (!s.mine.empty()) send(s.mine);   // the newcomer learns what this process's scenes hold
 }
 
-bool held_elsewhere(uint32_t key) {
-    if (!key) return false;
+int holder_elsewhere(uint32_t key) {
+    if (!key) return -1;
     for (const auto& [node, keys] : st().others)
-        if (std::find(keys.begin(), keys.end(), key) != keys.end()) return true;
-    return false;
+        if (has(keys, key)) return node;
+    return -1;
 }
 
 void reset() { st() = State{}; }

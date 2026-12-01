@@ -85,8 +85,29 @@ struct CoopLaunch {
 // would come back from another.
 // 21: a content scene a member's talk caused plays on that member (pkp_coop_scenes_route.cpp; wire version 11); a build without it would play it on the host's screen as before.
 // 22: a polled scene whose start aborts on a member is asked of the authority once and started there with a bounded retry (pkp_coop_scenes_polled.cpp; wire version 12); a build without it would retry it on the member for ten minutes.
+// 23: a member steps no quest and runs no content record (pkp_coop_memberhold.cpp, pkp_coop_story_steps.cpp; wire version 13); a
+// build without it would run the same records a second time and step quests its save still flags.
+// 24: ScenePolled is gone with the polled-scenes part (no member runs a content record since 23); the story's lost-scene rows ask with a bounded retry and give a scene up until its condition stops holding (pkp_coop_contents.cpp; wire version 14).
+// 26: the talk lock's holders are claims (pkp_coop_lease.h) the holder beats (ClaimBeat; wire version 16): the authority frees a
+// character whose holder went silent in 6 s; a build without it would not beat and lose every talk lock it holds 6 s after the grant.
+// 27: a polled record that reads a request the authority closed for a member's hand-in runs for that member, so its scene plays
+// on that member (pkp_coop_actor_ledger.cpp since; the reward's follow-up, such as the scene that teaches an ability), a request outcome is
+// retired once its close ran (its world part waits for the creature on the authority), request 137 is a story request, and the
+// IntentAck carries its reason (wire version 17); a build without it would play such a scene on the host's screen.
+// 28: an area change is the group's own vote over the co-op channel (pkp_coop_vote.cpp; wire version 18), not the game's area poll; a
+// build without it would open the game's poll, which this one no longer answers.
+// 29: what the authority runs has one cause (pkp_coop_actor.h: scope, chain, credit), scene routes are lease claims the member
+// beats (wire version 19); a build without it would not beat its routes and lose each one 6 s after it starts. 28 is the travel vote.
+// 30: a friendship gain carries the once-gate bytes it set as a mask (FriendAsk, wire version 20); a build without it would send an
+// offset the authority reads as a mask and count a gain twice or not at all.
+// 31: a filed leave or close is a claim that ends unless beaten, and is taken back with DropRevoke (wire version 21); a build
+// without it would never beat its leave and be counted as dropped 14 s after filing it. 30 is the friendship mask.
+// 32: an escort has an owner (content, quest) and is a claim its quest state keeps (wire version 22); a build without it would
+// send follow asks without the content and release escorts the authority still holds. 30, 31: other slices.
+// 33: event setup and talk ends answer from our talk and scene claims, not the game's character ownership (wire version 23); a
+// build without it would leave members' characters owned by the host and drop their talk outcomes. 30-32: other slices.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 22";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 33";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

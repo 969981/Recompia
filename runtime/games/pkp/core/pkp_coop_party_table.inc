@@ -6,9 +6,9 @@
 // What is a row and what is not. A check of what a player HAS (a creature following, an item, something unlocked) is the party's:
 // true when it is true of any player. A story trigger on WHERE a player is (its cell in a box, its distance to a creature, its area)
 // is the party's too, on the authority only (owner rule: a game check of one player that moves the game on looks at every active
-// player): true when any session player is there. A member still runs the same contents records (until slice 5 stops that), so a
-// record that fired on both would run its action twice (RE-Q12-Q15-triggers.md 1.5): at a contents trigger a member answers "no"
-// while a teammate is here, and the record runs once, on the authority. A quest condition keeps the member's own answer (a quest
+// player): true when any session player is there. A member in the host's world runs no contents record (its matcher is held,
+// pkp_coop_memberhold.cpp), so the authority alone answers a contents trigger for the party and its record runs once, there; a
+// member keeps the game's own answer, which nothing there acts on. A quest condition keeps the member's own answer too (a quest
 // step is a state both reach, with no action of its own). What a player is DOING right now (busy, the thing in its hand,
 // "this player pressed / talked") names who is acting and stays that player's: no row. A refusal is never widened to the party: it
 // either stays the acting player's (no row) or, when its reason does not exist in a session, is switched off for everyone (a
@@ -18,7 +18,7 @@
 //   PKP_PARTY_FACT(entry, fact, word, tag, what)        a leaf of one of the game's condition evaluators, replaced whole
 //     entry   main offset of the handler's first instruction (an entry hook: the handler does not run in a session)
 //     fact    the party fact that answers it (pkp_coop_party.cpp): Follows, FollowerAbility; the contents triggers PlacedNear,
-//             OwnerArea (the authority: any session player; a member with a teammate here: no)
+//             OwnerArea (the authority: any session player; a member: its own)
 //   PKP_PARTY_OFF(ret, callee, answer, word, tag, what)  a refusal the session does not have
 //     ret     main offset of the instruction after the `bl callee` whose result decides the refusal; the midhook runs there, before
 //             that instruction, so x0 is still the callee's answer and whatever reads it next reads `answer`
@@ -39,25 +39,21 @@
 //   PKP_PARTY_PRED(entry, fact, word, tag, what)        a predicate function about one creature and this player, answered whole
 //     entry   main offset of the function's first instruction (an entry hook: x0 its argument, x30 its caller)
 //     fact    the party fact that answers it (pkp_coop_party.cpp): Owns. Members only: the authority's own answer already is the
-//             group's; the callers that keep the game's answer, by their return address, are listed with the fact in
-//             pkp_coop_party_answers.cpp
+//             group's; the callers that keep the game's answer, by their return address, are the Own rows of pkp_coop_party_callers.inc (every call site is listed;
+//             an unlisted caller is refused and answered by default)
 //   PKP_PARTY_NEAR(entry, word, tag, what)              the near predicate (data id, radius), answered whole for the contents
 //     entry   main offset of the function's first instruction (an entry hook: w0 the data id, s0 the radius, x30 its caller). Only the
-//             callers listed with it in pkp_coop_party_answers.cpp; a contents trigger, as PlacedNear
+//             callers the Party rows of pkp_coop_party_callers.inc name; a contents trigger, as PlacedNear
 //   PKP_PARTY_LEADER(site, leader_reg, mine_reg, word, tag, what)  a compare of a creature's leader with this player
 //     site        main offset of the compare (a midhook: it runs before the compare)
 //     leader_reg  the register holding the actor id of the creature's leader
 //     mine_reg    the register holding this player's actor id; when the leader is a player of the session it becomes the leader's
 //                 id, so "it follows me" reads "it follows a player". Only where nothing reads mine_reg after the compare
-//   PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, member, word, tag, what)  this player's cell tested against a box
+//   PKP_PARTY_WHERE(ret, callee, cell_sp, x0, y0, z0, x1, y1, z1, word, tag, what)  this player's cell tested against a box
 //     ret     main offset of the instruction after the `bl callee` (0x117838) that wrote this player's cell; the midhook runs
 //             there, x0 the getter's answer (bit 0 clear: refused, the test is false)
 //     cell_sp the stack offset of the u16 cell[3] the getter wrote
 //     x0..z1  the registers holding the box's min x, y, z and max x, y, z (their low 16 bits, s16), live at ret
-//     member  a member's answer: Own (a quest condition: the game's own) or No (a contents trigger: the getter's answer becomes the
-//             refusal while a teammate is here, for a use whose negate word is clear)
-//     cond_sp with No: the stack offset (at ret) where the leaf saved the evaluator's x20, the condition's words (their negate word
-//             at +4); 0 with Own
 //   word      the instruction word at the site, checked with every co-op site before the hooks are armed
 //   tag       the system, short (shown in the log line the first time the row changes an answer in a session)
 //   what      what changes for the players
@@ -141,7 +137,7 @@ PKP_PARTY_COUNT_OF(0x614560, 0x2e9d74, 0x28, 21, 1ull << 0xd, 0x0b2022d6u, "requ
 // conditions for one's own creatures (talk conditions 0x7, 0x26, 0x27, 0x46, 0x47, 0x52), the friendship points and meter (they
 // read 0 through 0x31fb00 / 0x3b7ee8), the "has something to say" balloon (0x3af3ec) and its flag (script callback 0x4ab268,
 // whose send to the authority in pkp_coop_friendship.cpp sits behind this test), list availability (0x3bcf9c). A member
-// answers 1 for a creature that has parents, as the host does. Five callers keep the game's answer (kOwnsKept): a member must
+// answers 1 for a creature that has parents, as the host does. Five callers keep the game's answer (the Own rows of pkp_coop_party_callers.inc): a member must
 // not run their step.
 PKP_PARTY_PRED(0x284ef4, Owns, 0xd503237fu, "own creature", "a teammate has the town's creatures as its own, as the host does: the move-in talk option, the talk rows for one's own creatures, their friendship values")
 
@@ -157,11 +153,8 @@ PKP_PARTY_LEADER(0x4dbcbc, 8, 9, 0x6b09011fu, "move in", "a creature that follow
 // The conditions read this process's own player (player manager +0x30), so the authority's records never saw a member at the
 // spot: a story step that waits for "the player" at a place waited for the host. On the authority the answer is now any session
 // player's. The game's own refusal while event slot 0 plays one of its refusing events (0x117838, 0x1106f0) is kept.
-// A member runs the same contents records (until slice 5), so at a contents trigger (member No, and the facts / near below) a
-// member answers "no" while another session player's character is here (the group is in one area: the authority then sees this
-// member too), and the record fires once, on the authority. Alone in an area a member keeps its own answer, and so does a negated
-// use (0xbb8 7 uses, 0xa41 1, 0xc80 14: forcing "no" there would read "true" after the evaluator's flip). Quest condition 5
-// (member Own) keeps the member's own answer: a quest step is a state, both processes reach the same one.
+// A member keeps the game's own answer at every row here: it runs no content record and steps no quest (its matcher and its pump
+// are held, pkp_coop_memberhold.cpp), so the record fires once, on the authority.
 // What does not follow yet: the action a record runs when its condition holds lands on the authority, the process that ran it, so
 // a scene command (2000) plays on the authority's slot 0, an item (0xbea / 0xf46) goes to the authority's bag, and a warp (0x4a6 /
 // 0x4ab) or a character move (0x3e8 / 0x3f2, 0x12aebc) moves the authority's player: when only a member reached the spot, the
@@ -173,7 +166,7 @@ PKP_PARTY_LEADER(0x4dbcbc, 8, 9, 0x6b09011fu, "move in", "a creature that follow
 // (a hold, not a trigger: widening it would hold the authority's story for every player's busy moment).
 // Quest condition 5 (0x11ccb8, the box at its call of 0x117838): the cell, then min x, y, z in w23, w21, w19 and max in w24, w22,
 // w20 (s16, sign-extended).
-PKP_PARTY_WHERE(0x11cdec, 0x117838, 0x10, 23, 21, 19, 24, 22, 20, Own, 0, 0x2a0003e8u, "place", "a quest that waits for the player at a place is met when any player is there (quest condition 5)")
+PKP_PARTY_WHERE(0x11cdec, 0x117838, 0x10, 23, 21, 19, 24, 22, 20, 0x2a0003e8u, "place", "a quest that waits for the player at a place is met when any player is there (quest condition 5)")
 // 0x1106f0(data id, radius): the creature is near the player. Conditions 0xc80 (0x1257cc) and 0xc81 (0x129e90, after its own busy
 // gate, which stays the authority's).
 PKP_PARTY_NEAR(0x1106f0, 0x51000408u, "near", "a story step that waits for the player near a creature is met when any player is near it (conditions 0xc80, 0xc81)")
@@ -181,6 +174,5 @@ PKP_PARTY_NEAR(0x1106f0, 0x51000408u, "near", "a story step that waits for the p
 PKP_PARTY_FACT(0x1280b4, OwnerArea, 0xd503237fu, "area", "a story step that waits for the player in an owner's area is met when any player is in it (condition 0xa41)")
 // 0x128aa4: a placed thing of a kind in a box around the player (condition 0xb62, one record).
 PKP_PARTY_FACT(0x128aa4, PlacedNear, 0xd503237fu, "placed near", "a story step that waits for something placed near the player is met near any player (condition 0xb62)")
-// 0x129d14 (condition 0xbb8, about 100 records): the cell at sp+0x18, min x, y, z in w24, w23, w21 and max in w25, w22, w20; its
-// prologue saved the evaluator's x20 (the condition's words) at sp+0x40.
-PKP_PARTY_WHERE(0x129d54, 0x117838, 0x18, 24, 23, 21, 25, 22, 20, No, 0x40, 0x36000540u, "place", "a story step that waits for the player at a place is met when any player is there (condition 0xbb8)")
+// 0x129d14 (condition 0xbb8, about 100 records): the cell at sp+0x18, min x, y, z in w24, w23, w21 and max in w25, w22, w20.
+PKP_PARTY_WHERE(0x129d54, 0x117838, 0x18, 24, 23, 21, 25, 22, 20, 0x36000540u, "place", "a story step that waits for the player at a place is met when any player is there (condition 0xbb8)")

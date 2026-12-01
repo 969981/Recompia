@@ -11,7 +11,9 @@
 //   list 9       the story's followers of this process's own player (0x6599c0), never sent to anyone
 //   list 10      every follower of this process's own player: its invited ones and its story ones
 // The game's checks read list 10 alone, so each process knows only its own player's followers. The party's followers here are
-// list 10 and lists 0..3 together: everything this process knows. A teammate's story follower is in no list of this process.
+// list 10 and lists 0..3 together: everything this process knows. A story follower is an escort in a session (pkp_coop_follow.cpp):
+// it rides its leader's invited list while attached, and between an area change and its next attach it is in no list, so the
+// escort record (on a member the authority's copy) answers for it too (census B-S04).
 // An id is a follower when bit 11 is clear and (id >> 12) - 1 <= 3 (0x4e7a40's test).
 //
 // The town's creatures. A creature's friend record holds the user id of the player who befriended it (its parents, +0x8); the
@@ -128,16 +130,6 @@ bool any_player(Fn&& fn) {
 
 }  // namespace
 
-bool teammate_here() {
-    uint64_t chars[kPlayerCharacters];
-    const uint64_t own = local_player();
-    if (!own) return false;
-    const size_t n = player_characters(chars);
-    for (size_t i = 0; i < n; ++i)
-        if (chars[i] != own) return true;
-    return false;
-}
-
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]) {
     for (int a = 0; a < 3; ++a) {
         const int16_t lo = box[a], hi = box[a + 3];
@@ -214,13 +206,19 @@ bool in_owner_area(::Ctx* c, bool* own) {
 
 bool follows(::Ctx* c, uint32_t data, bool* own) {
     const bool any = ((data - 1) & 0xffff) >= kDataIdMax;
-    return any_follower([&](uint64_t id, bool mine) {
-        if (!any && (!(guest::call(c, base() + kResident, id) & 1) ||
-                     (guest::call(c, base() + kDataIdOf, id) & 0xffff) != (data & 0xffff)))
-            return false;
-        *own = mine;
+    if (any_follower([&](uint64_t id, bool mine) {
+            if (!any && (!(guest::call(c, base() + kResident, id) & 1) ||
+                         (guest::call(c, base() + kDataIdOf, id) & 0xffff) != (data & 0xffff)))
+                return false;
+            *own = mine;
+            return true;
+        }))
         return true;
-    });
+    uint8_t slot = 0;
+    if (!link::in_session() || !follow::escort_leader(static_cast<uint16_t>(any ? 0 : data), &slot)) return false;
+    const uint64_t own_player = local_player();
+    *own = guest::ok(own_player + layout::kPlayerMemberIndex, 1) && guest::rd<uint8_t>(own_player + layout::kPlayerMemberIndex) == slot;
+    return true;
 }
 
 bool owns(::Ctx* c, uint64_t comp) {

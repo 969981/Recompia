@@ -40,6 +40,7 @@
 // nothing is held, so the member's first world still reaches disk.
 // Fail safe: an older build on either side never sends or answers these types; a member then keeps today's behaviour.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_saveset.h"
 #include "core/pkp_save_files.h"
 
@@ -72,6 +73,8 @@ constexpr double kHelloEvery = 5.0;     // seconds between two hellos of a membe
 constexpr double kChunkWait = 60.0;     // seconds without a chunk after which a member gives the copy up
 constexpr size_t kChunk = 256 * 1024;   // bytes of a file per SaveChunk
 constexpr uint32_t kMaxFails = 2;       // failed checks of one copy before a member stops asking for it
+constexpr double kLastingWait = 60.0;   // a save point refused for a lasting reason is read again after this (or at the next save)
+constexpr refuse::Reason kReadRefused{"savecopy.read_refused", journal::Area::Sync, 300.0};
 
 enum class HaveStatus : uint8_t { Hello = 0, Applied = 1, Failed = 2 };
 
@@ -118,6 +121,7 @@ bool has(const std::vector<ss::File>& files, const ss::File& f) { return std::fi
 // A worker's result, taken on the game thread.
 struct JobResult {
     bool ok = false;
+    bool lasting = false;   // a read: its reason stays until the world on disk changes
     bool ready = false;  // an apply: the copy is ready on disk, its moves wait (finish)
     std::string why;
     ss::Snapshot snap;   // a save point's read
@@ -181,8 +185,6 @@ State& st() {
     return s;
 }
 
-bool acting_authority() { return link::in_session() ? link::is_authority() : role() == CoopRole::Host; }
-
 // The hold's state, read on the committing thread (not part of State: the filter may run while a reset clears State).
 struct Hold {
     std::atomic<bool> on{false};
@@ -217,7 +219,7 @@ void start_read() {
     s.job_kind = Job::Read;
     s.job = std::async(std::launch::async, [] {
         JobResult r;
-        r.ok = ss::read(&r.snap, &r.why);
+        r.ok = ss::read(&r.snap, &r.why, &r.lasting);
         return r;
     });
 }
@@ -317,6 +319,12 @@ void stamp_new() {
 void on_read_done(JobResult r) {
     State& s = st();
     if (!r.ok) {
+        if (r.lasting) {   // no copy can be offered until the world changes: said, and read again after kLastingWait (census C-101)
+            refuse::say(kReadRefused, -1, "this world's save point is not offered to the members: %s (read again in %.0f s or at "
+                                          "the next save)", r.why.c_str(), kLastingWait);
+            s.changed_at = qpc::seconds() + kLastingWait - kStable;
+            return;
+        }
         NXLOG_D(kTag, "Co-op save: the save point is read again later: %s", r.why.c_str());
         s.changed_at = qpc::seconds();   // dirty stays: retried once the files hold still again
         return;
@@ -634,7 +642,7 @@ void tick(::Ctx*) {
         else on_finish_done(r);
     }
     if (s.pending && !job_busy() && qpc::seconds() - s.finish_at >= kFinishEvery) start_finish();
-    const bool authority = acting_authority();
+    const bool authority = link::acting_authority();
     if (authority != s.authority_mode) {   // the side changed (a launch role the session did not keep)
         s.authority_mode = authority;
         s.nodes.clear();

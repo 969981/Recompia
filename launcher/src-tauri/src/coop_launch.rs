@@ -34,6 +34,7 @@ use std::process::Command;
 
 use crate::coop::{self, Member, Profile};
 use crate::coop_save::{self, HostChoice, Role, StartAs};
+use crate::ini::Ini;
 use crate::settings::CONTROLS_INI;
 
 /// The switch variables of co-op mode: a singleplayer start never has them. The settings a co-op start also sets (NXRT_NET_*, NXRT_ACCOUNT_*,
@@ -200,23 +201,43 @@ fn window_folder(window: usize) -> String {
     format!("split/{}", window)
 }
 
-/// Each extra window starts with the current controls.ini, or defaults when there is none.
+/// The controls.ini keys a window keeps from its own copy: F1 > Audio picks them per window, so each player can hear their window on
+/// their own device (#989).
+const WINDOW_OWN: [(&str, &str); 2] = [("audio", "device"), ("audio", "volume")];
+
+/// Each extra window starts with the current controls.ini and its own WINDOW_OWN keys, or defaults when there is none (a partial
+/// controls.ini would lose the factory bindings, settings::apply).
 pub fn prepare_windows(game_dir: &Path, n: usize) -> Result<(), String> {
     let source = game_dir.join(CONTROLS_INI);
+    let base = match fs::read_to_string(&source) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("The settings for the extra windows could not be read: {}", e)),
+    };
     for window in 2..=n {
         let dir = game_dir.join(window_folder(window));
-        let error = |e| format!("Window {}'s settings could not be prepared: {}", window, e);
-        fs::create_dir_all(&dir).map_err(error)?;
+        let error = |e: String| format!("Window {}'s settings could not be prepared: {}", window, e);
+        fs::create_dir_all(&dir).map_err(|e| error(e.to_string()))?;
         let dest = dir.join(CONTROLS_INI);
-        match fs::copy(&source, &dest) {
-            Ok(_) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => match fs::remove_file(&dest) {
-                Ok(_) => {}
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => return Err(error(e)),
-            },
-            Err(e) => return Err(error(e)),
+        let Some(base) = &base else {
+            match fs::remove_file(&dest) {
+                Ok(_) => continue,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(error(e.to_string())),
+            }
+        };
+        let own = match fs::read_to_string(&dest) {
+            Ok(text) => Ini::parse(&text),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ini::empty(),
+            Err(e) => return Err(error(e.to_string())),
+        };
+        let mut ini = Ini::parse(base);
+        for (section, key) in WINDOW_OWN {
+            if let Some(value) = own.get(section, key) {
+                ini.set(section, key, &value);
+            }
         }
+        crate::settings::write_atomic(&dest, &ini.to_text()).map_err(error)?;
     }
     Ok(())
 }
@@ -489,5 +510,27 @@ mod tests {
         fs::remove_file(source).unwrap();
         prepare_windows(&dir, 3).unwrap();
         assert!(copies.iter().all(|copy| !copy.exists()));
+    }
+
+    #[test]
+    fn a_window_keeps_its_own_audio_output_and_volume() {
+        let (_, _, dir) = split_setup(3);
+        let source = dir.join(CONTROLS_INI);
+        fs::write(&source, "[display]\r\nwidth = 1280\r\n\r\n[audio]\r\nvolume = 1\r\ndevice = Headset\r\n").unwrap();
+        prepare_windows(&dir, 3).unwrap();
+        let second = dir.join("split/2/controls.ini");
+        let third = dir.join("split/3/controls.ini");
+        assert_eq!(fs::read_to_string(&second).unwrap(), fs::read_to_string(&source).unwrap(), "a new window starts with window 1's");
+        // window 2 picks its own output in F1 > Audio; window 1's settings change
+        fs::write(&second, "[display]\r\nwidth = 1280\r\n\r\n[audio]\r\nvolume = 0.5\r\ndevice = \"Parsec Virtual Audio\"\r\n").unwrap();
+        fs::write(&source, "[display]\r\nwidth = 1600\r\n\r\n[audio]\r\nvolume = 0.8\r\ndevice = Speakers\r\n").unwrap();
+        prepare_windows(&dir, 3).unwrap();
+        let w2 = Ini::parse(&fs::read_to_string(&second).unwrap());
+        assert_eq!(w2.get("display", "width").as_deref(), Some("1600"), "everything else follows window 1");
+        assert_eq!(w2.get("audio", "device").as_deref(), Some("Parsec Virtual Audio"));
+        assert_eq!(w2.get("audio", "volume").as_deref(), Some("0.5"));
+        let w3 = Ini::parse(&fs::read_to_string(&third).unwrap());
+        assert_eq!(w3.get("audio", "device").as_deref(), Some("Headset"), "window 3 keeps the device it was given");
+        assert_eq!(w3.get("display", "width").as_deref(), Some("1600"));
     }
 }

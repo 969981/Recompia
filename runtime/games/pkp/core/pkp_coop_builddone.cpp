@@ -115,21 +115,6 @@ void notify(::Ctx* c, uint64_t sc, int8_t type, uint32_t& a, uint32_t& b) {
     b = record_count(sc);
 }
 
-// The record id of content in list sc + list, among the alive entries.
-bool listed(uint64_t sc, uint64_t list, uint16_t content, uint32_t record) {
-    return contentslists::each_record(sc, list, [sc, content, record](uint64_t rec) {
-               if (!guest::ok(rec, layout::kContentsRecId + 4)) return false;
-               const uint32_t index = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
-               if (index >= layout::kContentsEntryCount) return false;
-               const uint64_t entry = sc + layout::kContentsEntries + index * layout::kContentsEntrySize;
-               if (!guest::ok(entry, layout::kContentsEntryStatus + 4) ||
-                   guest::rd<uint32_t>(entry + layout::kContentsEntryStatus) >= layout::kContentsEntryAlive)
-                   return false;
-               return guest::rd<uint16_t>(entry + layout::kContentsEntryId) == content &&
-                      guest::rd<uint32_t>(rec + layout::kContentsRecId) == record;
-           }) == contentslists::Walk::Stopped;
-}
-
 bool scene_played(uint64_t root, uint16_t scene) {
     const uint64_t at = root + layout::kPlayedScenes + (scene >> 3);
     return !guest::ok(at, 1) || (guest::rd<uint8_t>(at) & (1u << (scene & 7)));
@@ -229,8 +214,8 @@ void repair(::Ctx* c, bool in_game, uint8_t here) {
         if (quest_state(root, k.quest) != 3 || scene_played(root, k.scene) || !unlocks::building_built(k.building)) continue;
         const int built = building_state(c, k.building);
         if (built >= kInWorkFirst && built < kDone) continue;   // it stands unfinished in this world
-        const bool armed = listed(sc, layout::kBuildListDone, k.content, k.wait_record);
-        const bool spent = armed && !listed(sc, layout::kContentsPolled, k.content, k.before_record);
+        const bool armed = contents::listed(layout::kBuildListDone, k.content, k.wait_record);
+        const bool spent = armed && !contents::listed(layout::kContentsPolled, k.content, k.before_record);
         journal::Rec r(journal::Area::Sync, "stuck build");
         r.in("quest %u=3 scene %u unplayed building %u built (state %d here, -1 none); record %u armed=%d record %u spent=%d",
              k.quest, static_cast<unsigned>(k.scene), static_cast<unsigned>(k.building), built, k.wait_record, armed ? 1 : 0,

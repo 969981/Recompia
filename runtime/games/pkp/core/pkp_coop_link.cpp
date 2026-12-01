@@ -11,6 +11,13 @@
 // While this process is in its trip window (pkp_coop_entry.cpp: from its trip filing to its next stage play start) a message of a
 // held route is kept, not applied (nor, on the authority, passed on); the entry runs the kept ones in arrival order (replay_held).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_polls.h"
+#include "core/pkp_coop_refuse.h"
+#include "core/pkp_coop_parts.h"
+#include "core/pkp_coop_standing.h"
+#include "core/pkp_coop_vote.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
 
@@ -39,7 +46,7 @@ enum class Path : uint8_t {
 // Every message type, how it travels, whether it waits out the trip window, and the part that applies it, in one place.
 // hold: while this process is in its trip window (pkp_coop_entry.cpp) the message is kept and run after the area entry, in arrival
 // order. false only for the control messages that must flow during a load, whose handlers write no shared save memory: the talk
-// lock, names, the travel poll, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
+// lock and the claims' beats, names, the group's vote, the save copy (files on disk), the drop waits, scene holds, the pulls, the bag records (applied
 // by the bags part's own tick) and stage mode (its own load handling: an ask is answered only outside an area load, a table is
 // taken only while the mode asks).
 struct Route {
@@ -98,7 +105,11 @@ constexpr Route kRoutes[] = {
     // friendship
     {wire::Type::FriendAsk, Path::ToAuthority, true, &friendship::on_ask_message},
     {wire::Type::FriendState, Path::FromAuthority, true, &friendship::on_state_message},
-    {wire::Type::TravelAsk, Path::ToAuthority, false, &travel::on_ask_message},
+    // the group's vote on an area change (pkp_coop_vote.cpp)
+    {wire::Type::VoteAsk, Path::ToAuthority, false, &vote::on_ask_message},
+    {wire::Type::VoteOpen, Path::FromAuthority, false, &vote::on_open_message},
+    {wire::Type::VoteAnswer, Path::ToAuthority, false, &vote::on_answer_message},
+    {wire::Type::VoteResult, Path::FromAuthority, false, &vote::on_result_message},
     // a member's deposit into the story's materials drop
     {wire::Type::DepositAsk, Path::ToAuthority, true, &deposit::on_ask_message},
     {wire::Type::DepositState, Path::FromAuthority, true, &deposit::on_state_message},
@@ -117,6 +128,7 @@ constexpr Route kRoutes[] = {
     {wire::Type::DropLeaving, Path::ToAuthority, false, &drop::on_leaving_message},
     {wire::Type::DropWait, Path::FromAuthority, false, &drop::on_wait_message},
     {wire::Type::DropClosing, Path::FromAuthority, false, &drop::on_closing_message},
+    {wire::Type::DropRevoke, Path::FromAuthority, false, &drop::on_revoke_message},
     // the characters another member's scenes hold
     {wire::Type::SceneHolds, Path::Shared, false, &scenes::on_holds_message},
     // co-op stage mode: a family's fields of Cloud Island's record set
@@ -134,8 +146,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::SceneRoute, Path::FromAuthority, true, &sceneroute::on_route_message},
     {wire::Type::SceneRouteEnd, Path::ToAuthority, true, &sceneroute::on_end_message},
     {wire::Type::SceneElsewhere, Path::FromAuthority, true, &sceneroute::on_elsewhere_message},
-    // a polled content scene whose start aborts on a member (pkp_coop_scenes_polled.cpp)
-    {wire::Type::ScenePolled, Path::ToAuthority, true, &scenepoll::on_ask_message},
+    // the claims' beats: not held, so a member's beats reach the authority through either side's load
+    {wire::Type::ClaimBeat, Path::ToAuthority, false, &lease::on_beat_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped
@@ -155,6 +167,7 @@ struct State {
     ::Ctx* ctx = nullptr;       // the game thread's context while drain() or replay_held() runs the handlers
     std::deque<Held> held;      // the trip window's messages, in arrival order
     size_t held_dropped = 0;    // dropped from the front of held since it was last emptied
+    Standing seen = Standing::Solo;   // standing() at the last tick, for the change line
 };
 State& st() {
     static State s;
@@ -226,60 +239,41 @@ void deliver(const Route& route, const ch::Message& m) {
 void on_member(const ch::MemberEvent& e) {
     // Our own leave may be drained once the channel has no node for us any more.
     const bool self = e.node == ch::self() || ch::self() == ch::kNoNode;
-    talk::on_member(st().ctx, e.node, e.joined, e.authority, self);
-    gimmicks::on_member(e.node, e.joined, self);
-    savecopy::on_member(e.node, e.joined, self);
-    drop::on_member(e.node, e.joined, self);
-    scenes::on_member(e.node, e.joined, self);
-    stage::on_member(e.node, e.joined, self);
+    // Every part's member hook, then (our own join or leave) every part's session hook: one table (pkp_coop_parts.cpp). The shared
+    // state is not pushed at a join: the member pulls it after its own area entry (parts::full_send, pkp_coop_entry.cpp).
+    parts::on_member(parts::Member{st().ctx, e.node, e.joined, e.authority, self});
     if (self) {
         if (!e.joined) {   // what this process held for its trip window belongs to the session it left
             st().held.clear();
             st().held_dropped = 0;
         }
-        entry::on_session_change(e.joined, e.authority);
-        intents::on_session_change();
-        story::on_session_change();
-        quests::on_session_change();
-        notice::on_session_change();
-        requests::on_session_change();
-        recipes::on_session_change();
-        events::on_session_change();
-        discovery::on_session_change();
-        unlocks::on_session_change();
-        tutorials::on_session_change();
-        hints::on_session_change();
-        purchases::on_session_change();
-        stock::on_session_change();
-        shoprows::on_session_change();
-        money::on_session_change();
-        digest::on_session_change();
-        fields::on_session_change();
-        records::on_session_change();
-        abilities::on_session_change();
-        storyflags::on_session_change();
-        group::on_session_change(e.joined, e.authority);
-        skits::on_session_change();
-        builddone::on_session_change();
+        parts::on_session_change(e.joined, e.authority);   // the claims end first: no claim outlives its session
         NXLOG_I(kTag, "Co-op: %s the session's channel as node %d%s", e.joined ? "in" : "out of", e.node, e.authority ? " (the authority)" : "");
         if (e.joined && e.authority != (role() == CoopRole::Host))
             NXLOG_W(kTag, "Co-op: this process is %s of the session, but its launch role is %s", e.authority ? "the authority" : "a member",
                     role() == CoopRole::Host ? "host" : "visit");
         return;
     }
-    // The shared state is not pushed at a join: the member pulls it after its own area entry (full_send, pkp_coop_entry.cpp).
-    if (e.joined) {
-        notice::on_member_joined();
-        bags::on_member_joined(e.node);
-    } else {
-        entry::on_member_left(e.node);   // a pull it left behind is not answered
-        travel::on_member_left(e.node);  // its vote in an open area poll counts as yes
-    }
-    intents::on_member_change(e.node, e.joined);
-    sceneroute::on_member_change(st().ctx, e.node, e.joined);
-    party::on_member_change(e.node, e.joined);
-    follow::on_member_change(e.node, e.joined);
     NXLOG_I(kTag, "Co-op: node %d %s the session%s", e.node, e.joined ? "joined" : "left", e.authority ? " (the authority)" : "");
+}
+
+// The standing's change line (game thread, once a frame): what it was, what it is, and both inputs, so a tester log shows which
+// side moved first at a join or a drop.
+void note_standing(State& s) {
+    const Standing now = standing();
+    if (now == s.seen) return;
+    const uint8_t bits = session_bits();
+    const char* why = now == Standing::Authority ? "the channel made this process its authority"
+                      : now == Standing::Member  ? "in the host's world and in the channel's session"
+                      : now == Standing::Joining ? (s.seen == Standing::Member ? "the channel left its session; the game is still in the host's world"
+                                                                              : "the game is in the host's world; the channel is not in its session yet")
+                      : s.seen == Standing::Authority ? "the channel left its session"
+                                                     : "the game is not in the host's world";
+    NXLOG_I(kTag, "Co-op standing: %s -> %s (%s; visitor bit %u, session bits %02x, channel %s, node %d, authority node %d, launch role %s)",
+            standing_name(s.seen), standing_name(now), why, bits & layout::kSessionVisitor ? 1u : 0u, bits,
+            in_session() ? "in its session" : s.open ? "open, not in a session" : "not open", ch::self(), ch::authority(),
+            role() == CoopRole::Host ? "host" : "visit");
+    s.seen = now;
 }
 
 void open_channel(State& s) {
@@ -294,6 +288,7 @@ void open_channel(State& s) {
 
 void tick(::Ctx* c) {
     State& s = st();
+    note_standing(s);
     if (!s.open) {
         if (session_bits() & layout::kSessionOnline) open_channel(s);
         if (!s.open) return;
@@ -320,7 +315,53 @@ bool in_session() { return st().open && ch::authority() != ch::kNoNode && ch::se
 
 size_t member_count() { return st().open ? ch::members().size() : 0; }
 
+std::vector<int> members() { return st().open ? ch::members() : std::vector<int>{}; }
+
 bool is_authority() { return in_session() && ch::is_authority(); }
+
+namespace {
+// in_session() from the channel's own locked state alone, not State::open (a game-thread field): standing() and acting_authority()
+// are asked from the game's other threads too (memberhold's hooks on GmSetupSub). The same answer: the channel exists only between
+// link's open and its reset (ch::close). *authority: this process is the channel's authority.
+bool channel_in_session(bool* authority) {
+    const int me = ch::self(), node = ch::authority();
+    *authority = me != ch::kNoNode && me == node;
+    return me != ch::kNoNode && node != ch::kNoNode;
+}
+}  // namespace
+
+Standing standing() {
+    bool authority = false;
+    const bool session = channel_in_session(&authority);
+    if (session && authority) return Standing::Authority;
+    if (!(session_bits() & layout::kSessionVisitor)) return Standing::Solo;
+    return session ? Standing::Member : Standing::Joining;
+}
+
+const char* standing_name(Standing s) {
+    switch (s) {
+    case Standing::Solo: return "Solo";
+    case Standing::Joining: return "Joining";
+    case Standing::Member: return "Member";
+    case Standing::Authority: return "Authority";
+    }
+    return "?";
+}
+
+bool visiting() {
+    if (!(session_bits() & layout::kSessionVisitor)) return false;   // the common answer, without the channel's locks
+    const Standing s = standing();
+    return s == Standing::Joining || s == Standing::Member;
+}
+
+// The launch role answers only while this process is Solo: the launch host's own world is the group's until its channel is up.
+bool acting_authority() {
+    const Standing s = standing();
+    bool authority = false;
+    return s == Standing::Authority || (s == Standing::Solo && !channel_in_session(&authority) && role() == CoopRole::Host);
+}
+
+bool in_group_world() { return acting_authority() || visiting(); }
 
 int authority() { return ch::authority(); }
 
@@ -357,43 +398,6 @@ size_t replay_held(::Ctx* c) {
 }
 
 size_t held_count() { return st().held.size(); }
-
-namespace {
-
-// The parts that keep shared state: each sends its whole state at its next look, to every member, and says while that is owed.
-struct WholePart {
-    const char* name;
-    void (*send)();
-    bool (*due)();
-};
-constexpr WholePart kWholeParts[] = {
-    {"story", &story::send_whole, &story::whole_due},          {"requests", &requests::send_whole, &requests::whole_due},
-    {"recipes", &recipes::send_whole, &recipes::whole_due},    {"events", &events::send_whole, &events::whole_due},
-    {"discovery", &discovery::send_whole, &discovery::whole_due}, {"unlocks", &unlocks::send_whole, &unlocks::whole_due},
-    {"tutorials", &tutorials::send_whole, &tutorials::whole_due}, {"hints", &hints::send_whole, &hints::whole_due},
-    {"money", &money::send_whole, &money::whole_due},          {"stock", &stock::send_whole, &stock::whole_due},
-    {"shoprows", &shoprows::send_whole, &shoprows::whole_due}, {"records", &records::send_whole, &records::whole_due},
-    {"group", &group::send_whole, &group::whole_due},
-    {"skits", &skits::send_whole, &skits::whole_due},
-};
-
-}  // namespace
-
-int full_send(int node) {
-    for (const WholePart& part : kWholeParts) part.send();
-    friendship::send_whole(node);   // at once, to node alone
-    return static_cast<int>(sizeof kWholeParts / sizeof kWholeParts[0]) + 1;
-}
-
-std::string whole_due() {
-    std::string names;
-    for (const WholePart& part : kWholeParts)
-        if (part.due()) {
-            if (!names.empty()) names += ' ';
-            names += part.name;
-        }
-    return names;
-}
 
 void to_members(wire::Type type, const std::vector<uint8_t>& payload) {
     if (!in_session()) return;

@@ -363,7 +363,7 @@ constexpr uint32_t kContentsEntryLoaded = 2;
 // clear, kContentsPlayerHold(GM) bit 0 clear. Closed, the notifier returns 0 and queues nothing (the notice is lost).
 constexpr uint64_t kStateStoryOn = 0x8c;
 constexpr uint64_t kContentsHold = 0x538750, kContentsPlayerHold = 0xb530c;
-// ---- a content's "play scene" command 2000 (pkp_coop_contents.cpp, pkp_coop_scenes_route.cpp, pkp_coop_scenes_polled.cpp) ----
+// ---- a content's "play scene" command 2000 (pkp_coop_contents.cpp, pkp_coop_scenes_route.cpp) ----
 // kPlayScene(cmd) queues the scene, u16 at cmd + kPlaySceneCmdScene (valid 1..kPlaySceneMax), with 0x2e6ce0. Its only caller is
 // the content interpreter's case 0x12fa1c, so a call that returns to kPlaySceneFromRecord is a record's run.
 constexpr uint64_t kPlayScene = 0x12b544, kPlaySceneCmdScene = 4, kPlaySceneFromRecord = 0x12fa20;
@@ -457,9 +457,11 @@ constexpr uint32_t kAutosaveAskedNow = 0x4;
 // The network manager NM = *(main + kNetManager); NM + kNetQualityTimer: f32 seconds a member's ping has been over 1499 (0x53ca60;
 // at 20 s it self-disconnects, reason 0).
 constexpr uint64_t kNetManager = 0x3561a20, kNetQualityTimer = 0xb3374;
-// The same step's results: the level (u32; 0 good, 1 and 2 "unstable", 3 the self-disconnect), the worst member's loss (10000 minus
-// its received / sent ratio in 1/10000, i32) and ping (ms, i32).
-constexpr uint64_t kNetQualityLevel = 0xb336c, kNetQualityLoss = 0xb3378, kNetQualityPing = 0xb337c;
+// NM + kNetHostIndex: u8 the session host's member index, 0..3 (> 3: no host; modding-docs coop/online/SESSION-RE.md 1).
+constexpr uint64_t kNetHostIndex = 0xb3380;
+// The same step's results: the level (u32; 0 good, 1 and 2 "unstable", 3 the self-disconnect), the signal bars (f32), the worst
+// member's loss (10000 minus its received / sent ratio in 1/10000, i32) and ping (ms, i32).
+constexpr uint64_t kNetQualityLevel = 0xb336c, kNetQualityBars = 0xb3370, kNetQualityLoss = 0xb3378, kNetQualityPing = 0xb337c;
 // Error 3103: KTGL_ONLINE_E_SESSIONP2P_NETWORK_LOST, the result 0x547278 shows when the session's network is gone.
 constexpr uint32_t kErrorSessionLost = 0x80401103;
 

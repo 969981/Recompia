@@ -103,9 +103,30 @@ launcher's own.
 
 `release\Play.bat` starts the game the same way without the launcher (after setup).
 
-A Steam or Sunshine shortcut starts the launcher itself, with no launch options: the window checks for updates, then Play starts the game.
-There is no mode that starts the game without the window, so updates are never skipped. An old shortcut that still passes `--play`
-(with or without `--game <folder>`) opens the window like a normal start.
+Steam shortcuts added by the launcher still open its window. Use the launcher with no options when you want it to check for
+updates before you play.
+
+### Command line
+
+These commands run without the launcher window or launcher update checks. Use them from a terminal, a script, or your own desktop
+or Sunshine shortcut.
+
+```text
+Recompia --set-up [--game <dir>] [--dump=<.nup/.nx file or dump folder>] [--dlc=<.nsp file>]
+Recompia --play [--game <dir>]
+```
+
+- `--game <dir>` selects the game folder for this run. Omit it to use the launcher's usual game folder. Quote paths with spaces.
+- `--set-up` builds the game and prepares its shaders without prompting. `--dump=` accepts a decrypted `.nup` or `.nx` package or
+  a dump folder. Set up remembers the chosen dump for later runs, so you can omit `--dump=` to keep using it. `--dlc=` adds the
+  add-on from a decrypted `.nsp`. Progress is printed on stdout as `progress 0.42 <message>`. Setup exits with 0 when complete or 1 on failure, with the reason
+  on the last line.
+- `--play` starts singleplayer with the usual mods after setup, waits for the game to close, and returns its exit code. If the
+  launcher cannot start the game, it prints the reason to stderr and exits with 1.
+- Both commands exit with 2 for invalid arguments.
+
+RecompLauncher runs `--set-up` as its setup step (`game-build/release_b/recomplauncher.json`); its Play opens the window. An install
+it keeps has its own `launcher.json` in `RECOMPLAUNCHER_DATA`, copied once from the shared one.
 
 ## Release model (b): pkp.exe built on the player's PC
 

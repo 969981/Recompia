@@ -28,22 +28,25 @@
 // So outside Cloud Island a member's gains change nothing anywhere: the player report "friendship grows only for the host".
 //
 // Here, a member in the session, outside Cloud Island:
-//   - a gain from one of the callers above (entry hook 0x3a89fc, by its return address) is sent to the authority (FriendAsk kind 1:
-//     handle, chara, amount, the caller's record byte). The member's own call still runs (it stores nothing). Not sent: the request
-//     completion 0x619410 (pkp_coop_outcomes.cpp applies a unique request's friendship once for the group; a general one is run on
-//     the host by the game, 0x2197a0 -> 0x62e0a4 -> 0x6218e0, likely; a request bound to one player and 0x118b04's call stay as the
-//     game has them), and the talk event step's gain when this player holds no talk lock (an event this player did not start by a talk:
-//     kept out until it is known whether another process runs the same event);
+//   - a gain from any caller (entry hook 0x3a89fc) is sent to the authority (FriendAsk kind 1: handle, chara, amount, the mask of
+//     once-gate bytes). The member's own call still runs (it stores nothing). There is no caller list: the once-gate is derived. At
+//     the hook the four flag bytes (+0x175 +0x177 +0x17a +0x17d) of the record the game selects (0x3b7708) are noted; at the next
+//     member tick they are read again and the mask is the gate bytes (0x175, 0x177, 0x17d) that went 0 -> 1 (the caller sets its
+//     byte after 0x3a89fc returns). A caller that sets none sends mask 0 (no dedupe). Not sent, the two exclusions: the request
+//     completion 0x619410 (return 0x6194b0; pkp_coop_outcomes.cpp applies a unique request's friendship once for the group; a
+//     general one is run on the host by the game, 0x2197a0 -> 0x62e0a4 -> 0x6218e0, likely; a request bound to one player and
+//     0x118b04's call stay as the game has them), and the talk event step's gain (return 0x48224c) when this player holds no talk
+//     lock (an event this player did not start by a talk: kept out until it is known whether another process runs the same event);
 //   - script callback slot 175 (0x4ab268) sets +0x17a in the member's copy only (0x4ab37c..0x4ab3c0): sent likewise (kind 2).
 //   - a gift made in a talk: the authority's apply of the member's talk record re-runs 0x46e308 with w3 = 1 (midhook 0x21c46c), as on
 //     Cloud Island, so its friendship part runs there once. That part tests the gift once-gate +0x175 of the record the authority
 //     selects (its own, 0x46e68c) and sets it after the gain (0x46e824); the FriendAsk path for 0x46e7c4 tests and sets the same byte
 //     of the same record (apply_gain), so a gift never counts twice, whichever way it arrives.
 // The authority finds the creature (0x333f10 on the handle: its component, or the static stand-in main+0x3567db0 when the actor is not
-// loaded here, which 0x3bb660 would dereference unchecked at 0x3bb7a4: dropped), and when the caller's byte is still clear in its own
-// record makes the game's own gain 0x3a89fc(comp, amount, 0) (w2 = 0 as the game's apply 0x21ba5c passes) and sets the byte, as the
-// caller does for its own player. A set byte means the group already had that once-gain: dropped, so a member's stale copy never counts
-// it twice. Kind 2 sets the byte in the authority's own record, as the game's host write does.
+// loaded here, which 0x3bb660 would dereference unchecked at 0x3bb7a4: dropped). When none of the mask's bytes is set in its own record
+// it makes the game's own gain 0x3a89fc(comp, amount, 0) (w2 = 0 as the game's apply 0x21ba5c passes) and sets the masked bytes, as the
+// caller does for its own player. A set masked byte means the group already had that once-gain: dropped, so a member's stale copy never
+// counts it twice. Kind 2 sets the byte in the authority's own record, as the game's host write does.
 // What the members see: the authority sends the records' friendship fields (FriendState: +0x2c, +0x2e, +0x175, +0x177, +0x17a,
 // +0x17d) to every member when they change (polled every kScanEvery seconds) and all of them to a member that pulls; a member writes
 // them into its copy of the host's records (R + kFriendHostCopy), which its game reads for the creature (kind 0xb's reader 0x57e3d4
@@ -51,6 +54,7 @@
 // Island (0x3b7cd0) and reads the points from the own records (0x3b7d44, no visitor select): a member in the session takes the host's
 // path there with the copy's points instead (midhook 0x3b7cd0).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -74,33 +78,29 @@ constexpr uint64_t kAddPoints = 0x3a89fc;     // (comp, s16 amount, w2 flag)
 constexpr uint64_t kStage11 = 0x77ecb0;       // () -> bit 0: Cloud Island
 constexpr uint64_t kCompHandle = 8, kCompChara = 0xc;
 constexpr uint64_t kGiftReturn = 0x46e7c4;   // the gift 0x46e308's bl 0x3a89fc returns here
+constexpr uint64_t kCompletionReturn = 0x6194b0;   // the request completion 0x619410's bl 0x3a89fc returns here: never sent
+constexpr uint64_t kTalkEventReturn = 0x48224c;    // the talk event step 0x481e2c's: sent only while this player holds a talk
 
 constexpr uint8_t kAskGain = 1, kAskFlag = 2;   // FriendAsk kinds
 constexpr size_t kQueueMax = 32;
 constexpr double kScanEvery = 1.0;
 
-// The callers whose gains are sent (main + the return address of their bl 0x3a89fc) and the record byte each tests and sets.
-struct Caller {
-    uint64_t ret;
-    uint16_t gate;   // 0: none
-    bool talk;       // only while this player holds a talk
-};
-constexpr Caller kCallers[] = {
-    {0xcc388, layout::kFriendDaily, false},  {0xd6050, layout::kFriendDaily, false}, {0xdcb40, layout::kFriendDaily, false},
-    {0xde294, layout::kFriendDaily, false},  {0x4992a4, layout::kFriendDaily, false}, {0x4ab17c, layout::kFriendDaily, false},
-    {0x46e7c4, layout::kFriendGift, false},  {0x3a8714, layout::kFriendOnce17d, false}, {0x48224c, 0, true},
-};
-
-bool gate_ok(uint16_t gate) {
-    return gate == 0 || gate == layout::kFriendGift || gate == layout::kFriendDaily || gate == layout::kFriendOnce17d;
-}
+// The record bytes FriendState carries (index k = bit k of a gain's once-gate mask). A gain's mask holds +0x175 gift, +0x177 daily and
+// +0x17d once; +0x17a is set by script callback slot 175 and travels as its own kind-2 ask.
+constexpr uint64_t kFlagAt[4] = {layout::kFriendGift, layout::kFriendDaily, layout::kFriendFlag17a, layout::kFriendOnce17d};
+constexpr uint16_t kGateMask = 0x1 | 0x2 | 0x8;
 
 struct Ask {
     uint8_t kind;
     uint16_t handle;
     uint32_t chara;
     int16_t amount;
-    uint16_t offset;   // kind 1: the caller's gate (0: none); kind 2: the flag's byte
+    uint16_t offset;   // kind 1: the mask of once-gate bytes (bit k = kFlagAt[k]; 0: none); kind 2: the flag's byte
+    // kind 1, a member's, until its mask is derived at the next tick: the record the game selected and its flag bytes at the hook
+    uint64_t rec = 0;
+    uint8_t before[4] = {};
+    uint64_t from = 0;   // the caller's return address (main offset), for the log
+    bool pending = false;
 };
 
 // The friendship fields of one record, as FriendState carries them.
@@ -109,11 +109,9 @@ struct Fields {
     uint8_t flag[4] = {};
     bool operator==(const Fields& o) const { return points == o.points && meter == o.meter && std::memcmp(flag, o.flag, 4) == 0; }
 };
-constexpr uint64_t kFlagAt[4] = {layout::kFriendGift, layout::kFriendDaily, layout::kFriendFlag17a, layout::kFriendOnce17d};
 
 struct State {
     std::deque<Ask> asks;                // a member: gains and flags not sent yet, in order
-    std::vector<uint64_t> unknown;       // return addresses of callers not forwarded, logged once each
     bool have_snapshot = false;          // the authority: the fields last sent
     Fields snapshot[layout::kFriendCount];
     double next_scan = 0;
@@ -132,11 +130,9 @@ uint64_t record(uint64_t table, uint32_t chara) {
     return r && chara < layout::kFriendCount && guest::ok(at, layout::kFriendSize) ? at : 0;
 }
 
-bool member_here() {
-    return role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor) && link::in_session() && !link::is_authority();
-}
+bool member_here() { return link::standing() == link::Standing::Member; }
 
-bool authority_here() { return role() == CoopRole::Host && link::is_authority(); }
+bool authority_here() { return link::standing() == link::Standing::Authority; }
 
 void queue(const Ask& a) {
     State& s = st();
@@ -195,16 +191,39 @@ void apply_gain(::Ctx* c, uint8_t origin, const Ask& a) {
     }
     const uint64_t rec = guest::call(c, base() + kRecordOf, comp);
     if (!guest::ok(rec, layout::kFriendSize)) return;
-    if (a.offset && guest::rd<uint8_t>(rec + a.offset)) {
-        NXLOG_I(kTag, "Co-op friendship: node %u's gain of %d with chara %u dropped: the group had that once-gain (+0x%x) already",
-                origin, a.amount, a.chara, a.offset);
-        return;
+    for (size_t k = 0; k < 4; ++k) {
+        if ((a.offset >> k & 1) && guest::rd<uint8_t>(rec + kFlagAt[k])) {
+            NXLOG_I(kTag, "Co-op friendship: node %u's gain of %d with chara %u dropped: the group had that once-gain (+0x%x) already",
+                    origin, a.amount, a.chara, static_cast<unsigned>(kFlagAt[k]));
+            return;
+        }
     }
     const uint16_t before = guest::rd<uint16_t>(rec + layout::kFriendPoints);
     guest::call(c, base() + kAddPoints, comp, static_cast<uint64_t>(static_cast<int64_t>(a.amount)), 0);
-    if (a.offset) guest::wr<uint8_t>(rec + a.offset, 1);
-    NXLOG_I(kTag, "Co-op friendship: node %u's player gained %d with chara %u (once-gate +0x%x): points %u -> %u", origin, a.amount,
+    for (size_t k = 0; k < 4; ++k)
+        if (a.offset >> k & 1) guest::wr<uint8_t>(rec + kFlagAt[k], 1);
+    NXLOG_I(kTag, "Co-op friendship: node %u's player gained %d with chara %u (once-gate mask 0x%x): points %u -> %u", origin, a.amount,
             a.chara, a.offset, before, guest::rd<uint16_t>(rec + layout::kFriendPoints));
+}
+
+// A member's gain: the once-gate is the gate bytes that went 0 -> 1 in the record since the hook (the caller sets its byte after
+// 0x3a89fc returns, so the next tick sees it).
+void derive_mask(Ask& a) {
+    if (!a.pending) return;
+    a.pending = false;
+    uint16_t mask = 0;
+    uint8_t now[4] = {};
+    if (guest::ok(a.rec, layout::kFriendSize)) {
+        for (size_t k = 0; k < 4; ++k) {
+            now[k] = guest::rd<uint8_t>(a.rec + kFlagAt[k]);
+            if (!a.before[k] && now[k]) mask |= static_cast<uint16_t>(1u << k);
+        }
+    }
+    a.offset = mask & kGateMask;
+    NXLOG_I(kTag, "Co-op friendship: a gain of %d with chara %u (from main+0x%llx) is the group's: once-gate mask 0x%x derived (flag bytes "
+            "+0x175 +0x177 +0x17a +0x17d: %u%u%u%u -> %u%u%u%u); sent to the authority",
+            a.amount, a.chara, static_cast<unsigned long long>(a.from), a.offset, a.before[0], a.before[1], a.before[2], a.before[3],
+            now[0], now[1], now[2], now[3]);
 }
 
 }  // namespace
@@ -228,29 +247,29 @@ int on_add_points(::Ctx* c) {
     const uint32_t chara = guest::rd<uint32_t>(comp + kCompChara);
     if (chara >= layout::kFriendCount) return 0;
     if (guest::call(c, base() + kStage11, 0) & 1) return 0;   // Cloud Island: the game forwards it itself
-    State& s = st();
     const uint64_t from = c->x[30] - base();
-    const Caller* caller = nullptr;
-    for (const Caller& k : kCallers)
-        if (k.ret == from) caller = &k;
-    if (!caller) {
-        bool seen = false;
-        for (uint64_t u : s.unknown) seen = seen || u == from;
-        if (!seen && s.unknown.size() < 16) {
-            s.unknown.push_back(from);
-            NXLOG_I(kTag, "Co-op friendship: a gain of %d with chara %u from main+0x%llx is not sent (not a forwarded caller)",
-                    amount, chara, static_cast<unsigned long long>(from));
-        }
+    if (from == kCompletionReturn) {
+        NXLOG_I(kTag, "Co-op friendship: the request completion's gain of %d with chara %u is not sent (the outcomes apply it)", amount,
+                chara);
         return 0;
     }
-    if (caller->talk && !talk::talking()) {
+    if (from == kTalkEventReturn && !talk::talking()) {
         NXLOG_I(kTag, "Co-op friendship: the talk event's gain of %d with chara %u is not sent: this player holds no talk", amount, chara);
         return 0;
     }
-    queue({kAskGain, guest::rd<uint16_t>(comp + kCompHandle), chara, amount, caller->gate});
-    NXLOG_I(kTag, "Co-op friendship: a gain of %d with chara %u (from main+0x%llx) is the group's: sent to the authority", amount, chara,
-            static_cast<unsigned long long>(from));
-    return 0;   // the member's own call runs too (it stores nothing here)
+    const uint64_t rec = guest::call(c, base() + kRecordOf, comp);
+    if (!guest::ok(rec, layout::kFriendSize)) {
+        NXLOG_W(kTag, "Co-op friendship: a gain of %d with chara %u (from main+0x%llx) has no record here; not sent", amount, chara,
+                static_cast<unsigned long long>(from));
+        return 0;
+    }
+    Ask a{kAskGain, guest::rd<uint16_t>(comp + kCompHandle), chara, amount, 0};
+    a.rec = rec;
+    a.from = from;
+    a.pending = true;
+    for (size_t k = 0; k < 4; ++k) a.before[k] = guest::rd<uint8_t>(rec + kFlagAt[k]);
+    queue(a);
+    return 0;   // the member's own call runs too (it stores nothing here); the caller sets its once-gate after this returns
 }
 
 int on_flag_17a(::Ctx* c) {
@@ -296,7 +315,7 @@ void on_ask_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     a.offset = r.u16();
     if (!r.ok() || !c || !authority_here() || a.chara >= layout::kFriendCount) return;
     if (a.kind == kAskGain) {
-        if (a.amount < 1 || !gate_ok(a.offset)) return;
+        if (a.amount < 1 || (a.offset & ~kGateMask)) return;
         apply_gain(c, origin, a);
     } else if (a.kind == kAskFlag && a.offset == layout::kFriendFlag17a) {
         const uint64_t rec = record(layout::kFriendOwn, a.chara);
@@ -331,6 +350,7 @@ void send_whole(int node) {
 void tick(::Ctx*) {
     State& s = st();
     if (member_here()) {
+        for (Ask& a : s.asks) derive_mask(a);
         while (!s.asks.empty()) {
             const Ask& a = s.asks.front();
             if (!link::to_authority(wire::Type::FriendAsk, wire::Writer(link::self())

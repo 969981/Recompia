@@ -19,10 +19,14 @@
 // session opens one too (its join trip files nothing here) that its first entry closes. Inside it the channel keeps every held
 // route's message (pkp_coop_link.cpp) and the held ticks (the parts that share state, pkp_coop.cpp game_frame) do not run. At the
 // entry the window closes, the kept messages run in arrival order, and a member sends EntryPull. The authority asks every part for
-// its whole state (link::full_send; inside its own window it does so at its own entry) and answers EntryDone once all of it has gone
-// out (link::whole_due() empty, one tick more), or with a warning after kAnswerMax seconds outside its window; a re-pull of the
+// its whole state (parts::full_send; inside its own window it does so at its own entry) and answers EntryDone once all of it has gone
+// out (parts::whole_due() empty, one tick more), or with a warning after kAnswerMax seconds outside its window; a re-pull of the
 // same epoch meanwhile asks nothing again. So EntryDone is sent after the whole state. A member without an answer pulls again after
-// kPullAgain seconds.
+// kPullAgain seconds. The pull is never asked for good (census A-170: a lost EntryDone kept synced() false, so the digest, the fields
+// and the other parts that wait for it stayed muted all session): it is a claim (pkp_coop_lease.h, `entry.pull`) looked at every
+// kPullAgain and given up after kPullLooks looks, past the authority's longest legitimate answer (its own window, kWindowMax, then
+// kAnswerMax). Given up, the member takes synced() with what it has (refuse "entry.pull_unanswered"); the next digest repairs what is
+// stale. kPullWarn asks without an answer are a warning first. An EntryDone after the give-up is ignored as any late one is.
 // A window never stays open for good: it closes with a warning after kWindowMax seconds, and a join window once the area has been
 // settled for kJoinSettled seconds (the channel joined after the entry). Every close runs the same tail; only reset() and leaving
 // the session drop what was kept. A member that leaves takes its pending answer with it.
@@ -31,10 +35,13 @@
 // group record later) can move a quest into or out of state 3 after that arm. So the quest states are marked when this hook starts
 // and compared after the tail; on the authority a change re-arms (0x11a2c0 again, idempotent) and cancels what left state 3
 // (0x11c3a0), before the hook returns, so before 0xb4240's own 0xb4b60, the first contents notice 0x1353a0 and tick 0xb50a0.
-// Nothing the entry applies today writes a quest state inside the hook (held story messages only raise the catch-up's targets; the
-// pump steps them later through the game's own step, which arms itself), so the re-arm runs once the group record (slice 3) writes
-// the quest states at the entry.
+// Nothing the entry applies today writes a quest state inside the hook (held story messages only raise the targets; the authority's
+// pump steps them later through the game's own step, which arms itself, and a member's steps run outside the hook and arm nothing),
+// so the re-arm runs only if a later writer takes quest states at the entry.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_parts.h"
+#include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -54,6 +61,8 @@ namespace {
 constexpr double kWindowMax = 120.0;   // a window open this long closes: one aborted trip must not mute the session for good
 constexpr double kJoinSettled = 2.0;   // a join window closes once the area has been settled this long (the entry came first)
 constexpr double kPullAgain = 10.0;    // a member's pull with no EntryDone this long is sent again (same epoch)
+constexpr uint8_t kPullLooks = 15;     // ... and given up after this many looks (150 s: above kWindowMax + kAnswerMax)
+constexpr uint32_t kPullWarn = 6;      // asks without an answer before the warning line
 constexpr double kAnswerMax = 20.0;    // the authority answers after this long outside its window even with parts still due (the
                                        // slowest: shop rows wait for a settled area, then a pass of about a second)
 constexpr double kTickMax = 0.25;      // the answers' clock takes at most this from one tick (a load hitch is not waiting)
@@ -85,6 +94,7 @@ struct State {
     bool pull_wanted = false;     // member: the pull of `pulled` is not answered yet
     double pull_first_at = 0;     // member: when that pull was first sent (0: not sent yet)
     double pull_sent_at = 0;      // member: when it was last sent
+    uint32_t pull_asks = 0;       // member: how often that pull was sent
     std::vector<Deferred> deferred;   // authority: the pulls to answer at its own entry, one per node
     std::vector<Answer> answering;    // authority: the pulls whose whole state is going out, one per node
     double tick_at = 0;               // the last tick (the answers' clock)
@@ -93,6 +103,19 @@ State& st() {
     static State s;
     return s;
 }
+
+constexpr refuse::Reason kPullUnanswered{"entry.pull_unanswered", journal::Area::Sync, 0.0};
+
+// The pull's claim given up: this member takes the group's state as synced with what it has.
+void pull_given_up(uint64_t key, int, const char* why) {
+    State& s = st();
+    if (!s.pull_wanted || s.pulled != static_cast<uint32_t>(key)) return;
+    s.done = s.pulled;
+    s.pull_wanted = false;
+    refuse::say(kPullUnanswered, -1, "epoch %u: no EntryDone after %u asks (%s): synced with what this member has", s.pulled,
+                s.pull_asks, why);
+}
+constexpr lease::Kind kPull{lease::KindId::EntryPull, "entry.pull", kPullAgain, false, nullptr, &pull_given_up, kPullLooks, true};
 
 uint64_t game_state() {
     const uint64_t gm = guest::rd<uint64_t>(base() + layout::kGameState);
@@ -115,10 +138,10 @@ bool answer(int node, uint32_t epoch) {
     for (Answer& a : s.answering)
         if (a.node == node) {
             if (a.epoch == epoch) return false;
-            a = Answer{node, epoch, link::full_send(node), 0, false};
+            a = Answer{node, epoch, parts::full_send(node), 0, false};
             return true;
         }
-    s.answering.push_back(Answer{node, epoch, link::full_send(node), 0, false});
+    s.answering.push_back(Answer{node, epoch, parts::full_send(node), 0, false});
     return true;
 }
 
@@ -143,7 +166,7 @@ void finish_answers(double dt) {
     State& s = st();
     if (s.answering.empty()) return;
     if (s.open) return;   // the held parts do not run: the clock stops
-    const std::string due = link::whole_due();
+    const std::string due = parts::whole_due();
     for (size_t i = 0; i < s.answering.size();) {
         Answer& a = s.answering[i];
         a.waited += dt;
@@ -178,9 +201,11 @@ void send_pull() {
     if (s.pull_first_at == 0) s.pull_first_at = now;
     const bool again = s.pull_sent_at != 0;
     s.pull_sent_at = now;
+    ++s.pull_asks;
     journal::Rec rec(journal::Area::Sync, "entry pull");
     rec.in("epoch=%u stage=%u", s.pulled, stage).out("sent");
-    if (again) rec.note("no EntryDone after %.0f s: asked again", kPullAgain);
+    if (again) rec.note("no EntryDone after %.0f s: asked again (ask %u)", kPullAgain, s.pull_asks);
+    if (s.pull_asks == kPullWarn) rec.note("%u asks unanswered: given up after %u s", kPullWarn, unsigned(kPullAgain * kPullLooks)).warn();
 }
 
 // Every close of the window, in two halves so the close's own line comes before anything the kept messages log. First: the window
@@ -202,6 +227,9 @@ void after_close(::Ctx* c) {
         s.pull_wanted = true;
         s.pull_first_at = 0;
         s.pull_sent_at = 0;
+        s.pull_asks = 0;
+        for (const lease::Entry& e : lease::list(kPull)) lease::end(lease::find(kPull, e.key), "a newer area entry");
+        lease::take(kPull, s.pulled, link::self());
         send_pull();
     } else if (link::is_authority()) {
         std::vector<Deferred> due = std::move(s.deferred);
@@ -374,6 +402,7 @@ void on_done_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     if (!current) return;
     s.done = epoch;
     s.pull_wanted = false;
+    if (const lease::Id id = lease::find(kPull, epoch)) lease::end(id, "EntryDone");
 }
 
 void reset() { st() = State{}; }

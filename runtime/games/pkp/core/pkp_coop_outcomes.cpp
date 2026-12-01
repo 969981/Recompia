@@ -42,26 +42,29 @@
 //   - the authority's own run applies #6 and #11 the first time for the group (the ledger bit is clear) and sets the bit; a later
 //     run (any player) skips them. Its idempotent pieces run every time, as the game does;
 //   - a member's report on the authority, at receipt: the request is closed here (requests::close: the record 5, the creature's
-//     component let go, its bubble off), which every member then closes too. The bit clear: the intent waits, and the authority
-//     replays the world part in its own world once, in the member's stage at a safe moment (pkp_coop_intents.cpp), once the creature
-//     is bound and loaded here (until then it waits, for the session: the request is closed already, so nothing else could make
-//     the world part later; a request with no row here has none to make: done), in the step's order: #9,
-//     #10, #11, #12, #13 (not #6: the member's run counted it), then sets the bit;
+//     component let go, its bubble off, written at requests' next safe moment), which every member then closes too. The bit clear:
+//     the intent waits for that close (the record 5 here), then at a safe moment (pkp_coop_intents.cpp) the authority replays the
+//     world part in its own world once, when the creature is bound and loaded here; when it is not, the intent is retired all the
+//     same (the member's queue does not wait on a creature for the session) and the world part waits in requests::await_creature
+//     (per id, memory only, for the session: the request is closed already, so nothing else could make the world part later),
+//     which calls world_part() once the creature is loaded. A request with no row here has none to make: done. In the step's
+//     order: #9, #10, #11, #12, #13 (not #6: the member's run counted it), then sets the bit;
 //     for #10 the component's id is cleared for that one call and put back, or 0x117320 sees this creature's open request and
 //     clears nothing. Not replayed: #7 (the gift: personal), #8 (above), the play report, the UI trigger and the follow-up offer;
 //   - a report of an id whose bit is set adds nothing (done), one whose replay already waits takes its place; a non-story id whose
 //     record is 5 on the authority when no replay waits (its own hand-in, maybe from before this ledger) only sets the bit. Once a
-//     replay waits, the record's 5 is the close's own, so it proves nothing then (nor a story id's 5 ever: a member closes story ids
-//     with a raw 5);
-//   - the authority's own run while a replay waits does the world part itself: the waiting intent is retired as done (its #6 then
-//     counts once more than the member's: each hand-in counts);
-//   - a waiting replay lives in the intent queue (our memory) for the session, not in the save;
+//     replay waits (in the intent queue or in requests::await_creature), the record's 5 is the close's own, so it proves nothing
+//     then (nor a story id's 5 ever: a member closes story ids with a raw 5);
+//   - the authority's own run while a replay waits does the world part itself: the waiting intent is retired as done and the
+//     waiting world part finds the bit set (its #6 then counts once more than the member's: each hand-in counts);
+//   - a waiting replay lives in our memory for the session, not in the save;
 //   - ids the game binds to one player (requests::own_request) are not touched: the game's own step runs as it does.
 // The ledger lives in the authority's save, so a later session does not apply the world part again: the unused elements of the
 // record array (256 of 4 bytes, ids 1..200 used; every reader checks id - 1 <= 0xc7, and the file is the flat CMNDAT image,
 // elements 201..255 seen at their default 01 01 00 00 in a real save): element 201 holds kLedgerMagic, 202..208 hold one bit per
 // id (bit (id - 1) & 7 of byte (id - 1) / 8; 209..212 are pkp_coop_purchases.cpp's). Members never write it.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -133,7 +136,9 @@ uint64_t records() {
     return r && guest::ok(r + layout::kSaveUniqueRequests, kRecordCount * 4) ? r + layout::kSaveUniqueRequests : 0;
 }
 
-bool member_in_world() { return role() == CoopRole::Visit && (session_bits() & layout::kSessionVisitor); }
+// A member in the group's world, joined or still joining (link::visiting): the same test intents::add makes, so an outcome made
+// before the channel is up is queued there, never dropped between the two (B-R06, B-S01).
+bool member_in_world() { return link::visiting(); }
 
 // A bit set in the save's record array: its mark at element `mark` (magic), its bits from element mark + 1.
 bool save_bit(uint32_t mark, uint32_t magic, uint32_t id) {
@@ -173,7 +178,7 @@ Decision decide(uint32_t id) {
                 "its friendship is the authority's, reported", id);
         return {false, true};
     }
-    if (role() != CoopRole::Host) return {};
+    if (!link::acting_authority()) return {};
     if (done(id)) {
         NXLOG_I(kTag, "Co-op outcomes: request %u finished here; the group's town goal and friendship were applied before, skipped", id);
         return {true, true};
@@ -276,11 +281,12 @@ bool valid_intent(const intents::Intent& it) { return it.a >= 1 && it.a <= kIdMa
 intents::Result receive_intent(const intents::Intent& it, bool waiting) {
     using intents::Verdict;
     const uint32_t id = it.a;
-    if (role() != CoopRole::Host || requests::own_request(id)) return {Verdict::Refused, 0, "not a shared request of this host"};
+    if (!link::acting_authority() || requests::own_request(id)) return {Verdict::Refused, 0, "not a shared request of this host"};
     const uint64_t recs = records();
     if (!recs) return {Verdict::Wait, 0, ""};   // the save is not there: the apply looks again
     requests::close(id, it.origin);   // the group's hand-in: closed for every member
     if (done(id)) return {Verdict::Done, 0, "the group's world part was applied before"};
+    waiting = waiting || requests::world_waits(id);   // a world part waits: the record's 5 is the close's own
     if (!waiting && !requests::story_request(id) && guest::rd<uint8_t>(recs + id * 4) == kDone) {
         set_done(id);
         return {Verdict::Done, 0, "this player finished it before, nothing to apply"};
@@ -290,14 +296,29 @@ intents::Result receive_intent(const intents::Intent& it, bool waiting) {
 
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool) {
     using intents::Verdict;
-    if (!records()) return {Verdict::Wait, 0, "the save is not there this frame"};
+    const uint64_t recs = records();
+    if (!recs) return {Verdict::Wait, 0, "the save is not there this frame"};
     if (done(it.a) || requests::own_request(it.a)) return {Verdict::Done, 0, "applied meanwhile, or no longer shared"};
+    if (guest::rd<uint8_t>(recs + it.a * 4) != kDone)
+        return {Verdict::Wait, 0, "its close waits for the authority's safe moment (the record here is not 5 yet)"};
     switch (replay(c, it.a, static_cast<uint8_t>(it.origin))) {
-    case Replay::NotLoaded: return {Verdict::Wait, 0, "its creature is not bound and loaded here (yet)"};
+    case Replay::NotLoaded:
+        requests::await_creature(it.a, static_cast<uint8_t>(it.origin));
+        return {Verdict::Done, 0, "closed here; its creature is not loaded here, so its world part waits for it on the authority"};
     case Replay::NoRow: return {Verdict::Done, 0, "the request has no row here: the step has no world part to make"};
     case Replay::Ran: break;
     }
-    return {Verdict::Applied, 0, "its world part ran here"};
+    return {Verdict::Applied, 0, "closed here and its world part ran here"};
+}
+
+const char* world_part(::Ctx* c, uint32_t id, uint8_t origin) {
+    if (done(id) || requests::own_request(id)) return "applied meanwhile (the group's ledger has it): nothing to run";
+    switch (replay(c, id, origin)) {
+    case Replay::NotLoaded: return nullptr;   // still waits
+    case Replay::NoRow: return "the request has no row here: no world part to make";
+    case Replay::Ran: break;
+    }
+    return "its world part ran here";
 }
 
 void reset() { st() = State{}; }

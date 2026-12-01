@@ -133,6 +133,17 @@ PKP_ROLE_KEEP(0x1f0f84, 0x1f0f40, 0x49832c, "talk callback 75 changes the blocks
 // of the swap. w0 is read by the `eor` alone. The swap's give (slot 27) and receive (slot 28) are the member's own bag; the give's
 // friendship reaches the authority by its talk-end apply (0x21c46c, pkp_coop_friendship.cpp). Its parent term: TalkSwapParent.
 PKP_ROLE_ROW(0x4a1b70, IsHost, 0x52000008u, "talk", "a creature takes a teammate's Star Piece and gives its item, as for the host")
+// The talk handler 0x4c024c, online and outside Cloud Island (census C-68): `orr w8, w25, w0` after `bl IsHost` at 0x4c06d4; w8 bit 0
+// clear takes the visitor path 0x4c07e4 (the stub talk kinds 10 / 11), set the host's 0x4c06e0. The talk lock keeps it to one player.
+PKP_ROLE_ROW(0x4c06d8, IsHost, 0x2a000328u, "talk", "a teammate gets the character's own talk (quest talks too), not the visitor's stub")
+// ---- event setup (census C-63..C-68 stage V2; RE: modding-docs coop-v2/robustness/RE-A4-A5.md A4) ----
+// The runner's setup 0x476100, online: both IsHost calls of its host branch. With only the first, the second sends every actor to the
+// take with no owner test (0x4774cc): a member would take characters another player holds. On a member the branch asks nothing
+// (no RequestCharacterOwnership, no +0x1b10 wait); its owner test reads the member's mirror of the host's bytes, and the ready test
+// 0x4774e8 is answered from our claims (pkp_coop_charown.cpp). The setter 0x2af34c and the talk-end walk 0x481350 keep the game's
+// answer: a member never broadcasts, and its talk-end entries keep going to the host.
+PKP_ROLE_ROW(0x47720c, IsHost, 0x360004a0u, "event setup", "a teammate's event takes the host's branch: no ownership ask, no wait for it")
+PKP_ROLE_ROW(0x477264, IsHost, 0x36001340u, "event setup", "the same branch tests each character's owner instead of taking it whoever holds it")
 // ---- the campaign creatures' talk test ----
 // 0x29d910 (may this creature be talked to; 2 = no), for a creature the area test 0x284660 ties to an event campaign, online and with
 // GM+0x11 bit 0 clear: `bl IsHost` at 0x29dcc4, then `tbz w0, #0` sends a non-host to the short test (refused while the creature's
