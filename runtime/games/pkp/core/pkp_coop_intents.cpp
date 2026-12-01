@@ -7,6 +7,7 @@
 // The owners keep their hooks and their apply code: pkp_coop_feed.cpp (the contents notices and the feed), pkp_coop_newcomer.cpp,
 // pkp_coop_quests.cpp (the flag ask), pkp_coop_outcomes.cpp. A hook on a member calls add(); this part sends, acknowledges, waits
 // and retires; the owner's apply_intent() makes it happen on the authority and says what it made of it (intents::Verdict).
+// The apply runs in the origin's actor scope (pkp_coop_actor.h, Row::why): every record the game queues inside it is that member's.
 //
 // A member: each intent gets the next sequence and is sent in order (a creature's intent once this player's talk has ended, or
 // kSendWait after it was made: the creature's ownership is back by then). It is sent again every kResend until the authority's
@@ -61,6 +62,7 @@
 // a refusal each ("intents.join_ended"), and a queue of the other side's kind (a member's out on the authority, the authority's
 // held on a member) ends with one each ("intents.role_flip", B-R07).
 #include "core/pkp_contents_lists.h"
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
@@ -114,20 +116,26 @@ struct Row {
     Moment moment;
     bool notice;       // a contents notice: retired by rules 1 and 2
     bool after_talk;   // a member sends it once its talk has ended
+    actor::Why why;    // its apply runs in the origin's actor scope (pkp_coop_actor.h): what the game queues there is that member's
     bool (*valid)(const Intent&);
     Result (*apply)(::Ctx*, const Intent&, bool again);
     Result (*receive)(const Intent&, bool waiting);   // the authority, at receipt (nullptr: none)
 };
 constexpr Row kRows[] = {
-    {Kind::Talked, "talked to", true, Moment::Scheduler, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Ended, "event ended", true, Moment::Scheduler, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Used, "object used", true, Moment::Scheduler, true, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Fed, "fed", true, Moment::Scheduler, false, true, &feed::valid_intent, &feed::apply_intent, nullptr},
-    {Kind::Newcomer, "first talk", true, Moment::Walk, false, true, &newcomer::valid_intent, &newcomer::apply_intent, nullptr},
-    {Kind::QuestAsk, "quest ask", false, Moment::Any, false, false, &quests::valid_intent, &quests::apply_intent, nullptr},
+    {Kind::Talked, "talked to", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
+     nullptr},
+    {Kind::Ended, "event ended", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
+     nullptr},
+    {Kind::Used, "object used", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
+     nullptr},
+    {Kind::Fed, "fed", true, Moment::Scheduler, false, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
+    {Kind::Newcomer, "first talk", true, Moment::Walk, false, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
+     nullptr},
+    {Kind::QuestAsk, "quest ask", false, Moment::Any, false, false, actor::Why::QuestAsk, &quests::valid_intent, &quests::apply_intent,
+     nullptr},
     // Not by area: the close it waits for runs wherever the authority is, and its creature's world part waits in requests.
-    {Kind::Outcome, "request outcome", false, Moment::Walk, false, false, &outcomes::valid_intent, &outcomes::apply_intent,
-     &outcomes::receive_intent},
+    {Kind::Outcome, "request outcome", false, Moment::Walk, false, false, actor::Why::Outcome, &outcomes::valid_intent,
+     &outcomes::apply_intent, &outcomes::receive_intent},
 };
 
 const Row* row_of(Kind kind) {
@@ -446,6 +454,12 @@ void second_looks(double now) {
     }
 }
 
+// The owner's apply, in the origin's actor scope: every record the game queues inside it runs for that member (pkp_coop_actor.h).
+Result apply(::Ctx* c, const Row& row, const Held& h) {
+    const actor::Scope as(actor::Cause{h.it.origin, row.why, h.it.a, h.it.seq});
+    return row.apply(c, h.it, h.posts > 0);
+}
+
 // The intent can be tried now (its area, its post state, its retry time); why not, for the log.
 const char* not_ready(const Held& h, const Row& row, uint8_t here, double now) {
     if (row.area && h.it.stage != here) return "its area: another stage here";
@@ -470,7 +484,7 @@ void authority_tick(::Ctx* c, bool in_game) {
             if (const char* why = not_ready(h, *row, here, now)) {
                 if (*why) waits(h, why);
             } else {
-                settle(c, i, *row, row->apply(c, h.it, h.posts > 0), now);
+                settle(c, i, *row, apply(c, *row, h), now);
             }
         }
         if (s.held.size() == before) ++i;
@@ -501,7 +515,7 @@ void authority_tick(::Ctx* c, bool in_game) {
             waits(h, why);
             continue;
         }
-        settle(c, i, *row, row->apply(c, h.it, h.posts > 0), now);
+        settle(c, i, *row, apply(c, *row, h), now);
         return;
     }
 }

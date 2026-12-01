@@ -50,8 +50,9 @@
 //     keeps the bubble or can hand the request in again. The reward is the completer's own run, shared: the items its report talk
 //     gives (catch-up's Items) and the world part (pkp_coop_outcomes.cpp). A 5 from another member alone does not close it on a
 //     member (it may be that member's own history; the authority's word follows a real hand-in). The host's close is sent at once.
-//     The host remembers each close it writes for a member's hand-in (closed_for): the content records the 5 lets run (a polled
-//     record reading the request, the reward's follow-up scene) run for that member (pkp_coop_behalf.cpp). The hand-in's world part
+//     The host credits each close it writes for a member's hand-in to that member (actor::credit, request): the content records
+//     the 5 lets run (a polled record reading the request, the reward's follow-up scene) run for that member, and the world part
+//     runs inside that member's actor scope (pkp_coop_actor.h). The hand-in's world part
 //     (pkp_coop_outcomes.cpp) that waits for its creature waits here (await_creature), per id, and runs at this tick's safe moment
 //     once the creature is bound and loaded here; it lives in memory for the session;
 //   - an event id (derived, see derive()) is taken on only from another member's 4 or 5, and then with its event bit (+3 bit 0) set, so the
@@ -94,6 +95,7 @@
 // applies through 0x137e20 (0x54a2a4 in the ChangeBlock apply 0x549d8c); whether that apply passes the old cell's sludge to the
 // writer is not settled, so a member logs each cleaning its gate skipped (throttled) to show it against the host's count. A save
 // that cleaned everything while nothing counted is repaired by pkp_coop_mud.cpp.
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
@@ -180,12 +182,6 @@ struct Pending {
     bool logged = false;  // its wait for the creature was logged
 };
 
-// The authority: a close written here for a member's hand-in (the records it makes run are that member's: behalf).
-struct Closed {
-    uint8_t origin = 0;
-    double at = 0;   // 0: none this session
-};
-
 // The authority: a member's finished request whose world part (pkp_coop_outcomes.cpp) waits for its creature to be bound and
 // loaded here; the intent was retired at the close.
 struct World {
@@ -210,7 +206,6 @@ struct State {
     bool have_chara = false;            // the character table was read (game data: once)
     double clean_line_at = -1e9;        // a member: the last skipped-cleaning line
     unsigned clean_unlogged = 0;        // a member: cleanings skipped since that line
-    Closed closed[kIdMax + 1] = {};     // the authority, per id: its last close for a member's hand-in
     World world[kIdMax + 1] = {};       // the authority, per id: the group's world part waits for the creature
     unsigned worlds = 0;                // ids whose world part waits
 };
@@ -542,7 +537,7 @@ void apply(::Ctx* c, uint64_t recs) {
             guest::wr<uint8_t>(recs + id * 4, to);
             queue(c, mu, slot);
             if (to == kDone && p.close && role() == CoopRole::Host && p.origin != link::self()) {
-                s.closed[id] = Closed{p.origin, qpc::seconds()};
+                actor::credit(actor::Domain::Request, id, actor::Cause{p.origin, actor::Why::Outcome, id, 0});
                 NXLOG_I(kTag, "Co-op requests: request %u closed here for node %u's hand-in; the content records that read it now "
                         "run for that member", id, p.origin);
             }
@@ -568,7 +563,11 @@ void run_worlds(::Ctx* c) {
     for (uint32_t id = 1; id <= kIdMax && s.worlds; ++id) {
         World& w = s.world[id];
         if (!w.waits || !component(c, mu + id * kSlotSize)) continue;
-        const char* how = outcomes::world_part(c, id, w.origin);
+        const char* how = nullptr;
+        {
+            const actor::Scope as(actor::Cause{w.origin, actor::Why::Outcome, id, 0});   // what its pieces queue is that member's
+            how = outcomes::world_part(c, id, w.origin);
+        }
         if (!how) continue;   // not loaded after all: still waits
         NXLOG_I(kTag, "Co-op requests: request %u's creature is loaded here %.0f s after node %u's hand-in: %s", id,
                 qpc::seconds() - w.since, w.origin, how);
@@ -692,7 +691,6 @@ void on_session_change() {
     std::memset(s.seen, 0, sizeof s.seen);
     std::fill(std::begin(s.pending), std::end(s.pending), Pending{});
     drop_worlds("the session changed");
-    std::fill(std::begin(s.closed), std::end(s.closed), Closed{});
     s.have_seen = false;
     s.baseline_sent = false;
     s.send_all = true;
@@ -716,15 +714,6 @@ uint8_t request_state(uint32_t id) {
 uint64_t request_row(::Ctx* c, uint32_t id) { return row_record(c, id); }
 bool story_request(uint32_t id) { return is_story(id); }
 bool own_request(uint32_t id) { return is_own(id); }
-
-bool closed_for(uint32_t id, uint8_t* origin, double* at) {
-    if (id < 1 || id > kIdMax) return false;
-    const Closed& k = st().closed[id];
-    if (k.at == 0) return false;
-    *origin = k.origin;
-    *at = k.at;
-    return true;
-}
 
 void await_creature(uint32_t id, uint8_t origin) {
     State& s = st();

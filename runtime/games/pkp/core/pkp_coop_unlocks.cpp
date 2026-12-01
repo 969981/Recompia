@@ -50,6 +50,7 @@
 // bit); its next press enters all the same (0x7b0c50 -> 0x7b0d80).
 // Each process reads its lists each frame and sends what grew, and every list every kAllEvery seconds and when it joins and at a member's
 // pull, through the authority.
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_strings.h"
@@ -218,6 +219,16 @@ void batch_line() {
 }
 
 // Sets one entry through the game's own setter (loud: with the game's event). false: it was set meanwhile, or no player.
+// The authority, a member's entry set here: a move (leaves 0x898 / 0x8ac read R + 0x6d82f0 + n * 8) or a learned item (leaf
+// 0x7e9 reads the item history R + 0x6d6179 + item) is credited to that member, so the polled records that wait on it run for it
+// (RE-Q1-Q25 Q1; the reward's follow-up of a move a member learned, as content 688 record 1 tests skill 10).
+void credit_set(const List& l, uint32_t id, uint8_t origin) {
+    if (!link::is_authority()) return;
+    const actor::Cause who{origin, actor::Why::Shared, id, 0};
+    if (l.set == Set::Move) actor::credit(actor::Domain::Skill, id, who);
+    else if (l.set == Set::ItemBit) actor::credit(actor::Domain::Item, l.field - layout::kSaveItemHistory + id, who);
+}
+
 bool set_entry(::Ctx* c, uint64_t root, const List& l, uint32_t id, bool loud) {
     if (has(root, l, id)) return false;   // the game's own path set it meanwhile (the move learn has no test of its own)
     switch (l.set) {
@@ -289,6 +300,7 @@ void apply(::Ctx* c, uint64_t root) {
             NXLOG_I(kTag, "Co-op unlocks: %s %u from node %u set here%s%s", l.one, id, ls.origin[id], loud_id ? " (the game's event)" : "",
                     set_now ? "" : ", the game did not set it");
             if (!set_now || own) continue;
+            credit_set(l, id, ls.origin[id]);
             if (loud_id) {
 
                 loud_done = true;

@@ -91,7 +91,7 @@ struct CoopLaunch {
 // 26: the talk lock's holders are claims (pkp_coop_lease.h) the holder beats (ClaimBeat; wire version 16): the authority frees a
 // character whose holder went silent in 6 s; a build without it would not beat and lose every talk lock it holds 6 s after the grant.
 // 27: a polled record that reads a request the authority closed for a member's hand-in runs for that member, so its scene plays
-// on that member (pkp_coop_behalf.cpp; the reward's follow-up, such as the scene that teaches an ability), a request outcome is
+// on that member (pkp_coop_actor_ledger.cpp since; the reward's follow-up, such as the scene that teaches an ability), a request outcome is
 // retired once its close ran (its world part waits for the creature on the authority), request 137 is a story request, and the
 // IntentAck carries its reason (wire version 17); a build without it would play such a scene on the host's screen.
 // 28: an area change is the group's own vote over the co-op channel (pkp_coop_vote.cpp; wire version 18), not the game's area poll; a

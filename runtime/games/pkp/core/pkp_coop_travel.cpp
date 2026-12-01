@@ -57,6 +57,7 @@
 #include <mutex>
 #include <string>
 
+#include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_refuse.h"
@@ -824,16 +825,19 @@ void on_gate_refused(::Ctx* c, uint32_t scene, uint16_t event) {
         return;
     }
     const bool alone = link::member_count() == 0;
-    behalf::Run run;
-    const bool known = behalf::running(&run);
+    actor::Record run;
+    const bool known = actor::running(&run);
+    actor::Cause cause;   // for the line only: the press window above decides which press it was (census C-87)
+    const bool caused = actor::now(&cause);
     const uint64_t r = guest::rd<uint64_t>(base() + layout::kSaveRoot);
     const bool readable = guest::ok(r + layout::kSaveTrainerLevel, 1) && guest::ok(r + layout::kSaveStoryFlags, 4);
     journal::Rec rec(journal::Area::Travel, "gate refused by a content");
-    rec.in("trigger=0x%llx stage=%u index=%u from=%u scene=%u event=%u content entry=%d record=%d trainer=%u flags=0x%06x",
+    rec.in("trigger=0x%llx stage=%u index=%u from=%u scene=%u event=%u content entry=%d record=%d trainer=%u flags=0x%06x for %s",
            static_cast<unsigned long long>(gate.trigger), gate.stage, gate.index, gate.from, scene, event,
            known ? static_cast<int>(run.entry) : -1, known ? static_cast<int>(run.id) : -1,
            readable ? guest::rd<uint8_t>(r + layout::kSaveTrainerLevel) : 0u,
-           readable ? guest::rd<uint32_t>(r + layout::kSaveStoryFlags) & 0xffffffu : 0u);
+           readable ? guest::rd<uint32_t>(r + layout::kSaveStoryFlags) & 0xffffffu : 0u,
+           caused ? actor::name(cause).c_str() : "no actor (the authority's own, or a member's own process)");
     if (alone) {
         rec.out("scene plays; alone in the session, the game's refusal stands");
         return;

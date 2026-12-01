@@ -70,8 +70,8 @@
 //   pkp_coop_friendship.cpp a member's friendship gains with a creature made on the authority (the group's), its records shown to all
 //   pkp_coop_challenges.cpp what a member does counts toward the group's challenges (its shop buys)
 //   pkp_coop_feed.cpp     what a member's player did to a creature (talked to it), posted to the authority's contents scheduler
-//   pkp_coop_behalf.cpp   a record the authority runs for a member's notice: without its warps and push on the host's player
-//                         (its scenes are routed to the member)
+//   pkp_coop_actor.cpp    who caused what the authority runs (pkp_coop_actor.h): the scopes, each queued record's cause, the
+//                         warps and push of a member's record left out on the host's player; pkp_coop_actor_ledger.cpp the credits
 //   pkp_coop_newcomer.cpp a member's first talk with a new creature (it moves in) made on the authority, as the host's own talk
 //   pkp_coop_doors.cpp    the session's doors in the menus: the PC's Link Play screen makes no session call, the pause menu never
 //                         sends a teammate home or rejects one; Save and Quit stays
@@ -330,7 +330,7 @@ void reset();
 
 namespace memberhold {
 // The hook sites (pkp_coop.cpp), on a member in the host's world (the game's session bits): entry 0x133020 the content matcher
-// (x0 = 1: nothing matched), entry 0x1350c0 the run queue insert (x0 = 1, nothing queued; after the feed and behalf parts), entry
+// (x0 = 1: nothing matched), entry 0x1350c0 the run queue insert (x0 = 1, nothing queued; after the feed and actor parts), entry
 // 0x11a2c0 the stage start's contents arm, entry 0x11b600 the quest pump, entry 0x119f60 the flagged quests' walk of list C; each
 // returns 1 there (the function does not run), 0 everywhere else. The arm and the stage start's walk run on the GmSetupSub thread.
 int on_match(::Ctx* c);
@@ -390,8 +390,6 @@ bool story_request(uint32_t id);   // also a story step: one completion closes i
 bool own_request(uint32_t id);     // bound to one player: never shared
 // The authority: node origin handed request id in; it is closed here at the next safe moment, and the close is shared.
 void close(uint32_t id, uint8_t origin);
-// The authority: the last close written here for a member's hand-in of id this session (false: none): that member and when.
-bool closed_for(uint32_t id, uint8_t* origin, double* at);
 // The authority: the world part of node origin's finished request id waits for its creature; outcomes::world_part runs it at this
 // module's safe moment once the creature is bound and loaded here (memory only, for the session). world_waits: one waits for id.
 void await_creature(uint32_t id, uint8_t origin);
@@ -1158,48 +1156,21 @@ bool valid_intent(const intents::Intent& it);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void reset();
 }  // namespace feed
-// ---- the authority's run of a record for a member's notice (pkp_coop_behalf.cpp) ----
-namespace behalf {
-// The feed, around its post of a member's notice: the records the notifier queues between the two were queued by that member's
-// notice, and are run for that member.
-void begin(uint8_t origin);
-void end();
-// The record whose actions run now: its content entry index, its content id (0: not readable) and record id, and the member it runs
-// for (-1: none): the one whose relayed notice queued it, or (outcome) the one whose finished request the poller's record reads.
-struct Run {
-    uint32_t entry = 0, id = 0;
-    uint16_t content = 0;
-    int origin = -1;
-    bool outcome = false;
-};
-bool running(Run* out);
-// The hook sites (pkp_coop.cpp), each returns 0 but the last. Entry 0x1350c0: a record queued by the notifier between begin and
-// end is remembered; on the authority, so is one a poller queues whose condition reads a request this authority closed for a
-// member's hand-in lately (requests::closed_for). Entry 0x131200: the record whose actions run from now. Entries 0x12af00,
-// 0x12b108, 0x12dbb8, the actions on
-// the acting player (the two warps, the push): on the authority, while a remembered record runs, the action does not run (returns
-// 1). Its play scene goes by the scene routing (pkp_coop_scenes_route.cpp).
-int on_record_queued(::Ctx* c);
-int on_record_run(::Ctx* c);
-int on_actor_action(::Ctx* c);
-void tick();    // once a frame: a remembered record that is no longer queued is forgotten
-void reset();
-}  // namespace behalf
 // ---- a content scene on the member who caused it (pkp_coop_scenes_route.cpp) ----
 namespace sceneroute {
 // How a routed scene ended on its member (wire SceneRouteEnd's result).
 enum class End : uint8_t { Plays = 1, PlayedBefore = 2, OtherStage = 3, NotPlayed = 4 };
-// The hook site (pkp_coop.cpp): entry 0x12b544, after behalf's look and before the contents scenes'. On the authority, a record a
-// member's relayed notice queued (behalf::running) asks for an unplayed scene: an allowed scene goes to that member and the command
-// does not run here (returns 1); any other stays here, and the member is told (returns 0: the contents scenes' retry looks on).
+// The hook site (pkp_coop.cpp): entry 0x12b544, before the contents scenes'. On the authority, a record that runs for a member
+// (actor::member_now) asks for an unplayed scene: an allowed scene goes to that member and the command does not run here (returns
+// 1); any other stays here, and the member is told (returns 0: the contents scenes' retry looks on).
 int on_play_scene(::Ctx* c);
 // The messages (pkp_coop_link.cpp).
 void on_route_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);       // a member: play the scene here
 void on_end_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);         // the authority: how it ended there
 void on_elsewhere_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);   // a member: it plays on the authority
-// Another member joined or left (pkp_coop_link.cpp on_member): a leaver's routed scenes come back to the authority's own retry.
-void on_member_change(::Ctx* c, int node, bool joined);
-// A member: its routed scenes are watched until they play or are given up, and the end is sent (once a frame).
+// The authority: given-up routes come back to its own retry (a leaver's too: the lease gives its claims up), owed scenes are
+// asked once it is in their stage. A member: its routed scenes are watched until they play or are given up, the end is sent, and
+// each is beaten while it waits (once a frame).
 void tick(::Ctx* c);
 void reset();
 }  // namespace sceneroute
