@@ -296,26 +296,74 @@ void let_go(int node, uint32_t key, Cause cause, const char* why) {
     s.holds.erase(it);
 }
 
-void own_talk(::Ctx* c, uint32_t key) {
-    if (!c || !link::is_authority()) return;
+namespace {
+
+// The authority's own event setup, refused by the game (w28 clear): the characters whose byte names a member with no live claim on
+// them are taken for this event now, and the setup made ready, when that was the only reason (see the header).
+void setup_stale(::Ctx* c) {
+    if (c->x[28] & 1) return;   // ready: nothing held it
+    const uint8_t own = own_index();
+    const uint64_t runner = c->x[19];
+    if (own == kFree || !guest::ok(runner + kRunActorCount, 8) || !guest::ok(runner + kRunSlot, 1)) return;
+    const uint64_t list = guest::rd<uint64_t>(runner + kRunActors), count = guest::rd<uint64_t>(runner + kRunActorCount);
+    if (!count || count > kMaxRunActors || !guest::ok(list, count * 2)) return;
+    const uint16_t event = guest::rd<uint16_t>(runner + kRunEvent);
+    struct Stale {
+        uint64_t actor;
+        uint32_t key;
+        uint16_t id;
+        uint8_t by;
+        int node;
+    };
+    std::vector<Stale> stale;
     State& s = st();
-    for (size_t i = 0; i < s.frees.size();)
-        if (s.frees[i].key == key) {
-            Free f = s.frees[i];
-            s.frees.erase(s.frees.begin() + static_cast<std::ptrdiff_t>(i));
-            NXLOG_I(kTag, "Co-op ownership: character 0x%08x: the free after n%u's %s is done early (%.1f s before due): the "
-                    "authority's own player talks to it; a talk-end entry of n%u's for it after this is dropped", key, f.node,
-                    f.why.c_str(), f.due - qpc::seconds(), f.node);
-            f.why += ", early for the authority's talk";
-            free_now(c, f);
-        } else {
-            ++i;
+    for (uint64_t i = 0; i < count; ++i) {
+        const uint64_t id = list + i * 2;
+        const uint16_t v = guest::rd<uint16_t>(id);
+        const uint32_t kind = v >> 12;
+        if ((v & 0x800) || kind < 1 || kind > 4) continue;   // as 0x476100 skips them
+        const uint64_t actor = actor_at(c, id);
+        if (!actor) return;   // not in this world: the game's answer stands
+        const uint8_t by = owner(c, actor);
+        if (by == kFree || by == own) continue;
+        const uint32_t key = talk::character_key(c, id);
+        const int node = node_of_index(by);
+        const auto h = key ? find_hold(key) : s.holds.end();
+        const bool live = h != s.holds.end() || (key && (talk::holder_elsewhere(key) >= 0 || scenes::holder_elsewhere(key) >= 0));
+        if (!key || node < 0 || live) {   // no lock key (not ours to judge), an index we never gave, or a claim that still holds it
+            journal::Rec(journal::Area::Event, "event setup")
+                .in("event=%u, the authority's own: character 0x%04x (0x%08x) byte 0x%02x (n%d)", event, v, key, by, node)
+                .out("not ready, as the game said: %s", !key ? "no lock key" : node < 0 ? "an index of no member" : "a live claim holds it");
+            return;
         }
+        stale.push_back(Stale{actor, key, v, by, node});
+    }
+    if (stale.empty()) return;   // refused for another reason: the game's answer stands
+    for (const Stale& x : stale) {
+        double due = 0.0;
+        std::erase_if(s.frees, [&](const Free& f) { return f.key == x.key && (due = f.due, true); });
+        set_owner(c, x.actor, own);
+        NXLOG_I(kTag, "Co-op ownership: character 0x%08x (actor 0x%04x) taken for the authority's event %u: byte 0x%02x (n%d, no claim "
+                "left%s) -> 0x%02x; a talk-end entry of n%d's for it after this is dropped", x.key, x.id, event, x.by, x.node,
+                due > 0.0 ? journal::fmt(", its free was due in %.1f s", due - qpc::seconds()).c_str() : ", no free queued",
+                owner(c, x.actor), x.node);
+    }
+    c->x[28] |= 1;
+    journal::Rec(journal::Area::Event, "event setup")
+        .in("event=%u, the authority's own: %zu character(s) still named a member with no claim on them", event, stale.size())
+        .out("ready: taken for this event")
+        .note("the game said not ready (it would show its busy line)");
 }
 
+}  // namespace
+
 int on_setup_ready(::Ctx* c) {
+    if (link::in_session() && link::is_authority()) {
+        setup_stale(c);
+        return 0;
+    }
     // Only where both role rows answered: otherwise this setup ran the visitor branch (its asks), whose answer stands.
-    if (!link::in_session() || link::is_authority() || !answers::answers_host(kSetupRole[0]) || !answers::answers_host(kSetupRole[1]))
+    if (!link::in_session() || !answers::answers_host(kSetupRole[0]) || !answers::answers_host(kSetupRole[1]))
         return 0;
     const uint64_t runner = c->x[19];
     if (!guest::ok(runner + kRunActorCount, 8) || !guest::ok(runner + kRunSlot, 1)) return 0;
