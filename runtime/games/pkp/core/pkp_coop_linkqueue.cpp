@@ -267,8 +267,9 @@ int on_send_request(::Ctx* c) {
     if (!release) return 0;
     const uint64_t q = c->x[0], rec = c->x[1];
     if (!guest::ok(q, kStrictKind + 2) || !guest::ok(rec, kRecordSize)) return 0;
-    if (s.held.empty() && idle(q)) return 0;   // the game sends it now
     const bool kit = from == kKitStartSend && guest::ok(rec + kRecordState, 1) && guest::rd<uint8_t>(rec + kRecordState) == kKitStart;
+    if (kit) buildstart::on_kit_start_sent(c, c->x[19], rec);   // 0x85b430 keeps the kit in x19 across the send
+    if (s.held.empty() && idle(q)) return 0;   // the game sends it now
     keep(c, Kind::Release, q, rec, 0, kit);
     c->x[0] = 0;   // every caller ignores the answer (each reads its record's counted object next)
     return 1;

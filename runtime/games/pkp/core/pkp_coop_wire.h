@@ -103,7 +103,7 @@
 //               trip: its close is off, a later end of the session is a drop again)
 //   ---- a member's build the authority refused (pkp_coop_buildstart.cpp) ----
 //   BuildRefused +2 u8 the requester's Link Play index, +3 u8 the gate (1 no building object, 2 the owner test, 3 the bag balance, 4 the
-//               request's own test)   (the authority, to every member: the one whose own index it is says so to its player)
+//               request's own test), +4 u32 the request's cell (+0x258)   (the authority, to every member: the one whose own index it is says so to its player)
 //   ---- the Link Play health report (pkp_coop_linkhealth.cpp) ----
 //   LinkHealth  +2 u8 the sender's Link Play index, +3 u8 its area (stage), +4 f32 x3 its player's place (as u32 bits), +16 u16 the
 //               characters placed in its area, +18 u32 a hash of their data ids   (every process, shared: every minute and when the group changes)
@@ -213,7 +213,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 29;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 30;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -239,6 +239,7 @@ constexpr uint8_t kVersion = 29;  // 2: StoryStates replaced 1's quest flag sets
                                   // 27: Warp (125); Purchase and PurchaseLog carry the buyer's cell and stage (26: drop-in)
                                   // 28: intent kinds Ended and Used become one Notice kind replayed through the poster's row (27: member warps)
                                   // 29: RecordClaim (145), RecordVerdict (146), RecordEnd (147): a member runs its own content records under a claim; scene routing (81-83) and lease kinds 3, 4 retired (28: generic notice)
+                                  // 30: BuildRefused + the request's cell (a member undoes its refused kit start)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;

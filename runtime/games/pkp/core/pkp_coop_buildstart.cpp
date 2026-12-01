@@ -26,6 +26,11 @@
 // 0x327e248 point vt+0x4e0 at 0x8603dc; class 0x327d8d8's slot holds 0x87d940, read in the lift: a status query over a list that returns 3 / 4 /
 // 5 and writes no build state, so a start of that class does not come through here). The slot cap below (the facility record table
 // holds 16 slots) only decides the journal's "record" value: a kit with a higher slot is handled the same, its record shows "-".
+// A refused start (BuildRefused, with the request's cell +0x258) is undone on its member: the member's own 0x85b430 already wrote its
+// copy to the start (SetBuildState only writes +0x51 and the record byte; the host replicates only states 2/3/11/14, never a correction),
+// so the member's kit stood started while the host's did not. The member keeps each start it sent (obj = x19 of 0x85b430 at its send
+// 0x214974, the record's cell, +0x52 then) and on its refusal writes SetBuildState(obj, +0x52, 0xff, 1): the state 0x85b430 itself picks
+// when the screen's start was not chosen (0x85b484..0x85b494), i.e. the screen's cancel.
 // Every outcome is journalled (j.sync "build start"): the refusals with their gate, no object found, the order test, the commit and
 // the state and record byte after it, with the sender, the object's class (vtable) and its vt+0x4e0 body.
 #include "core/pkp_coop_charown.h"
@@ -36,8 +41,13 @@
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <vector>
+
+#include "nxrt/log.h"
+#include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp::coop::buildstart {
 
@@ -67,7 +77,18 @@ struct Pending {
     uint64_t vt = 0, apply = 0;   // the object's class and its vt+0x4e0 body, main-relative
     bool checked = false, committed = false;
 };
+struct Sent {   // a member: a kit start it sent, until its refusal or kSentKeep
+    uint64_t obj = 0, vt = 0;
+    uint32_t cell = 0;
+    int8_t back = 0;   // +0x52 at the send: the state a cancel goes to
+    double at = 0;
+};
+constexpr const char* kTag = "pkp";
+constexpr double kSentKeep = 120.0;
+constexpr size_t kSentMax = 8;
+constexpr uint64_t kSetBuildState = 0x778;   // vt+: SetBuildState 0x865da4 (obj, state, from, leave_screen)
 struct State {
+    std::vector<Sent> sent;
     Pending p;
     const char* gate = nullptr;   // the refusal's gate, named by the midhook that saw it fail
     uint8_t gate_id = 4;          // ... and its number in BuildRefused
@@ -77,8 +98,8 @@ constexpr refuse::Reason kRefusedBuild{"buildstart.refused", journal::Area::Sync
 constexpr refuse::Reason kRefusedHere{"buildstart.refused_here", journal::Area::Sync, 10.0};
 
 // The authority: tells the members that this requester's build was refused (the requester's own process says so to its player).
-void tell_refused(uint8_t sender, uint8_t gate) {
-    link::to_members(wire::Type::BuildRefused, wire::Writer(link::self()).u8(sender).u8(gate).take());
+void tell_refused(uint8_t sender, uint8_t gate, uint32_t cell) {
+    link::to_members(wire::Type::BuildRefused, wire::Writer(link::self()).u8(sender).u8(gate).u32(cell).take());
 }
 State& st() {
     static State s;
@@ -168,7 +189,7 @@ int on_found(::Ctx* c) {
     say_request(r, c->x[19], guest::rd<uint8_t>(c->x[31] + kSenderSlot));
     r.refused("no building object of that kind at the cell here (0x7716c0)");
     refuse::say(kRefusedHere, -1, "a member's build start at cell %08x found no building object", guest::rd<uint32_t>(c->x[19] + kRecCell));
-    tell_refused(guest::rd<uint8_t>(c->x[31] + kSenderSlot), 1);
+    tell_refused(guest::rd<uint8_t>(c->x[31] + kSenderSlot), 1, guest::rd<uint32_t>(c->x[19] + kRecCell));
     return 0;
 }
 
@@ -185,7 +206,7 @@ int on_refused(::Ctx* c) {
     r.refused("%s", gate ? gate : "the request's kind or container test (0x221d00)");
     refuse::say(kRefusedHere, -1, "a member's %s refused: %s", start ? "build start" : "release request",
                 gate ? gate : "the request's kind or container test");
-    if (start) tell_refused(guest::rd<uint8_t>(c->x[31] + kSenderSlot), gate_id);
+    if (start) tell_refused(guest::rd<uint8_t>(c->x[31] + kSenderSlot), gate_id, guest::rd<uint32_t>(c->x[19] + kRecCell));
     return 0;
 }
 
@@ -209,12 +230,48 @@ int on_site(::Ctx* c, uint64_t site) {
     }
 }
 
-void on_refused_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
+void on_kit_start_sent(::Ctx*, uint64_t obj, uint64_t rec) {
+    State& s = st();
+    if (link::is_authority() || !guest::ok(obj, layout::kBuildSlot + 1) || !guest::ok(rec + kRecCell, 4)) return;
+    const double now = qpc::seconds();
+    std::erase_if(s.sent, [&](const Sent& x) { return now - x.at > kSentKeep || x.obj == obj; });
+    if (s.sent.size() >= kSentMax) s.sent.erase(s.sent.begin());
+    const Sent x{obj, guest::rd<uint64_t>(obj), guest::rd<uint32_t>(rec + kRecCell), guest::rd<int8_t>(obj + kBefore), now};
+    s.sent.push_back(x);
+    NXLOG_I(kTag, "Co-op build: this member's kit start at cell %08x sent (build %d here, a refusal goes back to %d)", x.cell,
+            guest::rd<int8_t>(obj + layout::kBuildState), x.back);
+}
+
+void on_refused_message(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     const uint8_t sender = r.u8(), gate = r.u8();
+    const uint32_t cell = r.u32();
     if (!r.ok() || link::is_authority()) return;
     if (sender != charown::own_index()) return;   // another member's build
-    refuse::say(kRefusedBuild, origin, "the authority refused this player's build (gate %u: %s)", gate,
+    refuse::say(kRefusedBuild, origin, "the authority refused this player's build at cell %08x (gate %u: %s)", cell, gate,
                 gate == 1 ? "no building object at the cell" : gate == 2 ? "the owner test" : gate == 3 ? "the bag balance" : "the request's own test");
+    State& s = st();
+    const auto it = std::find_if(s.sent.begin(), s.sent.end(), [cell](const Sent& x) { return x.cell == cell; });
+    if (it == s.sent.end()) {
+        NXLOG_W(kTag, "Co-op build: the refused start at cell %08x is not one this member sent in the last %.0f s; its kit is left as it is",
+                cell, kSentKeep);
+        return;
+    }
+    const Sent x = *it;
+    s.sent.erase(it);
+    if (!c || !guest::ok(x.obj, layout::kBuildSlot + 1) || guest::rd<uint64_t>(x.obj) != x.vt) {
+        NXLOG_W(kTag, "Co-op build: the refused kit at cell %08x is gone here (a stage change); nothing to undo", cell);
+        return;
+    }
+    const int8_t now = guest::rd<int8_t>(x.obj + layout::kBuildState);
+    if (now != static_cast<int8_t>(kStart)) {
+        NXLOG_W(kTag, "Co-op build: the refused kit at cell %08x is at build %d here, not the start; left as it is", cell, now);
+        return;
+    }
+    const uint64_t set = guest::deref(x.vt + kSetBuildState);
+    if (!set) return;
+    guest::call(c, set, x.obj, static_cast<uint8_t>(x.back), 0xff, 1);
+    NXLOG_I(kTag, "Co-op build: the refused kit at cell %08x goes back from the start to build %d (now %d), as the screen's cancel", cell,
+            x.back, guest::rd<int8_t>(x.obj + layout::kBuildState));
 }
 
 void reset() { st() = State{}; }
