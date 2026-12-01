@@ -25,7 +25,10 @@
 //   values (so the talk mark and the marker set follow), then the authority's timer when it is on. A record this member's own
 //   contents changed since the last look (its player just played the talk, and the authority has not answered yet) is held for
 //   kHold seconds first, so its own step is not undone before the authority's follows.
+//   A value the setter did not leave in this save (stuck) is tried again every kStuckRetry seconds, kStuckTries tries in all; then
+//   it is given up (refuse "skits.stuck_given_up", naming the character) until the authority's value changes (census C-113).
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -62,6 +65,9 @@ constexpr double kScanEvery = 0.5;
 constexpr double kHold = 15.0;
 constexpr size_t kApplyMax = 16;                 // setter calls per look
 constexpr double kLogGap = 5.0;                  // a look's "set" lines after its first: at most once per this many seconds
+constexpr double kStuckRetry = 30.0;             // a stuck value is tried again this long after its last try
+constexpr uint8_t kStuckTries = 4;               // tries in all before it is given up
+constexpr refuse::Reason kStuckGivenUp{"skits.stuck_given_up", journal::Area::Talk, 0.0};
 
 struct Talk {
     uint16_t scene = 0, content = 0;
@@ -84,8 +90,10 @@ struct State {
     uint8_t professor_stage = 0;
     std::array<Talk, kIds> seen{};       // this save's value at the last look (or right after the last write)
     std::array<double, kIds> hold{};     // own change: not written before this time
-    std::array<Talk, kIds> stuck{};      // an authority value the setter did not leave in this save: not tried again
+    std::array<Talk, kIds> stuck{};      // an authority value the setter did not leave in this save: tried again later
     std::array<bool, kIds> is_stuck{};
+    std::array<double, kIds> stuck_at{}; // its last try
+    std::array<uint8_t, kIds> tries{};   // its tries so far (kStuckTries: given up)
     bool seen_valid = false;
     double scan_at = -1e9;
     double logged_at = -1e9;
@@ -186,7 +194,9 @@ void take(::Ctx* c, bool in_game) {
         }
         s.seen[id] = here;
         if (!usable || here.same(t)) continue;
-        if (now < s.hold[id] || applied == kApplyMax || (s.is_stuck[id] && s.stuck[id].same(t))) continue;
+        const bool again = s.is_stuck[id] && s.stuck[id].same(t);
+        if (now < s.hold[id] || applied == kApplyMax || (again && (s.tries[id] >= kStuckTries || now - s.stuck_at[id] < kStuckRetry)))
+            continue;
         guest::call(c, base() + kSetter, id, t.scene, t.content);
         if (t.on) {
             guest::wr<float>(at + kTimer, t.timer);
@@ -196,9 +206,20 @@ void take(::Ctx* c, bool in_game) {
         ++applied;
         s.is_stuck[id] = !s.seen[id].same(t);
         if (s.is_stuck[id]) {
+            s.tries[id] = again ? static_cast<uint8_t>(s.tries[id] + 1) : 1;
             s.stuck[id] = t;
-            NXLOG_W(kTag, "Co-op skits: character %u: the setter left scene %u (content %u), not the authority's %u (content %u); "
-                    "not tried again until the authority's changes", id, s.seen[id].scene, s.seen[id].content, t.scene, t.content);
+            s.stuck_at[id] = now;
+            if (s.tries[id] >= kStuckTries)
+                refuse::say(kStuckGivenUp, -1, "skits character %u given up: %u tries %.0f s apart left scene %u (content %u), not the "
+                            "authority's %u (content %u); not tried again until the authority's changes", id, s.tries[id], kStuckRetry,
+                            s.seen[id].scene, s.seen[id].content, t.scene, t.content);
+            else
+                NXLOG_W(kTag, "Co-op skits: character %u: the setter left scene %u (content %u), not the authority's %u (content %u); "
+                        "tried again in %.0f s (%u/%u)", id, s.seen[id].scene, s.seen[id].content, t.scene, t.content, kStuckRetry,
+                        s.tries[id], kStuckTries);
+        } else if (again) {
+            NXLOG_I(kTag, "Co-op skits: character %u took the authority's scene %u on try %u", id, t.scene, s.tries[id] + 1);
+            s.tries[id] = 0;
         }
         if (applied == 1 || now - s.logged_at >= kLogGap)
             NXLOG_I(kTag, "Co-op skits: character %u's story talk set to the authority's: scene %u -> %u (content %u)", id, here.scene,
