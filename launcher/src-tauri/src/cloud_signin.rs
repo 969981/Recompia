@@ -84,7 +84,6 @@ fn flow() -> std::sync::MutexGuard<'static, PerFolder<Flow>> {
 
 /// The active profile has changed (profile_cmds: a pick, or removing the playing profile): a sign-in waiting for the
 /// player who left is cancelled (see the header for the one late moment). Without the call, `state` cancels it at its next read.
-#[allow(dead_code)] // until profile_cmds.rs profile_select / profile_remove call it
 pub fn profile_switched() {
     flow().stop();
 }
