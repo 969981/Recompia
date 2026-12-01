@@ -1103,8 +1103,6 @@ bool owns(::Ctx* c, uint64_t comp);
 //   in_owner_area: some session player stands in the "kind 5 owner" area (condition 0xa41).
 bool box_holds(const int16_t (&box)[6], const int16_t (&cell)[3]);
 bool anyone_in_box(const int16_t (&box)[6]);
-//   own_in_box: this process's own player's cell is in the box.
-bool own_in_box(const int16_t (&box)[6]);
 bool teammate_in_box(const int16_t (&box)[6], int16_t (&cell)[3]);
 //   box_witness: another session player's cell is in the box and this process's own player's is not: *index is that player's
 //   session slot (its member index).
