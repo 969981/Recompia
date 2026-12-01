@@ -61,7 +61,15 @@ fn earned_path_for(game_dir: &Path, key: &str) -> PathBuf {
 
 /// Where the mod keeps what the active player earned (their account folder, as the runtime plays it).
 pub fn earned_path(game_dir: &Path) -> PathBuf {
-    earned_path_for(game_dir, &crate::saveimport::locate(game_dir).1)
+    earned_path_for(game_dir, &identity_key(game_dir))
+}
+
+/// The save identity the runtime gives the mod: the account folder of pkp.ini's [account] uid (apply_active writes the active
+/// profile's), the runtime's built-in user when it is empty. Not saveimport::locate: without profiles that picks the newest save's
+/// folder, which an imported save under another uid can make differ from the one the game plays.
+fn identity_key(game_dir: &Path) -> String {
+    let pkp = crate::settings::read_pkp(game_dir);
+    crate::saveimport::account_key_of(pkp.get("account.uid").map(String::as_str).unwrap_or(""))
 }
 
 /// The mod's rule for the progress kept before 0.4.2, for the profile migration to run before the first start: when player `key`
