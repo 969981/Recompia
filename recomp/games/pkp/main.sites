@@ -1010,3 +1010,8 @@ entryhook 0x71003f4344
 entryhook 0x71002c2480
 entryhook 0x710054bacc
 entryhook 0x710054d7e4
+#   Seamless co-op, the notice posters that return at the visitor test (pkp_coop_feed.cpp, pkp_coop_posters.inc): the entries of
+#   0x7100135ed8 (SC, move, flag, &actor id: kind 19, a move hit a creature) and 0x71001363dc (SC, &actor id: kind 26), whose notices a
+#   member never reaches the notifier with. A member's is an intent for the authority from here
+entryhook 0x7100135ed8
+entryhook 0x71001363dc
