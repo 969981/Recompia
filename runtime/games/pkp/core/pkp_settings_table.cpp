@@ -70,4 +70,16 @@ std::vector<setting_doc::Row> doc_rows() {
     return rows;
 }
 
+bool player_key(const char* section, const char* key) {
+    const auto same = [](const char* a, const char* b) {
+        for (; *a && *b; ++a, ++b)
+            if ((*a | 0x20) != (*b | 0x20)) return false;   // ASCII letters, digits and '_' only: the table's names
+        return *a == *b;
+    };
+    if (!section || !key || !same(section, kSection)) return false;
+    for (const Spec& sp : table::kSpecs)
+        if (sp.scope == Scope::Player && same(key, sp.name)) return true;
+    return false;
+}
+
 }  // namespace nxrt::games::pkp::settings

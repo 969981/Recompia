@@ -274,8 +274,9 @@ mod tests {
         assert_eq!(w[1].name, "Recompia Launcher (Testing) (Jake)");
         assert!(profiles::is_id(&w[1].id));
         // an id of another shape gets no shortcut
-        let json = std::fs::read_to_string(dir.join(profiles::FILE)).unwrap().replace(&w[1].id, "jake");
-        std::fs::write(dir.join(profiles::FILE), json).unwrap();
+        let json = std::fs::read_to_string(dir.join(crate::profile_store::FILE)).unwrap().replace(&w[1].id, "jake");
+        std::fs::write(dir.join(crate::profile_store::FILE), json).unwrap();
+        std::fs::rename(crate::profile_store::folder(&dir, &w[1].id), crate::profile_store::folder(&dir, "jake")).unwrap();
         assert_eq!(wanted(&dir, "Recompia Launcher").len(), 1);
         profiles::remove(&dir, "jake").unwrap();
         assert!(wanted(&dir, "Recompia Launcher").is_empty(), "one profile left");

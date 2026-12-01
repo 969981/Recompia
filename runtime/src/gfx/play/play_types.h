@@ -416,8 +416,8 @@ struct FileLoad {
 // Loads the settings from their files into *out. `shared` is the shared file's outcome, `player` the player's file's (left alone without
 // one). False when a file that exists could not be read or parsed (its part is then the factory's).
 bool load_settings(const SettingsFiles& files, Settings* out, FileLoad* shared, FileLoad* player);
-// Writes each file's part atomically (temp file + rename): the player's file first, so a shared file without the player's sections is
-// never on disk before the file that holds them.
+// Writes each file atomically (temp file + rename): the player's file gets the player's part; the shared file the PC's part and the
+// player's sections it already holds, unchanged, so a start without a player's file (an older release) still finds its controls there.
 bool save_settings(const SettingsFiles& files, const Settings& s, std::string* err);
 
 }  // namespace nxrt::play

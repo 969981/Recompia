@@ -530,6 +530,7 @@ export default {
   'Setup is running. Pause it first, then update.': 'La configuración está en curso. Páusala primero y luego actualiza.',
   'An update is being installed. Wait for it to finish.': 'Se está instalando una actualización. Espera a que termine.',
   'The shader files are being repacked. Wait for it to finish, or stop it in Settings.': 'Se están reempaquetando los archivos de shaders. Espera a que termine o deténlo en Ajustes.',
+  'The DLSS file is being downloaded. Wait for it to finish.': 'Se está descargando el archivo de DLSS. Espera a que termine.',
   'The add-on content folder was not found, so add-on areas, creatures and shop items stay locked. Choose game files that include the add-ons on the Set up page.': 'No se encontró la carpeta del contenido adicional, así que las zonas, criaturas y artículos de tienda adicionales siguen bloqueados. Elige en la página Configurar archivos del juego que incluyan el contenido adicional.',
   'The add-on content folder was not found, so it now points at the add-ons in your chosen game files.': 'No se encontró la carpeta del contenido adicional, así que ahora apunta al contenido adicional de los archivos del juego que elegiste.',
   'The add-on content folder was not found, so it now points at the add-ons found next to your game files.': 'No se encontró la carpeta del contenido adicional, así que ahora apunta al contenido adicional encontrado junto a tus archivos del juego.',

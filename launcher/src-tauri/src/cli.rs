@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use crate::cli_progress::{self, Output};
 use crate::config::{self, Config};
-use crate::{dump, lan, mods, nsp, paths, play_run, profiles, relay, saveimport, settings, setup_run, shaders, themes, unpack};
+use crate::profile_cmds::PROFILE_GAME_RUNNING;
+use crate::{dump, guard, lan, mods, nsp, paths, play_run, profiles, relay, settings, setup_run, shaders, themes, unpack};
 
 /// `--host [options]`: the relay alone, no window, log lines on stdout, until Ctrl+C. Listens on 0.0.0.0:47610 by default. The options are
 /// the relay crate's (pokopia_relay::cli, shared with the standalone `pokopia-relay` server); `--no-udp`: no relay UDP (game datagrams stay
@@ -204,9 +205,7 @@ pub fn window_profile(args: &[String]) -> Result<Option<String>, String> {
 /// does, so Home and Profiles show it. Err: why not (unknown name, the game runs); the active profile is unchanged then.
 pub fn select_window_profile(args: &[String]) -> Result<(), String> {
     let Some(name) = window_profile(args)? else { return Ok(()) };
-    if saveimport::game_running() {
-        return Err(PROFILE_GAME_RUNNING.into());
-    }
+    guard::idle_without_app(PROFILE_GAME_RUNNING)?;
     // the window's own game folder (config::game_dir: an unreadable launcher.json gives the defaults)
     let dir = paths::game_dir_of(&config::load_config_from_disk().unwrap_or_default());
     profiles::select_named(&dir, &name)?;
@@ -216,9 +215,6 @@ pub fn select_window_profile(args: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
-
-/// The Profiles page's refusal (profile_cmds profiles_guard): a running game holds the save of the profile pkp.ini names.
-const PROFILE_GAME_RUNNING: &str = "The game is running. Close it first, then change profiles.";
 
 fn absolute(path: &Path) -> Result<PathBuf, String> {
     std::path::absolute(path).map_err(|e| format!("Cannot resolve {}: {e}", path.display()))
@@ -277,16 +273,16 @@ fn set_up(options: InstallArgs, out: &Output) -> Result<String, String> {
 
 /// `--play`: what the window's Play does for a singleplayer start with mods, waiting for the game. Ok: the game's exit code.
 fn play(options: InstallArgs) -> Result<i32, String> {
-    let (dir, cfg) = install(options.game)?;
+    let (dir, _) = install(options.game)?;
     // before prepare: it writes the active profile's ids into pkp.ini (play_run apply_active). Stays active afterwards, as a pick on
     // the Profiles page does (pkp.ini holds one account).
     if let Some(name) = &options.profile {
-        if saveimport::game_running() {
-            return Err(PROFILE_GAME_RUNNING.into());
-        }
+        guard::idle_without_app(PROFILE_GAME_RUNNING)?;
         let p = profiles::select_named(&dir, name)?;
         println!("Profile: {}", p.name);
     }
+    // the settings of the player who plays, in the install played (`--game` can name another than launcher.json's)
+    let cfg = config::load_config_for(&dir)?;
     // the game icon follows the player's theme (branding.rs), whose pictures live in the themes folder
     themes::init_default();
     play_run::prepare(&dir, &cfg, |notice| println!("{notice}"))?;

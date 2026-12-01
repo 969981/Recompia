@@ -235,9 +235,14 @@ impl Ini {
         self
     }
 
-    #[allow(dead_code)] // player_settings::migrate_first_player, for the profiles code
-    pub fn is_empty(&self) -> bool {
-        self.lines.iter().all(|l| l.trim().is_empty())
+    /// Removes every `key` line of `section` (a repeated key too). Returns whether one was there.
+    pub fn remove(&mut self, section: &str, key: &str) -> bool {
+        let mut removed = false;
+        while let Some(i) = self.find(section, key) {
+            self.lines.remove(i);
+            removed = true;
+        }
+        removed
     }
 
     pub fn to_text(&self) -> String {

@@ -16,7 +16,8 @@
 //   controls = controls.ini     the settings file (play_types.h documents the format); written with the factory settings when missing
 //   player_controls =           the active player's own settings file (empty: none). Its keys (bindings, mouse, pad, prompts, timing,
 //                               tweaks: play_config_table.h SettingScope) are read from and written to it, the PC's stay in `controls`.
-//                               A missing one is made from the player's part of `controls`. Naming `controls` itself: one file
+//                               A missing one is made from the player's part of `controls`, whose player sections are kept as they
+//                               are (an older release reads them). Naming `controls` itself: one file
 //   capture_mouse = 1           capture the pointer (relative mode) while the game is being played
 //   quit_on_close = 1           closing the window ends the process (exit code 0)
 //   game_base = <addr>          base of the game's main module (default: the game's main_base)
