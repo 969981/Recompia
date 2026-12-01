@@ -209,8 +209,8 @@ namespace intents {
 // carry (wire::Type::Intent):
 enum class Kind : uint8_t {
     Talked = 1,     // the "talked to" notice 0x1355ec: a = the creature's data id (1..0x3ff)
-    Ended = 2,      // an "event ended" notice (0x1356b8 / 0x135720 / 0x135788): a = the ended value, b = the notifier (0..2)
-    Used = 3,       // an "object used" notice (0x135d80 / 0x135cf4): a = the object kind, b = its use category | the mode << 12
+    Notice = 2,     // a contents notice a poster of pkp_coop_posters.inc posts (an event ended, an object used, an item, a move): a's low
+                    // byte the poster's row, its arguments in the rest of a and in b (posters::pack). 3 was "object used"
     Fed = 4,        // a field feed (0x333be0, then the notice 0x136548): a = the data id, b = the item | 0x8000 the feed's flag
     Newcomer = 5,   // a first talk's befriend 0x3b9674: a = the creature's actor handle | its chara << 16
     QuestAsk = 6,   // a quest flag set 0x5d8774 the member's player made: a = the quest id, b = the member's state of it (1..3)
@@ -1189,15 +1189,18 @@ int on_talked_to(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x136548, the "fed" notice of a field feed (from 0x597820 only). On a member in the session the
 // feed is queued for the authority, which makes the creature eat it there; the game's own code runs everywhere (returns 0).
 int on_fed(::Ctx* c);
-// The hook site (pkp_coop.cpp): entry 0x1353a0, the contents notifier. From one of the three "event ended" notifiers (0x1356b8,
-// 0x135720, 0x135788): on a member in the session the event's end is queued for the authority; the authority remembers its own
-// posts, so a member's of the same event is not posted twice. From one of the two "object used" notifiers (0x135d80, 0x135cf4): on a
-// member in the session the notice is queued for the authority. The game's own code runs everywhere (returns 0).
+// The hook site (pkp_coop.cpp): entry 0x1353a0, the contents notifier. The poster is found by its return address (a row of
+// pkp_coop_posters.inc; one in no row is a refusal): on a member in the session a forwarded row's notice is queued for the authority
+// (Kind::Notice); the authority remembers its kDedupe posts, so a member's of the same event is not posted twice. The game's own code
+// runs everywhere (returns 0).
 int on_notice(::Ctx* c);
+// The hook sites (pkp_coop.cpp): the entries of the posters that return at the visitor test before the notifier (0x135ed8, 0x1363dc;
+// entry = the poster's main offset): on a member in the session the notice is queued for the authority from here (returns 0).
+int on_poster(::Ctx* c, uint64_t entry);
 // The hook site (pkp_coop.cpp): entry 0x1350c0, a record put into the scheduler's run queue. On the authority, while the feed
 // posts an intent's notice: the record is counted (what "a record ran" means for the intent). Returns 0.
 int on_record_queued(::Ctx* c);
-// The authority, a member's creature intent (intents::Kind Talked, Ended, Used, Fed; pkp_coop_intents.cpp): valid, and its apply
+// The authority, a member's creature intent (intents::Kind Talked, Notice, Fed; pkp_coop_intents.cpp): valid, and its apply
 // (the game's own notice, and for a feed the eat, for the authority's copy of the character; again: a notice posted before, posted
 // once more, never the eat).
 bool valid_intent(const intents::Intent& it);

@@ -53,39 +53,32 @@
 //   game's own 0x333be0(0x276540(creature), item, flag, 0, 0), as 0x597820 makes it; then 0x136548 as 0x597820 calls it. Never
 //   0x597820 itself: it would take the item out of the host's bag. The host's apply of a member's talk give (0x2197a0 at 0x21c440)
 //   makes the same 0x333be0 call on the host, so a fed creature on the authority is the game's own design for a visitor's give.
-// Kind 2, "event ended" (RE: modding-docs coop-v2/STORY-SKITS-RE.md section 4): an event's end posts kind 2 to list SC+0x8d0e0
-// through three notifiers, each writing one payload field of the block at SC+0x11aae0 before 0x1353a0 and clearing it after:
-// 0x1356b8(SC, scene 1..0xbb7) +0x12 (return 0x135700), 0x135720(SC, id 1..0x3e7) +0x14 (return 0x135768), 0x135788(SC, n 1..5)
-// +0x16 (return 0x1357d0). They have no visitor test, but they run only on the process whose player played the event (the
-// talker's runner 0x47e140), so a member's talk scene ended in its own scheduler alone: records waiting on "scene N ended"
-// (condition 0x3fc: a story talk's follow-up, the professor's next talk, the habitat confirm's step) never ran on the authority, and
-// the story talks they set (pkp_coop_skits.cpp) stayed the old ones for the whole group.
-//   0x1353a0 (entry hook, the journal's site too), called from one of the three: on a member the intent (stage, the value, the field)
-//   is made as kind 1's. The authority remembers each kind 2 posted in its scheduler (kRecent) with the player it was posted for
-//   (actor::now: a member's inside its intent's scope, else its own player), and posts a member's with the game's own notifier,
-//   unless at its first post the same one was posted there for that same member in the last kRecent seconds (a repeat; census
-//   A-203: keyed on the time alone, a second player's end of the same scene was dropped with its records and its routed scene).
-// Kind 14, "object used" (RE: modding-docs coop-v2/TANGROWTH-SOFTLOCK-RE.md section A): a player's use of a gimmick or object posts
-// it through two notifiers, each writing u16 b (the object kind) at SC+0x11aad4 and u16 a (its use category) at +0x11aad6 before
-// 0x1353a0 and clearing the block after: 0x135d80(SC, a 1..0x1ff, b 1..0xfff) to list SC+0xb6530 (condition 0x51e, return 0x135ddc),
-// and 0x135cf4(SC, a, b, mode 1..3) to list SC+0xb2328 with the mode at +0x11aad8 (condition 0x514, return 0x135d64). The use's
-// poster 0x765b54 calls both (its answer is 0x135d80's); 0x74b3d0 calls 0x135cf4 alone with mode 3. Neither has a visitor test,
-// but they run only on the presser's process, so a member's PC press reached its own idle scheduler alone: the story's records that
-// wait on "the PC was used" (content 131 record 5, content 125 record 5: the professor's walk to the PC) never ran for it.
-//   0x1353a0 (entry hook, as for kind 2), called from one of the two: on a member the intent (stage, b, a | mode << 12, mode 0
-//   for 0x135d80) is made as kind 1's. On the authority it is posted with the same notifier. The authority's own notices are
-//   never sent, so nothing comes back to it. Every 0x135d80 notice on the authority (its player's, or a member's posted there) is
-//   also handed to the contents scenes (pkp_coop_contents.cpp), whose reconcile asks the scenes of spent records.
-// Kinds 2 and 14 are posted on the member's own process too, but no record of the member's takes them there: its content matcher
+// The other notices (RE: modding-docs coop-v2/robustness/RE-Q2-Q4.md Q2; the table is pkp_coop_posters.inc, pkp_coop_posters.h): every
+// contents notice is posted by one of 39 call sites of the notifier 0x1353a0 (SC, list, p3, p4), each a row. The notifier's entry
+// hook (the journal's site too) finds the row by the poster's return address x30. A row the table forwards makes one intent
+// (Kind::Notice: the row and up to three arguments read from the notice block) on a member; the authority replays it by calling
+// the row's poster, not the notifier, so the poster's own bounds, clears and counters run. A return address in no row is a refusal
+// ("notice.unknown_poster", once per address), never silence. The forwarded rows today: "event ended" (kind 2: three posters
+// 0x1356b8 / 0x135720 / 0x135788, each writing one payload field), "object used" (kind 14: 0x135d80 and 0x135cf4 with a mode), the
+// item got / used, a move used / hit, and the plain value kinds 4, 6, 15, 25. The authority remembers each kDedupe row it posted
+// (kRecent) with the player it was posted for (actor::now: a member's inside its intent's scope, else its own player), and posts a
+// member's with the poster unless at its first post the same one was posted there for that same member in the last kRecent seconds
+// (a repeat; census A-203: keyed on the node, a second player's end of the same scene was dropped with its records and its routed
+// scene). The posters that return at the visitor test before they write the block (0x135ed8 kind 19 and 0x1363dc kind 26: every
+// member is a visitor) are hooked at their own entry (on_poster), and 0x135ed8's own rate counter is replaced by the row's gap.
+// The authority's own notices are never sent. Every 0x135d80 notice on the authority (its player's, or a member's posted there) is
+// also handed to the contents scenes (pkp_coop_contents.cpp), whose lost-scene rows include a press a lost record waited on.
+// A notice is posted on the member's own process too, but no record of the member's takes them there: its content matcher
 // 0x133020 is held (pkp_coop_memberhold.cpp), so the authority's copy is the only one that runs. What that record does to the
 // acting player is the member's, not the host's: its scenes are routed (pkp_coop_scenes_route.cpp), its warps and push are left
 // out on the authority (pkp_coop_actor.cpp).
 //   0x1350c0 (entry hook), on the authority, while one of its posts below runs, each record the notifier queues (from 0x13552c /
-//   0x13559c) is counted: the intent's "a record ran" (the three "event ended" notifiers return their range test, not 0x1353a0's
-//   result, so the return is not that signal). A post that queued none leaves the intent to its retire rules (pkp_coop_intents.cpp),
-//   and it is posted again (again: the notice only, never a feed's eat, never the kRecent test).
+//   0x13559c) is counted: the intent's "a record ran" (the posters return their range test, not 0x1353a0's result, so the return
+//   is not that signal). A post that queued none leaves a kLasting row's intent to its retire rules (pkp_coop_intents.cpp), and it is
+//   posted again (again: the notice only, never a feed's eat, never the kRecent test); any other row's intent retires with it.
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_posters.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -95,6 +88,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "nxrt/log.h"
 #include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp::coop::feed {
@@ -119,50 +113,28 @@ constexpr uint16_t kDataIdMax = 0x3ff;      // the notifiers' own bound: 1..0x3f
 constexpr uint16_t kItemMax = 0x11f7;       // 0x136548's bound: 1..0x11f7
 constexpr uint16_t kItemMask = 0x1fff;      // 0x597820's item: the bag entry +8 & 0x1fff
 constexpr uint16_t kFedFlag = 0x8000;       // a feed intent's b: 0x333be0's w2 (the item takes the low 13 bits)
-constexpr uint8_t kEndedKind = 2;           // the scheduler's kind for "event ended" (0x1356b8 / 0x135720 / 0x135788)
 constexpr uint64_t kNotice = 0x11aae0;      // SC + : u32 the notice kind, then its payload fields
-// The three "event ended" notifiers, by the field they write (an ended intent's b): their entry, the return of their 0x1353a0
-// call, the payload field's offset in the notice block and its size, and the bound on the value (1..max).
-struct Ender {
-    uint64_t entry, ret, field;
-    uint8_t size;
-    uint16_t max;
-    const char* name;
-};
-constexpr Ender kEnders[] = {
-    {0x1356b8, 0x135700, 0x12, 2, 0xbb7, "scene"},
-    {0x135720, 0x135768, 0x14, 2, 0x3e7, "id"},
-    {0x135788, 0x1357d0, 0x16, 1, 5, "n"},
-};
-constexpr size_t kEnderCount = sizeof kEnders / sizeof kEnders[0];
-// The two "object used" notifiers (kind 14): their entry, the return of their 0x1353a0 call, the list they pass to it.
-constexpr uint8_t kUsedKind = 14;
-constexpr uint64_t kUsedNotice = 0x135d80, kUsedNoticeRet = 0x135ddc;   // (SC, a, b), list layout::kContentsUsedList
-constexpr uint64_t kUsedMode = 0x135cf4, kUsedModeRet = 0x135d64;         // (SC, a, b, mode), list layout::kContentsUsedModeList
-constexpr uint64_t kUsedObject = 0x11aad4;   // SC + : u16 b, the object kind (1..0xfff)
-constexpr uint64_t kUsedUse = 0x11aad6;      // SC + : u16 a, its use category (1..0x1ff)
-constexpr uint64_t kUsedHow = 0x11aad8;      // SC + : u32 the mode (1..3; 0x135cf4 only)
-constexpr uint16_t kObjectMax = 0xfff, kUseMax = 0x1ff;
-constexpr uint8_t kModeMax = 3;
-constexpr unsigned kModeShift = 12;          // a used intent's b: a | mode << 12 (mode 0: 0x135d80's notice)
-constexpr double kRecent = 30.0;            // the authority: the same kind 2 posted there for the same player this recently: a repeat
+constexpr double kRecent = 30.0;            // the authority: the same kDedupe notice posted there for the same player this recently: a repeat
 constexpr size_t kPostedMax = 32;
+constexpr const char* kTag = "pkp";
+constexpr refuse::Reason kUnknownPoster{"notice.unknown_poster", journal::Area::Sync, 0.0};
+constexpr refuse::Reason kListMismatch{"notice.list_mismatch", journal::Area::Sync, 30.0};
 constexpr uint64_t kQueuedFromA = 0x13552c, kQueuedFromB = 0x13559c;   // the notifier 0x1353a0's two returns from 0x1350c0
 
-uint32_t use_of(uint32_t b) { return b & ((1u << kModeShift) - 1); }
-uint32_t mode_of(uint32_t b) { return b >> kModeShift; }
-
-// The authority: a kind 2 posted in its scheduler (its own or a member's), for the repeat test.
+// The authority: a kDedupe notice posted in its scheduler (its own or a member's), for the repeat test.
 struct Posted {
     int node;   // the player it was posted for (actor::now, else this process's own)
-    uint16_t arg, value;
+    int row;
+    uint32_t a, b;   // the intent's packing of its arguments
     double at;
 };
 
 struct State {
-    std::vector<Posted> posted;   // the authority's kind 2 posts of the last kRecent seconds
+    std::vector<Posted> posted;   // the authority's kDedupe posts of the last kRecent seconds
     bool posting = false;         // the authority, inside one of its posts: the records the notifier queues are counted
     uint32_t queued = 0;
+    std::vector<double> entry_at;     // a member: when each kEntry row last forwarded (its gap)
+    std::vector<uint64_t> unknown;    // posters seen that are in no row (said once each)
 };
 State& st() {
     static State s;
@@ -189,11 +161,11 @@ bool is_food(::Ctx* c, uint16_t item) {
     return guest::ok(rec + kItemKind, 1) && guest::rd<uint8_t>(rec + kItemKind) == kFood;
 }
 
-// The authority: the same kind 2 was posted in its scheduler for node in the last kRecent seconds.
-bool posted_recently(int node, uint16_t arg, uint16_t value) {
+// The authority: the same notice was posted in its scheduler for node in the last kRecent seconds.
+bool posted_recently(int node, int row, uint32_t a, uint32_t b) {
     const double now = qpc::seconds();
     for (const Posted& p : st().posted)
-        if (p.node == node && p.arg == arg && p.value == value && now - p.at < kRecent) return true;
+        if (p.node == node && p.row == row && p.a == a && p.b == b && now - p.at < kRecent) return true;
     return false;
 }
 
@@ -208,20 +180,35 @@ uint32_t counted(F&& post) {
     return s.queued;
 }
 
-// Kind 14 at 0x1353a0's entry, from one of its two notifiers: a member makes it an intent.
-void on_used(uint64_t sc, uint64_t list, uint64_t ret) {
-    uint32_t mode = 0;
-    if (ret == base() + kUsedModeRet && list == sc + layout::kContentsUsedModeList) {
-        if (!guest::read(sc + kUsedHow, mode) || mode - 1 >= kModeMax) return;
-    } else if (ret != base() + kUsedNoticeRet || list != sc + layout::kContentsUsedList) {
-        return;
+bool in_bounds(const posters::Arg& a, uint32_t v) { return v <= 0xffff && (!a.max || v - 1 < a.max); }
+
+// A forwarded poster's arguments from the notice block, at the notifier's entry; false: one is unreadable or past the poster's bound.
+bool read_block(uint64_t sc, const posters::Row& r, uint32_t v[posters::kMaxArgs]) {
+    for (size_t k = 0; k < posters::kMaxArgs; ++k) {
+        v[k] = 0;
+        if (k >= r.nargs) continue;
+        const posters::Arg& a = r.args[k];
+        if (a.src != posters::Src::Block || !guest::ok(sc + a.at, a.size)) return false;
+        v[k] = a.size == 1 ? guest::rd<uint8_t>(sc + a.at) : a.size == 2 ? guest::rd<uint16_t>(sc + a.at) : guest::rd<uint32_t>(sc + a.at);
+        if (!in_bounds(a, v[k])) return false;
     }
-    uint16_t object = 0, use = 0;
-    if (!guest::read(sc + kUsedObject, object) || !guest::read(sc + kUsedUse, use)) return;
-    if (static_cast<uint16_t>(object - 1) >= kObjectMax || static_cast<uint16_t>(use - 1) >= kUseMax) return;   // the notifiers' bounds
-    if (!link::is_authority() && quests::member_rules()) {
-        intents::add(intents::Kind::Used, stage_here(), object, use | mode << kModeShift);
-    }
+    return true;
+}
+
+// A member: the notice of row i with its arguments is one intent for the authority.
+void forward(int i, const uint32_t v[posters::kMaxArgs]) {
+    uint32_t a = 0, b = 0;
+    posters::pack(i, v, &a, &b);
+    intents::add(intents::Kind::Notice, stage_here(), a, b);
+}
+
+// A return address in no row: said once per address.
+void unknown_poster(uint64_t ret) {
+    State& s = st();
+    if (std::find(s.unknown.begin(), s.unknown.end(), ret) != s.unknown.end()) return;
+    s.unknown.push_back(ret);
+    refuse::say(kUnknownPoster, -1, "the notifier 0x1353a0 was called from main+0x%llx, a poster in no row of pkp_coop_posters.inc: its notice is not forwarded",
+                static_cast<unsigned long long>(ret));
 }
 
 }  // namespace
@@ -257,36 +244,73 @@ int on_notice(::Ctx* c) {
     State& s = st();
     if (!link::in_session()) return 0;
     const uint64_t sc = c->x[0];
-    uint32_t kind = 0;
-    if (!guest::read(sc + kNotice, kind)) return 0;
-    if (kind == kUsedKind) {
-        on_used(sc, c->x[1], c->x[30]);
-        return 0;   // the game's own notice runs here as well
+    const uint64_t ret = c->x[30] - base();
+    const int i = posters::by_ret(ret);
+    if (i < 0) {
+        unknown_poster(ret);
+        return 0;
     }
-    if (c->x[1] != sc + layout::kContentsEndedList || kind != kEndedKind) return 0;   // every other kind of notice is not the feed's
-    for (size_t i = 0; i < kEnderCount; ++i) {
-        const Ender& n = kEnders[i];
-        if (c->x[30] != base() + n.ret || !guest::ok(sc + kNotice + n.field, n.size)) continue;
-        const uint16_t value = n.size == 1 ? guest::rd<uint8_t>(sc + kNotice + n.field) : guest::rd<uint16_t>(sc + kNotice + n.field);
-        if (static_cast<uint16_t>(value - 1) >= n.max) {
-            refuse::say(kNoticeUnshared, -1, "notice kind %zu value %u is out of range (1..%u): not forwarded", i, value, static_cast<unsigned>(n.max));
-            return 0;
-        }
-        if (link::is_authority()) {
+    const posters::Row& r = posters::row(i);
+    if (!(r.flags & posters::kForward) || (r.flags & posters::kEntry)) return 0;   // not forwarded, or forwarded from the poster's entry
+    uint32_t kind = 0;
+    if (!guest::read(sc + kNotice, kind) || kind != r.kind || c->x[1] != sc + posters::list_offset(r)) {
+        refuse::say(kListMismatch, -1, "poster %s (main+0x%llx): kind %u, list 0x%llx, expected kind %u, list 0x%llx", r.name,
+                    static_cast<unsigned long long>(ret), kind, static_cast<unsigned long long>(c->x[1] - sc), r.kind,
+                    static_cast<unsigned long long>(posters::list_offset(r)));
+        return 0;
+    }
+    uint32_t v[posters::kMaxArgs];
+    if (!read_block(sc, r, v)) {   // the poster's own bound would have stopped it
+        refuse::say(kNoticeUnshared, -1, "poster %s (main+0x%llx): a block argument is unreadable or out of range: not forwarded", r.name,
+                    static_cast<unsigned long long>(c->x[30] - base()));
+        return 0;
+    }
+    if (link::is_authority()) {
+        if (r.flags & posters::kPress) contents::on_object_used(static_cast<uint16_t>(v[1]), static_cast<uint16_t>(v[0]));   // a lost scene may wait on it
+        if (r.flags & posters::kDedupe) {
             const double now = qpc::seconds();
             std::vector<Posted>& p = s.posted;
             p.erase(std::remove_if(p.begin(), p.end(), [now](const Posted& q) { return now - q.at >= kRecent; }), p.end());
             if (p.size() >= kPostedMax) p.erase(p.begin());
             actor::Cause who;
             const int node = actor::now(&who) && who.node >= 0 ? who.node : link::self();
-            p.push_back(Posted{node, static_cast<uint16_t>(i), value, now});
-        } else if (quests::member_rules()) {
-            intents::add(intents::Kind::Ended, stage_here(), value, static_cast<uint32_t>(i));
+            uint32_t a = 0, b = 0;
+            posters::pack(i, v, &a, &b);
+            p.push_back(Posted{node, i, a, b, now});
         }
-        return 0;   // the game's own notice runs here as well
+    } else if (quests::member_rules()) {
+        forward(i, v);
     }
-    refuse::say(kNoticeUnshared, -1, "an ended-list notice from main+0x%llx is not one of the %zu notifiers the feed knows: not forwarded",
-                static_cast<unsigned long long>(c->x[30] - base()), kEnderCount);
+    return 0;   // the game's own notice runs here as well
+}
+
+// A poster's entry (the visitor-skip posters: 0x135ed8, 0x1363dc): a member's notice is an intent, the poster returns at its
+// visitor test as before. The poster's own tests but the visitor's are made here: the resident test and the data id's range.
+int on_poster(::Ctx* c, uint64_t entry) {
+    if (!quests::member_rules()) return 0;
+    const int i = posters::by_entry(entry);
+    if (i < 0) return 0;
+    const posters::Row& r = posters::row(i);
+    if (!(r.flags & posters::kEntry)) return 0;
+    uint32_t v[posters::kMaxArgs] = {};
+    for (size_t k = 0; k < r.nargs; ++k) {
+        const posters::Arg& a = r.args[k];
+        if (a.src == posters::Src::Actor) {
+            v[k] = member_data_id(c, c->x[a.at]);
+            if (!v[k]) return 0;
+        } else {
+            v[k] = static_cast<uint32_t>(a.size == 1 ? (c->x[a.at] & 0xff) : (c->x[a.at] & 0xffff));
+            if (a.max && !in_bounds(a, v[k])) return 0;
+        }
+    }
+    State& s = st();
+    if (r.gap > 0) {
+        if (s.entry_at.size() != posters::count()) s.entry_at.assign(posters::count(), 0.0);
+        const double now = qpc::seconds();
+        if (now - s.entry_at[i] < r.gap) return 0;
+        s.entry_at[i] = now;
+    }
+    forward(i, v);
     return 0;
 }
 
@@ -295,33 +319,52 @@ bool valid_intent(const intents::Intent& it) {
     case intents::Kind::Talked: return it.a - 1 < kDataIdMax && it.b == 0;
     case intents::Kind::Fed:
         return it.a - 1 < kDataIdMax && (it.b & ~uint32_t{kItemMask | kFedFlag}) == 0 && (it.b & kItemMask) - 1 < kItemMax;
-    case intents::Kind::Ended: return it.b < kEnderCount && it.a - 1 < kEnders[it.b].max;
-    case intents::Kind::Used:
-        return it.a - 1 < kObjectMax && (it.b & ~(uint32_t{kUseMax} | 3u << kModeShift)) == 0 && use_of(it.b) - 1 < kUseMax;
+    case intents::Kind::Notice: {
+        int i = -1;
+        uint32_t v[posters::kMaxArgs];
+        return posters::unpack(it.a, it.b, &i, v);
+    }
     default: return false;
     }
 }
+
+namespace {
+
+// The authority: the notice of the intent's row, posted with the row's poster; the records it queued.
+intents::Result apply_notice(::Ctx* c, const intents::Intent& it, bool again, uint64_t sched) {
+    using intents::Verdict;
+    int i = -1;
+    uint32_t v[posters::kMaxArgs];
+    if (!posters::unpack(it.a, it.b, &i, v)) return {Verdict::Refused, 0, "not a poster row"};
+    const posters::Row& r = posters::row(i);
+    if (!again && (r.flags & posters::kDedupe) && posted_recently(it.origin, i, it.a, it.b))
+        return {Verdict::Done, 0, "the same notice was posted here for this member in the last 30 s"};
+    uint64_t arg[posters::kMaxArgs] = {v[0], v[1], v[2]};
+    for (size_t k = 0; k < r.nargs; ++k) {
+        if (r.args[k].src != posters::Src::Actor) continue;
+        const uint64_t pm = guest::rd<uint64_t>(base() + layout::kPlayerManager);
+        if (!pm) return {Verdict::Wait, 0, "no player manager here"};
+        const uint64_t actor = guest::call(c, base() + kFirstOf, pm, v[k]);
+        if (!actor || !guest::ok(actor + kActorId, 2)) return {Verdict::NoTarget, 0, "no such character here"};
+        arg[k] = actor + kActorId;
+    }
+    const uint32_t ran = counted([&] { guest::call(c, base() + r.entry, sched, arg[0], arg[1], arg[2]); });
+    actor::Cause who;
+    const bool have = actor::now(&who);
+    NXLOG_I(kTag, "Co-op notice: %s (kind %u, poster 0x%llx) for %s: %u records queued%s", r.name, r.kind,
+            static_cast<unsigned long long>(r.entry), have ? actor::name(who).c_str() : "nobody", ran, again ? " (posted again)" : "");
+    if (r.flags & posters::kLasting) return {Verdict::Posted, ran, r.name};
+    return {Verdict::Applied, ran, r.name};   // an instant: posted once, a post no record takes is lost as the game loses it
+}
+
+}  // namespace
 
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again) {
     using intents::Verdict;
     const uint64_t gm = game_state();
     const uint64_t sched = guest::ok(gm, layout::kContentsScheduler + 8) ? guest::rd<uint64_t>(gm + layout::kContentsScheduler) : 0;
     if (!sched) return {Verdict::Wait, 0, "no contents scheduler here"};
-    if (it.kind == intents::Kind::Ended) {   // no character: the event's own notifier (on_notice remembers the post)
-        const Ender& n = kEnders[it.b];
-        if (!again && posted_recently(it.origin, static_cast<uint16_t>(it.b), static_cast<uint16_t>(it.a)))
-            return {Verdict::Done, 0, "the same end was posted here for this member in the last 30 s"};
-        const uint32_t ran = counted([&] { guest::call(c, base() + n.entry, sched, it.a); });
-        return {Verdict::Posted, ran, n.name};
-    }
-    if (it.kind == intents::Kind::Used) {   // no character either: the notifier the member's process called
-        const uint32_t mode = mode_of(it.b);
-        const uint32_t ran = counted([&] {
-            if (mode) guest::call(c, base() + kUsedMode, sched, use_of(it.b), it.a, mode);
-            else guest::call(c, base() + kUsedNotice, sched, use_of(it.b), it.a);
-        });
-        return {Verdict::Posted, ran, mode ? "0x135cf4" : "0x135d80"};
-    }
+    if (it.kind == intents::Kind::Notice) return apply_notice(c, it, again, sched);
     const uint64_t pm = guest::rd<uint64_t>(base() + layout::kPlayerManager);
     if (!pm) return {Verdict::Wait, 0, "no player manager here"};
     const uint64_t actor = guest::call(c, base() + kFirstOf, pm, it.a);

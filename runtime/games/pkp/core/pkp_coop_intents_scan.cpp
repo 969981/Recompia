@@ -4,6 +4,7 @@
 // active contents entries hold still). RE: modding-docs coop-v2/sync-overhaul/RE-Q5-Q11-Q14-scheduler.md (Q14).
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_intents_internal.h"
+#include "core/pkp_coop_posters.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -15,26 +16,13 @@ namespace nxrt::games::pkp::coop::intents::scan {
 namespace {
 
 // The trigger list a kind's notice evaluates, its leaf kind (0: not known) and the leaf's arguments to match.
-struct Leaf {
-    uint64_t list = 0;
-    uint32_t kind = 0;
-    uint32_t arg8 = 0, arg12 = 0, arg16 = 0;
-    bool has12 = false, has16 = false;
-};
+using Leaf = posters::Leaf;
 
 Leaf leaf_of(const Intent& it) {
     Leaf l;
     switch (it.kind) {
     case Kind::Talked: l = {layout::kContentsTalkedList, layout::kCondTalked, it.a}; break;
-    case Kind::Ended:
-        l = {layout::kContentsEndedList, it.b == 0 ? layout::kCondSceneEnded : it.b == 1 ? layout::kCondIdEnded : 0u, it.a};
-        break;
-    case Kind::Used: {
-        const uint32_t use = it.b & 0x1ff, mode = it.b >> 12 & 3;
-        if (!mode) l = {layout::kContentsUsedList, layout::kCondUsed, it.a, use, 0, true, false};
-        else l = {layout::kContentsUsedModeList, layout::kCondUsedMode, it.a, use, mode, true, true};
-        break;
-    }
+    case Kind::Notice: l = posters::leaf_of(it.a, it.b); break;   // the poster's row: its list and the leaf that reads the payload
     default: break;
     }
     return l;

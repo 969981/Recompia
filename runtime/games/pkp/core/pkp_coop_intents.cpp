@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: seamless co-op, a member's intents (pkp_coop_internal.h). What a member's player did that only the authority's world
-// and story may make happen travels as one acknowledged queue: talked to a creature, an event ended, an object used, a creature fed,
+// and story may make happen travels as one acknowledged queue: talked to a creature, a contents notice (an event ended, an object used,
+// an item, a move), a creature fed,
 // a first talk with a new creature, a quest step asked for, a request's world part. RE: modding-docs coop-v2/sync-overhaul (PLAN.md
 // 3.6 and section 6 slice 2, RE-Q5-Q11-Q14-scheduler.md Q5 and Q14, RE-Q1-Q2-stage-entry.md on the trip window).
 //
@@ -38,6 +39,8 @@
 //      whose condition has the notice's leaf with its value (Q14: a record sits in the list of the lowest bit of its trigger mask,
 //      and a notice evaluates only that list), and no active contents entry is loading (status below 2), and kSettle later the active
 //      entries (count SC+0, pointers SC+8.., ids and statuses) are unchanged and no quest step came. Lists and leaves (lift V):
+//      A notice's list and leaf are columns of its poster's row (pkp_coop_posters.inc); the rows with a leaf, and the others (any
+//      live record of the list counts as waiting; they are kLasting or posted once):
 //        talked to   SC+0x88ed8  leaf 0x3f2: u16 +8 the data id (== SC+0x11aaa0, kind 1)
 //        scene ended SC+0x8d0e0  leaf 0x3fc: u16 +8 the scene (== SC+0x11aaf2); id ended: leaf 0x406, u16 +8 (== SC+0x11aaf4); the
 //                                n notifier's leaf is not known: any live record of the list counts as waiting
@@ -84,6 +87,7 @@
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_intents_internal.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_posters.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"

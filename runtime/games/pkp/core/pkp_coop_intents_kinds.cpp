@@ -10,10 +10,7 @@ namespace {
 constexpr Row kRows[] = {
     {Kind::Talked, "talked to", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
      nullptr},
-    {Kind::Ended, "event ended", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
-    {Kind::Used, "object used", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent,
-     nullptr},
+    {Kind::Notice, "notice", true, Moment::Scheduler, true, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
     {Kind::Fed, "fed", true, Moment::Scheduler, false, true, actor::Why::Notice, &feed::valid_intent, &feed::apply_intent, nullptr},
     {Kind::Newcomer, "first talk", true, Moment::World, false, true, actor::Why::Talk, &newcomer::valid_intent, &newcomer::apply_intent,
      nullptr},
@@ -49,8 +46,7 @@ bool same_target(const Intent& a, const Intent& b) {
     if (a.kind != b.kind) return false;
     switch (a.kind) {
     case Kind::Talked:
-    case Kind::Ended:
-    case Kind::Used: return a.origin == b.origin && a.stage == b.stage && a.a == b.a && a.b == b.b;
+    case Kind::Notice: return a.origin == b.origin && a.stage == b.stage && a.a == b.a && a.b == b.b;
     case Kind::Fed:
     case Kind::FriendGain: return false;   // each counts
     case Kind::Newcomer: return (a.a >> 16) == (b.a >> 16);

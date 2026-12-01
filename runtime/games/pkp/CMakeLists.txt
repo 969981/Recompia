@@ -97,6 +97,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_jobs.cpp"
         "${_pkp}/core/pkp_coop_friendship.cpp"
         "${_pkp}/core/pkp_coop_feed.cpp"
+        "${_pkp}/core/pkp_coop_posters.cpp"
         "${_pkp}/core/pkp_coop_actor.cpp"
         "${_pkp}/core/pkp_coop_actor_ledger.cpp"
         "${_pkp}/core/pkp_coop_scenes_route.cpp"

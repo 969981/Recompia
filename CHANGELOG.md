@@ -37,6 +37,7 @@
 - Fixed co-op story scenes that a teammate's action started later (a scene queued by another scene's step, or one waiting on a move, item, story step or purchase a teammate made) playing on the host's screen instead of for that teammate
 - Fixed a co-op story scene sent to a teammate whose game never answered staying stuck for everyone: it comes back to the host within about a minute
 - Fixed a co-op teammate's scene end being ignored when another player had finished the same scene shortly before
+- Fixed co-op story steps that wait for something a teammate did (picking up or using an item, a move that hits a creature, using an object) staying stuck for the group: the host's story now sees those actions too
 - Fixed the cave creature staying stuck in its cave on co-op worlds where an earlier version lost the story scene before it: the scene now plays again when you next enter the area
 - Fixed a co-op player's quests staying out of step with the host's for good (ahead of the host, or behind a step the host later took back): after about a minute and a half the host's story is taken
 - Fixed a co-op player who opened Save and Quit but did not leave (or a host whose Save and Quit did not go through) being taken as having left on purpose when they lost their connection later: the group now waits for them again
