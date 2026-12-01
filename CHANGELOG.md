@@ -10,6 +10,9 @@
 - Added a page with every launcher command line option and examples (docs/command-line.md), `--help`, and a **Command line options** link in Settings > About
 - Added one Steam shortcut per profile: with two or more profiles, **Add to Steam** also adds "Recompia Launcher (Jake)" and so on, which open the launcher with that profile selected (`--profile` without `--play`); press **Update** there after adding, renaming or removing a profile
 
+### Changed
+- Community Achievements are now each player's own: every profile earns and shows its own achievements, and the first player to start after the update keeps the progress so far
+
 ### Fixed
 - In co-op, a visitor's talk results (jobs, rewards, items) keep reaching the host after one of the game's online requests is lost. Before, one lost request stopped them for the rest of the session
 - In co-op, the host can go through area gates again. After the group's vote passed, the walk through the gate ended without moving anyone
