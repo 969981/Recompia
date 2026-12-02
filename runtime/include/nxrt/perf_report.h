@@ -81,5 +81,8 @@ struct Period {
     bool gpu_bound = false;               // the period's verdict is GPU-bound
 };
 void set_period_listener(void (*fn)(const Period&));
+// Called once by session_end (on the way out), before the closing line, also with the report off. One listener: the pool residency's
+// detector (a session that ends this way did not die: its self-check marker is cleared).
+void set_session_end_listener(void (*fn)());
 
 }  // namespace nxrt::perf

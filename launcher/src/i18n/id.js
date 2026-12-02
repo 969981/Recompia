@@ -403,6 +403,8 @@ export default {
   'Balanced': 'Seimbang',
   'Performance': 'Performa',
   'Shader constants in video memory': 'Konstanta shader di memori video',
+  'Game data in video memory': 'Data game di memori video',
+  'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': 'Untuk kartu grafis tanpa Resizable BAR yang terlalu lambat untuk 60 fps. Otomatis menyalakannya sendiri setelah beberapa menit bermain, mulai dari start berikutnya, dan mematikannya lagi jika tidak membantu. Berlaku pada start berikutnya.',
   'Ultra performance': 'Performa ultra',
   'DLSS file': 'File DLSS',
   'Downloaded': 'Terunduh',

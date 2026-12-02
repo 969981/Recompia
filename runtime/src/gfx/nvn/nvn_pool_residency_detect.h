@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pool residency detector (nvn_pool_residency_detect.cpp): decides, for [nvn] pool_residency = auto, whether this machine would be better
-// off with the residency (nvn_pool_residency.h), so players who never open the settings get it. Today it only logs its verdict and writes
-// it to a small state file; nothing reads that file yet and auto keeps the copies as before.
+// Pool residency detector (nvn_pool_residency_detect.cpp): decides, for [nvn] pool_residency = auto, whether this machine is better off
+// with the residency (nvn_pool_residency.h), so players who never open the launcher's settings get it.
 //   1. hardware gate, once at start: a discrete GPU without resizable BAR, at most 8 GiB of video memory, sparse buffers, the copies on, no
-//      gpu_split, not a phone or a Mac. Anything else: "not eligible: <why>" and nothing more runs.
-//   2. evidence gate, during play: over at least 3 minutes of in-world periods with free frames, GPU-bound at least half the time, a median
-//      under 55 fps, and the draws reading host memory a lot (pool reads over a tenth of the copies' eligible reads, hot pages left in host
-//      memory, or the cap used up).
-//   3. the verdict goes to the state file, for the next start (never the current session).
-//   4. self-check (wired, not reached yet): a session that runs the residency from an applied verdict compares its GPU busy time with
-//      the verdict's baseline and sets the verdict back to off without a gain, after a fallback, or after a session that died.
+//      gpu_split, not a phone or a Mac. Anything else: "not eligible: <why>" and nothing more runs (the residency stays off).
+//   2. evidence gate, during play (the residency off): over at least 3 minutes of in-world periods with free frames, added up across
+//      sessions, GPU-bound at least half the time, a mean GPU busy time per frame that cannot hold 60 fps (kSlowGpuMs), and the draws
+//      reading host memory a lot (pool reads over a tenth of the copies' eligible reads, hot pages left in host memory, or the cap used up).
+//   3. the verdict goes to the state file and is applied at the NEXT start (never in the session that reached it). A verdict off is
+//      judged again in the next session, from nothing.
+//   4. self-check, in the sessions the verdict runs the residency: their mean in-world frame time against the verdict's baseline, added
+//      up over 3 minutes of in-world play. Not at least 5% faster, a fallback (a bind failed, the device was lost) or a session that died
+//      while the check ran: verdict off, remembered (a later detector revision, kRev, forgets it and judges again).
 // An explicit on or off skips it all: the player's setting wins.
 #pragma once
 
@@ -24,14 +25,18 @@ struct DetectHw {
     uint64_t vram = 0, bar = 0;
 };
 
-// Once, when the residency is decided (setting = [nvn] pool_residency as read; residency_running: it runs this session). Logs the hardware
-// gate's verdict; registers the evidence gate only when it passed. With an applied verdict and the residency running, the self-check
-// replaces the evidence gate (never yet: auto does not run the residency).
-void detect_start(const DetectHw& hw, const std::string& setting, bool residency_running);
-// The residency fell back for the session (why: a granule bind failed). The self-check turns an applied verdict off from it.
+struct DetectPlan {
+    bool apply = false;        // auto runs the residency this session (an earlier verdict on, the hardware gate passed)
+    std::string why;           // for the residency's start line
+};
+
+// Once, when the residency is decided (setting: "auto", "on" or "off"). Logs the hardware gate, reads the state file, and registers the
+// evidence gate or the self-check. Only auto can apply; the self-check then assumes the residency runs (a fallback says otherwise).
+DetectPlan detect_start(const DetectHw& hw, const std::string& setting);
+// The residency fell back for the session (why: a granule bind failed, the device was lost). The self-check turns the verdict off from it.
 void detect_note_fallback(const char* why);
 
-// The evidence gate runs (the hardware gate passed under auto). The two notes below cost nothing else.
+// The evidence gate or the self-check runs (the hardware gate passed under auto). The two notes below cost nothing else.
 bool detect_active();
 // Render thread, at each submission: whether the game is loading (replay_loading) rather than in the world.
 void detect_note_submit(bool loading);

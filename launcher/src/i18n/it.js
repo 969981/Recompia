@@ -400,6 +400,8 @@ export default {
   'Balanced': 'Bilanciata',
   'Performance': 'Prestazioni',
   'Shader constants in video memory': 'Costanti degli shader nella memoria video',
+  'Game data in video memory': 'Dati del gioco nella memoria video',
+  'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': 'Per le schede grafiche senza Resizable BAR troppo lente per i 60 fps. Automatico lo attiva da solo dopo qualche minuto di gioco, dall\'avvio successivo, e lo disattiva se non aiuta. Si applica al prossimo avvio.',
   'Ultra performance': 'Prestazioni massime',
   'DLSS file': 'File DLSS',
   'Downloaded': 'Scaricato',

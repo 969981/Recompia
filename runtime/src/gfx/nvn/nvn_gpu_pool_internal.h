@@ -47,6 +47,8 @@ struct Mirror {
     // that submission only (hot, banned or past the arming budget: not tracked); res_wsub, the submission that recorded a GPU write into
     // the pool there (the rest of that submission reads the pool for those pages: its prologue ran before the write).
     std::vector<uint64_t> res_sub, res_wsub;
+    std::vector<uint8_t> res_use;       // per page: the read kind (1 + vertex/index/uniform) whose copy armed it last (fault counts by kind)
+    uint64_t res_wserial = 0;           // the last submission that recorded a GPU write into this pool (no per-page check in the others)
 };
 
 // The pool import that holds mirror page `page` (imported now if not yet) and, in *base, the pool offset of its byte 0 (nvn_gpu_pool.cpp).

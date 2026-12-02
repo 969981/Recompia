@@ -6,9 +6,14 @@
 
 ### Added
 - On Android, the touch screen now works in the game's menus and on its on-screen buttons, alongside a controller or the on-screen pad (Settings > Controller > Touch Screen; Auto by default)
+- Graphics cards without resizable BAR that are too slow for 60 fps now get Game data in video memory by themselves after a few minutes of play, from the next start, and lose it again if it does not make the game faster
 - In co-op, a player whose game cannot find the host after 20 seconds now sees a message saying so and what to check, instead of playing on alone without a word
 
+### Changed
+- Game data in video memory moved from the game's Settings to the launcher (Settings > Graphics), since it applies only at the next start
+
 ### Fixed
+- Game data in video memory does less CPU work per frame, and data the game rewrites every few frames no longer stops the game on each rewrite
 - Set up no longer warns about memory on the Steam Deck and other 16 GB PCs whose graphics share part of the memory, and the warning no longer says Set up runs fewer compiles
 
 ## 0.22.3 (build Z: Zebra Hotfix a3)
