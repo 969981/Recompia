@@ -753,8 +753,11 @@ void tick(::Ctx*) {
     }
     if (const uint32_t n = hold().album.load(std::memory_order_relaxed); n != s.album_logged) {
         s.album_logged = n;
-        NXLOG_I(kTag, "Co-op save: this member's own photo album went to disk past the hold: %u file change(s) so far (%s)", n,
-                link::in_session() ? "in a session" : "outside a session");
+        ss::Seen a;
+        const bool on_disk = ss::album(&a);
+        NXLOG_I(kTag, "Co-op save: this member's own photo album went to disk past the hold: %u file change(s) so far (%s); "
+                "G00/SCSHDAT.BIN %llu bytes, written at %lld (unix)", n, link::in_session() ? "in a session" : "outside a session",
+                static_cast<unsigned long long>(on_disk ? a.size : 0), static_cast<long long>(on_disk ? a.mtime : 0));
     }
     save_peers();
 }
