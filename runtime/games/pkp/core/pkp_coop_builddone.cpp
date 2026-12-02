@@ -71,6 +71,7 @@ struct Done {
 };
 // ---- the construction watch (the offsets: BUILD-KIT-TIMER-RE.md; record offsets from layout::kBuildRecords) ----
 constexpr double kWatchEvery = 10.0;
+constexpr double kWatchPass = 1.0;
 constexpr int kWorkLast = 0xb;                                   // +0x51 kInWorkFirst..kWorkLast: under construction
 constexpr uint64_t kObjProgress = 0x38, kObjStepTimer = 0x40, kObjStep = 0x57;
 constexpr uint64_t kVtTotal = 0x5b0, kVtSteps = 0x658, kVtWorker = 0x6e8;
@@ -88,6 +89,7 @@ struct State {
     std::vector<Done> commits;     // seen at the commit site, the sender not checked yet
     std::vector<Done> waiting;     // a member's, waiting until intents::post_block clears
     Watch watch[layout::kBuildRecordCount];
+    double watch_pass = -1e9;      // the watch's last pass (it calls the game's getters: kWatchPass apart, not every frame)
 };
 State& st() {
     static State s;
@@ -215,9 +217,11 @@ float vcall_f(::Ctx* c, uint64_t obj, uint64_t slot) {
 // The construction watch: every active build record whose building is under construction.
 void watch(::Ctx* c) {
     State& s = st();
+    const double now = qpc::seconds();
+    if (now - s.watch_pass < kWatchPass) return;
+    s.watch_pass = now;
     const uint64_t data = guest::deref(guest::deref(base() + layout::kCharaStatusRoot));
     if (!data || !guest::ok(data + layout::kBuildRecords, layout::kBuildRecordCount * layout::kBuildRecordSize)) return;
-    const double now = qpc::seconds();
     const uint64_t gm = guest::deref(guest::deref(base() + kGmRoot));
     const uint32_t autosave = gm && guest::ok(gm + kGmAutosave, 4) ? guest::rd<uint32_t>(gm + kGmAutosave) : 0xffffffffu;
     const uint64_t jobs = gm && guest::ok(gm + kGmJobs, 8) ? guest::rd<uint64_t>(gm + kGmJobs) : 0;
