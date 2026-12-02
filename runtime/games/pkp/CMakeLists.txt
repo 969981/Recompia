@@ -185,6 +185,9 @@ if(TARGET nxrt_gfx)
         "${_pkp}/input/pkp_mouse_mode.cpp"
         "${_pkp}/input/pkp_aim.cpp"
         "${_pkp}/input/pkp_aim_debug.cpp"
+        "${_pkp}/input/pkp_touch.cpp"
+        "${_pkp}/input/pkp_touch_mode.cpp"
+        "${_pkp}/input/pkp_touch_photo.cpp"
         "${_pkp}/input/pkp_jump.cpp"
         "${_pkp}/input/pkp_kbm.cpp"
         "${_pkp}/input/pkp_prompt_icons.cpp"
@@ -216,13 +219,23 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_box_tabs_store.cpp"
         "${_pkp}/ui/pkp_craft.cpp"
         "${_pkp}/ui/pkp_save_now.cpp"
+        "${_pkp}/ui/pkp_screens.cpp"
+        "${_pkp}/ui/pkp_select.cpp"
+        "${_pkp}/ui/pkp_menu_touch.cpp"
+        "${_pkp}/ui/pkp_menu_walk.cpp"
+        "${_pkp}/ui/pkp_touch_drag.cpp"
+        "${_pkp}/ui/pkp_menu_scroll.cpp"
+        "${_pkp}/ui/pkp_touch_feedback.cpp"
+        "${_pkp}/ui/pkp_touch_guide.cpp"
+        "${_pkp}/ui/pkp_touch_map.cpp"
         "${_pkp}/ui/pkp_item_edit.cpp"
         "${_pkp}/ui/pkp_time.cpp")
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp PRIVATE
             "${_pkp}/test/pkp_coop_probe.cpp"
             "${_pkp}/test/pkp_movie_test.cpp"
-            "${_pkp}/test/pkp_taa_probe.cpp")   # test-only features (pkp_game.cpp, NXRT_TESTTOOLS)
+            "${_pkp}/test/pkp_taa_probe.cpp"
+            "${_pkp}/test/pkp_touch_probe.cpp")   # test-only features (pkp_game.cpp, NXRT_TESTTOOLS)
     endif()
     target_link_libraries(nxrt_game_pkp PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)
     target_sources(nxrt_game_pkp PRIVATE "${_pkp}/render/pkp_render_info.cpp")   # game::Info::render (nxrt/game_render.h)
