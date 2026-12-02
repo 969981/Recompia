@@ -4,8 +4,9 @@
 //
 // The contents actions that order a character (the 0x12f690 interpreter's cases below; each handler takes x0 = the action's words,
 // id first, and its result is not read) end in the NPC command sink 0x29205c: it writes the order into the AIState record of this
-// process (layout::kAiState, STGDAT) and sends nothing. The AI state tick 0x31bc10 that carries the order out returns at once on a
-// visitor and, online, for an actor that is not IsMine: in a session only the authority moves the world's characters. Most of these
+// process (layout::kAiState, STGDAT) and sends nothing. The AI state tick 0x31bc10 that reads it (likely the one that carries the
+// order out) returns at once on a visitor and, online, for an actor that is not IsMine: in a session only the authority moves the
+// world's characters (both players saw the creature stand still). Most of these
 // actions first release the character from its leader (0x2a1f44, 0x2a1dc0), then place or walk it (0x291fcc, 0x29205c).
 // Since slice R14 a record runs on one process only (pkp_coop_claims.h): a member's granted record runs on the member, and the
 // authority's copy of it is spent, not run. Such an order then lands in the member's AIState alone and no process carries it out:
@@ -19,8 +20,8 @@
 //     go with no co-op channel; the actions outside a record) runs as the game's own, with a line.
 //   - the authority, at a safe moment in the member's area, in the member's actor scope (pkp_coop_actor.h: the escorts' release
 //     rules see the member's record): the same handler with the same words, as the authority's own run of the record would have
-//     called it. The character's AIState order before and after is logged; a character not in this stage waits (rule 3 of the
-//     intents: retired 30 s after the authority's area entry).
+//     called it. The character's AIState order before and after is logged; for the actions whose word +4 is read as the data id, a
+//     character not in this stage waits (rule 3 of the intents: retired 30 s after the authority's area entry).
 // The follow attach actions 0xdac / 0xdf2 are not here: their attach is the escorts' (pkp_coop_follow.cpp, 0x2a1ed4 and the member's
 // StoryFollow ask).
 // Lines (tag "Co-op orders:"): the member's "sent to the authority" / "runs here" per action, the authority's "applied" with the
@@ -48,30 +49,32 @@ constexpr uint64_t kNoSlot = 0x3568a50;      // main + : 0x291fcc's stand-in slo
 constexpr uint64_t kSlotChara = 0xc;         // AI command slot + : u32 the chara (the AIState index; 0x29205c / 0x336214)
 constexpr uint32_t kDataIdMax = 0x3ff;       // the actions' own bound on the character's data id (0x11a544: 1..0x3ff)
 
-// An order action: its id, its handler (the interpreter's case), its size in bytes (the interpreter's step), what it orders.
-// Ids, handlers and sizes: the case table of 0x12f690 (lift); every one reaches 0x29205c (lift call graph). Word +4 is the
-// character's data id (0x12cb40 -> 0x11a544 -> 0x117d44 -> 0x28cc60; 0x12cfb0 -> 0x28cc60; the others pass it on first).
+// An order action: its id, its handler (the interpreter's case), its size in bytes (the interpreter's step), what it orders, and
+// whether word +4 is read as the character's data id (0x12cb40 -> 0x11a544 -> 0x117d44 -> 0x28cc60, 0x12cdc4 -> 0x117d44, 0x12cfb0
+// -> 0x28cc60; the others pass word +4 on first, likely the same id). Ids, handlers and sizes: the case table of 0x12f690 (lift);
+// every one reaches 0x29205c (lift call graph).
 struct Action {
     uint32_t id;
     uint64_t handler;
     uint32_t bytes;
     const char* what;
+    bool id_checked;
 };
 constexpr Action kActions[] = {
-    {0x4b1, 0x12b29c, 20, "walk to a block point (0x137320)"},
-    {0xdb4, 0x12c98c, 28, "place or move (0x11690c)"},
-    {0xdb7, 0x12caf4, 28, "move (0x117ff4)"},
-    {0xdc3, 0x12cb40, 24, "walk to or place at a block point (0x11a544)"},
-    {0xdc4, 0x12cb70, 16, "move (0x117f24)"},
-    {0xdc6, 0x12cba0, 12, "pose (0x117c28)"},
-    {0xdca, 0x12cd54, 32, "walk (0x123f5c)"},
-    {0xdcd, 0x12cd88, 28, "walk (0x124320)"},
-    {0xdd0, 0x12cdc4, 28, "walk to a position (0x117d44)"},
-    {0xdd4, 0x12ce90, 12, "place or move (0x11690c)"},
-    {0xded, 0x12cfb0, 8, "AI order (0x29205c)"},
-    {0xdf4, 0x12d09c, 16, "join or leave (0x34a724)"},
-    {0xdf6, 0x12d558, 16, "order (0x12d598)"},
-    {0xe02, 0x12d6dc, 32, "reset (0x123a58)"},
+    {0x4b1, 0x12b29c, 20, "walk to a block point (0x137320)", false},
+    {0xdb4, 0x12c98c, 28, "place or move (0x11690c)", false},
+    {0xdb7, 0x12caf4, 28, "move (0x117ff4)", false},
+    {0xdc3, 0x12cb40, 24, "walk to or place at a block point (0x11a544)", true},
+    {0xdc4, 0x12cb70, 16, "move (0x117f24)", false},
+    {0xdc6, 0x12cba0, 12, "pose (0x117c28)", false},
+    {0xdca, 0x12cd54, 32, "walk (0x123f5c)", false},
+    {0xdcd, 0x12cd88, 28, "walk (0x124320)", false},
+    {0xdd0, 0x12cdc4, 28, "walk to a position (0x117d44)", true},
+    {0xdd4, 0x12ce90, 12, "place or move (0x11690c)", false},
+    {0xded, 0x12cfb0, 8, "AI order (0x29205c)", true},
+    {0xdf4, 0x12d09c, 16, "join or leave (0x34a724)", false},
+    {0xdf6, 0x12d558, 16, "order (0x12d598)", false},
+    {0xe02, 0x12d6dc, 32, "reset (0x123a58)", false},
 };
 
 const Action* by_handler(uint64_t handler) {
@@ -171,7 +174,7 @@ bool valid_intent(const intents::Intent& it) {
     return a && it.nwords == a->bytes / 4 && (it.a & 0xffffu) == a->id && (it.a >> 16) == (it.words[1] & 0xffffu);
 }
 
-intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again) {
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool) {
     const Action* a = by_id(it.words[0]);
     if (!a) return {intents::Verdict::Refused, 0, "not an order action"};
     const uint32_t data = it.words[1];
@@ -180,12 +183,9 @@ intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again) {
     if (data >= 1 && data <= kDataIdMax) {
         const uint64_t pm = guest::rd<uint64_t>(base() + layout::kPlayerManager);
         actor = pm ? guest::call(c, base() + kFirstOf, pm, data) : 0;
-        if (!actor) {
-            if (!again)
-                NXLOG_I(kTag, "Co-op orders: n%u's order 0x%x (%s) of character %u [%s] (content %u record %u): the character is not in "
-                        "this stage here: waits for it", it.origin, a->id, a->what, data, words.c_str(), it.b & 0xffffu, it.b >> 16);
-            return {intents::Verdict::NoTarget, 0, "the character is not in this stage here"};
-        }
+        // Only where word +4 is read as the data id (a->id_checked) does a missing character wait (the queue's own line says so,
+        // each try); for the others the handler runs, as the authority's own run of the record would.
+        if (!actor && a->id_checked) return {intents::Verdict::NoTarget, 0, "the character is not in this stage here"};
     }
     const Order before = order_of(c, actor);
     const uint64_t sp = guest::scratch(c, 0x200);

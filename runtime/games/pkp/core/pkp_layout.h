@@ -265,8 +265,9 @@ constexpr uint64_t kCharaStatusStride = 0x30;
 constexpr uint32_t kCharaCount = 1050;           // chara 0..1049 (the save's character arrays)
 // AIState (STGDAT), one record per chara (< kCharaCount): **(main + kCharaStatusRoot) + kAiState + chara * kAiStateSize. The NPC
 // command sink 0x29205c writes +0x40 the order kind and +0x78 its priority (a lower one is refused), 0x336214 the order's fields
-// +0x50..+0x74; this process's memory only, no message. The AI state tick 0x31bc10 (-> 0x31d05c) reads it and returns at once on a
-// visitor (0x376c4) and, online, for an actor that is not IsMine (vt+0x478). modding-docs coop-v2/ESCORT-WALK-RE.md
+// +0x50..+0x74; this process's memory only, no message. The AI state tick 0x31bc10 (-> 0x31d05c, likely the one that carries the
+// order out) reads it and returns at once on a visitor (0x376c4) and, online, for an actor that is not IsMine (vt+0x478).
+// modding-docs coop-v2/ESCORT-WALK-RE.md
 constexpr uint64_t kAiState = 0x7b26e8, kAiStateSize = 0x1e0, kAiStateOrder = 0x40, kAiStatePriority = 0x78;
 
 // ---- m_CraftRefine: a character's item-making job, per chara (< kCharaCount), kCraftWorkSize bytes (VISITOR-SERVICES-RE) ----
