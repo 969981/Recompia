@@ -14,7 +14,9 @@
 //   0x4da0e0() 0      party list 9 (the story's followers) empty
 //   0x267c4(obj, 0xff) 0, obj = [[0x3483b90]]
 // then per creature (x1 of the condition, not read here): 0x286d68 0, 0x286c48 0 (not a special one), 0x286f18 1, and 0x2821f4.
-// Every term is a getter (read in the lift); none writes. Each process logs the terms whenever one changes, and at every talk start
+// Called here only the terms read whole in the lift as getters (0x1145ac, 0x114524, 0xb62e4, 0x4da0e0); 0xb530c (it tail-calls the
+// local player's vt+0x148) and 0x267c4 (it walks the player table) are not, so only 0xb530c's GM+0x98 test is read for them.
+// Each process logs the terms whenever one changes, and at every talk start
 // (once per talk), so a log of a player who never got the offer shows which term refused it. Nothing outside a session.
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
@@ -31,10 +33,10 @@ namespace nxrt::games::pkp::coop::offer {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kAbility92 = 0x1145ac, kTownAbility = 0x114524, kSessionBit3 = 0xb62e4, kPlayerBusy = 0xb530c;
-constexpr uint64_t kStoryFollowers = 0x4da0e0, kNearTest = 0x267c4;
+constexpr uint64_t kAbility92 = 0x1145ac, kTownAbility = 0x114524, kSessionBit3 = 0xb62e4;
+constexpr uint64_t kStoryFollowers = 0x4da0e0;
 constexpr uint64_t kFlagHolder = 0x3565138;   // main + : the pointer to the byte whose bit 2 refuses
-constexpr uint64_t kNearObject = 0x3483b90;   // main + : the pointer to the global 0x267c4 is given
+constexpr uint64_t kPlayerTestAt = 0x98;      // GM + : 0xb530c answers 0 when it is null
 constexpr uint8_t kRefusedStage = 5;
 constexpr double kEvery = 1.0;                // the terms are read this often
 
@@ -57,18 +59,17 @@ std::string terms(::Ctx* c) {
     const uint64_t holder = guest::deref(base() + kFlagHolder);
     const int flag = holder && guest::ok(holder, 1) ? (guest::rd<uint8_t>(holder) >> 2) & 1 : -1;
     const int stage = gm && guest::ok(gm + layout::kStateStage, 1) ? guest::rd<uint8_t>(gm + layout::kStateStage) : -1;
-    const int busy = gm ? static_cast<int>(guest::call(c, base() + kPlayerBusy, gm, 0, 0, 0, 0, sp) & 1) : -1;
+    // 0xb530c's own first test (its tail call, the local player's vt+0x148, is not read: not called here)
+    const int player_test = gm && guest::ok(gm + kPlayerTestAt, 8) ? guest::rd<uint64_t>(gm + kPlayerTestAt) != 0 : -1;
     const int story = static_cast<int>(guest::call(c, base() + kStoryFollowers, 0, 0, 0, 0, 0, sp) & 1);
-    const uint64_t near_obj = guest::deref(guest::deref(base() + kNearObject));
-    const int near_by = near_obj ? static_cast<int>(guest::call(c, base() + kNearTest, near_obj, 0xff, 0, 0, 0, sp) & 1) : -1;
-    const bool open = ability == 1 && town == 1 && bit3 == 0 && flag == 0 && stage >= 0 && stage != kRefusedStage && busy == 0 &&
-                      story == 0 && near_by == 0;
+    const bool open = ability == 1 && town == 1 && bit3 == 0 && flag == 0 && stage >= 0 && stage != kRefusedStage && story == 0;
     char line[384];
     std::snprintf(line, sizeof line,
-                  "0x1145ac %d, 0x114524 %d, 0xb62e4 %d, [[0x3565138]] bit 2 %d, stage %d, 0xb530c %d, 0x4da0e0 (story followers) %d, "
-                  "0x267c4 %d: %s",
-                  ability, town, bit3, flag, stage, busy, story, near_by,
-                  open ? "the global terms allow the offer (each creature's own terms decide)" : "a global term refuses the offer");
+                  "0x1145ac %d, 0x114524 %d, 0xb62e4 %d, [[0x3565138]] bit 2 %d, stage %d, 0x4da0e0 (story followers) %d, GM+0x98 set %d "
+                  "(0xb530c and 0x267c4 not asked): %s",
+                  ability, town, bit3, flag, stage, story, player_test,
+                  open ? "the terms read allow the offer (0xb530c, 0x267c4 and each creature's own terms decide the rest)"
+                       : "a term read refuses the offer");
     return line;
 }
 

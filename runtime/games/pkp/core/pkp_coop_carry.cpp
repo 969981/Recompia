@@ -195,6 +195,11 @@ void take(::Ctx* c, State& s, const uint16_t* ids, uint8_t stage, bool moving = 
     s.record.clear();
     const uint64_t sp = guest::scratch(c);
     std::vector<std::string> lines;
+    struct Refused {
+        size_t line;
+        uint16_t id, data;
+    };
+    std::vector<Refused> refused;
     for (size_t i = 0; i < kMost; ++i) {
         if (!valid_id(ids[i])) continue;
         const uint8_t slot = static_cast<uint8_t>(i / kPlaces);
@@ -209,7 +214,8 @@ void take(::Ctx* c, State& s, const uint16_t* ids, uint8_t stage, bool moving = 
             continue;
         }
         if (!(guest::call(c, base() + kCanCome, sp + 0x10, 0, 0, 0, 0, sp) & 1)) {
-            lines.push_back(verdict_line(ids[i], data, slot, ("cannot come (0x4b1558): not carried; " + can_come_inputs(c, sp, data)).c_str()));
+            refused.push_back({lines.size(), ids[i], data});   // its inputs are read only when the lines are logged
+            lines.push_back(verdict_line(ids[i], data, slot, "cannot come (0x4b1558): not carried"));
             continue;
         }
         const uint64_t parents = guest::call(c, base() + kParentsOf, sp + 0x10, 0, 0, 0, 0, sp);
@@ -235,6 +241,10 @@ void take(::Ctx* c, State& s, const uint16_t* ids, uint8_t stage, bool moving = 
     for (const std::string& l : lines) all += l + "\n";
     if (!moving && all == s.told) return;
     s.told = all;
+    for (const Refused& r : refused) {
+        guest::wr<uint16_t>(sp + 0x10, r.id);
+        lines[r.line] += "; " + can_come_inputs(c, sp, r.data);
+    }
     NXLOG_I(kTag, "Co-op carry: %s in stage %u: %zu invited followers, %zu carried at the next area change", moving ? "the group's move"
             : "the record", stage, lines.size(), s.record.size());
     for (const std::string& l : lines) NXLOG_I(kTag, "Co-op carry:   %s", l.c_str());
