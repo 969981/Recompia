@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.22.4 (build Z: Zebra Hotfix a4)
 
-**Update:** press **Update** in the launcher, then **Set up again** once (runtime and game layer changes; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update: an older build cannot join a newer one.
+**Update:** press **Update** in the launcher. No **Set up again** needed. Everyone in a co-op group should update: an older build cannot join a newer one.
 
 ### Added
 - On Android, the touch screen now works in the game's menus and on its on-screen buttons, alongside a controller or the on-screen pad (Settings > Controller > Touch Screen; Auto by default)
