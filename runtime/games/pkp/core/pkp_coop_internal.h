@@ -552,7 +552,48 @@ struct Snapshot {
 };
 Snapshot snapshot();
 bool added_since(const Snapshot& before);
+// A shop row (LINKDATA #70) as the purchases read it; valid false when the row cannot be read.
+struct ShopRow {
+    bool valid = false;
+    uint16_t item = 0, price = 0, stock = 0;   // stock: what a record starts with (0: unlimited)
+    uint8_t area = 0;
+    bool daily = false;                        // a daily lineup row (the restock refills it)
+};
+ShopRow shop_row(::Ctx* c, uint16_t entry);
+// The item record's u32 +0xc: the object id of a category 2 item, the recipe id of a 0x0f one, the bundle id of a 0x15 one (0: none).
+uint32_t item_payload(::Ctx* c, uint32_t item);
+// A rebuilding kit: its object id and building row (LINKDATA #51), and the object id and row of the building it becomes.
+struct Kit {
+    uint16_t object = 0;
+    uint8_t building = 0;
+    uint16_t done_object = 0;
+    uint8_t done_building = 0;
+};
+// The item is one of the five kits.
+bool kit_of(::Ctx* c, uint32_t item, Kit* out);
+// One walk of the loaded stage's placed objects: how many nodes and building objects it saw, how many building objects carry the kit's
+// object id (kits) and the finished building's (done), and the first building objects as "id@state(key)" for a log line.
+struct KitScan {
+    bool valid = false;
+    uint32_t nodes = 0, buildings = 0, kits = 0, done = 0;
+    std::string seen;
+};
+KitScan kit_scan(const Kit& k);
 }  // namespace world
+
+// The one-time rows' repair (pkp_coop_purchase_repair.cpp): on the authority, once per area entry, a one-time shop row whose stock is
+// spent while what it sold is nowhere (a kit not in the world and its building not built, a recipe not known) is put back on sale.
+// Ticked from repairs::tick (once a frame), cleared with it.
+namespace repair {
+void tick(::Ctx* c, bool in_game);
+void recheck();   // the session opened or closed: the next settled area is an entry again
+void reset();
+}  // namespace repair
+// The authority: its log is read and taken as this world's (undelivered() can answer).
+bool log_taken();
+// The authority: a purchase of this shop entry is in its log and not given here yet (waiting for its area, retried, or parked), or
+// this player's own buy of it is still being checked.
+bool undelivered(uint16_t entry);
 }  // namespace purchases
 
 namespace stock {
@@ -688,6 +729,8 @@ void on_request_refused();
 // restore) can take it away; a loss in between is not credited (the header of pkp_coop_bags.cpp has the rule).
 void gain_begin(::Ctx* c);
 void gain_end(::Ctx* c);
+// How many of the item the bag the game selects now holds; -1 while it cannot be read (no player, an item held, the bag not made).
+int count(::Ctx* c, uint32_t item);
 // The authority: the records it holds for the players now in the session, its own first (node, the record's sequence number, its
 // wire::kBagRecordSlots slot payloads; the pointers hold until the next tick). At most `most`; the count. 0 anywhere else.
 struct View {

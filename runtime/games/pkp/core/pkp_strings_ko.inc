@@ -21,6 +21,7 @@ T(CoopHabitatsOne, "{0} 님이 서식지 1개를 찾았습니다. 당신의 목�
 T(CoopHabitatsMany, "{0} 님이 서식지 {1}개를 찾았습니다. 당신의 목록에도 있어요!")
 T(CoopBuyRetry, "동료의 구매를 아직 추가하지 못했습니다 (가방이 가득?). 곧 다시 시도합니다.")
 T(CoopBuyFailed, "동료의 구매를 추가하지 못했습니다.")
+T(CoopBuyRestocked, "사라진 구매품을 다시 살 수 있습니다. 다시 구매하세요.")
 T(CoopBought, "동료가 {0}을(를) 샀습니다. 당신도 받았어요!")
 T(CoopBoughtCount, "동료가 {0} x{1}을(를) 샀습니다. 당신도 받았어요!")
 T(CoopBoughtSomething, "동료가 상점에서 무언가를 샀습니다. 당신도 받았어요!")

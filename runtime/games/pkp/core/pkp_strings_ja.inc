@@ -21,6 +21,7 @@ T(CoopHabitatsOne, "{0}が生息地を1つ見つけました。あなたのリ�
 T(CoopHabitatsMany, "{0}が生息地を{1}つ見つけました。あなたのリストにも追加！")
 T(CoopBuyRetry, "仲間の買い物をまだ追加できません（バッグがいっぱい？）。もうすぐ再試行します。")
 T(CoopBuyFailed, "仲間の買い物を追加できませんでした。")
+T(CoopBuyRestocked, "なくなった買い物がまた売り出されました。もう一度買ってください。")
 T(CoopBought, "仲間が{0}を買いました。あなたにも届きました！")
 T(CoopBoughtCount, "仲間が{0} x{1}を買いました。あなたにも届きました！")
 T(CoopBoughtSomething, "仲間がお店で買い物をしました。あなたにも届きました！")
