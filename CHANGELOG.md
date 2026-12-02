@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Update:** press **Update** in the launcher. No **Set up again** needed.
+
+### Fixed
+- In co-op, a player with Cloud Islands switched on can join a host again: their game's local play connections went to Cloud Islands instead of co-op, so the join timed out after 15 seconds
+
 ## 0.22.4 (build Z: Zebra Hotfix a4)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed. Everyone in a co-op group should update: an older build cannot join a newer one.
