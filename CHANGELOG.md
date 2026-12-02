@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.22.3 (build Z: Zebra Hotfix a3)
 
-**Update:** press **Update** in the launcher. Everyone in a co-op group should update.
+**Update:** press **Update** in the launcher. No **Set up again** needed. Everyone in a co-op group should update.
 
 ### Fixed
 - In co-op, a creature that walked ahead to its spot now stops asking you to follow it, so the story goes on, also on a save where it was already stuck
