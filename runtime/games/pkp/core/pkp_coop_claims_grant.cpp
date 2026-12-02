@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "core/pkp_contents_lists.h"
@@ -69,6 +70,7 @@ struct State {
     std::unordered_map<uint64_t, Ran> ran;
     std::unordered_map<uint64_t, bool> granted_mode1;   // a member's claim: the record's mode from its ask
     std::vector<uint64_t> spend_keys;                   // a member ran it: spend the authority's copy, queued or not
+    std::vector<std::pair<uint64_t, int>> ran_steps;    // a member ran it (key, node): its story talks made here (skits::member_ran)
     bool release = false;                               // the session ended: every parked copy runs here at the next tick
 };
 State& st() {
@@ -160,6 +162,7 @@ void ran_there(uint64_t key, int from, bool one) {
     } else {
         s.spend_keys.push_back(key);
     }
+    s.ran_steps.emplace_back(key, from);
     const uint64_t rec = record_of(contentslists::scheduler(base()), key);
     if (rec) {
         const uint32_t entry = guest::rd<uint32_t>(rec + layout::kContentsRecEntry);
@@ -229,6 +232,7 @@ void authority_tick(::Ctx* c, uint64_t sc) {
         s.own.clear();
         s.parked.clear();
         s.spend_keys.clear();
+        s.ran_steps.clear();
         return;
     }
     if (entry::in_trip()) return;   // the save block reloads: parked slots are looked at after the window
@@ -311,6 +315,18 @@ void authority_tick(::Ctx* c, uint64_t sc) {
         NXLOG_I(kTag, "Co-op claims: record %s ran on a member: this save's copy is spent", name(key).c_str());
     }
     s.spend_keys.clear();
+    // What the member's run changed that this save carries and no message does: its story talks (in the order the runs ended).
+    for (const auto& [key, node] : s.ran_steps) {
+        const uint64_t rec = record_of(sc, key);
+        if (rec) {
+            const std::string n = name(key);
+            orders::log_near(c, rec, n, journal::fmt("its run on n%d ended", node).c_str());
+            skits::member_ran(c, sc, rec, n, node);
+        } else
+            NXLOG_W(kTag, "Co-op claims: record %s ran on n%d; its content is not loaded here, so its story talks are not made here",
+                    name(key).c_str(), node);
+    }
+    s.ran_steps.clear();
 }
 
 void authority_session(bool joined) {
@@ -318,6 +334,7 @@ void authority_session(bool joined) {
     s.ran.clear();
     s.granted_mode1.clear();
     s.spend_keys.clear();
+    s.ran_steps.clear();
     s.own.clear();
     if (!joined && !s.parked.empty()) {
         s.release = true;

@@ -1122,6 +1122,13 @@ void tick(::Ctx* c, bool in_game);
 // over the member's base scene only).
 bool valid_intent(const intents::Intent& it);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
+// The authority, a member's run of its pool record rec (the claims' spend of this save's copy; game memory, outside the trip
+// window): the record's story talks (action 0x7da) made here in its order through the setter, as its own run would have.
+void member_ran(::Ctx* c, uint64_t sc, uint64_t rec, const std::string& name, int from);
+// This save's story talk of a character (the record the talk reads here; content 0 with no scene); false: none here, the professor's
+// (stage data) or on Cloud Island (its own records). The set goes through the game's setter 0x3ad540; true when the scene is there.
+bool story_talk(uint16_t id, uint16_t* scene, uint16_t* content);
+bool set_story_talk(::Ctx* c, uint16_t id, uint16_t scene, uint16_t content);
 void on_session_change();   // this process joined or left: copies forgotten, all sent again
 void send_whole();   // a member pulled (parts::full_send): all are sent at the next look
 bool whole_due();   // that whole send has not gone out yet
@@ -1135,6 +1142,10 @@ int on_action(::Ctx* c, uint64_t site);
 // The authority, a member's order (intents::Kind::StoryOrder; pkp_coop_intents.cpp): valid, and its apply (the same action here).
 bool valid_intent(const intents::Intent& it);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
+// One line per "character near a block point" leaf (0xd52) of the pool record rec's condition: the leaf's own answer on this process
+// (0x168234 + 0x121690, as 0x12a418 makes it), the point's cell and box, and where this process has that character. when: the
+// moment, for the line.
+void log_near(::Ctx* c, uint64_t rec, const std::string& name, const char* when);
 }  // namespace orders
 // ---- the role answers (pkp_coop_role.cpp) ----
 namespace answers {
