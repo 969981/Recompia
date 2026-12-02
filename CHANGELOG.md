@@ -16,6 +16,9 @@
 - Game data in video memory does less CPU work per frame, and data the game rewrites every few frames no longer stops the game on each rewrite
 - Set up no longer warns about memory on the Steam Deck and other 16 GB PCs whose graphics share part of the memory, and the warning no longer says Set up runs fewer compiles
 
+### Fixed
+- In co-op, a rebuilding kit a teammate bought that never appeared is now really put back on sale, and a kit is placed once the host is in its area: both read the wrong shop data before, and the repair also put recipes that were never bought on sale
+
 ## 0.22.3 (build Z: Zebra Hotfix a3)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed. Everyone in a co-op group should update.

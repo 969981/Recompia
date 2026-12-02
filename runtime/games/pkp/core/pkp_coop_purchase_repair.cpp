@@ -11,7 +11,7 @@
 //                stage, no building object of the kit's object id or the finished building's stands, the history bits of both
 //                building rows are clear (unlocks::building_built), and no purchase of the entry waits in the purchase log (pending,
 //                parked or a check of this player's own buy). A row whose condition (#74) does not hold yet stays hidden at stock 1;
-//   a recipe     (category 0x0f) sold out and spent here (+1 bit 1 bought, or +6 u16 filled by 0x5bdcd4), its recipe not known
+//   a recipe     (category 0x0f) sold out and bought here (+1 bit 1; +6 u16 and a stock of 0 also mark rows never set up), its recipe not known
 //                (the item's +0xc recipe id, kRecipeKnown);
 //   other rows   (a bag item, a recipe set, an upgrade) are not decided here: a bag item may have been used up, so the save cannot
 //                tell it was lost (the purchases' own-buy check covers them live, pkp_coop_purchases.cpp).
@@ -152,7 +152,9 @@ void sweep(::Ctx* c, uint64_t root, uint8_t here) {
         if (guest::rd<uint8_t>(rec + 2) || st().restocked.test(e)) continue;   // cheap first: on sale, or put back already
         const uint8_t flags = guest::rd<uint8_t>(rec + 1);
         const uint16_t filled = guest::rd<uint16_t>(rec + 6);
-        if (!(flags & kBoughtBit) && !filled) continue;   // never bought or offered here
+        // Bought here only: +6 is 0xffff on a row never filled and the stock left 0 on a row never set up (issue #1069's 0.22.3 log
+        // put about twenty such rows on sale), so neither tells a spent row.
+        if (!(flags & kBoughtBit)) continue;
         const world::ShopRow row = world::shop_row(c, e);
         if (!row.valid || !row.stock || row.daily || category(c, row.item) != kCategoryRecipe) continue;
         ++recipes;

@@ -42,6 +42,8 @@ namespace {
 constexpr uint64_t kIsPlaced = 0x787b80;        // (item) -> 1: a world-placed purchase
 constexpr uint8_t kCategoryBuilding = 2;        // item record category of the kits (the first test of kIsPlaced)
 constexpr uint64_t kShopTable = 0x230;          // the data-table manager's slot of the shop rows
+constexpr uint64_t kShopRowRecord = 8;          // the lookup's row: the pointer to the row's record (the fields below are the record's)
+constexpr uint64_t kShopRowSize = 0x24;
 constexpr uint64_t kShopRowItem = 8;            // shop row: u16 the item (bits 0..12)
 constexpr uint64_t kShopRowPrice = 0xc;         // shop row: u16 the price
 constexpr uint64_t kShopRowStock = 0x1c;        // shop row: u16 the stock a record starts with (0: unlimited)
@@ -107,10 +109,20 @@ bool is_place_class(::Ctx* c, uint32_t item, uint8_t category) {
     return item && category == kCategoryBuilding && (guest::call(c, base() + kIsPlaced, item) & 1);
 }
 
+// Shop entry `entry`'s record (LINKDATA #70, 0x24 bytes), or 0 when the table or the row is not there. The table lookup gives the
+// row, whose +8 points at the record, as pkp_coop_shop_rows.cpp's record() reads it; the fields were read from the row itself
+// before (an item, stock and area out of the pointer and the next row: issue #1069's "not a kit row here", item 6628 for 1029).
+static uint64_t shop_record(::Ctx* c, uint16_t entry) {
+    const uint64_t row = tables::row(c, base(), kShopTable, entry);
+    if (!row || !guest::ok(row + kShopRowRecord, 8)) return 0;
+    const uint64_t rec = guest::rd<uint64_t>(row + kShopRowRecord);
+    return rec && guest::ok(rec, kShopRowSize) ? rec : 0;
+}
+
 // The shop row's area, or 0 when the row cannot be read (the caller then does not place).
 uint8_t shop_area(::Ctx* c, uint16_t entry) {
-    const uint64_t row = tables::row(c, base(), kShopTable, entry);
-    return row && guest::ok(row + kShopRowArea, 1) ? guest::rd<uint8_t>(row + kShopRowArea) : 0;
+    const uint64_t rec = shop_record(c, entry);
+    return rec ? guest::rd<uint8_t>(rec + kShopRowArea) : 0;
 }
 
 bool in_stage(uint8_t area) { return area && session::area_stage() == area && local_player(); }
@@ -134,14 +146,14 @@ bool added_since(const Snapshot& before) {
 
 ShopRow shop_row(::Ctx* c, uint16_t entry) {
     ShopRow out;
-    const uint64_t row = tables::row(c, base(), kShopTable, entry);
-    if (!row || !guest::ok(row, kShopRowFlags + 1)) return out;
+    const uint64_t rec = shop_record(c, entry);
+    if (!rec) return out;
     out.valid = true;
-    out.item = guest::rd<uint16_t>(row + kShopRowItem) & items::kIdMask;
-    out.price = guest::rd<uint16_t>(row + kShopRowPrice);
-    out.stock = guest::rd<uint16_t>(row + kShopRowStock);
-    out.area = guest::rd<uint8_t>(row + kShopRowArea);
-    out.daily = guest::rd<uint8_t>(row + kShopRowFlags) & kShopRowDaily;
+    out.item = guest::rd<uint16_t>(rec + kShopRowItem) & items::kIdMask;
+    out.price = guest::rd<uint16_t>(rec + kShopRowPrice);
+    out.stock = guest::rd<uint16_t>(rec + kShopRowStock);
+    out.area = guest::rd<uint8_t>(rec + kShopRowArea);
+    out.daily = guest::rd<uint8_t>(rec + kShopRowFlags) & kShopRowDaily;
     return out;
 }
 
