@@ -143,6 +143,7 @@ constexpr const char* kAaNames[] = {"Off", "SMAA Low", "SMAA Medium", "SMAA High
 constexpr const char* kShadowNames[] = {"Game Default", "High (2x)", "Very High (3x)", "Ultra (4x)", "Extreme (8x)"};      // indexed by extras::ShadowQuality
 constexpr const char* kAstcKeys[] = {"fast", "high", "uncompressed"};
 constexpr const char* kUniformSnapshotKeys[] = {"auto", "on", "off"};
+constexpr const char* kPoolResidencyKeys[] = {"auto", "on", "off"};
 constexpr const char* kWindowKeys[] = {"windowed", "borderless", "exclusive"};
 
 std::vector<std::string> g_devices;   // audio output names, refreshed when the screen opens
@@ -313,6 +314,10 @@ const Row kGraphics[] = {
     choice("Constants in Video Memory", "Auto helps graphics cards under 8 GB. Off: read them from system memory as before.", {"Auto", "On", "Off"}, 3,
            [](const S& s) { return key_index(kUniformSnapshotKeys, 3, s.display.uniform_snapshot); },
            [](S& s, int v) { s.display.uniform_snapshot = kUniformSnapshotKeys[v]; }, true),
+    // [display] pool_residency: auto keeps the copies as before (the detector only logs); on for cards without resizable BAR that read system memory a lot
+    choice("Game Data in Video Memory", "On helps slow graphics cards without resizable BAR. Uses more video memory.", {"Auto", "On", "Off"}, 3,
+           [](const S& s) { return key_index(kPoolResidencyKeys, 3, s.display.pool_residency); },
+           [](S& s, int v) { s.display.pool_residency = kPoolResidencyKeys[v]; }, true),
     choice("Fewer GPU Waits", "Skips pipeline waits that are not needed.", kOffOn, 2, ROW_BOOL(display.fewer_gpu_waits), true),
     choice("Prepare Shaders", "Builds known shaders early to reduce stutter.", kOffOn, 2, ROW_BOOL(display.shader_prewarm), true),
 };

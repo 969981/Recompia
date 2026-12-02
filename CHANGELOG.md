@@ -4,6 +4,8 @@
 
 ### Changed
 - The Desktop PC quality preset runs shadows at High instead of Very High on graphics cards with 4 GB of video memory or less
+### Added
+- Added Settings > Graphics > Game Data in Video Memory: On can help graphics cards without resizable BAR that run slow by keeping the game's data in video memory (Auto keeps it as before)
 
 ## 0.22.1 (build Z: Zebra Hotfix a1)
 
