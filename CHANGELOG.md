@@ -13,6 +13,7 @@
 - Game data in video memory moved from the game's Settings to the launcher (Settings > Graphics), since it applies only at the next start
 
 ### Fixed
+- In co-op, the log now says for each creature following a player whether it comes along to the next area and, if not, which of the game's checks kept it back, and why no creature offers to come along, so the case of a group that never gets that offer can be found
 - Game data in video memory does less CPU work per frame, and data the game rewrites every few frames no longer stops the game on each rewrite
 - Set up no longer warns about memory on the Steam Deck and other 16 GB PCs whose graphics share part of the memory, and the warning no longer says Set up runs fewer compiles
 - In co-op, every player keeps their own photo album, so the reference photos a visiting player takes now show up in that player's 3D printer and are no longer replaced by the host's

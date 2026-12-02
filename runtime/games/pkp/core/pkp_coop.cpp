@@ -929,6 +929,7 @@ void remove() {   // the registry has removed the hooks
     coop::repairs::reset();
     coop::follow::reset();
     coop::carry::reset();
+    coop::offer::reset();
     coop::savecopy::reset();
     coop::stage::reset();
     coop::drop::reset();

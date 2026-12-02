@@ -1515,6 +1515,13 @@ void before_move(::Ctx* c);
 void tick(::Ctx* c, bool in_game);
 void reset();
 }  // namespace carry
+// ---- the follow offer census (pkp_coop_offer.cpp): log lines only ----
+namespace offer {
+// Every process in a session: the global terms of talk condition 0x4e (the offer to come along), logged when one changes and at
+// every talk start.
+void tick(::Ctx* c, bool in_game);
+void reset();
+}  // namespace offer
 // ---- the group record (pkp_coop_group.cpp): the authority's shared save fields, with sequence numbers, in every process's save ----
 namespace group {
 // The record's fields (wire::Type::GroupState and the group-state file carry them by this id).
