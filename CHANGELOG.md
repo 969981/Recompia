@@ -7,6 +7,9 @@
 ### Added
 - On Android, the touch screen now works in the game's menus and on its on-screen buttons, alongside a controller or the on-screen pad (Settings > Controller > Touch Screen; Auto by default)
 
+### Fixed
+- In co-op, a rebuilding kit a teammate bought that never appeared is now really put back on sale, and a kit is placed once the host is in its area: both read the wrong shop data before, and the repair also put recipes that were never bought on sale
+
 ## 0.22.3 (build Z: Zebra Hotfix a3)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed. Everyone in a co-op group should update.
