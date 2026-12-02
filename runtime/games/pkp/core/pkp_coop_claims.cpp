@@ -253,6 +253,7 @@ int member_queued(::Ctx* c, uint64_t slot, uint64_t rec, uint64_t key, Source sr
     }
     NXLOG_I(kTag, "Co-op claims: record %s parked (queued by %s, mode %u)%s", detail::name(key).c_str(), source_name(src),
             a.mode1 ? 1 : 0, a.step == Step::Spend ? ": spent here, not asked" : ": asked of the authority");
+    orders::log_near(c, a.rec, detail::name(key), "matched here by its queue");
     s.asks.push_back(a);
     c->x[0] = 1;   // "queued": the caller goes on, the record stays in its slot
     return 1;
