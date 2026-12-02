@@ -3,6 +3,7 @@
 T(CoopJoining, "Ingresso nel tuo gruppo")
 T(CoopLeaving, "Uscita dal gruppo")
 T(CoopTakingLong, "Ci vuole troppo? Premi A")
+T(CoopNoHostYet, "Host non ancora trovato: il suo gioco è avviato, con la stessa versione di Recompia e le stesse mod, e questo PC raggiunge il relay del gruppo?")
 T(CoopOffSetUpAgain, "Co-op disattivata: premi Configura di nuovo nel launcher, poi riavvia il gioco")
 T(CoopOffVersion, "Co-op disattivata: questa versione del gioco non corrisponde a questa build di Recompia")
 T(CoopDoorsLinkMenu, "In co-op la sessione è gestita dal launcher: Link Play non può cambiarla")

@@ -6,6 +6,7 @@
 
 ### Added
 - On Android, the touch screen now works in the game's menus and on its on-screen buttons, alongside a controller or the on-screen pad (Settings > Controller > Touch Screen; Auto by default)
+- In co-op, a player whose game cannot find the host after 20 seconds now sees a message saying so and what to check, instead of playing on alone without a word
 
 ## 0.22.3 (build Z: Zebra Hotfix a3)
 

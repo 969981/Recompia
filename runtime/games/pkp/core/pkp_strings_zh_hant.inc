@@ -3,6 +3,7 @@
 T(CoopJoining, "正在加入你的隊伍")
 T(CoopLeaving, "正在離開隊伍")
 T(CoopTakingLong, "等太久了嗎？請按 A")
+T(CoopNoHostYet, "還沒有找到房主：請確認房主的遊戲正在執行，使用相同的 Recompia 版本和模組，而且這台電腦能連到隊伍的中繼")
 T(CoopOffSetUpAgain, "合作已關閉：請在啟動器按「重新設定」，再重新啟動遊戲")
 T(CoopOffVersion, "合作已關閉：此遊戲版本與此 Recompia 版本不符")
 T(CoopDoorsLinkMenu, "合作時由啟動器管理連線：Link Play 無法變更")
