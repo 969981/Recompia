@@ -220,13 +220,19 @@ enum class Kind : uint8_t {
     TalkArmed = 10,   // script callback slot 195's talk record flag +0x10 (pkp_coop_talkrec.cpp): a = the chara
     StorySkit = 11,   // a story talk a record of the member's claims set (pkp_coop_skits.cpp): a = the data id | the scene << 16,
                       // b = the content | the member's scene before it << 16 (the authority sets it only over that one)
+    StoryOrder = 12,  // a character order (walk, place, pose, join) a record of the member's claims gave (pkp_coop_orders.cpp): a =
+                      // the action id | the character's data id << 16, b = the content | the record id << 16; words = the action's
+                      // own words (id first), which the authority runs through the same action
 };
+constexpr size_t kIntentWordsMax = 9;   // an intent's own words (StoryOrder: the longest order action is 9 words)
 struct Intent {
     uint32_t seq = 0;       // the origin's own count (from 1)
     uint8_t origin = 0;     // the member's node
     Kind kind = Kind::Fed;
     uint8_t stage = 0;      // the origin's stage when it happened
     uint32_t a = 0, b = 0;
+    uint8_t nwords = 0;     // words in use (0 for every kind but StoryOrder)
+    uint32_t words[kIntentWordsMax] = {};
 };
 // What an owner's apply made of an intent on the authority.
 enum class Verdict : uint8_t {
@@ -244,6 +250,8 @@ struct Result {
 // A member (standing Member; Joining: kept until Member), from a hook site: one intent queued for the authority, sent in order by
 // tick(). Its sequence (0: neither, refused with a line). An equal one not sent yet is that one (QuestAsk: one not retired yet).
 uint32_t add(Kind kind, uint8_t stage, uint32_t a, uint32_t b = 0);
+// As add(), with the intent's own words (at most kIntentWordsMax). Two with the same words are two (each order counts).
+uint32_t add_words(Kind kind, uint8_t stage, uint32_t a, uint32_t b, const uint32_t* words, size_t n);
 // A member: the intent of this sequence is not retired yet (0: false).
 bool open(uint32_t seq);
 // The authority: a waiting intent of this kind for a is made another way (its own player's run): retired as done.
@@ -1119,6 +1127,15 @@ void send_whole();   // a member pulled (parts::full_send): all are sent at the 
 bool whole_due();   // that whole send has not gone out yet
 void reset();
 }  // namespace skits
+// ---- a member's story orders (pkp_coop_orders.cpp) ----
+namespace orders {
+// The entry hooks on the contents actions that order a character (walk, place, pose, join; site: the action handler's main offset):
+// on a member, an action of a record of its own claims is not run here but made on the authority (1); 0 the game's own.
+int on_action(::Ctx* c, uint64_t site);
+// The authority, a member's order (intents::Kind::StoryOrder; pkp_coop_intents.cpp): valid, and its apply (the same action here).
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
+}  // namespace orders
 // ---- the role answers (pkp_coop_role.cpp) ----
 namespace answers {
 // The hook sites (pkp_coop.cpp): one midhook per row of pkp_coop_role_table.inc, after a `bl` to a role getter or at a test of the
