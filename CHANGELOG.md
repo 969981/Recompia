@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.22.1 (build Z: Zebra Hotfix a1)
 
-**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update; a story kit or recipe that was bought but never arrived is put back on sale when the host enters its area.
 
 ### Fixed
 - In co-op, a visitor can pick up crops that Cut drops on the ground, and every other fallen fruit or item the visitor walks over now goes through one pickup the host decides
