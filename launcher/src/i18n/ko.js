@@ -400,6 +400,8 @@ export default {
   'Balanced': '균형',
   'Performance': '성능',
   'Shader constants in video memory': '셰이더 상수를 비디오 메모리에 두기',
+  'Game data in video memory': '게임 데이터를 비디오 메모리에 두기',
+  'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': 'Resizable BAR가 없어 60fps에 못 미치는 그래픽 카드용입니다. 자동은 몇 분 플레이한 뒤 다음 실행부터 스스로 켜고, 도움이 되지 않으면 다시 끕니다. 다음 실행부터 적용됩니다.',
   'Ultra performance': '울트라 성능',
   'DLSS file': 'DLSS 파일',
   'Downloaded': '다운로드됨',

@@ -1351,20 +1351,34 @@ void absorb_writes(Mirror& m, uint32_t now) {
         ft::split_add(ft::kCntWwWords, mem::ww::take_stats().words - w0);
     }
     m.st_written += static_cast<int64_t>(g_written_tmp.size());
+    // [nvn] pool_residency: its own hot rule (nvn_pool_residency.h residency_hot_rule), so pages the game rewrites every few frames stop
+    // faulting; the copies' rule below otherwise
+    const bool res = residency_on();
+    const ResidencyHotRule rr = res ? residency_hot_rule() : ResidencyHotRule{};
+    const uint32_t window = res ? rr.gap : kHotWindow;
+    const uint8_t hits = res ? rr.hits : kHotHits;
+    const bool window_on = res || hot_used_on();
     for (uint64_t p : g_written_tmp) {
         const size_t i = static_cast<size_t>(p);
         bit_put(m.want, p, false);
         if (m.copied_at[i] == 0) continue;                     // never copied: nothing was wasted
-        const bool soon = hot_used_on() && now - m.copied_at[i] <= kHotWindow;   // rewritten right after its copy: per-frame data
+        const uint32_t age = now - m.copied_at[i];
+        const bool soon = window_on && age <= window;          // rewritten right after its copy: per-frame data
+        if (res) residency_note_rewrite(m, p, age);
         if (bit_get(m.used, p) && !soon) {
             m.score[i] = 0;
             m.backoff[i] = 0;
             continue;
         }
-        if (++m.score[i] >= kHotHits) {
+        if (++m.score[i] >= hits) {
+            if (res) residency_note_hot(m, p);
             if (m.hot_until[i] <= now) g_st_hot.fetch_add(1, std::memory_order_relaxed);
-            m.hot_until[i] = now + (kHotHold << m.backoff[i]);
-            if (m.backoff[i] < kHotMaxShift) ++m.backoff[i];
+            if (res) {
+                m.hot_until[i] = now + rr.hold;
+            } else {
+                m.hot_until[i] = now + (kHotHold << m.backoff[i]);
+                if (m.backoff[i] < kHotMaxShift) ++m.backoff[i];
+            }
             m.score[i] = 0;
         }
     }

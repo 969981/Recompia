@@ -400,6 +400,8 @@ export default {
   'Balanced': '平衡',
   'Performance': '效能',
   'Shader constants in video memory': '著色器常數放在顯示記憶體中',
+  'Game data in video memory': '遊戲資料放在顯示記憶體中',
+  'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': '適用於沒有 Resizable BAR、達不到 60 fps 的顯示卡。自動模式會在遊玩幾分鐘後從下次啟動起自行開啟，若沒有幫助則再次關閉。下次啟動時生效。',
   'Ultra performance': '極致效能',
   'DLSS file': 'DLSS 檔案',
   'Downloaded': '已下載',

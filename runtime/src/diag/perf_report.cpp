@@ -74,6 +74,7 @@ struct Report {
     std::atomic<bool> sample_wanted{false};
     std::atomic<std::string (*)()> settings_fn{nullptr};
     std::atomic<void (*)(const perf::Period&)> period_fn{nullptr};    // set_period_listener
+    std::atomic<void (*)()> end_fn{nullptr};                          // set_session_end_listener
     std::atomic<bool> system_logged{false}, ended{false};
     perf::GpuFacts gpu;                               // set once by set_gpu (before system_logged); read by the monitor
     std::atomic<bool> has_gpu{false};
@@ -210,6 +211,7 @@ void set_gpu(const GpuFacts& gpu) {
 
 void set_settings_source(std::string (*fn)()) { rep().settings_fn.store(fn, std::memory_order_release); }
 void set_period_listener(void (*fn)(const Period&)) { rep().period_fn.store(fn, std::memory_order_release); }
+void set_session_end_listener(void (*fn)()) { rep().end_fn.store(fn, std::memory_order_release); }
 void set_gpu_timing(bool on) { rep().gpu_timing.store(on && enabled(), std::memory_order_relaxed); }
 uint64_t frame_index() { return rep().frame_n.load(std::memory_order_relaxed); }
 
@@ -251,8 +253,9 @@ void pass_sample_done(std::vector<PassTime> passes, uint32_t submissions) {
 }
 
 void session_end() {
-    if (!enabled()) return;
     Report& r = rep();
+    if (auto fn = r.end_fn.exchange(nullptr, std::memory_order_acq_rel)) fn();     // once, also with the report off (the listener's own state)
+    if (!enabled()) return;
     if (r.ended.exchange(true)) return;
     std::lock_guard<std::mutex> lk(r.mu);
     const CountersT<uint64_t> cur = read(r.c);

@@ -400,6 +400,8 @@ export default {
   'Balanced': 'バランス',
   'Performance': 'パフォーマンス',
   'Shader constants in video memory': 'シェーダー定数をビデオメモリに置く',
+  'Game data in video memory': 'ゲームデータをビデオメモリに置く',
+  'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': 'Resizable BAR のないグラフィックカードで 60 fps に届かない場合向けです。自動では数分プレイした後、次回の起動から自動でオンになり、効果がなければ再びオフになります。次回の起動から反映されます。',
   'Ultra performance': 'ウルトラパフォーマンス',
   'DLSS file': 'DLSSファイル',
   'Downloaded': 'ダウンロード済み',
