@@ -456,10 +456,13 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `menu_mouse` | player | `1` | `1` `0` | `NXRT_PKP_MENU_MOUSE` | The mouse pointer in the game's menus. Next start. |
 | `pkp` | `menu_log` | pc | `1` | a whole number | `NXRT_PKP_MENU_LOG` | Menu logging: 0 off, 1 what the pointer does (and the sort's and search's lists), 2 more detail, 3 the layout chain once a second. Next start. |
 | `pkp` | `menu_in_game` | player | `1` | `1` `0` | `NXRT_PKP_MENU_IN_GAME` | The mouse pointer also works in menus opened during play. Next start. |
-| `pkp` | `native_touch` | pc | `0` | `1` `0` | `NXRT_PKP_NATIVE_TOUCH` | Experimental: play with the touch screen itself, no on-screen pad. Next start. |
 | `pkp` | `menu_in_game_ignore` | pc |  | text | `NXRT_PKP_MENU_IN_GAME_IGNORE` | Layouts (id/sub ...) never treated as an in-game menu. Next start. |
 | `pkp` | `menu_key_guides` | pc | `881468973=btn_minus` | text | `NXRT_PKP_MENU_KEY_GUIDES` | Key guide layouts a click sends a button for (id=action ...). Next start. |
 | `pkp` | `kbm_icons` | player | `1` | `1` `0` | `NXRT_PKP_KBM_ICONS` | Keyboard and mouse icons in the game's button prompts. Next start. |
+| `pkp` | `touch_mode` | pc | `off` | `auto` `hybrid` `full` `off` | `NXRT_PKP_TOUCH_MODE` | Touch screen: auto (touch for menus and buttons while a controller or the on-screen pad is in use, full touch without one), hybrid, full or off (force that mode). Unset: auto on Android, off on a desktop PC. |
+| `pkp` | `touch_camera_speed` | pc | `200` | `10` to `300` (clamped into it) | `NXRT_PKP_TOUCH_CAMERA_SPEED` | Touch screen: how fast a drag on the world turns the camera, in percent. |
+| `pkp` | `touch_camera_invert_x` | pc | `0` | `1` `0` | `NXRT_PKP_TOUCH_CAMERA_INVERT_X` | Touch screen: a drag to the left turns the camera right. |
+| `pkp` | `touch_camera_invert_y` | pc | `0` | `1` `0` | `NXRT_PKP_TOUCH_CAMERA_INVERT_Y` | Touch screen: a drag up tilts the camera down. |
 | `pkp` | `quality_preset` | pc | unset | `switch2` `high` `ultra` `steamdeck` `legion_go_s` `laptop` `desktop` | `NXRT_PKP_QUALITY_PRESET` | When set, the graphics preset (wins over the F1 page's). Next start. |
 | `pkp` | `fog_strength` | pc | `1` | `0` to `1.5` (clamped into it) | `NXRT_PKP_FOG_STRENGTH` | Multiplier on the height fog's amount. Next start. |
 | `pkp` | `exposure_scaled` | pc | `1` | `1` `0` | `NXRT_PKP_EXPOSURE_SCALED` | The exposure histogram measures the scene at the size it is rendered (off: the full 1080p layout, slower, same brightness). Next start. |
@@ -498,7 +501,7 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `dynamic_resolution_headroom` | pc | `0.85` | `0.5` to `0.95` (clamped into it) | `NXRT_PKP_DYNAMIC_RESOLUTION_HEADROOM` | With dynamic_resolution_mode = thermal: the thermal headroom to hold (1.0 = the severe throttling status; about 0.033 per degree C); the device's light-throttling threshold minus 0.03 when lower. |
 | `pkp` | `dynamic_resolution_state` | pc |  | text | `NXRT_PKP_DYNAMIC_RESOLUTION_STATE` | Written by a phone's Dynamic Resolution: what it learned (the settled percent, its floor, the thermal cap) for one screen, mode, Resolution, upscaler and frame cap, so the next start begins there. Cleared by deleting it. |
 
-Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop_members`.
+Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop_members`, `native_touch`.
 
 <!-- end of the generated game ini keys -->
 
