@@ -57,8 +57,9 @@
 //     host has not loaded) is refused again on every retry: after one refusal the kit's later tries use the game's own cell (before,
 //     such a kit was tried at the refused cell for good and never appeared);
 //   - a kit is given once: a replay whose kit (an object of its object id, or of the building it becomes) already stands in the
-//     stage, or whose building was built, is done without a grant; one counts as placed when a cabinet record was taken or a kit
-//     object appeared;
+//     stage, or whose building was built (in the kit's home area), is done without a grant; one counts as placed when a cabinet
+//     record was taken or a building object appeared (pkp_coop_purchase_world.cpp kit_scan). One still not placed after kTries
+//     answered 1 is skipped as before; the one-time rows' repair puts its row back on sale when no kit stands;
 //   - this player's own buy of a one-time row (stock-limited, not a daily row) is checked once it had kCheckAfter to land: a bag item
 //     in the bag (its count grew by the count bought), a recipe known, every recipe of a recipe set known. One that did not land is
 //     given again here by the game's own grant (kTries, kRetryAfter apart), logged; a kit is the host world's (a member's is the
@@ -464,7 +465,9 @@ Result give(::Ctx* c, const Entry& e) {
         }
         if (known_kit) {   // given once: a kit of this building that stands already, or its building built, ends the replay
             scan_before = world::kit_scan(kit);
-            const bool built = unlocks::building_built(kit.done_building);
+            // The history bit is the building's, one per kit: it says "this kit's purchase is spent" only in the kit's home area (the
+            // rows of areas 12 and 17 that sell the area-1 kit again do not end on it).
+            const bool built = kit.area == area && unlocks::building_built(kit.done_building);
             NXLOG_I(kTag, "Co-op purchases: purchase %u (shop entry %u, kit object %u, building %u -> %u) before the grant: building %u "
                           "built %s, %u building objects of %u nodes, kit objects %u, finished building objects %u: %s",
                     e.seq, e.entry, kit.object, kit.building, kit.done_building, kit.done_building, built ? "yes" : "no",
@@ -518,13 +521,11 @@ Result give(::Ctx* c, const Entry& e) {
         // given up, and its tries are not counted. A kit the walk of the placed objects reads as not there after a grant that answered
         // 1 is the same (before, it was skipped as done after kTries and lost). Only a call that answered 1 with no new object while
         // the walk could not be read counts its tries (the object may be there).
-        const bool absent = known_kit && called && scan_after.valid && !scan_after.kits && !scan_after.done &&
-                            !unlocks::building_built(kit.done_building);
-        if (absent)
-            NXLOG_W(kTag, "Co-op purchases: purchase %u (shop entry %u): the grant answered 1 but no kit object %u stands in the area "
-                          "(%u building objects: %s); tried again until one does",
-                    e.seq, e.entry, kit.object, scan_after.buildings, scan_after.seen.c_str());
-        const bool refused = placed && (!called || absent);
+        if (known_kit && called && scan_after.valid)
+            NXLOG_W(kTag, "Co-op purchases: purchase %u (shop entry %u): the grant answered 1 but no cabinet record and no new building "
+                          "object (kit objects %u, %u building objects: %s)",
+                    e.seq, e.entry, scan_after.kits, scan_after.buildings, scan_after.seen.c_str());
+        const bool refused = placed && !called;
         if (refused && armed_buyer && !r.own_cell) {
             r.own_cell = true;
             NXLOG_I(kTag, "Co-op purchases: purchase %u (shop entry %u): the game refused the buyer's cell %u,%u,%u; the next tries use this "
@@ -547,8 +548,8 @@ Result give(::Ctx* c, const Entry& e) {
                         r.tries, kTries);
             return Result::Retry;
         }
-        NXLOG_W(kTag, "Co-op purchases: purchase %u (shop entry %u x%u) not given here after %d tries, skipped", e.seq, e.entry,
-                e.count, kTries);
+        NXLOG_W(kTag, "Co-op purchases: purchase %u (shop entry %u x%u) not given here after %d tries, skipped%s", e.seq, e.entry,
+                e.count, kTries, placed ? " (a kit: if none stands, the one-time rows' repair puts its row back on sale)" : "");
         notice::post(strings::get(base(), strings::Str::CoopBuyFailed));
         return Result::Done;
     }
@@ -621,12 +622,13 @@ int landed(::Ctx* c, const Check& k, std::string* what) {
         *what = "a recipe set: the grant is asked again, it answers 0 when every recipe of it is known";
         return 0;
     case Lands::World: {
-        if (!world::in_stage(world::shop_area(c, k.entry))) {   // the walk reads the loaded stage only: wait for the kit's area
+        const uint8_t area = world::shop_area(c, k.entry);
+        if (!world::in_stage(area)) {   // the walk reads the loaded stage only: wait for the kit's area
             *what = "not in the kit's area";
             return -1;
         }
         const world::KitScan now = world::kit_scan(k.kit);
-        const bool built = unlocks::building_built(k.kit.done_building);
+        const bool built = k.kit.area == area && unlocks::building_built(k.kit.done_building);
         const bool cabinet = world::added_since(k.cabinet);
         *what = journal::fmt("kit objects %u at the grant, %u now, finished building objects %u, building %u built %s, cabinet record "
                              "taken %s: %s",
@@ -1000,16 +1002,18 @@ void tick(::Ctx* c, bool in_game) {
         // all is not taken for another world: a session that ended before the game saved left the log written and the mark not (the
         // log is applied; a purchase given twice is better than one lost).
         const uint64_t marked = marked_log();
-        const uint32_t bought = marked ? 0 : bought_here();
-        if (!s.log.empty() && (marked ? marked != s.log_id : !bought)) {
+        if (!s.log.empty() && marked != s.log_id) {
+            // The old file is kept aside (never written over), so a log a session lost before the game saved can still be read.
+            std::string text;
+            if (std::ifstream in{save_files::from_u8(s.log_path), std::ios::binary}) text.assign(std::istreambuf_iterator<char>(in), {});
+            const std::string aside = s.log_path + ".another";
+            std::string err;
+            const bool kept = !text.empty() && write_file_atomic(aside, text, &err);
             NXLOG_W(kTag, "Co-op purchases: the purchase log file belongs to another world (this save marks log %016llx, the file is "
-                          "%016llx, %zu purchases, none bought in this save); a new log is started",
-                    static_cast<unsigned long long>(marked), static_cast<unsigned long long>(s.log_id), s.log.size());
+                          "%016llx, %zu purchases, %u of them bought in this save); %s; a new log is started",
+                    static_cast<unsigned long long>(marked), static_cast<unsigned long long>(s.log_id), s.log.size(), bought_here(),
+                    kept ? journal::fmt("the file is kept as %s", aside.c_str()).c_str() : "the file is not kept");
             new_log();
-        } else if (!s.log.empty() && !marked) {
-            NXLOG_W(kTag, "Co-op purchases: this save has no mark of the purchase log, but %u of its %zu purchases are bought in it (the "
-                          "session that wrote them ended before the game saved): the log is applied from its first entry",
-                    bought, s.log.size());
         }
         s.known_log = s.log_id;
         s.known_end = static_cast<uint32_t>(s.log.size());
