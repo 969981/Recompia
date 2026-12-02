@@ -605,6 +605,14 @@ uint16_t runs(uint64_t rec) { return guest::ok(rec, kRecSize) ? guest::rd<uint16
 
 bool mode1(uint64_t rec) { return guest::ok(rec, kRecSize) && guest::rd<uint32_t>(rec + layout::kContentsRecMode) == 1; }
 
+bool done_here(uint64_t rec, uint8_t* state) {
+    *state = 0xff;
+    if (!guest::ok(rec, kRecSize)) return false;
+    const uint64_t prog = guest::rd<uint64_t>(rec + kRecProgress);
+    if (prog && guest::ok(prog, kProgFlags + 1)) *state = guest::rd<uint8_t>(prog + kProgState);
+    return *state == 2 || (guest::rd<uint16_t>(rec + layout::kContentsRecState) & kDoneBit);
+}
+
 bool parked_in(uint64_t slot, uint64_t rec) {
     return slot && guest::ok(slot, kSlotSize) && guest::rd<uint64_t>(slot) == rec && queued(rec);
 }
@@ -685,7 +693,8 @@ Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** wh
         *why = "its record has no progress (0x132a40 resumes only through it)";
         return Requeue::Never;
     }
-    if (guest::rd<uint8_t>(prog + kProgState) == 2 || (guest::rd<uint16_t>(rec + layout::kContentsRecState) & kDoneBit)) {
+    uint8_t done_state = 0;
+    if (done_here(rec, &done_state)) {
         *why = "this save has it done";
         return Requeue::Never;
     }

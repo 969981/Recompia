@@ -381,6 +381,21 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
                 ago, one ? 1 : 0);
         return;
     }
+    // The group's save: the session's keys above know only this session; a mode-0 record this save finished in an earlier one stays
+    // done (the member's own save may still have it open: its poller or resume matches it again on every visit). Mode 1 is not
+    // tested here: spend() sets the done bit of this save's copy at each member run of one, and such records may run again.
+    const uint64_t rec = record_of(contentslists::scheduler(base()), key);
+    uint8_t state = 0xff;
+    const bool done = rec && done_here(rec, &state) && !one && !mode1(rec) && state == 2;
+    const std::string here = rec ? journal::fmt("here: progress state %u, runs %u, done bit %u, mode %u", state, runs(rec),
+                                                guest::rd<uint16_t>(rec + layout::kContentsRecState) & 1u, mode1(rec) ? 1u : 0u)
+                                 : std::string("here: its content is not loaded");
+    if (done) {
+        send_verdict(from, key, Verdict::Ran, link::self());
+        NXLOG_I(kTag, "Co-op claims: record %s: n%d's ask (%s, mode %u) refused: this save has it done (%s); it does not run again "
+                "on a member", n.c_str(), from, how, one ? 1 : 0, here.c_str());
+        return;
+    }
     Parked* p = parked_of(key);
     if (p && p->node != from) {
         send_verdict(from, key, Verdict::Held, p->node);
@@ -394,8 +409,8 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         p->todo = Todo::Wait;
     }
     send_verdict(from, key, Verdict::Granted, -1);
-    NXLOG_I(kTag, "Co-op claims: record %s claimed by node %d (queued there by %s, mode %u, its stage %u%s)", n.c_str(), from, how,
-            one ? 1 : 0, stage, p ? "; the copy held here waits for its end" : "");
+    NXLOG_I(kTag, "Co-op claims: record %s claimed by node %d (queued there by %s, mode %u, its stage %u%s; %s)", n.c_str(), from, how,
+            one ? 1 : 0, stage, p ? "; the copy held here waits for its end" : "", here.c_str());
 }
 
 void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
