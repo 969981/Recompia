@@ -5,13 +5,14 @@
 // file format replaced (issue #1069), a kit the host's replay never placed, a recipe a write-back lost. The shop then shows it sold
 // out for good: a softlock when it is the story's kit. The save's own state decides, not the purchase log (the lost purchase is not
 // in it):
-//   spent        the authority's own record (save root + 0x6ae708 + entry * 8): +2 the stock left is 0, and the row was bought here
-//                (+1 bit 1) or its record was filled (+6 u16, the row's stock 0x5bdcd4 wrote; 0: never offered);
-//   a kit        (item category 2, its object one of the five kits) only in the row's own area (the walk reads the loaded stage):
-//                nowhere when the walk of the placed objects saw building objects (a stage read at all), none of them of the kit's
-//                object id or the finished building's, the history bits of both building rows clear (unlocks::building_built), and
-//                no purchase of the entry waits in the purchase log (pending, parked or a check of this player's own buy);
-//   a recipe     (category 0x0f) its recipe not known (the item's +0xc recipe id, kRecipeKnown);
+//   a kit        the five home rows 525 / 734 / 1029 / 1219 / 1828, each only in its own area (the walk reads the loaded stage):
+//                sold out (the authority's own record, save root + 0x6ae708 + entry * 8, +2 the stock left is 0; the bought bit is
+//                not asked: a member's buy the host never gave left it clear) and nowhere: the walk of the placed objects read the
+//                stage, no building object of the kit's object id or the finished building's stands, the history bits of both
+//                building rows are clear (unlocks::building_built), and no purchase of the entry waits in the purchase log (pending,
+//                parked or a check of this player's own buy). A row whose condition (#74) does not hold yet stays hidden at stock 1;
+//   a recipe     (category 0x0f) sold out and spent here (+1 bit 1 bought, or +6 u16 filled by 0x5bdcd4), its recipe not known
+//                (the item's +0xc recipe id, kRecipeKnown);
 //   other rows   (a bag item, a recipe set, an upgrade) are not decided here: a bag item may have been used up, so the save cannot
 //                tell it was lost (the purchases' own-buy check covers them live, pkp_coop_purchases.cpp).
 // Repair: the stock left is written back to 1 (the authority's own record, as pkp_coop_stock.cpp writes a member's take; its next
@@ -45,7 +46,8 @@ constexpr uint32_t kEntryMax = 0x7ff;
 constexpr uint64_t kShopRecords = 0x6ae708;   // save root + entry * 8: +1 flags, +2 u8 stock left, +6 u16 the stock it was filled with
 constexpr uint8_t kBoughtBit = 0x02;
 constexpr uint64_t kItemCategory = 0x3a;
-constexpr uint8_t kCategoryBuilding = 2, kCategoryRecipe = 0x0f;
+constexpr uint8_t kCategoryRecipe = 0x0f;
+constexpr uint16_t kKitEntries[] = {525, 734, 1029, 1219, 1828};   // the kits' home rows (LINKDATA #70, verified data)
 
 struct State {
     bool settled = false;
@@ -84,62 +86,85 @@ void restock(uint64_t rec, uint16_t entry, uint32_t item, const char* what) {
     s.restocked.set(entry);
     const bool held = guest::rd<uint8_t>(rec + 2) == 1;
     journal::Rec(journal::Area::Sync, "save repair")
-        .in("one-time shop entry %u (item %u) spent, %s", entry, item, what)
+        .in("one-time shop entry %u (item %u) sold out, %s", entry, item, what)
         .out("its stock left written back to 1: the row is on sale again (the stock's next look sends it to the members)")
         .expect("the stock reads 1")
         .ok(held);
-    NXLOG_W(kTag, "Co-op purchases: repair: one-time shop entry %u (item %u) was spent but %s; put back on sale (stock 1)", entry, item, what);
-    notice::post(strings::get(base(), strings::Str::CoopBuyRestocked));
+    NXLOG_W(kTag, "Co-op purchases: repair: one-time shop entry %u (item %u) was sold out but %s; put back on sale (stock 1)", entry, item,
+            what);
+}
+
+// A kit row sold out in its home area (here): put back unless something says it was delivered. A kit row is tested on its stock
+// alone: a member's buy the host never gave left the host's bought bit clear, and +6 is written by the lineup's 0x5bdcd4 only.
+// Stock 1 on a row whose own condition (#74) does not hold yet shows nothing (the row stays hidden): no harm.
+bool kit_row(::Ctx* c, uint64_t rec, uint16_t e, const world::ShopRow& row, const world::Kit& kit, uint8_t here) {
+    const uint8_t flags = guest::rd<uint8_t>(rec + 1);
+    const world::KitScan scan = world::kit_scan(kit);
+    const bool built = unlocks::building_built(kit.building) || unlocks::building_built(kit.done_building);
+    const bool waiting = undelivered(e);
+    const std::string read = journal::fmt(
+        "area %u: %u building objects of %u nodes, kit objects %u (object %u), finished building objects %u (object %u), building "
+        "%u/%u built %s, a purchase waiting in the log %s, flags 0x%02x",
+        here, scan.buildings, scan.nodes, scan.kits, kit.object, scan.done, kit.done_object, kit.building, kit.done_building,
+        built ? "yes" : "no", waiting ? "yes" : "no", flags);
+    const char* why = !scan.valid || !scan.nodes ? "the placed objects could not be read"
+                      : scan.kits                ? "its kit stands"
+                      : scan.done                ? "its finished building stands"
+                      : built                    ? "its building was built"
+                      : waiting                  ? "its purchase waits in the log"
+                                                 : nullptr;
+    if (why) {
+        NXLOG_I(kTag, "Co-op purchases: repair: kit shop entry %u (item %u) sold out, left: %s (%s)", e, row.item, why, read.c_str());
+        return false;
+    }
+    restock(rec, e, row.item, journal::fmt("its kit is nowhere (%s)", read.c_str()).c_str());
+    return true;
 }
 
 void sweep(::Ctx* c, uint64_t root, uint8_t here) {
     const uint64_t recs = root + kShopRecords;
     if (!guest::ok(recs, (kEntryMax + 1) * 8)) return;
-    uint32_t one_time = 0, spent = 0, kits = 0, recipes = 0, put_back = 0;
-    for (uint16_t e = 1; e <= kEntryMax; ++e) {
+    uint32_t kits = 0, recipes = 0, put_back = 0;
+    for (const uint16_t e : kKitEntries) {   // the kits first: the softlock
         const uint64_t rec = recs + uint64_t{e} * 8;
-        const uint8_t left = guest::rd<uint8_t>(rec + 2);
-        if (left) continue;   // cheap first: most rows are not spent
         const world::ShopRow row = world::shop_row(c, e);
-        if (!row.valid || !row.stock || row.daily) continue;
-        ++one_time;
+        world::Kit kit;
+        if (!row.valid || !row.stock || row.daily || !world::kit_of(c, row.item, &kit)) {
+            NXLOG_W(kTag, "Co-op purchases: repair: kit shop entry %u is not a kit row here (row %s, item %u)", e,
+                    row.valid ? "read" : "not read", row.item);
+            continue;
+        }
+        if (row.area != here || kit.area != here) continue;
+        ++kits;
+        const uint8_t left = guest::rd<uint8_t>(rec + 2);
+        if (left) {
+            NXLOG_I(kTag, "Co-op purchases: repair: kit shop entry %u (area %u) on sale (stock %u)", e, here, left);
+            continue;
+        }
+        if (st().restocked.test(e)) {
+            NXLOG_I(kTag, "Co-op purchases: repair: kit shop entry %u sold out again after this run put it back once; left", e);
+            continue;
+        }
+        put_back += kit_row(c, rec, e, row, kit, here);
+    }
+    for (uint16_t e = 1; e <= kEntryMax; ++e) {   // recipes: spent (bought here or offered) and not known
+        const uint64_t rec = recs + uint64_t{e} * 8;
+        if (guest::rd<uint8_t>(rec + 2) || st().restocked.test(e)) continue;   // cheap first: on sale, or put back already
         const uint8_t flags = guest::rd<uint8_t>(rec + 1);
         const uint16_t filled = guest::rd<uint16_t>(rec + 6);
-        if (!(flags & kBoughtBit) && !filled) continue;   // never offered: not spent
-        ++spent;
-        if (st().restocked.test(e)) continue;
-        const uint8_t cat = category(c, row.item);
-        world::Kit kit;
-        if (cat == kCategoryBuilding && world::kit_of(c, row.item, &kit)) {
-            ++kits;
-            if (row.area != here) continue;
-            const world::KitScan scan = world::kit_scan(kit);
-            const bool built = unlocks::building_built(kit.building) || unlocks::building_built(kit.done_building);
-            const bool waiting = undelivered(e);
-            const std::string read = journal::fmt(
-                "area %u: %u building objects of %u nodes, kit objects %u (object %u), finished building objects %u (object %u), "
-                "building %u/%u built %s, a purchase waiting in the log %s, flags 0x%02x, filled with %u",
-                here, scan.buildings, scan.nodes, scan.kits, kit.object, scan.done, kit.done_object, kit.building, kit.done_building,
-                built ? "yes" : "no", waiting ? "yes" : "no", flags, filled);
-            if (!scan.valid || !scan.buildings || scan.kits || scan.done || built || waiting) {
-                NXLOG_I(kTag, "Co-op purchases: repair: one-time shop entry %u (kit, item %u) spent and accounted for: %s", e, row.item,
-                        read.c_str());
-                continue;
-            }
-            restock(rec, e, row.item, journal::fmt("its kit is nowhere (%s)", read.c_str()).c_str());
-            ++put_back;
-        } else if (cat == kCategoryRecipe) {
-            ++recipes;
-            const int known = recipe_known(c, root, row.item);
-            if (known != 0) continue;
-            restock(rec, e, row.item,
-                    journal::fmt("its recipe %u is not known (flags 0x%02x, filled with %u)", world::item_payload(c, row.item), flags, filled)
-                        .c_str());
-            ++put_back;
-        }
+        if (!(flags & kBoughtBit) && !filled) continue;   // never bought or offered here
+        const world::ShopRow row = world::shop_row(c, e);
+        if (!row.valid || !row.stock || row.daily || category(c, row.item) != kCategoryRecipe) continue;
+        ++recipes;
+        if (recipe_known(c, root, row.item) != 0) continue;
+        restock(rec, e, row.item,
+                journal::fmt("its recipe %u is not known (flags 0x%02x, filled with %u)", world::item_payload(c, row.item), flags, filled)
+                    .c_str());
+        ++put_back;
     }
-    NXLOG_I(kTag, "Co-op purchases: repair: area %u: %u one-time rows sold out, %u of them spent (kits %u, recipes %u), %u put back on sale",
-            here, one_time, spent, kits, recipes, put_back);
+    NXLOG_I(kTag, "Co-op purchases: repair: area %u: %u kit rows of this area, %u spent recipe rows looked at, %u put back on sale", here, kits,
+            recipes, put_back);
+    if (put_back) notice::post(strings::get(base(), strings::Str::CoopBuyRestocked));
 }
 
 }  // namespace

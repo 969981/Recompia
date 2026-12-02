@@ -568,6 +568,7 @@ struct Kit {
     uint8_t building = 0;
     uint16_t done_object = 0;
     uint8_t done_building = 0;
+    uint8_t area = 0;   // its home area (the shop row that first sells it)
 };
 // The item is one of the five kits.
 bool kit_of(::Ctx* c, uint32_t item, Kit* out);

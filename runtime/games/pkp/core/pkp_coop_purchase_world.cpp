@@ -59,8 +59,8 @@ constexpr uint64_t kObjectId = 0x1e;            // building +: u16 the object id
 constexpr size_t kSeenMax = 24;                 // building objects named in a scan's line
 
 // LINKDATA #51 rows (verified data): kind 3 rows 1, 3, 5, 7, 9 are the five kits (u16 +0x3a the object id), the kind 2 row after each
-// is the finished building.
-constexpr Kit kKits[] = {{162, 1, 1032, 2}, {163, 3, 1036, 4}, {164, 5, 2846, 6}, {165, 7, 2871, 8}, {322, 9, 323, 10}};
+// is the finished building. Home areas: shop entries 525 / 734 / 1029 / 1219 / 1828 (LINKDATA #70 +0x22: 1..5).
+constexpr Kit kKits[] = {{162, 1, 1032, 2, 1}, {163, 3, 1036, 4, 2}, {164, 5, 2846, 6, 3}, {165, 7, 2871, 8, 4}, {322, 9, 323, 10, 5}};
 constexpr uint64_t kActorSlot = 0x1d8;          // character vt: the player's actor (0x78b740 calls it, then 0x84f64)
 constexpr uint64_t kActorCell = 0x84f64;        // (actor, &out): u32 x | y << 16, u16 z, the actor's cell
 constexpr uint64_t kOutCell = 0x18, kOutZ = 0x1c;   // 0x78b740's frame (x29 +): where it keeps that cell until 0x78b808 reads it
