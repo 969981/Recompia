@@ -181,6 +181,8 @@ constexpr Part kParts[] = {
      .trip = Trip::Runs},
     // a member's waiting notices are dropped whenever it is not a member
     {.name = "placement", .clears = Clears::Tick, .tick = &tick_of<&placement::tick>, .trip = Trip::Runs},
+    // a member's asks for the world items its player reaches: dropped whenever it is not a member; never while the area loads
+    {.name = "ground", .clears = Clears::Tick, .tick = &tick_of<&ground::tick>, .trip = Trip::Waits},
     {.name = "scenes", .clears = Clears::Member, .member = [](const Member& e) { scenes::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&scenes::tick>, .trip = Trip::Runs},
     // the game's owner bytes from the talk and scene claims: written by the authority outside its trip window (its actors reload)
@@ -251,6 +253,8 @@ constexpr Part kParts[] = {
      .member = [](const Member& e) { if (!e.self) follow::on_member_change(e.node, e.joined); }, .tick = &tick_of<&follow::tick>,
      .trip = Trip::Runs},
     {.name = "carry", .clears = Clears::Unread, .tick = &tick_of<&carry::tick>, .trip = Trip::Runs},
+    // log lines only: its tick drops its state out of a session and reads only outside a load (in_game, an area stage)
+    {.name = "offer", .clears = Clears::Tick, .tick = &tick_of<&offer::tick>, .trip = Trip::Waits},
     {.name = "savecopy", .clears = Clears::Member, .member = [](const Member& e) { savecopy::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&savecopy::tick>, .trip = Trip::Runs},
     {.name = "stage", .clears = Clears::Member, .member = [](const Member& e) { stage::on_member(e.node, e.joined, e.self); },
