@@ -2,9 +2,10 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update: an older build cannot join a newer one.
+
 ### Changed
 - The Desktop PC quality preset runs shadows at High instead of Very High on graphics cards with 4 GB of video memory or less
-**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update: an older build cannot join a newer one.
 
 ### Fixed
 - In co-op, a creature that asks you to follow it now walks ahead to its spot again, so the story goes on, also when a visitor started that step
