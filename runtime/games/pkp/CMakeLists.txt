@@ -186,6 +186,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/input/pkp_aim.cpp"
         "${_pkp}/input/pkp_aim_debug.cpp"
         "${_pkp}/input/pkp_touch.cpp"
+        "${_pkp}/input/pkp_touch_mode.cpp"
+        "${_pkp}/input/pkp_touch_photo.cpp"
         "${_pkp}/input/pkp_jump.cpp"
         "${_pkp}/input/pkp_kbm.cpp"
         "${_pkp}/input/pkp_prompt_icons.cpp"
@@ -219,6 +221,13 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_save_now.cpp"
         "${_pkp}/ui/pkp_screens.cpp"
         "${_pkp}/ui/pkp_select.cpp"
+        "${_pkp}/ui/pkp_menu_touch.cpp"
+        "${_pkp}/ui/pkp_menu_walk.cpp"
+        "${_pkp}/ui/pkp_touch_drag.cpp"
+        "${_pkp}/ui/pkp_menu_scroll.cpp"
+        "${_pkp}/ui/pkp_touch_feedback.cpp"
+        "${_pkp}/ui/pkp_touch_guide.cpp"
+        "${_pkp}/ui/pkp_touch_map.cpp"
         "${_pkp}/ui/pkp_item_edit.cpp"
         "${_pkp}/ui/pkp_time.cpp")
     if(NXRT_TESTTOOLS)
