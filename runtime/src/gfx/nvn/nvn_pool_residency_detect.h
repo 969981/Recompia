@@ -8,6 +8,8 @@
 //      under 55 fps, and the draws reading host memory a lot (pool reads over a tenth of the copies' eligible reads, hot pages left in host
 //      memory, or the cap used up).
 //   3. the verdict goes to the state file, for the next start (never the current session).
+//   4. self-check (wired, not reached yet): a session that runs the residency from an applied verdict compares its GPU busy time with
+//      the verdict's baseline and sets the verdict back to off without a gain, after a fallback, or after a session that died.
 // An explicit on or off skips it all: the player's setting wins.
 #pragma once
 
@@ -22,9 +24,12 @@ struct DetectHw {
     uint64_t vram = 0, bar = 0;
 };
 
-// Once, when the residency is decided (setting = [nvn] pool_residency as read). Logs the hardware gate's verdict; registers the evidence gate
-// only when it passed.
-void detect_start(const DetectHw& hw, const std::string& setting);
+// Once, when the residency is decided (setting = [nvn] pool_residency as read; residency_running: it runs this session). Logs the hardware
+// gate's verdict; registers the evidence gate only when it passed. With an applied verdict and the residency running, the self-check
+// replaces the evidence gate (never yet: auto does not run the residency).
+void detect_start(const DetectHw& hw, const std::string& setting, bool residency_running);
+// The residency fell back for the session (why: a granule bind failed). The self-check turns an applied verdict off from it.
+void detect_note_fallback(const char* why);
 
 // The evidence gate runs (the hardware gate passed under auto). The two notes below cost nothing else.
 bool detect_active();

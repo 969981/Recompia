@@ -7,17 +7,19 @@
 // thread, with their summary line). A period counts when it had free frames and no loading submission. The PCIe link under load is the
 // perf report's own line ("perf: PCIe link under load").
 //
-// The state file also keeps the in-world median GPU busy time of the verdict (baseline_gpu_busy_ms) and applied = 0. They are for the step
-// that lets auto act on the verdict at the next start: its self-check compares the first sessions with the residency against that baseline
-// and turns it back off when they are not faster, or after a residency fallback or a device loss. That step and its self-check are not here.
+// The state file also keeps the in-world median GPU busy time of the verdict (baseline_gpu_busy_ms) and applied (always 0 here). The
+// self-check below runs only in a session where auto runs the residency because of an applied verdict (applied = 1), which nothing does
+// yet: it compares that session's in-world median GPU busy time with the baseline and writes verdict = off when it is not at least 5%
+// lower, when the residency fell back (a bind failed), or when the previous self-check session never finished (selfcheck_pending = 1 left
+// in the file: a device loss or a crash).
 #include "nvn_pool_residency_detect.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
-#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -36,6 +38,7 @@ constexpr double kGpuBoundShare = 0.5;
 constexpr double kMaxFps = 55.0;
 constexpr double kHostShare = 0.10;                 // pool reads over all reads the copies could serve
 constexpr uint64_t kHotBytes = 16ull << 20;         // hot pages left in host memory
+constexpr double kMinGain = 0.95;                   // self-check: GPU busy at most this share of the baseline
 
 struct Detector {
     std::atomic<bool> active{false};
@@ -55,6 +58,9 @@ struct Detector {
     std::vector<std::pair<double, uint64_t>> medians;    // (median ms, free frames) per in-world period
     std::vector<std::pair<double, uint64_t>> gpu_ms;     // (GPU busy ms, free frames) per in-world period
     std::string written;                                  // the verdict last written to the state file
+    bool self_check = false;                              // this session checks an applied verdict (never yet: see the top)
+    double baseline_ms = 0;
+    std::string fallback;                                 // detect_note_fallback's reason
 };
 Detector g_d;
 
@@ -70,8 +76,28 @@ double weighted_median(std::vector<std::pair<double, uint64_t>> v) {
     return v.back().first;
 }
 
-void write_state(const std::string& verdict, const std::string& why, double median_fps, double gpu_busy_ms, double host_share) {
-    const std::string line = verdict + "|" + why;
+using StateMap = std::vector<std::pair<std::string, std::string>>;
+
+StateMap read_state(const std::string& path) {
+    StateMap s;
+    std::ifstream f(path, std::ios::binary);
+    for (std::string line; f && std::getline(f, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+        s.push_back({line.substr(0, eq), line.substr(eq + 1)});
+    }
+    return s;
+}
+
+std::string state_get(const StateMap& s, const char* key) {
+    for (const auto& [k, v] : s)
+        if (k == key) return v;
+    return "";
+}
+
+void write_state(const std::string& verdict, const std::string& why, double median_fps, double gpu_busy_ms, double host_share, bool pending = false) {
+    const std::string line = verdict + "|" + why + (pending ? "|pending" : "");
     if (line == g_d.written) return;
     g_d.written = line;
     std::ofstream f(g_d.state_path, std::ios::binary | std::ios::trunc);
@@ -82,10 +108,11 @@ void write_state(const std::string& verdict, const std::string& why, double medi
     char b[512];
     std::snprintf(b, sizeof b,
                   "# pool residency detector (log only: nothing reads this to change what runs yet)\nversion=1\ngpu=%s\nvram_mib=%llu\nverdict=%s\nwhy=%s\n"
-                  "world_s=%.0f\ngpu_bound_share=%.2f\nmedian_fps=%.1f\nbaseline_gpu_busy_ms=%.2f\nhost_share=%.3f\nhot_max_mib=%llu\ncap_events=%llu\napplied=0\n",
+                  "world_s=%.0f\ngpu_bound_share=%.2f\nmedian_fps=%.1f\nbaseline_gpu_busy_ms=%.2f\nhost_share=%.3f\nhot_max_mib=%llu\ncap_events=%llu\napplied=%d\n"
+                  "selfcheck_pending=%d\n",
                   g_d.hw.gpu.c_str(), static_cast<unsigned long long>(g_d.hw.vram >> 20), verdict.c_str(), why.c_str(), g_d.world_s,
                   g_d.world_s > 0 ? g_d.gpu_s / g_d.world_s : 0.0, median_fps, gpu_busy_ms, host_share, static_cast<unsigned long long>(g_d.hot_max >> 20),
-                  static_cast<unsigned long long>(g_d.cap_events));
+                  static_cast<unsigned long long>(g_d.cap_events), g_d.self_check && verdict == "on" ? 1 : 0, pending ? 1 : 0);
     f << b;
     NXLOG_I(kTag, "pool residency detector: verdict '%s' written to %s (log only: the next start does not apply it yet)", verdict.c_str(), g_d.state_path.c_str());
 }
@@ -126,6 +153,20 @@ void on_period(const perf::Period& p) {
     char gpu_txt[32];
     if (p.gpu_ms >= 0) std::snprintf(gpu_txt, sizeof gpu_txt, "%.1f ms", p.gpu_ms);
     else std::snprintf(gpu_txt, sizeof gpu_txt, "n/a");
+    if (d.self_check) {     // an applied verdict: keep it only when the GPU got faster and nothing fell back
+        std::string verdict = "checking", why;
+        if (!d.fallback.empty()) { verdict = "off"; why = "self-check: " + d.fallback; }
+        else if (d.world_s >= kWorldSeconds && gpu_med > 0) {
+            const bool gain = gpu_med <= d.baseline_ms * kMinGain;
+            verdict = gain ? "on" : "off";
+            why = gain ? "self-check: GPU busy down from the baseline" : "self-check: no gain over the baseline";
+        }
+        NXLOG_I(kTag, "pool residency detector: self-check period %.1f s %s (GPU %s); so far in-world %.0f of %.0f s, GPU busy %.2f ms against a baseline of %.2f ms "
+                "-> %s%s%s", p.seconds, world ? "in-world" : "not in-world", gpu_txt, d.world_s, kWorldSeconds, gpu_med, d.baseline_ms, verdict.c_str(),
+                why.empty() ? "" : ": ", why.c_str());
+        if (verdict != "checking") write_state(verdict, why, med_fps, d.baseline_ms, all_share);
+        return;
+    }
     std::string verdict = "collecting", why;
     if (d.world_s >= kWorldSeconds) {
         const bool host_heavy = all_share >= kHostShare || d.hot_max >= kHotBytes || d.cap_events > 0;
@@ -163,7 +204,7 @@ std::string hw_gate(const DetectHw& hw) {
 
 }  // namespace
 
-void detect_start(const DetectHw& hw, const std::string& setting) {
+void detect_start(const DetectHw& hw, const std::string& setting, bool residency_running) {
     if (setting != "auto") {
         NXLOG_I(kTag, "pool residency detector: skipped ([nvn] pool_residency = %s: the player's setting wins)", setting.c_str());
         return;
@@ -177,16 +218,35 @@ void detect_start(const DetectHw& hw, const std::string& setting) {
         std::lock_guard<std::mutex> lk(g_d.mu);
         g_d.hw = hw;
         g_d.state_path = config_get_str("nvn", "pool_residency_state", "pool_residency.state");
-        std::ifstream f(g_d.state_path, std::ios::binary);
-        std::string prev;
-        for (std::string line; f && std::getline(f, line);)
-            if (line.rfind("verdict=", 0) == 0) prev = line.substr(8);
-        NXLOG_I(kTag, "pool residency detector: hardware eligible (%s, %llu MiB of video memory, resizable BAR off, sparse buffers); collecting in-world evidence "
-                "for %.0f s (log only; earlier verdict: %s)", hw.gpu.c_str(), static_cast<unsigned long long>(hw.vram >> 20), kWorldSeconds,
-                prev.empty() ? "none" : prev.c_str());
+        const StateMap st = read_state(g_d.state_path);
+        const std::string prev = state_get(st, "verdict");
+        const bool applied = state_get(st, "applied") == "1" && prev == "on";
+        g_d.baseline_ms = std::atof(state_get(st, "baseline_gpu_busy_ms").c_str());
+        if (applied && state_get(st, "selfcheck_pending") == "1") {     // the last self-check session never ended: a device loss or a crash
+            g_d.fallback = "the previous session with the residency ended before its self-check";
+            write_state("off", "self-check: " + g_d.fallback, 0, g_d.baseline_ms, 0);
+            NXLOG_W(kTag, "pool residency detector: %s: verdict set back to off", g_d.fallback.c_str());
+            return;
+        }
+        g_d.self_check = applied && residency_running && g_d.baseline_ms > 0;
+        if (g_d.self_check) {
+            write_state("on", "self-check running", 0, g_d.baseline_ms, 0, true);
+            NXLOG_I(kTag, "pool residency detector: self-check of the applied verdict for %.0f s of in-world play against a GPU busy baseline of %.2f ms",
+                    kWorldSeconds, g_d.baseline_ms);
+        } else {
+            NXLOG_I(kTag, "pool residency detector: hardware eligible (%s, %llu MiB of video memory, resizable BAR off, sparse buffers); collecting in-world "
+                    "evidence for %.0f s (log only; earlier verdict: %s)", hw.gpu.c_str(), static_cast<unsigned long long>(hw.vram >> 20), kWorldSeconds,
+                    prev.empty() ? "none" : prev.c_str());
+        }
     }
     g_d.active.store(true, std::memory_order_release);
     perf::set_period_listener(on_period);
+}
+
+void detect_note_fallback(const char* why) {
+    if (!g_d.active.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lk(g_d.mu);
+    if (g_d.fallback.empty()) g_d.fallback = why;
 }
 
 bool detect_active() { return g_d.active.load(std::memory_order_relaxed); }

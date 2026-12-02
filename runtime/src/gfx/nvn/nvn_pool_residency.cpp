@@ -59,10 +59,12 @@ enum Why : int {
     kWhyNoImport,          // the pool part cannot be imported to copy from
     kWhyNoPrologue,        // no prologue command buffer (gpu_split, or the allocation failed)
     kWhyNoSubmission,      // read outside a submission's recording
+    kWhyFailed,            // off for the session after a granule bind failed
     kWhyCount
 };
 constexpr const char* kWhyName[kWhyCount] = {"GPU-written in this submission", "compute result", "no copy", "not sparse", "over 256 MiB",
-                                             "no video memory", "no import", "no prologue", "outside a submission"};
+                                             "no video memory", "no import", "no prologue", "outside a submission", "off after a bind failure"};
+constexpr const char* kUseName[3] = {"vertex", "index", "uniform"};
 
 struct Mode {
     bool on = false;
@@ -74,7 +76,7 @@ struct Mode {
 };
 
 struct Stats {     // render thread; the 10 s line shows the period's and resets them
-    int64_t served[3] = {}, host[3] = {}, why[kWhyCount] = {};
+    int64_t served[3] = {}, left[3] = {}, why[3][kWhyCount] = {};
     int64_t tracked_bytes = 0, once_bytes = 0, hot_once_bytes = 0;     // copied by prologues: then tracked / for one submission (of it: hot pages)
     int64_t copies = 0, prologues = 0, granules = 0, flushes = 0, flush_fail = 0;
     int64_t flush_ns = 0, flush_max_ns = 0;
@@ -85,13 +87,15 @@ struct State {
     uint64_t serial = 0;
     VkCommandBuffer pre = VK_NULL_HANDLE;
     bool pre_tried = false;            // Frame::prologue asked in this submission (null: no second ask)
-    bool reserved = false;             // a granule was taken in this submission
+    bool reserved = false;             // a granule was taken in this submission (or one it reads is still being bound)
+    std::vector<std::pair<Mirror*, uint32_t>> taken;    // those granules: each must be bound once sparse_flush_sync returns
+    bool failed = false;               // a bind failed: the residency serves nothing more this session (the copies' own logic decides)
     uint32_t cap_at = UINT32_MAX;      // present count of the cap's last reading
     uint64_t cap = 0, headroom = 0;
     Stats st;
     int64_t log_at = 0;
-    bool fail_logged = false;
 };
+constexpr uint64_t kGranPages = kMirrorGranule / kPageBytes;
 State g_r;
 std::vector<VkBufferCopy> g_copy;
 
@@ -148,7 +152,6 @@ Mode decide() {
     hw.sparse = sparse_ok && sparse_allowed;
     hw.copies_on = mirror_enabled();
     hw.split = split_budget_ticks() != 0;
-    detect_start(hw, m.setting);
 
     const bool asked = m.setting == "on" || m.setting == "1" || m.setting == "true";
     if (!asked) m.why = m.setting == "auto" ? "auto: the copies as before (the detector's verdict is logged, not applied)" : "off";
@@ -166,6 +169,7 @@ Mode decide() {
             m.on ? "on" : "off", m.why.c_str(), gpu.c_str(), discrete ? "discrete" : "not a discrete", static_cast<unsigned long long>(m.vram >> 20),
             static_cast<unsigned long long>(m.bar >> 20), rebar ? "on" : "off", sparse_ok ? (sparse_allowed ? "yes" : "yes, turned off") : "no",
             m.budget_heap >= 0 ? "VK_EXT_memory_budget" : "none (half the video memory)");
+    detect_start(hw, m.setting, m.on);    // the detector (log only): what auto would choose
     return m;
 }
 
@@ -193,16 +197,20 @@ void log_period() {
     const double s = static_cast<double>(t - g_r.log_at) / 1e9;
     g_r.log_at = t;
     Stats& st = g_r.st;
-    char why[512] = "";
+    char why[1024] = "";
     size_t n = 0;
-    for (int i = 0; i < kWhyCount; ++i)
-        if (st.why[i]) n += static_cast<size_t>(std::snprintf(why + n, sizeof why - std::min(n, sizeof why), "%s%s %lld", n ? ", " : "", kWhyName[i], static_cast<long long>(st.why[i])));
+    for (int u = 0; u < 3; ++u)
+        for (int i = 0; i < kWhyCount; ++i)
+            if (st.why[u][i] && n < sizeof why)
+                n += static_cast<size_t>(std::snprintf(why + n, sizeof why - n, "%s%s %s %lld", n ? ", " : "", kUseName[u], kWhyName[i], static_cast<long long>(st.why[u][i])));
     uint64_t budget = 0, usage = 0;
     const bool have_budget = read_budget(&budget, &usage);
-    NXLOG_I(kTag, "pool residency, last %.1f s: reads from the copy (vertex/index/uniform) %lld/%lld/%lld, still from host memory %lld/%lld/%lld (%s); "
+    // "left to the copies": the copies' own logic then serves the read from the copy when its pages are valid there, else from the pool
+    // (their counts are the `pool mirrors:` line's)
+    NXLOG_I(kTag, "pool residency, last %.1f s: reads served from the copy (vertex/index/uniform) %lld/%lld/%lld, left to the copies' own logic %lld/%lld/%lld (%s); "
             "prologue copies %lld in %lld submissions: %.1f MiB tracked after, %.1f MiB for one submission (hot pages %.1f MiB); granules taken %lld, "
             "bind waits %lld (%.2f ms, longest %.2f ms, %lld failed); copies %llu MiB of a cap of %llu MiB (blocks %llu MiB)%s",
-            s, (long long)st.served[0], (long long)st.served[1], (long long)st.served[2], (long long)st.host[0], (long long)st.host[1], (long long)st.host[2],
+            s, (long long)st.served[0], (long long)st.served[1], (long long)st.served[2], (long long)st.left[0], (long long)st.left[1], (long long)st.left[2],
             n ? why : "none", (long long)st.copies, (long long)st.prologues, st.tracked_bytes / 1048576.0, st.once_bytes / 1048576.0, st.hot_once_bytes / 1048576.0,
             (long long)st.granules, (long long)st.flushes, st.flush_ns / 1e6, st.flush_max_ns / 1e6, (long long)st.flush_fail,
             static_cast<unsigned long long>(g_mirror_bytes >> 20), static_cast<unsigned long long>(g_r.cap >> 20),
@@ -212,8 +220,30 @@ void log_period() {
 }
 
 void count_host(int use, Why why) {
-    g_r.st.host[use % 3]++;
-    g_r.st.why[why]++;
+    g_r.st.left[use % 3]++;
+    g_r.st.why[use % 3][why]++;
+}
+
+// A granule bind failed: pages of the granules this submission took that are not bound lose their validity (the prologue's copies went
+// nowhere), and the residency serves nothing more this session. The draws already recorded may read zeros from them for this one frame.
+void fail_submission(uint64_t serial) {
+    int lost = 0;
+    for (const auto& [m, g] : g_r.taken) {
+        if (m->gstate[g] == kGranBound) continue;
+        ++lost;
+        const uint64_t first = uint64_t{g} * kGranPages, n = std::min(m->npages, first + kGranPages) - first;
+        mem::ww::invalidate(m->ww, first, n);
+        for (uint64_t p = first; p < first + n; ++p) {
+            m->copied_at[static_cast<size_t>(p)] = 0;
+            bit_put(m->used, p, false);
+            if (!m->res_sub.empty()) m->res_sub[static_cast<size_t>(p)] = 0;
+        }
+    }
+    g_r.failed = true;
+    detect_note_fallback("a granule bind failed");
+    NXLOG_E(kTag, "pool residency: binding the granules of submission %llu failed (%d of %zu taken not bound): off for the rest of the session, the pool "
+            "copies' own logic serves every read from now on; that submission's draws may read zeros from those granules",
+            static_cast<unsigned long long>(serial), lost, g_r.taken.size());
 }
 
 // A full barrier at the start of the prologue: earlier submissions' GPU writes into the pools land before its copies read them, and their
@@ -304,6 +334,7 @@ uint64_t residency_cap_bytes() {
 }
 
 bool residency_read(PoolGpu* pg, MemoryPool* mp, uint64_t poff, uint64_t size, int use, BufRef* out) {
+    if (g_r.failed) { count_host(use, kWhyFailed); return false; }
     if (!g_r.f) { count_host(use, kWhyNoSubmission); return false; }
     if (size > kMaxReadBytes) { count_host(use, kWhyTooLarge); return false; }
     Mirror* m = mirror_for(pg, mp);
@@ -324,7 +355,10 @@ bool residency_read(PoolGpu* pg, MemoryPool* mp, uint64_t poff, uint64_t size, i
         const bool had = st == kGranBound || st == kGranBinding || (st == kGranWanted && m->gmem[g].mem);
         if (!sparse_reserve(*m, g)) { count_host(use, kWhyNoMemory); return false; }
         if (!had) ++g_r.st.granules;
-        if (st != kGranBound) g_r.reserved = true;     // taken now, or an async batch still in flight: sparse_flush_sync waits for both
+        if (st != kGranBound) {     // taken now, or an async batch still in flight: sparse_flush_sync waits for both
+            g_r.reserved = true;
+            g_r.taken.push_back({m, g});
+        }
     }
     for (uint64_t p = first; p <= last;) {
         if (page_valid(*m, p) || m->res_sub[static_cast<size_t>(p)] == S) { ++p; continue; }
@@ -347,6 +381,7 @@ void residency_begin_submit(Frame& f) {
     g_r.pre = VK_NULL_HANDLE;
     g_r.pre_tried = false;
     g_r.reserved = false;
+    g_r.taken.clear();
 }
 
 void residency_end_submit(Frame& f) {
@@ -364,20 +399,19 @@ void residency_end_submit(Frame& f) {
     }
     if (g_r.reserved) {     // the draws recorded already read these granules: bound before this submission reaches the queue
         const int64_t t0 = now_ns();
-        const bool ok = sparse_flush_sync();
+        bool ok = sparse_flush_sync();
         const int64_t ns = now_ns() - t0;
         g_r.st.flushes++;
         g_r.st.flush_ns += ns;
         g_r.st.flush_max_ns = std::max(g_r.st.flush_max_ns, ns);
+        for (const auto& [m, g] : g_r.taken)       // a granule left out of the batch (released meanwhile, or the batch failed) counts as failed too
+            if (m->gstate[g] != kGranBound) ok = false;
         if (!ok) {
             g_r.st.flush_fail++;
-            if (!g_r.fail_logged) {
-                g_r.fail_logged = true;
-                NXLOG_E(kTag, "pool residency: binding the granules of submission %llu failed: its draws may read unbound video memory (zeros); later "
-                        "submissions take their granules again", static_cast<unsigned long long>(f.serial));
-            }
+            fail_submission(f.serial);
         }
     }
+    g_r.taken.clear();
     g_r.f = nullptr;
     g_r.pre = VK_NULL_HANDLE;
     log_period();
