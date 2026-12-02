@@ -3,6 +3,7 @@
 T(CoopJoining, "Connexion à ton groupe")
 T(CoopLeaving, "Départ du groupe")
 T(CoopTakingLong, "Ça prend du temps ? Appuie sur A")
+T(CoopNoHostYet, "Hôte pas encore trouvé : son jeu tourne-t-il, avec la même version de Recompia et les mêmes mods, et ce PC atteint-il le relais du groupe ?")
 T(CoopOffSetUpAgain, "Coop désactivée : appuie sur Relancer l'installation dans le lanceur, puis relance le jeu")
 T(CoopOffVersion, "Coop désactivée : cette version du jeu ne correspond pas à cette build de Recompia")
 T(CoopDoorsLinkMenu, "En coop, le lanceur gère la session : Link Play ne peut pas la changer")

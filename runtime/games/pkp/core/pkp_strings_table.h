@@ -12,6 +12,7 @@
 S(CoopJoining, Overlay, "Joining your group")
 S(CoopLeaving, Overlay, "Leaving the group")
 S(CoopTakingLong, Overlay, "Taking long? Press A")
+S(CoopNoHostYet, Overlay, "Host not found yet: is the host's game running, on the same Recompia version and mods, and can this PC reach the group's relay?")
 // co-op: turned off at start-up (pkp_coop.cpp)
 S(CoopOffSetUpAgain, Overlay, "Co-op is off: press Set up again in the launcher, then start the game again")
 S(CoopOffVersion, Overlay, "Co-op is off: this game version doesn't match this Recompia build")

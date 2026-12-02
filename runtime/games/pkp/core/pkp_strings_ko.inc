@@ -3,6 +3,7 @@
 T(CoopJoining, "그룹에 참가하는 중")
 T(CoopLeaving, "그룹에서 나가는 중")
 T(CoopTakingLong, "오래 걸리나요? A를 누르세요")
+T(CoopNoHostYet, "아직 호스트를 찾지 못했습니다: 호스트의 게임이 같은 Recompia 버전과 모드로 실행 중이고, 이 PC가 그룹의 릴레이에 닿는지 확인하세요")
 T(CoopOffSetUpAgain, "협동이 꺼져 있습니다: 런처에서 다시 설정을 누른 다음 게임을 다시 시작하세요")
 T(CoopOffVersion, "협동이 꺼져 있습니다: 이 게임 버전은 이 Recompia 빌드와 맞지 않습니다")
 T(CoopDoorsLinkMenu, "협동에서는 런처가 세션을 관리합니다: Link Play로 바꿀 수 없습니다")

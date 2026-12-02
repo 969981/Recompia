@@ -6,6 +6,7 @@
 
 ### Added
 - On Android, the touch screen now works in the game's menus and on its on-screen buttons, alongside a controller or the on-screen pad (Settings > Controller > Touch Screen; Auto by default)
+- In co-op, a player whose game cannot find the host after 20 seconds now sees a message saying so and what to check, instead of playing on alone without a word
 
 ### Fixed
 - Set up no longer warns about memory on the Steam Deck and other 16 GB PCs whose graphics share part of the memory, and the warning no longer says Set up runs fewer compiles

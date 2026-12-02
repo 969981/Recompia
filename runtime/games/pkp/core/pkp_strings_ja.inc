@@ -3,6 +3,7 @@
 T(CoopJoining, "グループに参加中")
 T(CoopLeaving, "グループから退出中")
 T(CoopTakingLong, "時間がかかる場合は A を押してください")
+T(CoopNoHostYet, "ホストがまだ見つかりません: ホストのゲームが同じ Recompia のバージョンと MOD で起動していて、この PC からグループのリレーに届くか確認してください")
 T(CoopOffSetUpAgain, "協力プレイはオフです：ランチャーで「もう一度セットアップ」を押してから、ゲームを再起動してください")
 T(CoopOffVersion, "協力プレイはオフです：このゲームのバージョンはこの Recompia のビルドに合っていません")
 T(CoopDoorsLinkMenu, "協力プレイではランチャーがセッションを管理します：Link Play では変更できません")
