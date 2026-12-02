@@ -645,7 +645,7 @@ export default {
   'The shader translator and the game run with {1}.': 'シェーダー変換ツールとゲームは {1} で実行されます。',
   'No Proton found': 'Protonが見つかりません',
   'Less than 16 GB of RAM': 'RAMが16 GB未満です',
-  'This PC has {1}. The game wants 16 GB. Setup still works, but the build runs fewer compiles at once and takes longer.': 'このPCのRAMは{1}です。ゲームは16 GBを必要とします。セットアップは動作しますが、ビルドの同時コンパイル数が減り、時間がかかります。',
+  'This PC has {1}. The game is made for 16 GB. Setup still works, but Set up and the game can run short of memory: close other programs while they run.': 'このPCのRAMは{1}です。ゲームは16 GB向けに作られています。セットアップは動作しますが、セットアップとゲームでメモリが不足することがあります。実行中は他のプログラムを閉じてください。',
   'Memory': 'メモリ',
   '{1} of RAM.': 'RAM {1}。',
   'Memory unknown': 'メモリが不明',
