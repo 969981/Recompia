@@ -645,7 +645,7 @@ export default {
   'The shader translator and the game run with {1}.': 'O tradutor de shaders e o jogo rodam com {1}.',
   'No Proton found': 'Nenhum Proton encontrado',
   'Less than 16 GB of RAM': 'Menos de 16 GB de RAM',
-  'This PC has {1}. The game wants 16 GB. Setup still works, but the build runs fewer compiles at once and takes longer.': 'Este PC tem {1}. O jogo pede 16 GB. A configuração ainda funciona, mas a compilação roda menos compilações ao mesmo tempo e demora mais.',
+  'This PC has {1}. The game is made for 16 GB. Setup still works, but Set up and the game can run short of memory: close other programs while they run.': 'Este PC tem {1}. O jogo foi feito para 16 GB. A configuração ainda funciona, mas a configuração e o jogo podem ficar sem memória: feche outros programas enquanto eles rodam.',
   'Memory': 'Memória',
   '{1} of RAM.': '{1} de RAM.',
   'Memory unknown': 'Memória desconhecida',

@@ -645,7 +645,7 @@ export default {
   'The shader translator and the game run with {1}.': 'Penerjemah shader dan game berjalan dengan {1}.',
   'No Proton found': 'Proton tidak ditemukan',
   'Less than 16 GB of RAM': 'RAM kurang dari 16 GB',
-  'This PC has {1}. The game wants 16 GB. Setup still works, but the build runs fewer compiles at once and takes longer.': 'PC ini memiliki {1}. Game menyarankan 16 GB. Penyiapan tetap berjalan, tetapi kompilasi dijalankan lebih sedikit secara bersamaan dan memakan waktu lebih lama.',
+  'This PC has {1}. The game is made for 16 GB. Setup still works, but Set up and the game can run short of memory: close other programs while they run.': 'PC ini memiliki {1}. Game ini dibuat untuk 16 GB. Penyiapan tetap berjalan, tetapi penyiapan dan game bisa kekurangan memori: tutup program lain selama keduanya berjalan.',
   'Memory': 'Memori',
   '{1} of RAM.': '{1} RAM.',
   'Memory unknown': 'Memori tidak diketahui',

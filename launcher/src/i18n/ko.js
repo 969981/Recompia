@@ -645,7 +645,7 @@ export default {
   'The shader translator and the game run with {1}.': '셰이더 변환기와 게임이 {1}(으)로 실행됩니다.',
   'No Proton found': 'Proton을 찾을 수 없음',
   'Less than 16 GB of RAM': 'RAM이 16 GB 미만',
-  'This PC has {1}. The game wants 16 GB. Setup still works, but the build runs fewer compiles at once and takes longer.': '이 PC에는 {1}이 있습니다. 게임에는 16 GB가 필요합니다. 설정은 계속 작동하지만 빌드가 한 번에 실행하는 컴파일 수가 줄어 더 오래 걸립니다.',
+  'This PC has {1}. The game is made for 16 GB. Setup still works, but Set up and the game can run short of memory: close other programs while they run.': '이 PC에는 {1}이 있습니다. 게임은 16 GB에 맞춰 만들어졌습니다. 설정은 계속 작동하지만 설정과 게임에서 메모리가 부족할 수 있습니다. 실행 중에는 다른 프로그램을 닫으세요.',
   'Memory': '메모리',
   '{1} of RAM.': 'RAM {1}.',
   'Memory unknown': '메모리를 알 수 없음',

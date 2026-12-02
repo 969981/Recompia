@@ -7,6 +7,9 @@
 ### Added
 - On Android, the touch screen now works in the game's menus and on its on-screen buttons, alongside a controller or the on-screen pad (Settings > Controller > Touch Screen; Auto by default)
 
+### Fixed
+- Set up no longer warns about memory on the Steam Deck and other 16 GB PCs whose graphics share part of the memory, and the warning no longer says Set up runs fewer compiles
+
 ## 0.22.3 (build Z: Zebra Hotfix a3)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed. Everyone in a co-op group should update.

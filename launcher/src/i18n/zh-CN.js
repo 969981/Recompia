@@ -645,7 +645,7 @@ export default {
   'The shader translator and the game run with {1}.': '着色器转换器和游戏使用 {1} 运行。',
   'No Proton found': '未找到 Proton',
   'Less than 16 GB of RAM': '内存不足 16 GB',
-  'This PC has {1}. The game wants 16 GB. Setup still works, but the build runs fewer compiles at once and takes longer.': '这台电脑有 {1}。游戏需要 16 GB。设置仍然可用，但构建同时运行的编译更少，耗时更长。',
+  'This PC has {1}. The game is made for 16 GB. Setup still works, but Set up and the game can run short of memory: close other programs while they run.': '这台电脑有 {1}。游戏按 16 GB 设计。设置仍然可用，但设置和游戏可能内存不足：运行时请关闭其他程序。',
   'Memory': '内存',
   '{1} of RAM.': '{1} 内存。',
   'Memory unknown': '内存未知',
