@@ -30,8 +30,12 @@
 //     key that ran or is held elsewhere is refused and spent here). A new queue of the key by the game starts it over instead.
 //   - the authority answers each ask from its own state: a member's claim (lease kind "record", taken at the grant, beaten by its member while
 //     the record waits or runs there), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
-//     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), and its own copies
-//     it parked. Its own record whose key a member holds is parked here ("held here") until that claim ends: ran there -> spent here;
+//     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), its own copies
+//     it parked, and its own save: a mode-0 record this save has done (progress 2) is refused as ran, whichever session ran it. The
+//     session's keys alone let a member run again a record the group finished before (its own save still has it open) and its
+//     story talks were then made here over the authority's later ones (0.22.3: a creature's idle "what I can make" talk set back
+//     over its finished job, so every press played that talk instead of the take; modding-docs coop-v2/RECYCLE-JOB-RE.md). Its
+//     own record whose key a member holds is parked here ("held here") until that claim ends: ran there -> spent here;
 //     not run there, or the claim given up (no beat, the member left) -> it runs here ("given up: the authority runs it"). Its own
 //     record that the actor says a member caused through the ledger or a party check (Credit, Check: a poller matched it, so that
 //     member's own poller can too) is parked for that member's ask for kCauseWait, then runs here: its scene plays where its player
@@ -100,6 +104,9 @@ std::string name(uint64_t key);                  // "content 151 record 9 (#3)"
 bool queued(uint64_t rec);
 uint16_t runs(uint64_t rec);                     // record u16 +0x22: its finished runs
 bool mode1(uint64_t rec);
+// This save has the record done: its progress +0xc is 2 (a mode-0 run's end) or its done bit (+0x2c bit 0: a mode-1 record with no
+// u64 +0x30, ended) is set. *state the progress byte (0xff: no progress). Read by resume() and by the authority's answer to an ask.
+bool done_here(uint64_t rec, uint8_t* state);
 // The slot still holds this record, still queued.
 bool parked_in(uint64_t slot, uint64_t rec);
 // The record's content entry is loaded and live (status 2: 0x131b40 writes it right after 0x131da0 returns, so the entry's sorted
