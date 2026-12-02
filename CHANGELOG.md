@@ -17,8 +17,6 @@
 - Set up no longer warns about memory on the Steam Deck and other 16 GB PCs whose graphics share part of the memory, and the warning no longer says Set up runs fewer compiles
 - In co-op, every player keeps their own photo album, so the reference photos a visiting player takes now show up in that player's 3D printer and are no longer replaced by the host's
 - In co-op, a creature that made an item for the host now hands it over instead of repeating its "I can make this for you" talk, which had blocked the host's story until a reload
-
-### Fixed
 - In co-op, a rebuilding kit a teammate bought that never appeared is now really put back on sale, and a kit is placed once the host is in its area: both read the wrong shop data before, and the repair also put recipes that were never bought on sale
 
 ## 0.22.3 (build Z: Zebra Hotfix a3)
