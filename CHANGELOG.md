@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Added Settings > Graphics > Game Data in Video Memory: On can help graphics cards without resizable BAR that run slow by keeping the game's data in video memory (Auto keeps it as before)
+
 ## 0.22.1 (build Z: Zebra Hotfix a1)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update; a story kit or recipe that was bought but never arrived is put back on sale when the host enters its area.
