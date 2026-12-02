@@ -77,6 +77,11 @@ void reset();
 // A member: the last tick at which a record of its claims was running here (inserted, still queued, or found finished at that
 // tick); 0: none. What changed in this save since a look at or before it may be that record's (pkp_coop_skits.cpp).
 double last_run();
+// A member: rec is a record of this member's own claims that runs here now (inserted on the authority's grant, or run here when the
+// authority did not answer): the authority's copy of it does not run, so what it orders the world's creatures to do must be made
+// there (pkp_coop_orders.cpp). *key its key, *granted whether the authority granted it (false: decided here with no answer).
+bool member_running(uint64_t rec, uint64_t* key, bool* granted);
+std::string record_name(uint64_t key);   // "content 151 record 9 (#3)"
 
 // How a record came to the run queue (RecordClaim +10).
 enum class Source : uint8_t { Notice = 1, Poll = 2, Resume = 3 };

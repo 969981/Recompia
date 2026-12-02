@@ -802,4 +802,17 @@ void reset() {
 
 double last_run() { return st().ran_at; }
 
+bool member_running(uint64_t rec, uint64_t* key, bool* granted) {
+    if (!rec || link::is_authority()) return false;
+    for (const Ask& a : st().asks) {
+        if (a.step != Step::Running || a.rec != rec) continue;
+        if (key) *key = a.key;
+        if (granted) *granted = a.claimed;
+        return true;
+    }
+    return false;
+}
+
+std::string record_name(uint64_t key) { return detail::name(key); }
+
 }  // namespace nxrt::games::pkp::coop::claims
