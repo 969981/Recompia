@@ -582,7 +582,7 @@ The play-mode settings file `controls.ini` (key `[play] controls`) holds the key
 | `display` | `width` | pc | `1280` | `320` to `16384` |  | Windowed client width, remembered. |
 | `display` | `height` | pc | `720` | `320` to `16384` |  | Windowed client height, remembered. |
 | `display` | `keep_aspect` | pc | `1` | `1` `0` |  | Letterbox instead of stretching. |
-| `display` | `vram_cap` | pc | `1` | `1` `0` |  | On a GPU with 4 GB of video memory or less, a render size that is not set is kept to 2560x1440. |
+| `display` | `vram_cap` | pc | `1` | `1` `0` |  | On a GPU with 4 GB of video memory or less, a render size that is not set is kept to 2560x1440, and the Desktop PC preset's shadows run at High. |
 | `display` | `render_scale` | pc | `auto` | `auto`, `25` to `400` |  | Internal resolution in percent of the window (100 = the window's size, more is sharper and slower); auto = the console's own resolution, upscaled to the window; ignored with a fixed size. Next start. |
 | `display` | `render_width` | pc | `0` | `0`, `320` to `16384` |  | Fixed internal width (with render_height); 0 = the console's resolution (or render_scale). Next start. |
 | `display` | `render_height` | pc | `0` | `0`, `320` to `16384` |  | Fixed internal height (with render_width); 0 = the console's resolution (or render_scale). Next start. |
