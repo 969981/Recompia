@@ -15,7 +15,10 @@
 //
 // Verdict of a period, from the means over its free frames (F = interval), in this order: GPU busy, render-thread CPU, game-thread time,
 // the first that reaches kBoundShare of F; without GPU times, render-thread GPU waits of kGpuWaitShare of F also say GPU-bound; anything
-// else is "capped" (the display paces: vsync, a full present queue).
+// else is "capped" (the display paces: vsync, a full present queue). Game-thread time does not count when the free frames run at the cap
+// (their median within kAtCapShare of the capped frames' mean interval): those are frames that just missed a pacer wait, and the rest of
+// their interval is the cap's period, not game work (a 24 fps cap on a Snapdragon 8 Gen 3 phone read "game thread 37.5 ms -> CPU-bound"
+// at 24.7 fps with the GPU 18% busy).
 #include "perf_report.h"
 #include "perf_system.h"
 
@@ -41,6 +44,7 @@ constexpr double kLongMs = 250.0;           // longer frames are hitches, not a 
 constexpr size_t kRing = 256;               // frames whose class GPU times can still look up (GPU times come ~3 frames late)
 constexpr double kBoundShare = 0.80;
 constexpr double kGpuWaitShare = 0.20;
+constexpr double kAtCapShare = 1.05;        // a frame that misses its slot on a refresh grid comes a whole refresh later (+20% at 24 fps on 120 Hz)
 constexpr double kLoadShare = 0.70;         // the kernel's GPU busy share (perf_gpu_load, no GPU timing): a sampled utilisation, not a per-frame time
 constexpr double kSampleStreakS = 30.0;     // GPU-bound under kSampleFps this long before a pass sample
 constexpr double kSampleFps = 55.0;
@@ -58,6 +62,7 @@ struct CountersT {
     T frames[kClasses] = {};
     T free_ticks = 0, free_replay = 0, free_gpuwait = 0, free_acquire = 0, free_gamewait = 0;
     T gpu_free_ns = 0;                      // GPU busy time of free frames (render thread writes, at slot reuse)
+    T capped_ticks = 0, capped_short = 0;   // intervals of capped frames up to kLongMs and their count: the cap's period
 };
 
 struct Report {
@@ -105,6 +110,8 @@ CountersT<uint64_t> read(const CountersT<std::atomic<uint64_t>>& a) {
     s.free_acquire = a.free_acquire.load(std::memory_order_relaxed);
     s.free_gamewait = a.free_gamewait.load(std::memory_order_relaxed);
     s.gpu_free_ns = a.gpu_free_ns.load(std::memory_order_relaxed);
+    s.capped_ticks = a.capped_ticks.load(std::memory_order_relaxed);
+    s.capped_short = a.capped_short.load(std::memory_order_relaxed);
     return s;
 }
 
@@ -117,6 +124,8 @@ CountersT<uint64_t> minus(const CountersT<uint64_t>& a, const CountersT<uint64_t
     d.free_acquire = a.free_acquire - b.free_acquire;
     d.free_gamewait = a.free_gamewait - b.free_gamewait;
     d.gpu_free_ns = a.gpu_free_ns - b.gpu_free_ns;
+    d.capped_ticks = a.capped_ticks - b.capped_ticks;
+    d.capped_short = a.capped_short - b.capped_short;
     return d;
 }
 
@@ -156,11 +165,13 @@ Means means_of(const CountersT<uint64_t>& d, const uint32_t* hist, bool gpu, dou
     m.acquire_ms = ms_of(d.free_acquire) / n;
     m.game_ms = std::max(0.0, m.frame_ms - ms_of(d.free_gamewait) / n);
     if (gpu) m.gpu_ms = static_cast<double>(d.gpu_free_ns) / 1e6 / n;
+    const bool at_cap = d.capped_short && m.median_ms <= kAtCapShare * ms_of(d.capped_ticks) / static_cast<double>(d.capped_short);
     // measured shares first: GPU busy and the render thread's CPU are timed directly; the game thread's time is what is left of the frame
-    // after its timed waits, so any wait nothing times (a low-latency sleep) reads as game time and must not outrank a measured share
+    // after its timed waits, so any wait nothing times (a low-latency sleep) reads as game time and must not outrank a measured share;
+    // at the cap it is the cap's period (see the top)
     if (gpu && m.gpu_ms >= kBoundShare * m.frame_ms) m.verdict = kGpu;
     else if (m.render_ms >= kBoundShare * m.frame_ms) m.verdict = kRender;
-    else if (m.game_ms >= kBoundShare * m.frame_ms) m.verdict = kGame;
+    else if (!at_cap && m.game_ms >= kBoundShare * m.frame_ms) m.verdict = kGame;
     else if (!gpu && load >= kLoadShare) m.verdict = kGpu;
     else if (!gpu && m.gpuwait_ms >= kGpuWaitShare * m.frame_ms) m.verdict = kGpu;
     else m.verdict = kPaced;
@@ -309,6 +320,9 @@ void perf_frame(uint64_t t) {
             r.c.free_gpuwait.fetch_add(ph[1] - r.prev_ph[1], std::memory_order_relaxed);
             r.c.free_acquire.fetch_add(ph[2] - r.prev_ph[2], std::memory_order_relaxed);
             r.c.free_gamewait.fetch_add(std::min(dt, ph[3] - r.prev_ph[3]), std::memory_order_relaxed);
+        } else if (cls == kCapped && ms <= kLongMs) {
+            r.c.capped_ticks.fetch_add(dt, std::memory_order_relaxed);
+            r.c.capped_short.fetch_add(1, std::memory_order_relaxed);
         }
     }
     r.ring[n % kRing].store(n << 2 | cls, std::memory_order_relaxed);
