@@ -102,10 +102,8 @@ int update_hook(::Ctx*, uint64_t, void*) {
         st.thread_mismatch.store(true);
         NXLOG_W(kTag, "the frame-boundary hook runs on another thread than the one that started play mode: SDL events are not pumped");
     }
-    if (st.window && on_pump_thread) {
-        platform::pump_events();
-        split_keep(now);
-    }
+    if (on_pump_thread && platform::initialised()) platform::pump_events();   // also headless test runs (play_startup.cpp start)
+    if (st.window && on_pump_thread) split_keep(now);
     // back from the background (a new native surface): Smooth display may have changed the panel's allowed modes, and with them the mode
     // the cap runs at and the rate it votes
     if (st.window && platform::surface_generation() != st.cap_surface_gen) {

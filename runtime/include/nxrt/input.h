@@ -24,6 +24,7 @@ enum class EventType : uint8_t {
     WindowMinimized, WindowRestored,
     WindowFullscreenChanged,      // window: size in pixels; flags bit0 = now fullscreen
     FingerDown, FingerUp, FingerMotion,   // finger: id (SDL finger id, unique while it is down), x, y in window pixels
+    FingerCancel,                 // finger: the system took the touch back (SDL_EVENT_FINGER_CANCELED): released, never a lift
 };
 
 // kFlagTouch (mouse motion and buttons): SDL made this mouse event from a finger on a touch screen (its mouse id is SDL_TOUCH_MOUSEID).

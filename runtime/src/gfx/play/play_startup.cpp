@@ -237,6 +237,10 @@ bool start(const StartOptions& opt) {
     apply_frame_cap(st.settings);                      // the display's refresh rate is known now (vsync cap)
     kernel::sched_set_process_priority(st.window);     // a person is playing: keep the frame out of the background load
     st.pump_thread = std::this_thread::get_id();
+    // Headless runs with the scripted fingers (test tooling): SDL's events and pads with no window, so a virtual pad (play_vpad.h)
+    // connects as in a window (update_hook pumps an initialised platform)
+    if (!st.window && tt::fingers_on()) platform::init();
+    st.touch_known = platform::direct_touch_present() || tt::fingers_on();   // the scripted fingers stand for a touch screen
     st.engine = std::make_unique<Engine>(st.settings);
     st.engine->set_context(Ctx::Menu, now_ns());
     st.source_owner = std::make_unique<PlaySource>(st.engine.get());

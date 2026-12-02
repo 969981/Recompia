@@ -110,8 +110,14 @@ struct G {
     std::atomic<uint64_t> last_pi_frame{0};       // value of `frames` at the last ProcessInput (the game is playing while it keeps being called)
     bool overlay_was_visible = false;
     float mouse_x = 0, mouse_y = 0;
-    struct FingerRaw { uint64_t id; float x, y; uint64_t down_ns; bool down; };   // window pixels
+    // window pixels (x0, y0: where it landed); up_ns 0 until it lifts
+    struct FingerRaw { uint64_t id; float x, y, x0, y0; uint64_t down_ns, up_ns; bool down; bool canceled = false; };
     std::vector<FingerRaw> fingers;      // the fingers on the touch screen, and those lifted since the game last asked (GameHost::fingers)
+    bool fingers_wanted = false;         // the game asked for fingers once (GameHost::fingers): only then are they collected
+    bool fingers_dropped = false;        // a finger was dropped while the overlay owned input (logged once per episode)
+    uint32_t device_epoch = 0;           // GameHost::input_devices: moves at every pad added / removed and when touch_known turns true
+    bool touch_known = false;            // a touch screen is known (listed at start, the test fingers, or a finger landed); latched
+    bool deck_hint_logged = false;       // the Steam Deck mouse-for-touch hint was logged (play_events.cpp, once per run)
     bool mouse1 = false;
     uint32_t jc2_buttons = 0;            // host mouse buttons as nn::hid::MouseButton bits, for the Joy-Con 2 mouse (hid jc2_mouse.h)
     float jc2_wheel_x = 0, jc2_wheel_y = 0;   // wheel notches since the last feed
