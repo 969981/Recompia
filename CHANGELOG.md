@@ -21,6 +21,7 @@
 - In co-op, a visitor can pick up crops that Cut drops on the ground, and every other fallen fruit or item the visitor walks over now goes through one pickup the host decides
 - In co-op, one-time shop items (story kits, recipes) a teammate bought no longer get lost: older purchase logs are read again, a kit the game will not place next to its buyer is placed next to the host, and a kit or recipe that was bought but never arrived is put back on sale
 - On phones, the performance report in the log now shows the resolution, upscaler and shadow scale really in use, not the desktop render scale and scene scale settings
+- The performance report in the log no longer calls a frame rate held at the frame cap CPU-bound
 
 ## 0.22.0 (build Z: Zebra)
 
