@@ -28,6 +28,7 @@ constexpr const char* kWindowModeWords[] = {"windowed", "borderless", "exclusive
 constexpr const char* kRenderModeWords[] = {"console", "window"};
 constexpr const char* kAstcWords[] = {"fast", "high", "uncompressed"};
 constexpr const char* kUniformSnapshotWords[] = {"auto", "on", "off"};
+constexpr const char* kPoolResidencyWords[] = {"auto", "on", "off"};
 constexpr const char* kShadowHalfWords[] = {"auto", "on", "off"};
 constexpr const char* kFpsSnapWords[] = {"auto", "true", "false"};
 constexpr const char* kPicturePresetWords[] = {"neutral", "vivid"};
@@ -325,6 +326,8 @@ const SettingDef kTable[] = {
      .doc = "Build the pipelines recorded by earlier runs ahead of the draws. Next start."},
     {ROW("display", "uniform_snapshot", Choice), TEXT(display.uniform_snapshot), .words = kUniformSnapshotWords, .nxrt_key = "nvn.uniform_snapshot",
      .doc = "Shader constants read from video memory: auto (discrete GPUs with under 7 GiB of video memory or without resizable BAR), on or off. Next start."},
+    {ROW("display", "pool_residency", Choice), TEXT(display.pool_residency), .words = kPoolResidencyWords, .nxrt_key = "nvn.pool_residency",
+     .doc = "Game data read only from video memory, for graphics cards without resizable BAR: auto (as before), on or off. Next start."},
     {ROW("display", "shadow_half", Choice), TEXT(display.shadow_half), .words = kShadowHalfWords, .nxrt_key = "gfx.shadow_half",
      .doc = "Far shadows every other frame: the far shadow cascade is redrawn every other frame while it and the camera stand still "
             "(a far shadow can be a frame late); auto (phones), on or off. Next start."},

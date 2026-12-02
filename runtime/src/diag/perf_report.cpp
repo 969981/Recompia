@@ -68,6 +68,7 @@ struct Report {
     std::atomic<bool> gpu_timing{false};
     std::atomic<bool> sample_wanted{false};
     std::atomic<std::string (*)()> settings_fn{nullptr};
+    std::atomic<void (*)(const perf::Period&)> period_fn{nullptr};    // set_period_listener
     std::atomic<bool> system_logged{false}, ended{false};
     perf::GpuFacts gpu;                               // set once by set_gpu (before system_logged); read by the monitor
     std::atomic<bool> has_gpu{false};
@@ -197,6 +198,7 @@ void set_gpu(const GpuFacts& gpu) {
 }
 
 void set_settings_source(std::string (*fn)()) { rep().settings_fn.store(fn, std::memory_order_release); }
+void set_period_listener(void (*fn)(const Period&)) { rep().period_fn.store(fn, std::memory_order_release); }
 void set_gpu_timing(bool on) { rep().gpu_timing.store(on && enabled(), std::memory_order_relaxed); }
 uint64_t frame_index() { return rep().frame_n.load(std::memory_order_relaxed); }
 
@@ -352,6 +354,18 @@ void perf_tick(double period_s) {
     } else {
         NXLOG_I(kTag, "%.1f s: no free frames (%llu capped, %llu unfocused, %llu over %.0f ms)", period_s, static_cast<unsigned long long>(d.frames[kCapped]),
                 static_cast<unsigned long long>(d.frames[kUnfocused]), static_cast<unsigned long long>(d.frames[kLong]), kLongMs);
+    }
+    if (auto fn = r.period_fn.load(std::memory_order_acquire)) {
+        perf::Period p;
+        p.seconds = period_s;
+        p.free = m.free;
+        p.capped = d.frames[kCapped];
+        p.unfocused = d.frames[kUnfocused];
+        p.fps = m.fps;
+        p.median_ms = m.median_ms;
+        p.gpu_ms = m.gpu_ms;
+        p.gpu_bound = m.free && m.verdict == kGpu;
+        fn(p);
     }
     // a GPU at rest may lower its PCIe link: read it again once the first free frames kept it busy
     if (m.free && !r.link_logged && r.has_gpu.load(std::memory_order_acquire) && r.gpu.discrete) {
