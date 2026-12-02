@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.2 (build Z: Zebra Hotfix a2)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Everyone in a co-op group should update: an older build cannot join a newer one.
 
