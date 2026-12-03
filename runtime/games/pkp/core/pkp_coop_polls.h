@@ -11,6 +11,8 @@
 // It also keeps the one bend of these polls co-op needs: on the host, a participant with no player character here (it left, or its
 // character is gone) is taken out of an open poll of any kind (its mark cleared): the host's tally 0x5824a0 waits on 0x582900, which
 // needs a character for each participant, so a leaver held the poll open for good and every later poll was refused as "a poll is open".
+// And on every process: at a poll's end, a vote prompt (event 4220) still queued and never started (its ready test waited for a free
+// screen past the vote) is taken out of the event queue, so it no longer holds the player (#1149); one that waits is logged.
 #pragma once
 #include <cstdint>
 
