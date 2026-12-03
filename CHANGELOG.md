@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.5 (build Z: Zebra Hotfix a5)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed.
 
