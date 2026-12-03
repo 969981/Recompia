@@ -11,6 +11,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_link_trips.h"
 
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
@@ -22,6 +23,7 @@ namespace {
 constexpr const char* kTag = "pkp";
 constexpr uint8_t kMaxMembers = layout::kMemberCount;
 constexpr uint8_t kKindArea = 1;                 // the area poll: the group's own vote (pkp_coop_vote.h), not logged here
+constexpr uint8_t kKindDreamTrip = 2;            // Drifloon's Dream Island trip (coop/DREAM-RE.md: StartPoll kind 2, cbs 0x58 / 0x59 / 0x5b)
 
 // The poll (game state GM + kPoll): +0 kind, +1 state (1 ask, 2 vote, 3 result, 4 end), +2 requester, +3 target, +4 u8[4] participants.
 constexpr uint64_t kPoll = 0x4d25b4;
@@ -363,6 +365,17 @@ void drop_stale_prompts(uint8_t kind) {
 constexpr double kPromptLate = 2.0;
 
 }  // namespace
+
+int on_poll_start(::Ctx* c) {
+    const uint8_t kind = static_cast<uint8_t>(c->x[1]);
+    if (kind != kKindDreamTrip || !in_session() || !link_trip_refused_here()) return 0;
+    const uint64_t gm = game_state();
+    NXLOG_I(kTag, "Co-op polls: the Dream Island poll (kind %u) on stage %u is not opened: no trip from a story area in a session, so "
+                  "nobody votes or fades out for it; the talker's script takes the game's own path of a poll that did not open",
+            kind, gm ? guest::rd<uint8_t>(gm + layout::kStateStage) : 0);
+    c->x[0] = 0;
+    return 1;
+}
 
 void on_poll_end(::Ctx* c) {
     const uint8_t kind = static_cast<uint8_t>(c->x[2]);
