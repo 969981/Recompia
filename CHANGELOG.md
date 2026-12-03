@@ -5,6 +5,7 @@
 **Update:** press **Update** in the launcher. No **Set up again** needed.
 
 ### Changed
+- The Save Editor edits a co-op save on the PC that hosts its next session: the world, and every player's bag on the Items tab (pick the player). The other players get the changes when they join. A copy of the save as it was is kept in the co-op save's edit-backups folder
 - The launcher's controller hints show the buttons of the controller in use: cross and circle, L1 and R1 on a PlayStation controller; B and A, L and R on a Nintendo one. They were always Xbox letters
 
 ### Fixed
