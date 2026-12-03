@@ -7,6 +7,9 @@
 ### Changed
 - The launcher's controller hints show the buttons of the controller in use: cross and circle, L1 and R1 on a PlayStation controller; B and A, L and R on a Nintendo one. They were always Xbox letters
 
+### Fixed
+- On the Linux build started from Steam, the controller's gyro works with Steam Input on: Steam hides the real controller and its stand-in has no motion sensor, so the gyro read nothing. Steam's overlay and Quick Access menu also no longer press buttons in the game while they are open
+
 ## 0.22.5 (build Z: Zebra Hotfix a5)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed.
