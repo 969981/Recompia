@@ -6,6 +6,7 @@
 
 ### Fixed
 - In co-op, a player with Cloud Islands switched on can join a host again: their game's local play connections went to Cloud Islands instead of co-op, so the join timed out after 15 seconds
+- The PC menu in the creature center no longer freezes for a moment each time you move between its tiles or open the Shop: a memory check behind the diagnostic log cost about 15 microseconds a call and ran thousands of times per shop list
 
 ## 0.22.4 (build Z: Zebra Hotfix a4)
 
