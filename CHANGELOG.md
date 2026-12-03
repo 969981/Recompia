@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Update:** press **Update** in the launcher. No **Set up again** needed.
+
+### Changed
+- The launcher's controller hints show the buttons of the controller in use: cross and circle, L1 and R1 on a PlayStation controller; B and A, L and R on a Nintendo one. They were always Xbox letters
+
 ## 0.22.5 (build Z: Zebra Hotfix a5)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed.
