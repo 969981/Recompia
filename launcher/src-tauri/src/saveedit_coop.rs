@@ -66,10 +66,10 @@ struct Save {
     profile: Profile,
 }
 
-fn open(game_dir: &Path, id: &str) -> Result<Save, String> {
-    let root = coop::root_of(game_dir);
-    let profile = coop::get(&root, id)?;
-    let choice = coop_save::host_of(&root, &profile);
+/// `root`: the co-op saves' folder (coop::root_of).
+fn open(root: &Path, id: &str) -> Result<Save, String> {
+    let profile = coop::get(root, id)?;
+    let choice = coop_save::host_of(root, &profile);
     if choice.role != Role::Host {
         let host = profile.member(&choice.host).map_or(choice.host.as_str(), |m| m.name.as_str());
         return Err(format!(
@@ -77,7 +77,7 @@ fn open(game_dir: &Path, id: &str) -> Result<Save, String> {
             host, profile.name
         ));
     }
-    let dir = coop_save::folder_of(&root, &profile.id);
+    let dir = coop_save::folder_of(root, &profile.id);
     let key = target_key(&dir, &profile.account_uid);
     if !is_save_folder(&dir.join("account").join(&key)) {
         return Err("This co-op save has no world yet. Play a session of it first, then try again.".into());
@@ -119,7 +119,11 @@ fn bags(s: &Save) -> Vec<(Bag, Vec<u8>)> {
 }
 
 pub fn read(game_dir: &Path, id: &str) -> Result<Opened, String> {
-    let s = open(game_dir, id)?;
+    read_at(&coop::root_of(game_dir), id)
+}
+
+fn read_at(root: &Path, id: &str) -> Result<Opened, String> {
+    let s = open(root, id)?;
     let mut files = saveedit::read_parts(&s.dir.join("account").join(&s.key))?;
     let mut out = Vec::new();
     for (bag, bytes) in bags(&s) {
@@ -148,7 +152,11 @@ fn edited_bag(now: &[u8], edited: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn write(game_dir: &Path, id: &str, files: &[SaveFile]) -> Result<Written, String> {
-    let s = open(game_dir, id)?;
+    write_at(&coop::root_of(game_dir), id, files)
+}
+
+fn write_at(root: &Path, id: &str, files: &[SaveFile]) -> Result<Written, String> {
+    let s = open(root, id)?;
     let known: Vec<String> = s.profile.members.iter().map(|m| bag_path(&m.id)).collect();
     let decoded = saveedit::decode(files, |p| known.iter().any(|k| k == p))?;
     let live = s.dir.join("account").join(&s.key);
@@ -219,6 +227,96 @@ mod tests {
             b[at + 4] = count;
         }
         b
+    }
+
+    fn tmp() -> PathBuf {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!("pkp-saveedit-coop-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn put(path: &Path, bytes: &[u8]) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    /// A co-op save with a world and both players' bag records, hosted by this PC (a split screen save: player 1 hosts).
+    fn hosted() -> (PathBuf, Profile, PathBuf, PathBuf) {
+        let root = tmp();
+        let p = coop::create_split(&root, "Island", &["Alpha".to_string(), "Beta".to_string()]).unwrap();
+        let dir = coop_save::folder_of(&root, &p.id);
+        let acc = dir.join("account").join(target_key(&dir, &p.account_uid));
+        put(&acc.join("G00/CMNDAT.BIN"), b"common");
+        put(&acc.join("G00/STGDAT01.BIN"), b"world one");
+        put(&acc.join("S00/SYDAT.BIN"), b"system");
+        put(&dir.join(bag_path(&p.members[0].id)), &record(5, &[(0, 0x12, 3)]));
+        put(&dir.join(bag_path(&p.members[1].id)), &record(9, &[(1, 0x34, 7)]));
+        (root, p, dir, acc)
+    }
+
+    fn set(files: &mut [SaveFile], path: &str, bytes: &[u8]) {
+        files.iter_mut().find(|f| f.path == path).unwrap().data = saveedit::file(String::new(), bytes).data;
+    }
+
+    #[test]
+    fn the_host_reads_the_world_and_every_bag() {
+        let (root, p, _, _) = hosted();
+        let o = read_at(&root, &p.id).unwrap();
+        let mut paths: Vec<_> = o.files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort();
+        let (a, b) = (bag_path(&p.members[0].id), bag_path(&p.members[1].id));
+        let mut want = vec!["G00/CMNDAT.BIN", "G00/STGDAT01.BIN", "S00/SYDAT.BIN", a.as_str(), b.as_str()];
+        want.sort();
+        assert_eq!(paths, want);
+        assert_eq!(o.bags, vec![Bag { path: a, name: "Alpha (host)".into() }, Bag { path: b, name: "Beta".into() }]);
+    }
+
+    #[test]
+    fn a_write_changes_only_what_was_edited_and_keeps_the_save_as_it_was() {
+        let (root, p, dir, acc) = hosted();
+        let o = read_at(&root, &p.id).unwrap();
+        let mut files = o.files.clone();
+        assert_eq!(write_at(&root, &p.id, &files).unwrap().files, 0, "nothing edited: nothing written");
+        assert!(!dir.join(BACKUPS).exists(), "and no copy made");
+
+        let beta = bag_path(&p.members[1].id);
+        set(&mut files, "G00/STGDAT01.BIN", b"world edited");
+        set(&mut files, &beta, &record(9, &[(1, 0x34, 99)]));
+        assert_eq!(write_at(&root, &p.id, &files).unwrap().files, 2);
+        assert_eq!(fs::read(acc.join("G00/STGDAT01.BIN")).unwrap(), b"world edited");
+        assert_eq!(fs::read(acc.join("G00/CMNDAT.BIN")).unwrap(), b"common");
+        assert_eq!(fs::read(dir.join(&beta)).unwrap(), record(1 << 32, &[(1, 0x34, 99)]), "the edit outbids the member's copy");
+        assert_eq!(fs::read(dir.join(bag_path(&p.members[0].id))).unwrap(), record(5, &[(0, 0x12, 3)]), "an unedited bag keeps its record");
+
+        let copies: Vec<_> = fs::read_dir(dir.join(BACKUPS)).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(copies.len(), 1);
+        let key = acc.file_name().unwrap();
+        assert_eq!(fs::read(copies[0].join("account").join(key).join("G00/STGDAT01.BIN")).unwrap(), b"world one");
+        assert_eq!(fs::read(copies[0].join(&beta)).unwrap(), record(9, &[(1, 0x34, 7)]));
+
+        // a path outside the save and its members' bags is refused before anything is touched
+        let mut bad = o.files.clone();
+        bad.push(saveedit::file("bags/0000000000000000000000000000000f.bin".into(), &record(1, &[])));
+        assert!(write_at(&root, &p.id, &bad).is_err());
+    }
+
+    #[test]
+    fn only_the_next_host_edits() {
+        let root = tmp();
+        let p = coop::create(&root, "Island", "Alpha", "192.0.2.10").unwrap();
+        let p = coop::add_member(&root, &p.id, "Beta").unwrap();
+        let dir = coop_save::folder_of(&root, &p.id);
+        put(&dir.join("account").join(target_key(&dir, &p.account_uid)).join("G00/CMNDAT.BIN"), b"common");
+        fs::create_dir_all(dir.join("account").join(target_key(&dir, &p.account_uid)).join("S00")).unwrap();
+        assert!(read_at(&root, &p.id).is_ok(), "the creator hosts while nothing is known");
+        // Beta's copy is newer: Beta hosts the next session, so this PC may not edit
+        let peers = format!(r#"{{"peers":{{"{}":{{"seq":9,"saved_at":9}}}}}}"#, p.members[1].id);
+        fs::write(dir.join(coop_save::PEERS), peers).unwrap();
+        let e = read_at(&root, &p.id).unwrap_err();
+        assert!(e.contains("Beta hosts the next session of Island"), "{e}");
+        assert!(write_at(&root, &p.id, &[]).is_err());
     }
 
     #[test]
