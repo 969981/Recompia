@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Update:** press **Update** in the launcher. No **Set up again** needed.
+
+### Fixed
+- On the Linux build started from Steam, the controller's gyro works with Steam Input on: Steam hides the real controller and its stand-in has no motion sensor, so the gyro read nothing. Steam's overlay and Quick Access menu also no longer press buttons in the game while they are open
+
 ## 0.22.5 (build Z: Zebra Hotfix a5)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed.
