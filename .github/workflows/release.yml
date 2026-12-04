@@ -384,6 +384,8 @@ jobs:
 
       - name: Launcher
         working-directory: launcher
+        env:
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if ($env:REL_TAG) {   # the launcher window shows its own version
             $c = 'src-tauri/tauri.conf.json'; (Get-Content -Raw $c) -replace '"version": "[^"]*"', "`"version`": `"$env:VERSION`"" | Set-Content -NoNewline $c
@@ -640,6 +642,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1     # linuxdeploy is an AppImage itself; no FUSE on the runner
           NO_STRIP: true
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window shows its own version
             sed -i -E "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
@@ -962,6 +965,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then
             sed -i -E "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
@@ -1278,6 +1282,8 @@ jobs:
 
       - name: Launcher
         working-directory: launcher
+        env:
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window and the bundle show the release's version
             sed -i '' -E "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
