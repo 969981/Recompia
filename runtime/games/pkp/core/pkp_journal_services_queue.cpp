@@ -27,7 +27,7 @@ constexpr uint16_t kStrictAnswers = 0x23;                                       
 // +0x8 u32 flags, +0xe u16 actor id, +0x18 / +0x1a u16 from comp +0x1a4 / +0x1a8 (not the gift; their meaning is not read), and the
 // gift a talk's give callback 0x49101c writes on a visitor (its visitor arm 0x491204..0x49149c): u16 item at +0x1c (comp +0x1e6), u8
 // count at +0x49 (comp +0x1e8), flag bits 14..16 from comp +0x248 bits 16..18 (the give's runner +0x1530 / +0x1534 / +0x1538 set).
-// The host's apply 0x2197a0 runs the gift (the eat step 0x333be0, then 0x46e308) for an item 1..0x11f6 unless flag bit 15 is set
+// The host's apply 0x2197a0 runs the gift (the eat step 0x333be0, then 0x46e308) for an item 1..0x11f7 unless flag bit 15 is set
 // (0x21c3e8..0x21c400).
 constexpr uint64_t kEntrySize = 0x50, kEntryFlags = 8, kEntryActor = 0xe, kEntryW18 = 0x18, kEntryW1a = 0x1a;
 constexpr uint64_t kEntryGift = 0x1c, kEntryGiftCount = 0x49;

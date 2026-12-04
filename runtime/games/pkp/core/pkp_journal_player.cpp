@@ -34,25 +34,36 @@ namespace {
 constexpr double kPollEvery = 1.0;
 constexpr size_t kMaxDiffs = 16;   // entries listed per field in one line; the rest are counted
 constexpr size_t kBlock = layout::kSkillSize * layout::kSkillCount;
+// A record whose lines come faster than this (a layout guess that reads a busy field) is cut: at most kWindowLines lines per
+// kWindow seconds each, the rest counted and named in its next line.
+constexpr double kWindow = 60.0;
+constexpr uint32_t kWindowLines = 20;
 
 struct Field {
     const char* name;
     uint64_t at;
     uint32_t count;
-    uint8_t width;   // bytes per entry: 1 or 2
+    uint8_t width;   // bytes per entry: 1, 2 or 4
 };
-constexpr uint32_t kCounters = layout::kSkillMoves * 2;
+constexpr uint32_t kMoves = layout::kSkillMoves;
 constexpr Field kFields[] = {
-    {"enhanced", layout::kSkillOn, layout::kSkillMoves, 1},
-    {"super", layout::kSkillSuper, layout::kSkillMoves, 1},
-    {"uses", layout::kSkillUses, kCounters, 2},
-    {"uses max", layout::kSkillUsesMax, kCounters, 1},
-    {"other-world enhanced", layout::kSkillOnOther, layout::kSkillMoves, 1},
-    {"other-world super", layout::kSkillSuperOther, layout::kSkillMoves, 1},
-    {"other-world uses", layout::kSkillUsesOther, kCounters, 2},
-    {"other-world uses max", layout::kSkillUsesMaxOther, kCounters, 1},
+    {"enhanced", layout::kSkillOn, kMoves, 1},
+    {"super", layout::kSkillSuper, kMoves, 1},
+    {"uses", layout::kSkillUses, kMoves, 4},
+    {"uses max", layout::kSkillUsesMax, kMoves, 2},
+    {"other-world enhanced", layout::kSkillOnOther, kMoves, 1},
+    {"other-world super", layout::kSkillSuperOther, kMoves, 1},
+    {"other-world uses", layout::kSkillUsesOther, kMoves, 4},
+    {"other-world uses max", layout::kSkillUsesMaxOther, kMoves, 2},
 };
 static_assert(layout::kSkillSuperOther + layout::kSkillMoves == layout::kSkillSize, "the last field ends the record");
+static_assert(layout::kSkillUsesOther - layout::kSkillUses == kMoves * 4 && layout::kSkillUsesMaxOther - layout::kSkillUsesMax == kMoves * 2,
+              "one counter per move");
+
+struct Window {
+    double since = 0;
+    uint32_t lines = 0, left_out = 0;
+};
 
 struct State {
     bool have = false;        // snap holds the block of root
@@ -61,8 +72,10 @@ struct State {
     uint8_t snap[kBlock] = {};
     uint32_t pp_moves = 0;    // PP-only changes since the last line
     double next = 0;
-    uint32_t save_step = 0;   // the autosave's step at the last frame, and the highest it reached in the save that runs
-    uint32_t save_top = 0;
+    Window windows[layout::kSkillCount];
+    uint32_t save_step = 0;   // the autosave's step at the last frame
+    uint32_t save_top = 0;    // the highest step of the save that runs
+    bool save_wrote = false;  // it reached a write step (2..4)
     double save_since = 0;
 };
 State& st() {
@@ -85,8 +98,13 @@ std::string where() {
 uint32_t entry(const uint8_t* rec, const Field& f, uint32_t i) {
     const uint8_t* p = rec + f.at + i * f.width;
     if (f.width == 1) return *p;
-    uint16_t v;
-    std::memcpy(&v, p, 2);
+    if (f.width == 2) {
+        uint16_t v;
+        std::memcpy(&v, p, 2);
+        return v;
+    }
+    uint32_t v;
+    std::memcpy(&v, p, 4);
     return v;
 }
 
@@ -172,12 +190,25 @@ void poll_skills(State& s, bool in_game) {
             ++s.pp_moves;
             continue;
         }
+        Window& w = s.windows[k];
+        const double now = qpc::seconds();
+        if (now - w.since >= kWindow) {
+            w.since = now;
+            w.lines = 0;
+        }
+        if (w.lines >= kWindowLines) {
+            ++w.left_out;
+            continue;
+        }
+        ++w.lines;
         Rec(Area::Player, "move power-ups")
             .in("record %u, %s", k, where().c_str())
             .out("%s; pp %u->%u, other-world pp %u->%u", d.c_str(), pp(was, layout::kSkillPP), pp(rec, layout::kSkillPP),
                  pp(was, layout::kSkillPPOther), pp(rec, layout::kSkillPPOther))
-            .note("%u PP-only change(s) left out since the last line", s.pp_moves);
+            .note("%u PP-only change(s) and %u line(s) of this record over its rate left out since the last line", s.pp_moves,
+                  w.left_out);
         s.pp_moves = 0;
+        w.left_out = 0;
     }
     std::memcpy(s.snap, cur, kBlock);
 }
@@ -190,15 +221,19 @@ void poll_saves(State& s) {
     const double now = qpc::seconds();
     if (s.save_step == 0) {   // a save starts
         s.save_top = step;
+        s.save_wrote = false;
         s.save_since = now;
     } else if (step > s.save_top) {
         s.save_top = step;
     }
+    s.save_wrote |= step >= 2 && step <= 4;   // a stopped save goes from 1 straight to 5
     s.save_step = step;
     if (step != 0) return;
     Rec(Area::Player, "game save")
         .in("autosave ran %.1f s, highest step %u; %s", now - s.save_since, s.save_top, where().c_str())
-        .out("%s", s.save_top >= 2 ? "the player's file was written (step 2 or past)" : "stopped before writing (nothing to save, or refused)");
+        .out("%s", s.save_wrote ? "reached the write steps (the job's result is not read here; the fs \"save commit\" line follows a "
+                                  "written save)"
+                                : "stopped before writing (nothing to save, or refused)");
 }
 
 void poll(::Ctx*, bool in_game) {
