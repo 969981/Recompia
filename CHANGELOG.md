@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.23.0 (build A: Amarok)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed.
 
