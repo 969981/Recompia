@@ -5,7 +5,7 @@
 ### Changed
 - Releases carry one package per platform, named Recompia. Launchers older than 0.15.0 no longer find updates: download the new version by hand from the Releases page
 - The source code of the GPL and LGPL components moved to one Sources release page; each version's notes link to it
-- The launcher's version list no longer offers builds from before the rename to Recompia
+- The launcher's version list no longer offers builds older than 0.16.0
 
 ## 0.23.0 (build A: Amarok)
 

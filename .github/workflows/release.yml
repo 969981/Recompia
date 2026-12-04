@@ -1597,7 +1597,8 @@ jobs:
                 --notes "The source code of the GPL and LGPL components the Recompia packages ship. Each version's release notes name the archives that version was built from." \
               || gh release view sources -R "$GITHUB_REPOSITORY" >/dev/null
           fi
-          have() { gh release view sources -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qxF "$1"; }
+          # the names read whole first: grep -q on gh's pipe could end gh early and read as "absent" under pipefail
+          have() { local names; names=$(gh release view sources -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); grep -qxF -- "$1" <<< "$names"; }
           for f in "work/sources/$POKOHEX_SOURCE" "work/sources/$LIBUSB_SOURCE"; do
             n=$(basename "$f")
             if have "$n"; then
