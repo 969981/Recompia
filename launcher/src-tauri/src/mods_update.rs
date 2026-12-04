@@ -96,6 +96,18 @@ mod tests {
     }
 
     #[test]
+    fn a_hub_record_never_downgrades_a_newer_installed_copy() {
+        // the launcher carries Community Achievements 0.4.3; the old server still lists 0.4.2
+        let id = "community_achievements";
+        let old = entry(id, "0.4.2", r#""legacy": true,"#).replace("https://github.com/someone/community_achievements/releases/download/v0.4.2/", "https://downloads.pokopia-native.workers.dev/mods/community_achievements/0.4.2/");
+        let c = list(&[old]);
+        assert!(mods_catalog::download_ok(&c.mods[0]), "the legacy record itself is fine");
+        assert!(ids(&c, false, &[have(id, "0.4.3", true)]).is_empty(), "an older version is never put over a newer one");
+        let card = &mods_catalog::view(&c, false, &[(id.to_string(), "0.4.3".to_string())]).mods[0];
+        assert!(!card.newer && card.installed == "0.4.3", "nor offered as an update");
+    }
+
+    #[test]
     fn a_file_the_player_did_not_allow_is_never_updated() {
         let c = list(&[entry("a", "1.1.0", ""), entry("b", "1.1.0", "")]);
         assert_eq!(ids(&c, false, &[have("a", "1.0.0", false), have("b", "1.0.0", true)]), ["b"]);

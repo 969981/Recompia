@@ -28,7 +28,7 @@ Questions about privacy: legal.recompia@gmail.com
 | Link Play, internet | The public relay (the Recompia maintainers) | Only after you pick Internet on the Link Play page and host or visit | Pick Same network or Off on the Link Play page |
 | Public IP lookup | ipify, icanhazip | Only for an internet host with an own relay or address | Do not use that option |
 | Online presence | Nobody at present: paused, nothing is sent | Off by default; asked once | Home chip, Settings > Game, or the game's Online tab |
-| Mod list and mod downloads | GitHub (the community mod hub's repository) | When you open the Mods or Achievements page, or the launcher installs Community Achievements | Do not open those pages (see below for the one automatic install) |
+| Mod list and mod downloads | GitHub (the community mod hub's repository); the project's own mods from the old mod hub's server (a third party) | When you open the Mods or Achievements page, or the launcher installs Community Achievements | Do not open those pages (see below for the one automatic install) |
 | Mod ratings | GitHub (the community mod hub's repository) | Only when you press a thumb; the counts with the mod list | Do not press a thumb |
 | Community Achievements | The Community Achievements service (a third party) | On by default once the mod is installed | Unlock sharing on the Mods page, then switch it off |
 | DLSS download | NVIDIA's GitHub repository | Only when you press the download button (Windows) | Do not press it |
@@ -136,11 +136,14 @@ describes presence as it was and as it will be when it returns.
 - Who runs it: the community mod hub is the Modtopia repository on GitHub (`Dittobyte/modtopia`; its site is
   `dittobyte.github.io/modtopia`). Mods are listed there by their authors without review. The list is read from
   `raw.githubusercontent.com`. A mod downloads from its author's own GitHub release (`github.com`, which hands the file over from
-  GitHub's file host, `*.githubusercontent.com`). All of these are GitHub (Microsoft).
+  GitHub's file host, `*.githubusercontent.com`). All of these are GitHub (Microsoft). For now the project's own mods still download
+  from the old mod hub's server, `downloads.pokopia-native.workers.dev` (a third party on Cloudflare, not run by the Recompia
+  maintainers); the list marks which ones.
 - When: the launcher reads the mod list when you open the Mods or Achievements page, when the launcher has to install Community
   Achievements, and, only if you switched on automatic mod updates (off by default), once per launcher start. A mod is downloaded only
   when you install or update it.
-- What is sent: an ordinary HTTPS request with the launcher name and version. No identifier from you. GitHub sees your IP address.
+- What is sent: an ordinary HTTPS request with the launcher name and version. No identifier from you. GitHub, or the old server for
+  the mods it serves, sees your IP address.
 - Kept: the launcher keeps the last list and the pictures on your PC so the pages work offline.
 - Turn it off: do not open those pages. Automatic mod updates are off unless you switch them on in the launcher's settings.
 

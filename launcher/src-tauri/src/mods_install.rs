@@ -31,7 +31,7 @@ pub fn put_in_place(game_dir: &Path, entry: &Entry, trust: bool) -> Result<(), S
         format!("{} cannot be installed: the release changed since the mod list was made. Try again later.", entry.name)
     };
     eprintln!("mods: downloading {} {} from {}", entry.id, entry.version, dl.url);
-    download::fetch_worded(&download::agent(true), &pin, &dir, &AtomicBool::new(false), &mut |_| {}, &changed)?;
+    download::fetch_worded(&mods_catalog::download_agent(entry), &pin, &dir, &AtomicBool::new(false), &mut |_| {}, &changed)?;
     drop_older(game_dir, before, &dl.file)?;
     if trust {
         mods::trust_file(game_dir, &entry.id)?;
