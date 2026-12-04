@@ -68,6 +68,9 @@ pub struct Config {
     pub achievements_unlocked: bool,
     /// The player unlocked the mod's sharing setting (mods_lock.rs): it may be switched off. Locked unless the player unlocks it.
     pub achievements_sharing_unlocked: bool,
+    /// This PC's own mod ratings (ratings.rs), by the hub's ratings key: 1 up, -1 down; a vote taken back is removed. Kept only after
+    /// the hub took it, for the buttons; the machine's, like the id it was sent with (machine_id.rs).
+    pub mod_votes: std::collections::BTreeMap<String, i8>,
     /// The install folder whose first start under the launcher's new file name already ran (rename_migrate.rs); empty: none yet. A folder,
     /// not a yes/no, because every install on the machine shares this file.
     pub renamed_in: String,
@@ -282,6 +285,8 @@ pub fn save_config(app: AppHandle, mut config: Config) -> Result<(), String> {
     let stored = load_config(&app);
     // a page sends the copy it read when it opened: the chosen theme is set only by set_theme (themes_cmds.rs), so an older copy never undoes it
     config.theme = stored.theme;
+    // the same for the mod ratings, set only by mods_rate (ratings_cmds.rs)
+    config.mod_votes = stored.mod_votes;
     // an install RecompLauncher keeps has no Install folder of its own (paths.rs game_dir_of): the one the other installs use stays
     if crate::managed::by_recomplauncher() {
         config.game_dir = stored.game_dir;

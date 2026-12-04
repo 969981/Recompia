@@ -481,29 +481,31 @@ function markedMods(profile = null) {
   }
   return v;
 }
+// ?page=mods: the hub's list (mods_catalog.rs CardView): one to install, one update, one coming soon; ?ratings=off: a build without the token
+const mockCard = (o) => ({ key: '', id: '', repo: '', name: '', version: '', description: '', authors: [], license: '', gameplay: false, network: [], warnings: [], size: 0,
+  source: '', page: '', soon: false, available: true, installed: '', newer: false, ...o });
 const mockCatalog = {
-  offline: false, preview: false, game: '2.0.1', hub: 'https://pokopia-native.vercel.app/mods', submit: 'https://pokopia-native.vercel.app/mods/submit',
-  groups: [{ key: 'qol', label: 'Quality of life' }, { key: 'gameplay', label: 'Gameplay' }, { key: 'community', label: 'Community' }],
+  offline: false, game: '2.0.1', hub: 'https://dittobyte.github.io/modtopia/',
   mods: [
-    { id: 'auto_run', name: 'Auto-Run', version: '1.0.0', summary: 'Tap once to keep running.', description: 'Tap once to keep running: your character goes on forward (you still steer) until you tap again, pull the stick back or open a menu.\n\nWorks with the controller and the keyboard.',
-      settings: ['Controller button that starts and stops it (the game no longer sees that button)', 'Keyboard key that starts and stops it', 'Run (hold B) instead of walking', 'Say so on the screen'], tested: ['2.0.1', '1.0.5'], group: 'qol', source: 'https://github.com/example/auto-run', size: 77330,
-      authors: ['The Modtopia contributors'], license: 'MIT', gameplay: false, network: false, page: 'https://pokopia-native.vercel.app/mods/auto-run', available: true, installed: '', newer: false },
-    { id: 'bigger_stacks', name: 'Bigger Stacks', version: '1.1.0', summary: 'More of an item in one slot.', description: 'More of an item in one slot. The game still counts what you hold, only the limit moves.', settings: ['Stack limit'], tested: [], group: 'gameplay', source: '', size: 4096,
-      authors: ['The Modtopia contributors'], license: 'MIT', gameplay: true, network: false, page: '', available: true, installed: '1.0.0', newer: true },
-    { id: 'community_achievements', name: 'Community Achievements', version: '1.0.0', summary: 'Achievements counted with the community.', description: '', settings: [], tested: ['2.0.1'], group: 'community', source: '', size: 0,
-      authors: ['The Modtopia contributors'], license: 'MIT', gameplay: false, network: true, page: '', available: false, installed: '', newer: false },
+    mockCard({ key: 'example__modtopia__auto-run-v', id: 'auto_run', repo: 'example/modtopia', name: 'Auto-Run', version: '1.0.0', size: 77330, authors: ['The Modtopia contributors'], license: 'MIT',
+      description: 'Tap once to keep running: your character goes on forward (you still steer) until you tap again, pull the stick back or open a menu.\n\nWorks with the controller and the keyboard.',
+      warnings: ['native_code'], source: 'https://github.com/example/modtopia', page: 'https://github.com/example/modtopia/releases/tag/auto-run-v1.0.0' }),
+    mockCard({ key: 'example__bigger-stacks', id: 'bigger_stacks', repo: 'example/bigger-stacks', name: 'Bigger Stacks', version: '1.1.0', size: 4096, authors: ['someone'], gameplay: true,
+      description: 'More of an item in one slot. The game still counts what you hold, only the limit moves.', warnings: ['native_code', 'no_license', 'new_repo'], installed: '1.0.0', newer: true }),
+    mockCard({ key: 'example__weather', repo: 'example/weather', name: 'weather', soon: true, available: false, source: 'https://github.com/example/weather' }),
   ],
 };
+const mockRatings = { counts: { 'example__modtopia__auto-run-v': { up: 12, down: 1 }, 'example__bigger-stacks': { up: 3, down: 2 } }, mine: { 'example__modtopia__auto-run-v': 1 } };
 
 // ?page=achievements: a short list with counts, two earned; the mod is installed and locked (Unlock, remove it on ?page=mods, Lock again)
 const mockAch = (n, name, cat, goal, players) => ({ id: n, name, desc: `Have ${goal} of the ${cat}.`, cat, goal, picture: '', players });
 const mockAchievements = {
-  available: true, offline: false, mod_id: 'community_achievements',
+  mod_id: 'community_achievements',
   stats: { players: 240, kept: false },
   earned: { dex_5: 1762900000, habitat_5: 1762990000 },
   list: [
-    mockAch('dex_5', 'New Neighbors', 'pokedex', 5, 200), mockAch('dex_25', 'Busy Street', 'pokedex', 25, 90), mockAch('dex_200', 'Living Encyclopedia', 'pokedex', 200, 2),
-    mockAch('habitat_5', 'Home Sweet Habitat', 'habitats', 5, 150), mockAch('streak_30', 'Dedicated', 'streak', 30, 0), mockAch('relic_1', 'Dig It', 'relics', 1, 12),
+    mockAch('dex_5', 'New Neighbors', 'collect', 5, 200), mockAch('dex_25', 'Busy Street', 'collect', 25, 90), mockAch('dex_200', 'Living Encyclopedia', 'collect', 200, 2),
+    mockAch('habitat_5', 'Home Sweet Habitat', 'build', 5, 150), mockAch('streak_30', 'Dedicated', 'farm', 30, 0), mockAch('relic_1', 'Dig It', 'explore', 1, 12),
   ],
 };
 
@@ -681,6 +683,14 @@ function handle(cmd, args) {
     }
     case 'mods_remove': mockMods.mods = mockMods.mods.filter((m) => m.id !== args.id); return markedMods();
     case 'mods_catalog': return structuredClone(mockCatalog);
+    case 'mods_ratings': return { available: params.get('ratings') !== 'off', offline: false, ...structuredClone(mockRatings) };
+    case 'mods_rate': {
+      const was = mockRatings.mine[args.key] ?? 0, c = (mockRatings.counts[args.key] ??= { up: 0, down: 0 });
+      if (was === 1) c.up--; else if (was === -1) c.down--;
+      if (args.vote === 1) c.up++; else if (args.vote === -1) c.down++;
+      if (args.vote) mockRatings.mine[args.key] = args.vote; else delete mockRatings.mine[args.key];
+      return { available: true, offline: false, ...structuredClone(mockRatings) };
+    }
     case 'mods_install': return markedMods();
     case 'mods_auto_update': return [];
     case 'mods_keep_locked': return [];
