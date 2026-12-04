@@ -1,4 +1,5 @@
-// Mods: the player's Modtopia mods (Installed) and the Modtopia mod hub's list (Browse). The core behind them, the trust rule and the
+// Mods: the player's Modtopia mods (Installed) and the community mod hub's list (Browse: listed without review, so every card's
+// warnings and the review notice are shown, and installing asks with all of them). The core behind them, the trust rule and the
 // hook plan are in Rust (mods.rs, mods_catalog.rs, mods_install.rs); what a row or a card says and the questions are ../mods-model.js.
 // Every change answers with the new list, which is drawn whole; the plan it wrote may need Set up again, which the store's readiness
 // says (kind 'mods') and this page offers with the same Set up as Home. A mod or setting the launcher keeps on (mods_lock.rs, Community
@@ -14,7 +15,7 @@ import { confirm, errText, esc, field, icon, row, segmented, select, slider, toa
 import { store } from '../store.js';
 import { gamePhase } from '../action.js';
 import { modLine, modState, sharingText } from '../achievements-model.js';
-import { allowQuestion, badges, byLine, canMove, cardAction, detailsView, filterByGroup, groupChips, installQuestion, isSlider, isTested, keepGroup, keepScope, lockAction, scopeArgs, scopeOf, scopeOptions, settingValue, unlockQuestion } from '../mods-model.js';
+import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, installQuestion, isSlider, keepScope, lockAction, reviewNotice, runsCode, scopeArgs, scopeOf, scopeOptions, settingValue, unlockQuestion } from '../mods-model.js';
 
 const gameActive = (s) => ['starting', 'running', 'finishing'].includes(gamePhase(s.game));
 
@@ -34,7 +35,6 @@ export async function render(el, ctx) {
   let listError = '';
   let catalog = null;     // mods_catalog
   let catalogError = '';
-  let group = '';         // the Browse filter chip: a group key, '' = All
   let busy = false;       // a change or an install is on its way: every control waits
   const profileBusy = (s) => busy || gameActive(s) || s.starting || !!s.task;
   let autoUpdate = false; // launcher.json mods_auto_update (the switch for the hub's updates)
@@ -159,51 +159,44 @@ export async function render(el, ctx) {
     return `${order}${view.mods.map((m, i) => modHtml(m, i, view.mods)).join('')}${folder}`;
   }
 
-  function cardHtml(c) {
-    const act = cardAction(c, catalog.preview);
+  /** One card of Browse; `i` is its place in the list (a mod with no release yet has no id, and one repo may list several mods). */
+  function cardHtml(c, i) {
+    const act = cardAction(c);
     const dis = busy ? 'disabled' : '';
     const button = {
-      install: `<button class="btn primary sm" data-act="install" data-id="${esc(c.id)}" ${dis}>${icon('download')}${esc(t('Install'))}</button>`,
-      update: `<button class="btn primary sm" data-act="install" data-id="${esc(c.id)}" ${dis}>${icon('download')}${esc(t('Update to {version}', { version: c.version }))}</button>`,
+      install: `<button class="btn primary sm" data-act="install" data-id="${i}" ${dis}>${icon('download')}${esc(t('Install'))}</button>`,
+      update: `<button class="btn primary sm" data-act="install" data-id="${i}" ${dis}>${icon('download')}${esc(t('Update to {version}', { version: c.version }))}</button>`,
       installed: `<span class="chip ok">${icon('check')}${esc(t('Installed'))}</span>`,
       soon: `<span class="chip">${esc(t('Coming soon'))}</span>`,
-      closed: `<button class="btn sm" disabled>${icon('download')}${esc(t('Install'))}</button>`,
     }[act];
-    const chips = [{ text: c.gameplay ? t('Changes gameplay') : t('Looks only'), kind: c.gameplay ? 'warn' : '' }];
-    if (c.network) chips.push({ text: t('Goes online'), kind: '' });
-    if (isTested(c, catalog.game)) chips.push({ text: t('Tested'), kind: 'ok' });
+    const chips = c.soon ? [] : [{ text: c.gameplay ? t('Changes gameplay') : t('Looks only'), kind: c.gameplay ? 'warn' : '' }];
+    if (runsCode(c)) chips.push({ text: t('Runs code on your PC'), kind: 'warn' });
+    if (c.network.length || c.warnings.includes('network')) chips.push({ text: t('Goes online'), kind: '' });
+    const summary = cardSummary(c);
     return `<section class="mod glass card-mod">
       <div class="mod-head">
         <div class="grow">
           <h2 class="mod-name"><span class="clip">${esc(c.name)}</span> <span class="faint num">${esc(c.version)}</span></h2>
-          <p class="mod-by">${esc(byLine(c))}</p>
+          <p class="mod-by">${esc(c.soon ? c.repo : byLine(c))}</p>
         </div>
       </div>
-      ${c.summary ? `<p class="mod-desc">${esc(c.summary)}</p>` : ''}
+      ${summary ? `<p class="mod-desc">${esc(summary)}</p>` : ''}
       <div class="cluster">${chips.map(chip).join('')}${c.installed && c.newer ? `<span class="chip">${esc(t('{version} installed', { version: c.installed }))}</span>` : ''}</div>
-      <div class="cluster mod-actions"><button class="btn quiet sm" data-act="details" data-id="${esc(c.id)}">${icon('info')}${esc(t('Details'))}</button>${linkButton(c.page, t('Mod page'))}<span class="grow"></span>${button}</div>
+      <div class="cluster mod-actions"><button class="btn quiet sm" data-act="details" data-id="${i}">${icon('info')}${esc(t('Details'))}</button>${linkButton(c.page || c.source, t('Mod page'))}<span class="grow"></span>${button}</div>
     </section>`;
-  }
-
-  /** The group chips of Browse (only when the hub names groups): one button each, the chosen one pressed. */
-  function groupsHtml() {
-    const chips = groupChips(catalog.groups);
-    if (!chips.length) return '';
-    return `<div class="cluster mods-groups" role="group" aria-label="${esc(t('Mod groups'))}">${chips.map((g) => `<button class="chip" data-act="group" data-id="${esc(g.key)}" aria-pressed="${g.key === group}">${esc(g.label)}</button>`).join('')}</div>`;
   }
 
   function browseHtml() {
     if (catalogError) return `<div class="banner danger">${icon('circle-x')}<div class="grow">${esc(catalogError)}</div><button class="btn sm" data-act="refresh">${esc(t('Try again'))}</button></div>`;
     if (!catalog) return `<div class="empty">${icon('loader-circle', 'spin')}</div>`;
-    const links = `<div class="cluster mods-links">${linkButton(catalog.hub, t('Mod hub'))}${linkButton(catalog.submit, t('Submit a mod'))}
+    const links = `<div class="cluster mods-links">${linkButton(catalog.hub, t('Mod hub'))}${linkButton(catalog.hub, t('Submit a mod'))}
         <button class="btn quiet sm" data-act="refresh" ${busy ? 'disabled' : ''}>${icon('refresh-cw')}${esc(t('Refresh'))}</button></div>`;
     const offline = catalog.offline ? `<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(t('The mod hub cannot be reached: this is the last list the launcher saw. Installing needs the hub.'))}</div></div>` : '';
-    const preview = catalog.preview ? `<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(t('The mod hub is not open for installs yet: this is what is coming.'))}</div></div>` : '';
-    const shown = filterByGroup(catalog.mods, group);
-    const cards = shown.length
-      ? shown.map(cardHtml).join('')
-      : `<div class="empty glass">${icon('puzzle')}<strong>${esc(catalog.mods.length ? t('No mods in this group') : t('No mods for this game version yet'))}</strong></div>`;
-    return offline + preview + groupsHtml() + cards + links;
+    const notice = `<div class="banner info">${icon('info')}<div class="grow">${esc(reviewNotice())}</div></div>`;
+    const cards = catalog.mods.length
+      ? catalog.mods.map(cardHtml).join('')
+      : `<div class="empty glass">${icon('puzzle')}<strong>${esc(t('No mods for this game version yet'))}</strong></div>`;
+    return offline + notice + cards + links;
   }
 
   // a redraw keeps the focus on the same control (the pad and the keyboard must not lose their place)
@@ -240,7 +233,6 @@ export async function render(el, ctx) {
     if (refresh) { catalog = null; catalogError = ''; draw(); }
     try {
       catalog = await api.modsCatalog({ refresh });
-      group = keepGroup(catalog.groups, group);
       catalogError = '';
     } catch (e) {
       catalogError = errText(e);
@@ -294,23 +286,24 @@ export async function render(el, ctx) {
     await apply(() => api.modsSetEnabled({ id: m.id, on, allow, ...scopeArgs(kind, scope), inherit }));
   }
 
-  async function install(id) {
-    const c = catalog?.mods.find((x) => x.id === id);
-    if (!c) return;
+  /** `i`: the card's place in the list (cardHtml). */
+  async function install(i) {
+    const c = catalog?.mods[Number(i)];
+    if (!c || cardAction(c) === 'soon') return;
     const q = installQuestion(c);
     if (!await confirm({ title: q.title, html: questionHtml(q), ok: q.ok })) return;
-    const ok = await apply(() => api.modsInstall({ id }), t('{name} is installed', { name: c.name }));
+    const ok = await apply(() => api.modsInstall({ id: c.id }), t('{name} is installed', { name: c.name }));
     if (ok) await loadCatalog();
   }
 
-  /** The whole description, the settings it adds, what the hub says about testing, size and links. Plain text only. */
-  async function details(id) {
-    const c = catalog?.mods.find((x) => x.id === id);
+  /** The whole description, the hub's warnings, size and links. Plain text only. */
+  async function details(i) {
+    const c = catalog?.mods[Number(i)];
     if (!c) return;
-    const d = detailsView(c, catalog.game);
+    const d = detailsView(c);
     const html = `<p class="mod-by">${esc(d.by)}</p>
       ${d.description ? `<p class="mod-long selectable">${esc(d.description)}</p>` : ''}
-      ${d.settings.length ? `<h3 class="mod-sub">${esc(t('Settings you can change'))}</h3><ul class="mod-set-list">${d.settings.map((s) => `<li class="selectable">${esc(s)}</li>`).join('')}</ul>` : ''}
+      <h3 class="mod-sub">${esc(t('Good to know'))}</h3><ul class="mod-set-list">${d.warnings.map((s) => `<li class="selectable">${esc(s)}</li>`).join('')}</ul>
       ${d.facts.map((f) => `<p>${esc(f)}</p>`).join('')}
       ${d.links.length ? `<div class="cluster">${d.links.map((l) => linkButton(l.url, l.label)).join('')}</div>` : ''}`;
     await confirm({ title: d.title, html, ok: t('Close'), alert: true, onAct: (b) => api.openLink({ url: b.dataset.url }).catch((err) => toast(errText(err), 'error')) });
@@ -383,7 +376,6 @@ export async function render(el, ctx) {
       case 'lock': return setLock(id, true);
       case 'install': return install(id);
       case 'details': return details(id);
-      case 'group': group = id; return draw();
       case 'folder': return api.openModsDir().catch((err) => toast(errText(err), 'error'));
       case 'link': return api.openLink({ url: b.dataset.url }).catch((err) => toast(errText(err), 'error'));
       case 'refresh': return loadCatalog(true);

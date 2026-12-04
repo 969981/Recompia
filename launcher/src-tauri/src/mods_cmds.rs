@@ -31,7 +31,7 @@ fn idle_game_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Where the last good mod list is kept for browsing offline: the launcher's settings folder.
 fn catalog_cache(app: &AppHandle) -> PathBuf {
-    config_path(app).map(|p| p.with_file_name("mods-catalog.json")).unwrap_or_default()
+    config_path(app).map(|p| p.with_file_name("mods-hub.json")).unwrap_or_default()
 }
 
 fn locks(app: &AppHandle) -> Locks {
