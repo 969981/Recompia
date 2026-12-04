@@ -1202,4 +1202,17 @@ export default {
   'The windows find each other on their own once every player is in the game.': '모든 플레이어가 게임에 들어오면 창끼리 자동으로 연결됩니다.',
   '{name} plays with': '{name}의 조작',
   'Controllers count in the order they were connected. The keyboard and mouse play in the window you click.': '컨트롤러는 연결된 순서대로 셉니다. 키보드와 마우스는 클릭한 창에서 작동합니다.',
+  // mod ratings
+  'Thumbs up': '좋아요',
+  'Thumbs down': '싫어요',
+  'Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.': '엄지 위나 아래로 모드를 평가하세요. 설치하지 않아도 됩니다. 집계는 몇 분 안에 업데이트됩니다.',
+  'Ratings are not available in this build.': '이 빌드에서는 평가를 사용할 수 없습니다.',
+  'Thanks. Counts update within a few minutes.': '감사합니다. 집계는 몇 분 안에 업데이트됩니다.',
+  'A rating is up, down or taken back.': '평가는 좋아요, 싫어요 또는 취소입니다.',
+  'Only mods in the mod list can be rated.': '모드 목록에 있는 모드만 평가할 수 있습니다.',
+  'Wait a few seconds before rating this mod again.': '이 모드를 다시 평가하려면 몇 초 기다리세요.',
+  'The rating could not be sent: GitHub answered {1}.': '평가를 보낼 수 없습니다: GitHub 응답 {1}.',
+  'The rating could not be sent. Check the internet connection and try again.': '평가를 보낼 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
+  'The launcher settings folder could not be found.': '런처 설정 폴더를 찾을 수 없습니다.',
+  'Cannot make a random id: {1}': '임의 ID를 만들 수 없습니다: {1}',
 };

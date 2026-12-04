@@ -1202,4 +1202,17 @@ export default {
   'The windows find each other on their own once every player is in the game.': '全員がゲームに入ると、ウィンドウ同士が自動でつながります。',
   '{name} plays with': '{name}の操作',
   'Controllers count in the order they were connected. The keyboard and mouse play in the window you click.': 'コントローラーは接続した順に数えます。キーボードとマウスはクリックしたウィンドウで使えます。',
+  // mod ratings
+  'Thumbs up': 'いいね',
+  'Thumbs down': 'よくないね',
+  'Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.': 'Mod を高評価または低評価で評価できます。インストールする必要はありません。集計は数分以内に更新されます。',
+  'Ratings are not available in this build.': 'このビルドでは評価を利用できません。',
+  'Thanks. Counts update within a few minutes.': 'ありがとうございます。集計は数分以内に更新されます。',
+  'A rating is up, down or taken back.': '評価は高評価、低評価、または取り消しのいずれかです。',
+  'Only mods in the mod list can be rated.': '評価できるのは Mod リストにある Mod だけです。',
+  'Wait a few seconds before rating this mod again.': 'この Mod をもう一度評価するには数秒待ってください。',
+  'The rating could not be sent: GitHub answered {1}.': '評価を送信できませんでした: GitHub の応答は {1} でした。',
+  'The rating could not be sent. Check the internet connection and try again.': '評価を送信できませんでした。インターネット接続を確認して、もう一度お試しください。',
+  'The launcher settings folder could not be found.': 'ランチャーの設定フォルダーが見つかりません。',
+  'Cannot make a random id: {1}': 'ランダムな ID を作成できません: {1}',
 };

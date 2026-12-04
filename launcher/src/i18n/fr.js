@@ -1202,4 +1202,17 @@ export default {
   'The windows find each other on their own once every player is in the game.': 'Les fenêtres se retrouvent toutes seules dès que chaque joueur est en jeu.',
   '{name} plays with': '{name} joue avec',
   'Controllers count in the order they were connected. The keyboard and mouse play in the window you click.': 'Les manettes comptent dans l\'ordre où elles ont été connectées. Le clavier et la souris jouent dans la fenêtre sur laquelle tu cliques.',
+  // mod ratings
+  'Thumbs up': 'J\'aime',
+  'Thumbs down': 'Je n\'aime pas',
+  'Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.': 'Notez un mod d\'un pouce levé ou baissé ; pas besoin de l\'installer. Les compteurs se mettent à jour en quelques minutes.',
+  'Ratings are not available in this build.': 'Les notes ne sont pas disponibles dans cette version.',
+  'Thanks. Counts update within a few minutes.': 'Merci. Les compteurs se mettent à jour en quelques minutes.',
+  'A rating is up, down or taken back.': 'Une note est un pouce levé, un pouce baissé ou un retrait.',
+  'Only mods in the mod list can be rated.': 'Seuls les mods de la liste de mods peuvent être notés.',
+  'Wait a few seconds before rating this mod again.': 'Attendez quelques secondes avant de noter de nouveau ce mod.',
+  'The rating could not be sent: GitHub answered {1}.': 'La note n\'a pas pu être envoyée : GitHub a répondu {1}.',
+  'The rating could not be sent. Check the internet connection and try again.': 'La note n\'a pas pu être envoyée. Vérifiez la connexion internet et réessayez.',
+  'The launcher settings folder could not be found.': 'Le dossier des paramètres du launcher est introuvable.',
+  'Cannot make a random id: {1}': 'Impossible de créer un identifiant aléatoire : {1}',
 };

@@ -1202,4 +1202,17 @@ export default {
   'The windows find each other on their own once every player is in the game.': 'Las ventanas se encuentran solas en cuanto cada jugador está en el juego.',
   '{name} plays with': '{name} juega con',
   'Controllers count in the order they were connected. The keyboard and mouse play in the window you click.': 'Los mandos cuentan en el orden en que se conectaron. El teclado y el ratón juegan en la ventana en la que hagas clic.',
+  // mod ratings
+  'Thumbs up': 'Me gusta',
+  'Thumbs down': 'No me gusta',
+  'Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.': 'Valora un mod con el pulgar arriba o abajo; no hace falta instalarlo. Los recuentos se actualizan en unos minutos.',
+  'Ratings are not available in this build.': 'Las valoraciones no están disponibles en esta versión.',
+  'Thanks. Counts update within a few minutes.': 'Gracias. Los recuentos se actualizan en unos minutos.',
+  'A rating is up, down or taken back.': 'Una valoración es arriba, abajo o retirada.',
+  'Only mods in the mod list can be rated.': 'Solo se pueden valorar los mods de la lista de mods.',
+  'Wait a few seconds before rating this mod again.': 'Espera unos segundos antes de volver a valorar este mod.',
+  'The rating could not be sent: GitHub answered {1}.': 'No se pudo enviar la valoración: GitHub respondió {1}.',
+  'The rating could not be sent. Check the internet connection and try again.': 'No se pudo enviar la valoración. Comprueba la conexión a internet y vuelve a intentarlo.',
+  'The launcher settings folder could not be found.': 'No se encontró la carpeta de ajustes del launcher.',
+  'Cannot make a random id: {1}': 'No se puede crear un id aleatorio: {1}',
 };

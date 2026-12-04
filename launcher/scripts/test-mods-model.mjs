@@ -1,5 +1,5 @@
 // Tests for the pure part of the Mods page (src/mods-model.js). Run: node launcher/scripts/test-mods-model.mjs
-import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, hostsLine, installQuestion, isSlider, keptLine, lockAction, runsCode, settingValue, sizeText, unlockQuestion, updatedLine, warningLines } from '../src/mods-model.js';
+import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, hostsLine, installQuestion, isSlider, keptLine, lockAction, nextVote, ratingState, runsCode, settingValue, sizeText, unlockQuestion, updatedLine, warningLines } from '../src/mods-model.js';
 
 let bad = 0;
 const check = (ok, what) => { if (!ok) { console.log(`FAIL ${what}`); bad++; } };
@@ -23,6 +23,14 @@ check(cardAction({ ...card, installed: '1.1.0' }) === 'installed', 'installed');
 check(cardAction({ ...card, installed: '1.0.0', newer: true }) === 'update', 'a newer version');
 check(cardSummary({ description: '\n  First line.\nSecond line.' }) === 'First line.' && cardSummary({}) === '', 'the summary is the first line');
 check(cardSummary({ description: 'x'.repeat(300) }).length === 200, 'a long first line is cut');
+
+const rv = { available: true, counts: { a__c: { up: 4, down: 1 } }, mine: { a__c: -1 } };
+const rs = ratingState(card, rv);
+check(rs && rs.up === 4 && rs.down === 1 && rs.mine === -1, 'a card\'s counts and own vote');
+check(JSON.stringify(ratingState({ ...card, key: 'x__y' }, rv)) === '{"up":0,"down":0,"mine":0}', 'a mod nobody rated yet');
+check(ratingState(card, { ...rv, available: false }) === null && ratingState(card, null) === null && ratingState({ ...card, key: '' }, rv) === null, 'no buttons without ratings or a key');
+check(nextVote(0, 1) === 1 && nextVote(-1, 1) === 1 && nextVote(1, -1) === -1, 'a thumb gives its vote');
+check(nextVote(1, 1) === 0 && nextVote(-1, -1) === 0, 'pressing the vote already given takes it back');
 
 const iq = installQuestion({ ...card, gameplay: true, network: ['a.example'] });
 check(iq.title === 'Install Card 1.1.0?' && iq.ok === 'Install', 'install title');

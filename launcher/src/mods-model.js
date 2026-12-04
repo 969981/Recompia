@@ -68,6 +68,19 @@ export const reviewNotice = () => t('Community mods are not reviewed by anyone. 
 /** The card has code that runs on the PC (the hub's `native_code`). */
 export const runsCode = (card) => !!card.warnings?.includes('native_code');
 
+// --- ratings (ratings.rs): thumbs up and down, by the hub's ratings key (CardView.key)
+
+/** A card's rating as the page draws it: { up, down, mine } (mine 1, -1 or 0) from mods_ratings' view; null where the card cannot be
+ *  rated (no key, or a build without ratings). */
+export function ratingState(card, ratings) {
+  if (!card.key || !ratings?.available) return null;
+  const c = ratings.counts?.[card.key] || { up: 0, down: 0 };
+  return { up: c.up || 0, down: c.down || 0, mine: ratings.mine?.[card.key] || 0 };
+}
+
+/** The vote a press of `button` (1 up, -1 down) sends: the other vote, or 0 when it is the vote already given (takes it back). */
+export const nextVote = (mine, button) => (mine === button ? 0 : button);
+
 /** A package size for a person: "75 KB", "1.2 MB". */
 export const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
 

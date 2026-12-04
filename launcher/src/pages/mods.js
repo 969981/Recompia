@@ -15,7 +15,7 @@ import { confirm, errText, esc, field, icon, row, segmented, select, slider, toa
 import { store } from '../store.js';
 import { gamePhase } from '../action.js';
 import { modLine, modState, sharingText } from '../achievements-model.js';
-import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, installQuestion, isSlider, keepScope, lockAction, reviewNotice, runsCode, scopeArgs, scopeOf, scopeOptions, settingValue, unlockQuestion } from '../mods-model.js';
+import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, installQuestion, isSlider, keepScope, lockAction, nextVote, ratingState, reviewNotice, runsCode, scopeArgs, scopeOf, scopeOptions, settingValue, unlockQuestion } from '../mods-model.js';
 
 const gameActive = (s) => ['starting', 'running', 'finishing'].includes(gamePhase(s.game));
 
@@ -35,7 +35,9 @@ export async function render(el, ctx) {
   let listError = '';
   let catalog = null;     // mods_catalog
   let catalogError = '';
-  let busy = false;       // a change or an install is on its way: every control waits
+  let ratings = null;     // mods_ratings: { available, counts, mine, offline }; null until read (or when it could not be)
+  let rating = false;     // a vote is on its way
+  let busy = false;      // a change or an install is on its way: every control waits
   const profileBusy = (s) => busy || gameActive(s) || s.starting || !!s.task;
   let autoUpdate = false; // launcher.json mods_auto_update (the switch for the hub's updates)
 
@@ -173,6 +175,10 @@ export async function render(el, ctx) {
     if (runsCode(c)) chips.push({ text: t('Runs code on your PC'), kind: 'warn' });
     if (c.network.length || c.warnings.includes('network')) chips.push({ text: t('Goes online'), kind: '' });
     const summary = cardSummary(c);
+    const r = ratingState(c, ratings);
+    const thumb = (vote, ic, n, label) => `<button class="btn quiet sm mod-vote ${r.mine === vote ? 'on' : ''}" data-act="rate" data-id="${i}" data-vote="${vote}"
+        aria-pressed="${r.mine === vote}" title="${esc(label)}" aria-label="${esc(label)}" ${rating ? 'disabled' : ''}>${icon(ic)}<span class="num">${n}</span></button>`;
+    const votes = r ? thumb(1, 'thumbs-up', r.up, t('Thumbs up')) + thumb(-1, 'thumbs-down', r.down, t('Thumbs down')) : '';
     return `<section class="mod glass card-mod">
       <div class="mod-head">
         <div class="grow">
@@ -182,7 +188,7 @@ export async function render(el, ctx) {
       </div>
       ${summary ? `<p class="mod-desc">${esc(summary)}</p>` : ''}
       <div class="cluster">${chips.map(chip).join('')}${c.installed && c.newer ? `<span class="chip">${esc(t('{version} installed', { version: c.installed }))}</span>` : ''}</div>
-      <div class="cluster mod-actions"><button class="btn quiet sm" data-act="details" data-id="${i}">${icon('info')}${esc(t('Details'))}</button>${linkButton(c.page || c.source, t('Mod page'))}<span class="grow"></span>${button}</div>
+      <div class="cluster mod-actions"><button class="btn quiet sm" data-act="details" data-id="${i}">${icon('info')}${esc(t('Details'))}</button>${linkButton(c.page || c.source, t('Mod page'))}${votes}<span class="grow"></span>${button}</div>
     </section>`;
   }
 
@@ -193,10 +199,13 @@ export async function render(el, ctx) {
         <button class="btn quiet sm" data-act="refresh" ${busy ? 'disabled' : ''}>${icon('refresh-cw')}${esc(t('Refresh'))}</button></div>`;
     const offline = catalog.offline ? `<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(t('The mod hub cannot be reached: this is the last list the launcher saw. Installing needs the hub.'))}</div></div>` : '';
     const notice = `<div class="banner info">${icon('info')}<div class="grow">${esc(reviewNotice())}</div></div>`;
+    const rated = !ratings ? '' : ratings.available ? t('Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.')
+      : t('Ratings are not available in this build.');
+    const ratingNote = rated ? `<p class="faint mods-rating-note">${esc(rated)}</p>` : '';
     const cards = catalog.mods.length
       ? catalog.mods.map(cardHtml).join('')
       : `<div class="empty glass">${icon('puzzle')}<strong>${esc(t('No mods for this game version yet'))}</strong></div>`;
-    return offline + notice + cards + links;
+    return offline + notice + ratingNote + cards + links;
   }
 
   // a redraw keeps the focus on the same control (the pad and the keyboard must not lose their place)
@@ -204,7 +213,7 @@ export async function render(el, ctx) {
     const a = document.activeElement;
     if (!el.contains(a)) return null;
     if (a.id) return `#${CSS.escape(a.id)}`;
-    if (a.dataset.act) return `[data-act="${a.dataset.act}"]${a.dataset.id ? `[data-id="${CSS.escape(a.dataset.id)}"]` : ''}`;
+    if (a.dataset.act) return `[data-act="${a.dataset.act}"]${a.dataset.id ? `[data-id="${CSS.escape(a.dataset.id)}"]` : ''}${a.dataset.vote ? `[data-vote="${a.dataset.vote}"]` : ''}`;
     return a.name ? `input[name="${a.name}"]:checked` : null;
   }
 
@@ -238,6 +247,36 @@ export async function render(el, ctx) {
       catalogError = errText(e);
     }
     draw();
+    loadRatings(refresh);
+  }
+
+  /** The counts are an extra on the cards: a failure leaves them out, never the list. */
+  async function loadRatings(refresh = false) {
+    try {
+      ratings = await api.modsRatings({ refresh });
+    } catch (e) {
+      console.warn('mods_ratings', e);
+    }
+    draw();
+  }
+
+  /** A thumb on card `i`: its vote, or 0 when it is the vote already given. */
+  async function rate(i, button) {
+    const c = catalog?.mods[Number(i)];
+    const r = c && ratingState(c, ratings);
+    if (!r || rating) return;
+    const key = focusKey();
+    rating = true;
+    draw(key);
+    try {
+      ratings = await api.modsRate(c.key, nextVote(r.mine, button));
+      toast(t('Thanks. Counts update within a few minutes.'), 'ok');
+    } catch (e) {
+      toast(errText(e), 'error');
+    } finally {
+      rating = false;
+      draw(key);
+    }
   }
 
   /** Runs one change; its answer is the new list. The Home button and this page's banner follow the plan it wrote. */
@@ -376,6 +415,7 @@ export async function render(el, ctx) {
       case 'lock': return setLock(id, true);
       case 'install': return install(id);
       case 'details': return details(id);
+      case 'rate': return rate(id, Number(b.dataset.vote));
       case 'folder': return api.openModsDir().catch((err) => toast(errText(err), 'error'));
       case 'link': return api.openLink({ url: b.dataset.url }).catch((err) => toast(errText(err), 'error'));
       case 'refresh': return loadCatalog(true);

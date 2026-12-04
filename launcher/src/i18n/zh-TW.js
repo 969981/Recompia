@@ -1202,4 +1202,17 @@ export default {
   'The windows find each other on their own once every player is in the game.': '每位玩家進入遊戲後，各視窗會自動互相連線。',
   '{name} plays with': '{name} 的操作方式',
   'Controllers count in the order they were connected. The keyboard and mouse play in the window you click.': '控制器依連接順序編號。鍵盤和滑鼠在你點擊的視窗中操作。',
+  // mod ratings
+  'Thumbs up': '讚',
+  'Thumbs down': '倒讚',
+  'Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.': '用讚或倒讚為 Mod 評分，不需要安裝。計數會在幾分鐘內更新。',
+  'Ratings are not available in this build.': '此版本不提供評分。',
+  'Thanks. Counts update within a few minutes.': '謝謝。計數會在幾分鐘內更新。',
+  'A rating is up, down or taken back.': '評分只能是讚、倒讚或撤回。',
+  'Only mods in the mod list can be rated.': '只能為 Mod 清單中的 Mod 評分。',
+  'Wait a few seconds before rating this mod again.': '請稍等幾秒再為此 Mod 評分。',
+  'The rating could not be sent: GitHub answered {1}.': '無法傳送評分：GitHub 回應 {1}。',
+  'The rating could not be sent. Check the internet connection and try again.': '無法傳送評分。請檢查網路連線後再試一次。',
+  'The launcher settings folder could not be found.': '找不到啟動器的設定資料夾。',
+  'Cannot make a random id: {1}': '無法產生隨機 ID：{1}',
 };

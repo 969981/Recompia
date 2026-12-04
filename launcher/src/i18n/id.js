@@ -1199,4 +1199,17 @@ export default {
   'The windows find each other on their own once every player is in the game.': 'Jendela-jendela game akan saling menemukan secara otomatis setelah semua pemain masuk ke game.',
   '{name} plays with': '{name} bermain dengan',
   'Controllers count in the order they were connected. The keyboard and mouse play in the window you click.': 'Kontroler dihitung sesuai urutan saat dihubungkan. Keyboard dan mouse bermain di jendela yang Anda klik.',
+  // mod ratings
+  'Thumbs up': 'Suka',
+  'Thumbs down': 'Tidak suka',
+  'Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.': 'Beri nilai mod dengan jempol ke atas atau ke bawah; tidak perlu memasangnya. Hitungan diperbarui dalam beberapa menit.',
+  'Ratings are not available in this build.': 'Penilaian tidak tersedia di build ini.',
+  'Thanks. Counts update within a few minutes.': 'Terima kasih. Hitungan diperbarui dalam beberapa menit.',
+  'A rating is up, down or taken back.': 'Penilaian adalah suka, tidak suka, atau dibatalkan.',
+  'Only mods in the mod list can be rated.': 'Hanya mod di daftar mod yang dapat dinilai.',
+  'Wait a few seconds before rating this mod again.': 'Tunggu beberapa detik sebelum menilai mod ini lagi.',
+  'The rating could not be sent: GitHub answered {1}.': 'Penilaian tidak dapat dikirim: GitHub menjawab {1}.',
+  'The rating could not be sent. Check the internet connection and try again.': 'Penilaian tidak dapat dikirim. Periksa koneksi internet lalu coba lagi.',
+  'The launcher settings folder could not be found.': 'Folder pengaturan launcher tidak ditemukan.',
+  'Cannot make a random id: {1}': 'Tidak dapat membuat id acak: {1}',
 };

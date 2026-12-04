@@ -1202,4 +1202,17 @@ export default {
   'The windows find each other on their own once every player is in the game.': '每位玩家进入游戏后，各窗口会自动互相连接。',
   '{name} plays with': '{name} 的操作方式',
   'Controllers count in the order they were connected. The keyboard and mouse play in the window you click.': '手柄按连接顺序编号。键盘和鼠标在你点击的窗口中操作。',
+  // mod ratings
+  'Thumbs up': '赞',
+  'Thumbs down': '踩',
+  'Rate a mod with thumbs up or down; you do not need to install it. Counts update within a few minutes.': '用赞或踩为 Mod 评分，无需安装。计数会在几分钟内更新。',
+  'Ratings are not available in this build.': '此版本不提供评分。',
+  'Thanks. Counts update within a few minutes.': '谢谢。计数会在几分钟内更新。',
+  'A rating is up, down or taken back.': '评分只能是赞、踩或撤回。',
+  'Only mods in the mod list can be rated.': '只能为 Mod 列表中的 Mod 评分。',
+  'Wait a few seconds before rating this mod again.': '请稍等几秒再为此 Mod 评分。',
+  'The rating could not be sent: GitHub answered {1}.': '无法发送评分：GitHub 返回 {1}。',
+  'The rating could not be sent. Check the internet connection and try again.': '无法发送评分。请检查网络连接后重试。',
+  'The launcher settings folder could not be found.': '找不到启动器的设置文件夹。',
+  'Cannot make a random id: {1}': '无法生成随机 ID：{1}',
 };

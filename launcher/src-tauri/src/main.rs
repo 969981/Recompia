@@ -39,6 +39,7 @@ mod ini;
 mod lan;
 mod logbundle;
 mod logbundle_cmds;
+mod machine_id;
 mod managed;
 #[cfg(test)]
 mod migration_tests;
@@ -72,6 +73,9 @@ mod profile_cmds;
 mod profile_store;
 mod profiles;
 mod public_ip;
+mod ratings;
+mod ratings_cmds;
+mod ratings_token;
 mod readiness;
 use pokopia_relay as relay;
 mod relay_cmds;
@@ -294,6 +298,8 @@ fn main() {
             mods_cmds::mods_set_setting,
             mods_cmds::mods_remove,
             mods_cmds::mods_catalog,
+            ratings_cmds::mods_ratings,
+            ratings_cmds::mods_rate,
             mods_cmds::mods_install,
             mods_cmds::mods_auto_update,
             mods_cmds::mods_keep_locked,

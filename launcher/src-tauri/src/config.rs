@@ -68,6 +68,9 @@ pub struct Config {
     pub achievements_unlocked: bool,
     /// The player unlocked the mod's sharing setting (mods_lock.rs): it may be switched off. Locked unless the player unlocks it.
     pub achievements_sharing_unlocked: bool,
+    /// This PC's own mod ratings (ratings.rs), by the hub's ratings key: 1 up, -1 down; a vote taken back is removed. Kept only after
+    /// the hub took it, for the buttons; the machine's, like the id it was sent with (machine_id.rs).
+    pub mod_votes: std::collections::BTreeMap<String, i8>,
     /// The install folder whose first start under the launcher's new file name already ran (rename_migrate.rs); empty: none yet. A folder,
     /// not a yes/no, because every install on the machine shares this file.
     pub renamed_in: String,

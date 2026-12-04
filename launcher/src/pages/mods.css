@@ -8,6 +8,9 @@
 .mods-pref { padding: var(--space-3) var(--space-4); }
 .mods-note { padding-inline: var(--space-2); font-size: var(--text-sm); }
 .mods-links { justify-content: center; }
+.mods-rating-note { margin: 0; text-align: center; }
+/* a thumb the player gave stays lit */
+.mod-vote.on { color: var(--color-accent); }
 
 .mod { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-5); }
 .mod-head { display: flex; align-items: flex-start; gap: var(--space-4); }
