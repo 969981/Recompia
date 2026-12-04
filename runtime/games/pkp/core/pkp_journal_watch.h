@@ -8,6 +8,7 @@
 //   travel    area trips and stage loads phase by phase, fades, the session's own ends
 //   services  creature work and NPC services, Link Play's request queue, requests, the shop's stock, discovery setters
 //   interact  every press on a world object (the object's class and handler)
+//   player    the local player's move power-ups (food) and the game's own saves (polls only, no sites)
 // A watcher only reads: every hook returns 0, so the game (and co-op after it) runs as before. The journal feature registers every
 // watcher's sites before co-op (pkp_game.cpp), so a watcher's entry hook sees each call before co-op's hook may end the chain.
 // Unlike co-op's sites (all or none), each journal site is checked on its own: a site whose word differs (another game build) or a
@@ -47,5 +48,6 @@ extern const Watcher kItemsWatcher;
 extern const Watcher kTravelWatcher;
 extern const Watcher kServicesWatcher;
 extern const Watcher kInteractWatcher;
+extern const Watcher kPlayerWatcher;
 
 }  // namespace nxrt::games::pkp::journal

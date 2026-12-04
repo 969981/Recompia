@@ -175,6 +175,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_journal_events.cpp"
         "${_pkp}/core/pkp_journal_talk.cpp"
         "${_pkp}/core/pkp_journal_roles.cpp"
+        "${_pkp}/core/pkp_journal_player.cpp"
         "${_pkp}/core/pkp_journal_quests.cpp"
         "${_pkp}/core/pkp_journal_items.cpp"
         "${_pkp}/core/pkp_journal_travel.cpp"

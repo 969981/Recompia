@@ -273,6 +273,20 @@ constexpr uint32_t kLookItemFirst = 2400, kLookItemCount = 25;
 constexpr uint64_t kSaveGateHistory = 0x73b1aa;
 constexpr uint64_t kSaveGateMirror = 0x1718470;
 constexpr uint32_t kGateCount = 0x20;
+// ---- the player's move power-ups (m_PokemonSkill, CMNDAT; the journal's player watcher) ----
+// kSkillCount records of kSkillSize from save root + kSaveSkills. The first record's fields are the generated field table's
+// (pkp_coop_schema.inc, offsets back to back); the record stride is the save file's (field_paths.tsv: 4 x 0x3d4), likely in memory
+// too. Each field has a "ForNotMyWorld" twin, the value the game keeps while the player is in another player's world. Which one a
+// food item writes, and which one a Link Play visitor reads, is not read yet.
+constexpr uint64_t kSaveSkills = 0x250c58;
+constexpr uint64_t kSkillSize = 0x3d4;
+constexpr uint32_t kSkillCount = 4;
+constexpr uint32_t kSkillMoves = 0x3d;           // the u8 arrays; the counters have 0x7a entries (two per move)
+constexpr uint64_t kSkillPP = 0x0, kSkillPPOther = 0x2;                  // u16 m_PowerPointValue (+ForNotMyWorld)
+constexpr uint64_t kSkillUses = 0x4, kSkillUsesOther = 0xf8;             // u16[0x7a] m_EnhancedNum
+constexpr uint64_t kSkillUsesMax = 0x1ec, kSkillUsesMaxOther = 0x266;    // u8[0x7a] m_EnhancedNumMax_v2
+constexpr uint64_t kSkillOn = 0x2e0, kSkillOnOther = 0x31d;              // u8[0x3d] m_IsEnhanced
+constexpr uint64_t kSkillSuper = 0x35a, kSkillSuperOther = 0x397;        // u8[0x3d] m_isSuperEnhanced
 // ---- Life Coins and challenges (town goals; modding-docs coop-v2/MONEY-RE.md) ----
 constexpr uint64_t kSaveMoney = 0x7416ac;        // save root: u32 Life Coins (CMNDAT; getter 0x645ee8, setter 0x645ebc caps it)
 constexpr uint32_t kMoneyMax = 999999;
