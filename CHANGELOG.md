@@ -11,6 +11,7 @@
 ### Fixed
 - In co-op, talking to the Dream Island doll in a story area no longer leaves the other players on a black screen: the trip cannot leave from there, so the game no longer asks everyone to vote for it; the player who talked is told why
 - In co-op, a player no longer gets stuck in place (only the camera moving) when a vote from another player (such as a trip) comes up while their bag or the trash bin is open: the vote's prompt could not show and waited for good after the vote was over
+- Set up with **Tune for this CPU** no longer stops at "Compiling sdk/c_015.cpp failed" on Intel processors with AVX-512 such as Rocket Lake, Ice Lake and Tiger Lake: the compiler crashed on one of their processor features, which the build now leaves out there
 - On Linux and macOS, crash and freeze reports are named like on Windows (pkp_crash.txt, pkp_freeze.txt), so the launcher shows them after a crash and puts them in the log bundle. They were written as libpkp_rt_crash.txt and libpkp_rt_freeze.txt, which the launcher never found
 - On Linux and macOS, Set up says when its warm-up run of the opening froze or stopped early instead of "No shader was missing"
 - On Linux and macOS, freeze reports show each thread's own processor time. Every thread showed the same few milliseconds
