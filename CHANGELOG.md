@@ -4,7 +4,13 @@
 
 **Update:** press **Update** in the launcher. No **Set up again** needed.
 
+### Added
+- Mods page: rate community mods with thumbs up or down, without installing them. Counts update within a few minutes
+- Mods page: every community mod shows what the hub found about it (code that runs on your PC, game files it changes, no source, no licence, a new repository), and the install question lists it
+
 ### Changed
+- Mods page: Browse lists the mods of the new community mod hub on GitHub, each downloaded from its author's own release
+- Achievements page: the list comes with the launcher and the pictures from the community mod hub
 - The Save Editor edits a co-op save on the PC that hosts its next session: the world, and every player's bag on the Items tab (pick the player). The other players get the changes when they join. A copy of the save as it was is kept in the co-op save's edit-backups folder
 - The launcher's controller hints show the buttons of the controller in use: cross and circle, L1 and R1 on a PlayStation controller; B and A, L and R on a Nintendo one. They were always Xbox letters
 
