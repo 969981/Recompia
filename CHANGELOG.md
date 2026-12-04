@@ -14,6 +14,8 @@
 - On Linux and macOS, crash and freeze reports are named like on Windows (pkp_crash.txt, pkp_freeze.txt), so the launcher shows them after a crash and puts them in the log bundle. They were written as libpkp_rt_crash.txt and libpkp_rt_freeze.txt, which the launcher never found
 - On Linux and macOS, Set up says when its warm-up run of the opening froze or stopped early instead of "No shader was missing"
 - On Linux and macOS, freeze reports show each thread's own processor time. Every thread showed the same few milliseconds
+- Mods whose settings file has decimal numbers (such as 0.25) load on Linux with a language that writes decimals with a comma (Portuguese, German and others). The launcher refused them with "a bad number" and could save settings with a comma
+- On Linux and macOS, the launcher asks for the game files again when the folder it remembered was moved or deleted. It used to offer Continue setup, which stopped at once with "Choose usable game files first." every time
 - On the Linux build started from Steam, the controller's gyro works with Steam Input on: Steam hides the real controller and its stand-in has no motion sensor, so the gyro read nothing. Steam's overlay and Quick Access menu also no longer press buttons in the game while they are open
 
 ## 0.22.5 (build Z: Zebra Hotfix a5)
