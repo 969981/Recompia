@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Game layer: seamless co-op's lift of a picture an ended event chain left faded out (pkp_coop_fadeout.h).
+#include "core/pkp_coop_fadeout.h"
+
+#include "core/pkp_coop_internal.h"
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
+
+#include <array>
+#include <cstdint>
+
+#include "nxrt/log.h"
+#include "nxrt/qpc.h"
+
+namespace nxrt::games::pkp::coop::fadeout {
+
+namespace {
+
+constexpr const char* kTag = "pkp";
+constexpr double kGrace = 6.0;        // the game's own followers lift it within 2.5 s in every tester log (a stage load, the next event)
+constexpr double kWaitEvery = 10.0;   // past the grace, one "still waiting" line this often while a condition holds the lift back
+constexpr uint8_t kSlot = 0;          // this process's own screen (slot 1 is the split screen's second player)
+
+struct State {
+    uint16_t last_event = 0;   // the event slot 0 played at the last frame (0: none)
+    int run_flags = -1;        // runner +0x2006 and FM+0x327f19 as last read while that event ran (-1: not readable)
+    int fade_hold = -1;
+    uint16_t ended = 0;        // the event of the chain end that left the picture out, while armed
+    double at = 0.0;           // when it was armed
+    double said = 0.0;         // the last "still waiting" line
+    bool armed = false;
+    uint32_t lifts = 0;        // this session's lifts (each logged)
+};
+State& st() {
+    static State s;
+    return s;
+}
+
+uint64_t runner0() {
+    const uint64_t list = base() + layout::kEventRunners;
+    return guest::ok(list, 8) ? guest::rd<uint64_t>(list) : 0;
+}
+
+// 0xaa01c8 and 0xa9ff4c read the same fader object (the layer's entry of *(*(main+0x3483fb8)+0x18)) that the fade-out 0xa9fcc4 and the
+// fade-in 0xa9fa34 drive, so the script's own fade-out (command 0x1b, layer 0) shows in them.
+bool faded_out(::Ctx* c) { return guest::call(c, base() + layout::kFadeIsOut, kSlot) & 1; }
+bool fade_running(::Ctx* c) { return guest::call(c, base() + layout::kFadeBusy, kSlot) & 1; }
+
+int run_flags() {
+    const uint64_t run = runner0();
+    return run && guest::ok(run + layout::kRunnerFlags, 2) ? guest::rd<uint16_t>(run + layout::kRunnerFlags) : -1;
+}
+int fade_hold() {
+    const uint64_t fm_at = base() + layout::kFieldMgr;
+    const uint64_t fm = guest::ok(fm_at, 8) ? guest::rd<uint64_t>(fm_at) : 0;
+    return fm && guest::ok(fm + layout::kFieldFadeHold, 1) ? guest::rd<uint8_t>(fm + layout::kFieldFadeHold) : -1;
+}
+int time_zone_phase() {
+    const uint64_t root = guest::rd<uint64_t>(base() + layout::kSaveRoot);
+    return root && guest::ok(root + layout::kTimeZonePhase, 1) ? guest::rd<uint8_t>(root + layout::kTimeZonePhase) : -1;
+}
+
+// The cleanup 0x47f360's tail gates: runner +0x2006 and FM+0x327f19 as last read while the event ran (the cleanup reads them at its
+// end, state 7) and again now, the rest now. -1: not readable.
+void log_gates(::Ctx* c, uint16_t event) {
+    const State& s = st();
+    const uint64_t mg_at = base() + layout::kMinigame;
+    const uint64_t mg = guest::ok(mg_at, 8) ? guest::rd<uint64_t>(mg_at) : 0;
+    const int halves = mg ? static_cast<int>(guest::call(c, base() + layout::kMinigameHalves, mg) & 0xff) : -1;
+    const int mode = mg && guest::ok(mg + layout::kMinigameMode, 1) ? guest::rd<uint8_t>(mg + layout::kMinigameMode) : -1;
+    uint32_t phase = 0, kind = 0;
+    const bool request = contents::stage_request(&phase, &kind);
+    NXLOG_I(kTag,
+            "Co-op fade: event %u ended with the picture faded out on slot 0 (0xaa01c8(0) 1); the cleanup 0x47f360's fade-in gates: "
+            "runner +0x2006 0x%x in the event, 0x%x now (bit 1 must be clear), FM+0x327f19 %d in the event, %d now (must be 0), "
+            "stage-change request %s (phase %d kind %u), 0xd7818(minigame) %d and minigame +0x510 %d (both must be >= 2); fade "
+            "running %d, time-zone phase %d, talking %d, trip window %d; lifted in %.0f s unless the game brings it back",
+            event, static_cast<unsigned>(s.run_flags), static_cast<unsigned>(run_flags()), s.fade_hold, fade_hold(),
+            request ? "pending" : "none", static_cast<int>(phase), kind, halves, mode, fade_running(c) ? 1 : 0, time_zone_phase(),
+            talk::talking() ? 1 : 0, entry::in_trip() ? 1 : 0, kGrace);
+}
+
+void disarm(const char* why) {
+    State& s = st();
+    NXLOG_I(kTag, "Co-op fade: the picture after event %u is the game's again: %s after %.1f s", s.ended, why, qpc::seconds() - s.at);
+    s.armed = false;
+}
+
+}  // namespace
+
+void tick(::Ctx* c, bool) {
+    State& s = st();
+    if (!c || !link::in_session() || !story::world_started()) {   // the count is the session's
+        const uint32_t lifts = link::in_session() ? s.lifts : 0;
+        s = State{};
+        s.lifts = lifts;
+        return;
+    }
+    const uint16_t now_event = contents::current_event(c);
+    const uint16_t was = s.last_event;
+    s.last_event = now_event;
+    if (now_event) {
+        if (s.armed) disarm("an event started");
+        s.run_flags = run_flags();
+        s.fade_hold = fade_hold();
+        return;
+    }
+    if (was && !s.armed && faded_out(c)) {   // slot 0's chain just ended and left the picture out
+        s.armed = true;
+        s.ended = was;
+        s.at = s.said = qpc::seconds();
+        log_gates(c, was);
+        return;
+    }
+    if (!s.armed) return;
+    uint32_t phase = 0, kind = 0;
+    if (!faded_out(c)) return disarm("the picture came back");
+    if (contents::stage_request(&phase, &kind)) return disarm("a stage-change request (its load fades in)");
+    if (entry::in_trip()) return disarm("the trip window (an area load)");
+    if (time_zone_phase() == 1) return disarm("a time-zone change the clock tick fades in");
+    const double now = qpc::seconds(), waited = now - s.at;
+    if (waited < kGrace) return;
+    const bool talks = talk::talking(), fading = fade_running(c);
+    if (talks || fading) {
+        if (now - s.said >= kWaitEvery) {
+            s.said = now;
+            NXLOG_I(kTag, "Co-op fade: the picture after event %u is still faded out after %.0f s; the lift waits on: %s%s", s.ended,
+                    waited, talks ? "a talk " : "", fading ? "a running fade" : "");
+        }
+        return;
+    }
+    s.armed = false;
+    ++s.lifts;
+    guest::call_nf<5, 1>(c, base() + layout::kFadeIn, {kSlot, 0, 0, 0, 0}, {1.0f});
+    NXLOG_W(kTag,
+            "Co-op fade: the picture stayed faded out %.1f s after event %u ended with nothing to bring it back (the cleanup's fade-in "
+            "did not run); faded in on slot 0 as the cleanup does (0xa9fa34 1.0 s); lift %u this session",
+            waited, s.ended, s.lifts);
+}
+
+void reset() { st() = State{}; }
+
+}  // namespace nxrt::games::pkp::coop::fadeout

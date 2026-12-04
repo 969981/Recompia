@@ -15,6 +15,7 @@
 #include "core/pkp_coop_hooks_census.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_fadeout.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_minigame.h"
 #include "core/pkp_coop_polls.h"
@@ -957,6 +958,7 @@ void remove() {   // the registry has removed the hooks
     coop::charown::reset();
     coop::containers::reset();
     coop::contents::reset();
+    coop::fadeout::reset();
     coop::friendship::reset();
     coop::feed::reset();
     coop::actor::reset();

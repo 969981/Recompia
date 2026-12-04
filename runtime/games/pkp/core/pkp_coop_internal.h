@@ -39,6 +39,7 @@
 //   pkp_coop_discovery.cpp the Pokédex entries and habitats any member found, found by every member, with the game's own scenes
 //   pkp_coop_placement.cpp a member's "object placed" notice to the contents, raised once the host has put the object in its world
 //   pkp_coop_contents.cpp  a scene a content queued that the event queue refused: asked for again until it plays
+//   pkp_coop_fadeout.cpp  an event chain that ended with the picture faded out and nothing to bring it back: faded in (pkp_coop_fadeout.h)
 //   pkp_coop_bag.cpp      a member's bag stays its own at a join: the host's stored copy of it is never sent
 //   pkp_coop_wirelog.cpp  every message sent, received, passed on or dropped, in the journal (pkp_journal.h area Sync)
 //   pkp_coop_digest.cpp   the shared state's digests: the authority's, compared by every member; the entries that differ, logged on both

@@ -472,6 +472,16 @@ constexpr uint32_t kActPlayScene = 0x7d0, kActWalk = 0xdc3;
 // the content interpreter's case 0x12fa1c, so a call that returns to kPlaySceneFromRecord is a record's run.
 constexpr uint64_t kPlayScene = 0x12b544, kPlaySceneCmdScene = 4, kPlaySceneFromRecord = 0x12fa20;
 constexpr uint32_t kPlaySceneMax = 2999;   // scene ids 1..2999 (0x3ad540's bound 0xbb7 too)
+// ---- an event chain that ends faded out (pkp_coop_fadeout.cpp; RE in its header) ----
+// The fades: kFadeIn(s0 seconds, w0 layer, w1, w2, w3) as the runner's cleanup calls it (1.0, slot, 0, 0, 0); kFadeIsOut(layer) is
+// true while that layer's fade stands out (black); kFadeBusy(layer) while a fade runs. The cleanup's tail gates (0x480124..0x4801dc):
+// runner +kRunnerFlags bit 1 clear, byte FM + kFieldFadeHold == 0 (FM = *(main + kFieldMgr)), no stage-change request,
+// kMinigameHalves(X) >= 2 and X + kMinigameMode >= 2 (X = *(main + kMinigame)), slot == 0xbde18() (always 0).
+constexpr uint64_t kFadeIn = 0xa9fa34, kFadeIsOut = 0xaa01c8, kFadeBusy = 0xa9ff4c;
+constexpr uint64_t kRunnerFlags = 0x2006, kRunnerSlot = 0x2000;   // runner (kEventRunners above) +: u16 flags, u8 slot
+constexpr uint64_t kFieldMgr = 0x3561900, kFieldFadeHold = 0x327f19;
+constexpr uint64_t kMinigame = 0x35616e8, kMinigameHalves = 0xd7818, kMinigameMode = 0x510;
+constexpr uint64_t kTimeZonePhase = 0x4a4402;   // save root +: m_eTimeZoneDirectionPhase (1: the clock tick 0x1f9e68 still fades in)
 // ---- id bounds, one definition each (census A-251; pkp_coop_schema.h checks the ones the generated field table counts) ----
 constexpr uint32_t kCreatureMax = 0x3ff;   // creature data ids 1..0x3ff
 constexpr uint32_t kDexMax = 999, kHabitatMax = 500, kTipMax = 0x1f3;   // dex no. 1..999, habitat 1..500, tip / tutorial id 1..0x1f3

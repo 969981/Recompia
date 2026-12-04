@@ -80,6 +80,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_linkqueue.cpp"
         "${_pkp}/core/pkp_coop_placement.cpp"
         "${_pkp}/core/pkp_coop_contents.cpp"
+        "${_pkp}/core/pkp_coop_fadeout.cpp"
         "${_pkp}/core/pkp_coop_scenes.cpp"
         "${_pkp}/core/pkp_coop_charown.cpp"
         "${_pkp}/core/pkp_coop_containers.cpp"
