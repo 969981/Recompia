@@ -285,6 +285,8 @@ pub fn save_config(app: AppHandle, mut config: Config) -> Result<(), String> {
     let stored = load_config(&app);
     // a page sends the copy it read when it opened: the chosen theme is set only by set_theme (themes_cmds.rs), so an older copy never undoes it
     config.theme = stored.theme;
+    // the same for the mod ratings, set only by mods_rate (ratings_cmds.rs)
+    config.mod_votes = stored.mod_votes;
     // an install RecompLauncher keeps has no Install folder of its own (paths.rs game_dir_of): the one the other installs use stays
     if crate::managed::by_recomplauncher() {
         config.game_dir = stored.game_dir;
