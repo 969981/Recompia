@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Zonith, the launcher's second game. The launcher keeps Zonith's own setup app up to date and opens it to build the game from the
 //! player's files; once the game is built the launcher starts the game itself. This file is the pure part: the release list, which
-//! release this platform installs, what the launcher downloaded (`<data>/zonith/current.json`), the game the setup built (`read_game`)
+//! release this platform installs, what the launcher downloaded (`<data>/zonith/current.json`), the game the setup built (`find_game`)
 //! and the progress the page shows. The commands are zonith_cmds.rs.
 
 use serde::{Deserialize, Serialize};
@@ -227,16 +227,49 @@ pub fn recent_file() -> Option<PathBuf> {
 /// the player presses Start, so it may be unfinished: `ready` needs the game's file and the marker's `complete` not false (true once a
 /// setup run finished; a marker from Zonith 0.5.1 or older has no such entry, and there the game's file alone decides).
 pub fn read_game(recent: &Path) -> Option<Game> {
-    let json = |p: &Path| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).ok()?).ok();
-    let dir = PathBuf::from(json(recent)?.get("dest")?.as_str()?);
+    let dir = PathBuf::from(read_json(recent)?.get("dest")?.as_str()?);
     if !dir.is_absolute() {
         return None;
     }
-    let state = json(&dir.join(INSTALL_MARKER))?;
+    let state = read_json(&dir.join(INSTALL_MARKER))?;
     let release = state.get("release").and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let complete = state.get("complete").and_then(|v| v.as_bool()).unwrap_or(true);
     let ready = complete && dir.join(GAME_EXE).is_file();
     Some(Game { dir, release, ready })
+}
+
+fn read_json(p: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
+}
+
+/// The launcher's own record of the last folder it saw a ready game in, in `<data>/zonith/`, written like the setup's recent file
+/// (`dest`) so read_game reads both.
+pub const KNOWN_GAME_FILE: &str = "game.json";
+
+/// The game to show and start: the setup's recent install when it is ready; else the last ready game the launcher saw (`known`,
+/// KNOWN_GAME_FILE), checked again on disk; else the recent install as it is (unfinished) or nothing. The recent file alone loses a
+/// built game when the player started a setup run on another folder and cancelled it (`dest` is recorded at Start), or when the
+/// setup ran under another environment (its state folder differs: Steam, Flatpak, another XDG_STATE_HOME).
+pub fn find_game(recent: Option<&Path>, known: &Path) -> Option<Game> {
+    let last = recent.and_then(read_game);
+    if last.as_ref().is_some_and(|g| g.ready) {
+        return last;
+    }
+    read_game(known).filter(|g| g.ready).or(last)
+}
+
+/// Records `g` as the last ready game when it is ready and `known` does not name its folder already (status is asked often, the file
+/// changes rarely). An unwritable file only loses the fallback.
+pub fn remember_game(known: &Path, g: &Game) -> Result<(), String> {
+    let named = read_json(known).and_then(|v| v.get("dest")?.as_str().map(PathBuf::from));
+    if !g.ready || named.as_deref() == Some(g.dir.as_path()) {
+        return Ok(());
+    }
+    let text = serde_json::json!({ "dest": g.dir.to_string_lossy() }).to_string();
+    if let Some(parent) = known.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    crate::settings::write_atomic(known, &text)
 }
 
 /// The downloaded setup is newer than the release that built the game: the setup has to run on it once more ("v0.5.2" against "0.5.1").
@@ -379,6 +412,55 @@ mod tests {
         assert!(read_game(&recent).is_none());
         assert!(game_stale("0.5.1", "v0.5.2") && !game_stale("0.5.2", "v0.5.2") && !game_stale("0.5.3", "v0.5.2"));
         assert!(!game_stale("", "v0.5.2") && !game_stale("unknown", "v0.5.2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_built_game_is_remembered() {
+        let dir = std::env::temp_dir().join(format!("zonith-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (built, other) = (dir.join("TotK"), dir.join("Other"));
+        for g in [&built, &other] {
+            std::fs::create_dir_all(g).unwrap();
+        }
+        std::fs::write(built.join(INSTALL_MARKER), json!({"release": "0.5.2", "complete": true}).to_string()).unwrap();
+        std::fs::write(built.join(GAME_EXE), b"x").unwrap();
+        let recent = dir.join("setup.json");
+        let known = dir.join("launcher").join(KNOWN_GAME_FILE);
+        let point = |to: &Path| std::fs::write(&recent, json!({"dest": to.to_str().unwrap()}).to_string()).unwrap();
+        assert!(find_game(Some(&recent), &known).is_none() && find_game(None, &known).is_none(), "nothing recorded anywhere");
+
+        point(&built);
+        let g = find_game(Some(&recent), &known).unwrap();
+        assert!(g.ready && g.dir == built);
+        remember_game(&known, &g).unwrap();
+        assert_eq!(read_game(&known), Some(g.clone()), "the launcher's record reads like the setup's");
+
+        // the player pressed Start on another folder and cancelled: the recent file names a folder with no install, or an unfinished one
+        point(&other);
+        assert_eq!(find_game(Some(&recent), &known), Some(g.clone()), "no install there: the remembered game");
+        std::fs::write(other.join(INSTALL_MARKER), json!({"release": "0.5.2", "complete": false}).to_string()).unwrap();
+        assert_eq!(find_game(Some(&recent), &known), Some(g.clone()), "an unfinished install there: the remembered game");
+        assert_eq!(find_game(None, &known), Some(g.clone()), "no recent file (another environment): the remembered game");
+        assert!(find_game(Some(&dir.join("gone.json")), &known).unwrap().ready);
+
+        // a setup run again on the remembered folder itself: unfinished there too, so not ready
+        point(&built);
+        std::fs::write(built.join(INSTALL_MARKER), json!({"release": "0.5.3", "complete": false}).to_string()).unwrap();
+        assert!(!find_game(Some(&recent), &known).unwrap().ready, "the remembered game is checked again on disk");
+        std::fs::remove_file(built.join(INSTALL_MARKER)).unwrap();
+        point(&other);
+        let left = find_game(Some(&recent), &known).unwrap();
+        assert!(!left.ready && left.dir == other, "the remembered folder lost its install: the recent one as it is");
+
+        // only a ready game is written, and only when it moved
+        let named = || read_json(&known).and_then(|v| v.get("dest")?.as_str().map(PathBuf::from));
+        std::fs::write(other.join(GAME_EXE), b"x").unwrap();
+        remember_game(&known, &left).unwrap();
+        assert_eq!(named(), Some(built.clone()), "an unfinished game is not remembered");
+        std::fs::write(other.join(INSTALL_MARKER), json!({"release": "0.5.3", "complete": true}).to_string()).unwrap();
+        remember_game(&known, &find_game(Some(&recent), &known).unwrap()).unwrap();
+        assert_eq!(named(), Some(other.clone()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

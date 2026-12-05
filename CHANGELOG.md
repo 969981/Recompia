@@ -4,6 +4,8 @@
 
 ### Fixed
 - Zonith keeps its Play button after a Zonith or launcher update: the update is offered beside it instead of replacing it
+- Zonith's built game is still found after a setup run on another folder was cancelled, and its status no longer stays on "Downloading" after a download finished
+- A launcher update waits for Zonith to close before it restarts the launcher, as it does for Recompia
 ### Added
 - Mods page: a Native mods tab lists Recompia's built-in gameplay mods (camera aim, running jump, bag sorting, crafting search and the rest) with their settings, in Solo and in Co-op. They are the same switches as Settings > Gameplay, which links there
 

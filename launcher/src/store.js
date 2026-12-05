@@ -10,7 +10,7 @@ import { canInstall, canUpdate, gamePhase, needsFinish, taskOf } from './action.
 import { askOnlineOnce } from './online.js';
 import { feedNativePad } from './gamepad-nav.js';
 import { productOf } from './games.js';
-import { playable, updateAction } from './zonith-model.js';
+import { fromReply, playable, updateAction } from './zonith-model.js';
 
 const subs = new Set();
 let autoFinishDone = false;   // `updated` is acted on once
@@ -26,6 +26,8 @@ async function questionsFree() {
 /** A note about Recompia's install or its game, named so, since another game may be shown (store.js knows no shown game). */
 const recompiaSays = (text) => t('{game}: {text}', { game: productOf('recompia').name, text });
 const UPDATE_CANCELLED = 'update_cancelled';   // error.rs: the player stopped it, not a failure
+let zonithAsked = 0;      // zonith_status requests made, numbered; a reply older than the newest is dropped (zonith-model.js fromReply)
+let zonithEvent = null;   // the last zonith-progress as { job, at: zonithAsked when it came }
 
 /** Applies a patch, derives `task`, tells subscribers. `why`: 'app' | 'setup' | 'game' | 'news' | 'task' | 'update' | 'drop' | 'storage'. */
 function set(patch, why) {
@@ -78,7 +80,9 @@ async function onSetupEvent(p) {
 }
 
 async function onZonithProgress(p) {
-  set({ zonith: { ...(store.state.zonith ?? {}), job: p } }, 'zonith');
+  zonithEvent = { job: p, at: zonithAsked };
+  // before the first status the job waits in zonithEvent for its reply: a status of a job alone would read as "Not available"
+  if (store.state.zonith) set({ zonith: { ...store.state.zonith, job: p } }, 'zonith');
   if (['download', 'unpack'].includes(p.state)) return;
   if (p.state === 'error') toast(p.message || t('The Zonith download did not finish'), 'error');
   await store.refreshZonith(false);
@@ -126,7 +130,8 @@ export const store = {
       on('save-edit-data-progress', (p) => set({ saveEditData: p }, 'saveedit')),
       on('unpack-progress', (p) => store.state.unpack && set({ unpack: p }, 'task')),
       on('zonith-progress', onZonithProgress),
-      on('zonith-game', (p) => store.state.zonith && set({ zonith: { ...store.state.zonith, running: p.state === 'running' } }, 'zonith')),
+      // before the first status: a fresh one carries `running` (the flag is set before the event)
+      on('zonith-game', (p) => (store.state.zonith ? set({ zonith: { ...store.state.zonith, running: p.state === 'running' } }, 'zonith') : store.refreshZonith(false))),
       on('zonith-setup', () => store.refreshZonith(false)),   // the setup window closed (Linux): the game may be built now
       on('pad-state', feedNativePad),   // the launcher's own pad reader, for a webview with no Gamepad API (gamepad-nav.js)
       on('shader-storage-progress', (p) => store.state.repack && set({ repack: p }, 'task')),
@@ -242,12 +247,15 @@ export const store = {
     }
   },
 
-  /** zonith_status. refresh=false serves the cache, true asks GitHub. A failure keeps the last status. */
+  /** zonith_status. refresh=false serves the cache, true asks GitHub. A failure, or a reply a newer request overtook, keeps the last status. */
   async refreshZonith(refresh = false) {
+    const sent = ++zonithAsked;
     try {
-      const z = await api.zonithStatus({ refresh });
-      const job = store.state.zonith?.job && !z.job ? store.state.zonith.job : z.job;
-      set({ zonith: { ...z, job: job && ['download', 'unpack'].includes(job.state) ? job : z.job } }, 'zonith');
+      const z = fromReply(await api.zonithStatus({ refresh }), { sent, newest: zonithAsked, event: zonithEvent });
+      if (z) set({ zonith: z }, 'zonith');
+      // a GitHub check (up to 15 s) overtaken by a quick look: its list is in the launcher's session copy now, so one more quick look
+      // shows it (only from a refresh, so two looks never re-ask each other)
+      else if (refresh) await store.refreshZonith(false);
     } catch (e) {
       console.warn('zonith_status', e);
     }

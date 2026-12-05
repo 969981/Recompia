@@ -13,6 +13,16 @@ import { t } from './i18n.js';
 /** A download or unpack is under way. */
 export const busy = (z) => !!z?.job && ['download', 'unpack'].includes(z.job.state);
 
+/** The status to keep from a zonith_status reply, or null to drop it. `sent`: the number of the reply's request; `newest`: the number of
+ *  the newest request made; `event`: the last zonith-progress as { job, at } (at: the number of the newest request when it came), or
+ *  null. A reply older than the newest request is dropped: one taken mid-download that lands after the download ended would show
+ *  "Downloading 90%" for good. The server's job is trusted (a finished download leaves none), unless a progress event came after the
+ *  request was sent, which is newer. */
+export function fromReply(reply, { sent, newest, event }) {
+  if (sent < newest) return null;
+  return { ...reply, job: event && event.at >= sent ? event.job : reply.job };
+}
+
 /** The version a tag or release name stands for, without the v ('v0.5.0' -> '0.5.0'). */
 export const versionOf = (tag) => String(tag ?? '').replace(/^v(?=\d)/i, '');
 
