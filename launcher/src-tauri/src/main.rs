@@ -17,6 +17,9 @@ mod coop_code;
 mod coop_diag;
 mod coop_launch;
 mod coop_save;
+mod crest;
+mod crest_cmds;
+mod crest_host;
 mod dialogs;
 mod dlss;
 mod dlss_cmds;
@@ -32,6 +35,7 @@ mod fsutil;
 mod local_files;
 mod gamebuild;
 mod gh_product;
+mod gh_product_job;
 mod guard;
 mod harness;
 mod home_count;
@@ -311,6 +315,15 @@ fn main() {
             zonith_cmds::zonith_setup,
             zonith_cmds::zonith_play,
             zonith_cmds::zonith_open_dir,
+            crest_cmds::crest_status,
+            crest_cmds::crest_download,
+            crest_cmds::crest_cancel,
+            crest_cmds::crest_set_dump,
+            crest_cmds::crest_prepare,
+            crest_cmds::crest_play,
+            crest_cmds::crest_open_dir,
+            crest_cmds::crest_settings,
+            crest_cmds::crest_write_settings,
             pad::pad_poll,
         ])
         .run(tauri::generate_context!())

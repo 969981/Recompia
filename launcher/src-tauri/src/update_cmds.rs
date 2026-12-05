@@ -103,6 +103,9 @@ fn update_steps(app: &AppHandle, st: &update::UpdateState, wanted: Option<Wanted
     if let Some(why) = crate::zonith_cmds::busy_reason() {
         return Err(why.into());
     }
+    if crate::crest_cmds::job_running() {
+        return Err("Crest is downloading or setting up. Let it finish or cancel it first.".into());
+    }
     // Set up builds in the game folder the update prepares in. The game may run: the update downloads and prepares meanwhile, and
     // waits for it to close before files move (`busy`, asked until then)
     const SETUP_RUNS: &str = "Setup is running. Pause it first, then update.";
