@@ -84,6 +84,9 @@ public:
     // A message to the app that hosts the runtime (any thread; does not wait). Android: command 0x8100 + what with the value, to the
     // activity's UI thread; elsewhere only the log line.
     virtual void app_message(uint32_t, int32_t) {}
+    // The app's oldest message to the runtime (Android: command 0x8100 + what, logged; others are dropped with a warning); false with
+    // none, and always elsewhere. One JNI round trip per call: poll it now and then, not every frame.
+    virtual bool app_inbox(uint32_t*, int32_t*) { return false; }
 };
 
 // The game's answer at one frame boundary.

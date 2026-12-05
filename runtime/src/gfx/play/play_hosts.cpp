@@ -123,6 +123,18 @@ public:
         NXLOG_I(kTag, "app message 0x%x %d", static_cast<unsigned>(0x8100 + what), static_cast<int>(value));   // the command the app gets
         os::app::message(static_cast<int>(0x8100 + what), value);
     }
+    bool app_inbox(uint32_t* what, int32_t* value) override {
+        int c = 0, v = 0;
+        if (!os::app::take(&c, &v)) return false;
+        if (c < 0x8100 || c > 0x81ff) {
+            NXLOG_W(kTag, "app message in 0x%x %d: not a runtime command, dropped", static_cast<unsigned>(c), v);
+            return false;
+        }
+        NXLOG_I(kTag, "app message in 0x%x %d", static_cast<unsigned>(c), v);
+        *what = static_cast<uint32_t>(c - 0x8100);
+        *value = v;
+        return true;
+    }
 };
 GameHostImpl g_game_host;
 
