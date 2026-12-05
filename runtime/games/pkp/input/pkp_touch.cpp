@@ -52,6 +52,7 @@
 #include "ui/pkp_touch_feedback.h"
 #include "ui/pkp_touch_guide.h"
 #include "ui/pkp_touch_map.h"
+#include "ui/pkp_wheel_touch.h"
 
 #include <algorithm>
 #include <atomic>
@@ -290,6 +291,7 @@ void frame(bool, double, play::GameFrame*) {
     touch_world::aim_frame(o.aiming, now);
     float rx, ry;
     touch_move::camera(o, photo, &rx, &ry);
+    wheel_touch::output(now, &o.lx, &o.ly, &o.held);   // a wheel slot's tap (the menu side): its stick and A
     output(o.lx, o.ly, rx, ry, o.held);
 }
 

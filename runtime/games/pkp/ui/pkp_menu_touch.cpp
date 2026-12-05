@@ -12,7 +12,8 @@
 //     Outside (a menu, not the world) B
 //     Nothing                       nothing, except on a text or the title waiting for A (touch_map Where::dialog, at landing and
 //                                   at lift): A
-//     Unmapped                      the cursor walk to the list entry under the finger, then A (ui/pkp_menu_walk.h); no entry: nothing
+//     Unmapped                      mode 2: a wheel slot (emote / move wheel): the stick toward it, then A (ui/pkp_wheel_touch.h); else the
+//                                   cursor walk to the list entry under the finger, then A (ui/pkp_menu_walk.h); no entry: nothing
 //                                   (no blind B: only the B prompt goes back there; prompts on unmapped screens resolve as Prompt)
 //   horizontal swipe (>= kSwipe, at least twice as wide as tall) on a screen showing L / R: right -> L, left -> R
 //   hold kHoldNs on a bag slot without moving: select it, then X (Swap: the item is picked up), and while it is carried the game's
@@ -31,6 +32,7 @@
 // Logs under "touch": "menu touch: tap ...", "menu touch: pulse <act> (<why>)", "menu touch: <step> refused / gave up".
 #include "ui/pkp_menu_touch.h"
 #include "core/pkp_layout.h"
+#include "input/pkp_touch_mode.h"
 #include "ui/pkp_key_guide.h"
 #include "ui/pkp_menu_picture.h"
 #include "ui/pkp_menu_scroll.h"
@@ -40,6 +42,7 @@
 #include "ui/pkp_touch_drag.h"
 #include "ui/pkp_touch_feedback.h"
 #include "ui/pkp_touch_map.h"
+#include "ui/pkp_wheel_touch.h"
 
 #include <algorithm>
 #include <chrono>
@@ -175,6 +178,7 @@ void pulse(play::GameHost* host, Act a, const char* why) {
 void drop_steps() {
     select::cancel(g.ticket);   // a select asked and not run yet is never run
     menu_walk::stop();
+    wheel_touch::stop();
     g.steps.clear();
     g.ticket = 0;
     g.wait_since = 0;
@@ -457,7 +461,9 @@ void tap(play::GameHost* host, const touch_map::Snapshot& snap, uint64_t now, co
                 NXLOG_I(kTag, "menu touch: tap on no entry inside the %s screen (top class 0x%x), nothing pressed", screens::kind_name(w.target.screen),
                         snap.top.cls);
             break;
-        case Hit::Unmapped: menu_walk::start(w.pane, Act::BtnA); break;
+        case Hit::Unmapped:   // mode 2: a wheel slot (no cursor to walk): the stick toward it, then A (ui/pkp_wheel_touch.h)
+            if (!touch_mode::visuals() || !wheel_touch::start(w.pane)) menu_walk::start(w.pane, Act::BtnA);
+            break;
     }
 }
 

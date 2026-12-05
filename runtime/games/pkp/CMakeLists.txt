@@ -229,6 +229,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_menu_walk.cpp"
         "${_pkp}/ui/pkp_touch_drag.cpp"
         "${_pkp}/ui/pkp_menu_scroll.cpp"
+        "${_pkp}/ui/pkp_wheel_touch.cpp"
         "${_pkp}/ui/pkp_touch_feedback.cpp"
         "${_pkp}/ui/pkp_touch_guide.cpp"
         "${_pkp}/ui/pkp_touch_map.cpp"

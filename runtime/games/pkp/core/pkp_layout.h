@@ -652,6 +652,9 @@ constexpr NameHead kHeadInputButton = {2406722854u, 15};   // a push button part
 constexpr NameHead kHeadBuyButton = {2896524413u, 14};     // the Shop item detail's button (kLayShopBuyButton)
 constexpr NameHead kHeadChoiceWindow = {893618954u, 16};   // a choice box's window, one per count 2..6 (kLayChoices)
 constexpr NameHead kHeadTalkArrow = {2442164028u, 14};     // the talk window's advance arrow
+// The move wheel screen (L held, screen class 0xd8; found by x panes with the wheel open): 8 slots (its [item] panes)
+// on a ring centred near canvas 960, 504, clockwise from the top; a learned move's slot holds an icon instance (kLaySkillIcon), an empty one does not.
+constexpr uint32_t kLayMoveWheel = 3265178779u;
 // ---- the world's prompt list held shown (ui/pkp_touch_guide.cpp) ----
 // The bottom-left prompt list (Bag, Menu, ...) is the UI object of class kClassPromptList in the kUiOwner list: entry -> holder ->
 // {widget** data, u64 count}, data[player]; vtable main+kPromptListVtable. i32 +kWidgetShown its state: 1 showing (in-animation),
