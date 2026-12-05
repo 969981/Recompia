@@ -615,13 +615,20 @@ constexpr uint32_t kLayPhotoButtons = 1366979507u;
 // The key guide action of the world's put-away prompt (B), shown while an item is in hand.
 constexpr uint16_t kActionPutAway = 26;
 // The bag's drop prompt (+): drops the selected stack at the player's feet, no picker or confirm (a desktop test 2026-12-01). The storage
-// box's prompt sets have none (a phone shot 2026-12-01).
+// box's prompt sets have none (a phone shot). The touch modes give it no grown or finger margin; mode 2 presses it only
+// after a hold (ui/pkp_menu_touch.cpp).
 constexpr uint16_t kActionDrop = 136;
 // A key guide row (data table 1523, 8 bytes: u16 input action, u8 second key, u8, u8 label, u8, u16 flags) asks for a hold when its
 // label is one of these (static reading of the table): Y's pull and retrieve (20, 30), the bag's sort (120), D-up's part ways (123), A's
 // visualize (177), ZL's focus (234). The action alone cannot tell them: the sort shares X's a130 with the swap, pull a153 with pick up.
 constexpr uint32_t kGuideLabel = 4;   // the label byte's offset in the row
 constexpr uint8_t kGuideHoldLabels[] = {20, 30, 120, 123, 177, 234};
+// Key guide labels by meaning (static reading of the label table LD 4655; several labels share a word), for mode 2's prompt icons
+// (ui/pkp_touch_feedback.cpp): close, back or quit; confirm; info or details; favourite; sort; settings.
+constexpr uint8_t kGuideCloseLabels[] = {2, 3, 5, 58, 59, 67, 178};
+constexpr uint8_t kGuideConfirmLabels[] = {4, 6, 63, 93, 205, 227};
+constexpr uint8_t kGuideInfoLabels[] = {64, 76, 82, 111, 167, 212, 237};
+constexpr uint8_t kGuideFavoriteLabel = 75, kGuideSortLabel = 89, kGuideSettingsLabel = 216;
 // The world's interaction cross (the A / Y / X bubble beside a resident, Leave at the house exit; key guide cross 0x83): layout 291948134,
 // kNameFrame its body (the large key and the three faint ones), kHeadCrossBackdrop + <set> its backdrop under the key and
 // the text. Only the shown set's panes are drawn (a probe run). Also found by the pane scan beside the house exit
