@@ -25,12 +25,12 @@ check(GAMES.filter((g) => g.product === 'recompia').every((g) => hasPage(g, 'set
 check(stepGame('recompia', 1).id === 'coop' && stepGame('coop', 1).id === 'zonith' && stepGame('zonith', 1).id === 'recompia' && stepGame('recompia', -1).id === 'zonith', 'LT and RT walk the rail and wrap');
 const zonith = gameOf('zonith');
 check(zonith.pages.join() === 'zonith,zonith-news' && zonith.mods === null, "Zonith: its Home and its What's New, nothing of Recompia's");
-check(gameForPage(zonith, 'settings') === gameOf('recompia'), "Settings from Zonith opens Recompia's, which holds the launcher's options");
+check(GAMES.every((g) => hasPage(g, 'settings') && gameForPage(g, 'settings') === g), 'every game has a Settings page of its own: it never moves to another game');
 check(gameOf('zonith').id === 'zonith', 'a saved Zonith choice loads');
 const coop = gameOf('coop');
 const recompia = gameOf('recompia');
 check(coop.name === 'Recompia: Co-op' && GAMES.every((g) => g.tab && g.icon), 'Co-op is named "Recompia: Co-op"; every game has a sidebar tab with an icon');
-check(['coop', 'mods', 'news', 'settings'].every((p) => hasPage(coop, p)) && coop.pages.length === 4, 'Co-op: Home, Mods, Settings, News only');
+check(['coop', 'mods', 'news', 'settings'].every((p) => hasPage(coop, p)) && coop.pages.length === 3, "Co-op: Home, Mods, News of its own, and the launcher's Settings");
 for (const p of ['setup', 'linkplay', 'saveedit', 'achievements']) check(!hasPage(coop, p) && hasPage(recompia, p), `${p} is Recompia only`);
 check(PRODUCTS.every((p) => gamesOf(p).filter((g) => g.install).length === 1) && recompia.install && !coop.install && hasPage(recompia, 'setup'), 'one game per product looks after its install: Recompia (not Co-op), Zonith');
 check(!hasPage(recompia, 'coop'),'the co-op Home is not in Recompia');
@@ -42,12 +42,12 @@ check(gameForPage(coop, 'kit') === null, 'a page of no game stays where it is');
 check(shownIn({}, 'coop') && shownIn({ games: ['recompia'] }, 'recompia') && !shownIn({ games: ['recompia'] }, 'coop'), 'shownIn');
 const rowIds = (id) => sectionsIn(id).flatMap((s) => s.groups.flatMap((g) => g.rows.map((r) => r.id)));
 const all = SECTIONS.flatMap((s) => s.groups.flatMap((g) => g.rows.map((r) => r.id)));
-check(rowIds('recompia').length === all.length, 'Recompia shows every row');
+check(all.filter((id) => !rowIds('recompia').includes(id)).every((id) => /_art_credit$/.test(id)), "Recompia shows every row but the credits of the other games' art");
 const co = new Set(rowIds('coop'));
-for (const id of ['online_presence', 'online_name', 'online_events', 'save_dir', 'backup_minutes', 'profiles_note', 'game_clock', 'setup_again', 'game_files', 'repair', 'without_mods', 'channel', 'updates', 'builds', 'steam_game', 'game_dir']) {
+for (const id of ['online_presence', 'online_name', 'online_events', 'save_dir', 'backup_minutes', 'profiles_note', 'game_clock', 'setup_again', 'game_files', 'repair', 'without_mods', 'testing_help', 'steam_game', 'game_dir']) {
   check(!co.has(id), `Co-op hides ${id}`);
 }
-for (const id of ['window_mode', 'fps_limit', 'quality_preset', 'volume', 'sensitivity', 'prompt_style', 'language', 'version', 'minimize_on_play']) {
+for (const id of ['window_mode', 'fps_limit', 'quality_preset', 'volume', 'sensitivity', 'prompt_style', 'language', 'version', 'minimize_on_play', 'updates', 'version_pick', 'theme_pick']) {
   check(co.has(id), `Co-op shows ${id}`);
 }
 // extras keep their switches in every game (PROJECT.md 6.1): the gameplay rows are never filtered

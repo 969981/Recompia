@@ -1219,4 +1219,6 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Recompia에 내장되어 있어 설치할 것이 없습니다. 플레이하는 프로필({name})에 속하며 솔로와 협동 모두에 적용됩니다.',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Recompia에 내장되어 있어 설치할 것이 없습니다. 플레이하는 프로필에 속하며 솔로와 협동 모두에 적용됩니다.',
   'Also under Mods > Native mods': '모드 > 기본 모드에도 있습니다',
+  'Launcher': '런처',
+  'Hero art: SteamGridDB community': '히어로 이미지: SteamGridDB 커뮤니티',
 };

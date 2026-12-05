@@ -4,6 +4,10 @@
 //
 // The chosen theme is painted from a copy kept in localStorage (`userTheme`), so the window is right from its first frame; the list from
 // Rust then confirms it, and a theme that is gone puts the launcher's own look back.
+//
+// The player's colours apply only in a game without a look of its own (games.js `look`): in one with a fixed look, <html> data-theme
+// is that look whatever the player chose (so no token of a pack or of Sunrise leaks into it), and the choice waits for the next themed
+// game. Every write of data-theme goes through showTheme, so a late paint (syncThemes, a pick still running) cannot undo it.
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { api } from './api.js';
 import { setBrandTheme } from './branding.js';
@@ -24,6 +28,7 @@ let packs = [];       // themes.rs ThemeList.packs
 let userKey = '';     // the chosen theme of a pack, '' for one of the launcher's own looks
 let userName = '';
 let pending = Promise.resolve();   // chooseTheme runs one at a time
+let fixedLook = null; // the shown game's own look (games.js `look`), null: the player's colours
 
 function readBuiltin() {
   try { return BUILTIN.includes(localStorage.getItem('theme')) ? localStorage.getItem('theme') : 'meadow'; } catch { return 'meadow'; }
@@ -77,15 +82,26 @@ function styleTag() {
   return tag;
 }
 
+/** Puts the player's look `id` (one of BUILTIN, or 'user' for a pack's) on <html>, unless the shown game has a fixed look. */
+function showTheme(id) {
+  document.documentElement.dataset.theme = fixedLook ?? id;
+}
+
+/** The shown game's look (games.js `look`): a fixed look of theme.css, or null for the player's colours. main.js calls it per game. */
+export function setGameLook(look) {
+  fixedLook = look || null;
+  showTheme(userKey ? 'user' : readBuiltin());
+}
+
 function install(css, brand) {
   styleTag().textContent = css;
-  document.documentElement.dataset.theme = 'user';
+  showTheme('user');
   setBrandTheme(brand);
 }
 
 function uninstall() {
   document.getElementById('user-theme')?.remove();
-  document.documentElement.dataset.theme = readBuiltin();
+  showTheme(readBuiltin());
   setBrandTheme(null);
   userKey = '';
   userName = '';
@@ -125,7 +141,7 @@ export function applyTheme() {
     userKey = cached.key;
     userName = cached.name ?? '';
   } else {
-    document.documentElement.dataset.theme = readBuiltin();
+    showTheme(readBuiltin());
   }
   labelButton();
 }
@@ -172,7 +188,7 @@ async function choose(value) {
   if (BUILTIN.includes(value)) {
     try { localStorage.setItem('theme', value); } catch { /* the choice lasts until the launcher closes */ }
     uninstall();
-    document.documentElement.dataset.theme = value;
+    showTheme(value);
     await api.setTheme({ theme: '' });
   } else {
     if (!(await paint(value))) return false;
@@ -187,8 +203,9 @@ async function choose(value) {
   return true;
 }
 
-/** The Colours button: the next look (the launcher's own, then the player's themes). */
+/** The Colours button: the next look (the launcher's own, then the player's themes). A game with a fixed look has no button. */
 export function cycleTheme() {
+  if (fixedLook) return Promise.resolve();
   const next = nextTheme(BUILTIN, packs.flatMap((p) => p.themes.map((th) => th.key)), currentTheme());
   return chooseTheme(next).catch((e) => console.warn('theme', e));
 }

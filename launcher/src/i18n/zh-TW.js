@@ -1219,4 +1219,6 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': '內建於 Recompia，無需安裝。它們屬於你遊玩時使用的設定檔（{name}），單人和合作都適用。',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': '內建於 Recompia，無需安裝。它們屬於你遊玩時使用的設定檔，單人和合作都適用。',
   'Also under Mods > Native mods': '也在 Mod > 原生 Mod 中',
+  'Launcher': '啟動器',
+  'Hero art: SteamGridDB community': '主圖：SteamGridDB 社群',
 };

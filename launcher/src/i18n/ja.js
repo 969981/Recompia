@@ -1219,4 +1219,6 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Recompiaに組み込まれているので、インストールは不要です。プレイ中のプロファイル（{name}）のもので、ひとりでも協力プレイでも使われます。',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Recompiaに組み込まれているので、インストールは不要です。プレイ中のプロファイルのもので、ひとりでも協力プレイでも使われます。',
   'Also under Mods > Native mods': 'Mod > ネイティブModにもあります',
+  'Launcher': 'ランチャー',
+  'Hero art: SteamGridDB community': 'ヒーロー画像: SteamGridDB コミュニティ',
 };

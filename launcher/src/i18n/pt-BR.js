@@ -1217,4 +1217,6 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Integrados ao Recompia, então não há nada para instalar. Pertencem ao perfil com que você joga ({name}), no Solo e no Coop.',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Integrados ao Recompia, então não há nada para instalar. Pertencem ao perfil com que você joga, no Solo e no Coop.',
   'Also under Mods > Native mods': 'Também em Mods > Mods nativos',
+  'Launcher': 'Inicializador',
+  'Hero art: SteamGridDB community': 'Arte principal: comunidade do SteamGridDB',
 };

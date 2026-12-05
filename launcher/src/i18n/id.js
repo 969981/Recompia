@@ -1216,4 +1216,6 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Sudah ada di dalam Recompia, jadi tidak ada yang perlu dipasang. Mod ini milik profil yang kamu pakai untuk bermain ({name}), di Solo dan Co-op.',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Sudah ada di dalam Recompia, jadi tidak ada yang perlu dipasang. Mod ini milik profil yang kamu pakai untuk bermain, di Solo dan Co-op.',
   'Also under Mods > Native mods': 'Juga ada di Mods > Mod bawaan',
+  'Launcher': 'Peluncur',
+  'Hero art: SteamGridDB community': 'Gambar utama: komunitas SteamGridDB',
 };

@@ -7,7 +7,7 @@ import {
   Monitor, Smartphone, ThumbsDown, ThumbsUp,
 } from 'lucide';
 import {
-  faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faSliders, faVolumeHigh, faWandMagicSparkles,
+  faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faRocket, faSliders, faVolumeHigh, faWandMagicSparkles,
 } from '@fortawesome/free-solid-svg-icons';
 
 const ICONS = {
@@ -43,7 +43,7 @@ export function icon(name, cls = '') {
   return `<svg class="icon i-${name} ${cls}" viewBox="0 0 24 24" aria-hidden="true">${parts}</svg>`;
 }
 
-const FA_ICONS = { faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faSliders, faVolumeHigh, faWandMagicSparkles };
+const FA_ICONS = { faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faRocket, faSliders, faVolumeHigh, faWandMagicSparkles };
 
 /** Finished SVG markup for a Font Awesome solid icon by kebab name ("floppy-disk"). A new name is added to the import list above. */
 export function faIcon(name, cls = '') {
