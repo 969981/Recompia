@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Zonith's commands: its releases, downloading its setup app (and replacing an older one), opening it, and starting the game it
 //! built. Zonith's setup app sets the game up from the player's files in a folder the player picks; the launcher finds that folder
-//! through the setup's own records (zonith::read_game) and starts the game there. The pure part is zonith.rs.
+//! through the setup's own records, or its own of the last ready game (zonith::find_game) and starts the game there. The pure part is zonith.rs.
 //!
 //! `<app local data>/zonith/`: `<tag>/` holds a release's setup (Windows: the zip and its unpacked TotK-Setup-windows/; Linux: the
 //! AppImage while it downloads, which then moves to the Zonith folder's top and stays there, because an install records
 //! `$APPIMAGE --rebuild` to rebuild the game), `current.json` names the one in use, `releases.json` is the last release list (shown
-//! offline). A game the player installed in here is never deleted by an update (zonith::remove_old).
+//! offline), `game.json` the last folder a ready game was seen in. A game the player installed in here is never deleted by an update (zonith::remove_old).
 //! Events: `zonith-progress` (zonith::ZonithProgress) while a download runs, `zonith-game` { state: running | exited, code } for the
 //! game, `zonith-setup` when the setup app's process ends (Linux: its window closed; Windows: its starter, at once).
 
@@ -155,9 +155,15 @@ pub async fn zonith_status(app: AppHandle, refresh: Option<bool>) -> ZonithStatu
     })
 }
 
-/// The game Zonith's setup built, from the setup's own records.
-fn game() -> Option<zonith::Game> {
-    zonith::read_game(&zonith::recent_file()?)
+/// The game Zonith's setup built: from the setup's own records, else the last ready game the launcher saw (zonith::find_game). A ready
+/// game found is remembered for next time.
+fn game(app: &AppHandle) -> Option<zonith::Game> {
+    let known = zonith_dir(app).ok()?.join(zonith::KNOWN_GAME_FILE);
+    let g = zonith::find_game(zonith::recent_file().as_deref(), &known)?;
+    if let Err(e) = zonith::remember_game(&known, &g) {
+        eprintln!("zonith: the game's folder is not remembered: {e}");
+    }
+    Some(g)
 }
 
 fn installed(app: &AppHandle) -> Option<(Current, PathBuf)> {
@@ -172,7 +178,7 @@ fn status(app: &AppHandle, refresh: bool) -> ZonithStatus {
     let (list, release_error) = if zonith::SUPPORTED { releases(app, refresh) } else { (Vec::new(), None) };
     let latest = zonith::latest(&list, zonith::ASSET_SUFFIX);
     let installed = installed(app).map(|(c, d)| InstalledSetup { tag: c.tag, path: fwd(&d) });
-    let game = game().map(|g| GameStatus {
+    let game = game(app).map(|g| GameStatus {
         path: fwd(&g.dir),
         stale: installed.as_ref().is_some_and(|i| zonith::game_stale(&g.release, &i.tag)),
         release: g.release,
@@ -345,7 +351,7 @@ pub fn zonith_setup(app: AppHandle) -> Result<(), String> {
 /// `zonith-game` says when it ended.
 #[tauri::command]
 pub fn zonith_play(app: AppHandle) -> Result<(), String> {
-    let game = game().filter(|g| g.ready).ok_or("Zonith is not set up yet. Set it up first.")?;
+    let game = game(&app).filter(|g| g.ready).ok_or("Zonith is not set up yet. Set it up first.")?;
     let exe = game.dir.join(zonith::GAME_EXE);
     if S.game.swap(true, SeqCst) {
         return Err("Zonith is already running.".into());
@@ -390,7 +396,7 @@ pub fn zonith_play(app: AppHandle) -> Result<(), String> {
 /// Opens the game's folder once the setup made one, else the folder of the setup app.
 #[tauri::command]
 pub fn zonith_open_dir(app: AppHandle) -> Result<(), String> {
-    let dir = match (game().map(|g| g.dir).filter(|d| d.is_dir()), installed(&app)) {
+    let dir = match (game(&app).map(|g| g.dir).filter(|d| d.is_dir()), installed(&app)) {
         (Some(d), _) => d,
         (None, Some((_, d))) => d,
         (None, None) => zonith_dir(&app)?,
