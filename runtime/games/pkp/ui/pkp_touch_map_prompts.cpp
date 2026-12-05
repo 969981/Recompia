@@ -8,6 +8,7 @@
 #include "input/pkp_touch_mode.h"
 #include "ui/pkp_cross_guide.h"
 #include "ui/pkp_key_guide.h"
+#include "ui/pkp_prompt_scale.h"
 
 #include <cmath>
 #include <memory>
@@ -120,6 +121,7 @@ void set_pane(Where* w, const Pane& p) {
 //   width is not known; a page button's pane is larger than its drawn key: the Pokedex entry's 'R' 854..986 x 190..274 draws at
 //   872..924 x 208..244);
 // - else the pane itself.
+// A pill drawn larger (ui/pkp_prompt_scale.h, mode 2) has its edge that many times wider.
 // Returns whether the shape is a pill.
 constexpr float kPillMargin = 9.f;
 bool set_shape(Where* w, const Pane& part, const std::vector<Pane>& panes) {
@@ -127,7 +129,7 @@ bool set_shape(Where* w, const Pane& part, const std::vector<Pane>& panes) {
     for (const Pane& q : panes) {
         if (q.lay != part.lay || q.lay < 0) continue;
         if (head_is(q.name, layout::kHeadKeyGuidePill)) {
-            const float e = kPillMargin;
+            const float e = kPillMargin * prompt_scale::scale_of(q.ptr);
             w->x0 = q.x0 + e; w->y0 = q.y0 + e; w->x1 = q.x1 - e; w->y1 = q.y1 - e;
             return true;
         }

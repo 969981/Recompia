@@ -414,6 +414,7 @@ const Row kMouse[] = {
     when(key_row("Touch Camera Speed", "How fast a drag on the world turns the camera.", settings::Key::TouchCameraSpeed, 10, "%.0f%%"), &touch_screen_row),
     when(key_row("Touch Camera Invert Horizontal", "A drag to the left turns the camera right.", settings::Key::TouchCameraInvertX), &touch_screen_row),
     when(key_row("Touch Camera Invert Vertical", "A drag up tilts the camera down.", settings::Key::TouchCameraInvertY), &touch_screen_row),
+    when(key_row("Prompt Size", "How large the button prompts are drawn with the full touch screen.", settings::Key::TouchPromptSize, 10, "%.0f%%"), &touch_screen_row),
 };
 
 const Row kController[] = {

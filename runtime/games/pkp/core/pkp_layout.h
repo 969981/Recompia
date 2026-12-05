@@ -81,6 +81,10 @@ constexpr size_t kPaneTexture = 0x1b0, kTextureUv = 8;
 // u8, the pane's kind: 2 a text box; 1 and 3 the kinds 0xa7bba0 sets a sprite on (the tab cells' icons are 1).
 constexpr size_t kPaneKind = 0x112;
 constexpr uint8_t kTextPane = 2;
+// A text pane's text box settings (pane + 0x1c0, copied out by 0x1f77930 at each of its draws: 0x1f7b10c in the draw body 0x1f7b090):
+// f32 font size x and y (+0x20, +0x24; 0.5625 on the key guide labels at 1280 x 720) and the character spacing (+0x34; -5 there). The
+// glyphs are drawn at the font size whatever the pane's matrix scale (desk run).
+constexpr size_t kTextFontW = 0x1e0, kTextFontH = 0x1e4, kTextSpacingField = 0x1f4;
 
 // ---- the quad builder (0x7101f98aa4): one quad of a pane into the vertex buffer, in the pane's own units ----
 // mid: just before the vertices are written: s0 and s1 are the quad's half width and half height, s2 and s3 its centre. Every frame,
@@ -94,6 +98,9 @@ constexpr size_t kDrawPane = 8;                    // draw object: the pane
 // is built (that build's x20; kDrawPane of it is the part). A window pane holds its nine parts itself, within kWindowPaneSize of it.
 constexpr uint64_t kWindowQuadReturn = 0x1f8172c;
 constexpr size_t kQuadWindowDraw = 0x60, kWindowPaneSize = 0xcb0;
+// Its nine parts (a 3 x 3 grid, column-major: left column first, top row first in each), kWindowPartStride apart from kWindowParts. The
+// quad of each is about its own origin, the box's edge or centre of its column and row (pkp_prompt_scale.cpp; desk probe).
+constexpr size_t kWindowParts = 0x260, kWindowPartStride = 0x120;
 
 // ---- the pane draws: each KTGL pane class's draw (vtable slot +0x2b0) ORs 0x20 into the pane's flags at its start; mid hooks on that
 // store see the pane in x<reg> before the draw reads its world matrix (ui/pkp_menu_draw.cpp) ----
@@ -658,6 +665,8 @@ constexpr NameHead kHeadInputButton = {2406722854u, 15};   // a push button part
 constexpr NameHead kHeadBuyButton = {2896524413u, 14};     // the Shop item detail's button (kLayShopBuyButton)
 constexpr NameHead kHeadChoiceWindow = {893618954u, 16};   // a choice box's window, one per count 2..6 (kLayChoices)
 constexpr NameHead kHeadTalkArrow = {2442164028u, 14};     // the talk window's advance arrow
+constexpr NameHead kHeadWindow = {2638302034u, 4};        // a window sprite pane (a key guide pill, a backdrop)
+constexpr NameHead kHeadGroupAny = {4147353540u, 4};      // a grouping pane, by its name's first four bytes
 // The move wheel screen (L held, screen class 0xd8; found by x panes with the wheel open): 8 slots (its [item] panes)
 // on a ring centred near canvas 960, 504, clockwise from the top; a learned move's slot holds an icon instance (kLaySkillIcon), an empty one does not.
 constexpr uint32_t kLayMoveWheel = 3265178779u;
@@ -672,6 +681,10 @@ constexpr uint32_t kClsAmountPicker = 0x2d;
 // Yes / No talk): layout 4181028139 (sub 6), its pill (layout::kNameKeyGuidePill0) at 1346,667..1618,739 (desk pane dump). The
 // bag fills it outside the key guide hook, so no prompt record knows its button.
 constexpr uint32_t kLayHandyToggle = 4181028139u;
+// The key guide part (one instance per entry of a key guide widget, ui/pkp_key_guide.h): its frame (kNameFrame), its pill
+// (kHeadKeyGuidePill, instance 0 kNameKeyGuidePill0), the glyph (kHeadKeyGlyph) and two label text panes. Two-button prompts (a bag
+// prompt while a stack is carried, a handy row prompt on ZL + Y) are another layout with the same pill name, drawn in the row with no
+// fill reported by the key guide hook (a phone run).
 constexpr uint16_t kActionChangeMoves = 246;   // L (the wheel key, action 246)
 // The part layout of a move's icon (x panes): one instance in the world HUD's move wheel at its centre button (the current move) and one in every
 // learned slot of the move wheel screen (an empty slot has none). Its picture pane (kind 1 or 3 at kPaneKind) carries the sprite's UV record (kPaneTexture):
