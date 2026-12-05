@@ -29,6 +29,7 @@ struct Finger {
     float down_u = 0, down_v = 0;  // where it landed (a finger that moved before the first call reports both: at 20 fps a swipe
                                    // from the screen's edge was first seen 0.016 further in)
     float aspect = 16.f / 9.f;   // the picture's width / height on screen (a distance in u times this is in picture heights)
+    float height_mm = 0;         // the picture's height on screen in mm (the overlay canvas's px_per_mm: a phone's window); 0 unknown
     uint64_t down_ns = 0;        // when it landed (the clock of GamePlay::frame's caller, FrameLimiter::now_ns)
     uint64_t up_ns = 0;          // when it lifted (same clock); 0 while down and for a canceled finger
     bool down = true;            // false: it lifted or was canceled since the last call (reported once, at its last place)
