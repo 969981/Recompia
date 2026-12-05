@@ -687,6 +687,14 @@ constexpr uint32_t kLaySkillIcon = 4022056759u;
 // kWidgetPlayerArg) -> the player index the update passes to kHudAllows (true while class 0x8c's widget is up and active).
 constexpr uint16_t kClassPromptList = 0x73;
 constexpr uint64_t kPromptListVtable = 0x3338368, kPromptListTimer = 0xa4;
+// u8 widget + kPromptListCamera: set while the right stick click changes the camera distance here (its chooser main+0xf6290c lists
+// the camera distance prompt and hides the run prompt while it is set; the feeder, vtable slot 5 main+0xf62e0c, writes it from the
+// player's zone test main+0x4af08)
+constexpr uint64_t kPromptListCamera = 0xa8;
+// The feeder's source: the local player's class (vtable main+kPlayerVtable) slot kPlayerInZone (main+0x2df72c): bool (player) "stands
+// inside a zone" ([[main+0x3561710] + 0x98], main+0x4af08 with its position). The flag itself goes stale while mode 2 holds the list
+// hidden (phone run: 0 in the house and outdoors; the feeder runs only while the widget is active)
+constexpr uint64_t kPlayerVtable = 0x322fda8, kPlayerInZone = 0x238;
 constexpr uint64_t kWidgetShow = 0xe75028, kHudAllows = 0xab7448, kWidgetPlayer = 0xa6fd58, kWidgetPlayerArg = 0x30;
 // kWidgetHide(widget, 0): no-op in states 0 / 4, else plays the out-animation (+0x28, state 3).
 constexpr uint64_t kWidgetHide = 0xe74780;

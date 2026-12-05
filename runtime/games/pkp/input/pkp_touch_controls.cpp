@@ -25,6 +25,7 @@
 #include "core/pkp_layout.h"
 #include "input/pkp_touch_icons.h"
 #include "input/pkp_touch_mode.h"
+#include "input/pkp_touch_pinch.h"
 #include "input/pkp_touch_move_change.h"
 #include "input/pkp_touch_visibility.h"
 #include "ui/pkp_menu_picture.h"
@@ -392,6 +393,7 @@ bool menu_is_press(State::Press& p, const play::Finger& f, uint64_t now) {
     p.act = play::Act::BtnRStick;
     p.until = now + kMinPressNs;
     NXLOG_I("touch", "own: menu held %.0f ms -> %s (long press)", static_cast<double>(t) / 1e6, play::act_info(p.act).name);
+    touch_pinch::observe_click(now);   // indoors the click is a camera distance step: the pinch's remembered one follows it
     return false;
 }
 

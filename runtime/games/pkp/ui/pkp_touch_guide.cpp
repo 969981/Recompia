@@ -26,9 +26,12 @@
 #include "ui/pkp_touch_guide.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "input/pkp_aim.h"
 #include "input/pkp_touch_mode.h"
 #include "ui/pkp_key_guide.h"
 #include "ui/pkp_touch_map.h"
+
+#include <atomic>
 
 #include "nxrt/log.h"
 
@@ -37,6 +40,7 @@ namespace {
 
 constexpr const char* kTag = "touch";
 constexpr float kHeldTimer = 1.f;   // s: far more than one tick takes off it
+constexpr uint32_t kZoneTicks = 6;  // the zone test's period (0.3 s at 20 fps: a pinch reads it seconds after the player stopped)
 
 using guest::ok;
 using guest::rd;
@@ -44,6 +48,11 @@ using guest::rd;
 struct State {
     bool missing_logged = false;
     uint64_t shows = 0;
+    int camera_logged = -1;        // the flag's last logged value (game thread)
+    std::atomic<int> zone{-1};     // camera_flag(): the zone test's last answer
+    int zone_logged = -1;
+    uint32_t ticks = 0;
+    bool gate_logged = false;      // "the HUD is not allowed" logged for the current run of refusals
 };
 State g;
 
@@ -75,6 +84,8 @@ void laying_out(::Ctx*, uint64_t widget) {
 
 }  // namespace
 
+int camera_flag() { return g.zone.load(std::memory_order_relaxed); }
+
 void install() { key_guide::add({.name = "touch guide", .laying_out = &laying_out}); }
 
 void tick(::Ctx* c, uint64_t base, bool world, Hold hold) {
@@ -82,6 +93,41 @@ void tick(::Ctx* c, uint64_t base, bool world, Hold hold) {
     const int32_t state = w ? rd<int32_t>(w + layout::kWidgetShown) : 0;
     // the touch map keeps its frames while the list reads shown; a held-hidden list is never shown to it
     touch_map::set_prompt_list_shown(hold != Hold::Hidden && w && state == layout::kWidgetStateShown);
+    const bool mode2 = hold == Hold::Hidden;
+    const int cam = mode2 && w && ok(w + layout::kPromptListCamera, 1) ? rd<uint8_t>(w + layout::kPromptListCamera) : -1;
+    // Mode 2 only. The game's feeder calls the zone test only while kHudAllows holds (the zone object may be torn down in a load, the
+    // title, a cutscene): no call outside it, the last answer kept. Through a screen the answer is kept too; -1 once the player is
+    // unloaded or outside mode 2. The first world tick after a screen calls at once (a pinch right after a menu closes).
+    bool hud = false;
+    if (mode2 && world && w && g.ticks % kZoneTicks == 0) {
+        const uint64_t sp = guest::scratch(c);
+        const uint64_t player = guest::call(c, base + layout::kWidgetPlayer, w + layout::kWidgetPlayerArg, 0, 0, 0, 0, sp) & 0xff;
+        hud = guest::call(c, base + layout::kHudAllows, player, 0, 0, 0, 0, sp) & 1;
+        if (!hud && !g.gate_logged) NXLOG_I(kTag, "touch guide: the HUD is not allowed, the zone test waits (last answer %d kept)", g.zone.load());
+        g.gate_logged = !hud;
+    }
+    if (!mode2 || (!world && !aim::player_live())) {
+        g.zone.store(-1, std::memory_order_relaxed);
+        g.ticks = 0;
+    } else if (!world) {
+        g.ticks = 0;
+    } else if (g.ticks++ % kZoneTicks == 0 && hud) {   // the feeder's own read: the player's class slot (only on that class's vtable)
+        const uint64_t pl = aim::player();
+        const uint64_t vt = pl && ok(pl, 8) ? rd<uint64_t>(pl) : 0;
+        const int z = vt == base + layout::kPlayerVtable && ok(vt + layout::kPlayerInZone, 8)
+                          ? static_cast<int>(guest::call(c, rd<uint64_t>(vt + layout::kPlayerInZone), pl, 0, 0, 0, 0, guest::scratch(c)) & 1)
+                          : -1;
+        g.zone.store(z, std::memory_order_relaxed);
+        if (z != g.zone_logged) {
+            NXLOG_I(kTag, "touch guide: the player's zone test (camera distance) %d -> %d (prompt list flag %d)", g.zone_logged, z, cam);
+            g.zone_logged = z;
+        }
+    }
+    if (mode2 && cam >= 0 && cam != g.camera_logged) {   // not for the -1 of every screen in between
+        NXLOG_I(kTag, "touch guide: prompt list camera distance flag %d -> %d (list state %d, %s)", g.camera_logged, cam, state,
+                hold == Hold::Hidden ? "held hidden" : hold == Hold::Shown ? "held shown" : "the game's");
+        g.camera_logged = cam;
+    }
     if (!world || hold == Hold::None) return;
     if (!w) {
         if (!g.missing_logged) NXLOG_I(kTag, "touch guide: no prompt list widget of class 0x%x, the list is left alone", layout::kClassPromptList);

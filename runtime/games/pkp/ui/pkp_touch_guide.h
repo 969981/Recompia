@@ -18,5 +18,10 @@ enum class Hold { None, Shown, Hidden };
 void tick(::Ctx* c, uint64_t base, bool world, Hold hold);
 // At the touch feature's install (before the key guide feature's): the key guide client that drops the two handy row entries.
 void install();
+// Any thread: whether the right stick click changes the camera distance here, at the last tick in the world (-1 with no world or no
+// player): the game's own source of the prompt list's flag (layout::kPromptListCamera), the player's zone test
+// (layout::kPlayerInZone), called every kZoneTicks ticks, since the flag goes stale while mode 2 holds the list hidden. The flag and
+// the test are logged on each change.
+int camera_flag();
 
 }  // namespace nxrt::games::pkp::touch_guide

@@ -20,6 +20,9 @@
 //   photo  photo mode is the top screen and it landed on none of its buttons or prompts: look and pinch (input/pkp_touch_photo.h),
 //          in both touch modes; the look is the right stick as the world camera's, lifted past the photo camera's own dead zone
 //   own    mode 2 only: it landed on one of the port's own round controls (touch_controls::hit): that control is held while it is down
+//   pinch  mode 2 only: a world finger landing while another world finger is undecided or turning the camera; the two pinch
+//          (input/pkp_touch_pinch.h) until one lifts, the other then presses nothing until it lifts. The stick's and the own
+//          controls' fingers never join, a third world finger is none
 //   grown  in the world on a prompt's grown thumb margin (ui/pkp_touch_map.h Where::grown): undecided until it lifts as a tap (the
 //          prompt's button) or moves or is held (then the stick or the world, as it would have been without the margin)
 //   edge   it landed within kEdgeBand of the picture's outer edge on no entry, prompt or page button: no gesture, no menu action (no
@@ -54,6 +57,7 @@
 #include "input/pkp_touch_mode.h"
 #include "input/pkp_touch_move.h"
 #include "input/pkp_touch_photo.h"
+#include "input/pkp_touch_pinch.h"
 #include "input/pkp_touch_visibility.h"
 #include "input/pkp_touch_world.h"
 #include "ui/pkp_menu_picture.h"
@@ -110,6 +114,7 @@ struct State {
     std::atomic<uint32_t> ticked{0};       // touch_mode::swaps() at the start of the last game-frame tick that ran in a touch mode
     float out[4] = {};                     // the last touch_output: lx, ly, rx, ry, and its held buttons (the probe's "x touch")
     uint64_t out_held = 0;
+    float aspect = 0.f;                    // the picture's width / height at the last finger (the pinch's spread)
 };
 State g;
 
@@ -122,10 +127,45 @@ bool in_edge_band(const play::Finger& f) {
     return f.u < du || f.u > 1.f - du || f.v < kEdgeBand || f.v > 1.f - kEdgeBand;
 }
 
-// The side of a world finger outside the stick: the world (the camera, a tap, a hold), or none while another finger has it.
+// The world finger a second one may pinch with (mode 2): one still undecided or turning the camera, not one aiming the move (a
+// marker or a continuous hold keeps its gesture, the second finger is none).
+Track* pinch_partner() {
+    Track* t = std::find_if(g.tracks, g.tracks + g.count, [](const Track& k) { return k.side == Side::World; });
+    return t != g.tracks + g.count && (t->gesture == Gesture::Pending || t->gesture == Gesture::Camera) ? t : nullptr;
+}
+
+// The side of a world finger outside the stick: the world (the camera, a tap, a hold), or none while another finger has it; in mode 2
+// a second one makes the two a pinch (the first joins it at the landing), and a third while they pinch is none. Outside mode 2 a
+// second one is none, as upstream: the first keeps turning the camera.
 Side world_side() {
-    if (has(Side::World)) return Side::Dead;
+    if (has(Side::Pinch)) return Side::Dead;
+    if (has(Side::World)) return touch_mode::visuals() && pinch_partner() ? Side::Pinch : Side::Dead;
     return Side::World;
+}
+
+// A finger landed as the second of a pinch: the world finger already down joins it. Its camera drag stops where it is (the smoothing
+// dropped, so the view does not coast or jump), its aim is cleared and its tap or marker can no longer happen (a pinch finger presses
+// nothing). A finger on the stick or on an own control is another side and never joins.
+bool join_pinch(uint64_t landed) {
+    Track* t = pinch_partner();
+    if (!t) return false;
+    touch_pinch::joined(t->id, t->gesture == Gesture::Camera, landed, FrameLimiter::now_ns());
+    t->side = Side::Pinch;
+    touch_move::stop_camera();
+    if (t->aimed && !t->plain) touch_world::clear_aim();   // its own ray only (a lifted tap still waiting keeps its aim)
+    return true;
+}
+
+// Every frame: the spread of the pinch's two fingers, in mm, while both are down. Once one lifts the pinch ends; the other stays a
+// pinch finger pressing nothing until it lifts (no camera turn from it: no jump).
+void pinch_frame() {
+    const Track* p[2];
+    size_t n = 0;
+    for (size_t i = 0; i < g.count && n < 2; ++i)
+        if (g.tracks[i].side == Side::Pinch) p[n++] = &g.tracks[i];
+    if (n < 2) return touch_pinch::end(FrameLimiter::now_ns());
+    const float aspect = g.aspect > 0.f ? g.aspect : 16.f / 9.f;
+    touch_pinch::spread(std::hypot((p[0]->u - p[1]->u) * aspect, p[0]->v - p[1]->v) * touch_controls::mm_per_height(), FrameLimiter::now_ns());
 }
 
 // A new finger's side: menu with a screen up or on a HUD part the touch map knows, else the stick (full: touch mode Full only) or
@@ -152,6 +192,7 @@ Side side_of(const play::Finger& f, bool menu, bool photo, Track* t, bool full) 
     if (menu || edge) return Side::Edge;
     const bool stick = full && !has(Side::Stick) && (m2 ? touch_move::stick_landing(f, t) : touch_move::stick_landing_full1(f));
     const Side plain = stick ? Side::Stick : world_side();
+    if (plain == Side::Pinch) return plain;   // the second finger of a pinch, a prompt's grown margin or not
     if (w.hit == Hit::Prompt && w.grown) {   // a grown margin, or the interaction cross (a tap on it presses, a drag from it is the world's)
         t->act = w.act;
         t->fallback = plain;
@@ -189,7 +230,7 @@ void let_go(const char* why) {
     bool any = false;
     for (size_t i = 0; i < g.count; ++i)
         if (g.tracks[i].side == Side::Stick || g.tracks[i].side == Side::World || g.tracks[i].side == Side::Grown ||
-            g.tracks[i].side == Side::Own) {
+            g.tracks[i].side == Side::Own || g.tracks[i].side == Side::Pinch) {
             g.tracks[i].side = Side::Dead;
             any = true;
         }
@@ -250,6 +291,7 @@ void frame(bool, double, play::GameFrame*) {
     if (swapped) {   // a swap: every gesture under way ends, nothing stays pressed
         menu_touch::reset(g.host, &snap);
         touch_photo::reset();
+        touch_pinch::reset();   // a step's clicks still due are dropped (in Off the tick that would send them does not run)
         select::cancel_pending();   // any requester's: in Off the tick that would run it does not run, it must not run after Off
         release_all("touch mode swap");
         output(0, 0, 0, 0, 0);
@@ -259,13 +301,14 @@ void frame(bool, double, play::GameFrame*) {
     if (const bool vis = touch_mode::visuals(); vis != g.visuals) {
         g.visuals = vis;
         if (!swapped) drop_own(vis ? "touch visuals on" : "touch visuals off");
+        touch_pinch::reset();   // mode 2 came or went: no step left to fire later
     }
     menu_picture::keep(!off);
     // Off: the fingers are still taken every frame (play mode collects them only from the first call on) and dropped, so none waits
     // for a swap; one that lands now is tracked without a gesture, so it stays without one after a swap until it lifts
     play::Finger f[kMaxFingers];
     const size_t n = g.host->fingers(f, kMaxFingers);
-    if (n) touch_controls::set_picture_mm(f[0].height_mm);   // the mm below hold with the controls not drawn
+    if (n) touch_controls::set_picture_mm(f[0].height_mm), g.aspect = f[0].aspect;   // the mm below hold with the controls not drawn
     if (off) {
         for (size_t i = 0; i < n; ++i) {
             Track* t = std::find_if(g.tracks, g.tracks + g.count, [&](const Track& k) { return k.id == f[i].id; });
@@ -299,6 +342,7 @@ void frame(bool, double, play::GameFrame*) {
     // A real hide (the HUD absent over 1 s in fresh pictures: a load) lets go too: a finger held through a 14 s load pressed on unseen
     if (has(Side::Own) && touch_mode::visuals() && (!touch_visibility::world() || touch_visibility::real_hide()) && !touch_controls::changing_move())
         drop_own(touch_visibility::world() ? "controls hidden: the game's HUD gone over 1 s" : "controls hidden");
+    if (touch_mode::visuals()) touch_pinch::tick(now, snap.player_live);   // mode 2 only (no pinch, no lines in mode 1)
     touch_map::remember();
     touch_world::remember_cross(now);
     touch_controls::frame(g.host, now, snap.top.kind == screens::Kind::Title);
@@ -307,6 +351,7 @@ void frame(bool, double, play::GameFrame*) {
     bool landed[kMaxFingers];
     size_t mn = 0, pn = 0;
     Out o;
+    bool joined = false;   // a pinch began this frame: its first finger's drag of this frame (already in o) turns nothing
     for (size_t i = 0; i < n; ++i) {
         const auto id = static_cast<unsigned long long>(f[i].id);
         Track* t = std::find_if(g.tracks, g.tracks + g.count, [&](const Track& k) { return k.id == f[i].id; });
@@ -329,6 +374,7 @@ void frame(bool, double, play::GameFrame*) {
                 nt.plain = nt.a_tap = true;
                 NXLOG_D(kTag, "world touch: landed on the interaction cross: no aim (seen %.0f ms ago)", touch_world::cross_seen_ms(now));
             }
+            if (nt.side == Side::Pinch) joined |= join_pinch(nt.id);
             t = &g.tracks[g.count++];
             *t = nt;
             NXLOG_D(kTag, "finger down id=%llu u=%.3f v=%.3f (%s)", id, landing.u, landing.v, side_name(t->side));
@@ -361,6 +407,8 @@ void frame(bool, double, play::GameFrame*) {
     }
     if (m2) touch_world::settle_lifted(live, now, o, g.tracks, g.count);
     touch_move::run_frame(m2, live, now, o);
+    if (joined) o.dragging = o.aiming = false;
+    if (m2) pinch_frame();   // mode 2 only: no pinch and no "pinch:" lines in mode 1
     menu_touch::frame(g.host, snap, mf, landed, mn, now);
     touch_photo::Out po;
     touch_photo::frame(pf, pn, dt, &po);
@@ -420,6 +468,7 @@ void install(const FeatureInstall& in) {
     g.base = in.base;
     touch_world::install(in.host);
     touch_move::install(in.host);
+    touch_pinch::install(in.host);
     touch_map::install(in.base);
     touch_drag::install(in);
     touch_guide::install();
@@ -442,6 +491,8 @@ void remove() {
     g.host = nullptr;
     touch_world::install(nullptr);
     touch_move::install(nullptr);
+    touch_pinch::reset();
+    touch_pinch::install(nullptr);
     g.base = 0;
     g.menu = g.live = false;
     g.count = 0;

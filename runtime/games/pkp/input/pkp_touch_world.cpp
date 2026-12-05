@@ -156,7 +156,7 @@ void tap_lift(const Track& t, uint64_t held, bool still, bool keep = false) {
 }  // namespace
 
 const char* side_name(Side s) {
-    static const char* const kNames[] = {"menu", "stick", "world", "none", "edge", "grown", "photo", "own"};
+    static const char* const kNames[] = {"menu", "stick", "world", "none", "edge", "grown", "photo", "own", "pinch"};
     return kNames[static_cast<int>(s)];
 }
 

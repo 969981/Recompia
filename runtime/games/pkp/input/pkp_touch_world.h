@@ -18,8 +18,9 @@ constexpr float kSlopMm = 3.f;
 constexpr uint64_t kTapFullNs = 250 * kMs;
 
 // Dead: no gesture (a third world finger, or one whose gesture a screen change ended); Edge: no gesture, landed in the edge band;
-// Grown: in the world on a prompt's grown thumb margin, undecided: a tap there is the prompt, anything else its `fallback` side
-enum class Side { Menu, Stick, World, Dead, Edge, Grown, Photo, Own };
+// Grown: in the world on a prompt's grown thumb margin, undecided: a tap there is the prompt, anything else its `fallback` side;
+// Pinch: mode 2, one of the two world fingers of a pinch (input/pkp_touch_pinch.h)
+enum class Side { Menu, Stick, World, Dead, Edge, Grown, Photo, Own, Pinch };
 const char* side_name(Side s);
 enum class Gesture { Pending, Camera, Marker, Continuous, Cancelled };
 
