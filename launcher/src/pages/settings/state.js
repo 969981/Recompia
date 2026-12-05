@@ -76,7 +76,7 @@ export function env(st) {
     backupLine: backupText(st.backups),
     steam: st.steam,
     steamBusy: st.steamBusy,
-    themePacks: getPacks(),
+    themePacks: getPacks().filter((p) => !p.community),   // the player's own: the community packs come with the launcher
     themeBusy: st.themeBusy,
     backupDetail: backupDetail(st.backups),
     importing: st.importing,

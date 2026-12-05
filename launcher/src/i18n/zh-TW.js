@@ -1221,4 +1221,5 @@ export default {
   'Also under Mods > Native mods': '也在 Mod > 原生 Mod 中',
   'Launcher': '啟動器',
   'Hero art: SteamGridDB community': '主圖：SteamGridDB 社群',
+  'Community: {name}': '社群：{name}',
 };

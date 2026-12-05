@@ -128,6 +128,17 @@ export function syncAction(key, version, cached, painted) {
   return painted || cached ? 'drop' : 'none';
 }
 
+/** Every theme of the packs (themes.rs ThemeList.packs) as { key, name, kind }: `name` is the theme's own name, or `<pack>: <theme>`
+ *  when the pack holds more than that one; `kind` is 'community' for a pack the launcher carries, else 'player'. Community packs first,
+ *  as Rust lists them. */
+export function packThemes(packs) {
+  return packs.flatMap((p) => p.themes.map((th) => ({
+    key: th.key,
+    name: p.themes.length === 1 && th.name === p.name ? th.name : `${p.name}: ${th.name}`,
+    kind: p.community ? 'community' : 'player',
+  })));
+}
+
 /** The key the Colours button picks after `current` among the launcher's own looks, then the player's themes. */
 export function nextTheme(builtins, userKeys, current) {
   const all = [...builtins, ...userKeys];

@@ -1221,4 +1221,5 @@ export default {
   'Also under Mods > Native mods': 'Auch unter Mods > Native Mods',
   'Launcher': 'Launcher',
   'Hero art: SteamGridDB community': 'Hero-Bild: SteamGridDB-Community',
+  'Community: {name}': 'Community: {name}',
 };

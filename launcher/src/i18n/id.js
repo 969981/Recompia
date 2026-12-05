@@ -1218,4 +1218,5 @@ export default {
   'Also under Mods > Native mods': 'Juga ada di Mods > Mod bawaan',
   'Launcher': 'Peluncur',
   'Hero art: SteamGridDB community': 'Gambar utama: komunitas SteamGridDB',
+  'Community: {name}': 'Komunitas: {name}',
 };

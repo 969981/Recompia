@@ -1221,4 +1221,5 @@ export default {
   'Also under Mods > Native mods': '모드 > 기본 모드에도 있습니다',
   'Launcher': '런처',
   'Hero art: SteamGridDB community': '히어로 이미지: SteamGridDB 커뮤니티',
+  'Community: {name}': '커뮤니티: {name}',
 };

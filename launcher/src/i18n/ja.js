@@ -1221,4 +1221,5 @@ export default {
   'Also under Mods > Native mods': 'Mod > ネイティブModにもあります',
   'Launcher': 'ランチャー',
   'Hero art: SteamGridDB community': 'ヒーロー画像: SteamGridDB コミュニティ',
+  'Community: {name}': 'コミュニティ: {name}',
 };

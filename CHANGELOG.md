@@ -13,6 +13,7 @@
 - The launcher's version list no longer offers builds older than 0.16.0
 - Launcher: each game shows only its own pages and settings. Settings has a Launcher section (language, Minimise while playing, the version and updates) shown in every game; Zonith's Settings shows only that and About, no Recompia rows
 - Launcher: the colour themes and the Colours button are for Recompia and Co-op only. Zonith always has its own colours and a new hero picture
+- Launcher: two community themes come with the launcher, Cute Pastel and High Voltage. Settings > Launcher > Theme lists them under Community
 
 ## 0.23.0 (build A: Amarok)
 
