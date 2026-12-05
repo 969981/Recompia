@@ -3,6 +3,7 @@
 //   ?s=<scenario>    one of SCENARIOS below; the corner switcher flips them. &clean hides the switcher for screenshots.
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
+import { crestMock } from './mock-crest.js';
 
 const params = new URLSearchParams(location.search);
 const scenario = params.get('s') || 'ready';
@@ -148,7 +149,7 @@ const mockPacks = [
   ] },
   { folder: 'broken-pack', name: 'Broken Pack', version: 0, themes: [], error: 'theme.json: the file bg.png is not in the pack.', community: false },
 ];
-let mockGame = params.get('game') || 'recompia';   // &game=<recompia|coop|zonith> opens that game
+let mockGame = params.get('game') || 'recompia';   // &game=<recompia|coop|zonith|crest> opens that game
 let mockOnline = { online_asked: false, online_name: '', online_salt: 'mock-salt' };   // the switch itself is pkp.online_presence
 let mockRepair = null;
 // the online account (cloud_signin.rs): &account=off|signed_out|signed_in|expired (default signed_out). A sign-in approves itself after a
@@ -728,9 +729,12 @@ function handle(cmd, args) {
       return null;
     case 'zonith_open_dir': return null;
     case 'pad_poll': return { connected: false, buttons: Array(17).fill(false), axes: [0, 0, 0, 0] };
-    default:
+    default: {
+      const crest = crestMock(cmd, args);   // Crest's commands (mock-crest.js, &c=<state>)
+      if (crest !== undefined) return crest;
       console.warn('[mock] unknown command', cmd, args);
       throw `The mock has no command ${cmd}`;
+    }
   }
 }
 
