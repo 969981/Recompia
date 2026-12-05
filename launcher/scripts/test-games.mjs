@@ -1,6 +1,6 @@
 // Tests for the games registry (src/games.js), what each game shows in Settings (settings-schema.js sectionsIn) and whose mod set the
 // Mods page edits in each (mods-model.js scope helpers). Run: node scripts/test-games.mjs   (exit 1 on a failure)
-import { DEFAULT_GAME, GAMES, PRODUCTS, gameForPage, gameOf, gamesOf, hasPage, productOf, shownIn, stepGame } from '../src/games.js';
+import { DEFAULT_GAME, GAMES, LAUNCHER_PAGES, LOOKS, PRODUCTS, gameForPage, gameIds, gameOf, gamesOf, hasPage, productOf, shownIn, stepGame, themed } from '../src/games.js';
 import { FIELDS, SECTIONS, gameplayKeys, sectionsIn } from '../src/settings-schema.js';
 import { keepScope, scopeArgs, scopeOf, scopeOptions } from '../src/mods-model.js';
 
@@ -54,6 +54,39 @@ for (const id of ['window_mode', 'fps_limit', 'quality_preset', 'volume', 'sensi
 for (const key of gameplayKeys()) if (FIELDS[key]) check(co.has(key), `Co-op shows the gameplay row ${key}`);
 check(!sectionsIn('coop').some((s) => s.id === 'saves'), 'Co-op has no Saves section');
 check(sectionsIn('coop').every((s) => s.groups.length && s.groups.every((g) => g.rows.every((r) => shownIn(r, 'coop')))), 'Co-op sections hold only its rows');
+
+// capabilities (games.js `look`, `settings`): what each game shows is read from its row, never from its id
+for (const g of GAMES) {
+  check(g.look === null || typeof g.look === 'string', `${g.id}: look is null (the player's colours) or a fixed look`);
+  check(g.look === null || !!LOOKS[g.look]?.name, `${g.id}: its fixed look is in LOOKS`);
+  check(typeof g.settings === 'boolean', `${g.id}: says whether it has game settings`);
+  check(LAUNCHER_PAGES.every((p) => hasPage(g, p) && !g.pages.includes(p)), `${g.id}: the launcher's pages are offered, not listed again`);
+}
+check(gameIds(themed).join() === 'recompia,coop', 'the colour themes are for Recompia and Co-op only');
+check(Object.values(LOOKS).every((l) => l.name && l.credit), 'every fixed look names its art credit');
+check(!!LOOKS.crest && !GAMES.some((g) => g.look === 'crest'), "Crest's look is ready before its row");
+
+// Settings in each game: launcher-wide sections everywhere, game sections only where the game has game settings
+const rowsIn = (id) => sectionsIn(id).flatMap((s) => s.groups.flatMap((g) => g.rows));
+const LAUNCHER_ROWS = SECTIONS.filter((s) => s.launcher).flatMap((s) => s.groups.filter((g) => !g.games).flatMap((g) => g.rows.filter((r) => !r.games).map((r) => r.id)));
+for (const g of GAMES) {
+  const shown = rowsIn(g.id);
+  const has = new Set(shown.map((r) => r.id));
+  check(sectionsIn(g.id).length > 0 && sectionsIn(g.id).every((s) => s.groups.some((gr) => gr.rows.length)), `${g.id}: Settings has sections, none empty`);
+  check(LAUNCHER_ROWS.every((id) => has.has(id)), `${g.id}: every launcher-wide row`);
+  check(has.has('theme_pick') === themed(g) && has.has('theme_add') === themed(g), `${g.id}: the theme picker only where the player's colours apply`);
+  check(has.has('meadow-credit') === themed(g), `${g.id}: Meadow's credit only with the themes`);
+  check(!g.look || has.has(`${g.look}_art_credit`), `${g.id}: the credit of its own art`);
+  if (!g.settings) {
+    check(sectionsIn(g.id).every((s) => s.launcher), `${g.id}: no game settings, so only the launcher's sections`);
+    // a row that reads or writes the game's files is a game setting: a game without game settings never shows one
+    check(shown.every((r) => !r.at || [r.at].flat().every((a) => a.file === 'config')), `${g.id}: no pkp.ini or controls.ini row`);
+  }
+}
+const z = new Set(rowsIn('zonith').map((r) => r.id));
+for (const id of ['language', 'minimize_on_play', 'version', 'version_pick', 'updates', 'licences', 'privacy', 'zonith_art_credit']) check(z.has(id), `Zonith shows ${id}`);
+for (const id of ['discord_presence', 'community', 'bug', 'legal', 'command_line', 'testing_help', 'repair', 'gameplay_note', 'window_mode', 'theme_folder', 'crest_art_credit']) check(!z.has(id), `Zonith hides Recompia's ${id}`);
+check(!GAMES.some((g) => rowsIn(g.id).some((r) => r.id === 'crest_art_credit')), "Crest's credit waits for its game");
 
 // Mods: whose set the page edits
 const groups = [{ id: 'g1', name: 'Island' }, { id: 'g2', name: 'Beach' }];
