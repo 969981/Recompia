@@ -20,7 +20,7 @@
 
 namespace nxrt::games::pkp::menu_detail {
 
-constexpr size_t kPaneLayout = 216;
+using layout::kPaneLayout;
 uint32_t g_drawn_frames = kDrawnFrames;      // what "lately" means for every scan, in play-mode frames (main thread; frame_tick sets it)
 constexpr size_t kDrawnSlots = 4096;
 std::atomic<uint64_t> g_drawn_key[kDrawnSlots];

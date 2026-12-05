@@ -73,6 +73,8 @@ constexpr size_t kPaneName = 176, kPaneParent = 208, kPaneWorld = 224, kPaneName
 // kPaneWorld and kPaneLocal point to the pane's two 4x4 float matrices (X axis at [0], Y axis at [4], position at [12]); the update
 // before the draw builds them from the animation every frame, world = local x the parent's world.
 constexpr size_t kPaneLocal = 232;
+constexpr size_t kPaneLayout = 216;   // the layout instance the pane belongs to (a key guide part is one instance per entry)
+constexpr size_t kPaneSize = 240, kPaneAnchor = 268;   // u16 width, u16 height; u8 anchor (high nibble x: left / centre / right, low y)
 // A picture pane's texture record: the four corner UVs of its sprite (8 floats: u, v of top left, top right, bottom left, bottom right),
 // not animated. The record is the pane's own: setting a sprite (0xa7c05c) copies the sprite's UVs into it.
 constexpr size_t kPaneTexture = 0x1b0, kTextureUv = 8;
@@ -88,6 +90,18 @@ constexpr size_t kQuadReturn = 8;                  // x29-relative: the return a
 constexpr uint64_t kPictureQuadReturn = 0x1f772ec;   // the return into a picture pane's build
 constexpr size_t kQuadPictureDraw = 0x58;          // SP-relative: that build's draw object (its x21)
 constexpr size_t kDrawPane = 8;                    // draw object: the pane
+// The quad builder called from a window pane's build (nine-slice): the return address, and the SP-relative draw object of the part that
+// is built (that build's x20; kDrawPane of it is the part). A window pane holds its nine parts itself, within kWindowPaneSize of it.
+constexpr uint64_t kWindowQuadReturn = 0x1f8172c;
+constexpr size_t kQuadWindowDraw = 0x60, kWindowPaneSize = 0xcb0;
+
+// ---- the pane draws: each KTGL pane class's draw (vtable slot +0x2b0) ORs 0x20 into the pane's flags at its start; mid hooks on that
+// store see the pane in x<reg> before the draw reads its world matrix (ui/pkp_menu_draw.cpp) ----
+struct DrawSite { uint64_t off; int reg; };
+constexpr DrawSite kDrawSites[] = {
+    {0x1f5ac6c, 0}, {0x1f5b26c, 0}, {0x1f63094, 0}, {0x1f642a8, 0}, {0x1f6a028, 0}, {0x1f6a8c4, 0},
+    {0x1f76168, 0}, {0x1f765b4, 0}, {0x1f78030, 21}, {0x1f78124, 0}, {0x1f7aa2c, 0}, {0x1f7fe48, 0},
+};
 
 // ---- the data-table manager: table i at +0x10 + its offset (pkp_tables.h looks a row up) ----
 // u32: how many tables it holds (8-byte slots from +0x10; a table at off is there while this is above off / 8, pkp_tables.h).
@@ -100,6 +114,8 @@ constexpr uint16_t kNameIdMax = 3000;
 // Its vector at +0xcd8 (end at +0xce0) maps an action to its button (u32 per action, low byte: 0..3 the d-pad, 4 Y, 5 A, 6 X, 7 B, 8 (-),
 // 9 (+), 0xa L, 0xb R, 0xc ZL, 0xd ZR, 0xe / 0xf the stick clicks; 0x7101126e18 reads it for the key guide icons).
 constexpr uint64_t kActionButtons = 0xcd8;
+// main+0x1126e18: u8 (mgr, u16 action, bool remap, bool): the button code of an action, with the game's own L/R swap applied.
+constexpr uint64_t kActionButton = 0x1126e18;
 
 // ---- character (a player's) ----
 constexpr uint64_t kPosition = 0x20c0;           // world position (vec4; 3 floats, Y up; vtable slot 2 0x71002e40d8 returns it)
