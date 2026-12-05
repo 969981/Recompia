@@ -31,6 +31,7 @@ mod achievements_cmds;
 mod fsutil;
 mod local_files;
 mod gamebuild;
+mod gh_product;
 mod guard;
 mod harness;
 mod home_count;
