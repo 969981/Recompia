@@ -387,20 +387,11 @@ pub fn zonith_play(app: AppHandle) -> Result<(), String> {
     };
     let _ = app.emit("zonith-game", GameEvent { state: "running", code: None });
     let minimize = load_config(&app).minimize_on_play;
-    let window = app.get_webview_window("main");
-    if minimize {
-        if let Some(w) = &window {
-            let _ = w.minimize();
-        }
-    }
+    crate::window::minimize_for_play(&app, minimize);
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
         S.game.store(false, SeqCst);
-        if minimize {
-            if let Some(w) = &window {
-                let _ = w.unminimize();
-            }
-        }
+        crate::window::restore_after_play(&app, minimize);
         let _ = app.emit("zonith-game", GameEvent { state: "exited", code });
     });
     Ok(())
