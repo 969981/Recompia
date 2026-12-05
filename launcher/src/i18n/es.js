@@ -1215,4 +1215,8 @@ export default {
   'The rating could not be sent. Check the internet connection and try again.': 'No se pudo enviar la valoración. Comprueba la conexión a internet y vuelve a intentarlo.',
   'The launcher settings folder could not be found.': 'No se encontró la carpeta de ajustes del launcher.',
   'Cannot make a random id: {1}': 'No se puede crear un id aleatorio: {1}',
+  'Native mods': 'Mods nativos',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Integrados en Recompia, así que no hay nada que instalar. Pertenecen al perfil con el que juegas ({name}), en Solo y en Cooperativo.',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Integrados en Recompia, así que no hay nada que instalar. Pertenecen al perfil con el que juegas, en Solo y en Cooperativo.',
+  'Also under Mods > Native mods': 'También en Mods > Mods nativos',
 };

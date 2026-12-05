@@ -4,6 +4,8 @@
 
 ### Fixed
 - Zonith keeps its Play button after a Zonith or launcher update: the update is offered beside it instead of replacing it
+### Added
+- Mods page: a Native mods tab lists Recompia's built-in gameplay mods (camera aim, running jump, bag sorting, crafting search and the rest) with their settings, in Solo and in Co-op. They are the same switches as Settings > Gameplay, which links there
 
 ### Changed
 - Releases carry one package per platform, named Recompia. Launchers older than 0.15.0 no longer find updates: download the new version by hand from the Releases page

@@ -1,5 +1,6 @@
 // Tests for the pure part of the Mods page (src/mods-model.js). Run: node launcher/scripts/test-mods-model.mjs
-import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, hostsLine, installQuestion, isSlider, keptLine, lockAction, nextVote, ratingState, runsCode, settingValue, sizeText, unlockQuestion, updatedLine, warningLines } from '../src/mods-model.js';
+import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, hostsLine, installQuestion, isSlider, keptLine, lockAction, modsTabs, nativeLine, nextVote, openingTab, ratingState, runsCode, settingValue, sizeText, unlockQuestion, updatedLine, warningLines } from '../src/mods-model.js';
+import { FIELDS, NATIVE_MODS, gameplayKeys, schemaKey } from '../src/settings-schema.js';
 
 let bad = 0;
 const check = (ok, what) => { if (!ok) { console.log(`FAIL ${what}`); bad++; } };
@@ -78,6 +79,25 @@ check(us.title === 'Unlock sharing?' && /community stats/.test(us.lines[0]) && /
 check(keptLine([]) === '' && keptLine(undefined) === '', 'nothing kept: no line');
 check(/installed and switched on/.test(keptLine(['install'])), 'install line');
 check(/switched on again/.test(keptLine(['switch_on', 'share_on'])) && /^Sharing/.test(keptLine(['share_on'])), 'switch and sharing lines');
+
+// the tabs: co-op has no Browse; both have Native mods, and an unknown or missing wish opens the first tab
+const ids = (kind) => modsTabs(kind).map(([id]) => id).join();
+check(ids('profiles') === 'browse,installed,native' && ids('coop') === 'installed,native', 'tabs per kind');
+check(openingTab('profiles') === 'browse' && openingTab('coop') === 'installed', 'opening tab without a wish');
+check(openingTab('coop', 'native') === 'native' && openingTab('coop', 'browse') === 'installed', 'co-op opens Native mods, never Browse');
+// Native mods say whose they are: the active profile by name, or plainly when the profiles could not be read
+const named = nativeLine({ active: 'p2', profiles: [{ id: 'p1', name: 'Ash' }, { id: 'p2', name: 'Misty' }] });
+check(named.includes('(Misty)') && !named.includes('Ash'), 'native line names the active profile');
+check(!/[()]/.test(nativeLine(null)) && !/[()]/.test(nativeLine({ active: 'gone', profiles: [] })), 'native line without a profile name');
+
+// Native mods' rows (settings-schema.js NATIVE_MODS): the same row objects as Settings > Gameplay, each shown gameplay key once, in the
+// runtime's order (a setting right after its switch or a sibling setting), no hidden one, and nothing that is not a gameplay key
+const native = NATIVE_MODS.groups.flatMap((g) => g.rows).filter((r) => r.at);
+const shownMods = gameplayKeys().filter((key) => !schemaKey({ file: 'pkp', section: 'pkp', key }).hidden);
+check(shownMods.length > 0, 'no shown gameplay mods in the [pkp] schema');
+check(native.map((r) => r.id).join() === shownMods.join(), `Native mods rows ${native.map((r) => r.id).join()}, the shown gameplay keys ${shownMods.join()}`);
+for (const r of native) check(FIELDS[r.id] === r, `Native mods row ${r.id} is not the Settings > Gameplay row`);
+check(!native.some((r) => r.id === 'title_quit'), 'title_quit is hidden but has a Native mods row');
 
 console.log(bad ? `TEST FAILED (${bad})` : 'mods model tests passed');
 process.exit(bad ? 1 : 0);

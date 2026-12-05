@@ -1215,4 +1215,8 @@ export default {
   'The rating could not be sent. Check the internet connection and try again.': '評価を送信できませんでした。インターネット接続を確認して、もう一度お試しください。',
   'The launcher settings folder could not be found.': 'ランチャーの設定フォルダーが見つかりません。',
   'Cannot make a random id: {1}': 'ランダムな ID を作成できません: {1}',
+  'Native mods': 'ネイティブMod',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Recompiaに組み込まれているので、インストールは不要です。プレイ中のプロファイル（{name}）のもので、ひとりでも協力プレイでも使われます。',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Recompiaに組み込まれているので、インストールは不要です。プレイ中のプロファイルのもので、ひとりでも協力プレイでも使われます。',
+  'Also under Mods > Native mods': 'Mod > ネイティブModにもあります',
 };
