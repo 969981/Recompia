@@ -7,7 +7,7 @@ import {
   Monitor, Smartphone, ThumbsDown, ThumbsUp,
 } from 'lucide';
 import {
-  faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faSliders, faVolumeHigh, faWandMagicSparkles,
+  faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faRocket, faSliders, faVolumeHigh, faWandMagicSparkles,
 } from '@fortawesome/free-solid-svg-icons';
 
 const ICONS = {
@@ -43,7 +43,7 @@ export function icon(name, cls = '') {
   return `<svg class="icon i-${name} ${cls}" viewBox="0 0 24 24" aria-hidden="true">${parts}</svg>`;
 }
 
-const FA_ICONS = { faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faSliders, faVolumeHigh, faWandMagicSparkles };
+const FA_ICONS = { faCircleInfo, faDisplay, faFloppyDisk, faGamepad, faRocket, faSliders, faVolumeHigh, faWandMagicSparkles };
 
 /** Finished SVG markup for a Font Awesome solid icon by kebab name ("floppy-disk"). A new name is added to the import list above. */
 export function faIcon(name, cls = '') {
@@ -258,9 +258,21 @@ export function toggle(id, on, { label = '', disabled = false } = {}) {
 export function select(id, opts, value, { label = '', disabled = false } = {}) {
   const list = opts.map(optionOf);
   if (value != null && value !== '' && !list.some((o) => String(o.value) === String(value))) list.push({ value, label: String(value) });
-  const items = list.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? 'selected' : ''} ${o.disabled ? 'disabled' : ''}>${esc(o.label)}</option>`);
+  // an option with a `group` goes in an <optgroup> of that label with the options next to it that share it
+  let items = '';
+  let open = null;
+  for (const o of list) {
+    const group = o.group ?? null;
+    if (group !== open) {
+      if (open !== null) items += '</optgroup>';
+      if (group !== null) items += `<optgroup label="${esc(group)}">`;
+      open = group;
+    }
+    items += `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? 'selected' : ''} ${o.disabled ? 'disabled' : ''}>${esc(o.label)}</option>`;
+  }
+  if (open !== null) items += '</optgroup>';
   return `<span class="select">
-    <select id="${esc(id)}" ${disabled ? 'disabled' : ''} ${label ? named(label) : ''}>${items.join('')}</select>
+    <select id="${esc(id)}" ${disabled ? 'disabled' : ''} ${label ? named(label) : ''}>${items}</select>
     ${icon('chevron-down')}
   </span>`;
 }

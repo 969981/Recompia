@@ -133,13 +133,20 @@ let mockSteam = { found: true, running: false, accounts: 1, game_added: 0, launc
 let mockChannel = 'stable';
 let mockPicked = '';
 let mockTheme = params.get('usertheme') || '';   // &usertheme=<pack>/<id> starts with one of the mock packs chosen
-// the player's theme packs (themes.rs): one good pack with two themes, and one that cannot be used
+// the theme packs (themes.rs): the two community packs the launcher carries (themes_bundled.rs; their pictures do not load here), then
+// the player's: one good pack with two themes, and one that cannot be used
 const mockPacks = [
-  { folder: 'camp-pack', name: 'Camp Pack', version: 1, error: null, themes: [
+  { folder: 'community-cute-pastel', name: 'Cute Pastel', version: 1, error: null, community: true, themes: [
+    { key: 'community-cute-pastel/pastel', name: 'Cute Pastel', background: 'community-cute-pastel/bg.webp', background_position: '50% 56%', colors: { base: '#35081a', accent: '#fcb3ca' }, logo: 'community-cute-pastel/logo.webp', mark: null },
+  ] },
+  { folder: 'community-high-voltage', name: 'High Voltage (Miku x Pokemon)', version: 1, error: null, community: true, themes: [
+    { key: 'community-high-voltage/miku', name: 'High Voltage (Miku x Pokemon)', background: 'community-high-voltage/bg.webp', background_position: '50% 56%', colors: { base: '#06221f', accent: '#47e8e2' }, logo: 'community-high-voltage/logo.webp', mark: null },
+  ] },
+  { folder: 'camp-pack', name: 'Camp Pack', version: 1, error: null, community: false, themes: [
     { key: 'camp-pack/camp', name: 'Camp', background: 'camp-pack/bg.webp', background_position: '50% 56%', colors: { accent: '#ffc23d', base: '#1c1006' }, logo: 'camp-pack/logo.png', mark: 'camp-pack/mark.png' },
     { key: 'camp-pack/night', name: 'Night', background: null, background_position: null, colors: { accent: '#9fd8ff', base: '#08122a' }, logo: null, mark: null },
   ] },
-  { folder: 'broken-pack', name: 'Broken Pack', version: 0, themes: [], error: 'theme.json: the file bg.png is not in the pack.' },
+  { folder: 'broken-pack', name: 'Broken Pack', version: 0, themes: [], error: 'theme.json: the file bg.png is not in the pack.', community: false },
 ];
 let mockGame = params.get('game') || 'recompia';   // &game=<recompia|coop|zonith> opens that game
 let mockOnline = { online_asked: false, online_name: '', online_salt: 'mock-salt' };   // the switch itself is pkp.online_presence
@@ -535,8 +542,8 @@ function handle(cmd, args) {
       return null;
     case 'apply_branding': return null;
     case 'list_themes': return { packs: mockPacks };
-    case 'add_theme': mockPacks.push({ folder: 'added-pack', name: 'Added Pack', version: 2, error: null, themes: [{ key: 'added-pack/one', name: 'One', background: null, background_position: null, colors: { accent: '#ff8fd0', base: '#240a1c' }, logo: null, mark: null }] }); return { name: 'Added Pack', themes: 1 };
-    case 'remove_theme_pack': { const i = mockPacks.findIndex((p) => p.folder === args.pack); if (i >= 0) mockPacks.splice(i, 1); if (mockTheme.startsWith(`${args.pack}/`)) mockTheme = ''; return null; }
+    case 'add_theme': mockPacks.push({ folder: 'added-pack', name: 'Added Pack', version: 2, error: null, community: false, themes: [{ key: 'added-pack/one', name: 'One', background: null, background_position: null, colors: { accent: '#ff8fd0', base: '#240a1c' }, logo: null, mark: null }] }); return { name: 'Added Pack', themes: 1 };
+    case 'remove_theme_pack': { const i = mockPacks.findIndex((p) => p.folder === args.pack); if (mockPacks[i]?.community) throw 'A community theme comes with the launcher and cannot be removed.'; if (i >= 0) mockPacks.splice(i, 1); if (mockTheme.startsWith(`${args.pack}/`)) mockTheme = ''; return null; }
     case 'set_theme': mockTheme = args.theme; return null;
     case 'open_themes_dir': return null;
     case 'pick_theme_file': return 'D:/Downloads/pack.zip';

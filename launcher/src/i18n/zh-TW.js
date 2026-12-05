@@ -973,7 +973,7 @@ export default {
   'The save folder {1} holds a co-op save, and a co-op save is only played from Recompia: Co-op. Choose another save folder in the settings.': '存檔資料夾 {1} 中有合作存檔,而合作存檔只能從 Recompia: 合作 中遊玩。請在設定中選擇其他存檔資料夾。',
   'A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.': '此合作存檔開啟的某個模組需要遊戲建置時沒有包含的掛鉤點。請在 Recompia: 合作 的模組頁面為此合作存檔關閉它。',
   'Recompia: Co-op': 'Recompia: 合作',
-  'Go to Recompia': '前往 Recompia',
+  'Go to {game}': '前往 {game}',
   'Mods for': '模組用於',
   'No co-op saves yet': '還沒有合作存檔',
   'Make a co-op save on Home: each one has its own mods.': '請在首頁建立合作存檔:每個存檔都有自己的模組。',
@@ -1219,4 +1219,8 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': '內建於 Recompia，無需安裝。它們屬於你遊玩時使用的設定檔（{name}），單人和合作都適用。',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': '內建於 Recompia，無需安裝。它們屬於你遊玩時使用的設定檔，單人和合作都適用。',
   'Also under Mods > Native mods': '也在 Mod > 原生 Mod 中',
+  'Launcher': '啟動器',
+  'Hero art: SteamGridDB community': '主圖：SteamGridDB 社群',
+  'Community: {name}': '社群：{name}',
+  '{game}: {text}': '{game}：{text}',
 };

@@ -111,7 +111,7 @@ function bannerHtml(st, sec, values, e) {
   const noExe = sec.id === 'game' && ['no_exe', 'no_runtime'].includes(store.state.app?.readiness?.kind);
   const text = waiting ? t('Available after the first start of the game')
     : noExe ? fromBackend(store.state.app.readiness.detail)
-    : e.gameBusy && sec.id !== 'about' ? t('Changes apply next time the game starts')
+    : e.gameBusy && !sec.launcher ? t('Changes apply next time the game starts')   // the launcher's own sections apply at once
     : '';
   return text ? `<div class="banner ${noExe && !waiting ? 'warn' : 'info'}" data-banner="${esc(text)}">${icon(noExe && !waiting ? 'triangle-alert' : 'info')}<div>${esc(text)}</div></div>` : '';
 }

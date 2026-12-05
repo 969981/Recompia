@@ -973,7 +973,7 @@ export default {
   'The save folder {1} holds a co-op save, and a co-op save is only played from Recompia: Co-op. Choose another save folder in the settings.': 'セーブフォルダー {1} には協力プレイのセーブがあり、協力プレイのセーブは Recompia: 協力プレイ からのみ遊べます。設定で別のセーブフォルダーを選んでください。',
   'A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.': 'この協力プレイのセーブでオンになっている MOD が、ゲームに組み込まれていないフックポイントを必要としています。Recompia: 協力プレイ の MOD ページで、このセーブ用にオフにしてください。',
   'Recompia: Co-op': 'Recompia: 協力プレイ',
-  'Go to Recompia': 'Recompia へ',
+  'Go to {game}': '{game} へ',
   'Mods for': 'MOD の対象',
   'No co-op saves yet': '協力プレイのセーブはまだありません',
   'Make a co-op save on Home: each one has its own mods.': 'ホームで協力プレイのセーブを作ってください。セーブごとに専用の MOD があります。',
@@ -1219,4 +1219,8 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Recompiaに組み込まれているので、インストールは不要です。プレイ中のプロファイル（{name}）のもので、ひとりでも協力プレイでも使われます。',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Recompiaに組み込まれているので、インストールは不要です。プレイ中のプロファイルのもので、ひとりでも協力プレイでも使われます。',
   'Also under Mods > Native mods': 'Mod > ネイティブModにもあります',
+  'Launcher': 'ランチャー',
+  'Hero art: SteamGridDB community': 'ヒーロー画像: SteamGridDB コミュニティ',
+  'Community: {name}': 'コミュニティ: {name}',
+  '{game}: {text}': '{game}: {text}',
 };

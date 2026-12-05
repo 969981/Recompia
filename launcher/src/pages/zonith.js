@@ -57,6 +57,7 @@ export function render(el, ctx) {
     patch(button, `${icon(a.icon, a.busy ? 'spin' : '')}${esc(a.label)}`);
     button.disabled = a.disabled || s.zonithStarting;
     button.dataset.run = a.run ?? '';
+    button.dataset.heroPlay = a.run ?? '';   // the pad's Start presses it only when it plays (main.js)
     button.setAttribute('aria-busy', String(a.busy));
 
     const u = updateAction(z);

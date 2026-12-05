@@ -973,7 +973,7 @@ export default {
   'The save folder {1} holds a co-op save, and a co-op save is only played from Recompia: Co-op. Choose another save folder in the settings.': 'La carpeta de guardado {1} contiene una partida cooperativa, y una partida cooperativa solo se juega desde Recompia: Cooperativo. Elige otra carpeta de guardado en los ajustes.',
   'A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.': 'Un mod que esta partida cooperativa tiene activado necesita puntos de enganche con los que el juego no se compiló. Desactívalo para esta partida cooperativa en la página Mods de Recompia: Cooperativo.',
   'Recompia: Co-op': 'Recompia: Cooperativo',
-  'Go to Recompia': 'Ir a Recompia',
+  'Go to {game}': 'Ir a {game}',
   'Mods for': 'Mods para',
   'No co-op saves yet': 'Aún no hay partidas cooperativas',
   'Make a co-op save on Home: each one has its own mods.': 'Crea una partida cooperativa en Inicio: cada una tiene sus propios mods.',
@@ -1219,4 +1219,8 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Integrados en Recompia, así que no hay nada que instalar. Pertenecen al perfil con el que juegas ({name}), en Solo y en Cooperativo.',
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Integrados en Recompia, así que no hay nada que instalar. Pertenecen al perfil con el que juegas, en Solo y en Cooperativo.',
   'Also under Mods > Native mods': 'También en Mods > Mods nativos',
+  'Launcher': 'Launcher',
+  'Hero art: SteamGridDB community': 'Imagen principal: comunidad de SteamGridDB',
+  'Community: {name}': 'Comunidad: {name}',
+  '{game}: {text}': '{game}: {text}',
 };
