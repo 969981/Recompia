@@ -2,7 +2,8 @@
 // Game layer, touch input: the touch mode (pkp_touch_mode.h). Logs under the tag "touch", Info: the first decision "touch mode: <m>
 // (setting <s>, pads <n>, touch <0|1>)", a change "touch mode: <old> -> <new> (...)", the own controls going or coming with the mode
 // unchanged "touch mode: <m> stays, own controls on|off (...)"; a setting saved with no mode change logs nothing
-// and is still sent to the app (its overlay keys the pad-disconnect rule on auto).
+// and is still sent to the app (its overlay keys the pad-disconnect rule on auto). The app's menu picks the setting too (what 1 from the
+// app, the setting's index): saved like the game's own Settings row, "touch mode: the app picked <s>".
 #include "input/pkp_touch_mode.h"
 #include "core/pkp_settings.h"
 
@@ -19,6 +20,7 @@ namespace {
 constexpr const char* kTag = "touch";
 constexpr uint32_t kAppTouchMode = 1;                   // GameHost::app_message what: 0x8101
 constexpr uint64_t kPadGoneNs = 1000ull * 1000000ull;   // auto: the pad count at 0 this long before Surfaces turns Full
+constexpr uint64_t kInboxNs = 250ull * 1000000ull;      // the app's messages are polled this often (a JNI round trip each)
 constexpr const char* kSettingNames[] = {"auto", "hybrid", "full", "off"};   // in Setting order: the Spec's choices
 
 struct State {
@@ -30,6 +32,7 @@ struct State {
     uint32_t epoch = 0, gen = 0;
     Setting setting = Setting::Off;
     uint64_t due_ns = 0;   // a pad-gone change waits until then (0: none waits)
+    uint64_t inbox_ns = 0;   // the app's messages were last polled
 };
 State g;
 
@@ -53,6 +56,20 @@ Mode decide(Setting s, const play::InputDevices& d) {
     return Mode::Off;
 }
 
+// The app's menu picked a setting (GameHost::app_inbox, what kAppTouchMode, the value a Setting): saved as the game's Settings row
+// saves it, so the generation moves and this update decides with it.
+void take_app_pick(play::GameHost* host, uint64_t now_ns) {
+    if (now_ns - g.inbox_ns < kInboxNs) return;
+    g.inbox_ns = now_ns;
+    uint32_t what = 0;
+    int32_t v = 0;
+    while (host->app_inbox(&what, &v)) {
+        if (what != kAppTouchMode || v < 0 || v > 3) continue;
+        const bool saved = settings::set_str(settings::Key::TouchMode, kSettingNames[v]);
+        NXLOG_I(kTag, "touch mode: the app picked %s (%s)", kSettingNames[v], saved ? "saved" : "in force until the game closes");
+    }
+}
+
 }  // namespace
 
 Mode now() { return g.mode.load(std::memory_order_relaxed); }
@@ -68,6 +85,7 @@ const char* name(Mode m) {
 const char* name(Setting s) { return kSettingNames[static_cast<int>(s)]; }
 
 bool update(play::GameHost* host, uint64_t now_ns) {
+    take_app_pick(host, now_ns);
     const play::InputDevices d = host->input_devices();
     const uint32_t gen = settings::generation();
     const bool moved = !g.started || d.epoch != g.epoch || gen != g.gen;

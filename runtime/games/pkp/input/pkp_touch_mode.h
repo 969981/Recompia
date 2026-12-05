@@ -10,7 +10,8 @@
 // other change is in force in the update that sees it. Mode 2 (visuals(), an experimental mode) runs only with the setting full,
 // picked by the player, and no pad counted: the Android app keeps its on-screen pad hidden and out of SDL in full alone
 // (overlay/TouchOverlay.kt); auto never resolves to mode 2. Each decision is sent to the app (GameHost::app_message, what 1 = 0x8101,
-// value mode | setting << 4).
+// value mode | setting << 4). The app's touch menu sends the setting it picked back (GameHost::app_inbox, what 1, the Setting's index):
+// saved to [pkp] touch_mode like the game's Settings row, so the mode follows live and the app hears the new setting in 0x8101.
 #pragma once
 #include <cstdint>
 
@@ -28,7 +29,8 @@ bool touch_known();          // any thread: InputDevices::touch at the last upda
 uint32_t swaps();            // any thread: how many times now() changed since start, the first decision not counted
 const char* name(Mode m);    // "off" "surfaces" "full"
 const char* name(Setting s); // "auto" "hybrid" "full" "off" (the setting's values)
-// Main thread, once a frame, first thing in the touch feature's frame. Reads host->input_devices() and settings::generation();
+// Main thread, once a frame, first thing in the touch feature's frame. Takes the app's picked setting (polled every 250 ms), then reads
+// host->input_devices() and settings::generation();
 // recomputes only when one moved or a debounce is due. On a change: logs, posts the notice, sends 0x8101. True when now() changed in
 // this call (never for the first decision after start).
 bool update(play::GameHost* host, uint64_t now_ns);
