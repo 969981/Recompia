@@ -5,7 +5,7 @@ import './components.css';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api } from './api.js';
 import { brandImg, setBrandGame } from './branding.js';
-import { GAMES, PRODUCTS, gameForPage, gameOf, gamesOf, hasPage, productOf, stepGame, themed } from './games.js';
+import { GAMES, PRODUCTS, gameForPage, gameOf, gamesOf, hasPage, productOf, setsUp, stepGame, themed } from './games.js';
 import { t } from './i18n.js';
 import { errText, esc, icon } from './ui.js';
 import { store } from './store.js';
@@ -57,11 +57,17 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
   if (q.get('section')) startOpts = { ...startOpts, section: q.get('section') };   // &section=<id>: Settings opens on that section
 }
 
-// where the task pill leads: [game, page] (a page of another game switches to that game, see switchGame). Every task but Zonith's is
-// Recompia's install, so Settings for DLSS is Recompia's own (every game has a Settings page, see games.js LAUNCHER_PAGES)
+// where the task pill leads: the product whose task it is and the page, shown in that product's install game (games.js `install`;
+// every game has a Settings page, so DLSS's must name Recompia's)
 const TASK_PAGE = {
-  setup: ['recompia', 'setup'], unpack: ['recompia', 'setup'], update: ['recompia', 'home'], dlss: ['recompia', 'settings'],
-  repack: ['recompia', 'home'], zonith: ['zonith', 'zonith'],
+  setup: { product: 'recompia', page: 'setup' }, unpack: { product: 'recompia', page: 'setup' }, update: { product: 'recompia', page: 'home' },
+  dlss: { product: 'recompia', page: 'settings' }, repack: { product: 'recompia', page: 'home' }, zonith: { product: 'zonith', page: 'zonith' },
+};
+const taskTarget = (kind) => TASK_PAGE[kind] && { game: gamesOf(TASK_PAGE[kind].product).find((g) => g.install), page: TASK_PAGE[kind].page };
+// what a rail tile's badge says, per product (the game that looks after the install carries the update): null for nothing
+const RAIL_BADGE = {
+  recompia: (s, g) => (g.install && s.news.update ? { text: t('Update') } : null),
+  zonith: (s) => zonithBadge(s.zonith),
 };
 // the tasks whose page always shows their progress, so the pill would say it twice there (Settings shows DLSS only on one tab)
 const SHOWN_ON_PAGE = new Set(['setup', 'unpack', 'update', 'repack', 'zonith']);
@@ -145,7 +151,7 @@ function drawTools() {
 function listen() {
   rail.addEventListener('click', (e) => {
     const pick = e.target.closest('.rail-game')?.dataset.game;   // not '[data-game]': <html> carries data-game too, which made every rail button a game switch
-    if (pick) return switchGame(pick);
+    if (pick) return switchGame(pick, undefined, undefined, true);
     if (e.target.closest('#theme-btn')) {
       cycleTheme();
     }
@@ -154,21 +160,23 @@ function listen() {
       try { localStorage.setItem('sidebar', hide ? 'hide' : 'show'); } catch { /* the choice lasts until the launcher closes */ }
       applySidebar(hide);
     }
-    if (e.target.closest('#settings-btn') && current !== 'settings') go('settings');
+    // the rail's gear is the launcher's own: Settings on its Launcher section, in the shown game (the top bar's tab opens where it was)
+    if (e.target.closest('#settings-btn')) go('settings', { section: 'launcher' });
   });
   nav.addEventListener('click', (e) => {
     const page = e.target.closest('[data-page]')?.dataset.page;
     if (page && page !== current) go(page);
   });
   tools.addEventListener('click', (e) => {
-    const target = e.target.closest('#task-pill') && TASK_PAGE[pillTask()?.kind];
-    if (target && (target[0] !== shown.id || target[1] !== current)) switchGame(...target);
+    const target = e.target.closest('#task-pill') && taskTarget(pillTask()?.kind);
+    if (target && (target.game !== shown || target.page !== current)) switchGame(target.game.id, target.page);
   });
 }
 
-/** Shows game `id` (games.js): the choice is saved to launcher.json `game`, then the rail, the tabs, the pictures and the page follow.
- *  `page`: where to land (the game's Home when absent). */
-async function switchGame(id, page, opts) {
+/** Shows game `id` (games.js): the rail, the tabs, the pictures and the page follow. `page`: where to land (the game's Home when absent).
+ *  `remember`: the player chose it (the rail, LT and RT), so it is saved to launcher.json `game` for the next start; a detour (a page
+ *  only another game has, the task pill) is not. The save does not hold the page back. */
+async function switchGame(id, page, opts, remember = false) {
   const next = gameOf(id);
   if (next.id !== shown.id) {
     const art = gameOf(shown.id).product !== next.product;
@@ -178,11 +186,10 @@ async function switchGame(id, page, opts) {
       setTimeout(() => delete document.body.dataset.swapping, ART_SWAP_MS);
     }
     drawNav();
-    try {
-      await api.saveConfig({ config: { ...(await api.getConfig()), game: next.id } });
-    } catch (e) {
-      console.warn('save_config', e);   // the choice lasts until the launcher closes
-    }
+  }
+  if (remember) {
+    api.getConfig().then((c) => api.saveConfig({ config: { ...c, game: next.id } }))
+      .catch((e) => console.warn('save_config', e));   // the choice lasts until the launcher closes
   }
   return go(page ?? next.home, opts);
 }
@@ -226,8 +233,7 @@ function drawChrome() {
   for (const b of rail.querySelectorAll('[data-game]')) {
     const badge = b.querySelector('.rail-badge');
     const g = gameOf(b.dataset.game);
-    const say = g.product === 'zonith' ? zonithBadge(store.state.zonith)
-      : g.id === 'recompia' && store.state.news.update ? { text: t('Update') } : null;
+    const say = RAIL_BADGE[g.product]?.(store.state, g) ?? null;
     badge.hidden = !say;
     if (say) { badge.textContent = say.text; badge.classList.toggle('busy', !!say.busy); }
   }
@@ -235,7 +241,7 @@ function drawChrome() {
   const pill = document.getElementById('task-pill');
   // the page the task belongs to shows it already (a Home's Play button and bar): the pill is for every other page
   const task = pillTask();
-  pill.hidden = !task || (SHOWN_ON_PAGE.has(task.kind) && TASK_PAGE[task.kind]?.[1] === current);
+  pill.hidden = !task || (SHOWN_ON_PAGE.has(task.kind) && taskTarget(task.kind)?.page === current);
   if (!task) return;
   const pct = task.pct === null ? '' : `${task.pct}%`;
   const say = pct ? `${task.label}, ${pct}` : task.label;
@@ -251,24 +257,23 @@ function drawChrome() {
  *  stays). */
 async function go(page, opts = {}) {
   if (!PAGES[page]) return;
-  // the first Home of a launcher start, when it is one of Recompia's (the online account is for its Cloud Islands; a start on Zonith is not
-  // asked): Cloud Islands switched on and signed out (and not skipped), the sign-in screen comes first and the start questions (freeing shader
-  // space) wait behind it (cloud-signin.js welcomeOwed, pages/welcome.js)
-  const firstHome = !welcomeAsked && GAMES.find((g) => g.home === page);
+  // the first Home of a launcher start of a product with an online account (games.js `signin`: Recompia's Cloud Islands; a Zonith Home
+  // does not count, so a start on Zonith still asks at the first Recompia Home): Cloud Islands switched on and signed out (and not
+  // skipped), the sign-in screen comes first and the start questions (freeing shader space) wait behind it (cloud-signin.js welcomeOwed,
+  // pages/welcome.js)
+  const firstHome = !welcomeAsked && GAMES.find((g) => g.home === page && productOf(g).signin);
   if (firstHome) {
     welcomeAsked = true;
-    if (firstHome.product === 'recompia') {
-      let release;
-      store.holdQuestions(new Promise((r) => { release = r; }));
-      const before = token;
-      if (await welcomeOwed().catch(() => false) && token === before) return go('welcome', { next: page, nextOpts: opts, release });
-      release();
-    }
+    let release;
+    store.holdQuestions(new Promise((r) => { release = r; }));
+    const before = token;
+    if (await welcomeOwed().catch(() => false) && token === before) return go('welcome', { next: page, nextOpts: opts, release });
+    release();
   }
   // a page the shown game lacks (Set up from Co-op, Home from Zonith's task pill, first run) is shown in the game that has it
   const owner = gameForPage(shown, page);
   if (owner && owner !== shown) return switchGame(owner.id, page, opts);
-  if (shown.product === 'recompia' && releaseQuestions) { releaseQuestions(); releaseQuestions = null; }
+  if (setsUp(shown) && releaseQuestions) { releaseQuestions(); releaseQuestions = null; }
   const id = ++token;
   leaving.forEach((fn) => fn());
   leaving = [];
@@ -284,6 +289,7 @@ async function go(page, opts = {}) {
     ...opts,
     go,
     switchGame,
+    chooseGame: (gameId) => switchGame(gameId, undefined, undefined, true),   // the player picked the game: remembered like the rail
     game: shown,
     on(fn) {
       if (id !== token) return () => {};
@@ -357,12 +363,14 @@ async function start() {
   // the static shell of index.html is English; the language of the player goes on here
   document.getElementById('winbtns').setAttribute('aria-label', t('Window'));
   startGamepadNav({
-    switchGame: (step) => switchGame(stepGame(shown.id, step).id),
-    play: () => document.querySelector('#view [data-hero-play]:not(:disabled)')?.click(),
+    switchGame: (step) => switchGame(stepGame(shown.id, step).id, undefined, undefined, true),
+    // Start presses the shown Home's main button only when it plays (data-hero-play="play"): never a download, a setup or a folder pick
+    play: () => document.querySelector('#view [data-hero-play="play"]:not(:disabled)')?.click(),
   });
   shown = gameOf(await api.getConfig().then((c) => c?.game, () => ''));
-  // what the launcher asks by itself at start (freeing shader space, store.js) is about Recompia's install: not over another game
-  if (shown.product !== 'recompia') store.holdQuestions(new Promise((r) => { releaseQuestions = r; }));
+  // what the launcher does by itself at start for the product it sets up (its questions, its mod notes, finishing its update: store.js)
+  // waits while another product's game is shown, until one of its games is
+  if (!setsUp(shown)) store.holdQuestions(new Promise((r) => { releaseQuestions = r; }));
   listen();
   drawRail();
   syncThemes();
@@ -386,7 +394,7 @@ async function start() {
     once();
     if (startPage) go(startPage, startOpts);
     // first run sets up Recompia; a player who chose another product's game opens on it, it has nothing to set up here
-    else if (shown.product !== 'recompia') go(shown.home);
+    else if (!setsUp(shown)) go(shown.home);
     else go(isFirstRun(s) ? 'setup' : shown.home, { firstRun: isFirstRun(s) });
   });
 }

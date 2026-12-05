@@ -973,7 +973,7 @@ export default {
   'The save folder {1} holds a co-op save, and a co-op save is only played from Recompia: Co-op. Choose another save folder in the settings.': 'Le dossier de sauvegarde {1} contient une sauvegarde coop, et une sauvegarde coop se joue uniquement depuis Recompia: Coop. Choisis un autre dossier de sauvegarde dans les réglages.',
   'A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.': 'Un mod activé dans cette sauvegarde coop a besoin de points d\'accroche avec lesquels le jeu n\'a pas été construit. Désactive-le pour cette sauvegarde coop sur la page Mods de Recompia: Coop.',
   'Recompia: Co-op': 'Recompia: Coop',
-  'Go to Recompia': 'Aller à Recompia',
+  'Go to {game}': 'Aller à {game}',
   'Mods for': 'Mods pour',
   'No co-op saves yet': 'Aucune sauvegarde coop pour l\'instant',
   'Make a co-op save on Home: each one has its own mods.': 'Crée une sauvegarde coop sur l\'Accueil : chacune a ses propres mods.',
@@ -1222,4 +1222,5 @@ export default {
   'Launcher': 'Launcher',
   'Hero art: SteamGridDB community': 'Image principale : communauté SteamGridDB',
   'Community: {name}': 'Communauté : {name}',
+  '{game}: {text}': '{game} : {text}',
 };

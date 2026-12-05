@@ -973,7 +973,7 @@ export default {
   'The save folder {1} holds a co-op save, and a co-op save is only played from Recompia: Co-op. Choose another save folder in the settings.': '저장 폴더 {1}에 협동 저장 데이터가 있으며, 협동 저장 데이터는 Recompia: 협동에서만 플레이할 수 있습니다. 설정에서 다른 저장 폴더를 고르세요.',
   'A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.': '이 협동 저장 데이터에서 켠 모드가 게임에 빌드되지 않은 후킹 지점을 필요로 합니다. Recompia: 협동의 모드 페이지에서 이 협동 저장 데이터에 대해 끄세요.',
   'Recompia: Co-op': 'Recompia: 협동',
-  'Go to Recompia': 'Recompia로 이동',
+  'Go to {game}': '{game}로 이동',
   'Mods for': '모드 대상',
   'No co-op saves yet': '아직 협동 저장 데이터가 없습니다',
   'Make a co-op save on Home: each one has its own mods.': '홈에서 협동 저장 데이터를 만드세요. 저장 데이터마다 자체 모드가 있습니다.',
@@ -1222,4 +1222,5 @@ export default {
   'Launcher': '런처',
   'Hero art: SteamGridDB community': '히어로 이미지: SteamGridDB 커뮤니티',
   'Community: {name}': '커뮤니티: {name}',
+  '{game}: {text}': '{game}: {text}',
 };

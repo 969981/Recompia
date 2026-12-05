@@ -971,7 +971,7 @@ export default {
   'The save folder {1} holds a co-op save, and a co-op save is only played from Recompia: Co-op. Choose another save folder in the settings.': 'Folder save {1} berisi save co-op, dan save co-op hanya dimainkan dari Recompia: Co-op. Pilih folder save lain di pengaturan.',
   'A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.': 'Salah satu mod yang aktif di save co-op ini membutuhkan hook point yang belum dibangun bersama game. Matikan mod tersebut untuk save co-op ini di halaman Mods pada Recompia: Co-op.',
   'Recompia: Co-op': 'Recompia: Co-op',
-  'Go to Recompia': 'Buka Recompia',
+  'Go to {game}': 'Buka {game}',
   'Mods for': 'Mod untuk',
   'No co-op saves yet': 'Belum ada save co-op',
   'Make a co-op save on Home: each one has its own mods.': 'Buat save co-op di Beranda: masing-masing memiliki mod sendiri.',
@@ -1219,4 +1219,5 @@ export default {
   'Launcher': 'Peluncur',
   'Hero art: SteamGridDB community': 'Gambar utama: komunitas SteamGridDB',
   'Community: {name}': 'Komunitas: {name}',
+  '{game}: {text}': '{game}: {text}',
 };

@@ -10,7 +10,7 @@
 // game. Every write of data-theme goes through showTheme, so a late paint (syncThemes, a pick still running) cannot undo it.
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { api } from './api.js';
-import { setBrandTheme } from './branding.js';
+import { setBrandTheme, themeTargets } from './branding.js';
 import { t } from './i18n.js';
 import { brandOf, nextTheme, packThemes, syncAction, themeCss } from './themes-model.js';
 import { errText, toast } from './ui.js';
@@ -125,7 +125,7 @@ async function paint(key) {
   const sharp = theme.background ? url(theme.background) : null;
   const soft = sharp ? await makeSoft(sharp) : null;
   const css = themeCss({ colors: theme.colors, art: { sharp, soft }, position: theme.background_position });
-  const brand = brandOf(theme, url);
+  const brand = brandOf(theme, url, themeTargets());
   install(css, brand);
   writeCache({ key, name: userName, version: pack.version, css, brand });
   return true;

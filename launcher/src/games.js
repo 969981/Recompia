@@ -4,7 +4,10 @@
 // Recompia: Co-op, which is the same install played together on a co-op save of its own, so it sits under Recompia on the rail and has a
 // hero of its own on Recompia's Home. Zonith has one.
 //
-// Game row: { id, product, name, tab, icon, home, pages, mods, install, look, settings }
+// Product row: { id, name, games, signin }
+//   signin   its online account (Cloud Islands, cloud-signin.js) is asked for on the first of its Homes a launcher start shows
+//
+// Game row: { id, product, name, tab, icon, home, pages, mods, install, look, settings, feature }
 //   product  the PRODUCTS id it belongs to (which install, readiness and update it uses)
 //   name     the full name, for screen readers and messages ('Recompia' and 'Zonith' are names and stay in English)
 //   tab      the short word on its rail entry
@@ -17,6 +20,7 @@
 //   look     null: the player's colours (theme.css's own looks and theme packs, themes.js), with the Colours button and the theme picker;
 //            else the game's own fixed look, theme.css `:root[data-theme="<look>"]` (its art and colours), and no colour choice at all
 //   settings the game has game settings in the launcher (settings-schema.js sections, groups and rows not marked `launcher`)
+//   feature  { title, text }: a card on the Home of its product's install game that leads to it (Co-op on Recompia's Home); absent: none
 //
 // The launcher's own pages (LAUNCHER_PAGES) are offered in every game: Settings always holds the launcher-wide sections (language, the
 // launcher's options and updates, About), and the shown game's own sections when it has game settings. A section, group or row
@@ -29,8 +33,8 @@
 import { t } from './i18n.js';
 
 export const PRODUCTS = [
-  { id: 'recompia', name: 'Recompia', games: ['recompia', 'coop'] },
-  { id: 'zonith', name: 'Zonith', games: ['zonith'] },
+  { id: 'recompia', name: 'Recompia', games: ['recompia', 'coop'], signin: true },
+  { id: 'zonith', name: 'Zonith', games: ['zonith'], signin: false },
 ];
 
 /** Pages every game offers: the launcher's own. */
@@ -51,6 +55,7 @@ export const GAMES = [
     // co-op saves are played only from here (coop_save.rs refuses one as the singleplayer save); the install itself is Recompia's
     id: 'coop', product: 'recompia', name: t('Recompia: Co-op'), tab: t('Co-op'), icon: 'users', home: 'coop', mods: 'coop', install: false,
     look: null, settings: true,
+    feature: { title: t('Play the story together'), text: t('Up to 4 players, on their own PCs or together on one') },
     pages: ['coop', 'mods', 'news'],
   },
   {
@@ -71,6 +76,13 @@ export const productOf = (game) => PRODUCTS.find((p) => p.id === (typeof game ==
 
 /** The games of a product, in rail order. */
 export const gamesOf = (product) => GAMES.filter((g) => g.product === (typeof product === 'string' ? product : product.id));
+
+/** The game of `game`'s product that looks after its install (Set up, Update): the one to go to for them. */
+export const installGameOf = (game) => gamesOf(game.product).find((g) => g.install);
+
+/** The game's product is set up on this launcher's Set up page (Recompia): its first run, its start questions and its update's
+ *  finishing are the launcher's to ask. Another product (Zonith) has a setup of its own. */
+export const setsUp = (game) => gamesOf(game.product).some((g) => g.pages.includes('setup'));
 
 /** The game offers page `page`: one of its own, or one of the launcher's. */
 export const hasPage = (game, page) => game.pages.includes(page) || LAUNCHER_PAGES.includes(page);

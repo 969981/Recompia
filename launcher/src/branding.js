@@ -6,6 +6,7 @@ import markUrl from './art/mark.png';
 import markTestingUrl from './art/mark-testing.png';
 import zonithLogoUrl from './art/zonith-logo.webp';
 import zonithMarkUrl from './art/zonith-mark.png';
+import { gameIds, themed } from './games.js';
 
 const RECOMPIA_ART = { logo: logoUrl, mark: markUrl, 'mark-testing': markTestingUrl };
 
@@ -18,8 +19,15 @@ const GAME_ART = {
 };
 
 let currentGame = 'recompia';
-/** The player's theme (themes.js): { game: { kind: address } }. Only Recompia and Co-op are ever listed; Zonith keeps its own. */
+/** The player's theme (themes.js): { game: { kind: address } }. Only the games in themeTargets are ever listed. */
 let themeArt = {};
+
+/** Which games take a theme's logo and mark (themes-model.js brandOf): the games that take the player's colours (games.js `look`); the
+ *  logo only where the game shows its product's own wordmark (Recompia's), not a wordmark of its own (Co-op's carries its badge). */
+export const themeTargets = () => ({
+  logo: gameIds((g) => themed(g) && GAME_ART[g.id]?.logo === logoUrl),
+  mark: gameIds(themed),
+});
 
 /** The picture of `kind` (logo, mark, mark-testing) of the current game; `game` asks for another game's. */
 export const brandUrl = (kind, game = currentGame) => themeArt[game]?.[kind] ?? (GAME_ART[game] ?? RECOMPIA_ART)[kind];

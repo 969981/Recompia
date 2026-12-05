@@ -58,8 +58,10 @@ same(nextTheme(['a', 'b'], ['p/x'], 'p/x'), 'a', 'wraps');
 same(nextTheme(['a', 'b'], [], 'gone/y'), 'a', 'an unknown current starts over');
 
 // branding: Co-op keeps its wordmark, Zonith never appears
-same(brandOf({ logo: 'l', mark: 'm' }, (f) => `u:${f}`), { recompia: { logo: 'u:l', mark: 'u:m' }, coop: { mark: 'u:m' } }, 'brandOf');
-check(!('zonith' in brandOf({ logo: 'l', mark: 'm' }, (f) => f)), 'zonith keeps its own');
+const TARGETS = { logo: ['recompia'], mark: ['recompia', 'coop'] };   // what branding.js themeTargets gives today
+same(brandOf({ logo: 'l', mark: 'm' }, (f) => `u:${f}`, TARGETS), { recompia: { logo: 'u:l', mark: 'u:m' }, coop: { mark: 'u:m' } }, 'brandOf');
+check(!('zonith' in brandOf({ logo: 'l', mark: 'm' }, (f) => f, TARGETS)), 'zonith keeps its own');
+same(brandOf({ mark: 'm' }, (f) => f, TARGETS), { recompia: { mark: 'm' }, coop: { mark: 'm' } }, 'a picture the theme lacks is not listed');
 
 // at start: a saved theme with an unchanged kept copy stays (the bug that opened in Meadow), a changed or missing copy is painted, a gone pack drops
 const kept = { key: 'p/t', version: 7 };

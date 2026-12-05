@@ -1,6 +1,6 @@
 // Tests for the games registry (src/games.js), what each game shows in Settings (settings-schema.js sectionsIn) and whose mod set the
 // Mods page edits in each (mods-model.js scope helpers). Run: node scripts/test-games.mjs   (exit 1 on a failure)
-import { DEFAULT_GAME, GAMES, LAUNCHER_PAGES, LOOKS, PRODUCTS, gameForPage, gameIds, gameOf, gamesOf, hasPage, productOf, shownIn, stepGame, themed } from '../src/games.js';
+import { DEFAULT_GAME, GAMES, LAUNCHER_PAGES, LOOKS, PRODUCTS, gameForPage, gameIds, gameOf, gamesOf, hasPage, installGameOf, productOf, setsUp, shownIn, stepGame, themed } from '../src/games.js';
 import { FIELDS, SECTIONS, gameplayKeys, sectionsIn } from '../src/settings-schema.js';
 import { keepScope, scopeArgs, scopeOf, scopeOptions } from '../src/mods-model.js';
 
@@ -63,6 +63,11 @@ for (const g of GAMES) {
   check(LAUNCHER_PAGES.every((p) => hasPage(g, p) && !g.pages.includes(p)), `${g.id}: the launcher's pages are offered, not listed again`);
 }
 check(gameIds(themed).join() === 'recompia,coop', 'the colour themes are for Recompia and Co-op only');
+check(GAMES.every((g) => installGameOf(g)?.install && installGameOf(g).product === g.product), "every game leads to its product's install game");
+check(installGameOf(gameOf('coop')).id === 'recompia' && installGameOf(gameOf('zonith')).id === 'zonith', 'Co-op leads to Recompia, Zonith to itself');
+check(setsUp(gameOf('recompia')) && setsUp(gameOf('coop')) && !setsUp(gameOf('zonith')), "only Recompia's product is set up (and asked about at start) by the launcher");
+check(PRODUCTS.filter((p) => p.signin).map((p) => p.id).join() === 'recompia', 'the online account belongs to Recompia only');
+check(GAMES.filter((g) => g.feature).every((g) => !g.install && g.feature.title && g.feature.text), "a featured game is one its install game's Home leads to");
 check(Object.values(LOOKS).every((l) => l.name && l.credit), 'every fixed look names its art credit');
 check(!!LOOKS.crest && !GAMES.some((g) => g.look === 'crest'), "Crest's look is ready before its row");
 

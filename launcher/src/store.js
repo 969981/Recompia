@@ -9,6 +9,7 @@ import { keptLine, updatedLine } from './mods-model.js';
 import { canInstall, canUpdate, gamePhase, needsFinish, taskOf } from './action.js';
 import { askOnlineOnce } from './online.js';
 import { feedNativePad } from './gamepad-nav.js';
+import { productOf } from './games.js';
 import { playable, updateAction } from './zonith-model.js';
 
 const subs = new Set();
@@ -16,6 +17,14 @@ let autoFinishDone = false;   // `updated` is acted on once
 let compactOffered = false;   // the "free up space" question is asked once per launcher start
 const GB = 2 ** 30;
 let questionsWait = Promise.resolve();   // holdQuestions(): the welcome screen keeps the start questions back while it is up
+
+/** Resolves once nothing holds Recompia's start work back (holdQuestions): a hold set while waiting counts too. */
+async function questionsFree() {
+  for (let wait; wait !== questionsWait;) await (wait = questionsWait);
+}
+
+/** A note about Recompia's install or its game, named so, since another game may be shown (store.js knows no shown game). */
+const recompiaSays = (text) => t('{game}: {text}', { game: productOf('recompia').name, text });
 const UPDATE_CANCELLED = 'update_cancelled';   // error.rs: the player stopped it, not a failure
 
 /** Applies a patch, derives `task`, tells subscribers. `why`: 'app' | 'setup' | 'game' | 'news' | 'task' | 'update' | 'drop' | 'storage'. */
@@ -64,8 +73,8 @@ async function onSetupEvent(p) {
   set({ setup: { ...store.state.setup, progress: p } }, 'setup');
   if (p.state === 'running') return;
   await store.refresh();
-  if (was === 'running' && p.state === 'done') toast(t('Setup finished'), 'ok');
-  if (was === 'running' && p.state === 'error') toast(t('Setup stopped with an error'), 'error');
+  if (was === 'running' && p.state === 'done') toast(recompiaSays(t('Setup finished')), 'ok');
+  if (was === 'running' && p.state === 'error') toast(recompiaSays(t('Setup stopped with an error')), 'error');
 }
 
 async function onZonithProgress(p) {
@@ -111,7 +120,7 @@ export const store = {
     await Promise.all([
       on('game-status', (p) => set({ game: p }, 'game')),
       on('setup-status', onSetupEvent),
-      on('launcher-notice', (p) => toast(errText(p.message))),   // launch.rs: something the launcher fixed or found on the way to Play
+      on('launcher-notice', (p) => toast(recompiaSays(errText(p.message)))),   // launch.rs: something the launcher fixed or found on the way to Recompia's Play
       on('update-progress', (p) => set({ update: p }, 'update')),
       on('dlss-progress', (p) => store.state.dlss && set({ dlss: p }, 'task')),
       on('save-edit-data-progress', (p) => set({ saveEditData: p }, 'saveedit')),
@@ -129,14 +138,16 @@ export const store = {
     store.refreshNews(false).then(() => store.refreshNews(true));
     store.refreshZonith(false).then(() => store.refreshZonith(true));
     api.padPoll().then(feedNativePad, () => {});   // a pad already connected before the first pad-state
-    afterUpdate();
+    afterUpdate().catch((e) => console.error(e));
     afterProfileStart();
     store.refreshStorage().then(offerCompact);
-    store.keepLockedMods().then(() => store.updateMods());
+    // Recompia's mods and their notes wait like its questions while another product's game is shown (main.js holdQuestions)
+    questionsFree().then(() => store.keepLockedMods()).then(() => store.updateMods());
   },
 
-  /** Keeps what the launcher asks by itself at start (freeing shader space) back until `until` resolves: the welcome screen
-   *  (pages/welcome.js, main.js) comes first. */
+  /** Keeps what the launcher does by itself at start for Recompia (freeing shader space, its mods' notes, finishing its update) back
+   *  until `until` resolves: the welcome screen (pages/welcome.js, main.js) comes first, and a start on another product's game waits
+   *  until a Recompia game is shown (main.js). */
   holdQuestions(until) {
     questionsWait = until;
   },
@@ -436,7 +447,7 @@ export async function askCompact() {
 }
 
 async function offerCompact() {
-  for (let wait; wait !== questionsWait;) await (wait = questionsWait);   // a hold set while waiting counts too
+  await questionsFree();
   if (compactOffered || !compactOffer(store.state)) return;
   compactOffered = true;
   await askCompact();
@@ -448,11 +459,12 @@ function afterProfileStart() {
   if (why) toast(fromBackend(why), 'error');
 }
 
-/** After a self-update restart: say so, and finish the update without being asked. */
-function afterUpdate() {
+/** After a self-update restart: say so, and finish Recompia's update without being asked, once a Recompia game is shown. */
+async function afterUpdate() {
   const app = store.state.app;
   if (!app?.updated || autoFinishDone) return;
   autoFinishDone = true;
   toast(t('Updated to {version}', { version: app.version }), 'ok');
-  if (needsFinish(app.readiness?.kind)) store.startSetup();
+  await questionsFree();
+  if (needsFinish(store.state.app?.readiness?.kind)) store.startSetup();
 }

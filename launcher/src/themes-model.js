@@ -145,12 +145,13 @@ export function nextTheme(builtins, userKeys, current) {
   return all[(all.indexOf(current) + 1) % all.length];
 }
 
-/** The pictures a theme gives the launcher's own pages, by the names branding.js uses; a picture it lacks is not listed. Co-op keeps its
- *  own wordmark (it carries a Co-op badge); Zonith keeps everything. */
-export function brandOf(theme, url) {
+/** The pictures a theme gives the launcher's own pages, by the names branding.js uses: { game: { kind: address } }; a picture it lacks is
+ *  not listed. `targets`: { logo: [game ids], mark: [game ids] }, which games take each (branding.js themeTargets: the themed games,
+ *  but a game with a wordmark of its own, Co-op's with its badge, keeps it; a game with a fixed look takes nothing). */
+export function brandOf(theme, url, targets) {
   const out = {};
   const put = (kind, file, games) => { const u = file ? url(file) : null; if (u) for (const g of games) (out[g] ??= {})[kind] = u; };
-  put('logo', theme.logo, ['recompia']);
-  put('mark', theme.mark, ['recompia', 'coop']);
+  put('logo', theme.logo, targets.logo);
+  put('mark', theme.mark, targets.mark);
   return out;
 }
