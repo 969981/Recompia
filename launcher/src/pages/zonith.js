@@ -9,7 +9,7 @@ import { brandImg } from '../branding.js';
 import { errText, esc, icon, toast } from '../ui.js';
 import { store } from '../store.js';
 import { formatDate, highlights } from '../markdown.js';
-import { busy, heroAction, notesOf, versionOf } from '../zonith-model.js';
+import { busy, heroAction, notesOf, updateAction, versionOf } from '../zonith-model.js';
 
 const CARDS = 3;
 const LOOK_MS = 4000;
@@ -31,6 +31,7 @@ export function render(el, ctx) {
       <h1 class="hero-title">${brandImg('logo', 'class="hero-logo zonith-logo" alt="Zonith"', 'zonith')}</h1>
       <div class="hero-actions">
         <button class="btn primary play" id="primary" data-hero-play></button>
+        <button class="btn big on-art" id="update" data-act="update" hidden></button>
         <button class="btn big on-art" id="cancel" data-act="cancel" hidden>${icon('x')}${esc(t('Cancel'))}</button>
         <button class="btn big on-art icon-only" id="setup" data-act="setup" hidden aria-label="${esc(t('Set up'))}" title="${esc(t('Set up'))}">${icon('wrench')}</button>
         <button class="btn big on-art icon-only" id="folder" data-act="folder" hidden aria-label="${esc(t('Open folder'))}" title="${esc(t('Open folder'))}">${icon('folder-open')}</button>
@@ -58,6 +59,11 @@ export function render(el, ctx) {
     button.dataset.run = a.run ?? '';
     button.setAttribute('aria-busy', String(a.busy));
 
+    const u = updateAction(z);
+    part('update').hidden = !u;
+    part('update').disabled = s.zonithStarting;
+    part('update').dataset.run = u?.run ?? '';
+    if (u) patch(part('update'), `${icon(u.icon)}${esc(u.label)}`);
     part('cancel').hidden = !busy(z);
     // the way back into the setup once the button plays: another language or game version, a repair
     part('setup').hidden = a.run !== 'play';
@@ -69,8 +75,9 @@ export function render(el, ctx) {
     // one short line: what is on this PC, else what the button needs to know
     const from = z?.installed ? versionOf(z.installed.tag) : '';
     const built = z?.game?.ready ? versionOf(z.game.release) : '';   // the release that built the game, behind the setup's after an update
-    part('sub').textContent = a.run === 'download' && from && z.latest ? `${from}  →  ${versionOf(z.latest.tag)}`
-      : a.run === 'setup' && built && built !== from ? `${built}  →  ${from}`
+    const next = u?.run ?? a.run;   // what the update on offer does, beside Play or as the main button
+    part('sub').textContent = next === 'download' && from && z.latest ? `${from}  →  ${versionOf(z.latest.tag)}`
+      : next === 'setup' && built && built !== from ? `${built}  →  ${from}`
       : from && !busy(z) ? t('Version {version}', { version: from }) : a.hint;
 
     patch(part('news'), z ? notesOf(z).slice(0, CARDS).map((r) => releaseCard(r, z)).join('') : '');
@@ -87,6 +94,7 @@ export function render(el, ctx) {
       if (run === 'retry') return store.refreshZonith(true);
     }
     if (b.dataset.tag) return ctx.go('zonith-news', { tag: b.dataset.tag });
+    if (b.dataset.act === 'update') return b.dataset.run === 'download' ? store.zonithDownload() : store.zonithSetup();
     if (b.dataset.act === 'cancel') return store.zonithCancel();
     if (b.dataset.act === 'setup') return store.zonithSetup();
     if (b.dataset.act === 'folder') api.zonithOpenDir().catch((err) => toast(errText(err), 'error'));

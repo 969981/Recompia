@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Zonith keeps its Play button after a Zonith or launcher update: the update is offered beside it instead of replacing it
+
 ### Changed
 - Releases carry one package per platform, named Recompia. Launchers older than 0.15.0 no longer find updates: download the new version by hand from the Releases page
 - The source code of the GPL and LGPL components moved to one Sources release page; each version's notes link to it

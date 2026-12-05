@@ -9,7 +9,7 @@ import { keptLine, updatedLine } from './mods-model.js';
 import { canInstall, canUpdate, gamePhase, needsFinish, taskOf } from './action.js';
 import { askOnlineOnce } from './online.js';
 import { feedNativePad } from './gamepad-nav.js';
-import { playable } from './zonith-model.js';
+import { playable, updateAction } from './zonith-model.js';
 
 const subs = new Set();
 let autoFinishDone = false;   // `updated` is acted on once
@@ -73,8 +73,8 @@ async function onZonithProgress(p) {
   if (['download', 'unpack'].includes(p.state)) return;
   if (p.state === 'error') toast(p.message || t('The Zonith download did not finish'), 'error');
   await store.refreshZonith(false);
-  // a first download leaves the game to set up, and an update leaves the setup to run on it: the button says so
-  if (p.state === 'done' && playable(store.state.zonith)) toast(t('Zonith is ready to play'), 'ok');
+  // a first download leaves the game to set up, and an update leaves the setup to run on it (Finish update beside Play): the buttons say so
+  if (p.state === 'done' && playable(store.state.zonith) && !updateAction(store.state.zonith)) toast(t('Zonith is ready to play'), 'ok');
 }
 
 export const store = {
