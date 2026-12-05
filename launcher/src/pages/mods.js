@@ -7,6 +7,9 @@
 // installed mod shows as one collapsed line (name, switch, chips) and opens to its description, settings and actions.
 // In Recompia: Co-op (games.js `mods: 'coop'`) the page edits one co-op group's set only: no Browse, no install, order or remove (the
 // mods folder is the install's, looked after from Recompia), and never the global defaults.
+// Native mods (both games) are Recompia's own gameplay mods: Settings > Gameplay's rows, drawn and saved by the Settings page's own panel
+// (settings/panel.js, settings-schema.js NATIVE_MODS) in a part of their own. They are the active player's keys, so the scope picker
+// above the other mods never applies to them.
 import './mods.css';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
@@ -15,7 +18,9 @@ import { confirm, errText, esc, field, icon, row, segmented, select, slider, toa
 import { store } from '../store.js';
 import { gamePhase } from '../action.js';
 import { modLine, modState, sharingText } from '../achievements-model.js';
-import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, installQuestion, isSlider, keepScope, lockAction, nextVote, ratingState, reviewNotice, runsCode, scopeArgs, scopeOf, scopeOptions, settingValue, unlockQuestion } from '../mods-model.js';
+import { allowQuestion, badges, byLine, canMove, cardAction, cardSummary, detailsView, installQuestion, isSlider, keepScope, lockAction, modsTabs, nativeLine, nextVote, openingTab, ratingState, reviewNotice, runsCode, scopeArgs, scopeOf, scopeOptions, settingValue, unlockQuestion } from '../mods-model.js';
+import { NATIVE_MODS } from '../settings-schema.js';
+import { mountPanel } from './settings/panel.js';
 
 const gameActive = (s) => ['starting', 'running', 'finishing'].includes(gamePhase(s.game));
 
@@ -26,7 +31,11 @@ const questionHtml = (q) => q.lines.map((l) => `<p>${esc(l)}</p>`).join('');
 export async function render(el, ctx) {
   const kind = ctx.game?.mods ?? 'profiles';   // whose sets the scope picks from: 'profiles' or 'coop'
   const coop = kind === 'coop';
-  let tab = coop ? 'installed' : 'browse';
+  let tab = openingTab(kind, ctx.tab);
+  let native = null;      // the Native mods panel (settings/panel.js), made the first time its tab opens
+  let nativeLoading = false;
+  let nativeError = '';
+  let left = false;       // the page was left: a panel still on its way is put away at once
   const open = new Set(); // ids of the installed mods shown opened (kept across redraws)
   let view = null;        // mods_list
   let scopes = null;      // [{ id, name }]: the singleplayer profiles, or the co-op groups
@@ -44,11 +53,15 @@ export async function render(el, ctx) {
   el.innerHTML = `<div class="page mods">
     <div class="mods-head">
       <h1>${esc(t('Mods'))}</h1>
-      ${coop ? '' : segmented('mods-tab', [['browse', t('Browse')], ['installed', t('Installed')]], tab, { label: t('Mods') })}
+      ${segmented('mods-tab', modsTabs(kind), tab, { label: t('Mods') })}
     </div>
     <div class="mods-part" id="mods-banners"></div>
     <div class="mods-part" id="mods-prefs"></div>
     <div class="mods-part" id="mods-body"></div>
+    <div class="mods-part set mods-native" id="mods-native" hidden>
+      <div class="cluster mods-native-head"><p class="faint mods-note grow" id="mods-native-note">${esc(nativeLine(null))}</p><span class="set-saved" id="set-saved" role="status"></span></div>
+      <div class="set-body" id="set-body"></div>
+    </div>
   </div>`;
   const part = (id) => el.querySelector(`#${id}`);
 
@@ -61,7 +74,7 @@ export async function render(el, ctx) {
       out.push(`<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(fromBackend(s.app.readiness.detail))}</div>
         <button class="btn sm" data-act="setup" ${s.task || s.starting ? 'disabled' : ''}>${icon('wrench')}${esc(t('Set up again'))}</button></div>`);
     }
-    if (gameActive(s)) out.push(`<div class="banner info">${icon('info')}<div class="grow">${esc(t('Close the game to change your mods.'))}</div></div>`);
+    if (gameActive(s) && tab !== 'native') out.push(`<div class="banner info">${icon('info')}<div class="grow">${esc(t('Close the game to change your mods.'))}</div></div>`);
     return out.join('');
   }
 
@@ -220,11 +233,39 @@ export async function render(el, ctx) {
   function draw(key = focusKey()) {
     part('mods-banners').innerHTML = bannersHtml();
     part('mods-prefs').innerHTML = prefsHtml();
-    part('mods-body').innerHTML = tab === 'installed' ? installedHtml() : browseHtml();
+    part('mods-body').innerHTML = tab === 'installed' ? installedHtml() : tab === 'browse' ? browseHtml() : nativeErrorHtml();
+    part('mods-native').hidden = tab !== 'native' || !native;
     if (key) el.querySelector(key)?.focus({ preventScroll: true });
   }
 
+  function nativeErrorHtml() {
+    if (nativeError) return `<div class="banner danger">${icon('circle-x')}<div class="grow selectable">${esc(nativeError)}</div><button class="btn sm" data-act="native-reload">${esc(t('Try again'))}</button></div>`;
+    return native ? '' : `<div class="empty">${icon('loader-circle', 'spin')}</div>`;
+  }
+
   // --- the calls
+
+  /** The Native mods panel, the first time its tab opens (or after a failed read). Whose mods they are comes from the profiles. */
+  async function loadNative() {
+    if (native || nativeLoading) return;
+    nativeLoading = true;
+    nativeError = '';
+    draw();
+    try {
+      native = await mountPanel(part('mods-native'), ctx, NATIVE_MODS);
+      if (left) return native.dispose();
+    } catch (e) {
+      nativeError = errText(e);
+    } finally {
+      nativeLoading = false;
+    }
+    draw();
+    try {
+      el.querySelector('#mods-native-note').textContent = nativeLine(await api.profilesList());
+    } catch (e) {
+      console.warn('profiles_list', e);
+    }
+  }
 
   async function loadList() {
     try {
@@ -377,8 +418,10 @@ export async function render(el, ctx) {
       tab = c.value;
       draw();
       if (tab === 'browse' && !catalog && !catalogError) loadCatalog();
+      if (tab === 'native') loadNative();
       return;
     }
+    if (c.closest('#mods-native')) return;   // the panel's own rows: settings/panel.js saves them
     if (c.id === 'mods-auto-update') return saveAutoUpdate(c.checked);
     if (c.id === 'mods-scope') {
       if (busy) return;
@@ -420,6 +463,7 @@ export async function render(el, ctx) {
       case 'link': return api.openLink({ url: b.dataset.url }).catch((err) => toast(errText(err), 'error'));
       case 'refresh': return loadCatalog(true);
       case 'reload': return loadList();
+      case 'native-reload': return loadNative();
       case 'setup': return store.perform('setup', ctx.go);
     }
   });
@@ -432,6 +476,8 @@ export async function render(el, ctx) {
 
   api.getConfig().then((c) => { autoUpdate = !!c?.mods_auto_update; draw(); }).catch((e) => console.warn('get_config', e));
   draw();
-  if (!coop) loadCatalog();
+  if (tab === 'browse') loadCatalog();
+  if (tab === 'native') loadNative();
   await loadList();
+  return () => { left = true; native?.dispose(); };
 }

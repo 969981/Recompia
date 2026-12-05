@@ -144,6 +144,16 @@ export const api = {
   zonithSetup: () => invoke('zonith_setup'),   // opens Zonith's setup window; "zonith-setup" when its process ends
   zonithPlay: () => invoke('zonith_play'),   // "zonith-game" { state: 'running' | 'exited', code }
   zonithOpenDir: () => invoke('zonith_open_dir'),
+  // Crest (crest*.rs): the launcher installs its release package and drives its own launcher without its window
+  crestStatus: (args) => invoke('crest_status', args),   // { refresh, check }
+  crestDownload: () => invoke('crest_download'),   // progress: "crest-progress"
+  crestCancel: () => invoke('crest_cancel'),   // the download or Set up that runs
+  crestSetDump: (args) => invoke('crest_set_dump', args),   // { path }
+  crestPrepare: () => invoke('crest_prepare'),   // progress: "crest-prepare"
+  crestPlay: () => invoke('crest_play'),   // "crest-game" { state: 'running' | 'exited', code, message, setup }
+  crestOpenDir: () => invoke('crest_open_dir'),
+  crestSettings: () => invoke('crest_settings'),   // { description, files: { game, controls }: { path, exists, values }, busy }
+  crestWriteSettings: (args) => invoke('crest_write_settings', args),   // { file, edits: [{ key, value }] }
 
   // Controller (pad.rs): the pad as the launcher reads it, for a webview with no Gamepad API; "pad-state" on every change
   padPoll: () => invoke('pad_poll'),

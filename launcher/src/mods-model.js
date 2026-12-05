@@ -199,3 +199,24 @@ export const scopeArgs = (kind, id) => (!id ? {} : kind === 'coop' ? { coop: id 
 
 /** The scope a list from Rust (mods.rs ModsView) was made for. */
 export const scopeOf = (kind, view) => (kind === 'coop' ? view.coop : view.profile) ?? null;
+
+// ---- the page's tabs and Native mods
+
+/** The tabs of the Mods page: [id, label]. Co-op has no Browse (installing is Recompia's); both have Native mods, Recompia's own gameplay
+ *  mods (settings-schema.js NATIVE_MODS). */
+export const modsTabs = (kind) => [...(kind === 'coop' ? [] : [['browse', t('Browse')]]), ['installed', t('Installed')], ['native', t('Native mods')]];
+
+/** The tab the page opens on: the one asked for when the page has it, else Browse (Installed in co-op). */
+export function openingTab(kind, wanted) {
+  const ids = modsTabs(kind).map(([id]) => id);
+  return ids.includes(wanted) ? wanted : ids[0];
+}
+
+/** What Native mods are and whose they are. Their keys are the active player's (player_settings.rs), so they follow the profile Play
+ *  uses, in Solo and Co-op alike, not the profile or co-op save picked for the other mods. `profiles`: profiles_list, or null. */
+export function nativeLine(profiles) {
+  const name = profiles?.profiles?.find((p) => p.id === profiles.active)?.name;
+  return name
+    ? t('Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.', { name })
+    : t('Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.');
+}

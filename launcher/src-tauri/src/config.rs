@@ -82,6 +82,17 @@ pub struct Config {
     /// Which game the launcher shows (src/games.js): "recompia" or "coop". Empty (an older launcher.json): "recompia". Only the pages
     /// read it; both games are the same install, build and shaders.
     pub game: String,
+    /// Crest's own options (crest_cmds.rs), under a key of their own. Set only by Crest's commands: a page's copy never changes them.
+    pub crest: CrestOptions,
+}
+
+/// launcher.json `crest`.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(default)]
+pub struct CrestOptions {
+    /// The player's game files for Crest: a .nup, or a folder dump (read while the game plays, so it stays where it is). Empty: not
+    /// chosen yet.
+    pub dump: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -287,6 +298,8 @@ pub fn save_config(app: AppHandle, mut config: Config) -> Result<(), String> {
     config.theme = stored.theme;
     // the same for the mod ratings, set only by mods_rate (ratings_cmds.rs)
     config.mod_votes = stored.mod_votes;
+    // and Crest's options, set only by crest_set_dump (crest_cmds.rs)
+    config.crest = stored.crest;
     // an install RecompLauncher keeps has no Install folder of its own (paths.rs game_dir_of): the one the other installs use stays
     if crate::managed::by_recomplauncher() {
         config.game_dir = stored.game_dir;

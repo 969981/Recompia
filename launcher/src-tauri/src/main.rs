@@ -17,6 +17,9 @@ mod coop_code;
 mod coop_diag;
 mod coop_launch;
 mod coop_save;
+mod crest;
+mod crest_cmds;
+mod crest_host;
 mod dialogs;
 mod dlss;
 mod dlss_cmds;
@@ -31,6 +34,8 @@ mod achievements_cmds;
 mod fsutil;
 mod local_files;
 mod gamebuild;
+mod gh_product;
+mod gh_product_job;
 mod guard;
 mod harness;
 mod home_count;
@@ -112,6 +117,7 @@ mod storage;
 #[cfg(debug_assertions)]
 mod testhook;
 mod themes;
+mod themes_bundled;
 mod themes_cmds;
 mod unpack;
 mod update;
@@ -153,11 +159,8 @@ fn main() {
         .on_window_event(window::on_event)
         // the save editor's game data (saveedit_data.rs), read only, from the game folder's pokohex_data
         .register_uri_scheme_protocol(saveedit_data::PROTOCOL, |ctx, request| saveedit_data::respond(&game_dir(ctx.app_handle()), &request))
-        // the player's themes (themes.rs): their pictures, read only, from the themes folder
-        .register_uri_scheme_protocol(themes::PROTOCOL, |_, request| match themes::dir() {
-            Some(dir) => local_files::respond(dir, &request),
-            None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
-        })
+        // the themes (themes.rs): their pictures, read only, from the player's themes folder or the community packs' folder
+        .register_uri_scheme_protocol(themes::PROTOCOL, |_, request| themes::respond(&request))
         .setup(|app| {
             themes::init_default();
             if let Some(window) = app.get_webview_window("main") {
@@ -312,6 +315,15 @@ fn main() {
             zonith_cmds::zonith_setup,
             zonith_cmds::zonith_play,
             zonith_cmds::zonith_open_dir,
+            crest_cmds::crest_status,
+            crest_cmds::crest_download,
+            crest_cmds::crest_cancel,
+            crest_cmds::crest_set_dump,
+            crest_cmds::crest_prepare,
+            crest_cmds::crest_play,
+            crest_cmds::crest_open_dir,
+            crest_cmds::crest_settings,
+            crest_cmds::crest_write_settings,
             pad::pad_poll,
         ])
         .run(tauri::generate_context!())

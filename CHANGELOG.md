@@ -2,10 +2,25 @@
 
 ## Unreleased
 
+## 0.23.1 (build A: Amarok Hotfix a1)
+
+**Update:** press **Update** in the launcher. No **Set up again** needed.
+
+### Fixed
+- Zonith keeps its Play button after a Zonith or launcher update: the update is offered beside it instead of replacing it
+- Zonith's built game is still found after a setup run on another folder was cancelled, and its status no longer stays on "Downloading" after a download finished
+- A launcher update waits for Zonith to close before it restarts the launcher, as it does for Recompia
+### Added
+- Crest joins the launcher: install and update it, set it up from your game files, change its game settings and play it, all from the launcher
+- Mods page: a Native mods tab lists Recompia's built-in gameplay mods (camera aim, running jump, bag sorting, crafting search and the rest) with their settings, in Solo and in Co-op. They are the same switches as Settings > Gameplay, which links there
+
 ### Changed
 - Releases carry one package per platform, named Recompia. Launchers older than 0.15.0 no longer find updates: download the new version by hand from the Releases page
 - The source code of the GPL and LGPL components moved to one Sources release page; each version's notes link to it
 - The launcher's version list no longer offers builds older than 0.16.0
+- Launcher: each game shows only its own pages and settings. Settings has a Launcher section (language, Minimise while playing, the version and updates) shown in every game; Zonith's Settings shows only that and About, no Recompia rows
+- Launcher: the colour themes and the Colours button are for Recompia and Co-op only. Zonith always has its own colours and a new hero picture
+- Launcher: two community themes come with the launcher, Cute Pastel and High Voltage. Settings > Launcher > Theme lists them under Community
 
 ## 0.23.0 (build A: Amarok)
 
