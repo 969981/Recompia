@@ -5,6 +5,7 @@
 #include "ui/pkp_touch_map_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "input/pkp_touch_mode.h"
 #include "ui/pkp_cross_guide.h"
 #include "ui/pkp_key_guide.h"
 
@@ -19,32 +20,15 @@ namespace detail {
 using guest::ok;
 using guest::rd;
 
-// The game's button numbers (layout::kActionButtons) -> the play action. 0..3 (the d-pad, order unknown) are left out.
-Act act_of_button(int b) {
-    switch (b) {
-        case 4: return Act::BtnY;
-        case 5: return Act::BtnA;
-        case 6: return Act::BtnX;
-        case 7: return Act::BtnB;
-        case 8: return Act::BtnMinus;
-        case 9: return Act::BtnPlus;
-        case 0xa: return Act::BtnL;
-        case 0xb: return Act::BtnR;
-        case 0xc: return Act::BtnZL;
-        case 0xd: return Act::BtnZR;
-        case 0xe: return Act::BtnLStick;
-        case 0xf: return Act::BtnRStick;
-        default: return Act::None;
-    }
-}
-
 // Key guide client (guest thread): the part's row holds its action; the action's button is what the prompt stands for. It runs before
 // the clients that edit a part (title, sort, craft, save now: later in the registry), so it records the game's own button.
 void part_filled(::Ctx* c, const key_guide::Part& p) {
     const uint64_t rec = p.row && ok(p.row + 8, 8) ? rd<uint64_t>(p.row + 8) : 0;
     const uint64_t im = guest::deref(g.base + layout::kInputMgr);
-    if (!ok(rec, 2) || !im || !ok(im + layout::kActionButtons, 16)) return;
+    if (!ok(rec, 8) || !im || !ok(im + layout::kActionButtons, 16)) return;
     const uint16_t action = rd<uint16_t>(rec);
+    const uint8_t label = rd<uint8_t>(rec + layout::kGuideLabel);
+    const bool hold = std::find(std::begin(layout::kGuideHoldLabels), std::end(layout::kGuideHoldLabels), label) != std::end(layout::kGuideHoldLabels);
     const uint64_t b = rd<uint64_t>(im + layout::kActionButtons), e = rd<uint64_t>(im + layout::kActionButtons + 8);
     const int button = b && e >= b && action < (e - b) / 4 && ok(b + action * 4ull, 4) ? rd<uint8_t>(b + action * 4ull) : -1;
     const uint64_t lay = key_guide::layout_of(c, p);
@@ -91,7 +75,9 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
     if (wp->widget != p.widget) *wp = {p.widget, ++g.pass, 0, now};
     else if (now - wp->at > kPassNs) *wp = {p.widget, ++g.pass, wp->pass, now};
     wp->at = now;
-    *gd = {lay, p.widget, ++g.seq, wp->pass, action, button};
+    const uint32_t tick = g.ticks.load(std::memory_order_relaxed);
+    const auto run = gd->layout == lay && tick - gd->tick <= kRunTicks ? gd->run : now;
+    *gd = {lay, p.widget, ++g.seq, wp->pass, action, button, hold, label, now, run, tick};
 }
 
 // The top screen may show the L / R header parts (layout::kNameHeaderL / R; Requests, DLC, Settings, Tips, the
@@ -128,7 +114,7 @@ void set_pane(Where* w, const Pane& p) {
 
 // The drawn shape of a prompt or page button (Where x0..y1, the press highlight's rectangle), from the panes of its layout instance:
 // - a key guide part's pill (layout::kHeadKeyGuidePill), drawn kPillMargin inside its pane (the window sprite's transparent edge: drawn
-//   775..1087 x 1013..1066 of the pane's 766..1096 x 1003..1075, a phone shot 2026-11-30); its frame (kNameFrame) is as wide as the
+//   775..1087 x 1013..1066 of the pane's 766..1096 x 1003..1075, a phone shot); its frame (kNameFrame) is as wide as the
 //   longest text the part may hold, wider than the pill;
 // - else its button icon (kHeadKeyGlyph / kHeadKeyGlyphWide: the world's prompt list draws no pill, only the icon and a text whose drawn
 //   width is not known; a page button's pane is larger than its drawn key: the Pokedex entry's 'R' 854..986 x 190..274 draws at
@@ -141,7 +127,8 @@ bool set_shape(Where* w, const Pane& part, const std::vector<Pane>& panes) {
     for (const Pane& q : panes) {
         if (q.lay != part.lay || q.lay < 0) continue;
         if (head_is(q.name, layout::kHeadKeyGuidePill)) {
-            w->x0 = q.x0 + kPillMargin; w->y0 = q.y0 + kPillMargin; w->x1 = q.x1 - kPillMargin; w->y1 = q.y1 - kPillMargin;
+            const float e = kPillMargin;
+            w->x0 = q.x0 + e; w->y0 = q.y0 + e; w->x1 = q.x1 - e; w->y1 = q.y1 - e;
             return true;
         }
         if (!icon && (head_is(q.name, layout::kHeadKeyGlyph) || head_is(q.name, layout::kHeadKeyGlyphWide))) icon = &q;
@@ -195,7 +182,7 @@ bool page_button_at(const std::vector<Pane>& panes, const Screen& sc, float px, 
 // the frame whose centre is nearest in height (the frame found first would win: a point on Bag's icon read as Focus). A stale
 // part (see Guide) is a prompt with act None: a tap on it presses nothing, rather than its old button. One exception: with an item
 // in hand (a fresh in-hand prompt) a stale part of the in-hand prompt's own widget is the handy bag row's item prompt, and the in-hand item's
-// action is on A (use or place), so it stands for A.
+// action is on A (use or place), so it stands for A. Drop (layout::kActionDrop, destructive) takes its own frame only, no finger margin.
 bool prompt_at(const std::vector<Pane>& panes, const std::vector<Layout>& layouts, float px, float py, Where* w) {
     const Guides guides;
     const uint64_t hand = guides.in_hand(panes, layouts);
@@ -219,6 +206,7 @@ bool prompt_at(const std::vector<Pane>& panes, const std::vector<Layout>& layout
             w->hit = Hit::Prompt;
             w->act = act;
             w->grown = !frame.contains(px, py);   // on the finger's margin round the frame: not the own rectangle (the edge band)
+            w->action = gd->action;
             set_pane(w, frame);
             set_shape(w, frame, panes);
             w->layout = layouts[static_cast<size_t>(frame.lay)].ptr;   // frame.lay is valid: guides.of found its record
@@ -228,17 +216,40 @@ bool prompt_at(const std::vector<Pane>& panes, const std::vector<Layout>& layout
     return w->hit == Hit::Prompt;
 }
 
+// The bag's handy bag display toggle (layout::kLayHandyToggle): no prompt record knows its button (the bag fills it outside the key
+// guide hook), so prompt_at never takes it and with no pad mode 2 had no way to the setting. Its drawn pill is the right stick's
+// click (the game's Yes / No talk follows). Mode 2 only; its own pill only (it sits inside the bag's panel).
+bool handy_toggle_at(const std::vector<Pane>& panes, const Screen& sc, float px, float py, Where* w) {
+    if (sc.kind != Kind::Bag || !touch_mode::visuals()) return false;
+    for (const Pane& p : panes) {
+        if (p.lay_id != layout::kLayHandyToggle || name_hash(p.name) != layout::kNameKeyGuidePill0) continue;
+        Where s;
+        set_pane(&s, p);
+        set_shape(&s, p, panes);
+        if (px < s.x0 || px > s.x1 || py < s.y0 || py > s.y1) return false;
+        s.target = w->target;
+        s.hit = Hit::Prompt;
+        s.act = Act::BtnRStick;
+        *w = s;
+        return true;
+    }
+    return false;
+}
+
 // A thumb-sized hit area for prompts and page buttons (the prompts' own rectangles are too small to hit with a thumb): the
 // part's own rectangle (a key guide part's drawn pill, not its frame: the frame is as wide as the longest text the part may hold,
 // so a margin built on it reached into the empty space beside the pill, a tap 60 px left of the bag's first prompt pressed Info,
-// a desktop test 2026-12-01; else the frame or the page button's pane) grown around its centre to at least kThumbH canvas pixels high (about 9 mm on a phone picture 65 mm tall) and
+// a desktop test; else the frame or the page button's pane) grown around its centre to at least kThumbH canvas pixels high (about 9 mm on a phone picture 65 mm tall) and
 // kThumbW wide, sideways only up to the midpoint to a neighbour in the same row (a tap well beside a box stays outside). The grown
 // margin is weaker than anything the player could have aimed at: it counts only after the own rectangles, the entries
 // and the page buttons, and only outside every panel (a gap between slots or a title bar stays Nothing); never in the talk window or a
-// choice box; a prompt whose button is not known does not grow, nor Drop (layout::kActionDrop: destructive), and no margin reaches over
-// Drop's column. Of the grown areas holding the point the nearest centre wins; Where
+// choice box; a prompt whose button is not known does not grow, nor Drop (layout::kActionDrop: destructive; in mode 2 a hold presses it), and no
+// margin reaches over Drop's column. Of the grown areas holding the point the nearest centre wins; Where
 // keeps the own rectangle (the highlight) and says `grown`. kMinTapNs applies to a tap through a grown margin, and the edge band takes
 // none (input/pkp_touch.cpp, ui/pkp_menu_touch.cpp).
+// pages_only: the page buttons alone, inside a common window (the L / R header's 6.6 x 3.7 mm buttons had
+// only their own rectangle there): no prompt grows, and a button's margin stops sideways at the drawn panes of its own layout beside it
+// whose centre lies within the button's own height (the header's tab label between L and R; not the tab icons above it).
 constexpr float kThumbW = 220.f, kThumbH = 150.f;
 
 // What a prompt frame or page button stands for (None: not one, or a prompt whose button is not known).
@@ -250,9 +261,9 @@ Act part_act(const Pane& p, const std::vector<Layout>& layouts, const Guides& gu
 }
 
 bool thumb_at(const std::vector<Pane>& panes, const std::vector<Layout>& layouts, const Guides& guides, const Screen& sc,
-              float px, float py, Where* w) {
+              float px, float py, Where* w, bool pages_only) {
     // Drop's column (its drawn shape's width, the row's thumb height) is no prompt's margin: the frames of a row overlap, so a
-    // neighbour's grown margin reached over it (a finger 1 mm above Drop pressed Hold to Sort, a desktop test 2026-12-01)
+    // neighbour's grown margin reached over it (a finger 1 mm above Drop pressed Hold to Sort, a desktop test)
     for (const Pane& p : panes) {
         const Guide* gd = name_hash(p.name) == layout::kNameFrame ? guides.of(p, layouts) : nullptr;
         if (!gd || gd->action != layout::kActionDrop) continue;
@@ -271,6 +282,7 @@ bool thumb_at(const std::vector<Pane>& panes, const std::vector<Layout>& layouts
     };
     float best = 1e9f;
     for (const Pane& p : panes) {
+        if (pages_only && name_hash(p.name) == layout::kNameFrame) continue;
         const Act act = part_act(p, layouts, guides, hand, sc);
         if (act == Act::None) continue;
         const Guide* gd = name_hash(p.name) == layout::kNameFrame ? guides.of(p, layouts) : nullptr;
@@ -287,6 +299,14 @@ bool thumb_at(const std::vector<Pane>& panes, const std::vector<Layout>& layouts
             if (ncx < cx) x0 = std::max(x0, (ncx + cx) * 0.5f);
             else x1 = std::min(x1, (ncx + cx) * 0.5f);
         }
+        if (pages_only)
+            for (const Pane& q : panes) {   // its own layout's drawn panes beside it in its row (their centre within its height): the tab
+                // label 90..150; not the header's tab icons above it (10..100 against R's 85..169: an overlap of 15 px clipped the margin
+                // at R's edge on a phone's 16-tab Settings; they take no tap)
+                if (q.lay != p.lay || &q == &p || head_is(q.name, layout::kHeadGroup) || q.cy() <= r.y0 || q.cy() >= r.y1) continue;
+                if (q.x0 >= r.x1) x1 = std::min(x1, q.x0);
+                else if (q.x1 <= r.x0) x0 = std::max(x0, q.x1);
+            }
         x0 = std::min(x0, r.x0);
         x1 = std::max(x1, r.x1);
         if (px < x0 || px > x1) continue;
@@ -299,6 +319,7 @@ bool thumb_at(const std::vector<Pane>& panes, const std::vector<Layout>& layouts
         set_pane(w, p);
         set_shape(w, p, panes);
         w->layout = w->hit == Hit::Prompt ? layouts[static_cast<size_t>(p.lay)].ptr : 0;   // a prompt's part_act found its record
+        w->action = gd ? gd->action : 0;
     }
     return best < 1e9f;
 }
@@ -329,7 +350,7 @@ bool cross_at(const std::vector<Pane>& panes, float px, float py, Where* w) {
         w->grown = true;   // a tap presses it, a drag from it is the camera (it sits mid-picture where a look-around starts)
         set_pane(w, p);
         // its shape: the pill from the large key to the backdrop's end, drawn 5 px inside them (929..1127 x 766..826 for the key
-        // 924..996 x 761..833 and the backdrop's right edge 1132, a phone shot 2026-11-30)
+        // 924..996 x 761..833 and the backdrop's right edge 1132, a phone shot)
         const Pane* key = nullptr;
         const Pane* back = nullptr;
         for (const Pane& q : panes) {
@@ -426,6 +447,25 @@ bool input_button_at(const std::vector<Pane>& panes, const Screen& sc, float px,
 
 using namespace detail;
 
+// The game's button numbers (layout::kActionButtons) -> the play action. 0..3 (the d-pad, order unknown) are left out.
+Act act_of_button(int b) {
+    switch (b) {
+        case 4: return Act::BtnY;
+        case 5: return Act::BtnA;
+        case 6: return Act::BtnX;
+        case 7: return Act::BtnB;
+        case 8: return Act::BtnMinus;
+        case 9: return Act::BtnPlus;
+        case 0xa: return Act::BtnL;
+        case 0xb: return Act::BtnR;
+        case 0xc: return Act::BtnZL;
+        case 0xd: return Act::BtnZR;
+        case 0xe: return Act::BtnLStick;
+        case 0xf: return Act::BtnRStick;
+        default: return Act::None;
+    }
+}
+
 bool a_on_prompt() {
     const int age = menu_picture::age_ms();
     if (age < 0 || age > kPictureMaxMs) return true;   // no current picture: what is on screen is not known, so no A
@@ -443,6 +483,17 @@ bool a_on_prompt() {
     }
     if (untracked) NXLOG_D(kTag, "touch map: A or the in-hand prompt on a prompt whose widget is no longer tracked: A blocked");
     return untracked;
+}
+
+bool a_prompt_fresh() {
+    const int age = menu_picture::age_ms();
+    if (age < 0 || age > kPictureMaxMs) return false;
+    const Guides guides;
+    const menu_picture::Picture& s = menu_picture::picture();
+    return std::any_of(s.panes.begin(), s.panes.end(), [&](const Pane& p) {
+        const Guide* gd = name_hash(p.name) == layout::kNameFrame ? guides.of(p, s.layouts) : nullptr;
+        return gd && !guides.stale(*gd) && (act_of_button(gd->button) == Act::BtnA || gd->action == layout::kActionPutAway);
+    });
 }
 
 bool prompt_drawn(Act a) {
@@ -465,6 +516,55 @@ bool action_drawn(uint16_t action, Act a) {
         const Guide* gd = name_hash(p.name) == layout::kNameFrame ? guides.of(p, s.layouts) : nullptr;
         return gd && gd->action == action && guides.act(*gd) == a;
     });
+}
+
+namespace {
+// The glyph circles (prompt_glyph's) of the fresh prompts in the current picture whose record passes `want`, at most n; how many.
+// labels, lays (optional): each one's key guide label and part layout.
+template <class F>
+size_t glyphs(F want, float (*out)[3], size_t n, uint8_t* labels = nullptr, uint64_t* lays = nullptr) {
+    const int age = menu_picture::age_ms();
+    if (age < 0 || age > kPictureMaxMs) return 0;
+    const Guides guides;
+    const menu_picture::Picture& s = menu_picture::picture();
+    size_t k = 0;
+    for (const Pane& p : s.panes) {
+        if (k == n) break;
+        const Guide* gd = name_hash(p.name) == layout::kNameFrame ? guides.of(p, s.layouts) : nullptr;
+        if (!gd || !want(*gd) || guides.stale(*gd)) continue;
+        if (labels) labels[k] = gd->label;
+        if (lays) lays[k] = gd->layout;
+        float* c = out[k++];
+        Where w;
+        set_pane(&w, p);
+        set_shape(&w, p, s.panes);
+        c[2] = 0.5f * std::min(w.y1 - w.y0, w.x1 - w.x0);
+        c[0] = w.x0 + c[2];
+        c[1] = 0.5f * (w.y0 + w.y1);
+        for (const Pane& q : s.panes)   // the part's button icon: its centre (on a key guide pill a few px right of the pill's end)
+            if (q.lay == p.lay && head_is(q.name, layout::kHeadKeyGlyph)) {
+                c[0] = q.cx();
+                c[1] = q.cy();
+                break;
+            }
+    }
+    return k;
+}
+}  // namespace
+
+bool prompt_glyph(uint16_t action, float c[3]) {
+    float out[1][3];
+    if (!glyphs([action](const Guide& gd) { return gd.action == action; }, out, 1)) return false;
+    std::copy(out[0], out[0] + 3, c);
+    return true;
+}
+
+size_t hold_glyphs(uint16_t also, float (*c)[3], size_t n) {
+    return glyphs([also](const Guide& gd) { return gd.hold || gd.action == also; }, c, n);
+}
+
+size_t label_glyphs(float (*c)[3], uint8_t* labels, uint64_t* layouts, size_t n) {
+    return glyphs([](const Guide&) { return true; }, c, n, labels, layouts);
 }
 
 }  // namespace nxrt::games::pkp::touch_map

@@ -610,9 +610,15 @@ constexpr uint16_t kActionPutAway = 26;
 // The bag's drop prompt (+): drops the selected stack at the player's feet, no picker or confirm (a desktop test 2026-12-01). The storage
 // box's prompt sets have none (a phone shot 2026-12-01).
 constexpr uint16_t kActionDrop = 136;
+// A key guide row (data table 1523, 8 bytes: u16 input action, u8 second key, u8, u8 label, u8, u16 flags) asks for a hold when its
+// label is one of these (static reading of the table): Y's pull and retrieve (20, 30), the bag's sort (120), D-up's part ways (123), A's
+// visualize (177), ZL's focus (234). The action alone cannot tell them: the sort shares X's a130 with the swap, pull a153 with pick up.
+constexpr uint32_t kGuideLabel = 4;   // the label byte's offset in the row
+constexpr uint8_t kGuideHoldLabels[] = {20, 30, 120, 123, 177, 234};
 // The world's interaction cross (the A / Y / X bubble beside a resident, Leave at the house exit; key guide cross 0x83): layout 291948134,
 // kNameFrame its body (the large key and the three faint ones), kHeadCrossBackdrop + <set> its backdrop under the key and
-// the text. Only the shown set's panes are drawn (a probe run 2026-11-27).
+// the text. Only the shown set's panes are drawn (a probe run). Also found by the pane scan beside the house exit
+// bubble (x panes while it showed: the one layout id present only then).
 constexpr uint32_t kLayBubbleCross = 291948134u;
 constexpr uint32_t kLayMoveHud = 1387503661u;    // the world HUD's move wheel, bottom right: kNameMoveCentre = its centre (ZR, use the move)
 // Pane names the touch map matches, hashed FNV-1a 32 (ui/pkp_menu_picture.h): kName* the whole name, kStem* the name without its
@@ -655,6 +661,17 @@ constexpr NameHead kHeadTalkArrow = {2442164028u, 14};     // the talk window's 
 // The move wheel screen (L held, screen class 0xd8; found by x panes with the wheel open): 8 slots (its [item] panes)
 // on a ring centred near canvas 960, 504, clockwise from the top; a learned move's slot holds an icon instance (kLaySkillIcon), an empty one does not.
 constexpr uint32_t kLayMoveWheel = 3265178779u;
+constexpr uint32_t kClsWheel = 0xd8;           // the wheel screens' class (move wheel, emote wheel; screens::Top::cls)
+// Screens with no adapter where a tap beside the screen must never press B, whatever prompts they draw (touch map's unmapped outside,
+// classes from the static reading): the minigames 0x99, text input 0x4c / 0x37, the passcode keypad 0x165 /
+// 0x167 / 0x168 and character creation 0x13b / 0x140. The title is a kind of its own (screens::Kind::Title).
+constexpr uint32_t kClsNoOutside[] = {0x99, 0x4c, 0x37, 0x165, 0x167, 0x168, 0x13b, 0x140};
+// The amount picker (how many to craft, take, put in: screen class 0x2d, static reading): d-pad up / down step its number (+ / -).
+constexpr uint32_t kClsAmountPicker = 0x2d;
+// The bag's inline handy bag display toggle (hide it / always show it, the right stick's click, action a247; it opens a
+// Yes / No talk): layout 4181028139 (sub 6), its pill (layout::kNameKeyGuidePill0) at 1346,667..1618,739 (desk pane dump). The
+// bag fills it outside the key guide hook, so no prompt record knows its button.
+constexpr uint32_t kLayHandyToggle = 4181028139u;
 // ---- the world's prompt list held shown (ui/pkp_touch_guide.cpp) ----
 // The bottom-left prompt list (Bag, Menu, ...) is the UI object of class kClassPromptList in the kUiOwner list: entry -> holder ->
 // {widget** data, u64 count}, data[player]; vtable main+kPromptListVtable. i32 +kWidgetShown its state: 1 showing (in-animation),

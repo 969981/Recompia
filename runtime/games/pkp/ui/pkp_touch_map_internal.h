@@ -9,6 +9,7 @@
 #include "ui/pkp_key_guide.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -27,9 +28,6 @@ using menu_picture::stem_hash;
 using menu_picture::trailing_number;
 using play::Act;
 using screens::Kind;
-
-// The game's button numbers (layout::kActionButtons) -> the play action (pkp_touch_map_prompts.cpp).
-Act act_of_button(int b);
 
 // What the tick read about the top screen (-1: not read / not this kind).
 struct Screen {
@@ -58,7 +56,23 @@ struct Screen {
 // the oldest one not drawn goes; so a drawn part always has its record and its widget, and the A guard reads drawn parts only.
 // seq: the fill order of a record (the oldest one is evicted first). prev: the widget's pass before its latest one (a reader
 // between two parts of one pass would see the parts not filled yet as stale: the Bag prompt would read act None about once a second).
-struct Guide { uint64_t layout = 0, widget = 0, seq = 0; uint32_t pass = 0; uint16_t action = 0; int button = -1; };
+// at: when the part was last filled (the unmapped outside rule: a prompt row widget shared by a screen and the one it opens over is
+// refilled when the new screen's prompts show).
+struct Guide {
+    uint64_t layout = 0, widget = 0, seq = 0;
+    uint32_t pass = 0;
+    uint16_t action = 0;
+    int button = -1;
+    bool hold = false;
+    uint8_t label = 0;   // the row's label (layout::kGuideLabel)
+    std::chrono::steady_clock::time_point at{};
+    // when its current run of fills began, and the touch map tick of its last fill: a fill more than kRunTicks ticks after the last
+    // starts a new run. The world's prompt widgets (the handy row, the prompt list) refill every frame while shown, so their run began
+    // before any screen opened over them; ticks, not time, so a stall (a screen's first open hitches the game thread) breaks no run
+    std::chrono::steady_clock::time_point run{};
+    uint32_t tick = 0;
+};
+constexpr uint32_t kRunTicks = 2;
 struct WidgetPass { uint64_t widget = 0; uint32_t pass = 0, prev = 0; std::chrono::steady_clock::time_point at{}; };
 constexpr auto kPassNs = std::chrono::milliseconds(5);
 constexpr size_t kGuides = 64;   // ten screens' worth of prompt parts (six per set)
@@ -73,6 +87,7 @@ struct State {
     WidgetPass passes[kWidgets];   // the world shows two at once (the prompt list, the handy bag row); each screen opened adds its own
     uint32_t pass = 0;
     uint64_t seq = 0;
+    std::atomic<uint32_t> ticks{0};   // touch map ticks (game frames of a touch mode): the prompt records' run gap
     // A fill was dropped (every slot of a table held a drawn part): the A guard blocks until that part is recorded or no longer drawn.
     bool full = false;
     uint64_t full_layout = 0;      // the dropped part's layout
@@ -138,11 +153,12 @@ bool paged_box(const std::vector<Pane>& panes, uint64_t screen);
 bool page_button_at(const std::vector<Pane>& panes, const Screen& sc, float px, float py, Where* w);
 bool prompt_at(const std::vector<Pane>& panes, const std::vector<Layout>& layouts, float px, float py, Where* w);
 bool thumb_at(const std::vector<Pane>& panes, const std::vector<Layout>& layouts, const Guides& guides, const Screen& sc,
-              float px, float py, Where* w);
+              float px, float py, Where* w, bool pages_only = false);
 bool move_wheel_at(const std::vector<Pane>& panes, float px, float py, Where* w);
 bool cross_at(const std::vector<Pane>& panes, float px, float py, Where* w);
 bool photo_button_at(const std::vector<Pane>& panes, float px, float py, Where* w);
 bool input_button_at(const std::vector<Pane>& panes, const Screen& sc, float px, float py, Where* w);
+bool handy_toggle_at(const std::vector<Pane>& panes, const Screen& sc, float px, float py, Where* w);
 
 // pkp_touch_map_entries.cpp
 int choice_part(const Pane& p);

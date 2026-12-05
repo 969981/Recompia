@@ -9,13 +9,16 @@
 //     Prompt, PageButton            its button (a prompt whose button is not known: nothing; a key guide client's own prompt: the
 //                                   client's click, key_guide::click); through a grown thumb margin only
 //                                   when down for at least touch_map::kMinTapNs
-//     Outside (a menu, not the world) B
+//     Outside (a menu, not the world) B (on an unmapped screen in mode 2: only beside a screen that draws its own B prompt,
+//                                   touch_map unmapped_outside)
 //     Nothing                       nothing, except on a text or the title waiting for A (touch_map Where::dialog, at landing and
 //                                   at lift): A
 //     Unmapped                      mode 2: a wheel slot (emote / move wheel): the stick toward it, then A (ui/pkp_wheel_touch.h); else the
 //                                   cursor walk to the list entry under the finger, then A (ui/pkp_menu_walk.h); no entry: nothing
 //                                   (no blind B: only the B prompt goes back there; prompts on unmapped screens resolve as Prompt)
 //   horizontal swipe (>= kSwipe, at least twice as wide as tall) on a screen showing L / R: right -> L, left -> R
+//   any other drag that landed on an unmapped screen (kind Other, not a wheel), mode 2: one d-pad step its way (swipe-to-step)
+//   vertical drag on the amount picker, mode 2: d-pad up / down steps by the travel (picker_drag)
 //   hold kHoldNs on a bag slot without moving: select it, then X (Swap: the item is picked up), and while it is carried the game's
 //     carried stack is drawn under the finger (ui/pkp_touch_drag.h); lifted over a bag slot: select it,
 //     then X (dropped there); lifted elsewhere: B (the carry is cancelled, the item goes back). The drop waits for the bag to read
@@ -70,6 +73,7 @@ constexpr uint64_t kCarryWaitNs = 1000 * kMs;   // a drop waits this long for th
 // frames 2026-12-01): the stack stays pinned at the lift point until the bag no longer reads "item carried", at most this long.
 constexpr uint64_t kDropPinNs = 300 * kMs;
 constexpr float kSwipe = 0.15f;   // picture heights
+constexpr float kPickerStep = 0.05f;   // picture heights of vertical travel per amount picker step (about 3 mm on a phone)
 constexpr uint64_t kPulseGapNs = 160 * kMs;   // paced pulses (a Settings value, an entry page's tab): a pulse, its release, the game's step
 constexpr uint64_t kPacedWaitNs = 1500 * kMs;
 // A list still slides this long after its first row changed (and the kept picture is a frame or two behind the tick): a tap within it
@@ -128,6 +132,11 @@ struct State {
     std::chrono::steady_clock::time_point rest_at{};   // a deferred step: when the bag was first seen at rest (0: not yet)
     int held_page = -1;                 // the bag page shown when the held stack was picked up
     int auto_index = -1;                // the bag index a page press put the cursor on by itself (page_into_panel), until the next tap
+    bool stepping = false;              // the finger steps the amount picker (picker_drag), no tap or swipe at its lift
+    // the last B a tap outside pressed, and what the screen read then (outside_check): 0 ns when none is watched
+    uint64_t outside_ns = 0;
+    touch_map::Snapshot outside_snap;
+    float step_v = 0;                   // where it last stepped (picture v)
 };
 State g;
 
@@ -453,7 +462,13 @@ void tap(play::GameHost* host, const touch_map::Snapshot& snap, uint64_t now, co
             if (!page_into_panel(w.box_page, w.act, snap)) pulse(host, w.act, "tap on a page button");
             break;
         case Hit::Outside:
-            if (w.target.screen != Kind::None) pulse(host, Act::BtnB, "tap outside the panels");   // the world has no outside
+            if (w.target.screen != Kind::None) {   // the world has no outside
+                pulse(host, Act::BtnB, "tap outside the panels");
+                if (touch_mode::visuals()) {   // the watch: mode 2 only
+                    g.outside_ns = now;
+                    g.outside_snap = snap;
+                }
+            }
             break;
         case Hit::Nothing:   // still a text waiting for A now, at the lift (a choice box may have begun to open since)
             if (w.dialog && touch_map::at(g.u0, g.v0, g.aspect).dialog) pulse(host, Act::BtnA, "tap on a dialog");
@@ -473,6 +488,49 @@ float canvas_y(float u, float v) {
     return y;
 }
 
+// a box that ignores B (the Settings exit question on keeping changes) takes a tap outside and does nothing, which looks
+// broken. No change in behaviour; kOutsideWatchNs after a tap outside pressed B, the same screen still on top with its selector 0 as
+// it was (selected, count, input) is logged "menu touch: outside ignored", to find such boxes in tester logs.
+constexpr uint64_t kOutsideWatchNs = 700 * kMs;
+void outside_check(const touch_map::Snapshot& snap, uint64_t now) {
+    if (!g.outside_ns || now - g.outside_ns < kOutsideWatchNs) return;
+    const touch_map::Snapshot& was = g.outside_snap;
+    g.outside_ns = 0;
+    if (snap.top.screen != was.top.screen || snap.top.cls != was.top.cls || snap.input_off != was.input_off ||
+        snap.sels[0].selected != was.sels[0].selected || snap.sels[0].count != was.sels[0].count)
+        return;
+    NXLOG_I(kTag, "menu touch: outside ignored (the screen %s cls 0x%x still on top %llu ms after the B of a tap outside, selector 0 %d of %d)",
+            screens::kind_name(snap.top.kind), snap.top.cls, static_cast<unsigned long long>(kOutsideWatchNs / kMs), snap.sels[0].selected,
+            snap.sels[0].count);
+}
+
+// the amount picker (layout::kClsAmountPicker) has no tap target for its + / -, and mode 2 has no pad: a
+// finger dragged up or down on it (not from a prompt) steps the number, d-pad up (+) for every kPickerStep it rises from where it last
+// stepped, d-pad down (-) for every kPickerStep it falls, paced as the game takes them. Mode 2 only. True while the finger steps it.
+bool picker_drag(const touch_map::Snapshot& snap) {
+    if (!g.stepping) {
+        if (!touch_mode::visuals() || snap.top.cls != layout::kClsAmountPicker || g.at.hit == Hit::Prompt || g.at.hit == Hit::PageButton ||
+            g.held || std::fabs(g.v - g.v0) <= kTapSlop || std::fabs(g.v - g.v0) < std::fabs((g.u - g.u0) * g.aspect))
+            return false;
+        g.stepping = true;
+        g.step_v = g.v0;
+        drop_steps();
+        feedback::release();
+        NXLOG_I(kTag, "menu touch: a vertical drag on the amount picker: it steps the number");
+    }
+    if (snap.top.cls != layout::kClsAmountPicker) {   // the picker closed under the finger: no step reaches the screen below
+        if (!g.steps.empty()) drop_steps();
+        return true;
+    }
+    const int n = static_cast<int>((g.v - g.step_v) / kPickerStep);   // toward zero: a part step waits for more travel
+    if (n != 0) {
+        push_paced(n < 0 ? Act::DpadUp : Act::DpadDown, std::abs(n), n < 0 ? "amount picker drag up" : "amount picker drag down");
+        g.step_v += static_cast<float>(n) * kPickerStep;
+        NXLOG_D(kTag, "menu touch: amount picker %+d", -n);
+    }
+    return true;
+}
+
 // up_ns: when it lifted; canceled: it did not lift (play::Finger::canceled), so it is no tap, a swipe or a drop.
 void lift(play::GameHost* host, const touch_map::Snapshot& now, uint64_t up_ns, bool canceled) {
     g.active = false;
@@ -487,6 +545,10 @@ void lift(play::GameHost* host, const touch_map::Snapshot& now, uint64_t up_ns, 
     if (g.scrolling) {   // a scroll presses nothing; a cancel ends it where it is, a lift may fling
         if (canceled) menu_scroll::stop("canceled");
         else menu_scroll::lift(up_ns);
+        return;
+    }
+    if (canceled ? g.stepping : picker_drag(now)) {   // the steps up to the lift point; a cancel stops the ones not run yet
+        if (canceled) drop_steps();
         return;
     }
     if (canceled) {   // a carry under way is cancelled (B: the item goes back), anything else presses nothing
@@ -558,6 +620,19 @@ void lift(play::GameHost* host, const touch_map::Snapshot& now, uint64_t up_ns, 
         const Act a = dx > 0 ? Act::BtnL : Act::BtnR;
         if (now.top.kind == Kind::Bag) g.page_ns = up_ns;
         if (!page_into_panel(touch_map::box_panel_at(g.u0, g.v0, g.aspect), a, now)) pulse(host, a, dx > 0 ? "swipe right" : "swipe left");
+        return;
+    }
+    // on an unmapped screen (kind Other) mode 2 has no
+    // pad and the touch map no cursor to pick (the catalog's cells are not in the picture), so a drag past the tap slop that landed on
+    // it is one d-pad step its way (dragged right: d-pad right; the larger of the two moves), as mode 1's left-zone d-pad drag. Not on a
+    // wheel (its slots take a tap), a list a drag scrolls, the amount picker (picker_drag), a class of layout::kClsNoOutside (a step
+    // could change a value there) or a prompt; an L / R swipe stays L / R (above).
+    if (touch_mode::visuals() && now.top.kind == Kind::Other && now.top.cls != layout::kClsWheel && now.top.cls != layout::kClsAmountPicker &&
+        std::find(std::begin(layout::kClsNoOutside), std::end(layout::kClsNoOutside), now.top.cls) == std::end(layout::kClsNoOutside) &&
+        g.at.hit == Hit::Unmapped && !g.scroll.ok && std::hypot(dx, dy) > kTapSlop) {
+        drop_steps();
+        const Act a = std::fabs(dx) >= std::fabs(dy) ? (dx > 0 ? Act::DpadRight : Act::DpadLeft) : (dy > 0 ? Act::DpadDown : Act::DpadUp);
+        pulse(host, a, "swipe-to-step");
     }
 }
 
@@ -568,6 +643,7 @@ void follow(const play::Finger& f, uint64_t now, const touch_map::Snapshot& snap
         menu_scroll::move(canvas_y(g.u, g.v), now);
         return;
     }
+    if (picker_drag(snap)) return;
     // past the tap slop, mostly vertical, landed on a list: it scrolls (a horizontal drag stays a swipe candidate, decided at the lift)
     const float dx = (g.u - g.u0) * g.aspect, dy = g.v - g.v0;
     // A finger that landed while the list was not ready (a tab change still sliding, a list just opened: no picture of it, its cursor
@@ -612,6 +688,7 @@ void frame(play::GameHost* host, const touch_map::Snapshot& snap, const play::Fi
     g.last_row = snap.list_first_row;
     g.last_list = snap.list_kind;
     run_steps(host, snap, now_ns);
+    outside_check(snap, now_ns);
     if (const Act a = menu_walk::step(); a != Act::None) pulse(host, a, "walk");
     for (size_t i = 0; i < n; ++i) {
         if (landed[i] && !g.active) {   // a new finger (also one that landed and lifted between two frames) and none followed
@@ -637,6 +714,7 @@ void frame(play::GameHost* host, const touch_map::Snapshot& snap, const play::Fi
             g.screen = snap.top;
             g.input_off = snap.input_off;
             feedback::press(g.at, snap.top, g.u0, g.v0, g.aspect);
+            g.stepping = false;
             // no scroll from a prompt or a page button (their own drags are what they were)
             g.scroll = g.at.hit == Hit::Prompt || g.at.hit == Hit::PageButton ? touch_map::Scroll{} : touch_map::list_at(g.u0, g.v0, g.aspect);
             g.snap_at_landing = snap;

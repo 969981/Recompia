@@ -23,7 +23,7 @@ namespace detail {
 
 // The PC: its entry buttons layout::kNamePcTopRow (the top row, two) and kNamePcBottomRow (the bottom row,
 // three), one per instance of their part layouts (layout::kLayPcTopRow / Bottom); the column is the
-// button's place from the left among the row's buttons in the picture (a probe run 2026-11-27: two top, three bottom, as the row's
+// button's place from the left among the row's buttons in the picture (a probe run: two top, three bottom, as the row's
 // column selector counts them).
 bool pc_entry(const Pane& p, const std::vector<Pane>& panes, const int cols[2], select::Target* t) {
     int row;
@@ -107,7 +107,7 @@ bool entry_of(const Pane& p, const std::vector<Pane>& panes, const Screen& sc, s
             // An open storage box: its slot NN is selector 0's index NN, before the bag grid's range (a probe run: count 60, bag slot 0 = 20).
             // Only a standard box (grid first kBoxPageSlots): a big box's pages are not proven, its slots are no entry.
             // A big box shows one of its three pages: its slot parts are named by page, 20 * page + k (the second page's 0020..0039,
-            // a phone probe 2026-12-01), and selector 0 holds the shown page's 20 slots (count 60, grid first 20 on every page). At rest
+            // a phone probe), and selector 0 holds the shown page's 20 slots (count 60, grid first 20 on every page). At rest
             // only the shown page's parts are in the picture; while a page slides both are, moving: none.
             if (p.lay_id == layout::kLayBoxGrid && (n = part_number(p.name, layout::kStemItemSlot)) >= 0) {
                 if (sc.grid_first != layout::kBoxPageSlots || (n >= layout::kBoxPageSlots && sc.bag_state == layout::kBagPageSlide)) return false;
@@ -117,7 +117,7 @@ bool entry_of(const Pane& p, const std::vector<Pane>& panes, const Screen& sc, s
             }
             if (p.lay_id == layout::kLayBagGrid && (n = part_number(p.name, layout::kStemItemSlot)) >= 0) {
                 // While the page slides both pages' slots are drawn, moving: only the page selector's. At rest the picture holds the
-                // shown page's slots only (a phone probe 2026-12-01: 0000.. on page 1, 0030.. on page 2, under the page's own base pane),
+                // shown page's slots only (a phone probe: 0000.. on page 1, 0030.. on page 2, under the page's own base pane),
                 // so a slot at rest is the shown page's whatever the page selector reads.
                 if (sc.grid_first < 0) return false;
                 if (n / layout::kBagPageSlots != sc.page) {
@@ -241,7 +241,7 @@ Pane hit_rect(const Pane& p, const Pane* window) {
 }
 
 // The drawn shape of an entry (Where x0..y1, the press highlight's rectangle) where it is smaller than the hit rectangle: the main
-// menu's icons and the Pokedex's cells are discs about 74 % / 78 % of their 180 px parts (a phone shot 2026-11-30: 134 and 140 px),
+// menu's icons and the Pokedex's cells are discs about 74 % / 78 % of their 180 px parts (a phone shot: 134 and 140 px),
 // so 14 % off each side; a Requests card is drawn 488 x 224 in its 560 x 268 part. Item slots keep their hit rectangle (the inner
 // 70 %, inside the drawn slot).
 void set_entry_shape(Where* w, const Pane& p) {
@@ -251,7 +251,7 @@ void set_entry_shape(Where* w, const Pane& p) {
     else if (p.lay_id == layout::kLayHabitatList) {   // the card, a rounded blob 344 x 220 in its 344 x 240 cell: a pill well inside it
         ix = 0.08f; iy = 0.14f;
         w->radius = 1e6f;
-    } else if (p.lay_id == layout::kLayChallengeCard) {   // the card drawn about 12 px inside its 608 x 344 pane (a phone shot 2026-12-01)
+    } else if (p.lay_id == layout::kLayChallengeCard) {   // the card drawn about 12 px inside its 608 x 344 pane (a phone shot)
         w->x0 = p.x0 + 14.f; w->x1 = p.x1 - 14.f; w->y0 = p.y0 + 12.f; w->y1 = p.y1 - 12.f;
         w->radius = 30.f;
         return;
@@ -300,7 +300,7 @@ int settings_steps(const std::vector<Pane>& panes, const Pane& row, float px) {
 }
 
 // A Settings slider row: the bar (layout::kNameGaugeBar) and its knob (kNameGaugeKnob)
-// (probe run 2026-11-30, a slider row: bar 827..1587, knob 20 px wide at 1197..1217 for 3 of 1..5).
+// (probe run, a slider row: bar 827..1587, knob 20 px wide at 1197..1217 for 3 of 1..5).
 Bar bar_of(const std::vector<Pane>& panes, int lay) {
     Bar b;
     bool bar = false;
