@@ -1,5 +1,5 @@
 // Tests for Zonith's Home button and rail badge (src/zonith-model.js). Run: node scripts/test-zonith-model.mjs   (exit 1 on a failure)
-import { busy, heroAction, notesOf, playable, sizeLine, updateAction, versionOf, zonithBadge } from '../src/zonith-model.js';
+import { busy, fromReply, heroAction, notesOf, playable, sizeLine, updateAction, versionOf, zonithBadge } from '../src/zonith-model.js';
 
 let bad = 0;
 const check = (ok, what) => { if (!ok) { console.log(`FAIL ${what}`); bad++; } };
@@ -47,6 +47,14 @@ check(versionOf('v0.5.0') === '0.5.0' && versionOf('0.5.0') === '0.5.0' && versi
 check(sizeLine(0) === '' && sizeLine(3 * 2 ** 30) === '3.0 GB download', 'sizeLine');
 const rel = [{ tag: 'v0.6.0-beta.1', prerelease: true }, { tag: 'v0.5.1', prerelease: false }];
 check(notesOf(st({ releases: rel })).length === 1 && notesOf(st({ releases: rel }), { prerelease: true }).length === 2 && notesOf(null).length === 0, 'notesOf');
+
+// zonith_status replies against newer requests and progress events (store.js refreshZonith)
+const mid = st({ job: { state: 'download', pct: 81 } });
+check(fromReply(mid, { sent: 1, newest: 2, event: { job: { state: 'done' }, at: 1 } }) === null, 'a reply taken mid-download that a newer request overtook is dropped');
+check(fromReply(st({ installed }), { sent: 2, newest: 2, event: { job: { state: 'done' }, at: 1 } }).job === null, 'after the end: the server says no job, and that holds');
+check(fromReply(st({}), { sent: 1, newest: 1, event: { job: { state: 'download', pct: 3 }, at: 1 } }).job.state === 'download', 'a progress event newer than the request wins over its reply');
+check(fromReply(st({}), { sent: 1, newest: 1, event: null }).job === null && fromReply(mid, { sent: 3, newest: 3, event: null }).job.pct === 81, 'no event: the server job');
+check(heroAction(fromReply(st({}), { sent: 1, newest: 1, event: { job: { state: 'download', pct: 9 }, at: 1 } })).label === 'Downloading 9%', 'a progress before the first status: the status carries it, never a job alone');
 
 console.log(bad ? `TEST FAILED (${bad})` : 'zonith model tests passed');
 process.exit(bad ? 1 : 0);
