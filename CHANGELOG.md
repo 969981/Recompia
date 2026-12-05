@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.23.1 (build A: Amarok Hotfix a1)
+
+**Update:** press **Update** in the launcher. No **Set up again** needed.
+
 ### Fixed
 - Zonith keeps its Play button after a Zonith or launcher update: the update is offered beside it instead of replacing it
 - Zonith's built game is still found after a setup run on another folder was cancelled, and its status no longer stays on "Downloading" after a download finished
