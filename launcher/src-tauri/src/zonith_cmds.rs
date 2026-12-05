@@ -37,9 +37,21 @@ struct Shared {
 
 static S: LazyLock<Shared> = LazyLock::new(Shared::default);
 
-/// A Zonith download runs (the launcher's own update waits: its restart would cut it off).
+/// A Zonith download runs.
 pub fn job_running() -> bool {
     S.busy.load(SeqCst)
+}
+
+/// Why the launcher must not restart now (its own update, update_cmds.rs): a Zonith download would be cut off, and a Zonith game
+/// started by Play would no longer be known as running (Play twice, Set up under it). None when Zonith is idle.
+pub fn busy_reason() -> Option<&'static str> {
+    if job_running() {
+        Some("Zonith is downloading. Let it finish or cancel it first.")
+    } else if S.game.load(SeqCst) {
+        Some("Zonith is running. Close it first, then update.")
+    } else {
+        None
+    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -349,6 +361,11 @@ pub fn zonith_setup(app: AppHandle) -> Result<(), String> {
 pub fn zonith_play(app: AppHandle) -> Result<(), String> {
     let game = game(&app).filter(|g| g.ready).ok_or("Zonith is not set up yet. Set it up first.")?;
     let exe = game.dir.join(zonith::GAME_EXE);
+    // the launcher's update looks at S.game (busy_reason) under this gate before its files move, so no game starts in between
+    let gate = app.clone();
+    let updates = gate.updates();
+    let _swap = updates.hold_swap();
+    crate::guard::ensure_idle(&app, &[crate::guard::Need::Swap])?;
     if S.game.swap(true, SeqCst) {
         return Err("Zonith is already running.".into());
     }
