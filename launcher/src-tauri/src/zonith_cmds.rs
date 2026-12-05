@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -110,10 +110,10 @@ fn fetch(app: &AppHandle) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The releases: this session's copy unless `refresh`, else one GET, then the cache file on failure. The lock is held over the GET.
+/// The releases: this session's copy unless `refresh`, else one GET, then the cache file on failure. The lock is not held over the GET
+/// (up to the agent's timeout), so a status asked meanwhile answers from the copy instead of queueing behind it.
 fn releases(app: &AppHandle, refresh: bool) -> (Vec<zonith::GhRelease>, Option<String>) {
-    let mut mem = S.releases.lock().unwrap();
-    if let (Some(v), false) = (mem.as_ref(), refresh) {
+    if let (Some(v), false) = (lock(&S.releases).as_ref(), refresh) {
         return v.clone();
     }
     let cache = zonith_dir(app).map(|d| d.join("releases.json")).ok();
@@ -131,28 +131,24 @@ fn releases(app: &AppHandle, refresh: bool) -> (Vec<zonith::GhRelease>, Option<S
         Err(e) if e == "not_public" => (Vec::new(), Some(e)),
         Err(e) => {
             let cached = cache.and_then(|c| std::fs::read(c).ok()).and_then(|b| zonith::parse_releases(&b).ok());
-            (cached.or_else(|| mem.take().map(|v| v.0)).unwrap_or_default(), Some(e))
+            (cached.or_else(|| lock(&S.releases).as_ref().map(|v| v.0.clone())).unwrap_or_default(), Some(e))
         }
     };
-    *mem = Some(got.clone());
+    *lock(&S.releases) = Some(got.clone());
     got
 }
 
+/// A lock whose holder panicked still holds a whole value (each is replaced in one assignment), so it is taken over rather than
+/// failing every later call.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Err when the status could not be made (a panic, logged by the runtime): the page keeps the last status it had.
 #[tauri::command]
-pub async fn zonith_status(app: AppHandle, refresh: Option<bool>) -> ZonithStatus {
+pub async fn zonith_status(app: AppHandle, refresh: Option<bool>) -> Result<ZonithStatus, String> {
     let refresh = refresh.unwrap_or(false);
-    let a = app.clone();
-    tauri::async_runtime::spawn_blocking(move || status(&a, refresh)).await.unwrap_or_else(|_| ZonithStatus {
-        supported: zonith::SUPPORTED,
-        releases: Vec::new(),
-        latest: None,
-        release_error: Some("offline".into()),
-        installed: None,
-        game: None,
-        update: false,
-        job: None,
-        running: false,
-    })
+    tauri::async_runtime::spawn_blocking(move || status(&app, refresh)).await.map_err(|e| format!("Zonith's status could not be read: {e}"))
 }
 
 /// The game Zonith's setup built: from the setup's own records, else the last ready game the launcher saw (zonith::find_game). A ready
@@ -196,13 +192,13 @@ fn status(app: &AppHandle, refresh: bool) -> ZonithStatus {
         installed,
         game,
         update,
-        job: if job_running() { S.progress.lock().unwrap().clone() } else { None },
+        job: if job_running() { lock(&S.progress).clone() } else { None },
         running: S.game.load(SeqCst),
     }
 }
 
 fn emit(app: &AppHandle, p: ZonithProgress) {
-    *S.progress.lock().unwrap() = Some(p.clone());
+    *lock(&S.progress) = Some(p.clone());
     let _ = app.emit("zonith-progress", p);
 }
 
