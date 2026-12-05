@@ -187,6 +187,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/input/pkp_aim.cpp"
         "${_pkp}/input/pkp_aim_debug.cpp"
         "${_pkp}/input/pkp_touch.cpp"
+        "${_pkp}/input/pkp_touch_icons.cpp"
         "${_pkp}/input/pkp_touch_mode.cpp"
         "${_pkp}/input/pkp_touch_move.cpp"
         "${_pkp}/input/pkp_touch_photo.cpp"
