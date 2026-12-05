@@ -118,6 +118,11 @@ export const store = {
     return () => subs.delete(fn);
   },
 
+  /** For a game's own store module (crest-store.js): applies `patch` to the state and tells subscribers, as the store's own changes do. */
+  patch(patch, why) {
+    set(patch, why);
+  },
+
   /** Attaches the listeners, then loads everything. Call once, before the first page. */
   async start() {
     const on = (event, fn) => listen(event, (ev) => fn(ev.payload)).catch((e) => console.error(event, e));

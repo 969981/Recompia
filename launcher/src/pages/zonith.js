@@ -8,22 +8,11 @@ import { t } from '../i18n.js';
 import { brandImg } from '../branding.js';
 import { errText, esc, icon, toast } from '../ui.js';
 import { store } from '../store.js';
-import { formatDate, highlights } from '../markdown.js';
+import { releaseCard } from './release-notes.js';
 import { busy, heroAction, notesOf, updateAction, versionOf } from '../zonith-model.js';
 
 const CARDS = 3;
 const LOOK_MS = 4000;
-
-function releaseCard(r, z) {
-  const date = formatDate(r.date);
-  const line = highlights(r.body, 1)[0] ?? '';
-  const kicker = z.installed?.tag === r.tag ? t('Installed') : z.latest?.tag === r.tag ? t('Latest') : '';
-  return `<button class="release glass hover" data-tag="${esc(r.tag)}">
-    ${kicker ? `<span class="release-kicker">${esc(kicker)}</span>` : ''}
-    <span class="release-head"><span class="release-title clip"><strong>Zonith ${esc(versionOf(r.tag))}</strong></span>${date ? `<time>${esc(date)}</time>` : ''}</span>
-    ${line ? `<span class="release-line">${esc(line)}</span>` : ''}
-  </button>`;
-}
 
 export function render(el, ctx) {
   el.innerHTML = `<div class="page zonith-home hero-page">
@@ -81,7 +70,7 @@ export function render(el, ctx) {
       : next === 'setup' && built && built !== from ? `${built}  →  ${from}`
       : from && !busy(z) ? t('Version {version}', { version: from }) : a.hint;
 
-    patch(part('news'), z ? notesOf(z).slice(0, CARDS).map((r) => releaseCard(r, z)).join('') : '');
+    patch(part('news'), z ? notesOf(z).slice(0, CARDS).map((r) => releaseCard(r, z, 'Zonith')).join('') : '');
   }
 
   el.addEventListener('click', (e) => {

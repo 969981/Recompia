@@ -1,8 +1,9 @@
 // What the launcher offers, in two levels. A product is one thing a player installs: Recompia (pkp.exe and its shader cache, set up by this
-// launcher) or Zonith (totk.exe, built by Zonith's own setup, which the launcher downloads and drives: src-tauri/src/zonith*.rs). A game is
+// launcher), Zonith (totk.exe, built by Zonith's own setup, which the launcher downloads and drives: src-tauri/src/zonith*.rs) or Crest (its
+// release package, which the launcher downloads, sets up and starts through Crest's own launcher: src-tauri/src/crest*.rs). A game is
 // one entry on the rail: a product's way to play, with its own Home, pages and Play button. Recompia has two: Recompia (solo) and
 // Recompia: Co-op, which is the same install played together on a co-op save of its own, so it sits under Recompia on the rail and has a
-// hero of its own on Recompia's Home. Zonith has one.
+// hero of its own on Recompia's Home. Zonith and Crest have one each.
 //
 // Product row: { id, name, games, signin }
 //   signin   its online account (Cloud Islands, cloud-signin.js) is asked for on the first of its Homes a launcher start shows
@@ -28,13 +29,14 @@
 // menu and totk.ini.
 //
 // LOOKS: what the launcher knows of each fixed look besides its CSS: its name and the credit of its art (Settings > About). A look
-// that no game uses yet (Crest, until its row lands) is kept ready here and in theme.css.
+// that no game uses yet is kept ready here and in theme.css.
 // Pure: no DOM and no Tauri, so node scripts/test-games.mjs runs it.
 import { t } from './i18n.js';
 
 export const PRODUCTS = [
   { id: 'recompia', name: 'Recompia', games: ['recompia', 'coop'], signin: true },
   { id: 'zonith', name: 'Zonith', games: ['zonith'], signin: false },
+  { id: 'crest', name: 'Crest', games: ['crest'], signin: false },
 ];
 
 /** Pages every game offers: the launcher's own. */
@@ -63,6 +65,13 @@ export const GAMES = [
     id: 'zonith', product: 'zonith', name: 'Zonith', tab: 'Zonith', icon: 'gamepad-2', home: 'zonith', mods: null, install: true,
     look: 'zonith', settings: false,
     pages: ['zonith', 'zonith-news'],
+  },
+  {
+    // its release package is downloaded and set up by the launcher through Crest's own launcher without its window (crest*.rs); its
+    // game settings are Crest.ini's and controls.ini's, on a page of its own (pages/crest-settings.js), not settings-schema.js rows
+    id: 'crest', product: 'crest', name: 'Crest', tab: 'Crest', icon: 'gamepad-2', home: 'crest', mods: null, install: true,
+    look: 'crest', settings: false,
+    pages: ['crest', 'crest-news', 'crest-settings'],
   },
 ];
 

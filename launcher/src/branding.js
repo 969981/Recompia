@@ -6,16 +6,20 @@ import markUrl from './art/mark.png';
 import markTestingUrl from './art/mark-testing.png';
 import zonithLogoUrl from './art/zonith-logo.webp';
 import zonithMarkUrl from './art/zonith-mark.png';
+import crestLogoUrl from './art/crest-logo.png';
+import crestMarkUrl from './art/crest-mark.png';
 import { gameIds, themed } from './games.js';
 
 const RECOMPIA_ART = { logo: logoUrl, mark: markUrl, 'mark-testing': markTestingUrl };
 
 /** Each game's pictures. Co-op has its own wordmark (with the Co-op badge in it) and Recompia's marks. Zonith has its own of each, from
- *  Zonith's assets/Zonith-Logo.png and assets/Zonith-Icon.png (its Testing mark is its mark: the channel is Recompia's). */
+ *  Zonith's assets/Zonith-Logo.png and assets/Zonith-Icon.png (its Testing mark is its mark: the channel is Recompia's). Crest has its
+ *  own winged C, the logo and the mark. */
 const GAME_ART = {
   recompia: RECOMPIA_ART,
   coop: { ...RECOMPIA_ART, logo: logoCoopUrl },
   zonith: { logo: zonithLogoUrl, mark: zonithMarkUrl, 'mark-testing': zonithMarkUrl },
+  crest: { logo: crestLogoUrl, mark: crestMarkUrl, 'mark-testing': crestMarkUrl },
 };
 
 let currentGame = 'recompia';

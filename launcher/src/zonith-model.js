@@ -9,6 +9,9 @@
 //           update, job: progress | null, running }
 // progress: { state: 'download' | 'unpack' | 'done' | 'error' | 'cancelled', done, total, pct, message }
 import { t } from './i18n.js';
+import { sizeLine } from './release-model.js';
+
+export { notesOf, sizeLine, versionOf } from './release-model.js';
 
 /** A download or unpack is under way. */
 export const busy = (z) => !!z?.job && ['download', 'unpack'].includes(z.job.state);
@@ -22,9 +25,6 @@ export function fromReply(reply, { sent, newest, event }) {
   if (sent < newest) return null;
   return { ...reply, job: event && event.at >= sent ? event.job : reply.job };
 }
-
-/** The version a tag or release name stands for, without the v ('v0.5.0' -> '0.5.0'). */
-export const versionOf = (tag) => String(tag ?? '').replace(/^v(?=\d)/i, '');
 
 const pctOf = (job) => (job?.pct == null ? null : Math.max(0, Math.min(100, Math.round(job.pct))));
 
@@ -66,14 +66,6 @@ export function heroAction(z) {
   return { label: t('Try again'), icon: 'refresh-cw', run: 'retry', disabled: false, busy: false, hint: t('Could not reach GitHub to find Zonith.') };
 }
 
-/** "1.5 GB download" for a size in bytes, or '' when unknown. */
-export function sizeLine(bytes) {
-  if (!bytes) return '';
-  const gb = bytes / 2 ** 30;
-  const size = gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 2 ** 20))} MB`;
-  return t('{size} download', { size });
-}
-
 /** The rail tile's badge: { text, busy } or null. */
 export function zonithBadge(z) {
   if (!z || !z.supported) return null;
@@ -81,9 +73,4 @@ export function zonithBadge(z) {
   if (z.installed && (z.update || (z.game?.ready && z.game.stale))) return { text: t('Update') };
   if (!z.installed && z.latest) return { text: t('New') };
   return null;
-}
-
-/** The releases What's New lists: newest first, prereleases left out unless asked for. */
-export function notesOf(z, { prerelease = false } = {}) {
-  return (z?.releases ?? []).filter((r) => prerelease || !r.prerelease);
 }

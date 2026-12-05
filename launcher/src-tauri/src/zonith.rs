@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Zonith, the launcher's second game. The launcher keeps Zonith's own setup app up to date and opens it to build the game from the
 //! player's files; once the game is built the launcher starts the game itself. This file is the pure part: the release list, which
-//! release this platform installs, what the launcher downloaded (`<data>/zonith/current.json`), the game the setup built (`find_game`)
+//! release this platform installs (the release list itself is gh_product.rs), what the launcher downloaded (`<data>/zonith/current.json`), the game the setup built (`find_game`)
 //! and the progress the page shows. The commands are zonith_cmds.rs.
 
 use serde::{Deserialize, Serialize};
@@ -23,119 +23,19 @@ pub const CURRENT_FILE: &str = "current.json";
 pub const WINDOWS_ROOT: &str = "TotK-Setup-windows";
 pub const WINDOWS_EXE: &str = "TotK-Setup.exe";
 
-#[derive(Deserialize, Clone, Debug)]
-pub struct GhAsset {
-    pub name: String,
-    #[serde(default)]
-    pub size: u64,
-    #[serde(default)]
-    pub browser_download_url: String,
-    /// "sha256:<hex>", which GitHub lists for assets
-    #[serde(default)]
-    pub digest: Option<String>,
-}
+pub use crate::gh_product::{parse_releases, safe_tag, GhRelease, Latest, ReleaseRow};
 
-#[derive(Deserialize, Clone, Debug)]
-pub struct GhRelease {
-    pub tag_name: String,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub published_at: Option<String>,
-    #[serde(default)]
-    pub body: Option<String>,
-    #[serde(default)]
-    pub html_url: String,
-    #[serde(default)]
-    pub prerelease: bool,
-    #[serde(default)]
-    pub draft: bool,
-    #[serde(default)]
-    pub assets: Vec<GhAsset>,
-}
+/// The `zonith-progress` payload.
+pub type ZonithProgress = crate::gh_product::Progress;
 
-impl GhRelease {
-    fn title(&self) -> String {
-        self.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("Zonith {}", self.tag_name))
-    }
-}
-
-/// A release for the What's New page.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct ReleaseRow {
-    pub tag: String,
-    pub name: String,
-    pub date: String,
-    pub body: String,
-    pub url: String,
-    pub prerelease: bool,
-}
-
-/// The release this platform installs, plus what the download needs (not sent).
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Latest {
-    pub tag: String,
-    pub name: String,
-    pub date: String,
-    pub url: String,
-    /// the setup file's name
-    pub asset: String,
-    pub size: u64,
-    #[serde(skip)]
-    pub download_url: String,
-    #[serde(skip)]
-    pub sha256: String,
-}
-
-pub fn parse_releases(body: &[u8]) -> Result<Vec<GhRelease>, String> {
-    let list: Vec<GhRelease> = serde_json::from_slice(body).map_err(|e| e.to_string())?;
-    Ok(list.into_iter().filter(|r| !r.draft).collect())
-}
-
-/// The releases, newest first (by version; GitHub's order otherwise).
+/// The releases, newest first.
 pub fn rows(list: &[GhRelease]) -> Vec<ReleaseRow> {
-    let mut out: Vec<ReleaseRow> = list
-        .iter()
-        .map(|r| ReleaseRow { tag: r.tag_name.clone(), name: r.title(), date: r.published_at.clone().unwrap_or_default(), body: r.body.clone().unwrap_or_default(), url: r.html_url.clone(), prerelease: r.prerelease })
-        .collect();
-    out.sort_by(|a, b| match (crate::releases::Version::parse(&a.tag), crate::releases::Version::parse(&b.tag)) {
-        (Some(x), Some(y)) => y.cmp(&x),
-        _ => std::cmp::Ordering::Equal,
-    });
-    out
+    crate::gh_product::rows(list, "Zonith")
 }
 
-/// The lower-case hex of a GitHub "sha256:<hex>" digest; None for any other form.
-pub fn parse_digest(d: &str) -> Option<String> {
-    let hex = d.trim().strip_prefix("sha256:")?;
-    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
-}
-
-/// The newest non-prerelease with this platform's setup and its digest (an asset without one cannot be checked, so it is skipped).
+/// The newest non-prerelease with this platform's setup and its digest.
 pub fn latest(list: &[GhRelease], suffix: &str) -> Option<Latest> {
-    list.iter()
-        .filter(|r| !r.prerelease && crate::releases::Version::parse(&r.tag_name).is_some())
-        .filter_map(|r| {
-            let a = r.assets.iter().find(|a| a.name.ends_with(suffix) && !a.browser_download_url.is_empty())?;
-            let sha256 = parse_digest(a.digest.as_deref()?)?;
-            Some(Latest {
-                tag: r.tag_name.clone(),
-                name: r.title(),
-                date: r.published_at.clone().unwrap_or_default(),
-                url: r.html_url.clone(),
-                asset: a.name.clone(),
-                size: a.size,
-                download_url: a.browser_download_url.clone(),
-                sha256,
-            })
-        })
-        .max_by(|a, b| crate::releases::Version::parse(&a.tag).cmp(&crate::releases::Version::parse(&b.tag)))
-}
-
-/// The tag as a folder name.
-pub fn safe_tag(tag: &str) -> String {
-    let t: String = tag.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
-    if t.is_empty() || t.chars().all(|c| c == '.') { "latest".into() } else { t }
+    crate::gh_product::latest(list, suffix, "Zonith", |_| true)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -164,32 +64,6 @@ pub fn read_current(zonith: &Path) -> Option<Current> {
 /// The release tag is newer than the downloaded one ("v0.5.1" against "0.5.0"; releases::Version drops a leading v).
 pub fn update_available(installed: &str, tag: &str) -> bool {
     crate::releases::is_newer(tag, installed)
-}
-
-/// The `zonith-progress` payload.
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
-pub struct ZonithProgress {
-    /// download | unpack | done | error | cancelled
-    pub state: String,
-    pub done: Option<u64>,
-    pub total: Option<u64>,
-    pub pct: Option<f64>,
-    pub message: Option<String>,
-}
-
-const DOWNLOAD_SHARE: f64 = 90.0;
-
-impl ZonithProgress {
-    pub fn download(done: u64, total: u64) -> Self {
-        let frac = if total > 0 { (done as f64 / total as f64).min(1.0) } else { 0.0 };
-        ZonithProgress { state: "download".into(), done: Some(done), total: Some(total), pct: Some((DOWNLOAD_SHARE * frac * 10.0).round() / 10.0), message: None }
-    }
-    pub fn unpack() -> Self {
-        ZonithProgress { state: "unpack".into(), pct: Some(DOWNLOAD_SHARE), ..Default::default() }
-    }
-    pub fn end(state: &str, message: Option<String>) -> Self {
-        ZonithProgress { state: state.into(), pct: (state == "done").then_some(100.0), message, ..Default::default() }
-    }
 }
 
 /// The file Zonith's setup writes at the top of every game folder it installs (docs/installer.md).
@@ -335,14 +209,6 @@ mod tests {
             {"tag_name": "v9.9.9", "draft": true, "assets": []}
         ]);
         parse_releases(body.to_string().as_bytes()).unwrap()
-    }
-
-    #[test]
-    fn digests() {
-        assert_eq!(parse_digest(&format!("sha256:{HEX}")).as_deref(), Some(HEX));
-        assert_eq!(parse_digest(&format!("sha256:{}", HEX.to_uppercase())).as_deref(), Some(HEX));
-        assert!(parse_digest("sha512:abcd").is_none());
-        assert!(parse_digest("sha256:abc").is_none());
     }
 
     #[test]

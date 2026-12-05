@@ -27,18 +27,26 @@ import * as setup from './pages/setup.js';
 import * as welcome from './pages/welcome.js';
 import * as zonith from './pages/zonith.js';
 import * as zonithNews from './pages/zonith-news.js';
+import * as crest from './pages/crest.js';
+import * as crestNews from './pages/crest-news.js';
+import * as crestSettings from './pages/crest-settings.js';
+import { crestStore } from './crest-store.js';
+import { crestBadge, crestTask } from './crest-model.js';
 
 // nav: shown as a tab in the top bar. art: 'sharp' shows the game's picture, otherwise the blurred copy. Which game offers a page is games.js.
 const PAGES = {
   home: { mod: home, nav: t('Home'), art: 'sharp' },
   coop: { mod: coop, nav: t('Home'), art: 'sharp' },   // Recompia: Co-op's Home opens on its own hero
   zonith: { mod: zonith, nav: t('Home'), art: 'sharp' },
+  crest: { mod: crest, nav: t('Home'), art: 'sharp' },
   linkplay: { mod: linkplay, nav: t('Link Play') },
   mods: { mod: mods, nav: t('Mods') },
   achievements: { mod: achievements, nav: t('Achievements') },
   saveedit: { mod: saveedit, nav: t('Save Editor') },
   news: { mod: news, nav: t("What's New") },
   'zonith-news': { mod: zonithNews, nav: t("What's New") },
+  'crest-news': { mod: crestNews, nav: t("What's New") },
+  'crest-settings': { mod: crestSettings, nav: t('Game settings') },   // Crest.ini and controls.ini, as Crest describes them
   settings: { mod: settings, nav: t('Settings') },
   setup: { mod: setup },
   welcome: { mod: welcome, art: 'clear' },   // the online account's sign-in screen (pages/welcome.js; at start, and Home's account chip): the picture without scrims
@@ -62,15 +70,17 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
 const TASK_PAGE = {
   setup: { product: 'recompia', page: 'setup' }, unpack: { product: 'recompia', page: 'setup' }, update: { product: 'recompia', page: 'home' },
   dlss: { product: 'recompia', page: 'settings' }, repack: { product: 'recompia', page: 'home' }, zonith: { product: 'zonith', page: 'zonith' },
+  crest: { product: 'crest', page: 'crest' },
 };
 const taskTarget = (kind) => TASK_PAGE[kind] && { game: gamesOf(TASK_PAGE[kind].product).find((g) => g.install), page: TASK_PAGE[kind].page };
 // what a rail tile's badge says, per product (the game that looks after the install carries the update): null for nothing
 const RAIL_BADGE = {
   recompia: (s, g) => (g.install && s.news.update ? { text: t('Update') } : null),
   zonith: (s) => zonithBadge(s.zonith),
+  crest: (s) => crestBadge(s.crest),
 };
 // the tasks whose page always shows their progress, so the pill would say it twice there (Settings shows DLSS only on one tab)
-const SHOWN_ON_PAGE = new Set(['setup', 'unpack', 'update', 'repack', 'zonith']);
+const SHOWN_ON_PAGE = new Set(['setup', 'unpack', 'update', 'repack', 'zonith', 'crest']);
 
 const SWAP_WAIT_MS = 120;   // a page that loads fast swaps in whole; a slow one shows what it has by then
 const ART_SWAP_MS = 280;    // the art fades between games for one slow beat (layout.css body[data-swapping])
@@ -204,7 +214,7 @@ async function syncLook() {
   }
 }
 
-/** The task the pill shows: Recompia's (store.state.task), else Zonith's download. */
+/** The task the pill shows: Recompia's (store.state.task), else Zonith's download, else Crest's download or Set up. */
 function pillTask() {
   const s = store.state;
   if (s.task) return s.task;
@@ -212,7 +222,7 @@ function pillTask() {
   if (job && ['download', 'unpack'].includes(job.state)) {
     return { kind: 'zonith', label: job.state === 'unpack' ? t('Unpacking Zonith') : t('Downloading Zonith'), pct: job.pct == null ? null : Math.round(job.pct) };
   }
-  return null;
+  return crestTask(s.crest);
 }
 
 function drawChrome() {
@@ -389,6 +399,7 @@ async function start() {
   store.subscribe((_s, why) => { if (why === 'news') syncLook(); });
   syncLook();
   store.start().catch((e) => console.error(e));
+  crestStore.start().catch((e) => console.error(e));
   const once = store.subscribe((s, why) => {
     if (why !== 'app') return;
     once();

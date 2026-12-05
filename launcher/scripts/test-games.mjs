@@ -19,14 +19,17 @@ for (const g of GAMES) {
 }
 // the two levels: Recompia is one install played two ways; Zonith is an install of its own
 check(PRODUCTS.flatMap((p) => p.games).sort().join() === ids.slice().sort().join(), 'every game is in exactly one product');
-check(gamesOf('recompia').map((g) => g.id).join() === 'recompia,coop' && gamesOf('zonith').map((g) => g.id).join() === 'zonith', 'Recompia holds Solo and Co-op, Zonith itself');
+check(gamesOf('recompia').map((g) => g.id).join() === 'recompia,coop' && gamesOf('zonith').map((g) => g.id).join() === 'zonith' && gamesOf('crest').map((g) => g.id).join() === 'crest', 'Recompia holds Solo and Co-op, Zonith and Crest themselves');
 check(productOf(gameOf('coop')).id === 'recompia' && productOf('zonith').name === 'Zonith', 'productOf');
 check(GAMES.filter((g) => g.product === 'recompia').every((g) => hasPage(g, 'settings') && hasPage(g, 'news')), 'Recompia games have Settings and News');
-check(stepGame('recompia', 1).id === 'coop' && stepGame('coop', 1).id === 'zonith' && stepGame('zonith', 1).id === 'recompia' && stepGame('recompia', -1).id === 'zonith', 'LT and RT walk the rail and wrap');
+check(stepGame('recompia', 1).id === 'coop' && stepGame('coop', 1).id === 'zonith' && stepGame('zonith', 1).id === 'crest' && stepGame('crest', 1).id === 'recompia' && stepGame('recompia', -1).id === 'crest', 'LT and RT walk the rail and wrap');
 const zonith = gameOf('zonith');
 check(zonith.pages.join() === 'zonith,zonith-news' && zonith.mods === null, "Zonith: its Home and its What's New, nothing of Recompia's");
 check(GAMES.every((g) => hasPage(g, 'settings') && gameForPage(g, 'settings') === g), 'every game has a Settings page of its own: it never moves to another game');
 check(gameOf('zonith').id === 'zonith', 'a saved Zonith choice loads');
+const crest = gameOf('crest');
+check(crest.pages.join() === 'crest,crest-news,crest-settings' && crest.mods === null && crest.look === 'crest' && !crest.settings, "Crest: its Home, What's New and game settings page, its own look, no settings-schema rows");
+check(installGameOf(crest).id === 'crest' && !setsUp(crest) && !productOf(crest).signin, 'Crest looks after its own install, with no Recompia Set up or sign-in');
 const coop = gameOf('coop');
 const recompia = gameOf('recompia');
 check(coop.name === 'Recompia: Co-op' && GAMES.every((g) => g.tab && g.icon), 'Co-op is named "Recompia: Co-op"; every game has a sidebar tab with an icon');
@@ -69,7 +72,7 @@ check(setsUp(gameOf('recompia')) && setsUp(gameOf('coop')) && !setsUp(gameOf('zo
 check(PRODUCTS.filter((p) => p.signin).map((p) => p.id).join() === 'recompia', 'the online account belongs to Recompia only');
 check(GAMES.filter((g) => g.feature).every((g) => !g.install && g.feature.title && g.feature.text), "a featured game is one its install game's Home leads to");
 check(Object.values(LOOKS).every((l) => l.name && l.credit), 'every fixed look names its art credit');
-check(!!LOOKS.crest && !GAMES.some((g) => g.look === 'crest'), "Crest's look is ready before its row");
+check(GAMES.filter((g) => g.look).every((g) => LOOKS[g.look]), 'every fixed look a game uses is known');
 
 // Settings in each game: launcher-wide sections everywhere, game sections only where the game has game settings
 const rowsIn = (id) => sectionsIn(id).flatMap((s) => s.groups.flatMap((g) => g.rows));
@@ -91,7 +94,8 @@ for (const g of GAMES) {
 const z = new Set(rowsIn('zonith').map((r) => r.id));
 for (const id of ['language', 'minimize_on_play', 'version', 'version_pick', 'updates', 'licences', 'privacy', 'zonith_art_credit']) check(z.has(id), `Zonith shows ${id}`);
 for (const id of ['discord_presence', 'community', 'bug', 'legal', 'command_line', 'testing_help', 'repair', 'gameplay_note', 'window_mode', 'theme_folder', 'crest_art_credit']) check(!z.has(id), `Zonith hides Recompia's ${id}`);
-check(!GAMES.some((g) => rowsIn(g.id).some((r) => r.id === 'crest_art_credit')), "Crest's credit waits for its game");
+check(rowsIn('crest').some((r) => r.id === 'crest_art_credit') && rowsIn('crest').some((r) => r.id === 'language'), "Crest's Settings: the launcher's own rows and its art credit");
+check(!rowsIn('crest').some((r) => ['window_mode', 'gameplay_note', 'repair'].includes(r.id)), "Crest's Settings: none of Recompia's game rows");
 
 // Mods: whose set the page edits
 const groups = [{ id: 'g1', name: 'Island' }, { id: 'g2', name: 'Beach' }];
