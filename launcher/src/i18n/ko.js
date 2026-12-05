@@ -1215,4 +1215,8 @@ export default {
   'The rating could not be sent. Check the internet connection and try again.': '평가를 보낼 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
   'The launcher settings folder could not be found.': '런처 설정 폴더를 찾을 수 없습니다.',
   'Cannot make a random id: {1}': '임의 ID를 만들 수 없습니다: {1}',
+  'Native mods': '기본 모드',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Recompia에 내장되어 있어 설치할 것이 없습니다. 플레이하는 프로필({name})에 속하며 솔로와 협동 모두에 적용됩니다.',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Recompia에 내장되어 있어 설치할 것이 없습니다. 플레이하는 프로필에 속하며 솔로와 협동 모두에 적용됩니다.',
+  'Also under Mods > Native mods': '모드 > 기본 모드에도 있습니다',
 };

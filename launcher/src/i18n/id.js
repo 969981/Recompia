@@ -1212,4 +1212,8 @@ export default {
   'The rating could not be sent. Check the internet connection and try again.': 'Penilaian tidak dapat dikirim. Periksa koneksi internet lalu coba lagi.',
   'The launcher settings folder could not be found.': 'Folder pengaturan launcher tidak ditemukan.',
   'Cannot make a random id: {1}': 'Tidak dapat membuat id acak: {1}',
+  'Native mods': 'Mod bawaan',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': 'Sudah ada di dalam Recompia, jadi tidak ada yang perlu dipasang. Mod ini milik profil yang kamu pakai untuk bermain ({name}), di Solo dan Co-op.',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Sudah ada di dalam Recompia, jadi tidak ada yang perlu dipasang. Mod ini milik profil yang kamu pakai untuk bermain, di Solo dan Co-op.',
+  'Also under Mods > Native mods': 'Juga ada di Mods > Mod bawaan',
 };

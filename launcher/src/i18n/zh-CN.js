@@ -1215,4 +1215,8 @@ export default {
   'The rating could not be sent. Check the internet connection and try again.': '无法发送评分。请检查网络连接后重试。',
   'The launcher settings folder could not be found.': '找不到启动器的设置文件夹。',
   'Cannot make a random id: {1}': '无法生成随机 ID：{1}',
+  'Native mods': '原生 Mod',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.': '内置于 Recompia，无需安装。它们属于你游玩时使用的配置文件（{name}），单人和合作都适用。',
+  'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': '内置于 Recompia，无需安装。它们属于你游玩时使用的配置文件，单人和合作都适用。',
+  'Also under Mods > Native mods': '也在 Mod > 原生 Mod 中',
 };

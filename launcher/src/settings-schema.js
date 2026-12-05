@@ -382,6 +382,16 @@ function gameplayRows() {
   ]);
 }
 
+/** The gameplay mods' rows, made once: Settings > Gameplay and the Mods page's Native mods (NATIVE_MODS) draw these same objects, so
+ *  both read and write the same keys through the same fields (FIELDS) and the same writer. */
+const GAMEPLAY_ROWS = gameplayRows();
+const GAMEPLAY_NOTE = { id: 'gameplay_note', type: 'note', note: () => ({ text: t('New ways of playing: switch each one on or off here. They take effect the next time the game starts, and they need the game built with this version (Set up again once after an update).') }) };
+
+/** The Mods page's Native mods (pages/mods.js through pages/settings/panel.js): a section of its own, never one of Settings' pills. The keys
+ *  are the active player's (scope player in the schema: player_settings.rs routes them to the active profile's player.ini), so they are
+ *  the same in Solo and Co-op and do not follow the Mods page's profile or co-op save picker. */
+export const NATIVE_MODS = { id: 'native_mods', groups: [{ title: '', rows: [GAMEPLAY_NOTE, ...GAMEPLAY_ROWS] }] };
+
 export const DLSS_DOWNLOAD = {
   title: t('Download DLSS?'),
   html: `<p>NVIDIA licenses this file separately, so it does not come with the launcher. It comes from NVIDIA's DLSS repository on GitHub, and its version and hash are checked.</p>
@@ -719,8 +729,9 @@ export const SECTIONS = [
       {
         title: t('Gameplay'),
         rows: [
-          { id: 'gameplay_note', type: 'note', note: () => ({ text: t('New ways of playing: switch each one on or off here. They take effect the next time the game starts, and they need the game built with this version (Set up again once after an update).') }) },
-          ...gameplayRows(),
+          GAMEPLAY_NOTE,
+          { id: 'gameplay_native_mods', label: t('Native mods'), type: 'info', value: t('Also under Mods > Native mods'), actions: [{ act: 'native-mods', label: t('Open'), icon: 'puzzle' }] },
+          ...GAMEPLAY_ROWS,
         ],
       },
       {
