@@ -586,10 +586,12 @@ void clear_pointer() {
     g_pointer.on.store(false, std::memory_order_release);
 }
 
-bool player_live() {
+uint64_t player() {
     const uint64_t mgr = g.base ? guest::deref(g.base + kPlayerManager) : 0;
-    return mgr && guest::deref(mgr + kManagerPlayer) != 0;
+    return mgr ? guest::deref(mgr + kManagerPlayer) : 0;
 }
+
+bool player_live() { return player() != 0; }
 
 }  // namespace aim
 

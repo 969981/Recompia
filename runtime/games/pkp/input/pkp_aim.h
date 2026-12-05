@@ -16,7 +16,9 @@ namespace aim {
 // on and the follow camera active (outdoors).
 void set_pointer(const float origin[3], const float dir[3]);
 void clear_pointer();
-// Any thread: the local player is loaded (indoors too, where no follow camera runs), not the title or a loading screen.
+// Any thread: the local player's object, 0 when none is loaded (the title, a loading screen).
+uint64_t player();
+// Any thread: the local player is loaded (player() != 0; indoors too, where no follow camera runs).
 bool player_live();
 
 }  // namespace aim

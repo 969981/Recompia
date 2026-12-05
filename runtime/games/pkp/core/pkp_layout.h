@@ -672,6 +672,11 @@ constexpr uint32_t kClsAmountPicker = 0x2d;
 // Yes / No talk): layout 4181028139 (sub 6), its pill (layout::kNameKeyGuidePill0) at 1346,667..1618,739 (desk pane dump). The
 // bag fills it outside the key guide hook, so no prompt record knows its button.
 constexpr uint32_t kLayHandyToggle = 4181028139u;
+constexpr uint16_t kActionChangeMoves = 246;   // L (the wheel key, action 246)
+// The part layout of a move's icon (x panes): one instance in the world HUD's move wheel at its centre button (the current move) and one in every
+// learned slot of the move wheel screen (an empty slot has none). Its picture pane (kind 1 or 3 at kPaneKind) carries the sprite's UV record (kPaneTexture):
+// the HUD's equals that of the slot showing the same move.
+constexpr uint32_t kLaySkillIcon = 4022056759u;
 // ---- the world's prompt list held shown (ui/pkp_touch_guide.cpp) ----
 // The bottom-left prompt list (Bag, Menu, ...) is the UI object of class kClassPromptList in the kUiOwner list: entry -> holder ->
 // {widget** data, u64 count}, data[player]; vtable main+kPromptListVtable. i32 +kWidgetShown its state: 1 showing (in-animation),
