@@ -3,15 +3,15 @@
 The goal is to reach players, co-op, profiles and save tools from the game window, so an external launcher can start Recompia directly.
 This draft starts with a singleplayer handoff. It does not complete #1159.
 
-## Baseline
+## Baseline implementation
 
-- [ ] Send the running game a bounded snapshot of the existing profile list, without account credentials or save paths.
-- [ ] Show the current player and a next-start player selector in the game's Settings > Players & Online tab.
-- [ ] Apply queues the choice; Discard keeps the previous choice. The running account and save stay in place.
-- [ ] After a clean exit, validate the request and use the existing profile backend to select that player for the next start.
-- [ ] Support the same handoff through the launcher window and through `--play`.
-- [ ] Isolate requests per process launch, discard requests after crashes, and exclude co-op.
-- [ ] Build the launcher, runtime DLL and game executable; run the existing launcher checks and handoff regression tests.
+- [x] Send the running game a bounded snapshot of the existing profile list, without account credentials or save paths.
+- [x] Show the current player and a next-start player selector in the game's Settings > Players & Online tab.
+- [x] Apply queues the choice; Discard keeps the previous choice. The running account and save stay in place.
+- [x] After a clean exit, validate the request and use the existing profile backend to select that player for the next start.
+- [x] Support the same handoff through the launcher window and through `--play`.
+- [x] Isolate requests per process launch, discard requests after crashes, and exclude co-op.
+- [x] Build the launcher, runtime DLL and game executable; run the existing launcher checks and handoff regression tests.
 
 ## Before direct launch can replace the launcher window
 

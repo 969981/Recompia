@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Update:** press **Update**, then **Set up again** for the in-game player menu. Existing shaders are kept.
+
+### Added
+- In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
+
 ## 0.23.1 (build A: Amarok Hotfix a1)
 
 **Update:** press **Update** in the launcher. No **Set up again** needed.
