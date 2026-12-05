@@ -18,8 +18,10 @@ down the left, with its own Home, page tabs along the top and Play button:
   player's files and starts it. Its What's New lists Zonith's own releases. While the repository is private the release list answers
   404 and the Home says "Coming soon". Not offered on macOS. A debug build reads the list from `PKP_ZONITH_RELEASES_URL` when set.
 
-Each game has its own picture and colours (`html[data-game]`, `theme.css`); the Colours button themes Recompia. Zonith's picture is
-`src/art/zonith-sky.svg`, rendered to webp by `python scripts/render-zonith-art.py`.
+What each game offers is one row in `src/games.js`: its pages, whether it has game settings, and its look. Recompia and its Co-op take
+the player's colours (the Colours button, the theme picker and theme packs); a game with a `look` of its own (Zonith) always shows its
+fixed art and colours (`theme.css` `:root[data-theme="<look>"]`), with no Colours button. Zonith's picture is a hero picture from the
+SteamGridDB community (`src/art/zonith-hero-*.webp`).
 
 **Controller**: the d-pad or left stick moves, A selects, B goes back, LB/RB switch pages, LT/RT switch games, Start presses the shown
 Home's Play, the right stick scrolls. A bar along the bottom shows these while a pad is in use. On Linux, where WebKitGTK has no

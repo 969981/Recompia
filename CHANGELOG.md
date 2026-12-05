@@ -12,6 +12,7 @@
 - The source code of the GPL and LGPL components moved to one Sources release page; each version's notes link to it
 - The launcher's version list no longer offers builds older than 0.16.0
 - Launcher: each game shows only its own pages and settings. Settings has a Launcher section (language, Minimise while playing, the version and updates) shown in every game; Zonith's Settings shows only that and About, no Recompia rows
+- Launcher: the colour themes and the Colours button are for Recompia and Co-op only. Zonith always has its own colours and a new hero picture
 
 ## 0.23.0 (build A: Amarok)
 
