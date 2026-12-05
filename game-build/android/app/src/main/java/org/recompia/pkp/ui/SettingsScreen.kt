@@ -136,12 +136,16 @@ private fun TouchCard() {
     var reset by remember { mutableStateOf(false) }
     // unset: auto (the Android default); a value the game does not know reads off there (with a warning), so it shows Off here too
     var mode by remember { mutableStateOf(Ini.load(Paths.pkpIni).get("pkp", "touch_mode")?.trim()?.let { if (it in TOUCH_MODES) it else "off" } ?: "auto") }
+    val running = remember { GameSession.gameRunning(ctx) }   // the game reads touch_mode at its start
     GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
         SectionTitle(stringResource(R.string.ui_set_touch_group))
         ChoiceRow(stringResource(R.string.ui_set_touch_mode), listOf("auto" to stringResource(R.string.ui_set_touch_mode_auto),
             "hybrid" to stringResource(R.string.ui_set_touch_mode_hybrid), "full" to stringResource(R.string.ui_set_touch_mode_full),
             "off" to stringResource(R.string.ui_set_touch_mode_off)), mode, { mode = it; writePkp("touch_mode", it) })
         Text(stringResource(R.string.ui_set_touch_mode_note), style = MaterialTheme.typography.bodySmall, color = Rc.text3, modifier = Modifier.padding(horizontal = 12.dp))
+        // the experimental mode is marked in the warning tint, whichever choice is on
+        Text(stringResource(R.string.ui_set_touch_mode_full_note), style = MaterialTheme.typography.bodySmall, color = Rc.warn, modifier = Modifier.padding(horizontal = 12.dp))
+        if (running) Text(stringResource(R.string.ui_set_touch_running), style = MaterialTheme.typography.bodySmall, color = Rc.text3, modifier = Modifier.padding(horizontal = 12.dp))
         SwitchRow(stringResource(R.string.ui_set_touch), enabled, { enabled = it; p.edit().putBoolean(OverlayPrefs.ENABLED, it).apply() })
         SliderRow(stringResource(R.string.ui_set_opacity), opacity, 0, 100, enabled) { opacity = it; p.edit().putInt(OverlayPrefs.OPACITY, it).apply() }
         SliderRow(stringResource(R.string.ui_set_size), scale, 50, 150, enabled) { scale = it; p.edit().putInt(OverlayPrefs.SCALE, it).apply() }

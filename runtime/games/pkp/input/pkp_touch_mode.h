@@ -7,7 +7,9 @@
 // Setting auto is Surfaces while a pad is connected (play mode's pad count: the app's on-screen pad or a physical one), else Full;
 // hybrid is always Surfaces, full always Full. The pad count falling to 0 in auto waits kPadGoneNs before the mode follows (a
 // Bluetooth hiccup, or the app's pad removed just before a physical pad is added) and is dropped when a pad is back by then; every
-// other change is in force in the update that sees it. Each decision is sent to the app (GameHost::app_message, what 1 = 0x8101,
+// other change is in force in the update that sees it. Mode 2 (visuals(), an experimental mode) runs only with the setting full,
+// picked by the player, and no pad counted: the Android app keeps its on-screen pad hidden and out of SDL in full alone
+// (overlay/TouchOverlay.kt); auto never resolves to mode 2. Each decision is sent to the app (GameHost::app_message, what 1 = 0x8101,
 // value mode | setting << 4).
 #pragma once
 #include <cstdint>
@@ -20,6 +22,7 @@ enum class Mode : uint8_t { Off, Surfaces, Full };
 enum class Setting : uint8_t { Auto, Hybrid, Full, Off };   // the order of [pkp] touch_mode's choices
 
 Mode now();                  // any thread: one relaxed atomic load (Off before the first update)
+bool visuals();              // any thread: setting full, now() == Full and no pad (InputDevices::pads == 0) at the last update: mode 2 runs
 Setting setting();           // main thread: the setting last read
 bool touch_known();          // any thread: InputDevices::touch at the last update (the Settings row's when())
 uint32_t swaps();            // any thread: how many times now() changed since start, the first decision not counted
