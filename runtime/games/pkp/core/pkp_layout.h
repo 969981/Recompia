@@ -688,6 +688,14 @@ constexpr uint32_t kLaySkillIcon = 4022056759u;
 constexpr uint16_t kClassPromptList = 0x73;
 constexpr uint64_t kPromptListVtable = 0x3338368, kPromptListTimer = 0xa4;
 constexpr uint64_t kWidgetShow = 0xe75028, kHudAllows = 0xab7448, kWidgetPlayer = 0xa6fd58, kWidgetPlayerArg = 0x30;
+// kWidgetHide(widget, 0): no-op in states 0 / 4, else plays the out-animation (+0x28, state 3).
+constexpr uint64_t kWidgetHide = 0xe74780;
+// The handy bag row's key guide ids (rows of the key guide table) that mode 2 drops (ui/pkp_touch_guide.cpp): found by a log of
+// the row widget's entries (key_guide::Entries) and each id's table row: idle {250 (action 141, ZL, label 47), 175 (action 246, L,
+// label 163)} drawn as the take-out and the move change prompts; a berry in hand {0 (the item verb), 128 (action 26, the
+// put-away prompt), 121 (action 141, label 142, the put-in-bag prompt), 175}.
+// Id 0 is the in-hand item's verb (its use prompt), whose text the game sets by another path than the key guide fill.
+constexpr uint16_t kGuideChangeMoves = 175, kGuideTakeOut = 250, kGuideItemVerb = 0;
 
 // ---- gimmick ownership, the tester log (pkp_coop_owner.cpp) ----
 constexpr uint64_t kPlacedObjects = 0x35616f0;      // [main+]: the placed-object manager (its map at +0x46d0)

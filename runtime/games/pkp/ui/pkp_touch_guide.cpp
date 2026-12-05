@@ -14,9 +14,20 @@
 // - So the list cannot be held drawn through that second (at 20 fps it stays hidden 1.05 to 1.6 s after a close: the bit comes back
 //   about 1.05 s after it, the in-animation takes another 0.35 s). The tick tells the touch map when the list reads shown (state
 //   2) and the touch map keeps its frames then and takes taps on them while the game hides it (ui/pkp_touch_map.h remember).
+// Hold::Hidden (mode 2): the timer is held at kHeldTimer in every tick, so the update never runs it out and never shows the list
+// (with the hide alone a standing player saw it come back: the update showed it again after each hide, and the hide's out-animation
+// is drawn), and the game's hide (kWidgetHide) runs whenever it reads showing or shown (a list shown before mode 2, or shown by the
+// game while the tick did not run: a screen, an area load). The touch map is never told it reads shown. The key guide client drops
+// kGuideChangeMoves and kGuideTakeOut from a widget's entries before its layout pass while visuals() (the handy row is laid out
+// again in every frame while shown, so the drop holds from the next frame on; a pad back lays them out again). A set holding the
+// item verb (kGuideItemVerb: an item in hand) is left alone: with the move change dropped from a berry's {verb, put-away, put-in-bag,
+// move change} the verb's part showed its dot with no text (the game fills that text by another path, by the part's place); the
+// game does not draw the move change prompt there anyway.
 #include "ui/pkp_touch_guide.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "input/pkp_touch_mode.h"
+#include "ui/pkp_key_guide.h"
 #include "ui/pkp_touch_map.h"
 
 #include "nxrt/log.h"
@@ -25,6 +36,7 @@ namespace nxrt::games::pkp::touch_guide {
 namespace {
 
 constexpr const char* kTag = "touch";
+constexpr float kHeldTimer = 1.f;   // s: far more than one tick takes off it
 
 using guest::ok;
 using guest::rd;
@@ -47,18 +59,40 @@ uint64_t widget(uint64_t base) {
     return ok(w, layout::kPromptListTimer + 4) && rd<uint64_t>(w) == base + layout::kPromptListVtable ? w : 0;
 }
 
+// Key guide client (guest thread), before the layout pass: the two handy row entries dropped in mode 2.
+void laying_out(::Ctx*, uint64_t widget) {
+    if (!touch_mode::visuals()) return;
+    key_guide::Entries e;
+    if (!key_guide::entries(widget, &e)) return;
+    for (uint64_t i = 0; i < e.count; ++i)   // an item in hand: its verb's text goes to a part by place, so the set is left as it is
+        if (e.id(i) == layout::kGuideItemVerb) return;
+    for (bool again = true; again && key_guide::entries(widget, &e);) {
+        again = false;
+        for (uint64_t i = 0; i < e.count && !again; ++i)
+            if (e.id(i) == layout::kGuideChangeMoves || e.id(i) == layout::kGuideTakeOut) again = e.remove(i);
+    }
+}
+
 }  // namespace
 
-void tick(::Ctx* c, uint64_t base, bool world, bool hold) {
+void install() { key_guide::add({.name = "touch guide", .laying_out = &laying_out}); }
+
+void tick(::Ctx* c, uint64_t base, bool world, Hold hold) {
     const uint64_t w = world ? widget(base) : 0;
-    touch_map::set_prompt_list_shown(w && rd<int32_t>(w + layout::kWidgetShown) == layout::kWidgetStateShown);   // the touch map keeps its frames then
-    if (!world || !hold) return;
+    const int32_t state = w ? rd<int32_t>(w + layout::kWidgetShown) : 0;
+    // the touch map keeps its frames while the list reads shown; a held-hidden list is never shown to it
+    touch_map::set_prompt_list_shown(hold != Hold::Hidden && w && state == layout::kWidgetStateShown);
+    if (!world || hold == Hold::None) return;
     if (!w) {
         if (!g.missing_logged) NXLOG_I(kTag, "touch guide: no prompt list widget of class 0x%x, the list is left alone", layout::kClassPromptList);
         g.missing_logged = true;
         return;
     }
-    const int32_t state = rd<int32_t>(w + layout::kWidgetShown);
+    if (hold == Hold::Hidden) {
+        guest::wr<float>(w + layout::kPromptListTimer, kHeldTimer);
+        if (state == layout::kWidgetShowing || state == layout::kWidgetStateShown) guest::call(c, base + layout::kWidgetHide, w, 0, 0, 0, 0, guest::scratch(c));
+        return;
+    }
     if (state == layout::kWidgetShowing || state == layout::kWidgetStateShown) return;   // showing or shown: a show now would restart its animation
     const uint64_t sp = guest::scratch(c);
     const uint64_t player = guest::call(c, base + layout::kWidgetPlayer, w + layout::kWidgetPlayerArg, 0, 0, 0, 0, sp) & 0xff;

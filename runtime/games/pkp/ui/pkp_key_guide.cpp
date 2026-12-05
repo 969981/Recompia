@@ -193,6 +193,13 @@ bool Entries::append(uint16_t guide) const {
     return true;
 }
 
+bool Entries::remove(uint64_t i) const {
+    if (!widget || i >= count) return false;
+    for (uint64_t k = i; k + 1 < count; ++k) set_id(k, id(k + 1));
+    wr<uint64_t>(widget + kWidgetCount, count - 1);
+    return true;
+}
+
 bool entries(uint64_t widget, Entries* out) {
     if (!widget || !mem::is_mapped(widget + kWidgetEntries, 0x10)) return false;
     const uint64_t data = rd<uint64_t>(widget + kWidgetEntries), n = rd<uint64_t>(widget + kWidgetCount);
