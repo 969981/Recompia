@@ -85,6 +85,9 @@ struct Kind {
 
 using Id = uint32_t;   // 0: none
 
+// give_up()'s why when the owner node left the session (on_member): a kind tells a leave from a silence by it.
+inline constexpr const char* kOwnerLeft = "owner left";
+
 // A claim of kind k on key for owner (a node). An equal (kind, key) is replaced (its old owner logged). Never fails.
 Id take(const Kind& k, uint64_t key, int owner);
 // The owner's code says the claim is live (a local kind's renew; a beaten kind's local beat): its next look is a ttl from now.
@@ -94,6 +97,8 @@ bool end(Id id, const char* why);
 // The claim of kind k on key (0: none), and its owner.
 Id find(const Kind& k, uint64_t key);
 bool held(const Kind& k, uint64_t key, int* owner = nullptr);
+// The owner's word from its last beat (beat_mine's word, the kind's own meaning); 0 before any beat or for no such claim.
+uint32_t word(Id id);
 // The consecutive Unknown looks of a claim (what renew_max counts; 0 also for no such claim): the bounded asks' try count.
 uint32_t unknowns(Id id);
 // The claims of one kind, for a newcomer's copy (key and owner, oldest first).
@@ -114,7 +119,8 @@ std::vector<Owned> owned(int node);
 size_t give_up_owned(int node, const char* why);
 
 // The owner side: this process still holds (kind, key); it goes out in the next ClaimBeat (on the authority: beaten at once).
-void beat_mine(const Kind& k, uint64_t key);
+// word: what the kind tells the authority with each beat (a record claim: its run's pc + 1, 0 while it waits); the latest wins.
+void beat_mine(const Kind& k, uint64_t key, uint32_t word = 0);
 // ClaimBeat (pkp_coop_link.cpp).
 void on_beat_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 
@@ -129,7 +135,7 @@ bool in_window(int node);
 
 // For pkp_coop_lease_beat.cpp only: the registry's side of a beat.
 namespace detail {
-void beaten(int node, uint8_t kind, uint64_t key);        // a beat from node for (kind, key)
+void beaten(int node, uint8_t kind, uint64_t key, uint32_t word);   // a beat from node for (kind, key), with its word
 void in_window(int node, bool in);                        // node's beat says whether it is in its own trip window
 void beat_tick();                                         // the marks out, every kBeatEvery
 void beat_reset();
