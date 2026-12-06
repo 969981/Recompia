@@ -22,6 +22,9 @@ constexpr double kGrace = 6.0;        // the game's own followers lift it within
 constexpr double kMaxHold = 30.0;     // past this the lift happens even with a talk or a running fade named (a stuck one never ends)
 constexpr double kWaitEvery = 10.0;   // past the grace, one "still waiting" line this often while a condition holds the lift back
 constexpr uint8_t kSlot = 0;          // this process's own screen (slot 1 is the split screen's second player)
+constexpr double kGenericMax = 20.0;  // the generic watch: a picture faded this long with nothing running is lifted
+constexpr uint32_t kGenericLifts = 3; // ... at most this often per slot and session (a layer that reads faded and does not come back)
+constexpr uint8_t kSlots = 2;
 
 struct State {
     uint16_t last_event = 0;   // the event slot 0 played at the last frame (0: none)
@@ -32,6 +35,9 @@ struct State {
     double said = 0.0;         // the last "still waiting" line
     bool armed = false;
     uint32_t lifts = 0;        // this session's lifts (each logged)
+    double out_since[kSlots] = {};      // the generic watch: since when slot's picture stands faded with nothing running (0: not)
+    double out_said[kSlots] = {};
+    uint32_t generic[kSlots] = {};      // its lifts, this session
 };
 State& st() {
     static State s;
@@ -45,8 +51,20 @@ uint64_t runner0() {
 
 // 0xaa01c8 and 0xa9ff4c read the same fader object (the layer's entry of *(*(main+0x3483fb8)+0x18)) that the fade-out 0xa9fcc4 and the
 // fade-in 0xa9fa34 drive, so the script's own fade-out (command 0x1b, layer 0) shows in them.
-bool faded_out(::Ctx* c) { return guest::call(c, base() + layout::kFadeIsOut, kSlot) & 1; }
-bool fade_running(::Ctx* c) { return guest::call(c, base() + layout::kFadeBusy, kSlot) & 1; }
+bool faded_out(::Ctx* c, uint8_t slot = kSlot) { return guest::call(c, base() + layout::kFadeIsOut, slot) & 1; }
+bool fade_running(::Ctx* c, uint8_t slot = kSlot) { return guest::call(c, base() + layout::kFadeBusy, slot) & 1; }
+
+bool any_runner_busy() {
+    const uint64_t list = runner0();
+    if (!list) return false;
+    for (uint8_t slot = 0; slot < kSlots; ++slot) {
+        const uint64_t run = list + slot * layout::kRunnerSize;
+        if (!guest::ok(run, layout::kRunnerNow + 4)) continue;
+        const uint32_t now = guest::rd<uint32_t>(run + layout::kRunnerNow);
+        if (now >= 1 && now <= 5) return true;
+    }
+    return false;
+}
 
 int run_flags() {
     const uint64_t run = runner0();
@@ -88,6 +106,56 @@ void disarm(const char* why) {
     s.armed = false;
 }
 
+// A picture faded out on slot 0 or 1 for kGenericMax seconds with no event running, no stage-change request, no trip window, no talk
+// and no fade running is lifted whatever left it there (no chain end needs to have been seen here).
+void watch_generic(::Ctx* c) {
+    State& s = st();
+    const double now = qpc::seconds();
+    uint32_t phase = 0, kind = 0;
+    for (uint8_t slot = 0; slot < kSlots; ++slot) {
+        const char* why = nullptr;
+        if (!faded_out(c, slot)) why = "the picture is in";
+        else if (any_runner_busy()) why = "an event runs";
+        else if (contents::stage_request(&phase, &kind)) why = "a stage-change request is pending";
+        else if (entry::in_trip()) why = "the trip window is open";
+        else if (talk::talking()) why = "a talk is on";
+        else if (fade_running(c, slot)) why = "a fade runs";
+        if (why) {
+            if (s.out_since[slot] > 0)
+                NXLOG_I(kTag, "Co-op fade: slot %u: generic watch stood down after %.1f s faded: %s", slot, now - s.out_since[slot], why);
+            s.out_since[slot] = s.out_said[slot] = 0;
+            continue;
+        }
+        if (!s.out_since[slot]) {
+            s.out_since[slot] = s.out_said[slot] = now;
+            NXLOG_I(kTag, "Co-op fade: slot %u: picture faded out, no event, load, trip window, talk or fade running: lifted in %.0f s unless the game brings it back (lifts so far %u/%u)",
+                    slot, kGenericMax, s.generic[slot], kGenericLifts);
+            continue;
+        }
+        const double waited = now - s.out_since[slot];
+        if (waited < kGenericMax) {
+            if (now - s.out_said[slot] >= 5.0) {
+                s.out_said[slot] = now;
+                NXLOG_I(kTag, "Co-op fade: slot %u: picture still faded out after %.0f s of %.0f s", slot, waited, kGenericMax);
+            }
+            continue;
+        }
+        if (s.generic[slot] >= kGenericLifts) {
+            if (now - s.out_said[slot] >= 30.0) {
+                s.out_said[slot] = now;
+                NXLOG_W(kTag, "Co-op fade: slot %u: picture faded out %.0f s; the generic lift cap (%u) is used up: not lifted again", slot, waited, kGenericLifts);
+            }
+            continue;
+        }
+        ++s.generic[slot];
+        ++s.lifts;
+        s.out_since[slot] = 0;
+        guest::call_nf<5, 1>(c, base() + layout::kFadeIn, {slot, 0, 0, 0, 0}, {1.0f});
+        NXLOG_W(kTag, "Co-op fade: slot %u: picture stayed faded out %.1f s with no event, load, trip window or talk: faded in (0xa9fa34 1.0 s); generic lift %u/%u, lift %u this session (fade still out after the call: %d)",
+                slot, waited, s.generic[slot], kGenericLifts, s.lifts, faded_out(c, slot) ? 1 : 0);
+    }
+}
+
 }  // namespace
 
 void tick(::Ctx* c, bool) {
@@ -98,6 +166,7 @@ void tick(::Ctx* c, bool) {
         s.lifts = lifts;
         return;
     }
+    watch_generic(c);
     const uint16_t now_event = contents::current_event(c);
     const uint16_t was = s.last_event;
     s.last_event = now_event;

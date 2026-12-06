@@ -17,6 +17,8 @@
 // owed by the clock tick 0x1f9e68, the trip window over, no fade running), the cleanup's own call is made: 0xa9fa34(1.0, 0, 0, 0, 0)
 // (a talk or a running fade past the grace is named every kWaitEvery seconds). Nothing is
 // saved: a save reloaded before such a scene plays it again and is lifted the same way.
+// A generic watch covers slots 0 and 1 and a picture left out with no chain end seen here: faded out kGenericMax (20 s) with no event
+// running, no stage-change request, no trip window, no talk and no fade running: the same fade-in (at most 3 per slot and session).
 #pragma once
 #include "nxrt/abi.h"
 
