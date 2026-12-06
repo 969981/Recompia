@@ -8,6 +8,7 @@
 - In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
 ### Fixed
 - Co-op: a Pokémon request only the host can finish (such as Piplup's shower) now closes for the other players too once the host hands it in, instead of staying open in their Requests app
+- Co-op: what a visitor puts in a Pokémon's container (such as DJ Rotom's CDs) now stays in the shared world, where every player sees it, instead of moving to the host's PC box when the visitor leaves. Items already stuck there move back into the world when the host next enters the area. Needs **Set up again**
 - Co-op: a visitor is now offered the talk with the builder that confirms a finished building, and when they confirm it the host's game completes it, so the building is done for everyone and the story that waits for it goes on. A building left waiting in an old save is finished the same way by whichever player talks to the builder. Works when both players have this version; with an older one it behaves as before. Update: Set up again (relinks the game; saves and shaders are kept)
 
 ### Added

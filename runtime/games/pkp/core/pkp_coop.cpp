@@ -289,6 +289,8 @@ enum class Site : uintptr_t {
                       // remembered scene refused long enough starts anyway
     ApplyOwner,       // the host's apply of a member's talk-end entry: its owner test passed (applied) or failed (dropped whole)
     ApplyNoTest,      // the same apply: an entry with flag bit 25, applied with no owner test
+    // ---- the keeper characters' containers (pkp_coop_containers.cpp) ----
+    ContainerPick,    // the container pick 0x2876a4 after both owner reads: in a session a member's container becomes the world store
     // ---- co-op stage mode (pkp_coop_stage.cpp) ----
     StageAnswer,      // a Cloud Island test's call listed in pkp_coop_stage_table.inc: while the family's mode is on, it answers Cloud
                       // Island, so every process uses that set of records
@@ -557,6 +559,7 @@ constexpr CoopSite kSites[] = {
     {{0x4774e8, 0x3600013cu, false}, Site::SceneTake},       // tbz w28, #0, 0x47750c (w28 = all characters ready, x19 = the runner)
     {{0x21b970, 0x3607fac0u, false}, Site::ApplyOwner},      // tbz w0, #0, 0x21b8c8 (w0 = 0x2cb7ec's answer, sp+0x240 &actor id)
     {{0x21b97c, 0x36d000e8u, false}, Site::ApplyNoTest},     // tbz w8, #26, 0x21b998 (w8 = the entry's flag word)
+    {{0x287940, 0x12001e89u, false}, Site::ContainerPick},   // and w9, w20, #0xff (w20 = type, w22 = owner index, w8 = record +0x178)
     // ---- co-op stage mode (pkp_coop_stage.cpp): one midhook per row (after its `bl 0x77ecb0`), the save and area-load points ----
 #define PKP_STAGE_ROW(ret, word, family, what) {{ret, word, false}, Site::StageAnswer},
 #define PKP_STAGE_RESET(ret, word, family, reg, what) {{ret, word, false}, Site::StageAnswer},
@@ -731,9 +734,10 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
         case Site::ApplyOwner: return coop::charown::on_apply_test(c);
         case Site::ApplyNoTest: return coop::charown::on_apply_bypass(c);
+        case Site::ContainerPick: return coop::containers::on_pick(c);
         // co-op stage mode (pkp_coop_stage.cpp)
         case Site::StageAnswer: return coop::stage::on_answer(c, addr - st().base);
-        case Site::StagePresave:
+        case Site::StagePresave: coop::containers::on_presave(); return coop::stage::on_save_point(c, addr - st().base);
         case Site::SaveRequest: return coop::stage::on_save_point(c, addr - st().base);
         case Site::StageLoadJob: return coop::stage::on_load_job(c);
         case Site::StageLoadFixup: return coop::stage::on_load_fixup(c);
@@ -750,6 +754,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         }
         case Site::StageData: coop::group::on_stage_data(); return 0;
         case Site::PlayStart: {
+            coop::containers::on_play_start(c);   // first: before this call's member flush 0x5c37c0 (at 0xb48dc)
             const int r = coop::entry::on_play_start(c);
             coop::digest::on_area_entry();
             coop::group::on_area_entry();
@@ -905,6 +910,7 @@ void remove() {   // the registry has removed the hooks
     coop::ground::reset();
     coop::scenes::reset();
     coop::charown::reset();
+    coop::containers::reset();
     coop::contents::reset();
     coop::friendship::reset();
     coop::feed::reset();

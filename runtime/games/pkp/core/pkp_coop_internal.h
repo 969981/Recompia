@@ -1502,6 +1502,20 @@ void tick(::Ctx* c, bool in_game);
 void on_session_change();   // this process joined or left: the next settled area runs the repairs again
 void reset();
 }  // namespace repairs
+// ---- the keeper characters' containers in one world store, not per member index (pkp_coop_containers.cpp) ----
+namespace containers {
+// The pick 0x2876a4 at 0x287940 (midhook), in a session: a member's container becomes the world store; logged per kind; returns 0.
+int on_pick(::Ctx* c);
+// The authority's stage play start (before the load's member flush 0x5c37c0) and pre-save (before 0x5afd20): the member index table.
+void on_play_start(::Ctx* c);
+void on_presave();
+// The authority, from the save repairs' area-entry pass: a member's leftover container items into the world slice (logged per item).
+void repair(::Ctx* c, uint64_t root);
+// Log lines only: the world slices, the visitor list, the member containers and the member index table, on change (once a frame).
+void tick(::Ctx* c, bool in_game);
+void on_session_change(bool joined);
+void reset();
+}  // namespace containers
 // ---- records that wait on a state that is already true, on the authority (pkp_coop_reconcile.cpp) ----
 namespace reconcile {
 // Once per area entry, kAfter seconds after it settled, at a safe moment: a spent record's scene that never played is asked for with
