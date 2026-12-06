@@ -9,6 +9,7 @@
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_census.h"
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_join.h"
@@ -233,6 +234,8 @@ enum class Site : uintptr_t {
     OwnerRefused,     // a member's grant reply: a take the host turned down is logged
     // ---- the Link Play health lines (pkp_coop_linkhealth.cpp) ----
     LinkHealth,       // an entry counted: the block / parts senders and handlers, the creates, the gimmick params
+    // ---- the history census lines (pkp_coop_census.cpp) ----
+    Census,           // an entry logged: the building completers, the authority's state apply, the crop writer, the honey claim
     // ---- a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp) ----
     TakeoutStore,     // the shared move's choice of the store a taken item is removed from: the take-out screen's removal of a
                       // member's ordered item or gift uses the own store it listed, not the visitor's temp list
@@ -493,6 +496,12 @@ constexpr CoopSite kSites[] = {
     {{0x2c2480, kPacibsp, true}, Site::LinkHealth},          // create an NPC (a visitor's is RequestCreateNPC)
     {{0x54bacc, kPacibsp, true}, Site::LinkHealth},          // the host's RequestCreateNPC handler
     {{0x54d7e4, kPacibsp, true}, Site::LinkHealth},          // SyncGimmickParam's apply
+    // the history census lines (pkp_coop_census.cpp)
+    {{0x8739f8, kPacibsp, true}, Site::Census},              // building vt+0x4b8 (0x327cf68 / 0x327e248): state 0xa
+    {{0x85ec8c, kPacibsp, true}, Site::Census},              // building vt+0x4b8 (0x327d8d8): state 0xc
+    {{0x862ee0, kPacibsp, true}, Site::Census},              // building vt+0x428: the state apply (obj, state, force, sender)
+    {{0x1f21b8, kPacibsp, true}, Site::Census},              // m_cropHistory's writer
+    {{0x9a8fc8, kPacibsp, true}, Site::Census},              // the honey gift claim (species, option index)
     // a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp)
     {{0x2eea74, 0x12000003u, false}, Site::TakeoutStore},    // and w3, w0, #0x1 (w0 = IsVisitor's answer, w21 = the container kind)
     // a member's deposit into the story's materials drop (pkp_coop_deposit.cpp)
@@ -708,11 +717,12 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::OwnerNotice: return coop::owner::on_notice(c);
         case Site::OwnerRefused: return coop::owner::on_grant_reply(c);
         case Site::LinkHealth: return coop::linkhealth::on_site(c, addr - st().base);
+        case Site::Census: return coop::census::on_site(c, addr - st().base);
         case Site::TakeoutStore: return coop::takeout::on_remove_store(c);
         case Site::DepositStore: return coop::deposit::on_store(c);
         case Site::DepositConfirm: return coop::deposit::on_confirm(c);
         case Site::BuildStart: return coop::buildstart::on_site(c, addr - st().base);
-        case Site::BuildCommit: coop::builddone::on_commit(c); return coop::buildstart::on_site(c, addr - st().base);
+        case Site::BuildCommit: coop::census::on_commit(c); coop::builddone::on_commit(c); return coop::buildstart::on_site(c, addr - st().base);
         case Site::BuildConfirm: return coop::worldaction::on_build_confirm(c);
         case Site::StoryFollow: return coop::follow::on_story_follow(c);
         case Site::FollowerLeave: return coop::follow::on_leave(c);
@@ -946,6 +956,7 @@ void remove() {   // the registry has removed the hooks
     coop::follow::reset();
     coop::carry::reset();
     coop::offer::reset();
+    coop::census::reset();
     coop::savecopy::reset();
     coop::stage::reset();
     coop::drop::reset();

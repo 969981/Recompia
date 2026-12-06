@@ -356,6 +356,14 @@ constexpr uint8_t kStoryStageBuilt = 0x01, kStoryStageEffect22 = 0x02;
 // m_storyQuestUIState (u8 per mission row 1..200, written by 0x1188c0), the co-op group record's (pkp_coop_group.cpp).
 constexpr uint64_t kSaveMissionUi = 0x4a4100;
 constexpr size_t kMissionUiBytes = 0x100;
+// The co-op history census's watched rows (pkp_coop_census.cpp; modding-docs coop-v2/HISTORY-CENSUS-RE.md): m_cropHistory (only
+// writer 0x1f21b8), m_honeyItemHistory {u16 species, u16 option[4]} (a visitor's mirror R+0x17184b2, likely; zeroed by 0x9a8fc8 ->
+// 0x5bf3cc) and the once-only m_RelicCompleteEventWatchedFlag (no writer found).
+constexpr uint64_t kSaveCropHistory = 0x6d7374;
+constexpr size_t kCropHistoryBytes = 0x400;
+constexpr uint64_t kSaveHoneyGift = 0x73b1ca, kSaveHoneyGiftMirror = 0x17184b2;
+constexpr size_t kHoneyGiftBytes = 0xa;
+constexpr uint64_t kSaveRelicWatched = 0x7416de;
 constexpr uint64_t kSaveHintGroups = 0x7416bc;
 constexpr size_t kHintGroupsBytes = 0x10;
 // ---- co-op friendship (pkp_coop_friendship.cpp): a creature's 0x180-byte record, per chara (< kFriendCount), save root + ----
