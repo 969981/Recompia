@@ -248,6 +248,8 @@ enum class Site : uintptr_t {
     BuildCommit,      // 0x862ee0's commit: a member's completion (state 0xc) becomes the host's "building completed" notice
     // ---- a member's world actions (pkp_coop_worldaction.cpp) ----
     BuildConfirm,     // script command 0x4e, the build confirm: on a member it is made on the authority (its completer's host arm)
+    BuildComplete,    // building vt+0x4b8 0x85ec8c, the other completer: the census line, then on a member it is made on the
+                      // authority (its host arm)
     // ---- a story follow on a member (pkp_coop_follow.cpp) ----
     StoryFollow,      // a story content's "follow this player" attach (0x2a1ed4, local only): on a member it does not run and the
                       // authority makes it for its own copy of the creature, so no member takes the host's follow away
@@ -498,7 +500,7 @@ constexpr CoopSite kSites[] = {
     {{0x54d7e4, kPacibsp, true}, Site::LinkHealth},          // SyncGimmickParam's apply
     // the history census lines (pkp_coop_census.cpp)
     {{0x8739f8, kPacibsp, true}, Site::Census},              // building vt+0x4b8 (0x327cf68 / 0x327e248): state 0xa
-    {{0x85ec8c, kPacibsp, true}, Site::Census},              // building vt+0x4b8 (0x327d8d8): state 0xc
+    {{0x85ec8c, kPacibsp, true}, Site::BuildComplete},       // building vt+0x4b8 (0x327d8d8): state 0xc (census, then worldaction)
     {{0x862ee0, kPacibsp, true}, Site::Census},              // building vt+0x428: the state apply (obj, state, force, sender)
     {{0x1f21b8, kPacibsp, true}, Site::Census},              // m_cropHistory's writer
     {{0x9a8fc8, kPacibsp, true}, Site::Census},              // the honey gift claim (species, option index)
@@ -724,6 +726,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::BuildStart: return coop::buildstart::on_site(c, addr - st().base);
         case Site::BuildCommit: coop::census::on_commit(c); coop::builddone::on_commit(c); return coop::buildstart::on_site(c, addr - st().base);
         case Site::BuildConfirm: return coop::worldaction::on_build_confirm(c);
+        case Site::BuildComplete: coop::census::on_site(c, addr - st().base); return coop::worldaction::on_build_complete(c);
         case Site::StoryFollow: return coop::follow::on_story_follow(c);
         case Site::FollowerLeave: return coop::follow::on_leave(c);
         case Site::StoryLeave: return coop::follow::on_story_leave(c);
@@ -951,6 +954,7 @@ void remove() {   // the registry has removed the hooks
     coop::buildstart::reset();
     coop::builddone::reset();
     coop::caps::reset();
+    coop::worldaction::reset();
     coop::confirmtalk::reset();
     coop::repairs::reset();
     coop::follow::reset();
