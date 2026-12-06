@@ -167,6 +167,10 @@ constexpr Part kParts[] = {
     {.name = "talk", .clears = Clears::Member,
      .member = [](const Member& e) { talk::on_member(e.ctx, e.node, e.joined, e.authority, e.self); }, .tick = &tick_of<&talk::tick>,
      .trip = Trip::Runs},
+    // the state-9 workers' talk lists sent again at a member's entry: the authority's world must be loaded, so not in its window
+    {.name = "confirmtalk", .clears = Clears::Hook, .session = &session_of<&confirmtalk::on_session_change>,
+     .send_whole = &whole_of<&confirmtalk::send_whole>, .whole_due = &confirmtalk::whole_due, .tick = &tick_of<&confirmtalk::tick>,
+     .trip = Trip::Waits},
     {.name = "gimmicks", .clears = Clears::Tick,   // its orphan sweep stops out of a session
      .member = [](const Member& e) { gimmicks::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&gimmicks::tick>, .trip = Trip::Runs},

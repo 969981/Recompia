@@ -90,6 +90,8 @@
 //   pkp_coop_worldaction.cpp a member's world actions (one table: a script command or contents action whose world write only the
 //                         authority makes): captured on the member as an intent, run on the authority through the game's own code
 //   pkp_coop_caps.cpp     what each node's build can do (its Caps bits, heard at the join): new paths only between nodes that have them
+//   pkp_coop_confirmtalk.cpp the build confirm talk (a state-9 worker's balloon) offered to every player: the authority sends the
+//                         balloon again at a member's entry and talk ask, a member that still lacks it adds it locally
 //   pkp_coop_reconcile.cpp records that wait on a state that is already true: a spent record's scene never played, a notice
 //                         that already happened, a walk that never arrived (one generic check, no per-content rows)
 //   pkp_coop_repairs.cpp  old saves' stuck story states repaired on the authority: the stage flags at each area load, the area-1
@@ -1182,6 +1184,21 @@ int on_build_confirm(::Ctx* c);   // entry 0x43e7d8, script command 0x4e (x0 = t
 bool valid_intent(const intents::Intent& it);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 }  // namespace worldaction
+// ---- the build confirm talk offered to every player (pkp_coop_confirmtalk.cpp) ----
+namespace confirmtalk {
+// This process's talk start (talk::on_talk_start, a press; id = &u16 actor id): on a worker whose building waits for its confirm,
+// the lists and the busy test are logged, and a member with a capable authority that lacks the balloon adds it locally.
+void on_talk_start(::Ctx* c, uint64_t id);
+// The authority, a member's talk ask (talk::on_ask): on such a worker, the host's lists are logged and its talk list sent again.
+void on_member_ask(::Ctx* c, int node, uint16_t actor);
+// A member pulled the group's state at its area entry (a part's whole send): the state-9 workers' talk lists are sent again from
+// the next tick (the authority).
+void send_whole(int node);
+bool whole_due();
+void tick(::Ctx* c, bool in_game);
+void on_session_change();
+void reset();
+}  // namespace confirmtalk
 // ---- the role answers (pkp_coop_role.cpp) ----
 namespace answers {
 // The hook sites (pkp_coop.cpp): one midhook per row of pkp_coop_role_table.inc, after a `bl` to a role getter or at a test of the

@@ -933,6 +933,7 @@ void remove() {   // the registry has removed the hooks
     coop::buildstart::reset();
     coop::builddone::reset();
     coop::caps::reset();
+    coop::confirmtalk::reset();
     coop::repairs::reset();
     coop::follow::reset();
     coop::carry::reset();

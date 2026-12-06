@@ -273,9 +273,9 @@ void watch(::Ctx* c) {
               changed ? "changed" : "unchanged", static_cast<unsigned>(worker_id), worker ? 1 : 0, static_cast<unsigned>(working),
               autosave, jcount, jstate, jstart);
         if (state == kBuilt)
-            r.note("built, waits for its confirm (script command 0x4e in the worker's confirm talk; a member's is made here, "
-                   "pkp_coop_worldaction.cpp). Not confirmed by co-op: no rule tells yet whether a player can still be offered that talk "
-                   "(why a member never gets it is open), so confirming it here could take a confirm a player can still do");
+            r.note("built, waits for its confirm: any player who talks to the worker confirms it (the worker's confirm balloon 0xe20 "
+                   "is sent again to members and added on a member that lacks it, pkp_coop_confirmtalk.cpp; a member's command 0x4e is "
+                   "made here, pkp_coop_worldaction.cpp). Not confirmed by co-op itself: the talk is the player's to do");
         else if (timed_out && step != 0 && step < steps && !working && !((flags >> 2) & 1))
             r.note("the step is held: the timer ran out, step past 0, record +0x20 is 0 and flags bit 2 is clear (0x86adb0 returns)");
         else if (timed_out && step < steps && autosave - 1 < 5)
