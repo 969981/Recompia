@@ -214,6 +214,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_options_time.cpp"
         "${_pkp}/ui/pkp_options_items.cpp"
         "${_pkp}/ui/pkp_options_online.cpp"
+        "${_pkp}/ui/pkp_options_players.cpp"
+        "${_pkp}/ui/pkp_player_session.cpp"
         "${_pkp}/ui/pkp_options_icons.cpp"
         "${_pkp}/ui/pkp_key_guide.cpp"
         "${_pkp}/ui/pkp_cross_guide.cpp"
