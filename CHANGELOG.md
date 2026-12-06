@@ -3,6 +3,10 @@
 ## Unreleased
 
 **Update:** press **Update**, then **Set up again** for the in-game player menu. Existing shaders are kept.
+### Fixed
+- Co-op: a Pokémon request the game binds to one player (such as Piplup's shower) can be finished by any player of the session, and closes for everyone once it is handed in, instead of staying open in the other players' Requests app
+- Co-op: what one player starts or befriends in the shared town counts for every player: a finished job (such as Frillish's) can be collected by any player, and the town's Pokémon treat every player as their own in talks, lists and reactions
+- Co-op: a story step a visitor played now counts as played on the host too, so the story goes on after it. The screen no longer stays black after the Mewtwo scene, and its music and Tinkmaster's line follow. Saves already stuck there repair themselves when the host next loads the area
 
 ### Added
 - In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
