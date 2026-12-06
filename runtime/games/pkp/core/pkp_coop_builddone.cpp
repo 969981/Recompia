@@ -80,7 +80,7 @@ constexpr double kWatchEvery = 10.0;
 constexpr double kWatchPass = 1.0;
 constexpr int kWorkLast = 0xb;                                   // +0x51 kInWorkFirst..kWorkLast: under construction
 constexpr int kBuilt = 9;                                        // +0x51: built, waits for its confirm (BUILDING-RE.md section 6)
-constexpr uint64_t kObjProgress = 0x38, kObjStepTimer = 0x40, kObjStep = 0x57;
+constexpr uint64_t kObjProgress = 0x38, kObjStepTimer = 0x40, kObjStep = layout::kBuildStep;
 constexpr uint64_t kVtTotal = 0x5b0, kVtSteps = 0x658, kVtWorker = 0x6e8;
 constexpr uint64_t kRecWorkerId = 0x08, kRecStart = 0x10, kRecFlags = 0x1b, kRecWorking = 0x20;
 constexpr uint64_t kGmRoot = 0x3483b58;                          // **(main + this): the GM the tick reads

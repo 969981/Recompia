@@ -388,6 +388,7 @@ constexpr uint64_t kSendGate = 0x25af7c;            // () -> u8 NM+0xb3348, the 
 constexpr uint64_t kBuildDoneNotice = 0x136308;     // (SC, s8 type >= 1): contents notice kind 23 "building completed" on list kBuildListDone
 constexpr uint64_t kBuildTypeSlot = 0x5a8;          // building vt+: (obj) -> s8 its building type (id 1..0x7f)
 constexpr uint64_t kBuildState = 0x51, kBuildSlot = 0x59;   // building +: s8 its build state (0xc done), u8 its build record (0xff none)
+constexpr uint64_t kBuildStep = 0x57;   // building +: u8 its scaffold step, advanced only past the tick 0x86adb0's gates (BUILD-KIT-TIMER-RE.md)
 // The stage data's 16 build records, **(main + kCharaStatusRoot) + kBuildRecords + i * kBuildRecordSize: +0 the object's 6-byte key
 // (0x7716c0 takes a pointer to it), +6 bit 0 active, +0x18 s8 the state SetBuildState mirrors (0x129b40, BUILDING-RE 2).
 constexpr uint64_t kBuildRecords = 0xa316b0, kBuildRecordSize = 0x30, kBuildRecordActive = 6, kBuildRecordState = 0x18;
