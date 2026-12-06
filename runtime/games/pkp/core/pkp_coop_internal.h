@@ -1201,6 +1201,9 @@ void on_member_ask(::Ctx* c, int node, uint16_t actor);
 // the next tick (the authority).
 void send_whole(int node);
 bool whole_due();
+// The authority: why a confirm talk may be under way for the worker (character id): this player in a talk, the balloon marks not sent,
+// or a member holding the worker's talk lock. Empty when none.
+std::string pending(::Ctx* c, uint16_t chara);
 void tick(::Ctx* c, bool in_game);
 void on_session_change();
 void reset();
