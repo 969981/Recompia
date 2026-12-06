@@ -481,6 +481,16 @@ constexpr uint64_t kFadeIn = 0xa9fa34, kFadeIsOut = 0xaa01c8, kFadeBusy = 0xa9ff
 constexpr uint64_t kRunnerFlags = 0x2006, kRunnerSlot = 0x2000;   // runner (kEventRunners above) +: u16 flags, u8 slot
 constexpr uint64_t kFieldMgr = 0x3561900, kFieldFadeHold = 0x327f19;
 constexpr uint64_t kMinigame = 0x35616e8, kMinigameHalves = 0xd7818, kMinigameMode = 0x510;
+// What else the cleanup releases for its slot (RE: CAMERA-HOLD-RE). The slot hold table T = *(main + kSlotHolds), row = T + slot * kSlotHoldRow:
+// kSlotHoldCount entries of {u8 flag at row + kSlotHoldFlag + 8 i, u32 kind at row + kSlotHoldKind + 8 i}, u8 row + kSlotHoldTop the entry
+// 0x10a2c4 picked as the top one. A script command sets one (0x43b0e0 -> 0xc8b68, kind 6); kSlotHoldRelease(slot, s0 -1.0) clears the
+// entries of kind kSlotHoldScript and re-picks the top (the cleanup 0x480100 and the script's release command are its only callers).
+// Also in the cleanup: character +kCharState bit kCharEventBit cleared (0x47f3b0), the object at runner +kRunnerObject let go (0x47fa28).
+constexpr uint64_t kSlotHolds = 0x35618e0, kSlotHoldRow = 0x40, kSlotHoldFlag = 0x18, kSlotHoldKind = 0x1c, kSlotHoldTop = 0x48;
+constexpr uint64_t kSlotHoldRelease = 0xca1e8;
+constexpr uint32_t kSlotHoldScript = 6, kSlotHoldCount = 6;
+constexpr uint64_t kCharState = 0x2426, kRunnerObject = 0x1f50, kInputLockBytes = 0xa9ea;   // kInputLockBytes: 3 bytes, lock bit id i = bit i
+constexpr uint8_t kCharEventBit = 0x08;
 constexpr uint64_t kTimeZonePhase = 0x4a4402;   // save root +: m_eTimeZoneDirectionPhase (1: the clock tick 0x1f9e68 still fades in)
 // ---- id bounds, one definition each (census A-251; pkp_coop_schema.h checks the ones the generated field table counts) ----
 constexpr uint32_t kCreatureMax = 0x3ff;   // creature data ids 1..0x3ff

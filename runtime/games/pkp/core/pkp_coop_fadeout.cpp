@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
 
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
@@ -54,16 +55,46 @@ uint64_t runner0() {
 bool faded_out(::Ctx* c, uint8_t slot = kSlot) { return guest::call(c, base() + layout::kFadeIsOut, slot) & 1; }
 bool fade_running(::Ctx* c, uint8_t slot = kSlot) { return guest::call(c, base() + layout::kFadeBusy, slot) & 1; }
 
-bool any_runner_busy() {
+bool runner_busy(uint8_t slot) {
     const uint64_t list = runner0();
-    if (!list) return false;
-    for (uint8_t slot = 0; slot < kSlots; ++slot) {
-        const uint64_t run = list + slot * layout::kRunnerSize;
-        if (!guest::ok(run, layout::kRunnerNow + 4)) continue;
-        const uint32_t now = guest::rd<uint32_t>(run + layout::kRunnerNow);
-        if (now >= 1 && now <= 5) return true;
-    }
+    const uint64_t run = list + slot * layout::kRunnerSize;
+    if (!list || !guest::ok(run, layout::kRunnerNow + 4)) return false;
+    const uint32_t now = guest::rd<uint32_t>(run + layout::kRunnerNow);
+    return now >= 1 && now <= 5;
+}
+
+bool any_runner_busy() {
+    for (uint8_t slot = 0; slot < kSlots; ++slot)
+        if (runner_busy(slot)) return true;
     return false;
+}
+
+// The slot hold table's row as the log shows it ("flag/kind" x6) and how many entries are the script kind (-1: not readable).
+int hold_entries(uint8_t slot, char* out, size_t n, int* top) {
+    const uint64_t table = guest::deref(base() + layout::kSlotHolds);
+    const uint64_t row = table + slot * layout::kSlotHoldRow;
+    *top = -1;
+    if (!table || !guest::ok(row, layout::kSlotHoldTop + 1)) {
+        std::snprintf(out, n, "unreadable");
+        return -1;
+    }
+    int scripts = 0;
+    size_t used = 0;
+    out[0] = 0;
+    for (uint32_t i = 0; i < layout::kSlotHoldCount && used < n; ++i) {
+        const unsigned flag = guest::rd<uint8_t>(row + layout::kSlotHoldFlag + 8 * i);
+        const uint32_t kind = guest::rd<uint32_t>(row + layout::kSlotHoldKind + 8 * i);
+        used += std::snprintf(out + used, n - used, "%s%u/%u", i ? " " : "", flag, kind);
+        if (kind == layout::kSlotHoldScript) ++scripts;
+    }
+    *top = guest::rd<uint8_t>(row + layout::kSlotHoldTop);
+    return scripts;
+}
+
+// The slot's character (PM + kManagerPlayer + 8 slot), 0 if none.
+uint64_t slot_character(uint8_t slot) {
+    const uint64_t pm = guest::deref(base() + layout::kPlayerManager);
+    return pm ? guest::deref(pm + layout::kManagerPlayer + 8 * slot) : 0;
 }
 
 int run_flags() {
@@ -79,6 +110,8 @@ int time_zone_phase() {
     const uint64_t root = guest::rd<uint64_t>(base() + layout::kSaveRoot);
     return root && guest::ok(root + layout::kTimeZonePhase, 1) ? guest::rd<uint8_t>(root + layout::kTimeZonePhase) : -1;
 }
+
+void check_holds(::Ctx* c, uint8_t slot, bool release, const char* why);
 
 // The cleanup 0x47f360's tail gates: runner +0x2006 and FM+0x327f19 as last read while the event ran (the cleanup reads them at its
 // end, state 7) and again now, the rest now. -1: not readable.
@@ -98,6 +131,56 @@ void log_gates(::Ctx* c, uint16_t event) {
             event, static_cast<unsigned>(s.run_flags), static_cast<unsigned>(run_flags()), s.fade_hold, fade_hold(),
             request ? "pending" : "none", static_cast<int>(phase), kind, halves, mode, fade_running(c) ? 1 : 0, time_zone_phase(),
             talk::talking() ? 1 : 0, entry::in_trip() ? 1 : 0, kGrace);
+    check_holds(c, kSlot, false, "chain end armed");
+}
+
+// What the cleanup 0x47f360 also frees for the slot, next to its fade-in: the script holds of the slot hold table (kind 6, 0xca1e8), the
+// character's event bit (+0x2426 bit 3) and the runner's object (+0x1f50). With `release` off only the state is logged (at the arm).
+// Only the table's script holds are cleared (the one step that is the cleanup's own call and needs no object); the bit and the object
+// are logged as "would release" (their other writers are not known). Nothing is touched while the slot's runner runs an event.
+void check_holds(::Ctx* c, uint8_t slot, bool release, const char* why) {
+    char before[96], after[96];
+    int top_before = -1, top_after = -1;
+    const int held = hold_entries(slot, before, sizeof before, &top_before);
+    const uint64_t ch = slot_character(slot);
+    const int state = ch && guest::ok(ch + layout::kCharState, 1) ? guest::rd<uint8_t>(ch + layout::kCharState) : -1;
+    unsigned locks[3] = {};
+    const bool locks_ok = ch && guest::ok(ch + layout::kInputLockBytes, 3);
+    for (int i = 0; i < 3 && locks_ok; ++i) locks[i] = guest::rd<uint8_t>(ch + layout::kInputLockBytes + i);
+    const uint64_t list = runner0();
+    const uint64_t run = list + slot * layout::kRunnerSize;
+    const bool run_ok = list && guest::ok(run, layout::kRunnerObject + 8);
+    const uint64_t object = run_ok ? guest::rd<uint64_t>(run + layout::kRunnerObject) : 0;
+    const bool busy = runner_busy(slot);
+    NXLOG_I(kTag,
+            "Co-op fade: slot %u holds (%s): script holds %d [flag/kind x%u: %s] top %d; character 0x%llx +0x2426 0x%x (event bit 3 %s); "
+            "input lock bytes +0xa9ea %s%02x %02x %02x; runner +0x1f50 object 0x%llx; the slot's runner %s",
+            slot, why, held, layout::kSlotHoldCount, before, top_before, static_cast<unsigned long long>(ch), static_cast<unsigned>(state),
+            state < 0 ? "?" : (state & layout::kCharEventBit ? "SET" : "clear"), locks_ok ? "" : "(unreadable) ", locks[0], locks[1], locks[2],
+            static_cast<unsigned long long>(object), busy ? "runs an event" : "idle");
+    if (!release) return;
+    if (busy) {
+        NXLOG_W(kTag, "Co-op fade: slot %u: holds not released: its runner runs an event (the event's own end releases them)", slot);
+        return;
+    }
+    if (held > 0) {
+        guest::call_nf<1, 1>(c, base() + layout::kSlotHoldRelease, {slot}, {-1.0f});
+        const int left = hold_entries(slot, after, sizeof after, &top_after);
+        NXLOG_W(kTag, "Co-op fade: slot %u: released %d script hold(s) as the cleanup does (0xca1e8(%u, -1.0)); before [%s] top %d, after [%s] top %d, %d left",
+                slot, held, slot, before, top_before, after, top_after, left);
+    } else if (held == 0) {
+        NXLOG_I(kTag, "Co-op fade: slot %u: no script hold is set in the slot hold table: nothing to release (the lock, if any, is not this one)", slot);
+    } else {
+        NXLOG_W(kTag, "Co-op fade: slot %u: the slot hold table is not readable: script holds not released", slot);
+    }
+    if (state >= 0 && (state & layout::kCharEventBit))
+        NXLOG_W(kTag, "Co-op fade: slot %u: would release the character's event bit (+0x2426 bit 3 set, 0x%x; the cleanup clears it, nothing here verifies who set it)",
+                slot, static_cast<unsigned>(state));
+    if (object)
+        NXLOG_W(kTag, "Co-op fade: slot %u: would release the runner's object 0x%llx (+0x1f50; the cleanup calls its vt+0x50 and clears the player manager's reference)",
+                slot, static_cast<unsigned long long>(object));
+    if (locks[0] | locks[1] | locks[2])
+        NXLOG_W(kTag, "Co-op fade: slot %u: input lock bytes are set (%02x %02x %02x): the cleanup does not touch them, not released here", slot, locks[0], locks[1], locks[2]);
 }
 
 void disarm(const char* why) {
@@ -153,6 +236,7 @@ void watch_generic(::Ctx* c) {
         guest::call_nf<5, 1>(c, base() + layout::kFadeIn, {slot, 0, 0, 0, 0}, {1.0f});
         NXLOG_W(kTag, "Co-op fade: slot %u: picture stayed faded out %.1f s with no event, load, trip window or talk: faded in (0xa9fa34 1.0 s); generic lift %u/%u, lift %u this session (fade still out after the call: %d)",
                 slot, waited, s.generic[slot], kGenericLifts, s.lifts, faded_out(c, slot) ? 1 : 0);
+        check_holds(c, slot, true, "generic lift");
     }
 }
 
@@ -209,6 +293,7 @@ void tick(::Ctx* c, bool) {
             "Co-op fade: the picture stayed faded out %.1f s after event %u ended with nothing to bring it back (the cleanup's fade-in "
             "did not run%s); faded in on slot 0 as the cleanup does (0xa9fa34 1.0 s); lift %u this session",
             waited, s.ended, forced ? ", forced past a named talk or running fade" : "", s.lifts);
+    check_holds(c, kSlot, true, "chain-end lift");
 }
 
 void reset() { st() = State{}; }
