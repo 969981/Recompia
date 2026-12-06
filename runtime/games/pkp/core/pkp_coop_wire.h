@@ -172,7 +172,7 @@
 //               2), +9 u8 n, n bytes (at most 120, no terminator): why (what it waits for, or the retire's reason; may be empty)
 //               (the authority to the origin: once at receipt, at a new wait reason (at most every 10 s), once at retirement)
 //   ---- the group record (pkp_coop_group.cpp) ----
-//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..10), u64 the sequence of
+//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..11), u64 the sequence of
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
 //               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
 //               and every 30 s; a member keeps each field whose sequence is newer than its copy's)
@@ -225,7 +225,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 35;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 36;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -257,6 +257,7 @@ constexpr uint8_t kVersion = 35;  // 2: StoryStates replaced 1's quest flag sets
                                   // 33: Intent + u8 n words (kind 12, a member's story order, pkp_coop_orders.cpp) (32: story record bits)
                                   // 34: a save copy (SaveHave, SaveOffer) no longer lists G00/SCSHDAT.BIN: the photo album is each player's own (33: story order words)
                                   // 35: ClaimBeat + u32 word per claim (a record claim's run pc), RecordEnd + u8 last pc (34: album)
+                                  // 36: GroupState field 11, the stage states (m_storyStageState) (35: claim run pc)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;

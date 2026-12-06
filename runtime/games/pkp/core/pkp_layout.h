@@ -346,6 +346,13 @@ constexpr uint64_t kSaveTownFlags = 0x4a27cc, kSaveTownTargets = 0x4a32e0;
 constexpr size_t kTownRecordBytes = 0x400;
 constexpr uint64_t kSaveStageFlags = 0x4a26cc;
 constexpr size_t kStageFlagsBytes = 0x100;
+// m_story +0x52c m_storyStageState (8 bytes per stage 0..31). Bit 0 of byte stage * 8: the stage's story building stands in state 1,
+// set (state 1) or cleared (state 2) with the building's own state vt+0x2b0 by contents action 0x122a (0x12e1d0) and event command
+// 0x9f (0x44a724), read live by 0x114c1c from the PC object (0x7d4174, 0x7d4bfc). Quest effect 0x22 (0x122a8c, stage 2 only) sets
+// bit 1 of byte 0x10. No other writer in the lift; the co-op group record carries these bits (field 11).
+constexpr uint64_t kSaveStoryStageState = 0x4a2bcc;
+constexpr size_t kStoryStageStateBytes = 0x100, kStoryStageStride = 8, kStoryStageEffectByte = 0x10;
+constexpr uint8_t kStoryStageBuilt = 0x01, kStoryStageEffect22 = 0x02;
 // m_storyQuestUIState (u8 per mission row 1..200, written by 0x1188c0), the co-op group record's (pkp_coop_group.cpp).
 constexpr uint64_t kSaveMissionUi = 0x4a4100;
 constexpr size_t kMissionUiBytes = 0x100;
