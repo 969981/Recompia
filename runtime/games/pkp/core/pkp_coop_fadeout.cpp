@@ -18,6 +18,7 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr double kGrace = 6.0;        // the game's own followers lift it within 2.5 s in every tester log (a stage load, the next event)
+constexpr double kMaxHold = 30.0;     // past this the lift happens even with a talk or a running fade named (a stuck one never ends)
 constexpr double kWaitEvery = 10.0;   // past the grace, one "still waiting" line this often while a condition holds the lift back
 constexpr uint8_t kSlot = 0;          // this process's own screen (slot 1 is the split screen's second player)
 
@@ -121,7 +122,8 @@ void tick(::Ctx* c, bool) {
     const double now = qpc::seconds(), waited = now - s.at;
     if (waited < kGrace) return;
     const bool talks = talk::talking(), fading = fade_running(c);
-    if (talks || fading) {
+    const bool forced = (talks || fading) && waited >= kMaxHold;
+    if ((talks || fading) && !forced) {
         if (now - s.said >= kWaitEvery) {
             s.said = now;
             NXLOG_I(kTag, "Co-op fade: the picture after event %u is still faded out after %.0f s; the lift waits on: %s%s", s.ended,
@@ -134,8 +136,8 @@ void tick(::Ctx* c, bool) {
     guest::call_nf<5, 1>(c, base() + layout::kFadeIn, {kSlot, 0, 0, 0, 0}, {1.0f});
     NXLOG_W(kTag,
             "Co-op fade: the picture stayed faded out %.1f s after event %u ended with nothing to bring it back (the cleanup's fade-in "
-            "did not run); faded in on slot 0 as the cleanup does (0xa9fa34 1.0 s); lift %u this session",
-            waited, s.ended, s.lifts);
+            "did not run%s); faded in on slot 0 as the cleanup does (0xa9fa34 1.0 s); lift %u this session",
+            waited, s.ended, forced ? ", forced past a named talk or running fade" : "", s.lifts);
 }
 
 void reset() { st() = State{}; }
