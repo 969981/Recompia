@@ -38,6 +38,7 @@
 // since the last save would be lost. Each process keeps the union and host domains' entries as last seen here (each look, and once more
 // at its trip filing 0xbcde0), and at its stage play start 0xb4240 queues what the load lost back into the domain's part.
 // Every look writes a line (j.sync digest) when a domain's own hash changed, on every process, so logs can also be compared by hand.
+#include "core/pkp_coop_flight.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_schema.h"
@@ -398,6 +399,7 @@ void on_digest_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         journal::Rec rec(journal::Area::Sync, "digest");
         rec.note("%s", d->name).in("host %u set, hash %08x", count, hash).out("here %u set, hash %08x", m.count, m.hash)
             .expect("the host's").ok(false).note(fresh ? "first digest after the pull" : "%u digests in a row", s.differs[i]);
+        flight::mismatch(d->id, d->name, hash, count, m.hash, m.count);
         if (s.gave_up[i].set && !s.gave_up[i].is(hash, m.hash)) s.gave_up[i] = {};   // a hash changed: asked again
         if (s.gave_up[i].set) {
             rec.note("asks given up for these hashes (until one changes or an area entry)");

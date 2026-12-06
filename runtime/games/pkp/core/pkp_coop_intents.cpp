@@ -66,6 +66,7 @@
 // a refusal each ("intents.join_ended"), and a queue of the other side's kind (a member's out on the authority, the authority's
 // held on a member) ends with one each ("intents.role_flip", B-R07).
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_flight.h"
 #include "core/pkp_coop_intents_internal.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
@@ -183,6 +184,7 @@ void journal_in(journal::Rec& r, const Intent& it) {
 // ---- the authority ----
 
 void ack(const Intent& it, Ack a, uint32_t records, const std::string& why = {}) {
+    flight::intent(static_cast<uint8_t>(it.kind), it.seq, 1, static_cast<uint8_t>(a));
     const size_t n = std::min(why.size(), kWhyMax);
     link::to_node(it.origin, wire::Type::IntentAck,
                   wire::Writer(link::self())
@@ -275,6 +277,7 @@ void ends(double now) {
             refuse::say(kOrphanGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x given up: its member left %.0f s ago (held %.0f s, "
                         "last wait: %s)", h.it.origin, h.it.seq, name_of(h.it.kind), h.it.stage, h.it.a, h.it.b,
                         now - h.orphan_at, now - h.got_at, last);
+            flight::intent(static_cast<uint8_t>(h.it.kind), h.it.seq, 4, static_cast<uint8_t>(Ack::Refused));
             retire(i, Ack::Refused, 0, "given up: its member left");
             continue;
         }
@@ -282,6 +285,7 @@ void ends(double now) {
             const std::string why = journal::fmt("given up after %.0f s held here (last wait: %s)", now - h.got_at, last);
             refuse::say(kGivenUp, h.it.origin, "n%u seq=%u %s stage=%u a=%u b=0x%x %s", h.it.origin, h.it.seq,
                         name_of(h.it.kind), h.it.stage, h.it.a, h.it.b, why.c_str());
+            flight::intent(static_cast<uint8_t>(h.it.kind), h.it.seq, 4, static_cast<uint8_t>(Ack::Refused));
             retire(i, Ack::Refused, 0, why.c_str());
             continue;
         }
@@ -372,6 +376,7 @@ void member_tick() {
                     "its last wait: %s)", o.it.seq, name_of(o.it.kind), o.it.stage, o.it.a, o.it.b, now - o.made_at,
                     o.acked ? "queued there" : o.sent_at ? "sent, never acknowledged" : "never sent",
                     o.told.empty() ? "none told" : o.told.c_str());
+        flight::intent(static_cast<uint8_t>(o.it.kind), o.it.seq, 4, static_cast<uint8_t>(Ack::Refused));
         return true;
     });
     for (Out& o : s.out) {
@@ -384,6 +389,7 @@ void member_tick() {
         const bool sent = link::to_authority(wire::Type::Intent, w.take());
         if (!sent) break;   // kept for the next frame
         const bool first = o.sent_at == 0, quiet = o.acked && o.asked_end;
+        flight::intent(static_cast<uint8_t>(o.it.kind), o.it.seq, first ? 0 : 2, 0);
         o.sent_at = now;
         if (quiet) continue;   // asked for its end again: logged the first time only
         if (o.acked) o.asked_end = true;

@@ -6,6 +6,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "core/pkp_coop_flight.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "nxrt/log.h"
@@ -94,6 +95,7 @@ void give_up(Id id, const std::string& why) {
     const double now = clock_now();
     NXLOG_W(kTag, "Co-op lease: %s 0x%llx given up: %s after %.1f s held by n%d (%s, %u look(s))", c.kind->name, hex(c.key),
             why.c_str(), now - c.taken, c.owner, beat_text(c, now).c_str(), c.looks);
+    flight::claim(static_cast<uint8_t>(c.kind->id), c.key, c.owner, 3, 0);
     if (!c.kind->give_up) return;
     if (!c.kind->trip_safe && entry::in_trip()) {
         s.deferred.push_back(Deferred{c.kind, c.key, c.owner, why});
@@ -209,6 +211,7 @@ Id take(const Kind& k, uint64_t key, int owner) {
     const Id id = s.next++;
     if (!s.next) s.next = 1;
     s.claims.push_back(Claim{id, &k, key, owner, now, now + k.ttl, now});
+    flight::claim(static_cast<uint8_t>(k.id), key, owner, 0, k.ttl);
     NXLOG_I(kTag, "Co-op lease: %s 0x%llx taken by n%d (ttl %.0f s, %s)", k.name, hex(key), owner, k.ttl,
             k.beaten ? "beaten" : "local");
     return id;
@@ -229,6 +232,7 @@ bool end(Id id, const char* why) {
     if (!c) return false;
     NXLOG_I(kTag, "Co-op lease: %s 0x%llx ended: %s after %.1f s (n%d)", c->kind->name, hex(c->key), why, clock_now() - c->taken,
             c->owner);
+    flight::claim(static_cast<uint8_t>(c->kind->id), c->key, c->owner, 2, 0);
     s.claims.erase(s.claims.begin() + (c - s.claims.data()));
     return true;
 }

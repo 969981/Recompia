@@ -18,6 +18,7 @@
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_census.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_flight.h"
 #include "core/pkp_coop_hooks_census.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
@@ -296,6 +297,9 @@ constexpr Part kParts[] = {
     // log lines only: the hook census's 5-minute count line; a session's end writes its end lines
     {.name = "hookcensus", .clears = Clears::Hook, .session = &session_of<&hooks_census::on_session_change>,
      .tick = &tick_of<&hooks_census::tick>, .trip = Trip::Runs},
+    // the flight recorder (nxrt/coop_flight.h): its digests of the stores read the save, so outside the trip window
+    {.name = "flight", .clears = Clears::Hook, .session = &session_of<&flight::on_session_change>,
+     .member = [](const Member& e) { flight::on_member(e.node, e.joined); }, .tick = &tick_of<&flight::tick>, .trip = Trip::Waits},
     // flight recorder: a member's writes into the authority's stores outside the sync path (reads the save: waits the trip window out)
     {.name = "oob", .clears = Clears::Hook, .session = &session_of<&oob::on_session_change>, .tick = &tick_of<&oob::tick>,
      .trip = Trip::Waits},
