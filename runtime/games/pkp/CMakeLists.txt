@@ -5,6 +5,20 @@
 #   nxrt_game_pkp        + play-mode hooks (links nxrt_gfx; only with NXRT_BUILD_GFX). pkp.exe links this one.
 set(_pkp "${CMAKE_CURRENT_SOURCE_DIR}")
 set(_rt "${PROJECT_SOURCE_DIR}")
+# The hook sites the lift was made from, as a short hash (line endings folded) in the co-op rules (pkp_coop.h kCoopRules): a build lifted
+# from other sites is refused at the co-op join. Reconfigures when main.sites changes.
+set(_pkp_sites "${_rt}/../recomp/games/pkp/main.sites")
+if(EXISTS "${_pkp_sites}")
+    file(READ "${_pkp_sites}" _pkp_sites_text)
+    string(REPLACE "\r\n" "\n" _pkp_sites_text "${_pkp_sites_text}")
+    string(SHA256 _pkp_sites_hash "${_pkp_sites_text}")
+    string(SUBSTRING "${_pkp_sites_hash}" 0 12 _pkp_sites_hash)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pkp_sites}")
+else()
+    set(_pkp_sites_hash "nosites")
+endif()
+message(STATUS "pkp: main.sites hash ${_pkp_sites_hash}")
+add_compile_definitions(PKP_SITES_HASH="${_pkp_sites_hash}")
 set(NXRT_GAME_PKP_INCLUDES "${_rt}/include" "${_rt}/games" "${_pkp}" "${_rt}/src/gfx" "${_rt}/src/gfx/play")
 if(NXRT_TESTTOOLS OR NXRT_TEST_SCRIPTS)
     list(APPEND NXRT_GAME_PKP_INCLUDES "${_rt}/src/testtools")   # test/pkp_tt_probe.cpp
