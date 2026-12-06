@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_stores.h"
 #include "core/pkp_coop_wire.h"
@@ -99,6 +100,10 @@ void on_session_change(bool joined, bool authority) {
     s.round = 0;
     s.next_digest = qpc::seconds() + kDigestEvery;
     NXLOG_I("pkp", "Co-op flight: session %08x as node %d%s", session, static_cast<int>(link::self()), authority ? " (authority)" : "");
+    NXLOG_I("pkp",
+            "Co-op prototype: rules \"%s\", wire %u, flight %s, oob, stores 3, slow reconcile 120 s, waits: fade 6/30 s + generic 20 s, talk 300 s, "
+            "escort 120/600 s, departure 180 s, trip chain 240 s, scene hold 300 s, record claim 600 s, polls log-only; epochs %u; effects on",
+            kCoopRules, static_cast<unsigned>(wire::kVersion), cf::on() ? "on" : "off", epoch::world());
 }
 
 void on_member(int node, bool joined) {
