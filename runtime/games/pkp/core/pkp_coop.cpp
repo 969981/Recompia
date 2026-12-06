@@ -12,6 +12,7 @@
 #include "core/pkp_coop_census.h"
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_hooks_census.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
@@ -20,6 +21,7 @@
 #include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_vote.h"
+#include "core/pkp_enum_name.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -605,6 +607,9 @@ constexpr CoopSite kSites[] = {
     {{0x5373b8, kPacibsp, true}, Site::SelfCut},
 };
 constexpr size_t kSiteCount = sizeof kSites / sizeof kSites[0];
+static_assert(kSiteCount <= coop::hooks_census::kMaxSites, "the hook census counts fewer sites than co-op registers");
+constexpr size_t kNamedKinds = 256;   // Site values the census names (pkp_enum_name.h); SelfCut is the last
+static_assert(!enum_name<kNamedKinds>(Site::SelfCut).empty(), "Site has values the census cannot name: raise kNamedKinds");
 
 struct State {
     uint64_t base = 0;
@@ -622,11 +627,13 @@ State& st() {
     return s;
 }
 
-// Every co-op site (user: its Site), once the frame callback armed the hooks: the part of co-op that owns the site does its work there.
-// A site no part owns yet passes through (returns 0: the game's own code runs).
+// Every co-op site (user: its kSites row), once the frame callback armed the hooks: the part of co-op that owns the site does its work
+// there. A site no part owns yet passes through (returns 0: the game's own code runs). Each entry is counted (pkp_coop_hooks_census.h).
 int hook(::Ctx* c, uint64_t addr, void* user) {
     if (!st().armed.load(std::memory_order_acquire)) return 0;
-    switch (static_cast<Site>(reinterpret_cast<uintptr_t>(user))) {
+    const CoopSite* row = static_cast<const CoopSite*>(user);
+    coop::hooks_census::fired(static_cast<size_t>(row - kSites));
+    switch (row->kind) {
         case Site::MaskStart: return coop::story::on_mask_start(c);
         case Site::MaskPattern: return coop::story::on_mask_pattern(c);
         case Site::QuestState: return coop::story::on_quest_state(c);
@@ -832,11 +839,14 @@ void install(const FeatureInstall& in) {
     s.hooks = &in.hooks;
     s.armed.store(false);
     s.checked.store(false);
+    coop::hooks_census::Row census[kSiteCount];
     for (size_t i = 0; i < kSiteCount; ++i) {
         const HookSite& at = kSites[i].at;
-        void* kind = reinterpret_cast<void*>(static_cast<uintptr_t>(kSites[i].kind));
-        s.ids[i] = at.entry ? in.hooks.add_entry(in.base + at.site, &hook, kind) : in.hooks.add_mid(in.base + at.site, &hook, kind);
+        void* row = const_cast<CoopSite*>(&kSites[i]);   // the hooks' user value is not const
+        s.ids[i] = at.entry ? in.hooks.add_entry(in.base + at.site, &hook, row) : in.hooks.add_mid(in.base + at.site, &hook, row);
+        census[i] = {at, enum_name<kNamedKinds>(kSites[i].kind), s.ids[i] != 0};
     }
+    coop::hooks_census::install(in.base, census, kSiteCount);
     NXLOG_I(kTag, "Co-op ([pkp] coop): on, %s of group %s, %zu hooks, main is checked once the game runs",
             launch.role == CoopRole::Host ? "host" : "visit", launch.group.c_str(), kSiteCount);
 }
@@ -856,6 +866,7 @@ void frame(bool in_game, double, play::GameFrame*) {
     for (size_t i = 0; i < kSiteCount; ++i) at[i] = kSites[i].at;
     uint32_t word = 0;
     if (const HookSite* bad = first_bad_site(s.base, at, kSiteCount, &word)) {
+        coop::hooks_census::report_bad_sites();
         remove_hooks(s);
         const bool relink = site_missing_from_lift(*bad, word);
         NXLOG_W(kTag, "Co-op: off: main+0x%llx is not the expected hook site (word %08x, expected %08x)%s",
@@ -869,6 +880,7 @@ void frame(bool in_game, double, play::GameFrame*) {
     }
     s.armed.store(true, std::memory_order_release);
     NXLOG_I(kTag, "Co-op: armed (%zu sites)", kSiteCount);
+    coop::hooks_census::armed();
     uint64_t refusal[kSiteCount];
     size_t refusals = 0;
     for (size_t i = 0; i < kSiteCount; ++i)
@@ -900,6 +912,7 @@ void remove() {   // the registry has removed the hooks
     s.off_text.reset();
     for (uint32_t& h : s.ids) h = 0;
     s.hooks = nullptr;
+    coop::hooks_census::reset();
     coop::bags::reset();   // first: it writes its records' files under this player's member key
     s.launch = {};
     for (uint8_t& b : s.key) b = 0;

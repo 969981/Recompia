@@ -18,6 +18,7 @@
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_census.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_hooks_census.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_lease.h"
@@ -287,6 +288,9 @@ constexpr Part kParts[] = {
     // the funnel's entry (any thread), so its tick also runs in the trip window
     {.name = "cutoff", .clears = Clears::Hook, .session = &session_of<&cutoff::on_session_change>, .tick = &tick_of<&cutoff::tick>,
      .trip = Trip::Runs},
+    // log lines only: the hook census's 5-minute count line; a session's end writes its end lines
+    {.name = "hookcensus", .clears = Clears::Hook, .session = &session_of<&hooks_census::on_session_change>,
+     .tick = &tick_of<&hooks_census::tick>, .trip = Trip::Runs},
     // The parts with hooks only (no tick).
     {.name = "talkrec", .clears = Clears::Nothing, .trip = Trip::Runs},   // a member's set is an intent at once
     {.name = "held", .clears = Clears::Hook, .session = &session_of<&held::on_session_change>, .trip = Trip::Runs},
