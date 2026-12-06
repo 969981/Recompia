@@ -30,7 +30,7 @@
 //     that pc through 0x132a40 itself; the queue comes back as a resume and is asked again, so the authority picks one runner (a
 //     key that ran or is held elsewhere is refused and spent here). A new queue of the key by the game starts it over instead.
 //   - the authority answers each ask from its own state: a member's claim (lease kind "record", taken at the grant, beaten by its member while
-//     the record waits or runs there), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
+//     the record waits or runs there, renewed by its re-asks until the grant reaches it), its own runs (from its own 0x1350c0 to the queued bit's clear), the keys that
 //     ran this session (a mode-0 record ran once; a mode-1 one may run again kRepeatGap after another node's run), its own copies
 //     it parked, and its own save: a mode-0 record this save has done (progress 2) is refused as ran, whichever session ran it. The
 //     session's keys alone let a member run again a record the group finished before (its own save still has it open) and its
@@ -86,6 +86,8 @@ double last_run();
 // authority did not answer): the authority's copy of it does not run, so what it orders the world's creatures to do must be made
 // there (pkp_coop_orders.cpp). *key its key, *granted whether the authority granted it (false: decided here with no answer).
 bool member_running(uint64_t rec, uint64_t* key, bool* granted);
+// A member: why rec is not one of its running claims, for the orders' line (its ask waits, is being spent, or there is none).
+std::string member_ask_text(uint64_t rec);
 std::string record_name(uint64_t key);   // "content 151 record 9 (#3)"
 
 // How a record came to the run queue (RecordClaim +10).
