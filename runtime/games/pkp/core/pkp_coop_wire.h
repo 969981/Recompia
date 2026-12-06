@@ -151,7 +151,7 @@
 //   EntryPull   +2 u32 the member's entry count (epoch), +6 u8 its stage   (a member, after its own stage play start 0xb4240: the
 //               authority has every part send its whole state, then answers EntryDone; again after 10 s with no answer)
 //   EntryDone   +2 u32 the pull's epoch, +6 u8 the authority's stage, +7 u16 how many parts sent their whole state   (once they
-//               all have, or after 20 s with some still due)
+//               all have, or after 20 s with some still due), +9 u32 the authority's world epoch (pkp_coop_epoch.h)
 //   ---- a member's intents (pkp_coop_intents.cpp) ----
 //   Intent      +2 u32 the origin's sequence (from 1), +6 u8 kind (intents::Kind 1..12), +7 u8 the origin's stage, +8 u32 a, +12 u32 b,
 //               +16 u8 n (at most 9), n u32 words (0 but for kind 12) (a member, in order; again every 10 s until an
@@ -166,7 +166,8 @@
 //               bit 3 +0x17d; 0 none); 9 friendship flag: a the chara, b the friend record byte set (0x17a); 10 talk record armed:
 //               a the chara, b 0; 11 story talk: a the data id (1..0x415) | the scene (0..0xbb7) << 16, b the content | the
 //               origin's scene before it << 16 (the authority sets it only over that scene); 12 story order: a the order action's
-//               id | the character's data id << 16, b the content | the record id << 16, words the action's own (id first)
+//               id | the character's data id << 16, b the content | the record id << 16, words the action's own (id first);
+//               then u32 the sender's world epoch (pkp_coop_epoch.h; the authority refuses another, with no IntentAck)
 //   IntentAck   +2 u32 the intent's sequence, +6 u8 verdict (1 queued, 7 still waits; retired: 2 applied, 3 nothing waits on it, 4
 //               replaced by a newer one, 5 nothing to do here, 6 refused), +7 u16 the records the authority's notice queued (verdict
 //               2), +9 u8 n, n bytes (at most 120, no terminator): why (what it waits for, or the retire's reason; may be empty)
@@ -175,7 +176,8 @@
 //   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..11), u64 the sequence of
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
 //               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
-//               and every 30 s; a member keeps each field whose sequence is newer than its copy's)
+//               and every 30 s; a member keeps each field whose sequence is newer than its copy's), then u32 the authority's world epoch
+//               (pkp_coop_epoch.h; the group-state file does not hold it)
 //   (81..83 were the routed scenes; a member runs its own records since slice R14, pkp_coop_claims.h. Not reused.)
 //   ---- a record the authority runs for a member (pkp_coop_warp.cpp) ----
 //   Warp        +2 u8 kind (1 warp to a cell 0x4a6: x, y, z, yaw; 2 warp to a stage point 0x4ab: point, second arg, yaw, 0; 3 push 0xe74:

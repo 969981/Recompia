@@ -22,6 +22,7 @@
 #include "core/pkp_coop_hooks_census.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_fadeout.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
@@ -125,6 +126,7 @@ constexpr Part kParts[] = {
     {.name = "entry", .clears = Clears::Hook, .session = &session_of<&entry::on_session_change>,
      .member = [](const Member& e) { if (!e.self && !e.joined) entry::on_member_left(e.node); },   // its pull is not answered
      .trip = Trip::Runs},
+    {.name = "epoch", .clears = Clears::Hook, .session = &session_of<&epoch::on_session_change>, .trip = Trip::Runs},
     {.name = "story", .clears = Clears::Hook, .session = &session_of<&story::on_session_change>,
      .send_whole = &whole_of<&story::send_whole>, .whole_due = &story::whole_due, .tick = &tick_of<&story::tick>, .trip = Trip::Waits},
     // after the story: a member takes the states its messages brought this frame

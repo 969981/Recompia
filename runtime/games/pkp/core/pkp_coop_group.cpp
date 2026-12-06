@@ -81,6 +81,7 @@
 // The digests' pull (pkp_coop_digest.cpp, pull_field): a member whose digest of a field's domain differs for good lets go of every
 // hold on that field and writes the copy over its save at the next safe moment (a live field at the next tick) with no rise rule
 // (the authority is the truth, an area level above the record's comes down too), with one line of what it wrote.
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_schema.h"
 #include "core/pkp_coop_standing.h"
@@ -487,6 +488,7 @@ void send(double now) {
                 link::member_count());
     wire::Writer w(link::self());
     put_image(w, which);
+    w.u32(epoch::world());
     link::to_members(wire::Type::GroupState, w.take());
     for (size_t i = 0; i < kCount; ++i)
         if (which[i]) s.sent[i] = s.rec[i].seq;
@@ -607,6 +609,9 @@ void on_state_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         journal::Rec(journal::Area::Sync, "group state").refused("this build cannot read it; not taken");
         return;
     }
+    const uint32_t world = r.u32();
+    if (r.ok()) epoch::learn(world, "GroupState");
+    else NXLOG_W(kTag, "Co-op epoch: a GroupState without the world epoch (short body): not learned");
     size_t taken = 0, fields = 0;
     for (size_t i = 0; i < kCount; ++i) {
         fields += got[i].have;

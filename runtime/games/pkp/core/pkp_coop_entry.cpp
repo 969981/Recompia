@@ -41,6 +41,7 @@
 // pump steps them later through the game's own step, which arms itself, and a member's steps run outside the hook and arm nothing),
 // so the re-arm runs only if a later writer takes quest states at the entry.
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_lease.h"
@@ -193,6 +194,7 @@ void finish_answers(double dt) {
                                                                          .u32(a.epoch)
                                                                          .u8(stage_of(game_state()))
                                                                          .u16(static_cast<uint16_t>(sent))
+                                                                         .u32(epoch::world())
                                                                          .take());
         journal::Rec r(journal::Area::Sync, "entry pull");
         r.in("from n%d epoch=%u", a.node, a.epoch);
@@ -321,6 +323,7 @@ int on_play_start(::Ctx* c) {
     const bool gm_ok = guest::ok(gm, layout::kStateLoadKind + 4);
     story::entry_mark();
     ++s.epoch;
+    epoch::bump("area entry");
     const bool was_open = s.open;
     const double open_for = was_open ? qpc::seconds() - s.opened_at : 0;
     const size_t held = close_window();
@@ -432,7 +435,9 @@ void on_done_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint32_t epoch = r.u32();
     const uint8_t stage = r.u8();
     const uint16_t parts = r.u16();
+    const uint32_t world = r.u32();
     if (!r.ok() || link::is_authority()) return;
+    epoch::learn(world, "EntryDone");
     State& s = st();
     const bool current = s.pull_wanted && epoch == s.pulled;
     const double ms = s.pull_first_at ? (qpc::seconds() - s.pull_first_at) * 1000.0 : 0;
