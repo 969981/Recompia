@@ -189,6 +189,11 @@ enum class Site : uintptr_t {
                       // answers for any session player; a member keeps the game's own
     PartyLeader,      // a compare of a creature's leader with this player listed there: in a session any player's follower passes
     PartyWhere,       // this player's cell tested against a box listed there: on the authority any session player's cell passes
+    // ---- the party identity (pkp_coop_party_self.cpp) ----
+    PartySelf,        // a compare of a world stamp with this player's id listed in pkp_coop_party_self_table.inc: in a session a
+                      // stamp of any session player reads as this player's
+    PartySelfFn,      // a function listed there that compares a creature's stamps with a passed id: its Party callers get true when
+                      // it holds for any session player's id
     // ---- the creature jobs (pkp_coop_jobs.cpp) ----
     JobTick,          // the item-making tick's IsMine test: the authority also ticks a job on a creature a member holds, which
                       // otherwise no process ticks
@@ -432,6 +437,16 @@ constexpr CoopSite kSites[] = {
 #undef PKP_PARTY_NEAR
 #undef PKP_PARTY_PRED
 #undef PKP_PARTY_FACT
+    // ---- the party identity (pkp_coop_party_self.cpp): a midhook per compare row, an entry hook per function row ----
+#define PKP_PARTY_SELF(site, slo, shi, olo, ohi, word, tag, what) {{site, word, false}, Site::PartySelf},
+#define PKP_PARTY_SELF_GROUP(site, slo, shi, olo, ohi, row_reg, data_off, word, tag, what) {{site, word, false}, Site::PartySelf},
+#define PKP_PARTY_SELF_FN(entry, id_reg, word, tag, what) {{entry, word, true}, Site::PartySelfFn},
+#define PKP_PARTY_SELF_CALL(site, cls, what)
+#include "core/pkp_coop_party_self_table.inc"
+#undef PKP_PARTY_SELF_CALL
+#undef PKP_PARTY_SELF_FN
+#undef PKP_PARTY_SELF_GROUP
+#undef PKP_PARTY_SELF
     // the creature jobs (pkp_coop_jobs.cpp)
     {{0x3b39a8, 0x36001540u, false}, Site::JobTick},         // tbz w0, #0, 0x3b3c50 (w0 = IsMine's answer)
     // friendship
@@ -691,6 +706,8 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PartyNear: return coop::party::on_near(c, addr - st().base);
         case Site::PartyLeader: return coop::party::on_leader(c, addr - st().base);
         case Site::PartyWhere: return coop::party::on_where(c, addr - st().base);
+        case Site::PartySelf: return coop::party::on_self(c, addr - st().base);
+        case Site::PartySelfFn: return coop::party::on_self_fn(c, addr - st().base);
         case Site::JobTick: return coop::jobs::on_job_tick(c);
         case Site::FriendGain: return coop::friendship::on_add_points(c);
         case Site::FriendFlag: return coop::friendship::on_flag_17a(c);
@@ -943,6 +960,7 @@ void remove() {   // the registry has removed the hooks
     coop::answers::reset();
     coop::party::reset();
     coop::party::bags_reset();
+    coop::party::self_reset();
     coop::jobs::reset();
     coop::owner::reset();
     coop::newcomer::reset();

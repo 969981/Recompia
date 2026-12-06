@@ -536,6 +536,22 @@ midhook 0x71007cc890
 midhook 0x71007ccba8
 midhook 0x7100fbacfc
 #   ---- end of the party answers ----
+#   Seamless co-op, the party identity (pkp_coop_party_self.cpp): one line per row of pkp_coop_party_self_table.inc, ascending. A
+#   midhook on each compare of a world stamp with this player's user id (the request list's own-creature test 0x71002ce468, the
+#   creature AI's reaction compares 0x710031e7a0 / 0x710031ea14 / 0x710031f210 / 0x710031f240, the job user compares 0x71004c5fe4 /
+#   0x71004c8aac, the ring list builder 0x71004ea630, the request owner gate 0x7100613d94: x9 the request row), and an entry hook
+#   on the own-creature test with a passed id 0x7100332c80 (x0 the creature's component, x1 &the id, x30 the caller)
+midhook 0x71002ce468
+midhook 0x710031e7a0
+midhook 0x710031ea14
+midhook 0x710031f210
+midhook 0x710031f240
+entryhook 0x7100332c80
+midhook 0x71004c5fe4
+midhook 0x71004c8aac
+midhook 0x71004ea630
+midhook 0x7100613d94
+#   ---- end of the party identity ----
 #   Seamless co-op, creature jobs (pkp_coop_jobs.cpp): in the item-making tick 0x71003b38f0, the `tbz w0, #0` after the actor's
 #   IsMine (vt+0x478) that returns when another member holds the creature (x19 = the job component)
 midhook 0x71003b39a8

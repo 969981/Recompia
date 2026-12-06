@@ -227,6 +227,7 @@ constexpr Part kParts[] = {
      .trip = Trip::Waits},
     {.name = "answers", .clears = Clears::Unread, .tick = &tick_of<&answers::tick>, .trip = Trip::Runs},
     {.name = "party", .clears = Clears::Unread, .tick = &tick_of<&party::tick>, .trip = Trip::Runs},
+    {.name = "partyself", .clears = Clears::Unread, .tick = &tick_of<&party::self_tick>, .trip = Trip::Runs},
     // the bags' sums (pkp_coop_party_bags.cpp): its tick forgets the table out of a session
     {.name = "partybags", .clears = Clears::Tick,
      .member = [](const Member& e) { if (!e.self) party::on_member_change(e.node, e.joined); },

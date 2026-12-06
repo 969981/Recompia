@@ -421,7 +421,6 @@ uint64_t request_component(::Ctx* c, uint64_t slot);
 uint8_t request_state(uint32_t id);
 uint64_t request_row(::Ctx* c, uint32_t id);
 bool story_request(uint32_t id);   // also a story step: one completion closes it for the group
-bool own_request(uint32_t id);     // bound to one player: never taken on or reported; only the authority's close is shared
 // The authority: node origin handed request id in; it is closed here at the next safe moment, and the close is shared.
 void close(uint32_t id, uint8_t origin);
 // The authority: the world part of node origin's finished request id waits for its creature; outcomes::world_part runs it at this
@@ -1313,6 +1312,17 @@ int on_leader(::Ctx* c, uint64_t site);
 int on_where(::Ctx* c, uint64_t site);
 void tick();    // once a frame: the marks of the rows logged this session clear when the session closes
 void reset();
+// The party identity (pkp_coop_party_self.cpp, rows in pkp_coop_party_self_table.inc). The one answer to "is this world stamp mine"
+// in a session: the 16-byte user id (two u64 halves as the game loads them) is a session player's (this process's own, or an entry
+// of the session's member table). False outside a session, where the game's own compare with the own id is the answer.
+bool is_self(uint64_t lo, uint64_t hi);
+// A SELF / SELF_GROUP row's midhook on the compare: when the stamp and the compared id are both session players' ids, the stamp is
+// written into the id's registers so the game's compare reads equal (returns 0). The FN row's entry hook (x30 the caller): for a
+// Party caller the function answers true when it does for any session player's id (returns 1 when it answered).
+int on_self(::Ctx* c, uint64_t site);
+int on_self_fn(::Ctx* c, uint64_t site);
+void self_tick();    // once a frame: the party ids line when they change; the session's marks clear when it closes
+void self_reset();
 }  // namespace party
 // ---- the creature jobs (pkp_coop_jobs.cpp) ----
 namespace jobs {
