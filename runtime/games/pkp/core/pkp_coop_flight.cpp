@@ -21,7 +21,9 @@ namespace {
 namespace cf = nxrt::coop_flight;
 
 constexpr double kDigestEvery = 30.0;
-constexpr uint8_t kIntentType = 34, kClaimType = 35;
+constexpr uint8_t kIntentType = 34, kClaimType = 35, kRepairType = 36;
+constexpr double kRepairWindow = 60.0;
+constexpr unsigned kRepairLines = 30;   // repair lines written per window, the rest counted
 
 const char kSchema[] =
 #include "core/pkp_coop_flight_schema.inc"
@@ -33,6 +35,8 @@ struct State {
     uint64_t round = 0;
     double next_digest = 0;
     std::vector<stores::Entry> entries;
+    double window_at = 0;
+    unsigned repairs = 0, lines = 0, skipped = 0;   // this window's repairs, lines written, lines held back
 };
 
 State& st() {
@@ -56,6 +60,21 @@ uint64_t fnv64(const std::vector<stores::Entry>& es) {
         mix(e.value, 4);
     }
     return h;
+}
+
+// Every kRepairWindow s: the repair count of the window as one line (in a session), then a new window.
+void roll(double now) {
+    State& s = st();
+    if (s.window_at == 0) s.window_at = now;
+    if (now - s.window_at < kRepairWindow) return;
+    if (s.active && link::in_session()) {
+        if (s.repairs)
+            NXLOG_I("pkp", "Co-op repair: %u repairs last minute (%u lines held back by the rate limit)", s.repairs, s.skipped);
+        else
+            NXLOG_I("pkp", "Co-op repair: copies match (no repair in the last minute)");
+    }
+    s.window_at = now;
+    s.repairs = s.lines = s.skipped = 0;
 }
 
 }  // namespace
@@ -91,6 +110,7 @@ void tick(::Ctx* c, bool) {
     cf::set_frame(++s.frame);
     if (!s.active || !link::in_session()) return;
     const double now = qpc::seconds();
+    roll(now);
     if (now < s.next_digest) return;
     s.next_digest = now + kDigestEvery;
     ++s.round;
@@ -116,6 +136,19 @@ void intent(uint8_t kind, uint32_t seq, uint8_t phase, uint8_t verdict) {
 
 void claim(uint8_t lease_kind, uint64_t key, int owner, uint8_t op, double ttl_s) {
     Buf().u8(lease_kind).u64(key).u8(static_cast<uint8_t>(owner)).u8(op).u32(static_cast<uint32_t>(ttl_s * 1000.0)).send(kClaimType);
+}
+
+void repair(uint8_t domain, const std::string& what, uint64_t key, uint32_t host, uint32_t member, uint8_t mode) {
+    State& s = st();
+    roll(qpc::seconds());
+    ++s.repairs;
+    Buf().u8(domain).u64(key).u32(host).u32(member).u8(mode).send(kRepairType);
+    if (s.lines < kRepairLines) {
+        ++s.lines;
+        NXLOG_I("pkp", "Co-op repair: %s key %llu host 0x%x member 0x%x", what.c_str(), static_cast<unsigned long long>(key), host, member);
+    } else {
+        ++s.skipped;
+    }
 }
 
 void mismatch(uint8_t domain, const char* name, uint32_t host_hash, uint32_t host_count, uint32_t here_hash, uint32_t here_count) {

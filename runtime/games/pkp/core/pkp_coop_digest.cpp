@@ -247,12 +247,32 @@ std::string node_name(int node) {
     return journal::fmt("node %d", node);
 }
 
-// One repair through the domain's part, with its line.
-size_t repair(const Domain& d, const Entries& theirs, int origin, const char* at) {
+uint32_t value_of(const Entries& e, uint32_t id) {
+    for (const Entry& x : e)
+        if (x.id == id) return x.value;
+    return 0;
+}
+
+// The repair accounting of one entry (flight::repair: the "Co-op repair:" line, the flight record, the minute's count).
+void account(const Domain& d, const char* how, uint32_t id, uint32_t host, uint32_t here, uint8_t mode) {
+    flight::repair(d.id, journal::fmt("%s %s", d.name, how), id, host, here, mode);
+}
+
+// One repair through the domain's part, with its line and one line per entry (host and member value; host/here: both sides' entries
+// when the caller has them, else the entry's own bits are the host's and the member's are 0).
+size_t repair(const Domain& d, const Entries& theirs, int origin, const char* at, const Entries* host = nullptr,
+              const Entries* here = nullptr) {
     const size_t queued = d.repair(theirs, origin);
     journal::Rec(journal::Area::Sync, "sync repair")
         .in("domain=%s entries=%zu from=%s at=%s", d.name, theirs.size(), node_name(origin).c_str(), at)
         .out("queued %zu in %s", queued, d.part);
+    std::vector<std::string> items;
+    for (const Entry& e : theirs) {
+        const uint32_t hv = host ? value_of(*host, e.id) : e.value, mv = here ? value_of(*here, e.id) : 0;
+        if (items.size() < kLogMax) items.push_back(journal::fmt("%u host=0x%x member=0x%x lacking=0x%x", e.id, hv, mv, e.value));
+        account(d, "repair", e.id, hv, mv, 0);
+    }
+    if (!items.empty()) journal::list(journal::Area::Sync, journal::fmt("sync repair %s (id host member lacking)", d.name).c_str(), items);
     return queued;
 }
 
@@ -496,7 +516,7 @@ void on_full_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     if (!items.empty()) journal::list(journal::Area::Sync, journal::fmt("digest diff %s (id host here)", d->name).c_str(), items);
     if (kept(*d)) {
         const Entries lack = minus(host, here);
-        if (!lack.empty()) repair(*d, lack, from, s.first_since_join ? "join" : "compare");
+        if (!lack.empty()) repair(*d, lack, from, s.first_since_join ? "join" : "compare", &host, &here);
         s.first_since_join = false;
     }
     const size_t i = index_of(d);
@@ -509,6 +529,7 @@ void on_full_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
             journal::Rec(journal::Area::Sync, "digest").note("%s pull", d->name).out("nothing to pull: the host's entries equal these now");
         } else {
             const size_t took = d->pull(host);
+            for (const Diff& x : diffs) account(*d, "pull", x.id, x.host, x.here, 1);
             NXLOG_I(kTag, "Co-op digest: %s differs %u times: pulled %zu entries (%s%s; handed to the %s, %zu taken)", d->name,
                     s.differs[i], diffs.size(), why ? "asked by " : "the authority is the truth", why ? why : "", d->part, took);
             journal::Rec(journal::Area::Sync, "digest")
@@ -533,11 +554,15 @@ void on_report_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     const Domain* d = domain_of(id);
     if (!r.ok() || !d || n > kReportMax) return;
     std::vector<std::string> items;
-    Entries theirs;
+    Entries theirs, hosts, heres;
     for (uint16_t i = 0; i < n && r.ok(); ++i) {
         const uint32_t eid = r.u32(), host = r.u32(), here = r.u32();
         if (items.size() < kLogMax) items.push_back(journal::fmt("%u host=%u n%d=%u", eid, host, from, here));
-        if (here & ~host) theirs.push_back({eid, here & ~host});
+        if (here & ~host) {
+            theirs.push_back({eid, here & ~host});
+            hosts.push_back({eid, host});
+            heres.push_back({eid, here});
+        }
     }
     if (!r.ok()) return;
     journal::Rec(journal::Area::Sync, "digest report").note("%s of n%d", d->name, from).out("%u entries differ (%zu listed)", n, items.size())
@@ -550,7 +575,7 @@ void on_report_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         return;
     }
     sort_ids(theirs);
-    repair(*d, theirs, from, "compare");
+    repair(*d, theirs, from, "compare", &hosts, &heres);
 }
 
 void on_trip_filed() {
@@ -580,6 +605,7 @@ void on_area_entry() {
         const Entries lost = minus(s.keep[i], now);
         if (lost.empty()) continue;
         const size_t queued = d.repair(lost, link::self());
+        for (const Entry& e : lost) account(d, "reapply", e.id, value_of(s.keep[i], e.id), value_of(now, e.id), 2);
         journal::Rec(journal::Area::Sync, "sync reapply")
             .in("domain=%s lost=%zu after the load (epoch %u)", d.name, lost.size(), entry::epoch())
             .out("queued %zu", queued)
