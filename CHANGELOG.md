@@ -6,6 +6,7 @@
 - Co-op: a Pokémon request only the host can finish (such as Piplup's shower) now closes for the other players too once the host hands it in, instead of staying open in their Requests app
 
 ### Added
+- Save Editor: updated PokoHex with the Photo Ops tab (view, export and reset Photo Ops and browse Frames and Filters), the Catalogue tab (Pokédex, Habitats, Crafting and Cooking unlocks), and automatic Collection obtained flags for added items; the editor refreshes its extracted game data folder automatically on first open
 - On Android, Settings > Controller > Touch Screen has a Full (Experimental) choice: with no controller, the game plays on the touch screen alone with its own buttons and the button prompts are drawn larger (Settings > Controller > Prompt Size). The app's menu button has a new Touch screen item to change the setting. Auto and Hybrid work as before
 
 ### Fixed
