@@ -7,6 +7,13 @@
 // once, before the answer is sent; from then on its own 0x1350c0 for that key parks the record instead of queueing it, and a parked
 // copy is queued only by the claim's end (not run there, lost there, given up). An ask for a key it parks for another member's
 // cause, or that runs or ran, is refused. So the authority's run and a member's grant exclude each other in this one table.
+//
+// A claim's beats start only once the member has the grant, while its lease's clock starts at the grant here. A member re-asks every
+// kResend until an answer reaches it, so a re-ask from the holder is that member alive and still waiting: it renews the claim
+// (#1191: a member's inbound lagged ~7 s, its claims were given up at 6 s while it re-asked each second, and its runs ended after).
+// The member stops re-asking at kAskMax and decides alone, so a claim still dies one ttl after its last beat or re-ask (the ttl's
+// job: a member that left, crashed or lost the record without an end never holds a key for good). An end that comes for a claim
+// given up here is a late finish: its run counts as the member's, with the mode its grant had.
 #include "core/pkp_coop_claims.h"
 
 #include <algorithm>
@@ -37,6 +44,7 @@ constexpr double kRepeatGap = 5.0;    // a mode-1 record another node ran this r
                                       // new trigger (its press, its event's end) and is never a repeat; before, one posted within 5 s
                                       // of another player's run of the record was swallowed (spent, or refused Ran)
 constexpr size_t kRanMax = 4096;      // keys that ran this session (then the oldest half is forgotten)
+constexpr size_t kGoneMax = 64;       // claims given up here and kept for a late end (then the oldest is forgotten)
 
 constexpr refuse::Reason kEndUnheld{"claims.end_unheld", journal::Area::Event, 10.0};
 
@@ -64,11 +72,23 @@ struct Ran {
     double at;
     bool mode1;
 };
+struct Grant {   // a member's live claim
+    bool mode1;          // the record's mode from its ask
+    double at;           // granted
+    uint32_t reasks;     // the holder's re-asks since (each renewed the claim)
+};
+struct Gone {   // a member's claim given up here, kept for its late end
+    int node;
+    bool mode1;
+    double granted, at;   // granted, given up
+    uint32_t reasks;
+};
 struct State {
     std::vector<Own> own;
     std::vector<Parked> parked;
     std::unordered_map<uint64_t, Ran> ran;
-    std::unordered_map<uint64_t, bool> granted_mode1;   // a member's claim: the record's mode from its ask
+    std::unordered_map<uint64_t, Grant> granted;
+    std::unordered_map<uint64_t, Gone> gone;
     std::vector<uint64_t> spend_keys;                   // a member ran it: spend the authority's copy, queued or not
     std::vector<std::pair<uint64_t, int>> ran_steps;    // a member ran it (key, node): its story talks made here (skits::member_ran)
     bool release = false;                               // the session ended: every parked copy runs here at the next tick
@@ -124,13 +144,31 @@ void send_verdict(int node, uint64_t key, Verdict v, int named) {
 }
 
 void record_gave_up(uint64_t key, int owner, const char* why) {
+    State& s = st();
+    const double now = qpc::seconds();
+    Grant g{false, now, 0};
+    const auto it = s.granted.find(key);
+    const bool known = it != s.granted.end();
+    if (known) {
+        g = it->second;
+        s.granted.erase(it);
+    }
+    if (s.gone.size() >= kGoneMax) {   // the oldest
+        auto old = s.gone.begin();
+        for (auto i = s.gone.begin(); i != s.gone.end(); ++i)
+            if (i->second.at < old->second.at) old = i;
+        s.gone.erase(old);
+    }
+    s.gone[key] = Gone{owner, g.mode1, g.at, now, g.reasks};
     Parked* p = parked_of(key);
     if (p) {
         p->todo = Todo::Insert;
         p->why = journal::fmt("node %d's claim given up (%s)", owner, why);
     }
-    NXLOG_W(kTag, "Co-op claims: record %s given up: authority runs it (node %d's claim, %s)%s", name(key).c_str(), owner, why,
-            p ? "; its copy here is queued" : "; nothing of it is queued here: its trigger was that player's");
+    NXLOG_W(kTag, "Co-op claims: record %s given up: authority runs it (node %d's claim, %s; %s, %u re-ask(s) renewed it)%s; an end "
+            "from n%d after this is a late finish", name(key).c_str(), owner, why,
+            known ? journal::fmt("%.1f s after its grant", now - g.at).c_str() : "its grant not known here", g.reasks,
+            p ? "; its copy here is queued" : "; nothing of it is queued here: its trigger was that player's", owner);
     if (link::in_session()) send_verdict(owner, key, Verdict::GivenUp, -1);
 }
 
@@ -332,7 +370,8 @@ void authority_tick(::Ctx* c, uint64_t sc) {
 void authority_session(bool joined) {
     State& s = st();
     s.ran.clear();
-    s.granted_mode1.clear();
+    s.granted.clear();
+    s.gone.clear();
     s.spend_keys.clear();
     s.ran_steps.clear();
     s.own.clear();
@@ -362,8 +401,16 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     int holder = -1, node = -1;
     double ago = 0;
     if (lease::held(kRecord, key, &holder)) {
-        if (holder == from) {   // a resend: the claim is that member's already
+        if (holder == from) {   // a resend: the claim is that member's already, and that member is alive and has no answer yet
+            lease::renew(lease::find(kRecord, key));
             send_verdict(from, key, Verdict::Granted, -1);
+            const auto g = s.granted.find(key);
+            const uint32_t reasks = g != s.granted.end() ? ++g->second.reasks : 0;
+            NXLOG_I(kTag, "Co-op claims: record %s: n%d asks again (%s, re-ask %u, %s): its grant has not reached it yet; the claim is "
+                    "renewed for %.0f s and the grant sent again", n.c_str(), from, how, reasks,
+                    g != s.granted.end() ? journal::fmt("%.1f s after its grant", qpc::seconds() - g->second.at).c_str()
+                                         : "its grant not known here",
+                    kRecordTtl);
             return;
         }
         send_verdict(from, key, Verdict::Held, holder);
@@ -403,7 +450,9 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         return;
     }
     lease::take(kRecord, key, from);
-    s.granted_mode1[key] = one;
+    s.granted[key] = Grant{one, qpc::seconds(), 0};
+    if (s.gone.erase(key))
+        NXLOG_I(kTag, "Co-op claims: record %s: n%d's earlier claim on it, given up here, is forgotten (a new grant)", n.c_str(), from);
     if (p) {   // a cause hold for this member: its copy here now waits for the claim's end
         p->until = 0;
         p->todo = Todo::Wait;
@@ -421,19 +470,41 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     State& s = st();
     int holder = -1;
     const lease::Id id = lease::find(kRecord, key);
+    const double now = qpc::seconds();
     if (!id || !lease::held(kRecord, key, &holder) || holder != from) {
         refuse::say(kEndUnheld, from, "record %s: an end (%u) for a claim it does not hold (held by node %d)%s", name(key).c_str(),
                     static_cast<unsigned>(how), id ? holder : -1, how == End::Ran ? ": its run still counts here" : "");
+        const auto g = s.gone.find(key);
+        const bool late = g != s.gone.end() && g->second.node == from;
+        bool one = false;
+        if (late) {
+            const Gone gone = g->second;
+            s.gone.erase(g);
+            one = gone.mode1;
+            const Parked* p = parked_of(key);
+            NXLOG_W(kTag, "Co-op claims: record %s: late finish on n%d (end %u, %.1f s after its claim was given up here, %.1f s after its "
+                    "grant, %u re-ask(s) renewed it)%s", name(key).c_str(), from, static_cast<unsigned>(how), now - gone.at,
+                    now - gone.granted, gone.reasks,
+                    how != End::Ran ? ": it did not run there"
+                    : p          ? ": its run counts as that player's; the copy held here is spent, not run"
+                    : own_of(key) ? ": its run counts as that player's; the copy here already runs since the give-up (a double run)"
+                                  : ": its run counts as that player's (its story orders come as that player's intents, its talks are "
+                                    "made here)");
+        }
         if (how != End::Ran) return;
-        ran_there(key, from, false);
+        ran_there(key, from, one);
         return;
     }
-    const auto m = s.granted_mode1.find(key);
-    const bool one = m != s.granted_mode1.end() && m->second;
-    if (m != s.granted_mode1.end()) s.granted_mode1.erase(m);
+    const auto m = s.granted.find(key);
+    const bool one = m != s.granted.end() && m->second.mode1;
+    const std::string held_for =
+        m != s.granted.end() ? journal::fmt("%.1f s after its grant, %u re-ask(s)", now - m->second.at, m->second.reasks)
+                             : std::string("its grant not known here");
+    if (m != s.granted.end()) s.granted.erase(m);
     Parked* p = parked_of(key);
     if (how == End::Ran) {
         lease::end(id, "ran there");
+        NXLOG_I(kTag, "Co-op claims: record %s: n%d's run ended (%s)", name(key).c_str(), from, held_for.c_str());
         ran_there(key, from, one);
         return;
     }
@@ -445,7 +516,7 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         p->todo = Todo::Insert;
         p->why = journal::fmt("node %d: %s", from, what);
     }
-    NXLOG_I(kTag, "Co-op claims: record %s on node %d: %s%s", name(key).c_str(), from, what,
+    NXLOG_I(kTag, "Co-op claims: record %s on node %d: %s (%s)%s", name(key).c_str(), from, what, held_for.c_str(),
             p ? "; its copy here runs" : "; nothing of it is queued here");
 }
 

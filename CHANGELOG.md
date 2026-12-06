@@ -14,7 +14,9 @@
 - On Android, Settings > Controller > Touch Screen has a Full (Experimental) choice: with no controller, the game plays on the touch screen alone with its own buttons and the button prompts are drawn larger (Settings > Controller > Prompt Size). The app's menu button has a new Touch screen item to change the setting. Auto and Hybrid work as before
 
 ### Fixed
+- Co-op: a story step a visitor starts is no longer taken back by the host when the host's answer reaches the visitor late, so the walk or follow it starts (such as Gardevoir's "follow me") happens
 - Co-op: a story step a visitor played now counts as played on the host too, so the story goes on after it. The screen no longer stays black after the Mewtwo scene, and its music and Tinkmaster's line follow. Saves already stuck there repair themselves when the host next loads the area
+- Co-op: a Pokémon request only the host can finish (such as Piplup's shower) now closes for the other players too once the host hands it in, instead of staying open in their Requests app
 
 ## 0.23.1 (build A: Amarok Hotfix a1)
 
