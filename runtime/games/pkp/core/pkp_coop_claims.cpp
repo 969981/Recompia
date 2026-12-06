@@ -38,6 +38,7 @@ constexpr uint64_t kProgState = 0xc, kProgPc = 0xd, kProgFlags = 0xe;
 constexpr uint32_t kProgPcMax = 0x7f;         // progress +0xd is a byte that 0x132a40 reads signed (0x131200 writes it as pc + 1)
 constexpr uint64_t kSlotSize = 0x18, kSlotPc = 0x8;   // run slot {+0 record, +8 u32 pc, +0xc count, +0x10 command}
 constexpr uint16_t kQueuedBit = 0x2, kDoneBit = 0x1;
+constexpr uint8_t kProgRanBit = layout::kContentsProgRanBit;   // "record N ran" (0x1266a0); a member's run never sets it here
 constexpr double kResend = 1.0;        // a member: an unanswered ask again after this long
 constexpr double kAskMax = 10.0;       // a member: an ask unanswered this long (counted while Member) is decided here
 constexpr double kJoiningMax = 60.0;   // a member: Joining this long with no channel: the records run here
@@ -661,6 +662,17 @@ void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot) {
         if (prog_ok) guest::wr<uint8_t>(prog + kProgFlags, guest::rd<uint8_t>(prog + kProgFlags) | 1);
     }
     if (prog_ok) {
+        // A record spent here ran on another process (or is given up for one): the game here never queued it, so its "ran" bit is
+        // set as its queue would set it, or a later record's 0x1266a0 test of it stays false (content 694 record 29 on record 31).
+        const uint8_t flags = guest::rd<uint8_t>(prog + kProgFlags);
+        if (!(flags & kProgRanBit)) {
+            guest::wr<uint8_t>(prog + kProgFlags, static_cast<uint8_t>(flags | kProgRanBit));
+            uint64_t key = 0;
+            const std::string n = key_of(sc, rec, &key) ? name(key) : journal::fmt("record 0x%llx", static_cast<unsigned long long>(rec));
+            NXLOG_I(kTag, "Co-op claims: record %s spent: its progress +0xe ran bit set (flags 0x%02x -> 0x%02x, progress state %u, "
+                    "runs %u, mode %u)", n.c_str(), flags, flags | kProgRanBit, guest::rd<uint8_t>(prog + kProgState), runs(rec),
+                    one ? 1u : 0u);
+        }
         guest::wr<uint8_t>(prog + kProgState, one ? 0 : 2);
         if (one) guest::wr<uint8_t>(prog + kProgPc, 0);
     }

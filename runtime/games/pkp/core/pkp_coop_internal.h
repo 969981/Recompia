@@ -413,7 +413,7 @@ uint64_t request_component(::Ctx* c, uint64_t slot);
 uint8_t request_state(uint32_t id);
 uint64_t request_row(::Ctx* c, uint32_t id);
 bool story_request(uint32_t id);   // also a story step: one completion closes it for the group
-bool own_request(uint32_t id);     // bound to one player: never shared
+bool own_request(uint32_t id);     // bound to one player: never taken on or reported; only the authority's close is shared
 // The authority: node origin handed request id in; it is closed here at the next safe moment, and the close is shared.
 void close(uint32_t id, uint8_t origin);
 // The authority: the world part of node origin's finished request id waits for its creature; outcomes::world_part runs it at this
@@ -1168,8 +1168,20 @@ namespace party {
 // player's followers and every player's invited ones): a town creature whose data id is `data`, or any follower when `data` is
 // no data id (the game's condition 0x87a); a town creature with `ability` in one of its two ability slots (condition 0x87c).
 // *own: it is one of this process's own player's followers (written only when true is returned).
-bool follows(::Ctx* c, uint32_t data, bool* own);
-bool follower_ability(::Ctx* c, uint32_t ability, bool* own);
+// *hit (when given; written only when true is returned): the follower that answered, for the log.
+struct FollowerHit {
+    static constexpr uint8_t kEscort = 0xff;   // list: no party list, the escort record answered (slot its leader's session slot)
+    uint16_t actor = 0;      // its actor id (0 for the escort record)
+    uint16_t data = 0;       // its data id (0: not a town creature, or not known)
+    uint8_t list = kEscort;  // the party list that holds it: a slot's invited list 0..3, or layout::kPartyOwnList
+    uint8_t slot = 0xff;     // the escort record: its leader's session slot
+    bool resident = false;   // a town creature (0x286de4)
+};
+bool follows(::Ctx* c, uint32_t data, bool* own, FollowerHit* hit = nullptr);
+bool follower_ability(::Ctx* c, uint32_t ability, bool* own, FollowerHit* hit = nullptr);
+// Every follower this process knows (its own player's list, then each slot's invited list; a creature in two lists is there twice),
+// at most `most`; the count. For the log.
+size_t followers_seen(::Ctx* c, FollowerHit* out, size_t most);
 // The creature whose component is `comp` (a resident's part + 0x2ca0) is the group's own, on a member: this process is a member in
 // the session, outside Cloud Island, and the creature's record has parents. False on the authority and outside a session, where
 // the game's own test already is the answer.

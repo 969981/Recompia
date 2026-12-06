@@ -12,7 +12,8 @@
 //   - a member parks every other record and asks the authority for it (RecordClaim: the key, how it was queued, its mode). Granted,
 //     it inserts the record itself (the hook lets that one call through) and the record runs here; refused (another process holds
 //     or ran it, or the authority gave the claim up), it is spent as 0x131200's end spends a record (rec u16 +0x22 + 1; mode 1 and
-//     no u64 +0x30: done bit +0x2c bit 0 and progress +0xe bit 0; progress +0xc 0 / +0xd 0 for mode 1, +0xc 2 for mode 0), unlinked
+//     no u64 +0x30: done bit +0x2c bit 0 and progress +0xe bit 0; progress +0xc 0 / +0xd 0 for mode 1, +0xc 2 for mode 0; progress
+//     +0xe bit 1, the "ran" bit 0x1266a0 reads, as the game's queue 0x133020 / 0x132a40 sets it), unlinked
 //     from its trigger list (0x132f00(0x134e2c(SC, rec), rec, 0), which keeps a mode-1 record) and its slot cleared. It ends the
 //     claim with RecordEnd once its run is over (ran: +0x22 went up; not run: the queue refused it or the slot was emptied, a
 //     scheduler reset 0x134580 or an area load).
