@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <vector>
 
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_internal.h"
+#include "nxrt/log.h"
 #include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp::coop::lease {
@@ -24,6 +26,7 @@ struct Mark {
     uint8_t kind;
     uint64_t key;
     uint32_t word;   // beat_mine's latest
+    uint32_t gen;    // the claim generation the owner holds (0: unknown)
 };
 
 struct State {
@@ -43,6 +46,8 @@ void send(const std::vector<Mark>& marks, bool window) {
         wire::Writer w(link::self());
         w.u8(window ? kInWindow : 0).u8(static_cast<uint8_t>(n));
         for (size_t i = 0; i < n; ++i) w.u8(marks[at + i].kind).u64(marks[at + i].key).u32(marks[at + i].word);
+        w.u32(epoch::world());
+        for (size_t i = 0; i < n; ++i) w.u32(marks[at + i].gen);
         link::to_authority(wire::Type::ClaimBeat, w.take());
         at += n;
     } while (at < marks.size());
@@ -50,17 +55,17 @@ void send(const std::vector<Mark>& marks, bool window) {
 
 }  // namespace
 
-void beat_mine(const Kind& k, uint64_t key, uint32_t word) {
+void beat_mine(const Kind& k, uint64_t key, uint32_t word, uint32_t gen) {
     if (!link::in_session()) return;
     const uint8_t kind = static_cast<uint8_t>(k.id);
     if (link::is_authority()) {
-        detail::beaten(link::self(), kind, key, word);
+        detail::beaten(link::self(), kind, key, word, gen);
         return;
     }
     State& s = st();
     const auto it = std::find_if(s.marks.begin(), s.marks.end(), [&](const Mark& m) { return m.kind == kind && m.key == key; });
-    if (it == s.marks.end()) s.marks.push_back(Mark{kind, key, word});
-    else it->word = word;
+    if (it == s.marks.end()) s.marks.push_back(Mark{kind, key, word, gen});
+    else it->word = word, it->gen = gen;
 }
 
 void on_beat_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
@@ -68,13 +73,22 @@ void on_beat_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
     const uint8_t n = r.u8();
     if (!r.ok() || !link::is_authority()) return;
     detail::in_window(origin, (flags & kInWindow) != 0);
+    std::vector<Mark> marks;
     for (uint8_t i = 0; i < n; ++i) {
         const uint8_t kind = r.u8();
         const uint64_t key = r.u64();
         const uint32_t word = r.u32();
         if (!r.ok()) return;
-        detail::beaten(origin, kind, key, word);
+        marks.push_back(Mark{kind, key, word, 0});
     }
+    const uint32_t world = r.u32();
+    for (Mark& m : marks) m.gen = r.u32();
+    if (!r.ok()) {
+        NXLOG_W("pkp", "Co-op lease: a ClaimBeat from node %u with %u mark(s) is short (no epoch or generations): not counted", origin, n);
+        return;
+    }
+    if (!epoch::accept(origin, world, "a ClaimBeat (its marks are not counted)", n ? marks[0].key : 0)) return;
+    for (const Mark& m : marks) detail::beaten(origin, m.kind, m.key, m.word, m.gen);
 }
 
 namespace detail {

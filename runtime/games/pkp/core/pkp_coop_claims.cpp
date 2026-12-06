@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/pkp_contents_lists.h"
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_mut.h"
 #include "core/pkp_coop_posters.h"
@@ -58,6 +59,7 @@ struct Ask {
     uint16_t runs = 0;                       // Running: the record's finished runs before its insert
     bool answered = false;
     bool claimed = false;                    // the authority granted it (its lease lives there): beaten until the ask ends
+    uint32_t gen = 0;                        // the generation of that claim (RecordVerdict): echoed in its beats and its end
     Verdict verdict = Verdict::Held;
     int node = -1;                           // the verdict's node (the holder, the one that ran it)
     const char* why = "";                    // Spend: why
@@ -137,14 +139,25 @@ void send_claim(Ask& a, double now) {
                                                     .u8(static_cast<uint8_t>(a.src))
                                                     .u8(a.mode1 ? 1 : 0)
                                                     .u8(stage_here())
+                                                    .u32(epoch::world())
                                                     .take());
 }
 
-void send_end(uint64_t key, End how, uint32_t pc = 0) {
+constexpr uint32_t kGenOfAsk = 0xffffffffu;   // send_end: the generation is the ask's own
+
+// gen: the grant's generation, taken from the ask of that key unless the caller has it (a late grant has no ask).
+void send_end(uint64_t key, End how, uint32_t pc = 0, uint32_t gen = kGenOfAsk) {
+    if (gen == kGenOfAsk) {
+        gen = 0;
+        for (const Ask& a : st().asks)
+            if (a.key == key) gen = a.gen;
+    }
     link::to_authority(wire::Type::RecordEnd, wire::Writer(static_cast<uint8_t>(link::self()))
                                                   .u64(key)
                                                   .u8(static_cast<uint8_t>(how))
                                                   .u8(static_cast<uint8_t>(std::min<uint32_t>(pc, 0xff)))
+                                                  .u32(epoch::world())
+                                                  .u32(gen)
                                                   .take());
 }
 
@@ -510,7 +523,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
         // A held claim is beaten while it waits too (a grant that came inside a trip window waits there for the whole window). The
         // word is the run's pc + 1 while it runs here (0 while it waits): where the authority takes the run over if this player leaves.
         if (a.claimed && a.step != Step::Spend)
-            lease::beat_mine(detail::record_kind(), a.key, a.step == Step::Running ? a.pc + 1 : 0);
+            lease::beat_mine(detail::record_kind(), a.key, a.step == Step::Running ? a.pc + 1 : 0, a.gen);
         if (trip) {
             if (a.step == Step::Running) a.tripped = true;
             ++i;
@@ -801,19 +814,24 @@ void on_verdict_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint64_t key = r.u64();
     const auto v = static_cast<Verdict>(r.u8());
     const uint8_t node = r.u8();
+    const uint32_t gen = r.u32();
     if (!r.ok() || static_cast<uint8_t>(v) < 1 || static_cast<uint8_t>(v) > 4) return;
     State& s = st();
     for (Ask& a : s.asks) {
         if (a.key != key) continue;
         const double now = qpc::seconds();
+        if (v == Verdict::Granted && a.gen != gen) {
+            if (a.gen) NXLOG_W(kTag, "Co-op claims: record %s: the grant's generation is %u now (was %u)", detail::name(key).c_str(), gen, a.gen);
+            a.gen = gen;
+        }
         if (a.step == Step::Waiting && !a.answered) {
             a.answered = true;
             a.verdict = v;
             a.claimed = v == Verdict::Granted;
             a.node = node == wire::kNobody ? -1 : node;
             // The authority's claim clock runs from its grant; an answer that is slow here is what a "given up" there follows.
-            NXLOG_I(kTag, "Co-op claims: record %s: the authority's answer: %s (n%d), %.1f s after its queue here, %.1f s after the last "
-                    "ask", detail::name(key).c_str(), verdict_name(v), a.node, now - a.made, now - a.sent);
+            NXLOG_I(kTag, "Co-op claims: record %s: the authority's answer: %s (n%d, claim gen %u), %.1f s after its queue here, %.1f s "
+                    "after the last ask", detail::name(key).c_str(), verdict_name(v), a.node, gen, now - a.made, now - a.sent);
             return;
         }
         if (a.step == Step::Running && v == Verdict::GivenUp)
@@ -827,8 +845,8 @@ void on_verdict_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         return;
     }
     if (v == Verdict::Granted) {   // a late grant for a record decided here already: never run, the claim ends
-        send_end(key, End::NotTaken);
-        NXLOG_I(kTag, "Co-op claims: record %s granted after it was decided here: not taken", detail::name(key).c_str());
+        send_end(key, End::NotTaken, 0, gen);
+        NXLOG_I(kTag, "Co-op claims: record %s granted (gen %u) after it was decided here: not taken", detail::name(key).c_str(), gen);
     }
 }
 

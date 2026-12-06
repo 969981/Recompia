@@ -186,7 +186,8 @@
 //   ---- the claims (pkp_coop_lease.h) ----
 //   ClaimBeat   +2 u8 flags (bit 0: the sender is in its own trip window), +3 u8 count n, then n times: u8 kind (lease::KindId),
 //               u64 key, u32 word (the kind's own: a record claim's run pc + 1, 0 while it waits)   (a member to the authority
-//               every 2 s: the claims it still holds; not held by the trip window)
+//               every 2 s: the claims it still holds; not held by the trip window), then u32 the sender's world epoch (pkp_coop_epoch.h),
+//               then n times u32 the claim generation the sender holds for mark i (0: not known; pkp_coop_lease.h gen_ok)
 //   ---- the group's vote on an area change (pkp_coop_vote.cpp); none of them is held by the trip window ----
 //   VoteAsk     +2 u8 source (vote::Source 1 a held script poll, 2 a move by index, 3 an area gate), +3 u8 the stage, +4 u8 the
 //               member's stage   (a member's press to the authority; answered by a VoteOpen, or a VoteResult with id 0)
@@ -201,13 +202,15 @@
 //   ---- the record claims (pkp_coop_claims.cpp); none of them is held by the trip window ----
 //   RecordClaim +2 u64 the record's key (content << 48 | its sorted index << 32 | its id), +10 u8 how it was queued (claims::Source
 //               1 a notice, 2 a poller, 3 a resume), +11 u8 1 for a mode-1 record (0 mode 0), +12 u8 the asker's stage   (a member, for
-//               a record it parked; again every 1 s until a RecordVerdict)
+//               a record it parked; again every 1 s until a RecordVerdict), +13 u32 the sender's world epoch (another: no verdict)
 //   RecordVerdict +2 u64 key, +10 u8 verdict (claims::Verdict 1 granted, 2 held by another node, 3 ran on another node, 4 the
-//               authority gave the claim up), +11 u8 the node it names (0xff none)   (the authority to the asker)
+//               authority gave the claim up), +11 u8 the node it names (0xff none), +12 u32 the claim's generation (a grant; else 0)
+//               (the authority to the asker)
 //   RecordEnd   +2 u64 key, +10 u8 how (claims::End 1 it ran there, 2 not run, 3 lost from its slot, 4 not taken: the grant came
 //               late), +11 u8 the run's last pc (its slot's pc at its last look there; 0 when it never ran)   (a member, once for
 //               each grant it had)
-//               late)   (a member, once for each grant it had)
+//               late)   (a member, once for each grant it had), +12 u32 the sender's world epoch, +16 u32 the claim generation its grant
+//               carried (0: none)
 //   ---- what each node's build can do (pkp_coop_caps.cpp) ----
 //   Caps        +2 u32 the sender's bits (caps::kWorldAction ...)   (shared: every node learns every node's). The one optional type:
 //               it raised neither kVersion nor the rules, so an older build stays in the session (its channel drops the type with a
