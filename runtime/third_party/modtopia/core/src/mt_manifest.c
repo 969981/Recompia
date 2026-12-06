@@ -64,6 +64,7 @@ static int parse_setting(const MtToml *t, MtSetting *s, char *err, size_t errn) 
     i->label = mt_strdup(mt_toml_str(t, "label", key));
     i->description = mt_strdup(mt_toml_str(t, "description", ""));
     i->restart = mt_toml_bool(t, "restart", 0);
+    i->hidden = mt_toml_bool(t, "hidden", 0);
     MtToml *def = mt_toml_get(t, "default");
     if (!strcmp(type, "bool")) {
         i->type = MT_SET_BOOL;
@@ -94,8 +95,12 @@ static int parse_setting(const MtToml *t, MtSetting *s, char *err, size_t errn) 
         i->type = !strcmp(type, "text") ? MT_SET_TEXT : MT_SET_KEY;
         if (def && def->type != MT_T_STRING) return bad(err, errn, "the setting '%s': default must be a string", key);
         s->def_text = mt_strdup(def ? def->s : "");
+    } else if (!strcmp(type, "action")) {   /* a button: no value, no default */
+        i->type = MT_SET_ACTION;
+        i->restart = 0;
+        if (def) return bad(err, errn, "the setting '%s': an action has no default", key);
     } else {
-        return bad(err, errn, "the setting '%s' has an unknown type '%s' (bool, number, choice, text, key)", key, type);
+        return bad(err, errn, "the setting '%s' has an unknown type '%s' (bool, number, choice, text, key, action)", key, type);
     }
     return 0;
 }
@@ -230,6 +235,9 @@ int mt_manifest_parse(const char *text, MtManifest *m, char *err, size_t errn) {
         mt_strs_free(&raw_tags);
         goto out;
     }
+    MtToml *en = mt_toml_get(t, "enabled");
+    if (en && en->type != MT_T_BOOL) { bad(err, errn, "'enabled' must be true or false"); goto out; }
+    m->default_off = en && !en->b;
 
     MtToml *deps = mt_toml_get(t, "dependencies");
     if (deps) {
