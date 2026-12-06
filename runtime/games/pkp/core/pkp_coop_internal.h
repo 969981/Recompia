@@ -172,6 +172,8 @@ uint8_t self();
 bool is_authority();
 // This process's side holds the group's world: in a session the authority, outside one the launch's host.
 bool acting_authority();
+// How many messages from the authority were delivered to this process's routes so far (flight recorder: what the sync applied).
+uint32_t from_authority_count();
 int authority();
 // A rule change of this process's player (a shared route): to the authority, which applies it and passes it on to every other member.
 bool share(wire::Type type, std::vector<uint8_t>&& payload);

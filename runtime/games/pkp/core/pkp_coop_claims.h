@@ -86,6 +86,8 @@ void reset();
 // A member: the last tick at which a record of its claims was running here (inserted, still queued, or found finished at that
 // tick); 0: none. What changed in this save since a look at or before it may be that record's (pkp_coop_skits.cpp).
 double last_run();
+// A member: the key of a record of its claims that runs here now (granted or decided here); 0: none. For the flight recorder's attribution.
+uint64_t running_key();
 // A member: rec is a record of this member's own claims that runs here now (inserted on the authority's grant, or run here when the
 // authority did not answer): the authority's copy of it does not run, so what it orders the world's creatures to do must be made
 // there (pkp_coop_orders.cpp). *key its key, *granted whether the authority granted it (false: decided here with no answer).

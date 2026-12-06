@@ -868,6 +868,13 @@ void reset() {
 
 double last_run() { return st().ran_at; }
 
+uint64_t running_key() {
+    if (link::is_authority()) return 0;
+    for (const Ask& a : st().asks)
+        if (a.step == Step::Running) return a.key;
+    return 0;
+}
+
 bool member_running(uint64_t rec, uint64_t* key, bool* granted) {
     if (!rec || link::is_authority()) return false;
     for (const Ask& a : st().asks) {

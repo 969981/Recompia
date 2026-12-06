@@ -25,6 +25,7 @@
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_minigame.h"
+#include "core/pkp_coop_oob.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_coop_refuse.h"
@@ -295,6 +296,9 @@ constexpr Part kParts[] = {
     // log lines only: the hook census's 5-minute count line; a session's end writes its end lines
     {.name = "hookcensus", .clears = Clears::Hook, .session = &session_of<&hooks_census::on_session_change>,
      .tick = &tick_of<&hooks_census::tick>, .trip = Trip::Runs},
+    // flight recorder: a member's writes into the authority's stores outside the sync path (reads the save: waits the trip window out)
+    {.name = "oob", .clears = Clears::Hook, .session = &session_of<&oob::on_session_change>, .tick = &tick_of<&oob::tick>,
+     .trip = Trip::Waits},
     // The parts with hooks only (no tick).
     {.name = "talkrec", .clears = Clears::Nothing, .trip = Trip::Runs},   // a member's set is an intent at once
     {.name = "held", .clears = Clears::Hook, .session = &session_of<&held::on_session_change>, .trip = Trip::Runs},

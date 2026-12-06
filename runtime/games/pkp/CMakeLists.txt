@@ -148,6 +148,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_quality.cpp"
         "${_pkp}/core/pkp_coop_cutoff.cpp"
         "${_pkp}/core/pkp_coop_hooks_census.cpp"
+        "${_pkp}/core/pkp_coop_oob.cpp"
         "${_pkp}/core/pkp_journal.cpp"
         "${_pkp}/core/pkp_journal_feature.cpp"
         "${_pkp}/core/pkp_journal_actor.cpp"

@@ -172,6 +172,7 @@ struct Held {
 };
 
 struct State {
+    uint32_t from_authority = 0;   // messages from the authority delivered (from_authority_count)
     bool open = false;
     uint32_t bad_version = 0;   // bit per type: a message of another version was logged
     uint32_t bad_sender = 0;    // bit per type: a message whose sender may not send it was logged
@@ -248,6 +249,7 @@ void deliver(const Route& route, const ch::Message& m) {
         return;
     }
     wirelog::received(m.type, m.from, origin, m.data, m.size, "applying here");
+    if (m.from == ch::authority()) ++s.from_authority;
     route.apply(s.ctx, m.from, origin, r);
 }
 
@@ -370,6 +372,8 @@ bool visiting() {
 }
 
 // The launch role answers only while this process is Solo: the launch host's own world is the group's until its channel is up.
+uint32_t from_authority_count() { return st().from_authority; }
+
 bool acting_authority() {
     const Standing s = standing();
     bool authority = false;
