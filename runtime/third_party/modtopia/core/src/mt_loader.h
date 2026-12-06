@@ -30,6 +30,7 @@ struct MtMod {
     int npatches;
     char *data_dir;      /* config/<id>/, made when the mod first asks */
     char *net_text;      /* its hosts joined, for MtModInfo.network */
+    char *tags_text;     /* its tags joined, for MtModInfo.tags */
     MtPad hold[MT_PLAYERS];
     uint8_t holding[MT_PLAYERS];
     float cmat[12];

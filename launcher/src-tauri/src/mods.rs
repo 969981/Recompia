@@ -198,8 +198,12 @@ pub struct ModView {
     pub description: String,
     /// its file or folder in mods/
     pub source: String,
-    /// changes gameplay (everyone in a Link Play session needs it) rather than looks only
+    /// changes gameplay (everyone in a Link Play session needs it) rather than host-only or client-only
     pub gameplay: bool,
+    /// Link Play requirement: "all", "host", or "client"
+    pub scope: &'static str,
+    /// category tags from mod.toml (e.g. ["time", "weather"])
+    pub tags: Vec<String>,
     pub global_enabled: bool,
     pub enabled_override: Option<bool>,
     /// a LayeredFS folder or zip without a mod.toml: the core guessed `gameplay` from its files
@@ -234,8 +238,10 @@ pub struct ModsView {
     pub dir: String,
     /// installed mods: those that load, in load order, then the rest
     pub mods: Vec<ModView>,
-    /// "id@version" of every gameplay mod that is on (what the other Link Play players need too)
+    /// "id@version" of every mod with scope = "all" that is on (what the other Link Play players need too)
     pub gameplay: Vec<String>,
+    /// "id@version" of every mod with scope = "host" that is on (only the host needs these in Link Play)
+    pub host_only: Vec<String>,
     /// hook points the mods that are on need
     pub points: i32,
     /// what the launcher locks now (mods_lock.rs `mark`; None until marked), so a page can offer Lock for a mod that is not installed
@@ -249,35 +255,55 @@ fn view_of(core: &Core, game_dir: &Path) -> ModsView {
         .mods()
         .into_iter()
         .enumerate()
-        .map(|(i, m)| ModView {
-            gameplay: m.flags & ffi::FLAG_GAMEPLAY != 0,
-            global_enabled: m.global_enabled,
-            enabled_override: m.enabled_override,
-            guessed: m.flags & ffi::FLAG_LAYEREDFS != 0 && m.flags & ffi::FLAG_KIND_GUESSED != 0,
-            code: m.flags & ffi::FLAG_CODE != 0,
-            needs_yes: needs_yes(&m),
-            network: if m.flags & ffi::FLAG_NETWORK != 0 { m.network.clone() } else { String::new() },
-            state: match m.state {
-                ffi::STATE_OK => "ok",
-                ffi::STATE_ERROR => "error",
-                _ => "off",
-            },
-            settings: core.settings(i as i32).into_iter().map(setting_view).collect(),
-            id: m.id,
-            name: m.name,
-            version: m.version,
-            authors: m.authors,
-            license: m.license,
-            description: m.description,
-            source: m.source,
-            enabled: m.enabled,
-            message: m.message,
-            hook_points: m.hook_points,
-            locked: false,
-            lockable: false,
+        .map(|(i, m)| {
+            let scope = match m.scope {
+                ffi::SCOPE_ALL => "all",
+                ffi::SCOPE_HOST => "host",
+                _ => "client",
+            };
+            let needs_yes = needs_yes(&m);
+            ModView {
+                gameplay: m.scope == ffi::SCOPE_ALL,
+                scope,
+                tags: m.tags,
+                global_enabled: m.global_enabled,
+                enabled_override: m.enabled_override,
+                guessed: m.flags & ffi::FLAG_LAYEREDFS != 0 && m.flags & ffi::FLAG_KIND_GUESSED != 0,
+                code: m.flags & ffi::FLAG_CODE != 0,
+                needs_yes,
+                network: if m.flags & ffi::FLAG_NETWORK != 0 { m.network.clone() } else { String::new() },
+                state: match m.state {
+                    ffi::STATE_OK => "ok",
+                    ffi::STATE_ERROR => "error",
+                    _ => "off",
+                },
+                settings: core.settings(i as i32).into_iter().map(setting_view).collect(),
+                id: m.id,
+                name: m.name,
+                version: m.version,
+                authors: m.authors,
+                license: m.license,
+                description: m.description,
+                source: m.source,
+                enabled: m.enabled,
+                message: m.message,
+                hook_points: m.hook_points,
+                locked: false,
+                lockable: false,
+            }
         })
         .collect();
-    ModsView { profile: None, coop: None, dir: crate::dump::fwd(&mods_dir(game_dir)), mods, gameplay: core.gameplay_mods(), points: core.plan_count(), locks: None, achievements_mod: crate::achievements::MOD_ID }
+    ModsView {
+        profile: None,
+        coop: None,
+        dir: crate::dump::fwd(&mods_dir(game_dir)),
+        mods,
+        gameplay: core.gameplay_mods(),
+        host_only: core.host_mods(),
+        points: core.plan_count(),
+        locks: None,
+        achievements_mod: crate::achievements::MOD_ID,
+    }
 }
 
 /// The installed mods, after writing their plan (a mod dropped in by hand changes it as much as a click does).
