@@ -36,6 +36,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_bags_store.cpp"
         "${_pkp}/core/pkp_coop_bags_credit.cpp"
         "${_pkp}/core/pkp_coop_catchup.cpp"
+        "${_pkp}/core/pkp_coop_census.cpp"
         "${_pkp}/core/pkp_coop_curtain.cpp"
         "${_pkp}/core/pkp_coop_events.cpp"
         "${_pkp}/core/pkp_coop_join.cpp"

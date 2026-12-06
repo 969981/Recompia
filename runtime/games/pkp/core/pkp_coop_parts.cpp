@@ -16,6 +16,7 @@
 
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_census.h"
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
@@ -269,6 +270,9 @@ constexpr Part kParts[] = {
     {.name = "carry", .clears = Clears::Unread, .tick = &tick_of<&carry::tick>, .trip = Trip::Runs},
     // log lines only: its tick drops its state out of a session and reads only outside a load (in_game, an area stage)
     {.name = "offer", .clears = Clears::Tick, .tick = &tick_of<&offer::tick>, .trip = Trip::Waits},
+    // log lines only: the history census (its watches read the save: they wait the trip window out)
+    {.name = "census", .clears = Clears::Hook, .session = &session_of<&census::on_session_change>,
+     .tick = &tick_of<&census::tick>, .trip = Trip::Waits},
     {.name = "savecopy", .clears = Clears::Member, .member = [](const Member& e) { savecopy::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&savecopy::tick>, .trip = Trip::Runs},
     {.name = "stage", .clears = Clears::Member, .member = [](const Member& e) { stage::on_member(e.node, e.joined, e.self); },

@@ -122,8 +122,10 @@ struct CoopLaunch {
 // 46: a member's record claim ends on its end report or its leave, not on a 6 s silence; the authority ends its copy through the
 // game's own resume at the record's end and takes a left member's run over at its beaten pc (wire version 35); a build without it
 // would give claims up after 6 s and run the authority's copy from its start. 45: photo album.
+// 47: the group record's field 11, the stage states (m_storyStageState, wire version 36); a build without it cannot read a
+// GroupState that carries it and would take none of the record. 46: record claim ends.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 46";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 47";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

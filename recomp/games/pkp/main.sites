@@ -1040,6 +1040,14 @@ entryhook 0x71003f4344
 entryhook 0x71002c2480
 entryhook 0x710054bacc
 entryhook 0x710054d7e4
+#   Seamless co-op, the history census lines (pkp_coop_census.cpp): entries logged, nothing changed. Building vt+0x4b8 0x71008739f8
+#   (state 0xa) and 0x710085ec8c (state 0xc), the authority's state apply vt+0x428 0x7100862ee0, m_cropHistory's writer
+#   0x71001f21b8 and the honey gift claim 0x71009a8fc8
+entryhook 0x71008739f8
+entryhook 0x710085ec8c
+entryhook 0x7100862ee0
+entryhook 0x71001f21b8
+entryhook 0x71009a8fc8
 #   Seamless co-op, the give log (pkp_coop_gives.cpp): the entry of the funnel of an item entering a player's bag 0x71002e49c0
 #   (player, stack, ...) and of its three wrappers 0x71002e4970 (quiet), 0x71002e4ea4 (message and notice), 0x71002e4ed8 (notice); log only
 entryhook 0x71002e49c0
