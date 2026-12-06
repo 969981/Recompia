@@ -14,6 +14,7 @@
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
+#include "core/pkp_coop_effects.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
@@ -157,6 +158,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::RecordClaim, Path::ToAuthority, false, &claims::on_claim_message},
     {wire::Type::RecordVerdict, Path::FromAuthority, false, &claims::on_verdict_message},
     {wire::Type::RecordEnd, Path::ToAuthority, false, &claims::on_end_message},
+    // a member's claimed run's effects: held, the authority writes its save (the story step, the record's progress) outside its window
+    {wire::Type::RecordEffects, Path::ToAuthority, true, &effects::on_message},
     // what each node's build can do: not held, it touches no save memory and a joiner needs it before its first world action
     {wire::Type::Caps, Path::Shared, false, &caps::on_message},
 };

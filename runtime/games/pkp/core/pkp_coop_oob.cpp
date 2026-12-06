@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/pkp_coop_claims.h"
+#include "core/pkp_coop_effects.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_coop_stores.h"
@@ -96,6 +97,7 @@ void record(State& s, stores::Store store, uint64_t key, uint32_t old, uint32_t 
         std::memcpy(p + 23, &index, 2);
     }
     coop_flight::obs().custom(running ? kRecordWrite : kLocalWrite, p, running ? 25 : 21);
+    if (running) effects::capture(store, key, old, now, running, claims::running_gen());
     Limiter& l = s.limit[kind];
     if (!l.allow(t)) return;
     const int skipped = l.take();
@@ -139,17 +141,8 @@ void summary(State& s, double t) {
     std::memset(s.counts, 0, sizeof s.counts);
 }
 
-}  // namespace
-
-void tick(::Ctx* c, bool in_game) {
-    State& s = st();
-    const bool active = in_game && link::standing() == link::Standing::Member && !entry::in_trip() && entry::synced();
-    if (!active || entry::epoch() != s.epoch) {
-        s.baseline = true;
-        s.epoch = entry::epoch();
-        if (!active) return;
-    }
-    if (++s.frame % kEvery) return;
+// One read and diff of the three stores (tick every kEvery frames, sync_now on demand).
+void scan(State& s, ::Ctx* c) {
     const double t = qpc::seconds();
     if (s.summary_at == 0) s.summary_at = t;
     bool ok = true;
@@ -171,6 +164,34 @@ void tick(::Ctx* c, bool in_game) {
     s.applied_seen = applied_now;
     for (size_t i = 0; i < kStores; ++i) s.last[i].swap(s.now[i]);
     if (t - s.summary_at >= kSummarySeconds) summary(s, t);
+}
+
+// A member that can diff now: in the session, synced, outside the trip window; the baseline restarts at an area entry.
+bool active_now(State& s) {
+    const bool active = link::standing() == link::Standing::Member && !entry::in_trip() && entry::synced();
+    if (!active || entry::epoch() != s.epoch) {
+        s.baseline = true;
+        s.epoch = entry::epoch();
+    }
+    return active;
+}
+
+}  // namespace
+
+void tick(::Ctx* c, bool in_game) {
+    State& s = st();
+    if (!active_now(s) || !in_game) {
+        if (!in_game) s.baseline = true;
+        return;
+    }
+    if (++s.frame % kEvery) return;
+    scan(s, c);
+}
+
+void sync_now(::Ctx* c) {
+    State& s = st();
+    if (!active_now(s)) return;
+    scan(s, c);
 }
 
 void on_session_change(bool, bool) {

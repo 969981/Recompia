@@ -23,6 +23,7 @@ namespace cf = nxrt::coop_flight;
 
 constexpr double kDigestEvery = 30.0;
 constexpr uint8_t kIntentType = 34, kClaimType = 35, kRepairType = 36;
+constexpr uint8_t kEffectMode = 0xFE;   // a repair record's mode: a member's record effect the authority has no applier for
 constexpr double kRepairWindow = 60.0;
 constexpr unsigned kRepairLines = 30;   // repair lines written per window, the rest counted
 
@@ -154,6 +155,10 @@ void repair(uint8_t domain, const std::string& what, uint64_t key, uint32_t host
     } else {
         ++s.skipped;
     }
+}
+
+void effect_unapplied(uint8_t store_category, uint64_t key, uint32_t host, uint32_t member) {
+    Buf().u8(store_category).u64(key).u32(host).u32(member).u8(kEffectMode).send(kRepairType);
 }
 
 void mismatch(uint8_t domain, const char* name, uint32_t host_hash, uint32_t host_count, uint32_t here_hash, uint32_t here_count) {

@@ -173,6 +173,7 @@ const char* type_name(uint32_t type) {
     case wire::Type::RecordVerdict: return "RecordVerdict";
     case wire::Type::RecordEnd: return "RecordEnd";
     case wire::Type::Caps: return "Caps";
+    case wire::Type::RecordEffects: return "RecordEffects";
     }
     return "?";
 }

@@ -159,7 +159,8 @@ R"cofr({
   "145": "RecordClaim",
   "146": "RecordVerdict",
   "147": "RecordEnd",
-  "160": "Caps"
+  "160": "Caps",
+  "161": "RecordEffects"
  },
  "custom_records": {
   "32": {"name": "LocalWrite", "fields": [

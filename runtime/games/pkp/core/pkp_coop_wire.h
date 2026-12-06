@@ -207,10 +207,12 @@
 //               authority gave the claim up), +11 u8 the node it names (0xff none), +12 u32 the claim's generation (a grant; else 0)
 //               (the authority to the asker)
 //   RecordEnd   +2 u64 key, +10 u8 how (claims::End 1 it ran there, 2 not run, 3 lost from its slot, 4 not taken: the grant came
-//               late), +11 u8 the run's last pc (its slot's pc at its last look there; 0 when it never ran)   (a member, once for
-//               each grant it had)
-//               late)   (a member, once for each grant it had), +12 u32 the sender's world epoch, +16 u32 the claim generation its grant
-//               carried (0: none)
+//               late), +11 u8 the run's last pc (its slot's pc at its last look there; 0 when it never ran), +12 u32 the sender's world
+//               epoch, +16 u32 the claim generation its grant carried (0: none)   (a member, once for each grant it had)
+//   RecordEffects +2 u64 the claim's record key, +10 u32 the claim generation, +14 u32 the sender's world epoch, +18 u16 n, then n times:
+//               u8 store (stores::Store), u64 key, u32 old, u32 new   (a member to the authority: what its run of the claimed record
+//               wrote into the stores of pkp_coop_stores.h, every 2 s while it runs and once before its RecordEnd, 64 a message at
+//               most; the authority applies what it has an applier for while the claim is the sender's at that generation)
 //   ---- what each node's build can do (pkp_coop_caps.cpp) ----
 //   Caps        +2 u32 the sender's bits (caps::kWorldAction ...)   (shared: every node learns every node's). The one optional type:
 //               it raised neither kVersion nor the rules, so an older build stays in the session (its channel drops the type with a
@@ -383,6 +385,8 @@ enum class Type : uint32_t {
     RecordEnd = 147,
     // ---- what each node's build can do (pkp_coop_caps.cpp) ----
     Caps = 160,
+    // ---- what a member's claimed record run changed in the authority's stores (pkp_coop_effects.cpp) ----
+    RecordEffects = 161,
 };
 
 // Builds one payload: the header, then the fields in order.

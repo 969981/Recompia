@@ -22,6 +22,7 @@
 #include "core/pkp_coop_hooks_census.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
+#include "core/pkp_coop_effects.h"
 #include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_fadeout.h"
 #include "core/pkp_coop_lease.h"
@@ -305,6 +306,9 @@ constexpr Part kParts[] = {
     // flight recorder: a member's writes into the authority's stores outside the sync path (reads the save: waits the trip window out)
     {.name = "oob", .clears = Clears::Hook, .session = &session_of<&oob::on_session_change>, .tick = &tick_of<&oob::tick>,
      .trip = Trip::Waits},
+    // a member's claimed run's effects, batched from the oob diff above and sent every 2 s (sends only: runs in the trip window)
+    {.name = "effects", .clears = Clears::Hook, .session = &session_of<&effects::on_session_change>, .tick = &tick_of<&effects::tick>,
+     .trip = Trip::Runs},
     // The parts with hooks only (no tick).
     {.name = "talkrec", .clears = Clears::Nothing, .trip = Trip::Runs},   // a member's set is an intent at once
     {.name = "held", .clears = Clears::Hook, .session = &session_of<&held::on_session_change>, .trip = Trip::Runs},
