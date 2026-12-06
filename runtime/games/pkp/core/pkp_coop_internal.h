@@ -413,7 +413,7 @@ uint64_t request_component(::Ctx* c, uint64_t slot);
 uint8_t request_state(uint32_t id);
 uint64_t request_row(::Ctx* c, uint32_t id);
 bool story_request(uint32_t id);   // also a story step: one completion closes it for the group
-bool own_request(uint32_t id);     // bound to one player: never shared
+bool own_request(uint32_t id);     // bound to one player: never taken on or reported; only the authority's close is shared
 // The authority: node origin handed request id in; it is closed here at the next safe moment, and the close is shared.
 void close(uint32_t id, uint8_t origin);
 // The authority: the world part of node origin's finished request id waits for its creature; outcomes::world_part runs it at this
