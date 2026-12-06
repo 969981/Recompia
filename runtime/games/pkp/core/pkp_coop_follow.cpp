@@ -69,6 +69,7 @@
 //   recorded right before (pkp_coop_carry.cpp) and follow their leaders again in the next area.
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_follow_internal.h"
+#include "core/pkp_coop_mut.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
@@ -168,11 +169,12 @@ lease::Live check_escort(uint64_t key, int) {
     const lease::Live live = owner::live(e->owner);
     if (live != lease::Live::Yes) {
         e->yes_since = 0.0;
+        if (live == lease::Live::Unknown && COOP_MUT_IF("escort_caps")) return lease::Live::Yes;
         return live;
     }
     const double now = qpc::seconds();
     if (!e->yes_since) e->yes_since = now;
-    if (now - e->yes_since < kQuestMax) return lease::Live::Yes;
+    if (now - e->yes_since < kQuestMax || COOP_MUT_IF("escort_caps")) return lease::Live::Yes;
     NXLOG_W(kTag, "Co-op follow: escort %u given up: owner %s unchanged for %.0f s", e->data, owner::text(e->owner).c_str(),
             now - e->yes_since);
     return lease::Live::No;

@@ -135,6 +135,7 @@
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_mut.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_strings.h"
 #include "core/pkp_guest.h"
@@ -426,7 +427,7 @@ bool stuck(Held& h) {
         h.event = event;
         return false;
     }
-    if (now - h.changed < kTalkMax) return false;
+    if (now - h.changed < kTalkMax || COOP_MUT_IF("talk_cap")) return false;
     NXLOG_W(kTag, "Co-op talk: character %u held %.0f s by n%u, event %u state %u: released", h.chara, now - h.changed, link::self(),
             event, state);
     return true;

@@ -71,6 +71,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_mut.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_coop_vote.h"
@@ -402,7 +403,7 @@ void watch_departure(::Ctx* c, State& s, uint64_t gm) {
         const double now = qpc::seconds();
         if (!s.changing) s.changing_since = now;
         s.changing = true;
-        if (now - s.changing_since < kChangeMax) return;
+        if (now - s.changing_since < kChangeMax || COOP_MUT_IF("depart_cap")) return;
         NXLOG_W(kTag, "Co-op travel: the group's move to stage %u: trip record phase %u stuck for %.0f s (now at stage %u); the "
                       "departure is ended", s.departing_stage, record_phase(gm), now - s.changing_since, current_stage(gm));
         if (s.pending_byte && is_host()) set_departing(c, gm, false);

@@ -8,6 +8,7 @@
 
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_mut.h"
 #include "core/pkp_coop_posters.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -672,7 +673,7 @@ void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot) {
         // A record spent here ran on another process (or is given up for one): the game here never queued it, so its "ran" bit is
         // set as its queue would set it, or a later record's 0x1266a0 test of it stays false (content 694 record 29 on record 31).
         const uint8_t flags = guest::rd<uint8_t>(prog + kProgFlags);
-        if (!(flags & kProgRanBit)) {
+        if (!(flags & kProgRanBit) && !COOP_MUT_IF("ran_bit")) {
             guest::wr<uint8_t>(prog + kProgFlags, static_cast<uint8_t>(flags | kProgRanBit));
             uint64_t key = 0;
             const std::string n = key_of(sc, rec, &key) ? name(key) : journal::fmt("record 0x%llx", static_cast<unsigned long long>(rec));

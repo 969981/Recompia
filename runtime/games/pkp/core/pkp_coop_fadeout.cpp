@@ -3,6 +3,7 @@
 #include "core/pkp_coop_fadeout.h"
 
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_mut.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -131,6 +132,7 @@ void tick(::Ctx* c, bool) {
         }
         return;
     }
+    if (COOP_MUT_IF("fade_lift")) return;
     s.armed = false;
     ++s.lifts;
     guest::call_nf<5, 1>(c, base() + layout::kFadeIn, {kSlot, 0, 0, 0, 0}, {1.0f});
