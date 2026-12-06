@@ -1004,6 +1004,10 @@ midhook 0x7100477264
 midhook 0x71004774e8
 midhook 0x710021b970
 midhook 0x710021b97c
+#   Seamless co-op, the keeper characters' containers in one world store (pkp_coop_containers.cpp): in the container pick
+#   0x71002876a4 the `and w9, w20, #0xff` after both owner reads, before the type split (w20 = type, w22 = owner index, w8 = record
+#   +0x178); both paths join here
+midhook 0x7100287940
 #   Seamless co-op, a member's building kit start (pkp_coop_buildstart.cpp): entry 0x71008603dc (vt+0x4e0 of class 0x327cf68, the
 #   apply of request kind 0x1a), entry 0x710086bc20 (the requirement check vt+0x7d8), in 0x7100862ee0 the `blr` to SetBuildState at
 #   0x710086322c, and in the authority's apply 0x7100221d00 the return from vt+0x4e0 0x71002227b0, the `cbz x0` after the object

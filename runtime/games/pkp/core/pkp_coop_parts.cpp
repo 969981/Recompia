@@ -247,6 +247,9 @@ constexpr Part kParts[] = {
      .trip = Trip::Runs},
     {.name = "memberhold", .clears = Clears::Hook, .session = &session_of<&memberhold::on_session_change>,
      .tick = &tick_of<&memberhold::tick>, .trip = Trip::Runs},
+    // log lines only (its redirect is a midhook): compares outside the trip window, while the area is settled
+    {.name = "containers", .clears = Clears::Hook, .session = &session_of<&containers::on_session_change>,
+     .tick = &tick_of<&containers::tick>, .trip = Trip::Waits},
     {.name = "savenow", .clears = Clears::Unread, .tick = &tick_of<&savenow::tick>, .trip = Trip::Runs},
     {.name = "deposit", .clears = Clears::Unread, .tick = &tick_of<&deposit::tick>, .trip = Trip::Waits},
     {.name = "follow", .clears = Clears::Unread,

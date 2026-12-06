@@ -4,6 +4,7 @@
 
 ### Fixed
 - Co-op: a Pokémon request only the host can finish (such as Piplup's shower) now closes for the other players too once the host hands it in, instead of staying open in their Requests app
+- Co-op: what a visitor puts in a Pokémon's container (such as DJ Rotom's CDs) now stays in the shared world, where every player sees it, instead of moving to the host's PC box when the visitor leaves. Items already stuck there move back into the world when the host next enters the area. Needs **Set up again**
 
 ### Added
 - Save Editor: updated PokoHex with the Photo Ops tab (view, export and reset Photo Ops and browse Frames and Filters), the Catalogue tab (Pokédex, Habitats, Crafting and Cooking unlocks), and automatic Collection obtained flags for added items; the editor refreshes its extracted game data folder automatically on first open
