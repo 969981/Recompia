@@ -8,6 +8,7 @@
 // not the expected instruction, or a midhook site the lifted libraries lack, removes every co-op hook.
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_acting.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_census.h"
 #include "core/pkp_coop_claims.h"
@@ -747,6 +748,7 @@ uint8_t stage_here() {
 }
 
 uint64_t local_player() {
+    if (const uint64_t own = acting::own_player()) return own;   // inside an ActingAs the manager's first slot is a member's
     const uint64_t players = guest::rd<uint64_t>(base() + layout::kPlayerManager);
     if (!guest::ok(players, layout::kManagerPlayer + 8)) return 0;
     const uint64_t me = guest::rd<uint64_t>(players + layout::kManagerPlayer);

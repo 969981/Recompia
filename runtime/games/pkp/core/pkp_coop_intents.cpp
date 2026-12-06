@@ -65,6 +65,7 @@
 // (refuse "intents.not_member"). Intents kept while Joining that never reach Member (the game left the host's world first) end with
 // a refusal each ("intents.join_ended"), and a queue of the other side's kind (a member's out on the authority, the authority's
 // held on a member) ends with one each ("intents.role_flip", B-R07).
+#include "core/pkp_coop_acting.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_flight.h"
@@ -254,9 +255,11 @@ void settle(::Ctx*, size_t i, const Result& res, double now) {
     }
 }
 
-// The owner's apply, in the origin's actor scope: every record the game queues inside it runs for that member (pkp_coop_actor.h).
+// The owner's apply, in the origin's actor scope: every record the game queues inside it runs for that member (pkp_coop_actor.h), and
+// the game code it calls reads that member's character as "the player" (pkp_coop_acting.h).
 Result apply(::Ctx* c, const Row& row, const Held& h) {
     const actor::Scope as(actor::Cause{h.it.origin, row.why, h.it.a, h.it.seq});
+    const acting::ActingAs acts(acting::player_index(h.it.origin), row.name, h.it.origin);
     return row.apply(c, h.it, false);
 }
 

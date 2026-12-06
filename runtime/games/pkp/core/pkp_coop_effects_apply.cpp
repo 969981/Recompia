@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "core/pkp_coop_acting.h"
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_effects.h"
 #include "core/pkp_coop_epoch.h"
@@ -204,6 +205,7 @@ void on_message(::Ctx* c, int from, uint8_t, wire::Reader& r) {
         if (world != epoch::world())
             NXLOG_W(kTag, "Co-op effects: claim %s: n%d's batch carries world epoch %u, this authority's is %u, but it holds the claim at gen %u: "
                     "accepted", name.c_str(), from, world, epoch::world(), gen);
+        const acting::ActingAs acts(acting::player_index(from), "record effects", from);
         for (const Item& it : items) apply(x, it);
     }
     NXLOG_I(kTag, "Co-op effects: batch of %u from n%d for claim %s: applied %u, same %u, refused %u, no applier %u", n, from, name.c_str(),
