@@ -1,16 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.24.0 (build B: Basilisk)
 
-**Update:** press **Update**, then **Set up again** for the in-game player menu. Existing shaders are kept.
+**Update:** press **Update**, then **Set up again** for the in-game player menu and co-op. Existing shaders are kept. Co-op: every player of a session needs this version.
 ### Added
 - Modtopia: synced core to API 0.12 with modular background auto-updating on launcher startup, fetching the latest `Dittobyte/modtopia` release silently and loading newer ABI-compatible shared libraries and mappings in both the launcher and runtime
 - In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
 - Save Editor: updated PokoHex with the Photo Ops tab (view, export and reset Photo Ops and browse Frames and Filters), the Catalogue tab (Pokédex, Habitats, Crafting and Cooking unlocks), and automatic Collection obtained flags for added items; the editor refreshes its extracted game data folder automatically on first open
 - Mods: category tags and a tag filter bar on Browse, plus host-only Link Play mods (`scope = "host"`, such as clock and weather mods) that no longer require guests to install them
+- Co-op: a flight recorder keeps the last minutes of co-op messages and writes them to the `flight` folder next to `pkp.log` when a session ends, the players' states differ, a connection breaks or the game crashes; the launcher's bug report and the Android Logs screen include the newest ones. Player names and save files are not stored in them
+- Co-op: much more detail in `pkp.log` for bug reports: what a visitor changed outside the host's story, every repair the game makes between players, the hook sites in use, and one line at the start of a session listing the co-op features active
 - On Android, Settings > Controller > Touch Screen has a Full (Experimental) choice: with no controller, the game plays on the touch screen alone with its own buttons and the button prompts are drawn larger (Settings > Controller > Prompt Size). The app's menu button has a new Touch screen item to change the setting. Auto and Hybrid work as before
 
 ### Fixed
+- Co-op: a screen left black after a story scene ends now fades back in after a few seconds, and the scene's holds on the player are let go
+- Co-op: a finished building left waiting for completion ("one more minute") is completed by the host after a minute and a half, and a building a visitor completes is completed for the host too
+- Co-op: things that could wait for ever now end with a line in the log: a talk held by a stuck scene (5 minutes), a Pokémon that kept following after its story was over, a trip to another area that never finished loading, a stuck PC menu and the name prompt
+- Co-op: what a visitor does in a story step (quest progress, a step played) reaches the host even when the visitor's step ends while the host is busy, and late or old messages from before an area change are refused instead of applied
+- Co-op: the game treats the visitor as the player when the host acts for them
+- Co-op: players whose game was set up from different builds are told so when they join, instead of playing out of step. Every player needs this version
 - Co-op: a story stage's building state (the story's rebuilt center, and the stage 2 story step that marks it) now comes from the host on every player, so it no longer goes back when another player hosts the next session; more co-op log lines for building completions, crops, the honey gift and the relic event
 - Co-op: when a visitor finishes one of the buildings that completes without the builder's confirm talk, the host's game now completes it, so every player sees the same finished building and the story waiting on it goes on.
 - Co-op: choosing a Cloud Island in Link Play now says Cloud Islands aren't available in co-op (play them outside a co-op session), instead of the general Link Play notice
