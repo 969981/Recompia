@@ -6,6 +6,8 @@
 
 ### Added
 - In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
+### Added
+- On Android, Settings > Controller > Touch Screen has a Full (Experimental) choice: with no controller, the game plays on the touch screen alone with its own buttons and the button prompts are drawn larger (Settings > Controller > Prompt Size). The app's menu button has a new Touch screen item to change the setting. Auto and Hybrid work as before
 
 ## 0.23.1 (build A: Amarok Hotfix a1)
 
