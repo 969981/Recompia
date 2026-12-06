@@ -6,14 +6,15 @@
 set(_pkp "${CMAKE_CURRENT_SOURCE_DIR}")
 set(_rt "${PROJECT_SOURCE_DIR}")
 # The hook sites the lift was made from, as a short hash (line endings folded) in the co-op rules (pkp_coop.h kCoopRules): a build lifted
-# from other sites is refused at the co-op join. Reconfigures when main.sites changes.
+# from other sites is refused at the co-op join. Read at configure time only: main.sites is not made a configure dependency, because
+# NxRecomp.cmake already declares it in builds that move the guest layout (Android), and ninja refuses one file declared twice under
+# two spellings (a stale lift is caught by pkp_lift_check).
 set(_pkp_sites "${_rt}/../recomp/games/pkp/main.sites")
 if(EXISTS "${_pkp_sites}")
     file(READ "${_pkp_sites}" _pkp_sites_text)
     string(REPLACE "\r\n" "\n" _pkp_sites_text "${_pkp_sites_text}")
     string(SHA256 _pkp_sites_hash "${_pkp_sites_text}")
     string(SUBSTRING "${_pkp_sites_hash}" 0 12 _pkp_sites_hash)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pkp_sites}")
 else()
     set(_pkp_sites_hash "nosites")
 endif()
