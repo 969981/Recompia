@@ -16,11 +16,13 @@
 
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_census.h"
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
+#include "core/pkp_coop_minigame.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_coop_refuse.h"
@@ -105,6 +107,10 @@ constexpr Part kParts[] = {
     // out, and a joiner's slate is looked at before any part takes something for it. Its tick tells a member's standing.
     {.name = "join", .clears = Clears::Hook, .session = &session_of<&join::on_session_change>, .member = &join::on_member,
      .tick = &tick_of<&join::tick>, .trip = Trip::Runs},
+    // what each node's build can do: early, so a joiner's bits are shared before it can need them; runs in the window (no save memory)
+    {.name = "caps", .clears = Clears::Hook, .session = &session_of<&caps::on_session_change>,
+     .member = [](const Member& e) { if (!e.self) caps::on_member(e.node, e.joined); },
+     .tick = &tick_of<&caps::tick>, .trip = Trip::Runs},
     // The claims and the refusals: right after the channel's drain, so this frame's beats count before a claim is looked at.
     {.name = "lease", .clears = Clears::Hook, .session = &session_of<&lease::on_session_change>,
      .member = [](const Member& e) { if (!e.self) lease::on_member(e.node, e.joined); },   // a leaver's claims are given up at once
@@ -163,6 +169,10 @@ constexpr Part kParts[] = {
     {.name = "talk", .clears = Clears::Member,
      .member = [](const Member& e) { talk::on_member(e.ctx, e.node, e.joined, e.authority, e.self); }, .tick = &tick_of<&talk::tick>,
      .trip = Trip::Runs},
+    // the state-9 workers' talk lists sent again at a member's entry: the authority's world must be loaded, so not in its window
+    {.name = "confirmtalk", .clears = Clears::Hook, .session = &session_of<&confirmtalk::on_session_change>,
+     .send_whole = &whole_of<&confirmtalk::send_whole>, .whole_due = &confirmtalk::whole_due, .tick = &tick_of<&confirmtalk::tick>,
+     .trip = Trip::Waits},
     {.name = "gimmicks", .clears = Clears::Tick,   // its orphan sweep stops out of a session
      .member = [](const Member& e) { gimmicks::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&gimmicks::tick>, .trip = Trip::Runs},
@@ -173,6 +183,8 @@ constexpr Part kParts[] = {
     // the member records are logged; a leaver is out of an open game poll (kinds 2..5)
     {.name = "polls", .clears = Clears::Unread, .member = [](const Member& e) { if (!e.self) polls::on_member(e.node, e.joined); },
      .tick = &tick_of<&polls::tick>, .trip = Trip::Runs},
+    // the minigame state's changes, logged (Zorua's hide-and-seek: a kind 4 poll's game)
+    {.name = "minigame", .clears = Clears::Tick, .tick = &tick_of<&minigame::tick>, .trip = Trip::Runs},
     {.name = "catchup", .clears = Clears::Unread, .tick = &tick_of<&catchup::tick>, .trip = Trip::Waits},
     {.name = "linkqueue", .clears = Clears::Unread, .tick = &tick_of<&linkqueue::tick>, .trip = Trip::Runs},
     // names: its own sends at a session change and at another's join (not a whole send at a pull)
@@ -215,6 +227,7 @@ constexpr Part kParts[] = {
      .trip = Trip::Waits},
     {.name = "answers", .clears = Clears::Unread, .tick = &tick_of<&answers::tick>, .trip = Trip::Runs},
     {.name = "party", .clears = Clears::Unread, .tick = &tick_of<&party::tick>, .trip = Trip::Runs},
+    {.name = "partyself", .clears = Clears::Unread, .tick = &tick_of<&party::self_tick>, .trip = Trip::Runs},
     // the bags' sums (pkp_coop_party_bags.cpp): its tick forgets the table out of a session
     {.name = "partybags", .clears = Clears::Tick,
      .member = [](const Member& e) { if (!e.self) party::on_member_change(e.node, e.joined); },
@@ -230,6 +243,9 @@ constexpr Part kParts[] = {
     // its notice waits out the trip window itself and then for intents::post_block
     {.name = "builddone", .clears = Clears::Hook, .session = &session_of<&builddone::on_session_change>,
      .tick = &tick_of<&builddone::tick>, .trip = Trip::Runs},
+    // a member's captures in flight (their intents are the intents'): only forgotten at a session change
+    {.name = "worldaction", .clears = Clears::Hook, .session = &session_of<&worldaction::on_session_change>,
+     .trip = Trip::Runs},
     // every frame: it sees the area entry's edge, and checks entry::in_trip itself
     {.name = "repairs", .clears = Clears::Hook, .session = &session_of<&repairs::on_session_change>,
      .tick = &tick_of<&repairs::tick>, .trip = Trip::Runs},
@@ -247,6 +263,9 @@ constexpr Part kParts[] = {
      .trip = Trip::Runs},
     {.name = "memberhold", .clears = Clears::Hook, .session = &session_of<&memberhold::on_session_change>,
      .tick = &tick_of<&memberhold::tick>, .trip = Trip::Runs},
+    // log lines only (its redirect is a midhook): compares outside the trip window, while the area is settled
+    {.name = "containers", .clears = Clears::Hook, .session = &session_of<&containers::on_session_change>,
+     .tick = &tick_of<&containers::tick>, .trip = Trip::Waits},
     {.name = "savenow", .clears = Clears::Unread, .tick = &tick_of<&savenow::tick>, .trip = Trip::Runs},
     {.name = "deposit", .clears = Clears::Unread, .tick = &tick_of<&deposit::tick>, .trip = Trip::Waits},
     {.name = "follow", .clears = Clears::Unread,
@@ -255,6 +274,9 @@ constexpr Part kParts[] = {
     {.name = "carry", .clears = Clears::Unread, .tick = &tick_of<&carry::tick>, .trip = Trip::Runs},
     // log lines only: its tick drops its state out of a session and reads only outside a load (in_game, an area stage)
     {.name = "offer", .clears = Clears::Tick, .tick = &tick_of<&offer::tick>, .trip = Trip::Waits},
+    // log lines only: the history census (its watches read the save: they wait the trip window out)
+    {.name = "census", .clears = Clears::Hook, .session = &session_of<&census::on_session_change>,
+     .tick = &tick_of<&census::tick>, .trip = Trip::Waits},
     {.name = "savecopy", .clears = Clears::Member, .member = [](const Member& e) { savecopy::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&savecopy::tick>, .trip = Trip::Runs},
     {.name = "stage", .clears = Clears::Member, .member = [](const Member& e) { stage::on_member(e.node, e.joined, e.self); },

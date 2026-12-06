@@ -34,6 +34,7 @@ struct Claim {
     int owner = -1;
     double taken = 0, due = 0, last_beat = 0;   // the lease clock
     uint32_t looks = 0, unknowns = 0, renewals = 0;
+    uint32_t word = 0;                          // the owner's last beat's word
 };
 struct Window {
     double since = 0;
@@ -243,6 +244,11 @@ bool held(const Kind& k, uint64_t key, int* owner) {
     return c != nullptr;
 }
 
+uint32_t word(Id id) {
+    const Claim* c = by_id(id);
+    return c ? c->word : 0;
+}
+
 uint32_t unknowns(Id id) {
     const Claim* c = by_id(id);
     return c ? c->unknowns : 0;
@@ -297,7 +303,7 @@ size_t give_up_owned(int node, const char* why) {
 
 void on_member(int node, bool joined) {
     st().windows.erase(node);
-    if (!joined) give_up_owned(node, "owner left");
+    if (!joined) give_up_owned(node, kOwnerLeft);
 }
 
 void on_session_change(bool joined) {
@@ -323,7 +329,7 @@ bool in_window(int node) {
 
 namespace detail {
 
-void beaten(int node, uint8_t kind, uint64_t key) {
+void beaten(int node, uint8_t kind, uint64_t key, uint32_t word) {
     Claim* c = by_key(kind, key);
     if (!c || c->owner != node) {
         if (c) refuse::say(kBeatUnheld, node, "kind %u key 0x%llx: held by n%d", kind, hex(key), c->owner);
@@ -335,6 +341,7 @@ void beaten(int node, uint8_t kind, uint64_t key) {
         NXLOG_W(kTag, "Co-op lease: %s 0x%llx beaten late: %.1f s since the last beat (n%d)", c->kind->name, hex(key),
                 now - c->last_beat, node);
     c->last_beat = now;
+    c->word = word;
 }
 
 void in_window(int node, bool in) {

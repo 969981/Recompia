@@ -346,9 +346,24 @@ constexpr uint64_t kSaveTownFlags = 0x4a27cc, kSaveTownTargets = 0x4a32e0;
 constexpr size_t kTownRecordBytes = 0x400;
 constexpr uint64_t kSaveStageFlags = 0x4a26cc;
 constexpr size_t kStageFlagsBytes = 0x100;
+// m_story +0x52c m_storyStageState (8 bytes per stage 0..31). Bit 0 of byte stage * 8: the stage's story building stands in state 1,
+// set (state 1) or cleared (state 2) with the building's own state vt+0x2b0 by contents action 0x122a (0x12e1d0) and event command
+// 0x9f (0x44a724), read live by 0x114c1c from the PC object (0x7d4174, 0x7d4bfc). Quest effect 0x22 (0x122a8c, stage 2 only) sets
+// bit 1 of byte 0x10. No other writer in the lift; the co-op group record carries these bits (field 11).
+constexpr uint64_t kSaveStoryStageState = 0x4a2bcc;
+constexpr size_t kStoryStageStateBytes = 0x100, kStoryStageStride = 8, kStoryStageEffectByte = 0x10;
+constexpr uint8_t kStoryStageBuilt = 0x01, kStoryStageEffect22 = 0x02;
 // m_storyQuestUIState (u8 per mission row 1..200, written by 0x1188c0), the co-op group record's (pkp_coop_group.cpp).
 constexpr uint64_t kSaveMissionUi = 0x4a4100;
 constexpr size_t kMissionUiBytes = 0x100;
+// The co-op history census's watched rows (pkp_coop_census.cpp; modding-docs coop-v2/HISTORY-CENSUS-RE.md): m_cropHistory (only
+// writer 0x1f21b8), m_honeyItemHistory {u16 species, u16 option[4]} (a visitor's mirror R+0x17184b2, likely; zeroed by 0x9a8fc8 ->
+// 0x5bf3cc) and the once-only m_RelicCompleteEventWatchedFlag (no writer found).
+constexpr uint64_t kSaveCropHistory = 0x6d7374;
+constexpr size_t kCropHistoryBytes = 0x400;
+constexpr uint64_t kSaveHoneyGift = 0x73b1ca, kSaveHoneyGiftMirror = 0x17184b2;
+constexpr size_t kHoneyGiftBytes = 0xa;
+constexpr uint64_t kSaveRelicWatched = 0x7416de;
 constexpr uint64_t kSaveHintGroups = 0x7416bc;
 constexpr size_t kHintGroupsBytes = 0x10;
 // ---- co-op friendship (pkp_coop_friendship.cpp): a creature's 0x180-byte record, per chara (< kFriendCount), save root + ----
@@ -378,6 +393,15 @@ constexpr uint64_t kBuildState = 0x51, kBuildSlot = 0x59;   // building +: s8 it
 constexpr uint64_t kBuildRecords = 0xa316b0, kBuildRecordSize = 0x30, kBuildRecordActive = 6, kBuildRecordState = 0x18;
 constexpr uint32_t kBuildRecordCount = 16;
 constexpr uint64_t kPlacedObjectByKey = 0x7716c0;   // (&6-byte key) -> the placed object, or 0 (a tree lookup)
+// Building vt+0x6b8, the completer (obj): state 9 -> 0xc. Host arm: SetBuildState(obj, 0xc, 0xff, 0), kBuildDoneNotice, +0x61 = 1;
+// visitor arm: 0xb here, 0xc sent. Does not check +0x51 == 9 (its caller does); reads no cutscene or runner state.
+constexpr uint64_t kBuildConfirm = 0x863d48;
+// Building vt+0x4b8 (obj), one slot, two bodies (lift c_049; caller not settled statically: no 1-argument vt+0x4b8 call found).
+// kBuildComplete, class 0x327d8d8: type vt+0x5a8 < 1 returns; row +0x40 == 7 calls vt+0x6c0; then the same two arms as kBuildConfirm
+// (host: SetBuildState(obj, 0xc, 0xff, 0), kBuildDoneNotice, +0x61 = 1; visitor: +0x51 = 0xb, tail vt+0x4f8(obj, 0xc)). No state test.
+// 0x8739f8, classes 0x327cf68 / 0x327e248: if vt+0x890(obj), host SetBuildState(obj, 0xa, 0xff, 0), visitor vt+0x4f8(obj, 0xa).
+constexpr uint64_t kBuildComplete = 0x85ec8c;
+constexpr uint64_t kBuildVtComplete = 0x4b8;        // building vt+: the slot both bodies above fill
 constexpr uint64_t kQuestStage = 0x11ac38;          // (quest id) -> u8 the quest's stage (its row +0xad)
 // ---- the contents scheduler SC = *(*(main + kGameState) + kContentsScheduler) (RE-Q5-Q11-Q14-scheduler.md 14.1) ----
 constexpr uint64_t kContentsScheduler = 0xd8;
@@ -427,6 +451,13 @@ constexpr uint64_t kContentsPoolCount = 0x6cb30, kContentsPool = 0x6cb38, kConte
 constexpr uint32_t kContentsPoolMax = 600;
 constexpr uint64_t kContentsRecActions = 0x40, kContentsRecProgress = 0x48, kContentsProgId = 8, kContentsProgState = 0xc;
 constexpr uint8_t kContentsProgSpent = 2;
+// Progress u8 +0xe flags: bit 0 an edge record is done; bit 1 the record was queued to run, set only by the queue paths 0x133020 (the
+// poller's fill) and 0x132a40 (the resume) beside the record's queued bit and progress state 1, and read by the condition 0x1266a0
+// (leaf kCondRecordRan, "record N ran"). A record's +0x2c bit 0 (kContentsRecState) is its edge done bit.
+constexpr uint64_t kContentsProgFlags = 0xe;
+constexpr uint8_t kContentsProgRanBit = 0x2;
+constexpr uint16_t kContentsRecDoneBit = 0x1;
+constexpr uint64_t kContentsRecRuns = 0x22;   // u16: the record's finished runs since its content's load
 constexpr uint64_t kContentsEntryRecCount = 0x12e8, kContentsEntryRecs = 0x12f0;
 constexpr uint64_t kContentsFiles = 0x6a5a8, kContentsFileLoaded = 0x28, kContentsFilePtr = 0x30;
 constexpr uint32_t kContentsFileMax = (kContentsPoolCount - kContentsFiles) / 8;   // the table ends at the pool's count

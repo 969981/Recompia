@@ -70,6 +70,7 @@ mod play;
 mod play_run;
 mod play_time;
 mod player_settings;
+mod player_session;
 mod presence;
 mod proc_tree;
 mod preflight;

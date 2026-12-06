@@ -9,11 +9,13 @@
 #include "core/pkp_coop.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_census.h"
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
+#include "core/pkp_coop_minigame.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_refuse.h"
@@ -187,6 +189,11 @@ enum class Site : uintptr_t {
                       // answers for any session player; a member keeps the game's own
     PartyLeader,      // a compare of a creature's leader with this player listed there: in a session any player's follower passes
     PartyWhere,       // this player's cell tested against a box listed there: on the authority any session player's cell passes
+    // ---- the party identity (pkp_coop_party_self.cpp) ----
+    PartySelf,        // a compare of a world stamp with this player's id listed in pkp_coop_party_self_table.inc: in a session a
+                      // stamp of any session player reads as this player's
+    PartySelfFn,      // a function listed there that compares a creature's stamps with a passed id: its Party callers get true when
+                      // it holds for any session player's id
     // ---- the creature jobs (pkp_coop_jobs.cpp) ----
     JobTick,          // the item-making tick's IsMine test: the authority also ticks a job on a creature a member holds, which
                       // otherwise no process ticks
@@ -232,6 +239,8 @@ enum class Site : uintptr_t {
     OwnerRefused,     // a member's grant reply: a take the host turned down is logged
     // ---- the Link Play health lines (pkp_coop_linkhealth.cpp) ----
     LinkHealth,       // an entry counted: the block / parts senders and handlers, the creates, the gimmick params
+    // ---- the history census lines (pkp_coop_census.cpp) ----
+    Census,           // an entry logged: the building completers, the authority's state apply, the crop writer, the honey claim
     // ---- a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp) ----
     TakeoutStore,     // the shared move's choice of the store a taken item is removed from: the take-out screen's removal of a
                       // member's ordered item or gift uses the own store it listed, not the visitor's temp list
@@ -242,6 +251,10 @@ enum class Site : uintptr_t {
     BuildStart,       // the authority's apply of a member's kit start: run as the host's own start; its gates journalled
     // ---- a member's building completion (pkp_coop_builddone.cpp; the commit is buildstart's site too) ----
     BuildCommit,      // 0x862ee0's commit: a member's completion (state 0xc) becomes the host's "building completed" notice
+    // ---- a member's world actions (pkp_coop_worldaction.cpp) ----
+    BuildConfirm,     // script command 0x4e, the build confirm: on a member it is made on the authority (its completer's host arm)
+    BuildComplete,    // building vt+0x4b8 0x85ec8c, the other completer: the census line, then on a member it is made on the
+                      // authority (its host arm)
     // ---- a story follow on a member (pkp_coop_follow.cpp) ----
     StoryFollow,      // a story content's "follow this player" attach (0x2a1ed4, local only): on a member it does not run and the
                       // authority makes it for its own copy of the creature, so no member takes the host's follow away
@@ -287,6 +300,8 @@ enum class Site : uintptr_t {
                       // remembered scene refused long enough starts anyway
     ApplyOwner,       // the host's apply of a member's talk-end entry: its owner test passed (applied) or failed (dropped whole)
     ApplyNoTest,      // the same apply: an entry with flag bit 25, applied with no owner test
+    // ---- the keeper characters' containers (pkp_coop_containers.cpp) ----
+    ContainerPick,    // the container pick 0x2876a4 after both owner reads: in a session a member's container becomes the world store
     // ---- co-op stage mode (pkp_coop_stage.cpp) ----
     StageAnswer,      // a Cloud Island test's call listed in pkp_coop_stage_table.inc: while the family's mode is on, it answers Cloud
                       // Island, so every process uses that set of records
@@ -422,6 +437,16 @@ constexpr CoopSite kSites[] = {
 #undef PKP_PARTY_NEAR
 #undef PKP_PARTY_PRED
 #undef PKP_PARTY_FACT
+    // ---- the party identity (pkp_coop_party_self.cpp): a midhook per compare row, an entry hook per function row ----
+#define PKP_PARTY_SELF(site, slo, shi, olo, ohi, word, tag, what) {{site, word, false}, Site::PartySelf},
+#define PKP_PARTY_SELF_GROUP(site, slo, shi, olo, ohi, row_reg, data_off, word, tag, what) {{site, word, false}, Site::PartySelf},
+#define PKP_PARTY_SELF_FN(entry, id_reg, word, tag, what) {{entry, word, true}, Site::PartySelfFn},
+#define PKP_PARTY_SELF_CALL(site, cls, what)
+#include "core/pkp_coop_party_self_table.inc"
+#undef PKP_PARTY_SELF_CALL
+#undef PKP_PARTY_SELF_FN
+#undef PKP_PARTY_SELF_GROUP
+#undef PKP_PARTY_SELF
     // the creature jobs (pkp_coop_jobs.cpp)
     {{0x3b39a8, 0x36001540u, false}, Site::JobTick},         // tbz w0, #0, 0x3b3c50 (w0 = IsMine's answer)
     // friendship
@@ -488,6 +513,12 @@ constexpr CoopSite kSites[] = {
     {{0x2c2480, kPacibsp, true}, Site::LinkHealth},          // create an NPC (a visitor's is RequestCreateNPC)
     {{0x54bacc, kPacibsp, true}, Site::LinkHealth},          // the host's RequestCreateNPC handler
     {{0x54d7e4, kPacibsp, true}, Site::LinkHealth},          // SyncGimmickParam's apply
+    // the history census lines (pkp_coop_census.cpp)
+    {{0x8739f8, kPacibsp, true}, Site::Census},              // building vt+0x4b8 (0x327cf68 / 0x327e248): state 0xa
+    {{0x85ec8c, kPacibsp, true}, Site::BuildComplete},       // building vt+0x4b8 (0x327d8d8): state 0xc (census, then worldaction)
+    {{0x862ee0, kPacibsp, true}, Site::Census},              // building vt+0x428: the state apply (obj, state, force, sender)
+    {{0x1f21b8, kPacibsp, true}, Site::Census},              // m_cropHistory's writer
+    {{0x9a8fc8, kPacibsp, true}, Site::Census},              // the honey gift claim (species, option index)
     // a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp)
     {{0x2eea74, 0x12000003u, false}, Site::TakeoutStore},    // and w3, w0, #0x1 (w0 = IsVisitor's answer, w21 = the container kind)
     // a member's deposit into the story's materials drop (pkp_coop_deposit.cpp)
@@ -497,6 +528,8 @@ constexpr CoopSite kSites[] = {
     {{0x8603dc, 0x12001c28u, true}, Site::BuildStart},       // and w8, w1, #0xff (vt+0x4e0 of class 0x327cf68)
     {{0x86bc20, kPacibsp, true}, Site::BuildStart},          // the requirement check
     {{0x86322c, 0xd63f0100u, false}, Site::BuildCommit},     // blr x8 (SetBuildState, x0 = the kit; builddone, then buildstart)
+    // a member's world actions (pkp_coop_worldaction.cpp)
+    {{0x43e7d8, kPacibsp, true}, Site::BuildConfirm},        // script command 0x4e (x0 = the script context; returns 0)
     {{0x2227b0, 0x794002a0u, false}, Site::BuildStart},      // ldrh w0, [x21] (after the apply's vt+0x4e0)
     {{0x222778, 0xb40001c0u, false}, Site::BuildStart},      // cbz x0, 0x2227b0 (x0 = 0x7716c0's object)
     {{0x221d84, 0x36006120u, false}, Site::BuildStart},      // tbz w0, #0, 0x2229a8 (the owner check)
@@ -553,6 +586,7 @@ constexpr CoopSite kSites[] = {
     {{0x4774e8, 0x3600013cu, false}, Site::SceneTake},       // tbz w28, #0, 0x47750c (w28 = all characters ready, x19 = the runner)
     {{0x21b970, 0x3607fac0u, false}, Site::ApplyOwner},      // tbz w0, #0, 0x21b8c8 (w0 = 0x2cb7ec's answer, sp+0x240 &actor id)
     {{0x21b97c, 0x36d000e8u, false}, Site::ApplyNoTest},     // tbz w8, #26, 0x21b998 (w8 = the entry's flag word)
+    {{0x287940, 0x12001e89u, false}, Site::ContainerPick},   // and w9, w20, #0xff (w20 = type, w22 = owner index, w8 = record +0x178)
     // ---- co-op stage mode (pkp_coop_stage.cpp): one midhook per row (after its `bl 0x77ecb0`), the save and area-load points ----
 #define PKP_STAGE_ROW(ret, word, family, what) {{ret, word, false}, Site::StageAnswer},
 #define PKP_STAGE_RESET(ret, word, family, reg, what) {{ret, word, false}, Site::StageAnswer},
@@ -672,6 +706,8 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PartyNear: return coop::party::on_near(c, addr - st().base);
         case Site::PartyLeader: return coop::party::on_leader(c, addr - st().base);
         case Site::PartyWhere: return coop::party::on_where(c, addr - st().base);
+        case Site::PartySelf: return coop::party::on_self(c, addr - st().base);
+        case Site::PartySelfFn: return coop::party::on_self_fn(c, addr - st().base);
         case Site::JobTick: return coop::jobs::on_job_tick(c);
         case Site::FriendGain: return coop::friendship::on_add_points(c);
         case Site::FriendFlag: return coop::friendship::on_flag_17a(c);
@@ -700,11 +736,14 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::OwnerNotice: return coop::owner::on_notice(c);
         case Site::OwnerRefused: return coop::owner::on_grant_reply(c);
         case Site::LinkHealth: return coop::linkhealth::on_site(c, addr - st().base);
+        case Site::Census: return coop::census::on_site(c, addr - st().base);
         case Site::TakeoutStore: return coop::takeout::on_remove_store(c);
         case Site::DepositStore: return coop::deposit::on_store(c);
         case Site::DepositConfirm: return coop::deposit::on_confirm(c);
         case Site::BuildStart: return coop::buildstart::on_site(c, addr - st().base);
-        case Site::BuildCommit: coop::builddone::on_commit(c); return coop::buildstart::on_site(c, addr - st().base);
+        case Site::BuildCommit: coop::census::on_commit(c); coop::builddone::on_commit(c); return coop::buildstart::on_site(c, addr - st().base);
+        case Site::BuildConfirm: return coop::worldaction::on_build_confirm(c);
+        case Site::BuildComplete: coop::census::on_site(c, addr - st().base); return coop::worldaction::on_build_complete(c);
         case Site::StoryFollow: return coop::follow::on_story_follow(c);
         case Site::FollowerLeave: return coop::follow::on_leave(c);
         case Site::StoryLeave: return coop::follow::on_story_leave(c);
@@ -726,9 +765,10 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
         case Site::ApplyOwner: return coop::charown::on_apply_test(c);
         case Site::ApplyNoTest: return coop::charown::on_apply_bypass(c);
+        case Site::ContainerPick: return coop::containers::on_pick(c);
         // co-op stage mode (pkp_coop_stage.cpp)
         case Site::StageAnswer: return coop::stage::on_answer(c, addr - st().base);
-        case Site::StagePresave:
+        case Site::StagePresave: coop::containers::on_presave(); return coop::stage::on_save_point(c, addr - st().base);
         case Site::SaveRequest: return coop::stage::on_save_point(c, addr - st().base);
         case Site::StageLoadJob: return coop::stage::on_load_job(c);
         case Site::StageLoadFixup: return coop::stage::on_load_fixup(c);
@@ -745,6 +785,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         }
         case Site::StageData: coop::group::on_stage_data(); return 0;
         case Site::PlayStart: {
+            coop::containers::on_play_start(c);   // first: before this call's member flush 0x5c37c0 (at 0xb48dc)
             const int r = coop::entry::on_play_start(c);
             coop::digest::on_area_entry();
             coop::group::on_area_entry();
@@ -887,6 +928,7 @@ void remove() {   // the registry has removed the hooks
     coop::vote::reset();
     coop::travel::reset();
     coop::polls::reset();
+    coop::minigame::reset();
     coop::catchup::reset();
     coop::notice::reset();
     coop::curtain::reset();
@@ -900,6 +942,7 @@ void remove() {   // the registry has removed the hooks
     coop::ground::reset();
     coop::scenes::reset();
     coop::charown::reset();
+    coop::containers::reset();
     coop::contents::reset();
     coop::friendship::reset();
     coop::feed::reset();
@@ -917,6 +960,7 @@ void remove() {   // the registry has removed the hooks
     coop::answers::reset();
     coop::party::reset();
     coop::party::bags_reset();
+    coop::party::self_reset();
     coop::jobs::reset();
     coop::owner::reset();
     coop::newcomer::reset();
@@ -927,10 +971,14 @@ void remove() {   // the registry has removed the hooks
     coop::deposit::reset();
     coop::buildstart::reset();
     coop::builddone::reset();
+    coop::caps::reset();
+    coop::worldaction::reset();
+    coop::confirmtalk::reset();
     coop::repairs::reset();
     coop::follow::reset();
     coop::carry::reset();
     coop::offer::reset();
+    coop::census::reset();
     coop::savecopy::reset();
     coop::stage::reset();
     coop::drop::reset();

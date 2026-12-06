@@ -172,7 +172,7 @@
 //               2), +9 u8 n, n bytes (at most 120, no terminator): why (what it waits for, or the retire's reason; may be empty)
 //               (the authority to the origin: once at receipt, at a new wait reason (at most every 10 s), once at retirement)
 //   ---- the group record (pkp_coop_group.cpp) ----
-//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..10), u64 the sequence of
+//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..11), u64 the sequence of
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
 //               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
 //               and every 30 s; a member keeps each field whose sequence is newer than its copy's)
@@ -183,7 +183,8 @@
 //               the member makes it in that stage only)
 //   ---- the claims (pkp_coop_lease.h) ----
 //   ClaimBeat   +2 u8 flags (bit 0: the sender is in its own trip window), +3 u8 count n, then n times: u8 kind (lease::KindId),
-//               u64 key   (a member to the authority every 2 s: the claims it still holds; not held by the trip window)
+//               u64 key, u32 word (the kind's own: a record claim's run pc + 1, 0 while it waits)   (a member to the authority
+//               every 2 s: the claims it still holds; not held by the trip window)
 //   ---- the group's vote on an area change (pkp_coop_vote.cpp); none of them is held by the trip window ----
 //   VoteAsk     +2 u8 source (vote::Source 1 a held script poll, 2 a move by index, 3 an area gate), +3 u8 the stage, +4 u8 the
 //               member's stage   (a member's press to the authority; answered by a VoteOpen, or a VoteResult with id 0)
@@ -202,10 +203,16 @@
 //   RecordVerdict +2 u64 key, +10 u8 verdict (claims::Verdict 1 granted, 2 held by another node, 3 ran on another node, 4 the
 //               authority gave the claim up), +11 u8 the node it names (0xff none)   (the authority to the asker)
 //   RecordEnd   +2 u64 key, +10 u8 how (claims::End 1 it ran there, 2 not run, 3 lost from its slot, 4 not taken: the grant came
+//               late), +11 u8 the run's last pc (its slot's pc at its last look there; 0 when it never ran)   (a member, once for
+//               each grant it had)
 //               late)   (a member, once for each grant it had)
+//   ---- what each node's build can do (pkp_coop_caps.cpp) ----
+//   Caps        +2 u32 the sender's bits (caps::kWorldAction ...)   (shared: every node learns every node's). The one optional type:
+//               it raised neither kVersion nor the rules, so an older build stays in the session (its channel drops the type with a
+//               line) and both sides keep the paths they had, unless both advertise a bit
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
-// optional and none has an older layout beside it.
+// optional (but Caps) and none has an older layout beside it.
 // Every payload's origin is checked against its real sender (pkp_coop_link.cpp deliver()): a member's message comes from its own
 // node, a shared message a member receives comes from the authority, and the authority-only types come from the authority alone.
 //   StoryStates states: 2 started, 3 complete, 4 closed; any other value is dropped. StoryDigest states: 0..4, a higher one is
@@ -218,7 +225,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 34;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 36;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -249,6 +256,8 @@ constexpr uint8_t kVersion = 34;  // 2: StoryStates replaced 1's quest flag sets
                                   // 32: StoryRecordBits (35): a member's own bits of a set-only story record reach the authority; record 1's tip id is each process's own (31: story talk intent)
                                   // 33: Intent + u8 n words (kind 12, a member's story order, pkp_coop_orders.cpp) (32: story record bits)
                                   // 34: a save copy (SaveHave, SaveOffer) no longer lists G00/SCSHDAT.BIN: the photo album is each player's own (33: story order words)
+                                  // 35: ClaimBeat + u32 word per claim (a record claim's run pc), RecordEnd + u8 last pc (34: album)
+                                  // 36: GroupState field 11, the stage states (m_storyStageState) (35: claim run pc)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
@@ -367,6 +376,8 @@ enum class Type : uint32_t {
     RecordClaim = 145,
     RecordVerdict = 146,
     RecordEnd = 147,
+    // ---- what each node's build can do (pkp_coop_caps.cpp) ----
+    Caps = 160,
 };
 
 // Builds one payload: the header, then the fields in order.

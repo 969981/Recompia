@@ -2,8 +2,24 @@
 
 ## Unreleased
 
+**Update:** press **Update**, then **Set up again** for the in-game player menu. Existing shaders are kept.
 ### Added
+- In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
+- Save Editor: updated PokoHex with the Photo Ops tab (view, export and reset Photo Ops and browse Frames and Filters), the Catalogue tab (Pokédex, Habitats, Crafting and Cooking unlocks), and automatic Collection obtained flags for added items; the editor refreshes its extracted game data folder automatically on first open
+- Mods: category tags and a tag filter bar on Browse, plus host-only Link Play mods (`scope = "host"`, such as clock and weather mods) that no longer require guests to install them
 - On Android, Settings > Controller > Touch Screen has a Full (Experimental) choice: with no controller, the game plays on the touch screen alone with its own buttons and the button prompts are drawn larger (Settings > Controller > Prompt Size). The app's menu button has a new Touch screen item to change the setting. Auto and Hybrid work as before
+
+### Fixed
+- Co-op: a story stage's building state (the story's rebuilt center, and the stage 2 story step that marks it) now comes from the host on every player, so it no longer goes back when another player hosts the next session; more co-op log lines for building completions, crops, the honey gift and the relic event
+- Co-op: when a visitor finishes one of the buildings that completes without the builder's confirm talk, the host's game now completes it, so every player sees the same finished building and the story waiting on it goes on.
+- Co-op: choosing a Cloud Island in Link Play now says Cloud Islands aren't available in co-op (play them outside a co-op session), instead of the general Link Play notice
+- Co-op: a Pokémon request the game binds to one player (such as Piplup's shower) can be finished by any player of the session, and closes for everyone once it is handed in, instead of staying open in the other players' Requests app
+- Co-op: what one player starts or befriends in the shared town counts for every player: a finished job (such as Frillish's) can be collected by any player, and the town's Pokémon treat every player as their own in talks, lists and reactions. Needs **Set up again**
+- Co-op: what a visitor puts in a Pokémon's container (such as DJ Rotom's CDs) now stays in the shared world, where every player sees it, instead of moving to the host's PC box when the visitor leaves. Items already stuck there move back into the world when the host next enters the area. Needs **Set up again**
+- Co-op: a visitor is now offered the talk with the builder that confirms a finished building, and when they confirm it the host's game completes it, so the building is done for everyone and the story that waits for it goes on. A building left waiting in an old save is finished the same way by whichever player talks to the builder. Works when both players have this version; with an older one it behaves as before. Update: Set up again (relinks the game; saves and shaders are kept)
+- Co-op: a story step a visitor starts is no longer taken back by the host when the host's answer reaches the visitor late, so the walk or follow it starts (such as Gardevoir's "follow me") happens
+- Co-op: a story step a visitor plays is no longer played a second time by the host when the visitor's connection lags for a few seconds; if the visitor leaves in the middle of it, the host carries on from where the visitor was instead of starting it over
+- Co-op: a story step a visitor played now counts as played on the host too, so the story goes on after it. The screen no longer stays black after the Mewtwo scene, and its music and Tinkmaster's line follow. Saves already stuck there repair themselves when the host next loads the area
 
 ## 0.23.1 (build A: Amarok Hotfix a1)
 

@@ -191,8 +191,8 @@ It clones PokoHex at the commit in `pokohex/PIN` and applies `pokohex/launcher.p
   `window.pokohexHost`, and edits the bag records the host lists (`host.bags()`, a co-op save's) on the Items tab, one player at a time;
 - **a build without the game's data** (`-p:PokoHexGameData=false`): no names, tables or pictures from the game are built in; the
   editor loads them from a folder instead;
-- **pokohex-extract**, which writes that folder from the player's own game files: the name lists in nine languages, five small
-  tables and about 2,200 pictures cut from the game's own textures (`PokoHex.Parsing/Data/pictures.tsv` says where each one is: a
+- **pokohex-extract**, which writes that folder from the player's own game files: the name lists in nine languages, nine small
+  tables and about 2,240 pictures cut from the game's own textures (`PokoHex.Parsing/Data/pictures.tsv` says where each one is: a
   sprite table, a texture and a sprite name, no pixels).
 
 So the launcher ships no game data. The first time the page opens, `save_edit_prepare` (`src-tauri/src/saveedit_data.rs`) runs

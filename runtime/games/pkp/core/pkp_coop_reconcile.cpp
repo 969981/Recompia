@@ -23,6 +23,9 @@
 //      again with R1's own words (a walk issued while the character was held as an escort, or ended by a talk on the way, stays lost).
 //   T  a spent record's story talk not in place (shape_talks; the saves of 0.22.2 and older, where a member's run never made its
 //      0x7da on the authority). Its action list is read with pkp_contents_actions.h (all lengths), not the table below.
+//   R  a done record without its ran bit (shape_ran; saves from before the claims' spend set it, a member having run the record): a
+//      mode-0 record at progress state 2, or one with its +0x2c done bit, whose progress +0xe bit 1 is clear. A record waiting on it
+//      ("record R ran", leaf 0x1, 0x1266a0) never matches; the bit is set as the game's queue sets it. Runs first in each scan.
 //
 // When: once per area entry, kAfter seconds after the area settled (the contents' arming and the spawns ran), at a safe moment (no
 // talk, group move, event or stage-change request, the scheduler can take a notice), and only on the acting authority. Every
@@ -88,6 +91,8 @@ struct Rec {
     uint16_t content = 0;
     uint32_t id = 0, mode = 0;
     bool spent = false;
+    bool done = false;    // spent, or its +0x2c done bit (an edge record that ran)
+    uint64_t progress = 0;
     std::vector<Action> actions;
 };
 
@@ -172,6 +177,9 @@ bool read_record(uint64_t sc, uint64_t addr, uint32_t index, uint16_t content, u
         return false;
     out.spent = out.mode != 1 && progress && guest::ok(progress, 16) &&
                 guest::rd<uint8_t>(progress + layout::kContentsProgState) == layout::kContentsProgSpent;
+    out.progress = progress;
+    out.done = (progress && guest::rd<uint8_t>(progress + layout::kContentsProgState) == layout::kContentsProgSpent) ||
+               (guest::rd<uint16_t>(addr + layout::kContentsRecState) & layout::kContentsRecDoneBit);
     uint32_t count = 0;
     if (!file_header(file, addr, out.id, &count)) return false;
     uint64_t at = guest::rd<uint64_t>(addr + layout::kContentsRecActions);
@@ -606,18 +614,41 @@ void shape_talks(::Ctx* c, uint64_t sc, const Pool& p, size_t& found, size_t& re
     }
 }
 
-// One scan: the four shapes.
+// R: a done record whose progress lacks the ran bit (saves where a member ran the record and the authority's copy was spent before
+// the claims' spend set the bit): every record waiting on it (leaf 0x1, 0x1266a0) never matched (content 694 record 29 on record 31).
+// The game sets the bit whenever it queues a record and a record is done only after a run, so the bit is set as that queue would have.
+void shape_ran(const Pool& p, size_t& checked, size_t& repaired) {
+    for (const Rec& r : p.recs) {
+        if (!r.done || !r.progress) continue;
+        ++checked;
+        const uint8_t flags = guest::rd<uint8_t>(r.progress + layout::kContentsProgFlags);
+        if (flags & layout::kContentsProgRanBit) continue;
+        guest::wr<uint8_t>(r.progress + layout::kContentsProgFlags, static_cast<uint8_t>(flags | layout::kContentsProgRanBit));
+        const uint8_t now = guest::rd<uint8_t>(r.progress + layout::kContentsProgFlags);
+        ++repaired;
+        journal::Rec(journal::Area::Sync, "save repair")
+            .in("shape R: content %u record %u (mode %u) is done (progress state %u, +0x2c 0x%04x, runs %u) without its ran bit",
+                r.content, r.id, r.mode, guest::rd<uint8_t>(r.progress + layout::kContentsProgState),
+                guest::rd<uint16_t>(r.addr + layout::kContentsRecState), guest::rd<uint16_t>(r.addr + layout::kContentsRecRuns))
+            .out("progress +0xe flags 0x%02x -> 0x%02x", flags, now)
+            .expect("the ran bit set")
+            .ok((now & layout::kContentsProgRanBit) != 0);
+    }
+}
+
+// One scan: the five shapes.
 void scan(::Ctx* c, uint64_t sc) {
     const Pool pool = read_pool(sc);
-    size_t scenes = 0, notices = 0, posted = 0, walks = 0, talks = 0, talks_made = 0;
+    size_t scenes = 0, notices = 0, posted = 0, walks = 0, talks = 0, talks_made = 0, ran = 0, ran_set = 0;
+    shape_ran(pool, ran, ran_set);   // first: the other shapes' conditions read the bit
     shape_scenes(c, pool, scenes);
     shape_notices(c, sc, notices, posted);
     shape_walks(c, sc, pool, walks);
     shape_talks(c, sc, pool, talks, talks_made);
     NXLOG_I(kTag,
             "Co-op reconcile: read %zu records in %u active entries (%u not read: not as the layout says); stuck: %zu scenes, %zu "
-            "notices (%zu posted), %zu walks, %zu story talks (%zu repaired)",
-            pool.recs.size(), pool.entries, pool.unread, scenes, notices, posted, walks, talks, talks_made);
+            "notices (%zu posted), %zu walks, %zu story talks (%zu repaired), %zu done records (%zu given their ran bit)",
+            pool.recs.size(), pool.entries, pool.unread, scenes, notices, posted, walks, talks, talks_made, ran, ran_set);
 }
 
 }  // namespace

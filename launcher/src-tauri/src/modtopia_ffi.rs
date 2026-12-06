@@ -32,10 +32,19 @@ pub fn platform_tag() -> &'static str {
 
 pub const FLAG_CODE: i32 = 1;
 pub const FLAG_LAYEREDFS: i32 = 4;
+#[allow(dead_code)]
 pub const FLAG_GAMEPLAY: i32 = 8;
 pub const FLAG_NEW_CODE: i32 = 16;
 pub const FLAG_KIND_GUESSED: i32 = 32;
 pub const FLAG_NETWORK: i32 = 128;
+#[allow(dead_code)]
+pub const FLAG_LOCAL: i32 = 256;
+#[allow(dead_code)]
+pub const FLAG_HOST_ONLY: i32 = 1024;
+#[allow(dead_code)]
+pub const SCOPE_CLIENT: i32 = 0;
+pub const SCOPE_HOST: i32 = 1;
+pub const SCOPE_ALL: i32 = 2;
 pub const STATE_OK: i32 = 0;
 pub const STATE_ERROR: i32 = 2;
 pub const SET_BOOL: i32 = 1;
@@ -86,6 +95,8 @@ struct RawModInfo {
     hook_points: c_int,
     patches: c_int,
     network: *const c_char,
+    scope: c_int,
+    tags: *const c_char,
 }
 
 #[repr(C)]
@@ -122,6 +133,9 @@ extern "C" {
     fn mt_loader_move(l: *mut MtLoader, id: *const c_char, delta: c_int) -> c_int;
     fn mt_loader_trust_mod(l: *mut MtLoader, id: *const c_char) -> c_int;
     fn mt_loader_gameplay_mods(l: *mut MtLoader, f: extern "C" fn(*mut c_void, *const c_char), user: *mut c_void) -> c_int;
+    fn mt_loader_host_mods(l: *mut MtLoader, f: extern "C" fn(*mut c_void, *const c_char), user: *mut c_void) -> c_int;
+    fn mt_tag_count() -> c_int;
+    fn mt_tag_name(i: c_int) -> *const c_char;
     fn mt_setting_count(l: *mut MtLoader, m: c_int) -> c_int;
     fn mt_setting_info(l: *mut MtLoader, m: c_int, i: c_int) -> *const RawSettingInfo;
     fn mt_setting_get_text(l: *mut MtLoader, m: c_int, i: c_int, out: *mut c_char, n: usize) -> c_int;
@@ -182,6 +196,8 @@ pub struct ModInfo {
     pub message: String,
     pub hook_points: i32,
     pub network: String,
+    pub scope: i32,
+    pub tags: Vec<String>,
 }
 
 /// One setting of a mod (MtSettingInfo) with its value now, copied.
@@ -264,6 +280,8 @@ impl Core {
                     message: text(m.message),
                     hook_points: m.hook_points,
                     network: text(m.network),
+                    scope: m.scope,
+                    tags: text(m.tags).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
                 })
             })
             .collect()
@@ -298,15 +316,24 @@ impl Core {
         ok(unsafe { mt_loader_trust_mod(self.l, id.as_ptr()) })
     }
 
-    /// "id@version" of every gameplay mod that is on, in load order.
-    pub fn gameplay_mods(&self) -> Vec<String> {
+    fn collect_scope_mods(&self, f: unsafe extern "C" fn(*mut MtLoader, extern "C" fn(*mut c_void, *const c_char), *mut c_void) -> c_int) -> Vec<String> {
         extern "C" fn add(user: *mut c_void, s: *const c_char) {
             // SAFETY: user is the &mut Vec passed below, alive for the call
             unsafe { &mut *(user as *mut Vec<String>) }.push(text(s));
         }
         let mut out: Vec<String> = Vec::new();
-        unsafe { mt_loader_gameplay_mods(self.l, add, &mut out as *mut Vec<String> as *mut c_void) };
+        unsafe { f(self.l, add, &mut out as *mut Vec<String> as *mut c_void) };
         out
+    }
+
+    /// "id@version" of every mod with scope = "all" that is on, in load order.
+    pub fn gameplay_mods(&self) -> Vec<String> {
+        self.collect_scope_mods(mt_loader_gameplay_mods)
+    }
+
+    /// "id@version" of every mod with scope = "host" that is on, in load order.
+    pub fn host_mods(&self) -> Vec<String> {
+        self.collect_scope_mods(mt_loader_host_mods)
     }
 
     /// The settings of mod `m` (its mod list index), with their values now.
@@ -393,6 +420,12 @@ pub fn version_satisfies(version: &str, range: &str) -> Option<bool> {
         0 => Some(false),
         _ => None,
     }
+}
+
+/// Canonical tag IDs from the Modtopia core's shared taxonomy (pure static table).
+pub fn known_tags() -> Vec<String> {
+    let n = unsafe { mt_tag_count() };
+    (0..n).map(|i| text(unsafe { mt_tag_name(i) })).filter(|s| !s.is_empty()).collect()
 }
 
 /// mt_version_compare: semantic version precedence.
