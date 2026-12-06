@@ -7,7 +7,11 @@
 #include <vector>
 
 #include "core/pkp_contents_lists.h"
+#include "core/pkp_coop_effects.h"
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_mut.h"
+#include "core/pkp_coop_oob.h"
 #include "core/pkp_coop_posters.h"
 #include "core/pkp_coop_standing.h"
 #include "core/pkp_guest.h"
@@ -57,6 +61,7 @@ struct Ask {
     uint16_t runs = 0;                       // Running: the record's finished runs before its insert
     bool answered = false;
     bool claimed = false;                    // the authority granted it (its lease lives there): beaten until the ask ends
+    uint32_t gen = 0;                        // the generation of that claim (RecordVerdict): echoed in its beats and its end
     Verdict verdict = Verdict::Held;
     int node = -1;                           // the verdict's node (the holder, the one that ran it)
     const char* why = "";                    // Spend: why
@@ -136,14 +141,26 @@ void send_claim(Ask& a, double now) {
                                                     .u8(static_cast<uint8_t>(a.src))
                                                     .u8(a.mode1 ? 1 : 0)
                                                     .u8(stage_here())
+                                                    .u32(epoch::world())
                                                     .take());
 }
 
-void send_end(uint64_t key, End how, uint32_t pc = 0) {
+constexpr uint32_t kGenOfAsk = 0xffffffffu;   // send_end: the generation is the ask's own
+
+// gen: the grant's generation, taken from the ask of that key unless the caller has it (a late grant has no ask).
+void send_end(uint64_t key, End how, uint32_t pc = 0, uint32_t gen = kGenOfAsk) {
+    if (gen == kGenOfAsk) {
+        gen = 0;
+        for (const Ask& a : st().asks)
+            if (a.key == key) gen = a.gen;
+    }
+    effects::flush(key, gen, how == End::Ran ? "its run ended" : "its claim ended without a run");
     link::to_authority(wire::Type::RecordEnd, wire::Writer(static_cast<uint8_t>(link::self()))
                                                   .u64(key)
                                                   .u8(static_cast<uint8_t>(how))
                                                   .u8(static_cast<uint8_t>(std::min<uint32_t>(pc, 0xff)))
+                                                  .u32(epoch::world())
+                                                  .u32(gen)
                                                   .take());
 }
 
@@ -509,7 +526,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
         // A held claim is beaten while it waits too (a grant that came inside a trip window waits there for the whole window). The
         // word is the run's pc + 1 while it runs here (0 while it waits): where the authority takes the run over if this player leaves.
         if (a.claimed && a.step != Step::Spend)
-            lease::beat_mine(detail::record_kind(), a.key, a.step == Step::Running ? a.pc + 1 : 0);
+            lease::beat_mine(detail::record_kind(), a.key, a.step == Step::Running ? a.pc + 1 : 0, a.gen);
         if (trip) {
             if (a.step == Step::Running) a.tripped = true;
             ++i;
@@ -532,6 +549,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
                 continue;
             }
             const bool ran = detail::runs(a.rec) != a.runs;
+            oob::sync_now(c);   // the run's end writes are in this save now: its effects go before the end
             send_end(a.key, ran ? End::Ran : End::NotRun, a.pc);
             const bool listed = detail::listed(c, sc, a.rec);
             const bool reset = !ran && (a.tripped || flushed(c, sc, a));
@@ -656,6 +674,19 @@ void clear_slot(uint64_t slot) {
     guest::wr<uint64_t>(slot + 0x10, 0);
 }
 
+// The "ran" bit of a record that ran elsewhere, set as the game's queue sets it (prog: the record's readable progress); false when it
+// was set already. `by` names the writer in the line.
+bool set_ran_bit(uint64_t sc, uint64_t rec, uint64_t prog, const char* by) {
+    const uint8_t flags = guest::rd<uint8_t>(prog + kProgFlags);
+    if ((flags & kProgRanBit) || COOP_MUT_IF("ran_bit")) return false;
+    guest::wr<uint8_t>(prog + kProgFlags, static_cast<uint8_t>(flags | kProgRanBit));
+    uint64_t key = 0;
+    const std::string n = key_of(sc, rec, &key) ? name(key) : journal::fmt("record 0x%llx", static_cast<unsigned long long>(rec));
+    NXLOG_I(kTag, "Co-op claims: record %s %s: its progress +0xe ran bit set (flags 0x%02x -> 0x%02x, progress state %u, runs %u, mode %u)",
+            n.c_str(), by, flags, flags | kProgRanBit, guest::rd<uint8_t>(prog + kProgState), runs(rec), mode1(rec) ? 1u : 0u);
+    return true;
+}
+
 }  // namespace
 
 void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot) {
@@ -671,15 +702,7 @@ void spend(::Ctx* c, uint64_t sc, uint64_t rec, uint64_t slot) {
     if (prog_ok) {
         // A record spent here ran on another process (or is given up for one): the game here never queued it, so its "ran" bit is
         // set as its queue would set it, or a later record's 0x1266a0 test of it stays false (content 694 record 29 on record 31).
-        const uint8_t flags = guest::rd<uint8_t>(prog + kProgFlags);
-        if (!(flags & kProgRanBit)) {
-            guest::wr<uint8_t>(prog + kProgFlags, static_cast<uint8_t>(flags | kProgRanBit));
-            uint64_t key = 0;
-            const std::string n = key_of(sc, rec, &key) ? name(key) : journal::fmt("record 0x%llx", static_cast<unsigned long long>(rec));
-            NXLOG_I(kTag, "Co-op claims: record %s spent: its progress +0xe ran bit set (flags 0x%02x -> 0x%02x, progress state %u, "
-                    "runs %u, mode %u)", n.c_str(), flags, flags | kProgRanBit, guest::rd<uint8_t>(prog + kProgState), runs(rec),
-                    one ? 1u : 0u);
-        }
+        set_ran_bit(sc, rec, prog, "spent");
         guest::wr<uint8_t>(prog + kProgState, one ? 0 : 2);
         if (one) guest::wr<uint8_t>(prog + kProgPc, 0);
     }
@@ -800,19 +823,24 @@ void on_verdict_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     const uint64_t key = r.u64();
     const auto v = static_cast<Verdict>(r.u8());
     const uint8_t node = r.u8();
+    const uint32_t gen = r.u32();
     if (!r.ok() || static_cast<uint8_t>(v) < 1 || static_cast<uint8_t>(v) > 4) return;
     State& s = st();
     for (Ask& a : s.asks) {
         if (a.key != key) continue;
         const double now = qpc::seconds();
+        if (v == Verdict::Granted && a.gen != gen) {
+            if (a.gen) NXLOG_W(kTag, "Co-op claims: record %s: the grant's generation is %u now (was %u)", detail::name(key).c_str(), gen, a.gen);
+            a.gen = gen;
+        }
         if (a.step == Step::Waiting && !a.answered) {
             a.answered = true;
             a.verdict = v;
             a.claimed = v == Verdict::Granted;
             a.node = node == wire::kNobody ? -1 : node;
             // The authority's claim clock runs from its grant; an answer that is slow here is what a "given up" there follows.
-            NXLOG_I(kTag, "Co-op claims: record %s: the authority's answer: %s (n%d), %.1f s after its queue here, %.1f s after the last "
-                    "ask", detail::name(key).c_str(), verdict_name(v), a.node, now - a.made, now - a.sent);
+            NXLOG_I(kTag, "Co-op claims: record %s: the authority's answer: %s (n%d, claim gen %u), %.1f s after its queue here, %.1f s "
+                    "after the last ask", detail::name(key).c_str(), verdict_name(v), a.node, gen, now - a.made, now - a.sent);
             return;
         }
         if (a.step == Step::Running && v == Verdict::GivenUp)
@@ -826,8 +854,8 @@ void on_verdict_message(::Ctx*, int, uint8_t, wire::Reader& r) {
         return;
     }
     if (v == Verdict::Granted) {   // a late grant for a record decided here already: never run, the claim ends
-        send_end(key, End::NotTaken);
-        NXLOG_I(kTag, "Co-op claims: record %s granted after it was decided here: not taken", detail::name(key).c_str());
+        send_end(key, End::NotTaken, 0, gen);
+        NXLOG_I(kTag, "Co-op claims: record %s granted (gen %u) after it was decided here: not taken", detail::name(key).c_str(), gen);
     }
 }
 
@@ -867,6 +895,43 @@ void reset() {
 }
 
 double last_run() { return st().ran_at; }
+
+uint64_t running_key() {
+    if (link::is_authority()) return 0;
+    for (const Ask& a : st().asks)
+        if (a.step == Step::Running) return a.key;
+    return 0;
+}
+
+uint32_t running_gen() {
+    if (link::is_authority()) return 0;
+    for (const Ask& a : st().asks)
+        if (a.step == Step::Running) return a.gen;
+    return 0;
+}
+
+Apply apply_progress(uint64_t key, bool ran_bit, int state, std::string* what) {
+    const uint64_t sc = contentslists::scheduler(base());
+    const uint64_t rec = detail::record_of(sc, key);
+    if (!rec) {
+        *what = "its content is not loaded here";
+        return Apply::Refused;
+    }
+    const uint64_t prog = guest::rd<uint64_t>(rec + kRecProgress);
+    if (!prog || !guest::ok(prog, kProgFlags + 1)) {
+        *what = "its record has no progress here";
+        return Apply::Refused;
+    }
+    const bool bit = ran_bit && detail::set_ran_bit(sc, rec, prog, "ran on a member (its effects)");
+    const uint8_t was = guest::rd<uint8_t>(prog + kProgState);
+    const bool moved = state >= 0 && was != state;
+    if (moved) guest::wr<uint8_t>(prog + kProgState, static_cast<uint8_t>(state));
+    what->clear();
+    if (ran_bit) *what += bit ? "ran bit set" : "ran bit already set";
+    if (state >= 0) *what += journal::fmt("%sprogress state %s%u%s", ran_bit ? "; " : "", moved ? "" : "already ", static_cast<unsigned>(moved ? was : state),
+                                          moved ? journal::fmt(" -> %d", state).c_str() : "");
+    return bit || moved ? Apply::Done : Apply::Same;
+}
 
 bool member_running(uint64_t rec, uint64_t* key, bool* granted) {
     if (!rec || link::is_authority()) return false;

@@ -43,6 +43,14 @@
 // any of those values changes, and every kWatchEvery while it is under construction, so a stalled build in a report names its gate.
 // The watch runs on members too (their view of the replicated build), and a build held at state 9 (built, its confirm never run)
 // gets a warning every kBuiltWarn with the worker's work row as this process holds it.
+// The confirm backstop (the authority only; RE: modding-docs coop-v2/proto-re/BUILDINGS-RE.md). A build that stands at state 9 with its
+// progress full for kSelfAfter, with no event on the authority's slot 0 runner, no confirm talk under way (confirmtalk::pending), the
+// contents scheduler able to take the notice and no member's completed notice queued, is completed by the game's own completer
+// 0x863d48(obj) (layout::kBuildConfirm, as pkp_coop_worldaction.cpp's row 1 calls it for a member): its host arm commits state 0xc,
+// posts the kind 23 notice and sets +0x61. Once per record slot and session. The next frame's tick reads the state back; a state
+// still 9 after kSelfWarn is a warning. Every wait is lined when its reason changes and every kSelfLogEvery, with the skipped count.
+// confirm_build() is the same call for the effects applier (pkp_coop_effects_apply.cpp: a member's record state 0xc over the authority's 9),
+// with the same guards and the same readback line.
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
@@ -52,6 +60,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "nxrt/qpc.h"
@@ -80,7 +89,7 @@ constexpr double kWatchEvery = 10.0;
 constexpr double kWatchPass = 1.0;
 constexpr int kWorkLast = 0xb;                                   // +0x51 kInWorkFirst..kWorkLast: under construction
 constexpr int kBuilt = 9;                                        // +0x51: built, waits for its confirm (BUILDING-RE.md section 6)
-constexpr uint64_t kObjProgress = 0x38, kObjStepTimer = 0x40, kObjStep = 0x57;
+constexpr uint64_t kObjProgress = 0x38, kObjStepTimer = 0x40, kObjStep = layout::kBuildStep;
 constexpr uint64_t kVtTotal = 0x5b0, kVtSteps = 0x658, kVtWorker = 0x6e8;
 constexpr uint64_t kRecWorkerId = 0x08, kRecStart = 0x10, kRecFlags = 0x1b, kRecWorking = 0x20;
 constexpr uint64_t kGmRoot = 0x3483b58;                          // **(main + this): the GM the tick reads
@@ -91,16 +100,34 @@ constexpr double kBuiltWarn = 300.0;                             // a build at k
 constexpr uint64_t kWorkRows = 0x741a38, kWorkRowSize = 0x48;    // save root +: the creature work rows (chara-indexed; cmd 0x4e's key at +8)
 constexpr uint64_t kWorkRowShown = 8, kWorkRowBytes = 0x18;      // +8..+0x1f: key +8 / +0xa / +0xc, set byte +0xf, +0x18..+0x1e
 
+constexpr double kSelfAfter = 90.0;      // the backstop acts this long after the build was first seen at kBuilt
+constexpr double kSelfLogEvery = 10.0;   // a wait with the same reason is lined this often
+constexpr double kSelfWarn = 5.0;        // a state still kBuilt this long after the completer ran is a warning
+
 struct Watch {
     uint64_t key = 0;     // the values compared for a change
     double at = -1e9;     // its last line
     double built = 0;     // first seen at kBuilt (0: not there)
     double warned = 0;    // its last kBuilt warning
+    int self_code = -1;   // the backstop's last wait: its reason code, when it was lined, the checks since
+    double self_at = -1e9;
+    uint32_t self_skipped = 0;
+};
+
+struct Check {   // a completer run whose result is read back
+    uint32_t slot;
+    int before;
+    int type;
+    double at;
+    const char* by;   // who ran it: "backstop" or "effects"
+    uint32_t frames = 0;
 };
 
 struct State {
     std::vector<Done> commits;     // seen at the commit site, the sender not checked yet
     std::vector<Done> waiting;     // a member's, waiting until intents::post_block clears
+    std::vector<Check> checks;     // the backstop's runs, read back on the next ticks
+    bool confirmed[layout::kBuildRecordCount] = {};   // the backstop ran for this slot (once per session)
     Watch watch[layout::kBuildRecordCount];
     double watch_pass = -1e9;      // the watch's last pass (it calls the game's getters: kWatchPass apart, not every frame)
 };
@@ -244,6 +271,111 @@ void built_warning(uint32_t slot, int type, uint16_t worker, uint8_t working, do
         .warn();
 }
 
+// The placed object of an active build record slot, or 0.
+uint64_t placed(::Ctx* c, uint32_t slot) {
+    const uint64_t data = guest::deref(guest::deref(base() + layout::kCharaStatusRoot));
+    if (!data || !guest::ok(data + layout::kBuildRecords, layout::kBuildRecordCount * layout::kBuildRecordSize)) return 0;
+    const uint64_t rec = data + layout::kBuildRecords + slot * layout::kBuildRecordSize;
+    const uint64_t obj = (guest::rd<uint8_t>(rec + layout::kBuildRecordActive) & 1) ? guest::call(c, base() + layout::kPlacedObjectByKey, rec) : 0;
+    return guest::ok(obj, layout::kBuildSlot + 1) ? obj : 0;
+}
+
+// The confirm backstop's first sight of a build at kBuilt.
+void self_armed(uint32_t slot, int type, uint16_t worker, float progress, float total) {
+    journal::Rec r(journal::Area::Sync, "build confirm backstop");
+    r.in("slot %u type %d worker character %u built, progress %.0f/%.0f", slot, type, static_cast<unsigned>(worker),
+         static_cast<double>(progress), static_cast<double>(total));
+    if (st().confirmed[slot]) r.out("not armed: it ran for this slot already this session");
+    else r.out("armed: the game's completer 0x863d48 runs here after %.0f s at state 9 if nothing else confirmed it", kSelfAfter);
+}
+
+// The game's completer 0x863d48(obj) for a build at kBuilt, the one call both the backstop and the effects applier make: empty when
+// called (after: the state read at once; the next frames' readback is queued, verify()), else why it was not (visitor process).
+std::string run_completer(::Ctx* c, uint32_t slot, uint64_t obj, int type, const char* by, double now, int& after) {
+    if ((guest::call(c, base() + layout::kIsVisitor, 0) & 1) != 0)
+        return "this process is a visitor (0x376c4): the completer would run its visitor arm; not called";
+    const uint64_t sp = guest::scratch(c, 0x100);
+    guest::call(c, base() + layout::kBuildConfirm, obj, 0, 0, 0, 0, sp);
+    after = guest::rd<int8_t>(obj + layout::kBuildState);
+    st().checks.push_back(Check{slot, kBuilt, type, now, by});
+    return {};
+}
+
+// The backstop for a build at kBuilt: the wait's reason (lined on a change and every kSelfLogEvery), or the completer.
+void self_confirm(::Ctx* c, uint32_t slot, uint64_t obj, int type, uint16_t worker, bool full, float progress, float total, Watch& w,
+                  double now) {
+    State& s = st();
+    if (s.confirmed[slot]) return;
+    int code = 0;
+    std::string why;
+    if (now - w.built < kSelfAfter) {
+        code = 1;
+        why = "built less than the wait ago";
+    } else if (!full) {
+        code = 2;
+        why = journal::fmt("progress %.0f/%.0f is not full", static_cast<double>(progress), static_cast<double>(total));
+    } else if (entry::in_trip()) {
+        code = 3;
+        why = "a trip window is open";
+    } else if (const char* block = intents::post_block(c)) {
+        code = 4;
+        why = journal::fmt("the contents scheduler cannot take the notice: %s", block);
+    } else if (const uint16_t ev = contents::current_event(c)) {
+        code = 5;
+        why = journal::fmt("event %u runs on slot 0", static_cast<unsigned>(ev));
+    } else if (!(why = confirmtalk::pending(c, worker)).empty()) {
+        code = 6;
+    } else if (!s.commits.empty() || !s.waiting.empty()) {
+        code = 7;
+        why = journal::fmt("a member's completed notice is queued (%zu + %zu)", s.commits.size(), s.waiting.size());
+    }
+    if (code) {
+        if (code != w.self_code || now - w.self_at >= kSelfLogEvery) {
+            journal::Rec(journal::Area::Sync, "build confirm backstop")
+                .in("slot %u type %d held at state 9 for %.0f s", slot, type, now - w.built)
+                .out("waits: %s (%u checks since the last line)", why.c_str(), w.self_skipped);
+            w.self_code = code;
+            w.self_at = now;
+            w.self_skipped = 0;
+        } else {
+            ++w.self_skipped;
+        }
+        return;
+    }
+    s.confirmed[slot] = true;
+    journal::Rec r(journal::Area::Sync, "build confirm backstop");
+    r.in("slot %u type %d worker character %u: state 9 for %.0f s, progress %.0f/%.0f, slot 0 idle, no confirm talk, notice gate open",
+         slot, type, static_cast<unsigned>(worker), now - w.built, static_cast<double>(progress), static_cast<double>(total));
+    int after = 0;
+    const std::string refused = run_completer(c, slot, obj, type, "backstop", now, after);
+    if (!refused.empty()) r.refused("%s", refused.c_str()).warn();
+    else r.out("called the game's completer 0x863d48(obj): state %d -> %d at once; read again next frame", kBuilt, after);
+}
+
+// The backstop's runs read back: the first tick after the call, then until kSelfWarn.
+void verify(::Ctx* c) {
+    State& s = st();
+    const double now = qpc::seconds();
+    for (size_t i = 0; i < s.checks.size();) {
+        Check& k = s.checks[i];
+        ++k.frames;
+        const uint64_t obj = placed(c, k.slot);
+        const int state = obj ? guest::rd<int8_t>(obj + layout::kBuildState) : kNone;
+        const bool over = !obj || state == kDone || now - k.at >= kSelfWarn;
+        if (k.frames == 1 || over) {
+            journal::Rec r(journal::Area::Sync, "build confirm backstop");
+            r.in("slot %u type %d, %.2f s and %u frame(s) after the completer ran (%s; state %d before)", k.slot, k.type, now - k.at,
+                 k.frames, k.by, k.before);
+            if (state == kDone) r.out("state %d: completed", state);
+            else if (!obj) r.out("the building is gone from the slot: stage changed or removed");
+            else if (over) r.out("state is still %d: the completer did not complete it (its type row / manager gate returned early?)", state).warn();
+            else r.out("state %d, not 0xc yet: read again until %.0f s", state, kSelfWarn);
+        }
+        if (over) s.checks.erase(s.checks.begin() + static_cast<std::ptrdiff_t>(i));
+        else ++i;
+    }
+}
+
 // The construction watch: every active build record whose building is under construction.
 void watch(::Ctx* c) {
     State& s = st();
@@ -286,11 +418,17 @@ void watch(::Ctx* c) {
                              (uint64_t{working != 0} << 25) | (uint64_t{worker} << 26) | (static_cast<uint64_t>((flags >> 2) & 1) << 27) |
                              (uint64_t{autosave - 1 < 5} << 28) | (uint64_t{jcount != 0} << 29) | (uint64_t{jstate & 0xff} << 30) |
                              (uint64_t{timed_out} << 38) | (uint64_t{worker_id} << 39);
-        if (state != kBuilt) w.built = 0;
-        else if (!w.built) w.built = now;
-        else if (now - w.built >= kBuiltWarn && now - w.warned >= kBuiltWarn) {
-            w.warned = now;
-            built_warning(slot, type, worker_id, working, now - w.built);
+        if (state != kBuilt) {
+            w.built = 0;
+        } else {
+            if (!w.built) {
+                w.built = now;
+                if (authority()) self_armed(slot, type, worker_id, progress, total);
+            } else if (now - w.built >= kBuiltWarn && now - w.warned >= kBuiltWarn) {
+                w.warned = now;
+                built_warning(slot, type, worker_id, working, now - w.built);
+            }
+            if (authority()) self_confirm(c, slot, obj, type, worker_id, timed_out, progress, total, w, now);
         }
         if (key == w.key && now - w.at < kWatchEvery) continue;
         const bool changed = key != w.key;
@@ -325,6 +463,36 @@ bool completed(::Ctx* c, uint8_t building) {
     return state < kInWorkFirst || state >= kDone;   // not standing unfinished here (what a finished building's record holds later is not read)
 }
 
+Confirmed confirm_build(::Ctx* c, uint32_t slot, const char* by) {
+    Confirmed r;
+    if (!authority()) {
+        r.why = "this process is not the authority";
+        return r;
+    }
+    const uint64_t obj = slot < layout::kBuildRecordCount ? placed(c, slot) : 0;
+    if (!obj) {
+        r.why = "no placed building in that record slot here";
+        return r;
+    }
+    r.before = guest::rd<int8_t>(obj + layout::kBuildState);
+    r.type = static_cast<int8_t>(vcall(c, obj, layout::kBuildTypeSlot));
+    if (r.before != kBuilt) {
+        r.why = journal::fmt("the building's state is %d here, the completer runs from %d only", r.before, kBuilt);
+        return r;
+    }
+    if (entry::in_trip()) {
+        r.why = "a trip window is open";
+        return r;
+    }
+    if (const char* block = intents::post_block(c)) {
+        r.why = journal::fmt("the contents scheduler cannot take the notice: %s", block);
+        return r;
+    }
+    r.why = run_completer(c, slot, obj, r.type, by, qpc::seconds(), r.after);
+    r.called = r.why.empty();
+    return r;
+}
+
 int on_commit(::Ctx* c) {
     if (!authority()) return 0;
     const uint8_t from = static_cast<uint8_t>(c->x[2]);
@@ -347,12 +515,14 @@ void tick(::Ctx* c, bool) {
     if (!authority()) {
         s.commits.clear();
         s.waiting.clear();
+        s.checks.clear();
         if (link::in_session()) watch(c);   // a member's view of the same builds (logs only)
         return;
     }
     const uint8_t here = session::area_stage();
     resolve(c);
     post(c, here);
+    verify(c);
     watch(c);
 }
 

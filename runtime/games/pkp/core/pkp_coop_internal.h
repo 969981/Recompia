@@ -39,6 +39,7 @@
 //   pkp_coop_discovery.cpp the Pokédex entries and habitats any member found, found by every member, with the game's own scenes
 //   pkp_coop_placement.cpp a member's "object placed" notice to the contents, raised once the host has put the object in its world
 //   pkp_coop_contents.cpp  a scene a content queued that the event queue refused: asked for again until it plays
+//   pkp_coop_fadeout.cpp  an event chain that ended with the picture faded out and nothing to bring it back: faded in (pkp_coop_fadeout.h)
 //   pkp_coop_bag.cpp      a member's bag stays its own at a join: the host's stored copy of it is never sent
 //   pkp_coop_wirelog.cpp  every message sent, received, passed on or dropped, in the journal (pkp_journal.h area Sync)
 //   pkp_coop_digest.cpp   the shared state's digests: the authority's, compared by every member; the entries that differ, logged on both
@@ -171,6 +172,8 @@ uint8_t self();
 bool is_authority();
 // This process's side holds the group's world: in a session the authority, outside one the launch's host.
 bool acting_authority();
+// How many messages from the authority were delivered to this process's routes so far (flight recorder: what the sync applied).
+uint32_t from_authority_count();
 int authority();
 // A rule change of this process's player (a shared route): to the authority, which applies it and passes it on to every other member.
 bool share(wire::Type type, std::vector<uint8_t>&& payload);
@@ -1198,6 +1201,9 @@ void on_member_ask(::Ctx* c, int node, uint16_t actor);
 // the next tick (the authority).
 void send_whole(int node);
 bool whole_due();
+// The authority: why a confirm talk may be under way for the worker (character id): this player in a talk, the balloon marks not sent,
+// or a member holding the worker's talk lock. Empty when none.
+std::string pending(::Ctx* c, uint16_t chara);
 void tick(::Ctx* c, bool in_game);
 void on_session_change();
 void reset();
@@ -1503,6 +1509,15 @@ void tick(::Ctx* c, bool in_game);
 // state 7..0xb) in this world, found as the game's condition 0xb81 finds it: the reconcile's fact for a record that waits for the
 // "building completed" notice.
 bool completed(::Ctx* c, uint8_t building);
+struct Confirmed {
+    bool called = false;   // the completer ran
+    int before = -1, after = -1, type = -1;   // the build state before / right after, the building type (-1: not read)
+    std::string why;       // not called: the reason
+};
+// The authority's confirm of the build at record slot (state 9 -> 0xc, the game's completer 0x863d48(obj); by names the caller in
+// the log): the backstop's call, kept for any caller. Not called with no placed building, a state other than 9, a trip window, a
+// closed notice gate (intents::post_block) or a visitor process. The next frames' readback is lined by the tick.
+Confirmed confirm_build(::Ctx* c, uint32_t slot, const char* by);
 void on_session_change();   // this process joined or left: the queue dropped
 void reset();
 }  // namespace builddone
