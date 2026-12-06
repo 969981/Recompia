@@ -37,6 +37,8 @@
 // character id at record +0x08 resolved to its actor, the byte +0x10 of that actor's work part (+0x2cc8), which the creature's work
 // AI sets only where IsMine holds (0x33a368). With the step held, the countdown stays at its last minute. One line per build when
 // any of those values changes, and every kWatchEvery while it is under construction, so a stalled build in a report names its gate.
+// The watch runs on members too (their view of the replicated build), and a build held at state 9 (built, its confirm never run)
+// gets a warning every kBuiltWarn with the worker's work row as this process holds it.
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
@@ -80,9 +82,16 @@ constexpr uint64_t kGmRoot = 0x3483b58;                          // **(main + th
 constexpr uint64_t kGmAutosave = 0x3bb5e0, kGmJobs = 0xc0;       // GM +: u32 autosave step (1..5 holds the tick), the job queue
 constexpr uint64_t kJobsState = 0x10820, kJobsStart = 0x10f40, kJobsCount = 0x10f48;
 
+constexpr int kBuilt = 9;                                        // built, waiting for its confirm (BUILDING-RE 6)
+constexpr double kBuiltWarn = 300.0;                             // a build at kBuilt this long gets a warning, then again every as long
+constexpr uint64_t kWorkRows = 0x741a38, kWorkRowSize = 0x48;    // save root +: the creature work rows (chara-indexed; cmd 0x4e's key at +8)
+constexpr uint64_t kWorkRowShown = 8, kWorkRowBytes = 0x18;      // +8..+0x1f: key +8 / +0xa / +0xc, set byte +0xf, +0x18..+0x1e
+
 struct Watch {
     uint64_t key = 0;     // the values compared for a change
     double at = -1e9;     // its last line
+    double built = 0;     // first seen at kBuilt (0: not there)
+    double warned = 0;    // its last kBuilt warning
 };
 
 struct State {
@@ -214,6 +223,23 @@ float vcall_f(::Ctx* c, uint64_t obj, uint64_t slot) {
     return after.v[0].f[0];
 }
 
+// A build held at kBuilt: only the completer 0x863d48 (script cmd 0x4e, keyed by the worker's work row) moves it on, and the host's
+// grant 0x554a60 refuses the confirm event 0xe20 online while the building is at 9. The worker's work row is shown as this process
+// holds it (a member gets it through the CraftBuild replication 0x2ae3ec; an empty one leaves cmd 0x4e no building).
+void built_warning(uint32_t slot, int type, uint16_t worker, uint8_t working, double held) {
+    const uint64_t r = guest::deref(base() + layout::kSaveRoot);
+    const uint64_t row = r ? r + kWorkRows + uint64_t{worker} * kWorkRowSize + kWorkRowShown : 0;
+    uint8_t raw[kWorkRowBytes] = {};
+    const bool have = worker < layout::kCharaCount && row && guest::read(row, raw, sizeof raw);
+    journal::Rec(journal::Area::Sync, "build at 9")
+        .in("slot %u type %d worker character %u record +0x20 %u, %s", slot, type, static_cast<unsigned>(worker),
+            static_cast<unsigned>(working), link::is_authority() ? "authority" : "member")
+        .out("built and waiting for its confirm for %.0f s; worker's work row +8..+0x1f: %s", held,
+             have ? journal::hex_bytes(raw, sizeof raw).c_str() : "unread")
+        .note("only 0x863d48 (script cmd 0x4e from the confirm talk, scene 0xe20) moves 9 -> 0xc; talk to the worker to offer it")
+        .warn();
+}
+
 // The construction watch: every active build record whose building is under construction.
 void watch(::Ctx* c) {
     State& s = st();
@@ -256,6 +282,12 @@ void watch(::Ctx* c) {
                              (uint64_t{working != 0} << 25) | (uint64_t{worker} << 26) | (static_cast<uint64_t>((flags >> 2) & 1) << 27) |
                              (uint64_t{autosave - 1 < 5} << 28) | (uint64_t{jcount != 0} << 29) | (uint64_t{jstate & 0xff} << 30) |
                              (uint64_t{timed_out} << 38) | (uint64_t{worker_id} << 39);
+        if (state != kBuilt) w.built = 0;
+        else if (!w.built) w.built = now;
+        else if (now - w.built >= kBuiltWarn && now - w.warned >= kBuiltWarn) {
+            w.warned = now;
+            built_warning(slot, type, worker_id, working, now - w.built);
+        }
         if (key == w.key && now - w.at < kWatchEvery) continue;
         const bool changed = key != w.key;
         w.key = key;
@@ -305,7 +337,9 @@ void tick(::Ctx* c, bool) {
     State& s = st();
     if (!c) return;
     if (!authority()) {
-        s = State{};
+        s.commits.clear();
+        s.waiting.clear();
+        if (link::in_session()) watch(c);   // a member's view of the same builds (logs only)
         return;
     }
     const uint8_t here = session::area_stage();
