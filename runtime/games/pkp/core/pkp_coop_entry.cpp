@@ -55,12 +55,14 @@
 #include <string>
 #include <vector>
 
+#include "nxrt/log.h"
 #include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp::coop::entry {
 
 namespace {
 
+constexpr double kChainMax = 240.0;    // a chain of re-filed trips closes this long after its first filing (each filing restarts kWindowMax)
 constexpr double kWindowMax = 120.0;   // a window open this long closes: one aborted trip must not mute the session for good
 constexpr double kJoinSettled = 2.0;   // a join window closes once the area has been settled this long (the entry came first)
 constexpr double kPullAgain = 5.0;     // a member's pull with no EntryDone this long is sent again (same epoch)
@@ -91,6 +93,8 @@ struct Answer {
 struct State {
     bool open = false;            // inside a trip window
     double opened_at = 0;
+    double chain_at = 0;          // when the first trip of the open chain was filed
+    uint32_t chain_n = 0;         // trips filed in that chain
     Why why = Why::None;
     double settled_since = 0;     // a join window: since when the area has been settled (0: not now)
     uint32_t epoch = 0;           // area entries seen this launch
@@ -230,6 +234,10 @@ void send_pull() {
 size_t close_window() {
     State& s = st();
     s.open = false;
+    if (s.chain_at > 0)
+        NXLOG_I("pkp", "Co-op entry: trip chain of %u filings closed after %.1f s", s.chain_n, qpc::seconds() - s.chain_at);
+    s.chain_at = 0;
+    s.chain_n = 0;
     s.why = Why::None;
     s.settled_since = 0;
     return link::held_count();
@@ -293,6 +301,13 @@ int on_trip_filed(::Ctx* c) {
     journal::Rec r(journal::Area::Travel, "trip");
     r.in("filed kind=%u from stage=%u", kind, stage_of(gm));
     r.out(s.open ? "window open (again: its time limit starts over)" : "window open");
+    if (!s.open || !s.chain_at) {
+        s.chain_at = qpc::seconds();
+        s.chain_n = 0;
+    }
+    ++s.chain_n;
+    NXLOG_I("pkp", "Co-op entry: trip filing %u of this chain (kind %u), chain open %.1f s of %.0f s allowed", s.chain_n, kind,
+            qpc::seconds() - s.chain_at, kChainMax);
     s.open = true;
     s.opened_at = qpc::seconds();
     s.why = Why::Trip;
@@ -338,7 +353,11 @@ void tick(::Ctx* c, bool in_game) {
     s.tick_at = now;
     if (link::is_authority()) finish_answers(dt);
     if (s.open) {
-        if (now - s.opened_at >= kWindowMax) {
+        if (s.chain_at > 0 && now - s.chain_at >= kChainMax) {
+            NXLOG_W("pkp", "Co-op entry: trip chain of %u filings open %.0f s since its first (cap %.0f s, last filing %.0f s ago): forced closed",
+                    s.chain_n, now - s.chain_at, kChainMax, now - s.opened_at);
+            close_without_entry(c, "240 s since the first trip");
+        } else if (now - s.opened_at >= kWindowMax) {
             close_without_entry(c, "120 s");
         } else if (s.why == Why::Joined) {
             if (!session::area_settled(in_game)) s.settled_since = 0;
