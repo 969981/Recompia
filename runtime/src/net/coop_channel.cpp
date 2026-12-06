@@ -9,6 +9,7 @@
 
 #include "coop_channel_wire.h"
 #include "nxrt/coop_channel.h"
+#include "nxrt/coop_flight.h"
 #include "nxrt/log.h"
 #include "vnet.h"
 
@@ -171,6 +172,7 @@ void CoopChannel::run() {
         // to 0, as the subnet-wide one: a closing BYE is a leave, never "it dropped us" (on_frame)
         for (auto& [node, pe] : peers_) send_frame(ip_of(node), kBye, 0, nullptr, 0, now);
         NXLOG_I("net", "coop channel: closed");
+        flight_shutdown("the channel closed");
         port_.reset();
     }
 }
@@ -206,8 +208,15 @@ bool CoopChannel::open_port() {
     return true;
 }
 
+void CoopChannel::flight_shutdown(const char* why) {
+    if (!had_members_) return;
+    had_members_ = false;
+    coop_flight::dump(cofr::kDumpShutdown, why);
+}
+
 void CoopChannel::session_down(const char* why) {
     NXLOG_I("net", "coop channel: out of the session (%s): %zu member(s) leave", why, peers_.size());
+    flight_shutdown(why);
     std::vector<int> nodes;
     for (auto& [node, pe] : peers_)
         if (pe.joined) nodes.push_back(node);
@@ -344,6 +353,7 @@ void CoopChannel::on_frame(uint32_t src, const uint8_t* p, size_t n, int64_t now
     }
     if (!pe.joined) {
         pe.joined = true;
+        had_members_ = true;
         send_hello(node, pe, now);   // the other side may still be waiting for our answer
         NXLOG_I("net", "coop channel: node %d joined%s (its connection %08x, ours %08x)", node,
                 node == node_of(host_ip_) ? " (the authority)" : "", pe.conn, my_conn_);
@@ -410,6 +420,7 @@ bool CoopChannel::tick(int64_t now) {
                 "coop channel: node %d: the stream no longer matches (to it: seq %u, una %u, %zu in flight, %u acks below una; from "
                 "it: next %u, %zu kept early, %u frames beyond the window): dropped to meet again",
                 node, s.next_seq(), s.una(), s.in_flight(), s.acks_below(), s.rx_next(), s.early(), s.beyond_window());
+        coop_flight::dump(cofr::kDumpDesync, ("stream to node " + std::to_string(node) + " no longer matches").c_str());
         drop_peer(node, "dropped: its stream no longer matches ours", true, now);
         lost_member = true;
     }
@@ -429,6 +440,7 @@ bool CoopChannel::tick(int64_t now) {
         char why[96];
         snprintf(why, sizeof why, "timed out: no ack progress for %d s (%zu bytes in flight)",
                  static_cast<int>(CoopStream::kTxStallMs / 1000), bytes);
+        coop_flight::dump(cofr::kDumpDesync, ("node " + std::to_string(node) + " stalled: " + why).c_str());
         drop_peer(node, why, true, now);
         lost_member = true;
     }

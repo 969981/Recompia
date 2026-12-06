@@ -69,6 +69,7 @@ private:
     void run();
     bool open_port();
     void session_down(const char* why);
+    void flight_shutdown(const char* why);   // once per session that had members (nxrt/coop_flight.h)
     void on_frame(uint32_t src, const uint8_t* p, size_t n, int64_t now);
     // The member's connection is over: a leave if it had joined, and its id is refused from now on (tell: send it a goodbye).
     void drop_peer(int node, const char* why, bool tell, int64_t now);
@@ -103,6 +104,7 @@ private:
     };
     std::map<int, Gone> gone_;    // by node
     int64_t last_bcast_ms_ = 0;
+    bool had_members_ = false;    // a member joined in this session: its end writes the flight recorder's shutdown dump
     size_t rr_ = 0;               // which peer pumps first (fair share of the per-tick budget)
     std::vector<uint8_t> tx_;
     std::mt19937 rng_{std::random_device{}()};   // connection ids
