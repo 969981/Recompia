@@ -198,24 +198,33 @@ void report_held(MtLoader* L, const std::vector<std::string>& waiting) {
 }
 
 // For bug reports, once the mods are started, patched and checked: one line a mod (its state this run, id, version, what it holds, and the
-// core's message: why it is off, or a note), then the gameplay mods every player of a Link Play session needs (gameplay_mods()).
+// core's message: why it is off, or a note), then the Link Play mods (all-player and host-only).
 void log_mods(MtLoader* L) {
     for (int i = 0, n = mt_loader_count(L); i < n; ++i) {
         const MtModInfo* m = mt_loader_info(L, i);
         if (!m) continue;
         const int f = m->flags;
         const char* state = m->state == MT_STATE_OK ? "on" : m->state == MT_STATE_OFF ? "off" : "error";
+        const char* sc = f & MT_MOD_GAMEPLAY ? " [gameplay]" : f & MT_MOD_HOST_ONLY ? " [host]" : f & MT_MOD_LOCAL ? " [local]" : "";
+        const bool has_tags = m->tags && *m->tags;
         const bool msg = m->message && *m->message;
-        NXLOG_AT(m->state == MT_STATE_ERROR ? LogLevel::Warn : LogLevel::Info, kTag, "mods: %-5s %s %s%s%s%s%s%s%s%s%s", state, m->id, m->version,
+        NXLOG_AT(m->state == MT_STATE_ERROR ? LogLevel::Warn : LogLevel::Info, kTag, "mods: %-5s %s %s%s%s%s%s%s%s%s%s%s%s%s", state, m->id, m->version,
                  f & MT_MOD_HAS_CODE ? " [code]" : "", f & MT_MOD_NEW_CODE ? " [new code]" : "", f & MT_MOD_HAS_DATA ? " [data]" : "",
-                 f & MT_MOD_HAS_PATCHES ? " [patches]" : "", f & MT_MOD_LAYEREDFS ? " [LayeredFS]" : "", f & MT_MOD_GAMEPLAY ? " [gameplay]" : "",
+                 f & MT_MOD_HAS_PATCHES ? " [patches]" : "", f & MT_MOD_LAYEREDFS ? " [LayeredFS]" : "", sc,
+                 has_tags ? " [" : "", has_tags ? m->tags : "", has_tags ? "]" : "",
                  msg ? ": " : "", msg ? m->message : "");
     }
+    auto join = [](const std::vector<std::string>& items) {
+        std::string list;
+        for (const std::string& s : items) list += (list.empty() ? "" : ", ") + s;
+        return list;
+    };
     const std::vector<std::string> gameplay = gameplay_mods();
-    if (gameplay.empty()) return;
-    std::string list;
-    for (const std::string& g : gameplay) list += (list.empty() ? "" : ", ") + g;
-    NXLOG_I(kTag, "mods: Link Play: every player in a session needs these gameplay mods: %s", list.c_str());
+    if (!gameplay.empty())
+        NXLOG_I(kTag, "mods: Link Play: every player in a session needs these gameplay mods: %s", join(gameplay).c_str());
+    const std::vector<std::string> host_only = host_mods();
+    if (!host_only.empty())
+        NXLOG_I(kTag, "mods: Link Play: host-only mods (only the host needs these): %s", join(host_only).c_str());
 }
 
 // A comma- or blank-separated ini list (the launcher writes `a, b`).
@@ -317,13 +326,18 @@ void frame() {
     }
 }
 
-std::vector<std::string> gameplay_mods() {
+namespace {
+std::vector<std::string> collect_mods(int (*fn)(MtLoader*, void (*)(void*, const char*), void*)) {
     std::vector<std::string> out;
     if (MtLoader* L = host().L)
-        mt_loader_gameplay_mods(L, [](void* user, const char* id) { static_cast<std::vector<std::string>*>(user)->emplace_back(id); }, &out);
+        fn(L, [](void* user, const char* id) { static_cast<std::vector<std::string>*>(user)->emplace_back(id); }, &out);
     std::sort(out.begin(), out.end());
     return out;
 }
+}  // namespace
+
+std::vector<std::string> gameplay_mods() { return collect_mods(mt_loader_gameplay_mods); }
+std::vector<std::string> host_mods() { return collect_mods(mt_loader_host_mods); }
 
 MtLoader* loader() { return host().L; }
 bool started_without() { return host().off; }

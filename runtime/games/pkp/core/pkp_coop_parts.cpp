@@ -105,6 +105,10 @@ constexpr Part kParts[] = {
     // out, and a joiner's slate is looked at before any part takes something for it. Its tick tells a member's standing.
     {.name = "join", .clears = Clears::Hook, .session = &session_of<&join::on_session_change>, .member = &join::on_member,
      .tick = &tick_of<&join::tick>, .trip = Trip::Runs},
+    // what each node's build can do: early, so a joiner's bits are shared before it can need them; runs in the window (no save memory)
+    {.name = "caps", .clears = Clears::Hook, .session = &session_of<&caps::on_session_change>,
+     .member = [](const Member& e) { if (!e.self) caps::on_member(e.node, e.joined); },
+     .tick = &tick_of<&caps::tick>, .trip = Trip::Runs},
     // The claims and the refusals: right after the channel's drain, so this frame's beats count before a claim is looked at.
     {.name = "lease", .clears = Clears::Hook, .session = &session_of<&lease::on_session_change>,
      .member = [](const Member& e) { if (!e.self) lease::on_member(e.node, e.joined); },   // a leaver's claims are given up at once
@@ -163,6 +167,10 @@ constexpr Part kParts[] = {
     {.name = "talk", .clears = Clears::Member,
      .member = [](const Member& e) { talk::on_member(e.ctx, e.node, e.joined, e.authority, e.self); }, .tick = &tick_of<&talk::tick>,
      .trip = Trip::Runs},
+    // the state-9 workers' talk lists sent again at a member's entry: the authority's world must be loaded, so not in its window
+    {.name = "confirmtalk", .clears = Clears::Hook, .session = &session_of<&confirmtalk::on_session_change>,
+     .send_whole = &whole_of<&confirmtalk::send_whole>, .whole_due = &confirmtalk::whole_due, .tick = &tick_of<&confirmtalk::tick>,
+     .trip = Trip::Waits},
     {.name = "gimmicks", .clears = Clears::Tick,   // its orphan sweep stops out of a session
      .member = [](const Member& e) { gimmicks::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&gimmicks::tick>, .trip = Trip::Runs},

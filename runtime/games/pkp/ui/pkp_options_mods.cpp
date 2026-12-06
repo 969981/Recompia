@@ -89,9 +89,13 @@ std::string tags(const MtModInfo& m) {
     else if (f & MT_MOD_HAS_DATA) add("files");
     if (f & MT_MOD_HAS_PATCHES) add("patches");
     std::string out = has.empty() ? "" : "Has " + has + ". ";
-    out += f & MT_MOD_GAMEPLAY ? "Changes gameplay: every player of a Link Play session needs it" : "Looks only";
+    if (m.scope == MT_SCOPE_ALL || (f & MT_MOD_GAMEPLAY)) out += "Changes gameplay: every player of a Link Play session needs it";
+    else if (m.scope == MT_SCOPE_HOST || (f & MT_MOD_HOST_ONLY)) out += "Link Play host only: guests follow the host";
+    else if (f & MT_MOD_LOCAL) out += "Client only: local gameplay";
+    else out += "Looks only";
     if (f & MT_MOD_KIND_GUESSED) out += " (guessed from its files)";
     out += ".";
+    if (m.tags && *m.tags) out += std::string(" Tags: ") + m.tags + ".";
     if ((f & MT_MOD_NETWORK) && m.network && *m.network) {
         std::string hosts = m.network;
         if (hosts.size() > kHosts) hosts = hosts.substr(0, nxrt::text::utf8_cut(hosts, kHosts - 3)) + "...";

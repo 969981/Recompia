@@ -770,16 +770,25 @@ void on_verdict_message(::Ctx*, int, uint8_t, wire::Reader& r) {
     State& s = st();
     for (Ask& a : s.asks) {
         if (a.key != key) continue;
+        const double now = qpc::seconds();
         if (a.step == Step::Waiting && !a.answered) {
             a.answered = true;
             a.verdict = v;
             a.claimed = v == Verdict::Granted;
             a.node = node == wire::kNobody ? -1 : node;
+            // The authority's claim clock runs from its grant; an answer that is slow here is what a "given up" there follows.
+            NXLOG_I(kTag, "Co-op claims: record %s: the authority's answer: %s (n%d), %.1f s after its queue here, %.1f s after the last "
+                    "ask", detail::name(key).c_str(), verdict_name(v), a.node, now - a.made, now - a.sent);
             return;
         }
         if (a.step == Step::Running && v == Verdict::GivenUp)
-            NXLOG_W(kTag, "Co-op claims: record %s runs here and the authority gave its claim up (its beats were lost): its copy "
-                    "runs there too", detail::name(key).c_str());
+            NXLOG_W(kTag, "Co-op claims: record %s runs here and the authority gave its claim up (no beat or re-ask reached it in "
+                    "time; %.1f s after its queue here): its copy there runs only if it was parked there, and this run's end still "
+                    "counts there", detail::name(key).c_str(), now - a.made);
+        else if (v != Verdict::Granted)   // a grant again answers a re-ask that crossed the first
+            NXLOG_I(kTag, "Co-op claims: record %s: a later answer %s (n%d) ignored, %.1f s after its queue here (its ask is %s)",
+                    detail::name(key).c_str(), verdict_name(v), node == wire::kNobody ? -1 : node, now - a.made,
+                    a.step == Step::Running ? "running" : a.step == Step::Waiting ? "answered" : "being spent");
         return;
     }
     if (v == Verdict::Granted) {   // a late grant for a record decided here already: never run, the claim ends
@@ -833,6 +842,21 @@ bool member_running(uint64_t rec, uint64_t* key, bool* granted) {
         return true;
     }
     return false;
+}
+
+std::string member_ask_text(uint64_t rec) {
+    if (!rec) return "no record runs";
+    if (link::is_authority()) return "this process is the authority";
+    for (const Ask& a : st().asks) {
+        if (a.rec != rec) continue;
+        const double age = qpc::seconds() - a.made;
+        if (a.step == Step::Waiting)
+            return journal::fmt("its ask %s waits (%s, %.1f s after its queue)", detail::name(a.key).c_str(),
+                                a.answered ? verdict_name(a.verdict) : "no answer yet", age);
+        if (a.step == Step::Spend)
+            return journal::fmt("its ask %s is being spent (%s, %.1f s after its queue)", detail::name(a.key).c_str(), a.why, age);
+    }
+    return journal::fmt("no ask of this player's on record 0x%llx", static_cast<unsigned long long>(rec));
 }
 
 std::string record_name(uint64_t key) { return detail::name(key); }
