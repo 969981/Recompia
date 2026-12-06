@@ -242,6 +242,8 @@ enum class Site : uintptr_t {
     BuildStart,       // the authority's apply of a member's kit start: run as the host's own start; its gates journalled
     // ---- a member's building completion (pkp_coop_builddone.cpp; the commit is buildstart's site too) ----
     BuildCommit,      // 0x862ee0's commit: a member's completion (state 0xc) becomes the host's "building completed" notice
+    // ---- a member's world actions (pkp_coop_worldaction.cpp) ----
+    BuildConfirm,     // script command 0x4e, the build confirm: on a member it is made on the authority (its completer's host arm)
     // ---- a story follow on a member (pkp_coop_follow.cpp) ----
     StoryFollow,      // a story content's "follow this player" attach (0x2a1ed4, local only): on a member it does not run and the
                       // authority makes it for its own copy of the creature, so no member takes the host's follow away
@@ -497,6 +499,8 @@ constexpr CoopSite kSites[] = {
     {{0x8603dc, 0x12001c28u, true}, Site::BuildStart},       // and w8, w1, #0xff (vt+0x4e0 of class 0x327cf68)
     {{0x86bc20, kPacibsp, true}, Site::BuildStart},          // the requirement check
     {{0x86322c, 0xd63f0100u, false}, Site::BuildCommit},     // blr x8 (SetBuildState, x0 = the kit; builddone, then buildstart)
+    // a member's world actions (pkp_coop_worldaction.cpp)
+    {{0x43e7d8, kPacibsp, true}, Site::BuildConfirm},        // script command 0x4e (x0 = the script context; returns 0)
     {{0x2227b0, 0x794002a0u, false}, Site::BuildStart},      // ldrh w0, [x21] (after the apply's vt+0x4e0)
     {{0x222778, 0xb40001c0u, false}, Site::BuildStart},      // cbz x0, 0x2227b0 (x0 = 0x7716c0's object)
     {{0x221d84, 0x36006120u, false}, Site::BuildStart},      // tbz w0, #0, 0x2229a8 (the owner check)
@@ -705,6 +709,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::DepositConfirm: return coop::deposit::on_confirm(c);
         case Site::BuildStart: return coop::buildstart::on_site(c, addr - st().base);
         case Site::BuildCommit: coop::builddone::on_commit(c); return coop::buildstart::on_site(c, addr - st().base);
+        case Site::BuildConfirm: return coop::worldaction::on_build_confirm(c);
         case Site::StoryFollow: return coop::follow::on_story_follow(c);
         case Site::FollowerLeave: return coop::follow::on_leave(c);
         case Site::StoryLeave: return coop::follow::on_story_leave(c);
@@ -927,6 +932,8 @@ void remove() {   // the registry has removed the hooks
     coop::deposit::reset();
     coop::buildstart::reset();
     coop::builddone::reset();
+    coop::caps::reset();
+    coop::confirmtalk::reset();
     coop::repairs::reset();
     coop::follow::reset();
     coop::carry::reset();

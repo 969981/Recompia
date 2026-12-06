@@ -427,6 +427,7 @@ int on_talk_start(::Ctx* c) {
     State& s = st();
     s.chained = false;
     if (!link::in_session()) return 0;
+    if (c->x[kFlagsReg] & 1) confirmtalk::on_talk_start(c, c->x[kActorReg]);   // a press: the build confirm talk's balloon
     const uint8_t slot = static_cast<uint8_t>(c->x[kSlotReg]);
     const uint32_t chara = character_of(c, c->x[kActorReg]);
     const uint16_t actor = guest::ok(c->x[kActorReg], 2) ? guest::rd<uint16_t>(c->x[kActorReg]) : 0;
@@ -600,13 +601,14 @@ int holder_elsewhere(uint32_t key) {
     return holder >= 0 && holder != link::self() ? holder : -1;
 }
 
-void on_ask(::Ctx*, int, uint8_t origin, wire::Reader& r) {
+void on_ask(::Ctx* c, int, uint8_t origin, wire::Reader& r) {
     State& s = st();
     const uint32_t chara = r.u32();
     const uint16_t actor = r.u16();
     const uint8_t index = r.u8();
     if (!r.ok() || !chara || !link::is_authority()) return;
     charown::learn_index(origin, index, "talk ask");
+    confirmtalk::on_member_ask(c, origin, actor);
     const int holder = holder_of(chara);
     if (holder < 0) {
         grant(chara, origin, actor);

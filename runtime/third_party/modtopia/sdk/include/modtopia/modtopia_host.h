@@ -234,9 +234,13 @@ void mt_loader_note(MtLoader *L, const char *id, const char *text);
 /* ---------------------------------------------------------------- the mods, for a mod list (F1, a launcher, the CLI) */
 enum { MT_STATE_OK = 0, MT_STATE_OFF = 1, MT_STATE_ERROR = 2 };
 enum { MT_MOD_HAS_CODE = 1, MT_MOD_HAS_DATA = 2, MT_MOD_LAYEREDFS = 4, MT_MOD_GAMEPLAY = 8, MT_MOD_NEW_CODE = 16,
-       MT_MOD_KIND_GUESSED = 32,     /* GAMEPLAY decided by the loader from a LayeredFS mod's files (see mt_loader_set_affects) */
+       MT_MOD_KIND_GUESSED = 32,     /* scope decided by the loader from a LayeredFS mod's files (see mt_loader_set_affects) */
        MT_MOD_HAS_PATCHES = 64,      /* patches/ against the game's own files */
-        MT_MOD_NETWORK = 128 };       /* its mod.toml names hosts it may reach (MtModInfo.network) */
+       MT_MOD_NETWORK = 128,         /* its mod.toml names hosts it may reach (MtModInfo.network) */
+       MT_MOD_LOCAL = 256,           /* affects = "local" (client-only gameplay): changes the game only for the player who has it */
+       MT_MOD_HELD = 512,
+       MT_MOD_HOST_ONLY = 1024 };    /* scope = "host": in Link Play, only the host needs it (guests follow the host) */
+enum { MT_SCOPE_CLIENT = 0, MT_SCOPE_HOST = 1, MT_SCOPE_ALL = 2 };
 typedef struct MtModInfo {
     const char *id, *name, *version, *authors, *description, *license;
     const char *source;      /* the file or folder in mods/ */
@@ -250,6 +254,8 @@ typedef struct MtModInfo {
     int hook_points;         /* points declared for this game version */
     int patches;             /* its patch files (patches/), 0 when none */
     const char *network;     /* the hosts it may reach, joined with ", "; "" when none */
+    int scope;               /* MT_SCOPE_CLIENT, MT_SCOPE_HOST, or MT_SCOPE_ALL */
+    const char *tags;        /* comma-separated tags from mod.toml, e.g. "time, weather"; "" for LayeredFS */
 } MtModInfo;
 /* Every mod found: those that load, in load order, then the rest. Indexes are valid until the next scan */
 int mt_loader_count(MtLoader *L);
@@ -263,9 +269,10 @@ int mt_loader_enabled_override(MtLoader *L, const char *id); /* -1: inherited/gl
 int mt_loader_clear_enabled_override(MtLoader *L, const char *id); /* profile only; restores global preference */
 int mt_loader_move(MtLoader *L, const char *id, int delta);           /* earlier (-1) or later (+1) in the player's order; MT_ERR_STATE at an end */
 int mt_loader_save_list(MtLoader *L);
-/* A LayeredFS mod (no mod.toml) counts as gameplay for Link Play unless every one of its files is a visual-only kind (textures, movies, fonts,
-   sound, UI layouts): MT_MOD_KIND_GUESSED then marks the guess. The player can say otherwise, "gameplay" or "visual", or NULL for the loader's
-   guess again ([affects] in mods/modtopia.toml). MT_ERR_UNKNOWN for any other word (the choice already saved stays) */
+/* A LayeredFS mod (no mod.toml) counts as scope = "all" for Link Play unless every one of its files is a visual-only kind (textures, movies,
+   fonts, sound, UI layouts): MT_MOD_KIND_GUESSED then marks the guess. The player can say otherwise: "all", "host", "client", "gameplay"
+   (alias for "all"), "visual" (alias for "client"), or NULL for the loader's guess again ([affects] in mods/modtopia.toml). MT_ERR_UNKNOWN
+   for any other word (the choice already saved stays) */
 int mt_loader_set_affects(MtLoader *L, const char *id, const char *affects);
 /* Code mods are pointed out before they first run (MT_MOD_NEW_CODE: new, or changed since the player last allowed it). Once the player agrees,
    this records the checksum of every code mod found now (known-code.toml in cache_dir) */
@@ -295,9 +302,17 @@ int mt_setting_set_text(MtLoader *L, int mod, int i, const char *v);         /* 
 int mt_setting_is_overridden(MtLoader *L, int mod, int i); /* 0/1; global context always 0 */
 int mt_setting_clear_override(MtLoader *L, int mod, int i); /* profile only; restore global value and notify */
 
-/* Link Play (SPEC §12): calls fn with "id@version" of every gameplay mod that is on (code mods only when they started), in load order; returns
-   how many. A host sorts them and adds each to the session's mods fingerprint after its own features, so two hosts refuse the same mismatches */
+/* Link Play (SPEC §12): calls fn with "id@version" of every mod with scope = "all" that is on (code mods only when they started), in load
+   order; returns how many. A host sorts them and adds each to the session's mods fingerprint after its own features, so two hosts refuse
+   the same mismatches */
 int mt_loader_gameplay_mods(MtLoader *L, void (*fn)(void *user, const char *id_at_version), void *user);
+/* Calls fn with "id@version" of every mod with scope = "host" that is on (only the host needs these in Link Play; guests follow the host) */
+int mt_loader_host_mods(MtLoader *L, void (*fn)(void *user, const char *id_at_version), void *user);
+
+/* Shared tag taxonomy (hub/tags.json) */
+int mt_tag_count(void);
+const char *mt_tag_name(int i);
+int mt_tag_known(const char *tag);
 
 /* ---------------------------------------------------------------- utilities */
 int mt_version_satisfies(const char *version, const char *range);   /* 1 yes, 0 no, -1 a malformed version or range */

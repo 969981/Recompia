@@ -205,9 +205,14 @@
 //   RecordEnd   +2 u64 key, +10 u8 how (claims::End 1 it ran there, 2 not run, 3 lost from its slot, 4 not taken: the grant came
 //               late), +11 u8 the run's last pc (its slot's pc at its last look there; 0 when it never ran)   (a member, once for
 //               each grant it had)
+//               late)   (a member, once for each grant it had)
+//   ---- what each node's build can do (pkp_coop_caps.cpp) ----
+//   Caps        +2 u32 the sender's bits (caps::kWorldAction ...)   (shared: every node learns every node's). The one optional type:
+//               it raised neither kVersion nor the rules, so an older build stays in the session (its channel drops the type with a
+//               line) and both sides keep the paths they had, unless both advertise a bit
 // Every new type and every layout change raises kVersion and the co-op rules together (pkp_coop.h kCoopRules): the rules are in the
 // session's mods fingerprint, so a build with other rules is refused at the join; kVersion alone only drops messages. No type is
-// optional and none has an older layout beside it.
+// optional (but Caps) and none has an older layout beside it.
 // Every payload's origin is checked against its real sender (pkp_coop_link.cpp deliver()): a member's message comes from its own
 // node, a shared message a member receives comes from the authority, and the authority-only types come from the authority alone.
 //   StoryStates states: 2 started, 3 complete, 4 closed; any other value is dropped. StoryDigest states: 0..4, a higher one is
@@ -370,6 +375,8 @@ enum class Type : uint32_t {
     RecordClaim = 145,
     RecordVerdict = 146,
     RecordEnd = 147,
+    // ---- what each node's build can do (pkp_coop_caps.cpp) ----
+    Caps = 160,
 };
 
 // Builds one payload: the header, then the fields in order.
