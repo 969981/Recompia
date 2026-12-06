@@ -131,7 +131,7 @@ struct CoopLaunch {
 #ifndef PKP_SITES_HASH
 #define PKP_SITES_HASH "unknown"
 #endif
-inline constexpr const char* kCoopRules = "Recompia co-op rules 47 sites " PKP_SITES_HASH;
+inline constexpr const char* kCoopRules = "Recompia co-op rules 48 sites " PKP_SITES_HASH;
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

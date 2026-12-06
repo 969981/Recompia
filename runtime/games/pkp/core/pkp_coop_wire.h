@@ -232,7 +232,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 36;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 37;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -265,6 +265,8 @@ constexpr uint8_t kVersion = 36;  // 2: StoryStates replaced 1's quest flag sets
                                   // 34: a save copy (SaveHave, SaveOffer) no longer lists G00/SCSHDAT.BIN: the photo album is each player's own (33: story order words)
                                   // 35: ClaimBeat + u32 word per claim (a record claim's run pc), RecordEnd + u8 last pc (34: album)
                                   // 36: GroupState field 11, the stage states (m_storyStageState) (35: claim run pc)
+                                  // 37: world epoch + claim gen (Intent, GroupState, EntryDone, ClaimBeat, RecordClaim, RecordVerdict,
+                                  //     RecordEnd: appended), RecordEffects
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;
