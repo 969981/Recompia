@@ -44,6 +44,7 @@ mod ini;
 mod lan;
 mod logbundle;
 mod logbundle_cmds;
+mod logbundle_flight;
 mod machine_id;
 mod managed;
 #[cfg(test)]
