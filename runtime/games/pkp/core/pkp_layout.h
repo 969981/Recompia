@@ -427,6 +427,13 @@ constexpr uint64_t kContentsPoolCount = 0x6cb30, kContentsPool = 0x6cb38, kConte
 constexpr uint32_t kContentsPoolMax = 600;
 constexpr uint64_t kContentsRecActions = 0x40, kContentsRecProgress = 0x48, kContentsProgId = 8, kContentsProgState = 0xc;
 constexpr uint8_t kContentsProgSpent = 2;
+// Progress u8 +0xe flags: bit 0 an edge record is done; bit 1 the record was queued to run, set only by the queue paths 0x133020 (the
+// poller's fill) and 0x132a40 (the resume) beside the record's queued bit and progress state 1, and read by the condition 0x1266a0
+// (leaf kCondRecordRan, "record N ran"). A record's +0x2c bit 0 (kContentsRecState) is its edge done bit.
+constexpr uint64_t kContentsProgFlags = 0xe;
+constexpr uint8_t kContentsProgRanBit = 0x2;
+constexpr uint16_t kContentsRecDoneBit = 0x1;
+constexpr uint64_t kContentsRecRuns = 0x22;   // u16: the record's finished runs since its content's load
 constexpr uint64_t kContentsEntryRecCount = 0x12e8, kContentsEntryRecs = 0x12f0;
 constexpr uint64_t kContentsFiles = 0x6a5a8, kContentsFileLoaded = 0x28, kContentsFilePtr = 0x30;
 constexpr uint32_t kContentsFileMax = (kContentsPoolCount - kContentsFiles) / 8;   // the table ends at the pool's count

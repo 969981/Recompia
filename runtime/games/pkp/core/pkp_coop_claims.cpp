@@ -38,9 +38,7 @@ constexpr uint64_t kProgState = 0xc, kProgPc = 0xd, kProgFlags = 0xe;
 constexpr uint32_t kProgPcMax = 0x7f;         // progress +0xd is a byte that 0x132a40 reads signed (0x131200 writes it as pc + 1)
 constexpr uint64_t kSlotSize = 0x18, kSlotPc = 0x8;   // run slot {+0 record, +8 u32 pc, +0xc count, +0x10 command}
 constexpr uint16_t kQueuedBit = 0x2, kDoneBit = 0x1;
-// progress +0xe bit 1: the record was queued to run. 0x133020 (the poller's fill) and 0x132a40 (the resume) set it beside the queued
-// bit and progress +0xc = 1; nothing else writes it. The condition 0x1266a0 ("record N ran") reads it.
-constexpr uint8_t kProgRanBit = 0x2;
+constexpr uint8_t kProgRanBit = layout::kContentsProgRanBit;   // "record N ran" (0x1266a0); a member's run never sets it here
 constexpr double kResend = 1.0;        // a member: an unanswered ask again after this long
 constexpr double kAskMax = 10.0;       // a member: an ask unanswered this long (counted while Member) is decided here
 constexpr double kJoiningMax = 60.0;   // a member: Joining this long with no channel: the records run here
