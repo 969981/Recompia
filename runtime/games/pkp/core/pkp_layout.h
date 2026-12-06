@@ -378,6 +378,9 @@ constexpr uint64_t kBuildState = 0x51, kBuildSlot = 0x59;   // building +: s8 it
 constexpr uint64_t kBuildRecords = 0xa316b0, kBuildRecordSize = 0x30, kBuildRecordActive = 6, kBuildRecordState = 0x18;
 constexpr uint32_t kBuildRecordCount = 16;
 constexpr uint64_t kPlacedObjectByKey = 0x7716c0;   // (&6-byte key) -> the placed object, or 0 (a tree lookup)
+// Building vt+0x6b8, the completer (obj): state 9 -> 0xc. Host arm: SetBuildState(obj, 0xc, 0xff, 0), kBuildDoneNotice, +0x61 = 1;
+// visitor arm: 0xb here, 0xc sent. Does not check +0x51 == 9 (its caller does); reads no cutscene or runner state.
+constexpr uint64_t kBuildConfirm = 0x863d48;
 constexpr uint64_t kQuestStage = 0x11ac38;          // (quest id) -> u8 the quest's stage (its row +0xad)
 // ---- the contents scheduler SC = *(*(main + kGameState) + kContentsScheduler) (RE-Q5-Q11-Q14-scheduler.md 14.1) ----
 constexpr uint64_t kContentsScheduler = 0xd8;

@@ -22,6 +22,9 @@
 //   autosave; never in this process's trip window), whatever this player does. A wait ends at the stage change, with a refusal
 //   line. List SC+0xdb778's record count (+0x24) is read before and after the post (a one-shot record that
 //   ran is unlinked); most completions have no record waiting, so the counts are shown, not judged.
+// A member whose authority takes world actions (caps::kWorldAction) no longer runs 0x863d48's visitor arm: its command 0x4e is
+// made here by the completer's host arm (pkp_coop_worldaction.cpp), which raises the notice itself with sender 0xff, so no copy is
+// made for it. The copy stays for 0x85ec8c's visitor arm (no script command) and for members of older builds.
 // Saves where the notice was lost already (the stuck chain, content 1021 record 3 waiting on building 78) are not repaired here: the
 // reconcile (pkp_coop_reconcile.cpp, shape E) finds a record listed in the "building completed" list whose building stands finished
 // here (finished(), below) and posts this same game notice again.
@@ -73,6 +76,7 @@ struct Done {
 constexpr double kWatchEvery = 10.0;
 constexpr double kWatchPass = 1.0;
 constexpr int kWorkLast = 0xb;                                   // +0x51 kInWorkFirst..kWorkLast: under construction
+constexpr int kBuilt = 9;                                        // +0x51: built, waits for its confirm (BUILDING-RE.md section 6)
 constexpr uint64_t kObjProgress = 0x38, kObjStepTimer = 0x40, kObjStep = 0x57;
 constexpr uint64_t kVtTotal = 0x5b0, kVtSteps = 0x658, kVtWorker = 0x6e8;
 constexpr uint64_t kRecWorkerId = 0x08, kRecStart = 0x10, kRecFlags = 0x1b, kRecWorking = 0x20;
@@ -268,7 +272,11 @@ void watch(::Ctx* c) {
         r.out("%s: worker character %u, its work byte %d, record +0x20 %u; autosave step %u; job queue count %u state %u start %u",
               changed ? "changed" : "unchanged", static_cast<unsigned>(worker_id), worker ? 1 : 0, static_cast<unsigned>(working),
               autosave, jcount, jstate, jstart);
-        if (timed_out && step != 0 && step < steps && !working && !((flags >> 2) & 1))
+        if (state == kBuilt)
+            r.note("built, waits for its confirm (script command 0x4e in the worker's confirm talk; a member's is made here, "
+                   "pkp_coop_worldaction.cpp). Not confirmed by co-op: no rule tells yet whether a player can still be offered that talk "
+                   "(why a member never gets it is open), so confirming it here could take a confirm a player can still do");
+        else if (timed_out && step != 0 && step < steps && !working && !((flags >> 2) & 1))
             r.note("the step is held: the timer ran out, step past 0, record +0x20 is 0 and flags bit 2 is clear (0x86adb0 returns)");
         else if (timed_out && step < steps && autosave - 1 < 5)
             r.note("the step is held by the autosave step");

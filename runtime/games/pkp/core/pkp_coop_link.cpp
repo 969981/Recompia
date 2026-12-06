@@ -157,6 +157,8 @@ constexpr Route kRoutes[] = {
     {wire::Type::RecordClaim, Path::ToAuthority, false, &claims::on_claim_message},
     {wire::Type::RecordVerdict, Path::FromAuthority, false, &claims::on_verdict_message},
     {wire::Type::RecordEnd, Path::ToAuthority, false, &claims::on_end_message},
+    // what each node's build can do: not held, it touches no save memory and a joiner needs it before its first world action
+    {wire::Type::Caps, Path::Shared, false, &caps::on_message},
 };
 
 constexpr size_t kHeldMax = 4096;   // messages held in one trip window; past it the oldest is dropped

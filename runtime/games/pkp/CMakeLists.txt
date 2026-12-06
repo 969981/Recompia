@@ -118,6 +118,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_deposit.cpp"
         "${_pkp}/core/pkp_coop_buildstart.cpp"
         "${_pkp}/core/pkp_coop_builddone.cpp"
+        "${_pkp}/core/pkp_coop_worldaction.cpp"
+        "${_pkp}/core/pkp_coop_caps.cpp"
         "${_pkp}/core/pkp_coop_repairs.cpp"
         "${_pkp}/core/pkp_coop_reconcile.cpp"
         "${_pkp}/core/pkp_coop_follow.cpp"

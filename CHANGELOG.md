@@ -4,6 +4,7 @@
 
 ### Fixed
 - Co-op: a Pokémon request only the host can finish (such as Piplup's shower) now closes for the other players too once the host hands it in, instead of staying open in their Requests app
+- Co-op: when a visitor confirms a finished building, the host's game now completes it, so the building is done for everyone and the story that waits for it goes on. Works when both players have this version; with an older one it behaves as before. Update: Set up again (relinks the game; saves and shaders are kept)
 
 ### Added
 - Save Editor: updated PokoHex with the Photo Ops tab (view, export and reset Photo Ops and browse Frames and Filters), the Catalogue tab (Pokédex, Habitats, Crafting and Cooking unlocks), and automatic Collection obtained flags for added items; the editor refreshes its extracted game data folder automatically on first open
