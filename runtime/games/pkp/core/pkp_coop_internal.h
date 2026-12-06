@@ -1509,6 +1509,15 @@ void tick(::Ctx* c, bool in_game);
 // state 7..0xb) in this world, found as the game's condition 0xb81 finds it: the reconcile's fact for a record that waits for the
 // "building completed" notice.
 bool completed(::Ctx* c, uint8_t building);
+struct Confirmed {
+    bool called = false;   // the completer ran
+    int before = -1, after = -1, type = -1;   // the build state before / right after, the building type (-1: not read)
+    std::string why;       // not called: the reason
+};
+// The authority's confirm of the build at record slot (state 9 -> 0xc, the game's completer 0x863d48(obj); by names the caller in
+// the log): the backstop's call, kept for any caller. Not called with no placed building, a state other than 9, a trip window, a
+// closed notice gate (intents::post_block) or a visitor process. The next frames' readback is lined by the tick.
+Confirmed confirm_build(::Ctx* c, uint32_t slot, const char* by);
 void on_session_change();   // this process joined or left: the queue dropped
 void reset();
 }  // namespace builddone

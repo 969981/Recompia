@@ -49,6 +49,8 @@
 // 0x863d48(obj) (layout::kBuildConfirm, as pkp_coop_worldaction.cpp's row 1 calls it for a member): its host arm commits state 0xc,
 // posts the kind 23 notice and sets +0x61. Once per record slot and session. The next frame's tick reads the state back; a state
 // still 9 after kSelfWarn is a warning. Every wait is lined when its reason changes and every kSelfLogEvery, with the skipped count.
+// confirm_build() is the same call for the effects applier (pkp_coop_effects_apply.cpp: a member's record state 0xc over the authority's 9),
+// with the same guards and the same readback line.
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
@@ -117,6 +119,7 @@ struct Check {   // a completer run whose result is read back
     int before;
     int type;
     double at;
+    const char* by;   // who ran it: "backstop" or "effects"
     uint32_t frames = 0;
 };
 
@@ -286,6 +289,18 @@ void self_armed(uint32_t slot, int type, uint16_t worker, float progress, float 
     else r.out("armed: the game's completer 0x863d48 runs here after %.0f s at state 9 if nothing else confirmed it", kSelfAfter);
 }
 
+// The game's completer 0x863d48(obj) for a build at kBuilt, the one call both the backstop and the effects applier make: empty when
+// called (after: the state read at once; the next frames' readback is queued, verify()), else why it was not (visitor process).
+std::string run_completer(::Ctx* c, uint32_t slot, uint64_t obj, int type, const char* by, double now, int& after) {
+    if ((guest::call(c, base() + layout::kIsVisitor, 0) & 1) != 0)
+        return "this process is a visitor (0x376c4): the completer would run its visitor arm; not called";
+    const uint64_t sp = guest::scratch(c, 0x100);
+    guest::call(c, base() + layout::kBuildConfirm, obj, 0, 0, 0, 0, sp);
+    after = guest::rd<int8_t>(obj + layout::kBuildState);
+    st().checks.push_back(Check{slot, kBuilt, type, now, by});
+    return {};
+}
+
 // The backstop for a build at kBuilt: the wait's reason (lined on a change and every kSelfLogEvery), or the completer.
 void self_confirm(::Ctx* c, uint32_t slot, uint64_t obj, int type, uint16_t worker, bool full, float progress, float total, Watch& w,
                   double now) {
@@ -328,19 +343,13 @@ void self_confirm(::Ctx* c, uint32_t slot, uint64_t obj, int type, uint16_t work
         return;
     }
     s.confirmed[slot] = true;
-    const bool visitor = (guest::call(c, base() + layout::kIsVisitor, 0) & 1) != 0;
     journal::Rec r(journal::Area::Sync, "build confirm backstop");
     r.in("slot %u type %d worker character %u: state 9 for %.0f s, progress %.0f/%.0f, slot 0 idle, no confirm talk, notice gate open",
          slot, type, static_cast<unsigned>(worker), now - w.built, static_cast<double>(progress), static_cast<double>(total));
-    if (visitor) {
-        r.refused("this process is a visitor (0x376c4): the completer would run its visitor arm; not called").warn();
-        return;
-    }
-    const uint64_t sp = guest::scratch(c, 0x100);
-    guest::call(c, base() + layout::kBuildConfirm, obj, 0, 0, 0, 0, sp);
-    const int now_state = guest::rd<int8_t>(obj + layout::kBuildState);
-    r.out("called the game's completer 0x863d48(obj): state %d -> %d at once; read again next frame", kBuilt, now_state);
-    s.checks.push_back(Check{slot, kBuilt, type, now});
+    int after = 0;
+    const std::string refused = run_completer(c, slot, obj, type, "backstop", now, after);
+    if (!refused.empty()) r.refused("%s", refused.c_str()).warn();
+    else r.out("called the game's completer 0x863d48(obj): state %d -> %d at once; read again next frame", kBuilt, after);
 }
 
 // The backstop's runs read back: the first tick after the call, then until kSelfWarn.
@@ -355,8 +364,8 @@ void verify(::Ctx* c) {
         const bool over = !obj || state == kDone || now - k.at >= kSelfWarn;
         if (k.frames == 1 || over) {
             journal::Rec r(journal::Area::Sync, "build confirm backstop");
-            r.in("slot %u type %d, %.2f s and %u frame(s) after the completer ran (state %d before)", k.slot, k.type, now - k.at,
-                 k.frames, k.before);
+            r.in("slot %u type %d, %.2f s and %u frame(s) after the completer ran (%s; state %d before)", k.slot, k.type, now - k.at,
+                 k.frames, k.by, k.before);
             if (state == kDone) r.out("state %d: completed", state);
             else if (!obj) r.out("the building is gone from the slot: stage changed or removed");
             else if (over) r.out("state is still %d: the completer did not complete it (its type row / manager gate returned early?)", state).warn();
@@ -452,6 +461,36 @@ bool completed(::Ctx* c, uint8_t building) {
     if (building < 1 || building > kTypeMax || !unlocks::building_built(building)) return false;
     const int state = building_state(c, building);
     return state < kInWorkFirst || state >= kDone;   // not standing unfinished here (what a finished building's record holds later is not read)
+}
+
+Confirmed confirm_build(::Ctx* c, uint32_t slot, const char* by) {
+    Confirmed r;
+    if (!authority()) {
+        r.why = "this process is not the authority";
+        return r;
+    }
+    const uint64_t obj = slot < layout::kBuildRecordCount ? placed(c, slot) : 0;
+    if (!obj) {
+        r.why = "no placed building in that record slot here";
+        return r;
+    }
+    r.before = guest::rd<int8_t>(obj + layout::kBuildState);
+    r.type = static_cast<int8_t>(vcall(c, obj, layout::kBuildTypeSlot));
+    if (r.before != kBuilt) {
+        r.why = journal::fmt("the building's state is %d here, the completer runs from %d only", r.before, kBuilt);
+        return r;
+    }
+    if (entry::in_trip()) {
+        r.why = "a trip window is open";
+        return r;
+    }
+    if (const char* block = intents::post_block(c)) {
+        r.why = journal::fmt("the contents scheduler cannot take the notice: %s", block);
+        return r;
+    }
+    r.why = run_completer(c, slot, obj, r.type, by, qpc::seconds(), r.after);
+    r.called = r.why.empty();
+    return r;
 }
 
 int on_commit(::Ctx* c) {
