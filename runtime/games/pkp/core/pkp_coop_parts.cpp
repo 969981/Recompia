@@ -242,6 +242,9 @@ constexpr Part kParts[] = {
     // its notice waits out the trip window itself and then for intents::post_block
     {.name = "builddone", .clears = Clears::Hook, .session = &session_of<&builddone::on_session_change>,
      .tick = &tick_of<&builddone::tick>, .trip = Trip::Runs},
+    // a member's captures in flight (their intents are the intents'): only forgotten at a session change
+    {.name = "worldaction", .clears = Clears::Hook, .session = &session_of<&worldaction::on_session_change>,
+     .trip = Trip::Runs},
     // every frame: it sees the area entry's edge, and checks entry::in_trip itself
     {.name = "repairs", .clears = Clears::Hook, .session = &session_of<&repairs::on_session_change>,
      .tick = &tick_of<&repairs::tick>, .trip = Trip::Runs},

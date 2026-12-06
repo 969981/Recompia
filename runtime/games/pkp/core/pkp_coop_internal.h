@@ -1176,10 +1176,14 @@ void reset();
 }  // namespace caps
 // ---- a member's world actions made on the authority (pkp_coop_worldaction.cpp) ----
 namespace worldaction {
-// Where an action comes from: a contents action case (the 0x12f690 interpreter) or an event-script command (table 0x34c1230).
-enum class Source : uint8_t { Contents = 1, Script = 2 };
+// Where an action comes from: a contents action case (the 0x12f690 interpreter), an event-script command (table 0x34c1230) or a
+// building's own virtual method (op = its vtable slot).
+enum class Source : uint8_t { Contents = 1, Script = 2, Building = 3 };
 // The hook sites (pkp_coop.cpp), one per row: each returns what its hook returns (1: the game's handler does not run here).
-int on_build_confirm(::Ctx* c);   // entry 0x43e7d8, script command 0x4e (x0 = the script context)
+int on_build_confirm(::Ctx* c);    // entry 0x43e7d8, script command 0x4e (x0 = the script context)
+int on_build_complete(::Ctx* c);   // entry 0x85ec8c, building vt+0x4b8 of class 0x327d8d8 (x0 = the building; after the census)
+void on_session_change();          // this process joined or left: the captures in flight forgotten
+void reset();
 // The authority, a member's action (intents::Kind::WorldAction; pkp_coop_intents.cpp): valid, and its apply (the row's own).
 bool valid_intent(const intents::Intent& it);
 intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);

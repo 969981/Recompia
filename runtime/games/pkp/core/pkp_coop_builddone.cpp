@@ -22,9 +22,10 @@
 //   autosave; never in this process's trip window), whatever this player does. A wait ends at the stage change, with a refusal
 //   line. List SC+0xdb778's record count (+0x24) is read before and after the post (a one-shot record that
 //   ran is unlinked); most completions have no record waiting, so the counts are shown, not judged.
-// A member whose authority takes world actions (caps::kWorldAction) no longer runs 0x863d48's visitor arm: its command 0x4e is
-// made here by the completer's host arm (pkp_coop_worldaction.cpp), which raises the notice itself with sender 0xff, so no copy is
-// made for it. The copy stays for 0x85ec8c's visitor arm (no script command) and for members of older builds.
+// A member whose authority takes world actions (caps::kWorldAction) no longer runs either completer's visitor arm: its command
+// 0x4e and its 0x85ec8c are made here by the completer's host arm (pkp_coop_worldaction.cpp rows 1 and 2), which raises the notice
+// itself with sender 0xff, so no copy is made for it. The copy is reached only by a commit with a sender, that is a visitor arm
+// that still ran: members of older builds, and a capable member's fallback (the authority's caps not heard yet, no key read).
 // Saves where the notice was lost already (the stuck chain, content 1021 record 3 waiting on building 78) are not repaired here: the
 // reconcile (pkp_coop_reconcile.cpp, shape E) finds a record listed in the "building completed" list whose building stands finished
 // here (finished(), below) and posts this same game notice again.

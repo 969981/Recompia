@@ -12,6 +12,7 @@
 
 ### Fixed
 - Co-op: a story stage's building state (the story's rebuilt center, and the stage 2 story step that marks it) now comes from the host on every player, so it no longer goes back when another player hosts the next session; more co-op log lines for building completions, crops, the honey gift and the relic event
+- Co-op: when a visitor finishes one of the buildings that completes without the builder's confirm talk, the host's game now completes it, so every player sees the same finished building and the story waiting on it goes on.
 - Co-op: choosing a Cloud Island in Link Play now says Cloud Islands aren't available in co-op (play them outside a co-op session), instead of the general Link Play notice
 - Co-op: a Pokémon request only the host can finish (such as Piplup's shower) now closes for the other players too once the host hands it in, instead of staying open in their Requests app
 - Co-op: what a visitor puts in a Pokémon's container (such as DJ Rotom's CDs) now stays in the shared world, where every player sees it, instead of moving to the host's PC box when the visitor leaves. Items already stuck there move back into the world when the host next enters the area. Needs **Set up again**
