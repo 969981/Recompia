@@ -11,12 +11,16 @@
 // A claim's beats start only once the member has the grant, while its lease's clock starts at the grant here. A member re-asks every
 // kResend until an answer reaches it, so a re-ask from the holder is that member alive and still waiting: it renews the claim
 // (#1191: a member's inbound lagged ~7 s, its claims were given up at 6 s while it re-asked each second, and its runs ended after).
-// The member stops re-asking at kAskMax and decides alone, so a claim still dies one ttl after its last beat or re-ask (the ttl's
-// job: a member that left, crashed or lost the record without an end never holds a key for good). An end that comes for a claim
-// given up here is a late finish: its run counts as the member's, with the mode its grant had.
+// A claim ends on the member's end report or on its leave (the lease gives a leaver's claims up at once, "owner left"; a lost link
+// drops the member from the channel, which is a leave). The ttl is only the safety net for a member still connected but silent for
+// kRecordTtl (no beat, no re-ask): its give-up is an error line. A leaver whose last beat said its run had started (word pc + 1) has
+// that run taken over here at that pc (take_over); one that had not started has its copy here run from its start, as before. An
+// end that comes for a claim given up here is a late finish: its run counts as the member's, with the mode its grant had.
+// Old builds never meet this one: the co-op rules in the session's fingerprint refuse them at the join (pkp_coop.h kCoopRules).
 #include "core/pkp_coop_claims.h"
 
 #include <algorithm>
+#include <cstring>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -37,7 +41,9 @@ namespace nxrt::games::pkp::coop::claims::detail {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr double kRecordTtl = 6.0;    // a member's claim: three of its 2 s beats (the channel's own receive timeout)
+constexpr double kRecordTtl = 120.0;  // a member's claim with no beat or re-ask this long while it stays connected: given up (an
+                                      // error). Its end report or its leave ends it first; 6 s (three beats) gave up live claims
+                                      // whose member's inbound lagged, and its copy here then ran over the member's run (#1191)
 constexpr double kCauseWait = 5.0;    // a record a member caused through the ledger or a party check waits this long for its ask
 constexpr double kRepeatGap = 5.0;    // a mode-1 record another node ran this recently is refused (one run per trigger), when a poller
                                       // queued it: a poller's copy of one trigger fires on every process. A notice is a player's own
@@ -52,7 +58,7 @@ void record_gave_up(uint64_t key, int owner, const char* why);
 // A member's claim: no real-state check here (the record waits or runs on the member), its beats keep it.
 constexpr lease::Kind kRecord{lease::KindId::Record, "record", kRecordTtl, true, nullptr, &record_gave_up, 0, true};
 
-enum class Todo : uint8_t { Wait, Spend, Insert };
+enum class Todo : uint8_t { Wait, Spend, Insert, TakeOver };
 
 struct Own {   // a record of the authority's own that it queued: runs here
     uint64_t key, rec, slot;
@@ -64,8 +70,9 @@ struct Parked {   // the authority's copy of a record, held in its slot
     int node;            // the member it waits for (its claim, or its ask for a cause hold)
     double until;        // a cause hold: runs here then unless that member claimed it (0: a claim hold)
     Todo todo;
-    std::string why;     // Spend / Insert: why
+    std::string why;     // Spend / Insert / TakeOver: why
     double at;
+    uint32_t pc = 0;     // TakeOver: the left member's last beaten pc
 };
 struct Ran {
     int node;
@@ -76,6 +83,12 @@ struct Grant {   // a member's live claim
     bool mode1;          // the record's mode from its ask
     double at;           // granted
     uint32_t reasks;     // the holder's re-asks since (each renewed the claim)
+    uint32_t word = 0;   // its last beat's word (pc + 1 while it runs there, 0 while it waits), copied from the lease each tick
+};
+struct Takeover {   // a left member's started run with no copy parked here: resumed here at its pc
+    uint64_t key;
+    int node;
+    uint32_t pc;
 };
 struct Gone {   // a member's claim given up here, kept for its late end
     int node;
@@ -89,7 +102,8 @@ struct State {
     std::unordered_map<uint64_t, Ran> ran;
     std::unordered_map<uint64_t, Grant> granted;
     std::unordered_map<uint64_t, Gone> gone;
-    std::vector<uint64_t> spend_keys;                   // a member ran it: spend the authority's copy, queued or not
+    std::vector<uint64_t> spend_keys;                   // a member ran it: end the authority's copy, queued or not
+    std::vector<Takeover> takeovers;
     std::vector<std::pair<uint64_t, int>> ran_steps;    // a member ran it (key, node): its story talks made here (skits::member_ran)
     bool release = false;                               // the session ended: every parked copy runs here at the next tick
 };
@@ -160,15 +174,31 @@ void record_gave_up(uint64_t key, int owner, const char* why) {
         s.gone.erase(old);
     }
     s.gone[key] = Gone{owner, g.mode1, g.at, now, g.reasks};
+    const bool left = std::strcmp(why, lease::kOwnerLeft) == 0;
+    const bool started = left && g.word != 0;   // its last beat said its run had started there: taken over at that pc
+    const uint32_t pc = started ? g.word - 1 : 0;
+    const std::string held = known ? journal::fmt("%.1f s after its grant", now - g.at) : std::string("its grant not known here");
     Parked* p = parked_of(key);
     if (p) {
-        p->todo = Todo::Insert;
+        p->todo = started ? Todo::TakeOver : Todo::Insert;
+        p->pc = pc;
         p->why = journal::fmt("node %d's claim given up (%s)", owner, why);
+    } else if (started) {
+        s.takeovers.push_back(Takeover{key, owner, pc});
     }
-    NXLOG_W(kTag, "Co-op claims: record %s given up: authority runs it (node %d's claim, %s; %s, %u re-ask(s) renewed it)%s; an end "
-            "from n%d after this is a late finish", name(key).c_str(), owner, why,
-            known ? journal::fmt("%.1f s after its grant", now - g.at).c_str() : "its grant not known here", g.reasks,
-            p ? "; its copy here is queued" : "; nothing of it is queued here: its trigger was that player's", owner);
+    if (left)
+        NXLOG_I(kTag, "Co-op claims: record %s: n%d left holding its claim (%s, %u re-ask(s)): %s%s", name(key).c_str(), owner,
+                held.c_str(), g.reasks,
+                started ? journal::fmt("its run there had reached pc %u (its last beat, up to 2 s old): ", pc).c_str()
+                        : "its run there had not started (no running beat): ",
+                started ? (p ? "its copy here is taken over at that pc" : "the record is taken over here at that pc if its content is loaded")
+                : p     ? "its copy here runs from its start"
+                        : "nothing of it is queued here (its trigger was that player's)");
+    else
+        NXLOG_E(kTag, "Co-op claims: record %s given up while n%d is still connected (%s; the silence net is %.0f s with no beat or "
+                "re-ask; %s, %u re-ask(s) renewed it): the authority runs it%s; if that player's run still goes on, it runs twice. An "
+                "end from n%d after this is a late finish", name(key).c_str(), owner, why, kRecordTtl, held.c_str(), g.reasks,
+                p ? ", its copy here is queued" : "; nothing of it is queued here: its trigger was that player's", owner);
     if (link::in_session()) send_verdict(owner, key, Verdict::GivenUp, -1);
 }
 
@@ -271,10 +301,13 @@ void authority_tick(::Ctx* c, uint64_t sc) {
         s.parked.clear();
         s.spend_keys.clear();
         s.ran_steps.clear();
+        s.takeovers.clear();
         return;
     }
+    for (auto& [key, g] : s.granted) g.word = lease::word(lease::find(kRecord, key));   // what a give-up reads (its claim is gone then)
     if (entry::in_trip()) return;   // the save block reloads: parked slots are looked at after the window
     const double now = qpc::seconds();
+    end_tick(c, sc);
     if (s.release) {   // the session ended: this process is alone with its world, every parked copy runs here
         s.release = false;
         for (Parked& p : s.parked)
@@ -326,8 +359,25 @@ void authority_tick(::Ctx* c, uint64_t sc) {
             continue;
         }
         if (p.todo == Todo::Spend) {
-            spend(c, sc, p.rec, p.slot);
-            NXLOG_I(kTag, "Co-op claims: record %s spent here, not run: %s", name(p.key).c_str(), p.why.c_str());
+            end_copy(c, sc, p.key, p.rec, p.slot, p.why);
+        } else if (p.todo == Todo::TakeOver) {
+            const Parked q = p;
+            s.parked.erase(s.parked.begin() + static_cast<std::ptrdiff_t>(i));
+            uint64_t run = 0;
+            const char* why = "";
+            const TakeOver t = take_over(c, sc, q.key, q.rec, q.slot, q.pc, q.node, &run, &why);
+            if (t == TakeOver::Queued) {
+                own_take(q.key, q.rec, run, Source::Resume, journal::fmt("held %.1f s, %s, taken over at pc %u", now - q.at,
+                                                                          q.why.c_str(), q.pc).c_str());
+            } else if (t == TakeOver::Refused) {   // as before the take-over existed: its copy runs here from its start
+                const bool in = insert(c, sc, q.slot, q.rec);
+                if (in) own_take(q.key, q.rec, q.slot, Source::Poll, journal::fmt("held %.1f s, %s, run from its start", now - q.at,
+                                                                                  q.why.c_str()).c_str());
+                else
+                    NXLOG_W(kTag, "Co-op claims: record %s (%s) could not be queued here: the run queue is full, the game lets it go",
+                            name(q.key).c_str(), q.why.c_str());
+            }
+            continue;
         } else {
             const Parked q = p;   // own_take and insert may grow the tables
             s.parked.erase(s.parked.begin() + static_cast<std::ptrdiff_t>(i));
@@ -349,10 +399,28 @@ void authority_tick(::Ctx* c, uint64_t sc) {
             continue;
         }
         if (queued(rec) || own_of(key)) continue;   // parked or running here: its own path decides
-        spend(c, sc, rec, 0);
-        NXLOG_I(kTag, "Co-op claims: record %s ran on a member: this save's copy is spent", name(key).c_str());
+        end_copy(c, sc, key, rec, 0, "ran on a member, this save's copy was not queued here");
     }
     s.spend_keys.clear();
+    for (const Takeover& t : s.takeovers) {   // a left member's started run that had no copy parked here
+        const std::string n = name(t.key);
+        const uint64_t rec = record_of(sc, t.key);
+        if (!rec) {
+            NXLOG_W(kTag, "Co-op claims: record %s: n%d left at pc %u; its content is not loaded here, so its run is not taken over",
+                    n.c_str(), t.node, t.pc);
+            continue;
+        }
+        if (queued(rec) || own_of(t.key)) {
+            NXLOG_I(kTag, "Co-op claims: record %s: n%d left at pc %u; it is queued here already, so that run is not taken over",
+                    n.c_str(), t.node, t.pc);
+            continue;
+        }
+        uint64_t run = 0;
+        const char* why = "";
+        if (take_over(c, sc, t.key, rec, 0, t.pc, t.node, &run, &why) == TakeOver::Queued)
+            own_take(t.key, rec, run, Source::Resume, journal::fmt("taken over from n%d at pc %u", t.node, t.pc).c_str());
+    }
+    s.takeovers.clear();
     // What the member's run changed that this save carries and no message does: its story talks (in the order the runs ended).
     for (const auto& [key, node] : s.ran_steps) {
         const uint64_t rec = record_of(sc, key);
@@ -374,7 +442,9 @@ void authority_session(bool joined) {
     s.gone.clear();
     s.spend_keys.clear();
     s.ran_steps.clear();
+    s.takeovers.clear();
     s.own.clear();
+    end_reset();
     if (!joined && !s.parked.empty()) {
         s.release = true;
         NXLOG_I(kTag, "Co-op claims: left a session: %zu held record(s) run here at the next tick", s.parked.size());
@@ -466,8 +536,11 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     using namespace detail;
     const uint64_t key = r.u64();
     const auto how = static_cast<End>(r.u8());
+    const uint8_t last_pc = r.u8();
     if (!r.ok() || !key || !link::is_authority()) return;
     State& s = st();
+    NXLOG_I(kTag, "Co-op claims: record %s: n%d reports its end (%u, last pc %u there; count here %d)", name(key).c_str(), from,
+            static_cast<unsigned>(how), last_pc, count_of(record_of(contentslists::scheduler(base()), key)));
     int holder = -1;
     const lease::Id id = lease::find(kRecord, key);
     const double now = qpc::seconds();

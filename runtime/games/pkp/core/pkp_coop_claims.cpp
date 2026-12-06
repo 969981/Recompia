@@ -33,7 +33,7 @@ constexpr uint64_t kResumedFrom = 0x132ba0;                          // the resu
 constexpr uint64_t kNoticeKind = 0x11aae0;    // SC + : u32 the notice kind the notifier evaluates now
 constexpr uint64_t kEntrySortedCount = 0x12e8, kEntrySorted = 0x12f0;   // entry + : the content's records sorted by id (count, pointers)
 constexpr uint32_t kSortedMax = 600;          // 0x131da0 loads 600 nodes at most
-constexpr uint64_t kRecRuns = 0x22, kRecMask = 0x30, kRecProgress = 0x48, kRecSize = 0x50;
+constexpr uint64_t kRecCount = 0x1e, kRecRuns = 0x22, kRecMask = 0x30, kRecProgress = 0x48, kRecSize = 0x50;
 constexpr uint64_t kProgState = 0xc, kProgPc = 0xd, kProgFlags = 0xe;
 constexpr uint32_t kProgPcMax = 0x7f;         // progress +0xd is a byte that 0x132a40 reads signed (0x131200 writes it as pc + 1)
 constexpr uint64_t kSlotSize = 0x18, kSlotPc = 0x8;   // run slot {+0 record, +8 u32 pc, +0xc count, +0x10 command}
@@ -92,6 +92,8 @@ struct State {
     std::vector<Resumed> resumed;         // both sides: resumed records waiting for their content's load to be done
     std::vector<Cut> cut;                 // its mode-0 runs cut unfinished (note_cut): resumed and asked again (resume_cuts, member_resumed)
     uint64_t pass = 0;                    // our own insert of this slot: let through
+    uint64_t pass_rec = 0;                // our own resume of this record (resume() with passed): let through, whichever slot
+    uint64_t passed_slot = 0;             // the slot pass_rec's queue came through
     bool let_go = false;                  // Joining kJoiningMax with no channel: nothing is parked
     double joining_since = 0;
     double ticked = 0;
@@ -137,9 +139,12 @@ void send_claim(Ask& a, double now) {
                                                     .take());
 }
 
-void send_end(uint64_t key, End how) {
-    link::to_authority(wire::Type::RecordEnd,
-                       wire::Writer(static_cast<uint8_t>(link::self())).u64(key).u8(static_cast<uint8_t>(how)).take());
+void send_end(uint64_t key, End how, uint32_t pc = 0) {
+    link::to_authority(wire::Type::RecordEnd, wire::Writer(static_cast<uint8_t>(link::self()))
+                                                  .u64(key)
+                                                  .u8(static_cast<uint8_t>(how))
+                                                  .u8(static_cast<uint8_t>(std::min<uint32_t>(pc, 0xff)))
+                                                  .take());
 }
 
 // A per-player record (the notice's poster row says so): runs here as the game queued it, said once per key and session.
@@ -501,8 +506,10 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
     const bool trip = entry::in_trip();   // the save block reloads: nothing is inserted or spent, a lost slot is seen after
     for (size_t i = 0; i < s.asks.size();) {
         Ask& a = s.asks[i];
-        // A held claim is beaten while it waits too (a grant that came inside a trip window waits there for the whole window).
-        if (a.claimed && a.step != Step::Spend) lease::beat_mine(detail::record_kind(), a.key);
+        // A held claim is beaten while it waits too (a grant that came inside a trip window waits there for the whole window). The
+        // word is the run's pc + 1 while it runs here (0 while it waits): where the authority takes the run over if this player leaves.
+        if (a.claimed && a.step != Step::Spend)
+            lease::beat_mine(detail::record_kind(), a.key, a.step == Step::Running ? a.pc + 1 : 0);
         if (trip) {
             if (a.step == Step::Running) a.tripped = true;
             ++i;
@@ -511,7 +518,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
         if (a.step == Step::Running) {
             s.ran_at = now;   // running, or finished since the last tick: what this save shows now may be its write
             if (detail::record_of(sc, a.key) != a.rec) {   // an area load or a scheduler reset took it: no run is claimed
-                send_end(a.key, End::Lost);
+                send_end(a.key, End::Lost, a.pc);
                 NXLOG_I(kTag, "Co-op claims: record %s lost here while it ran at pc %u (its content went: an area load or a scheduler "
                         "reset)", detail::name(a.key).c_str(), a.pc);
                 note_cut(s, a, "lost while it ran");
@@ -525,7 +532,7 @@ void member_tick(::Ctx* c, uint64_t sc, double dt) {
                 continue;
             }
             const bool ran = detail::runs(a.rec) != a.runs;
-            send_end(a.key, ran ? End::Ran : End::NotRun);
+            send_end(a.key, ran ? End::Ran : End::NotRun, a.pc);
             const bool listed = detail::listed(c, sc, a.rec);
             const bool reset = !ran && (a.tripped || flushed(c, sc, a));
             uint8_t state = 0xff, at = 0xff;
@@ -695,7 +702,15 @@ bool insert(::Ctx* c, uint64_t sc, uint64_t slot, uint64_t rec) {
 
 bool listed(::Ctx* c, uint64_t sc, uint64_t rec) { return listed_in(sc, guest::call(c, base() + kListOf, sc, rec), rec); }
 
-Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** why) {
+int count_of(uint64_t rec) { return guest::ok(rec, kRecSize) ? static_cast<int8_t>(guest::rd<uint8_t>(rec + kRecCount)) : 0; }
+
+void let_go(uint64_t rec, uint64_t slot) {
+    if (guest::ok(rec, kRecSize))
+        guest::wr<uint16_t>(rec + layout::kContentsRecState, guest::rd<uint16_t>(rec + layout::kContentsRecState) & ~kQueuedBit);
+    clear_slot(slot);
+}
+
+Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** why, uint64_t* passed) {
     if (!guest::ok(rec, kRecSize)) {
         *why = "its record is unreadable";
         return Requeue::Never;
@@ -719,7 +734,8 @@ Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** wh
         *why = "not in its trigger list (its content was not loaded again yet)";
         return Requeue::Later;
     }
-    if (runs(rec)) {
+    const bool at_end = passed && static_cast<int64_t>(pc) >= count_of(rec);
+    if (runs(rec) && !at_end) {
         *why = "it ran since its content's load";
         return Requeue::Never;
     }
@@ -727,7 +743,17 @@ Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** wh
     guest::call(c, base() + kUnlink, list, rec, 0);   // 0x132a40 lists it first and 0x132dc0 has no "already listed" test
     guest::wr<uint8_t>(prog + kProgState, 1);
     guest::wr<uint8_t>(prog + kProgPc, static_cast<uint8_t>(pc));
+    State& s = st();
+    if (passed) {
+        s.pass_rec = rec;
+        s.passed_slot = 0;
+    }
     guest::call(c, base() + kResume, sc, rec, 1);
+    if (passed) {
+        *passed = s.passed_slot;
+        s.pass_rec = 0;
+        s.passed_slot = 0;
+    }
     if (queued(rec)) return Requeue::Queued;
     guest::wr<uint8_t>(prog + kProgState, state);   // no free run slot: listed again as it was, its progress as its load left it
     guest::wr<uint8_t>(prog + kProgPc, at);
@@ -737,7 +763,15 @@ Requeue resume(::Ctx* c, uint64_t sc, uint64_t rec, uint32_t pc, const char** wh
 
 }  // namespace detail
 
-bool passing(const ::Ctx* c) { return c->x[1] && c->x[1] == st().pass; }
+bool passing(const ::Ctx* c) {
+    State& s = st();
+    if (!c->x[1]) return false;
+    if (c->x[1] == s.pass) return true;
+    uint64_t rec = 0;
+    if (!s.pass_rec || !guest::read(c->x[1], rec) || rec != s.pass_rec) return false;
+    s.passed_slot = c->x[1];   // our resume's queue (0x132a40 picked the slot)
+    return true;
+}
 
 int on_record_queued(::Ctx* c) {
     const uint64_t slot = c->x[1];
@@ -829,6 +863,7 @@ void on_session_change(bool joined) {
 void reset() {
     st() = State{};
     detail::authority_reset();
+    detail::end_reset();
 }
 
 double last_run() { return st().ran_at; }

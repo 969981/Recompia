@@ -8,6 +8,7 @@
 
 ### Fixed
 - Co-op: a story step a visitor starts is no longer taken back by the host when the host's answer reaches the visitor late, so the walk or follow it starts (such as Gardevoir's "follow me") happens
+- Co-op: a story step a visitor plays is no longer played a second time by the host when the visitor's connection lags for a few seconds; if the visitor leaves in the middle of it, the host carries on from where the visitor was instead of starting it over
 - Co-op: a story step a visitor played now counts as played on the host too, so the story goes on after it. The screen no longer stays black after the Mewtwo scene, and its music and Tinkmaster's line follow. Saves already stuck there repair themselves when the host next loads the area
 - Co-op: a Pokémon request only the host can finish (such as Piplup's shower) now closes for the other players too once the host hands it in, instead of staying open in their Requests app
 
