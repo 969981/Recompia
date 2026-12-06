@@ -564,6 +564,13 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
             p ? "; the copy held here waits for its end" : "", here.c_str());
 }
 
+bool record_claim(uint64_t key, int* owner, uint32_t* gen) {
+    using namespace detail;
+    if (!lease::held(kRecord, key, owner)) return false;
+    *gen = lease::gen(lease::find(kRecord, key));
+    return true;
+}
+
 void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     using namespace detail;
     const uint64_t key = r.u64();
@@ -575,10 +582,16 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     State& s = st();
     NXLOG_I(kTag, "Co-op claims: record %s: n%d reports its end (%u, last pc %u there; count here %d; epoch %u, gen %u)", name(key).c_str(),
             from, static_cast<unsigned>(how), last_pc, count_of(record_of(contentslists::scheduler(base()), key)), world, gen);
-    if (!epoch::accept(from, world, "a RecordEnd (its claim stays until its beats stop or it is given up)", key)) return;
     int holder = -1;
     const lease::Id id = lease::find(kRecord, key);
     if (!lease::gen_ok(from, kRecord, key, gen, "a RecordEnd")) return;
+    // The claim itself (its holder and generation) says whose run this is: another world epoch alone does not refuse the end.
+    const bool claim_matches = id && gen && lease::held(kRecord, key, &holder) && holder == from && gen == lease::gen(id);
+    if (world != epoch::world() && claim_matches)
+        NXLOG_W(kTag, "Co-op claims: record %s: n%d's end carries world epoch %u, this authority's is %u, but it holds the claim at gen %u: "
+                "accepted", name(key).c_str(), from, world, epoch::world(), gen);
+    else if (!epoch::accept(from, world, "a RecordEnd (its claim stays until its beats stop or it is given up)", key))
+        return;
     const double now = qpc::seconds();
     if (!id || !lease::held(kRecord, key, &holder) || holder != from) {
         refuse::say(kEndUnheld, from, "record %s: an end (%u) for a claim it does not hold (held by node %d)%s", name(key).c_str(),
