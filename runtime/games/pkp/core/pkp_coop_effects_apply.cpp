@@ -131,6 +131,51 @@ void apply_content(Pass& x, const Item& it, uint32_t host) {
     }
 }
 
+// BuildSlot: the record state (bits 0..7) 9 -> 0xc through the game's completer. Other rises have no applier: the states 8, 9, 0xa, 0xd
+// and 0xe are entered by the building's own tick on the authority (0x86adb0, 0x86b3e0, 0x859540, 0x8739f8, 0x71ce30, 0x866924,
+// 0x875a40), each wrapping SetBuildState 0x865da4 in the state's own entry calls (vt+0x888, vt+0x8c0, vt+0x8b8 ...), so a bare
+// SetBuildState would skip them; 9 -> 0xc is the one entry with a single game call. The object state and the scaffold step follow the
+// record state on the authority: a difference in them alone is logged.
+void apply_build(Pass& x, const Item& it, uint32_t host) {
+    const stores::Store store = stores::Store::BuildSlot;
+    constexpr uint32_t kBuilt = 9, kDone = 0xc, kActive = 1u << 24;
+    const uint32_t slot = static_cast<uint32_t>(it.key);
+    const uint32_t to = it.new_value & 0xff, from = it.old_value & 0xff, cur = host & 0xff;
+    const std::string have = journal::fmt("slot %u: member record state %u -> %u (object %u, step %u), authority record state %u (object %u, step %u)",
+                                          slot, from, to, (it.new_value >> 8) & 0xff, (it.new_value >> 16) & 0xff, cur, (host >> 8) & 0xff,
+                                          (host >> 16) & 0xff);
+    if (it.key >= layout::kBuildRecordCount) {
+        refused(x, store, it, "the build record slot is out of range (" + have + ")");
+        return;
+    }
+    if (!(host & kActive)) {
+        no_applier(x, store, it, host, "no active build record in that slot on the authority; " + have);
+        return;
+    }
+    if (to == cur) {
+        same(x, store, it, journal::fmt("the record state is %u on both; only the object state or the scaffold step differs, they follow the record "
+                                        "state on the authority (not written); %s", cur, have.c_str()));
+        return;
+    }
+    if (to < cur) {
+        refused(x, store, it, journal::fmt("it would lower the authority's record state %u to %u (not applied upward only); %s", cur, to, have.c_str()));
+        return;
+    }
+    if (to == kDone && cur == kBuilt) {
+        const builddone::Confirmed r = builddone::confirm_build(x.c, slot, "effects");
+        if (!r.called) {
+            refused(x, store, it, journal::fmt("the completer was not called: %s; %s", r.why.c_str(), have.c_str()));
+            return;
+        }
+        applied(x, store, it, journal::fmt("%s: the game's completer 0x863d48(obj) ran for type %d: object state %d -> %d at once; the state is read "
+                                           "again next frame (build confirm backstop line, by effects)", have.c_str(), r.type, r.before, r.after));
+        return;
+    }
+    no_applier(x, store, it, host,
+               journal::fmt("a rise %u -> %u that the authority's own tick makes (the member is ahead of it); only 9 -> 0xc has a single game call; %s",
+                            cur, to, have.c_str()));
+}
+
 void apply(Pass& x, const Item& it) {
     if (it.store >= stores::count()) {
         ++x.n.refused;
@@ -147,7 +192,7 @@ void apply(Pass& x, const Item& it) {
     switch (store) {
     case stores::Store::QuestState: apply_quest(x, it, host); break;
     case stores::Store::ContentProgress: apply_content(x, it, host); break;
-    case stores::Store::BuildSlot: no_applier(x, store, it, host, "no write path for a build slot yet"); break;
+    case stores::Store::BuildSlot: apply_build(x, it, host); break;
     }
 }
 
