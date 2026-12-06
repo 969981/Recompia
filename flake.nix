@@ -61,8 +61,8 @@
       pokohexSrc = pkgs.fetchFromGitHub {
         owner = "berichan";
         repo = "PokoHex";
-        rev = "58cb8e2badd4fbc0d41e17a3413b2740e638dee0";
-        hash = "sha256-D8JKYQKGmO0apgwgc1/HVeWo9ngQILuruhtRoX9PIA8=";
+        rev = "2de3651266877bb0d765e4b5cd273dc7e2e36f96";
+        hash = "sha256-mPauBrt74dAlMBgUnS3SleP2grk174f5cn3n/VkmvXU=";
       };
 
       pokohex-web = pkgs.buildDotnetModule {
