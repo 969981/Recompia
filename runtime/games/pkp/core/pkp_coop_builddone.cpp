@@ -86,7 +86,6 @@ constexpr uint64_t kGmRoot = 0x3483b58;                          // **(main + th
 constexpr uint64_t kGmAutosave = 0x3bb5e0, kGmJobs = 0xc0;       // GM +: u32 autosave step (1..5 holds the tick), the job queue
 constexpr uint64_t kJobsState = 0x10820, kJobsStart = 0x10f40, kJobsCount = 0x10f48;
 
-constexpr int kBuilt = 9;                                        // built, waiting for its confirm (BUILDING-RE 6)
 constexpr double kBuiltWarn = 300.0;                             // a build at kBuilt this long gets a warning, then again every as long
 constexpr uint64_t kWorkRows = 0x741a38, kWorkRowSize = 0x48;    // save root +: the creature work rows (chara-indexed; cmd 0x4e's key at +8)
 constexpr uint64_t kWorkRowShown = 8, kWorkRowBytes = 0x18;      // +8..+0x1f: key +8 / +0xa / +0xc, set byte +0xf, +0x18..+0x1e
