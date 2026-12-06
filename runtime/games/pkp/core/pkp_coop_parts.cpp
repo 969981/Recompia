@@ -21,6 +21,7 @@
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
+#include "core/pkp_coop_minigame.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_coop_refuse.h"
@@ -181,6 +182,8 @@ constexpr Part kParts[] = {
     // the member records are logged; a leaver is out of an open game poll (kinds 2..5)
     {.name = "polls", .clears = Clears::Unread, .member = [](const Member& e) { if (!e.self) polls::on_member(e.node, e.joined); },
      .tick = &tick_of<&polls::tick>, .trip = Trip::Runs},
+    // the minigame state's changes, logged (Zorua's hide-and-seek: a kind 4 poll's game)
+    {.name = "minigame", .clears = Clears::Tick, .tick = &tick_of<&minigame::tick>, .trip = Trip::Runs},
     {.name = "catchup", .clears = Clears::Unread, .tick = &tick_of<&catchup::tick>, .trip = Trip::Waits},
     {.name = "linkqueue", .clears = Clears::Unread, .tick = &tick_of<&linkqueue::tick>, .trip = Trip::Runs},
     // names: its own sends at a session change and at another's join (not a whole send at a pull)

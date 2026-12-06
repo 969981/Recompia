@@ -14,6 +14,7 @@
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
+#include "core/pkp_coop_minigame.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_parts.h"
 #include "core/pkp_coop_refuse.h"
@@ -897,6 +898,7 @@ void remove() {   // the registry has removed the hooks
     coop::vote::reset();
     coop::travel::reset();
     coop::polls::reset();
+    coop::minigame::reset();
     coop::catchup::reset();
     coop::notice::reset();
     coop::curtain::reset();

@@ -29,6 +29,7 @@ constexpr uint8_t kKindDreamTrip = 2;            // Drifloon's Dream Island trip
 constexpr uint64_t kPoll = 0x4d25b4;
 constexpr uint64_t kParticipants = 4;
 constexpr uint8_t kStateEnd = 4;
+constexpr uint32_t kPollBytes = 8;
 constexpr uint64_t kStateLeave = 0x11;           // GM + : u8, bit 0 the leave window
 constexpr uint64_t kStateReady = 0x12;           // GM + : u8, 0x5815bc needs it non-zero (meaning open)
 constexpr uint64_t kStartPollFail = 0x444fc0;    // the return address of StartPoll's 0x46a788 (its 0x539408 opened nothing)
@@ -78,6 +79,8 @@ struct State {
     bool started = false;   // this session's own-name line was written
     double prompt_since = 0;   // a vote prompt queued and not started since then (0: none)
     bool prompt_logged = false;
+    uint8_t poll[kPollBytes] = {};   // the game poll's record as last logged (kind, state, requester, target, participants)
+    bool poll_seen = false;
 };
 State& st() {
     static State s;
@@ -360,6 +363,16 @@ void drop_stale_prompts(uint8_t kind) {
     }
 }
 
+const char* kind_name(uint8_t kind) {
+    switch (kind) {
+        case 2: return "Dream Island trip";
+        case 3: return "island";
+        case 4: return "hide-and-seek";
+        case 5: return "jump rope";
+        default: return "other";
+    }
+}
+
 // A prompt queued and not started kPromptLate seconds after it was first seen: one line (and one when it starts or leaves), so a
 // tester log shows what it waited on.
 constexpr double kPromptLate = 2.0;
@@ -368,6 +381,17 @@ constexpr double kPromptLate = 2.0;
 
 int on_poll_start(::Ctx* c) {
     const uint8_t kind = static_cast<uint8_t>(c->x[1]);
+    if (kind != kKindArea && link::in_session()) {
+        // Every start of a game poll of kinds 2..5 (StartPoll's opener, on the asking player's process): whether a script asked at all.
+        const uint64_t gm = game_state();
+        const uint64_t target = c->x[2];
+        NXLOG_I(kTag, "Co-op polls: the game starts a poll of kind %u (%s) on this process (%s, own index %u, online %d), target %d, "
+                      "stage %u; the game's poll now kind %u state %u requester %u",
+                kind, kind_name(kind), is_host() ? "host" : "member", own_slot(net_manager()), in_session() ? 1 : 0,
+                guest::ok(target, 1) ? guest::rd<uint8_t>(target) : -1, gm ? guest::rd<uint8_t>(gm + layout::kStateStage) : 0,
+                gm ? guest::rd<uint8_t>(gm + kPoll) : 0, gm ? guest::rd<uint8_t>(gm + kPoll + 1) : 0,
+                gm ? guest::rd<uint8_t>(gm + kPoll + 2) : 0);
+    }
     if (kind != kKindDreamTrip || !in_session() || !link_trip_refused_here()) return 0;
     const uint64_t gm = game_state();
     NXLOG_I(kTag, "Co-op polls: the Dream Island poll (kind %u) on stage %u is not opened: no trip from a story area in a session, so "
@@ -452,6 +476,19 @@ void tick(::Ctx* c) {
                     record_text(i, s.records[i]).c_str());
             s.records[i] = read_record(r, i);
         }
+    }
+    // The game's poll record, every change (the host's 0x580a98 opens it for a member's request; each process's copy): a poll of
+    // kinds 2..5 that a member asked for and the host opened, or never opened, shows here on both sides.
+    uint8_t poll[kPollBytes];
+    for (uint32_t i = 0; i < kPollBytes; ++i) poll[i] = guest::rd<uint8_t>(gm + kPoll + i);
+    if (!s.poll_seen || std::memcmp(poll, s.poll, kPollBytes)) {
+        if (s.poll_seen || poll_open(gm))
+            NXLOG_I(kTag, "Co-op polls: the game's poll record (%s) is kind %u (%s) state %u requester %u target %u participants %u%u%u%u "
+                          "(was kind %u state %u requester %u)",
+                    is_host() ? "host" : "member", poll[0], kind_name(poll[0]), poll[1], poll[2], poll[3], poll[4], poll[5], poll[6],
+                    poll[7], s.poll[0], s.poll[1], s.poll[2]);
+        std::memcpy(s.poll, poll, kPollBytes);
+        s.poll_seen = true;
     }
     if (poll_open(gm) && guest::rd<uint8_t>(gm + kPoll + 1) >= 1) drop_absent(gm);   // the host: a participant that left holds no poll open
 
