@@ -4,6 +4,7 @@
 
 **Update:** press **Update**, then **Set up again** for the in-game player menu. Existing shaders are kept.
 ### Added
+- Modtopia: synced core to API 0.12 with modular background auto-updating on launcher startup, fetching the latest `Dittobyte/modtopia` release silently and loading newer ABI-compatible shared libraries and mappings in both the launcher and runtime
 - In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
 - Save Editor: updated PokoHex with the Photo Ops tab (view, export and reset Photo Ops and browse Frames and Filters), the Catalogue tab (Pokédex, Habitats, Crafting and Cooking unlocks), and automatic Collection obtained flags for added items; the editor refreshes its extracted game data folder automatically on first open
 - Mods: category tags and a tag filter bar on Browse, plus host-only Link Play mods (`scope = "host"`, such as clock and weather mods) that no longer require guests to install them

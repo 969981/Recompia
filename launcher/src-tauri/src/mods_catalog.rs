@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::download;
-use crate::modtopia_ffi::{self as ffi, CORE_VERSION, GAME_VERSION};
+use crate::modtopia_ffi::{self as ffi, GAME_VERSION};
 
 pub const LIST_URL: &str = "https://raw.githubusercontent.com/Dittobyte/modtopia/main/hub/resolved.json";
 /// The hub's site: its mods page and the way to submit a mod.
@@ -178,7 +178,7 @@ pub fn parse(body: &[u8]) -> Result<Catalog, String> {
 pub fn fits(e: &Entry) -> bool {
     e.status == OK
         && e.game.iter().any(|g| g == GAME_VERSION)
-        && ffi::version_satisfies(CORE_VERSION, &e.needs) == Some(true)
+        && ffi::version_satisfies(&ffi::core_version(), &e.needs) == Some(true)
         && (e.platforms.is_empty() || e.platforms.iter().any(|p| p == ffi::platform_tag()))
 }
 
