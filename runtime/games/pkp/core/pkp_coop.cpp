@@ -259,6 +259,8 @@ enum class Site : uintptr_t {
     BuildConfirm,     // script command 0x4e, the build confirm: on a member it is made on the authority (its completer's host arm)
     BuildComplete,    // building vt+0x4b8 0x85ec8c, the other completer: the census line, then on a member it is made on the
                       // authority (its host arm)
+    // ---- a building kit's use (pkp_coop_builddone.cpp, then pkp_coop_owner.cpp's give-back at the same `tbz`) ----
+    KitUse,           // the kit use 0x85e600 after its press posting: what the press does at this build state is lined
     // ---- a story follow on a member (pkp_coop_follow.cpp) ----
     StoryFollow,      // a story content's "follow this player" attach (0x2a1ed4, local only): on a member it does not run and the
                       // authority makes it for its own copy of the creature, so no member takes the host's follow away
@@ -476,6 +478,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::BuildCommit: coop::census::on_commit(c); coop::builddone::on_commit(c); return coop::buildstart::on_site(c, addr - st().base);
         case Site::BuildConfirm: return coop::worldaction::on_build_confirm(c);
         case Site::BuildComplete: coop::census::on_site(c, addr - st().base); return coop::worldaction::on_build_complete(c);
+        case Site::KitUse: coop::builddone::on_kit_use(c); return coop::owner::on_use_refused(c, addr - st().base);
         case Site::StoryFollow: return coop::follow::on_story_follow(c);
         case Site::FollowerLeave: return coop::follow::on_leave(c);
         case Site::StoryLeave: return coop::follow::on_story_leave(c);

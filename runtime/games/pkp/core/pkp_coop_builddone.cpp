@@ -51,6 +51,16 @@
 // still 9 after kSelfWarn is a warning. Every wait is lined when its reason changes and every kSelfLogEvery, with the skipped count.
 // confirm_build() is the same call for the effects applier (pkp_coop_effects_apply.cpp: a member's record state 0xc over the authority's 9),
 // with the same guards and the same readback line.
+//
+// The kit use line (#1205; RE: modding-docs coop-v2/BUILD-KIT-1205-RE.md). A kit press (slot 5 0x85e29c, input 4, the local
+// player slot from the actor's vt+0x218) goes to the use vt+0x4b0 = 0x85e600; a member's use first asks the host for the object
+// (RequestGimmickOwnership) and runs again from the grant. Past the take it posts the press to the contents (0x7659c8); at the `tbz`
+// 0x85eae0 after it (x19 the building, w0 bit 0: no content took it) the use goes on by +0x51: 9 vt+0x4b8 (0x327cf68 / 0x327e248:
+// 0x8739f8, state 0xa only when vt+0x890 = 0x86fa9c says the worker of record +8 has no live actor here: the worker is called back,
+// the tick's state 0xa runs vt+0x898 and returns to 9; 0x327d8d8: 0x85ec8c, the completion), 7..8 vt+0x4c0 0x85edc0, any other
+// vt+0x4c8 0x85f038. So with the worker standing there, a press on a built house (state 9) does nothing, on the host as on a member:
+// it is finished by the worker's confirm talk (0xe20, command 0x4e), not by the kit. Logs only, one line per press (presses are
+// the player's; kKitQuiet merges a repeat of the same building and state).
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
@@ -104,6 +114,12 @@ constexpr double kSelfAfter = 90.0;      // the backstop acts this long after th
 constexpr double kSelfLogEvery = 10.0;   // a wait with the same reason is lined this often
 constexpr double kSelfWarn = 5.0;        // a state still kBuilt this long after the completer ran is a warning
 
+// ---- the kit use line ----
+constexpr uint64_t kVtKitBuilt = 0x4b8, kVtKitInWork = 0x4c0, kVtKitOther = 0x4c8;   // 0x85e600's three arms (state 9, 7..8, other)
+constexpr uint64_t kVtWorkerAway = 0x890;   // 0x86fa9c: 1 when record +8's worker has no live actor here (also no worker id)
+constexpr int kStateInWorkLast = 8;         // 0x9e4ad8 (vt+0x520): +0x51 7..9; 9 is taken first (0x9e4aa8, vt+0x508)
+constexpr double kKitQuiet = 2.0;           // the same building and state pressed again this soon: counted, not lined
+
 struct Watch {
     uint64_t key = 0;     // the values compared for a change
     double at = -1e9;     // its last line
@@ -130,6 +146,10 @@ struct State {
     bool confirmed[layout::kBuildRecordCount] = {};   // the backstop ran for this slot (once per session)
     Watch watch[layout::kBuildRecordCount];
     double watch_pass = -1e9;      // the watch's last pass (it calls the game's getters: kWatchPass apart, not every frame)
+    uint64_t kit_obj = 0;          // the kit use's last line: building, state, when, repeats since
+    int kit_state = -1;
+    double kit_at = -1e9;
+    uint32_t kit_quiet = 0;
 };
 State& st() {
     static State s;
@@ -507,6 +527,64 @@ int on_commit(::Ctx* c) {
     if (state == kDone && before != static_cast<int8_t>(kDone) && s.commits.size() < kQueue)
         s.commits.push_back(Done{static_cast<int8_t>(c->x[28]), from, session::area_stage(), qpc::seconds()});
     return 0;   // the game's own commit runs
+}
+
+void on_kit_use(::Ctx* c) {
+    if (!link::in_session()) return;
+    const uint64_t obj = c->x[19];
+    if (!guest::ok(obj, layout::kBuildSlot + 1) || !guest::ok(guest::rd<uint64_t>(obj) + kVtWorkerAway, 8)) return;
+    State& s = st();
+    const int state = guest::rd<int8_t>(obj + layout::kBuildState);
+    const double now = qpc::seconds();
+    if (s.kit_obj == obj && s.kit_state == state && now - s.kit_at < kKitQuiet) {
+        ++s.kit_quiet;
+        return;
+    }
+    const uint32_t left = s.kit_quiet;
+    s.kit_obj = obj;
+    s.kit_state = state;
+    s.kit_at = now;
+    s.kit_quiet = 0;
+    const uint32_t slot = guest::rd<uint8_t>(obj + layout::kBuildSlot);
+    const uint64_t data = guest::deref(guest::deref(base() + layout::kCharaStatusRoot));
+    const uint64_t rec = data && slot < layout::kBuildRecordCount ? data + layout::kBuildRecords + slot * layout::kBuildRecordSize : 0;
+    const int worker = rec && guest::ok(rec + kRecWorkerId, 2) ? guest::rd<uint16_t>(rec + kRecWorkerId) : -1;
+    const int type = static_cast<int8_t>(vcall(c, obj, layout::kBuildTypeSlot));
+    const bool visitor = (guest::call(c, base() + layout::kIsVisitor, 0) & 1) != 0;
+    const uint64_t vt = guest::rd<uint64_t>(obj);
+    auto arm = [&](uint64_t at) {
+        return static_cast<unsigned long long>(guest::ok(vt + at, 8) ? guest::rd<uint64_t>(vt + at) - base() : 0);
+    };
+    journal::Rec r(journal::Area::Sync, "kit use");
+    r.in("building slot %u type %d state %d, worker character %d, class main+0x%llx; %s, visitor bit %d%s", slot, type, state, worker,
+         static_cast<unsigned long long>(vt - base()), link::is_authority() ? "authority" : "member", visitor ? 1 : 0,
+         left ? journal::fmt(" (%u repeats of the last press not lined)", left).c_str() : "");
+    if (!(c->x[0] & 1)) {
+        r.out("a story content took the press (0x7659c8 answered 0): no use; the object is given back");
+        return;
+    }
+    if (state == kBuilt) {
+        const unsigned long long fn = arm(kVtKitBuilt);
+        if (fn == layout::kBuildComplete) {
+            r.out("state 9: vt+0x4b8 0x85ec8c, this class's completion (%s)",
+                  visitor ? "made on the authority when it takes world actions" : "the host arm runs here");
+            return;
+        }
+        const bool away = (vcall(c, obj, kVtWorkerAway) & 1) != 0;
+        if (away) {
+            r.out("state 9, the worker has no live actor here (vt+0x890 1): vt+0x4b8 main+0x%llx calls it back, state 0xa (%s)", fn,
+                  visitor ? "the visitor arm: 0xa sent to the authority, vt+0x4f8" : "the host arm: set here");
+            return;
+        }
+        r.out("state 9, the worker is here (vt+0x890 0): vt+0x4b8 main+0x%llx does nothing, on the host as on a member", fn)
+            .note("a built house is finished by talking to worker character %d (its confirm talk 0xe20, command 0x4e), not by the kit",
+                  worker);
+        return;
+    }
+    if (state >= kInWorkFirst && state <= kStateInWorkLast)
+        r.out("state %d, under construction: vt+0x4c0 main+0x%llx", state, arm(kVtKitInWork));
+    else
+        r.out("state %d: vt+0x4c8 main+0x%llx", state, arm(kVtKitOther));
 }
 
 void tick(::Ctx* c, bool) {

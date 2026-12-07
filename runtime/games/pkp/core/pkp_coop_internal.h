@@ -1500,6 +1500,9 @@ namespace builddone {
 // The hook site (pkp_coop.cpp): midhook 0x86322c, 0x862ee0's commit (SetBuildState; x0 obj, w1 state, w2 sender), before
 // buildstart's. On the authority in a session a member's commit is journalled and a completion (state 0xc) queued. Returns 0.
 int on_commit(::Ctx* c);
+// The hook site (pkp_coop.cpp): midhook 0x85eae0 in the kit use 0x85e600 (x19 the building, w0 the press posting's answer), before
+// owner::on_use_refused. In a session, logs only: the build state, the worker and what the use does next (BUILD-KIT-1205-RE.md).
+void on_kit_use(::Ctx* c);
 // Posts the queued completions' notices at a safe moment (once a frame, the authority).
 void tick(::Ctx* c, bool in_game);
 // The building (1..0x7f) was completed in this save (its history bit, unlocks::building_built) and does not stand unfinished (build
