@@ -321,6 +321,9 @@ constexpr uint32_t kCharaCount = 1050;           // chara 0..1049 (the save's ch
 // order out) reads it and returns at once on a visitor (0x376c4) and, online, for an actor that is not IsMine (vt+0x478).
 // modding-docs coop-v2/ESCORT-WALK-RE.md
 constexpr uint64_t kAiState = 0x7b26e8, kAiStateSize = 0x1e0, kAiStateOrder = 0x40, kAiStatePriority = 0x78;
+// u8 +0xb of the same record, from the save root (STGDAT m_saveStage): the roster flag 0x2c0998, "the chara is in this world"; the
+// population candidates need it before m_Home (modding-docs coop/HOME-RE.md 19, 51; meaning likely)
+constexpr uint64_t kAiStateRoster = 0xb;
 
 // ---- m_CraftRefine: a character's item-making job, per chara (< kCharaCount), kCraftWorkSize bytes (VISITOR-SERVICES-RE) ----
 // Save root +: the own records (a host, offline), or a visitor's copy of the host's. Every reader selects on the visitor bit (and on
