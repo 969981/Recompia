@@ -472,6 +472,10 @@ midhook 0x71004c03e4
 midhook 0x7100630fcc
 midhook 0x710063e450
 midhook 0x71007596cc
+#   the room entry 0x71007b25a0 / exit 0x71007b3ca0 and the room sequences 0x710095a608 / 0x710095b258 (#1220: a member enters and
+#   leaves a house / the Center locally, no AccessRoom round trip)
+midhook 0x71007b2694
+midhook 0x71007b3db0
 midhook 0x71007fca2c
 midhook 0x71007fd1ac
 midhook 0x71007fd6b0
@@ -488,6 +492,10 @@ midhook 0x710081de30
 midhook 0x710081f270
 midhook 0x710081f290
 midhook 0x7100951380
+midhook 0x710095a718
+midhook 0x710095aa40
+midhook 0x710095b030
+midhook 0x710095b420
 midhook 0x710098906c
 midhook 0x7100ab5ad8
 midhook 0x7100ab90ac
@@ -817,6 +825,15 @@ midhook 0x71007b09b0
 #   or hint scene that record plays (pkp_coop_travel.cpp)
 midhook 0x71007b06fc
 # ---- end of journal travel ----
+
+# ---- journal rooms (pkp_journal_rooms.cpp, #1220) ----
+# room entry, room exit, the host's AccessRoom_Request handler, a member's AccessRoom_Response apply, the room answer setter
+entryhook 0x71007b25a0
+entryhook 0x71007b3ca0
+entryhook 0x710054dde4
+entryhook 0x710054e0ac
+entryhook 0x710095d120
+# ---- end of journal rooms ----
 
 # ---- journal services (pkp_journal_services*.cpp) ----
 # Sites co-op already declares (0x2159c0, 0x61858c, 0x621be8, 0x619410, 0xe889f8, 0xe87260, 0x1240dc, 0x13596c) are watched without a line here.

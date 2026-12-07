@@ -179,6 +179,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_journal_quests.cpp"
         "${_pkp}/core/pkp_journal_items.cpp"
         "${_pkp}/core/pkp_journal_travel.cpp"
+        "${_pkp}/core/pkp_journal_rooms.cpp"
         "${_pkp}/core/pkp_journal_interact.cpp"
         "${_pkp}/core/pkp_journal_services.cpp"
         "${_pkp}/core/pkp_journal_services_queue.cpp"

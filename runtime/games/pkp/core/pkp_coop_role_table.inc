@@ -24,6 +24,12 @@
 
 // ---- TABLE rows ----
 PKP_ROLE_ROW(0x7596cc, IsVisitor, 0x37000300u, "effects", "this gimmick plays its type effect when it changes state (fx 0x25 / 0x27 / 0x3e)")
+// #1220: a visitor's room entry 0x7b25a0 / exit 0x7b3ca0 send AccessRoom_Request to the host and the room sequence 0x95a608 /
+// 0x95b258 waits (no deadline) for the answer (+0x64, -1 until 0x95d120). A member takes the offline / host path; IsHost stays 0,
+// so the host-only event 0x13 is not raised. Everything written is the member's own memory (room table R+0x4910).
+PKP_ROLE_ROW(0x7b2694, IsVisitor, 0x36000500u, "room", "entering a house / the Center: the room is entered locally (own room table, full entry record), no AccessRoom request to the host and no wait for its answer")
+// 0x7b3ca0: the room exit, the same split (the entry's counter +1 is matched by this -1).
+PKP_ROLE_ROW(0x7b3db0, IsVisitor, 0x360004c0u, "room", "leaving a house / the Center: the room is left locally (own room table), no AccessRoom request to the host")
 PKP_ROLE_ROW(0x7fca2c, IsVisitor, 0x370005a0u, "effects", "the cell effect after a use of this gimmick plays")
 PKP_ROLE_ROW(0x7fd1ac, IsVisitor, 0x370005a0u, "effects", "this gimmick cell effect plays")
 PKP_ROLE_ROW(0x7fd6b0, IsVisitor, 0x36000060u, "effects", "this gimmick cell effect plays")
@@ -38,6 +44,14 @@ PKP_ROLE_ROW(0x81dce8, IsVisitor, 0x36000320u, "effects", "this gimmick cell eff
 PKP_ROLE_ROW(0x81de30, IsVisitor, 0x36000320u, "effects", "this gimmick cell effect plays")
 PKP_ROLE_ROW(0x81f270, IsVisitor, 0x36000120u, "effects", "this gimmick effect plays (fx 0x19), first lookup path")
 PKP_ROLE_ROW(0x81f290, IsVisitor, 0x37000100u, "effects", "the same, second lookup path")
+// 0x95a608 state 1. State 2 (and its test 0x95a740) is entered only from here, so it is never reached.
+PKP_ROLE_ROW(0x95a718, IsVisitor, 0x36000220u, "room", "the room entry goes on to its next step at once (state 3), not to the visitor's wait for the host's answer (state 2)")
+// 0x95a608 state 6: with no request +0x64 stays -1, so the visitor arm would skip what a granted visitor runs.
+PKP_ROLE_ROW(0x95aa40, IsVisitor, 0x52000008u, "room", "the entry's arrival action plays as for a granted visitor")
+// 0x95a608 state 7, the same reason.
+PKP_ROLE_ROW(0x95b030, IsVisitor, 0x36000080u, "room", "the entry's arrival steps 0x109d44 / 0xfe20c run, as for a granted visitor")
+// 0x95b258 state 0xb. State 0xc (and its test 0x95b434) is entered only from here, so it is never reached.
+PKP_ROLE_ROW(0x95b420, IsVisitor, 0x36000180u, "room", "leaving a room goes on at once (state 0xd), not to the visitor's wait for the host's answer (state 0xc)")
 PKP_ROLE_ROW(0xab5ad8, IsVisitor, 0x36000200u, "crafting", "with ability 77 off, recipes 0x9a, 0x9c, 0x133 and 0x2a5 can be crafted, not 'cannot craft'")
 // #1215: the dex list builders 0xab8c60 (habitats) and 0xab93a0 (creatures) take a visitor-only path that classifies
 // entries by the characters gathered from the current world (0xaba5c0, 0xabac00); the host's path reads the dex itself.

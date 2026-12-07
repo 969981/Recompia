@@ -7,6 +7,7 @@
 - Co-op: the tutorials "Playing on a Cloud Island", "Ask Again If You're Stuck" and "Making Walkable Roads" show again in a session.
 - Display: changing a setting or showing the frame rate (F2) no longer recreates the picture's swapchain, which could black the screen in borderless on some NVIDIA PCs
 - Co-op: a visitor's dex list no longer shows the host town's residents and habitats greyed out as only seen
+- Co-op: a visitor entering a house or the creature center through its door no longer gets a black screen that never goes away
 
 ## 0.24.0 (build B: Basilisk)
 

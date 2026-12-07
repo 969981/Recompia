@@ -39,6 +39,9 @@ struct State {
     double out_since[kSlots] = {};      // the generic watch: since when slot's picture stands faded with nothing running (0: not)
     double out_said[kSlots] = {};
     uint32_t generic[kSlots] = {};      // its lifts, this session
+    double room_since[kSlots] = {};     // the room watch: since when slot's room sequence stands in room_state with the picture out (0: not)
+    int64_t room_state[kSlots] = {};
+    bool room_lifted[kSlots] = {};      // lifted in this state already (once per state; a new state may lift again)
 };
 State& st() {
     static State s;
@@ -240,6 +243,54 @@ void watch_generic(::Ctx* c) {
     }
 }
 
+// The room watch (#1220): the door's passage 0x7adc60 blacks the picture and leaves the reopen to the slot's room sequence
+// (layout::kRoomSeq). A sequence that stands kGrace seconds in one entering / leaving state with the picture out gets the fade-in
+// (once per state); the sequence itself is not touched, so it still finishes (and fades in) on its own if it moves on later.
+void watch_rooms(::Ctx* c) {
+    State& s = st();
+    const double now = qpc::seconds();
+    const uint64_t mgr = guest::deref(base() + layout::kRoomMgr);
+    for (uint8_t slot = 0; slot < kSlots; ++slot) {
+        const uint64_t seq = mgr ? mgr + layout::kRoomSeq + slot * layout::kRoomSeqSize : 0;
+        const bool ok = seq && guest::ok(seq, layout::kRoomSeqTimer + 4);
+        const uint32_t raw = ok ? guest::rd<uint32_t>(seq + layout::kRoomSeqState) : layout::kRoomSeqIdle;
+        const int64_t state = static_cast<int32_t>(raw);
+        const char* why = nullptr;
+        if (raw >= layout::kRoomSeqIdle) why = "the room sequence is idle";
+        else if (!faded_out(c, slot)) why = "the picture is in";
+        if (why || state != s.room_state[slot]) {
+            if (s.room_since[slot] > 0)
+                NXLOG_I(kTag, "Co-op fade: slot %u: room watch stood down after %.1f s in sequence state %lld: %s", slot,
+                        now - s.room_since[slot], static_cast<long long>(s.room_state[slot]), why ? why : "the sequence moved on");
+            s.room_since[slot] = 0;
+            s.room_lifted[slot] = false;
+            s.room_state[slot] = state;
+            if (why) continue;
+        }
+        const int32_t answer = static_cast<int32_t>(guest::rd<uint32_t>(seq + layout::kRoomSeqAnswer));
+        const uint32_t room = guest::rd<uint32_t>(seq + layout::kRoomSeqKey);
+        if (!s.room_since[slot]) {
+            s.room_since[slot] = now;
+            NXLOG_I(kTag, "Co-op fade: slot %u: picture faded out in room sequence state %lld (%s, room 0x%x, host answer %d): faded in after "
+                    "%.0f s in this state unless it moves on", slot, static_cast<long long>(state), state < 10 ? "entering" : "leaving", room,
+                    answer, kGrace);
+            continue;
+        }
+        const double waited = now - s.room_since[slot];
+        if (waited < kGrace || s.room_lifted[slot]) continue;
+        s.room_lifted[slot] = true;
+        ++s.lifts;
+        guest::call_nf<5, 1>(c, base() + layout::kFadeIn, {slot, 0, 0, 0, 0}, {1.0f});
+        NXLOG_W(kTag, "Co-op fade: slot %u: picture stayed faded out %.1f s with the room sequence in state %lld (%s, room 0x%x); waited for "
+                "it to move on%s (host answer %d, game timer %.2f s); faded in (0xa9fa34 1.0 s), the sequence left as it is; lift %u this "
+                "session (fade still out after the call: %d)",
+                slot, waited, static_cast<long long>(state), state < 10 ? "entering" : "leaving", room,
+                answer == -1 ? ", the host's AccessRoom answer never came" : "", answer,
+                static_cast<double>(guest::rd<float>(seq + layout::kRoomSeqTimer)), s.lifts, faded_out(c, slot) ? 1 : 0);
+        check_holds(c, slot, false, "room lift");
+    }
+}
+
 }  // namespace
 
 void tick(::Ctx* c, bool) {
@@ -251,6 +302,7 @@ void tick(::Ctx* c, bool) {
         return;
     }
     watch_generic(c);
+    watch_rooms(c);
     const uint16_t now_event = contents::current_event(c);
     const uint16_t was = s.last_event;
     s.last_event = now_event;

@@ -497,6 +497,18 @@ constexpr uint64_t kFadeIn = 0xa9fa34, kFadeIsOut = 0xaa01c8, kFadeBusy = 0xa9ff
 constexpr uint64_t kRunnerFlags = 0x2006, kRunnerSlot = 0x2000;   // runner (kEventRunners above) +: u16 flags, u8 slot
 constexpr uint64_t kFieldMgr = 0x3561900, kFieldFadeHold = 0x327f19;
 constexpr uint64_t kMinigame = 0x35616e8, kMinigameHalves = 0xd7818, kMinigameMode = 0x510;
+// ---- rooms: a house / the Center entered through its door (#1220; RE in pkp_coop_fadeout.h) ----
+// The room manager *(main + kRoomMgr) holds one room sequence per local player p at + kRoomSeq + p * kRoomSeqSize (p 0 or 1). Sequence
+// +: u32 state (0..9 entering 0x95a608, 10..19 leaving 0x95b258, kRoomSeqIdle and up (-1) idle), u32 the host's answer (-1 asked,
+// 1 granted, set by 0x95d120 from AccessRoom_Response), u32 room key (the door's), f32 the game's own timer of states 2..6.
+constexpr uint64_t kRoomMgr = 0x3577da0, kRoomSeq = 0x4810, kRoomSeqSize = 0x80;
+constexpr uint64_t kRoomSeqState = 0x60, kRoomSeqAnswer = 0x64, kRoomSeqKey = 0x44, kRoomSeqTimer = 0x6c;
+constexpr uint32_t kRoomSeqIdle = 0x14;
+// The room entry 0x7b25a0(mgr, w1 player, x2 record: +8 u32 room id, +0xc u32, +0x10 u8 kind, +0x12 u8), the room exit
+// 0x7b3ca0(mgr, w1 player, w2 room index + 1, ...); the host's AccessRoom_Request handler 0x54dde4(msg: +0x34 u8 member,
+// +0x38 u32 room, +0x40 u8 kind 0 enter / 1 leave / 2) and a member's AccessRoom_Response apply 0x54e0ac(msg: +0x34 u32 room,
+// +0x38 u8 result, +0x39 u8, +0x3a u8 granted); the answer setter 0x95d120(seq, w1, w2).
+constexpr uint64_t kRoomEnter = 0x7b25a0, kRoomLeave = 0x7b3ca0, kRoomAskHost = 0x54dde4, kRoomAnswer = 0x54e0ac, kRoomAnswerSet = 0x95d120;
 // What else the cleanup releases for its slot (RE: CAMERA-HOLD-RE). The slot hold table T = *(main + kSlotHolds), row = T + slot * kSlotHoldRow:
 // kSlotHoldCount entries of {u8 flag at row + kSlotHoldFlag + 8 i, u32 kind at row + kSlotHoldKind + 8 i}, u8 row + kSlotHoldTop the entry
 // 0x10a2c4 picked as the top one. A script command sets one (0x43b0e0 -> 0xc8b68, kind 6); kSlotHoldRelease(slot, s0 -1.0) clears the
