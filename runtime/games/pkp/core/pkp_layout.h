@@ -367,6 +367,13 @@ constexpr size_t kStageFlagsBytes = 0x100;
 constexpr uint64_t kSaveStoryStageState = 0x4a2bcc;
 constexpr size_t kStoryStageStateBytes = 0x100, kStoryStageStride = 8, kStoryStageEffectByte = 0x10;
 constexpr uint8_t kStoryStageBuilt = 0x01, kStoryStageEffect22 = 0x02;
+// m_stageHistoryVer2 (0x34 bytes per stage 0..31), its byte +1: bit 2 "a home is registered in this stage" (getter 0xabe940, stages
+// 1..31; set for the current stage only by the registered point gimmick 0x7df8b0 / 0x7e02e8, never on a visitor), bit 4 "visited"
+// (pkp_coop_unlocks.cpp). Bit 2 is read only by the map / Return Home page (0xfbbb6c, 0xfc6c38, 0xfc7170, 0xfc74e0); the co-op
+// group record carries it (field 12, the home areas).
+constexpr uint64_t kSaveStageHistory = 0x6d7775;
+constexpr size_t kStageHistoryStride = 0x34, kStageHistoryStages = 32;
+constexpr uint8_t kStageHistoryHome = 0x04;
 // m_storyQuestUIState (u8 per mission row 1..200, written by 0x1188c0), the co-op group record's (pkp_coop_group.cpp).
 constexpr uint64_t kSaveMissionUi = 0x4a4100;
 constexpr size_t kMissionUiBytes = 0x100;
