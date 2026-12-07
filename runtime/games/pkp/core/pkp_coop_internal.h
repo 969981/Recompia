@@ -1134,8 +1134,10 @@ intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
 void member_ran(::Ctx* c, uint64_t sc, uint64_t rec, const std::string& name, int from);
 // This save's story talk of a character (the record the talk reads here; content 0 with no scene); false: none here, the professor's
 // (stage data) or on Cloud Island (its own records). The set goes through the game's setter 0x3ad540; true when the scene is there.
-bool story_talk(uint16_t id, uint16_t* scene, uint16_t* content);
-bool set_story_talk(::Ctx* c, uint16_t id, uint16_t scene, uint16_t content);
+// here_area: the caller's content belongs to the area this process is in (the reconcile's loaded contents): the professor's
+// talk, kept in this area's stage data, is then read and set too.
+bool story_talk(uint16_t id, uint16_t* scene, uint16_t* content, bool here_area = false);
+bool set_story_talk(::Ctx* c, uint16_t id, uint16_t scene, uint16_t content, bool here_area = false);
 void on_session_change();   // this process joined or left: copies forgotten, all sent again
 void send_whole();   // a member pulled (parts::full_send): all are sent at the next look
 bool whole_due();   // that whole send has not gone out yet

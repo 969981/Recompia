@@ -22,7 +22,9 @@
 //      0xd52), where R1 is spent and its action is the walk (0xdc3, the contents command 0x12cb40 -> 0x11a544): the walk is issued
 //      again with R1's own words (a walk issued while the character was held as an escort, or ended by a talk on the way, stays lost).
 //   T  a spent record's story talk not in place (talks_of_content; the saves of 0.22.2 and older, where a member's run never made its
-//      0x7da on the authority). Its action list is read with pkp_contents_actions.h (all lengths), not the table below.
+//      0x7da on the authority). Its action list is read with pkp_contents_actions.h (all lengths), not the table below. Also a waited
+//      talk (waited_talk): the character, the professor included, holds none of this content's, while a record not spent waits on
+//      the end of the spent records' talk scene, which never played here (0.24.0 and older: a member's professor talk not forwarded).
 //   F  a spent record's content flag step not in place (flags_of_content, read with shape T; the saves of 0.24.0 and older, where a
 //      member's run never made its content-state steps on the authority: pkp_coop_content_state.cpp). The step is run again
 //      through the game's own handler, so the content's records that wait on the flag (leaf 0xa) match here again. Counter and
@@ -600,14 +602,59 @@ bool runs_of_content(uint64_t sc, const Pool& p, size_t from, size_t to, std::ve
 // on a member: the claims' spend leaves the same), the talk record's scene and content, the content's record order from the
 // conditions (leaf 0x1 "record R ran"). A talk is set to the last spent record's step only when the scene it holds now was set by
 // a spent record of the same content that a later spent record replaced; a talk already there changes nothing.
-void talks_of_content(::Ctx* c, uint16_t content, const std::vector<Ran>& rs, size_t& found, size_t& repaired) {
-    std::vector<uint16_t> whos;
+// A waited talk (the character holds no talk of this content now): set when the spent records' last steps agree on a scene this
+// save never played and a record of the content not spent waits on that scene's end (leaf 0x3fc), so the talk is the content's only
+// way on, and the character holds no other talk still to play. The professor (stage data) is read and set too: the pool is this
+// area's contents, and his block is this area's. Seen: content 276 (quest 207, Bleak Beach): record 5 sets the professor's scene 846,
+// record 4 queues scene 869 (quest 207's close) once 846 ended; record 5 ran on a member, whose professor talk was never forwarded,
+// so the group's save had no 846 and the story stopped there (two creatures left waiting at the creature center, request 100 never
+// opened).
+void waited_talk(::Ctx* c, uint16_t content, uint16_t who, uint16_t scene, uint16_t by, const std::vector<uint32_t>& finals,
+                 int final_scene, bool agree, const std::vector<uint16_t>& ends, size_t& found, size_t& repaired) {
+    if (final_scene <= 0 || std::find(ends.begin(), ends.end(), final_scene) == ends.end()) return;   // nothing waits on it
+    if (!contents::scene_known(final_scene) || contents::scene_played(final_scene)) return;          // played: shape E's
+    ++found;
+    journal::Rec rec(journal::Area::Sync, "save repair");
+    rec.in("shape T (waited talk): content %u character %u talks scene %u (content %u, %s); spent records with its talk steps: last %s "
+           "(scene%s %d), never played here; a record of this content not spent waits on its end", content, who, scene, by,
+           scene == 0 ? "none" : contents::scene_played(scene) ? "played" : "not played yet", ids_text(finals).c_str(),
+           agree ? "" : "s differ, last read", final_scene);
+    const uint64_t key = key_of('T', content, who);
+    if (!agree)
+        rec.refused("the last records do not agree on the talk: not repaired");
+    else if (scene != 0 && contents::scene_known(scene) && !contents::scene_played(scene))
+        rec.refused("the character holds another talk still to play: not replaced");
+    else if (acted(key))
+        rec.refused("already repaired this session: not again");
+    else {
+        mark(key);
+        const bool ok = skits::set_story_talk(c, who, static_cast<uint16_t>(final_scene), content, true);
+        uint16_t now = 0, now_by = 0;
+        skits::story_talk(who, &now, &now_by, true);
+        ++repaired;
+        rec.out("record %s's talk step made: character %u scene %u -> %u (content %u)", ids_text(finals).c_str(), who, scene, now, now_by)
+            .expect("the talk at the last spent record's scene")
+            .ok(ok && now == final_scene);
+        fixed('T', content, who, static_cast<uint32_t>(final_scene), now);
+    }
+}
+
+void talks_of_content(::Ctx* c, const Pool& p, size_t from, size_t to, const std::vector<Ran>& rs, size_t& found, size_t& repaired) {
+    const uint16_t content = p.recs[from].content;
+    std::vector<uint16_t> whos, ends;   // ends: the scenes the records not spent wait on to end (leaf 0x3fc)
     for (const Ran& r : rs)
         for (const auto& [w, s] : r.talks)
             if (std::find(whos.begin(), whos.end(), w) == whos.end()) whos.push_back(w);
+    for (size_t i = from; i < to; ++i)
+        if (!p.recs[i].spent)
+            contentslists::each_leaf(guest::rd<uint64_t>(p.recs[i].addr + layout::kContentsRecCond), layout::kCondSceneEnded, kLeafBytes,
+                                     [&](uint64_t at, uint64_t) {
+                ends.push_back(static_cast<uint16_t>(guest::rd<uint32_t>(at + 8)));
+                return false;
+            });
     for (const uint16_t who : whos) {
         uint16_t scene = 0, by = 0;
-        if (!skits::story_talk(who, &scene, &by) || by != content || scene == 0) continue;   // not this content's talk now
+        if (!skits::story_talk(who, &scene, &by, true)) continue;
         // The last steps: records with a step for who that no other spent record with one ran after.
         std::vector<uint32_t> finals, setters;
         int final_scene = -1;
@@ -623,6 +670,10 @@ void talks_of_content(::Ctx* c, uint16_t content, const std::vector<Ran>& rs, si
                 if (final_scene >= 0 && final_scene != s) agree = false;
                 final_scene = s;
             }
+        }
+        if (by != content || scene == 0) {   // not this content's talk now
+            waited_talk(c, content, who, scene, by, finals, final_scene, agree, ends, found, repaired);
+            continue;
         }
         for (const Ran& r : rs)
             for (const auto& [w, s] : r.talks)
@@ -659,9 +710,9 @@ void talks_of_content(::Ctx* c, uint16_t content, const std::vector<Ran>& rs, si
             rec.refused("already repaired this session: not again");
         else {
             mark(key);
-            const bool ok = skits::set_story_talk(c, who, static_cast<uint16_t>(final_scene), content);
+            const bool ok = skits::set_story_talk(c, who, static_cast<uint16_t>(final_scene), content, true);
             uint16_t now = 0, now_by = 0;
-            skits::story_talk(who, &now, &now_by);
+            skits::story_talk(who, &now, &now_by, true);
             ++repaired;
             rec.out("record %s's talk step made: character %u scene %u -> %u (content %u)", ids_text(finals).c_str(), who, scene, now,
                     now_by)
@@ -803,7 +854,7 @@ void shape_steps(::Ctx* c, uint64_t sc, const Pool& p, size_t& talks, size_t& ta
         while (j < p.recs.size() && p.recs[j].content == p.recs[i].content) ++j;
         std::vector<Ran> rs;
         if (runs_of_content(sc, p, i, j, rs)) {
-            talks_of_content(c, p.recs[i].content, rs, talks, talks_made);
+            talks_of_content(c, p, i, j, rs, talks, talks_made);
             flags_of_content(c, sc, p, i, j, rs, flags, flags_made);
         }
         i = j;

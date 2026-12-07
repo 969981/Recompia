@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Co-op: in Bleak Beach, Trubbish and Meowth no longer stay stuck in front of the creature center after a visitor played Tangrowth's story step there. A save already stuck gets Tangrowth's talk back the next time its host opens it in Bleak Beach; talk to Tangrowth to go on
 - Co-op: the "You cannot use moves or items right now because this area is in Spectator Mode" message no longer shows on every area change in a session.
 - Co-op: the tutorials "Playing on a Cloud Island", "Ask Again If You're Stuck" and "Making Walkable Roads" show again in a session.
 - Display: changing a setting or showing the frame rate (F2) no longer recreates the picture's swapchain, which could black the screen in borderless on some NVIDIA PCs
