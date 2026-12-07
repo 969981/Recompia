@@ -42,6 +42,7 @@ typedef struct MtManifest {
     int scope;       /* MT_SCOPE_CLIENT, MT_SCOPE_HOST, or MT_SCOPE_ALL */
     MtStrs tags;     /* resolved tags from affects/tags (deduplicated, order preserved) */
     MtStrs unknown_tags; /* tags in `tags` not in the known taxonomy (warn, never reject) */
+    int default_off; /* enabled = false: off until the player switches it on */
     MtDep *deps;
     int ndeps;
     MtSetting *settings;

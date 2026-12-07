@@ -27,6 +27,7 @@
 
 #include "core/pkp_contents_lists.h"
 #include "core/pkp_coop_actor.h"
+#include "core/pkp_coop_epoch.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_refuse.h"
 #include "core/pkp_guest.h"
@@ -49,6 +50,8 @@ constexpr double kRepeatGap = 5.0;    // a mode-1 record another node ran this r
                                       // queued it: a poller's copy of one trigger fires on every process. A notice is a player's own
                                       // new trigger (its press, its event's end) and is never a repeat; before, one posted within 5 s
                                       // of another player's run of the record was swallowed (spent, or refused Ran)
+constexpr double kWordMax = 600.0;    // W-005: a member's claim whose beat word (its run's pc) has not changed this long is given up: a run
+                                      // that goes nowhere (its beats still come, so the silence net never sees it)
 constexpr size_t kRanMax = 4096;      // keys that ran this session (then the oldest half is forgotten)
 constexpr size_t kGoneMax = 64;       // claims given up here and kept for a late end (then the oldest is forgotten)
 
@@ -84,6 +87,8 @@ struct Grant {   // a member's live claim
     double at;           // granted
     uint32_t reasks;     // the holder's re-asks since (each renewed the claim)
     uint32_t word = 0;   // its last beat's word (pc + 1 while it runs there, 0 while it waits), copied from the lease each tick
+    uint32_t word_seen = 0;   // the word at word_at's last change (W-005: a claim whose word stays the same kWordMax is given up)
+    double word_at = 0;       // when the word last changed (the grant's time at first)
 };
 struct Takeover {   // a left member's started run with no copy parked here: resumed here at its pc
     uint64_t key;
@@ -150,10 +155,12 @@ void park(uint64_t key, uint64_t rec, uint64_t slot, int node, double until, Tod
 }
 
 void send_verdict(int node, uint64_t key, Verdict v, int named) {
+    const uint32_t gen = v == Verdict::Granted ? lease::gen(lease::find(kRecord, key)) : 0;   // the claim's generation (a grant only)
     link::to_node(node, wire::Type::RecordVerdict, wire::Writer(static_cast<uint8_t>(link::self()))
                                                        .u64(key)
                                                        .u8(static_cast<uint8_t>(v))
                                                        .u8(named < 0 ? wire::kNobody : static_cast<uint8_t>(named))
+                                                       .u32(gen)
                                                        .take());
 }
 
@@ -304,9 +311,31 @@ void authority_tick(::Ctx* c, uint64_t sc) {
         s.takeovers.clear();
         return;
     }
-    for (auto& [key, g] : s.granted) g.word = lease::word(lease::find(kRecord, key));   // what a give-up reads (its claim is gone then)
+    const double real = qpc::seconds();
+    for (auto& [key, g] : s.granted) {   // what a give-up reads (its claim is gone then)
+        g.word = lease::word(lease::find(kRecord, key));
+        if (g.word != g.word_seen) {
+            NXLOG_I(kTag, "Co-op claims: record %s: its beat word went %u -> %u after %.1f s on the old one", name(key).c_str(), g.word_seen,
+                    g.word, real - g.word_at);
+            g.word_seen = g.word;
+            g.word_at = real;
+        }
+    }
     if (entry::in_trip()) return;   // the save block reloads: parked slots are looked at after the window
-    const double now = qpc::seconds();
+    const double now = real;
+    std::vector<uint64_t> stuck;
+    for (const auto& [key, g] : s.granted)
+        if (now - g.word_at >= kWordMax) stuck.push_back(key);
+    for (const uint64_t key : stuck) {
+        const lease::Id id = lease::find(kRecord, key);
+        const auto g = s.granted.find(key);
+        int owner = -1;
+        lease::held(kRecord, key, &owner);
+        NXLOG_E(kTag, "Co-op claims: record %s: n%d's claim (gen %u, granted %.0f s ago) has had beat word %u (%s) for %.0f s: given up "
+                "(W-005), the authority's own copy runs", name(key).c_str(), owner, lease::gen(id), g != s.granted.end() ? now - g->second.at : 0.0,
+                g != s.granted.end() ? g->second.word : 0u, g != s.granted.end() && g->second.word ? "running" : "waiting", kWordMax);
+        if (!lease::give_up_claim(id, "its beat word did not change for 600 s")) s.granted.erase(key);
+    }
     end_tick(c, sc);
     if (s.release) {   // the session ended: this process is alone with its world, every parked copy runs here
         s.release = false;
@@ -421,15 +450,18 @@ void authority_tick(::Ctx* c, uint64_t sc) {
             own_take(t.key, rec, run, Source::Resume, journal::fmt("taken over from n%d at pc %u", t.node, t.pc).c_str());
     }
     s.takeovers.clear();
-    // What the member's run changed that this save carries and no message does: its story talks (in the order the runs ended).
+    // What the member's run changed that this save carries and no message does: its story talks and its content's counters, flags
+    // and timers (in the order the runs ended).
     for (const auto& [key, node] : s.ran_steps) {
         const uint64_t rec = record_of(sc, key);
         if (rec) {
             const std::string n = name(key);
             orders::log_near(c, rec, n, journal::fmt("its run on n%d ended", node).c_str());
             skits::member_ran(c, sc, rec, n, node);
+            cstate::member_ran(c, sc, rec, n, node);
         } else
-            NXLOG_W(kTag, "Co-op claims: record %s ran on n%d; its content is not loaded here, so its story talks are not made here",
+            NXLOG_W(kTag, "Co-op claims: record %s ran on n%d; its content is not loaded here, so its story talks and content-state "
+                    "steps are not made here (the reconcile's shapes T and F look at the save at the next area entry)",
                     name(key).c_str(), node);
     }
     s.ran_steps.clear();
@@ -464,7 +496,9 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     const auto src = static_cast<Source>(r.u8());
     const bool one = r.u8() == 1;
     const uint8_t stage = r.u8();
+    const uint32_t world = r.u32();
     if (!r.ok() || !key || !link::is_authority()) return;
+    if (!epoch::accept(from, world, "a RecordClaim (no verdict: the member asks again)", key)) return;
     State& s = st();
     const std::string n = name(key);
     const char* how = src == Source::Notice ? "a notice" : src == Source::Resume ? "its resume" : "a poller";
@@ -511,6 +545,8 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         send_verdict(from, key, Verdict::Ran, link::self());
         NXLOG_I(kTag, "Co-op claims: record %s: n%d's ask (%s, mode %u) refused: this save has it done (%s); it does not run again "
                 "on a member", n.c_str(), from, how, one ? 1 : 0, here.c_str());
+        const std::string flags = cstate::leaves_line(rec);   // a stuck content shows here: the member matched on flags this save lacks
+        if (!flags.empty()) NXLOG_I(kTag, "Co-op claims: record %s refused to n%d as done: %s", n.c_str(), from, flags.c_str());
         return;
     }
     Parked* p = parked_of(key);
@@ -520,7 +556,7 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         return;
     }
     lease::take(kRecord, key, from);
-    s.granted[key] = Grant{one, qpc::seconds(), 0};
+    s.granted[key] = Grant{one, qpc::seconds(), 0, 0, 0, qpc::seconds()};
     if (s.gone.erase(key))
         NXLOG_I(kTag, "Co-op claims: record %s: n%d's earlier claim on it, given up here, is forgotten (a new grant)", n.c_str(), from);
     if (p) {   // a cause hold for this member: its copy here now waits for the claim's end
@@ -528,8 +564,21 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         p->todo = Todo::Wait;
     }
     send_verdict(from, key, Verdict::Granted, -1);
-    NXLOG_I(kTag, "Co-op claims: record %s claimed by node %d (queued there by %s, mode %u, its stage %u%s; %s)", n.c_str(), from, how,
-            one ? 1 : 0, stage, p ? "; the copy held here waits for its end" : "", here.c_str());
+    NXLOG_I(kTag, "Co-op claims: record %s claimed by node %d (queued there by %s, mode %u, its stage %u, gen %u, epoch %u%s; %s)", n.c_str(),
+            from, how, one ? 1 : 0, stage, lease::gen(lease::find(kRecord, key)), epoch::world(),
+            p ? "; the copy held here waits for its end" : "", here.c_str());
+    // A member matches a record on its own copy of the content's flags, which nothing sends to it: log when this save's differ.
+    if (rec) {
+        const std::string flags = cstate::leaves_line(rec);
+        if (!flags.empty()) NXLOG_I(kTag, "Co-op claims: record %s granted to n%d: %s", n.c_str(), from, flags.c_str());
+    }
+}
+
+bool record_claim(uint64_t key, int* owner, uint32_t* gen) {
+    using namespace detail;
+    if (!lease::held(kRecord, key, owner)) return false;
+    *gen = lease::gen(lease::find(kRecord, key));
+    return true;
 }
 
 void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
@@ -537,12 +586,22 @@ void on_end_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     const uint64_t key = r.u64();
     const auto how = static_cast<End>(r.u8());
     const uint8_t last_pc = r.u8();
+    const uint32_t world = r.u32();
+    const uint32_t gen = r.u32();
     if (!r.ok() || !key || !link::is_authority()) return;
     State& s = st();
-    NXLOG_I(kTag, "Co-op claims: record %s: n%d reports its end (%u, last pc %u there; count here %d)", name(key).c_str(), from,
-            static_cast<unsigned>(how), last_pc, count_of(record_of(contentslists::scheduler(base()), key)));
+    NXLOG_I(kTag, "Co-op claims: record %s: n%d reports its end (%u, last pc %u there; count here %d; epoch %u, gen %u)", name(key).c_str(),
+            from, static_cast<unsigned>(how), last_pc, count_of(record_of(contentslists::scheduler(base()), key)), world, gen);
     int holder = -1;
     const lease::Id id = lease::find(kRecord, key);
+    if (!lease::gen_ok(from, kRecord, key, gen, "a RecordEnd")) return;
+    // The claim itself (its holder and generation) says whose run this is: another world epoch alone does not refuse the end.
+    const bool claim_matches = id && gen && lease::held(kRecord, key, &holder) && holder == from && gen == lease::gen(id);
+    if (world != epoch::world() && claim_matches)
+        NXLOG_W(kTag, "Co-op claims: record %s: n%d's end carries world epoch %u, this authority's is %u, but it holds the claim at gen %u: "
+                "accepted", name(key).c_str(), from, world, epoch::world(), gen);
+    else if (!epoch::accept(from, world, "a RecordEnd (its claim stays until its beats stop or it is given up)", key))
+        return;
     const double now = qpc::seconds();
     if (!id || !lease::held(kRecord, key, &holder) || holder != from) {
         refuse::say(kEndUnheld, from, "record %s: an end (%u) for a claim it does not hold (held by node %d)%s", name(key).c_str(),

@@ -86,6 +86,17 @@ void reset();
 // A member: the last tick at which a record of its claims was running here (inserted, still queued, or found finished at that
 // tick); 0: none. What changed in this save since a look at or before it may be that record's (pkp_coop_skits.cpp).
 double last_run();
+// A member: the key of a record of its claims that runs here now (granted or decided here); 0: none. For the flight recorder's attribution.
+uint64_t running_key();
+// A member: the claim generation of running_key()'s claim (RecordVerdict); 0: none runs or the grant carried none.
+uint32_t running_gen();
+// The authority: who holds the record claim on key and at which generation; false: none is held.
+bool record_claim(uint64_t key, int* owner, uint32_t* gen);
+// The authority, for a member's RecordEffects (pkp_coop_effects_apply.cpp): the progress writes spend() makes for a record that ran
+// elsewhere, on the record of key here: ran_bit true sets progress +0xe bit 1; state >= 0 writes progress +0xc. Done: written;
+// Same: already so; Refused: nothing written (*what says why: no record or progress here). *what holds the line's words.
+enum class Apply : uint8_t { Done, Same, Refused };
+Apply apply_progress(uint64_t key, bool ran_bit, int state, std::string* what);
 // A member: rec is a record of this member's own claims that runs here now (inserted on the authority's grant, or run here when the
 // authority did not answer): the authority's copy of it does not run, so what it orders the world's creatures to do must be made
 // there (pkp_coop_orders.cpp). *key its key, *granted whether the authority granted it (false: decided here with no answer).

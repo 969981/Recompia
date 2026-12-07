@@ -39,6 +39,7 @@
 //   pkp_coop_discovery.cpp the Pokédex entries and habitats any member found, found by every member, with the game's own scenes
 //   pkp_coop_placement.cpp a member's "object placed" notice to the contents, raised once the host has put the object in its world
 //   pkp_coop_contents.cpp  a scene a content queued that the event queue refused: asked for again until it plays
+//   pkp_coop_fadeout.cpp  an event chain that ended with the picture faded out and nothing to bring it back: faded in (pkp_coop_fadeout.h)
 //   pkp_coop_bag.cpp      a member's bag stays its own at a join: the host's stored copy of it is never sent
 //   pkp_coop_wirelog.cpp  every message sent, received, passed on or dropped, in the journal (pkp_journal.h area Sync)
 //   pkp_coop_digest.cpp   the shared state's digests: the authority's, compared by every member; the entries that differ, logged on both
@@ -171,6 +172,8 @@ uint8_t self();
 bool is_authority();
 // This process's side holds the group's world: in a session the authority, outside one the launch's host.
 bool acting_authority();
+// How many messages from the authority were delivered to this process's routes so far (flight recorder: what the sync applied).
+uint32_t from_authority_count();
 int authority();
 // A rule change of this process's player (a shared route): to the authority, which applies it and passes it on to every other member.
 bool share(wire::Type type, std::vector<uint8_t>&& payload);
@@ -504,9 +507,6 @@ namespace tutorials {
 // The messages (pkp_coop_link.cpp): tips another member has shown, and the waiting tip another process closed.
 void on_known_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_closed_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// The hook sites (pkp_coop.cpp): entries 0xa8cc30 (the tip queue) and 0xa8a8b0 (the tip message box), w1 the tip id, site the
-// entry's main offset. In a session the Spectator Mode tips 0x1cb..0x1cd are not shown (returns 1, w0 = 0); 0 otherwise.
-int on_tip_show(::Ctx* c, uint64_t site);
 // Closes the waiting tip when it left the stage record here or elsewhere, shares the shown tips and sets the others' (once a frame).
 void tick(::Ctx* c, bool in_game);
 void on_session_change();
@@ -1141,6 +1141,16 @@ void send_whole();   // a member pulled (parts::full_send): all are sent at the 
 bool whole_due();   // that whole send has not gone out yet
 void reset();
 }  // namespace skits
+// ---- a member's run's content state: counters, flags, timers (pkp_coop_content_state.cpp) ----
+namespace cstate {
+// The authority, a member's run of its pool record rec (the claims' spend of this save's copy; game memory, outside the trip
+// window): the record's content-state steps made here in its order through the game's handlers, as its own run would have.
+void member_ran(::Ctx* c, uint64_t sc, uint64_t rec, const std::string& name, int from);
+// The authority, a left member's run of rec taken over here at pc: its content-state steps before pc made here.
+void taken_over(::Ctx* c, uint64_t sc, uint64_t rec, const std::string& name, int from, uint32_t pc);
+// The record's flag leaves (0xa) against this process's flags, for a line; empty when its condition has none.
+std::string leaves_line(uint64_t rec);
+}  // namespace cstate
 // ---- a member's story orders (pkp_coop_orders.cpp) ----
 namespace orders {
 // The entry hooks on the contents actions that order a character (walk, place, pose, join; site: the action handler's main offset):
@@ -1198,6 +1208,9 @@ void on_member_ask(::Ctx* c, int node, uint16_t actor);
 // the next tick (the authority).
 void send_whole(int node);
 bool whole_due();
+// The authority: why a confirm talk may be under way for the worker (character id): this player in a talk, the balloon marks not sent,
+// or a member holding the worker's talk lock. Empty when none.
+std::string pending(::Ctx* c, uint16_t chara);
 void tick(::Ctx* c, bool in_game);
 void on_session_change();
 void reset();
@@ -1497,12 +1510,24 @@ namespace builddone {
 // The hook site (pkp_coop.cpp): midhook 0x86322c, 0x862ee0's commit (SetBuildState; x0 obj, w1 state, w2 sender), before
 // buildstart's. On the authority in a session a member's commit is journalled and a completion (state 0xc) queued. Returns 0.
 int on_commit(::Ctx* c);
+// The hook site (pkp_coop.cpp): midhook 0x85eae0 in the kit use 0x85e600 (x19 the building, w0 the press posting's answer), before
+// owner::on_use_refused. In a session, logs only: the build state, the worker and what the use does next (BUILD-KIT-1205-RE.md).
+void on_kit_use(::Ctx* c);
 // Posts the queued completions' notices at a safe moment (once a frame, the authority).
 void tick(::Ctx* c, bool in_game);
 // The building (1..0x7f) was completed in this save (its history bit, unlocks::building_built) and does not stand unfinished (build
 // state 7..0xb) in this world, found as the game's condition 0xb81 finds it: the reconcile's fact for a record that waits for the
 // "building completed" notice.
 bool completed(::Ctx* c, uint8_t building);
+struct Confirmed {
+    bool called = false;   // the completer ran
+    int before = -1, after = -1, type = -1;   // the build state before / right after, the building type (-1: not read)
+    std::string why;       // not called: the reason
+};
+// The authority's confirm of the build at record slot (state 9 -> 0xc, the game's completer 0x863d48(obj); by names the caller in
+// the log): the backstop's call, kept for any caller. Not called with no placed building, a state other than 9, a trip window, a
+// closed notice gate (intents::post_block) or a visitor process. The next frames' readback is lined by the tick.
+Confirmed confirm_build(::Ctx* c, uint32_t slot, const char* by);
 void on_session_change();   // this process joined or left: the queue dropped
 void reset();
 }  // namespace builddone
@@ -1629,8 +1654,9 @@ enum class Domain : uint8_t {
     SaveFlag = 9,       // R+0xa0 bit 0 (story-line step action 9)
     AreaLevels = 10,    // m_developmentLevel, R+0x741494 + stage (a visitor's mirror R+0x1718490)
     StoryStage = 11,    // m_storyStageState, R+0x4a2bcc + stage * 8 bit 0, and byte 0x10 bit 1 (quest effect 0x22)
+    HomeAreas = 12,     // m_stageHistoryVer2 +1 bit 2, R+0x6d7775 + stage * 0x34, stages 1..31 but Cloud Island (a home registered)
 };
-constexpr size_t kDomainCount = 11;
+constexpr size_t kDomainCount = 12;
 // A field's part hears what a member's readers' copy held before and after the record wrote it (n bytes; live: a write at the
 // member's own tick, not an area load's), for the fix-ups a byte write does not make.
 using Applied = void (*)(const uint8_t* before, const uint8_t* after, size_t n, bool live);
@@ -1725,6 +1751,9 @@ int on_save_point(::Ctx* c, uint64_t site);
 // set. Entry 0x5af540 (the post-STGDAT-load fix-up): they are written back.
 int on_load_job(::Ctx* c);
 int on_load_fixup(::Ctx* c);
+// Midhook 0x24319c (the loader's arrival step, w1 = the event for the online area move: 0x1084, or 0x1085 = the Spectator Mode line):
+// in a session w1 = 0 so 0x2400e0 starts no event (every member acts as player 1; co-op has no Spectator Mode). Returns 0.
+int on_arrival_event(::Ctx* c);
 // A member event (pkp_coop_link.cpp on_member): self, this process joined or left the session's channel.
 void on_member(int node, bool joined, bool self);
 // The messages (pkp_coop_link.cpp).

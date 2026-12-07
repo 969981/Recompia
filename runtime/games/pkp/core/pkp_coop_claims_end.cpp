@@ -20,6 +20,7 @@
 
 #include <vector>
 
+#include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
 #include "core/pkp_layout.h"
@@ -107,6 +108,8 @@ TakeOver take_over(::Ctx* c, uint64_t sc, uint64_t key, uint64_t rec, uint64_t s
     if (slot) let_go(rec, slot);
     *why = "";
     const std::string before = progress_text(rec);
+    // The actions before pc ran on the member only: its content-state steps are made here first, as this copy's run would have.
+    cstate::taken_over(c, sc, rec, n, node, pc);
     if (resume(c, sc, rec, pc, why, run) == Requeue::Queued) {
         NXLOG_I(kTag, "Co-op claims: record %s: n%d left mid-run: taken over here at pc %u of %d through 0x132a40 (run slot 0x%llx, %s "
                 "before); its %d remaining action(s) run on this player", n.c_str(), node, pc, count,

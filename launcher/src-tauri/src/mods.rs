@@ -51,17 +51,38 @@ fn mappings_dir(game_dir: &Path) -> PathBuf {
     game_dir.join("modtopia").join("mappings")
 }
 
-/// Writes the embedded mappings into `<game>/modtopia/mappings/`, each file only when its content differs (the runtime does the same).
-fn write_mappings(game_dir: &Path) -> Result<(), String> {
+/// Writes embedded mappings into `<game>/modtopia/mappings/`, preserving newer managed mappings staged by the component updater.
+pub(crate) fn write_embedded_mappings(game_dir: &Path) -> Result<(), String> {
     let dir = mappings_dir(game_dir);
     fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {}", dir.display(), e))?;
+    let managed = dir.join(".managed");
+    let preserve_existing = fs::read_to_string(&managed)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .is_some_and(|v| {
+            let ok = ffi::version_compare(&v, ffi::builtin_core_version()) != std::cmp::Ordering::Less;
+            if !ok {
+                let _ = fs::remove_file(&managed);
+            }
+            ok
+        });
     for (name, bytes) in MAPPINGS {
         let path = dir.join(name);
+        if preserve_existing && path.is_file() {
+            continue;
+        }
         if fs::read(&path).ok().as_deref() != Some(*bytes) {
             crate::fsutil::write_atomic(&path, bytes).map_err(|_| format!("Cannot write {}.", path.display()))?;
         }
     }
     Ok(())
+}
+
+/// Syncs any active downloaded Modtopia component into `game_dir`, then fills missing/unmanaged mappings from embedded fallbacks.
+fn write_mappings(game_dir: &Path) -> Result<(), String> {
+    let _ = crate::modtopia_component::sync_to_game_dir(game_dir);
+    write_embedded_mappings(game_dir)
 }
 
 /// The host name mods see: "Recompia <version>".
@@ -124,6 +145,18 @@ fn write_plan(core: &Core, game_dir: &Path) -> Result<String, String> {
 pub fn refresh_plan(game_dir: &Path) -> Result<(), String> {
     let profiles = crate::profiles::load(game_dir);
     let core = open_scope(game_dir, &Scope::Profile(profiles.active_profile().id.clone()))?;
+    write_plan(&core, game_dir).map(|_| ())
+}
+
+/// Refreshes the hook plan without invoking `modtopia_component::sync_to_game_dir` (called from `modtopia_component` after activation).
+pub fn refresh_plan_without_component_sync(game_dir: &Path) -> Result<(), String> {
+    let profiles = crate::profiles::load(game_dir);
+    let scope = Scope::Profile(profiles.active_profile().id.clone());
+    write_embedded_mappings(game_dir)?;
+    let core = match scope.account(game_dir)? {
+        Some(account) => Core::open(&mods_dir(game_dir), &mappings_dir(game_dir), &host_name(), Some(&account)),
+        None => scan(game_dir),
+    };
     write_plan(&core, game_dir).map(|_| ())
 }
 

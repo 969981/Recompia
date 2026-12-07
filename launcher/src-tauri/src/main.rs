@@ -10,6 +10,7 @@ mod cloud_passkey;
 mod cloud_signin;
 mod cli;
 mod cli_progress;
+mod components;
 mod config;
 mod coop;
 mod coop_cmds;
@@ -44,10 +45,12 @@ mod ini;
 mod lan;
 mod logbundle;
 mod logbundle_cmds;
+mod logbundle_flight;
 mod machine_id;
 mod managed;
 #[cfg(test)]
 mod migration_tests;
+mod modtopia_component;
 mod modtopia_ffi;
 mod mods;
 mod mods_carried;
@@ -192,6 +195,10 @@ fn main() {
             std::thread::spawn(move || coop_cmds::start_own_relays(&handle));
             // controllers read natively, for a webview without the Gamepad API (pad.rs)
             pad::start(app.handle().clone());
+            // Modular background components (currently Modtopia shared core & mappings): activate cached copy, then check `latest`.
+            let initial_game = game_dir(app.handle());
+            components::init_all(&initial_game);
+            components::update_all_async(app.package_info().version.to_string(), initial_game);
             #[cfg(debug_assertions)]
             testhook::drive_page(app);
             Ok(())

@@ -284,6 +284,19 @@ void send_whole(int node) {
 
 bool whole_due() { return !st().pulls.empty(); }
 
+std::string pending(::Ctx* c, uint16_t chara) {
+    if (talk::talking()) return "this authority's player is in a talk";
+    if (!st().pulls.empty()) return journal::fmt("%zu member area entries' balloon marks are not sent yet", st().pulls.size());
+    const uint64_t pm = guest::deref(base() + layout::kPlayerManager);
+    if (!chara || !pm) return {};
+    const uint64_t sp = guest::scratch(c, 0x100);
+    const uint64_t ch = guest::call(c, base() + kCharaOf, pm, chara, 0, 0, 0, sp);
+    if (!ch || !guest::ok(ch + kCharaActorId, 2)) return {};
+    guest::wr<uint16_t>(sp + 0x10, guest::rd<uint16_t>(ch + kCharaActorId));
+    const int holder = talk::holder_elsewhere(talk::character_key(c, sp + 0x10, sp));
+    return holder >= 0 ? journal::fmt("node %d holds the worker's talk (character %u)", holder, static_cast<unsigned>(chara)) : std::string();
+}
+
 void tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (!link::is_authority()) s.pulls.clear();   // no longer the authority: the marks are not this process's to make

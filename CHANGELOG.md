@@ -2,14 +2,35 @@
 
 ## Unreleased
 
-**Update:** press **Update**, then **Set up again** for the in-game player menu. Existing shaders are kept.
+### Fixed
+- Co-op: the "You cannot use moves or items right now because this area is in Spectator Mode" message no longer shows on every area change in a session.
+- Co-op: the tutorials "Playing on a Cloud Island", "Ask Again If You're Stuck" and "Making Walkable Roads" show again in a session.
+- Display: changing a setting or showing the frame rate (F2) no longer recreates the picture's swapchain, which could black the screen in borderless on some NVIDIA PCs
+- Co-op: a visitor's dex list no longer shows the host town's residents and habitats greyed out as only seen
+- Co-op: a visitor entering a house or the creature center through its door no longer gets a black screen that never goes away
+- Creature cap: when the game runs out of memory for a creature's animations, no further creatures are let in until some leave, so more of them no longer turn up invisible
+- Co-op: a visitor's Return Home now lists every area where the group has a home, not only the area the visitor is in
+- Co-op: Chef Dente's hamburger steak goes on when a visitor makes the frying pan or the steak, and other story steps a visitor triggers that the host's game never saw no longer stall or go back. A save already stuck at the hamburger steak moves on the next time its host hosts co-op in Rocky Ridges
+
+## 0.24.0 (build B: Basilisk)
+
+**Update:** press **Update**, then **Set up again** for the in-game player menu and co-op. Existing shaders are kept. Co-op: every player of a session needs this version.
 ### Added
+- Modtopia: synced core to API 0.12 with modular background auto-updating on launcher startup, fetching the latest `Dittobyte/modtopia` release silently and loading newer ABI-compatible shared libraries and mappings in both the launcher and runtime
 - In-game Settings > Players & Online: before, choosing a player required the launcher; now, singleplayer can queue an existing player for the next start after a normal exit; still no player picker before loading, profile management, co-op or save tools in-game (#1159)
 - Save Editor: updated PokoHex with the Photo Ops tab (view, export and reset Photo Ops and browse Frames and Filters), the Catalogue tab (Pokédex, Habitats, Crafting and Cooking unlocks), and automatic Collection obtained flags for added items; the editor refreshes its extracted game data folder automatically on first open
 - Mods: category tags and a tag filter bar on Browse, plus host-only Link Play mods (`scope = "host"`, such as clock and weather mods) that no longer require guests to install them
+- Co-op: a flight recorder keeps the last minutes of co-op messages and writes them to the `flight` folder next to `pkp.log` when a session ends, the players' states differ, a connection breaks or the game crashes; the launcher's bug report and the Android Logs screen include the newest ones. Player names and save files are not stored in them
+- Co-op: much more detail in `pkp.log` for bug reports: what a visitor changed outside the host's story, every repair the game makes between players, the hook sites in use, and one line at the start of a session listing the co-op features active
 - On Android, Settings > Controller > Touch Screen has a Full (Experimental) choice: with no controller, the game plays on the touch screen alone with its own buttons and the button prompts are drawn larger (Settings > Controller > Prompt Size). The app's menu button has a new Touch screen item to change the setting. Auto and Hybrid work as before
 
 ### Fixed
+- Co-op: a screen left black after a story scene ends now fades back in after a few seconds, and the scene's holds on the player are let go
+- Co-op: a finished building left waiting for completion ("one more minute") is completed by the host after a minute and a half, and a building a visitor completes is completed for the host too
+- Co-op: things that could wait for ever now end with a line in the log: a talk held by a stuck scene (5 minutes), a Pokémon that kept following after its story was over, a trip to another area that never finished loading, a stuck PC menu and the name prompt
+- Co-op: what a visitor does in a story step (quest progress, a step played) reaches the host even when the visitor's step ends while the host is busy, and late or old messages from before an area change are refused instead of applied
+- Co-op: the game treats the visitor as the player when the host acts for them
+- Co-op: players whose game was set up from different builds are told so when they join, instead of playing out of step. Every player needs this version
 - Co-op: a story stage's building state (the story's rebuilt center, and the stage 2 story step that marks it) now comes from the host on every player, so it no longer goes back when another player hosts the next session; more co-op log lines for building completions, crops, the honey gift and the relic event
 - Co-op: when a visitor finishes one of the buildings that completes without the builder's confirm talk, the host's game now completes it, so every player sees the same finished building and the story waiting on it goes on.
 - Co-op: choosing a Cloud Island in Link Play now says Cloud Islands aren't available in co-op (play them outside a co-op session), instead of the general Link Play notice
@@ -64,6 +85,7 @@
 - On Linux and macOS, freeze reports show each thread's own processor time. Every thread showed the same few milliseconds
 - Mods whose settings file has decimal numbers (such as 0.25) load on Linux with a language that writes decimals with a comma (Portuguese, German and others). The launcher refused them with "a bad number" and could save settings with a comma
 - On Linux and macOS, the launcher asks for the game files again when the folder it remembered was moved or deleted. It used to offer Continue setup, which stopped at once with "Choose usable game files first." every time
+- In co-op, the screen no longer stays black after the tower is finished in the sky area: that scene ends on a black screen that the game should lift once it is over, and in a co-op session it never did. Now the picture comes back a few seconds after such a scene if nothing else brings it back. Saves stuck there need nothing done: play the scene again
 - On the Linux build started from Steam, the controller's gyro works with Steam Input on: Steam hides the real controller and its stand-in has no motion sensor, so the gyro read nothing. Steam's overlay and Quick Access menu also no longer press buttons in the game while they are open
 
 ## 0.22.5 (build Z: Zebra Hotfix a5)

@@ -18,11 +18,17 @@
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_census.h"
 #include "core/pkp_coop_charown.h"
+#include "core/pkp_coop_flight.h"
+#include "core/pkp_coop_hooks_census.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_claims.h"
+#include "core/pkp_coop_effects.h"
+#include "core/pkp_coop_epoch.h"
+#include "core/pkp_coop_fadeout.h"
 #include "core/pkp_coop_lease.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_minigame.h"
+#include "core/pkp_coop_oob.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_vote.h"
 #include "core/pkp_coop_refuse.h"
@@ -121,6 +127,7 @@ constexpr Part kParts[] = {
     {.name = "entry", .clears = Clears::Hook, .session = &session_of<&entry::on_session_change>,
      .member = [](const Member& e) { if (!e.self && !e.joined) entry::on_member_left(e.node); },   // its pull is not answered
      .trip = Trip::Runs},
+    {.name = "epoch", .clears = Clears::Hook, .session = &session_of<&epoch::on_session_change>, .trip = Trip::Runs},
     {.name = "story", .clears = Clears::Hook, .session = &session_of<&story::on_session_change>,
      .send_whole = &whole_of<&story::send_whole>, .whole_due = &story::whole_due, .tick = &tick_of<&story::tick>, .trip = Trip::Waits},
     // after the story: a member takes the states its messages brought this frame
@@ -201,6 +208,9 @@ constexpr Part kParts[] = {
     {.name = "charown", .clears = Clears::Member, .member = [](const Member& e) { charown::on_member(e.node, e.joined, e.self); },
      .tick = &tick_of<&charown::tick>, .trip = Trip::Waits},
     {.name = "contents", .clears = Clears::Unread, .tick = &tick_of<&contents::tick>, .trip = Trip::Runs},
+    // after the contents' retry (a scene it starts this frame is an event the fade watch sees); its tick drops its watch outside a
+    // session and checks the trip window itself (a load's own fade is not its business)
+    {.name = "fadeout", .clears = Clears::Tick, .tick = &tick_of<&fadeout::tick>, .trip = Trip::Runs},
     {.name = "trace", .clears = Clears::Unread, .tick = &tick_of<&trace::tick>, .trip = Trip::Runs},
     // the Link Play health lines: after the parts whose counts they read this frame
     {.name = "linkhealth", .clears = Clears::Hook, .session = &session_of<&linkhealth::on_session_change>,
@@ -286,6 +296,18 @@ constexpr Part kParts[] = {
     // the game's self-disconnects held in a session: its episodes and counts start over with the session; it only reads, and its hook is
     // the funnel's entry (any thread), so its tick also runs in the trip window
     {.name = "cutoff", .clears = Clears::Hook, .session = &session_of<&cutoff::on_session_change>, .tick = &tick_of<&cutoff::tick>,
+     .trip = Trip::Runs},
+    // log lines only: the hook census's 5-minute count line; a session's end writes its end lines
+    {.name = "hookcensus", .clears = Clears::Hook, .session = &session_of<&hooks_census::on_session_change>,
+     .tick = &tick_of<&hooks_census::tick>, .trip = Trip::Runs},
+    // the flight recorder (nxrt/coop_flight.h): its digests of the stores read the save, so outside the trip window
+    {.name = "flight", .clears = Clears::Hook, .session = &session_of<&flight::on_session_change>,
+     .member = [](const Member& e) { flight::on_member(e.node, e.joined); }, .tick = &tick_of<&flight::tick>, .trip = Trip::Waits},
+    // flight recorder: a member's writes into the authority's stores outside the sync path (reads the save: waits the trip window out)
+    {.name = "oob", .clears = Clears::Hook, .session = &session_of<&oob::on_session_change>, .tick = &tick_of<&oob::tick>,
+     .trip = Trip::Waits},
+    // a member's claimed run's effects, batched from the oob diff above and sent every 2 s (sends only: runs in the trip window)
+    {.name = "effects", .clears = Clears::Hook, .session = &session_of<&effects::on_session_change>, .tick = &tick_of<&effects::tick>,
      .trip = Trip::Runs},
     // The parts with hooks only (no tick).
     {.name = "talkrec", .clears = Clears::Nothing, .trip = Trip::Runs},   // a member's set is an intent at once

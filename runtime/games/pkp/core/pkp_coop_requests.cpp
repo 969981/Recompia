@@ -100,6 +100,7 @@
 // applies through 0x137e20 (0x54a2a4 in the ChangeBlock apply 0x549d8c); whether that apply passes the old cell's sludge to the
 // writer is not settled, so a member logs each cleaning its gate skipped (throttled) to show it against the host's count. A save
 // that cleaned everything while nothing counted is repaired by pkp_coop_mud.cpp.
+#include "core/pkp_coop_acting.h"
 #include "core/pkp_coop_actor.h"
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_coop_linkhealth.h"
@@ -640,6 +641,7 @@ void run_worlds(::Ctx* c) {
         const char* how = nullptr;
         {
             const actor::Scope as(actor::Cause{w.origin, actor::Why::Outcome, id, 0});   // what its pieces queue is that member's
+            const acting::ActingAs acts(acting::player_index(w.origin), "request world part", w.origin);
             how = outcomes::world_part(c, id, w.origin);
         }
         if (!how) continue;   // not loaded after all: still waits
