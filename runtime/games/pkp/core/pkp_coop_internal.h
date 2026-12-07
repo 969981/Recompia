@@ -510,6 +510,9 @@ void on_closed_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 // The hook sites (pkp_coop.cpp): entries 0xa8cc30 (the tip queue) and 0xa8a8b0 (the tip message box), w1 the tip id, site the
 // entry's main offset. In a session the Spectator Mode tips 0x1cb..0x1cd are not shown (returns 1, w0 = 0); 0 otherwise.
 int on_tip_show(::Ctx* c, uint64_t site);
+// The text-tag handler 0xea6b64 (x1 = the token, u16 code at +0): log only. Code 0xae inserts the Spectator Mode line 0x1cd into the
+// text being formatted; the line names the caller chain (#1200: no tip entry carried the message). Always returns 0.
+int on_text_tag(::Ctx* c);
 // Closes the waiting tip when it left the stage record here or elsewhere, shares the shown tips and sets the others' (once a frame).
 void tick(::Ctx* c, bool in_game);
 void on_session_change();
