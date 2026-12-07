@@ -321,10 +321,6 @@ enum class Site : uintptr_t {
                       // record into its save
     PlayStart,        // the stage play start 0xb4240 (x0 = GM, loader state 0x13): the area entry; the window closes, what it held
                       // runs, and a member pulls the group's state
-    // ---- the Spectator Mode tips (pkp_coop_tutorials.cpp) ----
-    TipShow,          // the tip queue 0xa8cc30 and the tip message box 0xa8a8b0: in a session the Spectator Mode tips are not
-                      // shown (every member counts as player 1, and co-op has no Spectator Mode)
-    TextTag,          // the text-tag handler 0xea6b64: logs tag 0xae (inserts the Spectator Mode line 0x1cd) with its caller chain (#1200)
     // ---- when a process is cut off (pkp_coop_cutoff.cpp) ----
     SelfCut,          // the self-disconnect funnel 0x5373b8 (the journal hooks it too): in a session the game's link-health reasons are
                       // held, so the channel's watchdog and the drop path decide who is cut
@@ -536,8 +532,6 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::SimStep:
             return coop::quality::on_sim_step(c);   // never handled: the step goes on
         case Site::Error3103: return coop::drop::on_error(c);
-        case Site::TipShow: return coop::tutorials::on_tip_show(c, addr - st().base);
-        case Site::TextTag: return coop::tutorials::on_text_tag(c);
         case Site::SelfCut: return coop::cutoff::on_self_disconnect(c);
         default: return 0;
     }

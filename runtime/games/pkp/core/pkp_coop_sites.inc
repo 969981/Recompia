@@ -274,9 +274,5 @@ constexpr CoopSite kSites[] = {
     {{layout::kTripAct, kPacibsp, true}, Site::TripAct},
     {{layout::kStageData, kPacibsp, true}, Site::StageData},
     {{layout::kPlayStart, kPacibsp, true}, Site::PlayStart},
-    // the Spectator Mode tips (pkp_coop_tutorials.cpp): both start with the flag test, no pacibsp
-    {{0xa8cc30, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip queue)
-    {{0xa8a8b0, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip message box)
-    {{0xea6b64, kPacibsp, true}, Site::TextTag},             // the text-tag handler (log only; needs the entryhook in main.sites)
     {{0x5373b8, kPacibsp, true}, Site::SelfCut},
 };
