@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// World client: the game's own world logic switched off (pkp_world_logic_off.h).
+#include "world/client/pkp_world_logic_off.h"
+
+#include <atomic>
+#include <chrono>
+
+#include "core/pkp_guest.h"
+#include "core/pkp_hook_set.h"
+#include "core/pkp_layout.h"
+#include "nxrt/log.h"
+#include "world/proto/pkp_world_proto.h"
+
+namespace nxrt::games::pkp::world::client::logic_off {
+namespace {
+
+using proto::kTag;
+namespace L = layout;
+constexpr uint64_t kGuestFloor = 0x1000000000ull;   // below: not a guest heap pointer (x0 of a resident update is an actor)
+constexpr double kCountLogSeconds = 30.0;
+
+uint64_t g_base = 0;
+uint64_t g_res_vt = 0;
+std::atomic<bool> g_on{false};
+std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_pass_res{0};
+bool g_up = false;             // game thread
+double g_up_s = 0, g_count_s = 0;
+unsigned g_stages = 0;
+uint64_t g_clock_fixes = 0;
+
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+int on_resident_update(::Ctx* c, uint64_t, void*) {
+    if (!g_on.load(std::memory_order_relaxed)) return 0;
+    const uint64_t a = c->x[0];
+    if (a < kGuestFloor || guest::rd<uint64_t>(a) != g_res_vt) {
+        g_pass_res.fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
+    g_skip_res.fetch_add(1, std::memory_order_relaxed);
+    return 1;
+}
+
+template <std::atomic<uint64_t>* Count>
+int on_skip(::Ctx*, uint64_t, void*) {
+    if (!g_on.load(std::memory_order_relaxed)) return 0;
+    Count->fetch_add(1, std::memory_order_relaxed);
+    return 1;
+}
+
+uint64_t save_root() {
+    const uint64_t r = guest::rd<uint64_t>(g_base + L::kSaveRoot);
+    return guest::ok(r, L::kClockState + 1) ? r : 0;
+}
+
+// The clock held: its state byte back to fast-forward whenever the game changed it.
+void hold_clock(bool first) {
+    const uint64_t r = save_root();
+    if (!r) return;
+    const uint8_t was = guest::rd<uint8_t>(r + L::kClockState);
+    if (was == L::kClockFastForward) return;
+    guest::wr<uint8_t>(r + L::kClockState, L::kClockFastForward);
+    ++g_clock_fixes;
+    if (first || g_clock_fixes <= 5 || g_clock_fixes % 1000 == 0)
+        NXLOG_I(kTag, "logic off: clock state %u -> %u (daytime %.3f; set %llu times)", was, static_cast<unsigned>(L::kClockFastForward),
+                guest::rd<float>(r + L::kDaytime), static_cast<unsigned long long>(g_clock_fixes));
+}
+
+void log_counts(const char* when) {
+    NXLOG_I(kTag, "logic off (%s): skipped %llu resident updates (%llu other actors passed), %llu population driver runs, %llu character "
+                  "manager frames; clock set %llu times",
+            when, static_cast<unsigned long long>(g_skip_res.load()), static_cast<unsigned long long>(g_pass_res.load()),
+            static_cast<unsigned long long>(g_skip_pop.load()), static_cast<unsigned long long>(g_skip_cm.load()),
+            static_cast<unsigned long long>(g_clock_fixes));
+}
+
+}  // namespace
+
+void install(HookSet& hooks, uint64_t base) {
+    g_base = base;
+    g_res_vt = base + L::kResidentVtable;
+    g_on = false;
+    g_up = false;
+    g_stages = 0;
+    g_clock_fixes = 0;
+    hooks.add_entry(base + L::kResidentUpdate, &on_resident_update);
+    hooks.add_entry(base + L::kPopulationDriver, &on_skip<&g_skip_pop>);
+    hooks.add_entry(base + L::kCharacterManagerFrame, &on_skip<&g_skip_cm>);
+    NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver and the character manager frame (on %.0f s after each "
+                  "stage comes up)", kSettleSeconds);
+}
+
+void remove() {
+    if (g_on) log_counts("stop");
+    g_on = false;
+    g_base = 0;
+}
+
+void game_frame(bool up) {
+    if (!g_base) return;
+    const double t = now_s();
+    if (up != g_up) {
+        g_up = up;
+        if (up) {
+            g_up_s = t;
+            ++g_stages;
+            NXLOG_I(kTag, "logic off: stage %u up; the game's own logic runs %.0f s more, then goes off", g_stages, kSettleSeconds);
+        } else if (g_on.exchange(false)) {
+            log_counts("stage down");
+            NXLOG_I(kTag, "logic off: stage down (an area load): the game's logic is on until the next stage settles");
+        }
+    }
+    if (!up) return;
+    if (!g_on && t - g_up_s >= kSettleSeconds) {
+        g_on = true;
+        g_count_s = t;
+        NXLOG_I(kTag, "logic off: ON for stage %u (residents, population, character manager, clock)", g_stages);
+        hold_clock(true);
+        return;
+    }
+    if (!g_on) return;
+    hold_clock(false);
+    if (t - g_count_s >= kCountLogSeconds) {
+        g_count_s = t;
+        log_counts("running");
+    }
+}
+
+}  // namespace nxrt::games::pkp::world::client::logic_off

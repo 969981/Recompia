@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the session layer (modding-docs world-server/PLAN.md sections 3.5, 8). Listens on the world link, checks each hello
 // (exact build, password, UUID), binds the player's UUID to a player slot and tracks joins, leaves and drops, each logged with its
-// reason. Player slots are PM slots 1..3: slot 0 is the server's own body (G0.1-RUNTIME.md), so at most three players are seated
-// whatever world_max_players says (logged at start). A player whose connection drops (timeout, stall) keeps the slot for kHoldSeconds,
-// so a rejoin with the same UUID gets it back; a clean quit frees it at once. No game state is touched yet (P2a).
+// reason. Player slots are the PM slots, taken in the order 1, 2, 3, 0 (D3: up to 4): slots 1..3 get a body made for the player
+// (pkp_world_bodies.h); slot 0 is the server's own body (G0.1-RUNTIME.md), which a 4th player takes as it is and leaves as an idle body.
+// The PM slot is also the player's member index, so a client knows which of the server's players it is. A player whose connection drops
+// (timeout, stall) keeps the slot for kHoldSeconds, so a rejoin with the same UUID gets it back; a clean quit frees it at once.
+// Every join (and rejoin) is answered, after the welcome, with the join snapshot (pkp_world_snapshot.h) on the reliable channel; a server
+// that cannot make one closes the connection (kByeNoSnapshot).
 #pragma once
 #include <array>
 #include <cstdint>
@@ -16,8 +19,9 @@
 
 namespace nxrt::games::pkp::world::server {
 
-inline constexpr int kFirstPlayerSlot = 1, kPlayerSlots = 3;   // PM slots 1..3
-inline constexpr double kHoldSeconds = 30.0;                   // PLAN 8: a dropped player's slot waits this long for a rejoin
+inline constexpr int kPlayerSlots = 4;                                 // PM slots 0..3
+inline constexpr std::array<int, kPlayerSlots> kSeatOrder = {1, 2, 3, 0};   // slot 0 (the server's body) last
+inline constexpr double kHoldSeconds = 30.0;                           // PLAN 8: a dropped player's slot waits this long for a rejoin
 
 struct Config {
     uint16_t port = 0;
@@ -39,6 +43,12 @@ public:
     std::vector<std::string> list_lines() const;
     std::vector<std::string> status_lines() const;
     int players() const;
+    // Console: removes the connected player whose name (case-insensitive) or UUID start is `who`; the answer line.
+    std::string kick(const std::string& who);
+    // Console: the world is saved now (the game's autosave into the world folder); the answer line. The result comes later as a note.
+    std::string save();
+    // Lines for the console that came later (a save's result); emptied.
+    std::vector<std::string> take_notes();
 
 private:
     struct Slot {
@@ -47,7 +57,11 @@ private:
         nxrt::world_link::ConnId conn = 0;
         double since_s = 0;      // joined (Connected) or dropped (Held)
         uint32_t joins = 0;      // this UUID's joins into this slot since the server started
+        bool awaiting = false;   // connected, the join snapshot not sent yet
+        double asked_s = 0;      // when the snapshot was asked for this slot
     };
+    void on_snapshot();          // a finished world save: sent to every player awaiting one
+    void free_slot(Slot& s, const char* why);
     void on_request(const nxrt::world_link::Event& e);
     void on_disconnected(const nxrt::world_link::Event& e);
     void on_message(const nxrt::world_link::Event& e);
@@ -58,6 +72,8 @@ private:
 
     Config cfg_;
     int cap_ = 0;                   // players seated at most: min(max_players, kPlayerSlots)
+    bool console_save_ = false;     // a console save is pending (its result becomes a note)
+    std::vector<std::string> notes_;
     uint64_t main_base_ = 0;
     bool have_local_ = false;
     proto::Hello local_;

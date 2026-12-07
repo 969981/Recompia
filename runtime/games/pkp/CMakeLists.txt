@@ -279,13 +279,21 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_touch_map_prompts.cpp"
         "${_pkp}/ui/pkp_item_edit.cpp"
         "${_pkp}/ui/pkp_time.cpp"
-        # world server mode (world/pkp_world.h): protocol, server and client session layers
+        # world server mode (world/pkp_world.h): protocol, server and client session layers and their game-side modules
         "${_pkp}/world/pkp_world.cpp"
         "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
         "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_snapshot.cpp"
+        "${_pkp}/world/shared/pkp_world_players.cpp"
+        "${_pkp}/world/shared/pkp_world_title.cpp"
         "${_pkp}/world/server/pkp_world_server.cpp"
         "${_pkp}/world/server/pkp_world_console.cpp"
-        "${_pkp}/world/client/pkp_world_client.cpp")
+        "${_pkp}/world/server/pkp_world_snapshot.cpp"
+        "${_pkp}/world/server/pkp_world_bodies.cpp"
+        "${_pkp}/world/server/pkp_world_tick.cpp"
+        "${_pkp}/world/client/pkp_world_client.cpp"
+        "${_pkp}/world/client/pkp_world_logic_off.cpp"
+        "${_pkp}/world/client/pkp_world_own_player.cpp")
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp PRIVATE
             "${_pkp}/test/pkp_coop_probe.cpp"

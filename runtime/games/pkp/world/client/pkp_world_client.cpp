@@ -2,12 +2,15 @@
 // World client: the session layer (pkp_world_client.h).
 #include "world/client/pkp_world_client.h"
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 #include "core/pkp_save_uuid.h"
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
+#include "nxrt/play.h"
 
 namespace nxrt::games::pkp::world::client {
 namespace {
@@ -16,6 +19,10 @@ namespace wl = nxrt::world_link;
 using proto::kTag;
 constexpr const char* kNotice = "world";   // the notices source (one message up at a time)
 constexpr double kNoticeSeconds = 8.0;
+constexpr int kPumpMs = 5;                 // await_snapshot's poll interval
+constexpr double kWaitLogSeconds = 5.0;
+
+double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // The player's UUID and name from the save; a save without one (a new install) gets a random UUID for this launch, logged, so the
 // server can still seat the player (it then has no record of them).
@@ -37,8 +44,8 @@ void identity(std::string* uuid, std::string* name) {
 
 }  // namespace
 
-void Client::connect(uint64_t main_base) {
-    proto::Hello h = proto::local_hello(main_base);
+void Client::connect() {
+    proto::Hello h = proto::local_hello(main_base_);
     identity(&h.uuid, &h.name);
     h.password = cfg_.password;
     NXLOG_I(kTag, "client: hello: protocol %u, runtime %s, main %s, sites %s, password %s", static_cast<unsigned>(h.protocol),
@@ -58,10 +65,14 @@ void Client::connect(uint64_t main_base) {
     notices::post(kNotice, "Connecting to the world server " + cfg_.address + "...", kNoticeSeconds);
 }
 
+// Every end of the session ends the game: a client never plays on in a world of its own (P2b; there is no known call back to the title).
 void Client::end(const std::string& why) {
-    NXLOG_W(kTag, "client: %s", why.c_str());
+    if (state_ == State::Ended) return;
+    const bool in_world = snapshot_served_;
+    NXLOG_W(kTag, "client: %s; the game quits (%s)", why.c_str(), in_world ? "it showed the server's world" : "before the server's world was in");
     notices::post(kNotice, "World server: " + why, kNoticeSeconds);
     state_ = State::Ended;
+    play::request_quit("world client: the session with the world server ended");
 }
 
 void Client::on_message(const wl::Event& e) {
@@ -74,13 +85,32 @@ void Client::on_message(const wl::Event& e) {
         return;
     }
     NXLOG_D(kTag, "client: %s from the server, %zu bytes", k->name, n);
-    ++unhandled_;   // P2a handles no kind yet: counted, one line a second
+    if (k->kind == proto::Kind::Snapshot) {
+        if (snapshot_served_ || have_snapshot_) {
+            NXLOG_I(kTag, "client: another snapshot (%zu bytes) after the one the boot used: ignored (one world per launch)", n);
+            return;
+        }
+        proto::Snapshot s;
+        proto::SnapshotSizes sz;
+        if (!proto::decode(body, n, &s, &sz, &why)) {
+            link_->close(conn_, proto::kByeBadSnapshot, "the snapshot does not decode: " + why);
+            return end("the server's snapshot does not decode (" + why + ")");
+        }
+        NXLOG_I(kTag, "client: snapshot %u (server tick %u) in %.2f s after the welcome: %zu bytes -> %zu bytes of %zu files, unpacked in %.1f ms",
+                s.id, s.tick, now_s_ - joined_s_, n, sz.raw, s.files.size(), sz.ms);
+        for (const proto::SnapshotFile& f : s.files) NXLOG_I(kTag, "client: snapshot file %s: %zu bytes", f.path.c_str(), f.bytes.size());
+        snapshot_ = std::move(s);
+        snapshot_sizes_ = sz;
+        have_snapshot_ = true;
+        return;
+    }
+    ++unhandled_;   // counted, one line a second
     unhandled_last_ = k->name;
 }
 
-void Client::frame(double now_s, uint64_t main_base) {
+void Client::pump(double now_s) {
     now_s_ = now_s;
-    if (state_ == State::Idle) connect(main_base);
+    if (state_ == State::Idle) connect();
     if (!link_ || state_ == State::Ended) return;
     for (const wl::Event& e : link_->poll()) {
         if (e.kind == wl::Event::Connected) {
@@ -91,19 +121,63 @@ void Client::frame(double now_s, uint64_t main_base) {
                 continue;
             }
             state_ = State::Joined;
+            member_.store(welcome_.slot, std::memory_order_release);
             joined_s_ = rtt_log_s_ = now_s;
-            NXLOG_I(kTag, "client: joined server session %08x as slot %u (%u/%u players, server tick %u/s) after %.2f s", welcome_.session,
-                    welcome_.slot, welcome_.players, welcome_.max_players, welcome_.tick_hz, now_s - connect_s_);
+            NXLOG_I(kTag, "client: joined server session %08x as slot %u = member index %u (%u/%u players, server tick %u/s) after %.2f s",
+                    welcome_.session, welcome_.slot, welcome_.slot, welcome_.players, welcome_.max_players, welcome_.tick_hz, now_s - connect_s_);
             notices::post(kNotice, "Joined the world server (slot " + std::to_string(welcome_.slot) + ")", kNoticeSeconds);
         } else if (e.kind == wl::Event::Disconnected) {
             const bool refused = e.reason == wl::Reason::Refused;
-            NXLOG_I(kTag, "client: %s: %s (code 0x%x %s)", refused ? "refused" : "connection over", wl::reason_name(e.reason),
-                    static_cast<unsigned>(e.code), proto::code_name(e.code));
-            end((refused ? "refused: " : state_ == State::Joined ? "connection lost: " : "could not join: ") + e.text);
+            NXLOG_I(kTag, "client: %s: %s (code 0x%x %s): %s", refused ? "refused" : "connection over", wl::reason_name(e.reason),
+                    static_cast<unsigned>(e.code), proto::code_name(e.code), e.text.c_str());
+            if (e.code == proto::kByeKicked) end("kicked by the server");
+            else end((refused ? "refused: " : state_ == State::Joined ? "connection lost: " : "could not join: ") + e.text);
         } else if (e.kind == wl::Event::Message) {
             on_message(e);
         }
     }
+}
+
+bool Client::await_snapshot(double timeout_s, proto::Snapshot* out, std::string* why) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const double t0 = now();
+    double log_s = t0;
+    NXLOG_I(kTag, "client: the boot load asks for the save: waiting up to %.0f s for the server's snapshot", timeout_s);
+    for (;;) {
+        const double t = now();
+        pump(t);
+        if (have_snapshot_) {
+            *out = std::move(snapshot_);
+            snapshot_ = {};
+            have_snapshot_ = false;
+            snapshot_served_ = true;
+            NXLOG_I(kTag, "client: snapshot handed to the boot load %.2f s after it asked (%zu files, %zu bytes)", t - t0, out->files.size(),
+                    snapshot_sizes_.raw);
+            return true;
+        }
+        if (state_ == State::Ended) {
+            *why = "the session with the server ended before its snapshot came";
+            return false;
+        }
+        if (t - t0 > timeout_s) {
+            *why = "no snapshot from the server within " + std::to_string(static_cast<int>(timeout_s)) + " s";
+            if (link_) link_->close(conn_, proto::kByeNoSnapshot, "no snapshot came");
+            end(*why);
+            return false;
+        }
+        if (t - log_s >= kWaitLogSeconds) {
+            log_s = t;
+            NXLOG_I(kTag, "client: still waiting for the snapshot (%.0f s; %s)", t - t0,
+                    state_ == State::Joined ? "joined, the server is saving its world" : "connecting");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kPumpMs));
+    }
+}
+
+void Client::frame(double now_s) {
+    std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
+    if (!lk.owns_lock()) return;   // await_snapshot is pumping
+    pump(now_s);
     if (state_ != State::Joined) return;
     if (unhandled_ != unhandled_logged_) {
         NXLOG_I(kTag, "client: %llu messages of kinds this build does not handle yet dropped (last: %s)",
@@ -120,6 +194,7 @@ void Client::frame(double now_s, uint64_t main_base) {
 }
 
 void Client::stop() {
+    std::lock_guard<std::mutex> lk(mu_);
     if (!link_) return;
     if (state_ == State::Joined || state_ == State::Connecting) NXLOG_I(kTag, "client: leaving the server (game closing)");
     link_->stop(proto::kByeClientQuit, "the player closed the game");

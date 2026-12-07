@@ -31,6 +31,9 @@ const char* code_name(uint16_t code) {
         case kByeServerStopping: return "server stopping";
         case kByeClientQuit: return "client quit";
         case kByeSlotLost: return "slot lost";
+        case kByeKicked: return "kicked";
+        case kByeNoSnapshot: return "no snapshot";
+        case kByeBadSnapshot: return "bad snapshot";
         default: return "?";
     }
 }

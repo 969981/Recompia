@@ -8,6 +8,9 @@
 
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
+#include "nxrt/text.h"
+#include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_snapshot.h"
 
 namespace nxrt::games::pkp::world::server {
 namespace {
@@ -42,8 +45,7 @@ bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     link_ = wl::Endpoint::listen(o, err);
     if (!link_) return false;
     if (cfg.max_players > kPlayerSlots)
-        NXLOG_W(kTag, "server: world_max_players = %d, but players sit in PM slots %d..%d (slot 0 is the server's body): at most %d players",
-                cfg.max_players, kFirstPlayerSlot, kFirstPlayerSlot + kPlayerSlots - 1, cap_);
+        NXLOG_W(kTag, "server: world_max_players = %d, but the game has %d player slots: at most %d players", cfg.max_players, kPlayerSlots, cap_);
     NXLOG_I(kTag, "server: session %08x on UDP port %u, up to %d players, password %s, protocol %u", session_,
             static_cast<unsigned>(link_->local_port()), cap_, cfg.password.empty() ? "none" : "set", static_cast<unsigned>(proto::kProtocolVersion));
     return true;
@@ -75,9 +77,15 @@ int Server::pick_slot(const std::string& uuid) const {
     int seated = 0;
     for (const Slot& s : slots_) seated += s.state != Slot::Free;
     if (seated >= cap_) return -1;
-    for (int i = 0; i < kPlayerSlots; ++i)
+    for (int i : kSeatOrder)
         if (slots_[i].state == Slot::Free) return i;
     return -1;
+}
+
+void Server::free_slot(Slot& s, const char* why) {
+    const unsigned slot = static_cast<unsigned>(&s - slots_.data());
+    bodies::seat(slot, false, s.name + " " + short_uuid(s.uuid) + " (" + why + ")");
+    s = Slot{};
 }
 
 void Server::refuse(wl::ConnId conn, const std::string& peer, const std::string& who, uint16_t code, const std::string& text) {
@@ -104,7 +112,7 @@ void Server::on_request(const wl::Event& e) {
         if (s.state == Slot::Connected && s.uuid == h.uuid)
             return refuse(e.conn, e.peer, who, proto::kRefuseSameUuid,
                           fmt("a player with this UUID is already connected (slot %d, from %s)",
-                              static_cast<int>(&s - slots_.data()) + kFirstPlayerSlot, s.peer.c_str()));
+                              static_cast<int>(&s - slots_.data()), s.peer.c_str()));
     const int i = pick_slot(h.uuid);
     if (i < 0) return refuse(e.conn, e.peer, who, proto::kRefuseFull, fmt("the server is full (%d of %d players)", players(), cap_));
     Slot& s = slots_[i];
@@ -118,14 +126,15 @@ void Server::on_request(const wl::Event& e) {
     s.since_s = now_s_;
     ++s.joins;
     proto::Welcome w;
-    w.slot = static_cast<uint8_t>(i + kFirstPlayerSlot);
+    w.slot = static_cast<uint8_t>(i);   // the PM slot = the player's member index
     w.max_players = static_cast<uint8_t>(cap_);
     w.players = static_cast<uint8_t>(players());
     w.session = session_;
     w.tick_hz = static_cast<uint16_t>(tick_hz_ + 0.5);
     if (!link_->accept(e.conn, proto::encode(w))) {
         NXLOG_W(kTag, "server: %s: the link no longer waits for this join (connection %u); slot %d freed", who.c_str(), e.conn, w.slot);
-        s = Slot{};
+        if (rejoin) free_slot(s, "rejoin lost before the welcome");
+        else s = Slot{};
         return;
     }
     if (rejoin)
@@ -134,6 +143,10 @@ void Server::on_request(const wl::Event& e) {
     else
         NXLOG_I(kTag, "server: %s (UUID %s) joined slot %d from %s (connection %u; players %d/%d)", who.c_str(), h.uuid.c_str(), w.slot,
                 e.peer.c_str(), e.conn, players(), cap_);
+    bodies::seat(static_cast<unsigned>(i), true, who);   // a held slot kept its body; seat() again is harmless
+    s.awaiting = true;
+    s.asked_s = now_s_;
+    snapshot::ask((rejoin ? "rejoin of " : "join of ") + who);
 }
 
 void Server::on_disconnected(const wl::Event& e) {
@@ -142,18 +155,19 @@ void Server::on_disconnected(const wl::Event& e) {
         NXLOG_D(kTag, "server: connection %u from %s ended before a join: %s (%s)", e.conn, e.peer.c_str(), wl::reason_name(e.reason), e.text.c_str());
         return;
     }
-    const int slot = static_cast<int>(s - slots_.data()) + kFirstPlayerSlot;
+    const int slot = static_cast<int>(s - slots_.data());
     const double stayed = now_s_ - s->since_s;
     const bool clean = e.reason == wl::Reason::Closed || (e.reason == wl::Reason::PeerClosed && e.code == proto::kByeClientQuit);
     if (clean) {
         NXLOG_I(kTag, "server: %s %s left slot %d after %.1f s: %s (code 0x%x %s: %s); slot free", s->name.c_str(), short_uuid(s->uuid).c_str(),
                 slot, stayed, wl::reason_name(e.reason), static_cast<unsigned>(e.code), proto::code_name(e.code), e.text.c_str());
-        *s = Slot{};
+        free_slot(*s, "left");
     } else {
         NXLOG_I(kTag, "server: %s %s dropped from slot %d after %.1f s: %s (%s); the slot waits %.0f s for a rejoin", s->name.c_str(),
                 short_uuid(s->uuid).c_str(), slot, stayed, wl::reason_name(e.reason), e.text.c_str(), kHoldSeconds);
-        s->state = Slot::Held;
+        s->state = Slot::Held;   // the body stays for a rejoin
         s->conn = 0;
+        s->awaiting = false;
         s->since_s = now_s_;
     }
 }
@@ -202,9 +216,10 @@ void Server::frame(double now_s, uint64_t ticks) {
     for (Slot& s : slots_) {
         if (s.state != Slot::Held || now_s - s.since_s < kHoldSeconds) continue;
         NXLOG_I(kTag, "server: %s %s did not come back within %.0f s; slot %d free", s.name.c_str(), short_uuid(s.uuid).c_str(), kHoldSeconds,
-                static_cast<int>(&s - slots_.data()) + kFirstPlayerSlot);
-        s = Slot{};
+                static_cast<int>(&s - slots_.data()));
+        free_slot(s, "did not come back");
     }
+    on_snapshot();
     if (unhandled_ != unhandled_logged_ && now_s - unhandled_log_s_ >= 1.0) {
         NXLOG_I(kTag, "server: %llu messages of kinds this build does not handle yet dropped (last: %s)",
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
@@ -215,6 +230,80 @@ void Server::frame(double now_s, uint64_t ticks) {
         status_log_s_ = now_s;
         for (const std::string& l : status_lines()) NXLOG_I(kTag, "status: %s", l.c_str());
     }
+}
+
+void Server::on_snapshot() {
+    snapshot::Result r;
+    if (!snapshot::take(&r)) return;
+    int sent = 0, waiting = 0;
+    for (Slot& s : slots_) waiting += s.state == Slot::Connected && s.awaiting;
+    if (!r.ok) {
+        NXLOG_W(kTag, "server: world save failed (%s); %d joining players are closed (no snapshot)", r.why.c_str(), waiting);
+        for (Slot& s : slots_) {
+            if (s.state != Slot::Connected || !s.awaiting) continue;
+            link_->close(s.conn, proto::kByeNoSnapshot, "the server could not save its world for your join: " + r.why);
+            s.awaiting = false;   // its Disconnected event frees the slot
+        }
+        if (console_save_) notes_.push_back("save failed: " + r.why);
+        console_save_ = false;
+        return;
+    }
+    for (Slot& s : slots_) {
+        if (s.state != Slot::Connected || !s.awaiting) continue;
+        const bool ok = link_->send(s.conn, wl::Channel::Reliable, proto::frame(proto::Kind::Snapshot, r.body->data(), r.body->size()));
+        s.awaiting = false;
+        NXLOG_I(kTag, "server: snapshot %u (%zu bytes packed, %zu raw, packed in %.0f ms; save %.2f s) %s %s in slot %d, %.2f s after its join",
+                r.id, r.body->size(), r.sizes.raw, r.sizes.ms, r.save_s, ok ? "sent to" : "COULD NOT be queued for", s.name.c_str(),
+                static_cast<int>(&s - slots_.data()), now_s_ - s.asked_s);
+        if (ok) ++sent;
+        else link_->close(s.conn, proto::kByeNoSnapshot, "the snapshot could not be sent");
+    }
+    std::string files;
+    for (const auto& [p, n] : r.files) files += fmt("%s%s %zu B", files.empty() ? "" : ", ", p.c_str(), n);
+    NXLOG_I(kTag, "server: world saved (snapshot %u: %s); sent to %d of %d joining players", r.id, files.c_str(), sent, waiting);
+    if (console_save_)
+        notes_.push_back(fmt("saved: %zu files, %zu bytes (%zu packed), %.2f s", r.files.size(), r.sizes.raw, r.body->size(), r.save_s));
+    console_save_ = false;
+}
+
+std::string Server::kick(const std::string& who) {
+    if (!link_) return "the server is not running";
+    const std::string want = text::lower_trim(who);
+    if (want.empty()) return "usage: kick <name or UUID start>";
+    Slot* hit = nullptr;
+    int hits = 0;
+    for (Slot& s : slots_) {
+        if (s.state == Slot::Free) continue;
+        if (text::lower(s.name) == want || text::lower(s.uuid).rfind(want, 0) == 0) {
+            hit = &s;
+            ++hits;
+        }
+    }
+    if (!hits) return "no player named " + who;
+    if (hits > 1) return "more than one player matches " + who + "; give more of the UUID";
+    const int slot = static_cast<int>(hit - slots_.data());
+    const std::string name = hit->name;
+    NXLOG_I(kTag, "server: console kicks %s %s from slot %d (%s)", name.c_str(), short_uuid(hit->uuid).c_str(), slot,
+            hit->state == Slot::Held ? "held: slot freed" : "connected");
+    if (hit->state == Slot::Held) {
+        free_slot(*hit, "kicked");
+    } else {
+        link_->close(hit->conn, proto::kByeKicked, "kicked by the server");
+        free_slot(*hit, "kicked");   // no rejoin hold for a kick
+    }
+    return fmt("kicked %s (slot %d)", name.c_str(), slot);
+}
+
+std::string Server::save() {
+    console_save_ = true;
+    snapshot::ask("console save");
+    return snapshot::busy() ? "saving the world (the result follows)" : "save asked";
+}
+
+std::vector<std::string> Server::take_notes() {
+    std::vector<std::string> v;
+    v.swap(notes_);
+    return v;
 }
 
 void Server::stop(uint16_t code, const std::string& text) {
@@ -231,7 +320,7 @@ std::vector<std::string> Server::list_lines() const {
     v.push_back(fmt("%d of %d players", players(), cap_));
     for (int i = 0; i < kPlayerSlots; ++i) {
         const Slot& s = slots_[i];
-        const int slot = i + kFirstPlayerSlot;
+        const int slot = i;
         if (s.state == Slot::Free) {
             v.push_back(fmt("  slot %d: free", slot));
         } else if (s.state == Slot::Held) {
@@ -255,7 +344,7 @@ std::vector<std::string> Server::status_lines() const {
         tx += st.tx_bps;
         rx += st.rx_bps;
         rows.push_back(fmt("  slot %d %s: rtt %.1f ms (min %.1f, var %.1f), up %llu B/s, down %llu B/s, resent %llu, queued %zu B, idle %.0f ms",
-                           i + kFirstPlayerSlot, s.name.c_str(), st.rtt_ms, st.rtt_min_ms, st.rtt_var_ms,
+                           i, s.name.c_str(), st.rtt_ms, st.rtt_min_ms, st.rtt_var_ms,
                            static_cast<unsigned long long>(st.tx_bps), static_cast<unsigned long long>(st.rx_bps),
                            static_cast<unsigned long long>(st.resent), st.queued_bytes, st.idle_ms));
     }

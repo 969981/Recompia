@@ -11,7 +11,7 @@ using nxrt::world_link::Channel;
 
 // In id order (checked below). A kind's version moves when its body changes; live turns on in the phase that handles it.
 constexpr KindInfo kKinds[] = {
-    {Kind::Snapshot, "Snapshot", Channel::Reliable, 1, false},
+    {Kind::Snapshot, "Snapshot", Channel::Reliable, 1, true},
     {Kind::FieldDelta, "FieldDelta", Channel::Reliable, 1, false},
     {Kind::CellDelta, "CellDelta", Channel::Reliable, 1, false},
     {Kind::EntitySpawn, "EntitySpawn", Channel::Reliable, 1, false},

@@ -935,4 +935,28 @@ constexpr uint64_t kPartySlotLists = 4, kPartyStoryList = 9, kPartyOwnList = 10;
 constexpr uint64_t kFollowRows = 0x23c3d0, kFollowRowsVisiting = 0x16fefd8, kFollowRowSize = 0x10, kFollowRowStory = 0xa;
 constexpr uint32_t kFollowRowCount = 0x41a;
 
+// ---- world server mode (runtime/games/pkp/world; modding-docs world-server/gate0 G0.1, G0.5, G0.6) ----
+// The player manager's player objects: PM + kManagerPool + slot * kPlayerObjectSize (spawned in place); PM + kManagerIdCount i32 the
+// players' id count; PM + kManagerKind2 + 8 * i (i < kManagerKind2Count): the kind-2 actors (residents), non-empty once a stage is up.
+constexpr uint64_t kManagerPool = 0x10, kPlayerObjectSize = 0xab10, kManagerIdCount = 0x2ac, kManagerKind2 = 0x50, kManagerKind2Count = 64;
+constexpr uint64_t kPlayerActorId = 0x27fe;       // player character + : u16 its actor id, 0x1000 | (member index + 1)
+// (PM, pm slot, member index, place, local) -> the player made in that slot. A player made in slot 1..3 once the stage is up gets the
+// init mode 0x91 (u16 kPlayerInitMode) and is never drawn until it is written 0; local 0 loads no look (kLookLoad / kLookApply do).
+constexpr uint64_t kSpawnPlayer = 0x289b40;
+constexpr uint64_t kDeletePlayer = 0x28b760;      // (PM, pm slot): the slot's player is removed at once
+constexpr uint64_t kPlayerInitMode = 0x2474;
+constexpr uint64_t kPlayerLook = 0x37a8;          // player character + : the appearance component A
+constexpr uint64_t kLookLoad = 0x2d7fcc;          // (A, generate): 1 makes a random look
+constexpr uint64_t kLookApply = 0x2d81f4;         // (A): builds the model from the look
+constexpr uint64_t kPlayerVfLocal = 0x200;        // player vtable + : () -> bit 0, the player is this process's own (input bound)
+// (player, &pos vec4, 0, 1, 1, 1, 0, 0, [sp] u8 0): the warp (eight registers and one stack byte)
+constexpr uint64_t kWarpPlayer = 0x275760;
+// A client's "logic off" switches (G0.5-RUNTIME): the resident's own update (x0 = actor, vtable kResidentVtable), the population
+// driver and the character manager frame: an entry hook returning 1 skips each. Save root + kClockState u8 = kClockFastForward: the
+// clock tick adds no time and skips its 10 s resync, the rollover and the zone update (m_daytime at save root + kDaytime holds).
+constexpr uint64_t kResidentUpdate = 0x298b20, kResidentVtable = 0x322f7f8, kPopulationDriver = 0xba8c0, kCharacterManagerFrame = 0x2ca740;
+constexpr uint64_t kClockState = 0x4a4404, kDaytime = 0x13d363c;
+constexpr uint8_t kClockFastForward = 3;
+constexpr uint64_t kTitleResultGetter = 0xa88214;   // () -> the title's result; its only caller is the save load sequence's state 7
+
 }  // namespace nxrt::games::pkp::layout

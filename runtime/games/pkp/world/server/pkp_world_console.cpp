@@ -53,7 +53,7 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
 
 Console::Console() : q_(std::make_shared<Queue>()) {
     std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
-    NXLOG_I(kTag, "console: reading commands from stdin (list, status, say <text>, stop, help)");
+    NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, say <text>, stop, help)");
 }
 
 Console::~Console() = default;
@@ -68,6 +68,7 @@ bool Console::frame(Server& s) {
         q_->closed = false;   // reported once
     }
     if (closed) NXLOG_I(kTag, "console: stdin ended; no more commands (stop the server with Ctrl+C or by closing it)");
+    for (const std::string& n : s.take_notes()) say(n);
     for (const std::string& raw : lines) {
         const std::string line = text::trim(raw);
         if (line.empty()) continue;
@@ -82,11 +83,15 @@ bool Console::frame(Server& s) {
         } else if (cmd == "say") {
             if (arg.empty()) say("say: nothing to say");
             else say("[server] " + arg + " (logged only: chat reaches players in a later phase)");
+        } else if (cmd == "kick") {
+            say(s.kick(arg));
+        } else if (cmd == "save") {
+            say(s.save());
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | say <text> | stop");
+            say("commands: list | status | kick <name or UUID start> | save | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

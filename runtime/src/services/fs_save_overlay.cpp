@@ -13,6 +13,7 @@
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
+#include "nxrt/services_api.h"
 #include "nxrt/text.h"
 
 namespace stdfs = std::filesystem;
@@ -159,6 +160,35 @@ private:
     Tally t_;
 };
 
+// fsapi::set_save_image_provider / set_save_write_tap (set once, early; read at mounts and opens)
+std::mutex g_api_mu;
+fsapi::SaveImageProvider g_provider = nullptr;
+std::vector<std::string> g_provider_keep;
+std::atomic<fsapi::SaveWriteTap> g_tap{nullptr};
+
+fsapi::SaveImageProvider provider() {
+    std::lock_guard<std::mutex> lk(g_api_mu);
+    return g_provider;
+}
+
+// A disk file opened for writing whose writes the tap sees first.
+class TapFile final : public VFile {
+public:
+    TapFile(std::shared_ptr<VFile> f, std::string key, std::string path) : f_(std::move(f)), key_(std::move(key)), path_(std::move(path)) {}
+    uint32_t read(int64_t offset, void* dst, uint64_t size, uint64_t* got) override { return f_->read(offset, dst, size, got); }
+    uint32_t write(int64_t offset, const void* src, uint64_t size) override {
+        if (fsapi::SaveWriteTap t = g_tap.load(std::memory_order_acquire)) t(key_, path_, offset, src, size);
+        return f_->write(offset, src, size);
+    }
+    uint32_t flush() override { return f_->flush(); }
+    uint32_t set_size(int64_t size) override { return f_->set_size(size); }
+    uint32_t get_size(int64_t* size) override { return f_->get_size(size); }
+
+private:
+    std::shared_ptr<VFile> f_;
+    std::string key_, path_;
+};
+
 bool under(const std::string& path, const std::string& dir) {
     if (dir.empty() || dir == "/") return true;
     return path == dir || (path.size() > dir.size() && path.compare(0, dir.size(), dir) == 0 && path[dir.size()] == '/');
@@ -182,7 +212,14 @@ SaveOverlay::SaveOverlay(std::string key, bool snap) : key_(std::move(key)) {
         if (comma == std::string::npos) break;
         at = comma + 1;
     }
-    if (snap_) load_image();
+    {
+        std::lock_guard<std::mutex> lk(g_api_mu);
+        if (snap_ && g_provider) keep_.insert(keep_.end(), g_provider_keep.begin(), g_provider_keep.end());
+    }
+    if (snap_) {
+        if (provider()) load_provided();
+        else load_image();
+    }
     if (trace_) NXLOG_I(kTrace, "save trace on for %s", key_.c_str());
 }
 
@@ -190,9 +227,10 @@ std::shared_ptr<SaveOverlay> SaveOverlay::for_save(const std::string& key) {
     static std::mutex mu;
     static std::map<std::string, std::shared_ptr<SaveOverlay>> all;
     const bool trace = config_get_bool("fs", "save_trace", false);
-    const bool snap = !config_get_str("fs", "save_snapshot", "").empty() &&
+    const bool snap = (!config_get_str("fs", "save_snapshot", "").empty() || provider()) &&
                       key.rfind(config_get_str("fs", "save_snapshot_key", "account/"), 0) == 0;
-    if (!trace && !snap) return nullptr;
+    const bool tap = g_tap.load(std::memory_order_acquire) != nullptr;
+    if (!trace && !snap && !tap) return nullptr;
     std::lock_guard<std::mutex> lk(mu);
     auto& o = all[key];
     if (!o) o = std::make_shared<SaveOverlay>(key, snap);   // trace only for a save the snapshot key does not name
@@ -223,6 +261,31 @@ void SaveOverlay::load_image() {
     NXLOG_I(kSnap, "save %s served from snapshot %s: %zu files, %zu folders, %llu bytes, read in %.3f s%s; kept on disk: %s", key_.c_str(),
             root.string().c_str(), files_.size(), dirs_.size(), static_cast<unsigned long long>(total), secs() - t0,
             ec ? " (listing failed)" : "", keep.empty() ? "nothing" : keep.c_str());
+}
+
+void SaveOverlay::load_provided() {
+    const double t0 = secs();
+    NXLOG_I(kSnap, "save %s: asking the save image provider for its files (the game waits for them)", key_.c_str());
+    std::vector<fsapi::SaveImageFile> got;
+    std::string why;
+    const bool ok = provider()(key_, &got, &why);
+    uint64_t total = 0;
+    for (fsapi::SaveImageFile& f : got) {
+        std::string rel = f.path.empty() || f.path[0] != '/' ? "/" + f.path : f.path;
+        total += f.bytes.size();
+        NXLOG_I(kSnap, "image file %s: %zu bytes", rel.c_str(), f.bytes.size());
+        for (size_t s = rel.rfind('/'); s != std::string::npos && s > 0; s = rel.rfind('/', s - 1)) dirs_.insert(rel.substr(0, s));
+        files_[rel] = std::make_shared<const std::vector<uint8_t>>(std::move(f.bytes));
+    }
+    loaded_at_ = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    std::string keep;
+    for (const std::string& k : keep_) keep += (keep.empty() ? "" : ",") + k;
+    if (ok)
+        NXLOG_I(kSnap, "save %s served from memory: %zu files, %zu folders, %llu bytes, after %.3f s; kept on disk: %s", key_.c_str(), files_.size(),
+                dirs_.size(), static_cast<unsigned long long>(total), secs() - t0, keep.empty() ? "nothing" : keep.c_str());
+    else
+        NXLOG_W(kSnap, "save %s: the image provider has no files (%s) after %.3f s: the save shows only what is kept on disk (%s)", key_.c_str(),
+                why.c_str(), secs() - t0, keep.empty() ? "nothing" : keep.c_str());
 }
 
 bool SaveOverlay::kept(const std::string& path) const {
@@ -298,9 +361,32 @@ uint64_t SaveOverlay::dropped_count() const {
 }
 
 std::shared_ptr<VFile> SaveOverlay::traced(std::shared_ptr<VFile> f, const std::string& path, uint32_t mode, const char* where) {
+    if (f && (mode & (kModeWrite | kModeAppend)) && g_tap.load(std::memory_order_acquire)) f = std::make_shared<TapFile>(std::move(f), key_, path);
     if (!trace_ || !f) return f;
     NXLOG_I(kTrace, "open %s%s mode %u", where, path.c_str(), mode);
     return std::make_shared<TraceFile>(std::move(f), path, mode, where);
 }
 
 }  // namespace nxrt::services::fs
+
+namespace nxrt::services::fsapi {
+
+void set_save_image_provider(SaveImageProvider fn, const std::vector<std::string>& keep) {
+    std::lock_guard<std::mutex> lk(fs::g_api_mu);
+    fs::g_provider = fn;
+    fs::g_provider_keep.clear();
+    for (std::string k : keep) {
+        if (k.empty()) continue;
+        if (k[0] != '/') k = "/" + k;
+        while (k.size() > 1 && k.back() == '/') k.pop_back();
+        fs::g_provider_keep.push_back(k);
+    }
+    NXLOG_I(fs::kSnap, "save image provider %s (%zu folders kept on disk)", fn ? "set" : "cleared", fs::g_provider_keep.size());
+}
+
+void set_save_write_tap(SaveWriteTap fn) {
+    fs::g_tap.store(fn, std::memory_order_release);
+    NXLOG_I(fs::kTrace, "save write tap %s", fn ? "set" : "cleared");
+}
+
+}  // namespace nxrt::services::fsapi

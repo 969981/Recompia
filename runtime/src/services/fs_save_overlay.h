@@ -9,6 +9,9 @@
 //     delete, rename, write, set size) is dropped and logged, answering success; a file opened for writing gets a private copy that
 //     is thrown away at close. Other disk paths are hidden (not found). [fs] save_snapshot_key (default "account/") picks the saves it
 //     applies to by the start of their key (fs.cpp save_key). Tag "fs.snap".
+//   * fsapi::set_save_image_provider (nxrt/services_api.h): the same as save_snapshot, with the files handed over in memory by a game
+//     module (a client whose world comes from a server) instead of read from a folder; its keep list adds to save_snapshot_keep.
+//   * fsapi::set_save_write_tap: every write to a disk file of a save volume is shown to the tap first (a server capturing its own save).
 #pragma once
 #include <cstdint>
 #include <map>
@@ -24,7 +27,8 @@ namespace nxrt::services::fs {
 
 class SaveOverlay {
 public:
-    // The overlay for the save `key`, or null when neither switch is on for it. One object per key for the whole process.
+    // The overlay for the save `key`, or null when no switch (trace, snapshot or image, write tap) is on for it. One object per key for
+    // the whole process.
     static std::shared_ptr<SaveOverlay> for_save(const std::string& key);
 
     bool tracing() const { return trace_; }
@@ -41,6 +45,7 @@ public:
     void list_image(const std::string& path, std::vector<DirItem>* out) const;                  // the image's children of `path`
     FileTimes image_times() const;
     void drop(const char* op, const std::string& path, const char* more = "");                 // log a dropped mutation
+    // A disk file of this save: wrapped for the write tap (opened for writing) and the trace, when they are on.
     std::shared_ptr<VFile> traced(std::shared_ptr<VFile> f, const std::string& path, uint32_t mode, const char* where);
     uint64_t dropped_count() const;
 
@@ -48,6 +53,7 @@ public:
 
 private:
     void load_image();
+    void load_provided();
     std::string key_;
     bool trace_ = false, snap_ = false;
     std::vector<std::string> keep_;

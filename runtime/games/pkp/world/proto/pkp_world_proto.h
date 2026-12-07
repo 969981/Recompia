@@ -21,14 +21,14 @@
 
 namespace nxrt::games::pkp::world::proto {
 
-inline constexpr uint16_t kProtocolVersion = 1;
+inline constexpr uint16_t kProtocolVersion = 2;   // 2: the join snapshot is live, slot 0 seats a 4th player
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
 // live: handled in this build. The others are declared for the next phases (P2b snapshot, then deltas, entities, intents) so ids and
 // channels are settled once; receiving one is logged and dropped until its phase lands.
 enum class Kind : uint8_t {
-    Snapshot = 1,       // server -> client, reliable: the join snapshot blob (CMNDAT + current STGDAT + entity table + own record, zstd)
+    Snapshot = 1,       // server -> client, reliable: the join snapshot (the world's save files, zlib; later the entity table + own record)
     FieldDelta = 2,     // server -> client, reliable: {seq, field path hash, offset, bytes} runs of saved state
     CellDelta = 3,      // server -> client, reliable: {stage, chip index, value} runs of map chips
     EntitySpawn = 4,    // server -> client, reliable: a replicated actor appears (net id, kind, fields)
@@ -75,6 +75,9 @@ enum Code : uint16_t {
     kByeServerStopping = 0x180,
     kByeClientQuit,
     kByeSlotLost,              // the server no longer holds the player's slot
+    kByeKicked,                // the server's operator removed the player (console kick)
+    kByeNoSnapshot,            // the server could not make the join snapshot
+    kByeBadSnapshot,           // the client could not use the snapshot
 };
 const char* code_name(uint16_t code);   // the transport's codes too
 
@@ -88,7 +91,7 @@ struct Hello {
     std::string password;        // empty: none. Sent as given (v1 trusts the network, PLAN 3.5)
 };
 struct Welcome {
-    uint8_t slot = 0;          // the PM slot the server bound this player to (1..3; 0 is the server's own body, G0.1)
+    uint8_t slot = 0;          // the PM slot = member index the server bound this player to (1..3 first; 0, the server's own body, for a 4th)
     uint8_t max_players = 0;
     uint8_t players = 0;       // connected, this one included
     uint32_t session = 0;      // random per server start (logs on both sides name the same run)
@@ -104,6 +107,26 @@ Hello local_hello(uint64_t main_base);
 // The exact-build rule: 0 when `theirs` may join a server whose own hello is `ours`, else the refusal code with *text for the player.
 uint16_t check_build(const Hello& theirs, const Hello& ours, std::string* text);
 bool valid_uuid(const std::string& s);   // 32 lowercase hex digits, not all zero
+
+// ---- the join snapshot (pkp_world_proto_snapshot.cpp) ----
+// The world's save files as the server's own save wrote them (paths "/DIR/FILE" in the save, bytes = what was written, not the file's
+// size: the game never truncates), each deflated (zlib) unless that does not make it smaller. Body: u32 id, u32 server tick (low 32 bits),
+// u8 file count, then per file: str path, u8 method (0 stored, 1 zlib), u32 size, u32 stored size, the stored bytes.
+struct SnapshotFile {
+    std::string path;
+    std::vector<uint8_t> bytes;
+};
+struct Snapshot {
+    uint32_t id = 0;
+    uint32_t tick = 0;
+    std::vector<SnapshotFile> files;
+};
+struct SnapshotSizes {
+    size_t raw = 0, packed = 0;   // file bytes, body bytes
+    double ms = 0;                // time spent packing / unpacking
+};
+std::vector<uint8_t> encode(const Snapshot& s, SnapshotSizes* sz);
+bool decode(const uint8_t* body, size_t n, Snapshot* s, SnapshotSizes* sz, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

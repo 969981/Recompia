@@ -10,7 +10,8 @@
 // Everything after that (nn::init::Start, nninitStartup, nnMain) is the lifted game running on the runtime.
 //
 //   pkp [--game DIR] [--exefs DIR] [--ini FILE] [--log FILE] [--max-seconds N] [--link host|none] [--no-nvn] [--headless|--window]
-//       [--world-server | --connect HOST[:PORT]]   (world server mode: [pkp] world_mode = server / client with world_connect)
+//       [--world-server | --world FOLDER | --connect HOST[:PORT]]   (world server mode: [pkp] world_mode = server / client with
+//       world_connect; --world: the server with FOLDER as its save folder, the world folder)
 // Environment: PKP_EXEFS, PKP_GAME. Keys (section [boot]) are read through the runtime's config, see docs/S6.md.
 //
 // Installed layout (a release folder after pkp_setup has run): when exefs\main sits next to pkp.exe, or --game DIR / PKP_GAME names a
@@ -378,6 +379,11 @@ int main(int argc, char** argv) {
         else if (arg("--link")) boot_opts.emplace_back("link", argv[++i]);
         else if (arg("--connect")) { game_opts.emplace_back("world_mode", "client"); game_opts.emplace_back("world_connect", argv[++i]); }
         else if (!std::strcmp(argv[i], "--world-server")) game_opts.emplace_back("world_mode", "server");
+        else if (arg("--world")) {   // the world server on a world folder: the folder is the save folder (an NXRT_FS_SAVE_DIR set by the user loses)
+            game_opts.emplace_back("world_mode", "server");
+            const std::string env = "NXRT_FS_SAVE_DIR=" + absolute_utf8(argv[++i]);
+            _putenv(env.c_str());
+        }
         else if (!std::strcmp(argv[i], "--version")) { std::printf("pkp %s\n", PKP_VERSION); return 0; }
         else if (!std::strcmp(argv[i], "--prepare-shaders")) { prepare = true; _putenv("NXRT_DIAG_WATCHDOG_SECONDS=0"); }
         else if (!std::strcmp(argv[i], "--if-needed")) prepare_if_needed = true;

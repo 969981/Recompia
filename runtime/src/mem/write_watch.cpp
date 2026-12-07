@@ -36,6 +36,7 @@
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "lazy_commit.h"
 
 namespace nxrt::mem::ww {
 
@@ -489,6 +490,7 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
     // A file read (or a mapping change in memory.cpp) into these pages is in progress: leave them alone. Its scope is published before it
     // releases pages under the shared lock, so either this sees it, or its release waits for this arm and undoes it.
     if (os_write_overlaps(a, a + n)) return false;
+    lazy::materialize(reinterpret_cast<const void*>(a), n);   // a lazy page has no host page to protect ([memory] lazy_commit)
     // every page committed read-write (the guest may have changed a protection; a page it made read-only is not ours to take)
     for (uint64_t cur = a; cur < a + n;) {
         MEMORY_BASIC_INFORMATION mbi{};
@@ -685,6 +687,7 @@ OsReadScope::~OsReadScope() { os_slot_release(slot_); }
 void before_os_read(const void* p, uint64_t n) {
     // guarded pages only: their owner makes them current and they become read-only (armed) again, which the OS can read. Armed pages
     // stay armed: a read does not change them.
+    lazy::materialize(p, n);   // a page the heap has not charged yet fails the OS call (lazy_commit.h)
     if (!n || g_live.load(std::memory_order_acquire) == 0) return;
     const uint64_t lo = reinterpret_cast<uint64_t>(p) & ~(kPage - 1), hi = reinterpret_cast<uint64_t>(p) + n;
     for (uint64_t a = lo; a < hi; a += kPage)
@@ -695,6 +698,7 @@ void before_os_read(const void* p, uint64_t n) {
 }
 
 void before_os_write(const void* p, uint64_t n) {
+    lazy::materialize(p, n);   // a page the heap has not charged yet fails the OS call (lazy_commit.h)
     // guarded pages first: their owner makes them current (the write may cover only part of a page), outside the region locks
     if (n && g_live.load(std::memory_order_acquire) != 0) {
         const uint64_t lo = reinterpret_cast<uint64_t>(p) & ~(kPage - 1), hi = reinterpret_cast<uint64_t>(p) + n;
