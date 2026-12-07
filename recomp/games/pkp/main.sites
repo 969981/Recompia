@@ -1111,3 +1111,16 @@ midhook 0x710072cda4
 midhook 0x710072cdb0
 midhook 0x710072d040
 midhook 0x710072d04c
+#   World server Gate 0 G0.4 / G0.5 (test/pkp_ws_live_probe.cpp, test-only): "logic off" switches of a client. The whole actor
+#   update 0x710026b0f0 (x0 = actor, s0 dt; players, residents, kinds 3/4), the resident's own update 0x7100298b20 (vt 0x322f7f8 +0x108, x0 = actor, from the actor update 0x710026b0f0 on the job workers), its component
+#   update 0x71003cc8d0 (x0 = actor+0x2d30), the population driver 0x71000ba8c0 (spawners, traces, respawn), the character manager
+#   frame 0x71002ca740 (comfort tally, Environment Level) and the three unnamed environment sub-ticks after the clock in the stage
+#   frame 0x71000b8400: 0x71001e5c48 (Env+0x110), 0x71001ef1c0 (Env+0x11058), 0x71001f7ce0 (Env+0x14f98)
+entryhook 0x710026b0f0
+entryhook 0x7100298b20
+entryhook 0x71003cc8d0
+entryhook 0x71000ba8c0
+entryhook 0x71002ca740
+entryhook 0x71001e5c48
+entryhook 0x71001ef1c0
+entryhook 0x71001f7ce0
