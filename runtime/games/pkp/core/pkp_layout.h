@@ -493,6 +493,27 @@ constexpr uint32_t kContentsFileMax = (kContentsPoolCount - kContentsFiles) / 8;
 constexpr uint64_t kSceneEndedNotice = 0x1356b8, kFirstResidentOf = 0x28cc60, kWalkToPoint = 0x11a544;
 constexpr uint32_t kCondRecordRan = 0x1, kCondBuildDone = 0x5eb, kCondCharInBox = 0xd52;
 constexpr uint32_t kActPlayScene = 0x7d0, kActWalk = 0xdc3;
+// ---- a content's own saved state (pkp_contents_state.h) ----
+// Each content entry keeps a 0x540-byte block in the save, found from the entry's u32 +0 (its save slot): slots 0..4 at
+// R + kContentSaveCommon + slot * kContentSaveBlock (CMNDAT), 5..44 at R + kContentSaveStage + (slot - 5) * kContentSaveBlock
+// (STGDAT), 45 and up at R + kContentSaveCommon. Inside: +0x330 s32 counters[32], +0x3b0 flag bits[32] (bit f & 7 of byte f >> 3),
+// +0x3fc timers[16] x 0x14 (+0 float seconds, +4 u32 running). Six actions write it, and nothing else: each handler is
+// (words, entry index), checks the entry (alive, status <= 2) and its argument range, then stores; no call but 0x12be94's setter
+// 0x12bf24, no role test (REA / capstone of 0x12be94, 0x12bfb8, 0x12c074, 0x12c12c, 0x12c1e4, 0x12c2a4 and their cases in 0x12f690):
+//   [0x1, flag 0..31, 1 set | 2 clear]   0x12be94   flag      [0xa, timer 0..15]   0x12bfb8   timer running = 1
+//   [0x14, counter 0..31, n]             0x12c1e4   counter += n   [0xb, timer]   0x12c074   timer running = 0
+//   [0x15, counter 0..31, n]             0x12c2a4   counter = n    [0xc, timer]   0x12c12c   timer seconds = 0
+// Leaf [0xa, negate, flag, 1 set | 2 clear]: 0x1267b4 reads the bit through 0x126868(entry, flag).
+constexpr uint32_t kActContentFlag = 0x1, kActContentTimerOn = 0xa, kActContentTimerOff = 0xb, kActContentTimerZero = 0xc;
+constexpr uint32_t kActContentAdd = 0x14, kActContentSet = 0x15;
+constexpr uint64_t kContentFlagAction = 0x12be94, kContentTimerOnAction = 0x12bfb8, kContentTimerOffAction = 0x12c074;
+constexpr uint64_t kContentTimerZeroAction = 0x12c12c, kContentAddAction = 0x12c1e4, kContentSetAction = 0x12c2a4;
+constexpr uint32_t kCondContentFlag = 0xa, kContentFlagCount = 32, kContentCounterCount = 32, kContentTimerCount = 16;
+constexpr uint32_t kContentFlagSet = 1, kContentFlagClear = 2;
+constexpr uint64_t kContentSaveCommon = 0x6a54f0, kContentSaveStage = 0x9659a0, kContentSaveBlock = 0x540;
+constexpr uint64_t kContentCounters = 0x330, kContentFlags = 0x3b0, kContentTimers = 0x3fc, kContentTimerSize = 0x14;
+constexpr uint64_t kContentTimerRunning = 4;
+constexpr uint32_t kContentSaveStageSlot = 5, kContentSaveSlotEnd = 45;
 // ---- a content's "play scene" command 2000 (pkp_coop_contents.cpp) ----
 // kPlayScene(cmd) queues the scene, u16 at cmd + kPlaySceneCmdScene (valid 1..kPlaySceneMax), with 0x2e6ce0. Its only caller is
 // the content interpreter's case 0x12fa1c, so a call that returns to kPlaySceneFromRecord is a record's run.

@@ -114,6 +114,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_coop_group.cpp"
         "${_pkp}/core/pkp_coop_groupfile.cpp"
         "${_pkp}/core/pkp_coop_skits.cpp"
+        "${_pkp}/core/pkp_coop_content_state.cpp"
         "${_pkp}/core/pkp_coop_orders.cpp"
         "${_pkp}/core/pkp_coop_role.cpp"
         "${_pkp}/core/pkp_coop_party.cpp"

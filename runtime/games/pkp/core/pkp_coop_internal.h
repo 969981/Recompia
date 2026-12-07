@@ -1141,6 +1141,16 @@ void send_whole();   // a member pulled (parts::full_send): all are sent at the 
 bool whole_due();   // that whole send has not gone out yet
 void reset();
 }  // namespace skits
+// ---- a member's run's content state: counters, flags, timers (pkp_coop_content_state.cpp) ----
+namespace cstate {
+// The authority, a member's run of its pool record rec (the claims' spend of this save's copy; game memory, outside the trip
+// window): the record's content-state steps made here in its order through the game's handlers, as its own run would have.
+void member_ran(::Ctx* c, uint64_t sc, uint64_t rec, const std::string& name, int from);
+// The authority, a left member's run of rec taken over here at pc: its content-state steps before pc made here.
+void taken_over(::Ctx* c, uint64_t sc, uint64_t rec, const std::string& name, int from, uint32_t pc);
+// The record's flag leaves (0xa) against this process's flags, for a line; empty when its condition has none.
+std::string leaves_line(uint64_t rec);
+}  // namespace cstate
 // ---- a member's story orders (pkp_coop_orders.cpp) ----
 namespace orders {
 // The entry hooks on the contents actions that order a character (walk, place, pose, join; site: the action handler's main offset):

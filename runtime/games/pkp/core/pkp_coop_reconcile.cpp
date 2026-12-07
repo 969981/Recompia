@@ -21,8 +21,12 @@
 //   W  a walk that never arrived. A listed polled record that waits on "record R1 ran" (leaf 0x1) and on a character in a box (leaf
 //      0xd52), where R1 is spent and its action is the walk (0xdc3, the contents command 0x12cb40 -> 0x11a544): the walk is issued
 //      again with R1's own words (a walk issued while the character was held as an escort, or ended by a talk on the way, stays lost).
-//   T  a spent record's story talk not in place (shape_talks; the saves of 0.22.2 and older, where a member's run never made its
+//   T  a spent record's story talk not in place (talks_of_content; the saves of 0.22.2 and older, where a member's run never made its
 //      0x7da on the authority). Its action list is read with pkp_contents_actions.h (all lengths), not the table below.
+//   F  a spent record's content flag step not in place (flags_of_content, read with shape T; the saves of 0.24.0 and older, where a
+//      member's run never made its content-state steps on the authority: pkp_coop_content_state.cpp). The step is run again
+//      through the game's own handler, so the content's records that wait on the flag (leaf 0xa) match here again. Counter and
+//      timer steps of spent records are only logged: an add has no target value the save could be checked against.
 //   R  a done record without its ran bit (shape_ran; saves from before the claims' spend set it, a member having run the record): a
 //      mode-0 record at progress state 2, or one with its +0x2c done bit, whose progress +0xe bit 1 is clear. A record waiting on it
 //      ("record R ran", leaf 0x1, 0x1266a0) never matches; the bit is set as the game's queue sets it. Runs first in each scan.
@@ -42,6 +46,7 @@
 // know (0xbcc's length differs per file): a scene after an unknown action is not seen.
 #include "core/pkp_contents_actions.h"
 #include "core/pkp_contents_lists.h"
+#include "core/pkp_contents_state.h"
 #include "core/pkp_coop_claims.h"
 #include "core/pkp_coop_flight.h"
 #include "core/pkp_coop_internal.h"
@@ -516,12 +521,14 @@ void shape_walks(::Ctx* c, uint64_t sc, const Pool& p, size_t& detected) {
     }
 }
 
-// T, one content's spent records [from, to) of the pool (sorted by content): what each one's run leaves in place.
+// T and F, one content's spent records [from, to) of the pool (sorted by content): what each one's run leaves in place.
 struct Ran {
     uint32_t id = 0;
     std::vector<uint32_t> after;                         // records of this content its condition waits on (leaf 0x1)
     std::vector<std::pair<uint16_t, uint16_t>> talks;    // its 0x7da steps (character, scene), in order
     std::vector<uint64_t> requests;                      // its 0xbc1 steps (the words), only logged
+    std::vector<uint64_t> flags;                         // its 0x1 steps (the words), in order
+    std::vector<uint64_t> others;                        // its counter and timer steps (the words), only logged
 };
 
 // b ran after a: b's condition waits on a, directly or through records between (depth-bounded).
@@ -549,9 +556,10 @@ std::string ids_text(const std::vector<uint32_t>& ids) {
     return t;
 }
 
-void talks_of_content(::Ctx* c, uint64_t sc, const Pool& p, size_t from, size_t to, size_t& found, size_t& repaired) {
+// One content's spent records [from, to) read into rs (their steps and order); false when one action list does not read to its
+// end: one unread record could hold the step that came last, so the whole content is left as it is.
+bool runs_of_content(uint64_t sc, const Pool& p, size_t from, size_t to, std::vector<Ran>& rs) {
     const uint16_t content = p.recs[from].content;
-    std::vector<Ran> rs;
     for (size_t i = from; i < to; ++i) {
         const Rec& r = p.recs[i];
         if (!r.spent) continue;   // a record not run is never applied
@@ -564,14 +572,18 @@ void talks_of_content(::Ctx* c, uint64_t sc, const Pool& p, size_t from, size_t 
                                        static_cast<uint16_t>(guest::rd<uint32_t>(at + 8)));
             else if (id == kActRequestByte)
                 ran.requests.push_back(at);
+            else if (id == layout::kActContentFlag)
+                ran.flags.push_back(at);
+            else if (contentsstate::handler_of(id))
+                ran.others.push_back(at);
             return false;
         }, &stop);
         if (w != contentsactions::Walk::Ended) {
-            // One unread record could hold the talk step that came last: the whole content is left as it is.
-            NXLOG_I(kTag, "Co-op reconcile: save repair: content %u record %u's action list %s; this content's story talks are not "
-                    "looked at", content, r.id, w == contentsactions::Walk::Unknown ? journal::fmt("stops at 0x%x (no known length)", stop).c_str()
-                                                                                     : "could not be read");
-            return;
+            NXLOG_I(kTag, "Co-op reconcile: save repair: content %u record %u's action list %s; this content's story talks and flags "
+                    "are not looked at", content, r.id,
+                    w == contentsactions::Walk::Unknown ? journal::fmt("stops at 0x%x (no known length)", stop).c_str()
+                                                        : "could not be read");
+            return false;
         }
         const uint64_t cond = guest::rd<uint64_t>(r.addr + layout::kContentsRecCond);
         contentslists::each_leaf(cond, layout::kCondRecordRan, kLeafBytes, [&](uint64_t at, uint64_t left) {
@@ -580,6 +592,15 @@ void talks_of_content(::Ctx* c, uint64_t sc, const Pool& p, size_t from, size_t 
         });
         rs.push_back(std::move(ran));
     }
+    return true;
+}
+
+// T: a spent record's story talk (0x7da) not in place in this save (0.22.2 and older: a member ran the record, the authority's copy
+// was spent and never made its talk; ESCORT-WALK-RE.md 7). The game's own state only: the record's progress (spent: it ran, here or
+// on a member: the claims' spend leaves the same), the talk record's scene and content, the content's record order from the
+// conditions (leaf 0x1 "record R ran"). A talk is set to the last spent record's step only when the scene it holds now was set by
+// a spent record of the same content that a later spent record replaced; a talk already there changes nothing.
+void talks_of_content(::Ctx* c, uint16_t content, const std::vector<Ran>& rs, size_t& found, size_t& repaired) {
     std::vector<uint16_t> whos;
     for (const Ran& r : rs)
         for (const auto& [w, s] : r.talks)
@@ -651,16 +672,140 @@ void talks_of_content(::Ctx* c, uint64_t sc, const Pool& p, size_t from, size_t 
     }
 }
 
-// T: a spent record's story talk (0x7da) not in place in this save (0.22.2 and older: a member ran the record, the authority's copy
-// was spent and never made its talk; ESCORT-WALK-RE.md 7). The game's own state only: the record's progress (spent: it ran, here or
-// on a member: the claims' spend leaves the same), the talk record's scene and content, the content's record order from the
-// conditions (leaf 0x1 "record R ran"). A talk is set to the last spent record's step only when the scene it holds now was set by
-// a spent record of the same content that a later spent record replaced; a talk already there changes nothing.
-void shape_talks(::Ctx* c, uint64_t sc, const Pool& p, size_t& found, size_t& repaired) {
+// A record's last step for this flag ([0x1, flag, value] words), or 0.
+uint64_t last_flag(const Ran& r, uint32_t flag) {
+    uint64_t at = 0;
+    for (const uint64_t a : r.flags)
+        if (guest::rd<uint32_t>(a + 4) == flag) at = a;
+    return at;
+}
+
+// F, one content: a flag whose last spent steps agree on a value this save does not hold, and that a record of the content not
+// spent waits on at that value (leaf 0xa): the stuck shape, a record waiting on a state its own content's run already made. A flag
+// no record waits on that way is logged and left. A flag that a mode-1 record of the content, or a mode-0 one midway through its
+// run, also steps is left (its step may be later than the order read here). The content's flag word, its spent records' flag,
+// counter and timer steps and its unspent records' flag steps and flag waits are logged at every scan, so a log shows the content's
+// state either way.
+void flags_of_content(::Ctx* c, uint64_t sc, const Pool& p, size_t from, size_t to, const std::vector<Ran>& rs, size_t& found,
+                      size_t& repaired) {
+    const uint16_t content = p.recs[from].content;
+    const uint32_t index = guest::rd<uint32_t>(p.recs[from].addr + layout::kContentsRecEntry);
+    std::vector<uint32_t> flags, repeat;
+    std::vector<std::pair<uint32_t, uint32_t>> waits;   // (flag, value) a record not spent waits on
+    std::string open;                                   // the records not spent: their flag steps and waits, for the line
+    for (size_t i = from; i < to; ++i) {
+        const Rec& r = p.recs[i];
+        if (r.spent) continue;
+        std::string what;
+        contentsactions::each_action(sc, r.addr, [&](uint64_t at, uint32_t id, uint32_t) {
+            if (id == layout::kActContentFlag) what += (what.empty() ? "steps " : ", ") + contentsstate::step_text(at);
+            return false;
+        });
+        contentslists::each_leaf(guest::rd<uint64_t>(r.addr + layout::kContentsRecCond), layout::kCondContentFlag, 16,
+                                 [&](uint64_t at, uint64_t left) {
+            if (left < 16) return false;
+            const uint32_t f = guest::rd<uint32_t>(at + 8), v = guest::rd<uint32_t>(at + 12);
+            if (f >= layout::kContentFlagCount || (v != layout::kContentFlagSet && v != layout::kContentFlagClear)) return false;
+            waits.emplace_back(f, v);
+            what += std::string(what.empty() ? "waits on " : ", waits on ") + contentsstate::flag_text(f, v);
+            return false;
+        });
+        if (!what.empty())
+            open += journal::fmt("%s%u (mode %u, progress %s): %s", open.empty() ? "" : "; ", r.id, r.mode,
+                                 r.progress ? journal::fmt("%u", guest::rd<uint8_t>(r.progress + layout::kContentsProgState)).c_str()
+                                            : "none",
+                                 what.c_str());
+    }
+    for (size_t i = from; i < to; ++i) {
+        const Rec& r = p.recs[i];
+        // A mode-1 record, or a mode-0 one in the middle of its run (progress state 1: a step done, the rest not), may have stepped
+        // the flag after the spent records read here.
+        const bool midway = r.mode != 1 && !r.spent && r.progress && guest::rd<uint8_t>(r.progress + layout::kContentsProgState) == 1;
+        if (r.mode != 1 && !midway) continue;
+        contentsactions::each_action(sc, r.addr, [&](uint64_t at, uint32_t id, uint32_t) {
+            if (id == layout::kActContentFlag) repeat.push_back(guest::rd<uint32_t>(at + 4));
+            return false;
+        });
+    }
+    std::string steps, others;
+    for (const Ran& r : rs) {
+        for (const uint64_t at : r.flags) {
+            const uint32_t f = guest::rd<uint32_t>(at + 4);
+            if (std::find(flags.begin(), flags.end(), f) == flags.end()) flags.push_back(f);
+            steps += journal::fmt("%s%u: %s", steps.empty() ? "" : "; ", r.id, contentsstate::step_text(at).c_str());
+        }
+        for (const uint64_t at : r.others)
+            others += journal::fmt("%s%u: %s (now %s)", others.empty() ? "" : "; ", r.id, contentsstate::step_text(at).c_str(),
+                                   contentsstate::slot_text(base(), sc, index, at).c_str());
+    }
+    if (flags.empty() && open.empty() && others.empty()) return;
+    uint32_t word = 0;
+    const bool have = contentsstate::flags(base(), sc, index, &word);
+    NXLOG_I(kTag, "Co-op reconcile: content %u (entry %u) flags here %s; spent records' flag steps: %s; their counter and timer steps "
+            "(logged only): %s; records not spent: %s%s", content, index, have ? journal::fmt("0x%08x", word).c_str() : "(not read)",
+            steps.empty() ? "none" : steps.c_str(), others.empty() ? "none" : others.c_str(),
+            open.empty() ? "none with a flag step or wait" : open.c_str(),
+            repeat.empty() ? "" : journal::fmt("; mode-1 or running records step flag(s) %s too", ids_text(repeat).c_str()).c_str());
+    for (const uint32_t flag : flags) {
+        // The last steps: spent records with a step for this flag that no other spent record with one ran after.
+        std::vector<uint32_t> finals;
+        uint64_t final_at = 0;
+        uint32_t final_value = 0;
+        bool agree = true;
+        for (size_t i = 0; i < rs.size(); ++i) {
+            const uint64_t at = last_flag(rs[i], flag);
+            if (!at) continue;
+            bool superseded = false;
+            for (size_t k = 0; k < rs.size() && !superseded; ++k)
+                superseded = k != i && last_flag(rs[k], flag) && ran_after(rs, k, rs[i].id);
+            if (superseded) continue;
+            const uint32_t v = guest::rd<uint32_t>(at + 8);
+            if (final_at && v != final_value) agree = false;
+            finals.push_back(rs[i].id);
+            final_at = at;
+            final_value = v;
+        }
+        bool on = false;
+        if (!final_at || !contentsstate::flag(base(), sc, index, flag, &on) || on == (final_value == layout::kContentFlagSet)) continue;
+        ++found;
+        journal::Rec rec(journal::Area::Sync, "save repair");
+        rec.in("shape F: content %u (entry %u) flag %u is %s here; its last spent steps: record %s, %s", content, index, flag,
+               on ? "set" : "clear", ids_text(finals).c_str(), contentsstate::flag_text(flag, final_value).c_str());
+        const uint64_t key = key_of('F', content, flag);
+        if (!agree)
+            rec.refused("the last records do not agree on the flag: not repaired");
+        else if (std::find(waits.begin(), waits.end(), std::make_pair(flag, final_value)) == waits.end())
+            rec.refused("no record of this content that has not run waits on that value: not stuck, not repaired");
+        else if (std::find(repeat.begin(), repeat.end(), flag) != repeat.end())
+            rec.refused("a mode-1 or a running record of this content steps the flag too (it may have run since): not repaired");
+        else if (acted(key))
+            rec.refused("already repaired this session: not again");
+        else {
+            mark(key);
+            contentsstate::run(c, base(), sc, final_at, index);
+            bool now = false;
+            const bool read = contentsstate::flag(base(), sc, index, flag, &now);
+            uint32_t w = 0;
+            contentsstate::flags(base(), sc, index, &w);
+            ++repaired;
+            rec.out("record %s's flag step run again through 0x12be94: flags now 0x%08x", ids_text(finals).c_str(), w)
+                .expect("the flag at the last spent record's value")
+                .ok(read && now == (final_value == layout::kContentFlagSet));
+            fixed('F', content, flag, on ? 1u : 0u, now ? 1u : 0u);
+        }
+    }
+}
+
+// T and F: each content's spent records read once, then its talks and its flags.
+void shape_steps(::Ctx* c, uint64_t sc, const Pool& p, size_t& talks, size_t& talks_made, size_t& flags, size_t& flags_made) {
     for (size_t i = 0; i < p.recs.size();) {
         size_t j = i;
         while (j < p.recs.size() && p.recs[j].content == p.recs[i].content) ++j;
-        talks_of_content(c, sc, p, i, j, found, repaired);
+        std::vector<Ran> rs;
+        if (runs_of_content(sc, p, i, j, rs)) {
+            talks_of_content(c, p.recs[i].content, rs, talks, talks_made);
+            flags_of_content(c, sc, p, i, j, rs, flags, flags_made);
+        }
         i = j;
     }
 }
@@ -723,20 +868,20 @@ void scan(::Ctx* c, uint64_t sc, Kind kind) {
     t.held.clear();
     Pool pool = read_pool(sc);
     if (t.slow) hold_claimed(pool);
-    size_t scenes = 0, notices = 0, posted = 0, walks = 0, talks = 0, talks_made = 0, ran = 0, ran_set = 0;
+    size_t scenes = 0, notices = 0, posted = 0, walks = 0, talks = 0, talks_made = 0, ran = 0, ran_set = 0, flags = 0, flags_made = 0;
     shape_ran(pool, ran, ran_set);   // first: the other shapes' conditions read the bit
     if (kind != Kind::SlowMember) {
         shape_scenes(c, pool, scenes);
         shape_notices(c, sc, notices, posted);
         shape_walks(c, sc, pool, walks);
-        shape_talks(c, sc, pool, talks, talks_made);
+        shape_steps(c, sc, pool, talks, talks_made, flags, flags_made);
     }
     NXLOG_I(kTag,
             "Co-op reconcile: %s pass: read %zu records in %u active entries (%u not read: not as the layout says); stuck: %zu scenes, %zu "
-            "notices (%zu posted), %zu walks, %zu story talks (%zu repaired), %zu done records (%zu given their ran bit); %zu fixes, %zu "
-            "listed records of held-back contents left out",
+            "notices (%zu posted), %zu walks, %zu story talks (%zu repaired), %zu content flags (%zu repaired), %zu done records (%zu "
+            "given their ran bit); %zu fixes, %zu listed records of held-back contents left out",
             kind == Kind::Entry ? "entry" : kind == Kind::Slow ? "slow" : "slow (member: ran bits only)", pool.recs.size(), pool.entries,
-            pool.unread, scenes, notices, posted, walks, talks, talks_made, ran, ran_set, t.fixes, t.held_hits);
+            pool.unread, scenes, notices, posted, walks, talks, talks_made, flags, flags_made, ran, ran_set, t.fixes, t.held_hits);
     t.slow = false;
     t.held.clear();
 }
