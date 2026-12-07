@@ -589,8 +589,76 @@ void on_trip_filed() {
     }
 }
 
+// #1213 (residents missing when a former visitor hosts): at each area entry, in a session or not, the residents' home records as
+// this process holds them, so a tester log settles the cause. Own records (CMNDAT m_Home, kSaveHome) and the visitor copy
+// (kSaveHomeMirror): homes (kind 1..3) per area. Roster (STGDAT flag, kAiStateRoster): charas in this world. For each rostered chara
+// the verdict the population candidates' home test would give here (HOME-RE 2: roster flag, then the record's kind and its stage ==
+// the current one), from the record the game reads (the copy on a visitor, else the own): "home here", "no home record", "home in
+// another area"; the first few charas of the last two are named. Static reading only: the game's own spawn vetoes are not seen.
+namespace {
+void log_homes() {
+    const uint64_t r = guest::rd<uint64_t>(base() + layout::kSaveRoot);
+    const uint64_t g = guest::rd<uint64_t>(base() + layout::kGameState);
+    if (!r || !g) return;
+    const size_t bytes = size_t{layout::kHomeCount} * layout::kHomeSize;
+    if (!guest::ok(r + layout::kSaveHome, bytes) || !guest::ok(r + layout::kSaveHomeMirror, bytes) ||
+        !guest::ok(r + layout::kAiState, size_t{layout::kHomeCount + 4} * layout::kAiStateSize))
+        return;
+    const bool visitor = guest::rd<uint8_t>(g + layout::kStateSession) & layout::kSessionVisitor;
+    const uint8_t stage = guest::rd<uint8_t>(g + layout::kStateStage);
+    auto census = [&](uint64_t at, unsigned* per, size_t* total) {
+        for (uint32_t c = 0; c < layout::kHomeCount; ++c) {
+            const uint8_t kind = guest::rd<uint8_t>(at + c * layout::kHomeSize + layout::kHomeKind);
+            const uint8_t s = guest::rd<uint8_t>(at + c * layout::kHomeSize + layout::kHomeStage);
+            if (kind < 1 || kind > 3) continue;
+            ++*total;
+            if (s < layout::kAreaStages) ++per[s];
+        }
+    };
+    auto areas = [](const unsigned* per) {
+        std::string out;
+        for (size_t s = 0; s < layout::kAreaStages; ++s)
+            if (per[s]) out += journal::fmt(" s%zu=%u", s, per[s]);
+        return out.empty() ? std::string(" none") : out;
+    };
+    unsigned own_per[layout::kAreaStages] = {}, mir_per[layout::kAreaStages] = {};
+    size_t own = 0, mir = 0;
+    census(r + layout::kSaveHome, own_per, &own);
+    census(r + layout::kSaveHomeMirror, mir_per, &mir);
+    const uint64_t read_at = r + (visitor ? layout::kSaveHomeMirror : layout::kSaveHome);
+    size_t roster = 0, here = 0, none = 0, elsewhere = 0, own_here = 0;
+    std::string none_ids, else_ids;
+    for (uint32_t c = 0; c < layout::kHomeCount; ++c) {
+        if (!guest::rd<uint8_t>(r + layout::kAiState + uint64_t{c} * layout::kAiStateSize + layout::kAiStateRoster)) continue;
+        ++roster;
+        const uint64_t rec = read_at + c * layout::kHomeSize;
+        const uint8_t kind = guest::rd<uint8_t>(rec + layout::kHomeKind), s = guest::rd<uint8_t>(rec + layout::kHomeStage);
+        const uint64_t orec = r + layout::kSaveHome + c * layout::kHomeSize;
+        const uint8_t okind = guest::rd<uint8_t>(orec + layout::kHomeKind);
+        own_here += okind >= 1 && okind <= 3 && guest::rd<uint8_t>(orec + layout::kHomeStage) == stage;
+        if (kind < 1 || kind > 3) {
+            ++none;
+            if (none <= 12) none_ids += journal::fmt(" c%u", c);
+        } else if (s != stage) {
+            ++elsewhere;
+            if (elsewhere <= 12) else_ids += journal::fmt(" c%u(s%u)", c, s);
+        } else {
+            ++here;
+        }
+    }
+    NXLOG_I(kTag, "Co-op homes (#1213): area %u entered as %s (%s); own home records: %zu homes, per area:%s; the visitor copy: %zu "
+            "homes, per area:%s", stage, link::in_session() ? (link::acting_authority() ? "the authority" : "a member") : "solo",
+            visitor ? "the game reads the visitor copy" : "the game reads the own records", own, areas(own_per).c_str(), mir,
+            areas(mir_per).c_str());
+    NXLOG_I(kTag, "Co-op homes (#1213): area %u: %zu charas on this world's roster; by the record the game reads: %zu home here, %zu "
+            "no home record%s%s, %zu home in another area%s%s; by the own records: %zu home here", stage, roster, here, none,
+            none ? ":" : "", none_ids.c_str(), elsewhere, elsewhere ? ":" : "", else_ids.c_str(), own_here);
+}
+}  // namespace
+
 void on_area_entry() {
     State& s = st();
+    log_homes();
     if (!link::in_session()) return;
     for (size_t i = 0; i < kCount; ++i)   // a new area's save: given-up asks and made pulls are re-armed
         if (s.gave_up[i].set || s.pulled[i].set) {
