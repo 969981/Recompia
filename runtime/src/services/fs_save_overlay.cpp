@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Test switches on a save data volume: trace and snapshot (fs_save_overlay.h).
+#define _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
+#include "fs_save_overlay.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+#include "nxrt/config.h"
+#include "nxrt/log.h"
+#include "nxrt/qpc.h"
+#include "nxrt/text.h"
+
+namespace stdfs = std::filesystem;
+
+namespace nxrt::services::fs {
+
+namespace {
+
+constexpr const char* kSnap = "fs.snap";
+constexpr const char* kTrace = "fs.trace";
+
+double secs() { return static_cast<double>(qpc::ticks()) / static_cast<double>(qpc::freq()); }
+
+// Counts what went through a file; logged once at close.
+struct Tally {
+    std::atomic<uint64_t> writes{0}, bytes{0}, end{0}, reads{0}, read_bytes{0}, sizes{0};
+    std::atomic<int64_t> last_size{-1};
+    void wrote(int64_t off, uint64_t n) {
+        writes.fetch_add(1, std::memory_order_relaxed);
+        bytes.fetch_add(n, std::memory_order_relaxed);
+        const uint64_t e = static_cast<uint64_t>(off) + n;
+        uint64_t cur = end.load(std::memory_order_relaxed);
+        while (e > cur && !end.compare_exchange_weak(cur, e, std::memory_order_relaxed)) {
+        }
+    }
+};
+
+// A file of the memory image. Read only: shares the image's bytes. Opened for writing: a private copy that is thrown away at close
+// (the write is dropped), logged then.
+class MemFile final : public VFile {
+public:
+    MemFile(std::shared_ptr<const std::vector<uint8_t>> img, std::string path, uint32_t mode, const char* what)
+        : img_(std::move(img)), path_(std::move(path)), mode_(mode), what_(what), opened_(secs()) {
+        if (mode_ & (kModeWrite | kModeAppend)) copy_ = img_ ? *img_ : std::vector<uint8_t>{};
+    }
+    ~MemFile() override {
+        const double held = secs() - opened_;
+        if (mode_ & (kModeWrite | kModeAppend))
+            NXLOG_I(kSnap, "DROPPED write %s (%s, mode %u): %llu writes, %llu bytes, end %llu, set size %llu x (last %lld), open %.3f s", path_.c_str(),
+                    what_, mode_, ull(t_.writes), ull(t_.bytes), ull(t_.end), ull(t_.sizes), static_cast<long long>(t_.last_size.load()), held);
+        else
+            NXLOG_I(kSnap, "served read %s from memory: %llu reads, %llu bytes of %zu, open %.3f s", path_.c_str(), ull(t_.reads),
+                    ull(t_.read_bytes), img_ ? img_->size() : size_t{0}, held);
+    }
+    uint32_t read(int64_t offset, void* dst, uint64_t size, uint64_t* got) override {
+        if (!(mode_ & kModeRead)) return rc::kReadNotPermitted;
+        std::lock_guard<std::mutex> lk(mu_);
+        const std::vector<uint8_t>& b = (mode_ & (kModeWrite | kModeAppend)) ? copy_ : *img_;
+        if (offset < 0) return rc::kOutOfRange;
+        const uint64_t off = static_cast<uint64_t>(offset);
+        const uint64_t n = off >= b.size() ? 0 : std::min<uint64_t>(size, b.size() - off);
+        if (n) std::memcpy(dst, b.data() + off, static_cast<size_t>(n));
+        *got = n;
+        t_.reads.fetch_add(1, std::memory_order_relaxed);
+        t_.read_bytes.fetch_add(n, std::memory_order_relaxed);
+        return 0;
+    }
+    uint32_t write(int64_t offset, const void* src, uint64_t size) override {
+        if (!(mode_ & (kModeWrite | kModeAppend))) return rc::kWriteNotPermitted;
+        if (offset < 0) return rc::kOutOfRange;
+        std::lock_guard<std::mutex> lk(mu_);
+        const uint64_t e = static_cast<uint64_t>(offset) + size;
+        if (e > copy_.size()) copy_.resize(static_cast<size_t>(e));
+        if (size) std::memcpy(copy_.data() + offset, src, static_cast<size_t>(size));
+        t_.wrote(offset, size);
+        return 0;
+    }
+    uint32_t flush() override { return 0; }
+    uint32_t set_size(int64_t size) override {
+        if (!(mode_ & (kModeWrite | kModeAppend))) return rc::kWriteNotPermitted;
+        if (size < 0) return rc::kOutOfRange;
+        std::lock_guard<std::mutex> lk(mu_);
+        copy_.resize(static_cast<size_t>(size));
+        t_.sizes.fetch_add(1, std::memory_order_relaxed);
+        t_.last_size.store(size, std::memory_order_relaxed);
+        return 0;
+    }
+    uint32_t get_size(int64_t* size) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        *size = static_cast<int64_t>((mode_ & (kModeWrite | kModeAppend)) ? copy_.size() : (img_ ? img_->size() : 0));
+        return 0;
+    }
+
+private:
+    static unsigned long long ull(const std::atomic<uint64_t>& a) { return static_cast<unsigned long long>(a.load()); }
+    std::shared_ptr<const std::vector<uint8_t>> img_;
+    std::vector<uint8_t> copy_;
+    std::string path_;
+    uint32_t mode_;
+    const char* what_;
+    double opened_;
+    std::mutex mu_;
+    Tally t_;
+};
+
+// A disk file with its traffic logged at close (trace mode).
+class TraceFile final : public VFile {
+public:
+    TraceFile(std::shared_ptr<VFile> f, std::string path, uint32_t mode, std::string where)
+        : f_(std::move(f)), path_(std::move(path)), where_(std::move(where)), mode_(mode), opened_(secs()) {
+        int64_t sz = -1;
+        f_->get_size(&sz);
+        size0_ = sz;
+    }
+    ~TraceFile() override {
+        int64_t sz = -1;
+        f_->get_size(&sz);
+        const bool w = (mode_ & (kModeWrite | kModeAppend)) != 0;
+        NXLOG_I(kTrace, "%s %s%s (mode %u): size %lld -> %lld, %llu writes %llu bytes end %llu, %llu reads %llu bytes, set size %llu x (last %lld), open %.3f s",
+                w ? "WRITE closed" : "read closed", where_.c_str(), path_.c_str(), mode_, static_cast<long long>(size0_), static_cast<long long>(sz),
+                ull(t_.writes), ull(t_.bytes), ull(t_.end), ull(t_.reads), ull(t_.read_bytes), ull(t_.sizes),
+                static_cast<long long>(t_.last_size.load()), secs() - opened_);
+    }
+    uint32_t read(int64_t offset, void* dst, uint64_t size, uint64_t* got) override {
+        const uint32_t r = f_->read(offset, dst, size, got);
+        if (!r) {
+            t_.reads.fetch_add(1, std::memory_order_relaxed);
+            t_.read_bytes.fetch_add(*got, std::memory_order_relaxed);
+        }
+        return r;
+    }
+    uint32_t write(int64_t offset, const void* src, uint64_t size) override {
+        const uint32_t r = f_->write(offset, src, size);
+        if (!r) t_.wrote(offset, size);
+        else NXLOG_W(kTrace, "write %s%s @%lld +%llu -> 0x%x", where_.c_str(), path_.c_str(), static_cast<long long>(offset),
+                     static_cast<unsigned long long>(size), r);
+        return r;
+    }
+    uint32_t flush() override { return f_->flush(); }
+    uint32_t set_size(int64_t size) override {
+        t_.sizes.fetch_add(1, std::memory_order_relaxed);
+        t_.last_size.store(size, std::memory_order_relaxed);
+        return f_->set_size(size);
+    }
+    uint32_t get_size(int64_t* size) override { return f_->get_size(size); }
+
+private:
+    static unsigned long long ull(const std::atomic<uint64_t>& a) { return static_cast<unsigned long long>(a.load()); }
+    std::shared_ptr<VFile> f_;
+    std::string path_, where_;
+    uint32_t mode_;
+    int64_t size0_ = -1;
+    double opened_;
+    Tally t_;
+};
+
+bool under(const std::string& path, const std::string& dir) {
+    if (dir.empty() || dir == "/") return true;
+    return path == dir || (path.size() > dir.size() && path.compare(0, dir.size(), dir) == 0 && path[dir.size()] == '/');
+}
+
+}  // namespace
+
+SaveOverlay::SaveOverlay(std::string key, bool snap) : key_(std::move(key)) {
+    trace_ = config_get_bool("fs", "save_trace", false);
+    snap_ = snap;
+    std::string keep = config_get_str("fs", "save_snapshot_keep", "");
+    size_t at = 0;
+    while (at <= keep.size()) {
+        const size_t comma = keep.find(',', at);
+        std::string one = text::trim(keep.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+        if (!one.empty()) {
+            if (one[0] != '/') one = "/" + one;
+            while (one.size() > 1 && one.back() == '/') one.pop_back();
+            keep_.push_back(one);
+        }
+        if (comma == std::string::npos) break;
+        at = comma + 1;
+    }
+    if (snap_) load_image();
+    if (trace_) NXLOG_I(kTrace, "save trace on for %s", key_.c_str());
+}
+
+std::shared_ptr<SaveOverlay> SaveOverlay::for_save(const std::string& key) {
+    static std::mutex mu;
+    static std::map<std::string, std::shared_ptr<SaveOverlay>> all;
+    const bool trace = config_get_bool("fs", "save_trace", false);
+    const bool snap = !config_get_str("fs", "save_snapshot", "").empty() &&
+                      key.rfind(config_get_str("fs", "save_snapshot_key", "account/"), 0) == 0;
+    if (!trace && !snap) return nullptr;
+    std::lock_guard<std::mutex> lk(mu);
+    auto& o = all[key];
+    if (!o) o = std::make_shared<SaveOverlay>(key, snap);   // trace only for a save the snapshot key does not name
+    return o;
+}
+
+void SaveOverlay::load_image() {
+    const double t0 = secs();
+    const stdfs::path root = stdfs::u8path(config_get_str("fs", "save_snapshot", ""));
+    std::error_code ec;
+    uint64_t total = 0;
+    for (auto it = stdfs::recursive_directory_iterator(root, ec); !ec && it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
+        std::string rel = "/" + stdfs::relative(it->path(), root, ec).generic_string();
+        if (it->is_directory(ec)) {
+            dirs_.insert(rel);
+            continue;
+        }
+        std::ifstream in(it->path(), std::ios::binary);
+        auto bytes = std::make_shared<std::vector<uint8_t>>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        total += bytes->size();
+        NXLOG_I(kSnap, "snapshot file %s: %zu bytes", rel.c_str(), bytes->size());
+        files_[rel] = std::move(bytes);
+        for (size_t s = rel.rfind('/'); s != std::string::npos && s > 0; s = rel.rfind('/', s - 1)) dirs_.insert(rel.substr(0, s));
+    }
+    loaded_at_ = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    std::string keep;
+    for (const std::string& k : keep_) keep += (keep.empty() ? "" : ",") + k;
+    NXLOG_I(kSnap, "save %s served from snapshot %s: %zu files, %zu folders, %llu bytes, read in %.3f s%s; kept on disk: %s", key_.c_str(),
+            root.string().c_str(), files_.size(), dirs_.size(), static_cast<unsigned long long>(total), secs() - t0,
+            ec ? " (listing failed)" : "", keep.empty() ? "nothing" : keep.c_str());
+}
+
+bool SaveOverlay::kept(const std::string& path) const {
+    for (const std::string& k : keep_)
+        if (under(path, k)) return true;
+    return false;
+}
+
+bool SaveOverlay::image_file(const std::string& path, int64_t* size) const {
+    auto it = files_.find(path);
+    if (it == files_.end()) return false;
+    if (size) *size = static_cast<int64_t>(it->second->size());
+    return true;
+}
+
+bool SaveOverlay::image_dir(const std::string& path) const { return path == "/" || path.empty() || dirs_.count(path) != 0; }
+
+uint32_t SaveOverlay::open_image(const std::string& path, uint32_t mode, std::shared_ptr<VFile>* out) {
+    auto it = files_.find(path);
+    if (it == files_.end()) return rc::kPathNotFound;
+    const bool w = (mode & (kModeWrite | kModeAppend)) != 0;
+    if (w) {
+        std::lock_guard<std::mutex> lk(mu_);
+        ++dropped_;
+    }
+    NXLOG_I(kSnap, "%s %s (mode %u, %zu bytes in the image)", w ? "open for writing (dropped copy)" : "open for reading", path.c_str(), mode,
+            it->second->size());
+    *out = std::make_shared<MemFile>(it->second, path, mode, "image file");
+    return 0;
+}
+
+std::shared_ptr<VFile> SaveOverlay::dropped_writer(const std::string& path, uint32_t mode) {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        ++dropped_;
+    }
+    NXLOG_I(kSnap, "open for writing (dropped, new file) %s (mode %u)", path.c_str(), mode);
+    return std::make_shared<MemFile>(nullptr, path, mode | kModeRead, "not in the image");
+}
+
+void SaveOverlay::list_image(const std::string& path, std::vector<DirItem>* out) const {
+    const std::string base = path == "/" ? "" : path;
+    auto child = [&](const std::string& p, std::string* name) {
+        if (p.size() <= base.size() + 1 || p.compare(0, base.size(), base) != 0 || p[base.size()] != '/') return false;
+        *name = p.substr(base.size() + 1);
+        return name->find('/') == std::string::npos;
+    };
+    std::string name;
+    for (const std::string& d : dirs_)
+        if (child(d, &name)) out->push_back({name, true, 0});
+    for (const auto& [p, b] : files_)
+        if (child(p, &name)) out->push_back({name, false, static_cast<int64_t>(b->size())});
+}
+
+FileTimes SaveOverlay::image_times() const {
+    FileTimes t;
+    t.created = t.modified = t.accessed = loaded_at_;
+    t.valid = true;
+    return t;
+}
+
+void SaveOverlay::drop(const char* op, const std::string& path, const char* more) {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        ++dropped_;
+    }
+    NXLOG_I(kSnap, "DROPPED %s %s%s", op, path.c_str(), more);
+}
+
+uint64_t SaveOverlay::dropped_count() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return dropped_;
+}
+
+std::shared_ptr<VFile> SaveOverlay::traced(std::shared_ptr<VFile> f, const std::string& path, uint32_t mode, const char* where) {
+    if (!trace_ || !f) return f;
+    NXLOG_I(kTrace, "open %s%s mode %u", where, path.c_str(), mode);
+    return std::make_shared<TraceFile>(std::move(f), path, mode, where);
+}
+
+}  // namespace nxrt::services::fs
