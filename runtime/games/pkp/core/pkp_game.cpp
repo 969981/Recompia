@@ -30,6 +30,7 @@
 #include "test/pkp_ws_probe.h"
 #include "test/pkp_ws_world_probe.h"
 #include "test/pkp_ws_live_probe.h"
+#include "test/pkp_ws_move_probe.h"
 #endif
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
@@ -123,6 +124,7 @@ constexpr Entry kEntries[] = {
     port(&kTaaProbeFeature), port(&kTouchProbeFeature), port(&kWsProbeFeature),   // ws_probe: world-server Gate 0, env NXRT_WS_PROBE
     port(&kWsWorldProbeFeature),   // ws_world_probe: world-server Gate 0 G0.3 / G0.4, env NXRT_WS_WORLD
     port(&kWsLiveProbeFeature),    // ws_live_probe: world-server Gate 0 G0.4 parts 2-3 / G0.5, env NXRT_WS_LIVE
+    port(&kWsMoveProbeFeature),    // ws_move_probe: world-server Gate 0 G0.7, env NXRT_WS_MOVE
 #endif
     port(&kShoulderCameraFeature),
     mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),

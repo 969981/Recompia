@@ -6,6 +6,9 @@
 //         (SetPosition 0x2765b0 every game frame) for kCircleSeconds. NXRT_WS_PROBE_SPLIT=1|2: the per-slot variants of runs g01e/g01f.
 //   g06   the same moment: slot 0 is deleted (0x28b760(PM, 0)) and made again as net index 2 (0x289b40(PM, 0, 2, 0, 0), id 0x1003), warped
 //         back to where it stood; then net 0 / net 1 go into PM slots 1 / 2 and both walk a circle.
+//   g02   G0.2 cost: the g01 spawn without the circle (all four players stand), plus a "rate:" line every second: game frames in
+//         that wall second, the m_daytime advance per wall second, the residents' mean / max speed (CharacterStatus R+0x835af0 +
+//         chara*0x30, +0x10 position) in units per wall second and per game frame, and slot 0's speed (it walks from the script).
 // After in_game drops and comes back (an area load) with slots 1..3 empty, the spawn runs again (logged as a respawn).
 // Every second: per PM slot the pointer, id (+0x27fe), +0x5a34 / +0x5a38 / +0x5a39, vf+0x200 (local), vf+0x478 (IsMine), whether
 // 0x281360(PM, &own id) finds it, the position (+0x20c0 and vtable slot 2's), then the lookup of 0x1001..0x1004, PM's id count +0x2ac,
@@ -19,7 +22,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "nxrt/frame_limiter.h"
 #include "nxrt/log.h"
+#include "nxrt/play.h"
 #include "nxrt/qpc.h"
 
 namespace nxrt::games::pkp {
@@ -38,7 +43,9 @@ constexpr uint64_t kDaytimeA = 0x13d363c, kDaytimeB = 0x13d373c;   // static doc
 constexpr double kSettle = 5.0, kCircleSeconds = 45.0, kRadius = 90.0, kOmega = 0.9;
 constexpr float kSpacing = 70.0f;
 
-enum class Mode { Off, G01, G06 };
+constexpr uint64_t kResidentVt = 0x322f7f8, kActorChara = 0x382c, kCharStatus = 0x835af0;
+
+enum class Mode { Off, G01, G06, G02 };
 Mode g_mode = Mode::Off;
 uint64_t g_base = 0;
 std::atomic<bool> g_in_game{false};
@@ -52,6 +59,14 @@ struct State {
     float center[4][4] = {};    // circle centres per PM slot
     bool circling[4] = {};
     uint64_t frames = 0;
+    // g02 rate line: the previous second's sample
+    double rate_t = 0.0;
+    uint64_t rate_frames = 0;
+    float rate_day = 0.f;
+    float res_pos[64][3] = {};
+    bool res_ok[64] = {};
+    float me_pos[3] = {};
+    bool me_ok = false;
 };
 State g;
 
@@ -134,7 +149,7 @@ void place_beside(::Ctx* c, uint64_t m, unsigned s, uint64_t ch, bool circle) {
 
 void do_spawn(::Ctx* c, uint64_t m) {
     ++g.spawns;
-    NXLOG_I(kTag, "spawn round %u (mode %s, loads seen %u)", g.spawns, g_mode == Mode::G01 ? "g01" : "g06", g.loads);
+    NXLOG_I(kTag, "spawn round %u (mode %s, loads seen %u)", g.spawns, g_mode == Mode::G06 ? "g06" : g_mode == Mode::G02 ? "g02" : "g01", g.loads);
     if (g_mode == Mode::G06) {
         const uint64_t old = slot(m, 0);
         float p[4] = {};
@@ -153,7 +168,7 @@ void do_spawn(::Ctx* c, uint64_t m) {
         }
         for (unsigned s = 1; s <= 2; ++s) place_beside(c, m, s, spawn(c, m, s, s - 1), true);
     } else {
-        for (unsigned s = 1; s <= 3; ++s) place_beside(c, m, s, spawn(c, m, s, s), s == 2);
+        for (unsigned s = 1; s <= 3; ++s) place_beside(c, m, s, spawn(c, m, s, s), g_mode == Mode::G01 && s == 2);
     }
     g.spawned = true;
     g.spawn_at = now();
@@ -246,7 +261,90 @@ void log_state(::Ctx* c, uint64_t m, bool in_game) {
             rok ? guest::rd<float>(r + kDaytimeA) : 0.f, rok ? guest::rd<float>(r + kDaytimeB) : 0.f);
 }
 
+// g02: what one wall second of the sim did. Residents walking about give the creature speed (their CharacterStatus position, as
+// the G0.5 probe reads it): a sim that assumes 60 steps a second shows up as a speed per wall second that falls with the tick rate.
+void log_rate(uint64_t m, double t) {
+    const uint64_t r = guest::deref(g_base + layout::kSaveRoot);
+    if (!guest::ok(r, kCharStatus + 0x30 * 0x41a)) return;
+    const float day = guest::rd<float>(r + kDaytimeA);
+    const double dt = t - g.rate_t;
+    int moving = 0, residents = 0;
+    double sum = 0.0, top = 0.0;
+    for (unsigned i = 0; i < 64; ++i) {
+        const uint64_t a = guest::deref(m + kKind2 + 8 * i);
+        if (!guest::ok(a, 0x3d20) || guest::rd<uint64_t>(a) != g_base + kResidentVt) { g.res_ok[i] = false; continue; }
+        const uint32_t chara = guest::rd<uint32_t>(a + kActorChara);
+        if (chara >= 0x41a) { g.res_ok[i] = false; continue; }
+        ++residents;
+        const uint64_t s = r + kCharStatus + static_cast<uint64_t>(chara) * 0x30;
+        const float p[3] = {guest::rd<float>(s + 0x10), guest::rd<float>(s + 0x14), guest::rd<float>(s + 0x18)};
+        if (g.res_ok[i] && g.rate_t > 0.0) {
+            const double d = std::hypot(p[0] - g.res_pos[i][0], p[2] - g.res_pos[i][2]);
+            if (d > 1.0 && d < 2000.0) {
+                ++moving;
+                sum += d;
+                top = d > top ? d : top;
+            }
+        }
+        std::memcpy(g.res_pos[i], p, sizeof p);
+        g.res_ok[i] = true;
+    }
+    double me_d = 0.0;
+    const uint64_t me = slot(m, 0);
+    if (live(me)) {
+        float p[4];
+        read_pos(me, p);
+        if (g.me_ok) me_d = std::hypot(p[0] - g.me_pos[0], p[2] - g.me_pos[2]);
+        std::memcpy(g.me_pos, p, 12);
+        g.me_ok = true;
+    }
+    if (g.rate_t > 0.0 && dt > 0.2) {
+        const double fr = static_cast<double>(g.frames - g.rate_frames);
+        const double mean = moving ? sum / moving : 0.0;
+        NXLOG_I(kTag, "rate: %.3f s wall, %.0f frames (%.1f/s); daytime +%.3f (%.3f per wall s); residents %d moving %d mean %.1f max %.1f "
+                "units/s (%.2f / %.2f per frame); slot 0 %.1f units/s (%.2f per frame)", dt, fr, fr / dt, day - g.rate_day, (day - g.rate_day) / dt,
+                residents, moving, mean / dt, top / dt, fr > 0 ? mean / fr : 0.0, fr > 0 ? top / fr : 0.0, me_d / dt, fr > 0 ? me_d / fr : 0.0);
+    }
+    g.rate_t = t;
+    g.rate_frames = g.frames;
+    g.rate_day = day;
+}
+
+bool g_null_gpu = false;   // env NXRT_BOOT_GFX = null
 void frame(bool in_game, double, play::GameFrame*) { g_in_game.store(in_game, std::memory_order_relaxed); }
+
+// With the null GPU ([boot] gfx = null) play mode's in_game never comes up (runs g02a: 0 for 215 s while the world ticked), so
+// "in the world" is read from the game instead: PM slot 0 alive and at least one kind-2 actor (residents) loaded.
+bool world_up(uint64_t m) {
+    if (!g_null_gpu) return g_in_game.load(std::memory_order_relaxed);
+    if (!live(slot(m, 0))) return false;
+    for (unsigned i = 0; i < 64; ++i)
+        if (guest::deref(m + kKind2 + 8 * i)) return true;
+    return false;
+}
+
+// g02 with env NXRT_WS_CAP=n: boot at the configured rate, then pace the game to n fps (the limiter's target, what [display]
+// fps_limit sets) once the own player's arrival action (id 100 on [ch+0x18b8]+0x984) has run and ended. A 20 fps boot was too slow
+// for the script's fixed menu times (runs g02a / g02d stayed behind the title, slot 0 at the title spot -1949.8 8249.3).
+int g_cap = 0;
+int g_arrival = 0;   // 0 waiting for action 100, 1 running, 2 done (capped)
+void cap_after_arrival(uint64_t m) {
+    if (g_cap <= 0 || g_arrival == 2) return;
+    const uint64_t me = slot(m, 0);
+    if (!live(me)) return;
+    const uint64_t a = guest::rd<uint64_t>(me + 0x18b8);
+    const uint32_t act = guest::ok(a, 0x988) ? guest::rd<uint32_t>(a + 0x984) : 0;
+    if (g_arrival == 0 && act == 100) {
+        g_arrival = 1;
+        NXLOG_I(kTag, "arrival action 100 running (frame %llu)", static_cast<unsigned long long>(g.frames));
+    } else if (g_arrival == 1 && act != 100) {
+        g_arrival = 2;
+        FrameLimiter* lim = play::limiter();
+        if (lim) lim->set_target_fps(static_cast<double>(g_cap));
+        NXLOG_I(kTag, "arrived (frame %llu): limiter target -> %d fps (%s), effective %.2f", static_cast<unsigned long long>(g.frames), g_cap,
+                lim ? "set" : "no limiter", lim ? lim->effective_fps() : 0.0);
+    }
+}
 
 void game_frame(::Ctx* c) {
     if (g_mode == Mode::Off) return;
@@ -254,7 +352,7 @@ void game_frame(::Ctx* c) {
     const uint64_t m = pm();
     if (!m || !guest::ok(guest::deref(m + kPool), 0x100)) return;
     const double t = now();
-    const bool in_game = g_in_game.load(std::memory_order_relaxed);
+    const bool in_game = world_up(m);
     if (!in_game) {
         if (g.up) {
             g.up = false;
@@ -278,17 +376,24 @@ void game_frame(::Ctx* c) {
         g.diffed = true;
         diff_players(c, m);
     }
+    if (g_mode == Mode::G02) cap_after_arrival(m);
     if (t >= g.next_log) {
         g.next_log = t + 1.0;
         log_state(c, m, in_game);
+        if (g_mode == Mode::G02) log_rate(m, t);
     }
 }
 
 void install(const FeatureInstall& in) {
     const char* v = std::getenv("NXRT_WS_PROBE");
-    g_mode = !v ? Mode::Off : std::strcmp(v, "g01") == 0 ? Mode::G01 : std::strcmp(v, "g06") == 0 ? Mode::G06 : Mode::Off;
+    g_mode = !v ? Mode::Off : std::strcmp(v, "g01") == 0 ? Mode::G01 : std::strcmp(v, "g06") == 0 ? Mode::G06 : std::strcmp(v, "g02") == 0 ? Mode::G02 : Mode::Off;
     g_base = in.base;
     g = State{};
+    const char* gfx = std::getenv("NXRT_BOOT_GFX");
+    g_null_gpu = gfx && std::strcmp(gfx, "null") == 0;
+    const char* cap = std::getenv("NXRT_WS_CAP");
+    g_cap = cap ? std::atoi(cap) : 0;
+    g_arrival = 0;
     if (g_mode != Mode::Off) NXLOG_I(kTag, "world-server probe on: %s", v);
 }
 
