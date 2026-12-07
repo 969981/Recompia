@@ -19,6 +19,11 @@
 // saved: a save reloaded before such a scene plays it again and is lifted the same way.
 // A generic watch covers slots 0 and 1 and a picture left out with no chain end seen here: faded out kGenericMax (20 s) with no event
 // running, no stage-change request, no trip window, no talk and no fade running: the same fade-in (at most 3 per slot and session).
+// A room watch (#1220) covers a house / the Center: the door's passage 0x7adc60 fades out (0xa9fcc4 from 0x7ae17c, state 6) and never
+// fades in; the slot's room sequence does (entering 0x95a608 states 0..9, 0x95c180 -> 0xa9fa34; leaving 0x95b258 states 10..19). The
+// game's visitor path waited there, with no deadline, for the host's AccessRoom_Response (sequence answer -1 until 0x95d120 sets 1);
+// members now take the host's local path (role rows "room"). Backstop: a sequence kGrace seconds in one state with the picture out
+// gets the same fade-in, once per state, logged with the state, room and answer it waited on.
 #pragma once
 #include "nxrt/abi.h"
 

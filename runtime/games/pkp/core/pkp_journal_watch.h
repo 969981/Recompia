@@ -6,6 +6,7 @@
 //   quests    quest states (and attempts), the quest lists, story lines, step actions and effects
 //   items     the bags (in, out, which bag), world pickups, chests and storage boxes opened (where) and their contents
 //   travel    area trips and stage loads phase by phase, fades, the session's own ends
+//   rooms     a house / the Center entered and left through its door: the entry, the AccessRoom messages, the room sequence
 //   services  creature work and NPC services, Link Play's request queue, requests, the shop's stock, discovery setters
 //   interact  every press on a world object (the object's class and handler)
 //   player    the local player's move power-ups (food) and the game's own saves (polls only, no sites)
@@ -46,6 +47,7 @@ extern const Watcher kRolesWatcher;
 extern const Watcher kQuestsWatcher;
 extern const Watcher kItemsWatcher;
 extern const Watcher kTravelWatcher;
+extern const Watcher kRoomsWatcher;
 extern const Watcher kServicesWatcher;
 extern const Watcher kInteractWatcher;
 extern const Watcher kPlayerWatcher;
