@@ -270,12 +270,9 @@ constexpr CoopSite kSites[] = {
     {{layout::kPreSave, kPacibsp, true}, Site::StagePresave},
     {{layout::kLoadJob, kPacibsp, true}, Site::StageLoadJob},      // x1 = &GM+0x18, w2 = the load's mode
     {{layout::kLoadFixup, kPacibsp, true}, Site::StageLoadFixup},
+    {{layout::kArrivalEvent, 0x12800003u, false}, Site::ArrivalEvent},   // mov w3, #-1 (w1 = the arrival event, before bl 0x2400e0)
     {{layout::kTripAct, kPacibsp, true}, Site::TripAct},
     {{layout::kStageData, kPacibsp, true}, Site::StageData},
     {{layout::kPlayStart, kPacibsp, true}, Site::PlayStart},
-    // the Spectator Mode tips (pkp_coop_tutorials.cpp): both start with the flag test, no pacibsp
-    {{0xa8cc30, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip queue)
-    {{0xa8a8b0, 0x72001c1fu, true}, Site::TipShow},          // tst w0, #0xff (the tip message box)
-    {{0xea6b64, kPacibsp, true}, Site::TextTag},             // the text-tag handler (log only; needs the entryhook in main.sites)
     {{0x5373b8, kPacibsp, true}, Site::SelfCut},
 };

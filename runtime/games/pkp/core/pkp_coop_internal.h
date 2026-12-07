@@ -507,12 +507,6 @@ namespace tutorials {
 // The messages (pkp_coop_link.cpp): tips another member has shown, and the waiting tip another process closed.
 void on_known_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
 void on_closed_message(::Ctx* c, int from, uint8_t origin, wire::Reader& r);
-// The hook sites (pkp_coop.cpp): entries 0xa8cc30 (the tip queue) and 0xa8a8b0 (the tip message box), w1 the tip id, site the
-// entry's main offset. In a session the Spectator Mode tips 0x1cb..0x1cd are not shown (returns 1, w0 = 0); 0 otherwise.
-int on_tip_show(::Ctx* c, uint64_t site);
-// The text-tag handler 0xea6b64 (x1 = the token, u16 code at +0): log only. Code 0xae inserts the Spectator Mode line 0x1cd into the
-// text being formatted; the line names the caller chain (#1200: no tip entry carried the message). Always returns 0.
-int on_text_tag(::Ctx* c);
 // Closes the waiting tip when it left the stage record here or elsewhere, shares the shown tips and sets the others' (once a frame).
 void tick(::Ctx* c, bool in_game);
 void on_session_change();
@@ -1743,6 +1737,9 @@ int on_save_point(::Ctx* c, uint64_t site);
 // set. Entry 0x5af540 (the post-STGDAT-load fix-up): they are written back.
 int on_load_job(::Ctx* c);
 int on_load_fixup(::Ctx* c);
+// Midhook 0x24319c (the loader's arrival step, w1 = the event for the online area move: 0x1084, or 0x1085 = the Spectator Mode line):
+// in a session w1 = 0 so 0x2400e0 starts no event (every member acts as player 1; co-op has no Spectator Mode). Returns 0.
+int on_arrival_event(::Ctx* c);
 // A member event (pkp_coop_link.cpp on_member): self, this process joined or left the session's channel.
 void on_member(int node, bool joined, bool self);
 // The messages (pkp_coop_link.cpp).
