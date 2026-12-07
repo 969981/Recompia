@@ -270,6 +270,7 @@ constexpr CoopSite kSites[] = {
     {{layout::kPreSave, kPacibsp, true}, Site::StagePresave},
     {{layout::kLoadJob, kPacibsp, true}, Site::StageLoadJob},      // x1 = &GM+0x18, w2 = the load's mode
     {{layout::kLoadFixup, kPacibsp, true}, Site::StageLoadFixup},
+    {{layout::kArrivalEvent, 0x12800003u, false}, Site::ArrivalEvent},   // mov w3, #-1 (w1 = the arrival event, before bl 0x2400e0)
     {{layout::kTripAct, kPacibsp, true}, Site::TripAct},
     {{layout::kStageData, kPacibsp, true}, Site::StageData},
     {{layout::kPlayStart, kPacibsp, true}, Site::PlayStart},

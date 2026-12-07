@@ -1743,6 +1743,9 @@ int on_save_point(::Ctx* c, uint64_t site);
 // set. Entry 0x5af540 (the post-STGDAT-load fix-up): they are written back.
 int on_load_job(::Ctx* c);
 int on_load_fixup(::Ctx* c);
+// Midhook 0x24319c (the loader's arrival step, w1 = the event for the online area move: 0x1084, or 0x1085 = the Spectator Mode line):
+// in a session w1 = 0 so 0x2400e0 starts no event (every member acts as player 1; co-op has no Spectator Mode). Returns 0.
+int on_arrival_event(::Ctx* c);
 // A member event (pkp_coop_link.cpp on_member): self, this process joined or left the session's channel.
 void on_member(int node, bool joined, bool self);
 // The messages (pkp_coop_link.cpp).

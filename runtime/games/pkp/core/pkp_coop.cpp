@@ -312,6 +312,8 @@ enum class Site : uintptr_t {
     StagePresave,     // the pre-save fixups: the authority copies the Cloud fields into its own records before the save copies them
     StageLoadJob,     // a stage data load posted: the Cloud fields are set aside before a visited area's STGDAT replaces them
     StageLoadFixup,   // the post-STGDAT-load fix-up: the set-aside fields are written back
+    ArrivalEvent,     // the loader's arrival event 0x24319c (online area move: event 0x1084 or 0x1085, the Spectator Mode line): in a
+                      // session no event starts (#1200)
     // ---- the area entry (pkp_coop_entry.cpp) ----
     TripAct,          // the trip act step 0xbcde0 (x0 = the record; the journal hooks it too): every trip a record files opens this
                       // process's trip window, in which nothing is applied
@@ -506,6 +508,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::SaveRequest: return coop::stage::on_save_point(c, addr - st().base);
         case Site::StageLoadJob: return coop::stage::on_load_job(c);
         case Site::StageLoadFixup: return coop::stage::on_load_fixup(c);
+        case Site::ArrivalEvent: return coop::stage::on_arrival_event(c);
         // the area entry and the trip window (pkp_coop_entry.cpp)
         // the digest's keep of the union domains and the group record run right after the entry part (pkp_coop_digest.cpp,
         // pkp_coop_group.cpp). The authority's record goes into its save earlier, at loader state 0xc, so the stage start's writes

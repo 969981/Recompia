@@ -344,6 +344,9 @@ entryhook 0x71000b2874
 entryhook 0x7100241324
 entryhook 0x7100245200
 entryhook 0x71005a8a34
+#   Seamless co-op, the arrival event (pkp_coop_stage.cpp, #1200): the stage loader's `mov w3, #-1` at 0x710024319c, just before
+#   `bl 0x71002400e0` starts the event w1 = 0x1084 / 0x1085 (online area move); w1 = 0 there starts none
+midhook 0x710024319c
 #   Seamless co-op, member bags (pkp_coop_bag.cpp): in the join sync's bag piece 0x71005727c0, the host's (writer's) `ldr x0, [x19, #8]`
 #   right before it writes the found flag [x29 + 0x1c]; cleared there, the joiner keeps its own bag
 midhook 0x71005728b4

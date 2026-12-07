@@ -839,6 +839,7 @@ constexpr uint64_t kLoadJob = 0x5a8748;
 constexpr uint64_t kLoadEntryKind = 0xc;
 // The post-STGDAT-load fix-up (R), called from stage start 0xb2920 (at 0xb29d4) only when GM+0x24 == 1, before the actors spawn.
 constexpr uint64_t kLoadFixup = 0x5af540;
+constexpr uint64_t kArrivalEvent = 0x24319c;   // the stage loader's arrival step: w1 = event 0x1084 / 0x1085 before the start 0x2400e0 (#1200)
 // ---- the area entry and the trip window (pkp_coop_entry.cpp; modding-docs coop-v2/sync-overhaul RE-Q1-Q2-stage-entry.md) ----
 // The trip act step (record): files every trip of a record (only caller 0xbb22c); u32 record + kTripActKind is the record's kind
 // (0 offline move, 1 host move, 2 member move, 5 planned trip, ...). It sets GM+0x50 = 1, so the loader reads CMNDAT again.
