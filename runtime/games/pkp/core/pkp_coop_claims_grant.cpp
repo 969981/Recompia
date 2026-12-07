@@ -450,15 +450,18 @@ void authority_tick(::Ctx* c, uint64_t sc) {
             own_take(t.key, rec, run, Source::Resume, journal::fmt("taken over from n%d at pc %u", t.node, t.pc).c_str());
     }
     s.takeovers.clear();
-    // What the member's run changed that this save carries and no message does: its story talks (in the order the runs ended).
+    // What the member's run changed that this save carries and no message does: its story talks and its content's counters, flags
+    // and timers (in the order the runs ended).
     for (const auto& [key, node] : s.ran_steps) {
         const uint64_t rec = record_of(sc, key);
         if (rec) {
             const std::string n = name(key);
             orders::log_near(c, rec, n, journal::fmt("its run on n%d ended", node).c_str());
             skits::member_ran(c, sc, rec, n, node);
+            cstate::member_ran(c, sc, rec, n, node);
         } else
-            NXLOG_W(kTag, "Co-op claims: record %s ran on n%d; its content is not loaded here, so its story talks are not made here",
+            NXLOG_W(kTag, "Co-op claims: record %s ran on n%d; its content is not loaded here, so its story talks and content-state "
+                    "steps are not made here (the reconcile's shapes T and F look at the save at the next area entry)",
                     name(key).c_str(), node);
     }
     s.ran_steps.clear();
@@ -542,6 +545,8 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
         send_verdict(from, key, Verdict::Ran, link::self());
         NXLOG_I(kTag, "Co-op claims: record %s: n%d's ask (%s, mode %u) refused: this save has it done (%s); it does not run again "
                 "on a member", n.c_str(), from, how, one ? 1 : 0, here.c_str());
+        const std::string flags = cstate::leaves_line(rec);   // a stuck content shows here: the member matched on flags this save lacks
+        if (!flags.empty()) NXLOG_I(kTag, "Co-op claims: record %s refused to n%d as done: %s", n.c_str(), from, flags.c_str());
         return;
     }
     Parked* p = parked_of(key);
@@ -562,6 +567,11 @@ void on_claim_message(::Ctx*, int from, uint8_t, wire::Reader& r) {
     NXLOG_I(kTag, "Co-op claims: record %s claimed by node %d (queued there by %s, mode %u, its stage %u, gen %u, epoch %u%s; %s)", n.c_str(),
             from, how, one ? 1 : 0, stage, lease::gen(lease::find(kRecord, key)), epoch::world(),
             p ? "; the copy held here waits for its end" : "", here.c_str());
+    // A member matches a record on its own copy of the content's flags, which nothing sends to it: log when this save's differ.
+    if (rec) {
+        const std::string flags = cstate::leaves_line(rec);
+        if (!flags.empty()) NXLOG_I(kTag, "Co-op claims: record %s granted to n%d: %s", n.c_str(), from, flags.c_str());
+    }
 }
 
 bool record_claim(uint64_t key, int* owner, uint32_t* gen) {
