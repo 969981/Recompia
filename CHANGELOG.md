@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Display: changing a setting or showing the frame rate (F2) no longer recreates the picture's swapchain, which could black the screen in borderless on some NVIDIA PCs
+
 ## 0.24.0 (build B: Basilisk)
 
 **Update:** press **Update**, then **Set up again** for the in-game player menu and co-op. Existing shaders are kept. Co-op: every player of a session needs this version.
