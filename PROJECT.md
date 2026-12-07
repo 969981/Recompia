@@ -82,7 +82,6 @@ What that means in practice:
 - Extras (gameplay mods) are opt-out and default ON, always (section 6).
 - An old `controls.ini` / `pkp.ini` must keep loading: a removed key is skipped silently (`retired_*`), a renamed one is migrated
   (`replaced_act`), never an error.
-- Multiplayer stays compatible on the wire with older builds.
 
 ## 3. What the project is
 
