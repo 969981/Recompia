@@ -27,6 +27,7 @@
 #include "test/pkp_taa_probe.h"
 #include "test/pkp_test_bridge.h"
 #include "test/pkp_touch_probe.h"
+#include "test/pkp_ws_probe.h"
 #endif
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
@@ -117,7 +118,7 @@ constexpr Entry kEntries[] = {
     port(&prompt_scale::kPromptScaleFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature),
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
-    port(&kTaaProbeFeature), port(&kTouchProbeFeature),
+    port(&kTaaProbeFeature), port(&kTouchProbeFeature), port(&kWsProbeFeature),   // ws_probe: world-server Gate 0, env NXRT_WS_PROBE
 #endif
     port(&kShoulderCameraFeature),
     mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
