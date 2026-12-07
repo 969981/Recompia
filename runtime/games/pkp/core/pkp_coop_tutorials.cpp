@@ -70,6 +70,7 @@ constexpr uint64_t kTipClear = 0x5fa260;      // (W): the stored id = 0
 
 constexpr uint32_t kSpectatorFirst = 0x1cb;  // the Spectator Mode tips 0x1cb..0x1cd (bank 2324)
 constexpr uint32_t kSpectatorLast = 0x1cd;
+constexpr uint16_t kSpectatorTag = 0xae;     // the text tag that inserts line 0x1cd (handler 0xea6b64)
 constexpr double kTipLogGap = 30.0;           // a drop's line, once per this long per caller and id
 constexpr size_t kTipCallers = 16;
 
@@ -104,6 +105,9 @@ struct State {
     };
     Drop drops[kTipCallers] = {};
     size_t drop_next = 0;
+    // The text tag 0xae (the Spectator Mode line inserted into a formatted text): the last line and the uses since.
+    double tag_at = 0.0;
+    uint32_t tag_more = 0;
 };
 State& st() {
     static State s;
@@ -256,6 +260,41 @@ int on_tip_show(::Ctx* c, uint64_t site) {
     if (!up) return 0;   // solo and vanilla Link Play keep Spectator Mode
     c->x[0] = 0;         // the game's "not shown"
     return 1;
+}
+
+// #1200: the Spectator Mode line also reached a visitor in a message window that no tip entry shows. The text formatter inserts it for
+// tag 0xae (bank 2324 row 0x1cd), so this logs every use (once per kTipLogGap, the rest counted) with the guest frame chain, which names
+// the window's caller. Nothing is changed.
+int on_text_tag(::Ctx* c) {
+    const uint64_t token = c->x[1];
+    if (!guest::ok(token, 2) || guest::rd<uint16_t>(token) != kSpectatorTag) return 0;
+    State& s = st();
+    const double now = qpc::seconds();
+    if (s.tag_at != 0.0 && now - s.tag_at < kTipLogGap) {
+        ++s.tag_more;
+        return 0;
+    }
+    const uint32_t more = s.tag_more;
+    s.tag_at = now;
+    s.tag_more = 0;
+    char chain[160];
+    size_t n = 0;
+    n += static_cast<size_t>(snprintf(chain + n, sizeof chain - n, "0x%llx", static_cast<unsigned long long>(c->x[30] - base())));
+    uint64_t fp = c->x[29];
+    for (int depth = 0; depth < 7 && fp && n + 14 < sizeof chain && guest::ok(fp, 16); ++depth) {
+        const uint64_t lr = guest::rd<uint64_t>(fp + 8);
+        fp = guest::rd<uint64_t>(fp);
+        n += static_cast<size_t>(snprintf(chain + n, sizeof chain - n, " 0x%llx", static_cast<unsigned long long>(lr - base())));
+    }
+    const uint16_t event = contents::current_event(c);
+    const uint8_t bits = session_bits();
+    journal::Rec rec(journal::Area::Tip, "spectator text tag");
+    rec.in("tag=0xae (line 0x1cd) chain=%s event=%d stage=%u role=0x%02x (%s%s%s)", chain, event ? static_cast<int>(event) : -1, area_stage(), bits,
+           bits & layout::kSessionOnline ? "online" : "offline", bits & layout::kSessionHost ? "+host" : "",
+           bits & layout::kSessionVisitor ? "+visitor" : "");
+    if (more) rec.note("%u more uses since the last line", more);
+    rec.out("passed").expect("log only; the text is shown as the game builds it");
+    return 0;
 }
 
 void on_known_message(::Ctx*, int, uint8_t origin, wire::Reader& r) {
