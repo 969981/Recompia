@@ -8,6 +8,7 @@
 - Display: changing a setting or showing the frame rate (F2) no longer recreates the picture's swapchain, which could black the screen in borderless on some NVIDIA PCs
 - Co-op: a visitor's dex list no longer shows the host town's residents and habitats greyed out as only seen
 - Co-op: a visitor entering a house or the creature center through its door no longer gets a black screen that never goes away
+- Creature cap: when the game runs out of memory for a creature's animations, no further creatures are let in until some leave, so more of them no longer turn up invisible
 
 ## 0.24.0 (build B: Basilisk)
 

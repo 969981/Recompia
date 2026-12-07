@@ -1100,3 +1100,10 @@ entryhook 0x710093e2f0
 entryhook 0x71007ab170
 entryhook 0x7100803698
 entryhook 0x710074f7a0
+#   Creature cap (pkp_pokemon_cap.cpp, #1203): a motion pack's bind 0x710072cd40 (from 0x71008d11c0, the pack's first user)
+#   leaves the pack unbound when an engine allocation returns null; each midhook sits on the `cbz x0` right after one: the motion
+#   buffer 0x7101fdd220 and its handle 0x7101ff94f4, then the same two per sub-motion slot (x24 = slot, x19 = the motion entry)
+midhook 0x710072cda4
+midhook 0x710072cdb0
+midhook 0x710072d040
+midhook 0x710072d04c
