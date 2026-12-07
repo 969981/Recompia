@@ -173,7 +173,7 @@
 //               2), +9 u8 n, n bytes (at most 120, no terminator): why (what it waits for, or the retire's reason; may be empty)
 //               (the authority to the origin: once at receipt, at a new wait reason (at most every 10 s), once at retirement)
 //   ---- the group record (pkp_coop_group.cpp) ----
-//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..11), u64 the sequence of
+//   GroupState  +2 u64 the record's sequence, +10 u8 count n, then n times: u8 field (group::Domain 1..12), u64 the sequence of
 //               its last change, u16 its size (the field's; a message with another size is not taken), that many bytes: the field as the
 //               authority's save holds it, masked to the group's bits   (the fields that changed; all of them at a member's pull
 //               and every 30 s; a member keeps each field whose sequence is newer than its copy's), then u32 the authority's world epoch
@@ -232,7 +232,7 @@
 
 namespace nxrt::games::pkp::coop::wire {
 
-constexpr uint8_t kVersion = 37;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
+constexpr uint8_t kVersion = 38;  // 2: StoryStates replaced 1's quest flag sets; 3: StoryDigest, MemberName; 4: EntryPull, EntryDone;
                                   // 5: StateReport's layout, FieldDigest, the digests' domains 14 and 15; 6: Intent and IntentAck
                                   // replaced CreatureEvent, NewcomerAsk, ReqOutcome and QuestFlagAsk; 7: story record 10 (the trainer level);
                                   // 8: GroupState replaced StoryFlags and story records 2, 3, 4 and 10;
@@ -267,6 +267,7 @@ constexpr uint8_t kVersion = 37;  // 2: StoryStates replaced 1's quest flag sets
                                   // 36: GroupState field 11, the stage states (m_storyStageState) (35: claim run pc)
                                   // 37: world epoch + claim gen (Intent, GroupState, EntryDone, ClaimBeat, RecordClaim, RecordVerdict,
                                   //     RecordEnd: appended), RecordEffects
+                                  // 38: GroupState field 12, the home areas (m_stageHistoryVer2 bit 2) (37: world epoch)
 constexpr uint8_t kNobody = 0xff;
 constexpr size_t kHeader = 2;
 constexpr size_t kEffectSize = 0x14;

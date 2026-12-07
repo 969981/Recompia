@@ -1644,8 +1644,9 @@ enum class Domain : uint8_t {
     SaveFlag = 9,       // R+0xa0 bit 0 (story-line step action 9)
     AreaLevels = 10,    // m_developmentLevel, R+0x741494 + stage (a visitor's mirror R+0x1718490)
     StoryStage = 11,    // m_storyStageState, R+0x4a2bcc + stage * 8 bit 0, and byte 0x10 bit 1 (quest effect 0x22)
+    HomeAreas = 12,     // m_stageHistoryVer2 +1 bit 2, R+0x6d7775 + stage * 0x34, stages 1..31 but Cloud Island (a home registered)
 };
-constexpr size_t kDomainCount = 11;
+constexpr size_t kDomainCount = 12;
 // A field's part hears what a member's readers' copy held before and after the record wrote it (n bytes; live: a write at the
 // member's own tick, not an area load's), for the fix-ups a byte write does not make.
 using Applied = void (*)(const uint8_t* before, const uint8_t* after, size_t n, bool live);

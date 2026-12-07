@@ -124,6 +124,8 @@ struct CoopLaunch {
 // would give claims up after 6 s and run the authority's copy from its start. 45: photo album.
 // 47: the group record's field 11, the stage states (m_storyStageState, wire version 36); a build without it cannot read a
 // GroupState that carries it and would take none of the record. 46: record claim ends.
+// 49: the group record's field 12, the home areas (m_stageHistoryVer2 bit 2, wire version 38); a build without it cannot read a
+// GroupState that carries it and would take none of the record. 48: world epoch.
 // The rules also carry a hash of the hook sites the lift was made from (PKP_SITES_HASH, runtime/games/pkp/CMakeLists.txt), so a build
 // lifted from other sites is refused at the join. (The launcher's rules-number guess then names a mismatch as other mods, not other
 // build.)
@@ -131,7 +133,7 @@ struct CoopLaunch {
 #ifndef PKP_SITES_HASH
 #define PKP_SITES_HASH "unknown"
 #endif
-inline constexpr const char* kCoopRules = "Recompia co-op rules 48 sites " PKP_SITES_HASH;
+inline constexpr const char* kCoopRules = "Recompia co-op rules 49 sites " PKP_SITES_HASH;
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);

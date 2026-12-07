@@ -508,6 +508,10 @@ midhook 0x7100faa3d0
 midhook 0x7100faa3e4
 midhook 0x7100faa3f8
 midhook 0x7100fab940
+midhook 0x7100fbbb94
+midhook 0x7100fc6cc8
+midhook 0x7100fc754c
+midhook 0x7100fc75cc
 #   ---- end of the role answers ----
 #   Seamless co-op, the party answers (pkp_coop_party_answers.cpp): one line per row of pkp_coop_party_table.inc, ascending. An
 #   entry hook per fact row (a condition handler that checks one player for what the party has), a midhook per off row (the

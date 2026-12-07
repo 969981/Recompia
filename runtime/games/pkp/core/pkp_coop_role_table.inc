@@ -65,6 +65,17 @@ PKP_ROLE_ROW(0xfaa3d0, IsVisitor, 0xf9000bf3u, "requests app", "the list include
 PKP_ROLE_ROW(0xfaa3e4, IsVisitor, 0xf9000bf3u, "requests app", "the same, second copy")
 PKP_ROLE_ROW(0xfaa3f8, IsVisitor, 0xf9000bf3u, "requests app", "the same, third copy")
 PKP_ROLE_ROW(0xfab940, IsVisitor, 0x360000e0u, "requests app", "the 'new' badge also scans the normal missions and unique requests")
+// #1201: the map / Return Home page (UI class 0xba) picks, online and not host, 0xabe980 (0 for every stage but the current one)
+// where the host / offline read 0xabe940 (R+0x6d7775 + stage * 0x34 bit 2, the group record's home areas). IsHost's only
+// reader in 0xfbbb6c, 0xfc6c38 and 0xfc74e0 is that pick. A pick becomes the group's vote and move (pkp_coop_travel.cpp).
+PKP_ROLE_ROW(0xfbbb94, IsHost, 0x360000c0u, "home", "the map / Return Home page reads the group's per-area home bit (0xabe940), not the live check that is true for the current area alone (0xabe980)")
+// 0xfc6c38: the row-selectable test, the same pick.
+PKP_ROLE_ROW(0xfc6cc8, IsHost, 0x36000120u, "home", "a Return Home row of another area with a home is selectable, as on the host")
+// 0xfc74e0: the list builder; its visitor arm seeds the list with the current stage only (0xfc755c), the host's with 1..4 and
+// 0xc (0xfc7b98); 0x168e4 next is the split-screen P2 test.
+PKP_ROLE_ROW(0xfc754c, IsVisitor, 0x37000080u, "home", "the Return Home list starts from the main areas (1, 2, 3, 4, 0xc), not from the current area alone")
+// 0xfc74e0: the filter loop's pick (0xabe980 / 0xabe940) for each seeded stage.
+PKP_ROLE_ROW(0xfc75cc, IsHost, 0x3607ff20u, "home", "each listed area is kept by its home bit, as on the host")
 
 // ---- session-bit rows, after the story-record mirror (pkp_coop_records.cpp, the same build) ----
 // The host's path reads the member's own copy of the story records (stage data R+0x972ba0, the town flags R+0x4a27cc), which the
@@ -220,6 +231,10 @@ PKP_ROLE_BIT(0x136420, 8, 2, 0x37100388u, "contents notice", "this player's own 
 #ifdef PKP_ROLE_READY
 // PKP_ROLE_READY(site, what): the row at site answers as the host only once the member's copy of what the host's answer reads exists
 // (pkp_coop_role.cpp ready()): until then the game's own answer stands. A row not listed is always ready. what is a `Ready` enumerator.
+PKP_ROLE_READY(0xfbbb94, HomeAreas)
+PKP_ROLE_READY(0xfc6cc8, HomeAreas)
+PKP_ROLE_READY(0xfc754c, HomeAreas)
+PKP_ROLE_READY(0xfc75cc, HomeAreas)
 PKP_ROLE_READY(0x16b70, EffectCommands)
 PKP_ROLE_READY(0x16c44, TownFlags)
 PKP_ROLE_READY(0x31c84, EffectCommands)
