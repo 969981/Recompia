@@ -145,6 +145,15 @@ std::size_t positions(std::uint64_t main_base, float x, float z, float radius, f
     return n;
 }
 
+std::uint32_t live(std::uint64_t main_base) {
+    const auto pool = root(main_base, kPoolGlobal);
+    if (!pool || !guest::ok(pool + kSlotsOffset, kSlots * sizeof(std::uint64_t))) return 0;
+    std::uint32_t n = 0;
+    for (std::uint32_t i = 0; i < kSlots; ++i)
+        if (guest::rd<std::uint64_t>(pool + kSlotsOffset + std::uint64_t{i} * 8)) ++n;
+    return n;
+}
+
 void start(std::uint64_t main_base) {
     g = {};
     g.base = main_base;
