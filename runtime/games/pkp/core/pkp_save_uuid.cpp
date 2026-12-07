@@ -211,6 +211,31 @@ void save_uuid_repair() {
     repair();
 }
 
+bool save_identity(std::string* uuid_hex, std::string* name, std::string* why) {
+    constexpr size_t kUserIdAt = 0x61, kUserNameAt = 0x40, kUserNameSize = 0x21;
+    const stdfs::path p = save_files::account_dir() / "S00" / "SYDAT.BIN";
+    Bytes b;
+    if (!read_all(p, &b)) {
+        *why = "no " + u8(p);
+        return false;
+    }
+    if (b.size() < kUserIdAt + 16) {
+        *why = u8(p) + " is " + std::to_string(b.size()) + " bytes, too short";
+        return false;
+    }
+    static const uint8_t kZero[16] = {};
+    if (std::memcmp(b.data() + kUserIdAt, kZero, 16) == 0) {
+        *why = u8(p) + " has no player UUID (all zero)";
+        return false;
+    }
+    char hex[33];
+    for (size_t i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", b[kUserIdAt + i]);
+    *uuid_hex = hex;
+    const char* n = reinterpret_cast<const char*>(b.data() + kUserNameAt);
+    name->assign(n, strnlen(n, kUserNameSize));
+    return true;
+}
+
 namespace {
 void install(const FeatureInstall&) { save_uuid_repair(); }
 }  // namespace

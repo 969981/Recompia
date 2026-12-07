@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// World server protocol (modding-docs world-server/PLAN.md sections 3.1, 6, 7): what the game layer sends over the world link
+// (nxrt/world_link.h). The schema lives here once; one .cpp per concern: pkp_world_proto_kinds.cpp (the message kinds, the frame
+// header), pkp_world_proto_handshake.cpp (hello, welcome, the build check, refusal codes).
+//
+// Builds must match exactly (no backwards compatibility while the world server is in development, PLAN 3.1): the hello carries the
+// protocol version, the runtime's build id (nxrt/build_id.h), main's build id (the NSO module id) and the hook sites' hash, and the
+// server refuses any difference with a code and a text saying which one. The protocol version is the hello's first field and the only
+// layout that must stay put, so even a client of another protocol gets a readable refusal.
+//
+// Message frame (every reliable message and unreliable datagram after the handshake): kind u8, the kind's schema version u8, body.
+// A kind whose version is not this build's is refused (logged), like an unknown kind. Little-endian; str = u16 length + UTF-8.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "nxrt/world_link.h"
+
+namespace nxrt::games::pkp::world::proto {
+
+inline constexpr uint16_t kProtocolVersion = 1;
+inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
+
+// ---- message kinds (pkp_world_proto_kinds.cpp) ----
+// live: handled in this build. The others are declared for the next phases (P2b snapshot, then deltas, entities, intents) so ids and
+// channels are settled once; receiving one is logged and dropped until its phase lands.
+enum class Kind : uint8_t {
+    Snapshot = 1,       // server -> client, reliable: the join snapshot blob (CMNDAT + current STGDAT + entity table + own record, zstd)
+    FieldDelta = 2,     // server -> client, reliable: {seq, field path hash, offset, bytes} runs of saved state
+    CellDelta = 3,      // server -> client, reliable: {stage, chip index, value} runs of map chips
+    EntitySpawn = 4,    // server -> client, reliable: a replicated actor appears (net id, kind, fields)
+    EntityDespawn = 5,  // server -> client, reliable
+    EntityState = 6,    // server -> client, unreliable: transforms and animation at the sim tick
+    Intent = 7,         // client -> server, reliable: what the player asked for (interact, place, buy, ...)
+    Present = 8,        // server -> client, reliable: something to show (a message window, a choice, a fade)
+    Answer = 9,         // client -> server, reliable: the player's answer to a Present (choice, close)
+    Digest = 10,        // server -> client, reliable: per-domain hashes (stale picture check, PLAN 6.5)
+    PlayerRecord = 11,  // server -> client, reliable: the player's own record (bags, money, friendships)
+    Position = 12,      // client -> server, unreliable: own avatar position at 20/s (D1)
+};
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 12;
+
+struct KindInfo {
+    Kind kind;
+    const char* name;
+    nxrt::world_link::Channel channel;
+    uint8_t version;   // the body's schema version in this build
+    bool live;         // handled in this build
+};
+// The kind's row, or null for an id this build does not know.
+const KindInfo* kind_info(uint8_t id);
+
+inline constexpr size_t kFrameHead = 2;
+// A message: frame head + body.
+std::vector<uint8_t> frame(Kind k, const uint8_t* body, size_t n);
+// Splits a received message. False with *why for a short message, an unknown kind, another schema version or a kind on the wrong channel.
+bool parse(const std::vector<uint8_t>& msg, nxrt::world_link::Channel ch, const KindInfo** kind, const uint8_t** body, size_t* n,
+           std::string* why);
+
+// ---- handshake (pkp_world_proto_handshake.cpp) ----
+// Refusal and goodbye codes the game layer sends (the transport's own are below 0x100, nxrt/world_link.h).
+enum Code : uint16_t {
+    kRefuseProtocol = 0x100,   // another protocol version
+    kRefuseRuntimeBuild,       // another runtime build (exe / runtime library)
+    kRefuseMainBuild,          // another lifted main (game version)
+    kRefuseSites,              // another set of hook sites
+    kRefusePassword,           // wrong or missing password
+    kRefuseFull,               // no free player slot
+    kRefuseSameUuid,           // a player with this UUID is already connected
+    kRefuseBadUuid,            // not 32 hex digits
+    kRefuseBadHello,           // the hello does not parse
+    kByeServerStopping = 0x180,
+    kByeClientQuit,
+    kByeSlotLost,              // the server no longer holds the player's slot
+};
+const char* code_name(uint16_t code);   // the transport's codes too
+
+struct Hello {
+    uint16_t protocol = kProtocolVersion;
+    std::string runtime_build;   // nxrt::runtime_build_id()
+    std::string main_build;      // main's NSO build id, 64 hex digits
+    std::string sites;           // PKP_SITES_HASH (runtime/games/pkp/CMakeLists.txt)
+    std::string uuid;            // the player's UUID, 32 lowercase hex digits (the save's m_UserID)
+    std::string name;            // shown in logs and the console
+    std::string password;        // empty: none. Sent as given (v1 trusts the network, PLAN 3.5)
+};
+struct Welcome {
+    uint8_t slot = 0;          // the PM slot the server bound this player to (1..3; 0 is the server's own body, G0.1)
+    uint8_t max_players = 0;
+    uint8_t players = 0;       // connected, this one included
+    uint32_t session = 0;      // random per server start (logs on both sides name the same run)
+    uint16_t tick_hz = 0;      // the server's sim tick
+};
+
+std::vector<uint8_t> encode(const Hello& h);
+bool decode(const std::vector<uint8_t>& b, Hello* h, std::string* why);   // false only for a hello that does not parse
+std::vector<uint8_t> encode(const Welcome& w);
+bool decode(const std::vector<uint8_t>& b, Welcome* w, std::string* why);
+// This process's hello fields (builds; main's module at main_base). uuid, name and password are the caller's.
+Hello local_hello(uint64_t main_base);
+// The exact-build rule: 0 when `theirs` may join a server whose own hello is `ours`, else the refusal code with *text for the player.
+uint16_t check_build(const Hello& theirs, const Hello& ours, std::string* text);
+bool valid_uuid(const std::string& s);   // 32 lowercase hex digits, not all zero
+
+// ---- byte codec used by the encoders (little-endian) ----
+struct Writer {
+    std::vector<uint8_t> b;
+    Writer& u8(uint8_t v) { b.push_back(v); return *this; }
+    Writer& u16(uint16_t v) { return u8(static_cast<uint8_t>(v)).u8(static_cast<uint8_t>(v >> 8)); }
+    Writer& u32(uint32_t v) { return u16(static_cast<uint16_t>(v)).u16(static_cast<uint16_t>(v >> 16)); }
+    Writer& str(const std::string& s) {
+        const size_t n = s.size() < 0xffff ? s.size() : 0xffff;
+        u16(static_cast<uint16_t>(n));
+        b.insert(b.end(), s.begin(), s.begin() + static_cast<std::ptrdiff_t>(n));
+        return *this;
+    }
+};
+struct Reader {
+    const uint8_t* p;
+    size_t n, o = 0;
+    bool ok = true;
+    Reader(const uint8_t* p_, size_t n_) : p(p_), n(n_) {}
+    bool need(size_t k) { if (o + k > n) ok = false; return ok; }
+    uint8_t u8() { return need(1) ? p[o++] : 0; }
+    uint16_t u16() { const uint16_t lo = u8(); return static_cast<uint16_t>(lo | (u8() << 8)); }
+    uint32_t u32() { const uint32_t lo = u16(); return lo | (uint32_t{u16()} << 16); }
+    std::string str() {
+        const size_t k = u16();
+        if (!need(k)) return {};
+        std::string s(reinterpret_cast<const char*>(p + o), k);
+        o += k;
+        return s;
+    }
+    bool done() const { return ok && o == n; }
+};
+
+}  // namespace nxrt::games::pkp::world::proto

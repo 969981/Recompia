@@ -145,7 +145,14 @@ inline constexpr Spec kSpecs[] = {
     live(i(Resolution, "resolution", 0, 0, 100, "On a phone, the 3D picture's resolution in percent of the screen per side, 15 to 100 (0: worked out once from [display] render_scale and [upscale] scene_scale, the keys before it).")),
     live(s(DynamicResolutionMode, "dynamic_resolution_mode", "gpu", "gpu thermal", "On a phone with Dynamic Resolution: gpu follows the GPU's time per frame; thermal also caps the resolution by the phone's thermal headroom (dynamic_resolution_headroom, same section), so the GPU can run at lower clocks before the phone throttles.")),
     live(d(DynamicResolutionHeadroom, "dynamic_resolution_headroom", 0.85, 0.5, 0.95, "With dynamic_resolution_mode = thermal: the thermal headroom to hold (1.0 = the severe throttling status; about 0.033 per degree C); the device's light-throttling threshold minus 0.03 when lower.")),
-    live(s(DynamicResolutionState, "dynamic_resolution_state", "", "", "Written by a phone's Dynamic Resolution: what it learned (the settled percent, its floor, the thermal cap) for one screen, mode, Resolution, upscaler and frame cap, so the next start begins there. Cleared by deleting it."))
+    live(s(DynamicResolutionState, "dynamic_resolution_state", "", "", "Written by a phone's Dynamic Resolution: what it learned (the settled percent, its floor, the thermal cap) for one screen, mode, Resolution, upscaler and frame cap, so the next start begins there. Cleared by deleting it.")),
+    // World server: how one launch plays, like coop above: written by the launcher (NXRT_PKP_WORLD_MODE, ...) or the command line
+    // (pkp --world-server, --connect <address>), never by a Settings row (it cannot change while the game runs). Not a gameplay mod.
+    s(WorldMode, "world_mode", "off", "off server client", "Launch mode: off plays the game alone, server runs this game as the world server (with [boot] gfx = null: no window), client joins the server at world_connect."),
+    i(WorldPort, "world_port", 47620, 1, 65535, "With world_mode = server: the UDP port the world server listens on (clients use it when world_connect names no port)."),
+    s(WorldConnect, "world_connect", "", "", "With world_mode = client: the world server's address, host or IPv4 with an optional :port."),
+    s(WorldPassword, "world_password", "", "", "With world_mode: the server's password (server: empty lets anyone join; client: the one sent at join)."),
+    i(WorldMaxPlayers, "world_max_players", 4, 1, 4, "With world_mode = server: how many players may be connected at once.")
 };
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<size_t>(Count), "one Spec per Key");
 

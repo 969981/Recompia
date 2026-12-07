@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// World server: the terminal console (pkp_world_console.h).
+#include "world/server/pkp_world_console.h"
+#include "world/server/pkp_world_server.h"
+
+#include <cstdio>
+#include <deque>
+#include <mutex>
+#include <thread>
+
+#include "nxrt/log.h"
+#include "nxrt/text.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+namespace nxrt::games::pkp::world::server {
+
+struct Console::Queue {
+    std::mutex mu;
+    std::deque<std::string> lines;
+    bool closed = false;   // stdin ended
+};
+
+namespace {
+
+constexpr const char* kTag = "world";
+
+void say(const std::string& line) {
+    std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+    NXLOG_I(kTag, "console: %s", line.c_str());
+}
+
+void read_lines(std::shared_ptr<Console::Queue> q) {
+#if defined(_WIN32)
+    // pkp.exe is a GUI-subsystem program: started from a terminal it attaches to that console for its output (pkp_main.cpp) but has no
+    // stdin of its own; read the console then. A pipe or a file given as stdin is used as it is.
+    const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    if ((!in || in == INVALID_HANDLE_VALUE) && GetConsoleWindow()) std::freopen("CONIN$", "r", stdin);
+#endif
+    char buf[1024];
+    while (std::fgets(buf, sizeof buf, stdin)) {
+        std::lock_guard<std::mutex> lk(q->mu);
+        q->lines.emplace_back(buf);
+    }
+    std::lock_guard<std::mutex> lk(q->mu);
+    q->closed = true;
+}
+
+}  // namespace
+
+Console::Console() : q_(std::make_shared<Queue>()) {
+    std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
+    NXLOG_I(kTag, "console: reading commands from stdin (list, status, say <text>, stop, help)");
+}
+
+Console::~Console() = default;
+
+bool Console::frame(Server& s) {
+    std::deque<std::string> lines;
+    bool closed = false;
+    {
+        std::lock_guard<std::mutex> lk(q_->mu);
+        lines.swap(q_->lines);
+        closed = q_->closed;
+        q_->closed = false;   // reported once
+    }
+    if (closed) NXLOG_I(kTag, "console: stdin ended; no more commands (stop the server with Ctrl+C or by closing it)");
+    for (const std::string& raw : lines) {
+        const std::string line = text::trim(raw);
+        if (line.empty()) continue;
+        const size_t sp = line.find(' ');
+        const std::string cmd = text::lower(line.substr(0, sp));
+        const std::string arg = sp == std::string::npos ? std::string() : text::trim(line.substr(sp + 1));
+        NXLOG_I(kTag, "console: > %s", line.c_str());
+        if (cmd == "list") {
+            for (const std::string& l : s.list_lines()) say(l);
+        } else if (cmd == "status") {
+            for (const std::string& l : s.status_lines()) say(l);
+        } else if (cmd == "say") {
+            if (arg.empty()) say("say: nothing to say");
+            else say("[server] " + arg + " (logged only: chat reaches players in a later phase)");
+        } else if (cmd == "stop") {
+            say("stopping the server");
+            return true;
+        } else if (cmd == "help") {
+            say("commands: list | status | say <text> | stop");
+        } else {
+            say("unknown command '" + cmd + "' (help lists them)");
+        }
+    }
+    return false;
+}
+
+}  // namespace nxrt::games::pkp::world::server

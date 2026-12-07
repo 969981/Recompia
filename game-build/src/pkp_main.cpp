@@ -10,6 +10,7 @@
 // Everything after that (nn::init::Start, nninitStartup, nnMain) is the lifted game running on the runtime.
 //
 //   pkp [--game DIR] [--exefs DIR] [--ini FILE] [--log FILE] [--max-seconds N] [--link host|none] [--no-nvn] [--headless|--window]
+//       [--world-server | --connect HOST[:PORT]]   (world server mode: [pkp] world_mode = server / client with world_connect)
 // Environment: PKP_EXEFS, PKP_GAME. Keys (section [boot]) are read through the runtime's config, see docs/S6.md.
 //
 // Installed layout (a release folder after pkp_setup has run): when exefs\main sits next to pkp.exe, or --game DIR / PKP_GAME names a
@@ -366,6 +367,7 @@ int main(int argc, char** argv) {
     int prepare_threads = 0;
     std::string prepare_programs;                         // --programs FILE: another program list (tests)
     std::vector<std::pair<std::string, std::string>> boot_opts;   // [boot] keys from the command line: nxrt::init() reloads the configuration, so they are applied after it
+    std::vector<std::pair<std::string, std::string>> game_opts;   // [pkp] keys from the command line (world server mode), applied with them
     for (int i = 1; i < argc; i++) {
         auto arg = [&](const char* n) { return !std::strcmp(argv[i], n) && i + 1 < argc; };
         if (arg("--game")) game = argv[++i];
@@ -374,6 +376,8 @@ int main(int argc, char** argv) {
         else if (arg("--log")) logp = argv[++i];
         else if (arg("--max-seconds")) boot_opts.emplace_back("max_seconds", argv[++i]);
         else if (arg("--link")) boot_opts.emplace_back("link", argv[++i]);
+        else if (arg("--connect")) { game_opts.emplace_back("world_mode", "client"); game_opts.emplace_back("world_connect", argv[++i]); }
+        else if (!std::strcmp(argv[i], "--world-server")) game_opts.emplace_back("world_mode", "server");
         else if (!std::strcmp(argv[i], "--version")) { std::printf("pkp %s\n", PKP_VERSION); return 0; }
         else if (!std::strcmp(argv[i], "--prepare-shaders")) { prepare = true; _putenv("NXRT_DIAG_WATCHDOG_SECONDS=0"); }
         else if (!std::strcmp(argv[i], "--if-needed")) prepare_if_needed = true;
@@ -427,6 +431,7 @@ int main(int argc, char** argv) {
     opt.cache_env = true;   // every _putenv above is done; nothing in the game process sets environment variables after this
     if (!nxrt::init(opt)) die("runtime start-up failed (address-space layout)");
     for (const auto& kv : boot_opts) nxrt::config_set("boot", kv.first.c_str(), kv.second.c_str());
+    for (const auto& kv : game_opts) nxrt::config_set("pkp", kv.first.c_str(), kv.second.c_str());   // an NXRT_PKP_* variable still wins
     if (installed && !nxrt::config_has("fs", "romfs")) nxrt::config_set("fs", "romfs", "romfs");   // pkp.ini missing or without [fs]
     // [fs] exefs (pkp.ini, or NXRT_FS_EXEFS) names the ExeFS when neither --exefs nor PKP_EXEFS does; installed: relative to the game folder.
     if (!exefs_given) exefs = nxrt::config_get_str("fs", "exefs", installed ? "exefs" : exefs.c_str());

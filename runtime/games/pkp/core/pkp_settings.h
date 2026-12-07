@@ -88,6 +88,12 @@ enum class Key : uint8_t {
     DynamicResolutionMode,
     DynamicResolutionHeadroom,
     DynamicResolutionState,
+    // the world server (world/pkp_world.cpp): how this launch plays, set by the launcher or the command line, no row in the game's Settings
+    WorldMode,
+    WorldPort,
+    WorldConnect,
+    WorldPassword,
+    WorldMaxPlayers,
     Count
 };
 
