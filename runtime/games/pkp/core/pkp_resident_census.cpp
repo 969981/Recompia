@@ -29,6 +29,9 @@ constexpr std::uint32_t kSlots = 64;
 constexpr std::uint32_t kMaxResidentRow = 1050;
 constexpr std::uint32_t kSampleFrames = 120;
 constexpr std::uint32_t kDetailEverySamples = 15;
+// #1203: near the draw cap a creature can be invisible with the actor count unchanged by it, so every count change
+// from here up logs the full row set (kind + flags name the actors a tester screenshot shows without a model).
+constexpr std::uint32_t kRowsEveryChangeFrom = 45;
 
 struct State {
     std::uint64_t base = 0;
@@ -201,7 +204,8 @@ void tick() {
     const bool details_needed = root_changed ||
         (count_changed && (crossed(g.occupied, occupied, 25) || crossed(g.occupied, occupied, 32) ||
                            crossed(g.occupied, occupied, 33) || crossed(g.occupied, occupied, 40) ||
-                           crossed(g.occupied, occupied, 50)));
+                           crossed(g.occupied, occupied, 50) ||
+                           occupied >= kRowsEveryChangeFrom));
     if (details_needed && occupied) {
         for (const Slot& s : details) {
             if (!s.valid) continue;
