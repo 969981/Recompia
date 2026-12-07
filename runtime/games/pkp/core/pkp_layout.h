@@ -273,6 +273,20 @@ constexpr uint32_t kLookItemFirst = 2400, kLookItemCount = 25;
 constexpr uint64_t kSaveGateHistory = 0x73b1aa;
 constexpr uint64_t kSaveGateMirror = 0x1718470;
 constexpr uint32_t kGateCount = 0x20;
+// ---- the player's move power-ups (m_PokemonSkill, CMNDAT; the journal's player watcher) ----
+// kSkillCount records of kSkillSize from save root + kSaveSkills. The first record's fields are the generated field table's
+// (pkp_coop_schema.inc, offsets back to back); the record stride is the save file's (field_paths.tsv: 4 x 0x3d4), likely in memory
+// too. Each field has a "ForNotMyWorld" twin, the value the game keeps while the player is in another player's world. Which one a
+// food item writes, and which one a Link Play visitor reads, is not read yet.
+constexpr uint64_t kSaveSkills = 0x250c58;
+constexpr uint64_t kSkillSize = 0x3d4;
+constexpr uint32_t kSkillCount = 4;
+constexpr uint32_t kSkillMoves = 0x3d;           // entries per array, likely one per move (0xf4 / 0x7a / 0x3d bytes = 61 x 4 / 2 / 1)
+constexpr uint64_t kSkillPP = 0x0, kSkillPPOther = 0x2;                  // u16 m_PowerPointValue (+ForNotMyWorld)
+constexpr uint64_t kSkillUses = 0x4, kSkillUsesOther = 0xf8;             // 0xf4 bytes m_EnhancedNum (u32 per move, likely)
+constexpr uint64_t kSkillUsesMax = 0x1ec, kSkillUsesMaxOther = 0x266;    // 0x7a bytes m_EnhancedNumMax_v2 (u16 per move, likely)
+constexpr uint64_t kSkillOn = 0x2e0, kSkillOnOther = 0x31d;              // u8[0x3d] m_IsEnhanced
+constexpr uint64_t kSkillSuper = 0x35a, kSkillSuperOther = 0x397;        // u8[0x3d] m_isSuperEnhanced
 // ---- Life Coins and challenges (town goals; modding-docs coop-v2/MONEY-RE.md) ----
 constexpr uint64_t kSaveMoney = 0x7416ac;        // save root: u32 Life Coins (CMNDAT; getter 0x645ee8, setter 0x645ebc caps it)
 constexpr uint32_t kMoneyMax = 999999;
@@ -373,7 +387,9 @@ constexpr uint64_t kFriendOwn = 0x120, kFriendHostCopy = 0x14c2d28, kFriendCloud
 constexpr uint32_t kFriendCount = 0x41a;
 constexpr uint64_t kFriendPoints = 0x2c;     // u16, the friendship points (0x31fb00 reads, 0x3bb660 writes)
 constexpr uint64_t kFriendMeter = 0x2e;      // u16, filled at a friendship level-up (0x3bc034), emptied by the reward list
-constexpr uint64_t kFriendGift = 0x175;      // u8 once-gate of a gift's friendship (0x46e308)
+constexpr uint64_t kFriendGift = 0x175;      // u8 once-gate of a gift's friendship (0x46e308; m_bDailyPresent)
+constexpr uint64_t kFriendEatGate = 0x176;   // u8 once-gate of the eat step's meter add (0x333be0 reads it, sets it after the add;
+                                             // m_bDailyAddThankPointByPresent): the eat's reaction 0x333fa0 runs either way
 constexpr uint64_t kFriendDaily = 0x177;     // u8 once-gate of the talk / play friendship (0x4aae54 slot 174 and five more callers)
 constexpr uint64_t kFriendAcquainted = 0x178;   // u8 "ours" with no parents (0x28538c reads; 0x296770 on Cloud Island, 0x3b83c4 set)
 constexpr uint64_t kFriendFlag17a = 0x17a;   // u8 set by script callback slot 175 (0x4ab268)
