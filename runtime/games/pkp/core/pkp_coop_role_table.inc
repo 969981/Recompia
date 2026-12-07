@@ -39,6 +39,13 @@ PKP_ROLE_ROW(0x81de30, IsVisitor, 0x36000320u, "effects", "this gimmick cell eff
 PKP_ROLE_ROW(0x81f270, IsVisitor, 0x36000120u, "effects", "this gimmick effect plays (fx 0x19), first lookup path")
 PKP_ROLE_ROW(0x81f290, IsVisitor, 0x37000100u, "effects", "the same, second lookup path")
 PKP_ROLE_ROW(0xab5ad8, IsVisitor, 0x36000200u, "crafting", "with ability 77 off, recipes 0x9a, 0x9c, 0x133 and 0x2a5 can be crafted, not 'cannot craft'")
+// #1215: the dex list builders 0xab8c60 (habitats) and 0xab93a0 (creatures) take a visitor-only path that classifies
+// entries by the characters gathered from the current world (0xaba5c0, 0xabac00); the host's path reads the dex itself.
+PKP_ROLE_ROW(0xab90ac, IsVisitor, 0x360002a0u, "dex", "the habitat list's entries keep the host's state, not the visitor-only 'a required creature is missing' state")
+// 0xab93a0: the visitor's three character lists (0xaba5c0 kinds 1..3) stay empty, as on the host.
+PKP_ROLE_ROW(0xab959c, IsVisitor, 0x36000240u, "dex", "the creature list is not narrowed to the characters gathered from the current world")
+// 0xab93a0: the per-creature state search at 0xab98c8 is skipped, as on the host.
+PKP_ROLE_ROW(0xab98a8, IsVisitor, 0x36000300u, "dex", "each creature's list state comes from the host's path, not the visitor-built lists (town residents no longer grey)")
 PKP_ROLE_ROW(0xfa9e00, IsVisitor, 0x360000e0u, "requests app", "the tabs of every opened area, not only the current one (type-3 stage, not Cloud Island)")
 PKP_ROLE_ROW(0xfaa3d0, IsVisitor, 0xf9000bf3u, "requests app", "the list includes the normal missions and the unique / general requests (first of three inlined copies)")
 PKP_ROLE_ROW(0xfaa3e4, IsVisitor, 0xf9000bf3u, "requests app", "the same, second copy")
