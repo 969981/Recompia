@@ -8,11 +8,16 @@
 // The player's colours apply only in a game without a look of its own (games.js `look`): in one with a fixed look, <html> data-theme
 // is that look whatever the player chose (so no token of a pack or of Sunrise leaks into it), and the choice waits for the next themed
 // game. Every write of data-theme goes through showTheme, so a late paint (syncThemes, a pick still running) cannot undo it.
+//
+// A fixed look's art is a SteamGridDB hero (games.js LOOKS), never a file of the launcher: griddb.rs downloads it once into its cache,
+// and paintLook puts it in a rule of that look's own, kept in localStorage (`lookArt`) so the next start shows it from the first frame.
+// A theme or look that names no accent takes one from its picture (themes-model.js pictureAccent).
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { api } from './api.js';
 import { setBrandTheme, themeTargets } from './branding.js';
+import { LOOKS } from './games.js';
 import { t } from './i18n.js';
-import { brandOf, nextTheme, packThemes, syncAction, themeCss } from './themes-model.js';
+import { brandOf, nextTheme, packThemes, pictureAccent, syncAction, themeCss } from './themes-model.js';
 import { errText, toast } from './ui.js';
 
 // Launcher colours: 'meadow' (a bright daytime scene made for the project, the default), 'sunrise' (amber to red; reads well with red-green colour blindness) or 'dusk' (the old violet).
@@ -55,12 +60,14 @@ function themeLabel(pack, theme) {
   return pack.community ? t('Community: {name}', { name }) : name;
 }
 
-/** The soft copy of a background: the picture drawn small, then up to SOFT_WIDTH with smoothing, as a data picture. Null when it cannot be read. */
-function makeSoft(url) {
+/** What the window takes from a background: `soft`, the picture drawn small then up to SOFT_WIDTH with smoothing, as a data picture,
+ *  and `accent`, the colour it gives (pictureAccent, from the small copy). Each null when the picture cannot be read. */
+function readPicture(url) {
   return new Promise((resolve) => {
+    const none = { soft: null, accent: null };
     const img = new Image();
-    img.crossOrigin = 'anonymous';   // the protocol answers with an open origin; without it the canvas could not be exported
-    img.onerror = () => resolve(null);
+    img.crossOrigin = 'anonymous';   // the protocols answer with an open origin; without it the canvas could not be exported
+    img.onerror = () => resolve(none);
     img.onload = () => {
       try {
         const ratio = img.naturalHeight / img.naturalWidth;
@@ -71,11 +78,63 @@ function makeSoft(url) {
           ctx.drawImage(from, 0, 0, c.width, c.height);
           return c;
         };
-        resolve(draw(canvas(SOFT_WIDTH), draw(canvas(SOFT_SMALL), img)).toDataURL('image/jpeg', 0.8));
-      } catch { resolve(null); }
+        const small = draw(canvas(SOFT_SMALL), img);
+        const accent = pictureAccent(small.getContext('2d').getImageData(0, 0, small.width, small.height).data);
+        resolve({ soft: draw(canvas(SOFT_WIDTH), small).toDataURL('image/jpeg', 0.8), accent });
+      } catch { resolve(none); }
     };
     img.src = url;
   });
+}
+
+/** A theme's colours with the picture's accent added when they name none. */
+const withAccent = (colors = {}, accent) => (accent && !colors.accent && !colors['color-accent'] ? { ...colors, accent } : colors);
+
+// ---- the fixed looks' art (games.js LOOKS) -----------------------------------------------------------------------------------------
+
+const LOOK_CACHE = 'lookArt';   // { [look]: { url, css } }: the rule painted last, per look
+const readLookCache = () => { try { return JSON.parse(localStorage.getItem(LOOK_CACHE)) || {}; } catch { return {}; } };
+
+function lookTag(look) {
+  const id = `look-art-${look}`;
+  let tag = document.getElementById(id);
+  if (!tag) {
+    tag = Object.assign(document.createElement('style'), { id });
+    document.head.append(tag);
+  }
+  return tag;
+}
+
+/** Where the window loads a cached SteamGridDB picture from (the `griddb-data` protocol). */
+function griddbUrl(file) {
+  try { return convertFileSrc(file, 'griddb-data'); } catch { return `griddb-data://localhost/${file}`; }
+}
+
+const lookRuns = new Map();   // look -> its paint still running: a game shown twice in a row fetches once
+
+/** Paints look `look`'s art: at once from the rule kept last time, then from the cache griddb.rs keeps (downloaded first when it is not
+ *  there). Offline with nothing kept, the look shows no picture, only its colours. */
+function paintLook(look) {
+  const def = LOOKS[look];
+  if (!def?.art) return Promise.resolve();
+  const kept = readLookCache()[look];
+  if (kept?.url === def.art.url && typeof kept.css === 'string') lookTag(look).textContent = kept.css;
+  if (lookRuns.has(look)) return lookRuns.get(look);
+  const run = (async () => {
+    try {
+      const sharp = griddbUrl(await api.griddbHero({ url: def.art.url }));
+      const { soft, accent } = await readPicture(sharp);
+      const css = themeCss({ colors: def.ownColours ? {} : withAccent({}, accent), art: { sharp, soft }, position: def.art.position }, look);
+      lookTag(look).textContent = css;
+      try { localStorage.setItem(LOOK_CACHE, JSON.stringify({ ...readLookCache(), [look]: { url: def.art.url, css } })); } catch { /* painted again next start */ }
+    } catch (e) {
+      console.warn('look art', look, e);   // the rule kept last time stays, or no picture
+    } finally {
+      lookRuns.delete(look);
+    }
+  })();
+  lookRuns.set(look, run);
+  return run;
 }
 
 function styleTag() {
@@ -97,6 +156,7 @@ function showTheme(id) {
 export function setGameLook(look) {
   fixedLook = look || null;
   showTheme(userKey ? 'user' : readBuiltin());
+  if (fixedLook) paintLook(fixedLook);
 }
 
 function install(css, brand) {
@@ -123,8 +183,8 @@ async function paint(key) {
   userName = themeLabel(pack, theme);
   const url = (file) => themeUrl(file, pack.version);
   const sharp = theme.background ? url(theme.background) : null;
-  const soft = sharp ? await makeSoft(sharp) : null;
-  const css = themeCss({ colors: theme.colors, art: { sharp, soft }, position: theme.background_position });
+  const { soft, accent } = sharp ? await readPicture(sharp) : { soft: null, accent: null };
+  const css = themeCss({ colors: withAccent(theme.colors, accent), art: { sharp, soft }, position: theme.background_position });
   const brand = brandOf(theme, url, themeTargets());
   install(css, brand);
   writeCache({ key, name: userName, version: pack.version, css, brand });

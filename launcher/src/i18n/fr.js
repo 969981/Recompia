@@ -1220,7 +1220,7 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Intégrés à Recompia : rien à installer. Ils appartiennent au profil avec lequel vous jouez, en Solo comme en Coop.',
   'Also under Mods > Native mods': 'Aussi dans Mods > Mods natifs',
   'Launcher': 'Launcher',
-  'Hero art: SteamGridDB community': 'Image principale : communauté SteamGridDB',
+  'Hero art: {artist} on SteamGridDB': 'Image principale : {artist} sur SteamGridDB',
   'Community: {name}': 'Communauté : {name}',
   '{game}: {text}': '{game} : {text}',
   "Crest runs on Windows and Linux.": "Crest fonctionne sous Windows et Linux.",

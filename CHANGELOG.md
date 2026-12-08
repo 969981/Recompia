@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Launcher: Zonith's and Crest's backgrounds come from SteamGridDB, downloaded once and kept, credited by artist in Settings > About. Crest is now Graywolf The 45th's banner, and its buttons take their colour from it instead of Recompia's
 - Mouse mode: the Mouse mode key no longer switches to Rock Smash before you have learned it; until then the key does nothing, as on the Switch 2
 - Launcher: Crest's Home shows Crest's full wordmark as its logo; the square winged C stays its icon
 - Audio (Linux and Steam Deck): no more steady warble in the sound on PipeWire, which played the game's audio in 21 ms bursts

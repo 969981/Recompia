@@ -1217,7 +1217,7 @@ export default {
   'Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.': 'Sudah ada di dalam Recompia, jadi tidak ada yang perlu dipasang. Mod ini milik profil yang kamu pakai untuk bermain, di Solo dan Co-op.',
   'Also under Mods > Native mods': 'Juga ada di Mods > Mod bawaan',
   'Launcher': 'Peluncur',
-  'Hero art: SteamGridDB community': 'Gambar utama: komunitas SteamGridDB',
+  'Hero art: {artist} on SteamGridDB': 'Gambar utama: {artist} di SteamGridDB',
   'Community: {name}': 'Komunitas: {name}',
   '{game}: {text}': '{game}: {text}',
   "Crest runs on Windows and Linux.": "Crest berjalan di Windows dan Linux.",
