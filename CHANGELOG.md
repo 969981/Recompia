@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.24.1 (build B: Basilisk Hotfix a1)
+
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Co-op: every player of a session needs this version.
 
 ### Fixed
 - Launcher: Zonith and Crest can show another SteamGridDB background, picked from previews in Settings > Background; your own free SteamGridDB API key adds more
