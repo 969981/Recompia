@@ -255,7 +255,7 @@ void Server::frame(double now_s, uint64_t ticks) {
         rate_ticks_ = ticks;
         status_log_s_ = now_s;
         ensure_local_hello();
-        backups::start({cfg_.autosave_minutes, cfg_.backup_every, cfg_.backups_kept}, now_s);
+        backups_.start({cfg_.autosave_minutes, cfg_.backup_every, cfg_.backups_kept}, now_s);
     }
     ticks_ = ticks;
     if (now_s - rate_s_ >= 1.0) {
@@ -278,13 +278,13 @@ void Server::frame(double now_s, uint64_t ticks) {
         free_slot(s, "did not come back");
     }
     on_snapshot();
-    if (!stop_saving_ && backups::autosave_due(now_s, have_local_ && ticks_ > 60, snapshot::busy())) {
+    if (!stop_saving_ && backups_.autosave_due(now_s, have_local_ && ticks_ > 60, snapshot::busy())) {
         records::flush(now_s, true, "timed autosave");
         player_data::flush(now_s, true, "timed autosave");
         snapshot::ask("timed autosave");
     }
     stream();
-    records::flush(now_s, false, "positions moved");
+    if (!backups_.busy()) records::flush(now_s, false, "positions moved");
     if (unhandled_ != unhandled_logged_ && now_s - unhandled_log_s_ >= 1.0) {
         NXLOG_I(kTag, "server: %llu messages of kinds this build does not handle yet dropped (last: %s)",
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
@@ -316,7 +316,7 @@ void Server::on_snapshot() {
         }
         if (console_save_) notes_.push_back("save failed: " + r.why);
         console_save_ = false;
-        backups::on_save_finished(false, r.why, 0, r.save_s);
+        backups_.on_save_finished(false, r.why, 0, r.save_s);
         return;
     }
     for (Slot& s : slots_) {
@@ -338,7 +338,7 @@ void Server::on_snapshot() {
     if (console_save_)
         notes_.push_back(fmt("saved: %zu files, %zu bytes (%zu packed), %.2f s", r.files.size(), r.sizes.raw, r.body->size(), r.save_s));
     console_save_ = false;
-    backups::on_save_finished(true, "", r.sizes.raw, r.save_s);
+    backups_.on_save_finished(true, "", r.sizes.raw, r.save_s);
 }
 
 bool Server::send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body) {
@@ -670,7 +670,7 @@ std::string Server::save() {
 }
 
 std::string Server::backup() {
-    backups::request_manual_backup();
+    backups_.request_manual_backup();
     records::flush(now_s_, true, "console backup");
     player_data::flush(now_s_, true, "console backup");
     snapshot::ask("console backup");
@@ -697,7 +697,7 @@ bool Server::stop_ready() const {
 std::vector<std::string> Server::take_notes() {
     std::vector<std::string> v;
     v.swap(notes_);
-    std::vector<std::string> b = backups::take_notes();
+    std::vector<std::string> b = backups_.take_notes();
     v.insert(v.end(), std::make_move_iterator(b.begin()), std::make_move_iterator(b.end()));
     return v;
 }
@@ -709,7 +709,7 @@ void Server::stop(uint16_t code, const std::string& text) {
     for (const wl::Event& e : link_->poll())
         if (e.kind == wl::Event::Disconnected) on_disconnected(e);
     records::flush(now_s_, true, "server stop");
-    backups::stop();
+    backups_.stop();
     link_.reset();
 }
 

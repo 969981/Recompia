@@ -2,14 +2,14 @@
 //! Co-op v3 (World Server): spawning and stopping a local world server, piping stdin commands, tailing server.log,
 //! copying a single-player save into a new world folder, and launching a client against a world server.
 //!
-//! Everything goes through the game's environment for that one process (nothing is written to pkp.ini, so single-player
-//! and co-op v2 stay untouched):
+//! Server configuration is owned by `<world>/server.toml` (written atomically on start with `port`, `password`,
+//! `max_players`, preserving any operator keys like `world_name`, `autosave_minutes`, `backup_every`, `backups_kept`,
+//! `log_level`). Because `NXRT_PKP_WORLD_PORT` / `PASSWORD` / `MAX_PLAYERS` are NOT set in the server's environment
+//! (and explicitly cleared), a server started by hand from the same world folder behaves identically to one started
+//! from the launcher.
 //!
 //! Server process (`pkp.exe --log <world>/world-server/server.log`, stdin piped):
 //!   NXRT_PKP_WORLD_MODE=server
-//!   NXRT_PKP_WORLD_PORT=<port>             default 47620
-//!   NXRT_PKP_WORLD_PASSWORD=<text>         optional (empty = no password)
-//!   NXRT_PKP_WORLD_MAX_PLAYERS=<1..4>      default 4
 //!   NXRT_FS_SAVE_DIR=<world folder>        single-player save layout owned by the server
 //!   NXRT_BOOT_GFX=null                     no window, no GPU
 //!   NXRT_AUDIO_SINK=null                   no audio device
@@ -23,26 +23,27 @@
 //!   NXRT_PKP_WORLD_MODE=client
 //!   NXRT_PKP_WORLD_CONNECT=<host:port>
 //!   NXRT_PKP_WORLD_PASSWORD=<text>         optional
-//!   NXRT_FS_SAVE_DIR=<client save folder>  under the launcher's data folder; holds S00 system data only
+//!   NXRT_FS_SAVE_DIR=<client save folder>  under the launcher's data folder; holds S00 system data only (~17 KB)
 //!   NXRT_MEMORY_LAZY_COMMIT=on             required while running server + client on one PC
 //!   NXRT_ALLOW_MULTIPLE=1
 //!   NXRT_DIAG_WATCHDOG_SECONDS=86400
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::{host, paths, saveimport};
+use crate::{fsutil, host, paths, saveimport};
 
 pub const READY_MARKER: &str = "bodies: stage up";
-// Must exceed the server's kStopSaveSeconds (60 s) so we never kill it mid-save on stop.
+// Must exceed the server's kStopSaveSeconds (60 s, pkp_world_server.h) so we never kill it mid-save on stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(65);
 const DEFAULT_TAIL_LINES: usize = 80;
+const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct WorldFolder {
@@ -82,6 +83,7 @@ struct RunningServer {
     port: u16,
     world_dir: PathBuf,
     log_path: PathBuf,
+    ready: bool,
 }
 
 impl Drop for RunningServer {
@@ -202,6 +204,54 @@ fn copy_dir_filtered(src: &Path, dst: &Path, top_level: bool) -> std::io::Result
     Ok(())
 }
 
+/// Copies only the system data a client needs (`account/<key>.meta`, `account/<key>/S00/**`, `device.meta`, `cache/**`),
+/// skipping `G00/` world files so we don't duplicate tens of MB of the player's single-player world.
+pub fn copy_client_system_data(src: &Path, dst: &Path) -> Result<(), String> {
+    if !src.is_dir() {
+        return Err(format!("Source save folder does not exist: {}", src.display()));
+    }
+    fs::create_dir_all(dst).map_err(|e| format!("Cannot create client save folder {}: {e}", dst.display()))?;
+
+    for name in ["device.meta", "coop-uid.txt"] {
+        let f = src.join(name);
+        if f.is_file() {
+            let _ = fs::copy(&f, dst.join(name));
+        }
+    }
+    let cache = src.join("cache");
+    if cache.is_dir() {
+        let _ = copy_dir_filtered(&cache, &dst.join("cache"), false);
+    }
+
+    let acc_src = src.join("account");
+    if acc_src.is_dir() {
+        let acc_dst = dst.join("account");
+        fs::create_dir_all(&acc_dst).map_err(|e| format!("Cannot create {}: {e}", acc_dst.display()))?;
+        let rd = fs::read_dir(&acc_src).map_err(|e| format!("Cannot read {}: {e}", acc_src.display()))?;
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.contains(".work.") || name.ends_with(".tmp") {
+                continue;
+            }
+            let from = entry.path();
+            if from.is_file() && name.ends_with(".meta") {
+                fs::copy(&from, acc_dst.join(&name))
+                    .map_err(|e| format!("Failed copying {}: {e}", from.display()))?;
+            } else if from.is_dir() {
+                let s00 = from.join("S00");
+                if s00.is_dir() {
+                    copy_dir_filtered(&s00, &acc_dst.join(&name).join("S00"), false)
+                        .map_err(|e| format!("Failed copying S00 system data: {e}"))?;
+                }
+            }
+        }
+    } else if src.join("S00").is_dir() {
+        copy_dir_filtered(&src.join("S00"), &dst.join("S00"), false)
+            .map_err(|e| format!("Failed copying S00 system data: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Creates a new world folder under `worlds_root(game_dir)` by copying `source_dir` (or the player's current
 /// single-player save when `source_dir` is None/empty). The original save is never touched.
 pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&str>) -> Result<WorldFolder, String> {
@@ -237,7 +287,96 @@ pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&s
     })
 }
 
-pub fn build_server_env(world_dir: &Path, port: u16, password: &str, max_players: u8) -> Vec<(&'static str, String)> {
+fn toml_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Writes or updates `<world_dir>/server.toml` atomically with `port`, `password` and `max_players`, preserving any
+/// other keys (world_name, autosave_minutes, backup_every, backups_kept, log_level) and comments.
+pub fn write_server_toml(world_dir: &Path, port: u16, password: &str, max_players: u8) -> Result<(), String> {
+    let path = world_dir.join("server.toml");
+    let max_p = max_players.clamp(1, 4);
+    let world_name = world_dir
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "My World".to_string());
+
+    let content = if let Ok(existing) = fs::read_to_string(&path) {
+        let mut seen_port = false;
+        let mut seen_pass = false;
+        let mut seen_max = false;
+        let mut lines: Vec<String> = existing
+            .lines()
+            .map(|line| {
+                let trimmed = line.trim();
+                if let Some((k, _)) = trimmed.split_once('=') {
+                    match k.trim().to_ascii_lowercase().as_str() {
+                        "port" => {
+                            seen_port = true;
+                            return format!("port = {port}");
+                        }
+                        "password" => {
+                            seen_pass = true;
+                            return format!("password = {}", toml_quote(password));
+                        }
+                        "max_players" => {
+                            seen_max = true;
+                            return format!("max_players = {max_p}");
+                        }
+                        _ => {}
+                    }
+                }
+                line.to_string()
+            })
+            .collect();
+        if !seen_port {
+            lines.push(format!("port = {port}"));
+        }
+        if !seen_max {
+            lines.push(format!("max_players = {max_p}"));
+        }
+        if !seen_pass {
+            lines.push(format!("password = {}", toml_quote(password)));
+        }
+        format!("{}\n", lines.join("\n"))
+    } else {
+        format!(
+            "# Recompia world server configuration\n\
+             # Command-line flags (--port, --password, --max-players) and NXRT_* environment variables win over this file.\n\n\
+             world_name = {}\n\
+             port = {port}\n\
+             max_players = {max_p}\n\
+             password = {}\n\
+             autosave_minutes = 10\n\
+             backup_every = 6\n\
+             backups_kept = 10\n\
+             log_level = \"info\"\n",
+            toml_quote(&world_name),
+            toml_quote(password),
+        )
+    };
+
+    fsutil::write_atomic(&path, content.as_bytes()).map_err(|e| match e {
+        fsutil::AtomicFail::Write { tmp, error } => format!("Cannot write {}: {error}", tmp.display()),
+        fsutil::AtomicFail::Replace { error } => format!("Cannot update {}: {error}", path.display()),
+    })
+}
+
+pub fn build_server_env(world_dir: &Path) -> Vec<(&'static str, String)> {
     vec![
         ("NXRT_ALLOW_MULTIPLE", "1".into()),
         ("NXRT_BOOT_GFX", "null".into()),
@@ -248,9 +387,6 @@ pub fn build_server_env(world_dir: &Path, port: u16, password: &str, max_players
         ("NXRT_BOOT_MAX_SECONDS", "14400".into()),
         ("NXRT_FS_SAVE_DIR", world_dir.display().to_string()),
         ("NXRT_PKP_WORLD_MODE", "server".into()),
-        ("NXRT_PKP_WORLD_PORT", port.to_string()),
-        ("NXRT_PKP_WORLD_PASSWORD", password.to_string()),
-        ("NXRT_PKP_WORLD_MAX_PLAYERS", max_players.clamp(1, 4).to_string()),
     ]
 }
 
@@ -280,29 +416,29 @@ pub fn log_has_ready_line(lines: &[String]) -> bool {
     lines.iter().any(|l| l.contains(READY_MARKER))
 }
 
+/// Reads at most the last 64 KB of `path` (seeking from EOF) and returns up to `max_lines` lines.
 fn read_tail(path: &Path, max_lines: usize) -> Vec<String> {
-    let Ok(file) = fs::File::open(path) else {
+    let Ok(mut file) = fs::File::open(path) else {
         return Vec::new();
     };
-    let reader = BufReader::new(file);
-    let mut ring: std::collections::VecDeque<String> = std::collections::VecDeque::with_capacity(max_lines + 1);
-    for line in reader.lines().map_while(Result::ok) {
-        if ring.len() == max_lines {
-            ring.pop_front();
-        }
-        ring.push_back(line);
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(LOG_TAIL_MAX_BYTES);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
     }
-    ring.into_iter().collect()
-}
-
-fn check_ready(path: &Path) -> bool {
-    let Ok(file) = fs::File::open(path) else {
-        return false;
-    };
-    BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .any(|l| l.contains(READY_MARKER))
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<String> = text.lines().map(|l| l.trim_end_matches('\r').to_string()).collect();
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0); // drop partial line cut by the 64 KB seek
+    }
+    if lines.len() > max_lines {
+        lines.drain(0..(lines.len() - max_lines));
+    }
+    lines
 }
 
 fn refresh_locked(inner: &mut Inner) {
@@ -314,14 +450,16 @@ fn refresh_locked(inner: &mut Inner) {
     }
 }
 
-fn build_status(inner: &Inner, tail_lines: usize) -> ServerStatus {
+fn build_status(inner: &mut Inner, tail_lines: usize) -> ServerStatus {
     let n = if tail_lines == 0 { DEFAULT_TAIL_LINES } else { tail_lines.min(500) };
-    if let Some(srv) = inner.running.as_ref() {
+    if let Some(srv) = inner.running.as_mut() {
         let tail = read_tail(&srv.log_path, n);
-        let ready = log_has_ready_line(&tail) || check_ready(&srv.log_path);
+        if !srv.ready && log_has_ready_line(&tail) {
+            srv.ready = true;
+        }
         ServerStatus {
             running: true,
-            ready,
+            ready: srv.ready,
             port: srv.port,
             world_dir: srv.world_dir.display().to_string(),
             log_path: srv.log_path.display().to_string(),
@@ -346,10 +484,16 @@ fn build_status(inner: &Inner, tail_lines: usize) -> ServerStatus {
     }
 }
 
+pub fn is_running(state: &WorldServerState) -> bool {
+    let mut inner = state.0.lock().unwrap();
+    refresh_locked(&mut inner);
+    inner.running.is_some()
+}
+
 pub fn status(state: &WorldServerState, tail_lines: Option<usize>) -> ServerStatus {
     let mut inner = state.0.lock().unwrap();
     refresh_locked(&mut inner);
-    build_status(&inner, tail_lines.unwrap_or(DEFAULT_TAIL_LINES))
+    build_status(&mut inner, tail_lines.unwrap_or(DEFAULT_TAIL_LINES))
 }
 
 pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptions) -> Result<ServerStatus, String> {
@@ -378,6 +522,9 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         return Err("A world server is already running.".into());
     }
 
+    // server.toml owns port, password and max_players so hand-run and launcher-run servers stay in sync.
+    write_server_toml(&world_dir, opts.port, &opts.password, opts.max_players)?;
+
     let srv_dir = world_dir.join("world-server");
     fs::create_dir_all(&srv_dir).map_err(|e| format!("Cannot create {}: {e}", srv_dir.display()))?;
     let log_path = srv_dir.join("server.log");
@@ -389,8 +536,11 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         .arg(&log_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for (k, v) in build_server_env(&world_dir, opts.port, &opts.password, opts.max_players) {
+        .stderr(Stdio::null())
+        .env_remove("NXRT_PKP_WORLD_PORT")
+        .env_remove("NXRT_PKP_WORLD_PASSWORD")
+        .env_remove("NXRT_PKP_WORLD_MAX_PLAYERS");
+    for (k, v) in build_server_env(&world_dir) {
         cmd.env(k, v);
     }
 
@@ -407,8 +557,9 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         port: opts.port,
         world_dir,
         log_path,
+        ready: false,
     });
-    Ok(build_status(&inner, DEFAULT_TAIL_LINES))
+    Ok(build_status(&mut inner, DEFAULT_TAIL_LINES))
 }
 
 pub fn send_command(state: &WorldServerState, command: &str) -> Result<(), String> {
@@ -431,7 +582,7 @@ pub fn stop_server(state: &WorldServerState) -> Result<ServerStatus, String> {
         refresh_locked(&mut inner);
         match inner.running.take() {
             Some(s) => s,
-            None => return Ok(build_status(&inner, DEFAULT_TAIL_LINES)),
+            None => return Ok(build_status(&mut inner, DEFAULT_TAIL_LINES)),
         }
     };
 
@@ -464,7 +615,7 @@ pub fn stop_server(state: &WorldServerState) -> Result<ServerStatus, String> {
 
     let mut inner = state.0.lock().unwrap();
     inner.last_exit_code = exit_code;
-    Ok(build_status(&inner, DEFAULT_TAIL_LINES))
+    Ok(build_status(&mut inner, DEFAULT_TAIL_LINES))
 }
 
 pub fn join_server(game_dir: &Path, address: &str, port: u16, password: &str) -> Result<(), String> {
@@ -484,7 +635,7 @@ pub fn join_server(game_dir: &Path, address: &str, port: u16, password: &str) ->
     if !looks_like_save(&save) {
         let (sp_save, _) = saveimport::locate(game_dir);
         if looks_like_save(&sp_save) {
-            copy_save_into_world(&sp_save, &save)?;
+            copy_client_system_data(&sp_save, &save)?;
         } else {
             fs::create_dir_all(&save).map_err(|e| format!("Cannot create client save folder {}: {e}", save.display()))?;
         }
@@ -507,15 +658,16 @@ mod tests {
 
     #[test]
     fn server_env_contract() {
-        let env = build_server_env(Path::new("C:/worlds/demo"), 47630, "secret", 4);
+        let env = build_server_env(Path::new("C:/worlds/demo"));
         let get = |k: &str| env.iter().find(|(key, _)| *key == k).map(|(_, v)| v.as_str());
         assert_eq!(get("NXRT_PKP_WORLD_MODE"), Some("server"));
-        assert_eq!(get("NXRT_PKP_WORLD_PORT"), Some("47630"));
-        assert_eq!(get("NXRT_PKP_WORLD_PASSWORD"), Some("secret"));
-        assert_eq!(get("NXRT_PKP_WORLD_MAX_PLAYERS"), Some("4"));
         assert_eq!(get("NXRT_BOOT_GFX"), Some("null"));
         assert_eq!(get("NXRT_AUDIO_SINK"), Some("null"));
         assert_eq!(get("NXRT_ALLOW_MULTIPLE"), Some("1"));
+        // Port/password/max_players live in server.toml, not env.
+        assert_eq!(get("NXRT_PKP_WORLD_PORT"), None);
+        assert_eq!(get("NXRT_PKP_WORLD_PASSWORD"), None);
+        assert_eq!(get("NXRT_PKP_WORLD_MAX_PLAYERS"), None);
     }
 
     #[test]
@@ -538,6 +690,29 @@ mod tests {
     }
 
     #[test]
+    fn write_server_toml_preserves_other_keys() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_toml_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        write_server_toml(&base, 47630, "abc", 3).unwrap();
+        let first = fs::read_to_string(base.join("server.toml")).unwrap();
+        assert!(first.contains("port = 47630"));
+        assert!(first.contains("max_players = 3"));
+        assert!(first.contains("password = \"abc\""));
+        assert!(first.contains("backup_every = 6"));
+
+        let custom = first.replace("autosave_minutes = 10", "autosave_minutes = 5");
+        fs::write(base.join("server.toml"), custom).unwrap();
+        write_server_toml(&base, 47640, "", 2).unwrap();
+        let second = fs::read_to_string(base.join("server.toml")).unwrap();
+        assert!(second.contains("port = 47640"));
+        assert!(second.contains("max_players = 2"));
+        assert!(second.contains("password = \"\""));
+        assert!(second.contains("autosave_minutes = 5"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn copy_save_skips_work_and_world_server() {
         let base = std::env::temp_dir().join(format!("pkp_ws_test_{}", std::process::id()));
         let src = base.join("src");
@@ -555,6 +730,25 @@ mod tests {
         assert!(!dst.join("world-server/old.txt").exists());
         // Original untouched
         assert!(src.join("account/temp.work.1").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn copy_client_system_data_skips_g00() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_cli_{}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(src.join("account/acc1/S00")).unwrap();
+        fs::create_dir_all(src.join("account/acc1/G00")).unwrap();
+        fs::write(src.join("account/acc1.meta"), b"meta").unwrap();
+        fs::write(src.join("account/acc1/S00/SYDAT.BIN"), b"sys").unwrap();
+        fs::write(src.join("account/acc1/G00/CMNDAT.BIN"), b"world").unwrap();
+
+        copy_client_system_data(&src, &dst).unwrap();
+        assert!(dst.join("account/acc1.meta").is_file());
+        assert!(dst.join("account/acc1/S00/SYDAT.BIN").is_file());
+        assert!(!dst.join("account/acc1/G00").exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

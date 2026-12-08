@@ -13,6 +13,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/services_api.h"
+#include "world/server/pkp_world_backups.h"
 #include "world/server/pkp_world_regions.h"
 #include "world/shared/pkp_world_players.h"
 
@@ -205,7 +206,7 @@ void game_frame(::Ctx* c, uint64_t tick) {
         // 8 s after stage up, on 10 s later). Wait for it, at most kFlagsWaitSeconds, then ask anyway (the retries cover the rest).
         const bool enabled = (guest::rd<uint32_t>(gm + L::kStateAutosaveFlags) & 1) != 0;
         if (!g_waited_logged) g_wait_s = t;
-        if (!players::world_up(g_base) || step != 0 || (!enabled && t - g_wait_s < kFlagsWaitSeconds)) {
+        if (!players::world_up(g_base) || step != 0 || Backups::any_copying() || (!enabled && t - g_wait_s < kFlagsWaitSeconds)) {
             if (!g_waited_logged) {
                 g_waited_logged = true;
                 NXLOG_I(kTag, "snapshot: waiting for the world (%s), an idle autosave (step %u) and the autosave switched on (%s) before saving",

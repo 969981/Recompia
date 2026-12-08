@@ -152,6 +152,8 @@ const mockPacks = [
 let mockGame = params.get('game') || 'recompia';   // &game=<recompia|coop|zonith|crest> opens that game
 let mockOnline = { online_asked: false, online_name: '', online_salt: 'mock-salt' };   // the switch itself is pkp.online_presence
 let mockRepair = null;
+let mockWorldFolders = [{ name: 'Demo World', path: 'D:/WorldServers/Demo World', has_save: true }];
+let mockWorldServer = { running: false, ready: false, port: 47620, worldDir: '', logPath: '', exitCode: null, logTail: [] };
 // the online account (cloud_signin.rs): &account=off|signed_out|signed_in|expired (default signed_out). A sign-in approves itself after a
 // few seconds (5 browser, 12 phone; &hold=1: never, to look at the waiting steps). The QR code is a made-up pattern in the shape and size
 // signin.rs draws (4 px a module), so safeQr takes it; it does not scan. Signed out or expired, the launcher starts on the sign-in screen
@@ -729,6 +731,32 @@ function handle(cmd, args) {
       return null;
     case 'zonith_open_dir': return null;
     case 'pad_poll': return { connected: false, buttons: Array(17).fill(false), axes: [0, 0, 0, 0] };
+    case 'world_server_status': return mockWorldServer;
+    case 'world_server_worlds': return mockWorldFolders;
+    case 'world_server_create_from_save': {
+      const name = (args?.name || 'My World').trim();
+      const folder = { name, path: `D:/WorldServers/${name}`, has_save: true };
+      mockWorldFolders.push(folder);
+      return folder;
+    }
+    case 'world_server_start': {
+      const o = args?.opts || {};
+      if ((o.mode || 'relay') !== 'direct') throw 'Relay is coming soon. Use Direct connect under Advanced for now.';
+      mockWorldServer = {
+        running: true, ready: true, port: o.port || 47620, worldDir: o.worldDir || '', logPath: `${o.worldDir || ''}/world-server/server.log`,
+        exitCode: null, logTail: ['[0.10 I] world: server starting', '[1.20 I] world: bodies: stage up'],
+      };
+      return mockWorldServer;
+    }
+    case 'world_server_stop': {
+      mockWorldServer = { ...mockWorldServer, running: false, ready: false, exitCode: 0, logTail: [...mockWorldServer.logTail, '[9.00 I] world: server stopped'] };
+      return mockWorldServer;
+    }
+    case 'world_server_send': {
+      mockWorldServer.logTail.push(`> ${args?.command || ''}`);
+      return null;
+    }
+    case 'world_server_join': return null;
     default: {
       const crest = crestMock(cmd, args);   // Crest's commands (mock-crest.js, &c=<state>)
       if (crest !== undefined) return crest;

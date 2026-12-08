@@ -17,6 +17,7 @@
 
 #include "nxrt/world_link.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_backups.h"
 #include "world/shared/pkp_world_bag.h"
 
 namespace nxrt::games::pkp::world::server {
@@ -45,7 +46,8 @@ public:
     // Goodbye to every player (code, text) and the port closes.
     void stop(uint16_t code, const std::string& text);
     // P4: a console stop saves the world first (the changed cells live in the game's save): begin_stop asks the save, stop_ready is
-    // true once it is written or failed, or kStopSaveSeconds passed (logged).
+    // true once it is written or failed, or kStopSaveSeconds passed (logged). The launcher's STOP_TIMEOUT (world_server.rs) depends on
+    // this value and must stay slightly above it so a stop never kills the server mid-save.
     static constexpr double kStopSaveSeconds = 60.0;
     void begin_stop();
     bool stop_ready() const;
@@ -121,6 +123,7 @@ private:
     bool console_save_ = false;     // a console save is pending (its result becomes a note)
     bool stop_saving_ = false, stop_saved_ = false;   // begin_stop's save asked / done
     double stop_asked_s_ = 0;
+    Backups backups_;
     std::vector<std::string> notes_;
     uint64_t main_base_ = 0;
     bool have_local_ = false;

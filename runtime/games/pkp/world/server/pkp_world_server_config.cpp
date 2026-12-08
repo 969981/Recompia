@@ -90,6 +90,7 @@ std::string format_default(const Values& v) {
        << "max_players = " << v.max_players << "\n"
        << "password = " << toml_escape(v.password) << "\n"
        << "autosave_minutes = " << v.autosave_minutes << "\n"
+       << "backup_every = " << v.backup_every << "\n"
        << "backups_kept = " << v.backups_kept << "\n"
        << "log_level = " << toml_escape(v.log_level) << "\n";
     return os.str();
@@ -137,7 +138,7 @@ Values load() {
         return v;
     }
 
-    bool has_port = false, has_max = false, has_pass = false, has_auto = false, has_keep = false, has_log = false;
+    bool has_port = false, has_max = false, has_pass = false, has_auto = false, has_every = false, has_keep = false, has_log = false;
     std::string line;
     int lineno = 0;
     while (std::getline(in, line)) {
@@ -168,6 +169,9 @@ Values load() {
         } else if (k == "autosave_minutes" && parse_toml_int(raw, &iv)) {
             v.autosave_minutes = iv;
             has_auto = true;
+        } else if (k == "backup_every" && parse_toml_int(raw, &iv)) {
+            v.backup_every = iv;
+            has_every = true;
         } else if (k == "backups_kept" && parse_toml_int(raw, &iv)) {
             v.backups_kept = iv;
             has_keep = true;
@@ -183,6 +187,7 @@ Values load() {
     if (has_max) apply_int("world_max_players", v.max_players, "max_players");
     if (has_pass) apply_str("world_password", v.password, "password", true);
     if (has_auto) apply_int("world_autosave_minutes", v.autosave_minutes, "autosave_minutes");
+    if (has_every) apply_int("world_backup_every", v.backup_every, "backup_every");
     if (has_keep) apply_int("world_backups_kept", v.backups_kept, "backups_kept");
     if (has_log && !v.log_level.empty()) {
         if (locked_by_env_or_cli("log", "level")) {
@@ -194,9 +199,9 @@ Values load() {
         }
     }
 
-    NXLOG_I(kTag, "server_config: loaded %s (world '%s', port %d, max_players %d, password %s, autosave %d min, keep %d, log_level '%s')",
+    NXLOG_I(kTag, "server_config: loaded %s (world '%s', port %d, max_players %d, password %s, autosave %d min, backup every %d, keep %d, log_level '%s')",
             path_u8.c_str(), v.world_name.c_str(), v.port, v.max_players, v.password.empty() ? "none" : "set",
-            v.autosave_minutes, v.backups_kept, v.log_level.c_str());
+            v.autosave_minutes, v.backup_every, v.backups_kept, v.log_level.c_str());
     return v;
 }
 

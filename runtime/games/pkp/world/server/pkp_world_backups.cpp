@@ -3,42 +3,23 @@
 #include "world/server/pkp_world_backups.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <mutex>
 #include <thread>
 
 #include "core/pkp_save_files.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 
-namespace nxrt::games::pkp::world::server::backups {
+namespace nxrt::games::pkp::world::server {
 namespace {
 
 using proto::kTag;
 namespace fs = std::filesystem;
 
-Config g_cfg{};
-double g_last_autosave_s = 0;
-int g_autosave_count = 0;
-bool g_autosave_pending = false;
-bool g_manual_pending = false;
-bool g_started = false;
-
-std::mutex g_notes_mu;
-std::vector<std::string> g_notes;
-
-std::mutex g_worker_mu;
-std::thread g_worker;
-std::atomic<bool> g_worker_running{false};
-
-void push_note(std::string line) {
-    std::lock_guard<std::mutex> lk(g_notes_mu);
-    g_notes.push_back(std::move(line));
-}
+std::atomic<int> g_active_copies{0};
 
 std::string timestamp_name() {
     const std::time_t now = std::time(nullptr);
@@ -146,99 +127,114 @@ size_t prune_old(const fs::path& backups_root, int keep) {
     return pruned;
 }
 
-void run_backup(fs::path world_dir, int keep, std::string reason) {
-    const auto t0 = std::chrono::steady_clock::now();
-    const fs::path backups_root = world_dir / "world-server" / "backups";
-    std::error_code ec;
-    fs::create_directories(backups_root, ec);
-
-    std::string base = timestamp_name();
-    std::string name = base;
-    for (int suffix = 2; fs::exists(backups_root / save_files::from_u8(name), ec); ++suffix)
-        name = base + "-" + std::to_string(suffix);
-
-    const fs::path dst = backups_root / save_files::from_u8(name);
-    CopyStats stats;
-    std::string err;
-    const bool ok = copy_tree(world_dir, dst, backups_root, &stats, &err);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-
-    if (!ok) {
-        NXLOG_W(kTag, "backups: backup (%s) to %s failed: %s (%.1f ms)", reason.c_str(), save_files::u8(dst).c_str(), err.c_str(), ms);
-        push_note("backup failed: " + err);
-    } else {
-        const size_t pruned = prune_old(backups_root, keep);
-        NXLOG_I(kTag, "backups: backup (%s) written to %s (%zu files, %llu bytes, %.1f ms; pruned %zu old, keeping %d)",
-                reason.c_str(), save_files::u8(dst).c_str(), stats.files, static_cast<unsigned long long>(stats.bytes), ms, pruned, keep);
-        char note[256];
-        std::snprintf(note, sizeof note, "backup: %s (%zu files, %llu bytes, %.1f ms)",
-                      name.c_str(), stats.files, static_cast<unsigned long long>(stats.bytes), ms);
-        push_note(note);
-    }
-    g_worker_running.store(false, std::memory_order_release);
-}
-
-void start_worker(const std::string& reason) {
-    std::lock_guard<std::mutex> lk(g_worker_mu);
-    if (g_worker_running.load(std::memory_order_acquire)) {
-        NXLOG_W(kTag, "backups: skipping backup (%s): a previous backup is still copying", reason.c_str());
-        push_note("backup skipped: another backup is still running");
-        return;
-    }
-    if (g_worker.joinable()) g_worker.join();
-    const fs::path world_dir = save_files::save_dir();
-    const int keep = g_cfg.backups_kept > 0 ? g_cfg.backups_kept : 1;
-    g_worker_running.store(true, std::memory_order_release);
-    g_worker = std::thread(run_backup, world_dir, keep, reason);
-}
-
 }  // namespace
 
-void start(const Config& cfg, double now_s) {
-    g_cfg = cfg;
-    g_last_autosave_s = now_s;
-    g_autosave_count = 0;
-    g_autosave_pending = false;
-    g_manual_pending = false;
-    g_started = true;
+Backups::Backups() : shared_(std::make_shared<Shared>()) {}
+
+Backups::~Backups() { stop(); }
+
+bool Backups::busy() const { return shared_->running.load(std::memory_order_acquire); }
+
+bool Backups::any_copying() { return g_active_copies.load(std::memory_order_acquire) > 0; }
+
+void Backups::start(const Config& cfg, double now_s) {
+    cfg_ = cfg;
+    last_autosave_s_ = now_s;
+    autosave_count_ = 0;
+    autosave_pending_ = false;
+    manual_pending_ = false;
+    started_ = true;
     NXLOG_I(kTag, "backups: started (autosave every %d min%s, backup every %d autosaves%s, keep %d; world %s)",
-            g_cfg.autosave_minutes, g_cfg.autosave_minutes <= 0 ? " [off]" : "",
-            g_cfg.backup_every, g_cfg.backup_every <= 0 ? " [manual only]" : "",
-            g_cfg.backups_kept, save_files::u8(save_files::save_dir()).c_str());
+            cfg_.autosave_minutes, cfg_.autosave_minutes <= 0 ? " [off]" : "",
+            cfg_.backup_every, cfg_.backup_every <= 0 ? " [manual only]" : "",
+            cfg_.backups_kept, save_files::u8(save_files::save_dir()).c_str());
 }
 
-void stop() {
-    g_started = false;
-    std::lock_guard<std::mutex> lk(g_worker_mu);
-    if (g_worker.joinable()) g_worker.join();
-    g_worker_running.store(false, std::memory_order_release);
+void Backups::stop() {
+    started_ = false;
+    // Wait up to 10 s for an in-flight copy to finish cleanly on normal shutdown; detached thread never triggers std::terminate.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (shared_->running.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
-bool autosave_due(double now_s, bool world_up, bool save_busy) {
-    if (!g_started || g_cfg.autosave_minutes <= 0 || !world_up || save_busy) return false;
-    const double interval_s = static_cast<double>(g_cfg.autosave_minutes) * 60.0;
-    if (now_s - g_last_autosave_s < interval_s) return false;
-    g_last_autosave_s = now_s;
-    g_autosave_pending = true;
-    NXLOG_I(kTag, "backups: timed autosave due (%d min elapsed)", g_cfg.autosave_minutes);
+bool Backups::autosave_due(double now_s, bool world_up, bool save_busy) {
+    if (!started_ || cfg_.autosave_minutes <= 0 || !world_up || save_busy || busy()) return false;
+    const double interval_s = static_cast<double>(cfg_.autosave_minutes) * 60.0;
+    if (now_s - last_autosave_s_ < interval_s) return false;
+    last_autosave_s_ = now_s;
+    autosave_pending_ = true;
+    NXLOG_I(kTag, "backups: timed autosave due (%d min elapsed)", cfg_.autosave_minutes);
     return true;
 }
 
-void request_manual_backup() {
-    g_manual_pending = true;
+void Backups::request_manual_backup() { manual_pending_ = true; }
+
+void Backups::start_worker(const std::string& reason) {
+    bool expected = false;
+    if (!shared_->running.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        NXLOG_W(kTag, "backups: skipping backup (%s): a previous backup is still copying", reason.c_str());
+        std::lock_guard<std::mutex> lk(shared_->notes_mu);
+        shared_->notes.push_back("backup skipped: another backup is still running");
+        return;
+    }
+    g_active_copies.fetch_add(1, std::memory_order_acq_rel);
+    const fs::path world_dir = save_files::save_dir();
+    const int keep = cfg_.backups_kept > 0 ? cfg_.backups_kept : 1;
+    std::shared_ptr<Shared> sh = shared_;
+    std::thread([sh, world_dir, keep, reason]() {
+        const auto t0 = std::chrono::steady_clock::now();
+        const fs::path backups_root = world_dir / "world-server" / "backups";
+        std::error_code ec;
+        fs::create_directories(backups_root, ec);
+
+        const std::string base = timestamp_name();
+        std::string name = base;
+        for (int suffix = 2; fs::exists(backups_root / save_files::from_u8(name), ec); ++suffix)
+            name = base + "-" + std::to_string(suffix);
+
+        const fs::path dst = backups_root / save_files::from_u8(name);
+        CopyStats stats;
+        std::string err;
+        const bool ok = copy_tree(world_dir, dst, backups_root, &stats, &err);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        std::string note;
+        if (!ok) {
+            NXLOG_W(kTag, "backups: backup (%s) to %s failed: %s (%.1f ms)", reason.c_str(), save_files::u8(dst).c_str(), err.c_str(), ms);
+            note = "backup failed: " + err;
+        } else {
+            const size_t pruned = prune_old(backups_root, keep);
+            NXLOG_I(kTag, "backups: backup (%s) written to %s (%zu files, %llu bytes, %.1f ms; pruned %zu old, keeping %d)",
+                    reason.c_str(), save_files::u8(dst).c_str(), stats.files, static_cast<unsigned long long>(stats.bytes), ms, pruned, keep);
+            char buf[256];
+            std::snprintf(buf, sizeof buf, "backup: %s (%zu files, %llu bytes, %.1f ms)",
+                          name.c_str(), stats.files, static_cast<unsigned long long>(stats.bytes), ms);
+            note = buf;
+        }
+        {
+            std::lock_guard<std::mutex> lk(sh->notes_mu);
+            sh->notes.push_back(std::move(note));
+        }
+        g_active_copies.fetch_sub(1, std::memory_order_acq_rel);
+        sh->running.store(false, std::memory_order_release);
+    }).detach();
 }
 
-void on_save_finished(bool ok, const std::string& why, size_t raw_bytes, double save_s) {
-    if (!g_started) return;
-    const bool was_manual = g_manual_pending;
-    const bool was_autosave = g_autosave_pending;
-    g_manual_pending = false;
-    g_autosave_pending = false;
+void Backups::on_save_finished(bool ok, const std::string& why, size_t raw_bytes, double save_s) {
+    if (!started_) return;
+    const bool was_manual = manual_pending_;
+    const bool was_autosave = autosave_pending_;
+    manual_pending_ = false;
+    autosave_pending_ = false;
 
     const std::string folder = save_files::u8(save_files::save_dir());
     if (!ok) {
         NXLOG_W(kTag, "backups: world save failed (folder %s, %.2f s): %s", folder.c_str(), save_s, why.c_str());
-        if (was_manual) push_note("backup cancelled: world save failed (" + why + ")");
+        if (was_manual) {
+            std::lock_guard<std::mutex> lk(shared_->notes_mu);
+            shared_->notes.push_back("backup cancelled: world save failed (" + why + ")");
+        }
         return;
     }
 
@@ -251,21 +247,21 @@ void on_save_finished(bool ok, const std::string& why, size_t raw_bytes, double 
         reason = "console";
     }
     if (was_autosave) {
-        ++g_autosave_count;
-        if (g_cfg.backup_every > 0 && (g_autosave_count % g_cfg.backup_every) == 0) {
+        ++autosave_count_;
+        if (cfg_.backup_every > 0 && (autosave_count_ % cfg_.backup_every) == 0) {
             do_backup = true;
-            if (reason.empty()) reason = "autosave #" + std::to_string(g_autosave_count);
+            if (reason.empty()) reason = "autosave #" + std::to_string(autosave_count_);
             else reason += "+autosave";
         }
     }
     if (do_backup) start_worker(reason);
 }
 
-std::vector<std::string> take_notes() {
-    std::lock_guard<std::mutex> lk(g_notes_mu);
+std::vector<std::string> Backups::take_notes() {
+    std::lock_guard<std::mutex> lk(shared_->notes_mu);
     std::vector<std::string> out;
-    out.swap(g_notes);
+    out.swap(shared_->notes);
     return out;
 }
 
-}  // namespace nxrt::games::pkp::world::server::backups
+}  // namespace nxrt::games::pkp::world::server
