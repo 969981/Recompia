@@ -38,6 +38,7 @@ mod gamebuild;
 mod gh_product;
 mod gh_product_job;
 mod griddb;
+mod griddb_api;
 mod griddb_cmds;
 mod guard;
 mod harness;
@@ -290,6 +291,10 @@ fn main() {
             branding_cmds::apply_branding,
             themes_cmds::list_themes,
             griddb_cmds::griddb_hero,
+            griddb_cmds::griddb_thumb,
+            griddb_cmds::griddb_heroes,
+            griddb_cmds::griddb_has_key,
+            griddb_cmds::griddb_set_key,
             themes_cmds::add_theme,
             themes_cmds::remove_theme_pack,
             themes_cmds::set_theme,
