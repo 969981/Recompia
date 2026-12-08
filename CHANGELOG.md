@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Mouse mode: the Mouse mode key no longer switches to Rock Smash before you have learned it; until then the key does nothing, as on the Switch 2
 - Audio (Linux and Steam Deck): no more steady warble in the sound on PipeWire, which played the game's audio in 21 ms bursts
 - Co-op: in Bleak Beach, Trubbish and Meowth no longer stay stuck in front of the creature center after a visitor played Tangrowth's story step there. A save already stuck gets Tangrowth's talk back the next time its host opens it in Bleak Beach; talk to Tangrowth to go on
 - Co-op: the "You cannot use moves or items right now because this area is in Spectator Mode" message no longer shows on every area change in a session.
