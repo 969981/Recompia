@@ -51,7 +51,7 @@ export const GAMES = [
   {
     id: 'recompia', product: 'recompia', name: 'Recompia', tab: t('Solo'), icon: 'user', home: 'home', mods: 'profiles', install: true,
     look: null, settings: true,
-    pages: ['home', 'linkplay', 'mods', 'achievements', 'saveedit', 'news', 'setup'],
+    pages: ['home', 'linkplay', 'worldserver', 'mods', 'achievements', 'saveedit', 'news', 'setup'],
   },
   {
     // co-op saves are played only from here (coop_save.rs refuses one as the singleplayer save); the install itself is Recompia's
