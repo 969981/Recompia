@@ -16,6 +16,7 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { api } from './api.js';
 import { setBrandTheme, themeTargets } from './branding.js';
 import { LOOKS } from './games.js';
+import { chosenArt, setChosenArt } from './look-art.js';
 import { t } from './i18n.js';
 import { brandOf, nextTheme, packThemes, pictureAccent, syncAction, themeCss } from './themes-model.js';
 import { errText, toast } from './ui.js';
@@ -116,25 +117,34 @@ const lookRuns = new Map();   // look -> its paint still running: a game shown t
  *  there). Offline with nothing kept, the look shows no picture, only its colours. */
 function paintLook(look) {
   const def = LOOKS[look];
-  if (!def?.art) return Promise.resolve();
+  const art = chosenArt(look);
+  if (!def || !art) return Promise.resolve();
   const kept = readLookCache()[look];
-  if (kept?.url === def.art.url && typeof kept.css === 'string') lookTag(look).textContent = kept.css;
-  if (lookRuns.has(look)) return lookRuns.get(look);
+  if (kept?.url === art.url && typeof kept.css === 'string') lookTag(look).textContent = kept.css;
+  const runKey = ` ${art.url}`;
+  if (lookRuns.has(runKey)) return lookRuns.get(runKey);
   const run = (async () => {
     try {
-      const sharp = griddbUrl(await api.griddbHero({ url: def.art.url }));
+      const sharp = griddbUrl(await api.griddbHero({ url: art.url }));
       const { soft, accent } = await readPicture(sharp);
-      const css = themeCss({ colors: def.ownColours ? {} : withAccent({}, accent), art: { sharp, soft }, position: def.art.position }, look);
+      const css = themeCss({ colors: def.ownColours ? {} : withAccent({}, accent), art: { sharp, soft }, position: art.position }, look);
+      if (chosenArt(look)?.url !== art.url) return;   // the player picked another while this one loaded
       lookTag(look).textContent = css;
-      try { localStorage.setItem(LOOK_CACHE, JSON.stringify({ ...readLookCache(), [look]: { url: def.art.url, css } })); } catch { /* painted again next start */ }
+      try { localStorage.setItem(LOOK_CACHE, JSON.stringify({ ...readLookCache(), [look]: { url: art.url, css } })); } catch { /* painted again next start */ }
     } catch (e) {
       console.warn('look art', look, e);   // the rule kept last time stays, or no picture
     } finally {
-      lookRuns.delete(look);
+      lookRuns.delete(runKey);
     }
   })();
-  lookRuns.set(look, run);
+  lookRuns.set(runKey, run);
   return run;
+}
+
+/** Picks a hero ({ url, artist }, null: the look's own) for look `look` and paints it (Settings' background picker). */
+export function chooseLookArt(look, hero) {
+  setChosenArt(look, hero);
+  return paintLook(look);
 }
 
 function styleTag() {

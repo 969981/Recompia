@@ -30,7 +30,7 @@
 //
 // LOOKS: what the launcher knows of each fixed look besides its CSS: its name, and its art: a SteamGridDB hero (the launcher carries no
 // game art; themes.js has griddb.rs download it once and keeps it), its artist (credited in Settings > About) and where the figure sits.
-// ownColours: the look's theme.css block names its colours; without it the accent is taken from the picture (themes-model.js pictureAccent).
+// griddbGame: the game's SteamGridDB id, for the background picker (Settings). ownColours: the look's theme.css block names its colours; without it the accent is taken from the picture (themes-model.js pictureAccent).
 // A look that no game uses yet is kept ready here and in theme.css.
 // Pure: no DOM and no Tauri, so node scripts/test-games.mjs runs it.
 import { t } from './i18n.js';
@@ -46,19 +46,19 @@ export const LAUNCHER_PAGES = ['settings'];
 
 export const LOOKS = {
   zonith: {
-    name: 'Zonith', ownColours: true,
+    name: 'Zonith', ownColours: true, griddbGame: 5303117,
     // SteamGridDB hero 97946: the figure at about 38% across, its face at about 30% down
     art: { url: 'https://cdn2.steamgriddb.com/hero/419133b57ea628b183f73a28c5ad7a8c.png', artist: 'Aquillo', position: '12% 30%' },
   },
   crest: {
-    name: 'Crest',
+    name: 'Crest', griddbGame: 5501959,
     // SteamGridDB hero 170097: the blue-haired lead's face at about 30% across stays in view
     art: { url: 'https://cdn2.steamgriddb.com/hero/2ae92c49c7bf7541caa804e8c47b28a8.png', artist: 'Graywolf The 45th', position: '50% 35%' },
   },
 };
 
-/** The credit line of a look's art (Settings > About). */
-export const lookCredit = (look) => t('Hero art: {artist} on SteamGridDB', { artist: look.art.artist });
+/** The credit line of a look's art (look-art.js chosenArt) in Settings > About. */
+export const lookCredit = (art) => t('Hero art: {artist} on SteamGridDB', { artist: art.artist || '?' });
 
 export const GAMES = [
   {
