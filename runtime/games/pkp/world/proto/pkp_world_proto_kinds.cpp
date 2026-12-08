@@ -17,7 +17,7 @@ constexpr KindInfo kKinds[] = {
     {Kind::EntitySpawn, "EntitySpawn", Channel::Reliable, 1, true},
     {Kind::EntityDespawn, "EntityDespawn", Channel::Reliable, 1, true},
     {Kind::EntityState, "EntityState", Channel::Unreliable, 1, true},
-    {Kind::Intent, "Intent", Channel::Reliable, 4, true},
+    {Kind::Intent, "Intent", Channel::Reliable, 5, true},
     {Kind::Present, "Present", Channel::Reliable, 1, true},
     {Kind::Answer, "Answer", Channel::Reliable, 1, true},
     {Kind::Digest, "Digest", Channel::Reliable, 1, false},

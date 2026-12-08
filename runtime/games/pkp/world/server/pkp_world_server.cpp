@@ -419,10 +419,15 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
     }
     switch (in.type) {
         case proto::IntentType::Break:
-            NXLOG_I(kTag, "server: intent %u break from %s (slot %d): w0 %llu cell (%d,%d,%d), x4 0x%llx", in.seq, s.name.c_str(), slot,
+        case proto::IntentType::BreakPart:
+            NXLOG_I(kTag, "server: intent %u %s from %s (slot %d): w0 %llu cell (%d,%d,%d), x4 0x%llx", in.seq, proto::intent_name(in.type), s.name.c_str(), slot,
                     static_cast<unsigned long long>(in.regs[0] & 0xffffffff), static_cast<int>(static_cast<int32_t>(in.regs[1])),
                     static_cast<int>(static_cast<int32_t>(in.regs[2])), static_cast<int>(static_cast<int32_t>(in.regs[3])),
                     static_cast<unsigned long long>(in.regs[4]));
+            break;
+        case proto::IntentType::BreakDrop:
+            NXLOG_I(kTag, "server: intent %u break-drop from %s (slot %d): item word 0x%x at (%.1f, %.1f, %.1f)", in.seq, s.name.c_str(), slot,
+                    static_cast<unsigned>(in.slot[8] | (in.slot[9] << 8) | (in.slot[10] << 16) | (in.slot[11] << 24)), in.at[0], in.at[1], in.at[2]);
             break;
         case proto::IntentType::Place:
             NXLOG_I(kTag, "server: intent %u place from %s (slot %d): cell (%d,%d,%d) block 0x%x upper %u flag %u item 0x%x", in.seq, s.name.c_str(), slot,

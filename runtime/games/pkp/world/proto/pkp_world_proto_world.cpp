@@ -2,6 +2,8 @@
 // World server protocol: intents, cell deltas, the player's bag record and the ground item look (pkp_world_proto.h, P4).
 #include "world/proto/pkp_world_proto.h"
 
+#include <cmath>
+
 namespace nxrt::games::pkp::world::proto {
 namespace {
 
@@ -47,6 +49,8 @@ const char* intent_name(IntentType t) {
         case IntentType::Claim: return "claim";
         case IntentType::Container: return "container";
         case IntentType::Outcome: return "outcome";
+        case IntentType::BreakPart: return "break-part";
+        case IntentType::BreakDrop: return "break-drop";
     }
     return "?";
 }
@@ -58,6 +62,16 @@ std::vector<uint8_t> encode(const Intent& i) {
         case IntentType::Break:
             for (uint64_t v : i.regs) w.u64(v);
             for (uint64_t v : i.stack) w.u64(v);
+            break;
+        case IntentType::BreakPart:
+            for (uint64_t v : i.regs) w.u64(v);
+            for (uint64_t v : i.stack) w.u64(v);
+            w.u8(i.has_tool ? 1 : 0);
+            if (i.has_tool) w.bytes(i.tool, sizeof i.tool);
+            break;
+        case IntentType::BreakDrop:
+            for (uint64_t v : i.regs) w.u64(v);
+            w.u64(i.stack[0]).bytes(i.slot, sizeof i.slot).f32(i.at[0]).f32(i.at[1]).f32(i.at[2]);
             break;
         case IntentType::Place:
             for (int16_t v : i.cell) w.u16(static_cast<uint16_t>(v));
@@ -112,6 +126,22 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
         case IntentType::Break:
             for (uint64_t& v : i->regs) v = r.u64();
             for (uint64_t& v : i->stack) v = r.u64();
+            break;
+        case IntentType::BreakPart:
+            for (uint64_t& v : i->regs) v = r.u64();
+            for (uint64_t& v : i->stack) v = r.u64();
+            i->has_tool = r.u8() != 0;
+            if (i->has_tool) r.bytes(i->tool, sizeof i->tool);
+            break;
+        case IntentType::BreakDrop:
+            for (uint64_t& v : i->regs) v = r.u64();
+            i->stack[0] = r.u64();
+            r.bytes(i->slot, sizeof i->slot);
+            for (float& v : i->at) v = r.f32();
+            if (r.ok && !(std::isfinite(i->at[0]) && std::isfinite(i->at[1]) && std::isfinite(i->at[2]))) {
+                *why = "a break-drop intent with a position that is not a number";
+                return false;
+            }
             break;
         case IntentType::Place:
             for (int16_t& v : i->cell) v = static_cast<int16_t>(r.u16());

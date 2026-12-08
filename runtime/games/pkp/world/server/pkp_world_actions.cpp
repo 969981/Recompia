@@ -73,6 +73,7 @@ std::map<uint16_t, proto::EntitySpawn> g_items_alive;
 // game thread
 std::array<std::optional<bag::Contents>, players::kSlots> g_bags;
 std::array<std::string, players::kSlots> g_who;
+std::array<std::string, players::kSlots> g_broke;   // per slot: what its last Break / BreakPart removed, until its BreakDrop ("": none)
 std::map<uint16_t, drops::Ground> g_items;
 uint64_t g_frames = 0, g_intents = 0, g_refused = 0;
 bool g_items_ready = false;
@@ -251,6 +252,7 @@ void run(::Ctx* c, const Queued& q) {
     uint16_t part = 0;
     uint32_t pword = 0;
     uint64_t prec = 0;
+    if (in.type == proto::IntentType::Break || in.type == proto::IntentType::BreakPart) g_broke[slot].clear();   // set again when it removes
     if (in.type == proto::IntentType::Place) {
         const placing::ItemPlaces ip = placing::item_places(c, g_base, in.item);
         if (ip.kind != L::kItemKindBlock) {
@@ -291,6 +293,27 @@ void run(::Ctx* c, const Queued& q) {
                           placing::part_id(prec));
             return refuse(slot, in, t);
         }
+    } else if (in.type == proto::IntentType::BreakPart) {
+        // The client hit a part at this cell; one the server does not have there (gone already, another player's hit first) is refused.
+        prec = placing::part_at(g_base, static_cast<int>(static_cast<int32_t>(in.regs[1])), static_cast<int>(in.regs[2] & 0xff),
+                                static_cast<int>(static_cast<int32_t>(in.regs[3])), false);
+        if (!prec) {
+            std::snprintf(t, sizeof t, "no placed part covers (%d,%d,%d) on the server", static_cast<int>(static_cast<int32_t>(in.regs[1])),
+                          static_cast<int>(in.regs[2] & 0xff), static_cast<int>(static_cast<int32_t>(in.regs[3])));
+            return refuse(slot, in, t);
+        }
+    } else if (in.type == proto::IntentType::BreakDrop) {
+        // The tool's drop of what it broke follows that player's Break / BreakPart; with none that removed something here (refused, or
+        // the block / part stayed) it is refused too, so nothing the server did not break drops an item.
+        const std::string broke = std::move(g_broke[slot]);
+        g_broke[slot].clear();
+        const uint32_t word = static_cast<uint32_t>(in.slot[8] | (in.slot[9] << 8) | (in.slot[10] << 16) | (in.slot[11] << 24));
+        if (broke.empty()) {
+            std::snprintf(t, sizeof t, "item 0x%x: no break of this player removed anything on the server before it", word);
+            return refuse(slot, in, t);
+        }
+        NXLOG_I(kTag, "actions: intent %u break-drop from %s: item word 0x%x x%u after its break of %s at (%.1f, %.1f, %.1f)", in.seq,
+                who(slot).c_str(), word, in.slot[0xc], broke.c_str(), in.at[0], in.at[1], in.at[2]);
     } else if (in.type == proto::IntentType::Pickup) {
         auto it = g_items.find(in.net);
         if (!drops::entry_of(g_base, in.net) || it == g_items.end() || (it->second.item & 0x7fffffff) != (in.item & 0x7fffffff)) {
@@ -321,10 +344,68 @@ void run(::Ctx* c, const Queued& q) {
             guest::call_n<8>(c, g_base + L::kBreakLeaf,
                              {in.regs[0], in.regs[1], in.regs[2], in.regs[3], in.regs[4], in.regs[5], in.regs[6], in.regs[7]}, sp);
             cells::read(w, cx, cy, cz, &after_cell, &b2);
+            if (after_cell != before) {   // P6e: the tool hit's drop of the block's item follows (BreakDrop)
+                char b[48];
+                std::snprintf(b, sizeof b, "block 0x%04x at (%d,%d,%d)", before, cx, cy, cz);
+                g_broke[slot] = b;
+            }
             std::snprintf(t, sizeof t, "break leaf (w0 %llu, x4 0x%llx, w5..w7 %llu %llu %llu) at (%d,%d,%d): cell 0x%04x -> 0x%04x",
                           static_cast<unsigned long long>(in.regs[0] & 0xffffffff), static_cast<unsigned long long>(in.regs[4]),
                           static_cast<unsigned long long>(in.regs[5] & 0xff), static_cast<unsigned long long>(in.regs[6] & 0xff),
                           static_cast<unsigned long long>(in.regs[7] & 0xff), cx, cy, cz, before, after_cell);
+            what = t;
+            break;
+        }
+        case proto::IntentType::BreakPart: {
+            // P6e: the game's own part break, as the client's swing called it, in this player's scope: the part goes, its drop and (for a
+            // container) its contents land where the game puts them; cells, ground items and the shared storage reach every client
+            // through the usual deltas.
+            cx = static_cast<int>(static_cast<int32_t>(in.regs[1]));
+            cy = static_cast<int>(in.regs[2] & 0xff);
+            cz = static_cast<int>(static_cast<int32_t>(in.regs[3]));
+            cells::read(w, cx, cy, cz, &before, &b2);
+            const uint16_t part_was = placing::part_id(prec);
+            for (int k = 0; k < 7; ++k) guest::wr<uint64_t>(sp + 8 * k, in.stack[k]);
+            // x5: the client's tool record, copied into the scratch area (its pointer named the client's own stack)
+            const uint64_t tool = in.has_tool ? sp + 0x100 : 0;
+            if (tool) std::memcpy(reinterpret_cast<void*>(tool), in.tool, L::kBreakPartTool);
+            guest::call_n<8>(c, g_base + L::kBreakPartLeaf, {in.regs[0], in.regs[1], in.regs[2], in.regs[3], 0, tool, in.regs[6], in.regs[7]}, sp);
+            cells::read(w, cx, cy, cz, &after_cell, &b2);
+            const uint64_t now = placing::part_at(g_base, cx, cy, cz, false);
+            const bool gone = !now || now != prec;
+            if (gone) {
+                char b[48];
+                std::snprintf(b, sizeof b, "part 0x%x at (%d,%d,%d)", part_was, cx, cy, cz);
+                g_broke[slot] = b;
+            }
+            std::snprintf(t, sizeof t, "part break leaf (w0 %llu, tool record %s +4 0x%08x, w6 %llu, w7 %llu) at (%d,%d,%d): part 0x%x (record 0x%llx) "
+                          "-> 0x%x%s, cell 0x%04x -> 0x%04x",
+                          static_cast<unsigned long long>(in.regs[0] & 0xffffffff), tool ? "sent" : "none",
+                          tool ? guest::rd<uint32_t>(tool + 4) : 0, static_cast<unsigned long long>(in.regs[6] & 0xff),
+                          static_cast<unsigned long long>(in.regs[7] & 0xff), cx, cy, cz, part_was, static_cast<unsigned long long>(prec),
+                          placing::part_id(now), gone ? " (gone: its drop may follow)" : " (STAYED: its drop will be refused)", before, after_cell);
+            what = t;
+            break;
+        }
+        case proto::IntentType::BreakDrop: {
+            // P6e: the tool hit's drop of what this player just broke (the block's or the part's item), through the game's own function
+            // with the client's slot and position; the ground item reaches every client through the item poll.
+            const uint64_t mgr = drops::manager(g_base);
+            const uint64_t islot = sp + 0x100, pos = sp + 0x120;
+            std::memcpy(reinterpret_cast<void*>(islot), in.slot, sizeof in.slot);
+            guest::wr<uint64_t>(islot, g_base + L::kItemSlotVtable);
+            for (int k = 0; k < 3; ++k) guest::wr<float>(pos + 4 * k, in.at[k]);
+            guest::wr<uint64_t>(sp, in.stack[0]);
+            float s0 = 0;
+            std::memcpy(&s0, &in.regs[4], sizeof s0);
+            const size_t items_before = drops::list(g_base).size();
+            if (mgr)
+                guest::call_nf<8, 1>(c, g_base + L::kBreakDrop, {mgr, islot, pos, in.regs[3] & 0xffffffff, 0, in.regs[5] & 0xffffffff,
+                                                                 in.regs[6] & 0xffffffff, 0},
+                                     {s0}, nullptr, sp);
+            std::snprintf(t, sizeof t, "the tool's break drop (item word 0x%x x%u) at (%.1f, %.1f, %.1f), s0 %.3f: %s; ground items %zu -> %zu",
+                          guest::rd<uint32_t>(islot + 8), in.slot[0xc], in.at[0], in.at[1], in.at[2], s0,
+                          mgr ? "ran" : "NOT run (no drop manager)", items_before, drops::list(g_base).size());
             what = t;
             break;
         }
@@ -666,6 +747,7 @@ void game_frame(::Ctx* c, bool stage_up) {
             NXLOG_I(kTag, "actions: %s unseated: its bag is no longer kept here (%s)", who(i).c_str(),
                     g_bags[i] ? bag_line(*g_bags[i]).c_str() : "none");
             g_bags[i].reset();
+            g_broke[i].clear();
         }
         if (!seats[i].pending) continue;
         g_who[i] = seats[i].who;

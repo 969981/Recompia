@@ -1011,6 +1011,19 @@ constexpr uint64_t kCellRecordSize = 0x1c;
 // The block break leaf (value arguments only: w0, x w1, y w2, z w3, x4, w5..w7 bytes, seven stack words; it calls 0xbb640, 0x135a84 and
 // the break core 0x17f818). Callers: the tool code 0x427ae0, 0x42b188, 0x42f77c.
 constexpr uint64_t kBreakLeaf = 0x9c0810;
+// The placed-part break leaf (P6e, P6-NOTES 22): the swing tools' hit on a placed part (callers 0x42c8a0 at 0x42cc08, 0x42f77c). Value
+// arguments as kBreakLeaf (w0 lane, w1 x, w2 y u8, w3 z, x4 unused, w6, w7, seven stack words; stack +0x28 bit 0 set: returns at once)
+// plus x5, a pointer: the tool caller's x6 record (the swing's tool record; a stack struct of the tool hit, +4 u32 read with mask 0xfff,
+// may be 0). The leaf puts x5 in its break descriptor (+8); the break core 0x17f818(x, y, z, &desc) reads [x5 + 4] and hands x5 to
+// kPartRemove. It calls the broken notice 0x135b00(contents scheduler, ...) first. The part's own item is not spawned here: the tool
+// hit spawns it right after through kBreakDrop (a container's contents are dropped by the remove itself).
+constexpr uint64_t kBreakPartLeaf = 0x9c1590;
+constexpr size_t kBreakPartTool = 0x18;   // bytes of the x5 record a client sends (only +4 is known to be read)
+// The swing tool's drop of what it broke (only caller 0x42c3dc in the tool hit 0x42b188, right after kBreakLeaf or kBreakPartLeaf: the
+// block's item, the part's item; neither leaf spawns it): x0 the drop manager (GM + kDropManager), x1 &item slot {kItemSlotVtable, u32
+// word, u8 count}, x2 &position (3 floats), w3, w5, w6, s0, [sp] u8; x4 and x7 are 0. It fills a spawn descriptor and calls 0x9c1df8
+// (-> 0x9c25bc -> 0x9ce940 -> kDropSpawn).
+constexpr uint64_t kBreakDrop = 0x42cd5c;
 // The block placement (x1 item stack, item word at +8; x2 cell s16[3]; returns 0 placed, 4 not) and the cell writer it calls
 // (world, x, y, z, block id, upper, &record 0x16 bytes, flag) for the placed block; the writer's return address lies inside
 // [kPlaceBlock, kPlaceBlockEnd).

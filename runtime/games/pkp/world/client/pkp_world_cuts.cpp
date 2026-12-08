@@ -6,7 +6,9 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+#include <cstdio>
 #include <mutex>
+#include <string>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -32,11 +34,28 @@ std::map<uint16_t, double> g_pickup_sent;   // net slot -> when its pickup was l
 std::map<uint64_t, uint64_t> g_writer_callers;   // cell writer return address -> calls let through (under g_mu)
 std::vector<proto::BagSlot> g_order_sent;   // the last bag order sent (game thread)
 uint64_t g_frames = 0;                      // game thread
-uint64_t g_cut_break = 0, g_cut_place = 0, g_cut_pickup = 0, g_cut_drop = 0, g_cut_dig = 0, g_cut_orphan = 0;
-uint64_t g_cut_part_add = 0, g_cut_part_pickup = 0, g_part_add_other = 0;
+uint64_t g_cut_break = 0, g_cut_break_part = 0, g_cut_place = 0, g_cut_pickup = 0, g_cut_drop = 0, g_cut_dig = 0, g_cut_orphan = 0;
+uint64_t g_cut_part_add = 0, g_cut_part_pickup = 0, g_part_add_other = 0, g_part_remove_other = 0, g_drop_spawns = 0, g_cut_break_drop = 0;
+std::atomic<bool> g_break_drop_due{false};   // a break was cut; the tool hit's drop that follows it is cut too
 int g_ability = -1, g_selected = -1;           // the own player's ability byte and the selected handy slot, logged when they change
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// The five callers above a hooked entry (frame records from x29), as offsets from main ("0x.. < 0x.. < ..."): names the path of a
+// world change no cut point covers.
+std::string callers(::Ctx* c) {
+    std::string s;
+    char t[24];
+    uint64_t fp = c->x[29];
+    for (int k = 0; k < 5; ++k) {
+        if (!guest::ok(fp, 16)) break;
+        const uint64_t r = guest::rd<uint64_t>(fp + 8);
+        fp = guest::rd<uint64_t>(fp);
+        std::snprintf(t, sizeof t, "%s0x%llx", k ? " < " : "", static_cast<unsigned long long>(r >= g_base ? r - g_base : 0));
+        s += t;
+    }
+    return s.empty() ? "none" : s;
+}
 
 void queue(proto::Intent in) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -44,24 +63,90 @@ void queue(proto::Intent in) {
     g_out.push_back(std::move(in));
 }
 
-int on_break(::Ctx* c, uint64_t, void*) {
-    if (!g_base || apply::applying()) return 0;
+// A break leaf's value arguments (8 registers, 7 stack words) as one intent.
+proto::Intent leaf_intent(::Ctx* c, proto::IntentType type) {
     proto::Intent in;
-    in.type = proto::IntentType::Break;
+    in.type = type;
     for (int k = 0; k < 8; ++k) in.regs[k] = c->x[k];
     for (int k = 0; k < 7; ++k) in.stack[k] = guest::rd<uint64_t>(c->x[31] + 8 * k);
-    ++g_cut_break;
-    NXLOG_I(kTag, "cuts: break leaf from 0x%llx: w0 %llu cell (%d,%d,%d) x4 0x%llx w5..w7 %llu %llu %llu, stack %llx %llx %llx %llx %llx %llx %llx: "
+    return in;
+}
+
+// Sends a leaf's intent; the leaf does not run here (void: nothing to return).
+int cut_leaf(::Ctx* c, proto::Intent in, const char* what, uint64_t* counter) {
+    ++*counter;
+    NXLOG_I(kTag, "cuts: %s from 0x%llx: w0 %llu cell (%d,%d,%d) x4 0x%llx x5 0x%llx w6 %llu w7 %llu, stack %llx %llx %llx %llx %llx %llx %llx: "
                   "sent as an intent, not run here (%llu)",
-            static_cast<unsigned long long>(c->x[30] - g_base), static_cast<unsigned long long>(c->x[0] & 0xffffffff),
+            what, static_cast<unsigned long long>(c->x[30] - g_base), static_cast<unsigned long long>(c->x[0] & 0xffffffff),
             static_cast<int>(static_cast<int32_t>(c->x[1])), static_cast<int>(static_cast<int32_t>(c->x[2])),
-            static_cast<int>(static_cast<int32_t>(c->x[3])), static_cast<unsigned long long>(c->x[4]),
-            static_cast<unsigned long long>(c->x[5] & 0xff), static_cast<unsigned long long>(c->x[6] & 0xff),
-            static_cast<unsigned long long>(c->x[7] & 0xff), static_cast<unsigned long long>(in.stack[0]), static_cast<unsigned long long>(in.stack[1]),
-            static_cast<unsigned long long>(in.stack[2]), static_cast<unsigned long long>(in.stack[3]), static_cast<unsigned long long>(in.stack[4]),
-            static_cast<unsigned long long>(in.stack[5]), static_cast<unsigned long long>(in.stack[6]), static_cast<unsigned long long>(g_cut_break));
+            static_cast<int>(static_cast<int32_t>(c->x[3])), static_cast<unsigned long long>(c->x[4]), static_cast<unsigned long long>(c->x[5]),
+            static_cast<unsigned long long>(c->x[6] & 0xff), static_cast<unsigned long long>(c->x[7] & 0xff),
+            static_cast<unsigned long long>(in.stack[0]), static_cast<unsigned long long>(in.stack[1]), static_cast<unsigned long long>(in.stack[2]),
+            static_cast<unsigned long long>(in.stack[3]), static_cast<unsigned long long>(in.stack[4]), static_cast<unsigned long long>(in.stack[5]),
+            static_cast<unsigned long long>(in.stack[6]), static_cast<unsigned long long>(*counter));
     queue(std::move(in));
-    return 1;   // void: nothing to return
+    return 1;
+}
+
+int on_break(::Ctx* c, uint64_t, void*) {
+    if (!g_base || apply::applying()) return 0;
+    g_break_drop_due.store(true, std::memory_order_relaxed);   // the tool hit drops the block's item next (on_break_drop)
+    return cut_leaf(c, leaf_intent(c, proto::IntentType::Break), "break leaf", &g_cut_break);
+}
+
+// P6e: the swing tools' hit on a placed part (a storage box smashed by Rock Smash). The leaf removes the part and, for a container, its
+// contents; the tool hit then drops the part's item (on_break_drop). On a client none of that runs: the server runs both for this
+// player and the cells, ground items and the shared storage come back as deltas.
+int on_break_part(::Ctx* c, uint64_t, void*) {
+    if (!g_base || apply::applying()) return 0;
+    const uint64_t skip = guest::ok(c->x[31] + 0x28, 1) ? guest::rd<uint8_t>(c->x[31] + 0x28) & 1 : 0;
+    if (skip) return 0;   // the leaf returns at once itself (stack +0x28 bit 0): nothing to send
+    const uint64_t rec = placing::part_at(g_base, static_cast<int>(static_cast<int32_t>(c->x[1])), static_cast<int>(c->x[2] & 0xff),
+                                          static_cast<int>(static_cast<int32_t>(c->x[3])), false);
+    proto::Intent in = leaf_intent(c, proto::IntentType::BreakPart);
+    // x5 points into the tool hit's own frame (the server gets the bytes, not the pointer; P6e run 8's server faulted reading [x5 + 4] in 0x17f818)
+    const uint64_t tool = c->x[5];
+    in.has_tool = tool && guest::ok(tool, L::kBreakPartTool);
+    if (in.has_tool) std::memcpy(in.tool, reinterpret_cast<const void*>(tool), L::kBreakPartTool);
+    NXLOG_I(kTag, "cuts: part break leaf at a cell of part 0x%x (record 0x%llx) on this client; tool record 0x%llx%s (+0 %08x +4 %08x +8 %08x "
+                  "+0xc %08x); callers %s",
+            placing::part_id(rec), static_cast<unsigned long long>(rec), static_cast<unsigned long long>(tool),
+            in.has_tool ? "" : " (none / unreadable)", in.has_tool ? guest::rd<uint32_t>(tool) : 0, in.has_tool ? guest::rd<uint32_t>(tool + 4) : 0,
+            in.has_tool ? guest::rd<uint32_t>(tool + 8) : 0, in.has_tool ? guest::rd<uint32_t>(tool + 0xc) : 0, callers(c).c_str());
+    g_break_drop_due.store(true, std::memory_order_relaxed);
+    return cut_leaf(c, std::move(in), "part break leaf", &g_cut_break_part);
+}
+
+// P6e: the tool hit's drop of what it broke (kBreakDrop, right after either leaf in the same call of the tool hit 0x42b188: the block's
+// or the part's item; P6e run 12 saw a block's item spawned here locally). Cut when this client's break was cut just before (the server
+// drops it after its leaf); any other call runs and is logged.
+int on_break_drop(::Ctx* c, uint64_t, void*) {
+    if (!g_base || apply::applying()) return 0;
+    const bool due = g_break_drop_due.exchange(false, std::memory_order_relaxed);
+    const uint64_t slot = c->x[1], at = c->x[2];
+    const bool readable = guest::ok(slot, sizeof(proto::Intent{}.slot)) && guest::ok(at, 12);
+    const uint32_t word = readable ? guest::rd<uint32_t>(slot + 8) : 0;
+    if (!due || !readable) {
+        NXLOG_I(kTag, "cuts: the tool's break drop from 0x%llx ran on this client (%s): item 0x%x; callers %s",
+                static_cast<unsigned long long>(c->x[30] - g_base), due ? "its slot or position is unreadable" : "no break was cut before it",
+                word, callers(c).c_str());
+        return 0;
+    }
+    proto::Intent in;
+    in.type = proto::IntentType::BreakDrop;
+    for (int k = 0; k < 8; ++k) in.regs[k] = c->x[k];
+    std::memcpy(&in.regs[4], &c->v[0].f[0], sizeof(float));   // s0 (x4 itself is always 0 here)
+    in.stack[0] = guest::rd<uint64_t>(c->x[31]);
+    std::memcpy(in.slot, reinterpret_cast<const void*>(slot), sizeof in.slot);
+    for (int k = 0; k < 3; ++k) in.at[k] = guest::rd<float>(at + 4 * k);
+    ++g_cut_break_drop;
+    NXLOG_I(kTag, "cuts: the tool's break drop (item 0x%x x%u) at (%.1f, %.1f, %.1f), w3 %llu w5 %llu w6 %llu s0 %.3f [sp] 0x%llx: sent as an "
+                  "intent, not run here (%llu)",
+            word, guest::rd<uint8_t>(slot + 0xc), in.at[0], in.at[1], in.at[2], static_cast<unsigned long long>(c->x[3] & 0xffffffff),
+            static_cast<unsigned long long>(c->x[5] & 0xffffffff), static_cast<unsigned long long>(c->x[6] & 0xffffffff), c->v[0].f[0],
+            static_cast<unsigned long long>(in.stack[0] & 0xff), static_cast<unsigned long long>(g_cut_break_drop));
+    queue(std::move(in));
+    return 1;
 }
 
 int on_place(::Ctx* c, uint64_t, void*) {
@@ -79,23 +164,12 @@ int on_cell_writer(::Ctx* c, uint64_t, void*) {
             std::lock_guard<std::mutex> lk(g_mu);
             n = ++g_writer_callers[lr - g_base];
         }
-        if (n <= 3 || n % 100 == 0) {
-            // The callers above it (frame records), so an uncut world change names its path (P6d: a Rock Smash swing at a placed
-            // storage box removed it here through 0x179324 < 0x17e380 < kPartRemove).
-            uint64_t chain[5] = {};
-            uint64_t fp = c->x[29];
-            for (uint64_t& r : chain) {
-                if (!guest::ok(fp, 16)) break;
-                r = guest::rd<uint64_t>(fp + 8);
-                fp = guest::rd<uint64_t>(fp);
-            }
-            auto off = [](uint64_t a) { return static_cast<unsigned long long>(a >= g_base ? a - g_base : 0); };
+        if (n <= 3 || n % 100 == 0)   // P6d: a Rock Smash swing at a placed storage box removed it here (0x179324 < 0x17e380 < kPartRemove)
             NXLOG_I(kTag, "cuts: cell writer called from 0x%llx on this client (not a cut point; let through, call %llu from there): (%d,%d,%d) "
-                          "block 0x%llx; callers 0x%llx < 0x%llx < 0x%llx < 0x%llx < 0x%llx",
+                          "block 0x%llx; callers %s",
                     static_cast<unsigned long long>(lr - g_base), static_cast<unsigned long long>(n), static_cast<int>(static_cast<int32_t>(c->x[1])),
                     static_cast<int>(static_cast<int32_t>(c->x[2])), static_cast<int>(static_cast<int32_t>(c->x[3])),
-                    static_cast<unsigned long long>(c->x[4] & 0xffff), off(chain[0]), off(chain[1]), off(chain[2]), off(chain[3]), off(chain[4]));
-        }
+                    static_cast<unsigned long long>(c->x[4] & 0xffff), callers(c).c_str());
         return 0;
     }
     proto::Intent in;
@@ -203,7 +277,17 @@ int on_part_add(::Ctx* c, uint64_t, void*) {
 // The part remove the player's placement runs on the replaceable parts in the new part's footprint (kPartRemoveFromPlace): not run
 // here; its arguments ride the placement's part add intent, and the server runs the removes before the add.
 int on_part_remove(::Ctx* c, uint64_t, void*) {
-    if (!g_base || apply::applying() || c->x[30] - g_base != L::kPartRemoveFromPlace) return 0;
+    if (!g_base || apply::applying()) return 0;
+    if (c->x[30] - g_base != L::kPartRemoveFromPlace) {
+        if (++g_part_remove_other <= 20 || g_part_remove_other % 100 == 0)
+            NXLOG_I(kTag, "cuts: part remove at (%d,%d,%d) w4 %llu x5 0x%llx from 0x%llx on this client (not the player's placement; let through, "
+                          "%llu); callers %s",
+                    static_cast<int>(static_cast<int16_t>(c->x[1])), static_cast<int>(static_cast<int16_t>(c->x[2])),
+                    static_cast<int>(static_cast<int16_t>(c->x[3])), static_cast<unsigned long long>(c->x[4] & 0xffffffff),
+                    static_cast<unsigned long long>(c->x[5]), static_cast<unsigned long long>(c->x[30] - g_base),
+                    static_cast<unsigned long long>(g_part_remove_other), callers(c).c_str());
+        return 0;
+    }
     proto::PartRemove m;
     for (int k = 0; k < 3; ++k) m.cell[k] = static_cast<int16_t>(c->x[1 + k]);
     for (int k = 0; k < 4; ++k) m.regs[k] = c->x[4 + k];
@@ -252,6 +336,20 @@ int on_player_place(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// A ground item the client's own game spawns (not the server's: those come through apply): logged with its callers, run. A world
+// change that leaves local drops (P6d: a swing at a placed storage box) names its path here.
+int on_drop_spawn(::Ctx* c, uint64_t, void*) {
+    if (!g_base || apply::applying()) return 0;
+    const uint64_t st = c->x[1];
+    const uint32_t item = guest::ok(st, 0x10) ? guest::rd<uint32_t>(st + 8) : 0;
+    const uint8_t count = guest::ok(st, 0x10) ? guest::rd<uint8_t>(st + 0xc) : 0;
+    if (++g_drop_spawns <= 40 || g_drop_spawns % 100 == 0)
+        NXLOG_I(kTag, "cuts: local ground item spawn (item 0x%x x%u, w4 %llu, from 0x%llx) on this client (not a cut point; %llu); callers %s", item,
+                count, static_cast<unsigned long long>(c->x[4] & 0xff), static_cast<unsigned long long>(c->x[30] - g_base),
+                static_cast<unsigned long long>(g_drop_spawns), callers(c).c_str());
+    return 0;
+}
+
 int on_dig_reward(::Ctx* c, uint64_t, void*) {
     if (!g_base) return 0;
     if (++g_cut_dig <= 5 || g_cut_dig % 100 == 0)
@@ -266,6 +364,8 @@ int on_dig_reward(::Ctx* c, uint64_t, void*) {
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     hooks.add_entry(base + L::kBreakLeaf, &on_break);
+    hooks.add_entry(base + L::kBreakPartLeaf, &on_break_part);
+    hooks.add_entry(base + L::kBreakDrop, &on_break_drop);
     hooks.add_entry(base + L::kPlaceBlock, &on_place);
     hooks.add_entry(base + L::kCellWriter, &on_cell_writer);
     hooks.add_entry(base + L::kDropPickup, &on_pickup);
@@ -275,18 +375,22 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kPartRemove, &on_part_remove);
     hooks.add_entry(base + L::kPartPickUp, &on_part_pickup);
     hooks.add_entry(base + L::kPlayerPlace, &on_player_place);
-    NXLOG_I(kTag, "cuts: break, place, part add, part pick-up, pickup, bag drop and dig reward are cut on this client (intents to the server)");
+    hooks.add_entry(base + L::kDropSpawn, &on_drop_spawn);
+    NXLOG_I(kTag, "cuts: break, part break, the tool's break drop, place, part add, part pick-up, pickup, bag drop and dig reward are cut on this client "
+                  "(intents to the server)");
 }
 
 void remove() {
     std::lock_guard<std::mutex> lk(g_mu);
-    NXLOG_I(kTag, "cuts: off: %llu breaks, %llu places, %llu part adds, %llu part pick-ups, %llu pickups, %llu drops cut; %llu dig rewards "
-                  "skipped; %llu orphan pickups; cell writer callers let through: %zu",
-            static_cast<unsigned long long>(g_cut_break), static_cast<unsigned long long>(g_cut_place),
+    NXLOG_I(kTag, "cuts: off: %llu breaks, %llu part breaks, %llu break drops, %llu places, %llu part adds, %llu part pick-ups, %llu pickups, %llu "
+                  "drops cut; %llu dig rewards skipped; %llu orphan pickups; %llu part removes and %llu ground item spawns let through; cell writer "
+                  "callers let through: %zu",
+            static_cast<unsigned long long>(g_cut_break), static_cast<unsigned long long>(g_cut_break_part),
+            static_cast<unsigned long long>(g_cut_break_drop), static_cast<unsigned long long>(g_cut_place),
             static_cast<unsigned long long>(g_cut_part_add), static_cast<unsigned long long>(g_cut_part_pickup),
             static_cast<unsigned long long>(g_cut_pickup),
             static_cast<unsigned long long>(g_cut_drop), static_cast<unsigned long long>(g_cut_dig), static_cast<unsigned long long>(g_cut_orphan),
-            g_writer_callers.size());
+            static_cast<unsigned long long>(g_part_remove_other), static_cast<unsigned long long>(g_drop_spawns), g_writer_callers.size());
     for (const auto& [lr, n] : g_writer_callers) NXLOG_I(kTag, "cuts:   cell writer caller 0x%llx: %llu calls", static_cast<unsigned long long>(lr),
                                                          static_cast<unsigned long long>(n));
     g_out.clear();
@@ -299,6 +403,10 @@ void remove() {
 
 void game_frame(::Ctx*, bool stage_up, bool logic_off) {
     if (!g_base || !stage_up || !logic_off) return;
+    // The tool hit drops in the same call as its leaf: a cut break whose drop did not follow by the next frame dropped nothing (a leaf
+    // caller other than the tool hit 0x42b188, or a hit that drops no item); a later drop must not be taken for it.
+    if (g_break_drop_due.exchange(false, std::memory_order_relaxed))
+        NXLOG_I(kTag, "cuts: a cut break had no tool drop after it in its frame (nothing to send for its item)");
     if (const uint64_t me = players::in_slot(g_base, 0); me && guest::ok(me + L::kPlayerAbility, 1)) {
         const int ab = guest::rd<uint8_t>(me + L::kPlayerAbility);
         const uint64_t r = guest::deref(g_base + L::kSaveRoot);

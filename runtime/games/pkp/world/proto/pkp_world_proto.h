@@ -26,8 +26,9 @@ namespace nxrt::games::pkp::world::proto {
 // parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c); 9: talks run by the server (talk
 // intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b); 11: field deltas
 // of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a); 12: the Outcome intent,
-// the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d)
-inline constexpr uint16_t kProtocolVersion = 13;
+// the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
+// and BreakDrop intents (P6e)
+inline constexpr uint16_t kProtocolVersion = 14;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -227,6 +228,13 @@ enum class IntentType : uint8_t {
     Outcome = 12,   // (P6c, LOCAL-REVIEW 2) own-bag logic ran on the client (owner call: crafting): menu = {OutcomeKind, money after,
                     // the record version it started from, 0}, `bag` the bag after; refused when that version is not the player's
                     // current one, else taken as the player's record (prototype: logged, no recipe check)
+    BreakPart = 13, // (P6e) a swing tool's hit on a placed part: the part break leaf 0x9c1590's arguments as the client's player called it
+                    // (8 registers + 7 stack words, as Break) and `tool`, the kBreakPartTool bytes its x5 points at (has_tool false: x5
+                    // was 0); the server runs the leaf (the part and, for a container, its contents)
+    BreakDrop = 14, // (P6e) the swing tool's drop of what it broke (0x42cd5c: the block's or the part's item), sent right after its
+                    // Break / BreakPart: regs[3], regs[5], regs[6] = w3, w5, w6, regs[4] = s0's bits, stack[0] = [sp]; `slot` the item
+                    // slot x1 points at, `at` the position x2 points at; the server spawns it through the same function in the player's
+                    // scope when that player's break before it removed something
 };
 // Outcome's menu[0]: which client-run feature produced it.
 enum class OutcomeKind : uint32_t {
@@ -251,8 +259,12 @@ struct BagSlot {
 struct Intent {
     uint32_t seq = 0;
     IntentType type = IntentType::Break;
-    uint64_t regs[8] = {};      // Break: x0..x7
-    uint64_t stack[7] = {};     // Break: the stack arguments ([sp], [sp+8], ...)
+    uint64_t regs[8] = {};      // Break, BreakPart: x0..x7 (BreakDrop: see IntentType)
+    uint64_t stack[7] = {};     // Break, BreakPart: the stack arguments ([sp], [sp+8], ...)
+    bool has_tool = false;      // BreakPart
+    uint8_t tool[0x18] = {};    // BreakPart: the leaf's x5 record (layout::kBreakPartTool bytes)
+    uint8_t slot[0x10] = {};    // BreakDrop: the item slot {vtable, u32 item word, u8 count}
+    float at[3] = {};           // BreakDrop: the position
     int16_t cell[3] = {};       // Place, PickUpPart: x, y, z
     uint16_t block = 0;         // Place: block id; PickUpPart: part id
     uint8_t upper = 0;          // Place: upper bits (w5)

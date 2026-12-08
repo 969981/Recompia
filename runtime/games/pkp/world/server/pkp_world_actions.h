@@ -4,6 +4,10 @@
 // intent runs inside the acting scope (pkp_world_acting.h): the player's own bag in the game's one bag and the player's own server body in
 // PM slot 0, so drops land at the player's body, pickups use its reach, and the 4th player (slot 0) acts through the server's own body.
 //   break         the block break leaf (layout::kBreakLeaf) with the arguments the client's player called it with.
+//   break part    (P6e) a placed part covers the cell; the part break leaf (layout::kBreakPartLeaf) with the client's arguments, its x5
+//                 tool record copied into the scratch area: the part goes, a container's contents drop as ground items.
+//   break drop    (P6e) the player's last break or part break removed something here; the tool hit's drop (layout::kBreakDrop) with
+//                 the client's item slot and position (the block's or the part's item).
 //   place         the item's record must say it places a block (kind 1) and the block must be the item's (or, for a natural block, a
 //                 variant the game's placement stores); the item must be in the player's bag. The cell writer (layout::kCellWriter)
 //                 with the client's arguments, then one of the item taken from the player's bag.

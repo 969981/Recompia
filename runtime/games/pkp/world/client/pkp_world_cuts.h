@@ -2,6 +2,9 @@
 // World client: the cut points, where this player's action becomes an intent for the server instead of a change here (modding-docs
 // world-server/PLAN.md 6.2, D9 strict; P4-NOTES.md). Entry hooks (main.sites "World server P4"):
 //   break   the block break leaf (layout::kBreakLeaf): its 8 registers and 7 stack words are sent, the leaf does not run here.
+//           (P6e) The same for the part break leaf (layout::kBreakPartLeaf, a swing at a placed part), with the bytes of its x5 tool
+//           record; the tool hit's drop of what either leaf broke (layout::kBreakDrop) that follows a cut break is sent too and does not
+//           run here.
 //   place   the placement (layout::kPlaceBlock) is let run; its item word is kept; when it calls the cell writer (layout::kCellWriter,
 //           return address inside the placement) the writer's arguments are sent and it does not run here (the placement goes on and
 //           takes the item from the local bag: the server's bag record then says the same).

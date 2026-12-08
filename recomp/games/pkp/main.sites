@@ -1198,3 +1198,11 @@ entryhook 0x7100e709c0
 #   World server P6c (world/server/pkp_world_requests.cpp): the general requests' met checker 0x710061f800 (x0 the request manager; 3 <-> 4
 #   from the game's own player's bag): skipped per frame on the server, run in each acting player's scope.
 entryhook 0x710061f800
+#   World server P6e (world/client/pkp_world_cuts.cpp): the placed-part break leaf 0x71009c1590 (the swing tools' hit on a placed part,
+#   from 0x42c8a0 / 0x42f77c; value arguments w0 lane, w1 x, w2 y, w3 z, x5, w6, w7 and seven stack words; it calls the broken notice
+#   0x135b00 and the break core 0x17f818, which removes the part with its drops and contents): cut on a client, run by the server.
+entryhook 0x71009c1590
+#   World server P6e: the swing tool's drop of what it broke, 0x710042cd5c (only caller 0x42c3dc in the tool hit 0x42b188, right after
+#   the block break leaf or the part break leaf: the block's or the part's item; x0 drop manager, x1 &item slot, x2 &position, w3 w5 w6,
+#   s0, [sp] u8; it spawns through 0x9c1df8 -> kDropSpawn): cut on a client after its break was cut, run by the server after the leaf.
+entryhook 0x710042cd5c
