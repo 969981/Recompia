@@ -512,6 +512,7 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `world_autosave_minutes` | pc | `10` | `0` to `1440` (clamped into it) | `NXRT_PKP_WORLD_AUTOSAVE_MINUTES` | With world_mode = server: minutes between automatic world saves (0: off). Next start. |
 | `pkp` | `world_backup_every` | pc | `6` | `0` to `1000` (clamped into it) | `NXRT_PKP_WORLD_BACKUP_EVERY` | With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only). Next start. |
 | `pkp` | `world_backups_kept` | pc | `10` | `1` to `1000` (clamped into it) | `NXRT_PKP_WORLD_BACKUPS_KEPT` | With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first). Next start. |
+| `pkp` | `world_import_uuid` | pc |  | text | `NXRT_PKP_WORLD_IMPORT_UUID` | With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag, money and friendships on first boot (empty: read from the save). Next start. |
 
 Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop_members`, `native_touch`.
 

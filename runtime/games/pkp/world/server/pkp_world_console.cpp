@@ -2,6 +2,7 @@
 // World server: the terminal console (pkp_world_console.h).
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_actions.h"
+#include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
 
@@ -71,6 +72,7 @@ bool Console::frame(Server& s) {
     }
     if (closed) NXLOG_I(kTag, "console: stdin ended; no more commands (stop the server with Ctrl+C or by closing it)");
     for (const std::string& n : s.take_notes()) say(n);
+    for (const std::string& n : world_import::take_notes()) say(n);
     for (const std::string& raw : lines) {
         const std::string line = text::trim(raw);
         if (line.empty()) continue;
@@ -91,6 +93,8 @@ bool Console::frame(Server& s) {
             say(s.save());
         } else if (cmd == "backup") {
             say(s.backup());
+        } else if (cmd == "import") {
+            say(world_import::request(arg));
         } else if (cmd == "setblock") {
             int x = 0, y = 0, z = 0;
             unsigned block = 0;
@@ -131,7 +135,7 @@ bool Console::frame(Server& s) {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | backup | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
+            say("commands: list | status | kick <name or UUID start> | save | backup | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
                 "give <slot> <item> <count> | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");

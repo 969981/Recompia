@@ -15,6 +15,7 @@ struct Values {
     int autosave_minutes = 10;
     int backups_kept = 10;
     std::string log_level = "info";
+    std::string import_uuid;
 };
 
 // Reads <world>/server.toml (writing a default file when missing) and applies its values to nxrt::config for any key not already set
