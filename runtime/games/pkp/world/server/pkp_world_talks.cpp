@@ -308,8 +308,9 @@ void log_hold(::Ctx* c, const Talk& t, unsigned lane, uint64_t runner) {
 
 // A message on a lane other than 0 waits at step 1 for that slot's event camera to finish its move (layout kLaneStates), and offline
 // the game ticks only slot 0's camera, so it never does (run 6). The server has no view: the move is ended here (its busy byte
-// cleared) before the message's step 1 runs. Each client moves its own camera.
-void end_camera_move(Talk& t, unsigned lane, uint64_t track) {
+// cleared) before the message's step 1 runs. Each client moves its own camera. P6d: camera script commands are cues now (not run here,
+// pkp_world_talk_ui.h); the line names the command and the talk's commands run so far, to show what started the move.
+void end_camera_move(Talk& t, unsigned lane, uint64_t track, uint32_t command) {
     if (lane == 0 || guest::rd<uint32_t>(track + L::kTrackStep) != 1) return;
     const uint64_t states = guest::rd<uint64_t>(g_base + L::kLaneStates);
     if (!states) return;
@@ -318,8 +319,9 @@ void end_camera_move(Talk& t, unsigned lane, uint64_t track) {
         return;
     guest::wr<uint8_t>(st + L::kLaneStateBusy, 0);
     if (++t.camera_ends <= 3 || t.camera_ends % 100 == 0)
-        NXLOG_I(kTag, "talks: talk %u lane %u: slot %u's event camera move ended by the server (nothing ticks that camera here; %llu so far "
-                "this talk), so the message goes on", t.id, lane, lane, static_cast<unsigned long long>(t.camera_ends));
+        NXLOG_I(kTag, "talks: talk %u lane %u: slot %u's event camera move ended by the server at command 0x%x (nothing ticks that camera here; "
+                "%llu so far this talk, %zu distinct commands run before), so the message goes on", t.id, lane, lane, command,
+                static_cast<unsigned long long>(t.camera_ends), t.cmds.size());
 }
 
 // The script dispatcher: every command of a talk's lane counted; a new (track, command) pair is a Cue. The dispatch itself runs here
@@ -337,11 +339,11 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
     if (!tp) return 0;
     Talk& t = *tp;
     const uint32_t id = guest::rd<uint32_t>(cmd);
-    end_camera_move(t, lane, track);
+    end_camera_move(t, lane, track, id);
     const uint32_t step0 = guest::rd<uint32_t>(track + L::kTrackStep);
     const talk_ui::Kind kind = talk_ui::kind(id);
     uint64_t ret;
-    if (kind == talk_ui::Kind::Stub || kind == talk_ui::Kind::Remote) {
+    if (kind == talk_ui::Kind::Stub || kind == talk_ui::Kind::Remote || kind == talk_ui::Kind::Cue) {
         ret = talk_ui::dispatch(g_base, t.id, lane, track, cmd, id, [&](proto::Present p) { present(t, std::move(p)); });
     } else {
         g_dispatch_orig[lane] = true;
@@ -366,10 +368,12 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
         if (t.cmds[id] == 1)
             NXLOG_I(kTag, "talks: talk %u lane %u runs command 0x%x (%u) first (track 0x%llx, step %u)", t.id, lane, id, id,
                     static_cast<unsigned long long>(track), guest::rd<uint32_t>(track + L::kTrackStep));
-        proto::Present p;
-        p.type = proto::PresentType::Cue;
-        p.value = id;
-        present(t, p);
+        if (kind != talk_ui::Kind::Cue) {   // a cue command sent its own (playable) Cue above
+            proto::Present p;
+            p.type = proto::PresentType::Cue;
+            p.value = id;
+            present(t, p);
+        }
     }
     return 1;   // the dispatch ran above
 }

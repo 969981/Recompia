@@ -478,6 +478,20 @@ std::string Server::place_resident(unsigned chara, unsigned slot) {
                slots_[slot].heading);
 }
 
+std::string Server::place_player(unsigned slot, const float pos[3], float heading) {
+    if (slot >= slots_.size() || slots_[slot].state != Slot::Connected || !slots_[slot].streaming)
+        return "tp: no streaming player in slot " + std::to_string(slot);
+    Slot& s = slots_[slot];
+    proto::Place pl;
+    pl.has = true;
+    std::memcpy(pl.pos, pos, sizeof pl.pos);
+    pl.heading = heading;
+    s.placed = false;   // its positions are the old spot until the client says the new place holds
+    const bool ok = send_reliable(s, proto::Kind::Place, proto::encode(pl));
+    return fmt("tp: %s (slot %u) %s to %.1f %.1f %.1f heading %.2f", s.name.c_str(), slot, ok ? "gets a Place" : "could not be sent a Place", pos[0],
+               pos[1], pos[2], heading);
+}
+
 void Server::on_answer(Slot& s, const uint8_t* body, size_t n) {
     proto::Answer a;
     std::string why;

@@ -2,7 +2,8 @@
 // World server protocol: talks, Present and Answer (pkp_world_proto.h, P5a).
 //
 // Present: u32 talk, u8 type, u8 flags, u8 causer, u8 lane, then by type: Start u16 chara; Message u32 seq, u8 mode, u16 length, the
-// message bytes; Choices u32 seq, u8 n, n x (u32 kind, u16 id), the tail bytes, u32 value; Close u8 mode; Cue u32 value; End str why;
+// message bytes; Choices u32 seq, u8 n, n x (u32 kind, u16 id), the tail bytes, u32 value; Close u8 mode; Cue u32 value, u32 track,
+// u32 argc, u16 n + n bytes of args, u16 n + n bytes of the image (P6d; n 0: a cue for the log only); End str why;
 // Queued u32 value, str why; Ui u32 seq, u32 value, u32 track, u32 argc, u16 n + n bytes of args, u16 n + n bytes of the image. Message
 // and Choices end with u8 n texts (str raw, str expanded each; P5b). Answer: u32 talk, u32 seq, u8 type, u8 index, u16 text id, str text;
 // UiDone adds u16 n patches (u16 at, u16 k, k bytes), u8 n items (u32 item, i32 count), i32 money, u8 n fields (u32 at, u8 size, u32 value).
@@ -83,7 +84,11 @@ std::vector<uint8_t> encode(const Present& p) {
             break;
         }
         case PresentType::Close: w.u8(p.mode); break;
-        case PresentType::Cue: w.u32(p.value); break;
+        case PresentType::Cue:
+            w.u32(p.value).u32(p.ui_track).u32(p.ui_argc);
+            put_blob(w, p.ui_args);
+            put_blob(w, p.ui_image);
+            break;
         case PresentType::End: w.str(p.why); break;
         case PresentType::Queued: w.u32(p.value).str(p.why); break;
         case PresentType::Ui:
@@ -137,7 +142,15 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
             break;
         }
         case PresentType::Close: p->mode = r.u8(); break;
-        case PresentType::Cue: p->value = r.u32(); break;
+        case PresentType::Cue:
+            p->value = r.u32();
+            p->ui_track = r.u32();
+            p->ui_argc = r.u32();
+            if (!get_blob(r, &p->ui_args, kUiArgsMax * 8) || !get_blob(r, &p->ui_image, kRunnerImage)) {
+                *why = "a cue present with arguments or an image too long";
+                return false;
+            }
+            break;
         case PresentType::End: p->why = r.str(); break;
         case PresentType::Queued:
             p->value = r.u32();

@@ -13,7 +13,10 @@
 //            causer's bag change (a take window removes inside the window class, R4 hard case 7) and the body fields of
 //            layout::kUiBodyFields. Here they are applied (the runner patched, the bag changed inside the causer's acting scope, the
 //            fields written on the lane's body) and the command ends with the handler's own last result.
-// A remote wait not answered within kUiSeconds, or of an orphaned talk, ends with result 0 and no change (logged). Game thread only.
+// A remote wait not answered within kUiSeconds, or of an orphaned talk, ends with result 0 and no change (logged).
+// P6d (LOCAL-REVIEW change #4): the lane's camera and the screen fade (R4 class P, kCue in the .cpp) are cues, not waits: not run here
+// (the server has no view and never waits on a presentation), the command ends at once and the causer gets a Cue present with the
+// runner and the arguments; its game plays the command on its own lane 0 (client pkp_world_talk_ui.h). Game thread only.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -27,13 +30,13 @@ namespace nxrt::games::pkp::world::server::talk_ui {
 
 inline constexpr double kUiSeconds = 120.0;
 
-enum class Kind : uint8_t { Window, Server, Stub, Remote, Other };
+enum class Kind : uint8_t { Window, Server, Stub, Remote, Cue, Other };
 Kind kind(uint32_t command);
 const char* kind_name(Kind k);
 
 using Emit = std::function<void(proto::Present)>;
-// The dispatcher's call of a stub or remote command `id` (record `cmd`) on `track` for talk `talk` (its lane's runner; the causer's
-// scope is in): what the dispatcher returns (1: the command waits). `emit` sends the Ui present to the causer.
+// The dispatcher's call of a stub, remote or cue command `id` (record `cmd`) on `track` for talk `talk` (its lane's runner; the causer's
+// scope is in): what the dispatcher returns (1: the command waits). `emit` sends the Ui or Cue present to the causer.
 uint64_t dispatch(uint64_t base, uint32_t talk, unsigned lane, uint64_t track, uint64_t cmd, uint32_t id, const Emit& emit);
 // The talk's open Ui wait (its seq, command, since when).
 bool waiting(uint32_t talk, uint32_t* seq, uint32_t* command, double* since);

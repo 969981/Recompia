@@ -106,6 +106,14 @@ bool Console::frame(Server& s) {
             } else {
                 say(s.place_resident(chara, slot));
             }
+        } else if (cmd == "tp") {
+            unsigned slot = 0;
+            float pos[3] = {}, heading = 0;
+            if (std::sscanf(arg.c_str(), "%u %f %f %f %f", &slot, &pos[0], &pos[1], &pos[2], &heading) != 5 || slot > 3) {
+                say("tp: give a player slot (0..3), x y z and a heading (radians)");
+            } else {
+                say(s.place_player(slot, pos, heading));
+            }
         } else if (cmd == "requests") {
             for (const std::string& l : requests::lines()) say(l);
         } else if (cmd == "give") {
@@ -121,7 +129,7 @@ bool Console::frame(Server& s) {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | requests | "
+            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
                 "give <slot> <item> <count> | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");

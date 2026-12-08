@@ -10,6 +10,7 @@
 #include "nxrt/log.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_container.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::menu_ops {
@@ -18,7 +19,6 @@ namespace {
 using proto::kTag;
 namespace L = layout;
 constexpr uint64_t kSlot = 16, kSlotItem = 8, kSlotCount = 0xc;
-constexpr size_t kMaxCommitSlots = 1024;     // what the scratch area holds (a container's slice is at most 200, R7)
 constexpr uint64_t kScratchRoom = 0x10000;   // the call's data sits there, its stack below
 
 using Totals = std::map<uint32_t, uint32_t>;   // item word (bits 0..30) -> count
@@ -119,36 +119,31 @@ bool container(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* wh
         *why = "container kind " + std::to_string(kind) + " is not a container";
         return false;
     }
-    if (in.bag.size() != proto::kBagSlots || in.slots.size() > kMaxCommitSlots) {
+    if (in.bag.size() != proto::kBagSlots || in.slots.size() > container::kMaxSlots) {
         *why = "a container move with " + std::to_string(in.bag.size()) + " bag slots and " + std::to_string(in.slots.size()) + " container slots";
         return false;
     }
-    const uint64_t sp = guest::scratch(c, kScratchRoom);
-    const uint64_t store = guest::call(c, base + L::kStoreOf, 0, kind, type, id, 0, sp);
-    const uint64_t out = sp + 0x100;   // u32 first, u32 count
-    guest::wr<uint64_t>(out, 0);
-    guest::call(c, base + L::kSliceOf, type, id & 0xffff, out, out + 4, 0, sp);
-    const uint32_t first = guest::rd<uint32_t>(out), count = guest::rd<uint32_t>(out + 4);
-    if (!store || !count || count > kMaxCommitSlots || !guest::ok(store + uint64_t{first + count} * kSlot, 1)) {
+    container::Slice sl;
+    if (!container::slice(c, base, kind, type, id, &sl)) {
         std::snprintf(t, sizeof t, "container (kind %u type %u id %u) has no slice on the server (store 0x%llx, first %u, count %u)", kind, type, id,
-                      static_cast<unsigned long long>(store), first, count);
+                      static_cast<unsigned long long>(sl.store), sl.first, sl.count);
         *why = t;
         return false;
     }
+    const uint32_t first = sl.first, count = sl.count;
+    const uint64_t store = sl.store;
     bag::Contents now_bag;
     bag::read(base, &now_bag);
     Totals before, after;
     for (const proto::BagSlot& s : now_bag.slots) add(before, s.item, s.count);
-    for (uint32_t i = 0; i < count; ++i) {
-        const uint64_t a = store + uint64_t{first + i} * kSlot;
-        add(before, guest::rd<uint32_t>(a + kSlotItem), guest::rd<uint8_t>(a + kSlotCount));
-    }
+    for (const proto::BagSlot& s : container::read(sl)) add(before, s.item, s.count);
     for (const proto::BagSlot& s : in.bag) add(after, s.item, s.count);
     for (const proto::BagSlot& s : in.slots) add(after, s.item, s.count);
     if (before != after) {
         *why = "the move changes what the bag and the container hold together: " + totals_diff(before, after);
         return false;
     }
+    const uint64_t sp = guest::scratch(c, kScratchRoom);
     const uint64_t vec = sp + 0x200, data = sp + 0x300;
     put_vector(vec, data, in.bag);
     const uint64_t rb = guest::call(c, base + L::kBagCommit, 0, bag_kind, vec, type, id, sp);

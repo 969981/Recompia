@@ -1192,12 +1192,12 @@ constexpr uint64_t kEventModeWord = 0x35650e8, kEventModeLane1 = 0x144;   // *(m
 // kChallengeClaim(x0 CM, w1 id 1..kChallengeMax): state 3 -> 4 (0x63732c, kind 7 raised) and the coins (0x637480) when not a visitor.
 // kBagCommit / kContainerCommit(w0 player, w1 kind, x2 &{data, length} of 16-byte slots (+8 item word, +0xc count), w3 type, w4 id) -> 1:
 // the screen's temp copy written over the live slots (kind 0 or 4: the 130 bag slots of the player; another kind: the slice
-// kSliceOf(w0 type, w1 id, &first, &count) of kStoreOf(w0 player, w1 kind, w2 type, w3 id, w4 0)). The container screen's commit
-// 0xff3be8 calls the bag commit (return address kCommitBagLr) and then the container commit (kCommitContainerLr); the bag screen's own
-// commit returns to kCommitBagOnlyLr.
+// kSliceOf(w0 type, w1 id, &first, &count) of kStoreOf(w0 player, w1 kind, w2 type, w3 id, w4 0)). Only the container screen's staged
+// path (an item held with X, commit 0xff3be8) goes through them; its A "Add" / "Take" moves write the live slots directly (P6-NOTES 18),
+// so a client watches the open screen's slots (kContainerScreenFrame, x0 = the screen: kind u8 +0x168, type u8 +0x148, id u16 +0x154).
 constexpr uint64_t kShopBuy = 0xe88868, kChallengeClaim = 0x645c90;
 constexpr uint64_t kBagCommit = 0xe707c0, kContainerCommit = 0xe709c0, kStoreOf = 0xe6dc2c, kSliceOf = 0x2ee4bc;
-constexpr uint64_t kCommitBagLr = 0xff3cf8, kCommitContainerLr = 0xff3d20, kCommitBagOnlyLr = 0xff3cc0;
+constexpr uint64_t kContainerScreenFrame = 0xfeee78, kContainerScreenType = 0x148, kContainerScreenId = 0x154, kContainerScreenKind = 0x168;
 constexpr uint32_t kCommitKindBag = 0, kCommitKindBag2 = 4, kCommitKindNone = 9;
 // The funnel every item that enters a player's bag goes through: kBagGiveFunnel(x0 player, x1 stack (+8 u16 item & 0x1fff, +0xc count),
 // ...) (co-op's give log, pkp_coop_gives.cpp). P6a's craft probe logs its callers on a client (the craft commit is not found, R7 O1).

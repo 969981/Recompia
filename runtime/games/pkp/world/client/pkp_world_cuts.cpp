@@ -79,12 +79,23 @@ int on_cell_writer(::Ctx* c, uint64_t, void*) {
             std::lock_guard<std::mutex> lk(g_mu);
             n = ++g_writer_callers[lr - g_base];
         }
-        if (n <= 3 || n % 100 == 0)
+        if (n <= 3 || n % 100 == 0) {
+            // The callers above it (frame records), so an uncut world change names its path (P6d: a Rock Smash swing at a placed
+            // storage box removed it here through 0x179324 < 0x17e380 < kPartRemove).
+            uint64_t chain[5] = {};
+            uint64_t fp = c->x[29];
+            for (uint64_t& r : chain) {
+                if (!guest::ok(fp, 16)) break;
+                r = guest::rd<uint64_t>(fp + 8);
+                fp = guest::rd<uint64_t>(fp);
+            }
+            auto off = [](uint64_t a) { return static_cast<unsigned long long>(a >= g_base ? a - g_base : 0); };
             NXLOG_I(kTag, "cuts: cell writer called from 0x%llx on this client (not a cut point; let through, call %llu from there): (%d,%d,%d) "
-                          "block 0x%llx",
+                          "block 0x%llx; callers 0x%llx < 0x%llx < 0x%llx < 0x%llx < 0x%llx",
                     static_cast<unsigned long long>(lr - g_base), static_cast<unsigned long long>(n), static_cast<int>(static_cast<int32_t>(c->x[1])),
                     static_cast<int>(static_cast<int32_t>(c->x[2])), static_cast<int>(static_cast<int32_t>(c->x[3])),
-                    static_cast<unsigned long long>(c->x[4] & 0xffff));
+                    static_cast<unsigned long long>(c->x[4] & 0xffff), off(chain[0]), off(chain[1]), off(chain[2]), off(chain[3]), off(chain[4]));
+        }
         return 0;
     }
     proto::Intent in;

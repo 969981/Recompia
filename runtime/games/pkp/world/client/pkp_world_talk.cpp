@@ -302,7 +302,8 @@ bool apply(::Ctx* c, const proto::Present& p) {
         case proto::PresentType::Close: close_window(c, p.mode, "the server's window closed"); return true;
         case proto::PresentType::Cue:
             ++g_cues;
-            NXLOG_D(kTag, "talk: talk %u cue: command 0x%x", p.talk, p.value);
+            NXLOG_D(kTag, "talk: talk %u cue: command 0x%x%s", p.talk, p.value, p.ui_image.empty() ? "" : " (played here)");
+            if (!p.ui_image.empty()) talk_ui::cue(c, p.talk, p);
             return true;
         default: return true;
     }
@@ -436,10 +437,9 @@ void game_frame(::Ctx* c, bool stage_up) {
                 g_wait == Wait::Advance ? "advance" : g_wait == Wait::Choice ? "pick" : "nothing", g_wait_seq);
         g_win_state = st;
     }
-    if (talk_ui::active()) {
-        if (std::optional<proto::Answer> a = talk_ui::frame(c)) send_answer(std::move(*a));
-        return;
-    }
+    const bool ui = talk_ui::active();   // a Ui command holds the talk; a cue plays beside the window
+    if (std::optional<proto::Answer> a = talk_ui::frame(c)) send_answer(std::move(*a));
+    if (ui) return;
     poll_wait(c);
 }
 

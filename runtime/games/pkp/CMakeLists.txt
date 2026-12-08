@@ -290,6 +290,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/proto/pkp_world_proto_talk.cpp"
         "${_pkp}/world/proto/pkp_world_proto_game.cpp"
         "${_pkp}/world/shared/pkp_world_bag.cpp"
+        "${_pkp}/world/shared/pkp_world_container.cpp"
         "${_pkp}/world/shared/pkp_world_cells.cpp"
         "${_pkp}/world/shared/pkp_world_drops.cpp"
         "${_pkp}/world/shared/pkp_world_placing.cpp"

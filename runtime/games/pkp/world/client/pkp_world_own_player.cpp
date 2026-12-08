@@ -27,6 +27,7 @@ unsigned g_stages = 0;
 // the Place and the look (g_mu)
 std::mutex g_mu;
 bool g_have_place = false;
+bool g_place_new = false;   // a Place came since the game thread last looked (a later one: the operator's `tp`, P6d)
 proto::Place g_place;
 std::vector<uint8_t> g_look;
 bool g_look_new = false;
@@ -266,6 +267,7 @@ void install(HookSet& hooks, uint64_t base) {
     g_replaces = 0;
     std::lock_guard<std::mutex> l(g_mu);
     g_have_place = false;
+    g_place_new = false;
     g_look.clear();
     g_look_new = false;
 }
@@ -276,6 +278,7 @@ void on_place(const proto::Place& p) {
     std::lock_guard<std::mutex> l(g_mu);
     g_place = p;
     g_have_place = true;
+    g_place_new = true;
     NXLOG_I(kTag, "own player: Place from the server: %s %.1f %.1f %.1f heading %.2f", p.has ? "back to" : "none (first join)", p.pos[0], p.pos[1],
             p.pos[2], p.heading);
 }
@@ -322,6 +325,20 @@ void game_frame(::Ctx* c, bool up, int member) {
     if (!own) return;
     rebind_pad(c, own);
     apply_look(c, own);
+    bool fresh = false;
+    {
+        std::lock_guard<std::mutex> l(g_mu);
+        fresh = g_place_new;
+        g_place_new = false;
+    }
+    if (fresh && g_placed.load(std::memory_order_relaxed)) {   // a later Place (the operator's `tp`): warped again, the same checks
+        g_placed = false;
+        g_tries = 0;
+        g_checking = false;
+        g_guarding = false;
+        g_done_s = t - kPlaceAfterSeconds;
+        NXLOG_I(kTag, "own player: a new Place from the server after the player was placed: placed again");
+    }
     if (!g_placed.load(std::memory_order_relaxed) && t - g_done_s >= kPlaceAfterSeconds) apply_place(c, own, t);
     else guard_place(own, t);
 }

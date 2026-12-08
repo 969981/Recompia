@@ -25,8 +25,9 @@ namespace nxrt::games::pkp::world::proto {
 // flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4); 7: cell deltas as the game's own cell records, placed
 // parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c); 9: talks run by the server (talk
 // intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b); 11: field deltas
-// of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a)
-inline constexpr uint16_t kProtocolVersion = 12;
+// of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a); 12: the Outcome intent,
+// the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d)
+inline constexpr uint16_t kProtocolVersion = 13;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -329,7 +330,9 @@ enum class PresentType : uint8_t {
     Message = 2,   // a message (seq): `mode` 0 a new window (0xaa1324), 1 the next text in the open one (0xaa1438), 2 a timed one (0xaa1600)
     Choices = 3,   // a choice list (seq): ids, kinds, the list's tail bytes; `value` = the 0xaa31c0 argument that followed it
     Close = 4,     // the window closed: `mode` 0 = 0xaa2604, 1 = 0xaa26dc
-    Cue = 5,       // a script command ran on the talk's lane: `value` = its id (what the scene does, for the census and the client's log)
+    Cue = 5,       // a script command ran on the talk's lane: `value` = its id (what the scene does, for the census and the client's log);
+                   // (P6d) with `ui_image` (and `ui_track`, `ui_argc`, `ui_args` as for Ui) a presentation command the server did not run
+                   // (camera, fade): the causer plays it on its own lane 0 and answers nothing
     End = 6,       // the talk is over (`why`); the lane is free
     Queued = 7,    // every talk lane is busy: the talk waits, `value` = its place in the queue
     Ui = 8,        // a script command that waits on the causer's own UI (seq): `value` = the command id; the causer runs its handler on

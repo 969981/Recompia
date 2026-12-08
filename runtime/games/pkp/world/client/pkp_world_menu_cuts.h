@@ -5,9 +5,11 @@
 //   buy        the shop's buy (layout::kShopBuy): sent as a Buy intent, not run; the screen is told it bought (bit 0), so it plays its
 //              own "bought" path, and the server's record and deltas show the real result (a refusal shows a notice and the record).
 //   claim      the challenge claim (layout::kChallengeClaim): sent as a Claim intent, not run.
-//   container  the container screen's commit 0xff3be8: its bag commit (layout::kBagCommit from kCommitBagLr) is kept, its container
-//              commit (layout::kContainerCommit from kCommitContainerLr) sends both as one Container intent; neither runs here. Other
-//              callers of the two commits run as they are (the bag screen's own commit: its rearranged bag goes as a bag order, cuts.h).
+//   container  the open container screen (layout::kContainerScreenFrame) is watched: its A "Add" / "Take" moves write the live slots
+//              without a commit (P6-NOTES 18), so each change of the container's slice or the bag while it is open goes as one
+//              Container intent with both arrays (the game's own move runs here too; the server checks the totals and runs the
+//              commits, and its record comes back). The bag screen (kind 0 / 4) is not watched: its rearranged bag goes as a bag order
+//              (cuts.h).
 // Intents get their own seq numbers (kSeqBase + n), so they never meet the P4 cuts' or the talks' in the server's log.
 #pragma once
 #include <cstdint>

@@ -26,7 +26,29 @@ constexpr uint32_t kServer[] = {0x79, 0x7e};
 constexpr uint32_t kStub[] = {0x44, 0x82, 0x83};
 constexpr uint32_t kRemote[] = {0x05, 0x25, 0x26, 0x29, 0x2a, 0x2b, 0x39, 0x3a, 0x42, 0x43, 0x4a, 0x4b, 0x57, 0x65,
                                 0x71, 0x76, 0x81, 0x88, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x97, 0x9b, 0xad, 0xca, 0xcf};
+// R4 class P, the lane's own camera and the screen fade (re/R4-script-commands.tsv): camera 0x06 0x07 0x08 0x0a 0x59 0x5a 0x5b 0x5c 0x60
+// 0x61 0x62 0x64 0x6d, fade in / out 0x1a 0x1b.
+constexpr uint32_t kCue[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x59, 0x5a, 0x5b, 0x5c, 0x60, 0x61, 0x62, 0x64, 0x6d};
 constexpr uint64_t kCmdArgs = 8, kCmdCount = 0x10;
+
+// The lane's runner and the command's arguments, as a Ui or a Cue present carries them; false when the track is not inside its runner.
+bool fill_image(uint64_t track, uint64_t cmd, proto::Present* p, std::string* args_text) {
+    const uint64_t runner = guest::rd<uint64_t>(track + L::kTrackRunner);
+    if (!guest::ok(runner, proto::kRunnerImage) || track < runner || track + proto::kTrackBytes > runner + proto::kRunnerImage) return false;
+    p->ui_track = static_cast<uint32_t>(track - runner);
+    const uint64_t args = guest::rd<uint64_t>(cmd + kCmdArgs);
+    p->ui_argc = guest::rd<uint32_t>(cmd + kCmdCount);
+    const size_t k = std::min<size_t>(p->ui_argc, proto::kUiArgsMax) * 8;
+    if (args && k && guest::ok(args, k)) p->ui_args.assign(reinterpret_cast<const uint8_t*>(args), reinterpret_cast<const uint8_t*>(args) + k);
+    p->ui_image.assign(reinterpret_cast<const uint8_t*>(runner), reinterpret_cast<const uint8_t*>(runner) + proto::kRunnerImage);
+    for (size_t i = 0; i + 8 <= p->ui_args.size(); i += 8) {
+        uint32_t tag, v;
+        std::memcpy(&tag, p->ui_args.data() + i, 4);
+        std::memcpy(&v, p->ui_args.data() + i + 4, 4);
+        *args_text += (args_text->empty() ? "" : ", ") + std::to_string(tag) + ":" + std::to_string(v);
+    }
+    return true;
+}
 
 struct Wait {
     uint32_t seq = 0, command = 0;
@@ -38,6 +60,7 @@ struct Wait {
 
 std::map<uint32_t, Wait> g_waits;   // by talk
 uint32_t g_seq = 0;
+uint64_t g_cues = 0;                // cue commands ended here and sent to their causers
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -130,6 +153,7 @@ Kind kind(uint32_t id) {
     if (in(kServer, id)) return Kind::Server;
     if (in(kStub, id)) return Kind::Stub;
     if (in(kRemote, id)) return Kind::Remote;
+    if (in(kCue, id)) return Kind::Cue;
     return Kind::Other;
 }
 
@@ -139,6 +163,7 @@ const char* kind_name(Kind k) {
         case Kind::Server: return "server";
         case Kind::Stub: return "stub";
         case Kind::Remote: return "remote";
+        case Kind::Cue: return "cue";
         case Kind::Other: return "other";
     }
     return "?";
@@ -150,6 +175,20 @@ uint64_t dispatch(uint64_t base, uint32_t talk, unsigned lane, uint64_t track, u
                 id == 0x44 ? "the name entry: a player's name is its join name" : "a Link Play screen inside a script");
         return 0;
     }
+    if (kind(id) == Kind::Cue) {
+        proto::Present p;
+        p.type = proto::PresentType::Cue;
+        p.value = id;
+        std::string a;
+        const bool img = fill_image(track, cmd, &p, &a);
+        ++g_cues;
+        if (g_cues <= 20 || g_cues % 100 == 0)
+            NXLOG_I(kTag, "talk ui: talk %u lane %u command 0x%x (camera / fade) not run here: ends at once; %s (%u args [%s]; %llu cues so far)", talk,
+                    lane, id, img ? "the causer plays it on its own lane 0" : "the track is not inside its runner, sent for the log only",
+                    p.ui_argc, a.c_str(), static_cast<unsigned long long>(g_cues));
+        emit(std::move(p));
+        return 0;
+    }
     auto it = g_waits.find(talk);
     if (it != g_waits.end() && (it->second.track != track || it->second.cmd != cmd)) {
         NXLOG_W(kTag, "talk ui: talk %u: wait %u (command 0x%x) dropped: the track runs another command now (0x%x)", talk, it->second.seq,
@@ -158,10 +197,13 @@ uint64_t dispatch(uint64_t base, uint32_t talk, unsigned lane, uint64_t track, u
         it = g_waits.end();
     }
     if (it == g_waits.end()) {
-        const uint64_t runner = guest::rd<uint64_t>(track + L::kTrackRunner);
-        if (!guest::ok(runner, proto::kRunnerImage) || track < runner || track + proto::kTrackBytes > runner + proto::kRunnerImage) {
+        proto::Present p;
+        p.type = proto::PresentType::Ui;
+        p.value = id;
+        std::string a;
+        if (!fill_image(track, cmd, &p, &a)) {
             NXLOG_W(kTag, "talk ui: talk %u lane %u command 0x%x: track 0x%llx is not inside its runner 0x%llx: ends at once (result 0)", talk, lane,
-                    id, static_cast<unsigned long long>(track), static_cast<unsigned long long>(runner));
+                    id, static_cast<unsigned long long>(track), static_cast<unsigned long long>(guest::rd<uint64_t>(track + L::kTrackRunner)));
             return 0;
         }
         Wait w;
@@ -170,23 +212,7 @@ uint64_t dispatch(uint64_t base, uint32_t talk, unsigned lane, uint64_t track, u
         w.track = track;
         w.cmd = cmd;
         w.since = now_s();
-        proto::Present p;
-        p.type = proto::PresentType::Ui;
         p.seq = w.seq;
-        p.value = id;
-        p.ui_track = static_cast<uint32_t>(track - runner);
-        const uint64_t args = guest::rd<uint64_t>(cmd + kCmdArgs);
-        p.ui_argc = guest::rd<uint32_t>(cmd + kCmdCount);
-        const size_t k = std::min<size_t>(p.ui_argc, proto::kUiArgsMax) * 8;
-        if (args && k && guest::ok(args, k)) p.ui_args.assign(reinterpret_cast<const uint8_t*>(args), reinterpret_cast<const uint8_t*>(args) + k);
-        p.ui_image.assign(reinterpret_cast<const uint8_t*>(runner), reinterpret_cast<const uint8_t*>(runner) + proto::kRunnerImage);
-        std::string a;
-        for (size_t i = 0; i + 8 <= p.ui_args.size(); i += 8) {
-            uint32_t tag, v;
-            std::memcpy(&tag, p.ui_args.data() + i, 4);
-            std::memcpy(&v, p.ui_args.data() + i + 4, 4);
-            a += (a.empty() ? "" : ", ") + std::to_string(tag) + ":" + std::to_string(v);
-        }
         NXLOG_I(kTag, "talk ui: talk %u lane %u command 0x%x waits on the causer's own UI: wait %u sent (track +0x%x, %u args [%s], window %s)", talk,
                 lane, id, w.seq, p.ui_track, p.ui_argc, a.c_str(), talk_window::up(talk) ? "up" : "down");
         g_waits[talk] = std::move(w);

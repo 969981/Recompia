@@ -55,6 +55,9 @@ public:
     std::string kick(const std::string& who);
     // Console `tpnpc` (rig aid): the resident goes in front of the player in `slot`, by the heading its positions carry; the answer line.
     std::string place_resident(unsigned chara, unsigned slot);
+    // Console `tp` (rig aid, P6d): the player in `slot` gets a Place to that spot (its client warps its own avatar there, as at a
+    // join); the answer line.
+    std::string place_player(unsigned slot, const float pos[3], float heading);
     // Console: the world is saved now (the game's autosave into the world folder); the answer line. The result comes later as a note.
     std::string save();
     // Lines for the console that came later (a save's result); emptied.
