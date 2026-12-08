@@ -1319,4 +1319,5 @@ export default {
   "Joining {name}": "Trete {name} bei",
   "Host a server": "Server hosten",
   "Join a server": "Server beitreten",
+  'No starter world template found': "Keine Startwelt-Vorlage gefunden",
 };

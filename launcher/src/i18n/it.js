@@ -1319,4 +1319,5 @@ export default {
   "Joining {name}": "Connessione a {name}",
   "Host a server": "Ospita un server",
   "Join a server": "Unisciti a un server",
+  'No starter world template found': "Nessun modello di mondo iniziale trovato",
 };

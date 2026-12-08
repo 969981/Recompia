@@ -1317,4 +1317,5 @@ export default {
   "Joining {name}": "Entrando em {name}",
   "Host a server": "Hospedar servidor",
   "Join a server": "Entrar em um servidor",
+  'No starter world template found': "Nenhum modelo de mundo inicial encontrado",
 };

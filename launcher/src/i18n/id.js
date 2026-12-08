@@ -1316,4 +1316,5 @@ export default {
   "Joining {name}": "Bergabung ke {name}",
   "Host a server": "Host server",
   "Join a server": "Gabung server",
+  'No starter world template found': "Template dunia awal tidak ditemukan",
 };

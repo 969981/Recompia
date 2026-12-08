@@ -1319,4 +1319,5 @@ export default {
   "Joining {name}": "正在加入 {name}",
   "Host a server": "主持服务器",
   "Join a server": "加入服务器",
+  'No starter world template found': "未找到初始世界模板",
 };

@@ -1319,4 +1319,5 @@ export default {
   "Joining {name}": "{name} に参加中",
   "Host a server": "サーバーをホスト",
   "Join a server": "サーバーに参加",
+  'No starter world template found': "スターターワールドのテンプレートが見つかりません",
 };

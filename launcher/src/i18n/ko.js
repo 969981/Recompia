@@ -1319,4 +1319,5 @@ export default {
   "Joining {name}": "{name}에 참가 중",
   "Host a server": "서버 호스트",
   "Join a server": "서버 참가",
+  'No starter world template found': "스타터 월드 템플릿을 찾을 수 없습니다",
 };
