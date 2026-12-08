@@ -43,6 +43,9 @@ const char* intent_name(IntentType t) {
         case IntentType::AddPart: return "add-part";
         case IntentType::PickUpPart: return "pick-up-part";
         case IntentType::Talk: return "talk";
+        case IntentType::Buy: return "buy";
+        case IntentType::Claim: return "claim";
+        case IntentType::Container: return "container";
     }
     return "?";
 }
@@ -79,6 +82,18 @@ std::vector<uint8_t> encode(const Intent& i) {
             w.u16(i.block);
             break;
         case IntentType::Talk: w.u16(i.chara).u16(i.actor); break;
+        case IntentType::Buy:
+        case IntentType::Claim:
+            for (uint32_t v : i.menu) w.u32(v);
+            break;
+        case IntentType::Container: {
+            for (uint32_t v : i.menu) w.u32(v);
+            put_bag(w, i.bag);
+            const size_t k = i.slots.size() < kMaxContainerSlots ? i.slots.size() : kMaxContainerSlots;
+            w.u16(static_cast<uint16_t>(k));
+            for (size_t s = 0; s < k; ++s) w.u32(i.slots[s].item).u8(i.slots[s].count);
+            break;
+        }
     }
     return std::move(w.b);
 }
@@ -140,6 +155,28 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             i->chara = r.u16();
             i->actor = r.u16();
             break;
+        case IntentType::Buy:
+        case IntentType::Claim:
+            for (uint32_t& v : i->menu) v = r.u32();
+            break;
+        case IntentType::Container: {
+            for (uint32_t& v : i->menu) v = r.u32();
+            if (!get_bag(r, &i->bag)) {
+                *why = "a container intent cut short (bag)";
+                return false;
+            }
+            const size_t k = r.u16();
+            if (k > kMaxContainerSlots || !r.need(k * kBagSlotBytes)) {
+                *why = "a container intent with " + std::to_string(k) + " slots";
+                return false;
+            }
+            i->slots.assign(k, BagSlot{});
+            for (BagSlot& s : i->slots) {
+                s.item = r.u32();
+                s.count = r.u8();
+            }
+            break;
+        }
         default:
             *why = "unknown intent type " + std::to_string(t);
             return false;

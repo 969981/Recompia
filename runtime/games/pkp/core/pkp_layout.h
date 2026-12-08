@@ -1186,4 +1186,41 @@ constexpr unsigned kScriptCommands = 0xd1;
 constexpr uint64_t kLaneImageByte = 0x4021;                      // ER + 0x4021
 constexpr uint64_t kEventModeWord = 0x35650e8, kEventModeLane1 = 0x144;   // *(main + 0x35650e8) + 0x144
 
+// World server P6a (modding-docs world-server/P6-NOTES.md; re/R7-UI.md, R9-SLOTS.md). The menu operations a client sends as intents:
+// kShopBuy(w0 screen player, w1 entry 1..0x7ff, w2 count, w3 flag) -> bit 0 bought (stock 0xe88568, price 0xe88424, money on CM,
+// purchase record 0x5bdc5c, then the give 0xe889f8: bag add, recipe); its UI caller 0xf154a0 sets screen + 201 bit 0 on a buy.
+// kChallengeClaim(x0 CM, w1 id 1..kChallengeMax): state 3 -> 4 (0x63732c, kind 7 raised) and the coins (0x637480) when not a visitor.
+// kBagCommit / kContainerCommit(w0 player, w1 kind, x2 &{data, length} of 16-byte slots (+8 item word, +0xc count), w3 type, w4 id) -> 1:
+// the screen's temp copy written over the live slots (kind 0 or 4: the 130 bag slots of the player; another kind: the slice
+// kSliceOf(w0 type, w1 id, &first, &count) of kStoreOf(w0 player, w1 kind, w2 type, w3 id, w4 0)). The container screen's commit
+// 0xff3be8 calls the bag commit (return address kCommitBagLr) and then the container commit (kCommitContainerLr); the bag screen's own
+// commit returns to kCommitBagOnlyLr.
+constexpr uint64_t kShopBuy = 0xe88868, kChallengeClaim = 0x645c90;
+constexpr uint64_t kBagCommit = 0xe707c0, kContainerCommit = 0xe709c0, kStoreOf = 0xe6dc2c, kSliceOf = 0x2ee4bc;
+constexpr uint64_t kCommitBagLr = 0xff3cf8, kCommitContainerLr = 0xff3d20, kCommitBagOnlyLr = 0xff3cc0;
+constexpr uint32_t kCommitKindBag = 0, kCommitKindBag2 = 4, kCommitKindNone = 9;
+// The funnel every item that enters a player's bag goes through: kBagGiveFunnel(x0 player, x1 stack (+8 u16 item & 0x1fff, +0xc count),
+// ...) (co-op's give log, pkp_coop_gives.cpp). P6a's craft probe logs its callers on a client (the craft commit is not found, R7 O1).
+constexpr uint64_t kBagGiveFunnel = 0x2e49c0;
+// The save regions the world shares (world/server/pkp_world_regions.h): save root + [from, to). Left out on purpose: the friendship
+// rows (save root + 0x120 .. 0x62f20, per player), the bags (0x13d5150 + 130 x 16, per player), the money (kSaveMoney, per player),
+// the identity (0x13d3a89), the clock (0x4a4404, the world time message), m_systemSave, the character status (0x7419d0 on: positions)
+// and the map data (cells: the cell deltas).
+struct SharedRegion {
+    uint32_t from, to;
+    const char* name;
+};
+inline constexpr SharedRegion kSharedRegions[] = {
+    {0x4a26a0, 0x4a4404, "story and abilities"},
+    {0x4a4408, 0x4a5410, "story and abilities (after the clock)"},
+    {0x6a54f0, 0x7416ac, "contents, challenges, shop, histories"},
+    {0x7416b0, 0x7419d0, "contents tail (after the money)"},
+    {0x9659a0, 0x96c600, "quests (27 KB, PLAN 14; rounded up)"},
+    {0xa0ee20, 0xa51698, "gimmicks, growth, placement, habitats"},
+    {0x13d5970, 0x13db7c0, "common store"},
+    {0x13ea9a8, 0x1462438, "stage store"},
+};
+constexpr uint64_t kFriendGain = 0x3a89fc;      // (comp, s16 amount, w2 flag): every friendship gain; comp +0xc = u32 chara
+constexpr uint64_t kFriendGainChara = 0xc;
+
 }  // namespace nxrt::games::pkp::layout

@@ -288,6 +288,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/proto/pkp_world_proto_entities.cpp"
         "${_pkp}/world/proto/pkp_world_proto_world.cpp"
         "${_pkp}/world/proto/pkp_world_proto_talk.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_game.cpp"
         "${_pkp}/world/shared/pkp_world_bag.cpp"
         "${_pkp}/world/shared/pkp_world_cells.cpp"
         "${_pkp}/world/shared/pkp_world_drops.cpp"
@@ -310,7 +311,14 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_talk_lanes.cpp"
         "${_pkp}/world/server/pkp_world_talk_text.cpp"
         "${_pkp}/world/server/pkp_world_talk_ui.cpp"
+        "${_pkp}/world/server/pkp_world_server_deltas.cpp"
+        "${_pkp}/world/server/pkp_world_regions.cpp"
+        "${_pkp}/world/server/pkp_world_player_data.cpp"
+        "${_pkp}/world/server/pkp_world_friends.cpp"
+        "${_pkp}/world/server/pkp_world_menu_ops.cpp"
         "${_pkp}/world/client/pkp_world_client.cpp"
+        "${_pkp}/world/client/pkp_world_menu_cuts.cpp"
+        "${_pkp}/world/client/pkp_world_shared.cpp"
         "${_pkp}/world/client/pkp_world_talk.cpp"
         "${_pkp}/world/client/pkp_world_talk_text.cpp"
         "${_pkp}/world/client/pkp_world_talk_ui.cpp"
@@ -349,7 +357,8 @@ add_executable(pkp_world_bot EXCLUDE_FROM_ALL
     "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
     "${_pkp}/world/proto/pkp_world_proto_entities.cpp"
     "${_pkp}/world/proto/pkp_world_proto_world.cpp"
-    "${_pkp}/world/proto/pkp_world_proto_talk.cpp")
+    "${_pkp}/world/proto/pkp_world_proto_talk.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_game.cpp")
 target_include_directories(pkp_world_bot PRIVATE ${NXRT_GAME_PKP_INCLUDES})
 target_link_libraries(pkp_world_bot PRIVATE nxrt)
 target_compile_features(pkp_world_bot PRIVATE cxx_std_20)

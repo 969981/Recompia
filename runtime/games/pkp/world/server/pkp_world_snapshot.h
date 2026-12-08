@@ -30,6 +30,7 @@ struct Result {
     bool ok = false;
     std::string why;                                    // !ok: what went wrong
     uint32_t id = 0;
+    uint32_t gen = 0;                                   // the ask the save answered (regions::baseline was taken there, P6a)
     std::shared_ptr<const std::vector<uint8_t>> body;   // the Snapshot message body (ok)
     proto::SnapshotSizes sizes;
     std::vector<std::pair<std::string, size_t>> files;  // path, bytes

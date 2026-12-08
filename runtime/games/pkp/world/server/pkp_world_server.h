@@ -90,11 +90,12 @@ private:
     };
     void on_snapshot();          // a finished world save: sent to every player awaiting one
     void stream();               // entities, players and time to every streaming player (entities::take)
-    void start_stream(Slot& s);  // the full picture to a player whose snapshot just went
+    void start_stream(Slot& s, uint32_t gen);  // the full picture to a player whose snapshot (of save ask `gen`) just went
     void on_position(Slot& s, const uint8_t* body, size_t n);
     void on_intent(Slot& s, const uint8_t* body, size_t n);           // P4: to the actions (pkp_world_actions.h); P5a talks to talks
     void on_answer(Slot& s, const uint8_t* body, size_t n);           // P5a: to the talks (pkp_world_talks.h)
-    void world_deltas();                                              // P4: cells, ground items and bags the actions changed
+    void world_deltas();   // P4: cells, ground items and bags the actions changed; P6a: field deltas, player data (server_deltas.cpp)
+    void game_deltas();    // P6a: the shared regions' field deltas and the players' own data (pkp_world_server_deltas.cpp)
     void send_record(Slot& s, const bag::Contents& b, const char* why);
     void send_cells(Slot& s, const proto::CellDelta& d);   // cut into messages of kCellRowsPerMessage rows
     bool send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body);

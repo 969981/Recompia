@@ -24,8 +24,9 @@ namespace nxrt::games::pkp::world::proto {
 // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d); 5: the player's look in the hello, Place, position
 // flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4); 7: cell deltas as the game's own cell records, placed
 // parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c); 9: talks run by the server (talk
-// intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b)
-inline constexpr uint16_t kProtocolVersion = 10;
+// intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b); 11: field deltas
+// of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a)
+inline constexpr uint16_t kProtocolVersion = 11;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -33,7 +34,7 @@ inline constexpr const char* kTag = "world";   // log tag of the world server's 
 // channels are settled once; receiving one is logged and dropped until its phase lands.
 enum class Kind : uint8_t {
     Snapshot = 1,       // server -> client, reliable: the join snapshot (the world's save files, zlib; later the entity table + own record)
-    FieldDelta = 2,     // server -> client, reliable: {seq, field path hash, offset, bytes} runs of saved state
+    FieldDelta = 2,     // server -> client, reliable: runs of the shared save regions (save root offset, bytes; P6a)
     CellDelta = 3,      // server -> client, reliable: {stage, chip index, value} runs of map chips
     EntitySpawn = 4,    // server -> client, reliable: a replicated actor appears (net id, kind, fields)
     EntityDespawn = 5,  // server -> client, reliable
@@ -47,8 +48,9 @@ enum class Kind : uint8_t {
     WorldTime = 13,     // server -> client, reliable: daytime, day count, weather, sent when it changes (at most 1/s)
     Place = 14,         // server -> client, reliable: where the player stood when it last played here (its record), once after the snapshot
     Refusal = 15,       // server -> client, reliable: an intent of this player the server did not run, and why
+    PlayerData = 16,    // server -> client, reliable: the player's own game data the world keeps per player (claims, friendships; P6a)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 15;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 16;
 
 struct KindInfo {
     Kind kind;
@@ -218,6 +220,9 @@ enum class IntentType : uint8_t {
     AddPart = 6,    // a placed part (furniture, decoration): the part add 0x211de0's record (kPartRec bytes) and its descriptor
     PickUpPart = 7, // a placed part picked up (0x1a921c): its anchor cell and part id
     Talk = 8,       // (P5a) the A press started a talk (0x3180e0 from the press handler): the resident's chara and the client's actor id of it
+    Buy = 9,        // (P6a) the shop's buy 0xe88868: menu = {screen player, entry, count, flag}
+    Claim = 10,     // (P6a) the challenge claim 0x645c90: menu[0] = the challenge id
+    Container = 11, // (P6a) the container screen's commit 0xff3be8: menu = {kind, type, id}; `bag` the new bag, `slots` the new container
 };
 inline constexpr size_t kPartRec = 0x14, kPartDesc = 0x4c;
 inline constexpr size_t kRemoveStack = 0x98;   // the part remove 0x137620's stack arguments as the placement passes them ([sp] .. [sp+0x90])
@@ -255,7 +260,10 @@ struct Intent {
     std::vector<PartRemove> removes;     // AddPart: the part removes the placement ran first (at most kMaxRemoves)
     uint16_t chara = 0;                  // Talk: the resident's CharacterStatus index (the same on server and client)
     uint16_t actor = 0;                  // Talk: the client's own actor id of it (logs; actor ids differ between processes)
+    uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
+    std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
 };
+inline constexpr size_t kMaxContainerSlots = 4096;
 // CellDelta (server -> client, reliable): u16 rows, each: u32 cell word (x & 0xfff | (y & 0xff) << 12 | z << 20), u8 flags, u8 length,
 // the bytes the game's cell serializer 0x20df00 wrote for those flags (flags bit 0: the 0x1c-byte cell record with the anchored part).
 // The client hands them to the game's cell apply 0x20eda0, as a Link Play member applies its host's cells.
@@ -387,6 +395,42 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why);
 std::vector<uint8_t> encode(const Answer& a);
 bool decode(const uint8_t* body, size_t n, Answer* a, std::string* why);
 const char* present_name(PresentType t);
+
+// ---- the shared game data (P6a, pkp_world_proto_game.cpp; modding-docs world-server/P6-NOTES.md) ----
+// FieldDelta (server -> client, reliable): runs of the save root (save root + `at`, `bytes`) that changed on the server in the regions
+// the world shares (story, contents, shop, challenges, histories, placement records, containers; world/server/pkp_world_regions.h).
+// Body: u32 seq, u8 flags, u16 runs, per run u32 at, u32 length, the bytes. kFieldCatchUp: a joining player's catch-up (everything that
+// changed since its snapshot's save was asked), sent once before the live deltas reach it.
+inline constexpr uint8_t kFieldCatchUp = 1;
+struct FieldRun {
+    uint32_t at = 0;
+    std::vector<uint8_t> bytes;
+};
+struct FieldDelta {
+    uint32_t seq = 0;
+    uint8_t flags = 0;
+    std::vector<FieldRun> runs;
+};
+// PlayerData (server -> client, reliable): the player's own data of the world, sent whole at the join and when it changes.
+// Body: u16 claimed challenge ids + the ids (u16), u16 friendship rows + per row u16 chara and the kFriendBytes bytes.
+// The friendship bytes are the per-player fields of the creature's live record (save root + 0x120 + chara * 0x180): kFriendFields.
+struct FriendField {
+    uint16_t at, size;
+};
+inline constexpr FriendField kFriendFields[] = {{0x2c, 5}, {0x175, 9}};   // points, thanks, present level; the daily gate bytes
+inline constexpr size_t kFriendBytes = 14;
+struct FriendRow {
+    uint16_t chara = 0;
+    uint8_t bytes[kFriendBytes] = {};
+};
+struct PlayerData {
+    std::vector<uint16_t> claimed;
+    std::vector<FriendRow> friends;
+};
+std::vector<uint8_t> encode(const FieldDelta& d);
+bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why);
+std::vector<uint8_t> encode(const PlayerData& p);
+bool decode(const uint8_t* body, size_t n, PlayerData* p, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

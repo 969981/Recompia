@@ -15,6 +15,8 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_acting.h"
+#include "world/server/pkp_world_menu_ops.h"
+#include "world/server/pkp_world_player_data.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_drops.h"
 #include "world/shared/pkp_world_placing.h"
@@ -272,7 +274,8 @@ void run(::Ctx* c, const Queued& q) {
     uint16_t before = 0, after_cell = 0;
     uint8_t b2 = 0;
     bool placed = false;
-    std::string what;
+    bool menu_ok = true;
+    std::string what, menu_why;
     switch (in.type) {
         case proto::IntentType::Break: {
             cx = static_cast<int>(static_cast<int32_t>(in.regs[1]));
@@ -383,12 +386,25 @@ void run(::Ctx* c, const Queued& q) {
             what = t;
             break;
         }
+        case proto::IntentType::Buy:
+        case proto::IntentType::Claim:
+        case proto::IntentType::Container:   // P6a: the menu operations (pkp_world_menu_ops.h)
+            menu_ok = menu_ops::run(c, g_base, slot, in, &what, &menu_why);
+            break;
         case proto::IntentType::BagOrder:
         case proto::IntentType::Talk: break;   // talks go to pkp_world_talks.h, never here
     }
     bag::Contents after;
     acting::leave(g_base, s, &after);
     bool changed = !(after.money == g_bags[slot]->money && after.slots == g_bags[slot]->slots);
+    if (!menu_ok) {
+        if (changed) {   // a refused operation that still moved the bag: the record follows the game
+            NXLOG_W(kTag, "actions: refused intent %u %s still changed %s's bag: %s", in.seq, proto::intent_name(in.type), who(slot).c_str(),
+                    bag_diff(*g_bags[slot], after).c_str());
+            g_bags[slot] = after;
+        }
+        return refuse(slot, in, menu_why);
+    }
     if (placed && (in.type == proto::IntentType::Place || in.type == proto::IntentType::AddPart)) {
         // The game's place cores take nothing from the bag (the player's placement 0x593120 does, around them): one of the item here.
         int k = in.type == proto::IntentType::Place ? bag::find(after.slots, in.item) : bag::find(after.slots, pword);
@@ -612,6 +628,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         } else ++it;
     }
     if (g_frames % kItemFrames == 0) poll_items();
+    if (g_frames % menu_ops::kResetFrames == 0) menu_ops::reset_check(g_base);
 }
 
 }  // namespace nxrt::games::pkp::world::server::actions

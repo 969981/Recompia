@@ -1187,3 +1187,11 @@ entryhook 0x710031347c
 #   World server P5b (world/client/pkp_world_talk_text.cpp): the text tag expansion 0x7100e97160 (x1 slot, x2 in, x3 size, x4 out): a
 #   talk's texts the server resolved for its causer replace what this PC would resolve (names, numbers, items).
 entryhook 0x7100e97160
+#   World server P6a (world/client/pkp_world_menu_cuts.cpp): the menu operations a client sends as intents instead of running: the
+#   shop's buy 0x7100e88868 (w0 screen player, w1 entry, w2 count, w3 flag; returns bit 0 = bought), the challenge claim 0x7100645c90
+#   (x0 the challenge manager, w1 id), the bag commit 0x7100e707c0 and the container commit 0x7100e709c0 (w0 player, w1 kind, x2 the
+#   screen's temp vector {data, length} of 16-byte slots, w3 type, w4 id; the container screen's commit 0xff3be8 calls both).
+entryhook 0x7100e88868
+entryhook 0x7100645c90
+entryhook 0x7100e707c0
+entryhook 0x7100e709c0

@@ -14,8 +14,10 @@
 #include "nxrt/text.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_cuts.h"
+#include "world/client/pkp_world_menu_cuts.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
+#include "world/client/pkp_world_shared.h"
 #include "world/client/pkp_world_talk.h"
 
 namespace nxrt::games::pkp::world::client {
@@ -149,6 +151,19 @@ void Client::on_message(const wl::Event& e) {
             if (!proto::decode(body, n, &r, &why)) break;
             NXLOG_I(kTag, "client: bag record from the server: %zu slots, money %u", r.bag.size(), r.money);
             apply::on_record(r);
+            return;
+        }
+        case proto::Kind::FieldDelta: {   // P6a
+            proto::FieldDelta d;
+            if (!proto::decode(body, n, &d, &why)) break;
+            shared::on_fields(std::move(d));
+            return;
+        }
+        case proto::Kind::PlayerData: {
+            proto::PlayerData p;
+            if (!proto::decode(body, n, &p, &why)) break;
+            NXLOG_I(kTag, "client: player data from the server: %zu claimed challenges, %zu friendship rows", p.claimed.size(), p.friends.size());
+            shared::on_player_data(std::move(p));
             return;
         }
         case proto::Kind::Refusal: {
@@ -298,6 +313,7 @@ void Client::send_position(double now_s) {
 void Client::send_intents() {
     std::vector<proto::Intent> ins = cuts::take();
     for (proto::Intent& in : talk::take_intents()) ins.push_back(std::move(in));
+    for (proto::Intent& in : menu_cuts::take()) ins.push_back(std::move(in));   // P6a
     for (const proto::Intent& in : ins) {
         const std::vector<uint8_t> body = proto::encode(in);
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));

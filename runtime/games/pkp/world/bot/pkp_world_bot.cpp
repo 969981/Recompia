@@ -258,6 +258,51 @@ public:
         in.chara = chara;
         send_intent(in, "talk with resident " + std::to_string(chara));
     }
+    // P6a: the menu operations.
+    void intent_menu(proto::IntentType t, std::array<uint32_t, 4> args) {
+        proto::Intent in;
+        in.type = t;
+        for (int k = 0; k < 4; ++k) in.menu[k] = args[k];
+        char b[96];
+        std::snprintf(b, sizeof b, "%s %u %u %u %u", proto::intent_name(t), args[0], args[1], args[2], args[3]);
+        send_intent(in, b);
+    }
+    void intent_container(uint32_t kind, uint32_t type, uint32_t id, size_t bag_slot, uint8_t count) {
+        if (bag_.size() != proto::kBagSlots || bag_slot >= bag_.size() || !bag_[bag_slot].count || count > bag_[bag_slot].count) {
+            NXLOG_W(kTag, "%s: container move not sent: bag slot %zu does not hold %u (no bag record yet, or another stack)", a_.name.c_str(), bag_slot, count);
+            return;
+        }
+        proto::Intent in;
+        in.type = proto::IntentType::Container;
+        in.menu[0] = kind;
+        in.menu[1] = type;
+        in.menu[2] = id;
+        in.menu[3] = 0;
+        in.bag = bag_;
+        proto::BagSlot moved = in.bag[bag_slot];
+        moved.count = count;
+        in.bag[bag_slot].count = static_cast<uint8_t>(in.bag[bag_slot].count - count);
+        if (!in.bag[bag_slot].count) in.bag[bag_slot].item &= 0x80000000u;
+        in.slots.push_back(moved);
+        char b[128];
+        std::snprintf(b, sizeof b, "container move of 0x%x x%u from bag slot %zu into container kind %u type %u id %u", moved.item, count, bag_slot, kind,
+                      type, id);
+        send_intent(in, b);
+    }
+    // The bytes the field deltas brought for save root + at (the bot keeps only what came in deltas; '..' = never sent).
+    void peek(uint32_t at, size_t n) {
+        std::string s;
+        char b[4];
+        for (size_t i = 0; i < n && i < 256; ++i) {
+            auto it = view_.find(at + static_cast<uint32_t>(i));
+            if (it == view_.end()) s += "..";
+            else {
+                std::snprintf(b, sizeof b, "%02x", it->second);
+                s += b;
+            }
+        }
+        NXLOG_I(kTag, "%s: peek save root + 0x%x (%zu bytes, from the field deltas): %s", a_.name.c_str(), at, n, s.c_str());
+    }
     void choose(const std::vector<uint8_t>& picks) {
         picks_.insert(picks_.end(), picks.begin(), picks.end());
         NXLOG_I(kTag, "%s: %zu choice picks queued", a_.name.c_str(), picks_.size());
@@ -451,6 +496,47 @@ private:
                 NXLOG_I(kTag, "%s: bag record: %d stacks, money %u (first: %s)", a_.name.c_str(), used, r.money, first.c_str());
                 break;
             }
+            case proto::Kind::FieldDelta: {   // P6a: logged per run; store slots decoded (a container move shows here)
+                proto::FieldDelta d;
+                if (!proto::decode(body, n, &d, &why)) break;
+                size_t bytes = 0;
+                for (const proto::FieldRun& r : d.runs) {
+                    bytes += r.bytes.size();
+                    for (size_t i = 0; i < r.bytes.size(); ++i) view_[r.at + static_cast<uint32_t>(i)] = r.bytes[i];
+                    const bool store = (r.at >= 0x13d5970 && r.at < 0x13db7c0) || (r.at >= 0x13ea9a8 && r.at < 0x1462438);
+                    std::string slots;
+                    if (store) {
+                        const uint32_t base = r.at >= 0x13ea9a8 ? 0x13ea9a8 : 0x13d5970;
+                        for (uint32_t s = (r.at - base) / 16; s * 16 + base < r.at + r.bytes.size(); ++s) {
+                            const uint32_t o = base + s * 16;
+                            auto byte = [&](uint32_t a) { auto it = view_.find(a); return it == view_.end() ? 0u : static_cast<unsigned>(it->second); };
+                            const unsigned item = byte(o + 8) | (byte(o + 9) << 8) | (byte(o + 10) << 16) | (byte(o + 11) << 24), cnt = byte(o + 12);
+                            char b[64];
+                            std::snprintf(b, sizeof b, " [%s slot %u: 0x%x x%u]", base == 0x13d5970 ? "common" : "stage", s, item, cnt);
+                            slots += b;
+                        }
+                    }
+                    if (d.runs.size() <= 24 || store)
+                        NXLOG_I(kTag, "%s: field %s %u: run save root + 0x%x, %zu bytes%s", a_.name.c_str(), (d.flags & proto::kFieldCatchUp) ? "catch-up" : "delta",
+                                d.seq, r.at, r.bytes.size(), slots.c_str());
+                }
+                NXLOG_I(kTag, "%s: field %s %u: %zu runs, %zu bytes", a_.name.c_str(), (d.flags & proto::kFieldCatchUp) ? "catch-up" : "delta", d.seq,
+                        d.runs.size(), bytes);
+                break;
+            }
+            case proto::Kind::PlayerData: {
+                proto::PlayerData p;
+                if (!proto::decode(body, n, &p, &why)) break;
+                std::string ids, rows;
+                for (uint16_t id : p.claimed) ids += (ids.empty() ? "" : ",") + std::to_string(id);
+                for (const proto::FriendRow& f : p.friends) {
+                    char b[48];
+                    std::snprintf(b, sizeof b, "%s%u: points %u", rows.empty() ? "" : ", ", f.chara, f.bytes[0] | (f.bytes[1] << 8));
+                    rows += b;
+                }
+                NXLOG_I(kTag, "%s: player data: claims [%s], %zu friendship rows [%s]", a_.name.c_str(), ids.c_str(), p.friends.size(), rows.c_str());
+                break;
+            }
             case proto::Kind::EntityState: {
                 proto::EntityState s;
                 if (!proto::decode(body, n, &s, &why)) break;
@@ -542,6 +628,7 @@ private:
     std::map<unsigned, std::array<float, 3>> others_;
     std::map<uint16_t, proto::ItemLook> items_;   // ground items the server sent (P4)
     std::vector<proto::BagSlot> bag_;             // this bot's bag record (P4)
+    std::map<uint32_t, uint8_t> view_;            // the save root bytes the field deltas brought (P6a)
     uint32_t intent_seq_ = 0;
     std::vector<uint8_t> picks_;                             // P5a: the next choice indexes
     std::vector<std::pair<double, proto::Answer>> due_;     // P5a: answers waiting for their time
@@ -633,6 +720,26 @@ bool intent_command(Bot& bot, const std::string& line) {
     }
     if (verb == "answers" && !w.empty()) {
         bot.answers(w[0] != "off");
+        return true;
+    }
+    // P6a: buy <entry> <count> [flag]; claim <id>; container <kind> <type> <id> <bag slot> <count>: that many of the bag slot's stack into
+    // the container's first slot (a move into an empty container; the server checks the totals); peek <save root offset> <bytes>.
+    if (verb == "buy" && !w.empty()) {
+        bot.intent_menu(proto::IntentType::Buy, {0, static_cast<uint32_t>(at(0)), static_cast<uint32_t>(w.size() > 1 ? at(1) : 1),
+                                                  static_cast<uint32_t>(at(2))});
+        return true;
+    }
+    if (verb == "claim" && !w.empty()) {
+        bot.intent_menu(proto::IntentType::Claim, {static_cast<uint32_t>(at(0)), 0, 0, 0});
+        return true;
+    }
+    if (verb == "container" && w.size() >= 5) {
+        bot.intent_container(static_cast<uint32_t>(at(0)), static_cast<uint32_t>(at(1)), static_cast<uint32_t>(at(2)), static_cast<size_t>(at(3)),
+                             static_cast<uint8_t>(at(4)));
+        return true;
+    }
+    if (verb == "peek" && w.size() >= 2) {
+        bot.peek(static_cast<uint32_t>(num(w[0])), static_cast<size_t>(at(1)));
         return true;
     }
     if (verb == "drop" && !w.empty()) {   // a bare "drop" is the connection drop

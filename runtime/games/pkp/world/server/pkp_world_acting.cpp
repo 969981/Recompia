@@ -37,12 +37,14 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
         guest::wr<uint64_t>(slot_ptr(pm, slot), s->own_body);
         s->swapped = true;
     }
+    friends::swap_in(base, slot, &s->friends);
     s->ok = true;
     return true;
 }
 
 void leave(uint64_t base, Scope& s, bag::Contents* after) {
     if (!s.ok) return;
+    friends::swap_out(base, s.friends);
     bag::read(base, after);
     bag::write(base, s.own_bag);
     if (s.swapped) {

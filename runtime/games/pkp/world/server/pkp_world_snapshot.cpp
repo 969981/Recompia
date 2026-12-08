@@ -13,6 +13,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/services_api.h"
+#include "world/server/pkp_world_regions.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::snapshot {
@@ -63,6 +64,7 @@ std::atomic<Phase> g_phase{Phase::Idle};   // written on the game thread
 double g_ask_s = 0, g_phase_s = 0;  // game thread
 int g_tries = 0;
 uint32_t g_next_id = 1;
+uint32_t g_gen = 0;                 // game thread: the asks so far (the current one's number)
 bool g_have = false;
 Result g_result;
 bool g_waited_logged = false;       // also: the wait for the world / autosave started (g_wait_s)
@@ -120,10 +122,11 @@ void done(uint64_t tick) {
     for (auto& [path, bytes] : files) s.files.push_back({path, std::move(bytes)});
     NXLOG_I(kTag, "snapshot %u: the autosave is back at idle %.2f s after the ask; %zu files from %llu writes; packing", s.id, took, s.files.size(),
             static_cast<unsigned long long>(writes));
-    std::thread([s = std::move(s), took]() mutable {
+    std::thread([s = std::move(s), took, gen = g_gen]() mutable {
         Result r;
         r.ok = true;
         r.id = s.id;
+        r.gen = gen;
         r.save_s = took;
         for (const proto::SnapshotFile& f : s.files) r.files.emplace_back(f.path, f.bytes.size());
         r.body = std::make_shared<const std::vector<uint8_t>>(proto::encode(s, &r.sizes));
@@ -223,6 +226,7 @@ void game_frame(::Ctx* c, uint64_t tick) {
         g_cap_writes = 0;
         g_capturing = true;
     }
+    regions::baseline(++g_gen);   // P6a: what a joiner of this save catches up from
     guest::wr<uint8_t>(g_base + L::kWorldDirty, 1);   // the autosave's step 1 stops when the world did not change
     guest::call(c, g_base + L::kAutosaveNow, gm + L::kStateAutosaveObj, 1, 0, 0, 0, guest::scratch(c));
     g_phase = Phase::Asked;

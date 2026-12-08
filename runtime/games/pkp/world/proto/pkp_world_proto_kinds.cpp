@@ -12,12 +12,12 @@ using nxrt::world_link::Channel;
 // In id order (checked below). A kind's version moves when its body changes; live turns on in the phase that handles it.
 constexpr KindInfo kKinds[] = {
     {Kind::Snapshot, "Snapshot", Channel::Reliable, 1, true},
-    {Kind::FieldDelta, "FieldDelta", Channel::Reliable, 1, false},
+    {Kind::FieldDelta, "FieldDelta", Channel::Reliable, 2, true},
     {Kind::CellDelta, "CellDelta", Channel::Reliable, 2, true},
     {Kind::EntitySpawn, "EntitySpawn", Channel::Reliable, 1, true},
     {Kind::EntityDespawn, "EntityDespawn", Channel::Reliable, 1, true},
     {Kind::EntityState, "EntityState", Channel::Unreliable, 1, true},
-    {Kind::Intent, "Intent", Channel::Reliable, 2, true},
+    {Kind::Intent, "Intent", Channel::Reliable, 3, true},
     {Kind::Present, "Present", Channel::Reliable, 1, true},
     {Kind::Answer, "Answer", Channel::Reliable, 1, true},
     {Kind::Digest, "Digest", Channel::Reliable, 1, false},
@@ -26,6 +26,7 @@ constexpr KindInfo kKinds[] = {
     {Kind::WorldTime, "WorldTime", Channel::Reliable, 1, true},
     {Kind::Place, "Place", Channel::Reliable, 1, true},
     {Kind::Refusal, "Refusal", Channel::Reliable, 1, true},
+    {Kind::PlayerData, "PlayerData", Channel::Reliable, 1, true},
 };
 static_assert(std::size(kKinds) == kKindLast - kKindFirst + 1, "one row per kind id");
 

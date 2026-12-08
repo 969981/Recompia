@@ -16,15 +16,20 @@
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
+#include "world/client/pkp_world_menu_cuts.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
+#include "world/client/pkp_world_shared.h"
 #include "world/client/pkp_world_talk.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_console.h"
+#include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
+#include "world/server/pkp_world_player_data.h"
+#include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_server.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_talks.h"
@@ -94,6 +99,8 @@ void leave_world(::Ctx* c, bool up) {
         world::client::replica::stop();
         world::client::cuts::remove();
         world::client::talk::remove();
+        world::client::menu_cuts::remove();
+        world::client::shared::stop();
         world::client::apply::stop();
         world::title::hold();
         fsapi::set_save_image_provider(nullptr, {});
@@ -133,8 +140,10 @@ void install_server(const FeatureInstall& in, uint16_t port) {
     world::server::entities::start(in.base);
     world::server::tick::start(in.base);
     world::server::actions::start(in.base);
+    world::server::regions::start(in.base);
     world::server::dirty::install(in.hooks, in.base);
     world::server::talks::install(in.hooks, in.base);
+    world::server::friends::install(in.hooks, in.base);
     world::title::install(in.hooks, in.base, "server");
 }
 
@@ -156,6 +165,8 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::apply::start(in.base);
     world::client::cuts::install(in.hooks, in.base);
     world::client::talk::install(in.hooks, in.base);
+    world::client::menu_cuts::install(in.hooks, in.base);
+    world::client::shared::start(in.base);
 }
 
 void install(const FeatureInstall& in) {
@@ -201,6 +212,8 @@ void game_frame(::Ctx* c) {
         world::server::actions::game_frame(c, up);
         world::server::talks::game_frame(c, up);   // after the actions: a player seated this frame has its bag for the talk's scope
         world::server::dirty::game_frame(c, up);   // after the intents and talks: their cells go out in the same frame
+        world::server::regions::game_frame(up);    // P6a: the shared save regions, after everything that writes them this frame
+        world::server::player_data::game_frame(now_s());
         world::server::snapshot::game_frame(c, tick);
     }
     if (s.client && !s.left && s.client->ended_in_world()) leave_world(c, up);
@@ -211,6 +224,7 @@ void game_frame(::Ctx* c) {
         world::client::apply::game_frame(c, up, world::client::logic_off::on());
         world::client::cuts::game_frame(c, up, world::client::logic_off::on());
         world::client::talk::game_frame(c, up);
+        world::client::shared::game_frame(up);
     }
 }
 
@@ -225,6 +239,8 @@ void remove() {
         world::server::talks::stop();
         world::server::actions::stop();
         world::server::dirty::stop();
+        world::server::regions::stop();
+        world::server::player_data::flush(0, true, "server stop");
     }
     if (s.client) {
         fsapi::set_save_image_provider(nullptr, {});
@@ -235,6 +251,8 @@ void remove() {
         world::client::replica::stop();
         world::client::cuts::remove();
         world::client::talk::remove();
+        world::client::menu_cuts::remove();
+        world::client::shared::stop();
         world::client::apply::stop();
     }
     if (s.server || s.client) world::title::reset();

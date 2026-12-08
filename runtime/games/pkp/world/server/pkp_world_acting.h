@@ -10,11 +10,14 @@
 // the restored pointer. A job that the intent's code queues for later runs with the server's own body (Later, P4-NOTES).
 // P5a: a talk acts through its event lane's player (lane 0: PM slot 0, lane 1: PM slot 1, EVENT-LANES-STATIC), so the scope can put the
 // player's body into another PM slot (`into`); the same swap with that slot. A talk's scope lasts one runner tick (pkp_world_talks.h).
+// P6a: the player's own friendship fields go into the creatures' records for the scope too (pkp_world_friends.h), so every gain in it
+// is the acting player's.
 // Game thread only.
 #pragma once
 #include <cstdint>
 #include <string>
 
+#include "world/server/pkp_world_friends.h"
 #include "world/shared/pkp_world_bag.h"
 
 namespace nxrt::games::pkp::world::server::acting {
@@ -27,6 +30,7 @@ struct Scope {
     uint64_t own_body = 0;    // the body PM slot `into` holds outside the scope (slot 0: the server's own)
     bool swapped = false;
     bag::Contents own_bag;    // put back by leave()
+    friends::Saved friends;   // the world's friendship fields, put back by leave()
 };
 
 // False (with *why) when there is no player manager, no body in the player's slot or the bag cannot be swapped; nothing changed then.
