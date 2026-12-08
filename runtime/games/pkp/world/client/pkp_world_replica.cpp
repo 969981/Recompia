@@ -9,12 +9,14 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::client::replica {
 namespace {
@@ -47,9 +49,15 @@ struct Pose {
     bool have;
 };
 
+constexpr double kSpawnRetrySeconds = 5.0;   // a refused spawn is tried again after this, kSpawnTries times in all
+constexpr int kSpawnTries = 3;
+constexpr double kLocalOnlySeconds = 10.0;   // a local resident the server has not had for this long is removed
+
 uint64_t g_base = 0;
 std::mutex g_mu;
 std::map<uint32_t, Ent> g_ents;          // (kind << 16 | key)
+std::map<uint16_t, std::vector<uint8_t>> g_records;   // resident chara -> the server's record (its spawn)
+std::vector<uint16_t> g_despawn_q;                    // residents the server despawned, for the game thread
 bool g_time_new = false;
 proto::WorldTime g_time;
 float g_own[3] = {}, g_own_head = 0;
@@ -64,6 +72,13 @@ std::array<bool, players::kSlots> g_made{};    // PM slots holding a remote play
 std::array<int, players::kSlots> g_made_key{};
 bool g_first_drive = false, g_up = false;
 std::map<uint16_t, bool> g_missing_logged;
+struct SpawnTry {
+    int tries = 0;
+    double next_s = 0;
+};
+std::map<uint16_t, SpawnTry> g_spawn_try;
+std::map<uint16_t, double> g_local_only_since;   // local resident chara -> when it was first seen with no server entity
+uint64_t g_res_spawned = 0, g_res_spawn_refused = 0, g_res_removed = 0, g_res_local_removed = 0;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 uint32_t id_of(proto::EntityKind k, uint16_t key) { return (static_cast<uint32_t>(k) << 16) | key; }
@@ -192,15 +207,116 @@ void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint
     }
 }
 
+// A resident the server streams with no actor here (it spawned after this client's snapshot): made through the game's spawn path from
+// the server's record, then driven like the others. A refusal is logged and tried again kSpawnTries times.
+uint64_t spawn_missing(::Ctx* c, uint16_t chara, double t) {
+    SpawnTry& st = g_spawn_try[chara];
+    if (st.tries >= kSpawnTries || t < st.next_s) return 0;
+    std::vector<uint8_t> rec;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_records.find(chara);
+        if (it != g_records.end()) rec = it->second;
+    }
+    if (rec.size() != residents::kRecordBytes) {
+        if (st.tries == 0) NXLOG_I(kTag, "replica: resident %u has no actor here and no record from the server (%zu bytes): not spawned", chara, rec.size());
+        st.tries = kSpawnTries;
+        return 0;
+    }
+    ++st.tries;
+    st.next_s = t + kSpawnRetrySeconds;
+    float pos[3], head;
+    std::memcpy(pos, rec.data() + 0x10, 12);
+    std::memcpy(&head, rec.data() + 0x20, 4);
+    std::string why;
+    const uint64_t a = residents::spawn(c, g_base, chara, rec, &why);
+    if (!a) {
+        ++g_res_spawn_refused;
+        NXLOG_W(kTag, "replica: resident %u (data id %u) not spawned here, try %d/%d: %s", chara, rec[0x24] | (rec[0x25] << 8), st.tries, kSpawnTries,
+                why.c_str());
+        return 0;
+    }
+    ++g_res_spawned;
+    g_by_chara[chara] = a;
+    NXLOG_I(kTag, "replica: resident %u (data id %u, AIState kind %u) spawned on this client through the game's spawn path: actor 0x%04x at %.1f %.1f "
+                  "%.1f heading %.2f (try %d)",
+            chara, rec[0x24] | (rec[0x25] << 8), rec[0x30], guest::rd<uint16_t>(a + L::kPlayerActorId), pos[0], pos[1], pos[2], head, st.tries);
+    return a;
+}
+
+// The server's despawns, on the game thread: each resident's actor removed through the game's removal.
+void apply_despawns(::Ctx* c) {
+    std::vector<uint16_t> q;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        q.swap(g_despawn_q);
+    }
+    for (uint16_t chara : q) {
+        g_spawn_try.erase(chara);
+        g_by_chara.erase(chara);
+        const uint64_t a = residents::actor_of(g_base, chara);
+        if (!a) {
+            NXLOG_I(kTag, "replica: despawn of resident %u: no actor here (nothing to remove)", chara);
+            continue;
+        }
+        std::string why;
+        const uint16_t id = guest::rd<uint16_t>(a + L::kPlayerActorId);
+        if (residents::remove(c, g_base, a, &why)) {
+            ++g_res_removed;
+            NXLOG_I(kTag, "replica: resident %u (actor 0x%04x) removed: the server despawned it (%s)", chara, id,
+                    residents::actor_of(g_base, chara) ? "STILL ALIVE after the game's removal" : "gone");
+        } else {
+            NXLOG_W(kTag, "replica: resident %u (actor 0x%04x) not removed: %s", chara, id, why.c_str());
+        }
+    }
+}
+
+// Local residents the server does not have (the client's own load made them, or a despawn came before they were bound): removed once
+// the server has gone kLocalOnlySeconds without them, so no actor of this client's own lives on with nothing driving it.
+void remove_local_only(::Ctx* c, const std::vector<Pose>& poses, double t) {
+    for (auto it = g_by_chara.begin(); it != g_by_chara.end();) {
+        bool streamed = false;
+        for (const Pose& p : poses) streamed |= p.kind == proto::EntityKind::Resident && p.key == it->first;
+        if (streamed) {
+            g_local_only_since.erase(it->first);
+            ++it;
+            continue;
+        }
+        auto [s, fresh] = g_local_only_since.try_emplace(it->first, t);
+        if (fresh) NXLOG_I(kTag, "replica: local resident %u is not in the server's world (removed after %.0f s unless the server sends it)", it->first,
+                           kLocalOnlySeconds);
+        if (t - s->second < kLocalOnlySeconds) {
+            ++it;
+            continue;
+        }
+        std::string why;
+        const uint16_t chara = it->first;
+        const uint64_t a = it->second;
+        const uint16_t id = guest::ok(a, L::kPlayerActorId + 2) ? guest::rd<uint16_t>(a + L::kPlayerActorId) : 0;
+        g_local_only_since.erase(chara);
+        it = g_by_chara.erase(it);
+        if (residents::remove(c, g_base, a, &why)) {
+            ++g_res_local_removed;
+            NXLOG_I(kTag, "replica: local resident %u (actor 0x%04x) removed: the server has not had it for %.0f s", chara, id, kLocalOnlySeconds);
+        } else {
+            NXLOG_W(kTag, "replica: local resident %u (actor 0x%04x) not removed: %s", chara, id, why.c_str());
+        }
+    }
+}
+
 }  // namespace
 
 void start(uint64_t base) {
     g_base = base;
     std::lock_guard<std::mutex> lk(g_mu);
     g_ents.clear();
+    g_records.clear();
+    g_despawn_q.clear();
     g_time_new = g_own_ok = false;
     g_made.fill(false);
     g_by_chara.clear();
+    g_spawn_try.clear();
+    g_local_only_since.clear();
 }
 
 void stop() { g_base = 0; }
@@ -213,6 +329,7 @@ void on_spawn(const proto::EntitySpawn& s) {
     e.actor_id = s.actor_id;
     e.look = s.look;
     e.spawned = true;
+    if (s.kind == proto::EntityKind::Resident) g_records[s.key] = s.look;
     if (++g_rx_spawns <= 100 || s.kind == proto::EntityKind::Player)
         NXLOG_I(kTag, "replica: spawn %s %u (server actor id 0x%04x, look %zu bytes)", proto::kind_name(s.kind), s.key, s.actor_id, s.look.size());
 }
@@ -222,6 +339,10 @@ void on_despawn(const proto::EntityDespawn& d) {
     ++g_rx_despawns;
     NXLOG_I(kTag, "replica: despawn %s %u (%s)", proto::kind_name(d.kind), d.key, g_ents.count(id_of(d.kind, d.key)) ? "known" : "UNKNOWN");
     g_ents.erase(id_of(d.kind, d.key));
+    if (d.kind == proto::EntityKind::Resident) {
+        g_records.erase(d.key);
+        g_despawn_q.push_back(d.key);
+    }
 }
 
 void on_state(const proto::EntityState& st, double now) {
@@ -267,10 +388,13 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_up = up;
         g_by_chara.clear();
         g_bind_s = 0;
+        g_spawn_try.clear();
+        g_local_only_since.clear();
         if (!up) {
-            g_made.fill(false);   // an area load wipes PM slots 1..3
+            g_made.fill(false);   // an area load wipes PM slots 1..3 and every resident
             std::lock_guard<std::mutex> lk(g_mu);
             g_own_ok = false;
+            g_despawn_q.clear();
         }
     }
     if (!up) return;
@@ -308,20 +432,25 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_time_new = false;
     }
     if (time_new) apply_time(c, tm);
+    apply_despawns(c);
     size_t bound = 0;
     for (const Pose& p : poses) {
         if (p.kind != proto::EntityKind::Resident) continue;
         auto it = g_by_chara.find(p.key);
-        if (it == g_by_chara.end() || !guest::ok(it->second, L::kResidentChara + 4) ||
-            guest::rd<uint32_t>(it->second + L::kResidentChara) != p.key) {
-            ++g_missing;
-            if (!g_missing_logged[p.key]) {
-                g_missing_logged[p.key] = true;
-                NXLOG_I(kTag, "replica: the server's resident %u has no actor on this client (not driven; logged once per key)", p.key);
+        uint64_t a = it != g_by_chara.end() ? it->second : 0;
+        if (!guest::ok(a, L::kResidentChara + 4) || guest::rd<uint32_t>(a + L::kResidentChara) != p.key) {
+            a = spawn_missing(c, p.key, t);
+            if (!a) {
+                ++g_missing;
+                if (!g_missing_logged[p.key]) {
+                    g_missing_logged[p.key] = true;
+                    NXLOG_I(kTag, "replica: the server's resident %u has no actor on this client (not driven until a spawn works; logged once per key)",
+                            p.key);
+                }
+                continue;
             }
-            continue;
         }
-        set_resident(c, it->second, p.pos, p.heading);
+        set_resident(c, a, p.pos, p.heading);
         ++bound;
         ++g_driven;
     }
@@ -329,6 +458,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_first_drive = true;
         NXLOG_I(kTag, "replica: driving %zu residents from the server's states now (%zu local kind-2 actors with an index)", bound, g_by_chara.size());
     }
+    remove_local_only(c, poses, t);
     drive_players(c, poses, looks, member);
     if (t - g_log_s >= kLogSeconds) {
         g_log_s = t;
@@ -341,14 +471,17 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         std::lock_guard<std::mutex> lk(g_mu);
         NXLOG_I(kTag, "replica: %zu entities (%zu stale > %.0f s); residents driven this frame %zu, local residents the server does not stream %zu, "
                       "resident drives %llu in all, misses %llu; players made %llu, removed %llu; rx states %llu rows %llu spawns %llu despawns %llu times %llu (unspawned rows %llu); "
-                      "time writes %llu, weather writes %llu; %llu frames",
+                      "time writes %llu, weather writes %llu; residents spawned here %llu (refused %llu), removed on a despawn %llu, local-only removed %llu; "
+                      "%llu frames",
                 poses.size(), stale, kStaleSeconds, bound, local_only, static_cast<unsigned long long>(g_driven),
                 static_cast<unsigned long long>(g_missing),
                 static_cast<unsigned long long>(g_player_spawns), static_cast<unsigned long long>(g_player_removes),
                 static_cast<unsigned long long>(g_rx_states), static_cast<unsigned long long>(g_rx_rows), static_cast<unsigned long long>(g_rx_spawns),
                 static_cast<unsigned long long>(g_rx_despawns), static_cast<unsigned long long>(g_rx_times),
                 static_cast<unsigned long long>(g_rx_unspawned_rows), static_cast<unsigned long long>(g_time_writes),
-                static_cast<unsigned long long>(g_weather_writes), static_cast<unsigned long long>(g_frames));
+                static_cast<unsigned long long>(g_weather_writes), static_cast<unsigned long long>(g_res_spawned),
+                static_cast<unsigned long long>(g_res_spawn_refused), static_cast<unsigned long long>(g_res_removed),
+                static_cast<unsigned long long>(g_res_local_removed), static_cast<unsigned long long>(g_frames));
     }
 }
 

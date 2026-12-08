@@ -16,6 +16,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::server::entities {
 namespace {
@@ -78,7 +79,7 @@ void row(std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now, proto::E
         s.kind = kind;
         s.key = key;
         s.actor_id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
-        if (kind == proto::EntityKind::Player) s.look = players::look(g_base, actor);
+        s.look = kind == proto::EntityKind::Player ? players::look(g_base, actor) : residents::record(g_base, key);
         ++g_spawns;
         if (g_spawns <= 80 || kind == proto::EntityKind::Player)
             NXLOG_I(kTag, "entities: spawn %s %u (actor id 0x%04x) at %.1f %.1f %.1f%s%s", proto::kind_name(kind), key, s.actor_id, e.pos[0], e.pos[1],

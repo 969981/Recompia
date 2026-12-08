@@ -22,11 +22,12 @@ constexpr double kCountLogSeconds = 30.0;
 uint64_t g_base = 0;
 uint64_t g_res_vt = 0;
 std::atomic<bool> g_on{false};
-std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_pass_res{0};
+std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_pass_res{0};
 bool g_up = false;             // game thread
 double g_up_s = 0, g_count_s = 0;
 unsigned g_stages = 0;
 uint64_t g_clock_fixes = 0;
+int g_clock_was = -1;   // the clock state before the first hold (put back at remove(): a client leaving to the title)
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -59,6 +60,7 @@ void hold_clock(bool first) {
     if (!r) return;
     const uint8_t was = guest::rd<uint8_t>(r + L::kClockState);
     if (was == L::kClockFastForward) return;
+    if (g_clock_was < 0) g_clock_was = was;
     guest::wr<uint8_t>(r + L::kClockState, L::kClockFastForward);
     ++g_clock_fixes;
     if (first || g_clock_fixes <= 5 || g_clock_fixes % 1000 == 0)
@@ -68,10 +70,10 @@ void hold_clock(bool first) {
 
 void log_counts(const char* when) {
     NXLOG_I(kTag, "logic off (%s): skipped %llu resident updates (%llu other actors passed), %llu population driver runs, %llu character "
-                  "manager frames; clock set %llu times",
+                  "manager frames, %llu creature AI ticks; clock set %llu times",
             when, static_cast<unsigned long long>(g_skip_res.load()), static_cast<unsigned long long>(g_pass_res.load()),
             static_cast<unsigned long long>(g_skip_pop.load()), static_cast<unsigned long long>(g_skip_cm.load()),
-            static_cast<unsigned long long>(g_clock_fixes));
+            static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_clock_fixes));
 }
 
 }  // namespace
@@ -83,11 +85,13 @@ void install(HookSet& hooks, uint64_t base) {
     g_up = false;
     g_stages = 0;
     g_clock_fixes = 0;
+    g_clock_was = -1;
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_update);
     hooks.add_entry(base + L::kPopulationDriver, &on_skip<&g_skip_pop>);
     hooks.add_entry(base + L::kCharacterManagerFrame, &on_skip<&g_skip_cm>);
-    NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver and the character manager frame (on %.0f s after each "
-                  "stage comes up)", kSettleSeconds);
+    hooks.add_entry(base + L::kCreatureAiTick, &on_skip<&g_skip_ai>);   // the AI behaviours start resident actions and bubbles (P2d)
+    NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver, the character manager frame and the creature AI tick "
+                  "(on %.0f s after each stage comes up)", kSettleSeconds);
 }
 
 bool on() { return g_on.load(std::memory_order_relaxed); }
@@ -95,6 +99,13 @@ bool on() { return g_on.load(std::memory_order_relaxed); }
 void remove() {
     if (g_on) log_counts("stop");
     g_on = false;
+    if (g_base && g_clock_was >= 0) {
+        if (const uint64_t r = save_root()) {
+            guest::wr<uint8_t>(r + L::kClockState, static_cast<uint8_t>(g_clock_was));
+            NXLOG_I(kTag, "logic off: removed; the clock state is back to %d", g_clock_was);
+        }
+    }
+    g_clock_was = -1;
     g_base = 0;
 }
 
@@ -116,7 +127,7 @@ void game_frame(bool up) {
     if (!g_on && t - g_up_s >= kSettleSeconds) {
         g_on = true;
         g_count_s = t;
-        NXLOG_I(kTag, "logic off: ON for stage %u (residents, population, character manager, clock)", g_stages);
+        NXLOG_I(kTag, "logic off: ON for stage %u (residents, population, character manager, creature AI, clock)", g_stages);
         hold_clock(true);
         return;
     }

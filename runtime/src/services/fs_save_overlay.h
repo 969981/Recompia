@@ -13,6 +13,7 @@
 //     module (a client whose world comes from a server) instead of read from a folder; its keep list adds to save_snapshot_keep.
 //   * fsapi::set_save_write_tap: every write to a disk file of a save volume is shown to the tap first (a server capturing its own save).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -32,7 +33,7 @@ public:
     static std::shared_ptr<SaveOverlay> for_save(const std::string& key);
 
     bool tracing() const { return trace_; }
-    bool snapshot() const { return snap_; }
+    bool snapshot() const { return snap_.load(std::memory_order_acquire); }
     const std::string& key() const { return key_; }
 
     // Routing (snapshot mode): kept = goes to the disk volume; image = served from memory.
@@ -48,6 +49,11 @@ public:
     // A disk file of this save: wrapped for the write tap (opened for writing) and the trace, when they are on.
     std::shared_ptr<VFile> traced(std::shared_ptr<VFile> f, const std::string& path, uint32_t mode, const char* where);
     uint64_t dropped_count() const;
+    // Snapshot mode off for good: from now on every path of this save goes to the disk volume (fsapi::release_save_images). The image
+    // stays in memory (a read that already chose it may still be using it).
+    void release();
+    // release() on every overlay in snapshot mode; returns how many.
+    static int release_all();
 
     SaveOverlay(std::string key, bool snap);
 
@@ -55,7 +61,8 @@ private:
     void load_image();
     void load_provided();
     std::string key_;
-    bool trace_ = false, snap_ = false;
+    bool trace_ = false;
+    std::atomic<bool> snap_{false};
     std::vector<std::string> keep_;
     std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>> files_;   // "/DIR/FILE" -> bytes
     std::set<std::string> dirs_;                                                  // "/DIR" (and parents)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World client: the game's own world logic switched off (modding-docs world-server/gate0 G0.4/G0.5-RUNTIME.md, PLAN.md D2). The world
 // belongs to the server, so a client's game must not move residents, spawn or despawn them, tally comfort or advance its clock on its
-// own: the resident's own update (residents only, by vtable), the population driver and the character manager frame are skipped by
-// entry hooks, and the clock is held in its fast-forward state (it adds no time; m_daytime stays as the snapshot gave it; P2c streams the
+// own: the resident's own update (residents only, by vtable), the population driver, the character manager frame and the creature AI
+// state tick (its behaviours start resident actions and speech bubbles; P2d) are skipped by entry hooks, and the clock is held in its fast-forward state (it adds no time; m_daytime stays as the snapshot gave it; P2c streams the
 // server's time). Each stage first runs kSettleSeconds with its logic on (the population driver places the stage's residents), then the
 // switches go on until the stage goes down (an area load), and again after the next one. Client mode only: nothing is installed otherwise.
 // Hooks run on any thread (the resident update on the job workers); game_frame() on the game thread.

@@ -1124,3 +1124,7 @@ entryhook 0x71002ca740
 entryhook 0x71001e5c48
 entryhook 0x71001ef1c0
 entryhook 0x71001f7ce0
+#   World server P2d (world/client/pkp_world_logic_off.cpp): the creature AI state tick 0x710031bc10 (vt 0x32500a8 slot 5, on the AI
+#   thread; carries out AIState orders, starts the behaviours' actions and bubbles). It returns at once on a visitor; a logic-off client
+#   returns the same way.
+entryhook 0x710031bc10

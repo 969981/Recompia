@@ -12,6 +12,7 @@
 #include "nxrt/play.h"
 #include "nxrt/services_api.h"
 #include "world/client/pkp_world_client.h"
+#include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
@@ -32,6 +33,7 @@ using world::proto::kTag;
 namespace fsapi = nxrt::services::fsapi;
 constexpr double kSnapshotWaitSeconds = 180.0;   // the boot load's wait for the join snapshot (the server may be loading its world)
 constexpr const char* kKeptLocal = "/S00";       // the system data (options, player identity) stays this PC's own
+constexpr double kLeaveWaitSeconds = 60.0;       // a client leaving the server's world: longest wait for a stage to leave from
 
 struct State {
     uint64_t base = 0;
@@ -41,6 +43,9 @@ struct State {
     std::atomic<world::client::Client*> client_ptr{nullptr};   // the save provider's view (any thread)
     std::atomic<uint64_t> ticks{0};   // game frames (the game thread counts, the main thread reads)
     bool stopping = false;
+    // a client whose session ended in the server's world: its layers are off (leaving) and then the leave scene is in (left)
+    bool leaving = false, left = false;
+    double leave_s = 0;
 };
 State& st() {
     static State s;
@@ -67,6 +72,37 @@ bool provide_save(const std::string& key, std::vector<fsapi::SaveImageFile>* fil
     }
     for (world::proto::SnapshotFile& f : s.files) files->push_back({std::move(f.path), std::move(f.bytes)});
     return true;
+}
+
+// A client whose session ended in the server's world (game thread): its layers go off at once, the save image is released (the title's
+// next load reads this PC's own save), the title waits for the player's press, then the leave scene goes in once a stage is up (an area
+// load in progress finishes first). No stage within kLeaveWaitSeconds: the game quits, logged.
+void leave_world(::Ctx* c, bool up) {
+    State& s = st();
+    if (!s.leaving) {
+        s.leaving = true;
+        s.leave_s = now_s();
+        NXLOG_I(kTag, "world client: leaving the server's world: client layers off, save image released, title held");
+        world::client::logic_off::remove();
+        world::client::own_player::stop();
+        world::client::replica::stop();
+        world::title::hold();
+        fsapi::set_save_image_provider(nullptr, {});
+        fsapi::release_save_images();
+    }
+    if (up) {
+        std::string why;
+        if (world::client::leave::to_title(c, s.base, &why)) {
+            s.left = true;
+            return;
+        }
+        NXLOG_W(kTag, "world client: the leave scene cannot go in yet (%s)", why.c_str());
+    }
+    if (now_s() - s.leave_s > kLeaveWaitSeconds) {
+        NXLOG_E(kTag, "world client: no stage to leave from %.0f s after the session ended (stage up %d); the game quits", kLeaveWaitSeconds, up ? 1 : 0);
+        s.left = true;
+        play::request_quit("world client: could not go back to the title");
+    }
 }
 
 void install_server(const FeatureInstall& in, uint16_t port) {
@@ -145,7 +181,8 @@ void game_frame(::Ctx* c) {
         world::server::tick::game_frame(up);
         world::server::snapshot::game_frame(c, tick);
     }
-    if (s.client) {
+    if (s.client && !s.left && s.client->ended_in_world()) leave_world(c, up);
+    if (s.client && !s.leaving) {
         world::client::logic_off::game_frame(up);
         world::client::own_player::game_frame(c, up, s.client->member());
         world::client::replica::game_frame(c, up, world::client::logic_off::on(), s.client->member());
@@ -175,6 +212,7 @@ void remove() {
     s.client.reset();
     s.base = 0;
     s.stopping = false;
+    s.leaving = s.left = false;
 }
 
 }  // namespace

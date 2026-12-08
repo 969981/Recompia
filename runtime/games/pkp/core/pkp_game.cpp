@@ -33,6 +33,7 @@
 #include "test/pkp_ws_move_probe.h"
 #include "test/pkp_ws_talk_probe.h"
 #include "test/pkp_ws_motion_probe.h"
+#include "test/pkp_ws_batch_probe.h"
 #endif
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
@@ -130,6 +131,7 @@ constexpr Entry kEntries[] = {
     port(&kWsMoveProbeFeature),    // ws_move_probe: world-server Gate 0 G0.7, env NXRT_WS_MOVE
     port(&kWsTalkProbeFeature),    // ws_talk_probe: world-server Gate 0 event lanes (concurrent talks), env NXRT_WS_TALK
     port(&kWsMotionProbeFeature),  // ws_motion_probe: world-server P2c motion spike, env NXRT_WS_MOTION
+    port(&kWsBatchProbeFeature),   // ws_batch_probe: world-server P2d runtime batch, env NXRT_WS_BATCH
 #endif
     port(&kShoulderCameraFeature),
     mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),

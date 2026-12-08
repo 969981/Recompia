@@ -8,7 +8,7 @@ namespace nxrt::games::pkp::world::proto {
 namespace {
 
 constexpr size_t kRowBytes = 21;
-constexpr size_t kMaxLook = 32;
+constexpr size_t kMaxLook = 64;
 
 bool known(uint8_t k) { return k == static_cast<uint8_t>(EntityKind::Player) || k == static_cast<uint8_t>(EntityKind::Resident); }
 

@@ -223,9 +223,38 @@ SaveOverlay::SaveOverlay(std::string key, bool snap) : key_(std::move(key)) {
     if (trace_) NXLOG_I(kTrace, "save trace on for %s", key_.c_str());
 }
 
+namespace {
+// Every overlay of this process, by save key (one per key, made at the save's first mount).
+struct Registry {
+    std::mutex mu;
+    std::map<std::string, std::shared_ptr<SaveOverlay>> all;
+};
+Registry& registry() {
+    static Registry r;
+    return r;
+}
+}  // namespace
+
+void SaveOverlay::release() {
+    if (!snap_.exchange(false, std::memory_order_acq_rel)) return;
+    NXLOG_I(kSnap, "save %s: snapshot mode off (released): every path goes to the disk volume from now on (%llu mutations were dropped)",
+            key_.c_str(), static_cast<unsigned long long>(dropped_count()));
+}
+
+int SaveOverlay::release_all() {
+    std::vector<std::shared_ptr<SaveOverlay>> ovs;
+    {
+        std::lock_guard<std::mutex> lk(registry().mu);
+        for (const auto& [k, o] : registry().all)
+            if (o && o->snapshot()) ovs.push_back(o);
+    }
+    for (const auto& o : ovs) o->release();
+    return static_cast<int>(ovs.size());
+}
+
 std::shared_ptr<SaveOverlay> SaveOverlay::for_save(const std::string& key) {
-    static std::mutex mu;
-    static std::map<std::string, std::shared_ptr<SaveOverlay>> all;
+    std::mutex& mu = registry().mu;
+    std::map<std::string, std::shared_ptr<SaveOverlay>>& all = registry().all;
     const bool trace = config_get_bool("fs", "save_trace", false);
     const bool snap = (!config_get_str("fs", "save_snapshot", "").empty() || provider()) &&
                       key.rfind(config_get_str("fs", "save_snapshot_key", "account/"), 0) == 0;
@@ -382,6 +411,12 @@ void set_save_image_provider(SaveImageProvider fn, const std::vector<std::string
         fs::g_provider_keep.push_back(k);
     }
     NXLOG_I(fs::kSnap, "save image provider %s (%zu folders kept on disk)", fn ? "set" : "cleared", fs::g_provider_keep.size());
+}
+
+int release_save_images() {
+    const int n = fs::SaveOverlay::release_all();
+    NXLOG_I(fs::kSnap, "save images released: %d save(s) back on the disk volume", n);
+    return n;
 }
 
 void set_save_write_tap(SaveWriteTap fn) {

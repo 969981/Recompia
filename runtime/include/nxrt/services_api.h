@@ -55,6 +55,9 @@ struct SaveImageFile {
 };
 using SaveImageProvider = bool (*)(const std::string& key, std::vector<SaveImageFile>* files, std::string* why);
 void set_save_image_provider(SaveImageProvider fn, const std::vector<std::string>& keep);
+// Every save served from an image (provider or [fs] save_snapshot) goes back to its disk volume for good: later reads, listings and
+// writes of all its paths reach the disk, even on a volume the game keeps mounted. Returns how many saves were released. Any thread.
+int release_save_images();
 // fn sees every write to a disk file of a save data volume: the save's key, the file's path ("/DIR/FILE"), the offset and the bytes, on
 // the writing thread, before the write goes to the file. Not called for writes a save image drops. One tap; null: none. Must not block.
 using SaveWriteTap = void (*)(const std::string& key, const std::string& path, int64_t offset, const void* data, uint64_t n);

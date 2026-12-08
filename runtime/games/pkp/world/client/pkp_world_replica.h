@@ -4,7 +4,9 @@
 //   residents  every kind-2 actor the server streams is found here by its CharacterStatus index and put, every frame, where the server
 //              had it kDelaySeconds ago (linear between the two states around that time; pure presentation). The game animates a
 //              resident from that per-frame movement (walk while it moves, idle when it stands: P2C-NOTES 1), so nothing else is
-//              written. A key with no actor here is counted and logged (the client never spawns residents itself).
+//              written. A key with no actor here (the server spawned it after this client's snapshot) is made through the game's spawn
+//              path from the server's record (world/shared/pkp_world_residents.h); a despawn removes the actor through the game's
+//              removal, and a local resident the server has not had for 10 s is removed the same way. All logged.
 //   players    every other seated player is a body in a free PM slot (member k -> PM slot k; the server's own body, member 0, goes to
 //              the PM slot this client's member index left free), made with the server's look and driven the same way; removed on a
 //              despawn, made again after an area load.

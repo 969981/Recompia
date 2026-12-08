@@ -22,7 +22,7 @@ constexpr uint32_t kWaiting = 1, kNoResult = 0xffffffffu, kContinue = 1;
 
 uint64_t g_base = 0;
 const char* g_who = "";
-std::atomic<bool> g_cleared{false}, g_passed{false}, g_name_logged{false};
+std::atomic<bool> g_cleared{false}, g_passed{false}, g_name_logged{false}, g_held{false};
 
 uint64_t title_object() {
     const uint64_t owner = guest::rd<uint64_t>(g_base + L::kUiOwner);
@@ -52,6 +52,7 @@ void clear_unclean_exit() {
 
 // Entry of the title's result getter, game thread.
 int on_title_result(::Ctx* c, uint64_t, void*) {
+    if (g_held.load(std::memory_order_relaxed) || !g_base) return 0;
     clear_unclean_exit();
     const uint64_t obj = title_object();
     if (!obj || !guest::rd<uint8_t>(obj + L::kTitleInput) || guest::rd<uint32_t>(obj + L::kTitleState) != kWaiting ||
@@ -75,9 +76,13 @@ void install(HookSet& hooks, uint64_t base, const char* who) {
     hooks.add_entry(base + L::kTitleResultGetter, &on_title_result);
 }
 
+void hold() {
+    if (!g_held.exchange(true)) NXLOG_I(kTag, "%s: the title waits for the player's own press from now on", g_who);
+}
+
 void reset() {
     g_base = 0;
-    g_cleared = g_passed = g_name_logged = false;
+    g_cleared = g_passed = g_name_logged = g_held = false;
 }
 
 }  // namespace nxrt::games::pkp::world::title

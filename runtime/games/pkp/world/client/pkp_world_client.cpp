@@ -67,13 +67,18 @@ void Client::connect() {
     notices::post(kNotice, "Connecting to the world server " + cfg_.address + "...", kNoticeSeconds);
 }
 
-// Every end of the session ends the game: a client never plays on in a world of its own (P2b; there is no known call back to the title).
+// An end before the server's world was in ends the game (the boot load is waiting for it). An end in the server's world goes back to the
+// title (the world feature does it on the game thread, pkp_world_leave.h): a client never plays on in a world of its own.
 void Client::end(const std::string& why) {
     if (state_ == State::Ended) return;
     const bool in_world = snapshot_served_;
-    NXLOG_W(kTag, "client: %s; the game quits (%s)", why.c_str(), in_world ? "it showed the server's world" : "before the server's world was in");
+    NXLOG_W(kTag, "client: %s; %s", why.c_str(), in_world ? "back to the title (it showed the server's world)" : "the game quits (before the server's world was in)");
     notices::post(kNotice, "World server: " + why, kNoticeSeconds);
     state_ = State::Ended;
+    if (in_world) {
+        ended_in_world_.store(true, std::memory_order_release);
+        return;
+    }
     play::request_quit("world client: the session with the world server ended");
 }
 

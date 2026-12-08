@@ -957,6 +957,9 @@ constexpr uint64_t kWarpPlayer = 0x275760;
 constexpr uint64_t kResidentUpdate = 0x298b20, kResidentVtable = 0x322f7f8, kPopulationDriver = 0xba8c0, kCharacterManagerFrame = 0x2ca740;
 constexpr uint64_t kClockState = 0x4a4404, kDaytime = 0x13d363c;
 constexpr uint8_t kClockFastForward = 3;
+// The creature AI state tick (vt 0x32500a8 slot 5, AI thread): carries out AIState orders and starts the behaviours' actions and
+// bubbles; it returns at once on a visitor (0x376c4), so an entry hook returning 1 is the visitor's own path (P2D-NOTES section 2).
+constexpr uint64_t kCreatureAiTick = 0x31bc10;
 constexpr uint64_t kTitleResultGetter = 0xa88214;   // () -> the title's result; its only caller is the save load sequence's state 7
 // Entities (world-server P2c, R5-ENTITIES.md, G0.4 / G0.5-RUNTIME): a resident (kind-2 actor) + kResidentChara u32 = its CharacterStatus
 // index (< kCharaCount; the record at save root + kCharaStatus + index * kCharaStatusStride: +0x10 position, +0x20 heading).
@@ -965,6 +968,22 @@ constexpr uint64_t kTitleResultGetter = 0xa88214;   // () -> the title's result;
 // with input; remote bodies keep it, G0.6). Actor + kPosition / kHeading hold both kinds' drawn transform.
 constexpr uint64_t kResidentChara = 0x382c;
 constexpr uint64_t kActorSetPosition = 0x130, kActorSetHeading = 0x150, kPlayerSetPosition = 0x2765b0;
+// The game's own resident spawn and removal (R5-ENTITIES 2, RESIDENTS-RE 5; world-server P2D-NOTES). CM = **(main + kCharaManagerRoot)
+// + kCharaManagerOffset (the character manager, as the spawn primitive 0x1c9dfc and quest effect 0x0f pass it).
+// kSpawnResident(CM, chara - kSpawnCharaBias, 0, 1, kSpawnResidentMode, 0, 0) -> the actor or 0: its id is the CharacterStatus /
+// AIState index minus 4 (it reads row id + 4: 0x2c2fbc adds 4 before both lookups; verified runtime P2d: the bare index made none).
+// Refuses on a visitor, when AIState + kAiStateKind of the row is 0, or when an actor of that chara is alive; places it at its
+// CharacterStatus position (warp 0x275760). kRemoveResident(CM, actor, 1, 0): the actor removed (it is gone the next frame).
+constexpr uint64_t kCharaManagerRoot = 0x3483b30, kCharaManagerOffset = 0x10;
+constexpr uint64_t kSpawnResident = 0x2c2e80, kRemoveResident = 0x28ccc8;
+constexpr uint32_t kSpawnResidentMode = 0x387, kSpawnCharaBias = 4;
+// Back to the title (world-server re/R10-BOOT.md 5.1; verified runtime P2d run l1): the pause menu's Save and Quit tail with no save.
+// GM + kQuitRequest = {u32 2, u16 0, u8 0, pad, u64 kQuitNoSave (kind -1: no save), u16 0xffff}, then kSceneSubmit(TM, kSceneLeave) on
+// the game thread, TM = *(main + kTripManager). The leave sequence unloads the stage and, the trip request being empty, submits scene
+// kind 1 (save load + title): the title shows ~2.5 s later and CMNDAT is read again from the save volume.
+constexpr uint64_t kQuitRequest = 0x78, kQuitNoSave = 0x1ffffffffull, kTripManager = 0x3561890, kSceneSubmit = 0x113b460;
+constexpr uint32_t kSceneLeave = 4;
+constexpr uint64_t kAiStateKind = 0x8;
 // The environment (G0.5-RUNTIME): *(main + kEnvironment); + kEnvClock the clock C, + kEnvWeather the weather W. After a daytime write
 // (clock held at kClockFastForward) kZoneUpdate(C) moves the time zone (the scene's light) at once. Save root + kElapsedDays u32 the day
 // count, + kWeatherId u8 the weather shown; kSetWeather(W, id, lock 1, s0 0, s1 -1) changes it (drawn at once).

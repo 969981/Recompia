@@ -21,7 +21,7 @@
 
 namespace nxrt::games::pkp::world::proto {
 
-inline constexpr uint16_t kProtocolVersion = 3;   // 3: entities, other players, own position, world time (P2c)
+inline constexpr uint16_t kProtocolVersion = 4;   // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d)
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -153,7 +153,8 @@ struct EntityState {
 };
 inline constexpr size_t kRowsPerPart = 48;
 // EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the 12 bytes of
-// the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: none).
+// the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
+// world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
 struct EntitySpawn {
     EntityKind kind = EntityKind::Resident;
     uint16_t key = 0, actor_id = 0;

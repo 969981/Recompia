@@ -8,8 +8,9 @@
 // until the server's Snapshot message is in, and hands its files over. The game then boots into the server's world; nothing of it is
 // written to this PC's disk (only S00, the system data, stays local).
 //
-// A refusal, a kick or a lost connection is logged with its reason and shown over the picture, and the game quits (the game has no
-// known "back to the title" call; a client never plays on in a world of its own). It sends no world actions (P2b).
+// A refusal, a kick or a lost connection is logged with its reason and shown over the picture. Before the server's world is in, the
+// game quits; after, the world feature takes it back to the title (pkp_world_leave.h; a client never plays on in a world of its own).
+// It sends no world actions (P2b).
 //
 // P2c: the server's entity spawns/despawns/states and world time go to the replica (pkp_world_replica.h); the own player's position
 // goes to the server 20/s, unreliable. Counts of both directions are logged once a second.
@@ -41,6 +42,8 @@ public:
     bool await_snapshot(double timeout_s, proto::Snapshot* out, std::string* why);
     // The welcome's slot (the server's member index of this player); -1 before the welcome. Any thread, never waits.
     int member() const { return member_.load(std::memory_order_acquire); }
+    // The session ended after the game showed the server's world: the world feature takes the game back to the title. Any thread.
+    bool ended_in_world() const { return ended_in_world_.load(std::memory_order_acquire); }
     void stop();   // a clean goodbye (kByeClientQuit)
 
 private:
@@ -59,6 +62,7 @@ private:
     nxrt::world_link::ConnId conn_ = 0;
     proto::Welcome welcome_;
     std::atomic<int> member_{-1};
+    std::atomic<bool> ended_in_world_{false};
     // the join snapshot: received (body kept until await_snapshot takes it), and whether the boot load got it
     bool have_snapshot_ = false, snapshot_served_ = false;
     proto::Snapshot snapshot_;

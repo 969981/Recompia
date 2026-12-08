@@ -14,6 +14,7 @@ class HookSet;
 namespace nxrt::games::pkp::world::title {
 
 void install(HookSet& hooks, uint64_t base, const char* who);   // who: "server" / "client", for the log
+void hold();    // from now on the title waits for the player's own press (a client that left its server; any thread)
 void reset();
 
 }  // namespace nxrt::games::pkp::world::title
