@@ -25,6 +25,12 @@ constexpr uint8_t kVersion = 1;
 enum Kind : uint8_t { kConnect = 1, kAccept = 2, kRefuse = 3, kBye = 4, kData = 5, kAck = 6, kUnrel = 7, kPing = 8, kPong = 9 };
 const char* kind_name(uint8_t k);
 
+// Optional UDP relay control packets ("NXWR", version 1; T1-TRANSPORT.md 2.2, launcher/world-relay).
+constexpr uint8_t kRelayMagic[4] = {'N', 'X', 'W', 'R'};
+constexpr uint8_t kRelayVersion = 1;
+enum RelayKind : uint8_t { kRelayRegister = 1, kRelayRegistered = 2, kRelayRoute = 3 };
+enum RelayStatus : uint8_t { kRelayOk = 0, kRelayIdInUse = 1, kRelayLimitReached = 2, kRelayBadId = 3 };
+
 constexpr size_t kHeader = 16;
 constexpr size_t kAckBlock = 12;                     // ack u32 + sack u64
 constexpr size_t kDataHead = 4 + kAckBlock + 1;      // seq, ack block, flags
@@ -112,6 +118,38 @@ inline bool read_reason(const uint8_t* body, size_t n, uint16_t* code, std::stri
     if (n < 4 || n != 4u + get16(body + 2)) return false;
     *code = get16(body);
     text->assign(reinterpret_cast<const char*>(body + 4), n - 4);
+    return true;
+}
+
+inline std::vector<uint8_t> relay_register_packet(const std::string& id, const uint8_t secret[16]) {
+    std::vector<uint8_t> b;
+    b.reserve(6 + 1 + id.size() + 16);
+    b.insert(b.end(), kRelayMagic, kRelayMagic + 4);
+    b.push_back(kRelayVersion);
+    b.push_back(kRelayRegister);
+    b.push_back(static_cast<uint8_t>(id.size()));
+    b.insert(b.end(), id.begin(), id.end());
+    b.insert(b.end(), secret, secret + 16);
+    return b;
+}
+
+inline std::vector<uint8_t> relay_route_packet(uint64_t token, const std::string& id) {
+    std::vector<uint8_t> b(6 + 8);
+    for (int i = 0; i < 4; ++i) b[i] = kRelayMagic[i];
+    b[4] = kRelayVersion;
+    b[5] = kRelayRoute;
+    put64(b.data() + 6, token);
+    b.push_back(static_cast<uint8_t>(id.size()));
+    b.insert(b.end(), id.begin(), id.end());
+    return b;
+}
+
+inline bool read_relay_registered(const uint8_t* d, size_t n, uint8_t* status) {
+    if (n != 7) return false;
+    for (int i = 0; i < 4; ++i)
+        if (d[i] != kRelayMagic[i]) return false;
+    if (d[4] != kRelayVersion || d[5] != kRelayRegistered) return false;
+    *status = d[6];
     return true;
 }
 

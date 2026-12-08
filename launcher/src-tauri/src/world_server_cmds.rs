@@ -41,6 +41,13 @@ pub fn world_server_send(state: WorldServerArg, command: String) -> Result<(), S
 }
 
 #[tauri::command]
-pub fn world_server_join(app: AppHandle, address: String, port: u16, password: String) -> Result<(), String> {
-    world_server::join_server(&game_dir(&app), &address, port, &password)
+pub fn world_server_join(
+    app: AppHandle,
+    address: String,
+    port: u16,
+    password: String,
+    relay: Option<String>,
+    server_id: Option<String>,
+) -> Result<(), String> {
+    world_server::join_server(&game_dir(&app), &address, port, &password, relay.as_deref(), server_id.as_deref())
 }

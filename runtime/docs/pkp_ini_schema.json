@@ -70,7 +70,9 @@
         {"key": "world_max_players", "type": "int", "default": "4", "min": 1, "max": 4, "clamped": true, "env": "NXRT_PKP_WORLD_MAX_PLAYERS", "scope": "pc", "doc": "With world_mode = server: how many players may be connected at once. Next start."},
         {"key": "world_autosave_minutes", "type": "int", "default": "10", "min": 0, "max": 1440, "clamped": true, "env": "NXRT_PKP_WORLD_AUTOSAVE_MINUTES", "scope": "pc", "doc": "With world_mode = server: minutes between automatic world saves (0: off). Next start."},
         {"key": "world_backup_every", "type": "int", "default": "6", "min": 0, "max": 1000, "clamped": true, "env": "NXRT_PKP_WORLD_BACKUP_EVERY", "scope": "pc", "doc": "With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only). Next start."},
-        {"key": "world_backups_kept", "type": "int", "default": "10", "min": 1, "max": 1000, "clamped": true, "env": "NXRT_PKP_WORLD_BACKUPS_KEPT", "scope": "pc", "doc": "With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first). Next start."}
+        {"key": "world_backups_kept", "type": "int", "default": "10", "min": 1, "max": 1000, "clamped": true, "env": "NXRT_PKP_WORLD_BACKUPS_KEPT", "scope": "pc", "doc": "With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first). Next start."},
+        {"key": "world_relay", "type": "text", "default": "", "env": "NXRT_PKP_WORLD_RELAY", "scope": "pc", "doc": "With world_mode: optional UDP relay address (host[:port], default port 47621) for NAT traversal. Next start."},
+        {"key": "world_server_id", "type": "text", "default": "", "env": "NXRT_PKP_WORLD_SERVER_ID", "scope": "pc", "doc": "With world_relay: server id on the relay (1..32 ASCII letters, digits, '-' or '_'). Next start."}
     ]}
   ],
   "retired": [

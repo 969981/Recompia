@@ -31,6 +31,8 @@ struct Config {
     std::string address;    // [pkp] world_connect
     uint16_t default_port = 0;   // [pkp] world_port, when the address names none
     std::string password;   // [pkp] world_password
+    std::string relay_address;   // [pkp] world_relay (empty: direct UDP)
+    std::string server_id;       // [pkp] world_server_id
 };
 
 class Client {
