@@ -71,7 +71,7 @@ check(installGameOf(gameOf('coop')).id === 'recompia' && installGameOf(gameOf('z
 check(setsUp(gameOf('recompia')) && setsUp(gameOf('coop')) && !setsUp(gameOf('zonith')), "only Recompia's product is set up (and asked about at start) by the launcher");
 check(PRODUCTS.filter((p) => p.signin).map((p) => p.id).join() === 'recompia', 'the online account belongs to Recompia only');
 check(GAMES.filter((g) => g.feature).every((g) => !g.install && g.feature.title && g.feature.text), "a featured game is one its install game's Home leads to");
-check(Object.values(LOOKS).every((l) => l.name && l.credit), 'every fixed look names its art credit');
+check(Object.values(LOOKS).every((l) => l.name && l.art?.artist && /^https:\/\/cdn2\.steamgriddb\.com\/hero\/[0-9a-f]{32}\.(png|jpg|webp)$/.test(l.art.url)), 'every fixed look names its SteamGridDB hero and its artist');
 check(GAMES.filter((g) => g.look).every((g) => LOOKS[g.look]), 'every fixed look a game uses is known');
 
 // Settings in each game: launcher-wide sections everywhere, game sections only where the game has game settings

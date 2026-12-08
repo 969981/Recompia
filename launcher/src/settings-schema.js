@@ -28,7 +28,7 @@
 import { num, t } from './i18n.js';
 import { playTimeLine } from './play-time-model.js';
 import { previewItem } from './prompt-pack-model.js';
-import { LOOKS, gameIds, gameOf, shownIn, themed } from './games.js';
+import { LOOKS, lookCredit, gameIds, gameOf, shownIn, themed } from './games.js';
 import controlsSchema from '../../runtime/docs/controls_schema.json' with { type: 'json' };
 import gameIniSchema from '../../runtime/docs/pkp_ini_schema.json' with { type: 'json' };
 
@@ -414,7 +414,7 @@ const THEMED = gameIds(themed);
 
 /** One credit row per fixed look whose art is not ours (games.js LOOKS), in the games that show it (none yet: no row). */
 const lookCredits = () => Object.entries(LOOKS).map(([look, l]) => ({
-  id: `${look}_art_credit`, games: gameIds((g) => g.look === look), label: l.name, type: 'info', value: l.credit,
+  id: `${look}_art_credit`, games: gameIds((g) => g.look === look), label: l.name, type: 'info', value: lookCredit(l),
 }));
 
 export const SECTIONS = [
