@@ -207,7 +207,7 @@ void game_frame(bool world_up, double now_s) {
                 g_pending = true;
                 g_override_uuid.clear();
                 g_reason = "first boot";
-                NXLOG_I(kTag, "import: no players.txt in world folder yet: running automatic single-player save import");
+                NXLOG_I(kTag, "import: world-server/players.txt not found (first boot or removed): running automatic save import");
             }
         }
         if (g_pending) {
