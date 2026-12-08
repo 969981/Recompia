@@ -319,6 +319,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_requests.cpp"
         "${_pkp}/world/client/pkp_world_client.cpp"
         "${_pkp}/world/client/pkp_world_menu_cuts.cpp"
+        "${_pkp}/world/client/pkp_world_objects.cpp"
+        "${_pkp}/world/client/pkp_world_outcomes.cpp"
         "${_pkp}/world/client/pkp_world_shared.cpp"
         "${_pkp}/world/client/pkp_world_talk.cpp"
         "${_pkp}/world/client/pkp_world_talk_text.cpp"

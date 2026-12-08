@@ -26,7 +26,7 @@ namespace nxrt::games::pkp::world::proto {
 // parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c); 9: talks run by the server (talk
 // intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b); 11: field deltas
 // of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a)
-inline constexpr uint16_t kProtocolVersion = 11;
+inline constexpr uint16_t kProtocolVersion = 12;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -223,6 +223,13 @@ enum class IntentType : uint8_t {
     Buy = 9,        // (P6a) the shop's buy 0xe88868: menu = {screen player, entry, count, flag}
     Claim = 10,     // (P6a) the challenge claim 0x645c90: menu[0] = the challenge id
     Container = 11, // (P6a) the container screen's commit 0xff3be8: menu = {kind, type, id}; `bag` the new bag, `slots` the new container
+    Outcome = 12,   // (P6c, LOCAL-REVIEW 2) own-bag logic ran on the client (owner call: crafting): menu = {OutcomeKind, money after,
+                    // the record version it started from, 0}, `bag` the bag after; refused when that version is not the player's
+                    // current one, else taken as the player's record (prototype: logged, no recipe check)
+};
+// Outcome's menu[0]: which client-run feature produced it.
+enum class OutcomeKind : uint32_t {
+    Craft = 1,   // the workbench crafting screen (0xeec660): materials out, the crafted item in
 };
 inline constexpr size_t kPartRec = 0x14, kPartDesc = 0x4c;
 inline constexpr size_t kRemoveStack = 0x98;   // the part remove 0x137620's stack arguments as the placement passes them ([sp] .. [sp+0x90])
@@ -288,9 +295,11 @@ struct Refusal {
     IntentType type = IntentType::Break;
     std::string why;
 };
-// PlayerRecord (server -> client, reliable): the player's own bag and money as the server keeps them (u32 money, u8 slots, per slot
+// PlayerRecord (server -> client, reliable): the player's own bag and money as the server keeps them (version 2: u32 record version,
+// u32 money, u8 slots, per slot
 // u32 item word + u8 count). The client writes them into its one bag.
 struct PlayerRecord {
+    uint32_t version = 0;   // (P6c) bumped by the server on every change of this player's record; an Outcome names the one it started from
     uint32_t money = 0;
     std::vector<BagSlot> bag;
 };

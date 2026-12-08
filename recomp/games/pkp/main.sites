@@ -1195,3 +1195,6 @@ entryhook 0x7100e88868
 entryhook 0x7100645c90
 entryhook 0x7100e707c0
 entryhook 0x7100e709c0
+#   World server P6c (world/server/pkp_world_requests.cpp): the general requests' met checker 0x710061f800 (x0 the request manager; 3 <-> 4
+#   from the game's own player's bag): skipped per frame on the server, run in each acting player's scope.
+entryhook 0x710061f800

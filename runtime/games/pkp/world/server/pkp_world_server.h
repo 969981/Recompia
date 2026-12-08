@@ -96,7 +96,7 @@ private:
     void on_answer(Slot& s, const uint8_t* body, size_t n);           // P5a: to the talks (pkp_world_talks.h)
     void world_deltas();   // P4: cells, ground items and bags the actions changed; P6a: field deltas, player data (server_deltas.cpp)
     void game_deltas();    // P6a: the shared regions' field deltas and the players' own data (pkp_world_server_deltas.cpp)
-    void send_record(Slot& s, const bag::Contents& b, const char* why);
+    void send_record(Slot& s, const bag::Contents& b, uint32_t version, const char* why);
     void send_cells(Slot& s, const proto::CellDelta& d);   // cut into messages of kCellRowsPerMessage rows
     bool send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body);
     void free_slot(Slot& s, const char* why);

@@ -22,7 +22,7 @@ constexpr double kCountLogSeconds = 30.0;
 uint64_t g_base = 0;
 uint64_t g_res_vt = 0;
 std::atomic<bool> g_on{false};
-std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_pass_ai{0}, g_pass_res{0};
+std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_pass_ai{0}, g_pass_res{0}, g_pass_cm{0};
 bool g_up = false;             // game thread
 double g_up_s = 0, g_count_s = 0;
 unsigned g_stages = 0;
@@ -46,6 +46,23 @@ template <std::atomic<uint64_t>* Count>
 int on_skip(::Ctx*, uint64_t, void*) {
     if (!g_on.load(std::memory_order_relaxed)) return 0;
     Count->fetch_add(1, std::memory_order_relaxed);
+    return 1;
+}
+
+// The character manager frame (x0 = CM): skipped only between comfort tally passes. A pass (0x2c17c0, every 30 frames, 40 residents a
+// frame) sets CM + kComfortPassBusy until it ends; the PC's open tick 0x7d41f4 waits while it is set and the carried-part placement did
+// not work (red preview, no walking: P6b run 6) with the frame skipped mid-pass. So a running pass is finished (logged), then the frame
+// stays off and no new pass starts (P6c).
+int on_cm_frame(::Ctx* c, uint64_t, void*) {
+    if (!g_on.load(std::memory_order_relaxed)) return 0;
+    const uint64_t cm = c->x[0];
+    if (guest::ok(cm + L::kComfortPassBusy, 1) && guest::rd<uint8_t>(cm + L::kComfortPassBusy)) {
+        if (g_pass_cm.fetch_add(1, std::memory_order_relaxed) == 0)
+            NXLOG_I(kTag, "logic off: a comfort tally pass runs (CM 0x%llx + 0x%llx set): the character manager frame runs until it ends",
+                    static_cast<unsigned long long>(cm), static_cast<unsigned long long>(L::kComfortPassBusy));
+        return 0;
+    }
+    g_skip_cm.fetch_add(1, std::memory_order_relaxed);
     return 1;
 }
 
@@ -82,9 +99,10 @@ void hold_clock(bool first) {
 
 void log_counts(const char* when) {
     NXLOG_I(kTag, "logic off (%s): skipped %llu resident updates (%llu other actors passed), %llu population driver runs, %llu character "
-                  "manager frames, %llu creature AI ticks (%llu ran during events); clock set %llu times",
+                  "manager frames (%llu ran to finish a comfort pass), %llu creature AI ticks (%llu ran during events); clock set %llu times",
             when, static_cast<unsigned long long>(g_skip_res.load()), static_cast<unsigned long long>(g_pass_res.load()),
             static_cast<unsigned long long>(g_skip_pop.load()), static_cast<unsigned long long>(g_skip_cm.load()),
+            static_cast<unsigned long long>(g_pass_cm.load()),
             static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_pass_ai.load()),
             static_cast<unsigned long long>(g_clock_fixes));
 }
@@ -101,7 +119,7 @@ void install(HookSet& hooks, uint64_t base) {
     g_clock_was = -1;
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_update);
     hooks.add_entry(base + L::kPopulationDriver, &on_skip<&g_skip_pop>);
-    hooks.add_entry(base + L::kCharacterManagerFrame, &on_skip<&g_skip_cm>);
+    hooks.add_entry(base + L::kCharacterManagerFrame, &on_cm_frame);   // only between comfort passes (P6c)
     hooks.add_entry(base + L::kCreatureAiTick, &on_ai_tick);   // the AI behaviours start resident actions and bubbles (P2d)
     NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver, the character manager frame and the creature AI tick "
                   "(on %.0f s after each stage comes up)", kSettleSeconds);

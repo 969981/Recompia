@@ -37,6 +37,7 @@ bool g_applying = false;
 std::map<uint16_t, uint64_t> g_net_entry;   // server net slot -> client entry
 bool g_have_bag = false;
 bag::Contents g_server_bag;
+uint32_t g_server_version = 0;
 int g_drift = 0;
 uint64_t g_frames = 0, g_cells_done = 0, g_cells_same = 0, g_cells_missing = 0, g_reverts = 0;
 
@@ -230,6 +231,7 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
         } else {
             g_server_bag.money = r.money;
             g_server_bag.slots = r.bag;
+            g_server_version = r.version;
             g_have_bag = true;
             g_drift = 0;
             write_record(c, r, "from the server");
@@ -246,9 +248,10 @@ int net_of(uint64_t client_entry) {
     return -1;
 }
 
-bool server_bag(std::vector<proto::BagSlot>* out) {
+bool server_bag(std::vector<proto::BagSlot>* out, uint32_t* version) {
     if (!g_have_bag) return false;
     *out = g_server_bag.slots;
+    if (version) *version = g_server_version;
     return true;
 }
 

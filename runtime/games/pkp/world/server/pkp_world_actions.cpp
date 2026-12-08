@@ -3,6 +3,7 @@
 #include "world/server/pkp_world_actions.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -17,6 +18,7 @@
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_menu_ops.h"
 #include "world/server/pkp_world_player_data.h"
+#include "world/server/pkp_world_requests.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_drops.h"
 #include "world/shared/pkp_world_placing.h"
@@ -75,12 +77,15 @@ std::map<uint16_t, drops::Ground> g_items;
 uint64_t g_frames = 0, g_intents = 0, g_refused = 0;
 bool g_items_ready = false;
 bool g_acting = false;   // inside act()'s scope
+std::array<std::atomic<uint32_t>, players::kSlots> g_version{};   // per slot: the record version (bumped by emit_bag; read by the join)
 
 std::string who(unsigned slot) { return g_who[slot].empty() ? "slot " + std::to_string(slot) : g_who[slot] + " (slot " + std::to_string(slot) + ")"; }
 
+// Every change of a player's record bumps its version (P6c: an Outcome names the version it started from).
 void emit_bag(unsigned slot, const bag::Contents& b, const std::string& why) {
+    const uint32_t v = g_version[slot].fetch_add(1, std::memory_order_relaxed) + 1;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_out.bags.push_back({slot, b, why});
+    g_out.bags.push_back({slot, b, why, v});
     g_out_any = true;
 }
 
@@ -90,7 +95,8 @@ void refuse(unsigned slot, const proto::Intent& in, const std::string& why) {
     NXLOG_I(kTag, "actions: intent %u %s from %s refused: %s", in.seq, proto::intent_name(in.type), who(slot).c_str(), why.c_str());
     std::lock_guard<std::mutex> lk(g_mu);
     g_out.refusals.push_back({slot, proto::Refusal{in.seq, in.type, why}});
-    if (g_bags[slot]) g_out.bags.push_back({slot, *g_bags[slot], "refused " + std::string(proto::intent_name(in.type))});
+    if (g_bags[slot])
+        g_out.bags.push_back({slot, *g_bags[slot], "refused " + std::string(proto::intent_name(in.type)), g_version[slot].load(std::memory_order_relaxed)});
     g_out_any = true;
 }
 
@@ -216,6 +222,28 @@ void run(::Ctx* c, const Queued& q) {
         emit_bag(slot, *g_bags[slot], "bag rearranged");
         return;
     }
+    if (in.type == proto::IntentType::Outcome) {
+        // P6c owner call (LOCAL-REVIEW 2): own-bag logic (crafting) runs on the client; its outcome is only this player's bag and money.
+        // Refused when the record changed since the version the client started from (another change landed first: the record goes
+        // back and the client's bag follows it); else taken as sent (prototype: no recipe or material check; logged with the diff).
+        const char* kind = in.menu[0] == static_cast<uint32_t>(proto::OutcomeKind::Craft) ? "crafting" : "unknown kind";
+        const uint32_t cur = g_version[slot].load(std::memory_order_relaxed);
+        if (in.menu[2] != cur) {
+            char t_refuse[200];
+            std::snprintf(t_refuse, sizeof t_refuse, "the %s outcome started from record version %u, the record is at %u (changed since)", kind, in.menu[2],
+                          cur);
+            return refuse(slot, in, t_refuse);
+        }
+        if (in.bag.size() != proto::kBagSlots) return refuse(slot, in, "the outcome's bag is not a whole bag");
+        bag::Contents now = *g_bags[slot];
+        now.slots = in.bag;
+        now.money = in.menu[1];
+        NXLOG_I(kTag, "actions: intent %u outcome %u (%s) from %s, record version %u: the client's result taken as the record: %s", in.seq, in.menu[0], kind,
+                who(slot).c_str(), cur, bag_diff(*g_bags[slot], now).c_str());
+        g_bags[slot] = now;
+        emit_bag(slot, now, std::string(kind) + " outcome " + std::to_string(in.seq));
+        return;
+    }
     // Checks and lookups before the scope (they call the guest on the current stack, so before the scratch area is filled).
     const std::vector<proto::BagSlot>& bag_now = g_bags[slot]->slots;
     char t[240];
@@ -274,6 +302,7 @@ void run(::Ctx* c, const Queued& q) {
     acting::Scope s;
     std::string why;
     if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return refuse(slot, in, "the acting scope could not be made: " + why);
+    requests::check_in_scope(c, who(slot).c_str());   // P6c: general requests met by this player's bag
     const uint64_t sp = guest::scratch(c, 0x800);
     std::memset(reinterpret_cast<void*>(sp), 0, 0x200);
     int cx = 0, cy = 0, cz = 0;
@@ -398,6 +427,7 @@ void run(::Ctx* c, const Queued& q) {
             menu_ok = menu_ops::run(c, g_base, slot, in, &what, &menu_why);
             break;
         case proto::IntentType::BagOrder:
+        case proto::IntentType::Outcome:       // both taken above, before the scope
         case proto::IntentType::Talk: break;   // talks go to pkp_world_talks.h, never here
     }
     bag::Contents after;
@@ -530,6 +560,8 @@ void place_resident(uint32_t chara, unsigned slot, float heading) {
     g_places_in.push_back({chara, slot, heading});
 }
 
+uint32_t record_version(unsigned slot) { return slot < players::kSlots ? g_version[slot].load(std::memory_order_relaxed) : 0; }
+
 bool act(::Ctx* c, unsigned slot, unsigned into, const char* what, const std::function<void()>& fn, std::string* why) {
     (void)c;
     if (g_acting) {
@@ -543,6 +575,7 @@ bool act(::Ctx* c, unsigned slot, unsigned into, const char* what, const std::fu
     acting::Scope s;
     if (!acting::enter(g_base, slot, *g_bags[slot], &s, why, into)) return false;
     g_acting = true;
+    requests::check_in_scope(c, who(slot).c_str());   // P6c: a talk tick sees the general requests as this player's bag meets them
     fn();
     g_acting = false;
     bag::Contents after;

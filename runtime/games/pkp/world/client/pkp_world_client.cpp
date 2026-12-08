@@ -15,6 +15,7 @@
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_menu_cuts.h"
+#include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
@@ -314,6 +315,7 @@ void Client::send_intents() {
     std::vector<proto::Intent> ins = cuts::take();
     for (proto::Intent& in : talk::take_intents()) ins.push_back(std::move(in));
     for (proto::Intent& in : menu_cuts::take()) ins.push_back(std::move(in));   // P6a
+    for (proto::Intent& in : outcomes::take()) ins.push_back(std::move(in));    // P6c
     for (const proto::Intent& in : ins) {
         const std::vector<uint8_t> body = proto::encode(in);
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));

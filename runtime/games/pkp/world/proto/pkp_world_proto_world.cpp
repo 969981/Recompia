@@ -46,6 +46,7 @@ const char* intent_name(IntentType t) {
         case IntentType::Buy: return "buy";
         case IntentType::Claim: return "claim";
         case IntentType::Container: return "container";
+        case IntentType::Outcome: return "outcome";
     }
     return "?";
 }
@@ -94,6 +95,10 @@ std::vector<uint8_t> encode(const Intent& i) {
             for (size_t s = 0; s < k; ++s) w.u32(i.slots[s].item).u8(i.slots[s].count);
             break;
         }
+        case IntentType::Outcome:
+            for (uint32_t v : i.menu) w.u32(v);
+            put_bag(w, i.bag);
+            break;
     }
     return std::move(w.b);
 }
@@ -177,6 +182,13 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             }
             break;
         }
+        case IntentType::Outcome:
+            for (uint32_t& v : i->menu) v = r.u32();
+            if (!get_bag(r, &i->bag)) {
+                *why = "an outcome intent cut short (bag)";
+                return false;
+            }
+            break;
         default:
             *why = "unknown intent type " + std::to_string(t);
             return false;
@@ -229,13 +241,14 @@ bool decode(const uint8_t* body, size_t n, Refusal* f, std::string* why) {
 
 std::vector<uint8_t> encode(const PlayerRecord& p) {
     Writer w;
-    w.u32(p.money);
+    w.u32(p.version).u32(p.money);
     put_bag(w, p.bag);
     return std::move(w.b);
 }
 
 bool decode(const uint8_t* body, size_t n, PlayerRecord* p, std::string* why) {
     Reader r(body, n);
+    p->version = r.u32();
     p->money = r.u32();
     if (!get_bag(r, &p->bag)) {
         *why = "a player record cut short";

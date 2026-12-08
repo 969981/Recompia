@@ -362,7 +362,7 @@ void Server::start_stream(Slot& s, uint32_t gen) {
     const std::vector<proto::EntitySpawn> items = actions::current_items();
     for (const proto::EntitySpawn& e : items) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
     const records::Record* rec = records::find(s.uuid);
-    if (rec && rec->has_bag) send_record(s, rec->bag, "join");
+    if (rec && rec->has_bag) send_record(s, rec->bag, actions::record_version(static_cast<unsigned>(slot)), "join");
     const proto::CellDelta replay = dirty::replay();
     send_cells(s, replay);
     NXLOG_I(kTag, "server: %s (slot %d) also gets %zu ground items, %s and the replay of %zu cells changed since this server started",
@@ -396,12 +396,13 @@ void Server::send_cells(Slot& s, const proto::CellDelta& d) {
     }
 }
 
-void Server::send_record(Slot& s, const bag::Contents& b, const char* why) {
+void Server::send_record(Slot& s, const bag::Contents& b, uint32_t version, const char* why) {
     proto::PlayerRecord r;
+    r.version = version;
     r.money = b.money;
     r.bag = b.slots;
     send_reliable(s, proto::Kind::PlayerRecord, proto::encode(r));
-    NXLOG_I(kTag, "server: bag record to %s (%s): %d stacks, money %u", s.name.c_str(), why, bag::used(b.slots), b.money);
+    NXLOG_I(kTag, "server: bag record version %u to %s (%s): %d stacks, money %u", version, s.name.c_str(), why, bag::used(b.slots), b.money);
 }
 
 void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
@@ -461,6 +462,10 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         case proto::IntentType::Container:
             NXLOG_I(kTag, "server: intent %u container from %s (slot %d): kind %u type %u id %u (bag kind %u), %d bag stacks, %zu container slots",
                     in.seq, s.name.c_str(), slot, in.menu[0], in.menu[1], in.menu[2], in.menu[3], bag::used(in.bag), in.slots.size());
+            break;
+        case proto::IntentType::Outcome:
+            NXLOG_I(kTag, "server: intent %u outcome from %s (slot %d): kind %u, from record version %u, money %u, %d bag stacks", in.seq,
+                    s.name.c_str(), slot, in.menu[0], in.menu[2], in.menu[1], bag::used(in.bag));
             break;
     }
     actions::push(static_cast<unsigned>(slot), in);

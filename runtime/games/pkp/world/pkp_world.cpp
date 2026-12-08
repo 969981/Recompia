@@ -17,6 +17,8 @@
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_menu_cuts.h"
+#include "world/client/pkp_world_objects.h"
+#include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
@@ -101,6 +103,8 @@ void leave_world(::Ctx* c, bool up) {
         world::client::cuts::remove();
         world::client::talk::remove();
         world::client::menu_cuts::remove();
+        world::client::objects::remove();
+        world::client::outcomes::remove();
         world::client::shared::stop();
         world::client::apply::stop();
         world::title::hold();
@@ -142,7 +146,7 @@ void install_server(const FeatureInstall& in, uint16_t port) {
     world::server::tick::start(in.base);
     world::server::actions::start(in.base);
     world::server::regions::start(in.base);
-    world::server::requests::start(in.base);
+    world::server::requests::install(in.hooks, in.base);
     world::server::dirty::install(in.hooks, in.base);
     world::server::talks::install(in.hooks, in.base);
     world::server::friends::install(in.hooks, in.base);
@@ -168,6 +172,8 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::cuts::install(in.hooks, in.base);
     world::client::talk::install(in.hooks, in.base);
     world::client::menu_cuts::install(in.hooks, in.base);
+    world::client::objects::install(in.hooks, in.base);
+    world::client::outcomes::install(in.hooks, in.base);
     world::client::shared::start(in.base);
 }
 
@@ -226,6 +232,8 @@ void game_frame(::Ctx* c) {
         world::client::replica::game_frame(c, up, world::client::logic_off::on(), s.client->member());
         world::client::apply::game_frame(c, up, world::client::logic_off::on());
         world::client::cuts::game_frame(c, up, world::client::logic_off::on());
+        world::client::objects::game_frame(up);
+        world::client::outcomes::game_frame(c, up);
         world::client::talk::game_frame(c, up);
         world::client::shared::game_frame(up);
     }
@@ -256,6 +264,8 @@ void remove() {
         world::client::cuts::remove();
         world::client::talk::remove();
         world::client::menu_cuts::remove();
+        world::client::objects::remove();
+        world::client::outcomes::remove();
         world::client::shared::stop();
         world::client::apply::stop();
     }

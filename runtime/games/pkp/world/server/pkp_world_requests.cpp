@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_hook_set.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
@@ -83,18 +84,69 @@ bool read_all(uint64_t r, std::vector<General>* gen, std::vector<uint32_t>* uq, 
 
 std::vector<std::string> build_lines();
 
+// The met checker (game thread): the request tick's own call is skipped and its manager kept; our call from check_in_scope runs.
+uint64_t g_checker_mgr = 0;
+bool g_checking = false;
+uint64_t g_checker_skipped = 0, g_checker_runs = 0;
+
+int on_checker(::Ctx* c, uint64_t, void*) {
+    if (!g_base || g_checking) return 0;
+    if (g_checker_mgr != c->x[0]) {
+        NXLOG_I(kTag, "requests: the general request checker's manager is 0x%llx (was 0x%llx); its per-frame call is skipped here, it runs in "
+                      "each acting player's scope",
+                static_cast<unsigned long long>(c->x[0]), static_cast<unsigned long long>(g_checker_mgr));
+        g_checker_mgr = c->x[0];
+    }
+    if (++g_checker_skipped == 1 || g_checker_skipped % 36000 == 0)
+        NXLOG_I(kTag, "requests: per-frame met checker skipped outside any scope (%llu times, %llu runs in a scope)",
+                static_cast<unsigned long long>(g_checker_skipped), static_cast<unsigned long long>(g_checker_runs));
+    return 1;
+}
+
+std::array<uint8_t, L::kGeneralRequestCount> states(uint64_t r) {
+    std::array<uint8_t, L::kGeneralRequestCount> s{};
+    if (r && guest::ok(r + L::kGeneralRequests, L::kGeneralRequestCount * L::kGeneralRequestSize))
+        for (uint32_t i = 0; i < L::kGeneralRequestCount; ++i) s[i] = guest::rd<uint8_t>(r + L::kGeneralRequests + i * L::kGeneralRequestSize + L::kGeneralState);
+    return s;
+}
+
 }  // namespace
 
-void start(uint64_t base) {
+void install(HookSet& hooks, uint64_t base) {
     g_base = base;
-    NXLOG_I(kTag, "requests: up (general entries, unique records and quest words compared every %d frames; console `requests`)", kWatchFrames);
+    g_checker_mgr = 0;
+    g_checking = false;
+    g_checker_skipped = g_checker_runs = 0;
+    hooks.add_entry(base + L::kGeneralChecker, &on_checker);
+    NXLOG_I(kTag, "requests: up (general entries, unique records and quest words compared every %d frames; console `requests`; the met "
+                  "checker runs in the acting scopes only)", kWatchFrames);
+}
+
+void check_in_scope(::Ctx* c, const char* who) {
+    if (!g_base || !g_checker_mgr || g_checking) return;
+    const uint64_t r = root();
+    const auto before = states(r);
+    g_checking = true;
+    guest::call(c, g_base + L::kGeneralChecker, g_checker_mgr, 0, 0, 0, 0, guest::scratch(c, 0x400));
+    g_checking = false;
+    if (++g_checker_runs == 1)
+        NXLOG_I(kTag, "requests: the met checker ran in %s's scope (first run in a scope; %llu per-frame calls skipped so far)", who,
+                static_cast<unsigned long long>(g_checker_skipped));
+    const auto after = states(r);
+    for (uint32_t i = 0; i < L::kGeneralRequestCount; ++i)
+        if (before[i] != after[i])
+            NXLOG_I(kTag, "requests: general request of chara %u: state %u -> %u by the met check in %s's scope (that player's bag)", i, before[i],
+                    after[i], who);
 }
 
 void stop() {
     std::lock_guard<std::mutex> lk(g_mu);
-    NXLOG_I(kTag, "requests: stop: %llu changes seen", static_cast<unsigned long long>(g_changes));
+    NXLOG_I(kTag, "requests: stop: %llu changes seen; the met checker ran %llu times in acting scopes, %llu per-frame calls skipped",
+            static_cast<unsigned long long>(g_changes), static_cast<unsigned long long>(g_checker_runs),
+            static_cast<unsigned long long>(g_checker_skipped));
     g_have = false;
     g_base = 0;
+    g_checker_mgr = 0;
 }
 
 void game_frame(bool stage_up) {

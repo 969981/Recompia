@@ -42,7 +42,7 @@ void Server::world_deltas() {
         if (b.slot >= slots_.size() || slots_[b.slot].state == Slot::Free) continue;
         Slot& s = slots_[b.slot];
         records::set_bag(s.uuid, b.bag, b.why);
-        if (s.state == Slot::Connected && s.streaming) send_record(s, b.bag, b.why.c_str());
+        if (s.state == Slot::Connected && s.streaming) send_record(s, b.bag, b.version, b.why.c_str());
     }
     if (!a.bags.empty()) records::flush(now_s_, true, "a bag changed");
     for (Slot& s : slots_) {

@@ -1242,4 +1242,18 @@ constexpr uint64_t kUniqueManager = 0x3565160, kUniqueSlotSize = 0x10;
 // polls with 0xaa1f44 (a handle of -1 is never answered: 0xfe20f4). (0x456d64 / 0x456d70 -> 0x473be0 are another picker's pair.)
 constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
 
+// World server P6c (modding-docs world-server/P6-NOTES.md P6c). The workbench crafting screen (UI class 0xe3, one instance, vtable
+// pointer main + kCraftScreenVtable): per frame kCraftScreenFrame(x0 screen) while shown; + kCraftScreenState u32 (1 browsing, 6 the
+// yes / no confirm, 7 crafting (handler 0xeec9e0), 9 after). The general requests' met checker kGeneralChecker(x0 the request manager
+// M6): 3 <-> 4 from the bag count of the game's own player (coop-v2/REQUESTS-RE.md; called every frame by the general tick 0x61f220).
+constexpr uint64_t kCraftScreenFrame = 0xeec660, kCraftScreenVtable = 0x333cf28, kCraftScreenState = 0xa8;
+// CM (kCharacterManagerFrame's x0) + kComfortPassBusy: u8 set while a comfort tally pass 0x2c17c0 runs (the pass's cursor u16 at
+// CM + 0x800a4); the PC's per-frame open 0x7d41f4 reads it as *(GOT kCharaManagerRoot) + 0x800b8 and opens nothing while it is set.
+constexpr uint64_t kComfortPassBusy = 0x800a8;
+// The player's call of a world object's interaction handler (midhook kObjectPressCall: x0 the object, w1 kind 4 = press; the handler
+// is vtable + kObjectPressSlot). The PC object (kPcClass, kPcPending, kPcMenuOpen above) + kPcTimer: f32 the open delay.
+constexpr uint64_t kObjectPressCall = 0x313eb4, kObjectPressSlot = 0x28;
+constexpr uint64_t kPcTimer = 0x3c;
+constexpr uint64_t kGeneralChecker = 0x61f800;
+
 }  // namespace nxrt::games::pkp::layout

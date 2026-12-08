@@ -38,6 +38,7 @@ struct BagChange {
     unsigned slot = 0;
     bag::Contents bag;
     std::string why;
+    uint32_t version = 0;   // the record version this change made (P6c)
 };
 struct Refused {
     unsigned slot = 0;
@@ -56,6 +57,8 @@ void stop();
 // starter, reported as a BagChange). unseat: its bag is forgotten here (the record keeps it).
 void seat(unsigned pm_slot, const std::string& who, bool has_bag, const bag::Contents& b);
 void unseat(unsigned pm_slot);
+// The slot's record version now (any thread): what a join's record carries.
+uint32_t record_version(unsigned pm_slot);
 void push(unsigned pm_slot, const proto::Intent& in);
 // Main thread: the operator's cell edit (console `setblock`): the game's cell writer on the game thread, outside any player's scope,
 // as the game's own scripts write cells (the dirty-cell module sends it like any other server change).
