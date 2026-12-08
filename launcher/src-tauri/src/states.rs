@@ -60,6 +60,7 @@ pub trait States {
     fn ratings(&self) -> State<'_, RatingsHandle>;
     fn achievement_stats(&self) -> State<'_, AchievementsHandle>;
     fn dlss(&self) -> State<'_, DlssHandle>;
+    fn world_server(&self) -> WorldServerArg<'_>;
 }
 
 macro_rules! states_of {
@@ -97,6 +98,9 @@ macro_rules! states_of {
             }
             fn dlss(&self) -> State<'_, DlssHandle> {
                 self.state::<DlssHandle>()
+            }
+            fn world_server(&self) -> WorldServerArg<'_> {
+                self.state::<WorldServerHandle>()
             }
         }
     };

@@ -13,6 +13,7 @@ struct Values {
     int max_players = 4;
     std::string password;
     int autosave_minutes = 10;
+    int backup_every = 6;
     int backups_kept = 10;
     std::string log_level = "info";
 };
