@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Update:** press **Update** in the launcher, then **Set up again** once. Saves and shaders are kept; no shader is rebuilt.
+
+### Fixed
+- Mouse: hovering over mapped menu entries now selects and highlights them immediately, including distant inventory slots and move/emote wheel slots; clicking activates entries and on-screen prompts, confirms wheel slots, and selects mapped menu tabs without hiding the cursor
+
 ## 0.24.1 (build B: Basilisk Hotfix a1)
 
 **Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Co-op: every player of a session needs this version.
