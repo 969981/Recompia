@@ -334,8 +334,10 @@ private:
         events_.push_back(std::move(e));
     }
 
-    bool connect_allowed(const Addr& from, int64_t now) {
-        ConnectRate& r = connect_rate_[from.ip];
+    bool connect_allowed(const Addr& from, uint64_t token, int64_t now) {
+        // Through a relay every client shares the relay's source address, so key the connect rate limit on the client's token
+        // instead of the relay IP; direct UDP connections keep per-IP rate limiting.
+        ConnectRate& r = (use_relay_ && from == relay_addr_) ? connect_rate_token_[token] : connect_rate_[from.ip];
         if (now - r.window_us >= 1000000) {
             r.window_us = now;
             r.n = 0;
@@ -352,7 +354,7 @@ private:
             }
             return;
         }
-        if (!connect_allowed(from, now)) {
+        if (!connect_allowed(from, token, now)) {
             limited(connect_flood_, from.str() + " over " + std::to_string(opt_.connects_per_s) + "/s", "CONNECTs dropped (rate limit)");
             return;
         }
@@ -530,6 +532,7 @@ private:
         }
         for (auto g = gone_.begin(); g != gone_.end();) g = g->second.until_us < now ? gone_.erase(g) : std::next(g);
         if (connect_rate_.size() > 1024) connect_rate_.clear();   // many sources: forget the windows rather than grow
+        if (connect_rate_token_.size() > 1024) connect_rate_token_.clear();
     }
 
     void run() {
@@ -566,6 +569,7 @@ private:
     std::map<Key, ConnId> by_key_;
     std::map<Key, Gone> gone_;
     std::map<uint32_t, ConnectRate> connect_rate_;
+    std::map<uint64_t, ConnectRate> connect_rate_token_;
     std::deque<Event> events_;
     ConnId next_id_ = 1;
     Limited send_refused_, send_failed_, connect_flood_, bad_packets_, unknown_, socket_errors_;
