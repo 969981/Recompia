@@ -28,8 +28,11 @@ inline constexpr double kHoldSeconds = 30.0;                          // PLAN 8:
 
 struct Config {
     uint16_t port = 0;
-    int max_players = 4;      // [pkp] world_max_players
-    std::string password;     // empty: none
+    int max_players = 4;        // [pkp] world_max_players
+    std::string password;       // empty: none
+    int autosave_minutes = 10;  // [pkp] world_autosave_minutes (0: off)
+    int backup_every = 6;       // [pkp] world_backup_every (0: manual only)
+    int backups_kept = 10;      // [pkp] world_backups_kept (>= 1)
 };
 
 class Server {
@@ -60,6 +63,8 @@ public:
     std::string place_player(unsigned slot, const float pos[3], float heading);
     // Console: the world is saved now (the game's autosave into the world folder); the answer line. The result comes later as a note.
     std::string save();
+    // Console: saves the world and then copies the world folder into world-server/backups/<timestamp>/ (pkp_world_backups.h).
+    std::string backup();
     // Lines for the console that came later (a save's result); emptied.
     std::vector<std::string> take_notes();
 

@@ -67,7 +67,10 @@
         {"key": "world_port", "type": "int", "default": "47620", "min": 1, "max": 65535, "clamped": true, "env": "NXRT_PKP_WORLD_PORT", "scope": "pc", "doc": "With world_mode = server: the UDP port the world server listens on (clients use it when world_connect names no port). Next start."},
         {"key": "world_connect", "type": "text", "default": "", "env": "NXRT_PKP_WORLD_CONNECT", "scope": "pc", "doc": "With world_mode = client: the world server's address, host or IPv4 with an optional :port. Next start."},
         {"key": "world_password", "type": "text", "default": "", "env": "NXRT_PKP_WORLD_PASSWORD", "scope": "pc", "doc": "With world_mode: the server's password (server: empty lets anyone join; client: the one sent at join). Next start."},
-        {"key": "world_max_players", "type": "int", "default": "4", "min": 1, "max": 4, "clamped": true, "env": "NXRT_PKP_WORLD_MAX_PLAYERS", "scope": "pc", "doc": "With world_mode = server: how many players may be connected at once. Next start."}
+        {"key": "world_max_players", "type": "int", "default": "4", "min": 1, "max": 4, "clamped": true, "env": "NXRT_PKP_WORLD_MAX_PLAYERS", "scope": "pc", "doc": "With world_mode = server: how many players may be connected at once. Next start."},
+        {"key": "world_autosave_minutes", "type": "int", "default": "10", "min": 0, "max": 1440, "clamped": true, "env": "NXRT_PKP_WORLD_AUTOSAVE_MINUTES", "scope": "pc", "doc": "With world_mode = server: minutes between automatic world saves (0: off). Next start."},
+        {"key": "world_backup_every", "type": "int", "default": "6", "min": 0, "max": 1000, "clamped": true, "env": "NXRT_PKP_WORLD_BACKUP_EVERY", "scope": "pc", "doc": "With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only). Next start."},
+        {"key": "world_backups_kept", "type": "int", "default": "10", "min": 1, "max": 1000, "clamped": true, "env": "NXRT_PKP_WORLD_BACKUPS_KEPT", "scope": "pc", "doc": "With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first). Next start."}
     ]}
   ],
   "retired": [

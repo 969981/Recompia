@@ -132,6 +132,9 @@ void install_server(const FeatureInstall& in, uint16_t port) {
     c.port = port;
     c.max_players = static_cast<int>(settings::get_int(settings::Key::WorldMaxPlayers));
     c.password = settings::get_str(settings::Key::WorldPassword);
+    c.autosave_minutes = static_cast<int>(settings::get_int(settings::Key::WorldAutosaveMinutes));
+    c.backup_every = static_cast<int>(settings::get_int(settings::Key::WorldBackupEvery));
+    c.backups_kept = static_cast<int>(settings::get_int(settings::Key::WorldBackupsKept));
     auto srv = std::make_unique<world::server::Server>();
     std::string err;
     if (!srv->start(c, in.base, &err)) {
