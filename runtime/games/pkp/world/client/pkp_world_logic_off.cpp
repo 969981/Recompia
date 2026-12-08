@@ -90,6 +90,8 @@ void install(HookSet& hooks, uint64_t base) {
                   "stage comes up)", kSettleSeconds);
 }
 
+bool on() { return g_on.load(std::memory_order_relaxed); }
+
 void remove() {
     if (g_on) log_counts("stop");
     g_on = false;

@@ -9,7 +9,10 @@
 // written to this PC's disk (only S00, the system data, stays local).
 //
 // A refusal, a kick or a lost connection is logged with its reason and shown over the picture, and the game quits (the game has no
-// known "back to the title" call; a client never plays on in a world of its own). Spectator only: it sends no world actions (P2b).
+// known "back to the title" call; a client never plays on in a world of its own). It sends no world actions (P2b).
+//
+// P2c: the server's entity spawns/despawns/states and world time go to the replica (pkp_world_replica.h); the own player's position
+// goes to the server 20/s, unreliable. Counts of both directions are logged once a second.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -46,6 +49,7 @@ private:
     void end(const std::string& why);
     void pump(double now_s);   // under mu_
     void on_message(const nxrt::world_link::Event& e);
+    void send_position(double now_s);   // under mu_, Joined
 
     Config cfg_;
     uint64_t main_base_ = 0;
@@ -60,7 +64,13 @@ private:
     proto::Snapshot snapshot_;
     proto::SnapshotSizes snapshot_sizes_;
     double now_s_ = 0, connect_s_ = 0, joined_s_ = 0, rtt_log_s_ = 0;
-    uint64_t unhandled_ = 0, unhandled_logged_ = 0;
+    uint64_t unhandled_ = 0, unhandled_logged_ = 0, bad_ = 0;
+    // P2c stream counters (totals and the value at the last per-second line)
+    uint64_t rx_states_ = 0, rx_rows_ = 0, rx_state_bytes_ = 0, rx_spawns_ = 0, rx_despawns_ = 0, rx_times_ = 0, pos_tx_ = 0, pos_fail_ = 0;
+    uint64_t rx_states_log_ = 0, rx_rows_log_ = 0, rx_state_bytes_log_ = 0, rx_spawns_log_ = 0, rx_despawns_log_ = 0, rx_times_log_ = 0,
+             pos_tx_log_ = 0;
+    uint32_t pos_seq_ = 0;
+    double pos_s_ = 0;
     std::string unhandled_last_;
 };
 

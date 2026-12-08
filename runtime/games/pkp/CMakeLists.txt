@@ -284,6 +284,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
         "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
         "${_pkp}/world/proto/pkp_world_proto_snapshot.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_entities.cpp"
         "${_pkp}/world/shared/pkp_world_players.cpp"
         "${_pkp}/world/shared/pkp_world_title.cpp"
         "${_pkp}/world/server/pkp_world_server.cpp"
@@ -291,9 +292,11 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_snapshot.cpp"
         "${_pkp}/world/server/pkp_world_bodies.cpp"
         "${_pkp}/world/server/pkp_world_tick.cpp"
+        "${_pkp}/world/server/pkp_world_entities.cpp"
         "${_pkp}/world/client/pkp_world_client.cpp"
         "${_pkp}/world/client/pkp_world_logic_off.cpp"
-        "${_pkp}/world/client/pkp_world_own_player.cpp")
+        "${_pkp}/world/client/pkp_world_own_player.cpp"
+        "${_pkp}/world/client/pkp_world_replica.cpp")
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp PRIVATE
             "${_pkp}/test/pkp_coop_probe.cpp"
@@ -305,7 +308,8 @@ if(TARGET nxrt_gfx)
             "${_pkp}/test/pkp_ws_world_probe.cpp"
             "${_pkp}/test/pkp_ws_live_probe.cpp"
             "${_pkp}/test/pkp_ws_move_probe.cpp"
-            "${_pkp}/test/pkp_ws_talk_probe.cpp")   # test-only features (pkp_game.cpp, NXRT_TESTTOOLS)
+            "${_pkp}/test/pkp_ws_talk_probe.cpp"
+            "${_pkp}/test/pkp_ws_motion_probe.cpp")   # test-only features (pkp_game.cpp, NXRT_TESTTOOLS)
         target_include_directories(nxrt_game_pkp PRIVATE "${_rt}/src/net")   # win_sock.h for test/pkp_test_bridge.cpp
     endif()
     target_link_libraries(nxrt_game_pkp PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)

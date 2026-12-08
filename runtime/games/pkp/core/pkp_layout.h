@@ -958,5 +958,22 @@ constexpr uint64_t kResidentUpdate = 0x298b20, kResidentVtable = 0x322f7f8, kPop
 constexpr uint64_t kClockState = 0x4a4404, kDaytime = 0x13d363c;
 constexpr uint8_t kClockFastForward = 3;
 constexpr uint64_t kTitleResultGetter = 0xa88214;   // () -> the title's result; its only caller is the save load sequence's state 7
+// Entities (world-server P2c, R5-ENTITIES.md, G0.4 / G0.5-RUNTIME): a resident (kind-2 actor) + kResidentChara u32 = its CharacterStatus
+// index (< kCharaCount; the record at save root + kCharaStatus + index * kCharaStatusStride: +0x10 position, +0x20 heading).
+// Actor vtable + kActorSetPosition: (actor, &pos vec4, 1) and + kActorSetHeading: (actor, s0 heading) (residents 0x29e100 / 0x29e230,
+// players 0x2e4314 for the heading). A player's position: kPlayerSetPosition (player, &pos vec4, 1) (undone the next frame on a player
+// with input; remote bodies keep it, G0.6). Actor + kPosition / kHeading hold both kinds' drawn transform.
+constexpr uint64_t kResidentChara = 0x382c;
+constexpr uint64_t kActorSetPosition = 0x130, kActorSetHeading = 0x150, kPlayerSetPosition = 0x2765b0;
+// The environment (G0.5-RUNTIME): *(main + kEnvironment); + kEnvClock the clock C, + kEnvWeather the weather W. After a daytime write
+// (clock held at kClockFastForward) kZoneUpdate(C) moves the time zone (the scene's light) at once. Save root + kElapsedDays u32 the day
+// count, + kWeatherId u8 the weather shown; kSetWeather(W, id, lock 1, s0 0, s1 -1) changes it (drawn at once).
+constexpr uint64_t kEnvironment = 0x35616f8, kEnvClock = 0x58, kEnvWeather = 0x10, kZoneUpdate = 0x1f97d0, kSetWeather = 0x1f8604;
+constexpr uint64_t kElapsedDays = 0x13d3638, kWeatherId = 0x13d3a56;
+// The four live look records (split/IDENTITY-GUEST-RE 2): save root + kLookRecords + i * kLookRecordSize, payload (kLookBytes: sex, hair,
+// hat, bag, upper, lower, shoes, hair / skin / hat / bag / shoes colour) at + kLookPayload. Appearance component A (player + kPlayerLook)
+// + kLookIndex u32: the record it reads; kLookLoad(A, 0) loads that record into A, kLookLoad(A, 1) makes a random look and writes it there.
+constexpr uint64_t kLookRecords = 0x250bf0, kLookRecordSize = 0x18, kLookPayload = 0x08, kLookIndex = 0x0c;
+constexpr size_t kLookBytes = 12;
 
 }  // namespace nxrt::games::pkp::layout

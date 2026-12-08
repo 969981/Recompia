@@ -21,7 +21,7 @@
 
 namespace nxrt::games::pkp::world::proto {
 
-inline constexpr uint16_t kProtocolVersion = 2;   // 2: the join snapshot is live, slot 0 seats a 4th player
+inline constexpr uint16_t kProtocolVersion = 3;   // 3: entities, other players, own position, world time (P2c)
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -40,8 +40,9 @@ enum class Kind : uint8_t {
     Digest = 10,        // server -> client, reliable: per-domain hashes (stale picture check, PLAN 6.5)
     PlayerRecord = 11,  // server -> client, reliable: the player's own record (bags, money, friendships)
     Position = 12,      // client -> server, unreliable: own avatar position at 20/s (D1)
+    WorldTime = 13,     // server -> client, reliable: daytime, day count, weather, sent when it changes (at most 1/s)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 12;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 13;
 
 struct KindInfo {
     Kind kind;
@@ -128,12 +129,69 @@ struct SnapshotSizes {
 std::vector<uint8_t> encode(const Snapshot& s, SnapshotSizes* sz);
 bool decode(const uint8_t* body, size_t n, Snapshot* s, SnapshotSizes* sz, std::string* why);
 
+// ---- entities, players, time (pkp_world_proto_entities.cpp) ----
+// An entity is named by (kind, key). Player: key = member index (0..3). Resident (every kind-2 actor: creature, NPC, wild): key = its
+// CharacterStatus index (actor + 0x382c, < 0x41a), the same on server and client since both load the same world; the game's actor
+// ids (0x2xxx) are handed out in spawn order and differ between processes.
+enum class EntityKind : uint8_t { Player = 1, Resident = 2 };
+enum class Motion : uint8_t { Idle = 0, Walk = 1 };   // what the client shows (the server's own motion state)
+inline constexpr uint8_t kEntityVisible = 1;           // EntityRow::flags
+struct EntityRow {
+    EntityKind kind = EntityKind::Resident;
+    uint16_t key = 0;
+    float pos[3] = {};
+    float heading = 0;
+    Motion motion = Motion::Idle;
+    uint8_t flags = 0;
+};
+// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 21 bytes (u8 kind, u16 key, 3 x f32 pos,
+// f32 heading, u8 motion, u8 flags). One state is cut into parts that each fit one datagram; a client takes each part as it comes.
+struct EntityState {
+    uint32_t seq = 0, tick = 0;
+    uint8_t part = 0, parts = 1;
+    std::vector<EntityRow> rows;
+};
+inline constexpr size_t kRowsPerPart = 48;
+// EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the 12 bytes of
+// the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: none).
+struct EntitySpawn {
+    EntityKind kind = EntityKind::Resident;
+    uint16_t key = 0, actor_id = 0;
+    std::vector<uint8_t> look;
+};
+struct EntityDespawn {   // reliable: u8 kind, u16 key
+    EntityKind kind = EntityKind::Resident;
+    uint16_t key = 0;
+};
+struct WorldTime {       // reliable: f32 daytime (s since midnight), u32 days, u8 weather
+    float daytime = 0;
+    uint32_t days = 0;
+    uint8_t weather = 0;
+};
+struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading
+    uint32_t seq = 0;
+    float pos[3] = {};
+    float heading = 0;
+};
+std::vector<uint8_t> encode(const EntityState& s);
+bool decode(const uint8_t* body, size_t n, EntityState* s, std::string* why);
+std::vector<uint8_t> encode(const EntitySpawn& s);
+bool decode(const uint8_t* body, size_t n, EntitySpawn* s, std::string* why);
+std::vector<uint8_t> encode(const EntityDespawn& s);
+bool decode(const uint8_t* body, size_t n, EntityDespawn* s, std::string* why);
+std::vector<uint8_t> encode(const WorldTime& t);
+bool decode(const uint8_t* body, size_t n, WorldTime* t, std::string* why);
+std::vector<uint8_t> encode(const Position& p);
+bool decode(const uint8_t* body, size_t n, Position* p, std::string* why);
+const char* kind_name(EntityKind k);
+
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {
     std::vector<uint8_t> b;
     Writer& u8(uint8_t v) { b.push_back(v); return *this; }
     Writer& u16(uint16_t v) { return u8(static_cast<uint8_t>(v)).u8(static_cast<uint8_t>(v >> 8)); }
     Writer& u32(uint32_t v) { return u16(static_cast<uint16_t>(v)).u16(static_cast<uint16_t>(v >> 16)); }
+    Writer& f32(float f) { uint32_t v; std::memcpy(&v, &f, 4); return u32(v); }
     Writer& str(const std::string& s) {
         const size_t n = s.size() < 0xffff ? s.size() : 0xffff;
         u16(static_cast<uint16_t>(n));
@@ -150,6 +208,7 @@ struct Reader {
     uint8_t u8() { return need(1) ? p[o++] : 0; }
     uint16_t u16() { const uint16_t lo = u8(); return static_cast<uint16_t>(lo | (u8() << 8)); }
     uint32_t u32() { const uint32_t lo = u16(); return lo | (uint32_t{u16()} << 16); }
+    float f32() { const uint32_t v = u32(); float f; std::memcpy(&f, &v, 4); return f; }
     std::string str() {
         const size_t k = u16();
         if (!need(k)) return {};

@@ -10,6 +10,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,8 +60,22 @@ private:
         uint32_t joins = 0;      // this UUID's joins into this slot since the server started
         bool awaiting = false;   // connected, the join snapshot not sent yet
         double asked_s = 0;      // when the snapshot was asked for this slot
+        bool streaming = false;  // the snapshot is sent: entities, players and time go to this player
+        // the player's own position (D1): received, applied, the newest sequence, first / last arrival
+        uint64_t pos_rx = 0, pos_rx_logged = 0, pos_stale = 0;
+        uint32_t pos_seq = 0;
+        double pos_first_s = 0, pos_last_s = 0;
+        float pos[3] = {};
+        uint64_t state_tx = 0, reliable_tx = 0;   // entity datagrams and reliable entity / time messages sent
+        uint64_t state_bytes = 0, rows_tx = 0;    // entity state bytes and rows sent (per second in the stream line)
+        std::map<uint32_t, proto::EntityRow> sent;   // per (kind << 16 | key): the row this player last got (deltas)
+        double full_s = 0;                           // the last full refresh (every row, for loss recovery)
     };
     void on_snapshot();          // a finished world save: sent to every player awaiting one
+    void stream();               // entities, players and time to every streaming player (entities::take)
+    void start_stream(Slot& s);  // the full picture to a player whose snapshot just went
+    void on_position(Slot& s, const uint8_t* body, size_t n);
+    bool send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body);
     void free_slot(Slot& s, const char* why);
     void on_request(const nxrt::world_link::Event& e);
     void on_disconnected(const nxrt::world_link::Event& e);
@@ -85,7 +100,8 @@ private:
     uint64_t rate_ticks_ = 0;
     double rate_s_ = 0, tick_hz_ = 0;
     uint64_t ticks_ = 0;
-    double status_log_s_ = 0;
+    double status_log_s_ = 0, stream_log_s_ = 0;
+    uint64_t states_out_ = 0;   // entity states taken from the game thread
     // messages of kinds this build does not handle yet: one line a second with the count
     uint64_t unhandled_ = 0, unhandled_logged_ = 0;
     double unhandled_log_s_ = 0;

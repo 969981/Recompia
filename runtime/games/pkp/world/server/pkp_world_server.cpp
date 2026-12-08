@@ -3,13 +3,16 @@
 #include "world/server/pkp_world_server.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_snapshot.h"
 
 namespace nxrt::games::pkp::world::server {
@@ -85,6 +88,7 @@ int Server::pick_slot(const std::string& uuid) const {
 void Server::free_slot(Slot& s, const char* why) {
     const unsigned slot = static_cast<unsigned>(&s - slots_.data());
     bodies::seat(slot, false, s.name + " " + short_uuid(s.uuid) + " (" + why + ")");
+    entities::seat(slot, false);
     s = Slot{};
 }
 
@@ -144,6 +148,9 @@ void Server::on_request(const wl::Event& e) {
         NXLOG_I(kTag, "server: %s (UUID %s) joined slot %d from %s (connection %u; players %d/%d)", who.c_str(), h.uuid.c_str(), w.slot,
                 e.peer.c_str(), e.conn, players(), cap_);
     bodies::seat(static_cast<unsigned>(i), true, who);   // a held slot kept its body; seat() again is harmless
+    entities::seat(static_cast<unsigned>(i), true);
+    s.streaming = false;
+    s.sent.clear();
     s.awaiting = true;
     s.asked_s = now_s_;
     snapshot::ask((rejoin ? "rejoin of " : "join of ") + who);
@@ -168,6 +175,7 @@ void Server::on_disconnected(const wl::Event& e) {
         s->state = Slot::Held;   // the body stays for a rejoin
         s->conn = 0;
         s->awaiting = false;
+        s->streaming = false;
         s->since_s = now_s_;
     }
 }
@@ -184,8 +192,8 @@ void Server::on_message(const wl::Event& e) {
         return;
     }
     NXLOG_D(kTag, "server: %s from %s, %zu bytes", k->name, who.c_str(), n);
-    // P2a handles no kind yet (every one is declared for a later phase): counted, one line a second
-    ++unhandled_;
+    if (k->kind == proto::Kind::Position && s) return on_position(*s, body, n);
+    ++unhandled_;   // counted, one line a second
     unhandled_last_ = std::string(k->name) + " from " + who;
 }
 
@@ -220,6 +228,7 @@ void Server::frame(double now_s, uint64_t ticks) {
         free_slot(s, "did not come back");
     }
     on_snapshot();
+    stream();
     if (unhandled_ != unhandled_logged_ && now_s - unhandled_log_s_ >= 1.0) {
         NXLOG_I(kTag, "server: %llu messages of kinds this build does not handle yet dropped (last: %s)",
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
@@ -255,7 +264,10 @@ void Server::on_snapshot() {
         NXLOG_I(kTag, "server: snapshot %u (%zu bytes packed, %zu raw, packed in %.0f ms; save %.2f s) %s %s in slot %d, %.2f s after its join",
                 r.id, r.body->size(), r.sizes.raw, r.sizes.ms, r.save_s, ok ? "sent to" : "COULD NOT be queued for", s.name.c_str(),
                 static_cast<int>(&s - slots_.data()), now_s_ - s.asked_s);
-        if (ok) ++sent;
+        if (ok) {
+            ++sent;
+            start_stream(s);
+        }
         else link_->close(s.conn, proto::kByeNoSnapshot, "the snapshot could not be sent");
     }
     std::string files;
@@ -264,6 +276,126 @@ void Server::on_snapshot() {
     if (console_save_)
         notes_.push_back(fmt("saved: %zu files, %zu bytes (%zu packed), %.2f s", r.files.size(), r.sizes.raw, r.body->size(), r.save_s));
     console_save_ = false;
+}
+
+bool Server::send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body) {
+    const bool ok = link_->send(s.conn, wl::Channel::Reliable, proto::frame(k, body.data(), body.size()));
+    if (ok) ++s.reliable_tx;
+    else NXLOG_W(kTag, "server: %s to %s could not be queued (%zu bytes)", proto::kind_info(static_cast<uint8_t>(k))->name, s.name.c_str(), body.size());
+    return ok;
+}
+
+void Server::start_stream(Slot& s) {
+    std::vector<proto::EntitySpawn> spawns;
+    proto::WorldTime t;
+    bool have_time = false;
+    entities::current(&spawns, &t, &have_time);
+    const int slot = static_cast<int>(&s - slots_.data());
+    size_t players = 0;
+    for (const proto::EntitySpawn& e : spawns) {
+        if (e.kind == proto::EntityKind::Player && e.key == slot) continue;   // the player's own body: the client has its own
+        players += e.kind == proto::EntityKind::Player;
+        send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
+    }
+    if (have_time) send_reliable(s, proto::Kind::WorldTime, proto::encode(t));
+    s.streaming = true;
+    s.sent.clear();
+    s.full_s = 0;
+    NXLOG_I(kTag, "server: stream to %s (slot %d) starts: %zu entities (%zu other players), time %s (daytime %.0f, day %u, weather %u)",
+            s.name.c_str(), slot, spawns.size(), players, have_time ? "sent" : "not read yet", t.daytime, t.days, t.weather);
+}
+
+namespace {
+bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
+    constexpr float kMoveUnits = 2.0f, kTurnRad = 0.02f;   // smaller changes wait for the next full refresh
+    const float dx = a.pos[0] - b.pos[0], dy = a.pos[1] - b.pos[1], dz = a.pos[2] - b.pos[2];
+    return dx * dx + dy * dy + dz * dz > kMoveUnits * kMoveUnits || std::fabs(a.heading - b.heading) > kTurnRad || a.motion != b.motion ||
+           a.flags != b.flags;
+}
+}  // namespace
+
+void Server::stream() {
+    entities::Out out;
+    if (!entities::take(&out)) return;
+    if (out.have_state) ++states_out_;
+    for (Slot& s : slots_) {
+        if (s.state != Slot::Connected || !s.streaming) continue;
+        const int slot = static_cast<int>(&s - slots_.data());
+        for (const proto::EntitySpawn& e : out.spawns)
+            if (!(e.kind == proto::EntityKind::Player && e.key == slot)) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
+        for (const proto::EntityDespawn& d : out.despawns) {
+            s.sent.erase((static_cast<uint32_t>(d.kind) << 16) | d.key);
+            if (!(d.kind == proto::EntityKind::Player && d.key == slot)) send_reliable(s, proto::Kind::EntityDespawn, proto::encode(d));
+        }
+        if (out.time_changed) send_reliable(s, proto::Kind::WorldTime, proto::encode(out.time));
+        if (!out.have_state) continue;
+        const bool full = now_s_ - s.full_s >= 1.0;
+        if (full) s.full_s = now_s_;
+        std::vector<proto::EntityRow> rows;
+        for (const proto::EntityRow& r : out.state.rows) {
+            if (r.kind == proto::EntityKind::Player && r.key == slot) continue;
+            const uint32_t key = (static_cast<uint32_t>(r.kind) << 16) | r.key;
+            auto it = s.sent.find(key);
+            if (!full && it != s.sent.end() && !row_changed(r, it->second)) continue;
+            s.sent[key] = r;
+            rows.push_back(r);
+        }
+        if (rows.empty()) continue;
+        const size_t parts = (rows.size() + proto::kRowsPerPart - 1) / proto::kRowsPerPart;
+        for (size_t p = 0; p < parts; ++p) {
+            proto::EntityState st;
+            st.seq = out.state.seq;
+            st.tick = out.state.tick;
+            st.part = static_cast<uint8_t>(p);
+            st.parts = static_cast<uint8_t>(parts);
+            const size_t b = p * proto::kRowsPerPart, e = std::min(rows.size(), b + proto::kRowsPerPart);
+            st.rows.assign(rows.begin() + static_cast<std::ptrdiff_t>(b), rows.begin() + static_cast<std::ptrdiff_t>(e));
+            const std::vector<uint8_t> body = proto::encode(st);
+            if (link_->send(s.conn, wl::Channel::Unreliable, proto::frame(proto::Kind::EntityState, body.data(), body.size()))) {
+                ++s.state_tx;
+                s.state_bytes += body.size() + proto::kFrameHead;
+                s.rows_tx += st.rows.size();
+            }
+            if (s.state_tx == 1) NXLOG_I(kTag, "server: first entity state to %s: seq %u, %zu rows, %zu bytes", s.name.c_str(), st.seq, st.rows.size(), body.size());
+        }
+    }
+    if (now_s_ - stream_log_s_ < 1.0) return;
+    stream_log_s_ = now_s_;
+    for (Slot& s : slots_) {
+        if (s.state != Slot::Connected || !s.streaming) continue;
+        NXLOG_I(kTag, "server: stream to %s: %llu entity datagrams, %llu rows, %llu B in the last second (%llu reliable entity/time messages so far); "
+                      "position from it: %llu in the last second (%llu in all, %llu stale), last %.0f ms ago at %.1f %.1f %.1f",
+                s.name.c_str(), static_cast<unsigned long long>(s.state_tx), static_cast<unsigned long long>(s.rows_tx),
+                static_cast<unsigned long long>(s.state_bytes), static_cast<unsigned long long>(s.reliable_tx),
+                static_cast<unsigned long long>(s.pos_rx - s.pos_rx_logged), static_cast<unsigned long long>(s.pos_rx),
+                static_cast<unsigned long long>(s.pos_stale), s.pos_last_s > 0 ? (now_s_ - s.pos_last_s) * 1000.0 : -1.0, s.pos[0], s.pos[1], s.pos[2]);
+        s.state_tx = s.rows_tx = s.state_bytes = 0;
+        s.pos_rx_logged = s.pos_rx;
+    }
+}
+
+void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
+    proto::Position p;
+    std::string why;
+    if (!proto::decode(body, n, &p, &why)) {
+        NXLOG_I(kTag, "server: position from %s refused: %s", s.name.c_str(), why.c_str());
+        return;
+    }
+    if (s.pos_rx && p.seq <= s.pos_seq) {   // the link drops older datagrams already; a restarted client starts again at 1
+        ++s.pos_stale;
+        return;
+    }
+    const int slot = static_cast<int>(&s - slots_.data());
+    if (!s.pos_rx) {
+        s.pos_first_s = now_s_;
+        NXLOG_I(kTag, "server: first position from %s (slot %d): seq %u at %.1f %.1f %.1f heading %.2f, %.1f s after its join", s.name.c_str(), slot,
+                p.seq, p.pos[0], p.pos[1], p.pos[2], p.heading, now_s_ - s.since_s);
+    }
+    ++s.pos_rx;
+    s.pos_seq = p.seq;
+    s.pos_last_s = now_s_;
+    std::memcpy(s.pos, p.pos, sizeof s.pos);
+    bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading);
 }
 
 std::string Server::kick(const std::string& who) {

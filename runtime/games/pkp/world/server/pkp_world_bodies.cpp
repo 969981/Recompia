@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <mutex>
 
 #include "nxrt/log.h"
@@ -20,6 +21,10 @@ constexpr float kSpacing = 70.0f;        // units beside slot 0 (~1 cm each; 70 
 
 struct Seat {
     std::atomic<bool> want{false};
+    // the player's own position (drive(), under g_mu); applied counts on the game thread
+    bool have_target = false, target_new = false;
+    float target[3] = {}, heading = 0;
+    uint64_t applied = 0, warps = 0;
     bool made = false;           // game thread: we made the player in this slot (and have not seen it go)
     unsigned spawns = 0;
     std::string who;             // under g_mu
@@ -43,6 +48,8 @@ void start(uint64_t base) {
         s.want = false;
         s.made = false;
         s.spawns = 0;
+        s.have_target = s.target_new = false;
+        s.applied = s.warps = 0;
     }
 }
 
@@ -53,6 +60,7 @@ void seat(unsigned pm_slot, bool taken, const std::string& who) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_seats[pm_slot].who = who;
+        g_seats[pm_slot].have_target = false;   // a new player (or none): no position until it sends one
     }
     g_seats[pm_slot].want.store(taken, std::memory_order_release);
     if (pm_slot == 0)
@@ -62,8 +70,50 @@ void seat(unsigned pm_slot, bool taken, const std::string& who) {
                 taken ? "made once the stage is up" : "removed");
 }
 
+void drive(unsigned pm_slot, const float pos[3], float heading) {
+    if (pm_slot >= players::kSlots) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    Seat& s = g_seats[pm_slot];
+    std::memcpy(s.target, pos, sizeof s.target);
+    s.heading = heading;
+    s.have_target = s.target_new = true;
+}
+
+namespace {
+// Game thread: each seated body to its player's newest position.
+void apply_targets(::Ctx* c) {
+    for (unsigned i = 0; i < players::kSlots; ++i) {
+        Seat& s = g_seats[i];
+        float t[3], h;
+        bool fresh;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (!s.have_target || !s.want.load(std::memory_order_relaxed)) continue;
+            std::memcpy(t, s.target, sizeof t);
+            h = s.heading;
+            fresh = s.target_new;
+            s.target_new = false;
+        }
+        const uint64_t ch = players::in_slot(g_base, i);
+        if (!ch) continue;
+        if (i == 0) {   // the server's own body has a movement controller: warp on a new position only
+            float p[4] = {};
+            players::position(ch, p);
+            const float dx = p[0] - t[0], dy = p[1] - t[1], dz = p[2] - t[2];
+            if (!fresh || dx * dx + dy * dy + dz * dz < kWarpUnits * kWarpUnits) continue;
+            players::warp_to(c, g_base, ch, t);
+            ++s.warps;
+        } else {
+            players::set_transform(c, g_base, ch, t, h);
+        }
+        if (++s.applied == 1) NXLOG_I(kTag, "bodies: PM slot %u follows its player's own position now (%.1f %.1f %.1f)", i, t[0], t[1], t[2]);
+    }
+}
+}  // namespace
+
 void game_frame(::Ctx* c, bool up) {
     if (!g_base) return;
+    if (up) apply_targets(c);
     const double t = now_s();
     if (up != g_up) {
         g_up = up;

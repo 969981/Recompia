@@ -20,5 +20,6 @@ inline constexpr double kSettleSeconds = 5.0;
 void install(HookSet& hooks, uint64_t base);
 void remove();
 void game_frame(bool stage_up);   // stage_up: players::world_up this frame
+bool on();                        // the switches are in force (this stage settled): the replica may drive the world now
 
 }  // namespace nxrt::games::pkp::world::client::logic_off

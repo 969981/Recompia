@@ -80,6 +80,44 @@ uint64_t spawn_remote(::Ctx* c, uint64_t base, unsigned pm_slot, unsigned member
     return ch;
 }
 
+void set_transform(::Ctx* c, uint64_t base, uint64_t player, const float pos[3], float heading) {
+    if (!live(player)) return;
+    const uint64_t sp = guest::scratch(c);
+    std::memcpy(reinterpret_cast<void*>(sp + 0x10), pos, 12);
+    guest::wr<float>(sp + 0x1c, 1.f);
+    guest::call(c, base + L::kPlayerSetPosition, player, sp + 0x10, 1, 0, 0, sp);
+    guest::call_nf<1, 1>(c, guest::rd<uint64_t>(guest::rd<uint64_t>(player) + L::kActorSetHeading), {player}, {heading}, nullptr, sp);
+}
+
+void warp_to(::Ctx* c, uint64_t base, uint64_t player, const float pos[3]) {
+    if (!live(player)) return;
+    const float p[4] = {pos[0], pos[1], pos[2], 1.f};
+    warp(c, base, player, p);
+}
+
+std::vector<uint8_t> look(uint64_t base, uint64_t player) {
+    const uint64_t r = guest::deref(base + L::kSaveRoot);
+    if (!live(player) || !guest::ok(r, L::kLookRecords + kSlots * L::kLookRecordSize)) return {};
+    const uint32_t idx = guest::rd<uint32_t>(player + L::kPlayerLook + L::kLookIndex);
+    if (idx >= kSlots) return {};
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(r + L::kLookRecords + idx * L::kLookRecordSize + L::kLookPayload);
+    return std::vector<uint8_t>(p, p + L::kLookBytes);
+}
+
+bool set_look(::Ctx* c, uint64_t base, uint64_t player, const std::vector<uint8_t>& lk) {
+    const uint64_t r = guest::deref(base + L::kSaveRoot);
+    if (!live(player) || lk.size() != L::kLookBytes || !guest::ok(r, L::kLookRecords + kSlots * L::kLookRecordSize)) return false;
+    const uint32_t idx = guest::rd<uint32_t>(player + L::kPlayerLook + L::kLookIndex);
+    if (idx >= kSlots) {
+        NXLOG_W(kTag, "players: look of 0x%llx not set: its record index is %u", static_cast<unsigned long long>(player), idx);
+        return false;
+    }
+    std::memcpy(reinterpret_cast<void*>(r + L::kLookRecords + idx * L::kLookRecordSize + L::kLookPayload), lk.data(), lk.size());
+    guest::call(c, base + L::kLookLoad, player + L::kPlayerLook, 0);
+    guest::call(c, base + L::kLookApply, player + L::kPlayerLook);
+    return true;
+}
+
 void remove(::Ctx* c, uint64_t base, unsigned pm_slot) {
     const uint64_t m = manager(base);
     if (!m || pm_slot == 0 || pm_slot >= kSlots) return;

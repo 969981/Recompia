@@ -11,6 +11,7 @@
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
 #include "nxrt/play.h"
+#include "world/client/pkp_world_replica.h"
 
 namespace nxrt::games::pkp::world::client {
 namespace {
@@ -21,6 +22,7 @@ constexpr const char* kNotice = "world";   // the notices source (one message up
 constexpr double kNoticeSeconds = 8.0;
 constexpr int kPumpMs = 5;                 // await_snapshot's poll interval
 constexpr double kWaitLogSeconds = 5.0;
+constexpr double kPositionHz = 20.0;
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -104,8 +106,46 @@ void Client::on_message(const wl::Event& e) {
         have_snapshot_ = true;
         return;
     }
-    ++unhandled_;   // counted, one line a second
-    unhandled_last_ = k->name;
+    switch (k->kind) {
+        case proto::Kind::EntitySpawn: {
+            proto::EntitySpawn s;
+            if (!proto::decode(body, n, &s, &why)) break;
+            ++rx_spawns_;
+            replica::on_spawn(s);
+            return;
+        }
+        case proto::Kind::EntityDespawn: {
+            proto::EntityDespawn d;
+            if (!proto::decode(body, n, &d, &why)) break;
+            ++rx_despawns_;
+            replica::on_despawn(d);
+            return;
+        }
+        case proto::Kind::EntityState: {
+            proto::EntityState s;
+            if (!proto::decode(body, n, &s, &why)) break;
+            ++rx_states_;
+            rx_rows_ += s.rows.size();
+            rx_state_bytes_ += n;
+            replica::on_state(s, now());
+            return;
+        }
+        case proto::Kind::WorldTime: {
+            proto::WorldTime t;
+            if (!proto::decode(body, n, &t, &why)) break;
+            ++rx_times_;
+            if (rx_times_ <= 3) NXLOG_I(kTag, "client: world time %.1f s, day %u, weather %u (time message %llu)", t.daytime, t.days, t.weather,
+                                        static_cast<unsigned long long>(rx_times_));
+            replica::on_time(t);
+            return;
+        }
+        default:
+            ++unhandled_;   // counted, one line a second
+            unhandled_last_ = k->name;
+            return;
+    }
+    if (++bad_ <= 10) NXLOG_W(kTag, "client: %s from the server does not decode (%s), %zu bytes: dropped (%llu so far)", k->name, why.c_str(), n,
+                              static_cast<unsigned long long>(bad_));
 }
 
 void Client::pump(double now_s) {
@@ -174,6 +214,23 @@ bool Client::await_snapshot(double timeout_s, proto::Snapshot* out, std::string*
     }
 }
 
+// The own player's position to the server at kPositionHz, unreliable (the server keeps only the newest seq; D1: the client walks its own avatar).
+void Client::send_position(double now_s) {
+    if (now_s - pos_s_ < 1.0 / kPositionHz) return;
+    proto::Position p;
+    if (!replica::own_position(p.pos, &p.heading)) return;
+    pos_s_ = now_s;
+    p.seq = ++pos_seq_;
+    const std::vector<uint8_t> body = proto::encode(p);
+    if (!link_->send(conn_, wl::Channel::Unreliable, proto::frame(proto::Kind::Position, body.data(), body.size()))) {
+        if (++pos_fail_ <= 5) NXLOG_W(kTag, "client: position %u not sent (link refused it; %llu so far)", p.seq, static_cast<unsigned long long>(pos_fail_));
+        return;
+    }
+    ++pos_tx_;
+    if (p.seq == 1) NXLOG_I(kTag, "client: first own position to the server: (%.1f, %.1f, %.1f) heading %.2f, %.0f/s from now", p.pos[0], p.pos[1], p.pos[2],
+                            p.heading, kPositionHz);
+}
+
 void Client::frame(double now_s) {
     std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
     if (!lk.owns_lock()) return;   // await_snapshot is pumping
@@ -184,8 +241,22 @@ void Client::frame(double now_s) {
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
         unhandled_logged_ = unhandled_;
     }
+    send_position(now_s);
     if (now_s - rtt_log_s_ < 1.0) return;
     rtt_log_s_ = now_s;
+    NXLOG_I(kTag, "client: last second: %llu entity states (%llu rows, %llu B), %llu spawns, %llu despawns, %llu times in; %llu positions out "
+                  "(%u in all)",
+            static_cast<unsigned long long>(rx_states_ - rx_states_log_), static_cast<unsigned long long>(rx_rows_ - rx_rows_log_),
+            static_cast<unsigned long long>(rx_state_bytes_ - rx_state_bytes_log_), static_cast<unsigned long long>(rx_spawns_ - rx_spawns_log_),
+            static_cast<unsigned long long>(rx_despawns_ - rx_despawns_log_), static_cast<unsigned long long>(rx_times_ - rx_times_log_),
+            static_cast<unsigned long long>(pos_tx_ - pos_tx_log_), pos_seq_);
+    rx_states_log_ = rx_states_;
+    rx_rows_log_ = rx_rows_;
+    rx_state_bytes_log_ = rx_state_bytes_;
+    rx_spawns_log_ = rx_spawns_;
+    rx_despawns_log_ = rx_despawns_;
+    rx_times_log_ = rx_times_;
+    pos_tx_log_ = pos_tx_;
     wl::Stats st;
     if (!link_->stats(conn_, &st)) return;
     NXLOG_I(kTag, "client: rtt %.1f ms (min %.1f, var %.1f), up %llu B/s, down %llu B/s, resent %llu, queued %zu B, idle %.0f ms, slot %u, %.0f s in",

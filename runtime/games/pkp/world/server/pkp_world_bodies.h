@@ -16,6 +16,11 @@ namespace nxrt::games::pkp::world::server::bodies {
 void start(uint64_t base);
 void stop();
 void seat(unsigned pm_slot, bool taken, const std::string& who);
+// The player's own position (D1: the client walks its avatar and sends it 20/s), main thread. Applied on the game thread: slots 1..3
+// by SetPosition + SetHeading every frame (a body made for a remote player has no input, G0.6); slot 0 (the server's own body, which
+// has a movement controller that undoes SetPosition, G0.7) by the warp when the position moved more than kWarpUnits.
+inline constexpr float kWarpUnits = 1.0f;
+void drive(unsigned pm_slot, const float pos[3], float heading);
 void game_frame(::Ctx* c, bool stage_up);   // stage_up: players::world_up this frame
 
 }  // namespace nxrt::games::pkp::world::server::bodies

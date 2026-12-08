@@ -5,6 +5,7 @@
 // PM slot 0 with the server's member index of that player.
 #pragma once
 #include <cstdint>
+#include <vector>
 
 struct Ctx;
 
@@ -23,6 +24,14 @@ unsigned member_index(uint64_t player);
 // A player for another process's player in PM slot `pm_slot` (1..3), member index `member`: made (place 0, not local), its init mode
 // cleared (else never drawn), a random look built, warped to `at`. 0 when the game made none (logged).
 uint64_t spawn_remote(::Ctx* c, uint64_t base, unsigned pm_slot, unsigned member, const float at[4]);
+// A player with no input (a remote body): position and heading written (kPlayerSetPosition + the vtable's SetHeading); it keeps them.
+void set_transform(::Ctx* c, uint64_t base, uint64_t player, const float pos[3], float heading);
+// Any player, also one with input (its movement controller follows the warp, G0.7): moved to pos at once.
+void warp_to(::Ctx* c, uint64_t base, uint64_t player, const float pos[3]);
+// Its look: the 12 bytes of the look record its appearance component reads (empty when unreadable), and the same 12 bytes written
+// there and loaded and built (kLookLoad(A, 0) + kLookApply). Records index = the component's kLookIndex.
+std::vector<uint8_t> look(uint64_t base, uint64_t player);
+bool set_look(::Ctx* c, uint64_t base, uint64_t player, const std::vector<uint8_t>& look);
 // Removes the player in PM slot `pm_slot` (1..3).
 void remove(::Ctx* c, uint64_t base, unsigned pm_slot);
 // This process's own player (PM slot 0) made again with member index `member`, where it stood (G0.6: input, camera and HUD follow it).

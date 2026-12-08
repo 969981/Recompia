@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// World client: the server's stage on this client (pkp_world_replica.h).
+#include "world/client/pkp_world_replica.h"
+
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <vector>
+
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
+#include "nxrt/log.h"
+#include "world/shared/pkp_world_players.h"
+
+namespace nxrt::games::pkp::world::client::replica {
+namespace {
+
+using proto::kTag;
+namespace L = layout;
+constexpr size_t kKeep = 8;                 // samples kept per entity
+constexpr double kStaleSeconds = 3.0;       // no state for this long: the entity is held where it was (logged once)
+constexpr double kLogSeconds = 10.0;
+constexpr float kPi = 3.14159265f;
+
+struct Sample {
+    double t = 0;
+    float pos[3] = {};
+    float heading = 0;
+    proto::Motion motion = proto::Motion::Idle;
+};
+struct Ent {
+    proto::EntityKind kind = proto::EntityKind::Resident;
+    uint16_t key = 0, actor_id = 0;
+    std::vector<uint8_t> look;
+    std::deque<Sample> s;
+    bool spawned = false;   // a spawn came (a state alone also makes the entry, counted as unspawned)
+};
+struct Pose {
+    proto::EntityKind kind;
+    uint16_t key;
+    float pos[3];
+    float heading;
+    bool have;
+};
+
+uint64_t g_base = 0;
+std::mutex g_mu;
+std::map<uint32_t, Ent> g_ents;          // (kind << 16 | key)
+bool g_time_new = false;
+proto::WorldTime g_time;
+float g_own[3] = {}, g_own_head = 0;
+bool g_own_ok = false;
+// main-thread counters (g_mu)
+uint64_t g_rx_states = 0, g_rx_rows = 0, g_rx_spawns = 0, g_rx_despawns = 0, g_rx_times = 0, g_rx_unspawned_rows = 0;
+// game thread
+std::map<uint16_t, uint64_t> g_by_chara;  // chara -> local actor
+double g_bind_s = 0, g_log_s = 0;
+uint64_t g_frames = 0, g_driven = 0, g_missing = 0, g_time_writes = 0, g_weather_writes = 0, g_player_spawns = 0, g_player_removes = 0;
+std::array<bool, players::kSlots> g_made{};    // PM slots holding a remote player we made
+std::array<int, players::kSlots> g_made_key{};
+bool g_first_drive = false, g_up = false;
+std::map<uint16_t, bool> g_missing_logged;
+
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+uint32_t id_of(proto::EntityKind k, uint16_t key) { return (static_cast<uint32_t>(k) << 16) | key; }
+
+float lerp_angle(float a, float b, float f) {
+    float d = std::fmod(b - a, 2 * kPi);
+    if (d > kPi) d -= 2 * kPi;
+    if (d < -kPi) d += 2 * kPi;
+    return a + d * f;
+}
+
+// Where the entity was kDelaySeconds ago (the newest when nothing is older).
+bool pose_at(const Ent& e, double t, Pose* p) {
+    p->kind = e.kind;
+    p->key = e.key;
+    p->have = !e.s.empty();
+    if (!p->have) return false;
+    const Sample* a = &e.s.front();
+    const Sample* b = &e.s.back();
+    if (t >= b->t) {
+        std::memcpy(p->pos, b->pos, sizeof p->pos);
+        p->heading = b->heading;
+        return true;
+    }
+    for (size_t i = 1; i < e.s.size(); ++i)
+        if (e.s[i].t >= t) {
+            a = &e.s[i - 1];
+            b = &e.s[i];
+            break;
+        }
+    if (t <= a->t || b->t <= a->t) {
+        std::memcpy(p->pos, a->pos, sizeof p->pos);
+        p->heading = a->heading;
+        return true;
+    }
+    const float f = static_cast<float>((t - a->t) / (b->t - a->t));
+    for (int k = 0; k < 3; ++k) p->pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * f;
+    p->heading = lerp_angle(a->heading, b->heading, f);
+    return true;
+}
+
+uint64_t root() {
+    const uint64_t r = guest::deref(g_base + L::kSaveRoot);
+    return guest::ok(r, L::kCharaStatus + L::kCharaStatusStride * L::kCharaCount) ? r : 0;
+}
+
+void bind_residents() {
+    g_by_chara.clear();
+    const uint64_t m = players::manager(g_base);
+    if (!m) return;
+    for (uint64_t i = 0; i < L::kManagerKind2Count; ++i) {
+        const uint64_t a = guest::deref(m + L::kManagerKind2 + 8 * i);
+        if (!guest::ok(a, L::kResidentChara + 4)) continue;
+        const uint32_t chara = guest::rd<uint32_t>(a + L::kResidentChara);
+        if (chara < L::kCharaCount) g_by_chara[static_cast<uint16_t>(chara)] = a;
+    }
+}
+
+void set_resident(::Ctx* c, uint64_t a, const float pos[3], float heading) {
+    const uint64_t sp = guest::scratch(c, 0x200), p = sp + 0x40;
+    std::memcpy(reinterpret_cast<void*>(p), pos, 12);
+    guest::wr<float>(p + 12, 1.f);
+    const uint64_t vt = guest::rd<uint64_t>(a);
+    guest::call(c, guest::rd<uint64_t>(vt + L::kActorSetPosition), a, p, 1, 0, 0, sp);
+    guest::call_nf<1, 1>(c, guest::rd<uint64_t>(vt + L::kActorSetHeading), {a}, {heading}, nullptr, sp);
+}
+
+void apply_time(::Ctx* c, const proto::WorldTime& t) {
+    const uint64_t r = root();
+    const uint64_t env = guest::deref(g_base + L::kEnvironment);
+    if (!r || !guest::ok(env, L::kEnvClock + 0x50)) return;
+    const float was = guest::rd<float>(r + L::kDaytime);
+    const uint8_t zone0 = guest::rd<uint8_t>(env + L::kEnvClock + 0x4c);
+    guest::wr<float>(r + L::kDaytime, t.daytime);
+    guest::wr<uint32_t>(r + L::kElapsedDays, t.days);
+    guest::call(c, g_base + L::kZoneUpdate, env + L::kEnvClock, 0, 0, 0, 0, guest::scratch(c));
+    const uint8_t zone1 = guest::rd<uint8_t>(env + L::kEnvClock + 0x4c);
+    ++g_time_writes;
+    if (g_time_writes <= 3 || zone0 != zone1 || std::fabs(was - t.daytime) > 60.f)
+        NXLOG_I(kTag, "replica: daytime %.1f -> %.1f (%02d:%02d), day %u, time zone %u -> %u (write %llu)", was, t.daytime,
+                static_cast<int>(t.daytime) / 3600, static_cast<int>(t.daytime) / 60 % 60, t.days, zone0, zone1,
+                static_cast<unsigned long long>(g_time_writes));
+    const uint8_t w0 = guest::rd<uint8_t>(r + L::kWeatherId);
+    if (w0 != t.weather) {
+        guest::call_nf<3, 2>(c, g_base + L::kSetWeather, {env + L::kEnvWeather, t.weather, 1}, {0.f, -1.f}, nullptr, guest::scratch(c));
+        ++g_weather_writes;
+        NXLOG_I(kTag, "replica: weather %u -> %u (now %u)", w0, t.weather, guest::rd<uint8_t>(r + L::kWeatherId));
+    }
+}
+
+// PM slot for another player's member index k on this client (member: own; own sits in PM slot 0): -1 for the own player.
+int pm_slot_for(int k, int member) {
+    if (k == member) return -1;
+    if (k == 0) return member > 0 ? member : -1;
+    return k;
+}
+
+void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint16_t, std::vector<uint8_t>>& looks, int member) {
+    std::array<bool, players::kSlots> want{};
+    for (const Pose& p : poses) {
+        if (p.kind != proto::EntityKind::Player || !p.have) continue;
+        const int slot = pm_slot_for(p.key, member);
+        if (slot < 1 || slot >= static_cast<int>(players::kSlots)) continue;
+        want[slot] = true;
+        uint64_t ch = players::in_slot(g_base, static_cast<unsigned>(slot));
+        if (!ch) {
+            if (g_made[slot]) NXLOG_I(kTag, "replica: player %u's body in PM slot %d is gone (an area load): made again", p.key, slot);
+            ch = players::spawn_remote(c, g_base, static_cast<unsigned>(slot), p.key, p.pos);
+            if (!ch) continue;
+            ++g_player_spawns;
+            g_made[slot] = true;
+            g_made_key[slot] = p.key;
+            auto it = looks.find(p.key);
+            const bool looked = it != looks.end() && players::set_look(c, g_base, ch, it->second);
+            NXLOG_I(kTag, "replica: player member %u shown in PM slot %d (actor id 0x%04x), %s", p.key, slot,
+                    guest::rd<uint16_t>(ch + L::kPlayerActorId), looked ? "with its look from the server" : "random look (no look from the server)");
+        }
+        players::set_transform(c, g_base, ch, p.pos, p.heading);
+    }
+    for (unsigned s = 1; s < players::kSlots; ++s) {
+        if (!g_made[s] || want[s]) continue;
+        players::remove(c, g_base, s);
+        g_made[s] = false;
+        ++g_player_removes;
+        NXLOG_I(kTag, "replica: player member %d's body (PM slot %u) removed: the server no longer has it", g_made_key[s], s);
+    }
+}
+
+}  // namespace
+
+void start(uint64_t base) {
+    g_base = base;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_ents.clear();
+    g_time_new = g_own_ok = false;
+    g_made.fill(false);
+    g_by_chara.clear();
+}
+
+void stop() { g_base = 0; }
+
+void on_spawn(const proto::EntitySpawn& s) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Ent& e = g_ents[id_of(s.kind, s.key)];
+    e.kind = s.kind;
+    e.key = s.key;
+    e.actor_id = s.actor_id;
+    e.look = s.look;
+    e.spawned = true;
+    if (++g_rx_spawns <= 100 || s.kind == proto::EntityKind::Player)
+        NXLOG_I(kTag, "replica: spawn %s %u (server actor id 0x%04x, look %zu bytes)", proto::kind_name(s.kind), s.key, s.actor_id, s.look.size());
+}
+
+void on_despawn(const proto::EntityDespawn& d) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    ++g_rx_despawns;
+    NXLOG_I(kTag, "replica: despawn %s %u (%s)", proto::kind_name(d.kind), d.key, g_ents.count(id_of(d.kind, d.key)) ? "known" : "UNKNOWN");
+    g_ents.erase(id_of(d.kind, d.key));
+}
+
+void on_state(const proto::EntityState& st, double now) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (++g_rx_states == 1) NXLOG_I(kTag, "replica: first entity state: seq %u, part %u/%u, %zu rows", st.seq, st.part + 1u, st.parts, st.rows.size());
+    for (const proto::EntityRow& r : st.rows) {
+        ++g_rx_rows;
+        Ent& e = g_ents[id_of(r.kind, r.key)];
+        if (!e.spawned) {
+            e.kind = r.kind;
+            e.key = r.key;
+            if (++g_rx_unspawned_rows <= 5) NXLOG_I(kTag, "replica: state for %s %u before its spawn (kept)", proto::kind_name(r.kind), r.key);
+        }
+        Sample s;
+        s.t = now;
+        std::memcpy(s.pos, r.pos, sizeof s.pos);
+        s.heading = r.heading;
+        s.motion = r.motion;
+        e.s.push_back(s);
+        while (e.s.size() > kKeep) e.s.pop_front();
+    }
+}
+
+void on_time(const proto::WorldTime& t) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    ++g_rx_times;
+    g_time = t;
+    g_time_new = true;
+}
+
+bool own_position(float pos[3], float* heading) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_own_ok) return false;
+    std::memcpy(pos, g_own, sizeof g_own);
+    *heading = g_own_head;
+    return true;
+}
+
+void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
+    if (!g_base) return;
+    const double t = now_s();
+    if (up != g_up) {
+        g_up = up;
+        g_by_chara.clear();
+        g_bind_s = 0;
+        if (!up) {
+            g_made.fill(false);   // an area load wipes PM slots 1..3
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_own_ok = false;
+        }
+    }
+    if (!up) return;
+    if (const uint64_t own = players::in_slot(g_base, 0)) {
+        float p[4];
+        players::position(own, p);
+        std::lock_guard<std::mutex> lk(g_mu);
+        std::memcpy(g_own, p, sizeof g_own);
+        g_own_head = guest::rd<float>(own + L::kHeading);
+        g_own_ok = true;
+    }
+    if (!logic_off) return;   // the game's own logic still places this stage (the settle): nothing is driven yet
+    ++g_frames;
+    if (t - g_bind_s >= 1.0) {
+        g_bind_s = t;
+        bind_residents();
+    }
+    std::vector<Pose> poses;
+    std::map<uint16_t, std::vector<uint8_t>> looks;
+    bool time_new = false;
+    proto::WorldTime tm;
+    size_t stale = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        poses.reserve(g_ents.size());
+        for (const auto& [id, e] : g_ents) {
+            Pose p;
+            if (!pose_at(e, t - kDelaySeconds, &p)) continue;
+            if (!e.s.empty() && t - e.s.back().t > kStaleSeconds) ++stale;
+            poses.push_back(p);
+            if (e.kind == proto::EntityKind::Player && !e.look.empty()) looks[e.key] = e.look;
+        }
+        time_new = g_time_new;
+        tm = g_time;
+        g_time_new = false;
+    }
+    if (time_new) apply_time(c, tm);
+    size_t bound = 0;
+    for (const Pose& p : poses) {
+        if (p.kind != proto::EntityKind::Resident) continue;
+        auto it = g_by_chara.find(p.key);
+        if (it == g_by_chara.end() || !guest::ok(it->second, L::kResidentChara + 4) ||
+            guest::rd<uint32_t>(it->second + L::kResidentChara) != p.key) {
+            ++g_missing;
+            if (!g_missing_logged[p.key]) {
+                g_missing_logged[p.key] = true;
+                NXLOG_I(kTag, "replica: the server's resident %u has no actor on this client (not driven; logged once per key)", p.key);
+            }
+            continue;
+        }
+        set_resident(c, it->second, p.pos, p.heading);
+        ++bound;
+        ++g_driven;
+    }
+    if (!g_first_drive && bound) {
+        g_first_drive = true;
+        NXLOG_I(kTag, "replica: driving %zu residents from the server's states now (%zu local kind-2 actors with an index)", bound, g_by_chara.size());
+    }
+    drive_players(c, poses, looks, member);
+    if (t - g_log_s >= kLogSeconds) {
+        g_log_s = t;
+        size_t local_only = 0;
+        for (const auto& [chara, a] : g_by_chara) {
+            bool streamed = false;
+            for (const Pose& p : poses) streamed |= p.kind == proto::EntityKind::Resident && p.key == chara;
+            local_only += !streamed;
+        }
+        std::lock_guard<std::mutex> lk(g_mu);
+        NXLOG_I(kTag, "replica: %zu entities (%zu stale > %.0f s); residents driven this frame %zu, local residents the server does not stream %zu, "
+                      "resident drives %llu in all, misses %llu; players made %llu, removed %llu; rx states %llu rows %llu spawns %llu despawns %llu times %llu (unspawned rows %llu); "
+                      "time writes %llu, weather writes %llu; %llu frames",
+                poses.size(), stale, kStaleSeconds, bound, local_only, static_cast<unsigned long long>(g_driven),
+                static_cast<unsigned long long>(g_missing),
+                static_cast<unsigned long long>(g_player_spawns), static_cast<unsigned long long>(g_player_removes),
+                static_cast<unsigned long long>(g_rx_states), static_cast<unsigned long long>(g_rx_rows), static_cast<unsigned long long>(g_rx_spawns),
+                static_cast<unsigned long long>(g_rx_despawns), static_cast<unsigned long long>(g_rx_times),
+                static_cast<unsigned long long>(g_rx_unspawned_rows), static_cast<unsigned long long>(g_time_writes),
+                static_cast<unsigned long long>(g_weather_writes), static_cast<unsigned long long>(g_frames));
+    }
+}
+
+}  // namespace nxrt::games::pkp::world::client::replica

@@ -14,9 +14,11 @@
 #include "world/client/pkp_world_client.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_own_player.h"
+#include "world/client/pkp_world_replica.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_console.h"
+#include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_server.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_tick.h"
@@ -83,6 +85,7 @@ void install_server(const FeatureInstall& in, uint16_t port) {
     s.console = std::make_unique<world::server::Console>();
     world::server::snapshot::start(in.base);
     world::server::bodies::start(in.base);
+    world::server::entities::start(in.base);
     world::server::tick::start(in.base);
     world::title::install(in.hooks, in.base, "server");
 }
@@ -101,6 +104,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::title::install(in.hooks, in.base, "client");
     world::client::logic_off::install(in.hooks, in.base);
     world::client::own_player::start(in.base);
+    world::client::replica::start(in.base);
 }
 
 void install(const FeatureInstall& in) {
@@ -137,12 +141,14 @@ void game_frame(::Ctx* c) {
     const bool up = world::players::world_up(s.base);
     if (s.server) {
         world::server::bodies::game_frame(c, up);
+        world::server::entities::game_frame(c, up);
         world::server::tick::game_frame(up);
         world::server::snapshot::game_frame(c, tick);
     }
     if (s.client) {
         world::client::logic_off::game_frame(up);
         world::client::own_player::game_frame(c, up, s.client->member());
+        world::client::replica::game_frame(c, up, world::client::logic_off::on(), s.client->member());
     }
 }
 
@@ -152,6 +158,7 @@ void remove() {
         s.server->stop(world::proto::kByeServerStopping, "the server is stopping");
         world::server::snapshot::stop();
         world::server::bodies::stop();
+        world::server::entities::stop();
         world::server::tick::stop();
     }
     if (s.client) {
@@ -160,6 +167,7 @@ void remove() {
         s.client->stop();
         world::client::logic_off::remove();
         world::client::own_player::stop();
+        world::client::replica::stop();
     }
     if (s.server || s.client) world::title::reset();
     s.console.reset();
