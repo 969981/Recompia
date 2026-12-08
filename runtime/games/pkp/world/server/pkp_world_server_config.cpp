@@ -112,6 +112,7 @@ std::string format_default(const Values& v) {
        << "log_level = " << toml_escape(v.log_level) << "\n"
        << "relay = " << toml_escape(v.relay) << "\n"
        << "server_id = " << toml_escape(v.server_id) << "\n"
+       << "# Automatic single-player save import runs whenever world-server/players.txt does not exist (first boot or if players.txt is removed).\n"
        << "import_uuid = " << toml_escape(v.import_uuid) << "\n";
     return os.str();
 }
