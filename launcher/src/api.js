@@ -160,4 +160,13 @@ export const api = {
 
   // Achievements (the community tracker)
   achievementsView: (args) => invoke('achievements_view', args),   // { refresh }
+
+  // World Server (co-op v3)
+  worldServerStatus: (args = {}) => invoke('world_server_status', args),   // { tailLines }
+  worldServerWorlds: () => invoke('world_server_worlds'),
+  worldServerCreateFromSave: (args) => invoke('world_server_create_from_save', args),   // { name, sourceDir }
+  worldServerStart: (args) => invoke('world_server_start', args),   // { opts }
+  worldServerStop: () => invoke('world_server_stop'),
+  worldServerSend: (args) => invoke('world_server_send', args),   // { command }
+  worldServerJoin: (args) => invoke('world_server_join', args),   // { address, port, password }
 };
