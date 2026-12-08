@@ -63,6 +63,10 @@ pub struct StartOptions {
     /// "relay" (default) or "direct" (opt-in under Advanced).
     #[serde(default)]
     pub mode: String,
+    #[serde(default)]
+    pub relay: String,
+    #[serde(default)]
+    pub server_id: String,
 }
 
 #[derive(Serialize, Clone, Default, Debug)]
@@ -496,10 +500,26 @@ pub fn status(state: &WorldServerState, tail_lines: Option<usize>) -> ServerStat
     build_status(&mut inner, tail_lines.unwrap_or(DEFAULT_TAIL_LINES))
 }
 
+pub fn valid_server_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptions) -> Result<ServerStatus, String> {
     let mode = opts.mode.trim().to_lowercase();
-    if mode != "direct" {
-        return Err("Relay is coming soon. Use Direct connect under Advanced for now.".into());
+    let use_relay = mode != "direct";
+    let relay = opts.relay.trim();
+    let server_id = opts.server_id.trim();
+    if use_relay {
+        if relay.is_empty() {
+            return Err("Enter a relay address, or enable Direct connect under Advanced.".into());
+        }
+        if !valid_server_id(server_id) {
+            return Err("Server ID must be 1 to 32 letters, numbers, '-' or '_'.".into());
+        }
     }
     if opts.port == 0 {
         return Err("Port must be between 1 and 65535.".into());
@@ -542,6 +562,13 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         .env_remove("NXRT_PKP_WORLD_MAX_PLAYERS");
     for (k, v) in build_server_env(&world_dir) {
         cmd.env(k, v);
+    }
+    if use_relay {
+        cmd.env("NXRT_PKP_WORLD_RELAY", relay);
+        cmd.env("NXRT_PKP_WORLD_SERVER_ID", server_id);
+    } else {
+        cmd.env_remove("NXRT_PKP_WORLD_RELAY");
+        cmd.env_remove("NXRT_PKP_WORLD_SERVER_ID");
     }
 
     let mut child = cmd.spawn().map_err(|e| format!("Could not start world server: {e}"))?;
@@ -618,13 +645,29 @@ pub fn stop_server(state: &WorldServerState) -> Result<ServerStatus, String> {
     Ok(build_status(&mut inner, DEFAULT_TAIL_LINES))
 }
 
-pub fn join_server(game_dir: &Path, address: &str, port: u16, password: &str) -> Result<(), String> {
+pub fn join_server(
+    game_dir: &Path,
+    address: &str,
+    port: u16,
+    password: &str,
+    relay: Option<&str>,
+    server_id: Option<&str>,
+) -> Result<(), String> {
+    let relay_addr = relay.map(str::trim).unwrap_or("");
+    let sid = server_id.map(str::trim).unwrap_or("");
+    let via_relay = !relay_addr.is_empty() && !sid.is_empty();
     let host_addr = address.trim();
-    if host_addr.is_empty() {
-        return Err("Enter a server address first.".into());
-    }
-    if port == 0 {
-        return Err("Port must be between 1 and 65535.".into());
+    if via_relay {
+        if !valid_server_id(sid) {
+            return Err("Server ID must be 1 to 32 letters, numbers, '-' or '_'.".into());
+        }
+    } else {
+        if host_addr.is_empty() {
+            return Err("Enter a server address first.".into());
+        }
+        if port == 0 {
+            return Err("Port must be between 1 and 65535.".into());
+        }
     }
     let exe = host::game_exe(game_dir);
     if !exe.is_file() {
@@ -647,6 +690,13 @@ pub fn join_server(game_dir: &Path, address: &str, port: u16, password: &str) ->
     cmd.current_dir(game_dir).arg("--log").arg(&log_path);
     for (k, v) in build_client_env(&save, host_addr, port, password) {
         cmd.env(k, v);
+    }
+    if via_relay {
+        cmd.env("NXRT_PKP_WORLD_RELAY", relay_addr);
+        cmd.env("NXRT_PKP_WORLD_SERVER_ID", sid);
+    } else {
+        cmd.env_remove("NXRT_PKP_WORLD_RELAY");
+        cmd.env_remove("NXRT_PKP_WORLD_SERVER_ID");
     }
     cmd.spawn().map_err(|e| format!("Could not start game client: {e}"))?;
     Ok(())

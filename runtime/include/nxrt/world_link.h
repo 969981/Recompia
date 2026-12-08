@@ -80,6 +80,10 @@ struct Options {
     uint32_t recv_packets_per_s = 8000;        // per connection (a 3.5 MB blob is ~3,000 packets)
     uint32_t connects_per_s = 10;              // per address
     size_t max_queued_bytes = size_t{256} << 20;   // reliable bytes waiting to be sent, per connection
+    // Optional UDP relay (T1-TRANSPORT.md 2.2): server registers `relay_id` every 5 s; client sends ROUTE + CONNECT through the relay.
+    std::string relay_address;                 // "host[:port]"; empty = direct UDP
+    std::string relay_id;                      // 1..32 ASCII [A-Za-z0-9_-]
+    uint16_t relay_port = 47621;               // default port when relay_address names none
 };
 
 // Codes the transport itself refuses or closes with (the game layer's own codes start at 0x100).

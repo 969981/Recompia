@@ -70,7 +70,7 @@ std::vector<uint8_t> unhex(const std::string& s) {
 }
 
 struct Args {
-    std::string server = "127.0.0.1:47620", name = "Bot", uuid, look, builds, runtime, main, sites, path = "circle", cmds, log = "bot.log";
+    std::string server = "127.0.0.1:47620", relay, server_id, name = "Bot", uuid, look, builds, runtime, main, sites, path = "circle", cmds, log = "bot.log";
     float center[3] = {-1850.f, 3800.f, 8250.f};
     float radius = 200.f, speed = 300.f;
     bool join = true;
@@ -110,6 +110,8 @@ public:
         o.log_tag = "wlink";
         o.port = 47620;
         o.max_queued_bytes = size_t{1} << 20;   // a bot sends only positions
+        o.relay_address = a_.relay;
+        o.relay_id = a_.server_id;
         std::string err;
         link_ = wl::Endpoint::connect(a_.server, proto::encode(h), o, &err);
         if (!link_) {
@@ -607,6 +609,8 @@ int main(int argc, char** argv) {
         const std::string k = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
         if (k == "--server") a.server = next();
+        else if (k == "--relay") a.relay = next();
+        else if (k == "--server-id") a.server_id = next();
         else if (k == "--name") a.name = next();
         else if (k == "--uuid") a.uuid = next();
         else if (k == "--look") a.look = next();

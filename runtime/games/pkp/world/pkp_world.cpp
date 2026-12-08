@@ -137,6 +137,8 @@ void install_server(const FeatureInstall& in) {
     c.autosave_minutes = static_cast<int>(settings::get_int(settings::Key::WorldAutosaveMinutes));
     c.backup_every = static_cast<int>(settings::get_int(settings::Key::WorldBackupEvery));
     c.backups_kept = static_cast<int>(settings::get_int(settings::Key::WorldBackupsKept));
+    c.relay_address = settings::get_str(settings::Key::WorldRelay);
+    c.server_id = settings::get_str(settings::Key::WorldServerId);
     NXLOG_I(kTag, "world server: starting '%s'", scfg.world_name.c_str());
     auto srv = std::make_unique<world::server::Server>();
     std::string err;
@@ -165,6 +167,8 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     c.address = settings::get_str(settings::Key::WorldConnect);
     c.default_port = port;
     c.password = settings::get_str(settings::Key::WorldPassword);
+    c.relay_address = settings::get_str(settings::Key::WorldRelay);
+    c.server_id = settings::get_str(settings::Key::WorldServerId);
     NXLOG_I(kTag, "world client: this launch joins the world server at '%s'; the save's world comes from it, only %s stays local",
             c.address.c_str(), kKeptLocal);
     s.client = std::make_unique<world::client::Client>(c, in.base);

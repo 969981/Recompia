@@ -34,6 +34,8 @@ struct Config {
     int autosave_minutes = 10;  // [pkp] world_autosave_minutes (0: off)
     int backup_every = 6;       // [pkp] world_backup_every (0: manual only)
     int backups_kept = 10;      // [pkp] world_backups_kept (>= 1)
+    std::string relay_address;  // [pkp] world_relay (empty: direct UDP)
+    std::string server_id;      // [pkp] world_server_id
 };
 
 class Server {

@@ -54,6 +54,8 @@ bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     o.log_tag = "wlink";
     o.port = cfg.port;
     o.max_conns = static_cast<size_t>(kPlayerSlots) + 2;   // room to answer a full server's extra joins with our own reason
+    o.relay_address = cfg.relay_address;
+    o.relay_id = cfg.server_id;
     link_ = wl::Endpoint::listen(o, err);
     if (!link_) return false;
     records::load();

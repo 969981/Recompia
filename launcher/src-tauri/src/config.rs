@@ -99,6 +99,8 @@ pub struct WorldServerEntry {
     pub address: String,
     pub port: u16,
     pub password: String,
+    pub relay: String,
+    pub server_id: String,
 }
 
 /// Host settings for running a World Server on this PC (launcher.json `world_host`).
@@ -111,6 +113,8 @@ pub struct WorldHostConfig {
     pub max_players: u8,
     /// "relay" (default) or "direct" (opt-in under Advanced).
     pub mode: String,
+    pub relay: String,
+    pub server_id: String,
 }
 
 impl Default for WorldHostConfig {
@@ -121,6 +125,8 @@ impl Default for WorldHostConfig {
             password: String::new(),
             max_players: 4,
             mode: "relay".to_string(),
+            relay: String::new(),
+            server_id: String::new(),
         }
     }
 }

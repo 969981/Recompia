@@ -16,6 +16,8 @@ struct Values {
     int backup_every = 6;
     int backups_kept = 10;
     std::string log_level = "info";
+    std::string relay;
+    std::string server_id;
 };
 
 // Reads <world>/server.toml (writing a default file when missing) and applies its values to nxrt::config for any key not already set

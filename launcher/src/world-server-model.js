@@ -2,9 +2,16 @@
 // No DOM and no Tauri, so node scripts can import and test it directly.
 
 export const DEFAULT_PORT = 47620;
+export const DEFAULT_RELAY_PORT = 47621;
 export const MIN_PLAYERS = 1;
 export const MAX_PLAYERS = 4;
 export const READY_MARKER = 'bodies: stage up';
+
+/** True when `id` is a valid relay server id (1..32 ASCII letters, digits, '-' or '_'). */
+export function isValidServerId(id) {
+  const s = String(id ?? '').trim();
+  return s.length >= 1 && s.length <= 32 && /^[A-Za-z0-9_-]+$/.test(s);
+}
 
 /** True when the server log tail contains the ready marker (`bodies: stage up`). */
 export function isServerReady(lines) {
@@ -42,13 +49,21 @@ export function validateHostSettings(host) {
   if (!host || !String(host.world_dir ?? '').trim()) return 'no_world';
   if (parsePort(host.port, null) === null) return 'bad_port';
   if (parseMaxPlayers(host.max_players, null) === null) return 'bad_max_players';
-  if ((host.mode || 'relay') !== 'direct') return 'relay_soon';
+  if ((host.mode || 'relay') !== 'direct') {
+    if (!String(host.relay ?? '').trim()) return 'no_relay';
+    if (!isValidServerId(host.server_id)) return 'bad_server_id';
+  }
   return null;
 }
 
 /** Validates a join-list server entry. Returns an error code or null when valid. */
 export function validateServerEntry(entry) {
   if (!entry || !String(entry.name ?? '').trim()) return 'no_name';
+  const hasRelay = Boolean(String(entry.relay ?? '').trim());
+  if (hasRelay) {
+    if (!isValidServerId(entry.server_id)) return 'bad_server_id';
+    return null;
+  }
   if (!String(entry.address ?? '').trim()) return 'no_address';
   if (parsePort(entry.port, null) === null) return 'bad_port';
   return null;

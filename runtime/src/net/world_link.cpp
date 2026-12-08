@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <deque>
 #include <iterator>
 #include <map>
@@ -56,6 +57,7 @@ namespace {
 
 constexpr int kPumpWaitMs = 2;            // the longest a queued send waits for the pump
 constexpr int64_t kConnectEveryUs = 250000;
+constexpr int64_t kRelayRegisterEveryUs = 5000000;   // T1 2.2: keep NAT mapping and relay registration alive every 5 s
 constexpr int64_t kGoneUs = 10000000;     // a finished connection's goodbye is repeated to its late packets this long
 constexpr int64_t kAnswerEveryUs = 250000;   // at most one repeated goodbye / refusal per finished connection per this
 constexpr int64_t kLogEveryUs = 1000000;
@@ -80,10 +82,23 @@ public:
     ~EndpointImpl() override { stop(kByeShutdown, "shutting down"); }
 
     bool start_server(std::string* err) {
+        if (!opt_.relay_address.empty()) {
+            if (opt_.relay_id.empty() || opt_.relay_id.size() > 32) {
+                *err = "relay_id must be 1..32 characters when relay_address is set";
+                return false;
+            }
+            if (!resolve(opt_.relay_address, opt_.relay_port, &relay_addr_, err)) return false;
+            entropy::fill(relay_secret_, sizeof relay_secret_);
+            use_relay_ = true;
+        }
         if (!sock_.open(opt_.port, err)) return false;
         NXLOG_I(opt_.log_tag, "listening on UDP port %u (max %zu connections, timeout %d ms, keepalive %d ms, send budget %llu B/s per "
                 "connection, receive limit %u packets/s per connection)", static_cast<unsigned>(sock_.port()), opt_.max_conns,
                 opt_.timeout_ms, opt_.keepalive_ms, static_cast<unsigned long long>(opt_.send_bytes_per_s), opt_.recv_packets_per_s);
+        if (use_relay_) {
+            send_relay_register(now_us());
+            NXLOG_I(opt_.log_tag, "relay: registering server id '%s' with %s every 5 s", opt_.relay_id.c_str(), relay_addr_.str().c_str());
+        }
         th_ = std::thread([this] { run(); });
         return true;
     }
@@ -91,7 +106,14 @@ public:
     bool start_client(const std::string& address, std::vector<uint8_t> hello, std::string* err) {
         if (hello.size() > kMaxHandshake) { *err = "hello too large"; return false; }
         Addr to;
-        if (!resolve(address, opt_.port, &to, err)) return false;
+        if (!opt_.relay_address.empty() && !opt_.relay_id.empty()) {
+            if (opt_.relay_id.size() > 32) { *err = "relay_id too long"; return false; }
+            if (!resolve(opt_.relay_address, opt_.relay_port, &to, err)) return false;
+            relay_addr_ = to;
+            use_relay_ = true;
+        } else {
+            if (!resolve(address, opt_.port, &to, err)) return false;
+        }
         if (!sock_.open(0, err)) return false;
         uint64_t token = 0;
         while (!token) entropy::fill(&token, sizeof token);
@@ -104,9 +126,15 @@ public:
         p.started_us = now_us();
         p.last_connect_us = p.started_us - kConnectEveryUs;
         by_key_[{to, token}] = p.id;
-        NXLOG_I(opt_.log_tag, "connecting to %s (from local UDP port %u, token %016llx, hello %zu bytes, giving up after %d ms)",
-                to.str().c_str(), static_cast<unsigned>(sock_.port()), static_cast<unsigned long long>(token), p.hello.size(),
-                opt_.connect_timeout_ms);
+        if (use_relay_) {
+            NXLOG_I(opt_.log_tag, "connecting via relay %s (server id '%s', local UDP port %u, token %016llx, hello %zu bytes, giving up after %d ms)",
+                    to.str().c_str(), opt_.relay_id.c_str(), static_cast<unsigned>(sock_.port()), static_cast<unsigned long long>(token),
+                    p.hello.size(), opt_.connect_timeout_ms);
+        } else {
+            NXLOG_I(opt_.log_tag, "connecting to %s (from local UDP port %u, token %016llx, hello %zu bytes, giving up after %d ms)",
+                    to.str().c_str(), static_cast<unsigned>(sock_.port()), static_cast<unsigned long long>(token), p.hello.size(),
+                    opt_.connect_timeout_ms);
+        }
         peers_.emplace(p.id, std::move(p));
         th_ = std::thread([this] { run(); });
         return true;
@@ -234,6 +262,22 @@ private:
         uint32_t n = 0;
     };
 
+    std::string peer_label(const Addr& a, uint64_t token) const {
+        if (use_relay_ && a == relay_addr_) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(token));
+            return "relay(" + a.str() + ")/" + buf;
+        }
+        return a.str();
+    }
+
+    void send_relay_register(int64_t now) {
+        const std::vector<uint8_t> pkt = wire::relay_register_packet(opt_.relay_id, relay_secret_);
+        if (!sock_.send_to(relay_addr_, pkt.data(), pkt.size()))
+            limited(send_failed_, relay_addr_.str() + " RELAY_REGISTER", "datagrams the socket did not send");
+        last_register_us_ = now;
+    }
+
     void send_raw(const Addr& to, const std::vector<uint8_t>& p) {
         if (!sock_.send_to(to, p.data(), p.size())) limited(send_failed_, to.str() + " " + wire::kind_name(p[5]), "datagrams the socket did not send");
     }
@@ -341,12 +385,27 @@ private:
         e.kind = Event::ConnectRequest;
         e.conn = p.id;
         e.data = std::move(hello);
-        e.peer = from.str();
+        e.peer = peer_label(from, token);
         events_.push_back(std::move(e));
         peers_.emplace(p.id, std::move(p));
     }
 
     void on_datagram(const Addr& from, const uint8_t* d, size_t n, int64_t now) {
+        if (use_relay_ && server_ && from == relay_addr_) {
+            uint8_t st = 0;
+            if (wire::read_relay_registered(d, n, &st)) {
+                if (st == wire::kRelayOk) {
+                    if (!relay_acked_) {
+                        relay_acked_ = true;
+                        NXLOG_I(opt_.log_tag, "relay: %s registered server id '%s'", relay_addr_.str().c_str(), opt_.relay_id.c_str());
+                    }
+                } else {
+                    NXLOG_W(opt_.log_tag, "relay: %s rejected server id '%s' (status %u)", relay_addr_.str().c_str(), opt_.relay_id.c_str(),
+                            static_cast<unsigned>(st));
+                }
+                return;
+            }
+        }
         wire::Header h;
         const char* why = "";
         if (n > kMaxPacket) {
@@ -439,6 +498,9 @@ private:
     }
 
     void timers(int64_t now) {
+        if (server_ && use_relay_ && now - last_register_us_ >= kRelayRegisterEveryUs) {
+            send_relay_register(now);
+        }
         for (auto it = peers_.begin(); it != peers_.end();) {
             auto cur = it++;
             Peer& p = cur->second;
@@ -447,6 +509,11 @@ private:
                     end_peer(cur, Reason::NoAnswer, 0, "no answer from " + p.addr.str() + " in " + std::to_string(opt_.connect_timeout_ms) +
                              " ms (is the server running, the port open and forwarded?)", wire::kBye);
                 } else if (now - p.last_connect_us >= kConnectEveryUs) {
+                    if (use_relay_) {
+                        const std::vector<uint8_t> route = wire::relay_route_packet(p.token, opt_.relay_id);
+                        if (!sock_.send_to(p.addr, route.data(), route.size()))
+                            limited(send_failed_, p.addr.str() + " RELAY_ROUTE", "datagrams the socket did not send");
+                    }
                     send_raw(p.addr, wire::blob_packet(wire::kConnect, p.token, p.hello));
                     p.last_connect_us = now;
                 }
@@ -486,6 +553,11 @@ private:
 
     const bool server_;
     const Options opt_;
+    bool use_relay_ = false;
+    bool relay_acked_ = false;
+    Addr relay_addr_{};
+    uint8_t relay_secret_[16] = {};
+    int64_t last_register_us_ = 0;
     UdpSocket sock_;
     std::thread th_;
     std::atomic<bool> stopping_{false};

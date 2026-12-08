@@ -25,13 +25,15 @@ export async function render(el, ctx) {
     password: config.world_host?.password || '',
     max_players: config.world_host?.max_players || MAX_PLAYERS,
     mode: config.world_host?.mode || 'relay',
+    relay: config.world_host?.relay || '',
+    server_id: config.world_host?.server_id || '',
   };
   let servers = Array.isArray(config.world_servers) ? config.world_servers.map((s) => ({ ...s })) : [];
   let advOpen = host.mode === 'direct';
   let createOpen = false;
   let createName = '';
   let createSource = '';
-  let addForm = { name: '', address: '', port: String(DEFAULT_PORT), password: '' };
+  let addForm = { name: '', address: '', port: String(DEFAULT_PORT), password: '', relay: '', server_id: '' };
   let busy = false;
   let joiningWhenReady = false;
   let destroyed = false;
@@ -50,7 +52,8 @@ export async function render(el, ctx) {
     if (code === 'no_world') return t('Choose or create a world folder first');
     if (code === 'bad_port') return t('Port must be between 1 and 65535');
     if (code === 'bad_max_players') return t('Max players must be between 1 and 4');
-    if (code === 'relay_soon') return t('Relay is coming soon. Use Direct connect under Advanced for now.');
+    if (code === 'no_relay') return t('Enter a relay address, or enable Direct connect under Advanced.');
+    if (code === 'bad_server_id') return t('Server ID must be 1 to 32 letters, numbers, hyphens or underscores.');
     return '';
   }
 
@@ -58,6 +61,7 @@ export async function render(el, ctx) {
     if (code === 'no_name') return t('Enter a server name');
     if (code === 'no_address') return t('Enter a server address');
     if (code === 'bad_port') return t('Port must be between 1 and 65535');
+    if (code === 'bad_server_id') return t('Server ID must be 1 to 32 letters, numbers, hyphens or underscores.');
     return '';
   }
 
@@ -114,9 +118,14 @@ export async function render(el, ctx) {
         <small class="muted">${esc(t('Your original single-player save is copied into a new world folder and never touched.'))}</small>
       </div>` : '';
 
+    const relayRows = host.mode !== 'direct' ? `
+          ${row(t('Relay address'), field('ws-relay', host.relay, '127.0.0.1:47621', { mono: true }))}
+          ${row(t('Server ID'), field('ws-server-id', host.server_id, 'my-island', { mono: true }))}
+    ` : '';
+
     const connBanner = host.mode === 'direct'
       ? `<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(t('Direct connect requires forwarding UDP port {port} on your router so friends can reach your PC.', { port: host.port }))}</div></div>`
-      : `<div class="banner info">${icon('info')}<div class="grow">${esc(t('Relay is coming soon. Use Direct connect under Advanced for now.'))}</div></div>`;
+      : `<div class="banner info">${icon('info')}<div class="grow">${esc(t('Relay mode lets friends join by Server ID without forwarding ports on your router.'))}</div></div>`;
 
     const consolePanel = (status.running || status.logTail.length) ? `
       <div class="ws-console">
@@ -169,6 +178,7 @@ export async function render(el, ctx) {
           ${row(t('Password'), field('ws-password', host.password, t('Optional')))}
           ${row(t('Max players'), field('ws-max-players', String(host.max_players), '4', { mono: true }))}
           ${row(t('Connection mode'), `<span class="chip">${esc(host.mode === 'direct' ? t('Direct connect') : t('Relay'))}</span>`)}
+          ${relayRows}
         `)}
         ${connBanner}
         <details class="ws-adv" id="ws-adv"${advOpen ? ' open' : ''}>
@@ -189,7 +199,7 @@ export async function render(el, ctx) {
         <div class="ws-server-item">
           <div class="ws-server-meta">
             <span class="ws-server-name">${esc(s.name)}</span>
-            <span class="ws-server-addr">${esc(formatConnectAddress(s.address, s.port))}${s.password ? ` · ${esc(t('Password set'))}` : ''}</span>
+            <span class="ws-server-addr">${esc(s.relay ? `${s.relay} / ${s.server_id}` : formatConnectAddress(s.address, s.port))}${s.password ? ` · ${esc(t('Password set'))}` : ''}</span>
           </div>
           <div class="ws-actions">
             <button class="btn primary sm" data-join="${esc(s.id)}" ${busy ? 'disabled' : ''}>${esc(t('Join'))}</button>
@@ -206,6 +216,8 @@ export async function render(el, ctx) {
             ${field('ws-add-name', addForm.name, t('Server name'))}
             ${field('ws-add-addr', addForm.address, '127.0.0.1', { mono: true })}
             ${field('ws-add-port', addForm.port, String(DEFAULT_PORT), { mono: true })}
+            ${field('ws-add-relay', addForm.relay, t('Relay address (optional)'), { mono: true })}
+            ${field('ws-add-sid', addForm.server_id, t('Server ID (with relay)'), { mono: true })}
             ${field('ws-add-pass', addForm.password, t('Password (optional)'))}
           </div>
           <div class="ws-actions">
@@ -230,6 +242,10 @@ export async function render(el, ctx) {
       const m = parseMaxPlayers(maxEl.value, null);
       host.max_players = m !== null ? m : maxEl.value;
     }
+    const relayEl = el.querySelector('#ws-relay');
+    if (relayEl) host.relay = relayEl.value.trim();
+    const sidEl = el.querySelector('#ws-server-id');
+    if (sidEl) host.server_id = sidEl.value.trim();
   }
 
   async function doStart(andJoin) {
@@ -250,6 +266,8 @@ export async function render(el, ctx) {
           password: host.password,
           maxPlayers: host.max_players,
           mode: host.mode,
+          relay: host.relay,
+          serverId: host.server_id,
         },
       });
       toast(t('World server started'), 'ok');
@@ -424,6 +442,8 @@ export async function render(el, ctx) {
             address: el.querySelector('#ws-add-addr')?.value ?? '',
             port: el.querySelector('#ws-add-port')?.value ?? String(DEFAULT_PORT),
             password: el.querySelector('#ws-add-pass')?.value ?? '',
+            relay: el.querySelector('#ws-add-relay')?.value ?? '',
+            server_id: el.querySelector('#ws-add-sid')?.value ?? '',
           };
           const err = validateServerEntry(addForm);
           if (err) {
@@ -434,10 +454,12 @@ export async function render(el, ctx) {
             id: `srv-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
             name: addForm.name.trim(),
             address: addForm.address.trim(),
-            port: parsePort(addForm.port, DEFAULT_PORT),
+            port: parsePort(addForm.port, DEFAULT_PORT) ?? DEFAULT_PORT,
             password: addForm.password,
+            relay: addForm.relay.trim(),
+            server_id: addForm.server_id.trim(),
           });
-          addForm = { name: '', address: '', port: String(DEFAULT_PORT), password: '' };
+          addForm = { name: '', address: '', port: String(DEFAULT_PORT), password: '', relay: '', server_id: '' };
           await persistConfig().catch((e) => toast(errText(e), 'error'));
           draw();
         }
@@ -449,7 +471,13 @@ export async function render(el, ctx) {
         const entry = servers.find((s) => s.id === b.dataset.join);
         if (!entry) return;
         try {
-          await api.worldServerJoin({ address: entry.address, port: entry.port, password: entry.password });
+          await api.worldServerJoin({
+            address: entry.address || '',
+            port: entry.port || DEFAULT_PORT,
+            password: entry.password || '',
+            relay: entry.relay || null,
+            serverId: entry.server_id || null,
+          });
           toast(t('Joining {name}', { name: entry.name }), 'ok');
         } catch (e) {
           toast(errText(e), 'error');

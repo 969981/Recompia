@@ -65,19 +65,23 @@ void Client::connect() {
         NXLOG_I(kTag, "client: no look from this PC's own save (%s): the server keeps its record of this player's look, or gives it one", why.c_str());
     NXLOG_I(kTag, "client: hello: protocol %u, runtime %s, main %s, sites %s, password %s", static_cast<unsigned>(h.protocol),
             h.runtime_build.c_str(), h.main_build.c_str(), h.sites.c_str(), h.password.empty() ? "none" : "given");
-    if (cfg_.address.empty()) return end("world_mode = client but world_connect names no server");
+    const bool via_relay = !cfg_.relay_address.empty() && !cfg_.server_id.empty();
+    if (!via_relay && cfg_.address.empty()) return end("world_mode = client but world_connect names no server");
     wl::Options o;
     o.log_tag = "wlink";
     o.port = cfg_.default_port;
+    o.relay_address = cfg_.relay_address;
+    o.relay_id = cfg_.server_id;
+    const std::string target = via_relay ? (cfg_.relay_address + " / " + cfg_.server_id) : cfg_.address;
     std::string err;
     link_ = wl::Endpoint::connect(cfg_.address, proto::encode(h), o, &err);
-    if (!link_) return end("cannot connect to '" + cfg_.address + "': " + err);
+    if (!link_) return end("cannot connect to '" + target + "': " + err);
     const std::vector<wl::ConnId> c = link_->conns();
     conn_ = c.empty() ? 0 : c.front();
     state_ = State::Connecting;
     connect_s_ = now_s_;
-    NXLOG_I(kTag, "client: connecting to %s", cfg_.address.c_str());
-    notices::post(kNotice, "Connecting to the world server " + cfg_.address + "...", kNoticeSeconds);
+    NXLOG_I(kTag, "client: connecting to %s", target.c_str());
+    notices::post(kNotice, "Connecting to the world server " + target + "...", kNoticeSeconds);
 }
 
 // An end before the server's world was in ends the game (the boot load is waiting for it). An end in the server's world goes back to the
