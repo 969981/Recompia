@@ -15,6 +15,7 @@ struct Values {
     int autosave_minutes = 10;
     int backup_every = 6;
     int backups_kept = 10;
+    bool pause_when_empty = false;
     std::string log_level = "info";
     std::string relay;
     std::string server_id;

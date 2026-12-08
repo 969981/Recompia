@@ -81,6 +81,22 @@ bool parse_toml_int(const std::string& raw, int* out) {
     return true;
 }
 
+bool parse_toml_bool(const std::string& raw, bool* out) {
+    std::string s = raw;
+    const size_t hash = s.find('#');
+    if (hash != std::string::npos) s.resize(hash);
+    s = text::lower(text::trim(s));
+    if (s == "true" || s == "1" || s == "yes" || s == "on") {
+        *out = true;
+        return true;
+    }
+    if (s == "false" || s == "0" || s == "no" || s == "off") {
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
 std::string format_default(const Values& v) {
     std::ostringstream os;
     os << "# Recompia world server configuration\n"
@@ -92,6 +108,7 @@ std::string format_default(const Values& v) {
        << "autosave_minutes = " << v.autosave_minutes << "\n"
        << "backup_every = " << v.backup_every << "\n"
        << "backups_kept = " << v.backups_kept << "\n"
+       << "pause_when_empty = " << (v.pause_when_empty ? "true" : "false") << "\n"
        << "log_level = " << toml_escape(v.log_level) << "\n"
        << "relay = " << toml_escape(v.relay) << "\n"
        << "server_id = " << toml_escape(v.server_id) << "\n"
@@ -105,6 +122,15 @@ void apply_int(const char* key, int value, const char* toml_key) {
         return;
     }
     nxrt::config_set("pkp", key, std::to_string(value).c_str());
+}
+
+void apply_bool(const char* key, bool value, const char* toml_key) {
+    if (locked_by_env_or_cli("pkp", key)) {
+        NXLOG_I(kTag, "server_config: ignoring server.toml %s = %s (overridden by %s)", toml_key, value ? "true" : "false",
+                nxrt::config_source("pkp", key));
+        return;
+    }
+    nxrt::config_set("pkp", key, value ? "true" : "false");
 }
 
 void apply_str(const char* key, const std::string& value, const char* toml_key, bool secret = false) {
@@ -142,7 +168,7 @@ Values load() {
     }
 
     bool has_port = false, has_max = false, has_pass = false, has_auto = false, has_every = false, has_keep = false, has_log = false,
-         has_relay = false, has_sid = false, has_import = false;
+         has_relay = false, has_sid = false, has_import = false, has_pause = false;
     std::string line;
     int lineno = 0;
     while (std::getline(in, line)) {
@@ -159,6 +185,7 @@ Values load() {
         const std::string raw = t.substr(eq + 1);
         std::string sv;
         int iv = 0;
+        bool bv = false;
         if (k == "world_name" && parse_toml_string(raw, &sv)) {
             v.world_name = sv;
         } else if (k == "port" && parse_toml_int(raw, &iv)) {
@@ -179,6 +206,9 @@ Values load() {
         } else if (k == "backups_kept" && parse_toml_int(raw, &iv)) {
             v.backups_kept = iv;
             has_keep = true;
+        } else if (k == "pause_when_empty" && parse_toml_bool(raw, &bv)) {
+            v.pause_when_empty = bv;
+            has_pause = true;
         } else if (k == "log_level" && parse_toml_string(raw, &sv)) {
             v.log_level = sv;
             has_log = true;
@@ -205,6 +235,7 @@ Values load() {
     if (has_relay) apply_str("world_relay", v.relay, "relay");
     if (has_sid) apply_str("world_server_id", v.server_id, "server_id");
     if (has_import) apply_str("world_import_uuid", v.import_uuid, "import_uuid");
+    if (has_pause) apply_bool("world_pause_when_empty", v.pause_when_empty, "pause_when_empty");
     if (has_log && !v.log_level.empty()) {
         if (locked_by_env_or_cli("log", "level")) {
             NXLOG_I(kTag, "server_config: ignoring server.toml log_level = '%s' (overridden by %s)", v.log_level.c_str(),
@@ -215,9 +246,12 @@ Values load() {
         }
     }
 
-    NXLOG_I(kTag, "server_config: loaded %s (world '%s', port %d, max_players %d, password %s, autosave %d min, backup every %d, keep %d, log_level '%s')",
+    NXLOG_I(kTag,
+            "server_config: loaded %s (world '%s', port %d, max_players %d, password %s, autosave %d min, backup every %d, keep %d, pause_empty %s, "
+            "log_level '%s', relay '%s', server id '%s')",
             path_u8.c_str(), v.world_name.c_str(), v.port, v.max_players, v.password.empty() ? "none" : "set",
-            v.autosave_minutes, v.backup_every, v.backups_kept, v.log_level.c_str());
+            v.autosave_minutes, v.backup_every, v.backups_kept, v.pause_when_empty ? "true" : "false", v.log_level.c_str(), v.relay.c_str(),
+            v.server_id.c_str());
     return v;
 }
 

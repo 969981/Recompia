@@ -100,6 +100,7 @@ enum class Key : uint8_t {
     WorldRelay,
     WorldServerId,
     WorldImportUuid,
+    WorldPauseWhenEmpty,
     Count
 };
 

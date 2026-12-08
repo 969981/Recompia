@@ -305,6 +305,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_snapshot.cpp"
         "${_pkp}/world/server/pkp_world_bodies.cpp"
         "${_pkp}/world/server/pkp_world_tick.cpp"
+        "${_pkp}/world/server/pkp_world_pause.cpp"
         "${_pkp}/world/server/pkp_world_entities.cpp"
         "${_pkp}/world/server/pkp_world_records.cpp"
         "${_pkp}/world/server/pkp_world_actions.cpp"
