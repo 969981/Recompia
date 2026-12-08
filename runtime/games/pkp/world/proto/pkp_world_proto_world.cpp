@@ -5,7 +5,7 @@
 namespace nxrt::games::pkp::world::proto {
 namespace {
 
-constexpr size_t kCellRowBytes = 9;
+constexpr size_t kCellRowHead = 6;
 constexpr size_t kBagSlotBytes = 5;
 constexpr size_t kItemLookBytes = 17;
 
@@ -40,6 +40,8 @@ const char* intent_name(IntentType t) {
         case IntentType::Pickup: return "pickup";
         case IntentType::Drop: return "drop";
         case IntentType::BagOrder: return "bag-order";
+        case IntentType::AddPart: return "add-part";
+        case IntentType::PickUpPart: return "pick-up-part";
     }
     return "?";
 }
@@ -59,6 +61,15 @@ std::vector<uint8_t> encode(const Intent& i) {
         case IntentType::Pickup: w.u16(i.net).u32(i.item); break;
         case IntentType::Drop: w.u8(i.bar).u32(i.item).u8(i.count); break;
         case IntentType::BagOrder: put_bag(w, i.bag); break;
+        case IntentType::AddPart:
+            w.bytes(i.part_rec, sizeof i.part_rec).u8(i.has_desc ? 1 : 0);
+            if (i.has_desc) w.bytes(i.part_desc, sizeof i.part_desc);
+            w.u32(i.item);
+            break;
+        case IntentType::PickUpPart:
+            for (int16_t v : i.cell) w.u16(static_cast<uint16_t>(v));
+            w.u16(i.block);
+            break;
     }
     return std::move(w.b);
 }
@@ -96,6 +107,16 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
                 return false;
             }
             break;
+        case IntentType::AddPart:
+            r.bytes(i->part_rec, sizeof i->part_rec);
+            i->has_desc = r.u8() != 0;
+            if (i->has_desc) r.bytes(i->part_desc, sizeof i->part_desc);
+            i->item = r.u32();
+            break;
+        case IntentType::PickUpPart:
+            for (int16_t& v : i->cell) v = static_cast<int16_t>(r.u16());
+            i->block = r.u16();
+            break;
         default:
             *why = "unknown intent type " + std::to_string(t);
             return false;
@@ -106,27 +127,44 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
 std::vector<uint8_t> encode(const CellDelta& d) {
     Writer w;
     w.u16(static_cast<uint16_t>(d.rows.size()));
-    for (const CellRow& c : d.rows)
-        w.u16(static_cast<uint16_t>(c.x)).u16(static_cast<uint16_t>(c.y)).u16(static_cast<uint16_t>(c.z)).u16(c.cell).u8(c.b2);
+    for (const CellRow& c : d.rows) {
+        const size_t k = c.bytes.size() < 0xff ? c.bytes.size() : 0xff;
+        w.u32(c.word).u8(c.flags).u8(static_cast<uint8_t>(k)).bytes(c.bytes.data(), k);
+    }
     return std::move(w.b);
 }
 
 bool decode(const uint8_t* body, size_t n, CellDelta* d, std::string* why) {
     Reader r(body, n);
     const size_t k = r.u16();
-    if (!r.ok || !r.need(k * kCellRowBytes)) {
+    if (!r.ok || !r.need(k * kCellRowHead)) {
         *why = "a cell delta cut short";
         return false;
     }
     d->rows.assign(k, CellRow{});
     for (CellRow& c : d->rows) {
-        c.x = static_cast<int16_t>(r.u16());
-        c.y = static_cast<int16_t>(r.u16());
-        c.z = static_cast<int16_t>(r.u16());
-        c.cell = r.u16();
-        c.b2 = r.u8();
+        c.word = r.u32();
+        c.flags = r.u8();
+        const size_t len = r.u8();
+        if (!r.need(len)) break;
+        c.bytes.resize(len);
+        r.bytes(c.bytes.data(), len);
     }
     return finish(r, "a cell delta", why);
+}
+
+std::vector<uint8_t> encode(const Refusal& f) {
+    Writer w;
+    w.u32(f.seq).u8(static_cast<uint8_t>(f.type)).str(f.why);
+    return std::move(w.b);
+}
+
+bool decode(const uint8_t* body, size_t n, Refusal* f, std::string* why) {
+    Reader r(body, n);
+    f->seq = r.u32();
+    f->type = static_cast<IntentType>(r.u8());
+    f->why = r.str();
+    return finish(r, "a refusal", why);
 }
 
 std::vector<uint8_t> encode(const PlayerRecord& p) {

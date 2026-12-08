@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the terminal console (pkp_world_console.h).
 #include "world/server/pkp_world_console.h"
+#include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_server.h"
 
 #include <cstdio>
@@ -53,7 +54,7 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
 
 Console::Console() : q_(std::make_shared<Queue>()) {
     std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
-    NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, say <text>, stop, help)");
+    NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, setblock <x> <y> <z> <block>, say <text>, stop, help)");
 }
 
 Console::~Console() = default;
@@ -87,11 +88,21 @@ bool Console::frame(Server& s) {
             say(s.kick(arg));
         } else if (cmd == "save") {
             say(s.save());
+        } else if (cmd == "setblock") {
+            int x = 0, y = 0, z = 0;
+            unsigned block = 0;
+            if (std::sscanf(arg.c_str(), "%d %d %d %i", &x, &y, &z, &block) != 4 || block > 0x7ff) {
+                say("setblock: give x y z block (block id up to 0x7ff)");
+            } else {
+                actions::edit_cell(x, y, z, static_cast<uint16_t>(block));
+                say("setblock: cell (" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + ") gets block " +
+                    std::to_string(block) + " on the next game frame (the game's cell writer; every client gets the change)");
+            }
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | say <text> | stop");
+            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

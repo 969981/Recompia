@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World client: the server's world changes on this client (modding-docs world-server/PLAN.md 6.2, 6.3, D9; P4-NOTES.md). The session
 // layer hands in what the server sent (main thread); the game thread applies it:
-//   cells   each row through the cell replication leaf (world/shared/pkp_world_cells.h), as a Link Play member applies the host's cells;
-//           the client's own cut hooks (pkp_world_cuts.h) let these writes through while applying() is true.
+//   cells   each row (the server's serialized cell: block and anchored placed part) through the game's cell apply
+//           (world/shared/pkp_world_cells.h), as a Link Play member applies the host's cells; it adds, removes or turns the part and sets
+//           the block. The client's own cut hooks (pkp_world_cuts.h) let these writes through while applying() is true.
 //   items   every server ground item has a client entry: one this client already has (its world came from the server's save: same item
 //           within kAdoptUnits) is adopted, else one is spawned through the game's spawn; a despawn removes it through the game's removal.
 //   bag     the server's record of this player's bag and money is written into the game's one bag (world/shared/pkp_world_bag.h) and

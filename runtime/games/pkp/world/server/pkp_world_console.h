@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the terminal console (modding-docs world-server/PLAN.md section 9). A reader thread takes lines from stdin (a terminal,
 // or a pipe when the server is started by a script); the main thread runs them once a frame against the server. Commands: list,
-// status, say <text> (logged; no chat message exists yet), stop (goodbye to every player, then the game ends), help. Each answer is
+// status, kick, save, setblock <x> <y> <z> <block> (the operator's cell edit, pkp_world_actions.h), say <text> (logged; no chat message
+// exists yet), stop (goodbye to every player, then the game ends), help. Each answer is
 // written to stdout and to the log.
 #pragma once
 #include <memory>

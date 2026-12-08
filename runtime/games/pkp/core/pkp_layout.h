@@ -1031,5 +1031,44 @@ constexpr uint64_t kDropElemItem = 0x10, kDropElemCount = 0x14, kDropElemPos = 0
 // runtime entry (0 when none); x2 and x3 are both read (a null x2 faults at 0x74f7c8);
 // kDropPickup(mgr, entry, player, w3 auto, w4 forced); kDropRemove(entry, quiet).
 constexpr uint64_t kDropSpawn = 0x74f7a0, kDropPickup = 0x9cdba0, kDropRemove = 0x9cb680;
+// World server P4b (P4-NOTES.md P4b). Every cell writer (the cell writer, the part add / remove, the placed objects) marks the cell
+// through 0x3f4344 -> kCellMark(world, &u32 cell word, w2 kind < 6, w3, w4, x5); the mark does its work only on a Link Play host, its
+// entry runs on every process. kCellSerialize(world, &{0, stream}, &cell word, &flags u8) writes what kCellApply reads (flags bit 0: the
+// kCellRecordSize-byte record: block, upper bits, and the part anchored at the cell with its direction, variant and state; bit 1: the
+// anchored part's id + its on bit; bit 2: the part's variant bytes or the block) to a writer stream {vtable, buffer +8, capacity +0x10,
+// position +0x18}: kWriterInit(stream), kWriterSet(stream, buffer, 0, capacity), kWriterUsed(stream) -> bytes written.
+constexpr uint64_t kCellMark = 0x20d240, kCellSerialize = 0x20df00;
+constexpr uint64_t kWriterInit = 0x178a0f8, kWriterSet = 0x178a160, kWriterUsed = 0x178a218;
+constexpr uint64_t kWriterBytes = 0x40;   // a stream object, with room
+// Items: record + kItemKindByte u8 (1 a block, 2 a placed part, 7 food, ...), + kItemBlockId u16 the block a kind-1 item places.
+constexpr uint64_t kItemKindByte = 0x3a, kItemBlockId = 0xc;
+constexpr uint8_t kItemKindBlock = 1, kItemKindPart = 2;
+// The natural-block table (byte per block id, [GOT kNaturalTable]): nonzero = a natural block (the placement may store a variant of the
+// item's block, 0x14a0c0).
+constexpr uint64_t kNaturalTableGot = 0x3483c28;
+// Placed parts. The pool: *(world + kPartPool); its capacity u32 at pool + kPartPoolCap; handle -> record index u32 at pool + handle * 4 +
+// kPartPoolIndex. Records: *GOT(kPartRecordsGot) + index * 0x10: +4 u32 part id (bits 0..11) | x & 31 << 13 | y << 18 | z & 31 << 25 |
+// dir << 30; +8 u32 (>> 4: handle). The handle at a cell: u16 [*GOT(kPartHandlesGot) + (local + chunk * 0x20000) * 2] | (byte 2 of
+// [*(world + chunk * kPartLayerStride + kPartLayer) + local * 3] & 0xf) << 16, local = y << 10 | (z & 31) << 5 | x & 31; valid when
+// handle - 1 < 0xc7fff and handle < capacity. kPartAnchor(record, &u16[3]) -> the part's anchor cell.
+constexpr uint64_t kPartPool = 0x6c050b0, kPartPoolCap = 0x640020, kPartPoolIndex = 0x18;
+constexpr uint64_t kPartRecordsGot = 0x3483b20, kPartHandlesGot = 0x3483b18, kPartLayer = 0x6001038, kPartLayerStride = 0xc040;
+constexpr uint64_t kPartAnchor = 0x84f64;
+// kPartAdd(world, &rec, x2 out u8*, x3 desc (null: the default), w4, x5, x6, x7 out pos u16*, [sp] u8) -> 1 placed. rec (kPartRecBytes):
+// +0 u16 part id, +2/+4/+6 u16 x, y, z, +0xa u8 direction, +0xe..+0x10 the variant bytes, +0x11 flags. The player's placement
+// kPartPlace (0x594da0) calls it at kPartAddFromPlace (its return address) and the part remove kPartRemove (the replaceable parts in the
+// footprint) at kPartRemoveFromPlace. kPartItem(part id) -> the item id the part is picked up as.
+constexpr uint64_t kPartAdd = 0x211de0, kPartRemove = 0x137620, kPartItem = 0x1137c;
+constexpr uint64_t kPartAddFromPlace = 0x5966d0, kPartRemoveFromPlace = 0x596684;
+// After a part is placed, the player's placement tells the contents scheduler (*(*(main + kGameState) + kContentsScheduler)):
+// kPlacedNotice(scheduler, part id, x, y, z, dir) (quests that wait for a placed object; pkp_coop_placement.cpp).
+constexpr uint64_t kPlacedNotice = 0x13596c;
+constexpr uint64_t kPartRecBytes = 0x14, kPartDescBytes = 0x4c;
+// kPartPickUp(pool record, w1 lane: 0 the player in PM slot 0, else slot 1): the item goes into the bag and the part is removed (offline).
+constexpr uint64_t kPartPickUp = 0x1a921c;
+// The player's placement (x0 player, ...): calls kPlaceBlock and kPartPlace (0x593a38 / 0x593a94); logged on a client.
+constexpr uint64_t kPlayerPlace = 0x593120;
+// The player's ability (u8 player + kPlayerAbility: 2 Rototiller, 3 Water Gun, 4 Rock Smash, 5 Cut); the d-pad cycles it.
+constexpr uint64_t kPlayerAbility = 0x396a;
 
 }  // namespace nxrt::games::pkp::layout

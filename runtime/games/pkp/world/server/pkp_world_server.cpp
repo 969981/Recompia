@@ -14,6 +14,7 @@
 #include "nxrt/text.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_records.h"
 #include "world/server/pkp_world_snapshot.h"
@@ -351,8 +352,10 @@ void Server::start_stream(Slot& s) {
     for (const proto::EntitySpawn& e : items) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
     const records::Record* rec = records::find(s.uuid);
     if (rec && rec->has_bag) send_record(s, rec->bag, "join");
-    NXLOG_I(kTag, "server: %s (slot %d) also gets %zu ground items and %s", s.name.c_str(), slot, items.size(),
-            rec && rec->has_bag ? "its bag record" : "no bag yet (its starter bag follows)");
+    const proto::CellDelta replay = dirty::replay();
+    send_cells(s, replay);
+    NXLOG_I(kTag, "server: %s (slot %d) also gets %zu ground items, %s and the replay of %zu cells changed since this server started",
+            s.name.c_str(), slot, items.size(), rec && rec->has_bag ? "its bag record" : "no bag yet (its starter bag follows)", replay.rows.size());
     s.streaming = true;
     s.sent.clear();
     s.full_s = 0;
@@ -370,6 +373,15 @@ bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
            a.flags != b.flags;
 }
 }  // namespace
+
+void Server::send_cells(Slot& s, const proto::CellDelta& d) {
+    for (size_t b = 0; b < d.rows.size(); b += kCellRowsPerMessage) {
+        proto::CellDelta part;
+        const size_t e = std::min(d.rows.size(), b + kCellRowsPerMessage);
+        part.rows.assign(d.rows.begin() + static_cast<std::ptrdiff_t>(b), d.rows.begin() + static_cast<std::ptrdiff_t>(e));
+        send_reliable(s, proto::Kind::CellDelta, proto::encode(part));
+    }
+}
 
 void Server::send_record(Slot& s, const bag::Contents& b, const char* why) {
     proto::PlayerRecord r;
@@ -412,13 +424,35 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
             NXLOG_I(kTag, "server: intent %u bag-order from %s (slot %d): %zu slots, %d stacks", in.seq, s.name.c_str(), slot, in.bag.size(),
                     bag::used(in.bag));
             break;
+        case proto::IntentType::AddPart:
+            NXLOG_I(kTag, "server: intent %u add-part from %s (slot %d): part 0x%x at (%u,%u,%u) dir %u, %s descriptor, client item 0x%x", in.seq,
+                    s.name.c_str(), slot, in.part_rec[0] | (in.part_rec[1] << 8), in.part_rec[2] | (in.part_rec[3] << 8),
+                    in.part_rec[4] | (in.part_rec[5] << 8), in.part_rec[6] | (in.part_rec[7] << 8), in.part_rec[0xa],
+                    in.has_desc ? "its" : "the default", in.item);
+            break;
+        case proto::IntentType::PickUpPart:
+            NXLOG_I(kTag, "server: intent %u pick-up-part from %s (slot %d): part 0x%x anchored at (%d,%d,%d)", in.seq, s.name.c_str(), slot, in.block,
+                    in.cell[0], in.cell[1], in.cell[2]);
+            break;
     }
     actions::push(static_cast<unsigned>(slot), in);
 }
 
 void Server::world_deltas() {
+    proto::CellDelta cells;
+    if (dirty::take(&cells)) {
+        for (Slot& s : slots_) {
+            if (s.state != Slot::Connected || !s.streaming) continue;
+            send_cells(s, cells);
+            NXLOG_I(kTag, "server: cell delta of %zu cells to %s", cells.rows.size(), s.name.c_str());
+        }
+    }
     actions::Out a;
     if (!actions::take(&a)) return;
+    for (const actions::Refused& r : a.refusals) {
+        if (r.slot >= slots_.size() || slots_[r.slot].state != Slot::Connected) continue;
+        send_reliable(slots_[r.slot], proto::Kind::Refusal, proto::encode(r.refusal));
+    }
     for (const actions::BagChange& b : a.bags) {
         if (b.slot >= slots_.size() || slots_[b.slot].state == Slot::Free) continue;
         Slot& s = slots_[b.slot];
@@ -428,10 +462,6 @@ void Server::world_deltas() {
     if (!a.bags.empty()) records::flush(now_s_, true, "a bag changed");
     for (Slot& s : slots_) {
         if (s.state != Slot::Connected || !s.streaming) continue;
-        if (!a.cells.rows.empty()) {
-            send_reliable(s, proto::Kind::CellDelta, proto::encode(a.cells));
-            NXLOG_I(kTag, "server: cell delta of %zu cells to %s", a.cells.rows.size(), s.name.c_str());
-        }
         for (const proto::EntityDespawn& d : a.item_despawns) send_reliable(s, proto::Kind::EntityDespawn, proto::encode(d));
         for (const proto::EntitySpawn& e : a.item_spawns) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
         if (!a.item_spawns.empty() || !a.item_despawns.empty())

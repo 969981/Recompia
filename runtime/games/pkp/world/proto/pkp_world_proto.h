@@ -22,8 +22,9 @@
 namespace nxrt::games::pkp::world::proto {
 
 // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d); 5: the player's look in the hello, Place, position
-// flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4)
-inline constexpr uint16_t kProtocolVersion = 6;
+// flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4); 7: cell deltas as the game's own cell records, placed
+// parts, refusals (P4b)
+inline constexpr uint16_t kProtocolVersion = 7;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -44,8 +45,9 @@ enum class Kind : uint8_t {
     Position = 12,      // client -> server, unreliable: own avatar position at 20/s (D1)
     WorldTime = 13,     // server -> client, reliable: daytime, day count, weather, sent when it changes (at most 1/s)
     Place = 14,         // server -> client, reliable: where the player stood when it last played here (its record), once after the snapshot
+    Refusal = 15,       // server -> client, reliable: an intent of this player the server did not run, and why
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 14;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 15;
 
 struct KindInfo {
     Kind kind;
@@ -212,7 +214,10 @@ enum class IntentType : uint8_t {
     Pickup = 3,     // a ground item taken: the server's net slot and the item word the client saw there
     Drop = 4,       // the bag drop 0x2ebe0c: the selected bar slot, its item word and the count
     BagOrder = 5,   // the bag rearranged on the client (bag screen): the whole bag; the server takes it when it holds the same items
+    AddPart = 6,    // a placed part (furniture, decoration): the part add 0x211de0's record (kPartRec bytes) and its descriptor
+    PickUpPart = 7, // a placed part picked up (0x1a921c): its anchor cell and part id
 };
+inline constexpr size_t kPartRec = 0x14, kPartDesc = 0x4c;
 inline constexpr size_t kBagSlots = 130;   // the one bag (save root + 0x13d5150, 16 bytes a slot)
 struct BagSlot {
     uint32_t item = 0;   // item word (bits 0-12 item id, 13-20 variant, bit 31 kept)
@@ -224,8 +229,8 @@ struct Intent {
     IntentType type = IntentType::Break;
     uint64_t regs[8] = {};      // Break: x0..x7
     uint64_t stack[7] = {};     // Break: the stack arguments ([sp], [sp+8], ...)
-    int16_t cell[3] = {};       // Place: x, y, z
-    uint16_t block = 0;         // Place: block id
+    int16_t cell[3] = {};       // Place, PickUpPart: x, y, z
+    uint16_t block = 0;         // Place: block id; PickUpPart: part id
     uint8_t upper = 0;          // Place: upper bits (w5)
     uint8_t flag = 0;           // Place: w7
     uint8_t desc[0x18] = {};    // Place: the 0x16-byte record x6 points at (+0xc the player's actor id, +0x10 rotation)
@@ -233,15 +238,33 @@ struct Intent {
     uint16_t net = 0;           // Pickup: net slot
     uint8_t bar = 0, count = 0; // Drop: selected bar slot (player + 0x5a39), count
     std::vector<BagSlot> bag;   // BagOrder: kBagSlots slots
+    uint8_t part_rec[kPartRec] = {};     // AddPart: the record (+0 u16 part id, +2/+4/+6 x, y, z, +0xa direction, +0xe..+0x10 variant)
+    bool has_desc = false;               // AddPart: false: the game's default descriptor
+    uint8_t part_desc[kPartDesc] = {};   // AddPart
 };
-// CellDelta (server -> client, reliable): u16 rows, each: s16 x, y, z, u16 cell (low 11 bits block id, upper bits above), u8 byte 2.
+// CellDelta (server -> client, reliable): u16 rows, each: u32 cell word (x & 0xfff | (y & 0xff) << 12 | z << 20), u8 flags, u8 length,
+// the bytes the game's cell serializer 0x20df00 wrote for those flags (flags bit 0: the 0x1c-byte cell record with the anchored part).
+// The client hands them to the game's cell apply 0x20eda0, as a Link Play member applies its host's cells.
 struct CellRow {
-    int16_t x = 0, y = 0, z = 0;
-    uint16_t cell = 0;
-    uint8_t b2 = 0;
+    uint32_t word = 0;
+    uint8_t flags = 0;
+    std::vector<uint8_t> bytes;
+    int x() const { return static_cast<int>(word & 0xfff); }
+    int y() const { return static_cast<int>((word >> 12) & 0xff); }
+    int z() const { return static_cast<int>(word >> 20); }
 };
+inline uint32_t cell_word(int x, int y, int z) {
+    return (static_cast<uint32_t>(x) & 0xfff) | ((static_cast<uint32_t>(y) & 0xff) << 12) | (static_cast<uint32_t>(z) << 20);
+}
 struct CellDelta {
     std::vector<CellRow> rows;
+};
+// Refusal (server -> client, reliable): u32 the intent's seq, u8 its type, str why. The server also sends the player's record again,
+// so the client's bag shows the server's.
+struct Refusal {
+    uint32_t seq = 0;
+    IntentType type = IntentType::Break;
+    std::string why;
 };
 // PlayerRecord (server -> client, reliable): the player's own bag and money as the server keeps them (u32 money, u8 slots, per slot
 // u32 item word + u8 count). The client writes them into its one bag.
@@ -261,6 +284,8 @@ std::vector<uint8_t> encode(const CellDelta& d);
 bool decode(const uint8_t* body, size_t n, CellDelta* d, std::string* why);
 std::vector<uint8_t> encode(const PlayerRecord& r);
 bool decode(const uint8_t* body, size_t n, PlayerRecord* r, std::string* why);
+std::vector<uint8_t> encode(const Refusal& r);
+bool decode(const uint8_t* body, size_t n, Refusal* r, std::string* why);
 std::vector<uint8_t> encode_look(const ItemLook& l);
 bool decode_look(const std::vector<uint8_t>& b, ItemLook* l);
 const char* intent_name(IntentType t);

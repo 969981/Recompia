@@ -13,6 +13,8 @@
 #include "nxrt/log.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_placing.h"
+#include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::client::cuts {
 namespace {
@@ -30,6 +32,8 @@ std::map<uint64_t, uint64_t> g_writer_callers;   // cell writer return address -
 std::vector<proto::BagSlot> g_order_sent;   // the last bag order sent (game thread)
 uint64_t g_frames = 0;                      // game thread
 uint64_t g_cut_break = 0, g_cut_place = 0, g_cut_pickup = 0, g_cut_drop = 0, g_cut_dig = 0, g_cut_orphan = 0;
+uint64_t g_cut_part_add = 0, g_cut_part_pickup = 0, g_part_add_other = 0;
+int g_ability = -1, g_selected = -1;           // the own player's ability byte and the selected handy slot, logged when they change
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -151,6 +155,69 @@ int on_bag_drop(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// The part add from the player's placement (return address kPartAddFromPlace): the record and descriptor are sent; it does not run
+// here and says "not placed" (the placement then takes nothing from the local bag; the server's cells and bag record bring the part).
+int on_part_add(::Ctx* c, uint64_t, void*) {
+    if (!g_base || apply::applying()) return 0;
+    const uint64_t lr = c->x[30] - g_base;
+    if (lr != L::kPartAddFromPlace) {
+        if (++g_part_add_other <= 5 || g_part_add_other % 100 == 0)
+            NXLOG_I(kTag, "cuts: part add from 0x%llx on this client (not the player's placement; let through, %llu)",
+                    static_cast<unsigned long long>(lr), static_cast<unsigned long long>(g_part_add_other));
+        return 0;
+    }
+    if (!guest::ok(c->x[1], L::kPartRecBytes)) return 0;
+    proto::Intent in;
+    in.type = proto::IntentType::AddPart;
+    std::memcpy(in.part_rec, reinterpret_cast<const void*>(c->x[1]), sizeof in.part_rec);
+    in.has_desc = c->x[3] && guest::ok(c->x[3], L::kPartDescBytes);
+    if (in.has_desc) std::memcpy(in.part_desc, reinterpret_cast<const void*>(c->x[3]), sizeof in.part_desc);
+    in.item = g_place_item.load(std::memory_order_relaxed);
+    ++g_cut_part_add;
+    NXLOG_I(kTag, "cuts: part add 0x%x at (%u,%u,%u) dir %u from the player's placement: sent as an intent, not placed here (%llu)",
+            in.part_rec[0] | (in.part_rec[1] << 8), in.part_rec[2] | (in.part_rec[3] << 8), in.part_rec[4] | (in.part_rec[5] << 8),
+            in.part_rec[6] | (in.part_rec[7] << 8), in.part_rec[0xa], static_cast<unsigned long long>(g_cut_part_add));
+    queue(std::move(in));
+    if (guest::ok(c->x[2], 1)) guest::wr<uint8_t>(c->x[2], 0);
+    c->x[0] = 0;
+    return 1;
+}
+
+// The part remove the player's placement runs on the replaceable parts in the new part's footprint (kPartRemoveFromPlace): not run here.
+int on_part_remove(::Ctx* c, uint64_t, void*) {
+    if (!g_base || apply::applying() || c->x[30] - g_base != L::kPartRemoveFromPlace) return 0;
+    NXLOG_I(kTag, "cuts: part remove at (%d,%d,%d) from the player's placement: not run here (the server's part add decides)",
+            static_cast<int>(static_cast<int32_t>(c->x[1])), static_cast<int>(static_cast<int32_t>(c->x[2])),
+            static_cast<int>(static_cast<int32_t>(c->x[3])));
+    c->x[0] = 0;
+    return 1;
+}
+
+// The placed-part pick-up: its anchor cell and part id are sent; it does not run here.
+int on_part_pickup(::Ctx* c, uint64_t, void*) {
+    if (!g_base || apply::applying()) return 0;
+    const uint64_t rec = c->x[0];
+    proto::Intent in;
+    in.type = proto::IntentType::PickUpPart;
+    in.block = placing::part_id(guest::ok(rec, 0x10) ? rec : 0);
+    if (!in.block || !placing::part_anchor(c, g_base, rec, in.cell)) return 0;
+    ++g_cut_part_pickup;
+    NXLOG_I(kTag, "cuts: placed-part pick-up of 0x%x anchored at (%d,%d,%d) (lane %llu, from 0x%llx): sent as an intent, not run here (%llu)",
+            in.block, in.cell[0], in.cell[1], in.cell[2], static_cast<unsigned long long>(c->x[1] & 0xff),
+            static_cast<unsigned long long>(c->x[30] - g_base), static_cast<unsigned long long>(g_cut_part_pickup));
+    queue(std::move(in));
+    c->x[0] = 0;
+    return 1;
+}
+
+// The player's placement (button path evidence): logged, run.
+int on_player_place(::Ctx* c, uint64_t, void*) {
+    if (!g_base) return 0;
+    NXLOG_I(kTag, "cuts: the player's placement 0x593120 runs (x0 0x%llx, w1 0x%llx, from 0x%llx)", static_cast<unsigned long long>(c->x[0]),
+            static_cast<unsigned long long>(c->x[1] & 0xffffffff), static_cast<unsigned long long>(c->x[30] - g_base));
+    return 0;
+}
+
 int on_dig_reward(::Ctx* c, uint64_t, void*) {
     if (!g_base) return 0;
     if (++g_cut_dig <= 5 || g_cut_dig % 100 == 0)
@@ -170,14 +237,20 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kDropPickup, &on_pickup);
     hooks.add_entry(base + L::kBagDrop, &on_bag_drop);
     hooks.add_entry(base + L::kDigSpotReward, &on_dig_reward);
-    NXLOG_I(kTag, "cuts: break, place, pickup, bag drop and dig reward are cut on this client (intents to the server)");
+    hooks.add_entry(base + L::kPartAdd, &on_part_add);
+    hooks.add_entry(base + L::kPartRemove, &on_part_remove);
+    hooks.add_entry(base + L::kPartPickUp, &on_part_pickup);
+    hooks.add_entry(base + L::kPlayerPlace, &on_player_place);
+    NXLOG_I(kTag, "cuts: break, place, part add, part pick-up, pickup, bag drop and dig reward are cut on this client (intents to the server)");
 }
 
 void remove() {
     std::lock_guard<std::mutex> lk(g_mu);
-    NXLOG_I(kTag, "cuts: off: %llu breaks, %llu places, %llu pickups, %llu drops cut; %llu dig rewards skipped; %llu orphan pickups; cell writer "
-                  "callers let through: %zu",
-            static_cast<unsigned long long>(g_cut_break), static_cast<unsigned long long>(g_cut_place), static_cast<unsigned long long>(g_cut_pickup),
+    NXLOG_I(kTag, "cuts: off: %llu breaks, %llu places, %llu part adds, %llu part pick-ups, %llu pickups, %llu drops cut; %llu dig rewards "
+                  "skipped; %llu orphan pickups; cell writer callers let through: %zu",
+            static_cast<unsigned long long>(g_cut_break), static_cast<unsigned long long>(g_cut_place),
+            static_cast<unsigned long long>(g_cut_part_add), static_cast<unsigned long long>(g_cut_part_pickup),
+            static_cast<unsigned long long>(g_cut_pickup),
             static_cast<unsigned long long>(g_cut_drop), static_cast<unsigned long long>(g_cut_dig), static_cast<unsigned long long>(g_cut_orphan),
             g_writer_callers.size());
     for (const auto& [lr, n] : g_writer_callers) NXLOG_I(kTag, "cuts:   cell writer caller 0x%llx: %llu calls", static_cast<unsigned long long>(lr),
@@ -190,7 +263,17 @@ void remove() {
 }
 
 void game_frame(::Ctx*, bool stage_up, bool logic_off) {
-    if (!g_base || !stage_up || !logic_off || ++g_frames % 15) return;
+    if (!g_base || !stage_up || !logic_off) return;
+    if (const uint64_t me = players::in_slot(g_base, 0); me && guest::ok(me + L::kPlayerAbility, 1)) {
+        const int ab = guest::rd<uint8_t>(me + L::kPlayerAbility);
+        const uint64_t r = guest::deref(g_base + L::kSaveRoot);
+        const int sel = r && guest::ok(r + L::kSelectedSlot, 2) ? guest::rd<uint16_t>(r + L::kSelectedSlot) : -1;
+        if (ab != g_ability || sel != g_selected)
+            NXLOG_I(kTag, "cuts: own player's ability %d -> %d, selected handy slot %d -> %d (button path evidence)", g_ability, ab, g_selected, sel);
+        g_ability = ab;
+        g_selected = sel;
+    }
+    if (++g_frames % 15) return;
     std::vector<proto::BagSlot> rec;
     bag::Contents now;
     if (!apply::server_bag(&rec) || !bag::read(g_base, &now)) return;

@@ -23,7 +23,8 @@ namespace nxrt::games::pkp::world::server {
 
 inline constexpr int kPlayerSlots = 4;                                 // PM slots 0..3
 inline constexpr std::array<int, kPlayerSlots> kSeatOrder = {1, 2, 3, 0};   // slot 0 (the server's body) last
-inline constexpr double kHoldSeconds = 30.0;                           // PLAN 8: a dropped player's slot waits this long for a rejoin
+inline constexpr size_t kCellRowsPerMessage = 1024;                   // a CellDelta's u16 row count, and a reliable message's size
+inline constexpr double kHoldSeconds = 30.0;                          // PLAN 8: a dropped player's slot waits this long for a rejoin
 
 struct Config {
     uint16_t port = 0;
@@ -91,6 +92,7 @@ private:
     void on_intent(Slot& s, const uint8_t* body, size_t n);           // P4: to the actions (pkp_world_actions.h)
     void world_deltas();                                              // P4: cells, ground items and bags the actions changed
     void send_record(Slot& s, const bag::Contents& b, const char* why);
+    void send_cells(Slot& s, const proto::CellDelta& d);   // cut into messages of kCellRowsPerMessage rows
     bool send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body);
     void free_slot(Slot& s, const char* why);
     void on_request(const nxrt::world_link::Event& e);

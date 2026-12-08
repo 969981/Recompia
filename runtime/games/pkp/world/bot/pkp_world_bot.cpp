@@ -8,7 +8,8 @@
 // P4 intents (sent to the server, which acts them out; the bot applies nothing itself): break x y z [k=v ...] and breakrel dx dy dz
 // [k=v ...] (relative to the bot's own cell; k = w0 x4 w5 w6 w7 s0..s6, the break leaf's other arguments, hex or decimal), place x y z
 // block [item] and placerel dx dy dz block [item] (item 0 or none: the first stack of the bot's bag record), pickup [net] (none: the
-// nearest ground item), drop bar count (a bar slot of the bag).
+// nearest ground item), drop bar count (a bar slot of the bag). P4b: placepart x y z part dir and placepartrel dx dy dz part dir (the
+// game's default descriptor), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there).
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
 //   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
@@ -207,6 +208,29 @@ public:
         in.item = it->second.item;
         send_intent(in, "pickup of ground item " + std::to_string(net));
     }
+    // placepart: part id at (x, y, z) facing dir, the game's default descriptor (the server's part add takes null for it).
+    void intent_add_part(int x, int y, int z, uint16_t part, uint8_t dir) {
+        proto::Intent in;
+        in.type = proto::IntentType::AddPart;
+        const uint16_t v[4] = {part, static_cast<uint16_t>(x), static_cast<uint16_t>(y), static_cast<uint16_t>(z)};
+        std::memcpy(in.part_rec, v, sizeof v);
+        in.part_rec[0xa] = dir;
+        char b[96];
+        std::snprintf(b, sizeof b, "add part 0x%x at (%d,%d,%d) dir %u", part, x, y, z, dir);
+        send_intent(in, b);
+    }
+    // pickuppart: the part anchored at (x, y, z), id `part`.
+    void intent_pick_up_part(int x, int y, int z, uint16_t part) {
+        proto::Intent in;
+        in.type = proto::IntentType::PickUpPart;
+        in.cell[0] = static_cast<int16_t>(x);
+        in.cell[1] = static_cast<int16_t>(y);
+        in.cell[2] = static_cast<int16_t>(z);
+        in.block = part;
+        char b[96];
+        std::snprintf(b, sizeof b, "pick up part 0x%x at (%d,%d,%d)", part, x, y, z);
+        send_intent(in, b);
+    }
     void intent_drop(uint8_t bar, uint8_t count) {
         proto::Intent in;
         in.type = proto::IntentType::Drop;
@@ -316,8 +340,19 @@ private:
             case proto::Kind::CellDelta: {
                 proto::CellDelta d;
                 if (!proto::decode(body, n, &d, &why)) break;
-                for (const proto::CellRow& r : d.rows)
-                    NXLOG_I(kTag, "%s: cell (%d,%d,%d) is now 0x%04x (block 0x%x)", a_.name.c_str(), r.x, r.y, r.z, r.cell, r.cell & 0x7ff);
+                for (const proto::CellRow& r : d.rows) {
+                    // the cell record (flags bit 0): +8 u16 block, +0xa u16 the anchored part
+                    const unsigned blk = r.bytes.size() >= 0xc ? (r.bytes[8] | (r.bytes[9] << 8)) : 0;
+                    const unsigned part = r.bytes.size() >= 0xc ? (r.bytes[0xa] | (r.bytes[0xb] << 8)) : 0;
+                    NXLOG_I(kTag, "%s: cell (%d,%d,%d) is now block 0x%x, anchored part 0x%x (flags %u, %zu bytes)", a_.name.c_str(), r.x(), r.y(),
+                            r.z(), blk & 0x7ff, part, r.flags, r.bytes.size());
+                }
+                break;
+            }
+            case proto::Kind::Refusal: {
+                proto::Refusal f;
+                if (proto::decode(body, n, &f, &why))
+                    NXLOG_I(kTag, "%s: the server refused intent %u (%s): %s", a_.name.c_str(), f.seq, proto::intent_name(f.type), f.why.c_str());
                 break;
             }
             case proto::Kind::PlayerRecord: {
@@ -463,7 +498,7 @@ bool intent_command(Bot& bot, const std::string& line) {
     for (std::string s; is >> s;) w.push_back(s);
     auto num = [](const std::string& s) { return std::strtoll(s.c_str(), nullptr, 0); };
     auto at = [&](size_t i) { return i < w.size() ? static_cast<int>(num(w[i])) : 0; };
-    const bool rel = verb == "breakrel" || verb == "placerel";
+    const bool rel = verb == "breakrel" || verb == "placerel" || verb == "placepartrel" || verb == "pickuppartrel";
     int x = at(0), y = at(1), z = at(2);
     if (rel) {
         int ox, oy, oz;
@@ -483,6 +518,14 @@ bool intent_command(Bot& bot, const std::string& line) {
     }
     if (verb == "place" || verb == "placerel") {
         bot.intent_place(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint32_t>(w.size() > 4 ? num(w[4]) : 0));
+        return true;
+    }
+    if (verb == "placepart" || verb == "placepartrel") {
+        bot.intent_add_part(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint8_t>(at(4)));
+        return true;
+    }
+    if (verb == "pickuppart" || verb == "pickuppartrel") {
+        bot.intent_pick_up_part(x, y, z, static_cast<uint16_t>(at(3)));
         return true;
     }
     if (verb == "pickup") {

@@ -10,6 +10,11 @@
 //           taken either (logged).
 //   drop    the bag drop (layout::kBagDrop): the bar slot, its item and the count are sent; it returns "not dropped" here.
 //   dig     the dig-spot reward (layout::kDigSpotReward) never runs on a client (the server's break gives it).
+//   part    (P4b) the part add (layout::kPartAdd) called from the player's placement (return address kPartAddFromPlace): its record and
+//           descriptor are sent, it says "not placed" here; the part remove the placement runs first (kPartRemoveFromPlace) does not
+//           run here; the placed-part pick-up (layout::kPartPickUp): its anchor cell and part id are sent, it does not run here.
+//   log     the player's placement (layout::kPlayerPlace) and the own player's ability byte and selected handy slot, when they change
+//           (the button path in the logs).
 // While the apply module writes the server's changes (apply::applying()), every hook lets the game's code through. Other callers of the
 // cell writer run as before and are logged (a list for the next phase). A rearranged bag (the same items as the server's record in
 // another order, the bag screen) is sent as a bag order from game_frame. The session layer sends what take() gives (main thread).

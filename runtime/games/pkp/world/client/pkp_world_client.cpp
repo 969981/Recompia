@@ -150,6 +150,13 @@ void Client::on_message(const wl::Event& e) {
             apply::on_record(r);
             return;
         }
+        case proto::Kind::Refusal: {
+            proto::Refusal f;
+            if (!proto::decode(body, n, &f, &why)) break;
+            NXLOG_I(kTag, "client: the server refused intent %u (%s): %s", f.seq, proto::intent_name(f.type), f.why.c_str());
+            notices::post(kNotice, std::string("Not done: ") + f.why, kNoticeSeconds);
+            return;
+        }
         case proto::Kind::Place: {
             proto::Place p;
             if (!proto::decode(body, n, &p, &why)) break;

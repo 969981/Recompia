@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the players' actions (modding-docs world-server/PLAN.md 6.2, D9; P4-NOTES.md). The session layer hands in each intent a
-// client sent (main thread); the game thread runs it through the game's own path for that player and reports what it changed:
-//   acting scope  the game keeps one bag and one money for its own player (pkp_world_bag.h), and every bag path (item bar, pickup, bag
-//                 drop, break rewards) works on it. Around one player's intent the server's own bag is put aside and that player's bag
-//                 (the per-UUID record) put in; afterwards the player's bag is read back and the server's own restored. The acting body
-//                 is the server's own (PM slot 0): no path used here reads the player's identity (Later: identity fields, P4-NOTES).
+// client sent (main thread); the game thread runs it through the game's own path for that player and reports what it changed. Every
+// intent runs inside the acting scope (pkp_world_acting.h): the player's own bag in the game's one bag and the player's own server body in
+// PM slot 0, so drops land at the player's body, pickups use its reach, and the 4th player (slot 0) acts through the server's own body.
 //   break         the block break leaf (layout::kBreakLeaf) with the arguments the client's player called it with.
-//   place         the item must be in the player's bag; the cell writer (layout::kCellWriter) with the client's arguments, then one of
-//                 the item taken from the player's bag.
+//   place         the item's record must say it places a block (kind 1) and the block must be the item's (or, for a natural block, a
+//                 variant the game's placement stores); the item must be in the player's bag. The cell writer (layout::kCellWriter)
+//                 with the client's arguments, then one of the item taken from the player's bag.
+//   add part      the item the part is picked up as (layout::kPartItem) must be in the player's bag; the part add (layout::kPartAdd)
+//                 with the client's record and descriptor (none: the game's default); one of the item taken when it placed the part.
+//   pick up part  the part anchored at the cell must be the part the client saw; the placed-part pick-up (layout::kPartPickUp, lane 0 =
+//                 the acting body) puts its item in the player's bag and removes it.
 //   pickup        the ground item in that net slot, when it still holds the item the client saw, through the game's pickup
-//                 (layout::kDropPickup) with the server's body.
-//   drop          the bag drop (layout::kBagDrop) on the server's body with the client's bar slot.
+//                 (layout::kDropPickup) with the acting body.
+//   drop          the bag drop (layout::kBagDrop) on the acting body with the client's bar slot.
 //   bag order     taken when it holds the same items as the player's record.
-// Cells: before an intent runs, the box around its cell is read (the baseline); for kWatchFrames frames afterwards the box is compared
-// with the baseline every frame and every changed cell goes to every client (a CellDelta). Ground items: the drop manager's lists are
-// read every kItemFrames frames; a new item is a spawn, a gone one a despawn (EntitySpawn / EntityDespawn of kind Item). A changed bag
-// goes to its owner (PlayerRecord) and into its record. Every intent, refusal and delta is logged.
+// A refused intent is logged and answered with a Refusal and the player's record (its bag as the server keeps it). Cells reach clients
+// through the dirty-cell module (pkp_world_dirty.h), whatever wrote them. Ground items: the drop manager's lists are read every
+// kItemFrames frames; a new item is a spawn, a gone one a despawn (EntitySpawn / EntityDespawn of kind Item). A changed bag goes to its
+// owner (PlayerRecord) and into its record. Every intent, refusal and change is logged.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -28,8 +31,6 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::server::actions {
 
-inline constexpr int kWatchFrames = 120;   // ~4 s at 30/s: the game's own deferred cell writes land inside it
-inline constexpr int kWatchXZ = 2, kWatchDown = 2, kWatchUp = 3;
 inline constexpr int kItemFrames = 6;
 
 struct BagChange {
@@ -37,8 +38,12 @@ struct BagChange {
     bag::Contents bag;
     std::string why;
 };
+struct Refused {
+    unsigned slot = 0;
+    proto::Refusal refusal;
+};
 struct Out {
-    proto::CellDelta cells;
+    std::vector<Refused> refusals;
     std::vector<proto::EntitySpawn> item_spawns;
     std::vector<proto::EntityDespawn> item_despawns;
     std::vector<BagChange> bags;
@@ -51,6 +56,9 @@ void stop();
 void seat(unsigned pm_slot, const std::string& who, bool has_bag, const bag::Contents& b);
 void unseat(unsigned pm_slot);
 void push(unsigned pm_slot, const proto::Intent& in);
+// Main thread: the operator's cell edit (console `setblock`): the game's cell writer on the game thread, outside any player's scope,
+// as the game's own scripts write cells (the dirty-cell module sends it like any other server change).
+void edit_cell(int x, int y, int z, uint16_t block);
 bool take(Out* out);
 // Main thread: every ground item alive now (spawns), for a client that just got its snapshot.
 std::vector<proto::EntitySpawn> current_items();

@@ -50,21 +50,25 @@ void apply_cells(::Ctx* c, const std::vector<proto::CellRow>& rows) {
     const uint64_t w = cells::world(g_base);
     for (const proto::CellRow& r : rows) {
         uint16_t before = 0, after = 0;
-        uint8_t b2 = 0;
-        if (!cells::read(w, r.x, r.y, r.z, &before, &b2)) {
+        uint8_t b2 = 0, b2_after = 0;
+        if (!cells::read(w, r.x(), r.y(), r.z(), &before, &b2)) {
             ++g_cells_missing;
-            NXLOG_W(kTag, "apply: cell (%d,%d,%d) is not loaded here: the server's 0x%04x not applied", r.x, r.y, r.z, r.cell);
+            NXLOG_W(kTag, "apply: cell (%d,%d,%d) is not loaded here: the server's record (flags %u, %zu bytes) not applied", r.x(), r.y(), r.z(),
+                    r.flags, r.bytes.size());
             continue;
         }
-        if (before == r.cell) {
-            ++g_cells_same;
-            NXLOG_I(kTag, "apply: cell (%d,%d,%d) already 0x%04x", r.x, r.y, r.z, r.cell);
-            continue;
-        }
-        cells::apply(c, g_base, r.x, r.y, r.z, r.cell, &after);
-        ++g_cells_done;
-        NXLOG_I(kTag, "apply: cell (%d,%d,%d) 0x%04x -> server 0x%04x (b2 %02x): now 0x%04x%s", r.x, r.y, r.z, before, r.cell, r.b2, after,
-                after == r.cell ? "" : " (DIFFERS from the server)");
+        // The record's +8 u16 block, +0xa u16 the anchored part (0: none), +0xc upper bits (pkp_world_cells.h).
+        const uint16_t sblock = r.bytes.size() >= 0xe ? static_cast<uint16_t>(r.bytes[8] | (r.bytes[9] << 8)) : 0;
+        const uint16_t spart = r.bytes.size() >= 0xe ? static_cast<uint16_t>(r.bytes[0xa] | (r.bytes[0xb] << 8)) : 0;
+        cells::apply(c, g_base, r.word, r.flags, r.bytes, &after);
+        cells::read(w, r.x(), r.y(), r.z(), &after, &b2_after);
+        const bool same = after == before && b2 == b2_after;
+        if (same) ++g_cells_same;
+        else ++g_cells_done;
+        if (same && g_cells_same > 64 && g_cells_same % 500) continue;   // a joiner's replay is mostly cells it already has
+        NXLOG_I(kTag, "apply: cell (%d,%d,%d) 0x%04x b2 %02x, server block 0x%x part 0x%x (flags %u): now 0x%04x b2 %02x%s", r.x(), r.y(), r.z(),
+                before, b2, sblock, spart, r.flags, after, b2_after,
+                (r.flags & cells::kFlagRecord) && (after & 0x7ff) != (sblock & 0x7ff) ? " (block DIFFERS from the server)" : "");
     }
 }
 

@@ -22,6 +22,7 @@
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_console.h"
+#include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_server.h"
 #include "world/server/pkp_world_snapshot.h"
@@ -129,6 +130,7 @@ void install_server(const FeatureInstall& in, uint16_t port) {
     world::server::entities::start(in.base);
     world::server::tick::start(in.base);
     world::server::actions::start(in.base);
+    world::server::dirty::install(in.hooks, in.base);
     world::title::install(in.hooks, in.base, "server");
 }
 
@@ -192,6 +194,7 @@ void game_frame(::Ctx* c) {
         world::server::entities::game_frame(c, up);
         world::server::tick::game_frame(up);
         world::server::actions::game_frame(c, up);
+        world::server::dirty::game_frame(c, up);   // after the intents: their cells go out in the same frame
         world::server::snapshot::game_frame(c, tick);
     }
     if (s.client && !s.left && s.client->ended_in_world()) leave_world(c, up);
@@ -213,6 +216,7 @@ void remove() {
         world::server::entities::stop();
         world::server::tick::stop();
         world::server::actions::stop();
+        world::server::dirty::stop();
     }
     if (s.client) {
         fsapi::set_save_image_provider(nullptr, {});

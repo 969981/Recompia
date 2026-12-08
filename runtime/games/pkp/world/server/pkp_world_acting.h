@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// World server: the acting scope, the server's game made to act as one player for the length of one intent (modding-docs world-server/
+// P4-NOTES.md P4b). The game keeps one bag and one money for its own player (pkp_world_bag.h) and acts through the player in PM slot 0
+// (the player manager's first slot pointer, PM + layout::kManagerPlayer): the bag drop, the ground pickup and the placed-part pick-up
+// (lane 0) all use that player, its position and reach. enter() puts the server's own bag aside and the player's bag in, and swaps the
+// slot pointers of PM slot 0 and the player's slot, so the player's own server body is the game's player; leave() reads the player's
+// bag back and restores both. The 4th player sits in slot 0 (the server's own body): no swap.
+// Nothing keeps the slot-0 pointer across the scope: an intent runs synchronously inside one game-frame callback on the game thread, so
+// whatever the game's code reads from PM + 0x30 inside the scope is the acting body, and the next frame's input, camera and HUD code read
+// the restored pointer. A job that the intent's code queues for later runs with the server's own body (Later, P4-NOTES).
+// Game thread only.
+#pragma once
+#include <cstdint>
+#include <string>
+
+#include "world/shared/pkp_world_bag.h"
+
+namespace nxrt::games::pkp::world::server::acting {
+
+struct Scope {
+    bool ok = false;
+    unsigned slot = 0;
+    uint64_t body = 0;        // the acting body (the game's player inside the scope)
+    uint64_t own_body = 0;    // the server's own body (PM slot 0 outside the scope)
+    bool swapped = false;
+    bag::Contents own_bag;    // put back by leave()
+};
+
+// False (with *why) when there is no player manager, no body in the player's slot or the bag cannot be swapped; nothing changed then.
+bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope* s, std::string* why);
+// The player's bag after the scope into *after; the server's own bag and slot pointers restored.
+void leave(uint64_t base, Scope& s, bag::Contents* after);
+
+}  // namespace nxrt::games::pkp::world::server::acting

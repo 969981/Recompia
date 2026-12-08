@@ -10,10 +10,13 @@
 #include <optional>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/server/pkp_world_acting.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_drops.h"
+#include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::actions {
@@ -26,25 +29,22 @@ struct Queued {
     unsigned slot = 0;
     proto::Intent in;
 };
+struct CellEdit {
+    int x, y, z;
+    uint16_t block;
+};
 struct Seat {
     std::string who;
     bool pending = false;     // set by seat(), taken by the game thread
     bool has_bag = false;
     bag::Contents bag;
 };
-struct Watch {
-    int x0, x1, y0, y1, z0, z1;
-    int frames_left;
-};
-struct Baseline {
-    uint16_t cell = 0;
-    uint8_t b2 = 0;
-};
 
 uint64_t g_base = 0;
 // shared (g_mu)
 std::mutex g_mu;
 std::deque<Queued> g_in;
+std::vector<CellEdit> g_edits_in;
 std::array<Seat, players::kSlots> g_seat_in{};
 std::array<bool, players::kSlots> g_unseat_in{};
 Out g_out;
@@ -53,13 +53,9 @@ std::map<uint16_t, proto::EntitySpawn> g_items_alive;
 // game thread
 std::array<std::optional<bag::Contents>, players::kSlots> g_bags;
 std::array<std::string, players::kSlots> g_who;
-std::vector<Watch> g_watches;
-std::map<uint32_t, Baseline> g_base_cells;
 std::map<uint16_t, drops::Ground> g_items;
-uint64_t g_frames = 0, g_intents = 0, g_refused = 0, g_cells_out = 0;
+uint64_t g_frames = 0, g_intents = 0, g_refused = 0;
 bool g_items_ready = false;
-
-uint32_t cell_key(int x, int y, int z) { return static_cast<uint32_t>(x) | (static_cast<uint32_t>(y) << 11) | (static_cast<uint32_t>(z) << 18); }
 
 std::string who(unsigned slot) { return g_who[slot].empty() ? "slot " + std::to_string(slot) : g_who[slot] + " (slot " + std::to_string(slot) + ")"; }
 
@@ -69,45 +65,13 @@ void emit_bag(unsigned slot, const bag::Contents& b, const std::string& why) {
     g_out_any = true;
 }
 
-// The box around a cell: its cells read now are the baseline the watch compares with (an earlier watch's baseline is kept).
-void watch(uint64_t w, int x, int y, int z) {
-    Watch b{x - kWatchXZ, x + kWatchXZ, y - kWatchDown, y + kWatchUp, z - kWatchXZ, z + kWatchXZ, kWatchFrames};
-    for (int yy = b.y0; yy <= b.y1; ++yy)
-        for (int zz = b.z0; zz <= b.z1; ++zz)
-            for (int xx = b.x0; xx <= b.x1; ++xx) {
-                uint16_t cell;
-                uint8_t b2;
-                if (!cells::read(w, xx, yy, zz, &cell, &b2)) continue;
-                g_base_cells.try_emplace(cell_key(xx, yy, zz), Baseline{cell, b2});
-            }
-    g_watches.push_back(b);
-}
-
-void scan_watches(uint64_t w) {
-    if (g_watches.empty()) return;
-    proto::CellDelta d;
-    for (Watch& b : g_watches) {
-        for (int yy = b.y0; yy <= b.y1; ++yy)
-            for (int zz = b.z0; zz <= b.z1; ++zz)
-                for (int xx = b.x0; xx <= b.x1; ++xx) {
-                    uint16_t cell;
-                    uint8_t b2;
-                    if (!cells::read(w, xx, yy, zz, &cell, &b2)) continue;
-                    auto it = g_base_cells.find(cell_key(xx, yy, zz));
-                    if (it == g_base_cells.end() || (it->second.cell == cell && it->second.b2 == b2)) continue;
-                    NXLOG_I(kTag, "actions: cell (%d,%d,%d) 0x%04x b2 %02x -> 0x%04x b2 %02x (block 0x%x -> 0x%x): delta to every client", xx, yy,
-                            zz, it->second.cell, it->second.b2, cell, b2, it->second.cell & 0x7ff, cell & 0x7ff);
-                    it->second = {cell, b2};
-                    d.rows.push_back({static_cast<int16_t>(xx), static_cast<int16_t>(yy), static_cast<int16_t>(zz), cell, b2});
-                }
-        --b.frames_left;
-    }
-    std::erase_if(g_watches, [](const Watch& b) { return b.frames_left <= 0; });
-    if (g_watches.empty()) g_base_cells.clear();
-    if (d.rows.empty()) return;
-    g_cells_out += d.rows.size();
+// The intent not run: logged, a Refusal to the player and its record again (the client's bag shows the server's).
+void refuse(unsigned slot, const proto::Intent& in, const std::string& why) {
+    ++g_refused;
+    NXLOG_I(kTag, "actions: intent %u %s from %s refused: %s", in.seq, proto::intent_name(in.type), who(slot).c_str(), why.c_str());
     std::lock_guard<std::mutex> lk(g_mu);
-    g_out.cells.rows.insert(g_out.cells.rows.end(), d.rows.begin(), d.rows.end());
+    g_out.refusals.push_back({slot, proto::Refusal{in.seq, in.type, why}});
+    if (g_bags[slot]) g_out.bags.push_back({slot, *g_bags[slot], "refused " + std::string(proto::intent_name(in.type))});
     g_out_any = true;
 }
 
@@ -156,28 +120,6 @@ void poll_items() {
     g_out_any = true;
 }
 
-// ---- the acting scope: the player's bag in the game's one bag for the length of one intent ----
-
-struct Scope {
-    bool ok = false;
-    bag::Contents own;   // the server's own bag, put back at the end
-};
-
-Scope enter(unsigned slot) {
-    Scope s;
-    if (!g_bags[slot] || !bag::read(g_base, &s.own)) return s;
-    s.ok = bag::write(g_base, *g_bags[slot]);
-    return s;
-}
-
-// The player's bag read back (it may have changed) and the server's own restored. True when the player's bag changed.
-bool leave(unsigned slot, Scope& s, bag::Contents* after) {
-    if (!s.ok) return false;
-    bag::read(g_base, after);
-    bag::write(g_base, s.own);
-    return !(after->money == g_bags[slot]->money && after->slots == g_bags[slot]->slots);
-}
-
 std::string bag_line(const bag::Contents& b) {
     return std::to_string(bag::used(b.slots)) + " stacks, money " + std::to_string(b.money);
 }
@@ -199,62 +141,137 @@ std::string bag_diff(const bag::Contents& a, const bag::Contents& b) {
     return s.empty() ? "no slot differs" : s;
 }
 
+// Every stack of a bag with what it places (the run scripts pick a block item and a part item from this line).
+void log_bag_kinds(::Ctx* c, unsigned slot, const bag::Contents& b) {
+    std::string s;
+    char t[96];
+    for (size_t i = 0; i < b.slots.size(); ++i) {
+        const proto::BagSlot& st = b.slots[i];
+        if (!(st.item & items::kIdMask) || !st.count) continue;
+        const uint64_t rec = items::record(c, g_base, st.item & items::kIdMask);
+        const uint8_t kind = rec && guest::ok(rec + L::kItemKindByte, 1) ? guest::rd<uint8_t>(rec + L::kItemKindByte) : 0;
+        const uint16_t id = rec && guest::ok(rec + L::kItemBlockId, 2) ? guest::rd<uint16_t>(rec + L::kItemBlockId) : 0;
+        if (kind == L::kItemKindPart)
+            std::snprintf(t, sizeof t, " [%zu] 0x%x x%u kind 2 part 0x%x (its item 0x%x)", i, st.item, st.count, id,
+                          placing::part_item(c, g_base, id));
+        else std::snprintf(t, sizeof t, " [%zu] 0x%x x%u kind %u id 0x%x", i, st.item, st.count, kind, id);
+        s += t;
+    }
+    NXLOG_I(kTag, "actions: %s bag stacks:%s", who(slot).c_str(), s.empty() ? " none" : s.c_str());
+}
+
+// The first slot holding the item id (any variant), -1 for none.
+int find_id(const std::vector<proto::BagSlot>& s, uint32_t id) {
+    for (size_t i = 0; i < s.size(); ++i)
+        if ((s[i].item & items::kIdMask) == (id & items::kIdMask) && s[i].count) return static_cast<int>(i);
+    return -1;
+}
+
+void take_one(bag::Contents& b, int at) {
+    if (--b.slots[at].count == 0) b.slots[at].item = 0;
+}
+
+uint64_t scheduler() {
+    const uint64_t game = guest::rd<uint64_t>(g_base + L::kGameState);
+    return guest::ok(game, L::kContentsScheduler + 8) ? guest::rd<uint64_t>(game + L::kContentsScheduler) : 0;
+}
+
+// An AddPart's item word: the part's item with the record's variant bytes (as the game's refund builds it).
+uint32_t part_word(uint32_t item, const uint8_t* rec) {
+    return (item & items::kIdMask) | (uint32_t{rec[0xe]} << 13) | (uint32_t{rec[0xf] & 0x1fu} << 21) | (uint32_t{rec[0x10] & 0x1fu} << 26);
+}
+
 void run(::Ctx* c, const Queued& q) {
     const unsigned slot = q.slot;
     const proto::Intent& in = q.in;
     ++g_intents;
-    if (!g_bags[slot]) {
-        ++g_refused;
-        NXLOG_I(kTag, "actions: intent %u %s from %s refused: the player has no bag here yet (not seated or its record not loaded)", in.seq,
-                proto::intent_name(in.type), who(slot).c_str());
-        return;
-    }
+    if (!g_bags[slot]) return refuse(slot, in, "the player has no bag here yet (not seated or its record not loaded)");
     const uint64_t w = cells::world(g_base);
-    const uint64_t body = players::in_slot(g_base, 0);
-    if (!w || !body) {
-        ++g_refused;
-        NXLOG_I(kTag, "actions: intent %u %s from %s refused: no stage (world 0x%llx, body 0x%llx)", in.seq, proto::intent_name(in.type),
-                who(slot).c_str(), static_cast<unsigned long long>(w), static_cast<unsigned long long>(body));
-        return;
-    }
+    if (!w) return refuse(slot, in, "no stage on the server");
     if (in.type == proto::IntentType::BagOrder) {
-        if (in.bag.size() != proto::kBagSlots || !bag::same_items(in.bag, g_bags[slot]->slots)) {
-            ++g_refused;
-            NXLOG_I(kTag, "actions: intent %u bag-order from %s refused: %zu slots, %s the player's record; its record goes back to it", in.seq,
-                    who(slot).c_str(), in.bag.size(), in.bag.size() == proto::kBagSlots ? "other items than" : "not a whole bag like");
-            emit_bag(slot, *g_bags[slot], "bag order refused");
-            return;
-        }
+        if (in.bag.size() != proto::kBagSlots || !bag::same_items(in.bag, g_bags[slot]->slots))
+            return refuse(slot, in, in.bag.size() == proto::kBagSlots ? "the bag order holds other items than the player's record" :
+                                                                         "the bag order is not a whole bag");
         g_bags[slot]->slots = in.bag;
         NXLOG_I(kTag, "actions: intent %u bag-order from %s taken (%s)", in.seq, who(slot).c_str(), bag_line(*g_bags[slot]).c_str());
         emit_bag(slot, *g_bags[slot], "bag rearranged");
         return;
     }
+    // Checks and lookups before the scope (they call the guest on the current stack, so before the scratch area is filled).
+    const std::vector<proto::BagSlot>& bag_now = g_bags[slot]->slots;
+    char t[240];
+    int at = -1;
+    uint16_t part = 0;
+    uint32_t pword = 0;
+    uint64_t prec = 0;
+    if (in.type == proto::IntentType::Place) {
+        const placing::ItemPlaces ip = placing::item_places(c, g_base, in.item);
+        if (ip.kind != L::kItemKindBlock) {
+            std::snprintf(t, sizeof t, "item 0x%x places no block (its kind is %u)", in.item, ip.kind);
+            return refuse(slot, in, t);
+        }
+        if ((in.block & 0x7ff) != (ip.block & 0x7ff)) {
+            if (!placing::natural(g_base, ip.block)) {
+                std::snprintf(t, sizeof t, "item 0x%x places block 0x%x, not 0x%x", in.item, ip.block, in.block & 0x7ff);
+                return refuse(slot, in, t);
+            }
+            NXLOG_I(kTag, "actions: intent %u place: item 0x%x's block 0x%x is natural; the placement stored variant 0x%x (taken)", in.seq, in.item,
+                    ip.block, in.block & 0x7ff);
+        }
+        at = bag::find(bag_now, in.item);
+        if (at < 0) {
+            std::snprintf(t, sizeof t, "item 0x%x is not in the player's bag", in.item);
+            return refuse(slot, in, t);
+        }
+    } else if (in.type == proto::IntentType::AddPart) {
+        part = static_cast<uint16_t>(in.part_rec[0] | (in.part_rec[1] << 8));
+        const uint32_t item = placing::part_item(c, g_base, part);
+        if (!item) {
+            std::snprintf(t, sizeof t, "part 0x%x has no item", part);
+            return refuse(slot, in, t);
+        }
+        pword = part_word(item, in.part_rec);
+        at = bag::find(bag_now, pword);
+        if (at < 0) at = find_id(bag_now, item);
+        if (at < 0) {
+            std::snprintf(t, sizeof t, "part 0x%x needs item 0x%x (word 0x%x), not in the player's bag", part, item, pword);
+            return refuse(slot, in, t);
+        }
+    } else if (in.type == proto::IntentType::PickUpPart) {
+        prec = placing::part_at(g_base, in.cell[0], in.cell[1], in.cell[2], true);
+        if (!prec || placing::part_id(prec) != in.block) {
+            std::snprintf(t, sizeof t, "no part 0x%x anchored at (%d,%d,%d) (there: 0x%x)", in.block, in.cell[0], in.cell[1], in.cell[2],
+                          placing::part_id(prec));
+            return refuse(slot, in, t);
+        }
+    } else if (in.type == proto::IntentType::Pickup) {
+        auto it = g_items.find(in.net);
+        if (!drops::entry_of(g_base, in.net) || it == g_items.end() || (it->second.item & 0x7fffffff) != (in.item & 0x7fffffff)) {
+            std::snprintf(t, sizeof t, "ground item %u is %s (the client saw item 0x%x)", in.net,
+                          drops::entry_of(g_base, in.net) ? "another item now" : "gone", in.item);
+            return refuse(slot, in, t);
+        }
+    }
+    acting::Scope s;
+    std::string why;
+    if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return refuse(slot, in, "the acting scope could not be made: " + why);
     const uint64_t sp = guest::scratch(c, 0x800);
     std::memset(reinterpret_cast<void*>(sp), 0, 0x200);
     int cx = 0, cy = 0, cz = 0;
     uint16_t before = 0, after_cell = 0;
     uint8_t b2 = 0;
-    Scope s = enter(slot);
-    if (!s.ok) {
-        ++g_refused;
-        NXLOG_W(kTag, "actions: intent %u %s from %s refused: the bag could not be swapped in", in.seq, proto::intent_name(in.type), who(slot).c_str());
-        return;
-    }
+    bool placed = false;
     std::string what;
-    bool refused = false;
     switch (in.type) {
         case proto::IntentType::Break: {
             cx = static_cast<int>(static_cast<int32_t>(in.regs[1]));
             cy = static_cast<int>(static_cast<int32_t>(in.regs[2]));
             cz = static_cast<int>(static_cast<int32_t>(in.regs[3]));
             cells::read(w, cx, cy, cz, &before, &b2);
-            watch(w, cx, cy, cz);
             for (int k = 0; k < 7; ++k) guest::wr<uint64_t>(sp + 8 * k, in.stack[k]);
             guest::call_n<8>(c, g_base + L::kBreakLeaf,
                              {in.regs[0], in.regs[1], in.regs[2], in.regs[3], in.regs[4], in.regs[5], in.regs[6], in.regs[7]}, sp);
             cells::read(w, cx, cy, cz, &after_cell, &b2);
-            char t[200];
             std::snprintf(t, sizeof t, "break leaf (w0 %llu, x4 0x%llx, w5..w7 %llu %llu %llu) at (%d,%d,%d): cell 0x%04x -> 0x%04x",
                           static_cast<unsigned long long>(in.regs[0] & 0xffffffff), static_cast<unsigned long long>(in.regs[4]),
                           static_cast<unsigned long long>(in.regs[5] & 0xff), static_cast<unsigned long long>(in.regs[6] & 0xff),
@@ -266,51 +283,73 @@ void run(::Ctx* c, const Queued& q) {
             cx = in.cell[0];
             cy = in.cell[1];
             cz = in.cell[2];
-            const int at = bag::find(g_bags[slot]->slots, in.item);
             cells::read(w, cx, cy, cz, &before, &b2);
-            if (at < 0) {
-                refused = true;
-                char t[160];
-                std::snprintf(t, sizeof t, "item 0x%x is not in the player's bag", in.item);
-                what = t;
-                break;
-            }
-            watch(w, cx, cy, cz);
             const uint64_t rec = sp + 0x100;
             std::memcpy(reinterpret_cast<void*>(rec), in.desc, sizeof in.desc);
             guest::call_n<8>(c, g_base + L::kCellWriter,
                              {w, static_cast<uint64_t>(cx), static_cast<uint64_t>(cy), static_cast<uint64_t>(cz), in.block, in.upper, rec, in.flag}, sp);
             cells::read(w, cx, cy, cz, &after_cell, &b2);
-            char t[200];
-            std::snprintf(t, sizeof t, "cell writer at (%d,%d,%d) block 0x%x upper %u flag %u (item 0x%x from bag slot %d): cell 0x%04x -> 0x%04x", cx,
-                          cy, cz, in.block, in.upper, in.flag, in.item, at, before, after_cell);
+            placed = (after_cell & 0x7ff) == (in.block & 0x7ff) && (before & 0x7ff) != (in.block & 0x7ff);
+            std::snprintf(t, sizeof t, "cell writer at (%d,%d,%d) block 0x%x upper %u flag %u (item 0x%x, bag slot %d): cell 0x%04x -> 0x%04x", cx, cy,
+                          cz, in.block, in.upper, in.flag, in.item, at, before, after_cell);
+            what = t;
+            break;
+        }
+        case proto::IntentType::AddPart: {
+            const uint64_t rec = sp + 0x100, desc = sp + 0x140, out = sp + 0x1a0, outpos = sp + 0x1b0;
+            std::memcpy(reinterpret_cast<void*>(rec), in.part_rec, sizeof in.part_rec);
+            if (in.has_desc) std::memcpy(reinterpret_cast<void*>(desc), in.part_desc, sizeof in.part_desc);
+            guest::wr<uint64_t>(sp, 0);   // [sp]: the u8 stack argument
+            const uint64_t r = guest::call_n<8>(c, g_base + L::kPartAdd, {w, rec, out, in.has_desc ? desc : 0, 0, 0, 0, outpos}, sp);
+            placed = (r & 1) != 0;
+            const uint16_t x = guest::rd<uint16_t>(rec + 2), y = guest::rd<uint16_t>(rec + 4), z = guest::rd<uint16_t>(rec + 6);
+            const uint8_t dir = guest::rd<uint8_t>(rec + 0xa);
+            cx = x;
+            cy = y;
+            cz = z;
+            uint64_t notice = 0;
+            if (placed) {
+                const uint64_t sc = scheduler();
+                if (sc) notice = guest::call_n<6>(c, g_base + L::kPlacedNotice, {sc, part, x, y, z, dir}, sp);
+            }
+            const uint64_t now = placing::part_at(g_base, x, y, z, true);
+            std::snprintf(t, sizeof t, "part add 0x%x at (%u,%u,%u) dir %u desc %s (item word 0x%x, bag slot %d): %s, part there now 0x%x; placed "
+                          "notice %llu",
+                          part, x, y, z, dir, in.has_desc ? "the client's" : "default", pword, at, placed ? "placed" : "NOT placed",
+                          placing::part_id(now), static_cast<unsigned long long>(notice & 0xff));
+            what = t;
+            break;
+        }
+        case proto::IntentType::PickUpPart: {
+            cx = in.cell[0];
+            cy = in.cell[1];
+            cz = in.cell[2];
+            const uint64_t r = guest::call(c, g_base + L::kPartPickUp, prec, 0, 0, 0, 0, sp);
+            const uint64_t now = placing::part_at(g_base, cx, cy, cz, true);
+            std::snprintf(t, sizeof t, "placed-part pick-up of 0x%x at (%d,%d,%d) (lane 0 = the acting body): returned %llu, part there now 0x%x",
+                          in.block, cx, cy, cz, static_cast<unsigned long long>(r & 0xff), placing::part_id(now));
             what = t;
             break;
         }
         case proto::IntentType::Pickup: {
             const uint64_t e = drops::entry_of(g_base, in.net);
-            auto it = g_items.find(in.net);
-            if (!e || it == g_items.end() || (it->second.item & 0x7fffffff) != (in.item & 0x7fffffff)) {
-                refused = true;
-                char t[160];
-                std::snprintf(t, sizeof t, "ground item %u is %s (the client saw item 0x%x)", in.net, e ? "another item now" : "gone", in.item);
-                what = t;
-                break;
-            }
-            guest::call(c, g_base + L::kDropPickup, drops::manager(g_base), e, body, 0, 0, sp);
-            char t[200];
-            std::snprintf(t, sizeof t, "pickup of ground item %u (item 0x%x x%u): %s", in.net, it->second.item, it->second.count,
+            const drops::Ground g = g_items[in.net];
+            guest::call(c, g_base + L::kDropPickup, drops::manager(g_base), e, s.body, 0, 0, sp);
+            std::snprintf(t, sizeof t, "pickup of ground item %u (item 0x%x x%u at %.0f %.0f %.0f) by the body 0x%llx: %s", in.net, g.item, g.count,
+                          g.pos[0], g.pos[1], g.pos[2], static_cast<unsigned long long>(s.body),
                           drops::entry_of(g_base, in.net) ? "still on the ground" : "taken off the ground");
             what = t;
             break;
         }
         case proto::IntentType::Drop: {
-            const uint8_t sel = guest::rd<uint8_t>(body + L::kBarSelected);
-            guest::wr<uint8_t>(body + L::kBarSelected, in.bar);
-            const uint64_t r = guest::call(c, g_base + L::kBagDrop, body, in.count, 0, 0, 0, sp);
-            guest::wr<uint8_t>(body + L::kBarSelected, sel);
-            char t[200];
-            std::snprintf(t, sizeof t, "bag drop of bar slot %u x%u (client item 0x%x): the game says %s", in.bar, in.count, in.item,
+            float at_pos[4] = {};
+            players::position(s.body, at_pos);
+            const uint8_t sel = guest::rd<uint8_t>(s.body + L::kBarSelected);
+            guest::wr<uint8_t>(s.body + L::kBarSelected, in.bar);
+            const uint64_t r = guest::call(c, g_base + L::kBagDrop, s.body, in.count, 0, 0, 0, sp);
+            guest::wr<uint8_t>(s.body + L::kBarSelected, sel);
+            std::snprintf(t, sizeof t, "bag drop of bar slot %u x%u (client item 0x%x) by the body 0x%llx at %.0f %.0f %.0f: the game says %s", in.bar,
+                          in.count, in.item, static_cast<unsigned long long>(s.body), at_pos[0], at_pos[1], at_pos[2],
                           (r & 1) ? "dropped" : "not dropped");
             what = t;
             break;
@@ -318,39 +357,70 @@ void run(::Ctx* c, const Queued& q) {
         case proto::IntentType::BagOrder: break;
     }
     bag::Contents after;
-    bool changed = leave(slot, s, &after);
-    if (!refused && in.type == proto::IntentType::Place && (after_cell & 0x7ff) == (in.block & 0x7ff) && (before & 0x7ff) != (in.block & 0x7ff)) {
-        const int at = bag::find(after.slots, in.item);
-        if (at >= 0) {
-            if (--after.slots[at].count == 0) after.slots[at].item = 0;
+    acting::leave(g_base, s, &after);
+    bool changed = !(after.money == g_bags[slot]->money && after.slots == g_bags[slot]->slots);
+    if (placed && (in.type == proto::IntentType::Place || in.type == proto::IntentType::AddPart)) {
+        // The game's place cores take nothing from the bag (the player's placement 0x593120 does, around them): one of the item here.
+        int k = in.type == proto::IntentType::Place ? bag::find(after.slots, in.item) : bag::find(after.slots, pword);
+        if (k < 0 && in.type == proto::IntentType::AddPart) k = find_id(after.slots, pword);
+        if (k >= 0 && !changed) {
+            take_one(after, k);
             changed = true;
-            what += ", one taken from bag slot " + std::to_string(at);
+            what += ", one taken from bag slot " + std::to_string(k);
         }
     }
-    if (refused) {
-        ++g_refused;
-        NXLOG_I(kTag, "actions: intent %u %s from %s refused: %s", in.seq, proto::intent_name(in.type), who(slot).c_str(), what.c_str());
-        return;
+    if ((in.type == proto::IntentType::Place || in.type == proto::IntentType::AddPart) && !placed) {
+        g_bags[slot] = after;
+        return refuse(slot, in, "the game did not place it: " + what);
     }
-    NXLOG_I(kTag, "actions: intent %u %s from %s ran: %s; bag %s", in.seq, proto::intent_name(in.type), who(slot).c_str(), what.c_str(),
+    NXLOG_I(kTag, "actions: intent %u %s from %s ran (acting body 0x%llx%s): %s; bag %s", in.seq, proto::intent_name(in.type), who(slot).c_str(),
+            static_cast<unsigned long long>(s.body), s.swapped ? ", swapped into PM slot 0" : ", the server's own", what.c_str(),
             changed ? ("changed: " + bag_diff(*g_bags[slot], after)).c_str() : "unchanged");
     if (!changed) return;
     g_bags[slot] = after;
     emit_bag(slot, after, std::string(proto::intent_name(in.type)) + " " + std::to_string(in.seq));
 }
 
+// The cell writer's record as the game's own cell apply fills it for a plain block (0x20eda0): +0 f32 -1, +0xe u16 9, +0x10 u32 0xff,
+// +0x14 u16 0xff.
+void run_edit(::Ctx* c, const CellEdit& e) {
+    const uint64_t w = cells::world(g_base);
+    uint16_t before = 0, after = 0;
+    uint8_t b2 = 0;
+    if (!cells::read(w, e.x, e.y, e.z, &before, &b2)) {
+        NXLOG_I(kTag, "actions: operator cell edit at (%d,%d,%d): the cell is not loaded on the server", e.x, e.y, e.z);
+        return;
+    }
+    const uint64_t sp = guest::scratch(c, 0x400);
+    const uint64_t rec = sp + 0x100;
+    std::memset(reinterpret_cast<void*>(rec), 0, 0x20);
+    guest::wr<float>(rec, -1.0f);
+    guest::wr<uint16_t>(rec + 0xe, 9);
+    guest::wr<uint32_t>(rec + 0x10, 0xff);
+    guest::wr<uint16_t>(rec + 0x14, 0xff);
+    guest::call_n<8>(c, g_base + L::kCellWriter,
+                     {w, static_cast<uint64_t>(e.x), static_cast<uint64_t>(e.y), static_cast<uint64_t>(e.z), e.block, 0, rec, 0}, sp);
+    cells::read(w, e.x, e.y, e.z, &after, &b2);
+    NXLOG_I(kTag, "actions: operator cell edit at (%d,%d,%d) block 0x%x through the cell writer: cell 0x%04x -> 0x%04x", e.x, e.y, e.z, e.block,
+            before, after);
+}
+
 }  // namespace
+
+void edit_cell(int x, int y, int z, uint16_t block) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_edits_in.push_back({x, y, z, block});
+}
 
 void start(uint64_t base) {
     g_base = base;
-    NXLOG_I(kTag, "actions: up (cell watch %d frames over a box of +-%d x/z, -%d..+%d y; ground items read every %d frames)", kWatchFrames,
-            kWatchXZ, kWatchDown, kWatchUp, kItemFrames);
+    NXLOG_I(kTag, "actions: up (intents run in the acting scope; ground items read every %d frames)", kItemFrames);
 }
 
 void stop() {
     std::lock_guard<std::mutex> lk(g_mu);
-    NXLOG_I(kTag, "actions: stop: %llu intents run, %llu refused, %llu cell rows sent", static_cast<unsigned long long>(g_intents),
-            static_cast<unsigned long long>(g_refused), static_cast<unsigned long long>(g_cells_out));
+    NXLOG_I(kTag, "actions: stop: %llu intents run, %llu refused", static_cast<unsigned long long>(g_intents),
+            static_cast<unsigned long long>(g_refused));
     g_in.clear();
     g_out = Out{};
     g_out_any = false;
@@ -397,6 +467,7 @@ std::vector<proto::EntitySpawn> current_items() {
 void game_frame(::Ctx* c, bool stage_up) {
     if (!g_base) return;
     std::deque<Queued> work;
+    std::vector<CellEdit> edits;
     std::array<Seat, players::kSlots> seats{};
     std::array<bool, players::kSlots> unseats{};
     {
@@ -405,7 +476,10 @@ void game_frame(::Ctx* c, bool stage_up) {
         unseats = g_unseat_in;
         for (Seat& s : g_seat_in) s.pending = false;
         g_unseat_in = {};
-        if (stage_up) work.swap(g_in);
+        if (stage_up) {
+            work.swap(g_in);
+            edits.swap(g_edits_in);
+        }
     }
     for (unsigned i = 0; i < players::kSlots; ++i) {
         if (unseats[i]) {
@@ -428,13 +502,15 @@ void game_frame(::Ctx* c, bool stage_up) {
             } else {   // the save root is not up yet: asked again next frame
                 std::lock_guard<std::mutex> lk(g_mu);
                 if (!g_seat_in[i].pending && !g_unseat_in[i]) g_seat_in[i] = seats[i];
+                continue;
             }
         }
+        log_bag_kinds(c, i, *g_bags[i]);
     }
     if (!stage_up) return;
     ++g_frames;
     for (const Queued& q : work) run(c, q);
-    scan_watches(cells::world(g_base));
+    for (const CellEdit& e : edits) run_edit(c, e);
     if (g_frames % kItemFrames == 0) poll_items();
 }
 

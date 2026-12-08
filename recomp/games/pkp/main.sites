@@ -1138,3 +1138,13 @@ entryhook 0x7100593e9c
 entryhook 0x7100137e20
 entryhook 0x71002ebe0c
 entryhook 0x7100980ca0
+#   World server P4b (world/server/pkp_world_dirty.cpp, world/client/pkp_world_cuts.cpp): the dirty-cell mark 0x710020d240 (world,
+#   &u32 cell word, w2 kind < 6, w3, w4, x5; every cell writer reaches it through 0x3f4344; the server turns each mark into a delta),
+#   the part add 0x7100211de0 (cut when called from the placement 0x594da0 at LR 0x5966d0), the part remove 0x7100137620 (cut when
+#   called from 0x594da0 at LR 0x596684), the placed-part pick-up 0x71001a921c (x0 pool record, w1 lane), the player placement
+#   0x7100593120 (logged on the client, to see the button path).
+entryhook 0x710020d240
+entryhook 0x7100211de0
+entryhook 0x7100137620
+entryhook 0x71001a921c
+entryhook 0x7100593120
