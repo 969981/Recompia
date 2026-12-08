@@ -8,12 +8,14 @@ const PICKED_POSITION = '50% 35%';   // a picked hero has no tuned position: the
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 
 /** The art look `look` shows: { url, artist, position }, or null for a look with none. */
-export const chosenArt = (look) => read()[look] ?? LOOKS[look]?.art ?? null;
+export const chosenArt = (look) => read()[look] ?? LOOKS[look]?.arts[0] ?? null;
 
 /** Picks a hero ({ url, artist }) for look `look`; null goes back to the look's own. */
 export function setChosenArt(look, hero) {
   const all = read();
-  if (hero && hero.url !== LOOKS[look]?.art?.url) all[look] = { url: hero.url, artist: hero.artist, position: PICKED_POSITION };
-  else delete all[look];
+  const arts = LOOKS[look]?.arts ?? [];
+  const linked = arts.find((a) => a.url === hero?.url);
+  if (!hero || linked === arts[0]) delete all[look];
+  else all[look] = linked ? { url: linked.url, artist: linked.artist, position: linked.position } : { url: hero.url, artist: hero.artist, position: PICKED_POSITION };
   try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* the pick lasts until the launcher closes */ }
 }

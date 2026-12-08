@@ -891,14 +891,15 @@ export const SECTIONS = [
         ],
       },
       {
-        // the background of a game with a look of its own: a SteamGridDB hero (look-art.js, pages/settings/look-art.js). Listing them
-        // needs the player's own SteamGridDB API key (griddb_api.rs); without one the game's own picture shows
+        // the background of a game with a look of its own: a SteamGridDB hero (look-art.js, pages/settings/look-art.js). Everyone gets
+        // the ones games.js links; the player's own SteamGridDB API key (griddb_api.rs) lists the rest of the game's
         title: t('Background'), games: gameIds((g) => !!g.look),
         rows: [
           {
             id: 'griddb_note', type: 'note',
-            note: () => ({ text: t('Backgrounds come from SteamGridDB, made by its community. To choose another, add your own free SteamGridDB API key (SteamGridDB > Preferences > API).') }),
+            note: () => ({ text: t('Backgrounds come from SteamGridDB, made by its community, and are downloaded to this PC when you pick one. For more choices, add your own free SteamGridDB API key (SteamGridDB > Preferences > API).') }),
           },
+          { id: 'look_art', label: t('Background'), type: 'lookart' },
           {
             id: 'griddb_key', label: t('SteamGridDB API key'), type: 'info', value: (env) => (env.lookArt.hasKey ? t('Added') : t('Not added')),
             actions: (env) => [
@@ -907,7 +908,6 @@ export const SECTIONS = [
               open('https://www.steamgriddb.com/profile/preferences/api', t('Get a key')),
             ],
           },
-          { id: 'look_art', label: t('Background'), type: 'lookart', when: (v, env) => env.lookArt.hasKey },
         ],
       },
     ],
