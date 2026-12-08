@@ -40,13 +40,26 @@ pub fn fetch(url: &str) -> Result<String, String> {
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let resp = crate::download::agent(false).get(url).call().map_err(|e| format!("SteamGridDB did not send the picture: {e}"))?;
+    // with redirects off, a 3xx comes back as an answer: only the picture itself is kept
+    if resp.status() != 200 {
+        return Err(format!("SteamGridDB answered {} instead of the picture.", resp.status()));
+    }
     let mut bytes = Vec::new();
     resp.into_reader().take(MAX_PICTURE + 1).read_to_end(&mut bytes).map_err(|e| format!("The picture did not arrive whole: {e}"))?;
     if bytes.len() as u64 > MAX_PICTURE {
         return Err("The picture is larger than a hero picture can be.".into());
     }
+    // a kept file is never fetched again, so a page or an empty answer must never be kept under a picture's name
+    if !is_picture(&bytes) {
+        return Err("SteamGridDB sent something that is not a picture.".into());
+    }
     write(&path, &bytes)?;
     Ok(name.to_owned())
+}
+
+/// Whether `bytes` start as a PNG, JPEG or WebP file.
+fn is_picture(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -85,5 +98,15 @@ mod tests {
             assert_eq!(hero_file(bad), None, "{bad}");
         }
         assert_eq!(file_name("../x.png"), None);
+    }
+
+    #[test]
+    fn keeps_only_pictures() {
+        assert!(is_picture(b"\x89PNG\r\n\x1a\n...."));
+        assert!(is_picture(&[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(is_picture(b"RIFF\x10\0\0\0WEBPVP8 "));
+        for bad in [&b""[..], b"<!DOCTYPE html>", b"RIFF\x10\0\0\0WAVE", b"\x89PN"] {
+            assert!(!is_picture(bad));
+        }
     }
 }
