@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server protocol: hello, welcome, the exact-build check and the refusal codes (pkp_world_proto.h).
-// Hello  = u16 protocol, then (this protocol only) str runtime build, str main build, str sites, str uuid, str name, str password.
+// Hello  = u16 protocol, then (this protocol only) str runtime build, str main build, str sites, str uuid, str name, str password,
+//          str look (raw bytes; empty or the 12 look bytes).
 // Welcome = u8 slot, u8 max players, u8 players, u32 session, u16 tick Hz.
+// local_hello() (this process's builds) is in pkp_world_proto_local.cpp, so a tool that speaks the protocol (the bot client,
+// world/bot/) links this file without the game's module table.
 #include "world/proto/pkp_world_proto.h"
-
-#include "nxrt/build_id.h"
-#include "nxrt/module.h"
-
-#ifndef PKP_SITES_HASH
-#define PKP_SITES_HASH "unknown"
-#endif
 
 namespace nxrt::games::pkp::world::proto {
 
@@ -41,6 +37,7 @@ const char* code_name(uint16_t code) {
 std::vector<uint8_t> encode(const Hello& h) {
     Writer w;
     w.u16(h.protocol).str(h.runtime_build).str(h.main_build).str(h.sites).str(h.uuid).str(h.name).str(h.password);
+    w.str(std::string(h.look.begin(), h.look.end()));
     return std::move(w.b);
 }
 
@@ -58,6 +55,8 @@ bool decode(const std::vector<uint8_t>& b, Hello* h, std::string* why) {
     h->uuid = r.str();
     h->name = r.str();
     h->password = r.str();
+    const std::string look = r.str();
+    h->look.assign(look.begin(), look.end());
     if (!r.done()) {
         *why = r.ok ? "hello has " + std::to_string(b.size() - r.o) + " trailing bytes" : "hello cut short (" + std::to_string(b.size()) + " bytes)";
         return false;
@@ -83,15 +82,6 @@ bool decode(const std::vector<uint8_t>& b, Welcome* w, std::string* why) {
         return false;
     }
     return true;
-}
-
-Hello local_hello(uint64_t main_base) {
-    Hello h;
-    h.runtime_build = nxrt::runtime_build_id();
-    const nxrt::Module* m = nxrt::module_at(main_base);
-    h.main_build = m ? m->build_id() : std::string();
-    h.sites = PKP_SITES_HASH;
-    return h;
 }
 
 uint16_t check_build(const Hello& theirs, const Hello& ours, std::string* text) {

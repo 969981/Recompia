@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// World server bot client (modding-docs world-server/P3-NOTES.md): a small headless program, no game and no GPU, that speaks the world
+// protocol (world/proto) as a player would. It joins with its own UUID, name and look, takes the snapshot and the streams (counted and
+// thrown away; other players' positions are kept for the log), and sends its own position kHz times a second along a scripted path
+// near its start (a circle or a back-and-forth line at walking speed). It answers the server's Place like a client: its path continues
+// from the place its record holds. Commands (one per line, from a file it follows, like the server rig's console): join, leave (a clean
+// quit), drop (the connection ends without the player's goodbye: the server holds the slot), rejoin (leave + join), still, walk, quit.
+// For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
+//
+//   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
+//                 [--path circle|line] [--radius 200] [--speed 300] [--cmds <file>] [--log <file>] [--no-join]
+//
+// The builds (runtime, main, sites) must be the server's exactly (PLAN 3.1); --builds reads them from the server's log line
+// "server: build runtime R, main M, sites S", or --runtime / --main / --sites give them.
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "nxrt/log.h"
+#include "nxrt/world_link.h"
+#include "world/proto/pkp_world_proto.h"
+
+namespace wl = nxrt::world_link;
+namespace proto = nxrt::games::pkp::world::proto;
+
+namespace {
+
+constexpr const char* kTag = "bot";
+constexpr double kHz = 20.0;
+// Looks seen in the rig's save (m_CharacterCreate records): one is picked by the name when --look is not given.
+constexpr const char* kLooks[] = {"01081c141e1e003e15000000", "010800140606052d15000000", "00051203040a0b1e0d000000", "01091a01021e012d16000000"};
+
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+uint64_t fnv(const std::string& s) {
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
+    return h;
+}
+
+std::vector<uint8_t> unhex(const std::string& s) {
+    std::vector<uint8_t> b;
+    for (size_t i = 0; i + 1 < s.size(); i += 2) b.push_back(static_cast<uint8_t>(std::strtoul(s.substr(i, 2).c_str(), nullptr, 16)));
+    return b;
+}
+
+struct Args {
+    std::string server = "127.0.0.1:47620", name = "Bot", uuid, look, builds, runtime, main, sites, path = "circle", cmds, log = "bot.log";
+    float center[3] = {-1850.f, 3800.f, 8250.f};
+    float radius = 200.f, speed = 300.f;
+    bool join = true;
+};
+
+bool read_builds(const std::string& log, Args* a) {
+    std::ifstream f(log);
+    std::string line;
+    const std::string key = "server: build runtime ";
+    while (std::getline(f, line)) {
+        const size_t at = line.find(key);
+        if (at == std::string::npos) continue;
+        char r[160] = {}, m[160] = {}, s[64] = {};
+        if (std::sscanf(line.c_str() + at + key.size(), "%159[^,], main %159[^,], sites %63s", r, m, s) == 3) {
+            a->runtime = r;
+            a->main = m;
+            a->sites = s;
+        }
+    }
+    return !a->runtime.empty();
+}
+
+class Bot {
+public:
+    explicit Bot(const Args& a) : a_(a) {}
+
+    void join() {
+        if (link_) return;
+        proto::Hello h;
+        h.runtime_build = a_.runtime;
+        h.main_build = a_.main;
+        h.sites = a_.sites;
+        h.uuid = a_.uuid;
+        h.name = a_.name;
+        h.look = unhex(a_.look);
+        wl::Options o;
+        o.log_tag = "wlink";
+        o.port = 47620;
+        o.max_queued_bytes = size_t{1} << 20;   // a bot sends only positions
+        std::string err;
+        link_ = wl::Endpoint::connect(a_.server, proto::encode(h), o, &err);
+        if (!link_) {
+            NXLOG_E(kTag, "%s: cannot connect to %s: %s", a_.name.c_str(), a_.server.c_str(), err.c_str());
+            return;
+        }
+        const auto c = link_->conns();
+        conn_ = c.empty() ? 0 : c.front();
+        joined_ = placed_ = false;
+        have_place_ = false;
+        seq_ = 0;
+        join_s_ = now_s();
+        ++joins_;
+        NXLOG_I(kTag, "%s (UUID %s, look %s): join %u to %s", a_.name.c_str(), a_.uuid.c_str(), a_.look.c_str(), joins_, a_.server.c_str());
+    }
+
+    // clean: the player's goodbye (the server frees the slot); else the transport's own (the server holds the slot for a rejoin)
+    void leave(bool clean) {
+        if (!link_) return;
+        NXLOG_I(kTag, "%s: %s at %.1f %.1f %.1f", a_.name.c_str(), clean ? "leaves (clean quit)" : "drops (no goodbye of the player)", pos_[0], pos_[1],
+                pos_[2]);
+        if (clean) link_->stop(proto::kByeClientQuit, "the bot left");
+        else link_->stop(wl::kByeShutdown, "the bot dropped");
+        link_.reset();
+        conn_ = 0;
+        joined_ = false;
+    }
+
+    void walking(bool on) {
+        walk_ = on;
+        NXLOG_I(kTag, "%s: %s", a_.name.c_str(), on ? "walks" : "stands still");
+    }
+
+    void frame(double t) {
+        if (!link_) return;
+        for (const wl::Event& e : link_->poll()) {
+            if (e.kind == wl::Event::Connected) {
+                proto::Welcome w;
+                std::string why;
+                if (!proto::decode(e.data, &w, &why)) {
+                    NXLOG_E(kTag, "%s: welcome does not parse: %s", a_.name.c_str(), why.c_str());
+                    continue;
+                }
+                joined_ = true;
+                slot_ = w.slot;
+                NXLOG_I(kTag, "%s: joined session %08x as slot %u (%u/%u players) after %.2f s", a_.name.c_str(), w.session, w.slot, w.players,
+                        w.max_players, t - join_s_);
+            } else if (e.kind == wl::Event::Disconnected) {
+                NXLOG_I(kTag, "%s: connection over: %s (code 0x%x %s): %s", a_.name.c_str(), wl::reason_name(e.reason), static_cast<unsigned>(e.code),
+                        proto::code_name(e.code), e.text.c_str());
+                ended_ = true;
+            } else if (e.kind == wl::Event::Message) {
+                on_message(e, t);
+            }
+        }
+        if (ended_) {
+            ended_ = false;
+            link_.reset();
+            joined_ = false;
+            return;
+        }
+        if (joined_ && have_place_ && t - last_tx_ >= 1.0 / kHz) {
+            last_tx_ = t;
+            step(t);
+            send(t);
+        }
+        if (t - log_s_ >= 5.0) {
+            log_s_ = t;
+            report(t);
+        }
+    }
+
+private:
+    void on_message(const wl::Event& e, double t) {
+        const proto::KindInfo* k = nullptr;
+        const uint8_t* body = nullptr;
+        size_t n = 0;
+        std::string why;
+        if (!proto::parse(e.data, e.channel, &k, &body, &n, &why)) {
+            NXLOG_W(kTag, "%s: message refused: %s", a_.name.c_str(), why.c_str());
+            return;
+        }
+        ++rx_[k->name];
+        rx_bytes_ += n;
+        switch (k->kind) {
+            case proto::Kind::Snapshot:
+                NXLOG_I(kTag, "%s: snapshot of %zu bytes %.2f s after the join (thrown away)", a_.name.c_str(), n, t - join_s_);
+                break;
+            case proto::Kind::Place: {
+                proto::Place p;
+                if (!proto::decode(body, n, &p, &why)) break;
+                place(p);
+                break;
+            }
+            case proto::Kind::EntitySpawn: {
+                proto::EntitySpawn s;
+                if (proto::decode(body, n, &s, &why) && s.kind == proto::EntityKind::Player)
+                    NXLOG_I(kTag, "%s: player member %u spawned (server actor 0x%04x, look %zu bytes)%s", a_.name.c_str(), s.key, s.actor_id, s.look.size(),
+                            s.key == slot_ ? " = this bot's own body" : "");
+                break;
+            }
+            case proto::Kind::EntityDespawn: {
+                proto::EntityDespawn d;
+                if (proto::decode(body, n, &d, &why) && d.kind == proto::EntityKind::Player) {
+                    NXLOG_I(kTag, "%s: player member %u despawned", a_.name.c_str(), d.key);
+                    others_.erase(d.key);
+                }
+                break;
+            }
+            case proto::Kind::EntityState: {
+                proto::EntityState s;
+                if (!proto::decode(body, n, &s, &why)) break;
+                for (const proto::EntityRow& r : s.rows)
+                    if (r.kind == proto::EntityKind::Player) others_[r.key] = {r.pos[0], r.pos[1], r.pos[2]};
+                break;
+            }
+            default: break;
+        }
+    }
+
+    // The path continues from the record's place (a rejoin) or starts at --center.
+    void place(const proto::Place& p) {
+        float at[3] = {a_.center[0], a_.center[1], a_.center[2]};
+        if (p.has) std::memcpy(at, p.pos, sizeof at);
+        // the path's phase 0 is `at`: circle centre one radius to -x of it; line from it along +x
+        origin_[0] = a_.path == "circle" ? at[0] - a_.radius : at[0];
+        origin_[1] = at[1];
+        origin_[2] = at[2];
+        dist_ = 0;
+        std::memcpy(pos_, at, sizeof pos_);
+        have_place_ = true;
+        placed_ = true;
+        NXLOG_I(kTag, "%s: Place %s: starts at %.1f %.1f %.1f (%s path, radius %.0f, %.0f units/s)", a_.name.c_str(),
+                p.has ? "from its record" : "none (first join)", at[0], at[1], at[2], a_.path.c_str(), a_.radius, a_.speed);
+    }
+
+    void step(double t) {
+        const double dt = last_step_ > 0 ? std::min(t - last_step_, 0.2) : 0;
+        last_step_ = t;
+        if (!walk_) return;
+        dist_ += static_cast<float>(a_.speed * dt);
+        float nx, nz;
+        if (a_.path == "circle") {
+            const float ang = dist_ / a_.radius;
+            nx = origin_[0] + a_.radius * std::cos(ang);
+            nz = origin_[2] + a_.radius * std::sin(ang);
+        } else {   // back and forth over 2 * radius
+            const float span = 2 * a_.radius, d = std::fmod(dist_, 2 * span);
+            nx = origin_[0] + (d < span ? d : 2 * span - d);
+            nz = origin_[2];
+        }
+        const float dx = nx - pos_[0], dz = nz - pos_[2];
+        if (dx * dx + dz * dz > 1e-4f) heading_ = std::atan2(dx, dz);   // the game's heading: 0 = +z, pi = -z (G0.6)
+        pos_[0] = nx;
+        pos_[2] = nz;
+    }
+
+    void send(double t) {
+        proto::Position p;
+        p.seq = ++seq_;
+        std::memcpy(p.pos, pos_, sizeof p.pos);
+        p.heading = heading_;
+        p.flags = placed_ ? proto::kPosPlaced : 0;
+        const std::vector<uint8_t> b = proto::encode(p);
+        if (link_->send(conn_, wl::Channel::Unreliable, proto::frame(proto::Kind::Position, b.data(), b.size()))) ++tx_;
+        if (p.seq == 1) NXLOG_I(kTag, "%s: first position %.1f %.1f %.1f, %.1f s after the join", a_.name.c_str(), pos_[0], pos_[1], pos_[2], t - join_s_);
+    }
+
+    void report(double t) {
+        if (!link_) return;
+        std::string kinds, others;
+        for (const auto& [k, v] : rx_) kinds += std::string(kinds.empty() ? "" : ", ") + k + " " + std::to_string(v);
+        char b[96];
+        for (const auto& [k, p] : others_) {
+            std::snprintf(b, sizeof b, "%s%u at %.0f %.0f %.0f", others.empty() ? "" : "; ", k, p[0], p[1], p[2]);
+            others += b;
+        }
+        wl::Stats st;
+        const bool have = link_->stats(conn_, &st);
+        NXLOG_I(kTag, "%s: slot %d, %s, at %.1f %.1f %.1f heading %.2f; %llu positions sent; in: %s (%llu bytes); players seen: %s; rtt %.1f ms, "
+                      "%.0f s in",
+                a_.name.c_str(), joined_ ? slot_ : -1, joined_ ? (have_place_ ? "walking its path" : "waiting for its place") : "joining",
+                pos_[0], pos_[1], pos_[2], heading_, static_cast<unsigned long long>(tx_), kinds.c_str(),
+                static_cast<unsigned long long>(rx_bytes_), others.empty() ? "none" : others.c_str(), have ? st.rtt_ms : -1.0, t - join_s_);
+    }
+
+    Args a_;
+    std::unique_ptr<wl::Endpoint> link_;
+    wl::ConnId conn_ = 0;
+    bool joined_ = false, placed_ = false, have_place_ = false, ended_ = false, walk_ = true;
+    int slot_ = -1;
+    unsigned joins_ = 0;
+    uint32_t seq_ = 0;
+    double join_s_ = 0, last_tx_ = 0, last_step_ = 0, log_s_ = 0;
+    float origin_[3] = {}, pos_[3] = {}, heading_ = 0, dist_ = 0;
+    uint64_t tx_ = 0, rx_bytes_ = 0;
+    std::map<std::string, uint64_t> rx_;
+    std::map<unsigned, std::array<float, 3>> others_;
+};
+
+// The commands file, followed like `tail -f`: each new full line is one command.
+struct Commands {
+    std::string path;
+    std::streamoff at = 0;
+    std::string partial;
+    std::vector<std::string> take() {
+        std::vector<std::string> out;
+        if (path.empty()) return out;
+        std::ifstream f(path, std::ios::binary);
+        if (!f) return out;
+        f.seekg(at);
+        std::string chunk((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        at += static_cast<std::streamoff>(chunk.size());
+        partial += chunk;
+        size_t nl;
+        while ((nl = partial.find('\n')) != std::string::npos) {
+            std::string l = partial.substr(0, nl);
+            partial.erase(0, nl + 1);
+            while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+            if (!l.empty()) out.push_back(l);
+        }
+        return out;
+    }
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Args a;
+    for (int i = 1; i < argc; ++i) {
+        const std::string k = argv[i];
+        auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
+        if (k == "--server") a.server = next();
+        else if (k == "--name") a.name = next();
+        else if (k == "--uuid") a.uuid = next();
+        else if (k == "--look") a.look = next();
+        else if (k == "--builds") a.builds = next();
+        else if (k == "--runtime") a.runtime = next();
+        else if (k == "--main") a.main = next();
+        else if (k == "--sites") a.sites = next();
+        else if (k == "--path") a.path = next();
+        else if (k == "--radius") a.radius = std::strtof(next().c_str(), nullptr);
+        else if (k == "--speed") a.speed = std::strtof(next().c_str(), nullptr);
+        else if (k == "--cmds") a.cmds = next();
+        else if (k == "--log") a.log = next();
+        else if (k == "--no-join") a.join = false;
+        else if (k == "--center") {
+            const std::string v = next();
+            std::sscanf(v.c_str(), "%f,%f,%f", &a.center[0], &a.center[1], &a.center[2]);
+        } else {
+            std::fprintf(stderr, "unknown argument %s (see the head of pkp_world_bot.cpp)\n", k.c_str());
+            return 2;
+        }
+    }
+    nxrt::LogOptions lo;
+    lo.path = a.log.c_str();
+    lo.stderr_all = true;
+    lo.keep_launches = 1;
+    nxrt::log_init(lo);
+    if (a.uuid.empty()) {   // the same name gives the same UUID, so a restarted bot is the same player
+        char u[33];
+        std::snprintf(u, sizeof u, "%016llx%016llx", static_cast<unsigned long long>(fnv("bot-a:" + a.name)),
+                      static_cast<unsigned long long>(fnv("bot-b:" + a.name)));
+        a.uuid = u;
+    }
+    if (a.look.empty()) a.look = kLooks[fnv(a.name) % (sizeof kLooks / sizeof kLooks[0])];
+    if (!a.builds.empty()) {
+        // the server writes its build line once its main is loaded: wait for it
+        for (int i = 0; i < 600 && !read_builds(a.builds, &a); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (a.runtime.empty()) {
+            NXLOG_E(kTag, "no build line in %s", a.builds.c_str());
+            return 2;
+        }
+    }
+    NXLOG_I(kTag, "%s: builds runtime %s, main %s, sites %s", a.name.c_str(), a.runtime.c_str(), a.main.c_str(), a.sites.c_str());
+    Bot bot(a);
+    if (a.join) bot.join();
+    Commands cmds{a.cmds};
+    for (;;) {
+        const double t = now_s();
+        for (const std::string& c : cmds.take()) {
+            NXLOG_I(kTag, "%s: command '%s'", a.name.c_str(), c.c_str());
+            if (c == "join") bot.join();
+            else if (c == "leave") bot.leave(true);
+            else if (c == "drop") bot.leave(false);
+            else if (c == "rejoin") {
+                bot.leave(true);
+                bot.join();
+            } else if (c == "still") bot.walking(false);
+            else if (c == "walk") bot.walking(true);
+            else if (c == "quit") {
+                bot.leave(true);
+                nxrt::log_shutdown();
+                return 0;
+            } else NXLOG_W(kTag, "%s: unknown command '%s'", a.name.c_str(), c.c_str());
+        }
+        bot.frame(t);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}

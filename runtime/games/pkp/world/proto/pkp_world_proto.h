@@ -21,7 +21,9 @@
 
 namespace nxrt::games::pkp::world::proto {
 
-inline constexpr uint16_t kProtocolVersion = 4;   // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d)
+// 3: entities, other players, own position, world time (P2c); 4: resident records (P2d); 5: the player's look in the hello, Place, position
+// flags (P3)
+inline constexpr uint16_t kProtocolVersion = 5;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -41,8 +43,9 @@ enum class Kind : uint8_t {
     PlayerRecord = 11,  // server -> client, reliable: the player's own record (bags, money, friendships)
     Position = 12,      // client -> server, unreliable: own avatar position at 20/s (D1)
     WorldTime = 13,     // server -> client, reliable: daytime, day count, weather, sent when it changes (at most 1/s)
+    Place = 14,         // server -> client, reliable: where the player stood when it last played here (its record), once after the snapshot
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 13;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 14;
 
 struct KindInfo {
     Kind kind;
@@ -90,6 +93,7 @@ struct Hello {
     std::string uuid;            // the player's UUID, 32 lowercase hex digits (the save's m_UserID)
     std::string name;            // shown in logs and the console
     std::string password;        // empty: none. Sent as given (v1 trusts the network, PLAN 3.5)
+    std::vector<uint8_t> look;   // the player's look (layout::kLookBytes = 12 bytes, m_CharacterCreate[0] of its own save), or empty
 };
 struct Welcome {
     uint8_t slot = 0;          // the PM slot = member index the server bound this player to (1..3 first; 0, the server's own body, for a 4th)
@@ -169,8 +173,17 @@ struct WorldTime {       // reliable: f32 daytime (s since midnight), u32 days, 
     uint32_t days = 0;
     uint8_t weather = 0;
 };
-struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading
+// Position flags: kPosPlaced = the client has put its player where the Place said (or there was nothing to restore): before it, its
+// positions are the boot's spawn point and the server keeps the record as it was; kPosAirborne = the player is in the air (G0.7).
+inline constexpr uint8_t kPosPlaced = 1, kPosAirborne = 2;
+struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags
     uint32_t seq = 0;
+    float pos[3] = {};
+    float heading = 0;
+    uint8_t flags = 0;
+};
+struct Place {           // server -> client, reliable: u8 has (0: no record, stay where the boot put you), 3 x f32 pos, f32 heading
+    bool has = false;
     float pos[3] = {};
     float heading = 0;
 };
@@ -184,6 +197,8 @@ std::vector<uint8_t> encode(const WorldTime& t);
 bool decode(const uint8_t* body, size_t n, WorldTime* t, std::string* why);
 std::vector<uint8_t> encode(const Position& p);
 bool decode(const uint8_t* body, size_t n, Position* p, std::string* why);
+std::vector<uint8_t> encode(const Place& p);
+bool decode(const uint8_t* body, size_t n, Place* p, std::string* why);
 const char* kind_name(EntityKind k);
 
 // ---- byte codec used by the encoders (little-endian) ----

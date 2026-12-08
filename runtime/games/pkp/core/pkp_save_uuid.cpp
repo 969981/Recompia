@@ -236,6 +236,49 @@ bool save_identity(std::string* uuid_hex, std::string* name, std::string* why) {
     return true;
 }
 
+bool save_look(std::vector<uint8_t>* look, std::string* why) {
+    // m_CharacterCreate[0] in the unpacked CMNDAT of this game version (coop-save/SAVE-FILES-RE.md anchors; re-read 2026-12-07 on the
+    // world rig's save: record 0 = the owner's look). The offset moves between save versions, so the bytes are checked for sense.
+    constexpr size_t kLookAt = 0x21ff84, kLookBytes = 12;
+    const stdfs::path p = save_files::account_dir() / "G00" / "CMNDAT.BIN";
+    Bytes file;
+    if (!read_all(p, &file)) {
+        *why = "no " + u8(p);
+        return false;
+    }
+    if (file.size() < kCmnHeader || rd32(file, 0) != kCmnMagic) {
+        *why = u8(p) + " is not a game common save";
+        return false;
+    }
+    const uint32_t end = rd32(file, kCmnEndAt);
+    if (end <= kCmnHeader || end > file.size()) {
+        *why = u8(p) + " has a bad compressed size";
+        return false;
+    }
+    size_t raw_n = 0;
+    void* raw_p = tinfl_decompress_mem_to_heap(file.data() + kCmnHeader, end - kCmnHeader, &raw_n, TINFL_FLAG_PARSE_ZLIB_HEADER);
+    if (!raw_p) {
+        *why = u8(p) + " does not decompress";
+        return false;
+    }
+    const uint8_t* raw = static_cast<const uint8_t*>(raw_p);
+    const bool fits = raw_n >= kLookAt + kLookBytes;
+    if (fits) look->assign(raw + kLookAt, raw + kLookAt + kLookBytes);
+    mz_free(raw_p);
+    if (!fits) {
+        *why = u8(p) + " is too short for the look (" + std::to_string(raw_n) + " bytes unpacked)";
+        return false;
+    }
+    bool sane = (*look)[0] <= 1;   // sex 0 / 1; every part and colour index is small
+    for (uint8_t v : *look) sane = sane && v < 0x80;
+    if (!sane) {
+        *why = u8(p) + " holds no look where this game version keeps it (another save version?)";
+        look->clear();
+        return false;
+    }
+    return true;
+}
+
 namespace {
 void install(const FeatureInstall&) { save_uuid_repair(); }
 }  // namespace

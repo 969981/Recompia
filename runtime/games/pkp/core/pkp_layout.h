@@ -994,5 +994,13 @@ constexpr uint64_t kElapsedDays = 0x13d3638, kWeatherId = 0x13d3a56;
 // + kLookIndex u32: the record it reads; kLookLoad(A, 0) loads that record into A, kLookLoad(A, 1) makes a random look and writes it there.
 constexpr uint64_t kLookRecords = 0x250bf0, kLookRecordSize = 0x18, kLookPayload = 0x08, kLookIndex = 0x0c;
 constexpr size_t kLookBytes = 12;
+// A player's body (G0.7-RUNTIME): *(player + kPlayerBody); body + kBodyStep vec4 the per-frame displacement the movement controller
+// made (kSetMovementStep(player, &vec4) writes it, the call the movement update 0x714628 makes at 0x714aac), body + kBodyFlags u16
+// (0x2 on the ground, bit kBodyAirborne set in the air).
+constexpr uint64_t kPlayerBody = 0x18a8, kBodyStep = 0x30, kBodyFlags = 0xb8, kSetMovementStep = 0x2778cc;
+constexpr uint16_t kBodyAirborne = 0x8;
+// The stage save's member UUID table (world-server re/R9-SLOTS.md S11, m_accessFlowerHoney): save root + kSlotUuids + slot *
+// kSlotUuidStride, 16 bytes (the setter 0x5d6304 writes there; the byte before each is a per-slot value it leaves alone).
+constexpr uint64_t kSlotUuids = 0x13d32ff, kSlotUuidStride = 0x11;
 
 }  // namespace nxrt::games::pkp::layout

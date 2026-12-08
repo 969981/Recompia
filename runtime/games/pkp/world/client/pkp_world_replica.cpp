@@ -61,7 +61,7 @@ std::vector<uint16_t> g_despawn_q;                    // residents the server de
 bool g_time_new = false;
 proto::WorldTime g_time;
 float g_own[3] = {}, g_own_head = 0;
-bool g_own_ok = false;
+bool g_own_ok = false, g_own_air = false;
 // main-thread counters (g_mu)
 uint64_t g_rx_states = 0, g_rx_rows = 0, g_rx_spawns = 0, g_rx_despawns = 0, g_rx_times = 0, g_rx_unspawned_rows = 0;
 // game thread
@@ -70,6 +70,10 @@ double g_bind_s = 0, g_log_s = 0;
 uint64_t g_frames = 0, g_driven = 0, g_missing = 0, g_time_writes = 0, g_weather_writes = 0, g_player_spawns = 0, g_player_removes = 0;
 std::array<bool, players::kSlots> g_made{};    // PM slots holding a remote player we made
 std::array<int, players::kSlots> g_made_key{};
+std::array<std::vector<uint8_t>, players::kSlots> g_made_look{};
+float g_last_pos[players::kSlots][3] = {};       // the position each remote body got last frame (its step)
+uint64_t g_player_frames = 0, g_player_moving_frames = 0;
+constexpr float kMaxStep = 100.0f;               // per frame; more is a teleport, not a stride (a run is ~8 units a frame at 60)
 bool g_first_drive = false, g_up = false;
 std::map<uint16_t, bool> g_missing_logged;
 struct SpawnTry {
@@ -184,24 +188,42 @@ void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint
         if (slot < 1 || slot >= static_cast<int>(players::kSlots)) continue;
         want[slot] = true;
         uint64_t ch = players::in_slot(g_base, static_cast<unsigned>(slot));
+        auto lit = looks.find(p.key);
+        const std::vector<uint8_t> look = lit != looks.end() ? lit->second : std::vector<uint8_t>{};
         if (!ch) {
             if (g_made[slot]) NXLOG_I(kTag, "replica: player %u's body in PM slot %d is gone (an area load): made again", p.key, slot);
-            ch = players::spawn_remote(c, g_base, static_cast<unsigned>(slot), p.key, p.pos);
+            const float at[4] = {p.pos[0], p.pos[1], p.pos[2], 1.f};
+            ch = players::spawn_remote(c, g_base, static_cast<unsigned>(slot), p.key, at, look);
             if (!ch) continue;
             ++g_player_spawns;
             g_made[slot] = true;
             g_made_key[slot] = p.key;
-            auto it = looks.find(p.key);
-            const bool looked = it != looks.end() && players::set_look(c, g_base, ch, it->second);
-            NXLOG_I(kTag, "replica: player member %u shown in PM slot %d (actor id 0x%04x), %s", p.key, slot,
-                    guest::rd<uint16_t>(ch + L::kPlayerActorId), looked ? "with its look from the server" : "random look (no look from the server)");
+            g_made_look[slot] = look;
+            std::memcpy(g_last_pos[slot], p.pos, sizeof p.pos);
+            NXLOG_I(kTag, "replica: player member %u shown in PM slot %d (actor id 0x%04x) at %.1f %.1f %.1f, %s", p.key, slot,
+                    guest::rd<uint16_t>(ch + L::kPlayerActorId), p.pos[0], p.pos[1], p.pos[2],
+                    look.size() == L::kLookBytes ? "with its look from the server" : "random look (no look from the server)");
+        } else if (look.size() == L::kLookBytes && look != g_made_look[slot]) {   // another player in the same slot (a leave and a join at once)
+            const bool ok = players::set_look(c, g_base, ch, look);
+            g_made_look[slot] = look;
+            g_made_key[slot] = p.key;
+            NXLOG_I(kTag, "replica: player member %u's body in PM slot %d got its look from the server %s", p.key, slot, ok ? "" : "(NOT applied)");
         }
+        // The step (this frame's displacement) goes to the body as its movement controller's would, so the player's animation shows a
+        // walk while it moves and the idle pose when it stands (P3-NOTES 2); then the transform.
+        float step[3] = {p.pos[0] - g_last_pos[slot][0], p.pos[1] - g_last_pos[slot][1], p.pos[2] - g_last_pos[slot][2]};
+        if (step[0] * step[0] + step[2] * step[2] > kMaxStep * kMaxStep) step[0] = step[1] = step[2] = 0;   // a jump in place: no stride
         players::set_transform(c, g_base, ch, p.pos, p.heading);
+        players::set_step(c, g_base, ch, step);
+        std::memcpy(g_last_pos[slot], p.pos, sizeof p.pos);
+        if (step[0] != 0 || step[2] != 0) ++g_player_moving_frames;
+        ++g_player_frames;
     }
     for (unsigned s = 1; s < players::kSlots; ++s) {
         if (!g_made[s] || want[s]) continue;
         players::remove(c, g_base, s);
         g_made[s] = false;
+        g_made_look[s].clear();
         ++g_player_removes;
         NXLOG_I(kTag, "replica: player member %d's body (PM slot %u) removed: the server no longer has it", g_made_key[s], s);
     }
@@ -373,11 +395,12 @@ void on_time(const proto::WorldTime& t) {
     g_time_new = true;
 }
 
-bool own_position(float pos[3], float* heading) {
+bool own_position(float pos[3], float* heading, bool* airborne) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_own_ok) return false;
     std::memcpy(pos, g_own, sizeof g_own);
     *heading = g_own_head;
+    *airborne = g_own_air;
     return true;
 }
 
@@ -404,6 +427,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         std::lock_guard<std::mutex> lk(g_mu);
         std::memcpy(g_own, p, sizeof g_own);
         g_own_head = guest::rd<float>(own + L::kHeading);
+        g_own_air = players::airborne(own);
         g_own_ok = true;
     }
     if (!logic_off) return;   // the game's own logic still places this stage (the settle): nothing is driven yet
@@ -482,6 +506,19 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
                 static_cast<unsigned long long>(g_weather_writes), static_cast<unsigned long long>(g_res_spawned),
                 static_cast<unsigned long long>(g_res_spawn_refused), static_cast<unsigned long long>(g_res_removed),
                 static_cast<unsigned long long>(g_res_local_removed), static_cast<unsigned long long>(g_frames));
+        for (unsigned s = 1; s < players::kSlots; ++s) {
+            if (!g_made[s]) continue;
+            float at[4] = {};
+            const uint64_t ch = players::in_slot(g_base, s);
+            players::position(ch, at);
+            const uint64_t body = ch ? guest::rd<uint64_t>(ch + L::kPlayerBody) : 0;
+            float st[3] = {};
+            if (guest::ok(body, L::kBodyFlags + 2)) std::memcpy(st, reinterpret_cast<const void*>(body + L::kBodyStep), sizeof st);
+            NXLOG_I(kTag, "replica: other player member %d in PM slot %u at %.1f %.1f %.1f (server said %.1f %.1f %.1f), body step %.2f %.2f %.2f",
+                    g_made_key[s], s, at[0], at[1], at[2], g_last_pos[s][0], g_last_pos[s][1], g_last_pos[s][2], st[0], st[1], st[2]);
+        }
+        NXLOG_I(kTag, "replica: other players driven %llu frames, %llu of them moving", static_cast<unsigned long long>(g_player_frames),
+                static_cast<unsigned long long>(g_player_moving_frames));
     }
 }
 

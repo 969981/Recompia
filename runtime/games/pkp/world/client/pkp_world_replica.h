@@ -33,7 +33,7 @@ void on_state(const proto::EntityState& s, double now_s);
 void on_time(const proto::WorldTime& t);
 // Game thread. member: this client's member index (the welcome's slot), -1 before it.
 void game_frame(::Ctx* c, bool stage_up, bool logic_off, int member);
-// Main thread: the own player's newest position (false before the stage is up).
-bool own_position(float pos[3], float* heading);
+// Main thread: the own player's newest position and whether it is in the air (false before the stage is up).
+bool own_position(float pos[3], float* heading, bool* airborne);
 
 }  // namespace nxrt::games::pkp::world::client::replica

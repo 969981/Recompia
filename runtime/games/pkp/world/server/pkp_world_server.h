@@ -66,6 +66,13 @@ private:
         uint32_t pos_seq = 0;
         double pos_first_s = 0, pos_last_s = 0;
         float pos[3] = {};
+        uint8_t pos_flags = 0;
+        // P3: the client says it is placed (the Place applied, or nothing to restore); before that its positions are the boot's spawn
+        // point and neither drive its body nor change its record
+        bool placed = false;
+        uint64_t unplaced_rx = 0, jumps = 0;
+        bool have_last = false;
+        float last[3] = {};
         uint64_t state_tx = 0, reliable_tx = 0;   // entity datagrams and reliable entity / time messages sent
         uint64_t state_bytes = 0, rows_tx = 0;    // entity state bytes and rows sent (per second in the stream line)
         std::map<uint32_t, proto::EntityRow> sent;   // per (kind << 16 | key): the row this player last got (deltas)

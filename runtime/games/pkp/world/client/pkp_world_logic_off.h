@@ -21,5 +21,6 @@ void install(HookSet& hooks, uint64_t base);
 void remove();
 void game_frame(bool stage_up);   // stage_up: players::world_up this frame
 bool on();                        // the switches are in force (this stage settled): the replica may drive the world now
+bool event_running();             // an event runner (player slot 0 or 1) is not idle; the creature AI runs then (P3-NOTES section 6)
 
 }  // namespace nxrt::games::pkp::world::client::logic_off

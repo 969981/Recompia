@@ -22,7 +22,7 @@ constexpr double kCountLogSeconds = 30.0;
 uint64_t g_base = 0;
 uint64_t g_res_vt = 0;
 std::atomic<bool> g_on{false};
-std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_pass_res{0};
+std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_pass_ai{0}, g_pass_res{0};
 bool g_up = false;             // game thread
 double g_up_s = 0, g_count_s = 0;
 unsigned g_stages = 0;
@@ -49,6 +49,18 @@ int on_skip(::Ctx*, uint64_t, void*) {
     return 1;
 }
 
+// An event runs: its script can wait on a creature AI order (the stage-entry event 3737 sat in its script state for good with every
+// tick skipped, screen faded out; P3-NOTES section 6), so the AI ticks while one runs.
+int on_ai_tick(::Ctx*, uint64_t, void*) {
+    if (!g_on.load(std::memory_order_relaxed)) return 0;
+    if (event_running()) {
+        if (g_pass_ai.fetch_add(1, std::memory_order_relaxed) == 0) NXLOG_I(kTag, "logic off: an event runs: the creature AI ticks until it ends");
+        return 0;
+    }
+    g_skip_ai.fetch_add(1, std::memory_order_relaxed);
+    return 1;
+}
+
 uint64_t save_root() {
     const uint64_t r = guest::rd<uint64_t>(g_base + L::kSaveRoot);
     return guest::ok(r, L::kClockState + 1) ? r : 0;
@@ -70,10 +82,11 @@ void hold_clock(bool first) {
 
 void log_counts(const char* when) {
     NXLOG_I(kTag, "logic off (%s): skipped %llu resident updates (%llu other actors passed), %llu population driver runs, %llu character "
-                  "manager frames, %llu creature AI ticks; clock set %llu times",
+                  "manager frames, %llu creature AI ticks (%llu ran during events); clock set %llu times",
             when, static_cast<unsigned long long>(g_skip_res.load()), static_cast<unsigned long long>(g_pass_res.load()),
             static_cast<unsigned long long>(g_skip_pop.load()), static_cast<unsigned long long>(g_skip_cm.load()),
-            static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_clock_fixes));
+            static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_pass_ai.load()),
+            static_cast<unsigned long long>(g_clock_fixes));
 }
 
 }  // namespace
@@ -89,12 +102,22 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_update);
     hooks.add_entry(base + L::kPopulationDriver, &on_skip<&g_skip_pop>);
     hooks.add_entry(base + L::kCharacterManagerFrame, &on_skip<&g_skip_cm>);
-    hooks.add_entry(base + L::kCreatureAiTick, &on_skip<&g_skip_ai>);   // the AI behaviours start resident actions and bubbles (P2d)
+    hooks.add_entry(base + L::kCreatureAiTick, &on_ai_tick);   // the AI behaviours start resident actions and bubbles (P2d)
     NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver, the character manager frame and the creature AI tick "
                   "(on %.0f s after each stage comes up)", kSettleSeconds);
 }
 
 bool on() { return g_on.load(std::memory_order_relaxed); }
+
+// A runner of player slot 0 or 1 (state at +kRunnerNow < 9: not idle) runs an event.
+bool event_running() {
+    if (!g_base) return false;
+    const uint64_t r = guest::deref(g_base + L::kEventRunners);
+    if (!guest::ok(r, 2 * L::kRunnerSize)) return false;
+    for (uint64_t s = 0; s < 2; ++s)
+        if (guest::rd<uint32_t>(r + s * L::kRunnerSize + L::kRunnerNow) < 9) return true;
+    return false;
+}
 
 void remove() {
     if (g_on) log_counts("stop");

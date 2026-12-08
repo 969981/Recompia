@@ -283,6 +283,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/pkp_world.cpp"
         "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
         "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_local.cpp"
         "${_pkp}/world/proto/pkp_world_proto_snapshot.cpp"
         "${_pkp}/world/proto/pkp_world_proto_entities.cpp"
         "${_pkp}/world/shared/pkp_world_players.cpp"
@@ -294,6 +295,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_bodies.cpp"
         "${_pkp}/world/server/pkp_world_tick.cpp"
         "${_pkp}/world/server/pkp_world_entities.cpp"
+        "${_pkp}/world/server/pkp_world_records.cpp"
         "${_pkp}/world/client/pkp_world_client.cpp"
         "${_pkp}/world/client/pkp_world_leave.cpp"
         "${_pkp}/world/client/pkp_world_logic_off.cpp"
@@ -319,3 +321,14 @@ if(TARGET nxrt_gfx)
     target_sources(nxrt_game_pkp PRIVATE "${_pkp}/render/pkp_render_info.cpp")   # game::Info::render (nxrt/game_render.h)
     target_sources(nxrt_game_pkp PRIVATE "${_pkp}/core/pkp_strings.cpp")   # our own strings in the game's language (pkp_strings.h)
 endif()
+
+# The world server bot client (world/bot/pkp_world_bot.cpp): a headless player that speaks the world protocol, for scripted and
+# person-run tests with more players than fit on one PC. No game, no GPU; built on request only, in no package.
+add_executable(pkp_world_bot EXCLUDE_FROM_ALL
+    "${_pkp}/world/bot/pkp_world_bot.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_entities.cpp")
+target_include_directories(pkp_world_bot PRIVATE ${NXRT_GAME_PKP_INCLUDES})
+target_link_libraries(pkp_world_bot PRIVATE nxrt)
+target_compile_features(pkp_world_bot PRIVATE cxx_std_20)

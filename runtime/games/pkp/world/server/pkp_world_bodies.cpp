@@ -3,11 +3,13 @@
 #include "world/server/pkp_world_bodies.h"
 
 #include <array>
-#include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_players.h"
@@ -16,18 +18,24 @@ namespace nxrt::games::pkp::world::server::bodies {
 namespace {
 
 using proto::kTag;
+namespace L = layout;
 constexpr double kSettleSeconds = 2.0;   // after the stage comes up, before players are made (the stage's own players first)
 constexpr float kSpacing = 70.0f;        // units beside slot 0 (~1 cm each; 70 = side by side, G0.1-RUNTIME)
 
 struct Seat {
-    std::atomic<bool> want{false};
-    // the player's own position (drive(), under g_mu); applied counts on the game thread
+    // under g_mu
+    bool want = false;
+    uint32_t gen = 0;            // +1 per seat(): the game thread applies a new seating once
+    Seating seating;
     bool have_target = false, target_new = false;
     float target[3] = {}, heading = 0;
+    // game thread
+    uint32_t applied_gen = 0;    // the seating whose look / place / UUID were applied (slot 0) or whose body was made (1..3)
+    unsigned uuid_stage = 0;     // the stage load and seating the UUID was written in
+    uint32_t uuid_gen = 0;
     uint64_t applied = 0, warps = 0;
-    bool made = false;           // game thread: we made the player in this slot (and have not seen it go)
+    bool made = false;           // we made the player in this slot (and have not seen it go)
     unsigned spawns = 0;
-    std::string who;             // under g_mu
 };
 std::array<Seat, players::kSlots> g_seats;
 std::mutex g_mu;
@@ -38,36 +46,75 @@ unsigned g_loads = 0;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
+bool uuid_bytes(const std::string& hex, uint8_t out[16]) {
+    if (!proto::valid_uuid(hex)) return false;
+    for (int i = 0; i < 16; ++i) {
+        unsigned v = 0;
+        std::sscanf(hex.c_str() + 2 * i, "%2x", &v);
+        out[i] = static_cast<uint8_t>(v);
+    }
+    return true;
+}
+
+std::string uuid_hex(const uint8_t* b) {
+    char s[33];
+    for (int i = 0; i < 16; ++i) std::snprintf(s + 2 * i, 3, "%02x", b[i]);
+    return s;
+}
+
+// The slot's UUID into the stage save's member UUID table (R9 S11), once per stage load and seating.
+void write_uuid(unsigned slot, const std::string& uuid) {
+    const uint64_t r = guest::deref(g_base + L::kSaveRoot);
+    uint8_t u[16];
+    if (!guest::ok(r, L::kSlotUuids + players::kSlots * L::kSlotUuidStride) || !uuid_bytes(uuid, u)) {
+        NXLOG_W(kTag, "bodies: slot %u's UUID %s not written into the member UUID table (save root 0x%llx)", slot, uuid.c_str(),
+                static_cast<unsigned long long>(r));
+        return;
+    }
+    uint8_t* at = reinterpret_cast<uint8_t*>(r + L::kSlotUuids + slot * L::kSlotUuidStride);
+    const std::string was = uuid_hex(at);
+    std::memcpy(at, u, 16);
+    NXLOG_I(kTag, "bodies: member UUID table (save root + 0x%llx) slot %u: %s -> %s (flag byte before it 0x%02x)",
+            static_cast<unsigned long long>(L::kSlotUuids), slot, was.c_str(), uuid.c_str(), at[-1]);
+}
+
 }  // namespace
 
 void start(uint64_t base) {
     g_base = base;
     g_up = false;
     g_loads = 0;
-    for (Seat& s : g_seats) {
-        s.want = false;
-        s.made = false;
-        s.spawns = 0;
-        s.have_target = s.target_new = false;
-        s.applied = s.warps = 0;
-    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (Seat& s : g_seats) s = Seat{};
 }
 
 void stop() { g_base = 0; }
 
-void seat(unsigned pm_slot, bool taken, const std::string& who) {
+void seat(unsigned pm_slot, const Seating& st) {
     if (pm_slot >= players::kSlots) return;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_seats[pm_slot].who = who;
-        g_seats[pm_slot].have_target = false;   // a new player (or none): no position until it sends one
+        Seat& s = g_seats[pm_slot];
+        s.want = true;
+        s.seating = st;
+        ++s.gen;
+        s.have_target = false;   // no position until the player sends one
     }
-    g_seats[pm_slot].want.store(taken, std::memory_order_release);
-    if (pm_slot == 0)
-        NXLOG_I(kTag, "bodies: PM slot 0 (the server's own body) is %s %s", taken ? "now played by" : "idle again, left by", who.c_str());
-    else
-        NXLOG_I(kTag, "bodies: PM slot %u %s for %s (%s on the game thread)", pm_slot, taken ? "wanted" : "to be removed", who.c_str(),
-                taken ? "made once the stage is up" : "removed");
+    NXLOG_I(kTag, "bodies: PM slot %u seated for %s (%s), look %s, %s", pm_slot, st.who.c_str(),
+            pm_slot == 0 ? "the server's own body" : "a body made once the stage is up", st.look.size() == L::kLookBytes ? "given" : "random",
+            st.has_pos ? ("starts at " + std::to_string(st.pos[0]) + " " + std::to_string(st.pos[1]) + " " + std::to_string(st.pos[2])).c_str()
+                       : "starts beside slot 0 (no record position)");
+}
+
+void unseat(unsigned pm_slot, const std::string& who) {
+    if (pm_slot >= players::kSlots) return;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_seats[pm_slot].want = false;
+        g_seats[pm_slot].have_target = false;
+    }
+    if (pm_slot == 0) NXLOG_I(kTag, "bodies: PM slot 0 (the server's own body) is idle again, left by %s", who.c_str());
+    else NXLOG_I(kTag, "bodies: PM slot %u to be removed (%s left)", pm_slot, who.c_str());
 }
 
 void drive(unsigned pm_slot, const float pos[3], float heading) {
@@ -88,7 +135,7 @@ void apply_targets(::Ctx* c) {
         bool fresh;
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            if (!s.have_target || !s.want.load(std::memory_order_relaxed)) continue;
+            if (!s.have_target || !s.want) continue;
             std::memcpy(t, s.target, sizeof t);
             h = s.heading;
             fresh = s.target_new;
@@ -102,12 +149,29 @@ void apply_targets(::Ctx* c) {
             const float dx = p[0] - t[0], dy = p[1] - t[1], dz = p[2] - t[2];
             if (!fresh || dx * dx + dy * dy + dz * dz < kWarpUnits * kWarpUnits) continue;
             players::warp_to(c, g_base, ch, t);
+            players::set_heading(c, ch, h);
             ++s.warps;
         } else {
             players::set_transform(c, g_base, ch, t, h);
         }
         if (++s.applied == 1) NXLOG_I(kTag, "bodies: PM slot %u follows its player's own position now (%.1f %.1f %.1f)", i, t[0], t[1], t[2]);
     }
+}
+
+// Slot 0 (a 4th player in the server's own body): the player's look and place, once per seating.
+void seat_slot0(::Ctx* c, Seat& seat, const Seating& st, uint32_t gen) {
+    const uint64_t ch = players::in_slot(g_base, 0);
+    if (!ch) return;
+    seat.applied_gen = gen;
+    const bool looked = st.look.size() == L::kLookBytes && players::set_look(c, g_base, ch, st.look);
+    if (st.has_pos) {
+        players::warp_to(c, g_base, ch, st.pos);
+        players::set_heading(c, ch, st.heading);
+    }
+    float p[4] = {};
+    players::position(ch, p);
+    NXLOG_I(kTag, "bodies: PM slot 0 is %s's body now: look %s, %s (at %.1f %.1f %.1f)", st.who.c_str(), looked ? "set" : "kept (the world owner's)",
+            st.has_pos ? "warped to its record's place" : "where it stood", p[0], p[1], p[2]);
 }
 }  // namespace
 
@@ -128,31 +192,57 @@ void game_frame(::Ctx* c, bool up) {
         }
     }
     if (!up || t - g_up_s < kSettleSeconds) return;
-    for (unsigned s = 1; s < players::kSlots; ++s) {
+    for (unsigned s = 0; s < players::kSlots; ++s) {
         Seat& seat = g_seats[s];
-        const bool want = seat.want.load(std::memory_order_acquire);
-        const uint64_t ch = players::in_slot(g_base, s);
-        std::string who;
+        bool want;
+        uint32_t gen;
+        Seating st;
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            who = seat.who;
+            want = seat.want;
+            gen = seat.gen;
+            if (want && (seat.applied_gen != gen || seat.uuid_stage != g_loads || seat.uuid_gen != gen || (s && !players::in_slot(g_base, s))))
+                st = seat.seating;
         }
+        if (want && (seat.uuid_stage != g_loads || seat.uuid_gen != gen)) {
+            seat.uuid_stage = g_loads;
+            seat.uuid_gen = gen;
+            write_uuid(s, st.uuid);
+        }
+        if (s == 0) {
+            if (want && seat.applied_gen != gen) seat_slot0(c, seat, st, gen);
+            continue;
+        }
+        const uint64_t ch = players::in_slot(g_base, s);
         if (want && !ch) {
             float at[4] = {};
-            if (!players::position(players::in_slot(g_base, 0), at)) continue;
-            at[0] += kSpacing * static_cast<float>(s);
-            if (seat.made) NXLOG_I(kTag, "bodies: PM slot %u (%s) is gone (an area load wiped it): making it again", s, who.c_str());
-            if (players::spawn_remote(c, g_base, s, s, at)) {
-                seat.made = true;
-                ++seat.spawns;
-                NXLOG_I(kTag, "bodies: PM slot %u is %s's body (made %u times)", s, who.c_str(), seat.spawns);
-            } else {
-                seat.want = false;   // logged by spawn_remote; not tried every frame
-                NXLOG_W(kTag, "bodies: PM slot %u for %s could not be made; the player is seated without a body", s, who.c_str());
+            if (st.has_pos && seat.spawns == 0) {
+                std::memcpy(at, st.pos, sizeof st.pos);
+            } else {   // no record, or a respawn after an area load (the record's place belongs to the old stage)
+                if (!players::position(players::in_slot(g_base, 0), at)) continue;
+                at[0] += kSpacing * static_cast<float>(s);
             }
+            at[3] = 1.f;
+            if (seat.made) NXLOG_I(kTag, "bodies: PM slot %u (%s) is gone (an area load wiped it): making it again", s, st.who.c_str());
+            if (const uint64_t made = players::spawn_remote(c, g_base, s, s, at, st.look)) {
+                seat.made = true;
+                seat.applied_gen = gen;
+                ++seat.spawns;
+                players::set_heading(c, made, st.heading);
+                NXLOG_I(kTag, "bodies: PM slot %u is %s's body (made %u times) at %.1f %.1f %.1f", s, st.who.c_str(), seat.spawns, at[0], at[1], at[2]);
+            } else {
+                std::lock_guard<std::mutex> lk(g_mu);
+                seat.want = false;   // logged by spawn_remote; not tried every frame
+                NXLOG_W(kTag, "bodies: PM slot %u for %s could not be made; the player is seated without a body", s, st.who.c_str());
+            }
+        } else if (want && ch && seat.applied_gen != gen) {
+            seat.applied_gen = gen;   // a rejoin into a held slot: the body stays where it was
+            NXLOG_I(kTag, "bodies: PM slot %u keeps its body for %s (a rejoin within the hold)", s, st.who.c_str());
         } else if (!want && seat.made) {
             if (ch) players::remove(c, g_base, s);
             seat.made = false;
+            seat.spawns = 0;
+            seat.uuid_stage = 0;
         }
     }
 }

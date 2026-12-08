@@ -8,11 +8,13 @@
 #include <cstdio>
 #include <cstring>
 
+#include "core/pkp_layout.h"
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_entities.h"
+#include "world/server/pkp_world_records.h"
 #include "world/server/pkp_world_snapshot.h"
 
 namespace nxrt::games::pkp::world::server {
@@ -21,6 +23,7 @@ namespace {
 namespace wl = nxrt::world_link;
 using proto::kTag;
 constexpr double kStatusLogSeconds = 60.0;   // the status block in the log while players are connected
+constexpr float kJumpUnits = 300.0f;         // one position further than this from the last (a run is ~25 units per 50 ms) is logged
 
 std::string short_uuid(const std::string& u) { return u.size() > 8 ? u.substr(0, 8) : u; }
 
@@ -47,6 +50,7 @@ bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     o.max_conns = static_cast<size_t>(kPlayerSlots) + 2;   // room to answer a full server's extra joins with our own reason
     link_ = wl::Endpoint::listen(o, err);
     if (!link_) return false;
+    records::load();
     if (cfg.max_players > kPlayerSlots)
         NXLOG_W(kTag, "server: world_max_players = %d, but the game has %d player slots: at most %d players", cfg.max_players, kPlayerSlots, cap_);
     NXLOG_I(kTag, "server: session %08x on UDP port %u, up to %d players, password %s, protocol %u", session_,
@@ -87,8 +91,9 @@ int Server::pick_slot(const std::string& uuid) const {
 
 void Server::free_slot(Slot& s, const char* why) {
     const unsigned slot = static_cast<unsigned>(&s - slots_.data());
-    bodies::seat(slot, false, s.name + " " + short_uuid(s.uuid) + " (" + why + ")");
-    entities::seat(slot, false);
+    bodies::unseat(slot, s.name + " " + short_uuid(s.uuid) + " (" + why + ")");
+    entities::seat(slot, false);   // its body's despawn goes to every client with the next sample
+    records::flush(now_s_, true, why);
     s = Slot{};
 }
 
@@ -112,11 +117,20 @@ void Server::on_request(const wl::Event& e) {
     if (!proto::valid_uuid(h.uuid)) return refuse(e.conn, e.peer, who, proto::kRefuseBadUuid, "the player UUID is not 32 hex digits");
     if (!cfg_.password.empty() && h.password != cfg_.password)
         return refuse(e.conn, e.peer, who, proto::kRefusePassword, h.password.empty() ? "this server needs a password" : "wrong password");
-    for (const Slot& s : slots_)
-        if (s.state == Slot::Connected && s.uuid == h.uuid)
-            return refuse(e.conn, e.peer, who, proto::kRefuseSameUuid,
-                          fmt("a player with this UUID is already connected (slot %d, from %s)",
-                              static_cast<int>(&s - slots_.data()), s.peer.c_str()));
+    for (Slot& s : slots_) {
+        // The same player again while its old connection still counts: a client that crashed or was killed restarts well inside the
+        // link's timeout. The new join wins: the old connection is closed and its slot held, so the join below is that slot's rejoin.
+        if (s.state != Slot::Connected || s.uuid != h.uuid) continue;
+        NXLOG_I(kTag, "server: %s joins again from %s while its old connection %u (slot %d, from %s, %.1f s) still counts: the old one is "
+                      "closed and the new one takes the slot", who.c_str(), e.peer.c_str(), s.conn, static_cast<int>(&s - slots_.data()),
+                s.peer.c_str(), now_s_ - s.since_s);
+        link_->close(s.conn, proto::kByeSlotLost, "the same player joined again from " + e.peer);
+        s.state = Slot::Held;
+        s.conn = 0;
+        s.awaiting = false;
+        s.streaming = false;
+        s.since_s = now_s_;
+    }
     const int i = pick_slot(h.uuid);
     if (i < 0) return refuse(e.conn, e.peer, who, proto::kRefuseFull, fmt("the server is full (%d of %d players)", players(), cap_));
     Slot& s = slots_[i];
@@ -147,8 +161,25 @@ void Server::on_request(const wl::Event& e) {
     else
         NXLOG_I(kTag, "server: %s (UUID %s) joined slot %d from %s (connection %u; players %d/%d)", who.c_str(), h.uuid.c_str(), w.slot,
                 e.peer.c_str(), e.conn, players(), cap_);
-    bodies::seat(static_cast<unsigned>(i), true, who);   // a held slot kept its body; seat() again is harmless
+    records::Record& rec = records::touch(h.uuid, h.name);
+    if (h.look.size() == layout::kLookBytes) records::set_look(h.uuid, h.look, "sent in the hello");
+    else NXLOG_I(kTag, "server: %s sent no look (%zu bytes); %s", who.c_str(), h.look.size(),
+                 rec.look.empty() ? "its body gets the game's random look, recorded as its own" : "the record's look is used");
+    bodies::Seating seating;
+    seating.who = who;
+    seating.uuid = h.uuid;
+    seating.look = rec.look;
+    seating.has_pos = rec.has_pos;
+    std::memcpy(seating.pos, rec.pos, sizeof seating.pos);
+    seating.heading = rec.heading;
+    bodies::seat(static_cast<unsigned>(i), seating);   // a held slot keeps its body
     entities::seat(static_cast<unsigned>(i), true);
+    s.placed = false;
+    s.unplaced_rx = 0;
+    s.have_last = false;
+    s.pos_rx = s.pos_rx_logged = s.pos_stale = 0;   // a rejoining client counts its positions from 1 again
+    s.pos_seq = 0;
+    s.pos_last_s = 0;
     s.streaming = false;
     s.sent.clear();
     s.awaiting = true;
@@ -177,6 +208,7 @@ void Server::on_disconnected(const wl::Event& e) {
         s->awaiting = false;
         s->streaming = false;
         s->since_s = now_s_;
+        records::flush(now_s_, true, "a drop");
     }
 }
 
@@ -229,6 +261,7 @@ void Server::frame(double now_s, uint64_t ticks) {
     }
     on_snapshot();
     stream();
+    records::flush(now_s, false, "positions moved");
     if (unhandled_ != unhandled_logged_ && now_s - unhandled_log_s_ >= 1.0) {
         NXLOG_I(kTag, "server: %llu messages of kinds this build does not handle yet dropped (last: %s)",
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
@@ -293,16 +326,25 @@ void Server::start_stream(Slot& s) {
     const int slot = static_cast<int>(&s - slots_.data());
     size_t players = 0;
     for (const proto::EntitySpawn& e : spawns) {
-        if (e.kind == proto::EntityKind::Player && e.key == slot) continue;   // the player's own body: the client has its own
-        players += e.kind == proto::EntityKind::Player;
+        // the player's own body's spawn goes too: the client takes only its look from it (its own avatar is its own)
+        players += e.kind == proto::EntityKind::Player && e.key != slot;
         send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
     }
     if (have_time) send_reliable(s, proto::Kind::WorldTime, proto::encode(t));
+    proto::Place pl;
+    if (const records::Record* r = records::find(s.uuid); r && r->has_pos) {
+        pl.has = true;
+        std::memcpy(pl.pos, r->pos, sizeof pl.pos);
+        pl.heading = r->heading;
+    }
+    send_reliable(s, proto::Kind::Place, proto::encode(pl));
     s.streaming = true;
     s.sent.clear();
     s.full_s = 0;
-    NXLOG_I(kTag, "server: stream to %s (slot %d) starts: %zu entities (%zu other players), time %s (daytime %.0f, day %u, weather %u)",
-            s.name.c_str(), slot, spawns.size(), players, have_time ? "sent" : "not read yet", t.daytime, t.days, t.weather);
+    NXLOG_I(kTag, "server: stream to %s (slot %d) starts: %zu entities (%zu other players), time %s (daytime %.0f, day %u, weather %u); "
+                  "place %s (%.1f %.1f %.1f heading %.2f)",
+            s.name.c_str(), slot, spawns.size(), players, have_time ? "sent" : "not read yet", t.daytime, t.days, t.weather,
+            pl.has ? "from its record" : "none (no record position: it stays where the boot puts it)", pl.pos[0], pl.pos[1], pl.pos[2], pl.heading);
 }
 
 namespace {
@@ -318,11 +360,15 @@ void Server::stream() {
     entities::Out out;
     if (!entities::take(&out)) return;
     if (out.have_state) ++states_out_;
+    for (const proto::EntitySpawn& e : out.spawns) {   // a body made with the game's random look: that look is the player's from now on
+        if (e.kind != proto::EntityKind::Player || e.key >= kPlayerSlots || slots_[e.key].state == Slot::Free) continue;
+        const records::Record* r = records::find(slots_[e.key].uuid);
+        if (r && r->look.empty()) records::set_look(r->uuid, e.look, "the look its body got from the game");
+    }
     for (Slot& s : slots_) {
         if (s.state != Slot::Connected || !s.streaming) continue;
         const int slot = static_cast<int>(&s - slots_.data());
-        for (const proto::EntitySpawn& e : out.spawns)
-            if (!(e.kind == proto::EntityKind::Player && e.key == slot)) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
+        for (const proto::EntitySpawn& e : out.spawns) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));   // own: its look
         for (const proto::EntityDespawn& d : out.despawns) {
             s.sent.erase((static_cast<uint32_t>(d.kind) << 16) | d.key);
             if (!(d.kind == proto::EntityKind::Player && d.key == slot)) send_reliable(s, proto::Kind::EntityDespawn, proto::encode(d));
@@ -394,7 +440,30 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     ++s.pos_rx;
     s.pos_seq = p.seq;
     s.pos_last_s = now_s_;
+    s.pos_flags = p.flags;
     std::memcpy(s.pos, p.pos, sizeof s.pos);
+    if (!(p.flags & proto::kPosPlaced)) {   // still the boot's spawn point: the record keeps the place the client is about to be put at
+        if (++s.unplaced_rx == 1 || s.unplaced_rx % 100 == 0)
+            NXLOG_I(kTag, "server: %s (slot %d) is not placed yet (%llu positions so far, now at %.1f %.1f %.1f): record and body wait", s.name.c_str(),
+                    slot, static_cast<unsigned long long>(s.unplaced_rx), p.pos[0], p.pos[1], p.pos[2]);
+        return;
+    }
+    if (!s.placed) {
+        s.placed = true;
+        NXLOG_I(kTag, "server: %s (slot %d) is placed at %.1f %.1f %.1f heading %.2f (after %llu unplaced positions, %.1f s after its join); its body "
+                      "and record follow it now",
+                s.name.c_str(), slot, p.pos[0], p.pos[1], p.pos[2], p.heading, static_cast<unsigned long long>(s.unplaced_rx), now_s_ - s.since_s);
+    }
+    if (s.have_last) {   // no check, a log line only (a prototype accepts every position)
+        const float dx = p.pos[0] - s.last[0], dy = p.pos[1] - s.last[1], dz = p.pos[2] - s.last[2];
+        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > kJumpUnits && ++s.jumps <= 20)
+            NXLOG_I(kTag, "server: %s (slot %d) moved %.0f units in one position (seq %u): %.1f %.1f %.1f -> %.1f %.1f %.1f (jump %llu)", s.name.c_str(),
+                    slot, d, p.seq, s.last[0], s.last[1], s.last[2], p.pos[0], p.pos[1], p.pos[2], static_cast<unsigned long long>(s.jumps));
+    }
+    s.have_last = true;
+    std::memcpy(s.last, p.pos, sizeof s.last);
+    records::set_position(s.uuid, p.pos, p.heading);
     bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading);
 }
 
@@ -427,6 +496,7 @@ std::string Server::kick(const std::string& who) {
 }
 
 std::string Server::save() {
+    records::flush(now_s_, true, "console save");
     console_save_ = true;
     snapshot::ask("console save");
     return snapshot::busy() ? "saving the world (the result follows)" : "save asked";
@@ -444,6 +514,7 @@ void Server::stop(uint16_t code, const std::string& text) {
     link_->stop(code, text);
     for (const wl::Event& e : link_->poll())
         if (e.kind == wl::Event::Disconnected) on_disconnected(e);
+    records::flush(now_s_, true, "server stop");
     link_.reset();
 }
 

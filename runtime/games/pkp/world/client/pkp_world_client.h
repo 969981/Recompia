@@ -74,6 +74,7 @@ private:
     uint64_t rx_states_log_ = 0, rx_rows_log_ = 0, rx_state_bytes_log_ = 0, rx_spawns_log_ = 0, rx_despawns_log_ = 0, rx_times_log_ = 0,
              pos_tx_log_ = 0;
     uint32_t pos_seq_ = 0;
+    bool placed_sent_ = false;
     double pos_s_ = 0;
     std::string unhandled_last_;
 };

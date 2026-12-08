@@ -11,6 +11,8 @@
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
 #include "nxrt/play.h"
+#include "nxrt/text.h"
+#include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 
 namespace nxrt::games::pkp::world::client {
@@ -50,6 +52,11 @@ void Client::connect() {
     proto::Hello h = proto::local_hello(main_base_);
     identity(&h.uuid, &h.name);
     h.password = cfg_.password;
+    std::string why;
+    if (save_look(&h.look, &why))
+        NXLOG_I(kTag, "client: look %s from this PC's own save goes with the hello", text::hex_head(h.look, h.look.size()).c_str());
+    else
+        NXLOG_I(kTag, "client: no look from this PC's own save (%s): the server keeps its record of this player's look, or gives it one", why.c_str());
     NXLOG_I(kTag, "client: hello: protocol %u, runtime %s, main %s, sites %s, password %s", static_cast<unsigned>(h.protocol),
             h.runtime_build.c_str(), h.main_build.c_str(), h.sites.c_str(), h.password.empty() ? "none" : "given");
     if (cfg_.address.empty()) return end("world_mode = client but world_connect names no server");
@@ -116,7 +123,19 @@ void Client::on_message(const wl::Event& e) {
             proto::EntitySpawn s;
             if (!proto::decode(body, n, &s, &why)) break;
             ++rx_spawns_;
+            if (s.kind == proto::EntityKind::Player && s.key == welcome_.slot) {   // this player's own body on the server: its look only
+                NXLOG_I(kTag, "client: the server's spawn of this player's own body (member %u, server actor 0x%04x): its look %s", s.key, s.actor_id,
+                        text::hex_head(s.look, s.look.size()).c_str());
+                own_player::on_look(s.look);
+                return;
+            }
             replica::on_spawn(s);
+            return;
+        }
+        case proto::Kind::Place: {
+            proto::Place p;
+            if (!proto::decode(body, n, &p, &why)) break;
+            own_player::on_place(p);
             return;
         }
         case proto::Kind::EntityDespawn: {
@@ -223,9 +242,15 @@ bool Client::await_snapshot(double timeout_s, proto::Snapshot* out, std::string*
 void Client::send_position(double now_s) {
     if (now_s - pos_s_ < 1.0 / kPositionHz) return;
     proto::Position p;
-    if (!replica::own_position(p.pos, &p.heading)) return;
+    bool air = false;
+    if (!replica::own_position(p.pos, &p.heading, &air)) return;
     pos_s_ = now_s;
     p.seq = ++pos_seq_;
+    p.flags = static_cast<uint8_t>((own_player::placed() ? proto::kPosPlaced : 0) | (air ? proto::kPosAirborne : 0));
+    if (p.flags & proto::kPosPlaced && !placed_sent_) {
+        placed_sent_ = true;
+        NXLOG_I(kTag, "client: position %u is the first placed one: (%.1f, %.1f, %.1f)", p.seq, p.pos[0], p.pos[1], p.pos[2]);
+    }
     const std::vector<uint8_t> body = proto::encode(p);
     if (!link_->send(conn_, wl::Channel::Unreliable, proto::frame(proto::Kind::Position, body.data(), body.size()))) {
         if (++pos_fail_ <= 5) NXLOG_W(kTag, "client: position %u not sent (link refused it; %llu so far)", p.seq, static_cast<unsigned long long>(pos_fail_));

@@ -130,7 +130,7 @@ bool decode(const uint8_t* body, size_t n, WorldTime* t, std::string* why) {
 
 std::vector<uint8_t> encode(const Position& p) {
     Writer w;
-    w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading);
+    w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading).u8(p.flags);
     return std::move(w.b);
 }
 
@@ -139,11 +139,30 @@ bool decode(const uint8_t* body, size_t n, Position* p, std::string* why) {
     p->seq = r.u32();
     for (float& f : p->pos) f = r.f32();
     p->heading = r.f32();
+    p->flags = r.u8();
     if (r.ok && !(std::isfinite(p->pos[0]) && std::isfinite(p->pos[1]) && std::isfinite(p->pos[2]) && std::isfinite(p->heading))) {
         *why = "a position that is not a number";
         return false;
     }
     return finish(r, "a position", why);
+}
+
+std::vector<uint8_t> encode(const Place& p) {
+    Writer w;
+    w.u8(p.has ? 1 : 0).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading);
+    return std::move(w.b);
+}
+
+bool decode(const uint8_t* body, size_t n, Place* p, std::string* why) {
+    Reader r(body, n);
+    p->has = r.u8() != 0;
+    for (float& f : p->pos) f = r.f32();
+    p->heading = r.f32();
+    if (r.ok && !(std::isfinite(p->pos[0]) && std::isfinite(p->pos[1]) && std::isfinite(p->pos[2]) && std::isfinite(p->heading))) {
+        *why = "a place that is not a number";
+        return false;
+    }
+    return finish(r, "a place", why);
 }
 
 }  // namespace nxrt::games::pkp::world::proto
