@@ -509,6 +509,9 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `world_connect` | pc |  | text | `NXRT_PKP_WORLD_CONNECT` | With world_mode = client: the world server's address, host or IPv4 with an optional :port. Next start. |
 | `pkp` | `world_password` | pc |  | text | `NXRT_PKP_WORLD_PASSWORD` | With world_mode: the server's password (server: empty lets anyone join; client: the one sent at join). Next start. |
 | `pkp` | `world_max_players` | pc | `4` | `1` to `4` (clamped into it) | `NXRT_PKP_WORLD_MAX_PLAYERS` | With world_mode = server: how many players may be connected at once. Next start. |
+| `pkp` | `world_autosave_minutes` | pc | `10` | `0` to `1440` (clamped into it) | `NXRT_PKP_WORLD_AUTOSAVE_MINUTES` | With world_mode = server: minutes between automatic world saves (0: off). Next start. |
+| `pkp` | `world_backup_every` | pc | `6` | `0` to `1000` (clamped into it) | `NXRT_PKP_WORLD_BACKUP_EVERY` | With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only). Next start. |
+| `pkp` | `world_backups_kept` | pc | `10` | `1` to `1000` (clamped into it) | `NXRT_PKP_WORLD_BACKUPS_KEPT` | With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first). Next start. |
 
 Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop_members`, `native_touch`.
 

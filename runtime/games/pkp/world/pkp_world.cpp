@@ -34,6 +34,7 @@
 #include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
+#include "world/server/pkp_world_server_config.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_tick.h"
@@ -126,12 +127,17 @@ void leave_world(::Ctx* c, bool up) {
     }
 }
 
-void install_server(const FeatureInstall& in, uint16_t port) {
+void install_server(const FeatureInstall& in) {
     State& s = st();
+    const world::server::server_config::Values scfg = world::server::server_config::load();
     world::server::Config c;
-    c.port = port;
+    c.port = static_cast<uint16_t>(settings::get_int(settings::Key::WorldPort));
     c.max_players = static_cast<int>(settings::get_int(settings::Key::WorldMaxPlayers));
     c.password = settings::get_str(settings::Key::WorldPassword);
+    c.autosave_minutes = static_cast<int>(settings::get_int(settings::Key::WorldAutosaveMinutes));
+    c.backup_every = static_cast<int>(settings::get_int(settings::Key::WorldBackupEvery));
+    c.backups_kept = static_cast<int>(settings::get_int(settings::Key::WorldBackupsKept));
+    NXLOG_I(kTag, "world server: starting '%s'", scfg.world_name.c_str());
     auto srv = std::make_unique<world::server::Server>();
     std::string err;
     if (!srv->start(c, in.base, &err)) {
@@ -186,9 +192,8 @@ void install(const FeatureInstall& in) {
         return;
     }
     s.base = in.base;
-    const uint16_t port = static_cast<uint16_t>(settings::get_int(settings::Key::WorldPort));
-    if (mode == "server") install_server(in, port);
-    else install_client(in, port);
+    if (mode == "server") install_server(in);
+    else install_client(in, static_cast<uint16_t>(settings::get_int(settings::Key::WorldPort)));
 }
 
 void frame(bool, double, play::GameFrame*) {

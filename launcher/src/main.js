@@ -18,6 +18,7 @@ import { applyTheme, cycleTheme, setGameLook, syncThemes } from './themes.js';
 import * as coop from './pages/coop.js';
 import * as home from './pages/home.js';
 import * as linkplay from './pages/linkplay.js';
+import * as worldserver from './pages/worldserver.js';
 import * as achievements from './pages/achievements.js';
 import * as mods from './pages/mods.js';
 import * as news from './pages/news.js';
@@ -40,6 +41,7 @@ const PAGES = {
   zonith: { mod: zonith, nav: t('Home'), art: 'sharp' },
   crest: { mod: crest, nav: t('Home'), art: 'sharp' },
   linkplay: { mod: linkplay, nav: t('Link Play') },
+  worldserver: { mod: worldserver, nav: t('Servers') },
   mods: { mod: mods, nav: t('Mods') },
   achievements: { mod: achievements, nav: t('Achievements') },
   saveedit: { mod: saveedit, nav: t('Save Editor') },

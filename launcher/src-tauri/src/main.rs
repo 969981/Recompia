@@ -129,6 +129,8 @@ mod update_apply;
 mod update_game;
 mod update_cmds;
 mod window;
+mod world_server;
+mod world_server_cmds;
 mod writecheck;
 mod zipin;
 mod zipout;
@@ -333,6 +335,13 @@ fn main() {
             crest_cmds::crest_settings,
             crest_cmds::crest_write_settings,
             pad::pad_poll,
+            world_server_cmds::world_server_status,
+            world_server_cmds::world_server_worlds,
+            world_server_cmds::world_server_create_from_save,
+            world_server_cmds::world_server_start,
+            world_server_cmds::world_server_stop,
+            world_server_cmds::world_server_send,
+            world_server_cmds::world_server_join,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the launcher");

@@ -55,7 +55,7 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
 
 Console::Console() : q_(std::make_shared<Queue>()) {
     std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
-    NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, setblock <x> <y> <z> <block>, say <text>, stop, help)");
+    NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, backup, setblock <x> <y> <z> <block>, say <text>, stop, help)");
 }
 
 Console::~Console() = default;
@@ -89,6 +89,8 @@ bool Console::frame(Server& s) {
             say(s.kick(arg));
         } else if (cmd == "save") {
             say(s.save());
+        } else if (cmd == "backup") {
+            say(s.backup());
         } else if (cmd == "setblock") {
             int x = 0, y = 0, z = 0;
             unsigned block = 0;
@@ -129,7 +131,7 @@ bool Console::frame(Server& s) {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
+            say("commands: list | status | kick <name or UUID start> | save | backup | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
                 "give <slot> <item> <count> | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
