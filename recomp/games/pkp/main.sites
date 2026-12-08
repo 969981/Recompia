@@ -1184,3 +1184,6 @@ entryhook 0x7100aa26dc
 #   The client's A press 0x710031347c (x0 = the player's action component, x1 = the player): what it holds when pressed is logged
 #   (world/client/pkp_world_talk.cpp), which settles why a press reaches the talk start or not.
 entryhook 0x710031347c
+#   World server P5b (world/client/pkp_world_talk_text.cpp): the text tag expansion 0x7100e97160 (x1 slot, x2 in, x3 size, x4 out): a
+#   talk's texts the server resolved for its causer replace what this PC would resolve (names, numbers, items).
+entryhook 0x7100e97160

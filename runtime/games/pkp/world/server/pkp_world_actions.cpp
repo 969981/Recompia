@@ -39,7 +39,9 @@ struct Placement {
     uint32_t chara;
     unsigned slot;
     float heading;
+    unsigned frames = 0;   // game frames it was held so far
 };
+std::vector<Placement> g_held;   // game thread: placements held for kPlaceHoldFrames
 struct Seat {
     std::string who;
     bool pending = false;     // set by seat(), taken by the game thread
@@ -434,13 +436,13 @@ void run_edit(::Ctx* c, const CellEdit& e) {
 }
 
 // The resident in front of the body (heading = atan2(x, z): ahead is (sin h, cos h)), turned to face it.
-void run_place(::Ctx* c, const Placement& p) {
+bool run_place(::Ctx* c, const Placement& p) {
     const uint64_t a = residents::actor_of(g_base, p.chara);
     const uint64_t body = players::in_slot(g_base, p.slot);
     float at[4] = {};
     if (!a || !players::position(body, at)) {
         NXLOG_I(kTag, "actions: operator places resident %u in front of slot %u: %s", p.chara, p.slot, !a ? "no such resident alive" : "no body there");
-        return;
+        return false;
     }
     const float h = p.heading;
     const uint64_t sp = guest::scratch(c);
@@ -449,12 +451,14 @@ void run_place(::Ctx* c, const Placement& p) {
     guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(a) + L::kActorSetPosition), a, sp + 0x10, 1, 0, 0, sp);
     const float face = h + 3.14159265f;
     guest::call_nf<1, 1>(c, guest::rd<uint64_t>(guest::rd<uint64_t>(a) + L::kActorSetHeading), {a}, {face}, nullptr, sp);
+    if (p.frames) return true;   // held: placed again quietly
     float now[4] = {};
     std::memcpy(now, reinterpret_cast<const void*>(a + L::kPosition), sizeof now);
     NXLOG_I(kTag, "actions: operator placed resident %u (actor 0x%llx, id 0x%x) %.0f units ahead of slot %u's body at %.0f %.0f %.0f heading %.2f: "
-                  "now at %.0f %.0f %.0f",
+                  "now at %.0f %.0f %.0f; held there %u frames",
             p.chara, static_cast<unsigned long long>(a), guest::rd<uint16_t>(a + L::kPlayerActorId), kPlaceAhead, p.slot, at[0], at[1], at[2], h,
-            now[0], now[1], now[2]);
+            now[0], now[1], now[2], kPlaceHoldFrames);
+    return true;
 }
 
 }  // namespace
@@ -596,7 +600,17 @@ void game_frame(::Ctx* c, bool stage_up) {
     ++g_frames;
     for (const Queued& q : work) run(c, q);
     for (const CellEdit& e : edits) run_edit(c, e);
-    for (const Placement& p : places) run_place(c, p);
+    for (const Placement& p : places) {
+        for (auto it = g_held.begin(); it != g_held.end();) it = it->chara == p.chara ? g_held.erase(it) : it + 1;
+        if (run_place(c, p)) g_held.push_back(p);
+    }
+    for (auto it = g_held.begin(); it != g_held.end();) {
+        // A talk's resident walks off while the player turns and presses (P5a: A ~4.5 s after the placement): it stays put a while.
+        if (++it->frames >= kPlaceHoldFrames || !run_place(c, *it)) {
+            if (it->frames >= kPlaceHoldFrames) NXLOG_I(kTag, "actions: resident %u is no longer held in front of slot %u", it->chara, it->slot);
+            it = g_held.erase(it);
+        } else ++it;
+    }
     if (g_frames % kItemFrames == 0) poll_items();
 }
 

@@ -1155,4 +1155,35 @@ constexpr uint64_t kWinUp = 0xaa2bdc, kWinUpClosable = 0xaa2454, kWinClose = 0xa
 constexpr uint64_t kChoiceListInit = 0x451500, kChoiceIds = 0x1418;
 constexpr float kWinTimedSeconds = 15.0f;
 
+// World server P5b (modding-docs world-server/P5-NOTES.md P5b). Text: kTextLookup(&text ref) -> the bank's UTF-8 text with its tags
+// (0x248338, by text kind); kTextExpand(x0 unused, w1 slot 0..1, in, size <= 0x1000, out, args, w6 n <= 6, w7 0) resolves every tag
+// for that window slot (it stores the slot in a global byte the resolvers read) into `out` (in == out allowed; the caller 0xa80a40
+// renders a pane's text this way). Args: n x 0x18 bytes {u64 kTextArgVtable, u32 type (1 number, 5 string), u64 value}, built by
+// 0xa80a40 from a text ref's 0x88-byte args (type 0..5 a number at +8, 6 a char pointer at +8, 7 an inline string at +8).
+constexpr uint64_t kTextLookup = 0x248338, kTextExpand = 0xe97160, kTextArgVtable = 0x333cd20;
+constexpr uint64_t kTextArgSize = 0x18, kTextBuf = 0x1000;
+// Event runner layout for a Ui wait: the tracks at runner + kRunnerTracks + i * proto::kTrackBytes (track + kTrackRunner = the runner),
+// the generic handler step at track + kTrackHandlerStep (0x42's step 0..3; the message body's own step is kTrackStep).
+constexpr uint64_t kRunnerTracks = 0x38, kTrackHandlerStep = 0x68;
+// Command 0x42 (0x43ce14, "show an item": step 0 closes the message window, 1 opens the bag picker 0xa99e98(slot, params), 2 waits on
+// 0xa9a37c(slot, 8)); on a pick it stores the picked bag slot (R + 0x13e0990 / 0x13e0992 by the bag, -1 when > 130) as u16 at the
+// lane's player body + kShowItemSlot, which the talk's reaction reads.
+constexpr uint64_t kShowItemSlot = 0xa98a;
+// What a Ui command leaves on the causer's own body that the server's script reads after it (a client reports these in its UiDone).
+struct UiBodyField {
+    uint32_t command;
+    uint32_t at;
+    uint8_t size;
+};
+inline constexpr UiBodyField kUiBodyFields[] = {{0x42, static_cast<uint32_t>(kShowItemSlot), 2}};
+// The player's lock bytes (player + kPlayerLocks, 3 bytes): the field's action handlers 0x31703c run only while all are 0 (P4-NOTES P4c).
+constexpr uint64_t kPlayerLocks = 0xa9ea;
+constexpr unsigned kPlayerLockBytes = 3;
+// The event-script handler table (0x34c1230, 209 entries, extract/script_commands.tsv): what a client calls for a Ui wait.
+constexpr uint64_t kScriptHandlers = 0x34c1230;
+constexpr unsigned kScriptCommands = 0xd1;
+// The lane-image swap (gate0/EVENT-LANES-RUNTIME.md 5): what a lane-1 talk owns besides runner 1 and queue lane 1.
+constexpr uint64_t kLaneImageByte = 0x4021;                      // ER + 0x4021
+constexpr uint64_t kEventModeWord = 0x35650e8, kEventModeLane1 = 0x144;   // *(main + 0x35650e8) + 0x144
+
 }  // namespace nxrt::games::pkp::layout

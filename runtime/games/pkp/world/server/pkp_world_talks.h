@@ -6,9 +6,12 @@
 // choice list and close goes to the causer as a Present, and to the players near the causer's body (kWatchRadius) as a watcher's Present.
 // The causer's Answers release the window's waits. What the script changes (bag, money, cells) reaches clients through the actions'
 // bag records and the dirty-cell deltas like any other server change.
-//   lanes      two (layout::kTalkLanes): lane 1 first (the game's own events on the server use lane 0), then lane 0. A lane is free when
-//              no talk of ours holds it, its runner is idle and its queue has nothing pending. A third talk waits in a queue (a Queued
-//              Present, its place), at most kQueueSeconds (then an End).
+//   places     kPlaces talks at once, one per seated player (P5-NOTES.md P5b 1): place 0 is lane 0 (ticked by the game; free when no
+//              talk of ours holds it and its runner and queue are idle), places 1..3 are lane 1's images (pkp_world_talk_lanes.h): each
+//              frame every lane-1 talk's image is loaded into lane 1, ticked and saved back. Lane 1's images are used first (the game's
+//              own events on the server use lane 0). A talk with no free place waits in a queue (a Queued Present, its place), at
+//              most kQueueSeconds (then an End). Each talk has its own window state (pkp_world_talk_window.h, by talk id).
+//   ui         a command that waits on the causer's own UI runs on the causer's game (pkp_world_talk_ui.h).
 //   acting     the talk start, the lane's queue dispatch (layout::kQueueDispatch) and its runner tick (layout::kRunnerTick) run inside the
 //              causer's acting scope with its body in the lane's PM slot (lane 0: PM + 0x30, lane 1: PM + 0x38), through
 //              actions::act. The game ticks lane 0 itself; lane 1 is ticked here once a game frame (offline the game never does).
@@ -32,6 +35,7 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::server::talks {
 
+inline constexpr unsigned kPlaces = 4;   // talks at once: lane 0 + lane 1's three images
 inline constexpr double kQueueSeconds = 60.0;
 inline constexpr double kStartSeconds = 10.0;
 inline constexpr double kAnswerSeconds = 120.0;
@@ -53,7 +57,7 @@ void seat(unsigned slot, const std::string& who);
 void gone(unsigned slot, const char* why);
 std::vector<Out> take();
 void game_frame(::Ctx* c, bool stage_up);
-// One line per lane and the queue, for the console's status.
+// One line per place and the queue, for the console's status.
 std::vector<std::string> status_lines();
 
 }  // namespace nxrt::games::pkp::world::server::talks

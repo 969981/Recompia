@@ -24,8 +24,8 @@ namespace nxrt::games::pkp::world::proto {
 // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d); 5: the player's look in the hello, Place, position
 // flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4); 7: cell deltas as the game's own cell records, placed
 // parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c); 9: talks run by the server (talk
-// intent, Present, Answer; P5a)
-inline constexpr uint16_t kProtocolVersion = 9;
+// intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b)
+inline constexpr uint16_t kProtocolVersion = 10;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -314,13 +314,24 @@ enum class PresentType : uint8_t {
     Close = 4,     // the window closed: `mode` 0 = 0xaa2604, 1 = 0xaa26dc
     Cue = 5,       // a script command ran on the talk's lane: `value` = its id (what the scene does, for the census and the client's log)
     End = 6,       // the talk is over (`why`); the lane is free
-    Queued = 7,    // both lanes are busy: the talk waits, `value` = its place in the queue
+    Queued = 7,    // every talk lane is busy: the talk waits, `value` = its place in the queue
+    Ui = 8,        // a script command that waits on the causer's own UI (seq): `value` = the command id; the causer runs its handler on
+                   // `ui_image` (the lane's runner, kRunnerImage bytes) with the command's `ui_args`, and answers UiDone (P5b)
 };
 inline constexpr uint8_t kPresentWatcher = 1;      // Present::flags: sent to a player in range of the scene (D8), not the causer
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
+inline constexpr size_t kRunnerImage = 0x2010;     // an event runner (layout::kRunnerSize): the script work area and its tracks
+inline constexpr size_t kTrackBytes = 0xa0;        // one track inside the runner (runner + 0x38 + i * 0xa0)
+inline constexpr size_t kUiArgsMax = 64;           // command arguments a Ui present carries (8 bytes each: u32 tag, u32 value)
+inline constexpr size_t kTextMax = 0xfff;          // one text's bytes (the game's expansion buffer is 0x1000)
+// A text as the client's game will look it up (`raw`, the bank's text with its tags) and as the server's game expanded it for the
+// causer (`expanded`: every tag resolved on the server, PLAN 3.4); the client shows `expanded` where its own expansion meets `raw`.
+struct TextPair {
+    std::string raw, expanded;
+};
 struct Present {
     uint32_t talk = 0;
     PresentType type = PresentType::Start;
@@ -336,14 +347,40 @@ struct Present {
     uint8_t choice_tail[kChoiceTail] = {};
     uint32_t value = 0;
     std::string why;
+    std::vector<TextPair> texts;         // Message: its text; Choices: one per entry (P5b)
+    uint32_t ui_track = 0;               // Ui: the waiting track's offset in the runner
+    uint32_t ui_argc = 0;                // Ui: the command's argument count (its record + 0x10)
+    std::vector<uint8_t> ui_image;       // Ui: the runner, kRunnerImage bytes
+    std::vector<uint8_t> ui_args;        // Ui: the argument list, 8 bytes each (at most kUiArgsMax)
 };
-enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3 };
+enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3, UiDone = 4 };
+// UiDone: what the causer's run of a Ui command changed. Patches: bytes of the runner (outside the waiting track) that differ after the
+// handler ended; items / money: the causer's bag before -> after (a take window removes inside the window class); fields: values the
+// command left on the causer's own player body (layout::kUiBodyFields).
+struct UiPatch {
+    uint16_t at = 0;
+    std::vector<uint8_t> bytes;
+};
+struct ItemDelta {
+    uint32_t item = 0;   // item word bits 0..30
+    int32_t count = 0;
+};
+struct BodyField {
+    uint32_t at = 0;
+    uint8_t size = 0;    // 1, 2 or 4
+    uint32_t value = 0;
+};
 struct Answer {   // client -> server, reliable
     uint32_t talk = 0, seq = 0;
     AnswerType type = AnswerType::Advance;
-    uint8_t index = 0;      // Choice: the picked index
-    uint16_t text_id = 0;   // Choice: the picked entry's text id (the server checks it)
+    uint8_t index = 0;      // Choice: the picked index; UiDone: the handler's last result (0 next command, 2 finished)
+    uint16_t text_id = 0;   // Choice: the picked entry's text id (the server checks it); UiDone: the command id
     std::string text;       // Text: a keyboard's text
+    std::vector<UiPatch> patches;     // UiDone
+    std::vector<ItemDelta> items;     // UiDone
+    int32_t money = 0;                // UiDone: money after - before
+    std::vector<BodyField> fields;    // UiDone
+    bool window_up = false;           // UiDone: the causer's message window is still up after the command (its handler closes it or not)
 };
 std::vector<uint8_t> encode(const Present& p);
 bool decode(const uint8_t* body, size_t n, Present* p, std::string* why);

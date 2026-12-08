@@ -11,7 +11,9 @@
 //   Choices    the list rebuilt (kChoiceListInit, the entries, the ids, the tail) and opened (kWinChoices, kWinChoiceArg); the pick
 //              (kWinPicked >= 0, kWinPickedIndex) goes back as a Choice, then the list is closed as the game does.
 //   Close/End  the own window closed (kWinClose / kWinCloseStyle) when it is up; End ends the talk here.
-//   Queued     a notice: both talk lanes are busy.
+//   texts      a Message's / Choices' texts as the server resolved them, shown instead of this PC's (pkp_world_talk_text.h, P5b).
+//   Ui         a command that waits on this player's own UI, run here until it ends; its UiDone goes back (pkp_world_talk_ui.h, P5b).
+//   Queued     a notice: every talk place on the server is busy.
 //   Cue        logged (the scene's commands).
 // A Present marked for a watcher (another player's talk nearby) is a notice only. A Talk asked for with no answer from the server within
 // kAskSeconds is given up (logged); one the server queued waits kQueuedSeconds (the server's own queue deadline plus its start

@@ -62,8 +62,10 @@ void push(unsigned pm_slot, const proto::Intent& in);
 void edit_cell(int x, int y, int z, uint16_t block);
 // Main thread: the operator's resident placement (console `tpnpc`, a rig aid for talks): the resident `chara` moved to kPlaceAhead
 // units in front of the body in PM slot `slot` (along `heading`, the one the player's positions carry), turned to face it (the actor's
-// own set-position and set-heading); the stream carries it.
+// own set-position and set-heading); the stream carries it. It is placed again every game frame for kPlaceHoldFrames (its own walk
+// would take it out of the talk selector's reach before the press, P5a), quietly; a new tpnpc for it starts a new hold.
 inline constexpr float kPlaceAhead = 70.0f;
+inline constexpr unsigned kPlaceHoldFrames = 600;
 void place_resident(uint32_t chara, unsigned slot, float heading);
 // Game thread (P5a): `fn` runs inside the acting scope of the player in `slot` with its body in PM slot `into` (a talk's start and its
 // lane's ticks, pkp_world_talks.h); a bag it changed becomes a BagChange (`what` names it). Inside a scope already: fn runs as it is.

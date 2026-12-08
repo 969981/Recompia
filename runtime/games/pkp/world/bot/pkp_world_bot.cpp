@@ -291,7 +291,15 @@ private:
             std::string ids;
             for (uint16_t id : p.choice_ids) ids += (ids.empty() ? "" : ", ") + std::to_string(id);
             NXLOG_I(kTag, "%s: choices %u: [%s]; picks %u", a_.name.c_str(), p.seq, ids.c_str(), a.index);
+        } else if (p.type == proto::PresentType::Ui) {
+            // A bot has no screen: the command ends with result 0 and no change (P5b).
+            a.type = proto::AnswerType::UiDone;
+            a.text_id = static_cast<uint16_t>(p.value);
+            NXLOG_I(kTag, "%s: ui wait %u: command 0x%x (%u args, %zu image bytes): done with no change", a_.name.c_str(), p.seq, p.value, p.ui_argc,
+                    p.ui_image.size());
         } else return;
+        for (const proto::TextPair& tp : p.texts)
+            if (tp.raw != tp.expanded) NXLOG_I(kTag, "%s: text \"%s\" -> \"%s\"", a_.name.c_str(), tp.raw.c_str(), tp.expanded.c_str());
         due_.push_back({t + answer_delay_, a});
     }
     void send_answers(double t) {
@@ -300,7 +308,8 @@ private:
             const std::vector<uint8_t> b = proto::encode(a);
             const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, b.data(), b.size()));
             NXLOG_I(kTag, "%s: answer to talk %u seq %u: %s %u %s", a_.name.c_str(), a.talk, a.seq,
-                    a.type == proto::AnswerType::Choice ? "pick" : "advance", a.index, ok ? "sent" : "COULD NOT be queued");
+                    a.type == proto::AnswerType::Choice ? "pick" : a.type == proto::AnswerType::UiDone ? "ui done" : "advance", a.index,
+                    ok ? "sent" : "COULD NOT be queued");
             due_.erase(due_.begin());
         }
     }

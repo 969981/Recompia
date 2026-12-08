@@ -8,12 +8,15 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
+#include "world/client/pkp_world_talk_text.h"
+#include "world/client/pkp_world_talk_ui.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 
@@ -230,7 +233,9 @@ void close_window(::Ctx* c, uint8_t mode, const char* why) {
 }
 
 void end_talk(::Ctx* c, const proto::Present& p) {
+    talk_ui::abandon("the talk ended");
     close_window(c, 0, "the talk ended");
+    talk_text::clear("the talk ended");
     NXLOG_I(kTag, "talk: talk %u with resident %u over: %s (%llu cues)", p.talk, p.chara ? p.chara : g_chara, p.why.c_str(),
             static_cast<unsigned long long>(g_cues));
     if (p.why != "done") notices::post(kNotice, "Talk ended: " + p.why, kNoticeSeconds);
@@ -280,8 +285,20 @@ bool apply(::Ctx* c, const proto::Present& p) {
         return true;
     }
     switch (p.type) {
-        case proto::PresentType::Message: return apply_message(c, p);
-        case proto::PresentType::Choices: return apply_choices(c, p);
+        case proto::PresentType::Message: talk_text::set(p.talk, p.texts); return apply_message(c, p);
+        case proto::PresentType::Choices: talk_text::set(p.talk, p.texts); return apply_choices(c, p);
+        case proto::PresentType::Ui:
+            if (!talk_ui::begin(c, p.talk, p)) {
+                proto::Answer a;
+                a.seq = p.seq;
+                a.type = proto::AnswerType::UiDone;
+                a.text_id = static_cast<uint16_t>(p.value);
+                a.window_up = win(c, L::kWinUp) & 1;
+                NXLOG_I(kTag, "talk: talk %u ui wait %u (command 0x%x) not run here: answered result 0, no change", p.talk, p.seq, p.value);
+                send_answer(a);
+            }
+            g_wait = Wait::None;
+            return true;
         case proto::PresentType::Close: close_window(c, p.mode, "the server's window closed"); return true;
         case proto::PresentType::Cue:
             ++g_cues;
@@ -334,11 +351,15 @@ void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     hooks.add_entry(base + L::kTalkStart, &on_talk_start);
     hooks.add_entry(base + L::kPressHandler, &on_press);
+    talk_text::install(hooks, base);
+    talk_ui::start_base(base);
     NXLOG_I(kTag, "talk: up (the A press's talk start 0x%llx becomes a talk intent; the server's talks play on this PC's window)",
             static_cast<unsigned long long>(L::kTalkStart));
 }
 
 void remove() {
+    talk_ui::stop();
+    talk_text::remove();
     g_base = 0;
     g_todo.clear();
     g_talk = 0;
@@ -414,6 +435,10 @@ void game_frame(::Ctx* c, bool stage_up) {
                 static_cast<unsigned long long>((st >> 1) & 1), static_cast<int32_t>(st >> 32), g_talk,
                 g_wait == Wait::Advance ? "advance" : g_wait == Wait::Choice ? "pick" : "nothing", g_wait_seq);
         g_win_state = st;
+    }
+    if (talk_ui::active()) {
+        if (std::optional<proto::Answer> a = talk_ui::frame(c)) send_answer(std::move(*a));
+        return;
     }
     poll_wait(c);
 }
