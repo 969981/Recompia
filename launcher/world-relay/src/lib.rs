@@ -44,6 +44,7 @@ pub struct Config {
     pub max_servers: usize,
     pub max_clients_per_server: usize,
     pub server_timeout: Duration,
+    pub takeover_after: Duration,
     pub client_timeout: Duration,
     pub max_packets_per_sec_per_token: u32,
     pub quiet: bool,
@@ -56,6 +57,7 @@ impl Default for Config {
             max_servers: 256,
             max_clients_per_server: 4,
             server_timeout: Duration::from_secs(20),
+            takeover_after: Duration::from_secs(7),
             client_timeout: Duration::from_secs(30),
             max_packets_per_sec_per_token: 8000,
             quiet: false,
@@ -270,8 +272,16 @@ impl Relay {
 
         if let Some(existing) = self.servers.get_mut(id) {
             if existing.secret != secret {
-                self.log(&format!("rejected REGISTER for '{id}' from {src}: secret mismatch"));
-                return Some((src, encode_registered(STATUS_ID_IN_USE).to_vec()));
+                if now.duration_since(existing.last_seen) < self.cfg.takeover_after {
+                    self.log(&format!("rejected REGISTER for '{id}' from {src}: secret mismatch"));
+                    return Some((src, encode_registered(STATUS_ID_IN_USE).to_vec()));
+                }
+                let old_addr = existing.addr;
+                existing.addr = src;
+                existing.secret = secret;
+                existing.last_seen = now;
+                self.log(&format!("server '{id}' taken over ({old_addr} -> {src}: missed keep-alive)"));
+                return Some((src, encode_registered(STATUS_OK).to_vec()));
             }
             let old_addr = existing.addr;
             existing.addr = src;
@@ -461,9 +471,20 @@ mod tests {
         assert_eq!(dst, srv);
         assert_eq!(ack, encode_registered(STATUS_OK));
 
-        // Wrong secret cannot hijack server id
+        // Wrong secret cannot hijack server id while the old server is still sending keep-alives
         let (_, rej) = r.handle_packet(addr(5999), &encode_register("island-1", &[9u8; 16]), t0).unwrap();
         assert_eq!(rej, encode_registered(STATUS_ID_IN_USE));
+
+        // After one missed keep-alive (>= takeover_after), a restarted server with a new secret can take over
+        let t_restart = t0 + Duration::from_secs(8);
+        let (dst, ack) = r.handle_packet(srv, &encode_register("island-1", &[8u8; 16]), t_restart).unwrap();
+        assert_eq!(dst, srv);
+        assert_eq!(ack, encode_registered(STATUS_OK));
+        // Restore original secret for the rest of this test
+        let t_back = t_restart + Duration::from_secs(8);
+        let (_, ack) = r.handle_packet(srv, &encode_register("island-1", &secret), t_back).unwrap();
+        assert_eq!(ack, encode_registered(STATUS_OK));
+        let t0 = t_back;
 
         // Two clients send ROUTE and exchange NXWL datagrams
         assert!(r.handle_packet(cli1, &encode_route(0x1111, "island-1"), t0).is_none());
