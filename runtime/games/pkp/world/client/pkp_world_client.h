@@ -10,7 +10,8 @@
 //
 // A refusal, a kick or a lost connection is logged with its reason and shown over the picture. Before the server's world is in, the
 // game quits; after, the world feature takes it back to the title (pkp_world_leave.h; a client never plays on in a world of its own).
-// It sends no world actions (P2b).
+// P4: the player's actions go to the server as intents (pkp_world_cuts.h); its cell deltas, ground items and bag record go to the apply
+// module (pkp_world_apply.h).
 //
 // P2c: the server's entity spawns/despawns/states and world time go to the replica (pkp_world_replica.h); the own player's position
 // goes to the server 20/s, unreliable. Counts of both directions are logged once a second.
@@ -53,6 +54,7 @@ private:
     void pump(double now_s);   // under mu_
     void on_message(const nxrt::world_link::Event& e);
     void send_position(double now_s);   // under mu_, Joined
+    void send_intents();                // under mu_, Joined (P4)
 
     Config cfg_;
     uint64_t main_base_ = 0;
@@ -74,6 +76,7 @@ private:
     uint64_t rx_states_log_ = 0, rx_rows_log_ = 0, rx_state_bytes_log_ = 0, rx_spawns_log_ = 0, rx_despawns_log_ = 0, rx_times_log_ = 0,
              pos_tx_log_ = 0;
     uint32_t pos_seq_ = 0;
+    uint64_t intents_tx_ = 0, rx_cells_ = 0;   // P4
     bool placed_sent_ = false;
     double pos_s_ = 0;
     std::string unhandled_last_;

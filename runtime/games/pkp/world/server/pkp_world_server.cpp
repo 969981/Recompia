@@ -12,6 +12,7 @@
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
 #include "nxrt/text.h"
+#include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_records.h"
@@ -93,6 +94,7 @@ void Server::free_slot(Slot& s, const char* why) {
     const unsigned slot = static_cast<unsigned>(&s - slots_.data());
     bodies::unseat(slot, s.name + " " + short_uuid(s.uuid) + " (" + why + ")");
     entities::seat(slot, false);   // its body's despawn goes to every client with the next sample
+    actions::unseat(slot);
     records::flush(now_s_, true, why);
     s = Slot{};
 }
@@ -174,6 +176,7 @@ void Server::on_request(const wl::Event& e) {
     seating.heading = rec.heading;
     bodies::seat(static_cast<unsigned>(i), seating);   // a held slot keeps its body
     entities::seat(static_cast<unsigned>(i), true);
+    actions::seat(static_cast<unsigned>(i), who, rec.has_bag, rec.bag);   // a rejoin of a held slot: the record has its last bag
     s.placed = false;
     s.unplaced_rx = 0;
     s.have_last = false;
@@ -225,6 +228,7 @@ void Server::on_message(const wl::Event& e) {
     }
     NXLOG_D(kTag, "server: %s from %s, %zu bytes", k->name, who.c_str(), n);
     if (k->kind == proto::Kind::Position && s) return on_position(*s, body, n);
+    if (k->kind == proto::Kind::Intent && s) return on_intent(*s, body, n);
     ++unhandled_;   // counted, one line a second
     unhandled_last_ = std::string(k->name) + " from " + who;
 }
@@ -277,6 +281,11 @@ void Server::frame(double now_s, uint64_t ticks) {
 void Server::on_snapshot() {
     snapshot::Result r;
     if (!snapshot::take(&r)) return;
+    if (stop_saving_ && !stop_saved_) {
+        stop_saved_ = true;
+        NXLOG_I(kTag, "server: the stop's world save %s (%.2f s after the stop was asked)", r.ok ? "is written" : ("FAILED: " + r.why).c_str(),
+                now_s_ - stop_asked_s_);
+    }
     int sent = 0, waiting = 0;
     for (Slot& s : slots_) waiting += s.state == Slot::Connected && s.awaiting;
     if (!r.ok) {
@@ -338,6 +347,12 @@ void Server::start_stream(Slot& s) {
         pl.heading = r->heading;
     }
     send_reliable(s, proto::Kind::Place, proto::encode(pl));
+    const std::vector<proto::EntitySpawn> items = actions::current_items();
+    for (const proto::EntitySpawn& e : items) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
+    const records::Record* rec = records::find(s.uuid);
+    if (rec && rec->has_bag) send_record(s, rec->bag, "join");
+    NXLOG_I(kTag, "server: %s (slot %d) also gets %zu ground items and %s", s.name.c_str(), slot, items.size(),
+            rec && rec->has_bag ? "its bag record" : "no bag yet (its starter bag follows)");
     s.streaming = true;
     s.sent.clear();
     s.full_s = 0;
@@ -356,7 +371,76 @@ bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
 }
 }  // namespace
 
+void Server::send_record(Slot& s, const bag::Contents& b, const char* why) {
+    proto::PlayerRecord r;
+    r.money = b.money;
+    r.bag = b.slots;
+    send_reliable(s, proto::Kind::PlayerRecord, proto::encode(r));
+    NXLOG_I(kTag, "server: bag record to %s (%s): %d stacks, money %u", s.name.c_str(), why, bag::used(b.slots), b.money);
+}
+
+void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
+    proto::Intent in;
+    std::string why;
+    const int slot = static_cast<int>(&s - slots_.data());
+    if (!proto::decode(body, n, &in, &why)) {
+        NXLOG_I(kTag, "server: intent from %s (slot %d) refused: %s", s.name.c_str(), slot, why.c_str());
+        return;
+    }
+    if (!s.streaming) {
+        NXLOG_I(kTag, "server: intent %u %s from %s (slot %d) refused: its stream has not started", in.seq, proto::intent_name(in.type), s.name.c_str(), slot);
+        return;
+    }
+    switch (in.type) {
+        case proto::IntentType::Break:
+            NXLOG_I(kTag, "server: intent %u break from %s (slot %d): w0 %llu cell (%d,%d,%d), x4 0x%llx", in.seq, s.name.c_str(), slot,
+                    static_cast<unsigned long long>(in.regs[0] & 0xffffffff), static_cast<int>(static_cast<int32_t>(in.regs[1])),
+                    static_cast<int>(static_cast<int32_t>(in.regs[2])), static_cast<int>(static_cast<int32_t>(in.regs[3])),
+                    static_cast<unsigned long long>(in.regs[4]));
+            break;
+        case proto::IntentType::Place:
+            NXLOG_I(kTag, "server: intent %u place from %s (slot %d): cell (%d,%d,%d) block 0x%x upper %u flag %u item 0x%x", in.seq, s.name.c_str(), slot,
+                    in.cell[0], in.cell[1], in.cell[2], in.block, in.upper, in.flag, in.item);
+            break;
+        case proto::IntentType::Pickup:
+            NXLOG_I(kTag, "server: intent %u pickup from %s (slot %d): ground item %u item 0x%x", in.seq, s.name.c_str(), slot, in.net, in.item);
+            break;
+        case proto::IntentType::Drop:
+            NXLOG_I(kTag, "server: intent %u drop from %s (slot %d): bar slot %u item 0x%x x%u", in.seq, s.name.c_str(), slot, in.bar, in.item, in.count);
+            break;
+        case proto::IntentType::BagOrder:
+            NXLOG_I(kTag, "server: intent %u bag-order from %s (slot %d): %zu slots, %d stacks", in.seq, s.name.c_str(), slot, in.bag.size(),
+                    bag::used(in.bag));
+            break;
+    }
+    actions::push(static_cast<unsigned>(slot), in);
+}
+
+void Server::world_deltas() {
+    actions::Out a;
+    if (!actions::take(&a)) return;
+    for (const actions::BagChange& b : a.bags) {
+        if (b.slot >= slots_.size() || slots_[b.slot].state == Slot::Free) continue;
+        Slot& s = slots_[b.slot];
+        records::set_bag(s.uuid, b.bag, b.why);
+        if (s.state == Slot::Connected && s.streaming) send_record(s, b.bag, b.why.c_str());
+    }
+    if (!a.bags.empty()) records::flush(now_s_, true, "a bag changed");
+    for (Slot& s : slots_) {
+        if (s.state != Slot::Connected || !s.streaming) continue;
+        if (!a.cells.rows.empty()) {
+            send_reliable(s, proto::Kind::CellDelta, proto::encode(a.cells));
+            NXLOG_I(kTag, "server: cell delta of %zu cells to %s", a.cells.rows.size(), s.name.c_str());
+        }
+        for (const proto::EntityDespawn& d : a.item_despawns) send_reliable(s, proto::Kind::EntityDespawn, proto::encode(d));
+        for (const proto::EntitySpawn& e : a.item_spawns) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
+        if (!a.item_spawns.empty() || !a.item_despawns.empty())
+            NXLOG_I(kTag, "server: %zu ground item spawns and %zu despawns to %s", a.item_spawns.size(), a.item_despawns.size(), s.name.c_str());
+    }
+}
+
 void Server::stream() {
+    world_deltas();
     entities::Out out;
     if (!entities::take(&out)) return;
     if (out.have_state) ++states_out_;
@@ -500,6 +584,22 @@ std::string Server::save() {
     console_save_ = true;
     snapshot::ask("console save");
     return snapshot::busy() ? "saving the world (the result follows)" : "save asked";
+}
+
+void Server::begin_stop() {
+    if (stop_saving_) return;
+    stop_saving_ = true;
+    stop_asked_s_ = now_s_;
+    records::flush(now_s_, true, "server stop");
+    snapshot::ask("server stop");
+    NXLOG_I(kTag, "server: stop asked: the world is saved first (the cells players changed live in it), at most %.0f s", kStopSaveSeconds);
+}
+
+bool Server::stop_ready() const {
+    if (!stop_saving_ || stop_saved_) return true;
+    if (now_s_ - stop_asked_s_ < kStopSaveSeconds) return false;
+    NXLOG_W(kTag, "server: the world save asked for the stop did not finish within %.0f s; stopping without it", kStopSaveSeconds);
+    return true;
 }
 
 std::vector<std::string> Server::take_notes() {

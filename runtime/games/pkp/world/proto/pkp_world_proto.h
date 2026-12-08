@@ -22,8 +22,8 @@
 namespace nxrt::games::pkp::world::proto {
 
 // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d); 5: the player's look in the hello, Place, position
-// flags (P3)
-inline constexpr uint16_t kProtocolVersion = 5;
+// flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4)
+inline constexpr uint16_t kProtocolVersion = 6;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -137,7 +137,9 @@ bool decode(const uint8_t* body, size_t n, Snapshot* s, SnapshotSizes* sz, std::
 // An entity is named by (kind, key). Player: key = member index (0..3). Resident (every kind-2 actor: creature, NPC, wild): key = its
 // CharacterStatus index (actor + 0x382c, < 0x41a), the same on server and client since both load the same world; the game's actor
 // ids (0x2xxx) are handed out in spawn order and differ between processes.
-enum class EntityKind : uint8_t { Player = 1, Resident = 2 };
+// Item (P4): a ground item of the server's drop manager, key = its net slot (important list index, or 0x80 + normal list index); its spawn's
+// look bytes are an ItemLook (pkp_world_proto_world.cpp); it has no state rows.
+enum class EntityKind : uint8_t { Player = 1, Resident = 2, Item = 3 };
 enum class Motion : uint8_t { Idle = 0, Walk = 1 };   // what the client shows (the server's own motion state)
 inline constexpr uint8_t kEntityVisible = 1;           // EntityRow::flags
 struct EntityRow {
@@ -201,6 +203,68 @@ std::vector<uint8_t> encode(const Place& p);
 bool decode(const uint8_t* body, size_t n, Place* p, std::string* why);
 const char* kind_name(EntityKind k);
 
+// ---- world actions (P4, pkp_world_proto_world.cpp) ----
+// Intent (client -> server, reliable): u32 seq, u8 type, then the type's fields. The client captures the player's action at the game's
+// own cut point and applies nothing; the server runs the game's path for that player and sends the result as deltas.
+enum class IntentType : uint8_t {
+    Break = 1,      // the block break leaf 0x9c0810's arguments as the client's player called it: 8 registers + 7 stack words
+    Place = 2,      // a block placed: the cell writer 0x137e20's arguments from the placement 0x593e9c, and the item word placed
+    Pickup = 3,     // a ground item taken: the server's net slot and the item word the client saw there
+    Drop = 4,       // the bag drop 0x2ebe0c: the selected bar slot, its item word and the count
+    BagOrder = 5,   // the bag rearranged on the client (bag screen): the whole bag; the server takes it when it holds the same items
+};
+inline constexpr size_t kBagSlots = 130;   // the one bag (save root + 0x13d5150, 16 bytes a slot)
+struct BagSlot {
+    uint32_t item = 0;   // item word (bits 0-12 item id, 13-20 variant, bit 31 kept)
+    uint8_t count = 0;
+    bool operator==(const BagSlot& o) const { return item == o.item && count == o.count; }
+};
+struct Intent {
+    uint32_t seq = 0;
+    IntentType type = IntentType::Break;
+    uint64_t regs[8] = {};      // Break: x0..x7
+    uint64_t stack[7] = {};     // Break: the stack arguments ([sp], [sp+8], ...)
+    int16_t cell[3] = {};       // Place: x, y, z
+    uint16_t block = 0;         // Place: block id
+    uint8_t upper = 0;          // Place: upper bits (w5)
+    uint8_t flag = 0;           // Place: w7
+    uint8_t desc[0x18] = {};    // Place: the 0x16-byte record x6 points at (+0xc the player's actor id, +0x10 rotation)
+    uint32_t item = 0;          // Place / Pickup / Drop: item word
+    uint16_t net = 0;           // Pickup: net slot
+    uint8_t bar = 0, count = 0; // Drop: selected bar slot (player + 0x5a39), count
+    std::vector<BagSlot> bag;   // BagOrder: kBagSlots slots
+};
+// CellDelta (server -> client, reliable): u16 rows, each: s16 x, y, z, u16 cell (low 11 bits block id, upper bits above), u8 byte 2.
+struct CellRow {
+    int16_t x = 0, y = 0, z = 0;
+    uint16_t cell = 0;
+    uint8_t b2 = 0;
+};
+struct CellDelta {
+    std::vector<CellRow> rows;
+};
+// PlayerRecord (server -> client, reliable): the player's own bag and money as the server keeps them (u32 money, u8 slots, per slot
+// u32 item word + u8 count). The client writes them into its one bag.
+struct PlayerRecord {
+    uint32_t money = 0;
+    std::vector<BagSlot> bag;
+};
+// The look bytes of an Item spawn: u32 item word, u8 count, 3 x f32 position (17 bytes).
+struct ItemLook {
+    uint32_t item = 0;
+    uint8_t count = 0;
+    float pos[3] = {};
+};
+std::vector<uint8_t> encode(const Intent& i);
+bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why);
+std::vector<uint8_t> encode(const CellDelta& d);
+bool decode(const uint8_t* body, size_t n, CellDelta* d, std::string* why);
+std::vector<uint8_t> encode(const PlayerRecord& r);
+bool decode(const uint8_t* body, size_t n, PlayerRecord* r, std::string* why);
+std::vector<uint8_t> encode_look(const ItemLook& l);
+bool decode_look(const std::vector<uint8_t>& b, ItemLook* l);
+const char* intent_name(IntentType t);
+
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {
     std::vector<uint8_t> b;
@@ -208,6 +272,8 @@ struct Writer {
     Writer& u16(uint16_t v) { return u8(static_cast<uint8_t>(v)).u8(static_cast<uint8_t>(v >> 8)); }
     Writer& u32(uint32_t v) { return u16(static_cast<uint16_t>(v)).u16(static_cast<uint16_t>(v >> 16)); }
     Writer& f32(float f) { uint32_t v; std::memcpy(&v, &f, 4); return u32(v); }
+    Writer& u64(uint64_t v) { return u32(static_cast<uint32_t>(v)).u32(static_cast<uint32_t>(v >> 32)); }
+    Writer& bytes(const uint8_t* p, size_t k) { b.insert(b.end(), p, p + k); return *this; }
     Writer& str(const std::string& s) {
         const size_t n = s.size() < 0xffff ? s.size() : 0xffff;
         u16(static_cast<uint16_t>(n));
@@ -225,6 +291,12 @@ struct Reader {
     uint16_t u16() { const uint16_t lo = u8(); return static_cast<uint16_t>(lo | (u8() << 8)); }
     uint32_t u32() { const uint32_t lo = u16(); return lo | (uint32_t{u16()} << 16); }
     float f32() { const uint32_t v = u32(); float f; std::memcpy(&f, &v, 4); return f; }
+    uint64_t u64() { const uint64_t lo = u32(); return lo | (uint64_t{u32()} << 32); }
+    void bytes(uint8_t* out, size_t k) {
+        if (!need(k)) return;
+        std::memcpy(out, p + o, k);
+        o += k;
+    }
     std::string str() {
         const size_t k = u16();
         if (!need(k)) return {};

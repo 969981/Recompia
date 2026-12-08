@@ -1128,3 +1128,13 @@ entryhook 0x71001f7ce0
 #   thread; carries out AIState orders, starts the behaviours' actions and bubbles). It returns at once on a visitor; a logic-off client
 #   returns the same way.
 entryhook 0x710031bc10
+#   World server P4 (world/client/pkp_world_cuts.cpp: the client's cut points, where a player action becomes an intent for the server):
+#   the block break leaf 0x71009c0810 (all value arguments: member?, x, y, z, ...; it calls 0x17f818), the block placement 0x7100593e9c
+#   (x1 item stack, x2 cell s16[3]; read only, for the item word) and the cell writer it calls 0x7100137e20 (cut when called from
+#   0x593e9c), the bag drop 0x71002ebe0c (x0 player, w1 count; the selected bar slot at player+0x5a39), the dig-spot reward 0x7100980ca0
+#   (its only caller is 0x137e20; a client never runs it).
+entryhook 0x71009c0810
+entryhook 0x7100593e9c
+entryhook 0x7100137e20
+entryhook 0x71002ebe0c
+entryhook 0x7100980ca0

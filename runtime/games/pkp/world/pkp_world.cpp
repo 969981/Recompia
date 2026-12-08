@@ -11,12 +11,15 @@
 #include "nxrt/log.h"
 #include "nxrt/play.h"
 #include "nxrt/services_api.h"
+#include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_client.h"
+#include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_entities.h"
@@ -42,7 +45,7 @@ struct State {
     std::unique_ptr<world::client::Client> client;
     std::atomic<world::client::Client*> client_ptr{nullptr};   // the save provider's view (any thread)
     std::atomic<uint64_t> ticks{0};   // game frames (the game thread counts, the main thread reads)
-    bool stopping = false;
+    bool stopping = false, quit_asked = false;
     // a client whose session ended in the server's world: its layers are off (leaving) and then the leave scene is in (left)
     bool leaving = false, left = false;
     double leave_s = 0;
@@ -86,6 +89,8 @@ void leave_world(::Ctx* c, bool up) {
         world::client::logic_off::remove();
         world::client::own_player::stop();
         world::client::replica::stop();
+        world::client::cuts::remove();
+        world::client::apply::stop();
         world::title::hold();
         fsapi::set_save_image_provider(nullptr, {});
         fsapi::release_save_images();
@@ -123,6 +128,7 @@ void install_server(const FeatureInstall& in, uint16_t port) {
     world::server::bodies::start(in.base);
     world::server::entities::start(in.base);
     world::server::tick::start(in.base);
+    world::server::actions::start(in.base);
     world::title::install(in.hooks, in.base, "server");
 }
 
@@ -141,6 +147,8 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::logic_off::install(in.hooks, in.base);
     world::client::own_player::start(in.base);
     world::client::replica::start(in.base);
+    world::client::apply::start(in.base);
+    world::client::cuts::install(in.hooks, in.base);
 }
 
 void install(const FeatureInstall& in) {
@@ -163,6 +171,10 @@ void frame(bool, double, play::GameFrame*) {
         s.server->frame(now_s(), s.ticks.load(std::memory_order_relaxed));
         if (s.console && !s.stopping && s.console->frame(*s.server)) {
             s.stopping = true;
+            s.server->begin_stop();   // the world is saved before the quit (P4: changed cells)
+        }
+        if (s.stopping && !s.quit_asked && s.server->stop_ready()) {
+            s.quit_asked = true;
             s.server->stop(world::proto::kByeServerStopping, "the server is stopping");
             play::request_quit("world server: stop from the console");
         }
@@ -179,6 +191,7 @@ void game_frame(::Ctx* c) {
         world::server::bodies::game_frame(c, up);
         world::server::entities::game_frame(c, up);
         world::server::tick::game_frame(up);
+        world::server::actions::game_frame(c, up);
         world::server::snapshot::game_frame(c, tick);
     }
     if (s.client && !s.left && s.client->ended_in_world()) leave_world(c, up);
@@ -186,6 +199,8 @@ void game_frame(::Ctx* c) {
         world::client::logic_off::game_frame(up);
         world::client::own_player::game_frame(c, up, s.client->member());
         world::client::replica::game_frame(c, up, world::client::logic_off::on(), s.client->member());
+        world::client::apply::game_frame(c, up, world::client::logic_off::on());
+        world::client::cuts::game_frame(c, up, world::client::logic_off::on());
     }
 }
 
@@ -197,6 +212,7 @@ void remove() {
         world::server::bodies::stop();
         world::server::entities::stop();
         world::server::tick::stop();
+        world::server::actions::stop();
     }
     if (s.client) {
         fsapi::set_save_image_provider(nullptr, {});
@@ -205,13 +221,15 @@ void remove() {
         world::client::logic_off::remove();
         world::client::own_player::stop();
         world::client::replica::stop();
+        world::client::cuts::remove();
+        world::client::apply::stop();
     }
     if (s.server || s.client) world::title::reset();
     s.console.reset();
     s.server.reset();
     s.client.reset();
     s.base = 0;
-    s.stopping = false;
+    s.stopping = s.quit_asked = false;
     s.leaving = s.left = false;
 }
 

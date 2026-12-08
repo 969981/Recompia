@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the players' own records (pkp_world_records.h).
-// File: line 1 "recompia-world-players 1"; then per player, tab-separated: uuid, has_pos (0/1), x, y, z, heading, look (24 hex digits
-// or "-"), seen (unix s), name (the rest of the line; tabs and line breaks in it become spaces).
+// File: line 1 "recompia-world-players 2"; then per player, tab-separated: uuid, has_pos (0/1), x, y, z, heading, look (24 hex digits
+// or "-"), seen (unix s), money (or "-": no bag yet), bag (130 slots of u32 item word LE + u8 count as hex, or "-"), name (the rest of
+// the line; tabs and line breaks in it become spaces). A version 1 file (P3: no money and bag fields) is read too.
 #include "world/server/pkp_world_records.h"
 
 #include <chrono>
@@ -21,7 +22,27 @@ namespace nxrt::games::pkp::world::server::records {
 namespace {
 
 using proto::kTag;
-constexpr const char* kHead = "recompia-world-players 1";
+constexpr const char* kHead = "recompia-world-players 2";
+constexpr const char* kHeadV1 = "recompia-world-players 1";
+constexpr size_t kBagHexBytes = proto::kBagSlots * 5;
+
+std::vector<uint8_t> bag_bytes(const bag::Contents& b) {
+    std::vector<uint8_t> v;
+    for (const proto::BagSlot& s : b.slots)
+        for (int k = 0; k < 5; ++k) v.push_back(k < 4 ? static_cast<uint8_t>(s.item >> (8 * k)) : s.count);
+    return v;
+}
+
+bool bag_from(const std::vector<uint8_t>& v, bag::Contents* b) {
+    if (v.size() != kBagHexBytes) return false;
+    b->slots.assign(proto::kBagSlots, proto::BagSlot{});
+    for (size_t i = 0; i < proto::kBagSlots; ++i) {
+        const uint8_t* p = v.data() + i * 5;
+        b->slots[i].item = p[0] | (uint32_t{p[1]} << 8) | (uint32_t{p[2]} << 16) | (uint32_t{p[3]} << 24);
+        b->slots[i].count = p[4];
+    }
+    return true;
+}
 
 std::map<std::string, Record> g_recs;
 bool g_dirty = false;
@@ -72,17 +93,19 @@ void load() {
     std::string line;
     std::getline(f, line);
     if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line != kHead) {
+    const bool v1 = line == kHeadV1;
+    if (line != kHead && !v1) {
         NXLOG_W(kTag, "records: %s starts with '%s', not '%s': not read (it is kept until the next write replaces it)", p.c_str(), line.c_str(), kHead);
         return;
     }
-    size_t bad = 0, with_pos = 0;
+    const size_t fields = v1 ? 9 : 11;
+    size_t bad = 0, with_pos = 0, with_bag = 0;
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
         std::vector<std::string> v;
         size_t a = 0;
-        for (int i = 0; i < 8; ++i) {
+        for (size_t i = 0; i + 1 < fields; ++i) {
             const size_t b = line.find('\t', a);
             if (b == std::string::npos) break;
             v.push_back(line.substr(a, b - a));
@@ -90,7 +113,7 @@ void load() {
         }
         v.push_back(line.substr(a));
         Record r;
-        if (v.size() != 9 || !proto::valid_uuid(v[0])) {
+        if (v.size() != fields || !proto::valid_uuid(v[0])) {
             if (++bad <= 5) NXLOG_W(kTag, "records: a line of %s does not parse (%zu fields): '%s'", p.c_str(), v.size(), line.c_str());
             continue;
         }
@@ -103,8 +126,17 @@ void load() {
         r.look = unhex(v[6]);
         if (r.look.size() != layout::kLookBytes) r.look.clear();
         r.seen = std::strtoll(v[7].c_str(), nullptr, 10);
-        r.name = v[8];
+        r.name = v[fields - 1];
+        if (!v1 && v[8] != "-") {
+            r.bag.money = static_cast<uint32_t>(std::strtoul(v[8].c_str(), nullptr, 10));
+            r.has_bag = bag_from(unhex(v[9]), &r.bag);
+            if (!r.has_bag) NXLOG_W(kTag, "records: the bag of %s does not parse (%zu hex digits): the player gets a starter bag again", r.uuid.c_str(),
+                                    v[9].size());
+        }
         with_pos += r.has_pos;
+        with_bag += r.has_bag;
+        NXLOG_I(kTag, "records: %s '%s': bag %s", r.uuid.c_str(), r.name.c_str(),
+                r.has_bag ? (std::to_string(bag::used(r.bag.slots)) + " stacks, money " + std::to_string(r.bag.money)).c_str() : "none yet");
         NXLOG_I(kTag, "records: %s '%s': %s, look %s, last change %lld", r.uuid.c_str(), r.name.c_str(),
                 r.has_pos ? ("at " + std::to_string(r.pos[0]) + " " + std::to_string(r.pos[1]) + " " + std::to_string(r.pos[2]) +
                              " heading " + std::to_string(r.heading)).c_str()
@@ -112,7 +144,8 @@ void load() {
                 hex(r.look).c_str(), static_cast<long long>(r.seen));
         g_recs[r.uuid] = std::move(r);
     }
-    NXLOG_I(kTag, "records: %zu player records read from %s (%zu with a position, %zu bad lines skipped)", g_recs.size(), p.c_str(), with_pos, bad);
+    NXLOG_I(kTag, "records: %zu player records read from %s (format %d; %zu with a position, %zu with a bag, %zu bad lines skipped)", g_recs.size(),
+            p.c_str(), v1 ? 1 : 2, with_pos, with_bag, bad);
 }
 
 const Record* find(const std::string& uuid) {
@@ -158,6 +191,19 @@ void set_look(const std::string& uuid, const std::vector<uint8_t>& look, const c
     g_dirty = true;
 }
 
+void set_bag(const std::string& uuid, const bag::Contents& b, const std::string& why) {
+    auto it = g_recs.find(uuid);
+    if (it == g_recs.end() || b.slots.size() != proto::kBagSlots) return;
+    Record& r = it->second;
+    NXLOG_I(kTag, "records: bag of %s '%s' %s -> %d stacks, money %u (%s)", uuid.c_str(), r.name.c_str(),
+            r.has_bag ? (std::to_string(bag::used(r.bag.slots)) + " stacks, money " + std::to_string(r.bag.money)).c_str() : "none", bag::used(b.slots),
+            b.money, why.c_str());
+    r.has_bag = true;
+    r.bag = b;
+    r.seen = unix_now();
+    g_dirty = true;
+}
+
 void flush(double now_s, bool force, const char* why) {
     if (!g_dirty || (!force && now_s - g_flushed_s < kFlushSeconds)) return;
     std::ostringstream o;
@@ -165,7 +211,10 @@ void flush(double now_s, bool force, const char* why) {
     char num[160];
     for (const auto& [u, r] : g_recs) {
         std::snprintf(num, sizeof num, "%d\t%.3f\t%.3f\t%.3f\t%.4f", r.has_pos ? 1 : 0, r.pos[0], r.pos[1], r.pos[2], r.heading);
-        o << r.uuid << '\t' << num << '\t' << hex(r.look) << '\t' << r.seen << '\t' << r.name << '\n';
+        o << r.uuid << '\t' << num << '\t' << hex(r.look) << '\t' << r.seen << '\t';
+        if (r.has_bag) o << r.bag.money << '\t' << hex(bag_bytes(r.bag)) << '\t';
+        else o << "-\t-\t";
+        o << r.name << '\n';
     }
     std::string err;
     const std::string p = path();

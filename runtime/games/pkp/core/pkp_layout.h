@@ -1002,5 +1002,34 @@ constexpr uint16_t kBodyAirborne = 0x8;
 // The stage save's member UUID table (world-server re/R9-SLOTS.md S11, m_accessFlowerHoney): save root + kSlotUuids + slot *
 // kSlotUuidStride, 16 bytes (the setter 0x5d6304 writes there; the byte before each is a per-slot value it leaves alone).
 constexpr uint64_t kSlotUuids = 0x13d32ff, kSlotUuidStride = 0x11;
+// World server P4 (modding-docs world-server/P4-NOTES.md). The cell replication leaf (G0.4): kCellApply(world, &{stream, 0}, &cell word,
+// &flags u8 1, &out u8) over a stream on a kCellRecordSize-byte record (+8 u16 block id, +0xc u8 upper bits, +0x18 u16 0xff), made with
+// kStreamInit(stream), kStreamSet(stream, rec, 0, size) and closed with kStreamEnd + kStreamFree. It compares with the live cell and
+// writes only a difference (through the cell writer).
+constexpr uint64_t kCellApply = 0x20eda0, kStreamInit = 0x1789f78, kStreamSet = 0x1789fe0, kStreamEnd = 0x178a004, kStreamFree = 0x1789fb0;
+constexpr uint64_t kCellRecordSize = 0x1c;
+// The block break leaf (value arguments only: w0, x w1, y w2, z w3, x4, w5..w7 bytes, seven stack words; it calls 0xbb640, 0x135a84 and
+// the break core 0x17f818). Callers: the tool code 0x427ae0, 0x42b188, 0x42f77c.
+constexpr uint64_t kBreakLeaf = 0x9c0810;
+// The block placement (x1 item stack, item word at +8; x2 cell s16[3]; returns 0 placed, 4 not) and the cell writer it calls
+// (world, x, y, z, block id, upper, &record 0x16 bytes, flag) for the placed block; the writer's return address lies inside
+// [kPlaceBlock, kPlaceBlockEnd).
+constexpr uint64_t kPlaceBlock = 0x593e9c, kPlaceBlockEnd = 0x594da0, kCellWriter = 0x137e20;
+constexpr uint64_t kPlaceRecordBytes = 0x16;
+// The bag drop (player, w1 count) -> w0 1 dropped: takes the item bar's selected slot (u8 player + kBarSelected) from the bag, spawns
+// it on the ground (kDropSpawn with w4 1) and removes it from the bag.
+constexpr uint64_t kBagDrop = 0x2ebe0c, kBarSelected = 0x5a39;
+constexpr uint64_t kBarSlotOf = 0x2ec2ec;        // (save root + kSaveCommon, bar slot) -> the bag slot it shows (the drop's own lookup)
+constexpr uint64_t kDigSpotReward = 0x980ca0;    // run by the cell writer for a natural cell (relic / dig spot, drop, found bit)
+// The drop manager: *(GM + kDropManager). Runtime entries of kDropEntrySize: the important list at + kDropImportant (kDropImportantCount),
+// the normal list at + kDropNormal (kDropNormalCount); entry +0 -> its save element (+kDropElemItem u32 item word, +kDropElemCount u8,
+// +kDropElemPos vec4). Net slot = important index, or kDropImportantCount + normal index.
+constexpr uint64_t kDropManager = 0xb8, kDropImportant = 0x10, kDropNormal = 0x6810, kDropEntrySize = 0xd0;
+constexpr uint32_t kDropImportantCount = 0x80, kDropNormalCount = 0x200;
+constexpr uint64_t kDropElemItem = 0x10, kDropElemCount = 0x14, kDropElemPos = 0x20;
+// kDropSpawn(mgr, &item slot {vtable, u32 word, u8 count}, &pos vec4, &fling vec3, w4 player drop, x5 optional, w6, w7, [sp] u8) ->
+// runtime entry (0 when none); x2 and x3 are both read (a null x2 faults at 0x74f7c8);
+// kDropPickup(mgr, entry, player, w3 auto, w4 forced); kDropRemove(entry, quiet).
+constexpr uint64_t kDropSpawn = 0x74f7a0, kDropPickup = 0x9cdba0, kDropRemove = 0x9cb680;
 
 }  // namespace nxrt::games::pkp::layout

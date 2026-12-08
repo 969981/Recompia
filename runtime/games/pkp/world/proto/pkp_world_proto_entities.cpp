@@ -10,7 +10,9 @@ namespace {
 constexpr size_t kRowBytes = 21;
 constexpr size_t kMaxLook = 64;
 
-bool known(uint8_t k) { return k == static_cast<uint8_t>(EntityKind::Player) || k == static_cast<uint8_t>(EntityKind::Resident); }
+bool known(uint8_t k) {
+    return k == static_cast<uint8_t>(EntityKind::Player) || k == static_cast<uint8_t>(EntityKind::Resident) || k == static_cast<uint8_t>(EntityKind::Item);
+}
 
 bool finish(const Reader& r, const char* what, std::string* why) {
     if (r.done()) return true;
@@ -24,6 +26,7 @@ const char* kind_name(EntityKind k) {
     switch (k) {
         case EntityKind::Player: return "player";
         case EntityKind::Resident: return "resident";
+        case EntityKind::Item: return "item";
     }
     return "?";
 }

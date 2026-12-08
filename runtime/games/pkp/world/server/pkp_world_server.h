@@ -17,6 +17,7 @@
 
 #include "nxrt/world_link.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_bag.h"
 
 namespace nxrt::games::pkp::world::server {
 
@@ -39,6 +40,11 @@ public:
     void frame(double now_s, uint64_t ticks);
     // Goodbye to every player (code, text) and the port closes.
     void stop(uint16_t code, const std::string& text);
+    // P4: a console stop saves the world first (the changed cells live in the game's save): begin_stop asks the save, stop_ready is
+    // true once it is written or failed, or kStopSaveSeconds passed (logged).
+    static constexpr double kStopSaveSeconds = 60.0;
+    void begin_stop();
+    bool stop_ready() const;
 
     // The console's answers (one line per player / one block).
     std::vector<std::string> list_lines() const;
@@ -82,6 +88,9 @@ private:
     void stream();               // entities, players and time to every streaming player (entities::take)
     void start_stream(Slot& s);  // the full picture to a player whose snapshot just went
     void on_position(Slot& s, const uint8_t* body, size_t n);
+    void on_intent(Slot& s, const uint8_t* body, size_t n);           // P4: to the actions (pkp_world_actions.h)
+    void world_deltas();                                              // P4: cells, ground items and bags the actions changed
+    void send_record(Slot& s, const bag::Contents& b, const char* why);
     bool send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body);
     void free_slot(Slot& s, const char* why);
     void on_request(const nxrt::world_link::Event& e);
@@ -95,6 +104,8 @@ private:
     Config cfg_;
     int cap_ = 0;                   // players seated at most: min(max_players, kPlayerSlots)
     bool console_save_ = false;     // a console save is pending (its result becomes a note)
+    bool stop_saving_ = false, stop_saved_ = false;   // begin_stop's save asked / done
+    double stop_asked_s_ = 0;
     std::vector<std::string> notes_;
     uint64_t main_base_ = 0;
     bool have_local_ = false;

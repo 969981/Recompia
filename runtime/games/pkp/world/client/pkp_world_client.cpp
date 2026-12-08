@@ -12,6 +12,8 @@
 #include "nxrt/notices.h"
 #include "nxrt/play.h"
 #include "nxrt/text.h"
+#include "world/client/pkp_world_apply.h"
+#include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 
@@ -129,7 +131,23 @@ void Client::on_message(const wl::Event& e) {
                 own_player::on_look(s.look);
                 return;
             }
+            if (s.kind == proto::EntityKind::Item) return apply::on_item_spawn(s);
             replica::on_spawn(s);
+            return;
+        }
+        case proto::Kind::CellDelta: {
+            proto::CellDelta d;
+            if (!proto::decode(body, n, &d, &why)) break;
+            ++rx_cells_;
+            NXLOG_I(kTag, "client: cell delta of %zu cells (delta %llu)", d.rows.size(), static_cast<unsigned long long>(rx_cells_));
+            apply::on_cells(d);
+            return;
+        }
+        case proto::Kind::PlayerRecord: {
+            proto::PlayerRecord r;
+            if (!proto::decode(body, n, &r, &why)) break;
+            NXLOG_I(kTag, "client: bag record from the server: %zu slots, money %u", r.bag.size(), r.money);
+            apply::on_record(r);
             return;
         }
         case proto::Kind::Place: {
@@ -142,6 +160,7 @@ void Client::on_message(const wl::Event& e) {
             proto::EntityDespawn d;
             if (!proto::decode(body, n, &d, &why)) break;
             ++rx_despawns_;
+            if (d.kind == proto::EntityKind::Item) return apply::on_item_despawn(d.key);
             replica::on_despawn(d);
             return;
         }
@@ -261,6 +280,17 @@ void Client::send_position(double now_s) {
                             p.heading, kPositionHz);
 }
 
+// P4: the actions the cut points captured (cuts::take), reliable, in order.
+void Client::send_intents() {
+    for (const proto::Intent& in : cuts::take()) {
+        const std::vector<uint8_t> body = proto::encode(in);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));
+        ++intents_tx_;
+        NXLOG_I(kTag, "client: intent %u %s %s (%zu bytes; %llu sent)", in.seq, proto::intent_name(in.type), ok ? "sent" : "COULD NOT be queued",
+                body.size(), static_cast<unsigned long long>(intents_tx_));
+    }
+}
+
 void Client::frame(double now_s) {
     std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
     if (!lk.owns_lock()) return;   // await_snapshot is pumping
@@ -272,6 +302,7 @@ void Client::frame(double now_s) {
         unhandled_logged_ = unhandled_;
     }
     send_position(now_s);
+    send_intents();
     if (now_s - rtt_log_s_ < 1.0) return;
     rtt_log_s_ = now_s;
     NXLOG_I(kTag, "client: last second: %llu entity states (%llu rows, %llu B), %llu spawns, %llu despawns, %llu times in; %llu positions out "
