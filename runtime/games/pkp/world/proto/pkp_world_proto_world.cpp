@@ -42,6 +42,7 @@ const char* intent_name(IntentType t) {
         case IntentType::BagOrder: return "bag-order";
         case IntentType::AddPart: return "add-part";
         case IntentType::PickUpPart: return "pick-up-part";
+        case IntentType::Talk: return "talk";
     }
     return "?";
 }
@@ -77,6 +78,7 @@ std::vector<uint8_t> encode(const Intent& i) {
             for (int16_t v : i.cell) w.u16(static_cast<uint16_t>(v));
             w.u16(i.block);
             break;
+        case IntentType::Talk: w.u16(i.chara).u16(i.actor); break;
     }
     return std::move(w.b);
 }
@@ -133,6 +135,10 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
         case IntentType::PickUpPart:
             for (int16_t& v : i->cell) v = static_cast<int16_t>(r.u16());
             i->block = r.u16();
+            break;
+        case IntentType::Talk:
+            i->chara = r.u16();
+            i->actor = r.u16();
             break;
         default:
             *why = "unknown intent type " + std::to_string(t);

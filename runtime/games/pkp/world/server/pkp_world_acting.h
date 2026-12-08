@@ -8,6 +8,8 @@
 // Nothing keeps the slot-0 pointer across the scope: an intent runs synchronously inside one game-frame callback on the game thread, so
 // whatever the game's code reads from PM + 0x30 inside the scope is the acting body, and the next frame's input, camera and HUD code read
 // the restored pointer. A job that the intent's code queues for later runs with the server's own body (Later, P4-NOTES).
+// P5a: a talk acts through its event lane's player (lane 0: PM slot 0, lane 1: PM slot 1, EVENT-LANES-STATIC), so the scope can put the
+// player's body into another PM slot (`into`); the same swap with that slot. A talk's scope lasts one runner tick (pkp_world_talks.h).
 // Game thread only.
 #pragma once
 #include <cstdint>
@@ -20,14 +22,15 @@ namespace nxrt::games::pkp::world::server::acting {
 struct Scope {
     bool ok = false;
     unsigned slot = 0;
+    unsigned into = 0;        // the PM slot the acting body sits in inside the scope
     uint64_t body = 0;        // the acting body (the game's player inside the scope)
-    uint64_t own_body = 0;    // the server's own body (PM slot 0 outside the scope)
+    uint64_t own_body = 0;    // the body PM slot `into` holds outside the scope (slot 0: the server's own)
     bool swapped = false;
     bag::Contents own_bag;    // put back by leave()
 };
 
 // False (with *why) when there is no player manager, no body in the player's slot or the bag cannot be swapped; nothing changed then.
-bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope* s, std::string* why);
+bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope* s, std::string* why, unsigned into = 0);
 // The player's bag after the scope into *after; the server's own bag and slot pointers restored.
 void leave(uint64_t base, Scope& s, bag::Contents* after);
 

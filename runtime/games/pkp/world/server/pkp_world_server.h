@@ -53,6 +53,8 @@ public:
     int players() const;
     // Console: removes the connected player whose name (case-insensitive) or UUID start is `who`; the answer line.
     std::string kick(const std::string& who);
+    // Console `tpnpc` (rig aid): the resident goes in front of the player in `slot`, by the heading its positions carry; the answer line.
+    std::string place_resident(unsigned chara, unsigned slot);
     // Console: the world is saved now (the game's autosave into the world folder); the answer line. The result comes later as a note.
     std::string save();
     // Lines for the console that came later (a save's result); emptied.
@@ -73,6 +75,7 @@ private:
         uint32_t pos_seq = 0;
         double pos_first_s = 0, pos_last_s = 0;
         float pos[3] = {};
+        float heading = 0;       // the heading its positions carry (a remote body's own heading field is not kept up)
         uint8_t pos_flags = 0;
         // P3: the client says it is placed (the Place applied, or nothing to restore); before that its positions are the boot's spawn
         // point and neither drive its body nor change its record
@@ -89,7 +92,8 @@ private:
     void stream();               // entities, players and time to every streaming player (entities::take)
     void start_stream(Slot& s);  // the full picture to a player whose snapshot just went
     void on_position(Slot& s, const uint8_t* body, size_t n);
-    void on_intent(Slot& s, const uint8_t* body, size_t n);           // P4: to the actions (pkp_world_actions.h)
+    void on_intent(Slot& s, const uint8_t* body, size_t n);           // P4: to the actions (pkp_world_actions.h); P5a talks to talks
+    void on_answer(Slot& s, const uint8_t* body, size_t n);           // P5a: to the talks (pkp_world_talks.h)
     void world_deltas();                                              // P4: cells, ground items and bags the actions changed
     void send_record(Slot& s, const bag::Contents& b, const char* why);
     void send_cells(Slot& s, const proto::CellDelta& d);   // cut into messages of kCellRowsPerMessage rows

@@ -10,7 +10,9 @@
 // block [item] and placerel dx dy dz block [item] (item 0 or none: the first stack of the bot's bag record), pickup [net] (none: the
 // nearest ground item), drop bar count (a bar slot of the bag). P4b: placepart x y z part dir and placepartrel dx dy dz part dir (the
 // game's default descriptor; a trailing `rm`: the part at the anchor cell is removed first, as the placement removes a replaceable
-// part, P4c), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there).
+// part, P4c), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there). P5a: talk chara (a talk intent for that
+// resident); the server's Presents are logged and answered after `answerdelay s` (default 1): a message with an advance, a choice list
+// with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering (the server's deadlines answer), `answers on`.
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
 //   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
@@ -250,8 +252,59 @@ public:
         in.count = count;
         send_intent(in, "drop of bar slot " + std::to_string(bar));
     }
+    void intent_talk(uint16_t chara) {
+        proto::Intent in;
+        in.type = proto::IntentType::Talk;
+        in.chara = chara;
+        send_intent(in, "talk with resident " + std::to_string(chara));
+    }
+    void choose(const std::vector<uint8_t>& picks) {
+        picks_.insert(picks_.end(), picks.begin(), picks.end());
+        NXLOG_I(kTag, "%s: %zu choice picks queued", a_.name.c_str(), picks_.size());
+    }
+    void answer_delay(double s) { answer_delay_ = s; }
+    void answers(bool on) {
+        answers_on_ = on;
+        NXLOG_I(kTag, "%s: answers %s", a_.name.c_str(), on ? "on" : "off (the server's deadlines answer)");
+    }
 
 private:
+    // P5a: a Present logged; a message or a choice list of its own talk answered after answer_delay_.
+    void on_present(const proto::Present& p, double t) {
+        const bool watcher = p.flags & proto::kPresentWatcher;
+        if (p.type != proto::PresentType::Cue)
+            NXLOG_I(kTag, "%s: present %s of talk %u (seq %u, lane %u, resident %u, causer %u%s)%s%s", a_.name.c_str(), proto::present_name(p.type),
+                    p.talk, p.seq, p.lane, p.chara, p.causer, watcher ? ", as a watcher" : "", p.why.empty() ? "" : ": ", p.why.c_str());
+        if (watcher || !answers_on_) return;
+        proto::Answer a;
+        a.talk = p.talk;
+        a.seq = p.seq;
+        if (p.type == proto::PresentType::Message) {
+            a.type = proto::AnswerType::Advance;
+        } else if (p.type == proto::PresentType::Choices) {
+            a.type = proto::AnswerType::Choice;
+            if (!picks_.empty()) {
+                a.index = picks_.front();
+                picks_.erase(picks_.begin());
+            }
+            if (a.index < p.choice_ids.size()) a.text_id = p.choice_ids[a.index];
+            std::string ids;
+            for (uint16_t id : p.choice_ids) ids += (ids.empty() ? "" : ", ") + std::to_string(id);
+            NXLOG_I(kTag, "%s: choices %u: [%s]; picks %u", a_.name.c_str(), p.seq, ids.c_str(), a.index);
+        } else return;
+        due_.push_back({t + answer_delay_, a});
+    }
+    void send_answers(double t) {
+        while (!due_.empty() && due_.front().first <= t && link_ && joined_) {
+            const proto::Answer& a = due_.front().second;
+            const std::vector<uint8_t> b = proto::encode(a);
+            const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, b.data(), b.size()));
+            NXLOG_I(kTag, "%s: answer to talk %u seq %u: %s %u %s", a_.name.c_str(), a.talk, a.seq,
+                    a.type == proto::AnswerType::Choice ? "pick" : "advance", a.index, ok ? "sent" : "COULD NOT be queued");
+            due_.erase(due_.begin());
+        }
+    }
+
     void send_intent(proto::Intent& in, const std::string& what) {
         if (!link_ || !joined_) {
             NXLOG_W(kTag, "%s: %s not sent: not joined", a_.name.c_str(), what.c_str());
@@ -293,6 +346,7 @@ public:
             joined_ = false;
             return;
         }
+        send_answers(t);
         if (joined_ && have_place_ && t - last_tx_ >= 1.0 / kHz) {
             last_tx_ = t;
             step(t);
@@ -359,6 +413,12 @@ private:
                     NXLOG_I(kTag, "%s: cell (%d,%d,%d) is now block 0x%x, anchored part 0x%x (flags %u, %zu bytes)", a_.name.c_str(), r.x(), r.y(),
                             r.z(), blk & 0x7ff, part, r.flags, r.bytes.size());
                 }
+                break;
+            }
+            case proto::Kind::Present: {
+                proto::Present p;
+                if (proto::decode(body, n, &p, &why)) on_present(p, t);
+                else NXLOG_W(kTag, "%s: present does not decode: %s", a_.name.c_str(), why.c_str());
                 break;
             }
             case proto::Kind::Refusal: {
@@ -474,6 +534,10 @@ private:
     std::map<uint16_t, proto::ItemLook> items_;   // ground items the server sent (P4)
     std::vector<proto::BagSlot> bag_;             // this bot's bag record (P4)
     uint32_t intent_seq_ = 0;
+    std::vector<uint8_t> picks_;                             // P5a: the next choice indexes
+    std::vector<std::pair<double, proto::Answer>> due_;     // P5a: answers waiting for their time
+    double answer_delay_ = 1.0;
+    bool answers_on_ = true;
 };
 
 // The commands file, followed like `tail -f`: each new full line is one command.
@@ -542,6 +606,24 @@ bool intent_command(Bot& bot, const std::string& line) {
     }
     if (verb == "pickup") {
         bot.intent_pickup(w.empty() ? -1 : at(0));
+        return true;
+    }
+    if (verb == "talk" && !w.empty()) {
+        bot.intent_talk(static_cast<uint16_t>(at(0)));
+        return true;
+    }
+    if (verb == "choose") {
+        std::vector<uint8_t> picks;
+        for (size_t i = 0; i < w.size(); ++i) picks.push_back(static_cast<uint8_t>(at(i)));
+        bot.choose(picks);
+        return true;
+    }
+    if (verb == "answerdelay" && !w.empty()) {
+        bot.answer_delay(std::strtod(w[0].c_str(), nullptr));
+        return true;
+    }
+    if (verb == "answers" && !w.empty()) {
+        bot.answers(w[0] != "off");
         return true;
     }
     if (verb == "drop" && !w.empty()) {   // a bare "drop" is the connection drop

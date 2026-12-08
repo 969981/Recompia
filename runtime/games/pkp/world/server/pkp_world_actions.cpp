@@ -3,6 +3,7 @@
 #include "world/server/pkp_world_actions.h"
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -18,6 +19,7 @@
 #include "world/shared/pkp_world_drops.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::server::actions {
 namespace {
@@ -33,6 +35,11 @@ struct CellEdit {
     int x, y, z;
     uint16_t block;
 };
+struct Placement {
+    uint32_t chara;
+    unsigned slot;
+    float heading;
+};
 struct Seat {
     std::string who;
     bool pending = false;     // set by seat(), taken by the game thread
@@ -45,6 +52,7 @@ uint64_t g_base = 0;
 std::mutex g_mu;
 std::deque<Queued> g_in;
 std::vector<CellEdit> g_edits_in;
+std::vector<Placement> g_places_in;
 std::array<Seat, players::kSlots> g_seat_in{};
 std::array<bool, players::kSlots> g_unseat_in{};
 Out g_out;
@@ -56,6 +64,7 @@ std::array<std::string, players::kSlots> g_who;
 std::map<uint16_t, drops::Ground> g_items;
 uint64_t g_frames = 0, g_intents = 0, g_refused = 0;
 bool g_items_ready = false;
+bool g_acting = false;   // inside act()'s scope
 
 std::string who(unsigned slot) { return g_who[slot].empty() ? "slot " + std::to_string(slot) : g_who[slot] + " (slot " + std::to_string(slot) + ")"; }
 
@@ -372,7 +381,8 @@ void run(::Ctx* c, const Queued& q) {
             what = t;
             break;
         }
-        case proto::IntentType::BagOrder: break;
+        case proto::IntentType::BagOrder:
+        case proto::IntentType::Talk: break;   // talks go to pkp_world_talks.h, never here
     }
     bag::Contents after;
     acting::leave(g_base, s, &after);
@@ -423,11 +433,66 @@ void run_edit(::Ctx* c, const CellEdit& e) {
             before, after);
 }
 
+// The resident in front of the body (heading = atan2(x, z): ahead is (sin h, cos h)), turned to face it.
+void run_place(::Ctx* c, const Placement& p) {
+    const uint64_t a = residents::actor_of(g_base, p.chara);
+    const uint64_t body = players::in_slot(g_base, p.slot);
+    float at[4] = {};
+    if (!a || !players::position(body, at)) {
+        NXLOG_I(kTag, "actions: operator places resident %u in front of slot %u: %s", p.chara, p.slot, !a ? "no such resident alive" : "no body there");
+        return;
+    }
+    const float h = p.heading;
+    const uint64_t sp = guest::scratch(c);
+    const float to[4] = {at[0] + kPlaceAhead * std::sin(h), at[1], at[2] + kPlaceAhead * std::cos(h), 1.f};
+    std::memcpy(reinterpret_cast<void*>(sp + 0x10), to, sizeof to);
+    guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(a) + L::kActorSetPosition), a, sp + 0x10, 1, 0, 0, sp);
+    const float face = h + 3.14159265f;
+    guest::call_nf<1, 1>(c, guest::rd<uint64_t>(guest::rd<uint64_t>(a) + L::kActorSetHeading), {a}, {face}, nullptr, sp);
+    float now[4] = {};
+    std::memcpy(now, reinterpret_cast<const void*>(a + L::kPosition), sizeof now);
+    NXLOG_I(kTag, "actions: operator placed resident %u (actor 0x%llx, id 0x%x) %.0f units ahead of slot %u's body at %.0f %.0f %.0f heading %.2f: "
+                  "now at %.0f %.0f %.0f",
+            p.chara, static_cast<unsigned long long>(a), guest::rd<uint16_t>(a + L::kPlayerActorId), kPlaceAhead, p.slot, at[0], at[1], at[2], h,
+            now[0], now[1], now[2]);
+}
+
 }  // namespace
 
 void edit_cell(int x, int y, int z, uint16_t block) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_edits_in.push_back({x, y, z, block});
+}
+
+void place_resident(uint32_t chara, unsigned slot, float heading) {
+    if (slot >= players::kSlots) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_places_in.push_back({chara, slot, heading});
+}
+
+bool act(::Ctx* c, unsigned slot, unsigned into, const char* what, const std::function<void()>& fn, std::string* why) {
+    (void)c;
+    if (g_acting) {
+        fn();
+        return true;
+    }
+    if (slot >= players::kSlots || !g_bags[slot]) {
+        *why = "the player has no bag here (not seated or its record not loaded)";
+        return false;
+    }
+    acting::Scope s;
+    if (!acting::enter(g_base, slot, *g_bags[slot], &s, why, into)) return false;
+    g_acting = true;
+    fn();
+    g_acting = false;
+    bag::Contents after;
+    acting::leave(g_base, s, &after);
+    if (after.money == g_bags[slot]->money && after.slots == g_bags[slot]->slots) return true;
+    NXLOG_I(kTag, "actions: %s in %s's scope (body 0x%llx in PM slot %u) changed its bag: %s", what, who(slot).c_str(),
+            static_cast<unsigned long long>(s.body), into, bag_diff(*g_bags[slot], after).c_str());
+    g_bags[slot] = after;
+    emit_bag(slot, after, what);
+    return true;
 }
 
 void start(uint64_t base) {
@@ -486,6 +551,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     if (!g_base) return;
     std::deque<Queued> work;
     std::vector<CellEdit> edits;
+    std::vector<Placement> places;
     std::array<Seat, players::kSlots> seats{};
     std::array<bool, players::kSlots> unseats{};
     {
@@ -497,6 +563,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         if (stage_up) {
             work.swap(g_in);
             edits.swap(g_edits_in);
+            places.swap(g_places_in);
         }
     }
     for (unsigned i = 0; i < players::kSlots; ++i) {
@@ -529,6 +596,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     ++g_frames;
     for (const Queued& q : work) run(c, q);
     for (const CellEdit& e : edits) run_edit(c, e);
+    for (const Placement& p : places) run_place(c, p);
     if (g_frames % kItemFrames == 0) poll_items();
 }
 

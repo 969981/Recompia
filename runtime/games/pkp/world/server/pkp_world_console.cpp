@@ -98,11 +98,19 @@ bool Console::frame(Server& s) {
                 say("setblock: cell (" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + ") gets block " +
                     std::to_string(block) + " on the next game frame (the game's cell writer; every client gets the change)");
             }
+        } else if (cmd == "tpnpc") {
+            unsigned chara = 0, slot = 0;
+            if (std::sscanf(arg.c_str(), "%u %u", &chara, &slot) != 2 || slot > 3) {
+                say("tpnpc: give the resident's chara and a player slot (0..3)");
+            } else {
+                say(s.place_resident(chara, slot));
+            }
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | say <text> | stop");
+            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | say <text> | "
+                "stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

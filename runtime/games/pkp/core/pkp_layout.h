@@ -1101,4 +1101,58 @@ constexpr uint64_t kVfInit = 0x10;
 constexpr uint64_t kPadGateRoot = 0x3561710, kPadGateFlags = 0x10;
 constexpr uint8_t kPadGateBit = 0x10;
 
+// World server P5a: talks (modding-docs world-server/P5-NOTES.md, gate0/EVENT-LANES-*.md). The A press handler 0x31347c calls the talk
+// start kTalkStart(ctx, lane, &u16 target actor id, 1) (return address kTalkStartFromPress; ctx = *(*(main + kTalkCtxGot))) and, when it
+// returns 1, the contents notice kTalkedNotice(*(GM + kGameContents), &u16 target id) (GM = **GOT kGameManagerGot). The talk start runs the
+// talk selector 0x4c3ec8 on the lane's player (PM + 0x30 for lane 0, PM + 0x38 otherwise) and queues the talk's record on the lane
+// (kEventQueue lane, kQueuePending + 1); a busy lane drops it (EVENT-LANES-RUNTIME 4).
+constexpr uint64_t kTalkStart = 0x3180e0, kTalkStartFromPress = 0x314058, kTalkCtxGot = 0x3484678;
+constexpr uint64_t kTalkedNotice = 0x1355ec, kGameContents = 0xd8;
+// The press handler kPressHandler(component, player) (static, 0x31347c): it returns 0 at once while the player moves (player +
+// kPressMover -> +0x40/+0x48 speed^2 >= 0.01), the camera manager's +0xccc + slot byte is set, player + kPressBusy u8 is set or player +
+// kPressState u32 is 1 or 3. Then a talk needs component + kPressTalk u8 (a talk target picked) and not +0x33 / +0x32 / +0x4cf, the
+// target id at component + kPressTarget (u16, kind bits >> 12 in 1..4); the resident's part (actor vt+0x410) then passes 0x29d910,
+// 0x2f190c(player), 0x317f18, its +0x249c not 1..5 and 0x317fc0(ER, &id) false, or the press gets notice 0xf1 instead of the talk start.
+// Component + kPressPickup / kPressCarry (+0x36 / +0xc9) route to pickups first.
+constexpr uint64_t kPressHandler = 0x31347c, kPressMover = 0x18a8, kPressBusy = 0x5a10, kPressState = 0x53a8;
+constexpr uint64_t kPressTalk = 0x436, kPressTarget = 0x66c, kPressPickup = 0x36, kPressCarry = 0xc9, kPressCameraBusy = 0xccc;
+// The lanes: two (runner kEventRunners + lane * kRunnerSize, queue lane kEventQueue + lane * kQueueSlot). kRunnerTick(runner) is one
+// runner's state machine (the game's per-frame tick 0x475e40 runs it on lane 0 only offline); kQueueDispatch(Q, lane) starts the lane's
+// next ready record. Runner + kRunnerSlot u8 = its lane, + kRunnerSkip u16 bit 0 = the skip bit every 0x4520c4 caller reads (the command
+// finishes at once).
+constexpr uint64_t kRunnerTick = 0x475fb8, kQueueDispatch = 0x479380, kRunnerSkip = 0x2002;
+constexpr unsigned kTalkLanes = 2;
+// The script dispatcher kScriptDispatch(track, &command {u32 id, args}) (track + kTrackRunner = its runner); before commands in its
+// close sets (ids <= 0x29 in kCloseMaskLow, 0x79 + i for bit i of kCloseMaskHigh) it closes the lane's open message window.
+constexpr uint64_t kScriptDispatch = 0x44f6e8, kTrackRunner = 0x38, kTrackStep = 0x6c;
+constexpr uint64_t kCloseMaskLow = 0x2600c000021ull, kCloseMaskHigh = 0x321;
+// The message body kMessageBody(track, ...) (a step machine at track + kTrackStep, 0..6) asks the lane's window (w0 = runner + kRunnerSlot)
+// through these, and only these, window calls (verified static, 0x44f820..0x450ebc):
+//   kWinCanOpen(slot) -> bit 0: no window up, open a new one: kWinOpen(slot, &msg) -> handle (stored at runner + 0x1fec), or the timed
+//   one kWinOpenTimed(s0 15.0, slot, &msg, 1, 1); else kWinCanNext(slot, &msg) -> bit 0: kWinNext(slot, &msg) puts the text in the open one.
+//   kWinShowing(slot) -> nonzero while the text is up (step 3 waits; kWinAuto(slot) -> bit 0 lets it pass anyway).
+//   kWinChoices(slot, &list) opens the choice list (kChoiceListBytes, proto kChoice*), then kWinChoiceArg(slot, w1).
+//   kWinPicked(slot) -> the picked entry's text id, < 0 while none; kWinPickedIndex(slot) -> its index (step 5).
+//   kWinChoiceDone(slot) -> kWinChoiceClose(slot); kWinChoiceDone2(slot) -> kWinChoiceClose2(slot) (after a pick).
+//   kWinUp(slot) -> bit 0: a window is up; kWinUpClosable(slot); kWinClose(slot) and kWinCloseStyle(slot) close it.
+constexpr uint64_t kMessageBody = 0x44f820, kMessageBodyEnd = 0x450ebc;
+// Step 1 (before the window is asked) holds the message (returns 1, step stays 1) while either holds (static, 0x44f820 case 1):
+//   the lane's camera entry (kLaneStates is the camera manager) + slot * kLaneStateStride has +kLaneStateMode == 1 (the event
+//   camera) and +kLaneStateBusy != 0 (its move is under way; only slot 0's camera is ticked offline, so slot 1's never finishes:
+//   verified runtime, P5 run 6, lane 1 held 660+ dispatches with mode 1 busy 1)
+//   (unless the command's flag argument skips that test), or runner + kRunnerHoldMotion is 1..2000 and kBodyMotion(the lane's body,
+//   PM+0x30 / +0x38) returns it (the message waits for the body to leave that motion); a fade test holds it 180 frames at most.
+constexpr uint64_t kLaneStates = 0x3561948, kLaneStateStride = 0x150, kLaneStateMode = 0x4a0, kLaneStateBusy = 0x5d1;
+constexpr uint64_t kRunnerHoldMotion = 0x15f4, kBodyMotion = 0x27d900;
+constexpr uint64_t kWinCanOpen = 0xaa2e64, kWinOpen = 0xaa1324, kWinOpenTimed = 0xaa1600, kWinCanNext = 0xaa2d8c, kWinNext = 0xaa1438;
+constexpr uint64_t kWinShowing = 0xaa1e6c, kWinAuto = 0xbf270, kWinChoices = 0xaa1510, kWinChoiceArg = 0xaa31c0;
+constexpr uint64_t kWinPicked = 0xaa237c, kWinPickedIndex = 0xaa21cc, kWinChoiceDone = 0xaa2f40, kWinChoiceClose = 0xaa2a30;
+constexpr uint64_t kWinChoiceDone2 = 0xaa3298, kWinChoiceClose2 = 0xaa30ec;
+constexpr uint64_t kWinUp = 0xaa2bdc, kWinUpClosable = 0xaa2454, kWinClose = 0xaa2604, kWinCloseStyle = 0xaa26dc;
+// (list): clears a choice list (kChoiceListBytes) as 0x44f820 step 4 does first. Step 4 then writes per entry i (text id valid,
+// 1..0xf9f) u32 0x1c at + i * 0x358 + 8 and u16 id at + 0x10, every id at + kChoiceIds + 4 * i, then the tail: u8 count + 0x1430,
+// u32 + 0x1434 (cancel index), + 0x1438, + 0x143c (0x480046 when the cancel index < 6), u8 + 0x1442 (cancel index < 6).
+constexpr uint64_t kChoiceListInit = 0x451500, kChoiceIds = 0x1418;
+constexpr float kWinTimedSeconds = 15.0f;
+
 }  // namespace nxrt::games::pkp::layout

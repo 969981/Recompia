@@ -11,7 +11,7 @@
 // A refusal, a kick or a lost connection is logged with its reason and shown over the picture. Before the server's world is in, the
 // game quits; after, the world feature takes it back to the title (pkp_world_leave.h; a client never plays on in a world of its own).
 // P4: the player's actions go to the server as intents (pkp_world_cuts.h); its cell deltas, ground items and bag record go to the apply
-// module (pkp_world_apply.h).
+// module (pkp_world_apply.h). P5a: talk intents and answers go out, Presents go to the talk player (pkp_world_talk.h).
 //
 // P2c: the server's entity spawns/despawns/states and world time go to the replica (pkp_world_replica.h); the own player's position
 // goes to the server 20/s, unreliable. Counts of both directions are logged once a second.

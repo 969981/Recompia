@@ -18,6 +18,7 @@
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_records.h"
 #include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_talks.h"
 
 namespace nxrt::games::pkp::world::server {
 namespace {
@@ -96,6 +97,7 @@ void Server::free_slot(Slot& s, const char* why) {
     bodies::unseat(slot, s.name + " " + short_uuid(s.uuid) + " (" + why + ")");
     entities::seat(slot, false);   // its body's despawn goes to every client with the next sample
     actions::unseat(slot);
+    talks::gone(slot, why);
     records::flush(now_s_, true, why);
     s = Slot{};
 }
@@ -178,6 +180,7 @@ void Server::on_request(const wl::Event& e) {
     bodies::seat(static_cast<unsigned>(i), seating);   // a held slot keeps its body
     entities::seat(static_cast<unsigned>(i), true);
     actions::seat(static_cast<unsigned>(i), who, rec.has_bag, rec.bag);   // a rejoin of a held slot: the record has its last bag
+    talks::seat(static_cast<unsigned>(i), who);
     s.placed = false;
     s.unplaced_rx = 0;
     s.have_last = false;
@@ -208,6 +211,7 @@ void Server::on_disconnected(const wl::Event& e) {
         NXLOG_I(kTag, "server: %s %s dropped from slot %d after %.1f s: %s (%s); the slot waits %.0f s for a rejoin", s->name.c_str(),
                 short_uuid(s->uuid).c_str(), slot, stayed, wl::reason_name(e.reason), e.text.c_str(), kHoldSeconds);
         s->state = Slot::Held;   // the body stays for a rejoin
+        talks::gone(static_cast<unsigned>(slot), "dropped (slot held)");   // a talk does not wait for the rejoin
         s->conn = 0;
         s->awaiting = false;
         s->streaming = false;
@@ -230,6 +234,7 @@ void Server::on_message(const wl::Event& e) {
     NXLOG_D(kTag, "server: %s from %s, %zu bytes", k->name, who.c_str(), n);
     if (k->kind == proto::Kind::Position && s) return on_position(*s, body, n);
     if (k->kind == proto::Kind::Intent && s) return on_intent(*s, body, n);
+    if (k->kind == proto::Kind::Answer && s) return on_answer(*s, body, n);
     ++unhandled_;   // counted, one line a second
     unhandled_last_ = std::string(k->name) + " from " + who;
 }
@@ -434,11 +439,42 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
             NXLOG_I(kTag, "server: intent %u pick-up-part from %s (slot %d): part 0x%x anchored at (%d,%d,%d)", in.seq, s.name.c_str(), slot, in.block,
                     in.cell[0], in.cell[1], in.cell[2]);
             break;
+        case proto::IntentType::Talk:
+            NXLOG_I(kTag, "server: intent %u talk from %s (slot %d): resident %u (client actor id 0x%x)", in.seq, s.name.c_str(), slot, in.chara,
+                    in.actor);
+            return talks::push(static_cast<unsigned>(slot), in);
     }
     actions::push(static_cast<unsigned>(slot), in);
 }
 
+std::string Server::place_resident(unsigned chara, unsigned slot) {
+    if (slot >= slots_.size() || slots_[slot].state == Slot::Free) return "tpnpc: no player in slot " + std::to_string(slot);
+    actions::place_resident(chara, slot, slots_[slot].heading);
+    return fmt("tpnpc: resident %u goes in front of %s (slot %u, heading %.2f) on the next game frame", chara, slots_[slot].name.c_str(), slot,
+               slots_[slot].heading);
+}
+
+void Server::on_answer(Slot& s, const uint8_t* body, size_t n) {
+    proto::Answer a;
+    std::string why;
+    const int slot = static_cast<int>(&s - slots_.data());
+    if (!proto::decode(body, n, &a, &why)) {
+        NXLOG_I(kTag, "server: answer from %s (slot %d) refused: %s", s.name.c_str(), slot, why.c_str());
+        return;
+    }
+    NXLOG_I(kTag, "server: answer from %s (slot %d): talk %u seq %u type %u index %u text 0x%x", s.name.c_str(), slot, a.talk, a.seq,
+            static_cast<unsigned>(a.type), a.index, a.text_id);
+    talks::answer(static_cast<unsigned>(slot), a);
+}
+
 void Server::world_deltas() {
+    for (const talks::Out& o : talks::take()) {   // P5a: what the talks show, to the causer and the watchers
+        if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || !slots_[o.slot].streaming) continue;
+        send_reliable(slots_[o.slot], proto::Kind::Present, proto::encode(o.present));
+        if (o.present.type != proto::PresentType::Cue)
+            NXLOG_I(kTag, "server: present %s of talk %u (seq %u%s) to %s", proto::present_name(o.present.type), o.present.talk, o.present.seq,
+                    o.present.flags & proto::kPresentWatcher ? ", as a watcher" : "", slots_[o.slot].name.c_str());
+    }
     proto::CellDelta cells;
     if (dirty::take(&cells)) {
         for (Slot& s : slots_) {
@@ -556,6 +592,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     s.pos_last_s = now_s_;
     s.pos_flags = p.flags;
     std::memcpy(s.pos, p.pos, sizeof s.pos);
+    s.heading = p.heading;
     if (!(p.flags & proto::kPosPlaced)) {   // still the boot's spawn point: the record keeps the place the client is about to be put at
         if (++s.unplaced_rx == 1 || s.unplaced_rx % 100 == 0)
             NXLOG_I(kTag, "server: %s (slot %d) is not placed yet (%llu positions so far, now at %.1f %.1f %.1f): record and body wait", s.name.c_str(),
@@ -686,6 +723,7 @@ std::vector<std::string> Server::status_lines() const {
                     static_cast<unsigned long long>(ticks_), players(), cap_, static_cast<unsigned long long>(tx),
                     static_cast<unsigned long long>(rx)));
     v.insert(v.end(), rows.begin(), rows.end());
+    for (const std::string& l : talks::status_lines()) v.push_back("  " + l);
     return v;
 }
 

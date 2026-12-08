@@ -56,6 +56,20 @@ uint64_t actor_of(uint64_t base, uint32_t chara) {
     return 0;
 }
 
+uint64_t actor_by_id(uint64_t base, uint16_t id) {
+    const uint64_t m = players::manager(base);
+    if (!m || (id & kActorIdKindMask) != kActorIdKind2) return 0;
+    for (uint64_t i = 0; i < L::kManagerKind2Count; ++i) {
+        const uint64_t a = guest::deref(m + L::kManagerKind2 + 8 * i);
+        if (is_resident(base, a) && guest::rd<uint16_t>(a + L::kPlayerActorId) == id) return a;
+    }
+    return 0;
+}
+
+uint32_t chara_of(uint64_t base, uint64_t actor) {
+    return is_resident(base, actor) ? guest::rd<uint32_t>(actor + L::kResidentChara) : L::kCharaCount;
+}
+
 uint64_t spawn(::Ctx* c, uint64_t base, uint32_t chara, const std::vector<uint8_t>& rec, std::string* why) {
     const uint64_t s = stage_data(base), cm = chara_manager(base);
     if (!s || !cm) {

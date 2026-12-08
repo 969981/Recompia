@@ -23,8 +23,9 @@ namespace nxrt::games::pkp::world::proto {
 
 // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d); 5: the player's look in the hello, Place, position
 // flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4); 7: cell deltas as the game's own cell records, placed
-// parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c)
-inline constexpr uint16_t kProtocolVersion = 8;
+// parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c); 9: talks run by the server (talk
+// intent, Present, Answer; P5a)
+inline constexpr uint16_t kProtocolVersion = 9;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -216,6 +217,7 @@ enum class IntentType : uint8_t {
     BagOrder = 5,   // the bag rearranged on the client (bag screen): the whole bag; the server takes it when it holds the same items
     AddPart = 6,    // a placed part (furniture, decoration): the part add 0x211de0's record (kPartRec bytes) and its descriptor
     PickUpPart = 7, // a placed part picked up (0x1a921c): its anchor cell and part id
+    Talk = 8,       // (P5a) the A press started a talk (0x3180e0 from the press handler): the resident's chara and the client's actor id of it
 };
 inline constexpr size_t kPartRec = 0x14, kPartDesc = 0x4c;
 inline constexpr size_t kRemoveStack = 0x98;   // the part remove 0x137620's stack arguments as the placement passes them ([sp] .. [sp+0x90])
@@ -251,6 +253,8 @@ struct Intent {
     bool has_desc = false;               // AddPart: false: the game's default descriptor
     uint8_t part_desc[kPartDesc] = {};   // AddPart
     std::vector<PartRemove> removes;     // AddPart: the part removes the placement ran first (at most kMaxRemoves)
+    uint16_t chara = 0;                  // Talk: the resident's CharacterStatus index (the same on server and client)
+    uint16_t actor = 0;                  // Talk: the client's own actor id of it (logs; actor ids differ between processes)
 };
 // CellDelta (server -> client, reliable): u16 rows, each: u32 cell word (x & 0xfff | (y & 0xff) << 12 | z << 20), u8 flags, u8 length,
 // the bytes the game's cell serializer 0x20df00 wrote for those flags (flags bit 0: the 0x1c-byte cell record with the anchored part).
@@ -299,6 +303,53 @@ bool decode(const uint8_t* body, size_t n, Refusal* r, std::string* why);
 std::vector<uint8_t> encode_look(const ItemLook& l);
 bool decode_look(const std::vector<uint8_t>& b, ItemLook* l);
 const char* intent_name(IntentType t);
+
+// ---- talks (P5a, pkp_world_proto_talk.cpp; modding-docs world-server/P5-NOTES.md) ----
+// The server runs a talk's event script for the player who pressed A (the causer) and streams what its message body 0x44f820 asks the
+// window for. A client shows it with the game's own window calls on its screen 0 and answers each wait (D9: one round trip late).
+enum class PresentType : uint8_t {
+    Start = 1,     // a talk of `causer` with resident `chara` started on lane `lane`
+    Message = 2,   // a message (seq): `mode` 0 a new window (0xaa1324), 1 the next text in the open one (0xaa1438), 2 a timed one (0xaa1600)
+    Choices = 3,   // a choice list (seq): ids, kinds, the list's tail bytes; `value` = the 0xaa31c0 argument that followed it
+    Close = 4,     // the window closed: `mode` 0 = 0xaa2604, 1 = 0xaa26dc
+    Cue = 5,       // a script command ran on the talk's lane: `value` = its id (what the scene does, for the census and the client's log)
+    End = 6,       // the talk is over (`why`); the lane is free
+    Queued = 7,    // both lanes are busy: the talk waits, `value` = its place in the queue
+};
+inline constexpr uint8_t kPresentWatcher = 1;      // Present::flags: sent to a player in range of the scene (D8), not the causer
+inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
+inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
+inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
+inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
+struct Present {
+    uint32_t talk = 0;
+    PresentType type = PresentType::Start;
+    uint8_t flags = 0;
+    uint8_t causer = 0;    // member index
+    uint8_t lane = 0;
+    uint16_t chara = 0;
+    uint32_t seq = 0;
+    uint8_t mode = 0;
+    std::vector<uint8_t> msg;            // Message: kMessageBytes, the args pointer at kMessageArgsPtr stored as an offset into it
+    std::vector<uint32_t> choice_kinds;  // Choices: per entry +kChoiceKind
+    std::vector<uint16_t> choice_ids;    // Choices: per entry +kChoiceId (a text id)
+    uint8_t choice_tail[kChoiceTail] = {};
+    uint32_t value = 0;
+    std::string why;
+};
+enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3 };
+struct Answer {   // client -> server, reliable
+    uint32_t talk = 0, seq = 0;
+    AnswerType type = AnswerType::Advance;
+    uint8_t index = 0;      // Choice: the picked index
+    uint16_t text_id = 0;   // Choice: the picked entry's text id (the server checks it)
+    std::string text;       // Text: a keyboard's text
+};
+std::vector<uint8_t> encode(const Present& p);
+bool decode(const uint8_t* body, size_t n, Present* p, std::string* why);
+std::vector<uint8_t> encode(const Answer& a);
+bool decode(const uint8_t* body, size_t n, Answer* a, std::string* why);
+const char* present_name(PresentType t);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

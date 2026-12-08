@@ -16,6 +16,7 @@
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
+#include "world/client/pkp_world_talk.h"
 
 namespace nxrt::games::pkp::world::client {
 namespace {
@@ -163,6 +164,12 @@ void Client::on_message(const wl::Event& e) {
             own_player::on_place(p);
             return;
         }
+        case proto::Kind::Present: {
+            proto::Present p;
+            if (!proto::decode(body, n, &p, &why)) break;
+            talk::on_present(p);
+            return;
+        }
         case proto::Kind::EntityDespawn: {
             proto::EntityDespawn d;
             if (!proto::decode(body, n, &d, &why)) break;
@@ -287,14 +294,22 @@ void Client::send_position(double now_s) {
                             p.heading, kPositionHz);
 }
 
-// P4: the actions the cut points captured (cuts::take), reliable, in order.
+// P4: the actions the cut points captured (cuts::take), reliable, in order; P5a: the talk intents and the talk answers (talk::take_*).
 void Client::send_intents() {
-    for (const proto::Intent& in : cuts::take()) {
+    std::vector<proto::Intent> ins = cuts::take();
+    for (proto::Intent& in : talk::take_intents()) ins.push_back(std::move(in));
+    for (const proto::Intent& in : ins) {
         const std::vector<uint8_t> body = proto::encode(in);
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));
         ++intents_tx_;
         NXLOG_I(kTag, "client: intent %u %s %s (%zu bytes; %llu sent)", in.seq, proto::intent_name(in.type), ok ? "sent" : "COULD NOT be queued",
                 body.size(), static_cast<unsigned long long>(intents_tx_));
+    }
+    for (const proto::Answer& a : talk::take_answers()) {
+        const std::vector<uint8_t> body = proto::encode(a);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, body.data(), body.size()));
+        NXLOG_I(kTag, "client: answer to talk %u seq %u (type %u index %u) %s", a.talk, a.seq, static_cast<unsigned>(a.type), a.index,
+                ok ? "sent" : "COULD NOT be queued");
     }
 }
 

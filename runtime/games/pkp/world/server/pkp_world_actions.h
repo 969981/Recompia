@@ -21,6 +21,7 @@
 // owner (PlayerRecord) and into its record. Every intent, refusal and change is logged.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,15 @@ void push(unsigned pm_slot, const proto::Intent& in);
 // Main thread: the operator's cell edit (console `setblock`): the game's cell writer on the game thread, outside any player's scope,
 // as the game's own scripts write cells (the dirty-cell module sends it like any other server change).
 void edit_cell(int x, int y, int z, uint16_t block);
+// Main thread: the operator's resident placement (console `tpnpc`, a rig aid for talks): the resident `chara` moved to kPlaceAhead
+// units in front of the body in PM slot `slot` (along `heading`, the one the player's positions carry), turned to face it (the actor's
+// own set-position and set-heading); the stream carries it.
+inline constexpr float kPlaceAhead = 70.0f;
+void place_resident(uint32_t chara, unsigned slot, float heading);
+// Game thread (P5a): `fn` runs inside the acting scope of the player in `slot` with its body in PM slot `into` (a talk's start and its
+// lane's ticks, pkp_world_talks.h); a bag it changed becomes a BagChange (`what` names it). Inside a scope already: fn runs as it is.
+// False with *why when the player has no bag here or the scope cannot be made (fn did not run).
+bool act(::Ctx* c, unsigned slot, unsigned into, const char* what, const std::function<void()>& fn, std::string* why);
 bool take(Out* out);
 // Main thread: every ground item alive now (spawns), for a client that just got its snapshot.
 std::vector<proto::EntitySpawn> current_items();

@@ -15,22 +15,25 @@ uint64_t slot_ptr(uint64_t pm, unsigned slot) { return pm + L::kManagerPlayer + 
 
 }  // namespace
 
-bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope* s, std::string* why) {
+bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope* s, std::string* why, unsigned into) {
     *s = Scope{};
     s->slot = slot;
+    s->into = into;
     const uint64_t pm = players::manager(base);
-    s->own_body = players::in_slot(base, 0);
+    s->own_body = players::in_slot(base, into);
     s->body = players::in_slot(base, slot);
-    if (!pm || !s->own_body || !s->body) {
-        *why = !pm ? "no player manager" : !s->own_body ? "no body in PM slot 0" : "no server body in the player's slot";
+    // An empty PM slot `into` (no player seated there; never slot 0, the server's own body) takes the body as it is: the swap leaves
+    // the player's own slot empty for the scope.
+    if (!pm || (!s->own_body && into == 0) || !s->body || into >= players::kSlots) {
+        *why = !pm ? "no player manager" : !s->own_body ? "no body in PM slot " + std::to_string(into) : "no server body in the player's slot";
         return false;
     }
     if (!bag::read(base, &s->own_bag) || !bag::write(base, player_bag)) {
         *why = "the bag could not be swapped in";
         return false;
     }
-    if (slot != 0) {
-        guest::wr<uint64_t>(slot_ptr(pm, 0), s->body);
+    if (slot != into) {
+        guest::wr<uint64_t>(slot_ptr(pm, into), s->body);
         guest::wr<uint64_t>(slot_ptr(pm, slot), s->own_body);
         s->swapped = true;
     }
@@ -44,7 +47,7 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
     bag::write(base, s.own_bag);
     if (s.swapped) {
         const uint64_t pm = players::manager(base);
-        guest::wr<uint64_t>(slot_ptr(pm, 0), s.own_body);
+        guest::wr<uint64_t>(slot_ptr(pm, s.into), s.own_body);
         guest::wr<uint64_t>(slot_ptr(pm, s.slot), s.body);
     }
     s.ok = false;
