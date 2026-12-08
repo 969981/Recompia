@@ -31,6 +31,7 @@
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_player_data.h"
+#include "world/server/pkp_world_pause.h"
 #include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
@@ -150,6 +151,7 @@ void install_server(const FeatureInstall& in) {
     world::server::bodies::start(in.base);
     world::server::entities::start(in.base);
     world::server::tick::start(in.base);
+    world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
     world::server::regions::start(in.base);
     world::server::requests::install(in.hooks, in.base);
@@ -200,6 +202,7 @@ void frame(bool, double, play::GameFrame*) {
     State& s = st();
     if (s.server) {
         s.server->frame(now_s(), s.ticks.load(std::memory_order_relaxed));
+        world::server::pause::set_players(s.server->players());
         if (s.console && !s.stopping && s.console->frame(*s.server)) {
             s.stopping = true;
             s.server->begin_stop();   // the world is saved before the quit (P4: changed cells)
@@ -222,6 +225,7 @@ void game_frame(::Ctx* c) {
         world::server::bodies::game_frame(c, up);
         world::server::entities::game_frame(c, up);
         world::server::tick::game_frame(up);
+        world::server::pause::game_frame(up);
         world::server::actions::game_frame(c, up);
         world::server::talks::game_frame(c, up);   // after the actions: a player seated this frame has its bag for the talk's scope
         world::server::dirty::game_frame(c, up);   // after the intents and talks: their cells go out in the same frame
@@ -252,6 +256,7 @@ void remove() {
         world::server::bodies::stop();
         world::server::entities::stop();
         world::server::tick::stop();
+        world::server::pause::stop();
         world::server::talks::stop();
         world::server::actions::stop();
         world::server::dirty::stop();

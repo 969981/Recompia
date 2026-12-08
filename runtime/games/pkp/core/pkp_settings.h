@@ -97,6 +97,7 @@ enum class Key : uint8_t {
     WorldAutosaveMinutes,
     WorldBackupEvery,
     WorldBackupsKept,
+    WorldPauseWhenEmpty,
     Count
 };
 

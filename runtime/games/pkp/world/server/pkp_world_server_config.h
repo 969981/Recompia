@@ -14,6 +14,7 @@ struct Values {
     std::string password;
     int autosave_minutes = 10;
     int backups_kept = 10;
+    bool pause_when_empty = false;
     std::string log_level = "info";
 };
 

@@ -81,6 +81,22 @@ bool parse_toml_int(const std::string& raw, int* out) {
     return true;
 }
 
+bool parse_toml_bool(const std::string& raw, bool* out) {
+    std::string s = raw;
+    const size_t hash = s.find('#');
+    if (hash != std::string::npos) s.resize(hash);
+    s = text::lower(text::trim(s));
+    if (s == "true" || s == "1" || s == "yes" || s == "on") {
+        *out = true;
+        return true;
+    }
+    if (s == "false" || s == "0" || s == "no" || s == "off") {
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
 std::string format_default(const Values& v) {
     std::ostringstream os;
     os << "# Recompia world server configuration\n"
@@ -91,6 +107,7 @@ std::string format_default(const Values& v) {
        << "password = " << toml_escape(v.password) << "\n"
        << "autosave_minutes = " << v.autosave_minutes << "\n"
        << "backups_kept = " << v.backups_kept << "\n"
+       << "pause_when_empty = " << (v.pause_when_empty ? "true" : "false") << "\n"
        << "log_level = " << toml_escape(v.log_level) << "\n";
     return os.str();
 }
@@ -101,6 +118,15 @@ void apply_int(const char* key, int value, const char* toml_key) {
         return;
     }
     nxrt::config_set("pkp", key, std::to_string(value).c_str());
+}
+
+void apply_bool(const char* key, bool value, const char* toml_key) {
+    if (locked_by_env_or_cli("pkp", key)) {
+        NXLOG_I(kTag, "server_config: ignoring server.toml %s = %s (overridden by %s)", toml_key, value ? "true" : "false",
+                nxrt::config_source("pkp", key));
+        return;
+    }
+    nxrt::config_set("pkp", key, value ? "true" : "false");
 }
 
 void apply_str(const char* key, const std::string& value, const char* toml_key, bool secret = false) {
@@ -137,7 +163,7 @@ Values load() {
         return v;
     }
 
-    bool has_port = false, has_max = false, has_pass = false, has_auto = false, has_keep = false, has_log = false;
+    bool has_port = false, has_max = false, has_pass = false, has_auto = false, has_keep = false, has_pause = false, has_log = false;
     std::string line;
     int lineno = 0;
     while (std::getline(in, line)) {
@@ -154,6 +180,7 @@ Values load() {
         const std::string raw = t.substr(eq + 1);
         std::string sv;
         int iv = 0;
+        bool bv = false;
         if (k == "world_name" && parse_toml_string(raw, &sv)) {
             v.world_name = sv;
         } else if (k == "port" && parse_toml_int(raw, &iv)) {
@@ -171,6 +198,9 @@ Values load() {
         } else if (k == "backups_kept" && parse_toml_int(raw, &iv)) {
             v.backups_kept = iv;
             has_keep = true;
+        } else if (k == "pause_when_empty" && parse_toml_bool(raw, &bv)) {
+            v.pause_when_empty = bv;
+            has_pause = true;
         } else if (k == "log_level" && parse_toml_string(raw, &sv)) {
             v.log_level = sv;
             has_log = true;
@@ -184,6 +214,7 @@ Values load() {
     if (has_pass) apply_str("world_password", v.password, "password", true);
     if (has_auto) apply_int("world_autosave_minutes", v.autosave_minutes, "autosave_minutes");
     if (has_keep) apply_int("world_backups_kept", v.backups_kept, "backups_kept");
+    if (has_pause) apply_bool("world_pause_when_empty", v.pause_when_empty, "pause_when_empty");
     if (has_log && !v.log_level.empty()) {
         if (locked_by_env_or_cli("log", "level")) {
             NXLOG_I(kTag, "server_config: ignoring server.toml log_level = '%s' (overridden by %s)", v.log_level.c_str(),
@@ -194,9 +225,10 @@ Values load() {
         }
     }
 
-    NXLOG_I(kTag, "server_config: loaded %s (world '%s', port %d, max_players %d, password %s, autosave %d min, keep %d, log_level '%s')",
+    NXLOG_I(kTag,
+            "server_config: loaded %s (world '%s', port %d, max_players %d, password %s, autosave %d min, keep %d, pause_empty %s, log_level '%s')",
             path_u8.c_str(), v.world_name.c_str(), v.port, v.max_players, v.password.empty() ? "none" : "set",
-            v.autosave_minutes, v.backups_kept, v.log_level.c_str());
+            v.autosave_minutes, v.backups_kept, v.pause_when_empty ? "true" : "false", v.log_level.c_str());
     return v;
 }
 
