@@ -30,6 +30,7 @@
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_regions.h"
+#include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_talks.h"
@@ -141,6 +142,7 @@ void install_server(const FeatureInstall& in, uint16_t port) {
     world::server::tick::start(in.base);
     world::server::actions::start(in.base);
     world::server::regions::start(in.base);
+    world::server::requests::start(in.base);
     world::server::dirty::install(in.hooks, in.base);
     world::server::talks::install(in.hooks, in.base);
     world::server::friends::install(in.hooks, in.base);
@@ -213,6 +215,7 @@ void game_frame(::Ctx* c) {
         world::server::talks::game_frame(c, up);   // after the actions: a player seated this frame has its bag for the talk's scope
         world::server::dirty::game_frame(c, up);   // after the intents and talks: their cells go out in the same frame
         world::server::regions::game_frame(up);    // P6a: the shared save regions, after everything that writes them this frame
+        world::server::requests::game_frame(up);   // P6b: request and quest changes logged (they reach clients as field deltas)
         world::server::player_data::game_frame(now_s());
         world::server::snapshot::game_frame(c, tick);
     }
@@ -240,6 +243,7 @@ void remove() {
         world::server::actions::stop();
         world::server::dirty::stop();
         world::server::regions::stop();
+        world::server::requests::stop();
         world::server::player_data::flush(0, true, "server stop");
     }
     if (s.client) {

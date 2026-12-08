@@ -2,6 +2,7 @@
 // World server: the terminal console (pkp_world_console.h).
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_actions.h"
+#include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
 
 #include <cstdio>
@@ -105,12 +106,23 @@ bool Console::frame(Server& s) {
             } else {
                 say(s.place_resident(chara, slot));
             }
+        } else if (cmd == "requests") {
+            for (const std::string& l : requests::lines()) say(l);
+        } else if (cmd == "give") {
+            unsigned slot = 0, item = 0, count = 0;
+            if (std::sscanf(arg.c_str(), "%u %i %u", &slot, &item, &count) != 3 || slot > 3 || !item || item > 0x1fff || !count || count > 255) {
+                say("give: give a player slot (0..3), an item id (1..0x1fff) and a count (1..255)");
+            } else {
+                actions::give(slot, item, static_cast<uint8_t>(count));
+                say("give: item " + std::to_string(item) + " x" + std::to_string(count) + " goes into slot " + std::to_string(slot) +
+                    "'s bag on the next game frame (its record; the player gets it as a bag record)");
+            }
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | say <text> | "
-                "stop");
+            say("commands: list | status | kick <name or UUID start> | save | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | requests | "
+                "give <slot> <item> <count> | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

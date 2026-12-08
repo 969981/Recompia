@@ -44,6 +44,11 @@ struct Placement {
     unsigned frames = 0;   // game frames it was held so far
 };
 std::vector<Placement> g_held;   // game thread: placements held for kPlaceHoldFrames
+struct Gift {
+    unsigned slot;
+    uint32_t item;
+    uint8_t count;
+};
 struct Seat {
     std::string who;
     bool pending = false;     // set by seat(), taken by the game thread
@@ -57,6 +62,7 @@ std::mutex g_mu;
 std::deque<Queued> g_in;
 std::vector<CellEdit> g_edits_in;
 std::vector<Placement> g_places_in;
+std::vector<Gift> g_gifts_in;
 std::array<Seat, players::kSlots> g_seat_in{};
 std::array<bool, players::kSlots> g_unseat_in{};
 Out g_out;
@@ -477,7 +483,41 @@ bool run_place(::Ctx* c, const Placement& p) {
     return true;
 }
 
+void run_gift(::Ctx* c, const Gift& g) {
+    if (!g_bags[g.slot]) {
+        NXLOG_I(kTag, "actions: operator gift of item 0x%x x%u to slot %u: no player with a bag there", g.item, g.count, g.slot);
+        return;
+    }
+    bag::Contents b = *g_bags[g.slot];
+    int at = bag::find(b.slots, g.item);
+    if (at >= 0 && b.slots[at].count + g.count > 255) at = -1;
+    if (at < 0) {
+        for (size_t i = 0; i < b.slots.size(); ++i)
+            if (!b.slots[i].count) {
+                at = static_cast<int>(i);
+                break;
+            }
+        if (at < 0) {
+            NXLOG_I(kTag, "actions: operator gift of item 0x%x x%u to %s: its bag is full", g.item, g.count, who(g.slot).c_str());
+            return;
+        }
+        b.slots[at].item = (b.slots[at].item & 0x80000000u) | g.item;
+        b.slots[at].count = 0;
+    }
+    b.slots[at].count = static_cast<uint8_t>(b.slots[at].count + g.count);
+    NXLOG_I(kTag, "actions: operator gift: item 0x%x x%u into %s's bag slot %d (now x%u)", g.item, g.count, who(g.slot).c_str(), at, b.slots[at].count);
+    g_bags[g.slot] = b;
+    emit_bag(g.slot, b, "operator gift");
+    log_bag_kinds(c, g.slot, b);   // what the gift places (a part's id for the rig's placepart)
+}
+
 }  // namespace
+
+void give(unsigned slot, uint32_t item, uint8_t count) {
+    if (slot >= players::kSlots) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_gifts_in.push_back({slot, item, count});
+}
 
 void edit_cell(int x, int y, int z, uint16_t block) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -572,6 +612,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     std::deque<Queued> work;
     std::vector<CellEdit> edits;
     std::vector<Placement> places;
+    std::vector<Gift> gifts;
     std::array<Seat, players::kSlots> seats{};
     std::array<bool, players::kSlots> unseats{};
     {
@@ -584,6 +625,7 @@ void game_frame(::Ctx* c, bool stage_up) {
             work.swap(g_in);
             edits.swap(g_edits_in);
             places.swap(g_places_in);
+            gifts.swap(g_gifts_in);
         }
     }
     for (unsigned i = 0; i < players::kSlots; ++i) {
@@ -616,6 +658,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     ++g_frames;
     for (const Queued& q : work) run(c, q);
     for (const CellEdit& e : edits) run_edit(c, e);
+    for (const Gift& g : gifts) run_gift(c, g);
     for (const Placement& p : places) {
         for (auto it = g_held.begin(); it != g_held.end();) it = it->chara == p.chara ? g_held.erase(it) : it + 1;
         if (run_place(c, p)) g_held.push_back(p);

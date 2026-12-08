@@ -5,14 +5,16 @@
 // near its start (a circle or a back-and-forth line at walking speed). It answers the server's Place like a client: its path continues
 // from the place its record holds. Commands (one per line, from a file it follows, like the server rig's console): join, leave (a clean
 // quit), drop (the connection ends without the player's goodbye: the server holds the slot), rejoin (leave + join), still, walk, quit.
-// P4 intents (sent to the server, which acts them out; the bot applies nothing itself): break x y z [k=v ...] and breakrel dx dy dz
-// [k=v ...] (relative to the bot's own cell; k = w0 x4 w5 w6 w7 s0..s6, the break leaf's other arguments, hex or decimal), place x y z
-// block [item] and placerel dx dy dz block [item] (item 0 or none: the first stack of the bot's bag record), pickup [net] (none: the
-// nearest ground item), drop bar count (a bar slot of the bag). P4b: placepart x y z part dir and placepartrel dx dy dz part dir (the
-// game's default descriptor; a trailing `rm`: the part at the anchor cell is removed first, as the placement removes a replaceable
-// part, P4c), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there). P5a: talk chara (a talk intent for that
-// resident); the server's Presents are logged and answered after `answerdelay s` (default 1): a message with an advance, a choice list
-// with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering (the server's deadlines answer), `answers on`.
+// P4 intents (sent to the server, which acts them out; the bot applies nothing itself, pkp_world_bot_intents.h): break x y z [k=v ...]
+// and breakrel dx dy dz [k=v ...] (relative to the bot's own cell; k = w0 x4 w5 w6 w7 s0..s6, the break leaf's other arguments, hex or
+// decimal), place x y z block [item] and placerel dx dy dz block [item] (item 0 or none: the first stack of the bot's bag record), pickup
+// [net] (none: the nearest ground item), drop bar count (a bar slot of the bag). P4b: placepart x y z part dir and placepartrel dx dy dz
+// part dir (the game's default descriptor; a trailing `rm`: the part at the anchor cell is removed first, as the placement removes a
+// replaceable part, P4c), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there). P5a: talk chara (a talk
+// intent for that resident); the server's Presents are logged and answered after `answerdelay s` (default 1): a message with an
+// advance, a choice list with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering (the server's
+// deadlines answer), `answers on`. P6a: buy, claim, container, peek (the commands' list is at intent_command). What the field deltas and
+// the player data bring is logged by the view (pkp_world_bot_view.h).
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
 //   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
@@ -37,10 +39,14 @@
 
 #include "nxrt/log.h"
 #include "nxrt/world_link.h"
+#include "world/bot/pkp_world_bot_intents.h"
+#include "world/bot/pkp_world_bot_view.h"
 #include "world/proto/pkp_world_proto.h"
 
 namespace wl = nxrt::world_link;
 namespace proto = nxrt::games::pkp::world::proto;
+namespace intents = nxrt::games::pkp::world::bot::intents;
+using nxrt::games::pkp::world::bot::View;
 
 namespace {
 
@@ -89,7 +95,7 @@ bool read_builds(const std::string& log, Args* a) {
 
 class Bot {
 public:
-    explicit Bot(const Args& a) : a_(a) {}
+    explicit Bot(const Args& a) : a_(a), view_(a.name) {}
 
     void join() {
         if (link_) return;
@@ -137,59 +143,21 @@ public:
         NXLOG_I(kTag, "%s: %s", a_.name.c_str(), on ? "walks" : "stands still");
     }
 
-    // P4 intents (the test tool's direct intents; a real client captures them at the game's cut points).
     // The cell the bot stands in (x/z: position + 102400 over 100; y: position over 100).
     void own_cell(int* x, int* y, int* z) const {
         *x = static_cast<int>(std::floor((pos_[0] + 102400.f) / 100.f));
         *y = static_cast<int>(std::floor((pos_[1] + 0.2f) / 100.f));
         *z = static_cast<int>(std::floor((pos_[2] + 102400.f) / 100.f));
     }
-    // break: the break leaf's arguments for (x, y, z); w0 = this bot's member index, the rest as given ("k=v" pairs from the command:
-    // x4, w5, w6, w7, s0..s6 = the stack words; a real client's values are in its "cuts: break leaf" log line).
-    void intent_break(int x, int y, int z, const std::map<std::string, uint64_t>& kv) {
-        proto::Intent in;
-        in.type = proto::IntentType::Break;
-        in.regs[0] = kv.count("w0") ? kv.at("w0") : static_cast<uint64_t>(slot_ < 0 ? 0 : slot_);
-        in.regs[1] = static_cast<uint32_t>(x);
-        in.regs[2] = static_cast<uint32_t>(y);
-        in.regs[3] = static_cast<uint32_t>(z);
-        const char* rk[] = {"x4", "w5", "w6", "w7"};
-        for (int k = 0; k < 4; ++k) in.regs[4 + k] = kv.count(rk[k]) ? kv.at(rk[k]) : 0;
-        for (int k = 0; k < 7; ++k) {
-            const std::string sk = "s" + std::to_string(k);
-            in.stack[k] = kv.count(sk) ? kv.at(sk) : 0;
-        }
-        send_intent(in, "break at (" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + ")");
+    int member() const { return slot_; }
+    // The first stack of the bag record (0: none).
+    uint32_t first_item() const {
+        for (const proto::BagSlot& s : bag_)
+            if ((s.item & 0x1fff) && s.count) return s.item;
+        return 0;
     }
-    // place: block id at (x, y, z) from the bag item (0: the first stack in the bag record), the placement's own record (-1.0, the
-    // bot's actor id 0x1000 | member + 1, flags 0x1029 = the offline kind 9 | 0x1020, rotation 0, 0xff000000).
-    void intent_place(int x, int y, int z, uint16_t block, uint32_t item) {
-        if (!item)
-            for (const proto::BagSlot& s : bag_)
-                if ((s.item & 0x1fff) && s.count) {
-                    item = s.item;
-                    break;
-                }
-        proto::Intent in;
-        in.type = proto::IntentType::Place;
-        in.cell[0] = static_cast<int16_t>(x);
-        in.cell[1] = static_cast<int16_t>(y);
-        in.cell[2] = static_cast<int16_t>(z);
-        in.block = block;
-        in.item = item;
-        const uint32_t minus_one = 0xbf800000;
-        std::memcpy(in.desc, &minus_one, 4);
-        const uint16_t actor = static_cast<uint16_t>(0x1000 | (slot_ + 1)), flags = 0x1029;
-        std::memcpy(in.desc + 0xc, &actor, 2);
-        std::memcpy(in.desc + 0xe, &flags, 2);
-        const uint32_t tail = 0xff000000;
-        std::memcpy(in.desc + 0x11, &tail, 4);
-        char b[96];
-        std::snprintf(b, sizeof b, "place block 0x%x at (%d,%d,%d) from item 0x%x", block, x, y, z, item);
-        send_intent(in, b);
-    }
-    // pickup: the ground item in net slot `net`, or (net < 0) the nearest one the server sent.
-    void intent_pickup(int net) {
+    // The nearest ground item the server sent (net < 0) or that net slot: false when none is known.
+    bool ground_item(int net, uint16_t* key, uint32_t* item) const {
         if (net < 0) {
             float best = 1e30f;
             for (const auto& [k, l] : items_) {
@@ -201,107 +169,23 @@ public:
             }
         }
         auto it = items_.find(static_cast<uint16_t>(net < 0 ? 0 : net));
-        if (net < 0 || it == items_.end()) {
-            NXLOG_I(kTag, "%s: pickup: no ground item %d known", a_.name.c_str(), net);
+        if (net < 0 || it == items_.end()) return false;
+        *key = static_cast<uint16_t>(net);
+        *item = it->second.item;
+        return true;
+    }
+    const std::vector<proto::BagSlot>& bag() const { return bag_; }
+    const View& view() const { return view_; }
+
+    void send_intent(intents::Built b) {
+        if (!link_ || !joined_) {
+            NXLOG_W(kTag, "%s: %s not sent: not joined", a_.name.c_str(), b.what.c_str());
             return;
         }
-        proto::Intent in;
-        in.type = proto::IntentType::Pickup;
-        in.net = static_cast<uint16_t>(net);
-        in.item = it->second.item;
-        send_intent(in, "pickup of ground item " + std::to_string(net));
-    }
-    // placepart: part id at (x, y, z) facing dir, the game's default descriptor (the server's part add takes null for it).
-    // remove_first: the part remove the player's placement runs on a replaceable part in the footprint, at the anchor cell first (its
-    // arguments as the placement passes them: w4 1, the stack byte +0x70 0xff).
-    void intent_add_part(int x, int y, int z, uint16_t part, uint8_t dir, bool remove_first) {
-        proto::Intent in;
-        in.type = proto::IntentType::AddPart;
-        const uint16_t v[4] = {part, static_cast<uint16_t>(x), static_cast<uint16_t>(y), static_cast<uint16_t>(z)};
-        std::memcpy(in.part_rec, v, sizeof v);
-        in.part_rec[0xa] = dir;
-        if (remove_first) {
-            proto::PartRemove m;
-            m.cell[0] = static_cast<int16_t>(x);
-            m.cell[1] = static_cast<int16_t>(y);
-            m.cell[2] = static_cast<int16_t>(z);
-            m.regs[0] = 1;
-            m.stack[0x70] = 0xff;
-            in.removes.push_back(m);
-        }
-        char b[112];
-        std::snprintf(b, sizeof b, "add part 0x%x at (%d,%d,%d) dir %u%s", part, x, y, z, dir, remove_first ? ", the part there removed first" : "");
-        send_intent(in, b);
-    }
-    // pickuppart: the part anchored at (x, y, z), id `part`.
-    void intent_pick_up_part(int x, int y, int z, uint16_t part) {
-        proto::Intent in;
-        in.type = proto::IntentType::PickUpPart;
-        in.cell[0] = static_cast<int16_t>(x);
-        in.cell[1] = static_cast<int16_t>(y);
-        in.cell[2] = static_cast<int16_t>(z);
-        in.block = part;
-        char b[96];
-        std::snprintf(b, sizeof b, "pick up part 0x%x at (%d,%d,%d)", part, x, y, z);
-        send_intent(in, b);
-    }
-    void intent_drop(uint8_t bar, uint8_t count) {
-        proto::Intent in;
-        in.type = proto::IntentType::Drop;
-        in.bar = bar;
-        in.count = count;
-        send_intent(in, "drop of bar slot " + std::to_string(bar));
-    }
-    void intent_talk(uint16_t chara) {
-        proto::Intent in;
-        in.type = proto::IntentType::Talk;
-        in.chara = chara;
-        send_intent(in, "talk with resident " + std::to_string(chara));
-    }
-    // P6a: the menu operations.
-    void intent_menu(proto::IntentType t, std::array<uint32_t, 4> args) {
-        proto::Intent in;
-        in.type = t;
-        for (int k = 0; k < 4; ++k) in.menu[k] = args[k];
-        char b[96];
-        std::snprintf(b, sizeof b, "%s %u %u %u %u", proto::intent_name(t), args[0], args[1], args[2], args[3]);
-        send_intent(in, b);
-    }
-    void intent_container(uint32_t kind, uint32_t type, uint32_t id, size_t bag_slot, uint8_t count) {
-        if (bag_.size() != proto::kBagSlots || bag_slot >= bag_.size() || !bag_[bag_slot].count || count > bag_[bag_slot].count) {
-            NXLOG_W(kTag, "%s: container move not sent: bag slot %zu does not hold %u (no bag record yet, or another stack)", a_.name.c_str(), bag_slot, count);
-            return;
-        }
-        proto::Intent in;
-        in.type = proto::IntentType::Container;
-        in.menu[0] = kind;
-        in.menu[1] = type;
-        in.menu[2] = id;
-        in.menu[3] = 0;
-        in.bag = bag_;
-        proto::BagSlot moved = in.bag[bag_slot];
-        moved.count = count;
-        in.bag[bag_slot].count = static_cast<uint8_t>(in.bag[bag_slot].count - count);
-        if (!in.bag[bag_slot].count) in.bag[bag_slot].item &= 0x80000000u;
-        in.slots.push_back(moved);
-        char b[128];
-        std::snprintf(b, sizeof b, "container move of 0x%x x%u from bag slot %zu into container kind %u type %u id %u", moved.item, count, bag_slot, kind,
-                      type, id);
-        send_intent(in, b);
-    }
-    // The bytes the field deltas brought for save root + at (the bot keeps only what came in deltas; '..' = never sent).
-    void peek(uint32_t at, size_t n) {
-        std::string s;
-        char b[4];
-        for (size_t i = 0; i < n && i < 256; ++i) {
-            auto it = view_.find(at + static_cast<uint32_t>(i));
-            if (it == view_.end()) s += "..";
-            else {
-                std::snprintf(b, sizeof b, "%02x", it->second);
-                s += b;
-            }
-        }
-        NXLOG_I(kTag, "%s: peek save root + 0x%x (%zu bytes, from the field deltas): %s", a_.name.c_str(), at, n, s.c_str());
+        b.in.seq = ++intent_seq_;
+        const std::vector<uint8_t> e = proto::encode(b.in);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, e.data(), e.size()));
+        NXLOG_I(kTag, "%s: intent %u %s %s", a_.name.c_str(), b.in.seq, b.what.c_str(), ok ? "sent" : "COULD NOT be queued");
     }
     void choose(const std::vector<uint8_t>& picks) {
         picks_.insert(picks_.end(), picks.begin(), picks.end());
@@ -359,19 +243,7 @@ private:
         }
     }
 
-    void send_intent(proto::Intent& in, const std::string& what) {
-        if (!link_ || !joined_) {
-            NXLOG_W(kTag, "%s: %s not sent: not joined", a_.name.c_str(), what.c_str());
-            return;
-        }
-        in.seq = ++intent_seq_;
-        const std::vector<uint8_t> b = proto::encode(in);
-        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, b.data(), b.size()));
-        NXLOG_I(kTag, "%s: intent %u %s %s", a_.name.c_str(), in.seq, what.c_str(), ok ? "sent" : "COULD NOT be queued");
-    }
-
 public:
-
     void frame(double t) {
         if (!link_) return;
         for (const wl::Event& e : link_->poll()) {
@@ -496,45 +368,14 @@ private:
                 NXLOG_I(kTag, "%s: bag record: %d stacks, money %u (first: %s)", a_.name.c_str(), used, r.money, first.c_str());
                 break;
             }
-            case proto::Kind::FieldDelta: {   // P6a: logged per run; store slots decoded (a container move shows here)
+            case proto::Kind::FieldDelta: {
                 proto::FieldDelta d;
-                if (!proto::decode(body, n, &d, &why)) break;
-                size_t bytes = 0;
-                for (const proto::FieldRun& r : d.runs) {
-                    bytes += r.bytes.size();
-                    for (size_t i = 0; i < r.bytes.size(); ++i) view_[r.at + static_cast<uint32_t>(i)] = r.bytes[i];
-                    const bool store = (r.at >= 0x13d5970 && r.at < 0x13db7c0) || (r.at >= 0x13ea9a8 && r.at < 0x1462438);
-                    std::string slots;
-                    if (store) {
-                        const uint32_t base = r.at >= 0x13ea9a8 ? 0x13ea9a8 : 0x13d5970;
-                        for (uint32_t s = (r.at - base) / 16; s * 16 + base < r.at + r.bytes.size(); ++s) {
-                            const uint32_t o = base + s * 16;
-                            auto byte = [&](uint32_t a) { auto it = view_.find(a); return it == view_.end() ? 0u : static_cast<unsigned>(it->second); };
-                            const unsigned item = byte(o + 8) | (byte(o + 9) << 8) | (byte(o + 10) << 16) | (byte(o + 11) << 24), cnt = byte(o + 12);
-                            char b[64];
-                            std::snprintf(b, sizeof b, " [%s slot %u: 0x%x x%u]", base == 0x13d5970 ? "common" : "stage", s, item, cnt);
-                            slots += b;
-                        }
-                    }
-                    if (d.runs.size() <= 24 || store)
-                        NXLOG_I(kTag, "%s: field %s %u: run save root + 0x%x, %zu bytes%s", a_.name.c_str(), (d.flags & proto::kFieldCatchUp) ? "catch-up" : "delta",
-                                d.seq, r.at, r.bytes.size(), slots.c_str());
-                }
-                NXLOG_I(kTag, "%s: field %s %u: %zu runs, %zu bytes", a_.name.c_str(), (d.flags & proto::kFieldCatchUp) ? "catch-up" : "delta", d.seq,
-                        d.runs.size(), bytes);
+                if (proto::decode(body, n, &d, &why)) view_.field_delta(d);
                 break;
             }
             case proto::Kind::PlayerData: {
                 proto::PlayerData p;
-                if (!proto::decode(body, n, &p, &why)) break;
-                std::string ids, rows;
-                for (uint16_t id : p.claimed) ids += (ids.empty() ? "" : ",") + std::to_string(id);
-                for (const proto::FriendRow& f : p.friends) {
-                    char b[48];
-                    std::snprintf(b, sizeof b, "%s%u: points %u", rows.empty() ? "" : ", ", f.chara, f.bytes[0] | (f.bytes[1] << 8));
-                    rows += b;
-                }
-                NXLOG_I(kTag, "%s: player data: claims [%s], %zu friendship rows [%s]", a_.name.c_str(), ids.c_str(), p.friends.size(), rows.c_str());
+                if (proto::decode(body, n, &p, &why)) view_.player_data(p);
                 break;
             }
             case proto::Kind::EntityState: {
@@ -615,6 +456,7 @@ private:
     }
 
     Args a_;
+    View view_;                                   // the save bytes the field deltas brought (P6a, P6b)
     std::unique_ptr<wl::Endpoint> link_;
     wl::ConnId conn_ = 0;
     bool joined_ = false, placed_ = false, have_place_ = false, ended_ = false, walk_ = true;
@@ -628,7 +470,6 @@ private:
     std::map<unsigned, std::array<float, 3>> others_;
     std::map<uint16_t, proto::ItemLook> items_;   // ground items the server sent (P4)
     std::vector<proto::BagSlot> bag_;             // this bot's bag record (P4)
-    std::map<uint32_t, uint8_t> view_;            // the save root bytes the field deltas brought (P6a)
     uint32_t intent_seq_ = 0;
     std::vector<uint8_t> picks_;                             // P5a: the next choice indexes
     std::vector<std::pair<double, proto::Answer>> due_;     // P5a: answers waiting for their time
@@ -661,7 +502,7 @@ struct Commands {
     }
 };
 
-// The P4 intent commands (head of the file). False: not an intent command.
+// The intent commands (head of the file). False: not an intent command.
 bool intent_command(Bot& bot, const std::string& line) {
     std::istringstream is(line);
     std::string verb;
@@ -685,27 +526,32 @@ bool intent_command(Bot& bot, const std::string& line) {
             const size_t eq = w[i].find('=');
             if (eq != std::string::npos) kv[w[i].substr(0, eq)] = static_cast<uint64_t>(num(w[i].substr(eq + 1)));
         }
-        bot.intent_break(x, y, z, kv);
+        bot.send_intent(intents::break_cell(bot.member(), x, y, z, kv));
         return true;
     }
     if (verb == "place" || verb == "placerel") {
-        bot.intent_place(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint32_t>(w.size() > 4 ? num(w[4]) : 0));
+        uint32_t item = static_cast<uint32_t>(w.size() > 4 ? num(w[4]) : 0);
+        if (!item) item = bot.first_item();
+        bot.send_intent(intents::place(bot.member(), x, y, z, static_cast<uint16_t>(at(3)), item));
         return true;
     }
     if (verb == "placepart" || verb == "placepartrel") {
-        bot.intent_add_part(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint8_t>(at(4)), w.size() > 5 && w[5] == "rm");
+        bot.send_intent(intents::add_part(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint8_t>(at(4)), w.size() > 5 && w[5] == "rm"));
         return true;
     }
     if (verb == "pickuppart" || verb == "pickuppartrel") {
-        bot.intent_pick_up_part(x, y, z, static_cast<uint16_t>(at(3)));
+        bot.send_intent(intents::pick_up_part(x, y, z, static_cast<uint16_t>(at(3))));
         return true;
     }
     if (verb == "pickup") {
-        bot.intent_pickup(w.empty() ? -1 : at(0));
+        uint16_t key = 0;
+        uint32_t item = 0;
+        if (bot.ground_item(w.empty() ? -1 : at(0), &key, &item)) bot.send_intent(intents::pickup(key, item));
+        else NXLOG_I(kTag, "pickup: no ground item %s known", w.empty() ? "near" : w[0].c_str());
         return true;
     }
     if (verb == "talk" && !w.empty()) {
-        bot.intent_talk(static_cast<uint16_t>(at(0)));
+        bot.send_intent(intents::talk(static_cast<uint16_t>(at(0))));
         return true;
     }
     if (verb == "choose") {
@@ -725,25 +571,29 @@ bool intent_command(Bot& bot, const std::string& line) {
     // P6a: buy <entry> <count> [flag]; claim <id>; container <kind> <type> <id> <bag slot> <count>: that many of the bag slot's stack into
     // the container's first slot (a move into an empty container; the server checks the totals); peek <save root offset> <bytes>.
     if (verb == "buy" && !w.empty()) {
-        bot.intent_menu(proto::IntentType::Buy, {0, static_cast<uint32_t>(at(0)), static_cast<uint32_t>(w.size() > 1 ? at(1) : 1),
-                                                  static_cast<uint32_t>(at(2))});
+        bot.send_intent(intents::menu(proto::IntentType::Buy, {0, static_cast<uint32_t>(at(0)), static_cast<uint32_t>(w.size() > 1 ? at(1) : 1),
+                                                                static_cast<uint32_t>(at(2))}));
         return true;
     }
     if (verb == "claim" && !w.empty()) {
-        bot.intent_menu(proto::IntentType::Claim, {static_cast<uint32_t>(at(0)), 0, 0, 0});
+        bot.send_intent(intents::menu(proto::IntentType::Claim, {static_cast<uint32_t>(at(0)), 0, 0, 0}));
         return true;
     }
     if (verb == "container" && w.size() >= 5) {
-        bot.intent_container(static_cast<uint32_t>(at(0)), static_cast<uint32_t>(at(1)), static_cast<uint32_t>(at(2)), static_cast<size_t>(at(3)),
-                             static_cast<uint8_t>(at(4)));
+        intents::Built b;
+        std::string why;
+        if (intents::container(bot.bag(), static_cast<uint32_t>(at(0)), static_cast<uint32_t>(at(1)), static_cast<uint32_t>(at(2)),
+                               static_cast<size_t>(at(3)), static_cast<uint8_t>(at(4)), &b, &why))
+            bot.send_intent(std::move(b));
+        else NXLOG_W(kTag, "container move not sent: %s", why.c_str());
         return true;
     }
     if (verb == "peek" && w.size() >= 2) {
-        bot.peek(static_cast<uint32_t>(num(w[0])), static_cast<size_t>(at(1)));
+        bot.view().peek(static_cast<uint32_t>(num(w[0])), static_cast<size_t>(at(1)));
         return true;
     }
     if (verb == "drop" && !w.empty()) {   // a bare "drop" is the connection drop
-        bot.intent_drop(static_cast<uint8_t>(at(0)), static_cast<uint8_t>(w.size() > 1 ? at(1) : 1));
+        bot.send_intent(intents::drop(static_cast<uint8_t>(at(0)), static_cast<uint8_t>(w.size() > 1 ? at(1) : 1)));
         return true;
     }
     return false;

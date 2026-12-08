@@ -1211,6 +1211,7 @@ struct SharedRegion {
     const char* name;
 };
 inline constexpr SharedRegion kSharedRegions[] = {
+    {0x22fef0, 0x23c3d0, "general requests (one entry per chara, P6b)"},
     {0x4a26a0, 0x4a4404, "story and abilities"},
     {0x4a4408, 0x4a5410, "story and abilities (after the clock)"},
     {0x6a54f0, 0x7416ac, "contents, challenges, shop, histories"},
@@ -1222,5 +1223,23 @@ inline constexpr SharedRegion kSharedRegions[] = {
 };
 constexpr uint64_t kFriendGain = 0x3a89fc;      // (comp, s16 amount, w2 flag): every friendship gain; comp +0xc = u32 chara
 constexpr uint64_t kFriendGainChara = 0xc;
+
+// World server P6b (modding-docs world-server/P6-NOTES.md P6b; coop-v2/REQUESTS-RE.md 1, U1, U2). The general request entries: one per
+// chara (< kGeneralRequestCount) at save root + kGeneralRequests + chara * kGeneralRequestSize (the own CMNDAT copy; offline the game's
+// 3-way select takes it): +8 u8 state (0 none, 2 offered, 3 accepted, 4 fulfilled, 5 done), +0xe u8 progress, +0xf u8 type, +0x10 u16 the
+// request id, +0x12 u8 the target count, +0x14 u16 the reward item, +0x16 u8 its count, +0x18 u8 active (a request today). The unique
+// request manager MU = *(main + kUniqueManager): per id a 16-byte slot at MU + id * 16, +0 u16 the bound resident's actor id.
+constexpr uint64_t kGeneralRequests = 0x22fef0, kGeneralRequestSize = 0x30;
+constexpr uint32_t kGeneralRequestCount = 0x41a;
+constexpr uint64_t kGeneralState = 8, kGeneralProgress = 0xe, kGeneralType = 0xf, kGeneralId = 0x10, kGeneralTarget = 0x12;
+constexpr uint64_t kGeneralReward = 0x14, kGeneralRewardCount = 0x16, kGeneralActive = 0x18;
+constexpr uint64_t kUniqueManager = 0x3565160, kUniqueSlotSize = 0x10;
+// A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
+// (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
+// slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set
+// or kind (id >> 12) not 1..4: every item greyed, A does nothing) and a pick callback (GOT 0x34857f0 = 0x456d4c slot 0, 0x3485800 =
+// 0x456d58 slot 1 -> 0x473a60(slot, _, pick)) that opens the confirm and writes its handle to runner(slot) + kRunnerAnswer, which step 2
+// polls with 0xaa1f44 (a handle of -1 is never answered: 0xfe20f4). (0x456d64 / 0x456d70 -> 0x473be0 are another picker's pair.)
+constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
 
 }  // namespace nxrt::games::pkp::layout

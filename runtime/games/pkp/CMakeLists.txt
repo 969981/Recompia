@@ -316,6 +316,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_player_data.cpp"
         "${_pkp}/world/server/pkp_world_friends.cpp"
         "${_pkp}/world/server/pkp_world_menu_ops.cpp"
+        "${_pkp}/world/server/pkp_world_requests.cpp"
         "${_pkp}/world/client/pkp_world_client.cpp"
         "${_pkp}/world/client/pkp_world_menu_cuts.cpp"
         "${_pkp}/world/client/pkp_world_shared.cpp"
@@ -353,6 +354,8 @@ endif()
 # person-run tests with more players than fit on one PC. No game, no GPU; built on request only, in no package.
 add_executable(pkp_world_bot EXCLUDE_FROM_ALL
     "${_pkp}/world/bot/pkp_world_bot.cpp"
+    "${_pkp}/world/bot/pkp_world_bot_intents.cpp"
+    "${_pkp}/world/bot/pkp_world_bot_view.cpp"
     "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
     "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
     "${_pkp}/world/proto/pkp_world_proto_entities.cpp"
