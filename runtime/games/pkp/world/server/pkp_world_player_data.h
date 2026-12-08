@@ -46,6 +46,8 @@ std::set<uint16_t> all_claims();
 Fields friend_row(unsigned slot, uint16_t chara);
 std::map<uint16_t, Fields> friend_rows(unsigned slot);   // every row of the player (creatures it met)
 void set_friend_row(unsigned slot, uint16_t chara, const Fields& f);
+// Offline seeding (world_import): stores a friendship row directly for `uuid` (marks dirty for the next flush).
+void seed_friend_row(const std::string& uuid, uint16_t chara, const Fields& f);
 // Every player's fields of `chara` (the island tally takes the highest), seated or not.
 std::vector<Fields> all_rows(uint16_t chara);
 

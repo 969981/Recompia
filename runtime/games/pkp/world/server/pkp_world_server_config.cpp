@@ -94,7 +94,8 @@ std::string format_default(const Values& v) {
        << "backups_kept = " << v.backups_kept << "\n"
        << "log_level = " << toml_escape(v.log_level) << "\n"
        << "relay = " << toml_escape(v.relay) << "\n"
-       << "server_id = " << toml_escape(v.server_id) << "\n";
+       << "server_id = " << toml_escape(v.server_id) << "\n"
+       << "import_uuid = " << toml_escape(v.import_uuid) << "\n";
     return os.str();
 }
 
@@ -141,7 +142,7 @@ Values load() {
     }
 
     bool has_port = false, has_max = false, has_pass = false, has_auto = false, has_every = false, has_keep = false, has_log = false,
-         has_relay = false, has_sid = false;
+         has_relay = false, has_sid = false, has_import = false;
     std::string line;
     int lineno = 0;
     while (std::getline(in, line)) {
@@ -187,6 +188,9 @@ Values load() {
         } else if (k == "server_id" && parse_toml_string(raw, &sv)) {
             v.server_id = sv;
             has_sid = true;
+        } else if (k == "import_uuid" && parse_toml_string(raw, &sv)) {
+            v.import_uuid = sv;
+            has_import = true;
         } else {
             NXLOG_W(kTag, "server_config: %s:%d: unknown or invalid entry '%s'", path_u8.c_str(), lineno, k.c_str());
         }
@@ -200,6 +204,7 @@ Values load() {
     if (has_keep) apply_int("world_backups_kept", v.backups_kept, "backups_kept");
     if (has_relay) apply_str("world_relay", v.relay, "relay");
     if (has_sid) apply_str("world_server_id", v.server_id, "server_id");
+    if (has_import) apply_str("world_import_uuid", v.import_uuid, "import_uuid");
     if (has_log && !v.log_level.empty()) {
         if (locked_by_env_or_cli("log", "level")) {
             NXLOG_I(kTag, "server_config: ignoring server.toml log_level = '%s' (overridden by %s)", v.log_level.c_str(),

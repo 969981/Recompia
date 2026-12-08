@@ -18,6 +18,7 @@ struct Values {
     std::string log_level = "info";
     std::string relay;
     std::string server_id;
+    std::string import_uuid;
 };
 
 // Reads <world>/server.toml (writing a default file when missing) and applies its values to nxrt::config for any key not already set

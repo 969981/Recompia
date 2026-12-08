@@ -99,6 +99,7 @@ enum class Key : uint8_t {
     WorldBackupsKept,
     WorldRelay,
     WorldServerId,
+    WorldImportUuid,
     Count
 };
 

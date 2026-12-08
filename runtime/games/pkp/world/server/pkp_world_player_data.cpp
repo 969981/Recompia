@@ -250,6 +250,15 @@ void set_friend_row(unsigned slot, uint16_t chara, const Fields& f) {
     mark(slot);
 }
 
+void seed_friend_row(const std::string& uuid, uint16_t chara, const Fields& f) {
+    if (uuid.empty()) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    Data& d = g_data[uuid];
+    if (all_zero(f)) d.friends.erase(chara);
+    else d.friends[chara] = f;
+    g_dirty = true;
+}
+
 std::vector<Fields> all_rows(uint16_t chara) {
     std::lock_guard<std::mutex> lk(g_mu);
     std::vector<Fields> v;

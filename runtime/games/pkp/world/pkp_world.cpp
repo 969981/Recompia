@@ -28,6 +28,7 @@
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_friends.h"
+#include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_player_data.h"
@@ -149,6 +150,7 @@ void install_server(const FeatureInstall& in) {
     s.server = std::move(srv);
     s.console = std::make_unique<world::server::Console>();
     world::server::snapshot::start(in.base);
+    world::server::world_import::start(in.base, settings::get_str(settings::Key::WorldImportUuid));
     world::server::bodies::start(in.base);
     world::server::entities::start(in.base);
     world::server::tick::start(in.base);
@@ -232,6 +234,7 @@ void game_frame(::Ctx* c) {
         world::server::regions::game_frame(up);    // P6a: the shared save regions, after everything that writes them this frame
         world::server::requests::game_frame(up);   // P6b: request and quest changes logged (they reach clients as field deltas)
         world::server::player_data::game_frame(now_s());
+        world::server::world_import::game_frame(up, now_s());
         world::server::snapshot::game_frame(c, tick);
     }
     if (s.client && !s.left && s.client->ended_in_world()) leave_world(c, up);
@@ -253,6 +256,7 @@ void remove() {
     if (s.server) {
         s.server->stop(world::proto::kByeServerStopping, "the server is stopping");
         world::server::snapshot::stop();
+        world::server::world_import::stop();
         world::server::bodies::stop();
         world::server::entities::stop();
         world::server::tick::stop();
