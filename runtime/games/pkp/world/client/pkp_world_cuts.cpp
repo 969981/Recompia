@@ -25,6 +25,7 @@ namespace L = layout;
 uint64_t g_base = 0;
 std::mutex g_mu;
 std::vector<proto::Intent> g_out;
+std::vector<proto::PartRemove> g_removes;   // the placement's part removes waiting for its part add (under g_mu)
 uint32_t g_seq = 0;
 std::atomic<uint32_t> g_place_item{0};
 std::map<uint16_t, double> g_pickup_sent;   // net slot -> when its pickup was last sent (under g_mu)
@@ -173,22 +174,37 @@ int on_part_add(::Ctx* c, uint64_t, void*) {
     in.has_desc = c->x[3] && guest::ok(c->x[3], L::kPartDescBytes);
     if (in.has_desc) std::memcpy(in.part_desc, reinterpret_cast<const void*>(c->x[3]), sizeof in.part_desc);
     in.item = g_place_item.load(std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        in.removes.swap(g_removes);
+    }
     ++g_cut_part_add;
-    NXLOG_I(kTag, "cuts: part add 0x%x at (%u,%u,%u) dir %u from the player's placement: sent as an intent, not placed here (%llu)",
+    NXLOG_I(kTag, "cuts: part add 0x%x at (%u,%u,%u) dir %u from the player's placement (item 0x%x, %zu part removes before it): sent as an "
+                  "intent, not placed here (%llu)",
             in.part_rec[0] | (in.part_rec[1] << 8), in.part_rec[2] | (in.part_rec[3] << 8), in.part_rec[4] | (in.part_rec[5] << 8),
-            in.part_rec[6] | (in.part_rec[7] << 8), in.part_rec[0xa], static_cast<unsigned long long>(g_cut_part_add));
+            in.part_rec[6] | (in.part_rec[7] << 8), in.part_rec[0xa], in.item, in.removes.size(), static_cast<unsigned long long>(g_cut_part_add));
     queue(std::move(in));
     if (guest::ok(c->x[2], 1)) guest::wr<uint8_t>(c->x[2], 0);
     c->x[0] = 0;
     return 1;
 }
 
-// The part remove the player's placement runs on the replaceable parts in the new part's footprint (kPartRemoveFromPlace): not run here.
+// The part remove the player's placement runs on the replaceable parts in the new part's footprint (kPartRemoveFromPlace): not run
+// here; its arguments ride the placement's part add intent, and the server runs the removes before the add.
 int on_part_remove(::Ctx* c, uint64_t, void*) {
     if (!g_base || apply::applying() || c->x[30] - g_base != L::kPartRemoveFromPlace) return 0;
-    NXLOG_I(kTag, "cuts: part remove at (%d,%d,%d) from the player's placement: not run here (the server's part add decides)",
-            static_cast<int>(static_cast<int32_t>(c->x[1])), static_cast<int>(static_cast<int32_t>(c->x[2])),
-            static_cast<int>(static_cast<int32_t>(c->x[3])));
+    proto::PartRemove m;
+    for (int k = 0; k < 3; ++k) m.cell[k] = static_cast<int16_t>(c->x[1 + k]);
+    for (int k = 0; k < 4; ++k) m.regs[k] = c->x[4 + k];
+    if (guest::ok(c->x[31], sizeof m.stack)) std::memcpy(m.stack, reinterpret_cast<const void*>(c->x[31]), sizeof m.stack);
+    size_t n;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_removes.size() < proto::kMaxRemoves) g_removes.push_back(m);
+        n = g_removes.size();
+    }
+    NXLOG_I(kTag, "cuts: part remove at (%d,%d,%d) w4 %llu from the player's placement: not run here, kept for the part add intent (%zu kept)",
+            m.cell[0], m.cell[1], m.cell[2], static_cast<unsigned long long>(m.regs[0] & 0xffffffff), n);
     c->x[0] = 0;
     return 1;
 }
@@ -213,6 +229,13 @@ int on_part_pickup(::Ctx* c, uint64_t, void*) {
 // The player's placement (button path evidence): logged, run.
 int on_player_place(::Ctx* c, uint64_t, void*) {
     if (!g_base) return 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_removes.empty())
+            NXLOG_I(kTag, "cuts: %zu part removes of an earlier placement had no part add after them: dropped", g_removes.size());
+        g_removes.clear();
+    }
+    g_place_item.store(0, std::memory_order_relaxed);   // a block place sets it below; a part add has none (the server reads its part's item)
     NXLOG_I(kTag, "cuts: the player's placement 0x593120 runs (x0 0x%llx, w1 0x%llx, from 0x%llx)", static_cast<unsigned long long>(c->x[0]),
             static_cast<unsigned long long>(c->x[1] & 0xffffffff), static_cast<unsigned long long>(c->x[30] - g_base));
     return 0;
@@ -256,6 +279,7 @@ void remove() {
     for (const auto& [lr, n] : g_writer_callers) NXLOG_I(kTag, "cuts:   cell writer caller 0x%llx: %llu calls", static_cast<unsigned long long>(lr),
                                                          static_cast<unsigned long long>(n));
     g_out.clear();
+    g_removes.clear();
     g_pickup_sent.clear();
     g_writer_callers.clear();
     g_order_sent.clear();

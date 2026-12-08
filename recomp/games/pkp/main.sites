@@ -1148,3 +1148,6 @@ entryhook 0x7100211de0
 entryhook 0x7100137620
 entryhook 0x71001a921c
 entryhook 0x7100593120
+#   World server P4c (world/client/pkp_world_own_player.cpp): the player input component update 0x71003128a0 (virtual, x0 = component,
+#   component+8 = the player): logs the own player's pad bytes, hold timers and the pad gate (the button path; P4-NOTES.md P4c).
+entryhook 0x71003128a0

@@ -5,9 +5,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
+#include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/client/pkp_world_logic_off.h"
@@ -39,6 +41,14 @@ double g_placed_s = 0;       // when the place held (the guard runs kGuardSecond
 bool g_guarding = false, g_have_last = false;
 float g_last[4] = {};
 int g_replaces = 0;
+// the input component (game thread): slot 0's, seen by the update hook; the evidence lines
+namespace L = layout;
+bool g_rebind_due = false;   // a remake made pad 0's player again: its pad router is bound again on the next frame
+uint64_t g_input_calls = 0;
+uint32_t g_input_mask = 0;
+uint64_t g_input_bound = 1;   // the owner word last logged (1: none yet)
+uint8_t g_input_pad = 0xfe;
+uint8_t g_input_gate = 0xfe;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -142,10 +152,109 @@ void guard_place(uint64_t own, double t) {
                   "(re-place %d)", at[0], at[1], at[2], d, t - g_placed_s, g_replaces);
 }
 
+// The player input component's update: remembers slot 0's component for the rebind, and logs which player it serves, its pad
+// listener state and the held actions and hold timers (the first calls, every change of the held set or the binding, every 600th).
+int on_input_update(::Ctx* c, uint64_t, void*) {
+    if (!g_base) return 0;
+    const uint64_t comp = c->x[0];
+    if (!guest::ok(comp, L::kInputLocal + 1)) return 0;
+    const uint64_t ch = guest::rd<uint64_t>(comp + 8);
+    const bool own = ch && ch == players::in_slot(g_base, 0);
+    const uint64_t ids = guest::deref(g_base + L::kInputActionIds);
+    char held[96] = {}, timers[160] = {};
+    size_t hn = 0, tn = 0;
+    uint32_t mask = 0;
+    for (unsigned i = 0; i < L::kInputActions; ++i) {
+        const uint16_t id = ids && guest::ok(ids + 2 * i, 2) ? guest::rd<uint16_t>(ids + 2 * i) : 0;
+        const uint8_t h = guest::ok(comp + L::kInputHeld + id, 1) ? guest::rd<uint8_t>(comp + L::kInputHeld + id) : 0;
+        const float tm = guest::rd<float>(comp + L::kInputTimers + 4 * i);
+        if (h && hn < sizeof held - 8) {
+            mask |= 1u << i;
+            hn += std::snprintf(held + hn, sizeof held - hn, " %u", i);
+        }
+        if (tm != 0.f && tn < sizeof timers - 16) tn += std::snprintf(timers + tn, sizeof timers - tn, " %u:%.2f", i, tm);
+    }
+    ++g_input_calls;
+    const uint64_t bound = guest::rd<uint64_t>(comp + L::kInputBound);
+    const uint8_t pad = guest::rd<uint8_t>(comp + L::kInputPad);
+    const uint64_t groot = guest::deref(g_base + L::kPadGateRoot);
+    const uint8_t gate = groot && guest::ok(groot + L::kPadGateFlags, 1) ? guest::rd<uint8_t>(groot + L::kPadGateFlags) : 0xff;
+    const uint64_t lroot = guest::deref(g_base + L::kPadListenersRoot);
+    const uint64_t list = lroot && guest::ok(lroot + L::kPadListenerList, 8) ? guest::rd<uint64_t>(lroot + L::kPadListenerList) : 0;
+    const uint64_t listeners = list && guest::ok(list + 0x20, 8) ? guest::rd<uint64_t>(list + 0x20) : ~0ull;
+    const bool bound_changed = bound != g_input_bound || pad != g_input_pad || gate != g_input_gate;
+    g_input_gate = gate;
+    if (g_input_calls > 3 && mask == g_input_mask && !bound_changed && g_input_calls % 600) return 0;
+    g_input_mask = mask;
+    g_input_bound = bound;
+    g_input_pad = pad;
+    NXLOG_I(kTag, "own player: input component 0x%llx update %llu: player 0x%llx (%s), local pad %u, pad listener %s (owner 0x%llx, pad %u), "
+                  "held actions:%s, timers:%s; pad gate flags 0x%02x (bit 0x%02x %s), listener list %llu entries",
+            static_cast<unsigned long long>(comp), static_cast<unsigned long long>(g_input_calls), static_cast<unsigned long long>(ch),
+            own ? "PM slot 0" : "NOT PM slot 0", guest::rd<uint8_t>(comp + L::kInputLocal), bound == comp ? "bound" : "NOT bound",
+            static_cast<unsigned long long>(bound), pad, hn ? held : " none", tn ? timers : " none", gate, L::kPadGateBit,
+            (gate & L::kPadGateBit) ? "SET: pad callbacks skipped" : "clear", static_cast<unsigned long long>(listeners));
+    return 0;
+}
+
+// After the remake, pad 0's router block has the new player (+ 0x468, set by the spawn) but its two sub-objects are deinited and
+// their listener nodes are out of the list (pkp_layout.h kPadRouter). Redo for pad 0 what the router's stage setup 0x2ffe04 does:
+// init both sub-objects, set each node's owner and pad, add both nodes to the list. At the frame tick, outside the list's walk.
+// Once per remake (g_rebind_due); anything missing is logged and left.
+void rebind_pad(::Ctx* c, uint64_t own) {
+    if (!g_rebind_due) return;
+    g_rebind_due = false;
+    const uint64_t gm = guest::deref(guest::deref(g_base + L::kGameManagerGot));
+    const uint64_t r = gm && guest::ok(gm + L::kPadRouter, 8) ? guest::rd<uint64_t>(gm + L::kPadRouter) : 0;
+    const uint64_t lroot = guest::deref(g_base + L::kPadListenersRoot);
+    const uint64_t list = lroot && guest::ok(lroot + L::kPadListenerList, 8) ? guest::rd<uint64_t>(lroot + L::kPadListenerList) : 0;
+    if (!r || !guest::ok(r, L::kRouterBPad2 + 1) || !list || !guest::ok(list, 0x30)) {
+        NXLOG_W(kTag, "own player: pad router 0x%llx or pad listener list 0x%llx not there: the remade player's buttons are not bound again",
+                static_cast<unsigned long long>(r), static_cast<unsigned long long>(list));
+        return;
+    }
+    const uint64_t a = r + L::kRouterA, b = r + L::kRouterB;
+    const uint64_t player = guest::rd<uint64_t>(r + L::kRouterAPlayer);
+    const uint64_t a_owner = guest::rd<uint64_t>(r + L::kRouterANode + 8), b_owner = guest::rd<uint64_t>(r + L::kRouterBNode + 8);
+    const uint64_t before = guest::rd<uint64_t>(list + L::kListCount);
+    if (player != own) {
+        NXLOG_W(kTag, "own player: pad 0's router block holds player 0x%llx, not the remade own player 0x%llx: its buttons are not bound again",
+                static_cast<unsigned long long>(player), static_cast<unsigned long long>(own));
+        return;
+    }
+    if (a_owner == a && b_owner == b) {
+        NXLOG_I(kTag, "own player: pad 0's router nodes are bound already (list %llu entries): nothing to do", static_cast<unsigned long long>(before));
+        return;
+    }
+    guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(a) + L::kVfInit), a);
+    guest::wr<uint64_t>(b + 8, 0);
+    guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(b) + L::kVfInit), b);
+    guest::wr<uint64_t>(r + L::kRouterANode + 8, a);
+    guest::wr<uint8_t>(r + L::kRouterANode + 0x10, 0);
+    guest::wr<uint8_t>(r + L::kRouterAPad2, 0);
+    guest::call(c, g_base + L::kPadListenerAdd, list, r + L::kRouterANode);
+    guest::wr<uint8_t>(r + L::kRouterBPad2, 0);
+    guest::wr<uint64_t>(r + L::kRouterBNode + 8, b);
+    guest::wr<uint8_t>(r + L::kRouterBNode + 0x10, 0);
+    guest::call(c, g_base + L::kPadListenerAdd, list, r + L::kRouterBNode);
+    NXLOG_I(kTag, "own player: pad 0's router (0x%llx) bound again to the remade player 0x%llx: sub-objects inited, both listener nodes "
+                  "added (owners were 0x%llx / 0x%llx; list %llu -> %llu entries)",
+            static_cast<unsigned long long>(r), static_cast<unsigned long long>(own), static_cast<unsigned long long>(a_owner),
+            static_cast<unsigned long long>(b_owner), static_cast<unsigned long long>(before),
+            static_cast<unsigned long long>(guest::rd<uint64_t>(list + L::kListCount)));
+}
+
 }  // namespace
 
-void start(uint64_t base) {
+void install(HookSet& hooks, uint64_t base) {
     g_base = base;
+    g_rebind_due = false;
+    g_input_calls = 0;
+    g_input_mask = 0;
+    g_input_bound = 1;
+    g_input_pad = 0xfe;
+    g_input_gate = 0xfe;
+    hooks.add_entry(base + L::kInputUpdate, &on_input_update);
     g_up = g_done = false;
     g_stages = 0;
     g_tries = 0;
@@ -202,6 +311,7 @@ void game_frame(::Ctx* c, bool up, int member) {
         if (static_cast<unsigned>(member) == have) {
             NXLOG_I(kTag, "own player: stage %u: PM slot 0 already has member index %u (actor id 0x%x)", g_stages, have, 0x1000u | (have + 1));
         } else if (players::remake_own(c, g_base, static_cast<unsigned>(member))) {
+            g_rebind_due = true;
             NXLOG_I(kTag, "own player: stage %u: PM slot 0 made again with member index %u (was %u); the server knows this player as actor 0x%x",
                     g_stages, static_cast<unsigned>(member), have, 0x1000u | (static_cast<unsigned>(member) + 1));
         } else {
@@ -210,6 +320,7 @@ void game_frame(::Ctx* c, bool up, int member) {
         return;   // the remade player is read from the next frame
     }
     if (!own) return;
+    rebind_pad(c, own);
     apply_look(c, own);
     if (!g_placed.load(std::memory_order_relaxed) && t - g_done_s >= kPlaceAfterSeconds) apply_place(c, own, t);
     else guard_place(own, t);

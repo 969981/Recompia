@@ -23,8 +23,8 @@ namespace nxrt::games::pkp::world::proto {
 
 // 3: entities, other players, own position, world time (P2c); 4: resident records (P2d); 5: the player's look in the hello, Place, position
 // flags (P3); 6: intents, cell deltas, ground items, the player's bag record (P4); 7: cell deltas as the game's own cell records, placed
-// parts, refusals (P4b)
-inline constexpr uint16_t kProtocolVersion = 7;
+// parts, refusals (P4b); 8: an add-part intent carries the part removes its placement ran first (P4c)
+inline constexpr uint16_t kProtocolVersion = 8;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -218,6 +218,15 @@ enum class IntentType : uint8_t {
     PickUpPart = 7, // a placed part picked up (0x1a921c): its anchor cell and part id
 };
 inline constexpr size_t kPartRec = 0x14, kPartDesc = 0x4c;
+inline constexpr size_t kRemoveStack = 0x98;   // the part remove 0x137620's stack arguments as the placement passes them ([sp] .. [sp+0x90])
+inline constexpr size_t kMaxRemoves = 64;      // part removes one placement may run before its part add (one per footprint cell)
+// A part remove the client's placement ran before its part add (the replaceable parts in the new part's footprint): the cell, the value
+// arguments w4..w7 and the stack arguments, replayed by the server in the same order before the add.
+struct PartRemove {
+    int16_t cell[3] = {};
+    uint64_t regs[4] = {};                 // x4..x7
+    uint8_t stack[kRemoveStack] = {};
+};
 inline constexpr size_t kBagSlots = 130;   // the one bag (save root + 0x13d5150, 16 bytes a slot)
 struct BagSlot {
     uint32_t item = 0;   // item word (bits 0-12 item id, 13-20 variant, bit 31 kept)
@@ -241,6 +250,7 @@ struct Intent {
     uint8_t part_rec[kPartRec] = {};     // AddPart: the record (+0 u16 part id, +2/+4/+6 x, y, z, +0xa direction, +0xe..+0x10 variant)
     bool has_desc = false;               // AddPart: false: the game's default descriptor
     uint8_t part_desc[kPartDesc] = {};   // AddPart
+    std::vector<PartRemove> removes;     // AddPart: the part removes the placement ran first (at most kMaxRemoves)
 };
 // CellDelta (server -> client, reliable): u16 rows, each: u32 cell word (x & 0xfff | (y & 0xff) << 12 | z << 20), u8 flags, u8 length,
 // the bytes the game's cell serializer 0x20df00 wrote for those flags (flags bit 0: the 0x1c-byte cell record with the anchored part).

@@ -65,6 +65,13 @@ std::vector<uint8_t> encode(const Intent& i) {
             w.bytes(i.part_rec, sizeof i.part_rec).u8(i.has_desc ? 1 : 0);
             if (i.has_desc) w.bytes(i.part_desc, sizeof i.part_desc);
             w.u32(i.item);
+            w.u8(static_cast<uint8_t>(i.removes.size() < kMaxRemoves ? i.removes.size() : kMaxRemoves));
+            for (size_t k = 0; k < i.removes.size() && k < kMaxRemoves; ++k) {
+                const PartRemove& m = i.removes[k];
+                for (int16_t v : m.cell) w.u16(static_cast<uint16_t>(v));
+                for (uint64_t v : m.regs) w.u64(v);
+                w.bytes(m.stack, sizeof m.stack);
+            }
             break;
         case IntentType::PickUpPart:
             for (int16_t v : i.cell) w.u16(static_cast<uint16_t>(v));
@@ -112,6 +119,16 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             i->has_desc = r.u8() != 0;
             if (i->has_desc) r.bytes(i->part_desc, sizeof i->part_desc);
             i->item = r.u32();
+            i->removes.resize(r.u8());
+            if (i->removes.size() > kMaxRemoves) {
+                *why = "an add-part intent with " + std::to_string(i->removes.size()) + " part removes";
+                return false;
+            }
+            for (PartRemove& m : i->removes) {
+                for (int16_t& v : m.cell) v = static_cast<int16_t>(r.u16());
+                for (uint64_t& v : m.regs) v = r.u64();
+                r.bytes(m.stack, sizeof m.stack);
+            }
             break;
         case IntentType::PickUpPart:
             for (int16_t& v : i->cell) v = static_cast<int16_t>(r.u16());

@@ -8,11 +8,16 @@
 // (then guarded, below); placed() goes true then
 // (or at once when the server has no place for it), and the session layer marks its positions as placed from then on. Its look (the
 // server's record of it: the hello's look, or the one the server's game gave its body) is applied to the own avatar after each remake.
-// on_place / on_look on the main thread; game_frame on the game thread.
+// The remake (kDeletePlayer + kSpawnPlayer) leaves pad 0's router unbound (the delete deinits it and takes its listener nodes out
+// of the pad listener list; the spawn binds nodes for pad 1 only): the stick still moves the player, no button acts. The frame after
+// a remake binds it again the way its stage setup does (pkp_layout.h kPadRouter; P4-NOTES.md P4c). An entry hook on the player
+// input component's update logs the pad bytes it sees (the button path evidence).
+// on_place / on_look on the main thread; game_frame and the hook on the game thread.
 #pragma once
 #include <cstdint>
 #include <vector>
 
+#include "core/pkp_hook_set.h"
 #include "world/proto/pkp_world_proto.h"
 
 struct Ctx;
@@ -30,7 +35,7 @@ inline constexpr double kGuardSeconds = 30.0;
 inline constexpr float kTeleportUnits = 300.0f;
 inline constexpr int kGuardReplaces = 3;
 
-void start(uint64_t base);
+void install(HookSet& hooks, uint64_t base);
 void stop();
 void on_place(const proto::Place& p);
 void on_look(const std::vector<uint8_t>& look);

@@ -1070,5 +1070,35 @@ constexpr uint64_t kPartPickUp = 0x1a921c;
 constexpr uint64_t kPlayerPlace = 0x593120;
 // The player's ability (u8 player + kPlayerAbility: 2 Rototiller, 3 Water Gun, 4 Rock Smash, 5 Cut); the d-pad cycles it.
 constexpr uint64_t kPlayerAbility = 0x396a;
+// World server P4c (P4-NOTES.md P4c). The player input component's update kInputUpdate(component) (virtual; component + 8 = the
+// player): 13 hold timers f32 at component + kInputTimers (+4 per action: 3 use item, 11 the bag on X), the per-action pad bytes at
+// component + kInputHeld + pad action id (the ids: u16[] at *GOT kInputActionIds), the local pad index u8 at component + kInputLocal.
+constexpr uint64_t kInputUpdate = 0x3128a0, kInputTimers = 0x634, kInputHeld = 0x230, kInputLocal = 0x640, kInputActionIds = 0x3485120;
+// The component is pad 0's sub-object A of the pad router below (component = router + kRouterA, verified runtime): its listener
+// node at component + kInputNode, with component + kInputBound u64 the node's owner (the component while bound) and + kInputPad u8
+// its pad; its deinit 0x3127ac (vtable + 0x18) clears both (0, 0xff) and takes the node out of the pad listener list.
+constexpr uint64_t kInputBound = 0x18, kInputPad = 0x20, kInputNode = 0x10;
+constexpr unsigned kInputActions = 13;
+// The pad listener list: *( *(main + kPadListenersRoot) + kPadListenerList ); kPadListenerAdd(list, node) appends a node unless it
+// is in already (array at list + 0x18, u64 count at + 0x20, capacity + 0x28); 0x104eb40(list, node) removes one. A node: + 8 its
+// owner, + 0x10 u8 its pad (0xff: none); the input manager hands the pad state to the owner.
+constexpr uint64_t kPadListenersRoot = 0x3561780, kPadListenerList = 0x11f8, kPadListenerAdd = 0x104eae0;
+constexpr uint64_t kListCount = 0x20;
+// The local pad router: *( GM + kPadRouter ), GM = **GOT kGameManagerGot. One block per local pad (stride kPadRouterStride): + 0x460
+// the player input component above (vtable: + 0x10 init, + 0x18 deinit; + 8 = router + 0x468 the pad's player), its node + 0x470;
+// + 0x1280 + 0x40 * pad a second sub-object with its node at + 0x1290 (pad byte + 0x12a0, + 0x12b8 a second pad byte). Its stage
+// setup 0x2ffe04(router, player) inits both for pad 0 and adds both nodes to the list (pad 0). Removing pad 0's player
+// (0x298240(router, player), from kDeletePlayer) deinits them and takes both nodes out of the list; the spawn's 0x2d8508(router,
+// pad, player) sets + 0x468 again but adds the nodes only for pad 1, so a pad-0 player made again gets no buttons (the stick moves it
+// on another path) until they are bound again (P4-NOTES.md P4c).
+constexpr uint64_t kGameManagerGot = 0x3483b58, kPadRouter = 0xa0, kPadRouterStride = 0x710;
+constexpr uint64_t kRouterA = 0x460, kRouterAPlayer = 0x468, kRouterANode = 0x470, kRouterAPad2 = 0xac8;
+constexpr uint64_t kRouterB = 0x1280, kRouterBNode = 0x1290, kRouterBPad2 = 0x12b8;
+constexpr uint64_t kVfInit = 0x10;
+// The component's pad callback 0x667680 (vtable + 0x68; x1 = the pad state) writes the held (+0x230), trigger (+0x30) and release
+// (+0x430) bytes per pad action; it does nothing while GM + kPadGateFlags has bit kPadGateBit set (GM = *(main + kPadGateRoot), the
+// game manager; set while loading, clear in play).
+constexpr uint64_t kPadGateRoot = 0x3561710, kPadGateFlags = 0x10;
+constexpr uint8_t kPadGateBit = 0x10;
 
 }  // namespace nxrt::games::pkp::layout

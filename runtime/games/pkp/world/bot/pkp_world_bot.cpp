@@ -9,7 +9,8 @@
 // [k=v ...] (relative to the bot's own cell; k = w0 x4 w5 w6 w7 s0..s6, the break leaf's other arguments, hex or decimal), place x y z
 // block [item] and placerel dx dy dz block [item] (item 0 or none: the first stack of the bot's bag record), pickup [net] (none: the
 // nearest ground item), drop bar count (a bar slot of the bag). P4b: placepart x y z part dir and placepartrel dx dy dz part dir (the
-// game's default descriptor), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there).
+// game's default descriptor; a trailing `rm`: the part at the anchor cell is removed first, as the placement removes a replaceable
+// part, P4c), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there).
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
 //   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
@@ -209,14 +210,25 @@ public:
         send_intent(in, "pickup of ground item " + std::to_string(net));
     }
     // placepart: part id at (x, y, z) facing dir, the game's default descriptor (the server's part add takes null for it).
-    void intent_add_part(int x, int y, int z, uint16_t part, uint8_t dir) {
+    // remove_first: the part remove the player's placement runs on a replaceable part in the footprint, at the anchor cell first (its
+    // arguments as the placement passes them: w4 1, the stack byte +0x70 0xff).
+    void intent_add_part(int x, int y, int z, uint16_t part, uint8_t dir, bool remove_first) {
         proto::Intent in;
         in.type = proto::IntentType::AddPart;
         const uint16_t v[4] = {part, static_cast<uint16_t>(x), static_cast<uint16_t>(y), static_cast<uint16_t>(z)};
         std::memcpy(in.part_rec, v, sizeof v);
         in.part_rec[0xa] = dir;
-        char b[96];
-        std::snprintf(b, sizeof b, "add part 0x%x at (%d,%d,%d) dir %u", part, x, y, z, dir);
+        if (remove_first) {
+            proto::PartRemove m;
+            m.cell[0] = static_cast<int16_t>(x);
+            m.cell[1] = static_cast<int16_t>(y);
+            m.cell[2] = static_cast<int16_t>(z);
+            m.regs[0] = 1;
+            m.stack[0x70] = 0xff;
+            in.removes.push_back(m);
+        }
+        char b[112];
+        std::snprintf(b, sizeof b, "add part 0x%x at (%d,%d,%d) dir %u%s", part, x, y, z, dir, remove_first ? ", the part there removed first" : "");
         send_intent(in, b);
     }
     // pickuppart: the part anchored at (x, y, z), id `part`.
@@ -521,7 +533,7 @@ bool intent_command(Bot& bot, const std::string& line) {
         return true;
     }
     if (verb == "placepart" || verb == "placepartrel") {
-        bot.intent_add_part(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint8_t>(at(4)));
+        bot.intent_add_part(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint8_t>(at(4)), w.size() > 5 && w[5] == "rm");
         return true;
     }
     if (verb == "pickuppart" || verb == "pickuppartrel") {

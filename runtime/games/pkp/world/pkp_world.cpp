@@ -147,7 +147,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     fsapi::set_save_image_provider(&provide_save, {kKeptLocal});
     world::title::install(in.hooks, in.base, "client");
     world::client::logic_off::install(in.hooks, in.base);
-    world::client::own_player::start(in.base);
+    world::client::own_player::install(in.hooks, in.base);
     world::client::replica::start(in.base);
     world::client::apply::start(in.base);
     world::client::cuts::install(in.hooks, in.base);

@@ -296,6 +296,21 @@ void run(::Ctx* c, const Queued& q) {
             break;
         }
         case proto::IntentType::AddPart: {
+            // The placement's part removes first (the replaceable parts in the footprint), as the client's game ran them.
+            std::string removed;
+            for (const proto::PartRemove& m : in.removes) {
+                const uint16_t was = placing::part_id(placing::part_at(g_base, m.cell[0], m.cell[1], m.cell[2], false));
+                std::memcpy(reinterpret_cast<void*>(sp), m.stack, sizeof m.stack);
+                guest::call_n<8>(c, g_base + L::kPartRemove,
+                                 {w, static_cast<uint64_t>(static_cast<uint16_t>(m.cell[0])), static_cast<uint64_t>(static_cast<uint16_t>(m.cell[1])),
+                                  static_cast<uint64_t>(static_cast<uint16_t>(m.cell[2])), m.regs[0], m.regs[1], m.regs[2], m.regs[3]},
+                                 sp);
+                const uint16_t now = placing::part_id(placing::part_at(g_base, m.cell[0], m.cell[1], m.cell[2], false));
+                char r[80];
+                std::snprintf(r, sizeof r, "%s(%d,%d,%d) part 0x%x -> 0x%x", removed.empty() ? "" : ", ", m.cell[0], m.cell[1], m.cell[2], was, now);
+                removed += r;
+            }
+            std::memset(reinterpret_cast<void*>(sp), 0, 0x200);
             const uint64_t rec = sp + 0x100, desc = sp + 0x140, out = sp + 0x1a0, outpos = sp + 0x1b0;
             std::memcpy(reinterpret_cast<void*>(rec), in.part_rec, sizeof in.part_rec);
             if (in.has_desc) std::memcpy(reinterpret_cast<void*>(desc), in.part_desc, sizeof in.part_desc);
@@ -313,11 +328,12 @@ void run(::Ctx* c, const Queued& q) {
                 if (sc) notice = guest::call_n<6>(c, g_base + L::kPlacedNotice, {sc, part, x, y, z, dir}, sp);
             }
             const uint64_t now = placing::part_at(g_base, x, y, z, true);
-            std::snprintf(t, sizeof t, "part add 0x%x at (%u,%u,%u) dir %u desc %s (item word 0x%x, bag slot %d): %s, part there now 0x%x; placed "
-                          "notice %llu",
+            std::snprintf(t, sizeof t, "part add 0x%x at (%u,%u,%u) dir %u desc %s (item word 0x%x, bag slot %d): %s, part there now 0x%x "
+                          "(record 0x%llx); placed notice %llu",
                           part, x, y, z, dir, in.has_desc ? "the client's" : "default", pword, at, placed ? "placed" : "NOT placed",
-                          placing::part_id(now), static_cast<unsigned long long>(notice & 0xff));
+                          placing::part_id(now), static_cast<unsigned long long>(now), static_cast<unsigned long long>(notice & 0xff));
             what = t;
+            if (!in.removes.empty()) what += "; part removes first: " + removed;
             break;
         }
         case proto::IntentType::PickUpPart: {
@@ -326,8 +342,10 @@ void run(::Ctx* c, const Queued& q) {
             cz = in.cell[2];
             const uint64_t r = guest::call(c, g_base + L::kPartPickUp, prec, 0, 0, 0, 0, sp);
             const uint64_t now = placing::part_at(g_base, cx, cy, cz, true);
-            std::snprintf(t, sizeof t, "placed-part pick-up of 0x%x at (%d,%d,%d) (lane 0 = the acting body): returned %llu, part there now 0x%x",
-                          in.block, cx, cy, cz, static_cast<unsigned long long>(r & 0xff), placing::part_id(now));
+            std::snprintf(t, sizeof t, "placed-part pick-up of 0x%x at (%d,%d,%d) (record 0x%llx, lane 0 = the acting body): returned %llu, "
+                          "part there now 0x%x (record 0x%llx)",
+                          in.block, cx, cy, cz, static_cast<unsigned long long>(prec), static_cast<unsigned long long>(r & 0xff),
+                          placing::part_id(now), static_cast<unsigned long long>(now));
             what = t;
             break;
         }
