@@ -107,6 +107,7 @@ std::string format_default(const Values& v) {
        << "password = " << toml_escape(v.password) << "\n"
        << "autosave_minutes = " << v.autosave_minutes << "\n"
        << "backups_kept = " << v.backups_kept << "\n"
+       << "# When true, freezes the world clock and AI while 0 players are connected; the world date then lags real time permanently by the total time paused.\n"
        << "pause_when_empty = " << (v.pause_when_empty ? "true" : "false") << "\n"
        << "log_level = " << toml_escape(v.log_level) << "\n";
     return os.str();

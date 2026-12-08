@@ -156,7 +156,7 @@ inline constexpr Spec kSpecs[] = {
     i(WorldAutosaveMinutes, "world_autosave_minutes", 10, 0, 1440, "With world_mode = server: minutes between automatic world saves (0: off)."),
     i(WorldBackupEvery, "world_backup_every", 6, 0, 1000, "With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only)."),
     i(WorldBackupsKept, "world_backups_kept", 10, 1, 1000, "With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first)."),
-    b(WorldPauseWhenEmpty, "world_pause_when_empty", false, "With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected.")
+    b(WorldPauseWhenEmpty, "world_pause_when_empty", false, "With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused.")
 };
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<size_t>(Count), "one Spec per Key");
 
