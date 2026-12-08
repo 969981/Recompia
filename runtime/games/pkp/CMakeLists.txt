@@ -298,6 +298,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/shared/pkp_world_residents.cpp"
         "${_pkp}/world/shared/pkp_world_title.cpp"
         "${_pkp}/world/server/pkp_world_server.cpp"
+        "${_pkp}/world/server/pkp_world_server_config.cpp"
         "${_pkp}/world/server/pkp_world_console.cpp"
         "${_pkp}/world/server/pkp_world_snapshot.cpp"
         "${_pkp}/world/server/pkp_world_bodies.cpp"
