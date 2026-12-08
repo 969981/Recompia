@@ -165,6 +165,8 @@ export const api = {
   worldServerStatus: (args = {}) => invoke('world_server_status', args),   // { tailLines }
   worldServerWorlds: () => invoke('world_server_worlds'),
   worldServerCreateFromSave: (args) => invoke('world_server_create_from_save', args),   // { name, sourceDir }
+  worldServerHasStarter: () => invoke('world_server_has_starter'),
+  worldServerCreateNew: (args) => invoke('world_server_create_new', args),              // { name }
   worldServerStart: (args) => invoke('world_server_start', args),   // { opts }
   worldServerStop: () => invoke('world_server_stop'),
   worldServerSend: (args) => invoke('world_server_send', args),   // { command }

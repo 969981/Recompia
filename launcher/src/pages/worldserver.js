@@ -14,6 +14,7 @@ const READY_WAIT_MS = 180000;
 export async function render(el, ctx) {
   let config = await api.getConfig();
   let worlds = await api.worldServerWorlds().catch(() => []);
+  let hasStarter = await api.worldServerHasStarter().catch(() => false);
   let status = await api.worldServerStatus({ tailLines: 120 }).catch(() => ({
     running: false, ready: false, port: DEFAULT_PORT, worldDir: '', logPath: '', exitCode: null, logTail: [],
   }));
@@ -113,7 +114,9 @@ export async function render(el, ctx) {
         <div class="ws-create-row">
           <button class="btn primary sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${esc(t('Copy current save'))}</button>
           <button class="btn sm" data-act="create-from-pick" ${busy ? 'disabled' : ''}>${esc(t('Copy another save folder'))}</button>
-          <button class="btn quiet sm" disabled title="${esc(t('Coming soon'))}">${esc(t('New world'))} <span class="chip ws-badge-soon">${esc(t('Coming soon'))}</span></button>
+          ${hasStarter
+            ? `<button class="btn sm" data-act="create-new" ${busy ? 'disabled' : ''}>${esc(t('New world'))}</button>`
+            : `<button class="btn quiet sm" disabled title="${esc(t('No starter world template found'))}">${esc(t('New world'))} <span class="chip ws-badge-soon">${esc(t('Coming soon'))}</span></button>`}
         </div>
         <small class="muted">${esc(t('Your original single-player save is copied into a new world folder and never touched.'))}</small>
       </div>` : '';
@@ -305,6 +308,27 @@ export async function render(el, ctx) {
     }
   }
 
+  async function doCreateNew() {
+    const nameEl = el.querySelector('#ws-create-name');
+    createName = normalizeWorldName(nameEl ? nameEl.value : createName);
+    busy = true;
+    draw();
+    try {
+      const created = await api.worldServerCreateNew({ name: createName || 'My World' });
+      worlds = await api.worldServerWorlds().catch(() => worlds);
+      host.world_dir = created.path;
+      createOpen = false;
+      createName = '';
+      await persistConfig();
+      toast(t('Created server world {name}', { name: created.name }), 'ok');
+    } catch (e) {
+      toast(errText(e), 'error');
+    } finally {
+      busy = false;
+      if (!destroyed) draw();
+    }
+  }
+
   async function doCreate(pickFolder) {
     const nameEl = el.querySelector('#ws-create-name');
     createName = normalizeWorldName(nameEl ? nameEl.value : createName);
@@ -435,6 +459,7 @@ export async function render(el, ctx) {
         if (act === 'close-create') { createOpen = false; draw(); return; }
         if (act === 'create-from-current') return doCreate(false);
         if (act === 'create-from-pick') return doCreate(true);
+        if (act === 'create-new') return doCreateNew();
         if (act === 'send-cmd') return sendCmd();
         if (act === 'add-server') {
           addForm = {

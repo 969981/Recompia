@@ -1324,4 +1324,5 @@ export default {
   "Relay mode lets friends join by Server ID without forwarding ports on your router.": "El modo repetidor permite a tus amigos unirse por ID del servidor sin abrir puertos en tu router.",
   "Relay address (optional)": "Dirección del repetidor (opcional)",
   "Server ID (with relay)": "ID del servidor (con repetidor)",
+  'No starter world template found': "No se encontró ninguna plantilla de mundo inicial",
 };

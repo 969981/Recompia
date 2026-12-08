@@ -1324,4 +1324,5 @@ export default {
   "Relay mode lets friends join by Server ID without forwarding ports on your router.": "リレーモードでは、ルーターのポート転送なしでサーバーIDからフレンドが参加できます。",
   "Relay address (optional)": "リレーアドレス (任意)",
   "Server ID (with relay)": "サーバーID (リレー使用時)",
+  'No starter world template found': "スターターワールドのテンプレートが見つかりません",
 };

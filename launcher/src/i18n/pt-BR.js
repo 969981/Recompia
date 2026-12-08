@@ -1322,4 +1322,5 @@ export default {
   "Relay mode lets friends join by Server ID without forwarding ports on your router.": "O modo relay permite que amigos entrem pelo ID do servidor sem encaminhar portas no roteador.",
   "Relay address (optional)": "Endereço do relay (opcional)",
   "Server ID (with relay)": "ID do servidor (com relay)",
+  'No starter world template found': "Nenhum modelo de mundo inicial encontrado",
 };

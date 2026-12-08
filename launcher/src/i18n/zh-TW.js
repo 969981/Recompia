@@ -1324,4 +1324,5 @@ export default {
   "Relay mode lets friends join by Server ID without forwarding ports on your router.": "中繼模式讓好友透過伺服器 ID 加入，無需在路由器上轉發連接埠。",
   "Relay address (optional)": "中繼位址（選填）",
   "Server ID (with relay)": "伺服器 ID（搭配中繼）",
+  'No starter world template found': "找不到初始世界範本",
 };

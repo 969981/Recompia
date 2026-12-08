@@ -1321,4 +1321,5 @@ export default {
   "Relay mode lets friends join by Server ID without forwarding ports on your router.": "Mode relay memungkinkan teman bergabung lewat ID server tanpa meneruskan port di router.",
   "Relay address (optional)": "Alamat relay (opsional)",
   "Server ID (with relay)": "ID server (dengan relay)",
+  'No starter world template found': "Template dunia awal tidak ditemukan",
 };

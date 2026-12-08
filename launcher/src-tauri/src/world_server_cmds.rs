@@ -23,6 +23,16 @@ pub fn world_server_create_from_save(app: AppHandle, name: String, source_dir: O
 }
 
 #[tauri::command]
+pub fn world_server_has_starter(app: AppHandle) -> bool {
+    world_server::has_starter_world(&game_dir(&app))
+}
+
+#[tauri::command]
+pub fn world_server_create_new(app: AppHandle, name: String) -> Result<WorldFolder, String> {
+    world_server::create_new_world(&game_dir(&app), &name)
+}
+
+#[tauri::command]
 pub fn world_server_start(app: AppHandle, state: WorldServerArg, opts: StartOptions) -> Result<ServerStatus, String> {
     world_server::start_server(&state, &game_dir(&app), &opts)
 }

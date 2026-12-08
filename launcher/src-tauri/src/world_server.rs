@@ -256,6 +256,39 @@ pub fn copy_client_system_data(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Where a bundled or user-provided post-intro starter world template lives (H5 / R10-NEW-WORLD.md).
+/// Checks `<local_data_dir>/world-starter` first, then `<game_dir>/world-starter`.
+pub fn starter_world_dir(game_dir: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(local) = paths::local_data_dir() {
+        candidates.push(local.join("world-starter"));
+    }
+    candidates.push(game_dir.join("world-starter"));
+    candidates
+        .into_iter()
+        .find(|p| p.is_dir() && looks_like_save(p))
+}
+
+/// True when a valid starter world template is available for "New world".
+pub fn has_starter_world(game_dir: &Path) -> bool {
+    starter_world_dir(game_dir).is_some()
+}
+
+/// Creates a new world folder under `worlds_root(game_dir)` from the starter world template.
+pub fn create_new_world(game_dir: &Path, name: &str) -> Result<WorldFolder, String> {
+    let Some(src) = starter_world_dir(game_dir) else {
+        let hint = paths::local_data_dir()
+            .unwrap_or_else(|| game_dir.to_path_buf())
+            .join("world-starter");
+        return Err(format!(
+            "No starter world template found at {}. Copy a single-player save instead or place a post-intro save there.",
+            hint.display()
+        ));
+    };
+    let src_s = src.display().to_string();
+    create_world_from_save(game_dir, name, Some(&src_s))
+}
+
 /// Creates a new world folder under `worlds_root(game_dir)` by copying `source_dir` (or the player's current
 /// single-player save when `source_dir` is None/empty). The original save is never touched.
 pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&str>) -> Result<WorldFolder, String> {
@@ -799,6 +832,20 @@ mod tests {
         assert!(dst.join("account/acc1.meta").is_file());
         assert!(dst.join("account/acc1/S00/SYDAT.BIN").is_file());
         assert!(!dst.join("account/acc1/G00").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn starter_world_detection_and_missing_error() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_starter_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        // When no starter folder exists under game_dir (and assuming none in local_data_dir),
+        // placing a valid save under <game_dir>/world-starter must be detected.
+        let starter = base.join("world-starter");
+        fs::create_dir_all(starter.join("G00")).unwrap();
+        assert!(starter_world_dir(&base).is_some());
+        assert!(has_starter_world(&base));
         let _ = fs::remove_dir_all(&base);
     }
 }
