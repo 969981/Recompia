@@ -94,6 +94,9 @@ enum class Key : uint8_t {
     WorldConnect,
     WorldPassword,
     WorldMaxPlayers,
+    WorldAutosaveMinutes,
+    WorldBackupEvery,
+    WorldBackupsKept,
     Count
 };
 
