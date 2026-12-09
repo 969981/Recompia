@@ -10,6 +10,7 @@ namespace nxrt::games::pkp::world::server::acting {
 namespace {
 
 namespace L = layout;
+int g_current_slot = -1;
 
 uint64_t slot_ptr(uint64_t pm, unsigned slot) { return pm + L::kManagerPlayer + 8ull * slot; }
 
@@ -38,12 +39,15 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
         s->swapped = true;
     }
     friends::swap_in(base, slot, &s->friends);
+    s->prev_slot = g_current_slot;
+    g_current_slot = static_cast<int>(slot);
     s->ok = true;
     return true;
 }
 
 void leave(uint64_t base, Scope& s, bag::Contents* after) {
     if (!s.ok) return;
+    g_current_slot = s.prev_slot;
     friends::swap_out(base, s.friends);
     bag::read(base, after);
     bag::write(base, s.own_bag);
@@ -54,5 +58,7 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
     }
     s.ok = false;
 }
+
+int current_slot() { return g_current_slot; }
 
 }  // namespace nxrt::games::pkp::world::server::acting

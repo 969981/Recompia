@@ -22,7 +22,7 @@ constexpr double kCountLogSeconds = 30.0;
 uint64_t g_base = 0;
 uint64_t g_res_vt = 0;
 std::atomic<bool> g_on{false};
-std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_pass_ai{0}, g_pass_res{0}, g_pass_cm{0};
+std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_skip_challenge{0}, g_pass_ai{0}, g_pass_res{0}, g_pass_cm{0};
 bool g_up = false;             // game thread
 double g_up_s = 0, g_count_s = 0;
 unsigned g_stages = 0;
@@ -99,11 +99,13 @@ void hold_clock(bool first) {
 
 void log_counts(const char* when) {
     NXLOG_I(kTag, "logic off (%s): skipped %llu resident updates (%llu other actors passed), %llu population driver runs, %llu character "
-                  "manager frames (%llu ran to finish a comfort pass), %llu creature AI ticks (%llu ran during events); clock set %llu times",
+                  "manager frames (%llu ran to finish a comfort pass), %llu creature AI ticks (%llu ran during events), %llu challenge "
+                  "evaluators; clock set %llu times",
             when, static_cast<unsigned long long>(g_skip_res.load()), static_cast<unsigned long long>(g_pass_res.load()),
             static_cast<unsigned long long>(g_skip_pop.load()), static_cast<unsigned long long>(g_skip_cm.load()),
             static_cast<unsigned long long>(g_pass_cm.load()),
             static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_pass_ai.load()),
+            static_cast<unsigned long long>(g_skip_challenge.load()),
             static_cast<unsigned long long>(g_clock_fixes));
 }
 
@@ -121,8 +123,9 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kPopulationDriver, &on_skip<&g_skip_pop>);
     hooks.add_entry(base + L::kCharacterManagerFrame, &on_cm_frame);   // only between comfort passes (P6c)
     hooks.add_entry(base + L::kCreatureAiTick, &on_ai_tick);   // the AI behaviours start resident actions and bubbles (P2d)
-    NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver, the character manager frame and the creature AI tick "
-                  "(on %.0f s after each stage comes up)", kSettleSeconds);
+    hooks.add_entry(base + L::kChallengeTick, &on_skip<&g_skip_challenge>);   // H16: o.client-challenge-history-writer (0x631220 -> 0x637040)
+    NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver, the character manager frame, the creature AI tick and "
+                  "the challenge evaluator (on %.0f s after each stage comes up)", kSettleSeconds);
 }
 
 bool on() { return g_on.load(std::memory_order_relaxed); }

@@ -17,6 +17,7 @@
 #include "world/client/pkp_world_building_cuts.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_menu_cuts.h"
+#include "world/client/pkp_world_moments.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
@@ -198,6 +199,12 @@ void Client::on_message(const wl::Event& e) {
             proto::Travel t;
             if (!proto::decode(body, n, &t, &why)) break;
             travel::on_message(t);
+            return;
+        }
+        case proto::Kind::Moment: {   // H16
+            proto::Moment m;
+            if (!proto::decode(body, n, &m, &why)) break;
+            moments::on_moment(m);
             return;
         }
         case proto::Kind::EntityDespawn: {

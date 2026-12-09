@@ -29,6 +29,7 @@ struct Scope {
     uint64_t body = 0;        // the acting body (the game's player inside the scope)
     uint64_t own_body = 0;    // the body PM slot `into` holds outside the scope (slot 0: the server's own)
     bool swapped = false;
+    int prev_slot = -1;       // previous acting slot (restored on leave; supports nested scopes)
     bag::Contents own_bag;    // put back by leave()
     friends::Saved friends;   // the world's friendship fields, put back by leave()
 };
@@ -37,5 +38,7 @@ struct Scope {
 bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope* s, std::string* why, unsigned into = 0);
 // The player's bag after the scope into *after; the server's own bag and slot pointers restored.
 void leave(uint64_t base, Scope& s, bag::Contents* after);
+// Game thread: the pm_slot of the currently active acting scope, or -1 outside any scope (H16).
+int current_slot();
 
 }  // namespace nxrt::games::pkp::world::server::acting

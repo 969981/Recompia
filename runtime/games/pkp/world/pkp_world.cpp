@@ -19,6 +19,7 @@
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_menu_cuts.h"
+#include "world/client/pkp_world_moments.h"
 #include "world/client/pkp_world_objects.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
@@ -34,6 +35,7 @@
 #include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_mode_stack.h"
+#include "world/server/pkp_world_moments.h"
 #include "world/server/pkp_world_own_scenes.h"
 #include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_dirty.h"
@@ -117,6 +119,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();
+        world::client::moments::stop();
         world::client::shared::stop();
         world::client::apply::stop();
         world::client::digest::stop();
@@ -173,6 +176,7 @@ void install_server(const FeatureInstall& in) {
     world::server::requests::install(in.hooks, in.base);
     world::server::dirty::install(in.hooks, in.base);
     world::server::talks::install(in.hooks, in.base);
+    world::server::moments::install(in.hooks, in.base);  // H16: forward dex/recipe/habitat scenes to acting client
     world::server::friends::install(in.hooks, in.base);
     world::server::digest::start(in.base);                // H13: drift detection & resync
     world::server::travel::install(in.hooks, in.base);   // P7: the filers' funnel and the move's progress lines
@@ -203,6 +207,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::building_cuts::install(in.hooks, in.base);
     world::client::objects::install(in.hooks, in.base);
     world::client::outcomes::install(in.hooks, in.base);
+    world::client::moments::start(in.base);              // H16: play server-forwarded moments
     world::client::shared::start(in.base);
     world::client::digest::start(in.base);                // H13: drift detection & resync
     world::client::travel::install(in.hooks, in.base);   // P7
@@ -273,6 +278,7 @@ void game_frame(::Ctx* c) {
         world::client::objects::game_frame(up);
         world::client::outcomes::game_frame(c, up);
         world::client::talk::game_frame(c, up);
+        world::client::moments::game_frame(c, up);   // H16: play dex/recipe/habitat moments from server
         world::client::shared::game_frame(up);
         world::client::digest::game_frame(c, up, world::client::logic_off::on());   // H13
         world::client::building_cuts::game_frame(c, up, world::client::logic_off::on());
@@ -291,6 +297,7 @@ void remove() {
         world::server::tick::stop();
         world::server::pause::stop();
         world::server::talks::stop();
+        world::server::moments::stop();
         world::server::actions::stop();
         world::server::building::stop();
         world::server::dirty::stop();
@@ -313,6 +320,7 @@ void remove() {
         world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();
+        world::client::moments::stop();
         world::client::shared::stop();
         world::client::apply::stop();
         world::client::digest::stop();

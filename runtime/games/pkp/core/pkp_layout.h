@@ -1337,4 +1337,16 @@ constexpr uint64_t kLeaveStep = 0x240460, kLoaderStep = 0x241f00, kStepState = 0
 // before 0x26 deadlocks the game thread in 0x241a30 for good (P7 run s1: filed at state 0x23, no frame after).
 constexpr uint32_t kLoaderSettled = 0x26;
 
+// ---- World server H16: server-forwarded moments + client challenge-tick cut ----
+// Moments forwarded to the acting client (world/server/pkp_world_moments.*, world/client/pkp_world_moments.*):
+//   kDexScene(slot, &actor_id), kRecipeLearn(player, id, quiet, w3..w7) -> kRecipeNotice(slot, id, w2..w6),
+//   kHabitatScene(slot, habitat, placed, flag).
+// Client challenge-history writer (o.client-challenge-history-writer): kChallengeTick(CM) steps 15 challenges/frame
+// and calls 0x637040 to reset R+0x6fb0ae+id*0xd8 to 0x01; skipped on a logic-off client.
+constexpr uint64_t kDexScene = 0x3b9060;
+constexpr uint64_t kRecipeLearn = 0x2e7240;
+constexpr uint64_t kRecipeNotice = 0x2f5480;
+constexpr uint64_t kHabitatScene = 0x45f2a0;
+constexpr uint64_t kChallengeTick = 0x631220;
+
 }  // namespace nxrt::games::pkp::layout
