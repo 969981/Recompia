@@ -733,6 +733,8 @@ function handle(cmd, args) {
     case 'pad_poll': return { connected: false, buttons: Array(17).fill(false), axes: [0, 0, 0, 0] };
     case 'world_server_status': return mockWorldServer;
     case 'world_server_worlds': return mockWorldFolders;
+    case 'world_server_has_starter': return true;
+    case 'world_server_create_new':
     case 'world_server_create_from_save': {
       const name = (args?.name || 'My World').trim();
       const folder = { name, path: `D:/WorldServers/${name}`, has_save: true };
