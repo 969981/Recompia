@@ -1245,3 +1245,6 @@ entryhook 0x71002cfc88
 #   World server H8 (world/server/pkp_world_travel.cpp, world/client/pkp_world_travel.cpp; DREAM-ISLAND-WS-RE.md):
 #   Dream Island leave entry 0x71009a5260 (x0 islandState, w1 requester; 0x71009a50ac enter and 0x7100241324 save request are declared above).
 entryhook 0x71009a5260
+#   World server H14 (world/client/pkp_world_craft.cpp): craft executor 0x710074df80 (x0 workbench, w1 recipe_id, w2 count, w3 consume,
+#   w4 skip_online): observed on the client (never skipped) to send CraftResult (kind 29) so the server replays world-state writes.
+entryhook 0x710074df80

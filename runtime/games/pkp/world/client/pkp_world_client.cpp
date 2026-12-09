@@ -15,6 +15,7 @@
 #include "nxrt/text.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_building_cuts.h"
+#include "world/client/pkp_world_craft.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_menu_cuts.h"
 #include "world/client/pkp_world_outcomes.h"
@@ -166,6 +167,7 @@ void Client::on_message(const wl::Event& e) {
         case proto::Kind::FieldDelta: {   // P6a
             proto::FieldDelta d;
             if (!proto::decode(body, n, &d, &why)) break;
+            craft::on_field_delta(d);   // H14: clear in-flight craft drift-guard tags
             shared::on_fields(std::move(d));
             return;
         }
@@ -349,6 +351,12 @@ void Client::send_intents() {
         const std::vector<uint8_t> body = proto::encode(t);
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Travel, body.data(), body.size()));
         NXLOG_I(kTag, "client: travel %s for move %u (stage %u) %s", proto::travel_name(t.type), t.id, t.stage, ok ? "sent" : "COULD NOT be queued");
+    }
+    for (const proto::CraftResult& cr : craft::take_out()) {   // H14
+        const std::vector<uint8_t> body = proto::encode(cr);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::CraftResult, body.data(), body.size()));
+        NXLOG_I(kTag, "client: CraftResult seq %u (recipe %u x%u) %s", cr.seq, static_cast<unsigned>(cr.recipe_id),
+                static_cast<unsigned>(cr.count), ok ? "sent" : "COULD NOT be queued");
     }
 }
 

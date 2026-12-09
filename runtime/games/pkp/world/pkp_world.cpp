@@ -14,6 +14,7 @@
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_building_cuts.h"
 #include "world/client/pkp_world_client.h"
+#include "world/client/pkp_world_craft.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_drift.h"
 #include "world/client/pkp_world_digest.h"
@@ -35,6 +36,7 @@
 #include "world/server/pkp_world_followers.h"
 #include "world/server/pkp_world_passcode.h"
 #include "world/server/pkp_world_event_watch.h"
+#include "world/server/pkp_world_craft.h"
 #include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_mode_stack.h"
@@ -123,6 +125,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();
+        world::client::craft::remove();
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();
@@ -176,6 +179,7 @@ void install_server(const FeatureInstall& in) {
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
     world::server::building::start(in.base);
+    world::server::craft::start(in.base);                // H14: crafting result replay
     world::server::regions::start(in.base);
     world::server::requests::install(in.hooks, in.base);
     world::server::dirty::install(in.hooks, in.base);
@@ -215,6 +219,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::building_cuts::install(in.hooks, in.base);
     world::client::objects::install(in.hooks, in.base);
     world::client::outcomes::install(in.hooks, in.base);
+    world::client::craft::install(in.hooks, in.base);    // H14: crafting result intent
     world::client::shared::start(in.base);
     world::client::drift::start(in.base);   // P7w: this client's own writes into the shared state, put back
     world::client::digest::start(in.base);                // H13: drift detection & resync
@@ -263,6 +268,7 @@ void game_frame(::Ctx* c) {
         world::server::tick::game_frame(up);
         world::server::pause::game_frame(up);
         world::server::actions::game_frame(c, up);
+        world::server::craft::game_frame(c, up);   // H14: replay crafting world-state writes before regions::game_frame
         world::server::talks::game_frame(c, up);   // after the actions: a player seated this frame has its bag for the talk's scope
         world::server::own_scenes::game_frame(s.base);   // P7: after the talks, which may have taken lane 0 this frame
         world::server::dirty::game_frame(c, up);   // after the intents and talks: their cells go out in the same frame
@@ -290,6 +296,7 @@ void game_frame(::Ctx* c) {
         world::client::cuts::game_frame(c, up, world::client::logic_off::on());
         world::client::objects::game_frame(up);
         world::client::outcomes::game_frame(c, up);
+        world::client::craft::game_frame(up, now_s());   // H14: expire timed-out in-flight craft tags
         world::client::talk::game_frame(c, up);
         world::client::shared::game_frame(up);
         world::client::drift::game_frame(up, now_s());   // P7w: after the shared layer's writes of this frame
@@ -315,6 +322,7 @@ void remove() {
         world::server::followers::stop();
         world::server::passcode::stop();
         world::server::event_watch::stop();
+        world::server::craft::stop();
         world::server::dirty::stop();
         world::server::regions::stop();
         world::server::digest::stop();
@@ -337,6 +345,7 @@ void remove() {
         world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();
+        world::client::craft::remove();
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();
