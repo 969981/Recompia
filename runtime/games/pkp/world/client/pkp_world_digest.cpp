@@ -29,6 +29,16 @@ using proto::kTag;
 namespace L = layout;
 
 constexpr double kInFlightGraceSeconds = 1.0;
+constexpr size_t kChunksPerFrame = 4;
+
+struct CellPass {
+    bool active = false;
+    std::vector<uint16_t> chunks;
+    size_t cursor = 0;
+    std::vector<std::pair<uint16_t, uint64_t>> hashes;
+    uint32_t frames = 0;
+    double total_ms = 0, max_frame_ms = 0;
+};
 
 uint64_t g_base = 0;
 std::mutex g_mu;
@@ -40,6 +50,7 @@ std::vector<proto::DigestResync> g_out;
 bool g_have_pending = false;
 proto::DigestCheck g_pending;
 double g_pending_since = 0;
+CellPass g_cell_pass;
 uint32_t g_last_seq = 0;
 std::array<unsigned, 5> g_streak{};   // indexed by DigestDomain (1..4)
 uint64_t g_checked = 0, g_mismatches = 0, g_replaced = 0;
@@ -48,16 +59,34 @@ std::string g_corrupt_target;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-uint64_t fnv1a_words(uint64_t h, const void* data, size_t n) {
-    const auto* w = static_cast<const uint64_t*>(data);
-    const size_t words = n / 8;
-    for (size_t i = 0; i < words; ++i) {
-        h ^= w[i];
-        h *= proto::kFnvPrime;
+uint64_t combine_chunk_hashes(const std::vector<std::pair<uint16_t, uint64_t>>& per_chunk) {
+    uint64_t total = proto::kFnvOffset;
+    for (const auto& [c, ch] : per_chunk) {
+        total = proto::fnv1a_step(total, &c, 2);
+        total = proto::fnv1a_step(total, &ch, 8);
     }
-    const size_t rem = n & 7;
-    if (rem) h = proto::fnv1a_step(h, reinterpret_cast<const uint8_t*>(data) + words * 8, rem);
-    return h;
+    return total;
+}
+
+bool step_cell_pass(uint64_t w, uint64_t* out_hash) {
+    if (!g_cell_pass.active) return false;
+    const auto t0 = std::chrono::steady_clock::now();
+    const size_t end = std::min(g_cell_pass.cursor + kChunksPerFrame, g_cell_pass.chunks.size());
+    for (; g_cell_pass.cursor < end; ++g_cell_pass.cursor) {
+        const uint16_t c = g_cell_pass.chunks[g_cell_pass.cursor];
+        uint64_t ch = 0;
+        if (cells::hash_chunk(w, c, &ch)) g_cell_pass.hashes.push_back({c, ch});
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    ++g_cell_pass.frames;
+    g_cell_pass.total_ms += ms;
+    if (ms > g_cell_pass.max_frame_ms) g_cell_pass.max_frame_ms = ms;
+    if (g_cell_pass.cursor < g_cell_pass.chunks.size()) return false;
+    g_cell_pass.active = false;
+    *out_hash = combine_chunk_hashes(g_cell_pass.hashes);
+    NXLOG_I(kTag, "client digest: cells pass %zu chunks in %u frames (total %.2f ms, max %.2f ms/frame)",
+            g_cell_pass.hashes.size(), g_cell_pass.frames, g_cell_pass.total_ms, g_cell_pass.max_frame_ms);
+    return true;
 }
 
 bool zuncompress(const std::vector<uint8_t>& in, std::vector<uint8_t>* out) {
@@ -91,34 +120,6 @@ bool hash_shared_regions(const std::vector<uint8_t>& hot_mask, uint64_t* out_has
     }
     *out_hash = h;
     return true;
-}
-
-bool hash_world_cells(uint64_t* out_hash, std::vector<std::pair<uint16_t, uint64_t>>* per_chunk) {
-    const uint64_t w = cells::world(g_base);
-    if (!w) return false;
-    const uint64_t map = guest::rd<uint64_t>(w + L::kWorldChunkMap);
-    const uint64_t cells_base = guest::rd<uint64_t>(w + L::kWorldCells);
-    if (!guest::ok(map, 0x2000) || !cells_base) return false;
-    std::array<bool, L::kChunkSlots> used{};
-    for (size_t i = 0; i < 4096; ++i) {
-        const uint16_t ch = guest::rd<uint16_t>(map + i * 2);
-        if (ch < L::kChunkSlots) used[ch] = true;
-    }
-    uint64_t total = proto::kFnvOffset;
-    if (per_chunk) per_chunk->clear();
-    bool any = false;
-    for (uint16_t c = 0; c < L::kChunkSlots; ++c) {
-        if (!used[c]) continue;
-        const uint64_t a = cells_base + uint64_t{c} * L::kChunkBytes;
-        if (!guest::ok(a, L::kChunkBytes)) continue;
-        const uint64_t ch = fnv1a_words(proto::kFnvOffset, reinterpret_cast<const void*>(a), L::kChunkBytes);
-        total = proto::fnv1a_step(total, &c, 2);
-        total = proto::fnv1a_step(total, &ch, 8);
-        if (per_chunk) per_chunk->push_back({c, ch});
-        any = true;
-    }
-    *out_hash = total;
-    return any;
 }
 
 bool hash_player_data(uint64_t* out_hash) {
@@ -209,7 +210,8 @@ void maybe_run_corruption_test() {
     }
 }
 
-void evaluate_check(const proto::DigestCheck& d) {
+void evaluate_check(const proto::DigestCheck& d, bool have_cell_hash, uint64_t cell_hash,
+                    const std::vector<std::pair<uint16_t, uint64_t>>& cell_chunks) {
     if (g_last_seq > 0 && d.digest_seq != g_last_seq + 1) {
         NXLOG_W(kTag, "client digest: reliable sequence gap (%u -> %u): requesting full resync", g_last_seq, d.digest_seq);
         proto::DigestResync req;
@@ -226,10 +228,12 @@ void evaluate_check(const proto::DigestCheck& d) {
     for (const proto::DigestEntry& e : d.entries) {
         uint64_t local_hash = 0;
         bool ok = false;
-        std::vector<std::pair<uint16_t, uint64_t>> cell_chunks;
         switch (e.domain) {
             case proto::DigestDomain::SharedRegions: ok = hash_shared_regions(d.hot_mask, &local_hash); break;
-            case proto::DigestDomain::WorldCells: ok = hash_world_cells(&local_hash, &cell_chunks); break;
+            case proto::DigestDomain::WorldCells:
+                local_hash = cell_hash;
+                ok = have_cell_hash;
+                break;
             case proto::DigestDomain::PlayerData: ok = hash_player_data(&local_hash); break;
             case proto::DigestDomain::EntityState:
                 local_hash = hash_entities();
@@ -428,6 +432,7 @@ void apply_snapshot(::Ctx* c, const proto::DigestResync& s) {
 void start(uint64_t base) {
     g_base = base;
     g_have_pending = false;
+    g_cell_pass = CellPass{};
     g_last_seq = 0;
     g_streak.fill(0);
     g_checked = g_mismatches = g_replaced = 0;
@@ -468,6 +473,7 @@ void on_travel() {
     g_checks_in.clear();
     g_snaps_in.clear();
     g_have_pending = false;
+    g_cell_pass = CellPass{};
     g_last_seq = 0;
     g_streak.fill(0);
 }
@@ -493,20 +499,27 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
 
     const double t = now_s();
     for (proto::DigestCheck& d : checks) {
-        if (g_have_pending) evaluate_check(g_pending);
         g_pending = std::move(d);
         g_have_pending = true;
         g_pending_since = t;
+        g_cell_pass = CellPass{};
     }
     if (g_have_pending) {
         uint32_t cur_rver = 0;
         std::vector<proto::BagSlot> tmp;
         apply::server_bag(&tmp, &cur_rver);
         const bool caught_up = shared::last_field_seq() >= g_pending.field_seq && cur_rver >= g_pending.record_ver;
-        if (caught_up || t - g_pending_since >= kInFlightGraceSeconds) {
-            evaluate_check(g_pending);
-            g_have_pending = false;
+        if (!caught_up && t - g_pending_since < kInFlightGraceSeconds) return;
+        const uint64_t w = cells::world(g_base);
+        if (!g_cell_pass.active) {
+            g_cell_pass = CellPass{};
+            cells::loaded_chunks(w, &g_cell_pass.chunks);
+            g_cell_pass.active = true;
         }
+        uint64_t cell_hash = 0;
+        if (!step_cell_pass(w, &cell_hash)) return;   // spread across frames
+        evaluate_check(g_pending, !g_cell_pass.hashes.empty(), cell_hash, g_cell_pass.hashes);
+        g_have_pending = false;
     }
 }
 

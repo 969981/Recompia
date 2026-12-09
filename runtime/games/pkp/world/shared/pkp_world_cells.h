@@ -25,4 +25,8 @@ bool serialize(::Ctx* c, uint64_t base, uint32_t word, uint8_t flags, std::vecto
 // Those bytes applied through the game's cell apply. False when the cell is not loaded; *after the cell's u16 afterwards.
 bool apply(::Ctx* c, uint64_t base, uint32_t word, uint8_t flags, const std::vector<uint8_t>& bytes, uint16_t* after);
 
+// H13: shared loaded-chunk discovery and 64-bit word FNV-1a chunk hashing (used by server and client digest passes).
+void loaded_chunks(uint64_t w, std::vector<uint16_t>* out);
+bool hash_chunk(uint64_t w, uint16_t chunk, uint64_t* out_hash);
+
 }  // namespace nxrt::games::pkp::world::cells

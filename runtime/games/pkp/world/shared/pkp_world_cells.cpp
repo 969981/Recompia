@@ -2,10 +2,12 @@
 // World server mode: the world's cells (pkp_world_cells.h).
 #include "world/shared/pkp_world_cells.h"
 
+#include <array>
 #include <cstring>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "world/proto/pkp_world_proto.h"
 
 namespace nxrt::games::pkp::world::cells {
 namespace {
@@ -80,6 +82,40 @@ bool apply(::Ctx* c, uint64_t base, uint32_t word, uint8_t flags, const std::vec
     guest::call(c, base + layout::kStreamEnd, stream, 0, 0, 0, 0, sp);
     guest::call(c, base + layout::kStreamFree, stream, 0, 0, 0, 0, sp);
     *after = guest::rd<uint16_t>(a);
+    return true;
+}
+
+void loaded_chunks(uint64_t w, std::vector<uint16_t>* out) {
+    out->clear();
+    if (!w) return;
+    const uint64_t map = guest::rd<uint64_t>(w + layout::kWorldChunkMap);
+    const uint64_t cells_base = guest::rd<uint64_t>(w + layout::kWorldCells);
+    if (!guest::ok(map, 0x2000) || !cells_base) return;
+    std::array<bool, layout::kChunkSlots> used{};
+    for (size_t i = 0; i < 4096; ++i) {
+        const uint16_t ch = guest::rd<uint16_t>(map + i * 2);
+        if (ch < layout::kChunkSlots) used[ch] = true;
+    }
+    for (uint16_t c = 0; c < layout::kChunkSlots; ++c) {
+        if (used[c] && guest::ok(cells_base + uint64_t{c} * layout::kChunkBytes, layout::kChunkBytes)) out->push_back(c);
+    }
+}
+
+bool hash_chunk(uint64_t w, uint16_t chunk, uint64_t* out_hash) {
+    if (!w || chunk >= layout::kChunkSlots) return false;
+    const uint64_t cells_base = guest::rd<uint64_t>(w + layout::kWorldCells);
+    const uint64_t a = cells_base + uint64_t{chunk} * layout::kChunkBytes;
+    if (!cells_base || !guest::ok(a, layout::kChunkBytes)) return false;
+    const auto* words = reinterpret_cast<const uint64_t*>(a);
+    const size_t nwords = layout::kChunkBytes / 8;
+    uint64_t h = proto::kFnvOffset;
+    for (size_t i = 0; i < nwords; ++i) {
+        h ^= words[i];
+        h *= proto::kFnvPrime;
+    }
+    const size_t rem = layout::kChunkBytes & 7;
+    if (rem) h = proto::fnv1a_step(h, reinterpret_cast<const uint8_t*>(a) + nwords * 8, rem);
+    *out_hash = h;
     return true;
 }
 
