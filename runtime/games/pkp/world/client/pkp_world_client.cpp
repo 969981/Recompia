@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "core/pkp_save_uuid.h"
+#include "nxrt/build_id.h"
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
@@ -63,8 +64,9 @@ void Client::connect() {
         NXLOG_I(kTag, "client: look %s from this PC's own save goes with the hello", text::hex_head(h.look, h.look.size()).c_str());
     else
         NXLOG_I(kTag, "client: no look from this PC's own save (%s): the server keeps its record of this player's look, or gives it one", why.c_str());
-    NXLOG_I(kTag, "client: hello: protocol %u, runtime %s, main %s, sites %s, password %s", static_cast<unsigned>(h.protocol),
-            h.runtime_build.c_str(), h.main_build.c_str(), h.sites.c_str(), h.password.empty() ? "none" : "given");
+    NXLOG_I(kTag, "client: hello: protocol %u, runtime %s (binary %s), main %s, sites %s, password %s", static_cast<unsigned>(h.protocol),
+            h.runtime_build.c_str(), nxrt::runtime_build_id().c_str(), h.main_build.c_str(), h.sites.c_str(),
+            h.password.empty() ? "none" : "given");
     const bool via_relay = !cfg_.relay_address.empty() && !cfg_.server_id.empty();
     if (!via_relay && cfg_.address.empty()) return end("world_mode = client but world_connect names no server");
     wl::Options o;

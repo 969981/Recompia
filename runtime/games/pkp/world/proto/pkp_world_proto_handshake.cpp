@@ -95,7 +95,7 @@ uint16_t check_build(const Hello& theirs, const Hello& ours, std::string* text) 
         return kRefuseProtocol;
     }
     if (theirs.runtime_build != ours.runtime_build) {
-        differs("runtime build", theirs.runtime_build, ours.runtime_build);
+        differs("build of the game layer", theirs.runtime_build, ours.runtime_build);
         return kRefuseRuntimeBuild;
     }
     if (theirs.main_build != ours.main_build || ours.main_build.empty()) {

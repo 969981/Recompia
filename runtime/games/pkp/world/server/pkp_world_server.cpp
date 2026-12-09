@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "core/pkp_layout.h"
+#include "nxrt/build_id.h"
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
 #include "nxrt/text.h"
@@ -71,7 +72,8 @@ void Server::ensure_local_hello() {
     if (have_local_) return;
     local_ = proto::local_hello(main_base_);
     have_local_ = !local_.main_build.empty();
-    NXLOG_I(kTag, "server: build runtime %s, main %s, sites %s%s", local_.runtime_build.c_str(), local_.main_build.c_str(), local_.sites.c_str(),
+    NXLOG_I(kTag, "server: build runtime %s, main %s, sites %s (binary %s)%s", local_.runtime_build.c_str(), local_.main_build.c_str(),
+            local_.sites.c_str(), nxrt::runtime_build_id().c_str(),
             have_local_ ? "" : " (main not loaded yet: joins are refused until it is)");
 }
 
@@ -169,11 +171,11 @@ void Server::on_request(const wl::Event& e) {
         return;
     }
     if (rejoin)
-        NXLOG_I(kTag, "server: %s rejoined slot %d from %s after %.1f s away (join %u; players %d/%d)", who.c_str(), w.slot, e.peer.c_str(),
-                held, s.joins, players(), cap_);
+        NXLOG_I(kTag, "server: %s rejoined slot %d from %s after %.1f s away (build %s, join %u; players %d/%d)", who.c_str(), w.slot,
+                e.peer.c_str(), held, h.runtime_build.c_str(), s.joins, players(), cap_);
     else
-        NXLOG_I(kTag, "server: %s (UUID %s) joined slot %d from %s (connection %u; players %d/%d)", who.c_str(), h.uuid.c_str(), w.slot,
-                e.peer.c_str(), e.conn, players(), cap_);
+        NXLOG_I(kTag, "server: %s (UUID %s) joined slot %d from %s (build %s, connection %u; players %d/%d)", who.c_str(), h.uuid.c_str(),
+                w.slot, e.peer.c_str(), h.runtime_build.c_str(), e.conn, players(), cap_);
     records::Record& rec = records::touch(h.uuid, h.name);
     if (h.look.size() == layout::kLookBytes) records::set_look(h.uuid, h.look, "sent in the hello");
     else NXLOG_I(kTag, "server: %s sent no look (%zu bytes); %s", who.c_str(), h.look.size(),

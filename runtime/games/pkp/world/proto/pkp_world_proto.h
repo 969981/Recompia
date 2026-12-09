@@ -94,7 +94,7 @@ const char* code_name(uint16_t code);   // the transport's codes too
 
 struct Hello {
     uint16_t protocol = kProtocolVersion;
-    std::string runtime_build;   // nxrt::runtime_build_id()
+    std::string runtime_build;   // "src-" PKP_WORLD_SOURCE_HASH (game layer source hash: matches across Windows and Linux)
     std::string main_build;      // main's NSO build id, 64 hex digits
     std::string sites;           // PKP_SITES_HASH (runtime/games/pkp/CMakeLists.txt)
     std::string uuid;            // the player's UUID, 32 lowercase hex digits (the save's m_UserID)
