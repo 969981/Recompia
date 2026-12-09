@@ -460,6 +460,12 @@ void start(::Ctx* c, Talk t, unsigned place) {
         return;
     }
     const std::string before = lane_line(lane);
+    {   // #1275 "no new creature bubble": a newcomer would take the appear (event 3708), not this talk start; these say which it is
+        const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+        const int town = root && t.chara < L::kTownRecordBytes ? guest::rd<uint8_t>(root + L::kSaveTownFlags + t.chara) : -1;
+        NXLOG_I(kTag, "talks: talk %u resident %u facts: town flag %d (0: not yet a resident of the town, a newcomer), target stage %d",
+                t.id, t.chara, town, root && t.chara < L::kTownRecordBytes ? guest::rd<uint8_t>(root + L::kSaveTownTargets + t.chara) : -1);
+    }
     g_places[place] = t;
     g_live[lane] = static_cast<int>(place);
     talk_window::bind(lane, t.id, g_names[t.slot]);

@@ -111,11 +111,12 @@ int on_press(::Ctx* c, uint64_t, void*) {
     if (!g_base) return 0;
     ++g_press_calls;
     const uint64_t comp = c->x[0], pl = c->x[1];
-    if (!guest::ok(comp + L::kPressTarget, 2) || !guest::ok(pl + L::kPressMover, 8)) return 0;
+    if (!guest::ok(comp + L::kPressPopSlot, 4) || !guest::ok(pl + L::kPressMover, 8)) return 0;
     const uint64_t cams0 = guest::rd<uint64_t>(g_base + L::kLaneStates);
+    const uint32_t pop = guest::rd<uint32_t>(comp + L::kPressPopSlot);
     const uint64_t key = uint64_t{guest::rd<uint8_t>(comp + L::kPressTalk)} | uint64_t{guest::rd<uint16_t>(comp + L::kPressTarget)} << 8 |
                          uint64_t{guest::rd<uint8_t>(pl + L::kPressBusy)} << 24 | uint64_t{guest::rd<uint32_t>(pl + L::kPressState) & 0xff} << 32 |
-                         uint64_t{cams0 ? guest::rd<uint8_t>(cams0 + L::kPressCameraBusy) : 0xffu} << 40;
+                         uint64_t{cams0 ? guest::rd<uint8_t>(cams0 + L::kPressCameraBusy) : 0xffu} << 40 | uint64_t{pop & 0xff} << 48;
     if (key == g_press_key) return 0;
     g_press_key = key;
     const uint64_t mover = guest::rd<uint64_t>(pl + L::kPressMover);
@@ -128,10 +129,11 @@ int on_press(::Ctx* c, uint64_t, void*) {
     const int cam_busy = cams ? guest::rd<uint8_t>(cams + L::kPressCameraBusy) : -1;
     const uint16_t target = guest::rd<uint16_t>(comp + L::kPressTarget);
     NXLOG_I(kTag, "talk: press handler (frame %llu): talk target %u (id 0x%x), pickup %u, carry %u, flags 0x33 %u 0x32 %u 0x4cf %u; player "
-            "moving %.3f, busy %u, state %u, camera busy %d", static_cast<unsigned long long>(g_press_calls), guest::rd<uint8_t>(comp + L::kPressTalk), target,
+            "moving %.3f, busy %u, state %u, camera busy %d; population target slot 0x%x (the newcomer branch: a slot here means the "
+            "game would play the appear, not a talk)", static_cast<unsigned long long>(g_press_calls), guest::rd<uint8_t>(comp + L::kPressTalk), target,
             guest::rd<uint8_t>(comp + L::kPressPickup), guest::rd<uint8_t>(comp + L::kPressCarry), guest::rd<uint8_t>(comp + 0x33),
             guest::rd<uint8_t>(comp + 0x32), guest::rd<uint8_t>(comp + 0x4cf), speed2, guest::rd<uint8_t>(pl + L::kPressBusy),
-            guest::rd<uint32_t>(pl + L::kPressState), cam_busy);
+            guest::rd<uint32_t>(pl + L::kPressState), cam_busy, pop);
     return 0;
 }
 

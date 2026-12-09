@@ -1199,6 +1199,9 @@ constexpr uint64_t kTalkedNotice = 0x1355ec, kGameContents = 0xd8;
 // Component + kPressPickup / kPressCarry (+0x36 / +0xc9) route to pickups first.
 constexpr uint64_t kPressHandler = 0x31347c, kPressMover = 0x18a8, kPressBusy = 0x5a10, kPressState = 0x53a8;
 constexpr uint64_t kPressTalk = 0x436, kPressTarget = 0x66c, kPressPickup = 0x36, kPressCarry = 0xc9, kPressCameraBusy = 0xccc;
+// comp + kPressPopSlot: the population target slot of the press handler's newcomer branch (0x314284: 0x1cc5d8 check, then 0x1ca554
+// plays event 3708, the appear; verified static).
+constexpr uint64_t kPressPopSlot = 0x674;
 // The lanes: two (runner kEventRunners + lane * kRunnerSize, queue lane kEventQueue + lane * kQueueSlot). kRunnerTick(runner) is one
 // runner's state machine (the game's per-frame tick 0x475e40 runs it on lane 0 only offline); kQueueDispatch(Q, lane) starts the lane's
 // next ready record. Runner + kRunnerSlot u8 = its lane, + kRunnerSkip u16 bit 0 = the skip bit every 0x4520c4 caller reads (the command
