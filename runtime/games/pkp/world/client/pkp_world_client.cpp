@@ -20,6 +20,7 @@
 #include "world/client/pkp_world_menu_cuts.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
+#include "world/client/pkp_world_photo.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
 #include "world/client/pkp_world_talk.h"
@@ -168,6 +169,7 @@ void Client::on_message(const wl::Event& e) {
             proto::FieldDelta d;
             if (!proto::decode(body, n, &d, &why)) break;
             craft::on_field_delta(d);   // H14: clear in-flight craft drift-guard tags
+            photo::on_field_delta(d);   // H15: clear in-flight photo-history drift-guard tags
             shared::on_fields(std::move(d));
             return;
         }
@@ -201,6 +203,12 @@ void Client::on_message(const wl::Event& e) {
             proto::Travel t;
             if (!proto::decode(body, n, &t, &why)) break;
             travel::on_message(t);
+            return;
+        }
+        case proto::Kind::Photo: {    // H15
+            proto::Photo p;
+            if (!proto::decode(body, n, &p, &why)) break;
+            photo::on_photo(std::move(p));
             return;
         }
         case proto::Kind::EntityDespawn: {
@@ -357,6 +365,12 @@ void Client::send_intents() {
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::CraftResult, body.data(), body.size()));
         NXLOG_I(kTag, "client: CraftResult seq %u (recipe %u x%u) %s", cr.seq, static_cast<unsigned>(cr.recipe_id),
                 static_cast<unsigned>(cr.count), ok ? "sent" : "COULD NOT be queued");
+    }
+    for (const proto::Photo& p : photo::take_out()) {   // H15
+        const std::vector<uint8_t> body = proto::encode(p);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Photo, body.data(), body.size()));
+        NXLOG_I(kTag, "client: Photo %s seq %u (arg %u, %zu B) %s", proto::photo_type_name(p.type), p.seq,
+                static_cast<unsigned>(p.subject_or_slot), p.image.size(), ok ? "sent" : "COULD NOT be queued");
     }
 }
 

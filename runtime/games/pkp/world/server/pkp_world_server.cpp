@@ -18,6 +18,7 @@
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_craft.h"
 #include "world/server/pkp_world_digest.h"
+#include "world/server/pkp_world_photo.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_followers.h"
@@ -277,6 +278,17 @@ void Server::on_message(const wl::Event& e) {
         craft::push(slot, who, cr);
         return;
     }
+    if (k->kind == proto::Kind::Photo && s) {   // H15 (pkp_world_photo.h)
+        proto::Photo p;
+        if (!proto::decode(body, n, &p, &why)) {
+            NXLOG_I(kTag, "server: Photo from %s refused: %s", who.c_str(), why.c_str());
+            return;
+        }
+        const unsigned slot = static_cast<unsigned>(s - slots_.data());
+        digest::record_flight(slot, "photo", std::string(proto::photo_type_name(p.type)) + " arg=" + std::to_string(p.subject_or_slot));
+        photo::push(slot, who, std::move(p));
+        return;
+    }
     ++unhandled_;   // counted, one line a second
     unhandled_last_ = std::string(k->name) + " from " + who;
 }
@@ -321,6 +333,14 @@ void Server::frame(double now_s, uint64_t ticks) {
         snapshot::ask("timed autosave");
     }
     stream();
+    for (const photo::Broadcast& b : photo::take_broadcasts()) {   // H15: broadcast island photo placements to peers
+        const std::vector<uint8_t> body = proto::encode(b.photo);
+        const std::vector<uint8_t> msg = proto::frame(proto::Kind::Photo, body.data(), body.size());
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            if (i == b.from_slot || slots_[i].state != Slot::Connected || slots_[i].awaiting) continue;
+            link_->send(slots_[i].conn, wl::Channel::Reliable, msg);
+        }
+    }
     if (!backups_.busy()) records::flush(now_s, false, "positions moved");
     if (unhandled_ != unhandled_logged_ && now_s - unhandled_log_s_ >= 1.0) {
         NXLOG_I(kTag, "server: %llu messages of kinds this build does not handle yet dropped (last: %s)",

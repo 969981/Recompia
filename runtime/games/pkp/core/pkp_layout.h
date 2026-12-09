@@ -1448,5 +1448,18 @@ constexpr uint64_t kRecipeCraftedCheck = 0x450f1c;       // (recipe_id) -> bit 0
 constexpr uint64_t kChallengeCraft = 0x63ff00;           // (challenge_mgr, recipe_id, count, is_first_craft)
 constexpr uint64_t kRecipeSetCrafted = 0x5c0458;         // (recipe_id, bool): sets bit 4 (0x10) of R+0x6cfdf0+id*6
 constexpr uint64_t kCraftReport = 0x1136af4;             // (result_item_id, count, total_craft_count)
+// ---- World server H15: photos (world/client/pkp_world_photo.*, world/server/pkp_world_photo.*) ----
+// Album (R+0x1718bb0, /G00/SCSHDAT.BIN) stays local per client via the save overlay keep list.
+// Photo histories: R+kPhotoHistory (0xd0 B, bit 0 = taken, bit 1 = viewed), reported via kHistoryReport(4, subject).
+// Island photo slots: R+kPhotoSlots (inside m_saveStage / STGDAT), 40 slots x 0x6400 B at [mgr + kPhotoSlotBuf],
+// sizes u64 at mgr + kPhotoSlotSizes + slot * 8, written by kPhotoSlotWrite(mgr, slot, image, size).
+constexpr uint32_t kPhotoHistory = 0x6fab09;
+constexpr uint32_t kPhotoHistoryBytes = 0xd0;
+constexpr uint64_t kHistoryReport = 0x1136580;           // (w0 kind: 2=recipe, 3=item, 4=photo subject; w1 id)
+constexpr uint32_t kPhotoSlots = 0x1232b40;              // save root +: stage photo slot manager (40 slots)
+constexpr uint32_t kPhotoSlotBuf = 0x8;                  // mgr +: u8* buffer (40 * 0x6400 B)
+constexpr uint32_t kPhotoSlotSizes = 0x678;              // mgr +: u64 sizes[40]
+constexpr uint32_t kPhotoSlotCount = 40;
+constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, image_ptr, size <= 0x6400) -> 1
 
 }  // namespace nxrt::games::pkp::layout

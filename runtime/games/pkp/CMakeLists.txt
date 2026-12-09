@@ -312,6 +312,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/proto/pkp_world_proto_travel.cpp"
         "${_pkp}/world/proto/pkp_world_proto_digest.cpp"
         "${_pkp}/world/proto/pkp_world_proto_craft.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_photo.cpp"
         "${_pkp}/world/shared/pkp_world_bag.cpp"
         "${_pkp}/world/shared/pkp_world_container.cpp"
         "${_pkp}/world/shared/pkp_world_cells.cpp"
@@ -361,12 +362,14 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_passcode.cpp"
         "${_pkp}/world/server/pkp_world_event_watch.cpp"
         "${_pkp}/world/server/pkp_world_craft.cpp"
+        "${_pkp}/world/server/pkp_world_photo.cpp"
         "${_pkp}/world/client/pkp_world_client.cpp"
         "${_pkp}/world/client/pkp_world_menu_cuts.cpp"
         "${_pkp}/world/client/pkp_world_building_cuts.cpp"
         "${_pkp}/world/client/pkp_world_objects.cpp"
         "${_pkp}/world/client/pkp_world_outcomes.cpp"
         "${_pkp}/world/client/pkp_world_craft.cpp"
+        "${_pkp}/world/client/pkp_world_photo.cpp"
         "${_pkp}/world/client/pkp_world_shared.cpp"
         "${_pkp}/world/client/pkp_world_drift.cpp"
         "${_pkp}/world/client/pkp_world_digest.cpp"
@@ -418,6 +421,7 @@ add_executable(pkp_world_bot EXCLUDE_FROM_ALL
     "${_pkp}/world/proto/pkp_world_proto_travel.cpp"
     "${_pkp}/world/proto/pkp_world_proto_digest.cpp"
     "${_pkp}/world/proto/pkp_world_proto_craft.cpp")
+    "${_pkp}/world/proto/pkp_world_proto_photo.cpp")
 target_include_directories(pkp_world_bot PRIVATE ${NXRT_GAME_PKP_INCLUDES})
 target_link_libraries(pkp_world_bot PRIVATE nxrt)
 target_compile_features(pkp_world_bot PRIVATE cxx_std_20)

@@ -31,6 +31,7 @@ constexpr KindInfo kKinds[] = {
     {Kind::DigestCheck, "DigestCheck", Channel::Reliable, 1, true},
     {Kind::DigestResync, "DigestResync", Channel::Reliable, 1, true},
     {Kind::CraftResult, "CraftResult", Channel::Reliable, 1, true},
+    {Kind::Photo, "Photo", Channel::Reliable, 1, true},
 };
 
 constexpr bool strictly_increasing() {

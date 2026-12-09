@@ -58,8 +58,9 @@ enum class Kind : uint8_t {
     DigestCheck = 27,   // server -> client, reliable: per-domain hashes at a tick boundary (P8 / PLAN 6.5)
     DigestResync = 28,  // both ways, reliable: mismatch report + domain snapshot replace (P8 / PLAN 6.5)
     CraftResult = 29,   // client -> server, reliable: craft world-state replay (H14)
+    Photo = 30,        // both ways, reliable: photo history credit + island photo slot sync (H15)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 29;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 30;
 
 struct KindInfo {
     Kind kind;
@@ -589,6 +590,22 @@ struct CraftResult {
 };
 std::vector<uint8_t> encode(const CraftResult& cr);
 bool decode(const uint8_t* body, size_t n, CraftResult* cr, std::string* why);
+// ---- photos (H15, pkp_world_proto_photo.cpp) ----
+// Kind::Photo (30, both ways, reliable): u8 type, u32 seq, u16 subject_or_slot, u32 image_len, image bytes.
+inline constexpr uint32_t kPhotoSlotMaxBytes = 0x6400;   // 25600 B per island photo slot
+enum class PhotoType : uint8_t {
+    TookSubject = 1,   // client -> server: player took photo of subject_id (1..0xcf)
+    PlaceSlot = 2,     // client -> server -> other clients: placed photo image in island slot (0..39)
+};
+const char* photo_type_name(PhotoType t);
+struct Photo {
+    PhotoType type = PhotoType::TookSubject;
+    uint32_t seq = 0;
+    uint16_t subject_or_slot = 0;
+    std::vector<uint8_t> image;
+};
+std::vector<uint8_t> encode(const Photo& p);
+bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

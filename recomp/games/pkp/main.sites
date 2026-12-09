@@ -1248,3 +1248,7 @@ entryhook 0x71009a5260
 #   World server H14 (world/client/pkp_world_craft.cpp): craft executor 0x710074df80 (x0 workbench, w1 recipe_id, w2 count, w3 consume,
 #   w4 skip_online): observed on the client (never skipped) to send CraftResult (kind 29) so the server replays world-state writes.
 entryhook 0x710074df80
+#   World server H15 (world/client/pkp_world_photo.cpp): history report 0x7101136580 (w0 kind 4 = photo subject, w1 subject id)
+#   and island photo slot writer 0x7100610d14 (x0 R+0x1232b40, w1 slot 0..39, x2 image ptr, x3 size <= 0x6400).
+entryhook 0x7101136580
+entryhook 0x7100610d14

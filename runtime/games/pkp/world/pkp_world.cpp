@@ -24,6 +24,7 @@
 #include "world/client/pkp_world_objects.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
+#include "world/client/pkp_world_photo.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
 #include "world/client/pkp_world_talk.h"
@@ -47,6 +48,7 @@
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_pause.h"
+#include "world/server/pkp_world_photo.h"
 #include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
@@ -65,7 +67,8 @@ namespace {
 using world::proto::kTag;
 namespace fsapi = nxrt::services::fsapi;
 constexpr double kSnapshotWaitSeconds = 180.0;   // the boot load's wait for the join snapshot (the server may be loading its world)
-constexpr const char* kKeptLocal = "/S00";       // the system data (options, player identity) stays this PC's own
+constexpr const char* kKeptLocal = "/S00";            // the system data (options, player identity) stays this PC's own
+constexpr const char* kKeptAlbum = "/G00/SCSHDAT.BIN"; // H15: each player owns their personal photo album & 3D printer references (pass-through)
 constexpr double kLeaveWaitSeconds = 60.0;       // a client leaving the server's world: longest wait for a stage to leave from
 
 struct State {
@@ -126,6 +129,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::objects::remove();
         world::client::outcomes::remove();
         world::client::craft::remove();
+        world::client::photo::remove();
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();
@@ -180,6 +184,7 @@ void install_server(const FeatureInstall& in) {
     world::server::actions::start(in.base);
     world::server::building::start(in.base);
     world::server::craft::start(in.base);                // H14: crafting result replay
+    world::server::photo::start(in.base);                // H15: photo history & island photo slots
     world::server::regions::start(in.base);
     world::server::requests::install(in.hooks, in.base);
     world::server::dirty::install(in.hooks, in.base);
@@ -203,11 +208,11 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     c.password = settings::get_str(settings::Key::WorldPassword);
     c.relay_address = settings::get_str(settings::Key::WorldRelay);
     c.server_id = settings::get_str(settings::Key::WorldServerId);
-    NXLOG_I(kTag, "world client: this launch joins the world server at '%s'; the save's world comes from it, only %s stays local",
-            c.address.c_str(), kKeptLocal);
+    NXLOG_I(kTag, "world client: this launch joins the world server at '%s'; the save's world comes from it, only %s and %s stay local",
+            c.address.c_str(), kKeptLocal, kKeptAlbum);
     s.client = std::make_unique<world::client::Client>(c, in.base);
     s.client_ptr.store(s.client.get(), std::memory_order_release);
-    fsapi::set_save_image_provider(&provide_save, {kKeptLocal});
+    fsapi::set_save_image_provider(&provide_save, {kKeptLocal, kKeptAlbum});
     world::title::install(in.hooks, in.base, "client");
     world::client::logic_off::install(in.hooks, in.base);
     world::client::own_player::install(in.hooks, in.base);
@@ -220,6 +225,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::objects::install(in.hooks, in.base);
     world::client::outcomes::install(in.hooks, in.base);
     world::client::craft::install(in.hooks, in.base);    // H14: crafting result intent
+    world::client::photo::install(in.hooks, in.base);    // H15: photo histories & island photo slots
     world::client::shared::start(in.base);
     world::client::drift::start(in.base);   // P7w: this client's own writes into the shared state, put back
     world::client::digest::start(in.base);                // H13: drift detection & resync
@@ -269,6 +275,7 @@ void game_frame(::Ctx* c) {
         world::server::pause::game_frame(up);
         world::server::actions::game_frame(c, up);
         world::server::craft::game_frame(c, up);   // H14: replay crafting world-state writes before regions::game_frame
+        world::server::photo::game_frame(c, up);   // H15: replay photo history & island photo slots before regions::game_frame
         world::server::talks::game_frame(c, up);   // after the actions: a player seated this frame has its bag for the talk's scope
         world::server::own_scenes::game_frame(s.base);   // P7: after the talks, which may have taken lane 0 this frame
         world::server::dirty::game_frame(c, up);   // after the intents and talks: their cells go out in the same frame
@@ -297,6 +304,7 @@ void game_frame(::Ctx* c) {
         world::client::objects::game_frame(up);
         world::client::outcomes::game_frame(c, up);
         world::client::craft::game_frame(up, now_s());   // H14: expire timed-out in-flight craft tags
+        world::client::photo::game_frame(up, now_s());   // H15: apply island photo broadcasts & expire in-flight tags
         world::client::talk::game_frame(c, up);
         world::client::shared::game_frame(up);
         world::client::drift::game_frame(up, now_s());   // P7w: after the shared layer's writes of this frame
@@ -323,6 +331,7 @@ void remove() {
         world::server::passcode::stop();
         world::server::event_watch::stop();
         world::server::craft::stop();
+        world::server::photo::stop();
         world::server::dirty::stop();
         world::server::regions::stop();
         world::server::digest::stop();
@@ -346,6 +355,7 @@ void remove() {
         world::client::objects::remove();
         world::client::outcomes::remove();
         world::client::craft::remove();
+        world::client::photo::remove();
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();
