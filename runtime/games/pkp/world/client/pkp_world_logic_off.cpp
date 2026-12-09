@@ -23,7 +23,7 @@ uint64_t g_base = 0;
 uint64_t g_res_vt = 0;
 std::atomic<bool> g_on{false};
 std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_skip_challenge{0}, g_pass_ai{0}, g_pass_res{0}, g_pass_cm{0};
-std::atomic<uint64_t> g_skip_home{0}, g_skip_batch{0}, g_skip_weather{0}, g_detects{0};
+std::atomic<uint64_t> g_skip_home{0}, g_skip_batch{0}, g_skip_weather{0}, g_skip_fruit{0}, g_detects{0};
 bool g_up = false;             // game thread
 double g_up_s = 0, g_count_s = 0;
 unsigned g_stages = 0;
@@ -129,10 +129,11 @@ void log_counts(const char* when) {
             static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_pass_ai.load()),
             static_cast<unsigned long long>(g_skip_challenge.load()),
             static_cast<unsigned long long>(g_clock_fixes));
-    NXLOG_I(kTag, "logic off (%s): skipped %llu habitat / home recomputes, %llu population batches, %llu weather ticks; %llu habitat detections "
-                  "ran here",
+    NXLOG_I(kTag, "logic off (%s): skipped %llu habitat / home recomputes, %llu population batches, %llu weather ticks, %llu fruit-tree ticks; "
+                  "%llu habitat detections ran here",
             when, static_cast<unsigned long long>(g_skip_home.load()), static_cast<unsigned long long>(g_skip_batch.load()),
-            static_cast<unsigned long long>(g_skip_weather.load()), static_cast<unsigned long long>(g_detects.load()));
+            static_cast<unsigned long long>(g_skip_weather.load()), static_cast<unsigned long long>(g_skip_fruit.load()),
+            static_cast<unsigned long long>(g_detects.load()));
 }
 
 }  // namespace
@@ -160,6 +161,10 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kChallengeTick, &on_skip<&g_skip_challenge>);   // H16: o.client-challenge-history-writer (0x631220 -> 0x637040)
     NXLOG_I(kTag, "logic off: the challenge evaluator 0x%llx is cut too (H16: it writes challenge states the server owns)",
             static_cast<unsigned long long>(L::kChallengeTick));
+    hooks.add_entry(base + L::kFruitTreeTick, &on_skip<&g_skip_fruit>);   // #1269: writes fruit slots in R+0xa27b98..0xa2c670
+    hooks.add_entry(base + L::kFruitTreeFall, &on_skip<&g_skip_fruit>);
+    NXLOG_I(kTag, "logic off: fruit-tree tick 0x%llx and fall 0x%llx are cut too (#1269: server owns fruit-tree save slots)",
+            static_cast<unsigned long long>(L::kFruitTreeTick), static_cast<unsigned long long>(L::kFruitTreeFall));
 }
 
 bool on() { return g_on.load(std::memory_order_relaxed); }

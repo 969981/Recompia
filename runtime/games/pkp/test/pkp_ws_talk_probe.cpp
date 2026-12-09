@@ -183,6 +183,7 @@ LONG CALLBACK on_trap(EXCEPTION_POINTERS*) { return EXCEPTION_CONTINUE_SEARCH; }
 #endif
 
 bool g_trap_er = false;   // NXRT_WS_TALK_TRAP=er: trap lane 0's event id word ER+0x10 instead of T (who starts a chained event)
+uint64_t g_save_trap_off = 0, g_save_trap_len = 0;   // NXRT_WS_SAVE_TRAP=<hex_off>:<hex_len> (e.g. 0xa28448:0x90)
 void trap_start(uint64_t t, uint64_t len) {
     if (!g_trap || !t || g_veh) return;
     if (!kTrapSupported) {
@@ -624,6 +625,25 @@ void step(::Ctx* c, uint64_t m, double u) {
 void frame(bool in_game, double, play::GameFrame*) { g_in_game.store(in_game, std::memory_order_relaxed); }
 
 void game_frame(::Ctx* c) {
+    if (g_save_trap_len) {
+        ++g.frames;
+        g_hit_frame.store(g.frames);
+        if (!g_veh && g_base) {
+            const uint64_t sr = guest::deref(g_base + layout::kSaveRoot);
+            if (sr && guest::ok(sr + g_save_trap_off, g_save_trap_len)) {
+                g_trap = true;
+                trap_start(sr + g_save_trap_off, g_save_trap_len);
+                NXLOG_I(kTag, "save trap: armed on save_root 0x%llx + 0x%llx (%llu bytes)",
+                        static_cast<unsigned long long>(sr), static_cast<unsigned long long>(g_save_trap_off),
+                        static_cast<unsigned long long>(g_save_trap_len));
+            }
+        }
+        if (g_veh) {
+            trap_report();
+            if (g.frames % 600 == 0) trap_summary();
+        }
+        if (g_mode == Mode::Off) return;
+    }
     if (g_mode == Mode::Off) return;
     ++g.frames;
     g_hit_frame.store(g.frames);
@@ -677,6 +697,20 @@ void install(const FeatureInstall& in) {
     const char* an = std::getenv("NXRT_WS_TALK_ANSWER");
     g_answer = an && *an && std::strcmp(an, "0") != 0;
     kAnswerFrames = an && std::atoi(an) > 1 ? static_cast<unsigned>(std::atoi(an)) : 90u;
+    const char* st = std::getenv("NXRT_WS_SAVE_TRAP");
+    g_save_trap_off = 0;
+    g_save_trap_len = 0;
+    if (st && *st) {
+        char* end = nullptr;
+        const uint64_t off = std::strtoull(st, &end, 0);
+        const uint64_t len = (end && *end == ':') ? std::strtoull(end + 1, nullptr, 0) : 0x90;
+        if (off && len) {
+            g_save_trap_off = off;
+            g_save_trap_len = len;
+            NXLOG_I(kTag, "world-server save trap armed for save_root + 0x%llx (%llu bytes)",
+                    static_cast<unsigned long long>(off), static_cast<unsigned long long>(len));
+        }
+    }
     g_base = in.base;
     g = State{};
     if (g_mode != Mode::Off) NXLOG_I(kTag, "world-server talk probe on: %s (trap %d, slice %s)", v, g_trap ? 1 : 0, g_alt ? "alt" : "both");

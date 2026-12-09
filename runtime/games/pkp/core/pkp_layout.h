@@ -1504,6 +1504,8 @@ constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, ima
 // kDexScene, kRecipeLearn and kHabitatScene are declared with the P7w writers above (same addresses).
 constexpr uint64_t kRecipeNotice = 0x2f5480;
 constexpr uint64_t kChallengeTick = 0x631220;
+// Client fruit-tree gimmick writers (#1269; R+0xa27b98 266 x 72 B): skipped on a logic-off client so the server owns fruit state.
+constexpr uint64_t kFruitTreeTick = 0x7a7440, kFruitTreeFall = 0x7a82a0;
 // ---- World server H17: follower leave-all cut and player stop-following (world/server/pkp_world_followers.cpp) ----
 // kFollowLeaveAll() reads [PM+0x30]+0x27fe and calls 0x551b40(&id), which offline walks PG+0x148 (all seated players' followers)
 // and calls kFollowLeave (0x659588) at return offset kFollowLeaveAllCall (0x551e60).
