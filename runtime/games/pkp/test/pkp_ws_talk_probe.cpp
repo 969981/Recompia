@@ -136,6 +136,9 @@ void protect(bool ro) {
     VirtualProtect(reinterpret_cast<void*>(p), 0x1000, ro ? PAGE_READONLY : PAGE_READWRITE, &old);
 }
 
+// The trap steps one instruction with the x86-64 trap flag (Rip, EFlags): x86-64 hosts only; elsewhere trap_start refuses.
+#if defined(_M_X64) || defined(__x86_64__)
+constexpr bool kTrapSupported = true;
 LONG CALLBACK on_trap(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD* r = e->ExceptionRecord;
     if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2 && r->ExceptionInformation[0] == 1) {
@@ -174,10 +177,18 @@ LONG CALLBACK on_trap(EXCEPTION_POINTERS* e) {
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
+#else
+constexpr bool kTrapSupported = false;
+LONG CALLBACK on_trap(EXCEPTION_POINTERS*) { return EXCEPTION_CONTINUE_SEARCH; }
+#endif
 
 bool g_trap_er = false;   // NXRT_WS_TALK_TRAP=er: trap lane 0's event id word ER+0x10 instead of T (who starts a chained event)
 void trap_start(uint64_t t, uint64_t len) {
     if (!g_trap || !t || g_veh) return;
+    if (!kTrapSupported) {
+        NXLOG_W(kTag, "trap: not supported on this CPU (needs the x86-64 trap flag); T 0x%llx not trapped", static_cast<unsigned long long>(t));
+        return;
+    }
     g_trap_lo.store(t);
     g_trap_hi.store(t + len);
     g_trap_page.store(t & ~uint64_t{0xfff});
