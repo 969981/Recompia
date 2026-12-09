@@ -11,6 +11,8 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/client/pkp_world_craft.h"
+#include "world/client/pkp_world_photo.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_domains.h"
 
@@ -40,7 +42,7 @@ std::vector<uint32_t> g_region_flat;   // per region: its first byte in the flat
 std::vector<uint8_t> g_server, g_last, g_live;   // the server's copy as this client should hold it; the live regions at the last scan; now
 size_t g_flat = 0;
 bool g_ready = false, g_up = false;
-uint64_t g_frames = 0, g_scans = 0, g_reverts = 0, g_bytes = 0, g_hot = 0, g_noted = 0, g_contested = 0;
+uint64_t g_frames = 0, g_scans = 0, g_reverts = 0, g_bytes = 0, g_hot = 0, g_noted = 0, g_contested = 0, g_waited = 0;
 std::map<std::string, uint64_t> g_by_domain;
 domains::Ticker g_ticker("client");
 
@@ -137,6 +139,15 @@ void scan(uint64_t r) {
         }
         b.stable = changed ? 1 : static_cast<uint8_t>(b.stable + 1);
         if (b.stable >= kStableScans) {
+            // A craft or photo this client just sent (H14 / H15) writes these bytes on the server too: its FieldDelta settles them
+            // (each in-flight tag has a deadline), so they are left alone until then instead of being put back and written again.
+            uint32_t seq = 0;
+            if (craft::in_flight(b.at, &seq) || photo::in_flight(b.at, &seq)) {
+                if (++g_waited <= kLogFirst || g_waited % kLogEvery == 0)
+                    NXLOG_I(kTag, "drift: save root + 0x%x (%u bytes) differs while intent seq %u is in flight: left for its FieldDelta "
+                                  "(wait %llu)", b.at, b.size, seq, static_cast<unsigned long long>(g_waited));
+                continue;
+            }
             revert(r, b);
             b.stable = 0;
         }
@@ -176,7 +187,7 @@ void start(uint64_t base) {
     }
     g_flat = flat;
     g_ready = g_up = false;
-    g_frames = g_scans = g_reverts = g_bytes = g_hot = g_noted = g_contested = 0;
+    g_frames = g_scans = g_reverts = g_bytes = g_hot = g_noted = g_contested = g_waited = 0;
     g_by_domain.clear();
     g_ticker.reset();
     NXLOG_I(kTag, "drift: on: %zu shared regions (%zu bytes, %zu blocks) checked every %d frames against the server's copy", std::size(L::kSharedRegions),

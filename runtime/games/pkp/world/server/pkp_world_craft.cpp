@@ -103,8 +103,9 @@ void replay_one(::Ctx* c, uint64_t base, const Pending& p) {
         // 1. Item history ("First one!" bits 0/1/6 + 0x1136580 report), quiet on server (w2 = 0).
         guest::call(c, base + L::kItemHistoryMark, player, result_item, 0, 0, count);
 
-        // 2. Learn any recipes triggered by acquiring result_item (m_itemAcquireRecipe -> 0x2e75c0 -> 0x2e7240).
-        guest::call(c, base + L::kItemAcquireRecipes, player, result_item, 0, 0, 0);
+        // 2. Learn any recipes triggered by acquiring result_item (m_itemAcquireRecipe -> 0x2e75c0 -> 0x2e7240). Quiet (w2 1): the
+        //    crafting client ran the same learn with its notice already, so the H16 moment hook (it skips quiet learns) sends no second one.
+        guest::call(c, base + L::kItemAcquireRecipes, player, result_item, 1, 0, 0);
 
         // 3. Total craft count (R+0x7416b0, u16 clamped to 9999 = 0x270f).
         const uint32_t sum = static_cast<uint32_t>(craft_cnt_before) + static_cast<uint32_t>(count);
