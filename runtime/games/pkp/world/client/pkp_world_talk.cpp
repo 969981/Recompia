@@ -420,8 +420,29 @@ void game_frame(::Ctx* c, bool stage_up) {
         }
         if (g_blocked_s == 0) g_blocked_s = now;
         if (now - g_blocked_s > kApplySeconds) {
-            NXLOG_W(kTag, "talk: present %s %u of talk %u could not go in for %.0f s (the own window was never ready): dropped",
-                    proto::present_name(g_todo.front().type), g_todo.front().seq, g_todo.front().talk, kApplySeconds);
+            // Dropped without an answer, the server waited its 120 s for an advance that never came: from the player's side "the menu
+            // closed and nothing happens" (#1275, the appraisal). Answered here with the default, the window state named for the cause.
+            const proto::Present& p = g_todo.front();
+            const bool answer = p.talk == g_talk && (p.type == proto::PresentType::Message || p.type == proto::PresentType::Choices);
+            NXLOG_W(kTag, "talk: present %s %u of talk %u could not go in for %.0f s (own window: up %llu, can open %llu, showing %llu; ui run %s): "
+                          "dropped%s",
+                    proto::present_name(p.type), p.seq, p.talk, kApplySeconds, static_cast<unsigned long long>(win(c, L::kWinUp) & 1),
+                    static_cast<unsigned long long>(win(c, L::kWinCanOpen) & 1), static_cast<unsigned long long>(win(c, L::kWinShowing) != 0),
+                    talk_ui::active() ? "active" : "none", answer ? ", its default answer sent so the server does not wait" : "");
+            if (answer) {
+                proto::Answer a;
+                a.seq = p.seq;
+                if (p.type == proto::PresentType::Choices) {
+                    a.type = proto::AnswerType::Choice;
+                    const unsigned cancel = p.choice_tail[4] | (p.choice_tail[5] << 8);
+                    a.index = static_cast<uint8_t>(cancel < p.choice_ids.size() ? cancel : 0);
+                    a.text_id = a.index < p.choice_ids.size() ? p.choice_ids[a.index] : 0;
+                } else {
+                    a.type = proto::AnswerType::Advance;
+                }
+                send_answer(a);
+                if (g_wait_seq == p.seq) g_wait = Wait::None;
+            }
             g_todo.pop_front();
             g_blocked_s = 0;
             continue;
