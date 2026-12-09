@@ -83,10 +83,11 @@ export async function render(el, ctx) {
   }
 
   const pollTimer = setInterval(refreshStatus, POLL_MS);
-  ctx.onLeave(() => {
+  // the page's cleanup is render()'s return value (main.js runs it on leave); ctx has no onLeave
+  const dispose = () => {
     destroyed = true;
     clearInterval(pollTimer);
-  });
+  };
 
   function statusBadge() {
     if (status.running && status.ready) return `<span class="chip ok">${esc(t('Server ready'))}</span>`;
@@ -537,4 +538,5 @@ export async function render(el, ctx) {
   }
 
   draw();
+  return dispose;
 }
