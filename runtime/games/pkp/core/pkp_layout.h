@@ -1337,4 +1337,18 @@ constexpr uint64_t kLeaveStep = 0x240460, kLoaderStep = 0x241f00, kStepState = 0
 // before 0x26 deadlocks the game thread in 0x241a30 for good (P7 run s1: filed at state 0x23, no frame after).
 constexpr uint32_t kLoaderSettled = 0x26;
 
+// ---- World server H15: photos (world/client/pkp_world_photo.*, world/server/pkp_world_photo.*) ----
+// Album (R+0x1718bb0, /G00/SCSHDAT.BIN) stays local per client via the save overlay keep list.
+// Photo histories: R+kPhotoHistory (0xd0 B, bit 0 = taken, bit 1 = viewed), reported via kHistoryReport(4, subject).
+// Island photo slots: R+kPhotoSlots (inside m_saveStage / STGDAT), 40 slots x 0x6400 B at [mgr + kPhotoSlotBuf],
+// sizes u64 at mgr + kPhotoSlotSizes + slot * 8, written by kPhotoSlotWrite(mgr, slot, image, size).
+constexpr uint32_t kPhotoHistory = 0x6fab09;
+constexpr uint32_t kPhotoHistoryBytes = 0xd0;
+constexpr uint64_t kHistoryReport = 0x1136580;           // (w0 kind: 2=recipe, 3=item, 4=photo subject; w1 id)
+constexpr uint32_t kPhotoSlots = 0x1232b40;              // save root +: stage photo slot manager (40 slots)
+constexpr uint32_t kPhotoSlotBuf = 0x8;                  // mgr +: u8* buffer (40 * 0x6400 B)
+constexpr uint32_t kPhotoSlotSizes = 0x678;              // mgr +: u64 sizes[40]
+constexpr uint32_t kPhotoSlotCount = 40;
+constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, image_ptr, size <= 0x6400) -> 1
+
 }  // namespace nxrt::games::pkp::layout

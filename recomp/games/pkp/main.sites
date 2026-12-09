@@ -1228,3 +1228,7 @@ entryhook 0x71004656e0
 entryhook 0x7100240460
 entryhook 0x7100241f00
 entryhook 0x71000b12a0
+#   World server H15 (world/client/pkp_world_photo.cpp): history report 0x7101136580 (w0 kind 4 = photo subject, w1 subject id)
+#   and island photo slot writer 0x7100610d14 (x0 R+0x1232b40, w1 slot 0..39, x2 image ptr, x3 size <= 0x6400).
+entryhook 0x7101136580
+entryhook 0x7100610d14
