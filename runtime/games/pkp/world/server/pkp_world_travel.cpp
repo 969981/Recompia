@@ -298,11 +298,10 @@ void game_frame(::Ctx* c, bool up) {
             if (g_reason == proto::TravelReason::DreamEnter) {
                 if (!dream::enter(c, g_base, g_requester, g_dream, &why)) return report(false, "Dream Island enter failed: " + why, c);
                 dream::save_disk(save_files::u8(save_files::save_dir()), g_dream);
-                g_filed_s = t;
-                g_phase = Phase::Moving;
-                NXLOG_I(kTag, "server travel %u: Dream Island enter kicked %.2f s after it began (%s); waiting for stage 0xb", g_id, t - g_since,
+                // the enter only sets the island state (phase 1); the stage move is the same filing the clients make for the island
+                // (rig3 run 3: no filing here -> the server stayed in stage 1 and the travel timed out after 300 s)
+                NXLOG_I(kTag, "server travel %u: Dream Island state set %.2f s after it began (%s); filing the move to stage 0xb", g_id, t - g_since,
                         dream::describe(g_dream).c_str());
-                return;
             }
             if (g_reason == proto::TravelReason::DreamLeave || trip::stage(g_base) == L::kStageDreamIsland) {
                 dream::clear_phases(g_base);

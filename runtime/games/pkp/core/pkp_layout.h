@@ -1238,7 +1238,9 @@ constexpr uint64_t kBagGiveFunnel = 0x2e49c0;
 // The save regions the world shares (world/server/pkp_world_regions.h): save root + [from, to). Left out on purpose: the friendship
 // rows (save root + 0x120 .. 0x62f20, per player), the bags (0x13d5150 + 130 x 16, per player), the money (kSaveMoney, per player),
 // the identity (0x13d3a89), the clock (0x4a4404, the world time message), m_systemSave, the character status (0x7419d0 on: positions)
-// and the map data (cells: the cell deltas).
+// and the map data (cells: the cell deltas). Also the u32 at 0x741490 (just before m_developmentLevel): a client writes its own value
+// there again after every put-back and digest replace (rig3 run 4: drift put it back every 4 scans, the shared-regions digest never
+// matched); its writer is not mapped, so it stays each process's own.
 struct SharedRegion {
     uint32_t from, to;
     const char* name;
@@ -1248,7 +1250,8 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {0x22fef0, 0x23c3d0, "general requests (one entry per chara, P6b)"},
     {0x4a26a0, 0x4a4404, "story and abilities"},
     {0x4a4408, 0x4a5410, "story and abilities (after the clock)"},
-    {0x6a54f0, 0x7416ac, "contents, challenges, shop, histories"},
+    {0x6a54f0, 0x741490, "contents, challenges, shop, histories"},
+    {0x741494, 0x7416ac, "area levels and contents (after the own u32)"},
     {0x7416b0, 0x7419d0, "contents tail (after the money)"},
     {0x9659a0, 0x96c600, "quests (27 KB, PLAN 14; rounded up)"},
     {0xa0ee20, 0xa51698, "gimmicks, growth, placement, habitats"},

@@ -292,7 +292,7 @@ void apply_snapshot(::Ctx* c, const proto::DigestResync& s) {
             }
             constexpr size_t kBlock = 64;   // matches server::regions::kBlock
             size_t o = 0, b = 0, replaced_bytes = 0;
-            bool logged_first = false;
+            unsigned logged = 0;
             for (const L::SharedRegion& g : L::kSharedRegions) {
                 for (uint32_t at = g.from; at < g.to; at += static_cast<uint32_t>(kBlock), ++b) {
                     const size_t n = g.to - at < kBlock ? g.to - at : kBlock;
@@ -300,15 +300,16 @@ void apply_snapshot(::Ctx* c, const proto::DigestResync& s) {
                     const bool is_hot = (b >> 3) < s.extra.size() && ((s.extra[b >> 3] >> (b & 7)) & 1) != 0;
                     if (!is_hot) {
                         auto* dst = reinterpret_cast<uint8_t*>(root + at);
-                        if (!logged_first) {
-                            for (size_t k = 0; k < n; ++k) {
-                                if (dst[k] != flat[o + k]) {
-                                    NXLOG_W(kTag, "client digest: SharedRegions first differing field: %s R+0x%x client=0x%02x server=0x%02x",
-                                            g.name, at + static_cast<uint32_t>(k), dst[k], flat[o + k]);
-                                    logged_first = true;
-                                    break;
-                                }
-                            }
+                        // the first 8 differing bytes that are not a per-player claim state (those are the claims overlay's, and the
+                        // snapshot carries the server's own): what the digest really disagreed on
+                        for (size_t k = 0; k < n && logged < 8; ++k) {
+                            const uint64_t a = uint64_t{at} + k;
+                            const bool claim = a > L::kSaveChallenges && (a - L::kSaveChallenges) % L::kChallengeSize == 0 &&
+                                               (a - L::kSaveChallenges) / L::kChallengeSize <= L::kChallengeMax;
+                            if (dst[k] == flat[o + k] || claim) continue;
+                            NXLOG_W(kTag, "client digest: SharedRegions differing byte %u: %s R+0x%llx client=0x%02x server=0x%02x", logged + 1,
+                                    g.name, static_cast<unsigned long long>(a), dst[k], flat[o + k]);
+                            ++logged;
                         }
                         std::memcpy(dst, flat.data() + o, n);
                         replaced_bytes += n;

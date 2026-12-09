@@ -110,6 +110,11 @@ std::string Server::travel_request(const trip::Move& m, proto::TravelReason reas
     if (tstate_ != TravelState::None) return refuse("another move is being decided or made");
     if (m.stage < 1 || m.stage > trip::kMaxStage) return refuse(tfmt("stage %u is not an area", m.stage));
     if (m.stage == layout::kStageCloudIsland) return refuse("Cloud Island is not reachable on a world server");
+    // Parked like H9/H10: on the server the enter replay sets island phase 1 and the stage 0xb filing loads, but the stage loader
+    // stops at state 21 and the travel times out (rig3 run 4), dropping every player. Offline, the game's own go machine 0x99ae98
+    // files stage 0xc instead (BUG-MATRIX a.99ae98), so the H8 path needs new RE before it is offered again.
+    if (reason == proto::TravelReason::DreamEnter)
+        return refuse("Dream Island trips are not in this build yet (" + dream::describe(dream_state) + ")");
     const int here = trip::stage(main_base_);
     if (here == m.stage) return refuse(tfmt("the world is in stage %u already", m.stage));
     if (travel::busy()) return refuse("the server's game is still making the last move");
