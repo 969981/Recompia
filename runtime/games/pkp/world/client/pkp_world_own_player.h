@@ -42,6 +42,6 @@ void on_look(const std::vector<uint8_t>& look);
 // P7: an area travel began: not placed, and no Place, until the new area's Place comes (main thread).
 void on_travel();
 bool placed();
-void game_frame(::Ctx* c, bool stage_up, int member);   // member: the welcome's slot, -1 before the welcome
+void game_frame(::Ctx* c, bool stage_up, int member, bool event_running);   // member: the welcome's slot, -1 before the welcome
 
 }  // namespace nxrt::games::pkp::world::client::own_player

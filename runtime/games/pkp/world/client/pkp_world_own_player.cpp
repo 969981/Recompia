@@ -12,7 +12,6 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
-#include "world/client/pkp_world_logic_off.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::client::own_player {
@@ -67,7 +66,7 @@ void apply_look(::Ctx* c, uint64_t own) {
 }
 
 // The server's Place, once per session: warp on the ground, check the frame after, give up after kPlaceTries (logged).
-void apply_place(::Ctx* c, uint64_t own, double t) {
+void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
     proto::Place p;
     {
         std::lock_guard<std::mutex> l(g_mu);
@@ -99,7 +98,7 @@ void apply_place(::Ctx* c, uint64_t own, double t) {
         }
         return;
     }
-    if (logic_off::event_running()) {   // the stage-entry event moves the player to the spawn point: warp after it
+    if (event_running) {   // the stage-entry event moves the player to the spawn point: warp after it
         if (++g_event_waits == 1) NXLOG_I(kTag, "own player: an event runs: the place waits for its end");
         return;
     }
@@ -301,7 +300,7 @@ void on_travel() {
 
 bool placed() { return g_placed.load(std::memory_order_acquire); }
 
-void game_frame(::Ctx* c, bool up, int member) {
+void game_frame(::Ctx* c, bool up, int member, bool event_running) {
     if (!g_base) return;
     const double t = now_s();
     if (up != g_up) {
@@ -352,7 +351,7 @@ void game_frame(::Ctx* c, bool up, int member) {
         g_done_s = t - kPlaceAfterSeconds;
         NXLOG_I(kTag, "own player: a new Place from the server after the player was placed: placed again");
     }
-    if (!g_placed.load(std::memory_order_relaxed) && t - g_done_s >= kPlaceAfterSeconds) apply_place(c, own, t);
+    if (!g_placed.load(std::memory_order_relaxed) && t - g_done_s >= kPlaceAfterSeconds) apply_place(c, own, t, event_running);
     else guard_place(own, t);
 }
 

@@ -414,6 +414,129 @@ if(TARGET nxrt_gfx)
     target_link_libraries(nxrt_game_pkp PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)
     target_sources(nxrt_game_pkp PRIVATE "${_pkp}/render/pkp_render_info.cpp")   # game::Info::render (nxrt/game_render.h)
     target_sources(nxrt_game_pkp PRIVATE "${_pkp}/core/pkp_strings.cpp")   # our own strings in the game's language (pkp_strings.h)
+
+    # ---- Clean-room world programs (server + terminal client) ----
+    # Shared proto + world/shared helpers used by both recompia-server and recompia-world.
+    add_library(nxrt_game_pkp_world_common STATIC
+        "${_pkp}/core/pkp_save_files.cpp"
+        "${_pkp}/core/pkp_save_uuid.cpp"
+        "${_pkp}/core/pkp_settings.cpp"
+        "${_pkp}/core/pkp_strings.cpp"
+        "${_pkp}/core/pkp_job_spin.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_local.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_snapshot.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_entities.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_world.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_talk.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_game.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_travel.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_digest.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_craft.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_photo.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_moment.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_logs.cpp"
+        "${_pkp}/world/shared/pkp_world_bag.cpp"
+        "${_pkp}/world/shared/pkp_world_log_files.cpp"
+        "${_pkp}/world/shared/pkp_world_container.cpp"
+        "${_pkp}/world/shared/pkp_world_cells.cpp"
+        "${_pkp}/world/shared/pkp_world_drops.cpp"
+        "${_pkp}/world/shared/pkp_world_placing.cpp"
+        "${_pkp}/world/shared/pkp_world_players.cpp"
+        "${_pkp}/world/shared/pkp_world_residents.cpp"
+        "${_pkp}/world/shared/pkp_world_anim.cpp"
+        "${_pkp}/world/shared/pkp_world_title.cpp"
+        "${_pkp}/world/shared/pkp_world_trip.cpp"
+        "${_pkp}/world/shared/pkp_world_domains.cpp"
+        "${_pkp}/world/shared/pkp_world_dream.cpp")
+    target_link_libraries(nxrt_game_pkp_world_common PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)
+
+    # Dedicated world server game layer (recompia-server): world/server/* only, zero solo or client code.
+    add_library(nxrt_game_pkp_server STATIC
+        "${_pkp}/world/server/program/pkp_server_game.cpp"
+        "${_pkp}/world/server/program/pkp_server_feature.cpp"
+        "${_pkp}/world/server/pkp_world_domain_writers.cpp"
+        "${_pkp}/world/server/pkp_world_weather.cpp"
+        "${_pkp}/world/server/pkp_world_server.cpp"
+        "${_pkp}/world/server/pkp_world_server_travel.cpp"
+        "${_pkp}/world/server/pkp_world_travel.cpp"
+        "${_pkp}/world/server/pkp_world_travel_vote.cpp"
+        "${_pkp}/world/server/pkp_world_backups.cpp"
+        "${_pkp}/world/server/pkp_world_import.cpp"
+        "${_pkp}/world/server/pkp_world_server_config.cpp"
+        "${_pkp}/world/server/pkp_world_console.cpp"
+        "${_pkp}/world/server/pkp_world_snapshot.cpp"
+        "${_pkp}/world/server/pkp_world_bodies.cpp"
+        "${_pkp}/world/server/pkp_world_tick.cpp"
+        "${_pkp}/world/server/pkp_world_pause.cpp"
+        "${_pkp}/world/server/pkp_world_mode_stack.cpp"
+        "${_pkp}/world/server/pkp_world_own_scenes.cpp"
+        "${_pkp}/world/server/pkp_world_entities.cpp"
+        "${_pkp}/world/server/pkp_world_records.cpp"
+        "${_pkp}/world/server/pkp_world_actions.cpp"
+        "${_pkp}/world/server/pkp_world_acting.cpp"
+        "${_pkp}/world/server/pkp_world_dirty.cpp"
+        "${_pkp}/world/server/pkp_world_talks.cpp"
+        "${_pkp}/world/server/pkp_world_talk_window.cpp"
+        "${_pkp}/world/server/pkp_world_talk_lanes.cpp"
+        "${_pkp}/world/server/pkp_world_talk_text.cpp"
+        "${_pkp}/world/server/pkp_world_talk_ui.cpp"
+        "${_pkp}/world/server/pkp_world_server_deltas.cpp"
+        "${_pkp}/world/server/pkp_world_regions.cpp"
+        "${_pkp}/world/server/pkp_world_digest.cpp"
+        "${_pkp}/world/server/pkp_world_player_data.cpp"
+        "${_pkp}/world/server/pkp_world_friends.cpp"
+        "${_pkp}/world/server/pkp_world_menu_ops.cpp"
+        "${_pkp}/world/server/pkp_world_requests.cpp"
+        "${_pkp}/world/server/pkp_world_building.cpp"
+        "${_pkp}/world/server/pkp_world_followers.cpp"
+        "${_pkp}/world/server/pkp_world_passcode.cpp"
+        "${_pkp}/world/server/pkp_world_event_watch.cpp"
+        "${_pkp}/world/server/pkp_world_craft.cpp"
+        "${_pkp}/world/server/pkp_world_photo.cpp"
+        "${_pkp}/world/server/pkp_world_moments.cpp"
+        "${_pkp}/world/server/pkp_world_logs.cpp")
+    target_link_libraries(nxrt_game_pkp_server PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
+
+    # Clean-room terminal client game layer (recompia-world): port display/input + world/terminal/* + kept display/apply modules ONLY.
+    # NEVER links legacy world/client/ cuts, drift, digest repair, outcomes, craft, glows, follow_call, logic_off, leave, or talk_ui.
+    add_library(nxrt_game_pkp_terminal STATIC
+        "${_pkp}/world/terminal/pkp_terminal_game.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_feature.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_client.cpp"
+        # kept display/apply modules
+        "${_pkp}/world/client/pkp_world_apply.cpp"
+        "${_pkp}/world/client/pkp_world_logs_reply.cpp"
+        "${_pkp}/world/client/pkp_world_moments.cpp"
+        "${_pkp}/world/client/pkp_world_own_player.cpp"
+        "${_pkp}/world/client/pkp_world_remote_anim.cpp"
+        "${_pkp}/world/client/pkp_world_replica.cpp"
+        "${_pkp}/world/client/pkp_world_shared.cpp"
+        # port display/render/input features (no gameplay mods)
+        "${_pkp}/render/pkp_render_info.cpp"
+        "${_pkp}/render/pkp_render_size.cpp"
+        "${_pkp}/render/pkp_dynres.cpp"
+        "${_pkp}/render/pkp_render_targets.cpp"
+        "${_pkp}/render/pkp_aspect.cpp"
+        "${_pkp}/render/pkp_loading_backdrop.cpp"
+        "${_pkp}/render/pkp_wide_text.cpp"
+        "${_pkp}/render/pkp_frame_rate.cpp"
+        "${_pkp}/render/pkp_gfx_heap.cpp"
+        "${_pkp}/render/pkp_quality.cpp"
+        "${_pkp}/render/pkp_taa.cpp"
+        "${_pkp}/render/pkp_shoulder_camera.cpp"
+        "${_pkp}/core/pkp_view_offset.cpp"
+        "${_pkp}/render/pkp_view_projection.cpp"
+        "${_pkp}/input/pkp_play.cpp"
+        "${_pkp}/input/pkp_mouse_camera.cpp"
+        "${_pkp}/input/pkp_photo_camera.cpp"
+        "${_pkp}/input/pkp_mouse_mode.cpp"
+        "${_pkp}/input/pkp_kbm.cpp"
+        "${_pkp}/input/pkp_prompt_icons.cpp"
+        "${_pkp}/input/pkp_baked_prompts.cpp"
+        "${_pkp}/input/pkp_touch_mode.cpp")
+    target_link_libraries(nxrt_game_pkp_terminal PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
 endif()
 
 # The world server bot client (world/bot/pkp_world_bot.cpp): a headless player that speaks the world protocol, for scripted and

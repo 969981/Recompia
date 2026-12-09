@@ -39,8 +39,7 @@ std::map<uint16_t, uint64_t> g_net_entry;   // server net slot -> client entry
 bool g_have_bag = false;
 bag::Contents g_server_bag;
 uint32_t g_server_version = 0;
-int g_drift = 0;
-uint64_t g_frames = 0, g_cells_done = 0, g_cells_same = 0, g_cells_missing = 0, g_reverts = 0;
+uint64_t g_cells_done = 0, g_cells_same = 0, g_cells_missing = 0;
 
 struct Applying {
     Applying() { g_applying = true; }
@@ -131,32 +130,6 @@ void write_record(::Ctx* c, const proto::PlayerRecord& r, const char* why) {
     NXLOG_I(kTag, "apply: bag record written (%s): %d stacks, money %u; item bar refreshed", why, bag::used(r.bag), r.money);
 }
 
-bool temp_bag_open() {
-    return guest::ok(g_base + L::kItemTempFlag, 1) && guest::rd<uint8_t>(g_base + L::kItemTempFlag) != 0;
-}
-
-void check_drift(::Ctx* c) {
-    if (!g_have_bag || g_frames % 10) return;
-    bag::Contents now;
-    if (!bag::read(g_base, &now)) return;
-    const bool same = now.money == g_server_bag.money && now.slots == g_server_bag.slots;
-    if (same || temp_bag_open() || (now.money == g_server_bag.money && bag::same_items(now.slots, g_server_bag.slots))) {
-        g_drift = 0;
-        return;
-    }
-    g_drift += 10;
-    if (g_drift < kDriftFrames) return;
-    g_drift = 0;
-    ++g_reverts;
-    NXLOG_I(kTag, "apply: this client's bag drifted from the server's record for %d frames (%d stacks, money %u here; %d, %u there): a local "
-                  "change that was not an intent; the record is written again (revert %llu)",
-            kDriftFrames, bag::used(now.slots), now.money, bag::used(g_server_bag.slots), g_server_bag.money, static_cast<unsigned long long>(g_reverts));
-    proto::PlayerRecord r;
-    r.money = g_server_bag.money;
-    r.bag = g_server_bag.slots;
-    write_record(c, r, "drift reverted");
-}
-
 }  // namespace
 
 void start(uint64_t base) {
@@ -166,9 +139,9 @@ void start(uint64_t base) {
 
 void stop() {
     std::lock_guard<std::mutex> lk(g_mu);
-    NXLOG_I(kTag, "apply: stop: %llu cells applied, %llu already equal, %llu not loaded; %zu ground items mapped; %llu bag reverts",
+    NXLOG_I(kTag, "apply: stop: %llu cells applied, %llu already equal, %llu not loaded; %zu ground items mapped",
             static_cast<unsigned long long>(g_cells_done), static_cast<unsigned long long>(g_cells_same),
-            static_cast<unsigned long long>(g_cells_missing), g_net_entry.size(), static_cast<unsigned long long>(g_reverts));
+            static_cast<unsigned long long>(g_cells_missing), g_net_entry.size());
     g_cells_in.clear();
     g_items_in.clear();
     g_record_in = false;
@@ -227,7 +200,6 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
         }
     }
     if (!stage_up || !logic_off) return;   // applied once the client's own logic is off (the replica's rule)
-    ++g_frames;
     std::vector<proto::CellRow> cells_in;
     std::vector<ItemIn> items_in;
     bool rec = false;
@@ -252,11 +224,9 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
             g_server_bag.slots = r.bag;
             g_server_version = r.version;
             g_have_bag = true;
-            g_drift = 0;
             write_record(c, r, "from the server");
         }
     }
-    check_drift(c);
 }
 
 bool applying() { return g_applying; }

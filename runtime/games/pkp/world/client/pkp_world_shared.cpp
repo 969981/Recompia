@@ -9,7 +9,6 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
-#include "world/client/pkp_world_drift.h"
 #include "world/shared/pkp_world_domains.h"
 
 namespace nxrt::games::pkp::world::client::shared {
@@ -19,6 +18,7 @@ using proto::kTag;
 namespace L = layout;
 
 uint64_t g_base = 0;
+WriteObserver g_write_observer = nullptr;
 std::mutex g_mu;
 std::vector<proto::FieldDelta> g_fields_in;
 bool g_have_data_in = false;
@@ -47,11 +47,11 @@ int overlay(uint64_t root) {
         const bool mine = g_claimed.count(static_cast<uint16_t>(id)) != 0;
         if (mine && s != L::kChallengeClaimed) {
             guest::wr<uint8_t>(a, L::kChallengeClaimed);
-            drift::note(static_cast<uint32_t>(a - root), 1);
+            if (g_write_observer) g_write_observer(static_cast<uint32_t>(a - root), 1);
             ++n;
         } else if (!mine && s == L::kChallengeClaimed) {
             guest::wr<uint8_t>(a, L::kChallengeDone);
-            drift::note(static_cast<uint32_t>(a - root), 1);
+            if (g_write_observer) g_write_observer(static_cast<uint32_t>(a - root), 1);
             ++n;
         }
     }
@@ -84,7 +84,7 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
         }
         // a player's own bytes (the camera) are never the world's: a run over them would snap this client's camera to the server's
         domains::copy_world(reinterpret_cast<uint8_t*>(root + r.at), r.bytes.data(), r.at, r.bytes.size());
-        drift::note(r.at, r.bytes.size());
+        if (g_write_observer) g_write_observer(r.at, r.bytes.size());
         bytes += r.bytes.size();
     }
     ++g_deltas;
@@ -142,6 +142,8 @@ void start(uint64_t base) {
     g_base = base;
     NXLOG_I(kTag, "shared: on (%zu shared regions; the player's own friendships and claims)", std::size(L::kSharedRegions));
 }
+
+void set_write_observer(WriteObserver fn) { g_write_observer = fn; }
 
 void stop() {
     std::lock_guard<std::mutex> lk(g_mu);

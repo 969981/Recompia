@@ -137,6 +137,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::craft::remove();
         world::client::photo::remove();
         world::client::moments::stop();
+        world::client::shared::set_write_observer(nullptr);
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::glows::stop();
@@ -239,6 +240,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::photo::install(in.hooks, in.base);    // H15: photo histories & island photo slots
     world::client::moments::start(in.base);              // H16: play server-forwarded moments
     world::client::shared::start(in.base);
+    world::client::shared::set_write_observer(&world::client::drift::note);
     world::client::glows::start(in.base);
     world::client::drift::start(in.base);   // P7w: this client's own writes into the shared state, put back
     world::client::digest::start(in.base);                // H13: drift detection & resync
@@ -310,7 +312,7 @@ void game_frame(::Ctx* c) {
     if (s.client && !s.left && s.client->ended_in_world()) leave_world(c, up);
     if (s.client && !s.leaving) {
         world::client::logic_off::game_frame(up);
-        world::client::own_player::game_frame(c, up, s.client->member());
+        world::client::own_player::game_frame(c, up, s.client->member(), world::client::logic_off::event_running());
         world::client::replica::game_frame(c, up, world::client::logic_off::on(), s.client->member());
         world::client::apply::game_frame(c, up, world::client::logic_off::on());
         world::client::cuts::game_frame(c, up, world::client::logic_off::on());
@@ -375,6 +377,7 @@ void remove() {
         world::client::craft::remove();
         world::client::photo::remove();
         world::client::moments::stop();
+        world::client::shared::set_write_observer(nullptr);
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::glows::stop();

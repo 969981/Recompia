@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Clean-room terminal client feature (pkp_terminal_feature.h).
+#include "world/terminal/pkp_terminal_feature.h"
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/pkp_hook_set.h"
+#include "core/pkp_settings.h"
+#include "nxrt/log.h"
+#include "nxrt/play.h"
+#include "nxrt/services_api.h"
+#include "world/client/pkp_world_apply.h"
+#include "world/client/pkp_world_moments.h"
+#include "world/client/pkp_world_own_player.h"
+#include "world/client/pkp_world_replica.h"
+#include "world/client/pkp_world_shared.h"
+#include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_title.h"
+#include "world/terminal/pkp_terminal_client.h"
+
+namespace nxrt::games::pkp {
+namespace {
+
+namespace fsapi = nxrt::services::fsapi;
+namespace wc = nxrt::games::pkp::world::client;
+using world::proto::kTag;
+
+constexpr double kSnapshotWaitSeconds = 180.0;
+constexpr const char* kKeptLocal = "/S00";
+constexpr const char* kKeptAlbum = "/G00/SCSHDAT.BIN";
+
+struct State {
+    uint64_t base = 0;
+    std::unique_ptr<world::terminal::TerminalClient> client;
+    std::atomic<world::terminal::TerminalClient*> client_ptr{nullptr};
+};
+
+State& st() {
+    static State s;
+    return s;
+}
+
+double now_s() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool provide_save(const std::string& key, std::vector<fsapi::SaveImageFile>* files, std::string* why) {
+    world::terminal::TerminalClient* c = st().client_ptr.load(std::memory_order_acquire);
+    if (!c) {
+        *why = "terminal client is gone";
+        return false;
+    }
+    NXLOG_I(kTag, "terminal: save %s mounted from server snapshot", key.c_str());
+    world::proto::Snapshot s;
+    if (!c->await_snapshot(kSnapshotWaitSeconds, &s, why)) {
+        NXLOG_E(kTag, "terminal: no snapshot (%s); quitting", why->c_str());
+        play::request_quit("recompia-world: no snapshot from server");
+        return false;
+    }
+    for (world::proto::SnapshotFile& f : s.files) files->push_back({std::move(f.path), std::move(f.bytes)});
+    return true;
+}
+
+void install(const FeatureInstall& in) {
+    State& s = st();
+    s.base = in.base;
+    world::terminal::Config c;
+    c.address = settings::get_str(settings::Key::WorldConnect);
+    c.default_port = static_cast<uint16_t>(settings::get_int(settings::Key::WorldPort));
+    c.password = settings::get_str(settings::Key::WorldPassword);
+    c.relay_address = settings::get_str(settings::Key::WorldRelay);
+    c.server_id = settings::get_str(settings::Key::WorldServerId);
+    NXLOG_I(kTag, "recompia-world: connecting to '%s' (clean-room terminal client; only %s and %s stay local)",
+            c.address.c_str(), kKeptLocal, kKeptAlbum);
+    s.client = std::make_unique<world::terminal::TerminalClient>(c, in.base);
+    s.client_ptr.store(s.client.get(), std::memory_order_release);
+    fsapi::set_save_image_provider(&provide_save, {kKeptLocal, kKeptAlbum});
+    world::title::install(in.hooks, in.base, "client");
+    wc::own_player::install(in.hooks, in.base);
+    wc::replica::start(in.base);
+    wc::apply::start(in.base);
+    wc::moments::start(in.base);
+    wc::shared::start(in.base);
+}
+
+void frame(bool, double, play::GameFrame*) {
+    State& s = st();
+    if (s.client) s.client->frame(now_s());
+}
+
+void game_frame(::Ctx* c) {
+    State& s = st();
+    if (!s.base || !s.client) return;
+    const bool up = world::players::world_up(s.base);
+    // F3 replaces 0xb8400 with the zero-up frame + hard write wall; in F2, kept display/apply modules are active once stage is up.
+    wc::own_player::game_frame(c, up, s.client->member(), false);
+    wc::replica::game_frame(c, up, true, s.client->member());
+    wc::apply::game_frame(c, up, true);
+    wc::moments::game_frame(c, up);
+    wc::shared::game_frame(up);
+}
+
+void remove() {
+    State& s = st();
+    if (s.client) {
+        fsapi::set_save_image_provider(nullptr, {});
+        s.client_ptr.store(nullptr, std::memory_order_release);
+        s.client->stop();
+        wc::own_player::stop();
+        wc::replica::stop();
+        wc::moments::stop();
+        wc::shared::stop();
+        wc::apply::stop();
+        world::title::reset();
+    }
+    s.client.reset();
+    s.base = 0;
+}
+
+}  // namespace
+
+const Feature kTerminalClientFeature = {
+    .name = "recompia_world",
+    .install = &install,
+    .remove = &remove,
+    .frame = &frame,
+    .game_frame = &game_frame,
+};
+
+}  // namespace nxrt::games::pkp
