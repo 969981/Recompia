@@ -8,6 +8,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::client::moments {
 namespace {
@@ -33,11 +34,19 @@ void play_one(::Ctx* c, uint64_t base, const proto::Moment& m) {
     State& s = st();
     switch (m.type) {
         case proto::MomentType::DexRegistered: {
+            const uint64_t actor = residents::actor_of(base, m.a);   // a = chara: the server's actor id (b) is not this process's
+            if (!actor) {
+                NXLOG_W(kTag, "moments: DexRegistered seq %u: resident %u (server actor 0x%x) is not on this stage here: scene not played", m.seq,
+                        m.a, m.b);
+                break;
+            }
+            const uint16_t id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
             const uint64_t sp = guest::scratch(c, 0x40);
-            guest::wr<uint16_t>(sp, static_cast<uint16_t>(m.a));
+            guest::wr<uint16_t>(sp, id);
             guest::call(c, base + L::kDexScene, 0u, sp);
             ++s.played_dex;
-            NXLOG_I(kTag, "moments: played DexRegistered seq %u (actor 0x%x) on client slot 0", m.seq, m.a);
+            NXLOG_I(kTag, "moments: played DexRegistered seq %u for resident %u (actor 0x%x here, 0x%x on the server, server slot arg %u)", m.seq,
+                    m.a, id, m.b, m.c);
             break;
         }
         case proto::MomentType::RecipeLearned: {

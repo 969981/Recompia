@@ -27,7 +27,7 @@ struct Data {
     std::map<uint16_t, Fields> friends;
 };
 struct Seat {
-    std::string uuid, who;
+    std::string uuid, name, who;   // name: the join name (the game's m_PlayerName in the acting scope); who: the log label
 };
 
 std::mutex g_mu;
@@ -155,10 +155,10 @@ void load() {
             bad ? ", some lines skipped" : "");
 }
 
-void seat(unsigned slot, const std::string& uuid, const std::string& who_) {
+void seat(unsigned slot, const std::string& uuid, const std::string& name_, const std::string& who_) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_seats[slot] = {uuid, who_};
+    g_seats[slot] = {uuid, name_, who_};
     const Data& d = g_data[uuid];
     g_send[slot] = true;
     NXLOG_I(kTag, "player data: %s seated in slot %u: %zu claims, %zu friendship rows of its own", who_.c_str(), slot, d.claims.size(), d.friends.size());
@@ -192,6 +192,11 @@ std::string who(unsigned slot) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (slot >= players::kSlots) return "?";
     return g_seats[slot].who.empty() ? "slot " + std::to_string(slot) : g_seats[slot].who + " (slot " + std::to_string(slot) + ")";
+}
+
+std::string name(unsigned slot) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return slot < players::kSlots ? g_seats[slot].name : std::string();
 }
 
 std::string uuid(unsigned slot) {

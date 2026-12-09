@@ -12,6 +12,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/shared/pkp_world_domains.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::regions {
@@ -253,7 +254,9 @@ bool shadow_digest(uint64_t* hash, std::vector<uint8_t>* hot_mask, uint32_t* seq
             continue;
         }
         const Block& k = g_blocks[b];
-        h = proto::fnv1a_step(h, g_shadow.data() + k.flat, k.size);
+        // a player's own bytes (the camera, inside "contents, challenges, shop, histories") are each client's: hashed, they made every
+        // client mismatch from its first camera turn (#1275: a resync every ~11 s)
+        h = domains::hash_world(h, k.at, g_shadow.data() + k.flat, k.size);
     }
     *hash = h;
     *seq = g_seq;

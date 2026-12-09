@@ -27,6 +27,11 @@ void start(uint64_t base);
 void stop();
 // The shared layer wrote save root + [at, at + n) (a field delta, the claims overlay).
 void note(uint32_t at, size_t n);
+// For the logs: what drift does with the block holding save root + `at`: "own" (the camera), "hot", "contested", "tracked" or "-".
+const char* state_at(uint32_t at);
+// The server's copy of save root + [at, at + n) as this client should hold it (false before the stage's first image, or when the range
+// is not inside one region): the open container screen tells the server's change from the player's own move by it (menu_cuts).
+bool server_bytes(uint32_t at, size_t n, uint8_t* out);
 void game_frame(bool stage_up, double now_s);
 
 }  // namespace nxrt::games::pkp::world::client::drift

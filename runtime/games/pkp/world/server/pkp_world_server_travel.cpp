@@ -315,7 +315,7 @@ void Server::travel_ready(Slot& s) {
     NXLOG_I(kTag, "server travel %u: %s (slot %d) arrived %.1f s after its Go: placed at %.1f %.1f %.1f, its stream starts", tmove_.id,
             s.name.c_str(), slot, now_s_ - s.go_s, at[0], at[1], at[2]);
     s.go_s = 0;
-    talks::seat(static_cast<unsigned>(slot), s.name + " " + s.uuid.substr(0, 8));
+    talks::seat(static_cast<unsigned>(slot), s.name);   // the name its texts' <pname;N> tags get, as at the join
     start_stream(s, tgen_);
     proto::Travel t;
     t.type = proto::TravelType::Done;

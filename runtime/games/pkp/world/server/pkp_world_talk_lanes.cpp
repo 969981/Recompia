@@ -26,6 +26,7 @@ struct Image {
 uint64_t g_base = 0;
 Image g_idle;
 std::array<Image, kImages> g_images;
+int g_loaded = kLoadedNone;   // what lane 1 holds (loaded())
 
 struct Where {
     uint64_t runner = 0, queue = 0, byte = 0, mode = 0;
@@ -74,6 +75,7 @@ void stop() {
     g_base = 0;
     g_idle = Image{};
     for (Image& im : g_images) im = Image{};
+    g_loaded = kLoadedNone;
 }
 
 bool take_idle(std::string* why) {
@@ -93,12 +95,31 @@ bool take_idle(std::string* why) {
 }
 
 bool have_idle() { return g_idle.valid; }
-bool load_idle() { return put(g_idle); }
-bool load(unsigned i) { return i < kImages && put(g_images[i]); }
+bool load_idle() {
+    if (!put(g_idle)) return false;
+    g_loaded = kLoadedIdle;
+    return true;
+}
+bool load(unsigned i) {
+    if (i >= kImages || !put(g_images[i])) return false;
+    g_loaded = static_cast<int>(i);
+    return true;
+}
 bool save(unsigned i) { return i < kImages && get(g_images[i]); }
 
 void forget(unsigned i) {
-    if (i < kImages) g_images[i] = Image{};
+    if (i >= kImages) return;
+    g_images[i] = Image{};
+    if (g_loaded == static_cast<int>(i)) g_loaded = kLoadedStale;
+}
+
+int loaded() { return g_loaded; }
+
+const char* loaded_name() {
+    static const char* const kNames[] = {"talk image 0", "talk image 1", "talk image 2"};
+    static_assert(sizeof kNames / sizeof kNames[0] == kImages, "one name per image");
+    if (g_loaded >= 0 && g_loaded < static_cast<int>(kImages)) return kNames[g_loaded];
+    return g_loaded == kLoadedIdle ? "the idle image" : g_loaded == kLoadedStale ? "a STALE image (its talk ended; nothing ticks it)" : "no image of ours yet";
 }
 
 }  // namespace nxrt::games::pkp::world::server::talk_lanes

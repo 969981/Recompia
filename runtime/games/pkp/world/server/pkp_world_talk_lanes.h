@@ -26,5 +26,10 @@ bool load_idle();
 bool load(unsigned i);
 bool save(unsigned i);
 void forget(unsigned i);
+// What lane 1 holds now, for the logs: image i (0..kImages-1), kLoadedIdle (the idle image), kLoadedStale (an image whose talk ended:
+// nothing ticks it) or kLoadedNone (nothing loaded by us yet).
+inline constexpr int kLoadedIdle = -1, kLoadedStale = -2, kLoadedNone = -3;
+int loaded();
+const char* loaded_name();   // the same in words
 
 }  // namespace nxrt::games::pkp::world::server::talk_lanes

@@ -2,6 +2,8 @@
 // World server mode: a container's slots (pkp_world_container.h).
 #include "world/shared/pkp_world_container.h"
 
+#include <cstring>
+
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
@@ -31,6 +33,18 @@ std::vector<proto::BagSlot> read(const Slice& s) {
         const uint64_t a = s.store + uint64_t{s.first + i} * kSlot;
         v[i].item = guest::rd<uint32_t>(a + kSlotItem);
         v[i].count = guest::rd<uint8_t>(a + kSlotCount);
+    }
+    return v;
+}
+
+uint64_t first_byte(const Slice& s) { return s.store + uint64_t{s.first} * kSlot; }
+size_t span(const Slice& s) { return size_t{s.count} * kSlot; }
+
+std::vector<proto::BagSlot> parse(const uint8_t* bytes, uint32_t count) {
+    std::vector<proto::BagSlot> v(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        std::memcpy(&v[i].item, bytes + i * kSlot + kSlotItem, 4);
+        v[i].count = bytes[i * kSlot + kSlotCount];
     }
     return v;
 }

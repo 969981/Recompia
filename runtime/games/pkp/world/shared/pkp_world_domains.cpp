@@ -27,6 +27,27 @@ const char* name_at(uint32_t at) {
 
 bool client_own(uint32_t at) { return at >= L::kClientOwnFrom && at < L::kClientOwnTo; }
 
+namespace {
+bool touches_own(uint32_t at, size_t n) { return uint64_t{at} + n > L::kClientOwnFrom && at < L::kClientOwnTo; }
+}  // namespace
+
+uint64_t hash_world(uint64_t h, uint32_t at, const uint8_t* p, size_t n) {
+    if (!touches_own(at, n)) return proto::fnv1a_step(h, p, n);
+    for (size_t i = 0; i < n; ++i)   // FNV-1a folds byte by byte: the pieces hash as the server's bytes do
+        if (!client_own(at + static_cast<uint32_t>(i))) h = proto::fnv1a_step(h, p + i, 1);
+    return h;
+}
+
+size_t copy_world(uint8_t* dst, const uint8_t* src, uint32_t at, size_t n) {
+    size_t changed = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (dst[i] == src[i] || client_own(at + static_cast<uint32_t>(i))) continue;
+        dst[i] = src[i];
+        ++changed;
+    }
+    return changed;
+}
+
 std::vector<uint64_t> digests(uint64_t root) {
     std::vector<uint64_t> v;
     v.reserve(std::size(L::kWorldDomains));

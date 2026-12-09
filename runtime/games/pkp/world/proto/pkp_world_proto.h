@@ -613,7 +613,7 @@ bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why);
 // ---- presentation moments (H16, pkp_world_proto_moment.cpp) ----
 // Kind::Moment (31, server -> acting client, reliable): u8 type, u32 seq, 5 x u32 args.
 enum class MomentType : uint8_t {
-    DexRegistered = 1,   // a = u16 actor_id -> client plays 0x3b9060(0, &actor_id)
+    DexRegistered = 1,   // a = chara, b = the server's actor id, c = its slot arg -> client plays 0x3b9060(0, &its own actor id of chara a)
     RecipeLearned = 2,   // a = recipe_id, b..e = notice flags -> client plays 0x2f5480(0, a, b, c, d, e, 0)
     HabitatFound = 3,    // a = habitat, b = placed, c = flag -> client plays 0x45f2a0(0, a, b, c)
 };

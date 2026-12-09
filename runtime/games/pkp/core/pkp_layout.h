@@ -1061,6 +1061,23 @@ constexpr uint64_t kPlaceRecordBytes = 0x16;
 constexpr uint64_t kBagDrop = 0x2ebe0c;
 constexpr uint64_t kBarSlotOf = 0x2ec2ec;        // (save root + kSaveCommon, bar slot) -> the bag slot it shows (the drop's own lookup)
 constexpr uint64_t kDigSpotReward = 0x980ca0;    // run by the cell writer for a natural cell (relic / dig spot, drop, found bit)
+// The dig-spot manager RM = *(main + kDigSpotRoot) + kDigSpotManager (modding-docs coop/GLOW-RE.md). Both lists draw glow effect 0x1b1;
+// kGlowKill(0, &handle) ends one, kGlowNone is "no effect".
+//   list 1, buried items / relics: kRelicCount entries of kRelicSize at RM: + kRelicCell s16[3], + kRelicGlow u16 handle, + kRelicValid
+//           u8 (+0x21, +0x25 cleared with it). Entry i is the save's m_relicSaveData entry i (save root + kRelicSave: u64 bitset, then
+//           entry i's cell s16[3] at + i * 8 + kRelicSaveCell; kRelicSaveEnd ends it, 424 B).
+//   list 2, story dig spots (id 1..kSpotCount): RM + kSpots + (id - 1) * kSpotSize: + kSpotGlow handle, + kSpotStage u8, + kSpotKey u16
+//           data row, + kSpotValid u8. kSpotCell(RM, id) -> x | y << 16 | z << 32 (s16 each). Found bits at save root + kSpotFound (bit id).
+// The per-frame 0x97dfc0 skips a found id without touching its live entry, and list 1 is never rebuilt from the save while entries exist:
+// only 0x980ca0 (cut on a world client) ends either.
+constexpr uint64_t kDigSpotRoot = 0x3561900, kDigSpotManager = 0x2f30e0;
+constexpr uint64_t kRelicSize = 0x28, kRelicCell = 0x12, kRelicGlow = 0x18, kRelicValid = 0x20;
+constexpr uint32_t kRelicCount = 0x34;
+constexpr uint64_t kRelicSave = 0xa51500, kRelicSaveCell = 0xa, kRelicSaveEnd = 0xa516a8;
+constexpr uint64_t kSpots = 0x820, kSpotSize = 10, kSpotGlow = 2, kSpotStage = 4, kSpotKey = 6, kSpotValid = 8;
+constexpr uint32_t kSpotCount = 19;
+constexpr uint64_t kSpotFound = 0x7416cc, kSpotCell = 0x94c8b4, kGlowKill = 0x8f8d0;
+constexpr uint16_t kGlowNone = 0x401;
 // The drop manager: *(GM + kDropManager). Runtime entries of kDropEntrySize: the important list at + kDropImportant (kDropImportantCount),
 // the normal list at + kDropNormal (kDropNormalCount); entry +0 -> its save element (+kDropElemItem u32 item word, +kDropElemCount u8,
 // +kDropElemPos vec4). Net slot = important index, or kDropImportantCount + normal index.
@@ -1262,6 +1279,10 @@ constexpr uint64_t kEventModeWord = 0x35650e8, kEventModeLane1 = 0x144;   // *(m
 constexpr uint64_t kShopBuy = 0xe88868, kChallengeClaim = 0x645c90;
 constexpr uint64_t kBagCommit = 0xe707c0, kContainerCommit = 0xe709c0, kStoreOf = 0xe6dc2c, kSliceOf = 0x2ee4bc;
 constexpr uint64_t kContainerScreenFrame = 0xfeee78, kContainerScreenType = 0x148, kContainerScreenId = 0x154, kContainerScreenKind = 0x168;
+// The screen's u32 state at + kContainerScreenState (kContainerBrowsing: no item held); kContainerScreenCanAct(screen) bit 0: the container
+// is still there; kContainerScreenRefresh(screen): both panels re-read the live slots (ui/pkp_sort uses the same three).
+constexpr uint64_t kContainerScreenState = 0x160, kContainerScreenCanAct = 0xfef220, kContainerScreenRefresh = 0xff12e8;
+constexpr uint32_t kContainerBrowsing = 1;
 constexpr uint32_t kCommitKindBag = 0, kCommitKindBag2 = 4, kCommitKindNone = 9;
 // The funnel every item that enters a player's bag goes through: kBagGiveFunnel(x0 player, x1 stack (+8 u16 item & 0x1fff, +0xc count),
 // ...) (co-op's give log, pkp_coop_gives.cpp). P6a's craft probe logs its callers on a client (the craft commit is not found, R7 O1).
@@ -1285,7 +1306,7 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {0x741494, 0x7416ac, "area levels and contents (after the own u32)"},
     {0x7416b0, 0x7419d0, "contents tail (after the money)"},
     {0x9659a0, 0x96c600, "quests (27 KB, PLAN 14; rounded up)"},
-    {0xa0ee20, 0xa51698, "gimmicks, growth, placement, habitats"},
+    {0xa0ee20, 0xa516a8, "gimmicks, growth, placement, habitats (to kRelicSaveEnd: the last two buried items' cells)"},
     {0x13d5970, 0x13db7c0, "common store"},
     {0x13ea9a8, 0x1462438, "stage store"},
 };

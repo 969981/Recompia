@@ -41,6 +41,9 @@ inline constexpr double kStartSeconds = 10.0;
 inline constexpr double kAnswerSeconds = 120.0;
 inline constexpr double kTalkSeconds = 600.0;
 inline constexpr double kOrphanSeconds = 30.0;
+// A server-run command that returned the same trace this long, with no window or UI wait open for the causer, is logged (once per
+// kStallSeconds); after 2 * kStallSeconds the talk is orphaned (skip bit, its waits get defaults).
+inline constexpr double kStallSeconds = 30.0;
 inline constexpr float kWatchRadius = 1500.0f;
 
 struct Out {

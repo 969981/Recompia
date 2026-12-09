@@ -14,6 +14,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/client/pkp_world_apply.h"
+#include "world/client/pkp_world_glows.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
@@ -359,6 +360,10 @@ int on_dig_reward(::Ctx* c, uint64_t, void*) {
     if (++g_cut_dig <= 5 || g_cut_dig % 100 == 0)
         NXLOG_I(kTag, "cuts: dig-spot reward skipped on this client (from 0x%llx, %llu)", static_cast<unsigned long long>(c->x[30] - g_base),
                 static_cast<unsigned long long>(g_cut_dig));
+    // The reward is the server's; the manager's entry and its glow end here as the game's own clear would (glows.h, #1275).
+    const uint64_t pos = c->x[1];
+    if (guest::ok(pos, 6))
+        glows::on_removed(c, guest::rd<uint16_t>(pos), guest::rd<uint16_t>(pos + 2), guest::rd<uint16_t>(pos + 4), apply::applying(), c->x[30] - g_base);
     c->x[0] = 0;
     return 1;
 }

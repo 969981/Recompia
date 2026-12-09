@@ -10,6 +10,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/client/pkp_world_drift.h"
+#include "world/shared/pkp_world_domains.h"
 
 namespace nxrt::games::pkp::world::client::shared {
 namespace {
@@ -81,7 +82,8 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
                 chal += t;
             }
         }
-        std::memcpy(reinterpret_cast<void*>(root + r.at), r.bytes.data(), r.bytes.size());
+        // a player's own bytes (the camera) are never the world's: a run over them would snap this client's camera to the server's
+        domains::copy_world(reinterpret_cast<uint8_t*>(root + r.at), r.bytes.data(), r.at, r.bytes.size());
         drift::note(r.at, r.bytes.size());
         bytes += r.bytes.size();
     }

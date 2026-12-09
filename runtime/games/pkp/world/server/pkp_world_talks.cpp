@@ -49,6 +49,8 @@ struct Talk {
     unsigned answered = 0, defaulted = 0;
     uint64_t last_trace = ~0ull, trace_repeats = 0;   // the dispatcher trace (command, steps, result) and how often it repeated
     uint64_t camera_ends = 0;                         // lane 1 event-camera moves ended here (end_camera_move)
+    double changed_s = 0, stall_logged_s = 0;         // the dispatcher trace last changed (kStallSeconds), the stall line last logged
+    uint32_t cur_cmd = 0;                             // the command that trace names
 };
 
 uint64_t g_base = 0;
@@ -214,6 +216,11 @@ void end(unsigned place, const std::string& why) {
     Talk& t = *g_places[place];
     const unsigned lane = lane_of(place);
     const std::string census = talk_window::census(t.id);
+    // Work the talk's lane still holds goes away with it: a follow-up its own callback queued (the appraisal, cb 48 0x496080, queues
+    // 0xdf3 / 0xdf4 then 0xf07) is lost here. Named, so a tester log shows what ended under what.
+    if (lane_state(lane).busy())
+        NXLOG_W(kTag, "talks: talk %u ends (%s) while its lane %u still has work (%s): that work is dropped with the talk", t.id, why.c_str(), lane,
+                lane_line(lane).c_str());
     if (t.skip_set) {
         const uint64_t r = runner(lane);
         if (guest::ok(r, L::kRunnerSize)) guest::wr<uint16_t>(r + L::kRunnerSkip, guest::rd<uint16_t>(r + L::kRunnerSkip) & ~uint16_t{1});
@@ -228,7 +235,14 @@ void end(unsigned place, const std::string& why) {
             t.defaulted, t.orphan ? (", orphaned: " + t.orphan_why).c_str() : "", cmds_line(t).c_str(), census.c_str(), lane_line(lane).c_str());
     end_present(t, why);
     g_places[place].reset();
-    if (place) talk_lanes::forget(place - 1);
+    if (place) {
+        talk_lanes::forget(place - 1);
+        // Lane 1 back on its idle image: an ended talk's runner and queue must not stay in lane 1, where nothing ticks them (#1275: "lane 1
+        // holds event 3847 for 95 s", the appraisal's 0xf07 behind 0xdf4) and the game's lane-1 readers see a busy lane.
+        const bool idle = talk_lanes::load_idle();
+        NXLOG_I(kTag, "talks: lane 1 %s after talk %u (place %u) ended: %s", idle ? "back on its idle image" : "NOT reset (no idle image)", t.id, place,
+                lane_line(1).c_str());
+    }
 }
 
 void orphan(Talk& t, const std::string& why) {
@@ -357,6 +371,8 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
                 id, talk_ui::kind_name(kind), step0, step1, static_cast<unsigned long long>(ret & 0xff), static_cast<unsigned long long>(t.trace_repeats));
         t.last_trace = trace;
         t.trace_repeats = 0;
+        t.changed_s = now_s();
+        t.cur_cmd = id;
     } else ++t.trace_repeats;
     if (kind != talk_ui::Kind::Remote && step0 == 1 && step1 == 1 && (ret & 0xff) == 1 && (t.trace_repeats == 1 || t.trace_repeats % 600 == 60))
         log_hold(c, t, lane, r);
@@ -437,7 +453,7 @@ void start(::Ctx* c, Talk t, unsigned place) {
     t.actor_id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
     t.lane = static_cast<int>(lane);
     t.place = place;
-    t.started_s = now_s();
+    t.started_s = t.changed_s = now_s();
     if (lane == 1 && !talk_lanes::load_idle()) {
         NXLOG_W(kTag, "talks: talk %u of %s: lane 1's idle image could not be loaded: back to the queue", t.id, who(t.slot).c_str());
         g_queue.push_front(std::move(t));
@@ -535,7 +551,26 @@ void progress(unsigned place, double now) {
         else if (now - ui_since > talk_ui::kUiSeconds) talk_ui::give_default(t.id, "the causer did not answer in time");
     }
     talk_window::Wait w;
-    if (!talk_window::waiting(t.id, &w)) return;
+    if (!talk_window::waiting(t.id, &w)) {
+        // Nothing waits on the causer: a server-run command that keeps returning 1 is the talk's only hold, which had no deadline but
+        // kTalkSeconds (#1275's appraisal: 0xdf4 in state 3 for 95 s, the client's menu long closed). Named, then orphaned (PROJECT.md 7).
+        const bool ui_wait = talk_ui::waiting(t.id, &ui_seq, &ui_cmd, &ui_since);
+        const double still = t.changed_s > 0 ? now - t.changed_s : 0;
+        if (!t.orphan && !ui_wait && still > kStallSeconds && now - t.stall_logged_s > kStallSeconds) {
+            t.stall_logged_s = now;
+            NXLOG_W(kTag, "talks: talk %u lane %u: command 0x%x (%s) made no progress for %.0f s (%llu repeats, trace 0x%llx) and nothing waits on "
+                          "the causer; lane %s; window: %s%s",
+                    t.id, lane, t.cur_cmd, talk_ui::kind_name(talk_ui::kind(t.cur_cmd)), still, static_cast<unsigned long long>(t.trace_repeats),
+                    static_cast<unsigned long long>(t.last_trace), lane_line(lane).c_str(), talk_window::census(t.id).c_str(),
+                    still > 2 * kStallSeconds ? "; orphaned now" : "");
+            if (still > 2 * kStallSeconds) {
+                char b[96];
+                std::snprintf(b, sizeof b, "command 0x%x made no progress for %.0f s", t.cur_cmd, still);
+                orphan(t, b);
+            }
+        }
+        return;
+    }
     if (w.seq != t.wait_seq) {
         t.wait_seq = w.seq;
         t.wait_s = now;

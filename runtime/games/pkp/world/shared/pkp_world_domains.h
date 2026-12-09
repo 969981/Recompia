@@ -19,6 +19,11 @@ inline constexpr double kTickSeconds = 30.0;
 const char* name_at(uint32_t at);
 // Save root + `at` is a player's own byte (the camera), never the world's.
 bool client_own(uint32_t at);
+// FNV-1a step over the world bytes at save root + [at, at + n) (`p` points at them), the client_own() bytes left out. The shared-regions
+// digest of the server's shadow and of a client's live regions both use it, so neither hashes a player's own camera (#1275 resync loop).
+uint64_t hash_world(uint64_t h, uint32_t at, const uint8_t* p, size_t n);
+// dst <- src for the world bytes at save root + [at, at + n): the client_own() bytes stay as they are. Returns the bytes that changed.
+size_t copy_world(uint8_t* dst, const uint8_t* src, uint32_t at, size_t n);
 // Hash of each domain (layout::kWorldDomains order) in the save tree at `root`.
 std::vector<uint64_t> digests(uint64_t root);
 

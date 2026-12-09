@@ -215,6 +215,21 @@ void note(uint32_t at, size_t n) {
     ++g_noted;
 }
 
+bool server_bytes(uint32_t at, size_t n, uint8_t* out) {
+    if (!g_ready || !n) return false;
+    const long long f = flat_of(at);
+    if (f < 0 || flat_of(at + static_cast<uint32_t>(n - 1)) != f + static_cast<long long>(n - 1)) return false;
+    std::memcpy(out, g_server.data() + f, n);
+    return true;
+}
+
+const char* state_at(uint32_t at) {
+    if (L::kClientOwnFrom <= at && at < L::kClientOwnTo) return "own";
+    for (const Block& b : g_blocks)   // once per differing block of a replace: a linear walk is fine
+        if (at >= b.at && at < b.at + b.size) return b.hot ? "hot" : b.contested ? "contested" : "tracked";
+    return "-";
+}
+
 void game_frame(bool stage_up, double now_s) {
     if (!g_base) return;
     if (stage_up != g_up) {

@@ -8,6 +8,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_acting.h"
+#include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::server::moments {
 namespace {
@@ -58,12 +59,18 @@ void emit(proto::MomentType type, uint32_t a, uint32_t b, uint32_t c_arg, uint32
             proto::moment_type_name(type), seq, slot, a, b, c_arg, d, e, from);
 }
 
-// Entry hook on kDexScene (0x3b9060): w0 = slot, x1 = &u16 actor_id.
+// Entry hook on kDexScene (0x3b9060): w0 = slot, x1 = &u16 actor_id. Actor ids differ between processes (pkp_world_residents.h), so the
+// client gets the creature's chara (a) and finds its own actor; b is the server's actor id and c the slot argument, for the logs.
 int on_dex_scene(::Ctx* c, uint64_t, void*) {
     State& s = st();
     if (!s.base) return 0;
     const uint16_t actor = guest::ok(c->x[1], 2) ? guest::rd<uint16_t>(c->x[1]) : 0;
-    emit(proto::MomentType::DexRegistered, actor, 0, 0, 0, 0, caller_off(c, s.base));
+    const uint32_t chara = residents::chara_of(s.base, residents::actor_by_id(s.base, actor));
+    NXLOG_I(kTag, "moments: dex scene 0x3b9060(slot %llu, actor 0x%x = chara %u) from 0x%llx in acting scope %d%s",
+            static_cast<unsigned long long>(c->x[0] & 0xff), actor, chara, static_cast<unsigned long long>(caller_off(c, s.base)),
+            acting::current_slot(), chara < L::kCharaCount ? "" : ": not a resident here, no client can find it (not sent)");
+    if (chara >= L::kCharaCount) return 0;
+    emit(proto::MomentType::DexRegistered, chara, actor, static_cast<uint32_t>(c->x[0] & 0xff), 0, 0, caller_off(c, s.base));
     return 0;
 }
 

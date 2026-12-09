@@ -199,8 +199,10 @@ void Server::on_request(const wl::Event& e) {
     bodies::seat(static_cast<unsigned>(i), seating);   // a held slot keeps its body
     entities::seat(static_cast<unsigned>(i), true);
     actions::seat(static_cast<unsigned>(i), who, rec.has_bag, rec.bag);   // a rejoin of a held slot: the record has its last bag
-    talks::seat(static_cast<unsigned>(i), who);
-    player_data::seat(static_cast<unsigned>(i), h.uuid, who);
+    // the talks' <pname;N> tags and the acting scope's m_PlayerName get the player's own name; `who` (name + UUID head) is a log label
+    const std::string shown = h.name.empty() ? std::string("Player") : h.name;
+    talks::seat(static_cast<unsigned>(i), shown);
+    player_data::seat(static_cast<unsigned>(i), h.uuid, shown, who);
     followers::seat(static_cast<unsigned>(i), h.uuid, who);
     digest::seat(static_cast<unsigned>(i), true, who);
     s.placed = false;

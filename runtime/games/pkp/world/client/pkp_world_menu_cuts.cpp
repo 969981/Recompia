@@ -9,6 +9,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/client/pkp_world_apply.h"
+#include "world/client/pkp_world_drift.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_container.h"
 
@@ -33,8 +34,18 @@ struct Watch {   // the open container screen's last-seen slots (game thread)
     std::vector<proto::BagSlot> bag, slots;
 };
 Watch g_watch;
-uint64_t g_buys = 0, g_claims = 0, g_moves = 0, g_gives = 0;
+uint64_t g_buys = 0, g_claims = 0, g_moves = 0, g_gives = 0, g_remote = 0, g_remote_held = 0;
 constexpr uint64_t kGiveLogMax = 200;
+
+// The container's slots as the server last wrote them into this client (drift's copy); false when the slice is outside the regions.
+bool server_slots(const container::Slice& sl, std::vector<proto::BagSlot>* out) {
+    const uint64_t root = guest::deref(g_base + L::kSaveRoot), first = container::first_byte(sl);
+    if (!root || first < root || first - root > 0xffffffffull) return false;
+    std::vector<uint8_t> raw(container::span(sl));
+    if (!drift::server_bytes(static_cast<uint32_t>(first - root), raw.size(), raw.data())) return false;
+    *out = container::parse(raw.data(), sl.count);
+    return true;
+}
 
 void queue(proto::Intent in) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -86,7 +97,8 @@ void watch(::Ctx* c, uint64_t screen) {
                        now - g_watch.seen > std::chrono::duration<double>(kReopenSeconds);
     g_watch.seen = now;
     if (!fresh && ++g_watch.calls % kWatchFrames) return;
-    if (guest::ok(g_base + L::kItemTempFlag, 1) && guest::rd<uint8_t>(g_base + L::kItemTempFlag)) return;
+    const bool held = guest::ok(g_base + L::kItemTempFlag, 1) && guest::rd<uint8_t>(g_base + L::kItemTempFlag);
+    if (held && fresh) return;
     container::Slice sl;
     bag::Contents b;
     if (!container::slice(c, g_base, kind, type, id, &sl) || !bag::read(g_base, &b)) {
@@ -97,6 +109,13 @@ void watch(::Ctx* c, uint64_t screen) {
         return;
     }
     std::vector<proto::BagSlot> slots = container::read(sl);
+    if (held) {   // the screen works on staged copies; its commit writes them back over the live slots
+        if (slots != g_watch.slots && ++g_remote_held <= 50)
+            NXLOG_W(kTag, "menu cuts: container screen (type %u id %u): the container changed while an item is held here (%d -> %d stacks): the "
+                          "screen's staged copy is older; its commit will be checked against the server's totals (%llu)",
+                    type, id, bag::used(g_watch.slots), bag::used(slots), static_cast<unsigned long long>(g_remote_held));
+        return;
+    }
     if (fresh) {
         g_watch = Watch{true, screen, kind, type, id, now, 0, b.slots, slots};
         NXLOG_I(kTag, "menu cuts: container screen open: kind %u type %u id %u, slice %u + %u (%d stacks), bag %d stacks: watched", kind, type, id,
@@ -104,6 +123,31 @@ void watch(::Ctx* c, uint64_t screen) {
         return;
     }
     if (slots == g_watch.slots && b.slots == g_watch.bag) return;
+    // The server's change (another player's move, or the echo of an earlier one of ours): the live slice is what the server last wrote
+    // here. Before this it went back to the server as this player's own move, and the open screen never showed it (#1275).
+    std::vector<proto::BagSlot> theirs;
+    if (slots != g_watch.slots && server_slots(sl, &theirs) && theirs == slots) {
+        const uint32_t state = guest::rd<uint32_t>(screen + L::kContainerScreenState);
+        ++g_remote;
+        const bool browsing = state == L::kContainerBrowsing;
+        std::vector<proto::BagSlot> bag_record;
+        const bool bag_ok = b.slots == g_watch.bag || (apply::server_bag(&bag_record) && bag_record == b.slots);
+        const bool can = browsing && bag_ok && (guest::call(c, g_base + L::kContainerScreenCanAct, screen) & 1);
+        NXLOG_I(kTag, "menu cuts: container screen (type %u id %u): the server's contents came in (%d -> %d stacks, bag %s, screen state %u): %s (%llu)",
+                type, id, bag::used(g_watch.slots), bag::used(slots), b.slots == g_watch.bag ? "unchanged" : bag_ok ? "the server's record" : "moved here too",
+                state, can ? "taken, screen refreshed" : !bag_ok ? "the bag moved here too: sent as a move next call" : "taken at the next browsing frame",
+                static_cast<unsigned long long>(g_remote));
+        if (!can) {
+            if (!bag_ok) {
+                g_watch.slots = std::move(slots);   // the container is the server's; the bag change is the move sent next call
+            }
+            return;
+        }
+        g_watch.slots = std::move(slots);
+        g_watch.bag = std::move(b.slots);
+        guest::call(c, g_base + L::kContainerScreenRefresh, screen);
+        return;
+    }
     std::vector<proto::BagSlot> record;
     if (slots == g_watch.slots && apply::server_bag(&record) && record == b.slots) {
         g_watch.bag = b.slots;

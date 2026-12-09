@@ -25,8 +25,9 @@ inline constexpr double kFlushSeconds = 5.0;
 using Fields = std::array<uint8_t, proto::kFriendBytes>;
 
 void load();
-// Main thread: the player in PM slot `slot` is `uuid` (its data is sent once the game thread took the seat); unseat forgets the slot.
-void seat(unsigned slot, const std::string& uuid, const std::string& who);
+// Main thread: the player in PM slot `slot` is `uuid`, named `name` (its join name: what the game gets as m_PlayerName in the acting
+// scope); `who` is its log label (name + UUID head). Its data is sent once the game thread took the seat; unseat forgets the slot.
+void seat(unsigned slot, const std::string& uuid, const std::string& name, const std::string& who);
 void unseat(unsigned slot);
 // Main thread: a joining player's stream started: its whole data goes again (the client writes it after its snapshot).
 void resend(unsigned slot);
@@ -35,6 +36,7 @@ void resend(unsigned slot);
 void game_frame(double now_s);
 bool seated(unsigned slot);
 std::string who(unsigned slot);
+std::string name(unsigned slot);   // the seated player's join name, empty for nobody (who() is a log label, never shown in game)
 std::string uuid(unsigned slot);   // the seated player's UUID (32 hex digits), empty for nobody
 // The player's claims.
 bool claimed(unsigned slot, uint16_t id);

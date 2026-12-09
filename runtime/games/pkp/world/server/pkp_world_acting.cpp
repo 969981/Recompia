@@ -180,9 +180,15 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
     if (r && guest::ok(r + L::kOwnPlayerName, L::kOwnIdentityBytes) && parse_uuid(u, uid)) {
         std::memcpy(s->own_identity.data(), reinterpret_cast<const void*>(r + L::kOwnPlayerName), L::kOwnIdentityBytes);
         std::array<uint8_t, L::kOwnIdentityBytes> act{};
-        const std::string name = player_data::who(slot);
-        const size_t nlen = name.size() < L::kOwnPlayerNameSize - 1 ? name.size() : L::kOwnPlayerNameSize - 1;
+        // the join name only (who() is the log label "name uuid8 (slot N)", which NPCs then said); cut at a UTF-8 lead byte
+        const std::string name = player_data::name(slot);
+        size_t nlen = name.size() < L::kOwnPlayerNameSize - 1 ? name.size() : L::kOwnPlayerNameSize - 1;
+        while (nlen < name.size() && nlen && (static_cast<uint8_t>(name[nlen]) & 0xc0) == 0x80) --nlen;
         if (nlen) std::memcpy(act.data(), name.data(), nlen);
+        static int s_identity_logs = 0;
+        if (++s_identity_logs <= 8)
+            NXLOG_I(kTag, "acting: identity of slot %u in: name '%.*s' (%zu of %zu bytes), uuid %.8s", slot, static_cast<int>(nlen), name.data(), nlen,
+                    name.size(), u.c_str());
         std::memcpy(act.data() + L::kOwnPlayerNameSize, uid, L::kUserIdSize);
         std::memcpy(reinterpret_cast<void*>(r + L::kOwnPlayerName), act.data(), L::kOwnIdentityBytes);
         s->identity_swapped = true;

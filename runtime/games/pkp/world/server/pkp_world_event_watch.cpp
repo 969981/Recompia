@@ -10,6 +10,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_talk_lanes.h"
 
 namespace nxrt::games::pkp::world::server::event_watch {
 namespace {
@@ -53,9 +54,10 @@ void scan() {
             if (t - s.first_s >= kHeldSeconds && t - s.logged_s >= kHeldSeconds) {
                 s.logged_s = t;
                 const uint64_t r = er ? er + lane * L::kRunnerSize : 0;
-                NXLOG_I(kTag, "events: lane %u holds event %u for %.0f s: kind 0x%x, mode %u, flag word 0x%06x, scene %u; %u pending; runner state %u "
-                              "(asked %u), its event %u, its scene 0x%x",
-                        lane, id, t - s.first_s, s.kind, s.mode, s.flags, s.scene, guest::rd<uint32_t>(base + L::kQueuePending),
+                // lane 1 holds whichever talk image the talks module loaded last: a live talk's, the idle one, or a stale one
+                NXLOG_I(kTag, "events: lane %u (%s) holds event %u for %.0f s: kind 0x%x, mode %u, flag word 0x%06x, scene %u; %u pending; runner "
+                              "state %u (asked %u), its event %u, its scene 0x%x",
+                        lane, lane ? talk_lanes::loaded_name() : "the game's lane", id, t - s.first_s, s.kind, s.mode, s.flags, s.scene, guest::rd<uint32_t>(base + L::kQueuePending),
                         r ? guest::rd<uint32_t>(r + L::kRunnerNow) : 0, r ? guest::rd<uint32_t>(r + L::kRunnerNext) : 0,
                         r ? guest::rd<uint16_t>(r + L::kRunnerEvent) : 0, r ? guest::rd<uint32_t>(r + L::kRunnerScene) : 0);
             }

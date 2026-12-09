@@ -17,6 +17,7 @@
 #include "world/client/pkp_world_craft.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_drift.h"
+#include "world/client/pkp_world_glows.h"
 #include "world/client/pkp_world_digest.h"
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
@@ -136,6 +137,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::moments::stop();
         world::client::shared::stop();
         world::client::drift::stop();
+        world::client::glows::stop();
         world::client::apply::stop();
         world::client::digest::stop();
         world::client::travel::remove();
@@ -234,6 +236,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::photo::install(in.hooks, in.base);    // H15: photo histories & island photo slots
     world::client::moments::start(in.base);              // H16: play server-forwarded moments
     world::client::shared::start(in.base);
+    world::client::glows::start(in.base);
     world::client::drift::start(in.base);   // P7w: this client's own writes into the shared state, put back
     world::client::digest::start(in.base);                // H13: drift detection & resync
     world::client::travel::install(in.hooks, in.base);   // P7
@@ -316,6 +319,7 @@ void game_frame(::Ctx* c) {
         world::client::moments::game_frame(c, up);   // H16: play dex/recipe/habitat moments from server
         world::client::shared::game_frame(up);
         world::client::drift::game_frame(up, now_s());   // P7w: after the shared layer's writes of this frame
+        world::client::glows::game_frame(c, up, now_s());   // after the shared layer: the found bits and relic save entries are in
         world::client::digest::game_frame(c, up, world::client::logic_off::on());   // H13
         world::client::building_cuts::game_frame(c, up, world::client::logic_off::on());
         world::client::travel::game_frame(c, up);
@@ -369,6 +373,7 @@ void remove() {
         world::client::moments::stop();
         world::client::shared::stop();
         world::client::drift::stop();
+        world::client::glows::stop();
         world::client::apply::stop();
         world::client::digest::stop();
         world::client::travel::remove();

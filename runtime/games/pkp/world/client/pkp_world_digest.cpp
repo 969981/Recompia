@@ -17,10 +17,12 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/client/pkp_world_apply.h"
+#include "world/client/pkp_world_drift.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_cells.h"
+#include "world/shared/pkp_world_domains.h"
 
 namespace nxrt::games::pkp::world::client::digest {
 namespace {
@@ -115,7 +117,7 @@ bool hash_shared_regions(const std::vector<uint8_t>& hot_mask, uint64_t* out_has
         for (uint32_t at = g.from; at < g.to; at += static_cast<uint32_t>(kBlock), ++b) {
             const size_t n = g.to - at < kBlock ? g.to - at : kBlock;
             const bool is_hot = (b >> 3) < hot_mask.size() && ((hot_mask[b >> 3] >> (b & 7)) & 1) != 0;
-            if (!is_hot) h = proto::fnv1a_step(h, reinterpret_cast<const void*>(root + at), n);
+            if (!is_hot) h = domains::hash_world(h, at, reinterpret_cast<const uint8_t*>(root + at), n);   // the server's hash, same rule
         }
     }
     *out_hash = h;
@@ -291,8 +293,9 @@ void apply_snapshot(::Ctx* c, const proto::DigestResync& s) {
                 return;
             }
             constexpr size_t kBlock = 64;   // matches server::regions::kBlock
-            size_t o = 0, b = 0, replaced_bytes = 0;
+            size_t o = 0, b = 0, replaced_bytes = 0, differing_blocks = 0;
             unsigned logged = 0;
+            std::string blocks;   // the differing blocks with their domain and what drift does with them (the next log names a writer)
             for (const L::SharedRegion& g : L::kSharedRegions) {
                 for (uint32_t at = g.from; at < g.to; at += static_cast<uint32_t>(kBlock), ++b) {
                     const size_t n = g.to - at < kBlock ? g.to - at : kBlock;
@@ -300,18 +303,31 @@ void apply_snapshot(::Ctx* c, const proto::DigestResync& s) {
                     const bool is_hot = (b >> 3) < s.extra.size() && ((s.extra[b >> 3] >> (b & 7)) & 1) != 0;
                     if (!is_hot) {
                         auto* dst = reinterpret_cast<uint8_t*>(root + at);
+                        bool differs = false;
+                        for (size_t k = 0; k < n && !differs; ++k)
+                            differs = dst[k] != flat[o + k] && !domains::client_own(at + static_cast<uint32_t>(k));
+                        if (differs && ++differing_blocks <= 24) {
+                            char t[128];
+                            const char* dom = domains::name_at(at);
+                            std::snprintf(t, sizeof t, "%s0x%x (%s, drift %s)", blocks.empty() ? "" : ", ", at, dom ? dom : g.name, drift::state_at(at));
+                            blocks += t;
+                        }
                         // the first 8 differing bytes that are not a per-player claim state (those are the claims overlay's, and the
                         // snapshot carries the server's own): what the digest really disagreed on
                         for (size_t k = 0; k < n && logged < 8; ++k) {
                             const uint64_t a = uint64_t{at} + k;
                             const bool claim = a > L::kSaveChallenges && (a - L::kSaveChallenges) % L::kChallengeSize == 0 &&
                                                (a - L::kSaveChallenges) / L::kChallengeSize <= L::kChallengeMax;
-                            if (dst[k] == flat[o + k] || claim) continue;
+                            if (dst[k] == flat[o + k] || claim || domains::client_own(static_cast<uint32_t>(a))) continue;
                             NXLOG_W(kTag, "client digest: SharedRegions differing byte %u: %s R+0x%llx client=0x%02x server=0x%02x", logged + 1,
                                     g.name, static_cast<unsigned long long>(a), dst[k], flat[o + k]);
                             ++logged;
                         }
-                        std::memcpy(dst, flat.data() + o, n);
+                        // a player's own bytes (the camera) stay this client's; everything else becomes the server's
+                        domains::copy_world(dst, flat.data() + o, at, n);
+                        // drift's copy of the server's bytes is this snapshot now: without it drift put the old bytes back within
+                        // kStableScans scans and the next digests mismatched again (the #1275 resync loop)
+                        drift::note(at, n);
                         replaced_bytes += n;
                     }
                     o += n;
@@ -319,7 +335,10 @@ void apply_snapshot(::Ctx* c, const proto::DigestResync& s) {
             }
             shared::reapply_claims_overlay();
             ++g_replaced;
-            NXLOG_I(kTag, "client digest: SharedRegions replaced wholesale (%zu bytes, claims overlay re-applied)", replaced_bytes);
+            NXLOG_I(kTag, "client digest: SharedRegions replaced wholesale (%zu bytes, claims overlay re-applied, drift's copy updated); "
+                          "%zu blocks differed%s%s%s (replace %llu)",
+                    replaced_bytes, differing_blocks, blocks.empty() ? "" : ": ", blocks.c_str(), differing_blocks > 24 ? ", ..." : "",
+                    static_cast<unsigned long long>(g_replaced));
             break;
         }
         case proto::DigestDomain::WorldCells: {
