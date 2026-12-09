@@ -22,6 +22,7 @@
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
 #include "world/client/pkp_world_talk.h"
+#include "world/client/pkp_world_travel.h"
 
 namespace nxrt::games::pkp::world::client {
 namespace {
@@ -193,6 +194,12 @@ void Client::on_message(const wl::Event& e) {
             talk::on_present(p);
             return;
         }
+        case proto::Kind::Travel: {   // P7
+            proto::Travel t;
+            if (!proto::decode(body, n, &t, &why)) break;
+            travel::on_message(t);
+            return;
+        }
         case proto::Kind::EntityDespawn: {
             proto::EntityDespawn d;
             if (!proto::decode(body, n, &d, &why)) break;
@@ -296,7 +303,7 @@ bool Client::await_snapshot(double timeout_s, proto::Snapshot* out, std::string*
 
 // The own player's position to the server at kPositionHz, unreliable (the server keeps only the newest seq; D1: the client walks its own avatar).
 void Client::send_position(double now_s) {
-    if (now_s - pos_s_ < 1.0 / kPositionHz) return;
+    if (now_s - pos_s_ < 1.0 / kPositionHz || travel::holding()) return;   // P7: none during an area travel
     proto::Position p;
     bool air = false;
     if (!replica::own_position(p.pos, &p.heading, &air)) return;
@@ -336,6 +343,11 @@ void Client::send_intents() {
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, body.data(), body.size()));
         NXLOG_I(kTag, "client: answer to talk %u seq %u (type %u index %u) %s", a.talk, a.seq, static_cast<unsigned>(a.type), a.index,
                 ok ? "sent" : "COULD NOT be queued");
+    }
+    for (const proto::Travel& t : travel::take_outgoing()) {   // P7
+        const std::vector<uint8_t> body = proto::encode(t);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Travel, body.data(), body.size()));
+        NXLOG_I(kTag, "client: travel %s for move %u (stage %u) %s", proto::travel_name(t.type), t.id, t.stage, ok ? "sent" : "COULD NOT be queued");
     }
 }
 

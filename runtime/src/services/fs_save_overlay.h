@@ -54,6 +54,10 @@ public:
     void release();
     // release() on every overlay in snapshot mode; returns how many.
     static int release_all();
+    // Adds or replaces image files ("/DIR/FILE" -> bytes) of an overlay still in snapshot mode (fsapi::update_save_images).
+    void update_files(const std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>>& files);
+    // update_files() on every overlay in snapshot mode; returns how many.
+    static int update_all(const std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>>& files);
 
     SaveOverlay(std::string key, bool snap);
 
@@ -64,6 +68,8 @@ private:
     bool trace_ = false;
     std::atomic<bool> snap_{false};
     std::vector<std::string> keep_;
+    // files_ and dirs_ change after the mount only through update_files (files_mu_); readers take it too
+    mutable std::mutex files_mu_;
     std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>> files_;   // "/DIR/FILE" -> bytes
     std::set<std::string> dirs_;                                                  // "/DIR" (and parents)
     int64_t loaded_at_ = 0;

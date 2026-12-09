@@ -57,6 +57,8 @@ void seat(unsigned slot, const std::string& who);
 void gone(unsigned slot, const char* why);
 std::vector<Out> take();
 void game_frame(::Ctx* c, bool stage_up);
+// Place 0 (lane 0) holds a talk of ours; the game thread only.
+bool holds_lane0();
 // One line per place and the queue, for the console's status.
 std::vector<std::string> status_lines();
 

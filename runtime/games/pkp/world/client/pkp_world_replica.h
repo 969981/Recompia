@@ -31,6 +31,8 @@ void on_spawn(const proto::EntitySpawn& s);
 void on_despawn(const proto::EntityDespawn& d);
 void on_state(const proto::EntityState& s, double now_s);
 void on_time(const proto::WorldTime& t);
+// P7: an area travel began (held: the old area's entities are dropped and nothing is driven) or is over (the new area's stream is in).
+void on_travel(bool held);
 // Game thread. member: this client's member index (the welcome's slot), -1 before it.
 void game_frame(::Ctx* c, bool stage_up, bool logic_off, int member);
 // Main thread: the own player's newest position and whether it is in the air (false before the stage is up).

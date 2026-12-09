@@ -117,6 +117,17 @@ void unseat(unsigned pm_slot, const std::string& who) {
     else NXLOG_I(kTag, "bodies: PM slot %u to be removed (%s left)", pm_slot, who.c_str());
 }
 
+void on_travel() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    unsigned n = 0;
+    for (Seat& s : g_seats) {
+        n += s.have_target;
+        s.have_target = s.target_new = false;
+        s.seating.has_pos = false;   // a remake after the move goes beside slot 0, never to the old area's spot
+    }
+    NXLOG_I(kTag, "bodies: area travel: %u bodies' targets and every seating's place forgotten (they name the old area)", n);
+}
+
 void drive(unsigned pm_slot, const float pos[3], float heading) {
     if (pm_slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
@@ -184,6 +195,7 @@ void game_frame(::Ctx* c, bool up) {
         if (up) {
             g_up_s = t;
             ++g_loads;
+            g_seats[0].applied_gen = 0;   // the stage start made slot 0 again (0xb2920): a 4th player's look goes on it again
             NXLOG_I(kTag, "bodies: stage up (%u); PM slots 0..3 0x%llx 0x%llx 0x%llx 0x%llx", g_loads,
                     static_cast<unsigned long long>(players::in_slot(g_base, 0)), static_cast<unsigned long long>(players::in_slot(g_base, 1)),
                     static_cast<unsigned long long>(players::in_slot(g_base, 2)), static_cast<unsigned long long>(players::in_slot(g_base, 3)));

@@ -27,8 +27,9 @@ namespace nxrt::games::pkp::world::proto {
 // intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b); 11: field deltas
 // of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a); 12: the Outcome intent,
 // the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
-// and BreakDrop intents (P6e); 15: area travel (P7); 16: building kits (BuildKit intent, H6)
-inline constexpr uint16_t kProtocolVersion = 16;
+// and BreakDrop intents (P6e); 15: left for area travel, unused; 16: building kits (BuildKit intent, H6); 17: Travel, the area move with
+// its vote (P7)
+inline constexpr uint16_t kProtocolVersion = 17;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -51,8 +52,9 @@ enum class Kind : uint8_t {
     Place = 14,         // server -> client, reliable: where the player stood when it last played here (its record), once after the snapshot
     Refusal = 15,       // server -> client, reliable: an intent of this player the server did not run, and why
     PlayerData = 16,    // server -> client, reliable: the player's own game data the world keeps per player (claims, friendships; P6a)
+    Travel = 17,        // both ways, reliable: an area move, its vote and the clients' follow (P7)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 16;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 17;
 
 struct KindInfo {
     Kind kind;
@@ -464,6 +466,44 @@ std::vector<uint8_t> encode(const FieldDelta& d);
 bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why);
 std::vector<uint8_t> encode(const PlayerData& p);
 bool decode(const uint8_t* body, size_t n, PlayerData* p, std::string* why);
+
+// ---- area travel (P7, pkp_world_proto_travel.cpp; modding-docs world-server/P7-NOTES.md) ----
+// D2: the whole server is in one area. A move is asked (a client's map departure or gate, the server's own story, the console), every
+// connected player votes (O1: all must agree; no answer within the Ask's `wait_s` counts as yes; one No cancels it and the Cancel names
+// who), then the server makes the move on its own game and every client follows it with the new stage's save files.
+enum class TravelType : uint8_t {
+    Request = 1,   // client -> server: its player asked for a move (filer, stage / index, w2..w5, reason)
+    Ask = 2,       // server -> client: vote on move `id` (`text` the asker's name, `wait_s` the seconds left)
+    Vote = 3,      // client -> server: the player's answer to Ask `id`
+    Cancel = 4,    // server -> client: move `id` is off (`text` why: who said no, or the server's refusal)
+    Begin = 5,     // server -> client: move `id` was agreed; the server's game is moving (stop positions, wait for Go)
+    Go = 6,        // server -> client: the server is in the new area; `snapshot` its save files (a Snapshot body): file the same move
+    Ready = 7,     // client -> server: the client is in the new area (its stage is up)
+    Done = 8,      // server -> client: the move is over for this client (its stream starts again)
+};
+enum class TravelReason : uint8_t { Map = 1, Gate = 2, Story = 3, Console = 4 };
+enum class TravelVote : uint8_t { None = 0, Yes = 1, No = 2 };
+inline constexpr uint8_t kTravelByServer = 0xff;   // Travel::requester: the server itself (console, story)
+// Body: u32 id, u8 type, u8 reason, u8 requester, u8 filer (1 by stage, 2 by index), u8 stage, u32 index, 4 x u32 w2..w5, u8 vote,
+// u16 wait_s, str text, u32 snapshot length + the bytes.
+struct Travel {
+    uint32_t id = 0;
+    TravelType type = TravelType::Request;
+    TravelReason reason = TravelReason::Map;
+    uint8_t requester = kTravelByServer;   // member index
+    uint8_t filer = 1;
+    uint8_t stage = 0;
+    uint32_t index = 0;
+    uint32_t w[4] = {};
+    TravelVote vote = TravelVote::None;
+    uint16_t wait_s = 0;
+    std::string text;
+    std::vector<uint8_t> snapshot;
+};
+std::vector<uint8_t> encode(const Travel& t);
+bool decode(const uint8_t* body, size_t n, Travel* t, std::string* why);
+const char* travel_name(TravelType t);
+const char* reason_name(TravelReason r);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

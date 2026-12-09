@@ -18,7 +18,10 @@
 #include "nxrt/world_link.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_backups.h"
+#include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_travel_vote.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server {
 
@@ -71,6 +74,13 @@ public:
     std::string backup();
     // Lines for the console that came later (a save's result); emptied.
     std::vector<std::string> take_notes();
+    // P7 console `travel` / `travelgate`: the move goes to the players' vote like a player's request; the answer line.
+    std::string travel(const trip::Move& m);
+
+    // P7 area travel (pkp_world_server_travel.cpp): D2, the whole server moves; the vote (O1), the server's move, the clients' follow.
+    static constexpr double kTravelSnapshotSeconds = 90.0;   // arrived -> the new area's save files packed
+    static constexpr double kTravelReadySeconds = 240.0;     // Go -> the client's Ready (its own area load); else it is dropped (held)
+    static constexpr float kTravelSpacing = 70.0f;           // players stand this far apart beside the arrival (as the bodies)
 
 private:
     struct Slot {
@@ -99,7 +109,33 @@ private:
         uint64_t state_bytes = 0, rows_tx = 0;    // entity state bytes and rows sent (per second in the stream line)
         std::map<uint32_t, proto::EntityRow> sent;   // per (kind << 16 | key): the row this player last got (deltas)
         double full_s = 0;                           // the last full refresh (every row, for loss recovery)
+        // P7: in an area move (Begin .. its Done): no stream, its positions are dropped; go_s when its Go was sent (0: not yet)
+        bool travelling = false;
+        double go_s = 0;
+        uint64_t travel_pos_dropped = 0;
     };
+    // P7 (pkp_world_server_travel.cpp)
+    enum class TravelState : uint8_t { None, Voting, Moving, Packing, Following };
+    void on_travel(Slot& s, const uint8_t* body, size_t n);
+    void travel_frame();
+    // A move asked (requester: the PM slot, or proto::kTravelByServer); refused with a line (and a Cancel to a player who asked) or voted on.
+    std::string travel_request(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const std::string& who);
+    void travel_begin();
+    void travel_send(Slot& s, proto::Travel t);
+    void travel_end_all(const std::string& why);   // a move that cannot finish: every travelling player is dropped (held) with why
+    bool travel_snapshot(const snapshot::Result& r);   // the arrival's save: Go to every travelling player; true when it was that save
+    bool travel_holds_joins() const { return tstate_ == TravelState::Moving || tstate_ == TravelState::Packing; }
+    void travel_ready(Slot& s);
+    TravelState tstate_ = TravelState::None;
+    travel_vote::Vote vote_;
+    uint32_t travel_id_ = 0;
+    proto::Travel tmove_;      // the move being voted on / made (its id, filer, stage, index, w, reason, requester)
+    std::string tasker_;
+    double tstate_s_ = 0, tlog_s_ = 0;
+    float tat_[3] = {};
+    float theading_ = 0;
+    uint32_t tgen_ = 0;
+    std::shared_ptr<const std::vector<uint8_t>> tbody_;   // the new area's Snapshot body (Go)
     void on_snapshot();          // a finished world save: sent to every player awaiting one
     void stream();               // entities, players and time to every streaming player (entities::take)
     void start_stream(Slot& s, uint32_t gen);  // the full picture to a player whose snapshot (of save ask `gen`) just went

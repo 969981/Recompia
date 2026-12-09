@@ -182,6 +182,18 @@ void set_position(const std::string& uuid, const float pos[3], float heading) {
     g_dirty = true;
 }
 
+size_t clear_positions(const char* why) {
+    size_t n = 0;
+    for (auto& [uuid, r] : g_recs) {
+        if (!r.has_pos) continue;
+        r.has_pos = false;
+        ++n;
+    }
+    if (n) g_dirty = true;
+    NXLOG_I(kTag, "records: %zu players' positions cleared (%s): they belong to the area the world left", n, why);
+    return n;
+}
+
 void set_look(const std::string& uuid, const std::vector<uint8_t>& look, const char* source) {
     auto it = g_recs.find(uuid);
     if (it == g_recs.end() || look.size() != layout::kLookBytes || it->second.look == look) return;

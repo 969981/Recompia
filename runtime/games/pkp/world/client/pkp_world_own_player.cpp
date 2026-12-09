@@ -291,6 +291,14 @@ void on_look(const std::vector<uint8_t>& look) {
     NXLOG_I(kTag, "own player: the server's record of this player's look came (%zu bytes)", look.size());
 }
 
+void on_travel() {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_have_place = false;   // the new area's Place comes with its stream (Done); until it is applied the positions are not placed
+    g_place_new = false;
+    g_placed = false;
+    NXLOG_I(kTag, "own player: area travel: not placed until the new area's Place from the server is applied");
+}
+
 bool placed() { return g_placed.load(std::memory_order_acquire); }
 
 void game_frame(::Ctx* c, bool up, int member) {
@@ -302,6 +310,11 @@ void game_frame(::Ctx* c, bool up, int member) {
         if (up) {
             g_up_s = t;
             ++g_stages;
+            if (!g_placed.load(std::memory_order_relaxed)) {   // P7: an area travel's new stage: the Place's tries start again
+                g_tries = 0;
+                g_checking = g_guarding = false;
+                g_air_waits = g_event_waits = 0;
+            }
         }
     }
     if (!up || t - g_up_s < kSettleSeconds) return;

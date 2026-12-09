@@ -194,6 +194,22 @@ constexpr uint64_t kStateAutosaveFlags = 0x3bb5e8;   // game state: u32, bit 0 t
 constexpr uint64_t kWorldDirty = 0x3558bc4;       // main + : u8, "the world changed since the last save"; the autosave's step 1 stops
                                                   // without writing while it is 0 (0x5adc94); saves clear it (pkp_coop_savenow.cpp)
 constexpr uint64_t kSaveManager = 0x35619d0;      // main + : the save manager (its job queue; the autosave's step 2 waits on it)
+// The autosave's start gate kAutosaveGate() (no arguments; bit 0 = may start, coop/SAVE-BAG-RE.md; lift f_71005ae060). In order it
+// refuses when: with a save manager, the object *(main + kSaveSystem)'s vt+0x30 says not ready or the manager's u32
+// + kSaveManagerState is not 1 (0x5ae080..0x5ae0b8); a local player's byte + kPlayerSaveBlock is 13 (0x5ae2a8, players of *(main + 0x3561928) +0x30 / +0x38); the scene
+// object *(GM + kStateSceneObj) has u32 + kSceneState in 12..21 or a pointer at + kSceneHold (an event or menu holds the scene,
+// 0x5ae2f8); GM + kStateSaveReady is 0 (set by the stage ready 0xb56e0); then 0xb345c() and the tail 0xbba74.
+constexpr uint64_t kAutosaveGate = 0x5ae060, kPlayerSaveBlock = 0x1ec2, kStateSaveReady = 0x12, kStateSceneObj = 0xc0;
+constexpr uint64_t kSceneState = 0x10820, kSceneHold = 0x10f48, kSaveSystem = 0x36cadf0, kSaveManagerState = 0x28;
+// Also in the gate: kWorldBusy() true refuses (0x5ae228; GM+0xd0 obj +0x6ea), the island phase u32 *(*(main + kIslandRoot)) +
+// kIslandPhase in 3..14 refuses (0x5ae334), then kMaskBit30() and kMaskBit28() must be true (coop-story/MASK-RE.md rows 28 / 30).
+// Before those, per local player i: u32 *(main + kLocalPlayerStates) + kLocalPlayerState + 4i must be non-zero and not 4 or 0xc, and
+// none of the player's event queue records (kEventQueue below) may hold a scene (u16 + kQueueRecScene in 1..2999; 0x5ae104..).
+// *(main + kLocalPlayerStates) is the mode stack (ctor 0x42ff7c, made at every stage load by 0xae10c): per slot a 0xa0 record (u32
+// count +0, entries +4.., default + kModeStackDefault); push 0x4308f8, pop 0x430c80; its tick 0x4307c0 writes the first entry (or the
+// default when empty) into the mode word + kLocalPlayerState + 4 * slot. Made fresh, that word is 0 until the tick runs.
+constexpr uint64_t kLocalPlayerStates = 0x35650e8, kLocalPlayerState = 0x140, kModeStackDefault = 0x90;
+constexpr uint64_t kWorldBusy = 0x1176a4, kIslandRoot = 0x3483bc8, kIslandPhase = 0x327d44, kMaskBit30 = 0xb345c, kMaskBit28 = 0xbba74;
 constexpr uint64_t kSaveMgrJob = 0xb8, kSaveJobResult = 0x608;   // manager + : the last job; job + : u32 its result, 0 written
                                                   // (the autosave's step 2 / 3, 0x5add04 / 0x5add68: null job or 0 = written)
 constexpr uint64_t kStateEvent = 0xd0, kEventBusy = 0x6ea;   // game state: the event bus, its busy byte
@@ -209,6 +225,10 @@ constexpr uint64_t kQueueRecId = 0, kQueueRecKind = 0x664, kQueueRecFlags = 0x70
 constexpr uint64_t kQueueNodeRec = 8, kQueueNodeChildren = 0x10, kQueueNodeStarted = 0x128;
 constexpr uint32_t kQueueRecords = 0x40, kQueuePendingMax = 0x30;
 constexpr uint64_t kEventRunners = 0x35650f8, kRunnerSize = 0x2010, kRunnerNow = 8, kRunnerNext = 0xc, kRunnerEvent = 0x10;
+// Runner + kRunnerScene u32: the scene its event plays (kNoScene: none; the journal's runner lines). A queue record's u16 + kQueueRecScene
+// is the same scene id; the autosave gate 0x5ae060 refuses while any record of a local player has one in 1..2999 (0x5ae104..0x5ae1b4).
+constexpr uint64_t kRunnerScene = 0x1468, kQueueRecScene = 0x30;
+constexpr uint32_t kRunnerIdleFrom = 9, kNoScene = 0x80000000u, kSceneIdMax = 2999;   // runner states >= kRunnerIdleFrom are idle
 // The vote prompt of the game's polls (coop-v2 wave-1127 SHOP-POLL-DOWSING-RE.md): 0xa891f8 queues this event on a participant that is
 // not the requester, with flag bit 15 (the ready test waits while 0xa89480 says the screen is busy).
 constexpr uint16_t kVotePromptEvent = 4220;
@@ -1288,5 +1308,33 @@ constexpr uint64_t kBuildTick8 = 0x86b3e0;             // vt+0x878: state-8 cons
 constexpr uint64_t kBuildVtSetState = 0x778;           // SetBuildState 0x865da4(obj, state, from, leave_screen)
 constexpr uint64_t kBuildVtScreenClose = 0x900;        // 0x872160(obj, 0): close presser's kit screen UI
 constexpr uint64_t kBuildVtPreStart = 0x928;           // called with (obj, 0) before SetBuildState(obj, 6, 0xff, 1)
+
+// World server P7: area travel (modding-docs world-server/P7-NOTES.md, re/R11-AREAS.md). The filers on the trip record (kTripRecord):
+// kMoveByStage(rec, stage, w2, w3, w4, w5), kMoveByIndex(rec, destination index, w2); kIndexStage(index) -> the stage. Save root +
+// kVisitedBits u8[4]: a bit per stage visited (byte stage >> 3, bit stage & 7), which the act 0xbcde0 turns into GM + kStateLoadKind
+// (1 read STGDAT, 0 reset the stage). Dream Island's filer calls return into [kDreamIslandFrom, kDreamIslandTo).
+constexpr uint64_t kMoveByStage = 0xbd5a0, kMoveByIndex = 0xbda20, kIndexStage = 0xa3ed34;
+constexpr uint64_t kVisitedBits = 0x98;
+constexpr uint64_t kDreamIslandFrom = 0x99ae98, kDreamIslandTo = 0x99c5f4;
+// The map page's departures (UI step 0xfb9270's confirm), each void and followed by the map closing: kDepartEvent(w0 player, w1 event,
+// w2 flag, w3 stage) for the events kDepartPlain / kDepartOnline (the same entry starts other events too), kDepartFollower(w0 player,
+// x1 &chara, w2 flag, w3 stage) and kDepartFollower2(w0 player, w1 flag, w2 stage). The event's callback 0x4b1b34 files kMoveByStage
+// (rec, stage, w2, 1, 0, 0) with w2 = 0, but for kPaletteTown the bit 1 of **(main + kFlagRoot) + kPaletteFlag when kPaletteAsk() is true.
+constexpr uint64_t kDepartEvent = 0x243820, kDepartFollower = 0x465840, kDepartFollower2 = 0x4656e0;
+constexpr uint32_t kDepartPlain = 0xeb1, kDepartOnline = 0xed8;
+constexpr uint64_t kFlagRoot = 0x3483b60, kPaletteFlag = 0x13d40d0, kPaletteAsk = 0xa40bc;
+constexpr uint8_t kPaletteTown = 0xc;
+// An area gate's entry kGateEntry(x0 trigger): its door kRoomFind(*(main + kRoomManager), &{u32 trigger + kTriggerKey, u16 + 4}), door +
+// kDoorGate s8 the gate id, kGateIndex(gate) -> the destination index (0xff none). Its passage's exit files kMoveByIndex.
+constexpr uint64_t kGateEntry = 0x7b0d80, kRoomManager = 0x3577da0, kRoomFind = 0x724680, kTriggerKey = 0x18, kDoorGate = 0x118;
+constexpr uint64_t kGateIndex = 0x7cc01c;
+// Progress of a move (log hooks): the leave sequence's step kLeaveStep(x0 seq) and the stage loader's step kLoaderStep(x0 loader), each
+// u32 state at + kStepState; the loader state 4 body kVisitedWriter (writes the visited bit of the stage it loads).
+constexpr uint64_t kLeaveStep = 0x240460, kLoaderStep = 0x241f00, kStepState = 0xc, kVisitedWriter = 0xb12a0;
+// The loader's entry is over at state kLoaderSettled (0x26, after the fade-in of states 0x23 / 0x24, ~6 s headless). Its job thread
+// GmSetupSub 0x241e60 (thread slot 8) loops on 100 ms sleeps until the state is 0x26 or 0x28, and the loader's exit 0x241a30 (vtable
+// 0x322ee88 slot 3, run by the trip manager 0x113b4dc when the next sequence is swapped in) joins that thread. So a move filed
+// before 0x26 deadlocks the game thread in 0x241a30 for good (P7 run s1: filed at state 0x23, no frame after).
+constexpr uint32_t kLoaderSettled = 0x26;
 
 }  // namespace nxrt::games::pkp::layout

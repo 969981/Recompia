@@ -34,6 +34,8 @@ const Record* find(const std::string& uuid);
 Record& touch(const std::string& uuid, const std::string& name);
 void set_position(const std::string& uuid, const float pos[3], float heading);
 void set_look(const std::string& uuid, const std::vector<uint8_t>& look, const char* source);
+// P7: every record's position forgotten (an area travel: they name spots of the area the world left); how many had one.
+size_t clear_positions(const char* why);
 // P4: the player's bag as the server's game left it after one of its intents (or its starter bag); written at once (a bag is worth more
 // than a position: flush is forced by the caller).
 void set_bag(const std::string& uuid, const bag::Contents& b, const std::string& why);

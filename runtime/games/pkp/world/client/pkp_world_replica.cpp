@@ -59,6 +59,7 @@ std::map<uint32_t, Ent> g_ents;          // (kind << 16 | key)
 std::map<uint16_t, std::vector<uint8_t>> g_records;   // resident chara -> the server's record (its spawn)
 std::vector<uint16_t> g_despawn_q;                    // residents the server despawned, for the game thread
 bool g_time_new = false;
+bool g_held = false;   // P7: an area travel runs (Begin .. Done): nothing is driven, local residents are not removed
 proto::WorldTime g_time;
 float g_own[3] = {}, g_own_head = 0;
 bool g_own_ok = false, g_own_air = false;
@@ -334,7 +335,7 @@ void start(uint64_t base) {
     g_ents.clear();
     g_records.clear();
     g_despawn_q.clear();
-    g_time_new = g_own_ok = false;
+    g_time_new = g_own_ok = g_held = false;
     g_made.fill(false);
     g_by_chara.clear();
     g_spawn_try.clear();
@@ -388,6 +389,20 @@ void on_state(const proto::EntityState& st, double now) {
     }
 }
 
+void on_travel(bool held) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (held) {
+        NXLOG_I(kTag, "replica: area travel: %zu entities and %zu resident records of the old area dropped; nothing is driven until the new "
+                      "area's stream starts", g_ents.size(), g_records.size());
+        g_ents.clear();
+        g_records.clear();
+        g_despawn_q.clear();
+    } else {
+        NXLOG_I(kTag, "replica: area travel over: the new area's stream drives again (%zu entities in)", g_ents.size());
+    }
+    g_held = held;
+}
+
 void on_time(const proto::WorldTime& t) {
     std::lock_guard<std::mutex> lk(g_mu);
     ++g_rx_times;
@@ -431,6 +446,10 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_own_ok = true;
     }
     if (!logic_off) return;   // the game's own logic still places this stage (the settle): nothing is driven yet
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_held) return;
+    }
     ++g_frames;
     if (t - g_bind_s >= 1.0) {
         g_bind_s = t;

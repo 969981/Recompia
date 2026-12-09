@@ -199,6 +199,8 @@ void Server::on_request(const wl::Event& e) {
     s.pos_seq = 0;
     s.pos_last_s = 0;
     s.streaming = false;
+    s.travelling = false;
+    s.go_s = 0;
     s.sent.clear();
     s.awaiting = true;
     s.asked_s = now_s_;
@@ -246,6 +248,7 @@ void Server::on_message(const wl::Event& e) {
     if (k->kind == proto::Kind::Position && s) return on_position(*s, body, n);
     if (k->kind == proto::Kind::Intent && s) return on_intent(*s, body, n);
     if (k->kind == proto::Kind::Answer && s) return on_answer(*s, body, n);
+    if (k->kind == proto::Kind::Travel && s) return on_travel(*s, body, n);   // P7 (pkp_world_server_travel.cpp)
     ++unhandled_;   // counted, one line a second
     unhandled_last_ = std::string(k->name) + " from " + who;
 }
@@ -281,8 +284,10 @@ void Server::frame(double now_s, uint64_t ticks) {
                 static_cast<int>(&s - slots_.data()));
         free_slot(s, "did not come back");
     }
+    travel_frame();
     on_snapshot();
-    if (!stop_saving_ && backups_.autosave_due(now_s, have_local_ && ticks_ > 60, snapshot::busy())) {
+    // no timed autosave while an area travel runs (its save would land in the move; the arrival's save is asked by the travel)
+    if (!stop_saving_ && tstate_ == TravelState::None && backups_.autosave_due(now_s, have_local_ && ticks_ > 60, snapshot::busy())) {
         records::flush(now_s, true, "timed autosave");
         player_data::flush(now_s, true, "timed autosave");
         snapshot::ask("timed autosave");
@@ -309,8 +314,24 @@ void Server::on_snapshot() {
         NXLOG_I(kTag, "server: the stop's world save %s (%.2f s after the stop was asked)", r.ok ? "is written" : ("FAILED: " + r.why).c_str(),
                 now_s_ - stop_asked_s_);
     }
+    const bool arrival = travel_snapshot(r);   // P7: the new area's save goes to the travelling players (Go)
+    if (travel_holds_joins()) {
+        // a save of the area the world is leaving: a joining player waits for the new area's (asked when the server arrives)
+        for (const Slot& s : slots_)
+            if (s.state == Slot::Connected && s.awaiting)
+                NXLOG_I(kTag, "server: %s's join snapshot waits for the area travel's arrival save (this one is of the old area)", s.name.c_str());
+        return;
+    }
     int sent = 0, waiting = 0;
     for (Slot& s : slots_) waiting += s.state == Slot::Connected && s.awaiting;
+    if (!r.ok && arrival) {
+        for (Slot& s : slots_) {   // a joiner waiting for the arrival save: closed as for any failed save
+            if (s.state != Slot::Connected || !s.awaiting) continue;
+            link_->close(s.conn, proto::kByeNoSnapshot, "the server could not save its world for your join: " + r.why);
+            s.awaiting = false;
+        }
+        return;
+    }
     if (!r.ok) {
         NXLOG_W(kTag, "server: world save failed (%s); %d joining players are closed (no snapshot)", r.why.c_str(), waiting);
         for (Slot& s : slots_) {
@@ -602,6 +623,12 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     }
     if (s.pos_rx && p.seq <= s.pos_seq) {   // the link drops older datagrams already; a restarted client starts again at 1
         ++s.pos_stale;
+        return;
+    }
+    if (s.travelling) {   // P7: an area travel runs: its positions name the old area or its own load; neither moves its body or record
+        if (++s.travel_pos_dropped == 1 || s.travel_pos_dropped % 100 == 0)
+            NXLOG_I(kTag, "server: %s is travelling: %llu positions dropped", s.name.c_str(), static_cast<unsigned long long>(s.travel_pos_dropped));
+        s.pos_seq = p.seq;
         return;
     }
     const int slot = static_cast<int>(&s - slots_.data());

@@ -131,12 +131,22 @@ bool Console::frame(Server& s) {
                 say("give: item " + std::to_string(item) + " x" + std::to_string(count) + " goes into slot " + std::to_string(slot) +
                     "'s bag on the next game frame (its record; the player gets it as a bag record)");
             }
+        } else if (cmd == "travel") {   // P7: by stage, in the map departure's form (w2 0, w3 1)
+            unsigned v = 0;
+            if (std::sscanf(arg.c_str(), "%u", &v) != 1 || v < 1 || v > trip::kMaxStage) {
+                say("travel: give a stage (1..31)");
+            } else {
+                trip::Move m;
+                m.stage = static_cast<uint8_t>(v);
+                m.w[1] = 1;
+                say(s.travel(m));
+            }
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
             say("commands: list | status | kick <name or UUID start> | save | backup | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
-                "give <slot> <item> <count> | say <text> | stop");
+                "give <slot> <item> <count> | travel <stage> | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

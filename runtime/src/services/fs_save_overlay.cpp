@@ -324,26 +324,58 @@ bool SaveOverlay::kept(const std::string& path) const {
 }
 
 bool SaveOverlay::image_file(const std::string& path, int64_t* size) const {
+    std::lock_guard<std::mutex> fl(files_mu_);
     auto it = files_.find(path);
     if (it == files_.end()) return false;
     if (size) *size = static_cast<int64_t>(it->second->size());
     return true;
 }
 
-bool SaveOverlay::image_dir(const std::string& path) const { return path == "/" || path.empty() || dirs_.count(path) != 0; }
+bool SaveOverlay::image_dir(const std::string& path) const {
+    std::lock_guard<std::mutex> fl(files_mu_);
+    return path == "/" || path.empty() || dirs_.count(path) != 0;
+}
 
 uint32_t SaveOverlay::open_image(const std::string& path, uint32_t mode, std::shared_ptr<VFile>* out) {
-    auto it = files_.find(path);
-    if (it == files_.end()) return rc::kPathNotFound;
+    std::shared_ptr<const std::vector<uint8_t>> img;
+    {
+        std::lock_guard<std::mutex> fl(files_mu_);
+        auto it = files_.find(path);
+        if (it == files_.end()) return rc::kPathNotFound;
+        img = it->second;
+    }
     const bool w = (mode & (kModeWrite | kModeAppend)) != 0;
     if (w) {
         std::lock_guard<std::mutex> lk(mu_);
         ++dropped_;
     }
     NXLOG_I(kSnap, "%s %s (mode %u, %zu bytes in the image)", w ? "open for writing (dropped copy)" : "open for reading", path.c_str(), mode,
-            it->second->size());
-    *out = std::make_shared<MemFile>(it->second, path, mode, "image file");
+            img->size());
+    *out = std::make_shared<MemFile>(std::move(img), path, mode, "image file");
     return 0;
+}
+
+void SaveOverlay::update_files(const std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>>& files) {
+    std::lock_guard<std::mutex> fl(files_mu_);
+    for (const auto& [path, bytes] : files) {
+        const std::string rel = path.empty() || path[0] != '/' ? "/" + path : path;
+        const auto it = files_.find(rel);
+        NXLOG_I(kSnap, "save %s: image file %s %s: %zu bytes (was %zu)", key_.c_str(), rel.c_str(), it == files_.end() ? "added" : "replaced",
+                bytes->size(), it == files_.end() ? size_t{0} : it->second->size());
+        for (size_t s = rel.rfind('/'); s != std::string::npos && s > 0; s = rel.rfind('/', s - 1)) dirs_.insert(rel.substr(0, s));
+        files_[rel] = bytes;
+    }
+}
+
+int SaveOverlay::update_all(const std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>>& files) {
+    std::vector<std::shared_ptr<SaveOverlay>> ovs;
+    {
+        std::lock_guard<std::mutex> lk(registry().mu);
+        for (const auto& [k, o] : registry().all)
+            if (o && o->snapshot()) ovs.push_back(o);
+    }
+    for (const auto& o : ovs) o->update_files(files);
+    return static_cast<int>(ovs.size());
 }
 
 std::shared_ptr<VFile> SaveOverlay::dropped_writer(const std::string& path, uint32_t mode) {
@@ -356,6 +388,7 @@ std::shared_ptr<VFile> SaveOverlay::dropped_writer(const std::string& path, uint
 }
 
 void SaveOverlay::list_image(const std::string& path, std::vector<DirItem>* out) const {
+    std::lock_guard<std::mutex> fl(files_mu_);
     const std::string base = path == "/" ? "" : path;
     auto child = [&](const std::string& p, std::string* name) {
         if (p.size() <= base.size() + 1 || p.compare(0, base.size(), base) != 0 || p[base.size()] != '/') return false;
@@ -416,6 +449,15 @@ void set_save_image_provider(SaveImageProvider fn, const std::vector<std::string
 int release_save_images() {
     const int n = fs::SaveOverlay::release_all();
     NXLOG_I(fs::kSnap, "save images released: %d save(s) back on the disk volume", n);
+    return n;
+}
+
+int update_save_images(const std::vector<SaveImageFile>& files) {
+    std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>> v;
+    v.reserve(files.size());
+    for (const SaveImageFile& f : files) v.emplace_back(f.path, std::make_shared<const std::vector<uint8_t>>(f.bytes));
+    const int n = fs::SaveOverlay::update_all(v);
+    NXLOG_I(fs::kSnap, "save images updated: %zu files into %d save(s)", files.size(), n);
     return n;
 }
 

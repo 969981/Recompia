@@ -39,6 +39,8 @@ void install(HookSet& hooks, uint64_t base);
 void stop();
 void on_place(const proto::Place& p);
 void on_look(const std::vector<uint8_t>& look);
+// P7: an area travel began: not placed, and no Place, until the new area's Place comes (main thread).
+void on_travel();
 bool placed();
 void game_frame(::Ctx* c, bool stage_up, int member);   // member: the welcome's slot, -1 before the welcome
 

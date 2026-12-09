@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -96,6 +97,53 @@ void fail(const std::string& why) {
     finish(std::move(r));
 }
 
+// What the autosave's start gate (layout::kAutosaveGate) reads, for the "did not start" line: its answer now, the own player's
+// save-block byte, the scene object's state and hold pointer, GM + kStateSaveReady and the world-dirty byte.
+std::string gate_state(::Ctx* c, uint64_t gm) {
+    const uint64_t scene = guest::rd<uint64_t>(gm + L::kStateSceneObj);
+    const bool sc = guest::ok(scene + L::kSceneHold, 8);
+    const uint64_t own = players::in_slot(g_base, 0);
+    const uint64_t mgr = guest::rd<uint64_t>(g_base + L::kSaveManager), sys = guest::rd<uint64_t>(g_base + L::kSaveSystem);
+    const int sys_ready = guest::ok(sys, 8) ? static_cast<int>(guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(sys) + 0x30), sys) & 1) : -1;
+    const uint64_t sp = guest::scratch(c);
+    auto ask = [&](uint64_t fn) { return static_cast<unsigned>(guest::call(c, g_base + fn, 0, 0, 0, 0, 0, sp) & 1); };
+    const uint64_t isl = guest::rd<uint64_t>(guest::rd<uint64_t>(g_base + L::kIslandRoot));
+    const uint64_t ps = guest::rd<uint64_t>(g_base + L::kLocalPlayerStates), q = guest::rd<uint64_t>(g_base + L::kEventQueue);
+    const int pst = guest::ok(ps + L::kLocalPlayerState, 4) ? static_cast<int>(guest::rd<uint32_t>(ps + L::kLocalPlayerState)) : -1;
+    // slot 0's queue records holding a scene (the gate refuses while any does): "scene/event" pairs
+    char scenes[96] = "none";
+    if (guest::ok(q, L::kQueueRecords * L::kQueueRecSize)) {
+        int k = 0;
+        for (uint32_t i = 0; i < L::kQueueRecords && k >= 0 && k < static_cast<int>(sizeof scenes) - 16; ++i) {
+            const uint64_t rec = q + i * L::kQueueRecSize;
+            const uint16_t sc_id = guest::rd<uint16_t>(rec + L::kQueueRecScene);
+            if (sc_id < 1 || sc_id > L::kSceneIdMax) continue;
+            k += std::snprintf(scenes + k, sizeof scenes - k, "%s%u/%u", k ? " " : "", sc_id, guest::rd<uint16_t>(rec + L::kQueueRecId));
+        }
+    }
+    // the mode stack of slot 0 (*(main + kLocalPlayerStates), 0xa0 bytes per slot): count +0, entries +4.., default +0x90
+    char stack[96] = "none";
+    if (guest::ok(ps + 0xa0, 4)) {
+        const uint32_t n = guest::rd<uint32_t>(ps);
+        int k = std::snprintf(stack, sizeof stack, "n %u default %u:", n, guest::rd<uint32_t>(ps + 0x90));
+        for (uint32_t i = 0; i < n && i < 8 && k > 0 && k < static_cast<int>(sizeof stack) - 8; ++i)
+            k += std::snprintf(stack + k, sizeof stack - k, " %u", guest::rd<uint32_t>(ps + 4 + 4 * i));
+    }
+    char b[560];
+    std::snprintf(b, sizeof b,
+                  "gate %u (player 0 state %d [mode stack %s], queued scenes (scene/event) %s, busy %u, island phase %d, mask bit 30 %u, bit 28 %u), save system ready %d, "
+                  "save manager state %d, "
+                  "own player block byte %d, scene state %u hold 0x%llx, save-ready byte %u, world dirty %u",
+                  ask(L::kAutosaveGate), pst, stack, scenes, ask(L::kWorldBusy),
+                  guest::ok(isl + L::kIslandPhase, 4) ? static_cast<int>(guest::rd<uint32_t>(isl + L::kIslandPhase)) : -1, ask(L::kMaskBit30),
+                  ask(L::kMaskBit28), sys_ready,
+                  guest::ok(mgr + L::kSaveManagerState, 4) ? static_cast<int>(guest::rd<uint32_t>(mgr + L::kSaveManagerState)) : -1,
+                  own ? guest::rd<uint8_t>(own + L::kPlayerSaveBlock) : -1, sc ? guest::rd<uint32_t>(scene + L::kSceneState) : 0,
+                  sc ? static_cast<unsigned long long>(guest::rd<uint64_t>(scene + L::kSceneHold)) : 0,
+                  guest::rd<uint8_t>(gm + L::kStateSaveReady), guest::rd<uint8_t>(g_base + L::kWorldDirty));
+    return b;
+}
+
 // The capture is complete: pack it on a worker thread.
 void done(uint64_t tick) {
     std::map<std::string, std::vector<uint8_t>> files;
@@ -109,14 +157,14 @@ void done(uint64_t tick) {
     }
     const double took = now_s() - g_ask_s;
     g_phase = Phase::Idle;
-    g_tries = 0;
-    if (files.empty()) {
-        Result r;
-        r.why = "the autosave ran but wrote no world file";
-        NXLOG_W(kTag, "snapshot: %s (%.2f s)", r.why.c_str(), took);
-        finish(std::move(r));
+    if (files.empty()) {   // a try like a start that never came (P7 run s12: an arrival scene's start raced the save's step 1)
+        char why[160];
+        std::snprintf(why, sizeof why, "the autosave ran but wrote no world file (%.2f s after the ask, %llu writes)", took,
+                      static_cast<unsigned long long>(writes));
+        fail(why);
         return;
     }
+    g_tries = 0;
     proto::Snapshot s;
     s.id = g_next_id++;
     s.tick = static_cast<uint32_t>(tick);
@@ -189,7 +237,7 @@ void game_frame(::Ctx* c, uint64_t tick) {
             NXLOG_I(kTag, "snapshot: the autosave started (step %u) %.2f s after the ask", step, t - g_ask_s);
         } else if (t - g_phase_s > kStartSeconds) {
             fail("the autosave did not start within " + std::to_string(static_cast<int>(kStartSeconds)) + " s of the ask (flags " +
-                 std::to_string(guest::rd<uint32_t>(gm + L::kStateAutosaveFlags)) + ")");
+                 std::to_string(guest::rd<uint32_t>(gm + L::kStateAutosaveFlags)) + "; " + gate_state(c, gm) + ")");
         }
         return;
     }
@@ -232,8 +280,8 @@ void game_frame(::Ctx* c, uint64_t tick) {
     guest::call(c, g_base + L::kAutosaveNow, gm + L::kStateAutosaveObj, 1, 0, 0, 0, guest::scratch(c));
     g_phase = Phase::Asked;
     g_ask_s = g_phase_s = t;
-    NXLOG_I(kTag, "snapshot: autosave asked now for %s (flags 0x%x%s, tick %llu)", why.c_str(), flags,
-            (flags & 1) ? "" : ": the autosave is OFF, it may not start", static_cast<unsigned long long>(tick));
+    NXLOG_I(kTag, "snapshot: autosave asked now for %s (flags 0x%x%s, tick %llu; %s)", why.c_str(), flags,
+            (flags & 1) ? "" : ": the autosave is OFF, it may not start", static_cast<unsigned long long>(tick), gate_state(c, gm).c_str());
 }
 
 }  // namespace nxrt::games::pkp::world::server::snapshot

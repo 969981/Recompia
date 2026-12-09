@@ -24,6 +24,7 @@
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
 #include "world/client/pkp_world_talk.h"
+#include "world/client/pkp_world_travel.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
@@ -31,6 +32,8 @@
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_import.h"
+#include "world/server/pkp_world_mode_stack.h"
+#include "world/server/pkp_world_own_scenes.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_player_data.h"
@@ -42,6 +45,7 @@
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_tick.h"
+#include "world/server/pkp_world_travel.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
 
@@ -113,6 +117,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::outcomes::remove();
         world::client::shared::stop();
         world::client::apply::stop();
+        world::client::travel::remove();
         world::title::hold();
         fsapi::set_save_image_provider(nullptr, {});
         fsapi::release_save_images();
@@ -166,6 +171,7 @@ void install_server(const FeatureInstall& in) {
     world::server::dirty::install(in.hooks, in.base);
     world::server::talks::install(in.hooks, in.base);
     world::server::friends::install(in.hooks, in.base);
+    world::server::travel::install(in.hooks, in.base);   // P7: the filers' funnel and the move's progress lines
     world::title::install(in.hooks, in.base, "server");
 }
 
@@ -194,6 +200,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::objects::install(in.hooks, in.base);
     world::client::outcomes::install(in.hooks, in.base);
     world::client::shared::start(in.base);
+    world::client::travel::install(in.hooks, in.base);   // P7
 }
 
 void install(const FeatureInstall& in) {
@@ -239,12 +246,15 @@ void game_frame(::Ctx* c) {
         world::server::pause::game_frame(up);
         world::server::actions::game_frame(c, up);
         world::server::talks::game_frame(c, up);   // after the actions: a player seated this frame has its bag for the talk's scope
+        world::server::own_scenes::game_frame(s.base);   // P7: after the talks, which may have taken lane 0 this frame
         world::server::dirty::game_frame(c, up);   // after the intents and talks: their cells go out in the same frame
         world::server::regions::game_frame(up);    // P6a: the shared save regions, after everything that writes them this frame
         world::server::requests::game_frame(up);   // P6b: request and quest changes logged (they reach clients as field deltas)
         world::server::building::game_frame(up);   // H6: building record state/step changes logged
         world::server::player_data::game_frame(now_s());
         world::server::world_import::game_frame(up, now_s());
+        world::server::travel::game_frame(c, up);   // P7: files an agreed move once the frame's other work is done
+        world::server::mode_stack::game_frame(s.base);   // P7: before the snapshot, whose saves pass the gate only with a mode set
         world::server::snapshot::game_frame(c, tick);
     }
     if (s.client && !s.left && s.client->ended_in_world()) leave_world(c, up);
@@ -259,6 +269,7 @@ void game_frame(::Ctx* c) {
         world::client::talk::game_frame(c, up);
         world::client::shared::game_frame(up);
         world::client::building_cuts::game_frame(c, up, world::client::logic_off::on());
+        world::client::travel::game_frame(c, up);
     }
 }
 
@@ -278,6 +289,7 @@ void remove() {
         world::server::dirty::stop();
         world::server::regions::stop();
         world::server::requests::stop();
+        world::server::travel::stop();
         world::server::player_data::flush(0, true, "server stop");
     }
     if (s.client) {
@@ -295,6 +307,7 @@ void remove() {
         world::client::outcomes::remove();
         world::client::shared::stop();
         world::client::apply::stop();
+        world::client::travel::remove();
     }
     if (s.server || s.client) world::title::reset();
     s.console.reset();

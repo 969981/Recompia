@@ -1215,3 +1215,16 @@ entryhook 0x710085b430
 entryhook 0x71008739f8
 entryhook 0x710086adb0
 entryhook 0x710086b3e0
+#   World server P7 (world/client/pkp_world_travel.cpp; modding-docs world-server/re/R11-AREAS.md T1): the map page's departures, which
+#   play the departure event before the filer: the event start 0x7100243820 (w0 player, w1 event 0xeb1 / 0xed8, w2 flag, w3 stage; also
+#   called with other events from the loader and callbacks) and the departures with a follower 0x7100465840 (w0 player, x1 &chara, w2
+#   flag, w3 stage) and 0x71004656e0 (w0 player, w1 flag, w2 stage): cut on a client, the press goes to the server as a travel request.
+entryhook 0x7100243820
+entryhook 0x7100465840
+entryhook 0x71004656e0
+#   World server P7 (world/shared/pkp_world_trip.cpp): the move's progress for the logs (R11-A, the first-visit stall): the leave
+#   sequence's step 0x7100240460 and the stage loader's step 0x7100241f00 (x0 the sequence, u32 state at +0xc), the visited-bit writer
+#   0x71000b12a0 (loader state 4).
+entryhook 0x7100240460
+entryhook 0x7100241f00
+entryhook 0x71000b12a0

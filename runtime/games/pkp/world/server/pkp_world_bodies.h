@@ -33,6 +33,8 @@ void unseat(unsigned pm_slot, const std::string& who);
 // has a movement controller that undoes SetPosition, G0.7) by the warp when the position moved more than kWarpUnits, then SetHeading.
 inline constexpr float kWarpUnits = 1.0f;
 void drive(unsigned pm_slot, const float pos[3], float heading);
+// P7: an area travel began: every body's target and every seating's place are forgotten (main thread).
+void on_travel();
 void game_frame(::Ctx* c, bool stage_up);   // stage_up: players::world_up this frame
 
 }  // namespace nxrt::games::pkp::world::server::bodies

@@ -14,7 +14,7 @@
 // intent for that resident); the server's Presents are logged and answered after `answerdelay s` (default 1): a message with an
 // advance, a choice list with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering (the server's
 // deadlines answer), `answers on`. P6a: buy, claim, container, peek (the commands' list is at intent_command). What the field deltas and
-// the player data bring is logged by the view (pkp_world_bot_view.h).
+// the player data bring is logged by the view (pkp_world_bot_view.h). P7: travel <stage>, vote yes|no|none (pkp_world_bot_travel.h).
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
 //   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
@@ -40,12 +40,14 @@
 #include "nxrt/log.h"
 #include "nxrt/world_link.h"
 #include "world/bot/pkp_world_bot_intents.h"
+#include "world/bot/pkp_world_bot_travel.h"
 #include "world/bot/pkp_world_bot_view.h"
 #include "world/proto/pkp_world_proto.h"
 
 namespace wl = nxrt::world_link;
 namespace proto = nxrt::games::pkp::world::proto;
 namespace intents = nxrt::games::pkp::world::bot::intents;
+using nxrt::games::pkp::world::bot::Traveller;
 using nxrt::games::pkp::world::bot::View;
 
 namespace {
@@ -95,7 +97,11 @@ bool read_builds(const std::string& log, Args* a) {
 
 class Bot {
 public:
-    explicit Bot(const Args& a) : a_(a), view_(a.name) {}
+    explicit Bot(const Args& a) : a_(a), view_(a.name), travel_(a.name) {}
+
+    // P7: `travel <stage>` asks for a move; `vote yes|no|none` sets the answer to the next Asks.
+    void travel(uint8_t stage) { send_travel(travel_.request(stage)); }
+    void vote(proto::TravelVote v) { travel_.policy(v); }
 
     void join() {
         if (link_) return;
@@ -275,7 +281,8 @@ public:
             return;
         }
         send_answers(t);
-        if (joined_ && have_place_ && t - last_tx_ >= 1.0 / kHz) {
+        for (const proto::Travel& v : travel_.due(t)) send_travel(v);
+        if (joined_ && have_place_ && !travel_.holding() && t - last_tx_ >= 1.0 / kHz) {
             last_tx_ = t;
             step(t);
             send(t);
@@ -383,8 +390,29 @@ private:
             case proto::Kind::EntityState: {
                 proto::EntityState s;
                 if (!proto::decode(body, n, &s, &why)) break;
-                for (const proto::EntityRow& r : s.rows)
+                if (s.part == 0) residents_.clear();
+                for (const proto::EntityRow& r : s.rows) {
                     if (r.kind == proto::EntityKind::Player) others_[r.key] = {r.pos[0], r.pos[1], r.pos[2]};
+                    if (r.kind == proto::EntityKind::Resident) residents_.push_back(r.key);
+                }
+                break;
+            }
+            case proto::Kind::Travel: {   // P7 (pkp_world_bot_travel.h)
+                proto::Travel tr;
+                if (!proto::decode(body, n, &tr, &why)) {
+                    NXLOG_W(kTag, "%s: travel message does not decode: %s", a_.name.c_str(), why.c_str());
+                    break;
+                }
+                bool began = false;
+                for (const proto::Travel& o : travel_.on_message(tr, t, &began)) send_travel(o);
+                if (began) {   // the old area: what was seen of it goes; the new area's Place restarts the walk
+                    NXLOG_I(kTag, "%s: travel begins: %zu players, %zu ground items, %zu residents of the old area forgotten", a_.name.c_str(),
+                            others_.size(), items_.size(), residents_.size());
+                    others_.clear();
+                    items_.clear();
+                    residents_.clear();
+                    have_place_ = false;
+                }
                 break;
             }
             default: break;
@@ -450,11 +478,14 @@ private:
         }
         wl::Stats st;
         const bool have = link_->stats(conn_, &st);
-        NXLOG_I(kTag, "%s: slot %d, %s, at %.1f %.1f %.1f heading %.2f; %llu positions sent; in: %s (%llu bytes); players seen: %s; rtt %.1f ms, "
-                      "%.0f s in",
-                a_.name.c_str(), joined_ ? slot_ : -1, joined_ ? (have_place_ ? "walking its path" : "waiting for its place") : "joining",
-                pos_[0], pos_[1], pos_[2], heading_, static_cast<unsigned long long>(tx_), kinds.c_str(),
-                static_cast<unsigned long long>(rx_bytes_), others.empty() ? "none" : others.c_str(), have ? st.rtt_ms : -1.0, t - join_s_);
+        std::string res;
+        for (size_t i = 0; i < residents_.size() && i < 12; ++i) res += (res.empty() ? "" : " ") + std::to_string(residents_[i]);
+        NXLOG_I(kTag, "%s: slot %d, %s, at %.1f %.1f %.1f heading %.2f; %llu positions sent; in: %s (%llu bytes); players seen: %s; residents "
+                      "streamed: %zu (%s); rtt %.1f ms, %.0f s in",
+                a_.name.c_str(), joined_ ? slot_ : -1,
+                joined_ ? (travel_.holding() ? "travelling" : have_place_ ? "walking its path" : "waiting for its place") : "joining", pos_[0],
+                pos_[1], pos_[2], heading_, static_cast<unsigned long long>(tx_), kinds.c_str(), static_cast<unsigned long long>(rx_bytes_),
+                others.empty() ? "none" : others.c_str(), residents_.size(), res.c_str(), have ? st.rtt_ms : -1.0, t - join_s_);
     }
 
     Args a_;
@@ -477,6 +508,19 @@ private:
     std::vector<std::pair<double, proto::Answer>> due_;     // P5a: answers waiting for their time
     double answer_delay_ = 1.0;
     bool answers_on_ = true;
+    Traveller travel_;                                       // P7
+    std::vector<uint16_t> residents_;                        // the residents of the last entity state (the report's evidence)
+
+    void send_travel(const proto::Travel& t) {
+        if (!link_ || !joined_) {
+            NXLOG_W(kTag, "%s: travel %s not sent: not joined", a_.name.c_str(), proto::travel_name(t.type));
+            return;
+        }
+        const std::vector<uint8_t> e = proto::encode(t);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Travel, e.data(), e.size()));
+        NXLOG_I(kTag, "%s: travel %s for move %u (stage %u) %s", a_.name.c_str(), proto::travel_name(t.type), t.id, t.stage,
+                ok ? "sent" : "COULD NOT be queued");
+    }
 };
 
 // The commands file, followed like `tail -f`: each new full line is one command.
@@ -678,6 +722,10 @@ int main(int argc, char** argv) {
                 bot.join();
             } else if (c == "still") bot.walking(false);
             else if (c == "walk") bot.walking(true);
+            else if (c.rfind("travel ", 0) == 0) bot.travel(static_cast<uint8_t>(std::strtoul(c.c_str() + 7, nullptr, 0)));
+            else if (c == "vote yes") bot.vote(proto::TravelVote::Yes);
+            else if (c == "vote no") bot.vote(proto::TravelVote::No);
+            else if (c == "vote none") bot.vote(proto::TravelVote::None);
             else if (intent_command(bot, c)) {
             } else if (c == "quit") {
                 bot.leave(true);

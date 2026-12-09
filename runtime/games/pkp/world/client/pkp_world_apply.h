@@ -30,6 +30,8 @@ void on_cells(const proto::CellDelta& d);
 void on_item_spawn(const proto::EntitySpawn& s);
 void on_item_despawn(uint16_t net);
 void on_record(const proto::PlayerRecord& r);
+// P7: an area travel began: the old area's queued cells and items are dropped, the ground item map goes once the stage is down.
+void on_travel();
 // Game thread.
 void game_frame(::Ctx* c, bool stage_up, bool logic_off);
 bool applying();                       // one of our writes is running (the cut hooks let the game's code through)

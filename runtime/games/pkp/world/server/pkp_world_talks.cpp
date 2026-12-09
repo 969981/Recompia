@@ -709,6 +709,8 @@ std::vector<Out> take() {
     return v;
 }
 
+bool holds_lane0() { return g_places[0].has_value(); }
+
 std::vector<std::string> status_lines() {
     std::lock_guard<std::mutex> lk(g_mu);
     return g_status;

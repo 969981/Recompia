@@ -32,6 +32,7 @@ std::vector<proto::CellRow> g_cells_in;
 std::vector<ItemIn> g_items_in;
 bool g_record_in = false;
 proto::PlayerRecord g_record;
+bool g_clear_items = false;   // P7: an area travel began: the ground item map goes at the stage change
 // game thread (g_server_bag also read by the cuts on the game thread)
 bool g_applying = false;
 std::map<uint16_t, uint64_t> g_net_entry;   // server net slot -> client entry
@@ -206,8 +207,26 @@ void on_record(const proto::PlayerRecord& r) {
     g_record_in = true;
 }
 
+void on_travel() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    NXLOG_I(kTag, "apply: area travel: %zu queued cells and %zu queued ground item changes of the old area dropped; ground item map cleared at "
+                  "the stage change", g_cells_in.size(), g_items_in.size());
+    g_cells_in.clear();
+    g_items_in.clear();
+    g_clear_items = true;
+}
+
 void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
-    if (!g_base || !stage_up || !logic_off) return;   // applied once the client's own logic is off (the replica's rule)
+    if (!g_base) return;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_clear_items && !stage_up) {   // the area load removed every ground item entry: the old area's map would name freed ones
+            NXLOG_I(kTag, "apply: the stage is down: %zu ground item entries of the old area forgotten", g_net_entry.size());
+            g_net_entry.clear();
+            g_clear_items = false;
+        }
+    }
+    if (!stage_up || !logic_off) return;   // applied once the client's own logic is off (the replica's rule)
     ++g_frames;
     std::vector<proto::CellRow> cells_in;
     std::vector<ItemIn> items_in;

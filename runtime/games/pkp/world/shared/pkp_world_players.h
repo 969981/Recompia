@@ -15,8 +15,9 @@ inline constexpr unsigned kSlots = 4;
 
 uint64_t manager(uint64_t base);                       // PM, or 0 before the game made it
 uint64_t in_slot(uint64_t base, unsigned pm_slot);     // the player object in that slot, or 0
-// "A stage is up": PM slot 0 holds a player and the kind-2 table (residents) is not empty. Play mode's in_game never comes up with no
-// GPU (G0.2-RUNTIME), so the world modules read this from the game instead.
+// "A stage is up": PM slot 0 holds a player and the kind-2 table (residents) is not empty, or (an area with no residents) the stage
+// loader has finished its entry (trip::loader_state()). Play mode's in_game never comes up with no GPU (G0.2-RUNTIME), so the world
+// modules read this from the game instead.
 bool world_up(uint64_t base);
 bool position(uint64_t player, float out[4]);
 unsigned member_index(uint64_t player);

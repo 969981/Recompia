@@ -8,6 +8,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::players {
 namespace {
@@ -45,7 +46,10 @@ bool world_up(uint64_t base) {
     if (!m || !in_slot(base, 0)) return false;
     for (uint64_t i = 0; i < L::kManagerKind2Count; ++i)
         if (guest::deref(m + L::kManagerKind2 + 8 * i)) return true;
-    return false;
+    // An area with no residents (P7 run s1: stage 12, creature census 0/64) has an empty kind-2 table for good: up once its loader
+    // has finished the entry.
+    const uint32_t ld = trip::loader_state();
+    return ld != 0xffffffffu && ld >= L::kLoaderSettled;
 }
 
 bool position(uint64_t player, float out[4]) {

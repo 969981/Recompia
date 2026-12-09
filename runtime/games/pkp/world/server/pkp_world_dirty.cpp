@@ -98,6 +98,11 @@ void game_frame(::Ctx* c, bool stage_up) {
             g_dropped += g_marked.size();
             g_marked.clear();
             g_marked_set.clear();
+            if (g_was_up && (!g_sent.empty() || !g_out.rows.empty()))   // P7: an area move; the old area's cells are in its STGDAT now
+                NXLOG_I(kTag, "dirty: the stage went down: the replay of %zu cells and %zu unsent rows of the old area dropped", g_sent.size(),
+                        g_out.rows.size());
+            g_sent.clear();
+            g_out.rows.clear();
             g_was_up = false;
             return;
         }
