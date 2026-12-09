@@ -341,6 +341,7 @@ void Server::frame(double now_s, uint64_t ticks) {
             if (i == b.from_slot || slots_[i].state != Slot::Connected || slots_[i].awaiting) continue;
             link_->send(slots_[i].conn, wl::Channel::Reliable, msg);
         }
+    }
     for (const moments::Outgoing& o : moments::take_out()) {   // H16: send server-queued moments to the acting client
         if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || slots_[o.slot].awaiting) continue;
         const std::vector<uint8_t> body = proto::encode(o.moment);

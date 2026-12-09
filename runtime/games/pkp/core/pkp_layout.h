@@ -1467,10 +1467,8 @@ constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, ima
 //   kHabitatScene(slot, habitat, placed, flag).
 // Client challenge-history writer (o.client-challenge-history-writer): kChallengeTick(CM) steps 15 challenges/frame
 // and calls 0x637040 to reset R+0x6fb0ae+id*0xd8 to 0x01; skipped on a logic-off client.
-constexpr uint64_t kDexScene = 0x3b9060;
-constexpr uint64_t kRecipeLearn = 0x2e7240;
+// kDexScene, kRecipeLearn and kHabitatScene are declared with the P7w writers above (same addresses).
 constexpr uint64_t kRecipeNotice = 0x2f5480;
-constexpr uint64_t kHabitatScene = 0x45f2a0;
 constexpr uint64_t kChallengeTick = 0x631220;
 
 }  // namespace nxrt::games::pkp::layout
