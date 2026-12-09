@@ -2,7 +2,21 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher, then **Set up again** once. Saves and shaders are kept; no shader is rebuilt.
+
 ### Fixed
+- Mouse: hovering over mapped menu entries now selects and highlights them immediately, including distant inventory slots and move/emote wheel slots; clicking activates entries and on-screen prompts, confirms wheel slots, and selects mapped menu tabs without hiding the cursor
+
+## 0.24.1 (build B: Basilisk Hotfix a1)
+
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt). Co-op: every player of a session needs this version.
+
+### Fixed
+- Launcher: Zonith and Crest can show another SteamGridDB background, picked from previews in Settings > Background; your own free SteamGridDB API key adds more
+- Launcher: Zonith's and Crest's backgrounds come from SteamGridDB, downloaded once and kept, credited by artist in Settings > About. Crest is now Graywolf The 45th's banner, and its buttons take their colour from it instead of Recompia's
+- Mouse mode: the Mouse mode key no longer switches to Rock Smash before you have learned it; until then the key does nothing, as on the Switch 2
+- Launcher: Crest's Home shows Crest's full wordmark as its logo; the square winged C stays its icon
+- Audio (Linux and Steam Deck): no more steady warble in the sound on PipeWire, which played the game's audio in 21 ms bursts
 - Co-op: in Bleak Beach, Trubbish and Meowth no longer stay stuck in front of the creature center after a visitor played Tangrowth's story step there. A save already stuck gets Tangrowth's talk back the next time its host opens it in Bleak Beach; talk to Tangrowth to go on
 - Co-op: the "You cannot use moves or items right now because this area is in Spectator Mode" message no longer shows on every area change in a session.
 - Co-op: the tutorials "Playing on a Cloud Island", "Ask Again If You're Stuck" and "Making Walkable Roads" show again in a session.
