@@ -8,6 +8,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_talks.h"
 
 namespace nxrt::games::pkp::world::server::own_scenes {
@@ -51,8 +52,9 @@ void game_frame(uint64_t base) {
         g_s.scene = scene;
         g_s.since = t;
         guest::wr<uint16_t>(r + L::kRunnerSkip, static_cast<uint16_t>(guest::rd<uint16_t>(r + L::kRunnerSkip) | 1));
-        NXLOG_I(kTag, "own scenes: event %u plays scene %u on the server's lane 0 (runner state %u): nobody watches the server, so the skip "
-                "bit is set and its commands finish at once; it must end within %.0f s", ev, scene, state, kStopSeconds);
+        NXLOG_I(kTag, "own scenes: event %u plays scene %u on the server's lane 0 (runner state %u; slot 0 %s): nobody watches the server, so the skip "
+                "bit is set and its commands finish at once; it must end within %.0f s", ev, scene, state,
+                bodies::slot0_seated() ? "SEATED by 4th player" : "idle", kStopSeconds);
         return;
     }
     if (!g_s.stopped && t - g_s.since > kStopSeconds) {

@@ -34,7 +34,9 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
     }
     if (slot != into) {
         guest::wr<uint64_t>(slot_ptr(pm, into), s->body);
-        guest::wr<uint64_t>(slot_ptr(pm, slot), s->own_body);
+        // H12: when the 4th player (slot 0) acts in another lane's PM slot (e.g. talk lane 1), keep pm[0] pointing to
+        // slot 0's body instead of writing s->own_body (which is null when slot 1 is empty, or another player's body).
+        if (slot != 0) guest::wr<uint64_t>(slot_ptr(pm, slot), s->own_body);
         s->swapped = true;
     }
     friends::swap_in(base, slot, &s->friends);

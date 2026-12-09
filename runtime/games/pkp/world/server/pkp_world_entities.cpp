@@ -15,6 +15,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/server/pkp_world_bodies.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 
@@ -29,6 +30,7 @@ struct Seen {
     float pos[3] = {};
     uint16_t actor_id = 0;
     bool walking = false;
+    std::vector<uint8_t> look;   // H12: detect look changes on reused slot 0
 };
 
 uint64_t g_base = 0;
@@ -88,8 +90,23 @@ void row(std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now, proto::E
         Seen n;
         std::memcpy(n.pos, e.pos, 12);
         n.actor_id = s.actor_id;
+        if (kind == proto::EntityKind::Player) n.look = s.look;
         it = g_seen.emplace(k, n).first;
     } else {
+        if (kind == proto::EntityKind::Player) {
+            const std::vector<uint8_t> cur_look = players::look(g_base, actor);
+            if (cur_look.size() == L::kLookBytes && cur_look != it->second.look) {
+                proto::EntitySpawn s;
+                s.kind = kind;
+                s.key = key;
+                s.actor_id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
+                s.look = cur_look;
+                it->second.look = cur_look;
+                it->second.actor_id = s.actor_id;
+                spawns->push_back(s);
+                NXLOG_I(kTag, "entities: re-spawn player %u (actor id 0x%04x) after look change: %s", key, s.actor_id, hex(s.look).c_str());
+            }
+        }
         const float dx = e.pos[0] - it->second.pos[0], dz = e.pos[2] - it->second.pos[2];
         const bool walking = dt > 0 && std::sqrt(dx * dx + dz * dz) / dt > kWalkUnitsPerS;
         if (walking != it->second.walking) ++g_walk_changes;
@@ -121,7 +138,7 @@ void sample(double t) {
         row(&rows, &now, proto::EntityKind::Resident, static_cast<uint16_t>(chara), a, dt, &spawns);
     }
     for (unsigned s = 0; s < players::kSlots; ++s) {
-        if (!g_seated[s].load(std::memory_order_acquire)) continue;
+        if (!g_seated[s].load(std::memory_order_acquire) || !bodies::ready(s)) continue;
         const uint64_t ch = players::in_slot(g_base, s);
         if (ch) row(&rows, &now, proto::EntityKind::Player, static_cast<uint16_t>(s), ch, dt, &spawns);
     }
