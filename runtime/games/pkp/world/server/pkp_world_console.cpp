@@ -158,6 +158,12 @@ bool Console::frame(Server& s) {
                 if (n < 1 || seed == 0) {
                     say("dream: give '<seed> [theme] [themed 0|1]' or 'leave'");
                 } else {
+                    // kDreamIslandEnter (0x9a50ac) takes theme 0 down 0x99d1a0, which does not enter (island phase stays 0; rig3 run 1):
+                    // the generator's themes are 1..0x11f6 (DREAM-ISLAND-WS-RE.md), so no theme means theme 1.
+                    if (theme == 0) {
+                        theme = 1;
+                        say("dream: no theme given: theme 1");
+                    }
                     say(s.dream_enter(seed, static_cast<uint16_t>(theme), static_cast<uint8_t>(themed ? 1 : 0)));
                 }
             }

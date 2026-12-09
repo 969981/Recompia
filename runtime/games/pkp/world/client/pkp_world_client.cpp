@@ -18,6 +18,7 @@
 #include "world/client/pkp_world_craft.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_menu_cuts.h"
+#include "world/client/pkp_world_digest.h"
 #include "world/client/pkp_world_moments.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
@@ -204,6 +205,19 @@ void Client::on_message(const wl::Event& e) {
             proto::Travel t;
             if (!proto::decode(body, n, &t, &why)) break;
             travel::on_message(t);
+            digest::on_travel();   // H13: an area move restarts the digest run (a new world image is coming)
+            return;
+        }
+        case proto::Kind::DigestCheck: {   // H13
+            proto::DigestCheck d;
+            if (!proto::decode(body, n, &d, &why)) break;
+            digest::on_check(std::move(d));
+            return;
+        }
+        case proto::Kind::DigestResync: {   // H13: the server's domain snapshot for a mismatch this client reported
+            proto::DigestResync r;
+            if (!proto::decode(body, n, &r, &why)) break;
+            digest::on_resync(std::move(r));
             return;
         }
         case proto::Kind::Photo: {    // H15
@@ -378,6 +392,14 @@ void Client::send_intents() {
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Photo, body.data(), body.size()));
         NXLOG_I(kTag, "client: Photo %s seq %u (arg %u, %zu B) %s", proto::photo_type_name(p.type), p.seq,
                 static_cast<unsigned>(p.subject_or_slot), p.image.size(), ok ? "sent" : "COULD NOT be queued");
+    }
+    std::vector<proto::DigestResync> resyncs;   // H13: this client's mismatch reports, each asking for one domain's snapshot
+    if (digest::take_out(&resyncs)) {
+        for (const proto::DigestResync& r : resyncs) {
+            const std::vector<uint8_t> body = proto::encode(r);
+            const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::DigestResync, body.data(), body.size()));
+            NXLOG_I(kTag, "client: DigestResync request (%zu bytes) %s", body.size(), ok ? "sent" : "COULD NOT be queued");
+        }
     }
 }
 

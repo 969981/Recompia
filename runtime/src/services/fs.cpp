@@ -324,6 +324,18 @@ std::shared_ptr<Service> make_filesystem(std::shared_ptr<Volume> v, std::string 
                 ov->drop("CreateFile", p, (" size " + std::to_string(size)).c_str());
                 return 0;
             }
+            // A kept file can sit in a folder only the snapshot's image has (the game sees the image's folders and never creates
+            // them): make its parent folders on disk first, or the create fails and the game's next open of the file comes back empty.
+            if (ov && ov->snapshot()) {
+                for (size_t at = p.find('/', 1); at != std::string::npos; at = p.find('/', at + 1)) {
+                    const std::string dir = p.substr(0, at);
+                    uint32_t type = 0;
+                    if (v->entry_type(dir, &type) == 0) continue;
+                    const uint32_t rd = v->create_dir(dir);
+                    NXLOG_I("fs.snap", "CreateFile %s (kept): its folder %s was only in the image: made on disk -> 0x%x", p.c_str(),
+                            dir.c_str(), rd);
+                }
+            }
             const uint32_t r = v->create_file(p, size);
             trace(ov, label, "CreateFile", p, r, " size " + std::to_string(size));
             return r;
