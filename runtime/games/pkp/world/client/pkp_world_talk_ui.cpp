@@ -41,9 +41,20 @@ struct Run {
     uint8_t busy = 0, lock = 0;   // the own player's busy byte and first lock byte before
 };
 
+// What a replayed command leaves on this screen that only the talk's end takes away (the game's talk end runs on the server only;
+// census modding-docs world-server/re/TALK-REPLAY-CENSUS.md). The closer runs when the server's talk ends here.
+struct Leaves {
+    uint32_t command;
+    uint64_t close;   // main + close(), no arguments
+    const char* what;
+};
+constexpr Leaves kLeaves[] = {{0x3a, L::kStatusPanelClose, "the creature status panel"}};
+
 uint64_t g_base = 0;
 std::optional<Run> g_run;
 uint64_t g_cues = 0, g_cues_skipped = 0;
+std::vector<const Leaves*> g_left;   // what this talk's replayed commands left open (closed at its end)
+uint32_t g_left_talk = 0;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -185,6 +196,20 @@ bool load(uint32_t talk, const proto::Present& p, bool cue) {
     const uint8_t server_slot = p.ui_image[L::kRunnerSlot];
     std::memcpy(reinterpret_cast<void*>(r + kImageFrom), p.ui_image.data() + kImageFrom, L::kRunnerSlot - kImageFrom);
     guest::wr<uint64_t>(r + p.ui_track + L::kTrackRunner, r);
+    // The image's script object and index are the server's (#1266): nothing reads them before frame() puts this PC's in.
+    const uint64_t server_script = guest::rd<uint64_t>(r + p.ui_track + L::kTrackScript);
+    const uint32_t server_index = guest::rd<uint32_t>(r + p.ui_track + L::kTrackCommandIndex);
+    guest::wr<uint64_t>(r + p.ui_track + L::kTrackScript, 0);
+    guest::wr<uint32_t>(r + p.ui_track + L::kTrackCommandIndex, 0);
+    for (const Leaves& l : kLeaves)
+        if (l.command == p.value) {
+            if (g_left_talk != talk) {
+                g_left.clear();
+                g_left_talk = talk;
+            }
+            if (std::find(g_left.begin(), g_left.end(), &l) == g_left.end()) g_left.push_back(&l);
+            NXLOG_I(kTag, "talk ui: talk %u command 0x%x may leave %s on this screen: closed when the talk ends here", talk, p.value, l.what);
+        }
     // The patch base is runner 0 as set up here (its own state words, slot byte and the track's runner pointer are this PC's).
     run.image.assign(reinterpret_cast<const uint8_t*>(r), reinterpret_cast<const uint8_t*>(r) + L::kRunnerSize);
     g_run = std::move(run);
@@ -194,6 +219,9 @@ bool load(uint32_t talk, const proto::Present& p, bool cue) {
                 talk, what, p.seq, p.value, server_slot, p.ui_track, guest::rd<uint32_t>(r + p.ui_track + L::kTrackHandlerStep), p.ui_argc,
                 cue ? "" : "; bag ", cue ? "" : (g_run->bag_ok ? "read" : "NOT read (no bag change will be reported)"),
                 guest::rd<uint16_t>(r + L::kRunnerSubject));
+    if (!cue || g_cues <= 20 || g_cues % 100 == 0)
+        NXLOG_I(kTag, "talk ui: talk %u command 0x%x: the server's track script 0x%llx index %u replaced by this PC's one-command script", talk,
+                p.value, static_cast<unsigned long long>(server_script), server_index);
     return true;
 }
 
@@ -258,12 +286,18 @@ std::optional<proto::Answer> frame(::Ctx* c) {
     // a screen of the command waits for (P5b runs 1-4: B reached the bag picker, A never did). The own player is held while it runs.
     if (g_run->player && players::in_slot(g_base, 0) == g_run->player) hold_field(*g_run);
     const uint64_t sp = guest::scratch(c, 0x600);
-    const uint64_t cmd = sp + 0x10, args = sp + 0x40;
-    std::memset(reinterpret_cast<void*>(cmd), 0, 0x30);
+    const uint64_t cmd = sp + 0x10, script = sp + 0x30, args = sp + 0x60;
+    static_assert(L::kScriptCommandSize <= 0x20 && L::kScriptCommandCount + 4 <= 0x30, "the record and the script fit their scratch");
+    std::memset(reinterpret_cast<void*>(cmd), 0, 0x50);
     guest::wr<uint32_t>(cmd, g_run->command);
     if (!g_run->args.empty()) std::memcpy(reinterpret_cast<void*>(args), g_run->args.data(), g_run->args.size());
     guest::wr<uint64_t>(cmd + kCmdArgs, g_run->args.empty() ? 0 : args);
     guest::wr<uint32_t>(cmd + kCmdCount, g_run->argc);
+    // This PC's one-command script for the track (#1266): what the handlers' skip / timeout test 0x4520c4 reads (the command id it times).
+    guest::wr<uint64_t>(script + L::kScriptCommandArray, cmd);
+    guest::wr<uint32_t>(script + L::kScriptCommandCount, 1);
+    guest::wr<uint64_t>(track + L::kTrackScript, script);
+    guest::wr<uint32_t>(track + L::kTrackCommandIndex, 0);
     const uint64_t res = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd}, sp) & 0xff;
     ++g_run->frames;
     const uint32_t answer = guest::rd<uint32_t>(r + L::kRunnerAnswer);
@@ -290,6 +324,23 @@ std::optional<proto::Answer> frame(::Ctx* c) {
 void abandon(const char* why) {
     if (!g_run) return;
     restore(why);
+}
+
+void talk_ended(::Ctx* c, uint32_t talk, const char* why) {
+    const bool open = g_run.has_value();
+    const uint32_t command = open ? g_run->command : 0;
+    abandon(why);
+    if (open) NXLOG_I(kTag, "talk ui: talk %u ended with command 0x%x still running here (%s)", talk, command, why);
+    if (g_left_talk != talk || g_left.empty()) {
+        g_left.clear();
+        return;
+    }
+    for (const Leaves* l : g_left) {
+        guest::call(c, g_base + l->close, 0, 0, 0, 0, 0, guest::scratch(c));
+        NXLOG_I(kTag, "talk ui: talk %u ended (%s): %s closed here (main+0x%llx, left by command 0x%x)", talk, why, l->what,
+                static_cast<unsigned long long>(l->close), l->command);
+    }
+    g_left.clear();
 }
 
 }  // namespace nxrt::games::pkp::world::client::talk_ui

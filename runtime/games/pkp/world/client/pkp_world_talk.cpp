@@ -233,7 +233,7 @@ void close_window(::Ctx* c, uint8_t mode, const char* why) {
 }
 
 void end_talk(::Ctx* c, const proto::Present& p) {
-    talk_ui::abandon("the talk ended");
+    talk_ui::talk_ended(c, p.talk, "the talk ended");
     close_window(c, 0, "the talk ended");
     talk_text::clear("the talk ended");
     NXLOG_I(kTag, "talk: talk %u with resident %u over: %s (%llu cues)", p.talk, p.chara ? p.chara : g_chara, p.why.c_str(),

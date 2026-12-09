@@ -38,7 +38,10 @@ void cue(::Ctx* c, uint32_t talk, const proto::Present& p);
 bool active();
 // The command or cue run for this frame; a Ui command's UiDone once it ended (or was given up).
 std::optional<proto::Answer> frame(::Ctx* c);
-// The open command or cue ended at once (the talk ended): runner 0 restored, nothing sent.
+// The open command or cue ended at once: runner 0 restored, nothing sent.
 void abandon(const char* why);
+// The server's talk `talk` ended (#1265): the open command or cue is abandoned, and what this talk's replayed commands left on this
+// screen (the game closes it in its own talk end, which runs on the server only) is closed with the game's own close. Logged.
+void talk_ended(::Ctx* c, uint32_t talk, const char* why);
 
 }  // namespace nxrt::games::pkp::world::client::talk_ui
