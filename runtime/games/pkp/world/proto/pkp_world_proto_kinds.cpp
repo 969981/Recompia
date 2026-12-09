@@ -28,21 +28,23 @@ constexpr KindInfo kKinds[] = {
     {Kind::Refusal, "Refusal", Channel::Reliable, 1, true},
     {Kind::PlayerData, "PlayerData", Channel::Reliable, 1, true},
     {Kind::Travel, "Travel", Channel::Reliable, 2, true},
+    {Kind::DigestCheck, "DigestCheck", Channel::Reliable, 1, true},
+    {Kind::DigestResync, "DigestResync", Channel::Reliable, 1, true},
 };
-static_assert(std::size(kKinds) == kKindLast - kKindFirst + 1, "one row per kind id");
 
-constexpr bool in_id_order() {
-    for (size_t i = 0; i < std::size(kKinds); ++i)
-        if (static_cast<size_t>(kKinds[i].kind) != kKindFirst + i) return false;
+constexpr bool strictly_increasing() {
+    for (size_t i = 1; i < std::size(kKinds); ++i)
+        if (static_cast<uint8_t>(kKinds[i].kind) <= static_cast<uint8_t>(kKinds[i - 1].kind)) return false;
     return true;
 }
-static_assert(in_id_order(), "kKinds in id order");
+static_assert(strictly_increasing(), "kKinds in strictly increasing id order");
 
 }  // namespace
 
 const KindInfo* kind_info(uint8_t id) {
-    if (id < kKindFirst || id > kKindLast) return nullptr;
-    return &kKinds[id - kKindFirst];
+    for (const KindInfo& k : kKinds)
+        if (static_cast<uint8_t>(k.kind) == id) return &k;
+    return nullptr;
 }
 
 std::vector<uint8_t> frame(Kind k, const uint8_t* body, size_t n) {

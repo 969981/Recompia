@@ -25,6 +25,7 @@ proto::PlayerData g_data_in;
 // game thread
 std::set<uint16_t> g_claimed;
 bool g_have_data = false;
+uint32_t g_last_field_seq = 0;
 uint64_t g_deltas = 0, g_runs = 0, g_bytes = 0, g_refused = 0, g_waits = 0;
 
 bool in_shared(uint32_t at, size_t n) {
@@ -85,6 +86,7 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
         bytes += r.bytes.size();
     }
     ++g_deltas;
+    g_last_field_seq = d.seq;
     g_runs += d.runs.size();
     g_bytes += bytes;
     const int ov = overlay(root);
@@ -170,6 +172,24 @@ void game_frame(bool stage_up) {
     }
     for (const proto::FieldDelta& d : fields) apply_fields(root, d);
     if (have_data) apply_data(root, data);
+}
+
+uint32_t last_field_seq() { return g_last_field_seq; }
+
+void reapply_claims_overlay() {
+    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
+    if (root) overlay(root);
+}
+
+bool current_claims(std::vector<uint16_t>* out) {
+    if (!g_have_data) return false;
+    out->assign(g_claimed.begin(), g_claimed.end());
+    return true;
+}
+
+void replace_player_data(const proto::PlayerData& p) {
+    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
+    if (root) apply_data(root, p);
 }
 
 }  // namespace nxrt::games::pkp::world::client::shared

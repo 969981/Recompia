@@ -233,4 +233,30 @@ std::vector<Out> take() {
     return v;
 }
 
+bool shadow_digest(uint64_t* hash, std::vector<uint8_t>* hot_mask, uint32_t* seq) {
+    if (!g_ready || g_shadow.size() != g_flat) return false;
+    hot_mask->assign((g_blocks.size() + 7) / 8, 0);
+    uint64_t h = proto::kFnvOffset;
+    for (size_t b = 0; b < g_blocks.size(); ++b) {
+        if (g_off[b]) {
+            (*hot_mask)[b >> 3] |= static_cast<uint8_t>(1u << (b & 7));
+            continue;
+        }
+        const Block& k = g_blocks[b];
+        h = proto::fnv1a_step(h, g_shadow.data() + k.flat, k.size);
+    }
+    *hash = h;
+    *seq = g_seq;
+    return true;
+}
+
+bool shadow_snapshot(std::vector<uint8_t>* flat, std::vector<uint8_t>* hot_mask) {
+    if (!g_ready || g_shadow.size() != g_flat) return false;
+    *flat = g_shadow;
+    hot_mask->assign((g_blocks.size() + 7) / 8, 0);
+    for (size_t b = 0; b < g_blocks.size(); ++b)
+        if (g_off[b]) (*hot_mask)[b >> 3] |= static_cast<uint8_t>(1u << (b & 7));
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::server::regions

@@ -37,5 +37,13 @@ void on_travel(bool held);
 void game_frame(::Ctx* c, bool stage_up, bool logic_off, int member);
 // Main thread: the own player's newest position and whether it is in the air (false before the stage is up).
 bool own_position(float pos[3], float* heading, bool* airborne);
+// H13: sorted alive (kind, key, actor_id) snapshot and wholesale replace for EntityState digest/resync.
+struct EntitySummary {
+    proto::EntityKind kind = proto::EntityKind::Resident;
+    uint16_t key = 0;
+    uint16_t actor_id = 0;
+};
+void alive_summary(std::vector<EntitySummary>* out);
+void replace_entities(const std::vector<proto::EntitySpawn>& spawns);
 
 }  // namespace nxrt::games::pkp::world::client::replica

@@ -6,6 +6,7 @@
 
 #include "nxrt/log.h"
 #include "world/server/pkp_world_actions.h"
+#include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
@@ -29,6 +30,7 @@ void Server::world_deltas() {
         for (Slot& s : slots_) {
             if (s.state != Slot::Connected || !s.streaming) continue;
             send_cells(s, cells);
+            digest::record_flight(static_cast<unsigned>(&s - slots_.data()), "cell", std::to_string(cells.rows.size()) + " cells");
             NXLOG_I(kTag, "server: cell delta of %zu cells to %s", cells.rows.size(), s.name.c_str());
         }
     }
@@ -63,7 +65,10 @@ void Server::game_deltas() {
         for (Slot& s : slots_) {
             const int slot = static_cast<int>(&s - slots_.data());
             if (s.state != Slot::Connected || !s.streaming || (o.slot >= 0 && o.slot != slot)) continue;
-            if (send_reliable(s, proto::Kind::FieldDelta, body)) ++sent;
+            if (send_reliable(s, proto::Kind::FieldDelta, body)) {
+                ++sent;
+                digest::record_flight(static_cast<unsigned>(slot), "field", "seq=" + std::to_string(o.delta.seq) + " bytes=" + std::to_string(bytes));
+            }
             if (o.slot >= 0)
                 NXLOG_I(kTag, "server: field catch-up %u (%zu runs, %zu bytes) to %s", o.delta.seq, o.delta.runs.size(), bytes, s.name.c_str());
         }
@@ -82,8 +87,29 @@ void Server::game_deltas() {
             continue;
         }
         send_reliable(s, proto::Kind::PlayerData, proto::encode(p.data));
+        digest::record_flight(p.slot, "pdata", "claims=" + std::to_string(p.data.claimed.size()) + " friends=" + std::to_string(p.data.friends.size()));
         NXLOG_I(kTag, "server: player data to %s: %zu claimed challenges, %zu friendship rows", s.name.c_str(), p.data.claimed.size(),
                 p.data.friends.size());
+    }
+    // H13: outgoing drift-detection digests and single-domain resync snapshots.
+    std::vector<digest::OutCheck> checks;
+    std::vector<digest::OutResync> resyncs;
+    if (digest::take(&checks, &resyncs)) {
+        for (const digest::OutCheck& oc : checks) {
+            if (oc.slot >= slots_.size() || slots_[oc.slot].state != Slot::Connected || !slots_[oc.slot].streaming) continue;
+            const std::vector<uint8_t> body = proto::encode(oc.check);
+            if (send_reliable(slots_[oc.slot], proto::Kind::DigestCheck, body))
+                digest::note_sent_bytes(body.size() + proto::kFrameHead);
+        }
+        for (const digest::OutResync& or_ : resyncs) {
+            if (or_.slot >= slots_.size() || slots_[or_.slot].state != Slot::Connected || !slots_[or_.slot].streaming) continue;
+            const std::vector<uint8_t> body = proto::encode(or_.resync);
+            if (send_reliable(slots_[or_.slot], proto::Kind::DigestResync, body)) {
+                digest::note_sent_bytes(body.size() + proto::kFrameHead);
+                NXLOG_I(kTag, "server: sent %s resync snapshot (%zu bytes) to %s", proto::domain_name(or_.resync.domain),
+                        body.size(), slots_[or_.slot].name.c_str());
+            }
+        }
     }
 }
 

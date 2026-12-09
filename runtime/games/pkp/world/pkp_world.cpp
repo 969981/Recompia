@@ -16,6 +16,7 @@
 #include "world/client/pkp_world_client.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_drift.h"
+#include "world/client/pkp_world_digest.h"
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_menu_cuts.h"
@@ -38,6 +39,7 @@
 #include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_mode_stack.h"
 #include "world/server/pkp_world_own_scenes.h"
+#include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_domain_writers.h"
 #include "world/server/pkp_world_entities.h"
@@ -124,6 +126,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();
+        world::client::digest::stop();
         world::client::travel::remove();
         world::title::hold();
         fsapi::set_save_image_provider(nullptr, {});
@@ -181,6 +184,7 @@ void install_server(const FeatureInstall& in) {
     world::server::followers::install(in.hooks, in.base);   // P7 people: who follows whom, restored after moves and rejoins
     world::server::passcode::install(in.hooks, in.base);    // P7 people: a passcode box is its placer's
     world::server::event_watch::start(in.base);             // P7 people: held events logged per lane
+    world::server::digest::start(in.base);                // H13: drift detection & resync
     world::server::travel::install(in.hooks, in.base);   // P7: the filers' funnel and the move's progress lines
     world::server::domain_writers::install(in.hooks, in.base);   // P7w: the world-state domains' writers and digests, logged
     world::server::weather::start(in.base);                      // P7w: the console's weather
@@ -213,6 +217,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::outcomes::install(in.hooks, in.base);
     world::client::shared::start(in.base);
     world::client::drift::start(in.base);   // P7w: this client's own writes into the shared state, put back
+    world::client::digest::start(in.base);                // H13: drift detection & resync
     world::client::travel::install(in.hooks, in.base);   // P7
 }
 
@@ -270,6 +275,7 @@ void game_frame(::Ctx* c) {
         world::server::weather::game_frame(c, up);              // P7w: a console weather, before the next scan carries it
         world::server::domain_writers::game_frame(up, now_s());   // P7w: the world domains' digests
         world::server::player_data::game_frame(now_s());
+        world::server::digest::game_frame(up);             // H13: tick-boundary digests after regions/dirty/entities/player_data
         world::server::world_import::game_frame(up, now_s());
         world::server::travel::game_frame(c, up);   // P7: files an agreed move once the frame's other work is done
         world::server::mode_stack::game_frame(s.base);   // P7: before the snapshot, whose saves pass the gate only with a mode set
@@ -287,6 +293,7 @@ void game_frame(::Ctx* c) {
         world::client::talk::game_frame(c, up);
         world::client::shared::game_frame(up);
         world::client::drift::game_frame(up, now_s());   // P7w: after the shared layer's writes of this frame
+        world::client::digest::game_frame(c, up, world::client::logic_off::on());   // H13
         world::client::building_cuts::game_frame(c, up, world::client::logic_off::on());
         world::client::travel::game_frame(c, up);
     }
@@ -310,6 +317,7 @@ void remove() {
         world::server::event_watch::stop();
         world::server::dirty::stop();
         world::server::regions::stop();
+        world::server::digest::stop();
         world::server::requests::stop();
         world::server::travel::stop();
         world::server::domain_writers::stop();
@@ -332,6 +340,7 @@ void remove() {
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();
+        world::client::digest::stop();
         world::client::travel::remove();
     }
     if (s.server || s.client) world::title::reset();

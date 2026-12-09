@@ -39,4 +39,8 @@ struct Out {
 };
 std::vector<Out> take();
 
+// H13: game-thread shadow copy digest and full snapshot (excluding hot blocks) for drift detection.
+bool shadow_digest(uint64_t* hash, std::vector<uint8_t>* hot_mask, uint32_t* seq);
+bool shadow_snapshot(std::vector<uint8_t>* flat, std::vector<uint8_t>* hot_mask);
+
 }  // namespace nxrt::games::pkp::world::server::regions
