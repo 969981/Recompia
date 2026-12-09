@@ -290,7 +290,7 @@ struct Intent {
     uint8_t desc[0x18] = {};    // Place: the 0x16-byte record x6 points at (+0xc the player's actor id, +0x10 rotation)
     uint32_t item = 0;          // Place / Pickup / Drop: item word
     uint16_t net = 0;           // Pickup: net slot
-    uint8_t bar = 0, count = 0; // Drop: selected bar slot (player + 0x5a39), count
+    uint8_t bar = 0, count = 0; // Drop: the bag slot under the client's cursor (save root + kSelectedSlot), count
     std::vector<BagSlot> bag;   // BagOrder: kBagSlots slots
     uint8_t part_rec[kPartRec] = {};     // AddPart: the record (+0 u16 part id, +2/+4/+6 x, y, z, +0xa direction, +0xe..+0x10 variant)
     bool has_desc = false;               // AddPart: false: the game's default descriptor

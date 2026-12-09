@@ -493,13 +493,21 @@ void run(::Ctx* c, const Queued& q) {
         case proto::IntentType::Drop: {
             float at_pos[4] = {};
             players::position(s.body, at_pos);
-            const uint8_t sel = guest::rd<uint8_t>(s.body + L::kBarSelected);
-            guest::wr<uint8_t>(s.body + L::kBarSelected, in.bar);
-            const uint64_t r = guest::call(c, g_base + L::kBagDrop, s.body, in.count, 0, 0, 0, sp);
-            guest::wr<uint8_t>(s.body + L::kBarSelected, sel);
-            std::snprintf(t, sizeof t, "bag drop of bar slot %u x%u (client item 0x%x) by the body 0x%llx at %.0f %.0f %.0f: the game says %s", in.bar,
-                          in.count, in.item, static_cast<unsigned long long>(s.body), at_pos[0], at_pos[1], at_pos[2],
-                          (r & 1) ? "dropped" : "not dropped");
+            // The drop takes the slot under the pad-0 cursor (save root + kSelectedSlot; the body's pad byte is 0): the client's
+            // cursor goes there for the call and the server's comes back.
+            const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+            const bool cur_ok = root && guest::ok(root + L::kSelectedSlot, 2) && in.bar < proto::kBagSlots;
+            const uint16_t own_cursor = cur_ok ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0;
+            if (cur_ok) guest::wr<uint16_t>(root + L::kSelectedSlot, in.bar);
+            const uint64_t slot_at = root ? guest::call(c, g_base + L::kBarSlotOf, root + L::kSaveCommon,
+                                                        guest::rd<uint8_t>(s.body + L::kPlayerModeByte), 0, 0, 0, sp) : 0;
+            const uint32_t item_at = guest::ok(slot_at, 0x10) ? guest::rd<uint32_t>(slot_at + 8) & 0x7fffffff : 0;
+            const uint64_t r = cur_ok ? guest::call(c, g_base + L::kBagDrop, s.body, in.count, 0, 0, 0, sp) : 0;
+            if (cur_ok) guest::wr<uint16_t>(root + L::kSelectedSlot, own_cursor);
+            std::snprintf(t, sizeof t, "bag drop of bag slot %u x%u (client item 0x%x, the record's slot holds 0x%x%s) by the body 0x%llx at %.0f %.0f "
+                          "%.0f: the game says %s", in.bar, in.count, in.item, item_at, item_at == in.item ? "" : " MISMATCH",
+                          static_cast<unsigned long long>(s.body), at_pos[0], at_pos[1], at_pos[2],
+                          !cur_ok ? "not run (no cursor or slot out of range)" : (r & 1) ? "dropped" : "not dropped");
             what = t;
             break;
         }

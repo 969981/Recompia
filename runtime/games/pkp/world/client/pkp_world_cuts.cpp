@@ -228,14 +228,18 @@ int on_bag_drop(::Ctx* c, uint64_t, void*) {
     const uint64_t player = c->x[0];
     proto::Intent in;
     in.type = proto::IntentType::Drop;
-    in.bar = guest::ok(player + L::kBarSelected, 1) ? guest::rd<uint8_t>(player + L::kBarSelected) : 0;
+    // The drop takes the bag slot under the pad's cursor (0x2ec2ec(holder, pad): u16 holder + 0xc070 = save root + kSelectedSlot for
+    // pad 0); the player's +kPlayerModeByte is that pad index, not a bar slot. The cursor's slot index (< kBagSlots) is what is sent.
+    const uint8_t pad = guest::ok(player + L::kPlayerModeByte, 1) ? guest::rd<uint8_t>(player + L::kPlayerModeByte) : 0;
     in.count = static_cast<uint8_t>(c->x[1]);
     const uint64_t r = guest::deref(g_base + L::kSaveRoot);
-    const uint64_t slot = r ? guest::call(c, g_base + L::kBarSlotOf, r + L::kSaveCommon, in.bar, 0, 0, 0, guest::scratch(c)) : 0;
+    const uint16_t cursor = r && guest::ok(r + L::kSelectedSlot, 2) ? guest::rd<uint16_t>(r + L::kSelectedSlot) : 0;
+    in.bar = static_cast<uint8_t>(cursor);
+    const uint64_t slot = r ? guest::call(c, g_base + L::kBarSlotOf, r + L::kSaveCommon, pad, 0, 0, 0, guest::scratch(c)) : 0;
     in.item = guest::ok(slot, 0x10) ? guest::rd<uint32_t>(slot + 8) & 0x7fffffff : 0;
     ++g_cut_drop;
-    NXLOG_I(kTag, "cuts: bag drop of bar slot %u (item 0x%x) x%u: sent as an intent, not dropped here (%llu)", in.bar, in.item, in.count,
-            static_cast<unsigned long long>(g_cut_drop));
+    NXLOG_I(kTag, "cuts: bag drop of bag slot %u (cursor %u, pad %u, item 0x%x) x%u: sent as an intent, not dropped here (%llu)", in.bar, cursor,
+            pad, in.item, in.count, static_cast<unsigned long long>(g_cut_drop));
     queue(std::move(in));
     c->x[0] = 0;   // "not dropped"
     return 1;
