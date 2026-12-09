@@ -133,14 +133,14 @@ bool Console::frame(Server& s) {
                 say("give: item " + std::to_string(item) + " x" + std::to_string(count) + " goes into slot " + std::to_string(slot) +
                     "'s bag on the next game frame (its record; the player gets it as a bag record)");
             }
-        } else if (cmd == "travel") {   // P7: by stage, in the map departure's form (w2 0, w3 1)
+        } else if (cmd == "travel") {   // P7/H11: by stage, area-entrance arrival (w2 0, w3 0)
             unsigned v = 0;
             if (std::sscanf(arg.c_str(), "%u", &v) != 1 || v < 1 || v > trip::kMaxStage) {
                 say("travel: give a stage (1..31)");
             } else {
                 trip::Move m;
                 m.stage = static_cast<uint8_t>(v);
-                m.w[1] = 1;
+                m.w[1] = 0;
                 say(s.travel(m));
             }
         } else if (cmd == "weather") {   // P7w

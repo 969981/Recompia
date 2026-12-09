@@ -21,7 +21,7 @@ proto::Travel Traveller::request(uint8_t stage) const {
     t.reason = proto::TravelReason::Map;
     t.filer = 1;
     t.stage = stage;
-    t.w[1] = 1;
+    t.w[1] = 0;  // H11: area-entrance arrival (w3=0 skips Return Home 0x4e7c40 / event 0xeb2)
     NXLOG_I(kTag, "%s: asks to travel to stage %u", name_.c_str(), stage);
     return t;
 }

@@ -61,6 +61,15 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
     NXLOG_I(kTag, "%s trip: stage loader 0x%llx state %u -> %u (%.2f s in the last; stage %d, load kind %u, visited bits 0x%08x)", g_who,
             static_cast<unsigned long long>(ld), g_loader_state, s, g_loader_since ? t - g_loader_since : 0.0, stage(g_base),
             game_state(g_base) ? guest::rd<uint32_t>(game_state(g_base) + L::kStateLoadKind) : 0, visited_word(g_base));
+    if (s == L::kLoaderSettled) {
+        const uint64_t gm = game_state(g_base);
+        const uint8_t arrive_home = gm && guest::ok(gm + L::kStateArriveHome, 1) ? guest::rd<uint8_t>(gm + L::kStateArriveHome) : 0;
+        const uint64_t r = save_root(g_base);
+        const uint16_t home_room = r && guest::ok(r + L::kHomeRecord, 8) ? guest::rd<uint16_t>(r + L::kHomeRecord) : 0;
+        const uint32_t home_flag = r && guest::ok(r + L::kHomeRecord, 8) ? guest::rd<uint32_t>(r + L::kHomeRecord + 4) : 0;
+        NXLOG_I(kTag, "%s trip: arrival settled (stage %d, arrive_home %u [%s], home_record room=%u flag=%u)", g_who, stage(g_base),
+                arrive_home, arrive_home ? "home-return/0xeb2" : "area-entrance", home_room, home_flag);
+    }
     g_loader_state = s;
     g_loader = ld;
     g_loader_since = t;
@@ -185,15 +194,28 @@ bool file(::Ctx* c, uint64_t base, const Move& m, std::string* why) {
     const uint32_t before = guest::rd<uint32_t>(gm + L::kTripRecord);
     if (!idle(base, why)) return false;
     const uint64_t rec = gm + L::kTripRecord;
+    const uint64_t r = save_root(base);
+    const uint16_t home_room = r && guest::ok(r + L::kHomeRecord, 8) ? guest::rd<uint16_t>(r + L::kHomeRecord) : 0;
+    const uint32_t home_flag = r && guest::ok(r + L::kHomeRecord, 8) ? guest::rd<uint32_t>(r + L::kHomeRecord + 4) : 0;
+    const bool has_home = home_room != 0 || home_flag != 0;
+    // H11: kMoveByStage w3 = 1 sets GM+0x38 = 1 ("Return Home": 0xb3480 -> 0x4e7c40 + loader 0x24316c -> event 0xeb2),
+    // which shows "Your home could not be found" when R+0xa316a0 is empty. Keep w3 = 1 when a home record exists,
+    // and clear w3 -> 0 when there is no home so the player arrives cleanly at the area entrance without event 0xeb2.
+    uint32_t w3 = m.w[1];
+    if (m.filer == Filer::ByStage && w3 != 0 && !has_home) {
+        NXLOG_I(kTag, "%s trip: normalizing w3 %u -> 0 (no home in R+0xa316a0: room=0 flag=0; skipping event 0xeb2)", g_who, w3);
+        w3 = 0;
+    }
     g_replay = true;
     if (m.filer == Filer::ByIndex)
         guest::call(c, base + L::kMoveByIndex, rec, m.index, m.w[0], 0, 0, guest::scratch(c));
     else
-        guest::call_n<6>(c, base + L::kMoveByStage, {rec, m.stage, m.w[0], m.w[1], m.w[2], m.w[3]}, guest::scratch(c));
+        guest::call_n<6>(c, base + L::kMoveByStage, {rec, m.stage, m.w[0], w3, m.w[2], m.w[3]}, guest::scratch(c));
     g_replay = false;
     const uint32_t after = guest::rd<uint32_t>(gm + L::kTripRecord);
-    NXLOG_I(kTag, "%s trip: filed %s from stage %d (visited bit of stage %u: %d): record phase 0x%x -> 0x%x", g_who, describe(m).c_str(),
-            stage(base), m.stage, visited(base, m.stage) ? 1 : 0, before, after);
+    NXLOG_I(kTag, "%s trip: filed %s (w3=%u [%s], home_record room=%u flag=%u) from stage %d (visited bit of stage %u: %d): record phase 0x%x -> 0x%x",
+            g_who, describe(m).c_str(), w3, w3 ? "home-return" : "area-entrance", home_room, home_flag, stage(base), m.stage,
+            visited(base, m.stage) ? 1 : 0, before, after);
     if (after >= L::kTripRecordReady) {
         *why = "the filer refused it (the record stayed idle)";
         return false;
