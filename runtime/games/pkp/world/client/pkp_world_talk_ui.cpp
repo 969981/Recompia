@@ -42,19 +42,53 @@ struct Run {
 };
 
 // What a replayed command leaves on this screen that only the talk's end takes away (the game's talk end runs on the server only;
-// census modding-docs world-server/re/TALK-REPLAY-CENSUS.md). The closer runs when the server's talk ends here.
+// census modding-docs world-server/re/R15-TALK-REPLAY-CENSUS.md). The closer runs when the server's talk ends here.
 struct Leaves {
     uint32_t command;
-    uint64_t close;   // main + close(), no arguments
+    uint64_t close;   // main + close(0, 0), safe with all-zero integer args
     const char* what;
 };
-constexpr Leaves kLeaves[] = {{0x3a, L::kStatusPanelClose, "the creature status panel"}};
+constexpr Leaves kLeaves[] = {
+    {0x3a, L::kStatusPanelClose, "the creature status panel"},
+    {0x8a, L::kMaterialsDropClose, "the materials drop widget"},
+    {0x06, L::kEventCamRestore, "the event camera"},
+    {0x07, L::kEventCamRestore, "the event camera"},
+    {0x08, L::kEventCamRestore, "the event camera"},
+    {0x0a, L::kEventCamRestore, "the event camera"},
+    {0x59, L::kEventCamRestore, "the event camera"},
+    {0x5a, L::kEventCamRestore, "the event camera"},
+    {0x5b, L::kEventCamRestore, "the event camera"},
+    {0x60, L::kEventCamRestore, "the event camera"},
+    {0x61, L::kEventCamRestore, "the event camera"},
+    {0x62, L::kEventCamRestore, "the event camera"},
+    {0x64, L::kEventCamRestore, "the event camera"},
+};
+
+// Mid-wait closers for kRemote UI waits if the talk ends early while the command is still running (R15-TALK-REPLAY-CENSUS.md).
+struct MidWaitCloser {
+    uint32_t command;
+    uint64_t close;   // main + close(0, 0, 0)
+    bool unload_preview;
+    const char* what;
+};
+constexpr MidWaitCloser kMidWaitClosers[] = {
+    {0x05, L::kTipPopupClose, false, "the tutorial popup"},
+    {0x25, L::kInfoCardClose, true, "the model preview info card"},
+    {0x29, L::kBagUiClose, false, "the creature storage UI"},
+    {0x2b, L::kShopUiClose, false, "the shop menu"},
+    {0x39, L::kInfoCardClose, false, "the info card"},
+    {0x42, L::kBagUiClose, false, "the bag picker"},
+    {0x57, L::kMenuLockClear, false, "the PC menu lock"},
+    {0x9b, L::kGateUiClose, false, "the gate destination UI"},
+    {0xca, L::kInfoCardClose, true, "the info card"},
+};
 
 uint64_t g_base = 0;
 std::optional<Run> g_run;
 uint64_t g_cues = 0, g_cues_skipped = 0;
 std::vector<const Leaves*> g_left;   // what this talk's replayed commands left open (closed at its end)
 uint32_t g_left_talk = 0;
+bool g_left_fade = false;   // command 0x1b faded the screen out during g_left_talk
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -196,19 +230,30 @@ bool load(uint32_t talk, const proto::Present& p, bool cue) {
     const uint8_t server_slot = p.ui_image[L::kRunnerSlot];
     std::memcpy(reinterpret_cast<void*>(r + kImageFrom), p.ui_image.data() + kImageFrom, L::kRunnerSlot - kImageFrom);
     guest::wr<uint64_t>(r + p.ui_track + L::kTrackRunner, r);
-    // The image's script object and index are the server's (#1266): nothing reads them before frame() puts this PC's in.
+    // The image's script object, index, runner object, and actor-ID array are the server's (#1266, R15-TALK-REPLAY-CENSUS.md).
     const uint64_t server_script = guest::rd<uint64_t>(r + p.ui_track + L::kTrackScript);
     const uint32_t server_index = guest::rd<uint32_t>(r + p.ui_track + L::kTrackCommandIndex);
     guest::wr<uint64_t>(r + p.ui_track + L::kTrackScript, 0);
     guest::wr<uint32_t>(r + p.ui_track + L::kTrackCommandIndex, 0);
+    guest::wr<uint64_t>(r + L::kRunnerActorArray, 0);
+    guest::wr<uint32_t>(r + L::kRunnerActorCount, 0);
+    guest::wr<uint64_t>(r + L::kRunnerObject, 0);
+    if (g_left_talk != talk) {
+        g_left.clear();
+        g_left_fade = false;
+        g_left_talk = talk;
+    }
+    if (p.value == 0x1b) {
+        g_left_fade = true;
+        NXLOG_I(kTag, "talk ui: talk %u command 0x1b may leave the screen faded out: faded in when the talk ends here", talk);
+    }
     for (const Leaves& l : kLeaves)
         if (l.command == p.value) {
-            if (g_left_talk != talk) {
-                g_left.clear();
-                g_left_talk = talk;
+            const bool already = std::any_of(g_left.begin(), g_left.end(), [&](const Leaves* x) { return x->close == l.close; });
+            if (!already) {
+                g_left.push_back(&l);
+                NXLOG_I(kTag, "talk ui: talk %u command 0x%x may leave %s on this screen: closed when the talk ends here", talk, p.value, l.what);
             }
-            if (std::find(g_left.begin(), g_left.end(), &l) == g_left.end()) g_left.push_back(&l);
-            NXLOG_I(kTag, "talk ui: talk %u command 0x%x may leave %s on this screen: closed when the talk ends here", talk, p.value, l.what);
         }
     // The patch base is runner 0 as set up here (its own state words, slot byte and the track's runner pointer are this PC's).
     run.image.assign(reinterpret_cast<const uint8_t*>(r), reinterpret_cast<const uint8_t*>(r) + L::kRunnerSize);
@@ -298,7 +343,48 @@ std::optional<proto::Answer> frame(::Ctx* c) {
     guest::wr<uint32_t>(script + L::kScriptCommandCount, 1);
     guest::wr<uint64_t>(track + L::kTrackScript, script);
     guest::wr<uint32_t>(track + L::kTrackCommandIndex, 0);
+    // Six camera cues (0x07, 0x08, 0x0a arg5, 0x59, 0x62, 0x64) dereference kActorFind(PM, &id) with no null-check (R15).
+    if (g_run->cue && g_run->frames == 0) {
+        auto read_int_arg = [&](size_t idx, int32_t* out) -> bool {
+            if ((idx + 1) * 8 > g_run->args.size()) return false;
+            uint32_t tag = 0, val = 0;
+            std::memcpy(&tag, g_run->args.data() + idx * 8, 4);
+            std::memcpy(&val, g_run->args.data() + idx * 8 + 4, 4);
+            if ((tag & 5u) != 1u) return false;
+            *out = static_cast<int32_t>(val);
+            return true;
+        };
+        int32_t code = 0;
+        bool check = false;
+        if (g_run->command == 0x07 || g_run->command == 0x08 || g_run->command == 0x59 || g_run->command == 0x62 || g_run->command == 0x64) {
+            check = read_int_arg(0, &code) && code >= 1 && code <= 1057;
+        } else if (g_run->command == 0x0a) {
+            int32_t a1 = 0, a3 = 0;
+            if (read_int_arg(1, &a1) && a1 >= 1 && (!read_int_arg(3, &a3) || a3 < 1))
+                check = read_int_arg(5, &code) && code >= 1 && code <= 1057;
+        }
+        if (check) {
+            const uint64_t id_slot = sp + 0x58;
+            guest::wr<uint16_t>(id_slot, 0);
+            guest::call_n<3>(c, g_base + L::kActorResolve, {track, static_cast<uint64_t>(code), id_slot}, sp);
+            const uint16_t actor_id = guest::rd<uint16_t>(id_slot);
+            const uint64_t pm = guest::deref(g_base + L::kPlayerManager);
+            const uint64_t actor = (actor_id && pm) ? guest::call_n<2>(c, g_base + L::kActorFind, {pm, id_slot}, sp) : 0;
+            if (!actor) {
+                ++g_cues_skipped;
+                NXLOG_W(kTag, "talk ui: talk %u cue command 0x%x skipped: actor code %d (id 0x%x) not present on this PC", g_run->talk,
+                        g_run->command, code, actor_id);
+                restore("actor missing");
+                return std::nullopt;
+            }
+        }
+    }
+    // Command 0x43 calls 0x457320(0), which bails when runner 0 is idle (kRunnerNow >= 9 && kRunnerNext > 8). Set kRunnerNow = 1
+    // only for the synchronous dispatch call so the game's own lane-0 tick never observes it (R15-TALK-REPLAY-CENSUS.md).
+    const uint32_t saved_now = guest::rd<uint32_t>(r + L::kRunnerNow);
+    if (g_run->command == 0x43) guest::wr<uint32_t>(r + L::kRunnerNow, 1);
     const uint64_t res = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd}, sp) & 0xff;
+    if (g_run->command == 0x43) guest::wr<uint32_t>(r + L::kRunnerNow, saved_now);
     ++g_run->frames;
     const uint32_t answer = guest::rd<uint32_t>(r + L::kRunnerAnswer);
     const uint64_t key = res | uint64_t{guest::rd<uint32_t>(track + L::kTrackHandlerStep) & 0xff} << 8 | uint64_t{answer} << 16;
@@ -328,11 +414,26 @@ void abandon(const char* why) {
 
 void talk_ended(::Ctx* c, uint32_t talk, const char* why) {
     const bool open = g_run.has_value();
+    const bool open_wait = open && !g_run->cue;
     const uint32_t command = open ? g_run->command : 0;
     abandon(why);
     if (open) NXLOG_I(kTag, "talk ui: talk %u ended with command 0x%x still running here (%s)", talk, command, why);
-    if (g_left_talk != talk || g_left.empty()) {
+    if (open_wait && g_base) {
+        for (const MidWaitCloser& m : kMidWaitClosers)
+            if (m.command == command) {
+                guest::call(c, g_base + m.close, 0, 0, 0, 0, 0, guest::scratch(c));
+                if (m.unload_preview) {
+                    const uint64_t mgr = guest::deref(g_base + L::kPreviewModelMgr);
+                    if (mgr) guest::call(c, g_base + L::kPreviewModelUnload, mgr, 0, 0, 0, 0, guest::scratch(c));
+                }
+                NXLOG_I(kTag, "talk ui: talk %u ended mid-wait (%s): %s closed here (main+0x%llx, command 0x%x)", talk, why, m.what,
+                        static_cast<unsigned long long>(m.close), m.command);
+                break;
+            }
+    }
+    if (g_left_talk != talk) {
         g_left.clear();
+        g_left_fade = false;
         return;
     }
     for (const Leaves* l : g_left) {
@@ -340,7 +441,12 @@ void talk_ended(::Ctx* c, uint32_t talk, const char* why) {
         NXLOG_I(kTag, "talk ui: talk %u ended (%s): %s closed here (main+0x%llx, left by command 0x%x)", talk, why, l->what,
                 static_cast<unsigned long long>(l->close), l->command);
     }
+    if (g_left_fade && g_base && (guest::call(c, g_base + L::kFadeIsOut, 0, 0, 0, 0, 0, guest::scratch(c)) & 1)) {
+        guest::call_nf<5, 1>(c, g_base + L::kFadeIn, {0, 0, 0, 0, 0}, {1.0f});
+        NXLOG_I(kTag, "talk ui: talk %u ended (%s): screen was faded out by 0x1b, faded in here", talk, why);
+    }
     g_left.clear();
+    g_left_fade = false;
 }
 
 }  // namespace nxrt::games::pkp::world::client::talk_ui

@@ -1213,6 +1213,19 @@ constexpr uint64_t kScriptCommandArray = 0x18, kScriptCommandCount = 0x20, kScri
 // The creature status panel (UI class 0xcf; #1265): kStatusPanelOpen(&u16 actor id) shows it (command 0x3a with an int arg1 != 0),
 // kStatusPanelClose() hides it (0x3a otherwise, and the talk end 0x3daea0 on the process that ran the talk).
 constexpr uint64_t kStatusPanelOpen = 0xa949b8, kStatusPanelClose = 0xa94a5c;
+// Talk-replay census (R15-TALK-REPLAY-CENSUS.md): server heap pointers in the runner image (must be zeroed on the client),
+// actor resolve/find for cue null-checks, and closers for commands that leave UI/camera/fade active or are aborted mid-wait.
+constexpr uint64_t kRunnerActorArray = 0x1a88, kRunnerActorCount = 0x1a90;
+constexpr uint64_t kActorResolve = 0x452220, kActorFind = 0x281360;
+constexpr uint64_t kEventCamRestore = 0x454ef8;       // (u8 slot, bool instant): restores Event Camera mode 2 (runner cleanup 0x47f260)
+constexpr uint64_t kMaterialsDropClose = 0xa94b70;    // (): closes uiMgr+4568 widget left open by command 0x8a (arg0 >= 1)
+constexpr uint64_t kTipPopupClose = 0xa8a9f0;         // (u8 slot): closes tutorial popup 0xde (0x05)
+constexpr uint64_t kInfoCardClose = 0xa8754c;         // (): closes info card 0xc3 (0x25, 0x39, 0xca)
+constexpr uint64_t kPreviewModelMgr = 0x3561858, kPreviewModelUnload = 0x1fe67c;   // (mgr): unloads 3D preview (0x25, 0xca)
+constexpr uint64_t kBagUiClose = 0xa9a170;            // (u8 slot, 0, 0): closes bag/storage UI 0x8d (0x29, 0x42)
+constexpr uint64_t kShopUiClose = 0xa9554c;           // (): closes shop UI 0x132 (0x2b)
+constexpr uint64_t kMenuLockClear = 0xa86ea4;         // (0): clears PC menu lock bit (0x57)
+constexpr uint64_t kGateUiClose = 0xa9c070;           // (u8 slot): closes gate destination UI 0x61 (0x9b)
 // Command 0x42 (0x43ce14, "show an item": step 0 closes the message window, 1 opens the bag picker 0xa99e98(slot, params), 2 waits on
 // 0xa9a37c(slot, 8)); on a pick it stores the picked bag slot (R + 0x13e0990 / 0x13e0992 by the bag, -1 when > 130) as u16 at the
 // lane's player body + kShowItemSlot, which the talk's reaction reads.
