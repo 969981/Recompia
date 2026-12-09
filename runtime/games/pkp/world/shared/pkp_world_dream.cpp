@@ -55,9 +55,15 @@ uint64_t island_state_ptr(uint64_t base) {
 
 uint8_t read_return_stage(uint64_t base) {
     const uint64_t r = save_root(base);
-    if (!r) return 1;
+    if (!r) {
+        NXLOG_W(kTag, "dream: read_return_stage: save root unavailable, falling back to stage 1");
+        return 1;
+    }
     const uint8_t s = guest::rd<uint8_t>(r + L::kDreamReturnStage);
-    return (s >= 1 && s <= trip::kMaxStage && s != L::kStageDreamIsland) ? s : 1;
+    if (s >= 1 && s <= trip::kMaxStage && s != L::kStageDreamIsland) return s;
+    NXLOG_W(kTag, "dream: R+0x%llx return stage %u is out of range (1..%u, != 0xb): falling back to stage 1",
+            static_cast<unsigned long long>(L::kDreamReturnStage), s, trip::kMaxStage);
+    return 1;
 }
 
 void write_return_stage(uint64_t base, uint8_t stage) {

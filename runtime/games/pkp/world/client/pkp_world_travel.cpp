@@ -134,8 +134,6 @@ int on_dream_enter(::Ctx* c, uint64_t, void*) {
     ds.themed = static_cast<uint8_t>(c->x[4] & 1);
     ds.param = static_cast<uint16_t>(c->x[5]);
     ds.scale = c->v[0].f[0] > 0.0f ? c->v[0].f[0] : 1.0f;
-    const int here = trip::stage(g_base);
-    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != L::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
     trip::Move m;
     m.stage = L::kStageDreamIsland;
     m.w[3] = 1;
@@ -154,7 +152,7 @@ int on_dream_enter(::Ctx* c, uint64_t, void*) {
     r.dream_themed = ds.themed;
     r.dream_param = ds.param;
     r.dream_scale = ds.scale;
-    r.dream_return_stage = ds.return_stage;
+    // return_stage is decided by the server (one source of truth)
     NXLOG_I(kTag, "client dream: kDreamIslandEnter cut (%s): asked of the server", dream::describe(ds).c_str());
     notices::post(kNotice, "Asking the others to go to Dream Island...", 6.0);
     std::lock_guard<std::mutex> lk(g_mu);
