@@ -1228,3 +1228,6 @@ entryhook 0x71004656e0
 entryhook 0x7100240460
 entryhook 0x7100241f00
 entryhook 0x71000b12a0
+#   World server H8 (world/server/pkp_world_travel.cpp, world/client/pkp_world_travel.cpp; DREAM-ISLAND-WS-RE.md):
+#   Dream Island leave entry 0x71009a5260 (x0 islandState, w1 requester; 0x71009a50ac enter and 0x7100241324 save request are declared above).
+entryhook 0x71009a5260

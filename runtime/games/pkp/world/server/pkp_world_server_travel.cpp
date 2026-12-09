@@ -56,12 +56,44 @@ void Server::travel_send(Slot& s, proto::Travel t) {
     t.stage = tmove_.stage;
     t.index = tmove_.index;
     std::memcpy(t.w, tmove_.w, sizeof t.w);
+    t.dream_seed = tmove_.dream_seed;
+    t.dream_theme = tmove_.dream_theme;
+    t.dream_themed = tmove_.dream_themed;
+    t.dream_param = tmove_.dream_param;
+    t.dream_scale = tmove_.dream_scale;
+    t.dream_return_stage = tmove_.dream_return_stage;
     send_reliable(s, proto::Kind::Travel, proto::encode(t));
 }
 
 std::string Server::travel(const trip::Move& m) { return travel_request(m, proto::TravelReason::Console, proto::kTravelByServer, "the console"); }
 
-std::string Server::travel_request(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const std::string& who) {
+std::string Server::dream_enter(uint32_t seed, uint16_t theme, uint8_t themed) {
+    trip::Move m;
+    m.stage = layout::kStageDreamIsland;
+    m.w[3] = 1;
+    dream::State ds;
+    ds.seed = seed ? seed : 1u;
+    ds.theme = theme;
+    ds.themed = themed ? 1 : 0;
+    const int here = trip::stage(main_base_);
+    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
+    return travel_request(m, proto::TravelReason::DreamEnter, proto::kTravelByServer, "the console", ds);
+}
+
+std::string Server::dream_leave() {
+    if (trip::stage(main_base_) != layout::kStageDreamIsland) return "dream leave: refused: not on Dream Island";
+    const uint8_t ret = dream::read_return_stage(main_base_);
+    trip::Move m;
+    m.stage = ret;
+    m.w[2] = 1;
+    dream::State ds;
+    dream::read_memory(main_base_, &ds);
+    ds.return_stage = ret;
+    return travel_request(m, proto::TravelReason::DreamLeave, proto::kTravelByServer, "the console", ds);
+}
+
+std::string Server::travel_request(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const std::string& who,
+                                   const dream::State& dream_state) {
     auto refuse = [&](const std::string& why) {
         NXLOG_I(kTag, "server travel: %s's %s request %s refused: %s", who.c_str(), proto::reason_name(reason), trip::describe(m).c_str(), why.c_str());
         if (requester < kPlayerSlots && slots_[requester].state == Slot::Connected) {
@@ -88,6 +120,12 @@ std::string Server::travel_request(const trip::Move& m, proto::TravelReason reas
     tmove_.stage = m.stage;
     tmove_.index = m.index;
     std::memcpy(tmove_.w, m.w, sizeof tmove_.w);
+    tmove_.dream_seed = dream_state.seed;
+    tmove_.dream_theme = dream_state.theme;
+    tmove_.dream_themed = dream_state.themed;
+    tmove_.dream_param = dream_state.param;
+    tmove_.dream_scale = dream_state.scale;
+    tmove_.dream_return_stage = dream_state.return_stage;
     tasker_ = who;
     std::array<bool, travel_vote::kVoters> voters{};
     std::array<std::string, travel_vote::kVoters> names{};
@@ -125,13 +163,33 @@ void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
     NXLOG_I(kTag, "server travel: %s from %s (slot %d): move %u, %s stage %u index %u w2 %u, vote %u", proto::travel_name(t.type), s.name.c_str(), slot,
             t.id, t.filer == 2 ? "by index" : "by stage", t.stage, t.index, t.w[0], static_cast<unsigned>(t.vote));
     switch (t.type) {
-        case proto::TravelType::Request:
+        case proto::TravelType::Request: {
             if (!s.streaming) {
                 NXLOG_I(kTag, "server travel: %s's request dropped: its stream is not running (joining or travelling)", s.name.c_str());
                 return;
             }
-            travel_request(move_of(t), t.reason, static_cast<uint8_t>(slot), s.name);
+            dream::State ds;
+            ds.seed = t.dream_seed;
+            ds.theme = t.dream_theme;
+            ds.themed = t.dream_themed;
+            ds.param = t.dream_param;
+            ds.scale = t.dream_scale > 0.0f ? t.dream_scale : 1.0f;
+            ds.return_stage = t.dream_return_stage ? t.dream_return_stage : dream::read_return_stage(main_base_);
+            trip::Move mv = move_of(t);
+            if (t.reason == proto::TravelReason::DreamEnter) {
+                mv.filer = trip::Filer::ByStage;
+                mv.stage = layout::kStageDreamIsland;
+                mv.w[3] = 1;
+                const int here = trip::stage(main_base_);
+                if (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ds.return_stage = static_cast<uint8_t>(here);
+            } else if (t.reason == proto::TravelReason::DreamLeave) {
+                mv.filer = trip::Filer::ByStage;
+                mv.stage = ds.return_stage;
+                mv.w[2] = 1;
+            }
+            travel_request(mv, t.reason, static_cast<uint8_t>(slot), s.name, ds);
             return;
+        }
         case proto::TravelType::Vote:
             if (tstate_ != TravelState::Voting || t.id != tmove_.id) {
                 NXLOG_I(kTag, "server travel: %s's vote on move %u is late (now: move %u, state %u): dropped", s.name.c_str(), t.id, tmove_.id,
@@ -174,7 +232,14 @@ void Server::travel_begin() {
     records::clear_positions("area travel");
     bodies::on_travel();
     const bool map = tmove_.reason == proto::TravelReason::Map;
-    travel::begin(tmove_.id, move_of(tmove_), map);
+    dream::State ds;
+    ds.seed = tmove_.dream_seed;
+    ds.theme = tmove_.dream_theme;
+    ds.themed = tmove_.dream_themed;
+    ds.param = tmove_.dream_param;
+    ds.scale = tmove_.dream_scale > 0.0f ? tmove_.dream_scale : 1.0f;
+    ds.return_stage = tmove_.dream_return_stage;
+    travel::begin(tmove_.id, move_of(tmove_), map, tmove_.reason, tmove_.requester, ds);
     tstate_ = TravelState::Moving;
     tstate_s_ = now_s_;
     NXLOG_I(kTag, "server travel %u: agreed: %d players follow; the server's game moves first", tmove_.id, n);
@@ -251,7 +316,7 @@ void Server::travel_ready(Slot& s) {
 
 void Server::travel_frame() {
     for (const travel::Request& r : travel::take_requests())
-        travel_request(r.move, r.reason, proto::kTravelByServer, "the server's own game (" + r.why + ")");
+        travel_request(r.move, r.reason, proto::kTravelByServer, "the server's own game (" + r.why + ")", r.dream);
     for (int i = 0; i < kPlayerSlots; ++i)   // a voter that left no longer counts; a travelling player that left is no longer waited on
         if (slots_[i].state != Slot::Connected) {
             vote_.drop(static_cast<unsigned>(i), "not connected");

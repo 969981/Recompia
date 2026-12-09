@@ -13,7 +13,7 @@
 
 namespace nxrt::games::pkp::world::client::travel_prompt {
 
-void open(uint32_t id, const std::string& asker, uint8_t stage, double wait_s);
+void open(uint32_t id, const std::string& asker, uint8_t stage, double wait_s, proto::TravelReason reason = proto::TravelReason::Map);
 void close(const std::string& message);   // empty: the message goes; else shown for a while
 // Game thread, each frame: the player's answer to the open prompt (None while there is none). Returns true once with *id, *vote.
 bool poll(uint32_t* id, proto::TravelVote* vote);

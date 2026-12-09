@@ -141,12 +141,24 @@ bool Console::frame(Server& s) {
                 m.w[1] = 1;
                 say(s.travel(m));
             }
+        } else if (cmd == "dream") {   // H8: Dream Island enter/leave
+            if (text::lower(arg) == "leave") {
+                say(s.dream_leave());
+            } else {
+                unsigned seed = 0, theme = 0, themed = 0;
+                const int n = std::sscanf(arg.c_str(), "%i %u %u", &seed, &theme, &themed);
+                if (n < 1 || seed == 0) {
+                    say("dream: give '<seed> [theme] [themed 0|1]' or 'leave'");
+                } else {
+                    say(s.dream_enter(seed, static_cast<uint16_t>(theme), static_cast<uint8_t>(themed ? 1 : 0)));
+                }
+            }
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
             say("commands: list | status | kick <name or UUID start> | save | backup | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
-                "give <slot> <item> <count> | travel <stage> | say <text> | stop");
+                "give <slot> <item> <count> | travel <stage> | dream <seed> [theme] [themed] | dream leave | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

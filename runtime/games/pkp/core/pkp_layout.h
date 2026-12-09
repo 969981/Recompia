@@ -1337,4 +1337,18 @@ constexpr uint64_t kLeaveStep = 0x240460, kLoaderStep = 0x241f00, kStepState = 0
 // before 0x26 deadlocks the game thread in 0x241a30 for good (P7 run s1: filed at state 0x23, no frame after).
 constexpr uint32_t kLoaderSettled = 0x26;
 
+// ---- World server H8: Dream Island trips (modding-docs world-server/re/DREAM-ISLAND-WS-RE.md) ----
+// Stage 0xb (Dream Island, map 0xb). Enter: kDreamIslandEnter(s0 scale, x0 islandState, w1 requester, w2 seed, w3 theme, w4 themed, w5 param)
+// writes seed/theme/themed to *(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed (memory-only) and islandState = *(main + kDreamStateRoot) +
+// kDreamStateOffset (memory-only), then 0x99ae98 saves the return stage into R + kDreamReturnStage (saved in CMNDAT) and files stage 0xb.
+// Leave: kDreamIslandLeave(x0 islandState, w1 requester) -> 0x99d380 -> 0x99bea8 -> return stage from R + kDreamReturnStage.
+// Save: kSaveRequest(mgr, &req, mode, flag) refuses kind 0/1 when stage_table[stage]+3 == 0; kind 2 passes and writes CMNDAT + STGDAT11 + SCSHDAT.
+constexpr uint8_t kStageDreamIsland = 0xb;
+constexpr uint64_t kDreamIslandEnter = 0x9a50ac, kDreamIslandLeave = 0x9a5260;
+constexpr uint64_t kDreamStateRoot = 0x3483bc8, kDreamStateOffset = 0x327d40;
+constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
+constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
+constexpr uint64_t kDreamGenObj = 0x98, kDreamGenSeed = 0xa1ec, kDreamGenTheme = 0xa1f0, kDreamGenThemed = 0xa1f2;
+constexpr uint64_t kDreamReturnStage = 0x7416da;
+
 }  // namespace nxrt::games::pkp::layout

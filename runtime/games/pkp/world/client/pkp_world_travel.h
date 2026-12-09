@@ -36,6 +36,8 @@ inline constexpr double kAskAgainSeconds = 10.0;   // the same cut press (a gate
 void install(HookSet& hooks, uint64_t base);
 void remove();
 void on_message(const proto::Travel& t);
+// H8: extracts /G00/DREAMSTATE.BIN from a join snapshot (late-join mid-Dream-Island) to apply once GM exists.
+void apply_snapshot_dream(const proto::Snapshot& s);
 std::vector<proto::Travel> take_outgoing();
 bool holding();   // Begin .. Done (or a deadline): no positions go out
 void game_frame(::Ctx* c, bool stage_up);

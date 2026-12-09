@@ -28,8 +28,8 @@ namespace nxrt::games::pkp::world::proto {
 // of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a); 12: the Outcome intent,
 // the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
 // and BreakDrop intents (P6e); 15: left for area travel, unused; 16: building kits (BuildKit intent, H6); 17: Travel, the area move with
-// its vote (P7)
-inline constexpr uint16_t kProtocolVersion = 17;
+// its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8)
+inline constexpr uint16_t kProtocolVersion = 18;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -481,11 +481,12 @@ enum class TravelType : uint8_t {
     Ready = 7,     // client -> server: the client is in the new area (its stage is up)
     Done = 8,      // server -> client: the move is over for this client (its stream starts again)
 };
-enum class TravelReason : uint8_t { Map = 1, Gate = 2, Story = 3, Console = 4 };
+enum class TravelReason : uint8_t { Map = 1, Gate = 2, Story = 3, Console = 4, DreamEnter = 5, DreamLeave = 6 };
 enum class TravelVote : uint8_t { None = 0, Yes = 1, No = 2 };
 inline constexpr uint8_t kTravelByServer = 0xff;   // Travel::requester: the server itself (console, story)
 // Body: u32 id, u8 type, u8 reason, u8 requester, u8 filer (1 by stage, 2 by index), u8 stage, u32 index, 4 x u32 w2..w5, u8 vote,
-// u16 wait_s, str text, u32 snapshot length + the bytes.
+// u16 wait_s, str text, u32 dream_seed, u16 dream_theme, u8 dream_themed, u16 dream_param, f32 dream_scale, u8 dream_return_stage,
+// u32 snapshot length + the bytes.
 struct Travel {
     uint32_t id = 0;
     TravelType type = TravelType::Request;
@@ -498,6 +499,13 @@ struct Travel {
     TravelVote vote = TravelVote::None;
     uint16_t wait_s = 0;
     std::string text;
+    // H8: Dream Island trip parameters (carried on DreamEnter / DreamLeave for logging and server-side generation).
+    uint32_t dream_seed = 0;
+    uint16_t dream_theme = 0;
+    uint8_t dream_themed = 0;
+    uint16_t dream_param = 0;
+    float dream_scale = 1.0f;
+    uint8_t dream_return_stage = 0;
     std::vector<uint8_t> snapshot;
 };
 std::vector<uint8_t> encode(const Travel& t);

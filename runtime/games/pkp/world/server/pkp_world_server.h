@@ -21,6 +21,7 @@
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_travel_vote.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server {
@@ -76,6 +77,9 @@ public:
     std::vector<std::string> take_notes();
     // P7 console `travel` / `travelgate`: the move goes to the players' vote like a player's request; the answer line.
     std::string travel(const trip::Move& m);
+    // H8 console `dream <seed> [theme] [themed]` / `dream leave`: Dream Island trips through the same O1 travel vote.
+    std::string dream_enter(uint32_t seed, uint16_t theme, uint8_t themed);
+    std::string dream_leave();
 
     // P7 area travel (pkp_world_server_travel.cpp): D2, the whole server moves; the vote (O1), the server's move, the clients' follow.
     static constexpr double kTravelSnapshotSeconds = 90.0;   // arrived -> the new area's save files packed
@@ -119,7 +123,8 @@ private:
     void on_travel(Slot& s, const uint8_t* body, size_t n);
     void travel_frame();
     // A move asked (requester: the PM slot, or proto::kTravelByServer); refused with a line (and a Cancel to a player who asked) or voted on.
-    std::string travel_request(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const std::string& who);
+    std::string travel_request(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const std::string& who,
+                               const dream::State& dream_state = {});
     void travel_begin();
     void travel_send(Slot& s, proto::Travel t);
     void travel_end_all(const std::string& why);   // a move that cannot finish: every travelling player is dropped (held) with why

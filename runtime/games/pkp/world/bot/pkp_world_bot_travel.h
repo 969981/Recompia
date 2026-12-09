@@ -17,6 +17,9 @@ public:
     explicit Traveller(std::string name) : name_(std::move(name)) {}
     void policy(proto::TravelVote v);
     proto::Travel request(uint8_t stage) const;
+    // H8: Dream Island enter / leave requests.
+    proto::Travel dream_enter(uint32_t seed, uint16_t theme, uint8_t themed) const;
+    proto::Travel dream_leave() const;
     // A Travel from the server: what to send at once (Ready); *began set on a Begin (the caller forgets the old area).
     std::vector<proto::Travel> on_message(const proto::Travel& t, double now_s, bool* began);
     std::vector<proto::Travel> due(double now_s);   // a vote whose delay ran out

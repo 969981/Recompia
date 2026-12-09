@@ -101,6 +101,8 @@ public:
 
     // P7: `travel <stage>` asks for a move; `vote yes|no|none` sets the answer to the next Asks.
     void travel(uint8_t stage) { send_travel(travel_.request(stage)); }
+    void dream_enter(uint32_t seed, uint16_t theme, uint8_t themed) { send_travel(travel_.dream_enter(seed, theme, themed)); }
+    void dream_leave() { send_travel(travel_.dream_leave()); }
     void vote(proto::TravelVote v) { travel_.policy(v); }
 
     void join() {
@@ -723,6 +725,12 @@ int main(int argc, char** argv) {
             } else if (c == "still") bot.walking(false);
             else if (c == "walk") bot.walking(true);
             else if (c.rfind("travel ", 0) == 0) bot.travel(static_cast<uint8_t>(std::strtoul(c.c_str() + 7, nullptr, 0)));
+            else if (c == "dream leave") bot.dream_leave();
+            else if (c.rfind("dream ", 0) == 0) {
+                unsigned seed = 0, theme = 0, themed = 0;
+                if (std::sscanf(c.c_str() + 6, "%i %u %u", &seed, &theme, &themed) >= 1)
+                    bot.dream_enter(seed, static_cast<uint16_t>(theme), static_cast<uint8_t>(themed ? 1 : 0));
+            }
             else if (c == "vote yes") bot.vote(proto::TravelVote::Yes);
             else if (c == "vote no") bot.vote(proto::TravelVote::No);
             else if (c == "vote none") bot.vote(proto::TravelVote::None);

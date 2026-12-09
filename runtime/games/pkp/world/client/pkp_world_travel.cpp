@@ -16,6 +16,7 @@
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_travel_prompt.h"
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::client::travel {
@@ -36,6 +37,8 @@ Phase g_phase = Phase::Idle;
 uint32_t g_id = 0;
 proto::Travel g_move;         // the move as the server sent it (Begin / Go)
 double g_phase_s = 0;
+bool g_has_pending_dream = false;
+dream::State g_pending_dream;
 std::atomic<bool> g_holding{false};
 // game thread
 trip::Move g_last_cut;
@@ -122,6 +125,67 @@ int on_gate_entry(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// H8: cut Dream Island enter / leave on the client and send as a travel Request.
+int on_dream_enter(::Ctx* c, uint64_t, void*) {
+    if (!g_base || dream::replaying()) return 0;
+    dream::State ds;
+    ds.seed = static_cast<uint32_t>(c->x[2]);
+    ds.theme = static_cast<uint16_t>(c->x[3]);
+    ds.themed = static_cast<uint8_t>(c->x[4] & 1);
+    ds.param = static_cast<uint16_t>(c->x[5]);
+    ds.scale = c->v[0].f[0] > 0.0f ? c->v[0].f[0] : 1.0f;
+    const int here = trip::stage(g_base);
+    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != L::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
+    trip::Move m;
+    m.stage = L::kStageDreamIsland;
+    m.w[3] = 1;
+    const double t = now_s();
+    if (same(m, g_last_cut) && t - g_last_cut_s < kAskAgainSeconds) return 1;
+    g_last_cut = m;
+    g_last_cut_s = t;
+    proto::Travel r;
+    r.type = proto::TravelType::Request;
+    r.reason = proto::TravelReason::DreamEnter;
+    r.filer = 1;
+    r.stage = L::kStageDreamIsland;
+    r.w[3] = 1;
+    r.dream_seed = ds.seed;
+    r.dream_theme = ds.theme;
+    r.dream_themed = ds.themed;
+    r.dream_param = ds.param;
+    r.dream_scale = ds.scale;
+    r.dream_return_stage = ds.return_stage;
+    NXLOG_I(kTag, "client dream: kDreamIslandEnter cut (%s): asked of the server", dream::describe(ds).c_str());
+    notices::post(kNotice, "Asking the others to go to Dream Island...", 6.0);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_out.push_back(std::move(r));
+    return 1;
+}
+
+int on_dream_leave(::Ctx*, uint64_t, void*) {
+    if (!g_base || dream::replaying()) return 0;
+    const uint8_t ret = dream::read_return_stage(g_base);
+    trip::Move m;
+    m.stage = ret;
+    m.w[2] = 1;
+    const double t = now_s();
+    if (same(m, g_last_cut) && t - g_last_cut_s < kAskAgainSeconds) return 1;
+    g_last_cut = m;
+    g_last_cut_s = t;
+    proto::Travel r;
+    r.type = proto::TravelType::Request;
+    r.reason = proto::TravelReason::DreamLeave;
+    r.filer = 1;
+    r.stage = ret;
+    r.w[2] = 1;
+    r.dream_return_stage = ret;
+    NXLOG_I(kTag, "client dream: kDreamIslandLeave cut (return stage %u): asked of the server", ret);
+    notices::post(kNotice, "Asking the others to leave Dream Island...", 6.0);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_out.push_back(std::move(r));
+    return 1;
+}
+
 int on_filer(::Ctx* c, uint64_t addr, void*) {
     if (!g_base || trip::replaying()) return 0;
     c->x[0] = 0;
@@ -150,6 +214,8 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kDepartFollower, &on_depart_follower);
     hooks.add_entry(base + L::kDepartFollower2, &on_depart_follower);
     hooks.add_entry(base + L::kGateEntry, &on_gate_entry);
+    hooks.add_entry(base + L::kDreamIslandEnter, &on_dream_enter);
+    hooks.add_entry(base + L::kDreamIslandLeave, &on_dream_leave);
     hooks.add_entry(base + L::kMoveByStage, &on_filer);
     hooks.add_entry(base + L::kMoveByIndex, &on_filer);
     trip::install(hooks, base, "client");
@@ -173,16 +239,33 @@ std::vector<proto::Travel> take_outgoing() {
     return v;
 }
 
+void apply_snapshot_dream(const proto::Snapshot& s) {
+    for (const proto::SnapshotFile& f : s.files) {
+        if (f.path != dream::kSidecarPath) continue;
+        dream::State ds;
+        std::string why;
+        if (dream::decode_sidecar(f.bytes.data(), f.bytes.size(), &ds, &why)) {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_pending_dream = ds;
+            g_has_pending_dream = true;
+            NXLOG_I(kTag, "client dream: queued %s from join snapshot (%s)", f.path.c_str(), dream::describe(ds).c_str());
+        } else {
+            NXLOG_W(kTag, "client dream: bad %s in join snapshot: %s", f.path.c_str(), why.c_str());
+        }
+        return;
+    }
+}
+
 void on_message(const proto::Travel& t) {
-    NXLOG_I(kTag, "client travel: %s for move %u (%s, %s stage %u index %u, asked by %u%s%s)", proto::travel_name(t.type), t.id,
-            proto::reason_name(t.reason), t.filer == 2 ? "by index" : "by stage", t.stage, t.index, t.requester, t.text.empty() ? "" : ": ",
-            t.text.c_str());
+    NXLOG_I(kTag, "client travel: %s for move %u (%s, %s stage %u index %u, asked by %u, dream seed 0x%08x theme %u%s%s)",
+            proto::travel_name(t.type), t.id, proto::reason_name(t.reason), t.filer == 2 ? "by index" : "by stage", t.stage, t.index, t.requester,
+            t.dream_seed, t.dream_theme, t.text.empty() ? "" : ": ", t.text.c_str());
     std::lock_guard<std::mutex> lk(g_mu);
     switch (t.type) {
         case proto::TravelType::Ask:
             g_move = t;
             g_move.snapshot.clear();
-            travel_prompt::open(t.id, t.text, t.stage, t.wait_s);
+            travel_prompt::open(t.id, t.text, t.stage, t.wait_s, t.reason);
             return;
         case proto::TravelType::Cancel:
             travel_prompt::close("Travel to area " + std::to_string(t.stage) + " is off: " + t.text);
@@ -214,6 +297,18 @@ void on_message(const proto::Travel& t) {
             if (!proto::decode(t.snapshot.data(), t.snapshot.size(), &s, &sz, &why)) return give_up("the new area's save does not decode: " + why);
             std::vector<fsapi::SaveImageFile> files;
             for (proto::SnapshotFile& f : s.files) {
+                if (f.path == dream::kSidecarPath) {
+                    dream::State ds;
+                    std::string dwhy;
+                    if (dream::decode_sidecar(f.bytes.data(), f.bytes.size(), &ds, &dwhy)) {
+                        g_pending_dream = ds;
+                        g_has_pending_dream = true;
+                        NXLOG_I(kTag, "client travel %u: decoded %s (%s)", t.id, f.path.c_str(), dream::describe(ds).c_str());
+                    } else {
+                        NXLOG_W(kTag, "client travel %u: bad %s: %s", t.id, f.path.c_str(), dwhy.c_str());
+                    }
+                    continue;
+                }
                 NXLOG_I(kTag, "client travel: new area's file %s: %zu bytes", f.path.c_str(), f.bytes.size());
                 files.push_back({std::move(f.path), std::move(f.bytes)});
             }
@@ -255,6 +350,11 @@ void game_frame(::Ctx* c, bool up) {
         g_out.push_back(std::move(t));
     }
     std::lock_guard<std::mutex> lk(g_mu);
+    // H8: apply pending Dream Island memory-only state (from join snapshot or Go) as soon as GM exists.
+    if (g_has_pending_dream && trip::game_state(g_base)) {
+        dream::apply_memory(g_base, g_pending_dream, "client");
+        g_has_pending_dream = false;
+    }
     const double t = now_s(), in = t - g_phase_s;
     switch (g_phase) {
         case Phase::Idle: return;
@@ -282,6 +382,7 @@ void game_frame(::Ctx* c, bool up) {
             m.stage = g_move.stage;
             m.index = g_move.index;
             std::memcpy(m.w, g_move.w, sizeof m.w);
+            if (g_move.reason == proto::TravelReason::DreamLeave || trip::stage(g_base) == L::kStageDreamIsland) dream::clear_phases(g_base);
             if (!trip::visited(g_base, m.stage)) trip::set_visited(g_base, m.stage, "the server's area: the act must read its STGDAT");
             std::string why;
             if (!trip::file(c, g_base, m, &why)) return give_up("the filer did not take the move: " + why);

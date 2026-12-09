@@ -26,6 +26,32 @@ proto::Travel Traveller::request(uint8_t stage) const {
     return t;
 }
 
+proto::Travel Traveller::dream_enter(uint32_t seed, uint16_t theme, uint8_t themed) const {
+    proto::Travel t;
+    t.type = proto::TravelType::Request;
+    t.reason = proto::TravelReason::DreamEnter;
+    t.filer = 1;
+    t.stage = 0xb;
+    t.w[3] = 1;
+    t.dream_seed = seed ? seed : 1u;
+    t.dream_theme = theme;
+    t.dream_themed = themed ? 1 : 0;
+    t.dream_scale = 1.0f;
+    NXLOG_I(kTag, "%s: asks to go to Dream Island (seed 0x%08x theme %u themed %u)", name_.c_str(), t.dream_seed, t.dream_theme, t.dream_themed);
+    return t;
+}
+
+proto::Travel Traveller::dream_leave() const {
+    proto::Travel t;
+    t.type = proto::TravelType::Request;
+    t.reason = proto::TravelReason::DreamLeave;
+    t.filer = 1;
+    t.stage = 1;
+    t.w[2] = 1;
+    NXLOG_I(kTag, "%s: asks to leave Dream Island", name_.c_str());
+    return t;
+}
+
 std::vector<proto::Travel> Traveller::on_message(const proto::Travel& t, double now_s, bool* began) {
     *began = false;
     NXLOG_I(kTag, "%s: travel %s for move %u (stage %u%s%s)", name_.c_str(), proto::travel_name(t.type), t.id, t.stage, t.text.empty() ? "" : ": ",

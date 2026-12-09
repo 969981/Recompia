@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_trip.h"
 
 struct Ctx;
@@ -33,6 +34,7 @@ inline constexpr double kAskAgainSeconds = 10.0;   // the same story filing is n
 struct Request {
     trip::Move move;
     proto::TravelReason reason = proto::TravelReason::Story;
+    dream::State dream;
     std::string why;
 };
 struct Result {
@@ -50,7 +52,9 @@ void stop();
 // Main thread: filings of the server's own game turned into requests since the last call.
 std::vector<Request> take_requests();
 // Main thread: make the agreed move `id`. map: a map departure (by stage): w2 is the departure callback's (trip::map_flag), on the game thread.
-void begin(uint32_t id, const trip::Move& m, bool map);
+// reason + requester + dream_state: H8 Dream Island enter/leave (DreamEnter replays 0x9a50ac; DreamLeave clears island phases and moves back).
+void begin(uint32_t id, const trip::Move& m, bool map, proto::TravelReason reason = proto::TravelReason::Map,
+           uint8_t requester = proto::kTravelByServer, const dream::State& dream_state = {});
 bool busy();   // begun and not reported yet
 // Main thread: the move's end since the last call.
 bool take_result(Result* out);
