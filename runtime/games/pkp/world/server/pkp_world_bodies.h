@@ -35,6 +35,11 @@ inline constexpr float kWarpUnits = 1.0f;
 void drive(unsigned pm_slot, const float pos[3], float heading);
 // P7: an area travel began: every body's target and every seating's place are forgotten (main thread).
 void on_travel();
+// H12: true on the game thread once `pm_slot`'s body is ready to be sampled by entities (for slot 0: after seat_slot0
+// has applied the 4th player's look and UUID for the current stage load; for 1..3: once spawned).
+bool ready(unsigned pm_slot);
+// H12: true while a player is seated in PM slot 0 (thread-safe, for server-logic write logging).
+bool slot0_seated();
 void game_frame(::Ctx* c, bool stage_up);   // stage_up: players::world_up this frame
 
 }  // namespace nxrt::games::pkp::world::server::bodies
