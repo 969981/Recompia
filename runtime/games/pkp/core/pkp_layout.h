@@ -1474,5 +1474,14 @@ constexpr uint64_t kChallengeTick = 0x631220;
 // and calls kFollowLeave (0x659588) at return offset kFollowLeaveAllCall (0x551e60).
 constexpr uint64_t kFollowLeaveAll = 0x472460;
 constexpr uint64_t kFollowLeaveAllCall = 0x551e60;
+// ---- World server H18: lane-1 identity & PM[0] swap (world/server/pkp_world_acting.*) ----
+// Save root + kOwnPlayerName (0x13d3a68): 33 B m_PlayerName + 16 B m_UserID at kOwnUserId (0x13d3a89) = 49 B total.
+// kMoveInLeaderCmp (0x4dbcbc, midhook in main.sites): inside 0x4db9f4 ("Wanna move in here?"), compares w8 (creature
+// leader actor id) against w9 ([PM+0x30]+0x27fe).
+constexpr uint64_t kOwnPlayerName = 0x13d3a68;
+constexpr size_t kOwnPlayerNameSize = 0x21;
+constexpr size_t kOwnIdentityBytes = kOwnPlayerNameSize + kUserIdSize;
+static_assert(kOwnPlayerName + kOwnPlayerNameSize == kOwnUserId && kOwnIdentityBytes == 49, "49 B identity block");
+constexpr uint64_t kMoveInLeaderCmp = 0x4dbcbc;
 
 }  // namespace nxrt::games::pkp::layout
