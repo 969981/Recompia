@@ -256,6 +256,23 @@ pub fn copy_client_system_data(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The client save's copy of the player's own single-player common save (`look-source/CMNDAT.BIN`), from which the client reads the
+/// player's look at join (#1264: the client save holds only S00, so its own G00 has no look). Outside `account/`, so the game never
+/// loads it as a save. Refreshed on every join (a look changed in single player comes along); removed when there is no source.
+pub const LOOK_SOURCE_DIR: &str = "look-source";
+
+pub fn copy_client_look_source(sp_save: &Path, key: &str, client_save: &Path) -> Result<bool, String> {
+    let src = sp_save.join("account").join(key).join("G00").join("CMNDAT.BIN");
+    let dir = client_save.join(LOOK_SOURCE_DIR);
+    if !src.is_file() {
+        let _ = fs::remove_dir_all(&dir);
+        return Ok(false);
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    fs::copy(&src, dir.join("CMNDAT.BIN")).map_err(|e| format!("Failed copying {}: {e}", src.display()))?;
+    Ok(true)
+}
+
 /// Where a bundled or user-provided post-intro starter world template lives (H5 / R10-NEW-WORLD.md).
 /// Checks `<local_data_dir>/world-starter` first, then `<game_dir>/world-starter`.
 pub fn starter_world_dir(game_dir: &Path) -> Option<PathBuf> {
@@ -708,14 +725,15 @@ pub fn join_server(
     }
 
     let save = client_save_dir(game_dir);
+    let (sp_save, sp_key) = saveimport::locate(game_dir);
     if !looks_like_save(&save) {
-        let (sp_save, _) = saveimport::locate(game_dir);
         if looks_like_save(&sp_save) {
             copy_client_system_data(&sp_save, &save)?;
         } else {
             fs::create_dir_all(&save).map_err(|e| format!("Cannot create client save folder {}: {e}", save.display()))?;
         }
     }
+    copy_client_look_source(&sp_save, &sp_key, &save)?;
     let _ = fs::remove_file(save.join("play_time.ini"));
     let log_path = save.join("client.log");
 
@@ -761,6 +779,22 @@ mod tests {
         assert_eq!(get("NXRT_PKP_WORLD_CONNECT"), Some("127.0.0.1:47630"));
         assert_eq!(get("NXRT_PKP_WORLD_PASSWORD"), Some("pw"));
         assert_eq!(get("NXRT_MEMORY_LAZY_COMMIT"), Some("on"));
+    }
+
+    #[test]
+    fn look_source_copied_and_cleared() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_look_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let sp = base.join("sp");
+        let g00 = sp.join("account").join("k1").join("G00");
+        fs::create_dir_all(&g00).unwrap();
+        fs::write(g00.join("CMNDAT.BIN"), b"cmn").unwrap();
+        let client = base.join("client");
+        assert!(copy_client_look_source(&sp, "k1", &client).unwrap());
+        assert_eq!(fs::read(client.join(LOOK_SOURCE_DIR).join("CMNDAT.BIN")).unwrap(), b"cmn");
+        assert!(!copy_client_look_source(&sp, "other", &client).unwrap());
+        assert!(!client.join(LOOK_SOURCE_DIR).exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

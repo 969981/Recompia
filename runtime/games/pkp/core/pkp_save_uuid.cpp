@@ -240,12 +240,18 @@ bool save_look(std::vector<uint8_t>* look, std::string* why) {
     // m_CharacterCreate[0] in the unpacked CMNDAT of this game version (coop-save/SAVE-FILES-RE.md anchors; re-read 2026-12-07 on the
     // world rig's save: record 0 = the owner's look). The offset moves between save versions, so the bytes are checked for sense.
     constexpr size_t kLookAt = 0x21ff84, kLookBytes = 12;
-    const stdfs::path p = save_files::account_dir() / "G00" / "CMNDAT.BIN";
+    // A world client's save holds only S00; the launcher puts the player's own single-player CMNDAT beside it (#1264,
+    // launcher world_server.rs LOOK_SOURCE_DIR), outside account/ so the game never loads it.
+    const stdfs::path own = save_files::account_dir() / "G00" / "CMNDAT.BIN";
+    const stdfs::path copy = save_files::save_dir() / "look-source" / "CMNDAT.BIN";
+    std::error_code ec;
+    const stdfs::path p = stdfs::is_regular_file(own, ec) ? own : copy;
     Bytes file;
     if (!read_all(p, &file)) {
-        *why = "no " + u8(p);
+        *why = "no " + u8(own) + " and no " + u8(copy) + " (no single-player save to take the look from)";
         return false;
     }
+    NXLOG_I(kTag, "look: read from %s (%s)", u8(p).c_str(), p == own ? "this launch's own save" : "the launcher's copy of the single-player save");
     if (file.size() < kCmnHeader || rd32(file, 0) != kCmnMagic) {
         *why = u8(p) + " is not a game common save";
         return false;
