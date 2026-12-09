@@ -32,6 +32,9 @@ void start(uint64_t base);
 void stop();
 void game_frame(::Ctx* c, bool stage_up);
 void seat(unsigned pm_slot, bool seated);   // main thread: whose body is streamed
+// Main thread: a seated player's own animation state and air flag (from its Position). Its rows carry these, not its server body's (the
+// server body has no input, and acting scopes run game code on it).
+void report(unsigned pm_slot, const proto::Anim& a, bool airborne);
 // Main thread: what changed since the last take (false: nothing new).
 bool take(Out* out);
 // Main thread: every entity alive now (spawns) and the time, for a client that just got its snapshot.

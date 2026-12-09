@@ -31,7 +31,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 22;
+inline constexpr uint16_t kProtocolVersion = 23;   // 23: Anim in Position and EntityRow
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -158,8 +158,15 @@ bool decode(const uint8_t* body, size_t n, Snapshot* s, SnapshotSizes* sz, std::
 // Item (P4): a ground item of the server's drop manager, key = its net slot (important list index, or 0x80 + normal list index); its spawn's
 // look bytes are an ItemLook (pkp_world_proto_world.cpp); it has no state rows.
 enum class EntityKind : uint8_t { Player = 1, Resident = 2, Item = 3 };
-enum class Motion : uint8_t { Idle = 0, Walk = 1 };   // what the client shows (the server's own motion state)
-inline constexpr uint8_t kEntityVisible = 1;           // EntityRow::flags
+enum class Motion : uint8_t { Idle = 0, Walk = 1 };   // the server's own moved / still test (logs; the pose comes from Anim)
+inline constexpr uint8_t kEntityVisible = 1, kEntityAirborne = 2;   // EntityRow::flags (airborne: players, from their Position)
+// An actor's animation state as the game keeps it (world/shared/pkp_world_anim.h); 0 = unknown / none. form: a player's character number
+// (+0x5a44: a transformation); motion: the index of the motion its movement component plays (walk, run, jump, glide, swim); action: its
+// action id ([+0x18b8]+0x984). Before these, a transformation showed only on its own client and every remote body slid in an idle pose.
+struct Anim {
+    uint16_t form = 0, motion = 0, action = 0;
+    bool operator==(const Anim&) const = default;
+};
 struct EntityRow {
     EntityKind kind = EntityKind::Resident;
     uint16_t key = 0;
@@ -167,15 +174,17 @@ struct EntityRow {
     float heading = 0;
     Motion motion = Motion::Idle;
     uint8_t flags = 0;
+    Anim anim;
 };
-// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 21 bytes (u8 kind, u16 key, 3 x f32 pos,
-// f32 heading, u8 motion, u8 flags). One state is cut into parts that each fit one datagram; a client takes each part as it comes.
+// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 27 bytes (u8 kind, u16 key, 3 x f32 pos,
+// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action). One state is cut into parts that each fit one datagram; a
+// client takes each part as it comes.
 struct EntityState {
     uint32_t seq = 0, tick = 0;
     uint8_t part = 0, parts = 1;
     std::vector<EntityRow> rows;
 };
-inline constexpr size_t kRowsPerPart = 48;
+inline constexpr size_t kRowsPerPart = 36;   // 11 + 36 * 27 = 983 B + the frame head: under world_link's unreliable cap (1100 B)
 // EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the 12 bytes of
 // the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
 // world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
@@ -196,11 +205,12 @@ struct WorldTime {       // reliable: f32 daytime (s since midnight), u32 days, 
 // Position flags: kPosPlaced = the client has put its player where the Place said (or there was nothing to restore): before it, its
 // positions are the boot's spawn point and the server keeps the record as it was; kPosAirborne = the player is in the air (G0.7).
 inline constexpr uint8_t kPosPlaced = 1, kPosAirborne = 2;
-struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags
+struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags, u16 form, u16 motion, u16 action
     uint32_t seq = 0;
     float pos[3] = {};
     float heading = 0;
     uint8_t flags = 0;
+    Anim anim;            // the sender's own player
 };
 struct Place {           // server -> client, reliable: u8 has (0: no record, stay where the boot put you), 3 x f32 pos, f32 heading
     bool has = false;

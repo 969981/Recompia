@@ -345,7 +345,7 @@ void Client::send_position(double now_s) {
     if (now_s - pos_s_ < 1.0 / kPositionHz || travel::holding()) return;   // P7: none during an area travel
     proto::Position p;
     bool air = false;
-    if (!replica::own_position(p.pos, &p.heading, &air)) return;
+    if (!replica::own_position(p.pos, &p.heading, &air, &p.anim)) return;
     pos_s_ = now_s;
     p.seq = ++pos_seq_;
     p.flags = static_cast<uint8_t>((own_player::placed() ? proto::kPosPlaced : 0) | (air ? proto::kPosAirborne : 0));

@@ -7,7 +7,7 @@
 namespace nxrt::games::pkp::world::proto {
 namespace {
 
-constexpr size_t kRowBytes = 21;
+constexpr size_t kRowBytes = 27;
 constexpr size_t kMaxLook = 64;
 
 bool known(uint8_t k) {
@@ -37,6 +37,7 @@ std::vector<uint8_t> encode(const EntityState& s) {
     for (const EntityRow& e : s.rows) {
         w.u8(static_cast<uint8_t>(e.kind)).u16(e.key).f32(e.pos[0]).f32(e.pos[1]).f32(e.pos[2]).f32(e.heading);
         w.u8(static_cast<uint8_t>(e.motion)).u8(e.flags);
+        w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action);
     }
     return std::move(w.b);
 }
@@ -63,6 +64,9 @@ bool decode(const uint8_t* body, size_t n, EntityState* s, std::string* why) {
         e.heading = r.f32();
         e.motion = static_cast<Motion>(r.u8());
         e.flags = r.u8();
+        e.anim.form = r.u16();
+        e.anim.motion = r.u16();
+        e.anim.action = r.u16();
         if (!known(k) || !std::isfinite(e.pos[0]) || !std::isfinite(e.pos[1]) || !std::isfinite(e.pos[2]) || !std::isfinite(e.heading)) {
             *why = "entity row " + std::to_string(i) + " has kind " + std::to_string(k) + " or a position that is not a number";
             return false;
@@ -134,6 +138,7 @@ bool decode(const uint8_t* body, size_t n, WorldTime* t, std::string* why) {
 std::vector<uint8_t> encode(const Position& p) {
     Writer w;
     w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading).u8(p.flags);
+    w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action);
     return std::move(w.b);
 }
 
@@ -143,6 +148,9 @@ bool decode(const uint8_t* body, size_t n, Position* p, std::string* why) {
     for (float& f : p->pos) f = r.f32();
     p->heading = r.f32();
     p->flags = r.u8();
+    p->anim.form = r.u16();
+    p->anim.motion = r.u16();
+    p->anim.action = r.u16();
     if (r.ok && !(std::isfinite(p->pos[0]) && std::isfinite(p->pos[1]) && std::isfinite(p->pos[2]) && std::isfinite(p->heading))) {
         *why = "a position that is not a number";
         return false;

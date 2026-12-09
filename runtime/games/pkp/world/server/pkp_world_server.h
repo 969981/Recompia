@@ -30,6 +30,7 @@ inline constexpr int kPlayerSlots = 4;                                 // PM slo
 inline constexpr std::array<int, kPlayerSlots> kSeatOrder = {1, 2, 3, 0};   // slot 0 (the server's body) last
 inline constexpr size_t kCellRowsPerMessage = 1024;                   // a CellDelta's u16 row count, and a reliable message's size
 inline constexpr double kHoldSeconds = 30.0;                          // PLAN 8: a dropped player's slot waits this long for a rejoin
+inline constexpr double kAbsentSeconds = 3.0;                         // a placed player with no position this long is hidden (Slot::absent)
 
 struct Config {
     uint16_t port = 0;
@@ -119,6 +120,9 @@ private:
         // P7: in an area move (Begin .. its Done): no stream, its positions are dropped; go_s when its Go was sent (0: not yet)
         bool travelling = false;
         double go_s = 0;
+        // no position for kAbsentSeconds: its body is hidden and its followers released until its next position
+        bool absent = false;
+        double absent_s = 0;
         uint64_t travel_pos_dropped = 0;
     };
     // P7 (pkp_world_server_travel.cpp)

@@ -2,6 +2,7 @@
 // World server: what the server's stage looks like to a client (pkp_world_entities.h).
 #include "world/server/pkp_world_entities.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -16,6 +17,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_bodies.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 
@@ -35,7 +37,11 @@ struct Seen {
 
 uint64_t g_base = 0;
 std::array<std::atomic<bool>, players::kSlots> g_seated{};
+std::mutex g_rep_mu;
+std::array<proto::Anim, players::kSlots> g_rep{};   // g_rep_mu: each seated player's own animation state (report())
+std::array<bool, players::kSlots> g_rep_air{};      // g_rep_mu
 // game thread
+uint64_t g_res_base_rows = 0, g_res_other_rows = 0, g_res_none_rows = 0, g_res_motion_rows = 0;   // per 10 s log window
 std::map<Key, Seen> g_seen;
 double g_next_s = 0, g_last_s = 0, g_time_s = 0, g_log_s = 0;
 uint32_t g_seq = 0;
@@ -66,7 +72,7 @@ std::string hex(const std::vector<uint8_t>& b) {
     return s;
 }
 
-void row(std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now, proto::EntityKind kind, uint16_t key, uint64_t actor, double dt,
+void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now, proto::EntityKind kind, uint16_t key, uint64_t actor, double dt,
          std::vector<proto::EntitySpawn>* spawns) {
     proto::EntityRow e;
     e.kind = kind;
@@ -74,6 +80,15 @@ void row(std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now, proto::E
     std::memcpy(e.pos, reinterpret_cast<const void*>(actor + L::kPosition), 12);
     e.heading = guest::rd<float>(actor + L::kHeading);
     e.flags = proto::kEntityVisible;
+    if (kind == proto::EntityKind::Player) {   // its own client's state: the server body has no input, and acting scopes run game code on it
+        std::lock_guard<std::mutex> lk(g_rep_mu);
+        e.anim = g_rep[key];
+        if (g_rep_air[key]) e.flags |= proto::kEntityAirborne;
+    } else {
+        e.anim = anim::read(c, g_base, actor, false);
+        (anim::is_base(e.anim.action) ? g_res_base_rows : e.anim.action ? g_res_other_rows : g_res_none_rows) += 1;
+        g_res_motion_rows += e.anim.motion != 0;
+    }
     const Key k = key_of(kind, key);
     auto it = g_seen.find(k);
     if (it == g_seen.end()) {
@@ -104,7 +119,12 @@ void row(std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now, proto::E
                 it->second.look = cur_look;
                 it->second.actor_id = s.actor_id;
                 spawns->push_back(s);
-                NXLOG_I(kTag, "entities: re-spawn player %u (actor id 0x%04x) after look change: %s", key, s.actor_id, hex(s.look).c_str());
+                // #1275 (the squished body after a printer talk): the look is the server body's, which acting scopes run game code on;
+                // the reported form and the body's own form name which one changed it
+                NXLOG_I(kTag, "entities: re-spawn player %u (actor id 0x%04x) after look change: %s (body form %u, wanted %u; its client "
+                              "reports form %u; action %u)",
+                        key, s.actor_id, hex(s.look).c_str(), guest::rd<uint16_t>(actor + L::kPlayerForm),
+                        guest::rd<uint16_t>(actor + L::kPlayerWantedForm), e.anim.form, anim::action(actor));
             }
         }
         const float dx = e.pos[0] - it->second.pos[0], dz = e.pos[2] - it->second.pos[2];
@@ -118,7 +138,7 @@ void row(std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now, proto::E
     rows->push_back(e);
 }
 
-void sample(double t) {
+void sample(::Ctx* c, double t) {
     const uint64_t m = players::manager(g_base);
     if (!m) return;
     const double dt = g_last_s > 0 ? t - g_last_s : 0;
@@ -135,12 +155,12 @@ void sample(double t) {
             ++g_skipped;
             continue;
         }
-        row(&rows, &now, proto::EntityKind::Resident, static_cast<uint16_t>(chara), a, dt, &spawns);
+        row(c, &rows, &now, proto::EntityKind::Resident, static_cast<uint16_t>(chara), a, dt, &spawns);
     }
     for (unsigned s = 0; s < players::kSlots; ++s) {
         if (!g_seated[s].load(std::memory_order_acquire) || !bodies::ready(s)) continue;
         const uint64_t ch = players::in_slot(g_base, s);
-        if (ch) row(&rows, &now, proto::EntityKind::Player, static_cast<uint16_t>(s), ch, dt, &spawns);
+        if (ch) row(c, &rows, &now, proto::EntityKind::Player, static_cast<uint16_t>(s), ch, dt, &spawns);
     }
     for (auto it = g_seen.begin(); it != g_seen.end();) {
         if (now.count(it->first)) {
@@ -207,10 +227,14 @@ void start(uint64_t base) {
 void stop() { g_base = 0; }
 
 void seat(unsigned pm_slot, bool seated) {
-    if (pm_slot < players::kSlots) g_seated[pm_slot].store(seated, std::memory_order_release);
+    if (pm_slot >= players::kSlots) return;
+    g_seated[pm_slot].store(seated, std::memory_order_release);
+    std::lock_guard<std::mutex> lk(g_rep_mu);
+    g_rep[pm_slot] = proto::Anim{};
+    g_rep_air[pm_slot] = false;
 }
 
-void game_frame(::Ctx*, bool up) {
+void game_frame(::Ctx* c, bool up) {
     if (!g_base) return;
     const double t = now_s();
     if (up != g_up) {
@@ -226,8 +250,8 @@ void game_frame(::Ctx*, bool up) {
     }
     if (!up) return;
     if (t >= g_next_s) {
-        g_next_s = t + 1.0 / kSampleHz;
-        sample(t);
+        g_next_s = std::max(g_next_s + 1.0 / kSampleHz, t - 1.0 / kSampleHz);   // kSampleHz on average at any frame rate (30 fps gave 15/s)
+        sample(c, t);
     }
     if (t >= g_time_s) {
         g_time_s = t + 1.0;
@@ -242,7 +266,25 @@ void game_frame(::Ctx*, bool up) {
                 static_cast<unsigned long long>(g_samples), g_seen.size(), walking, static_cast<unsigned long long>(g_spawns),
                 static_cast<unsigned long long>(g_despawns), static_cast<unsigned long long>(g_walk_changes), static_cast<unsigned long long>(g_skipped),
                 g_have_time ? g_time.daytime : -1.f);
+        NXLOG_I(kTag, "entities: resident rows in the last 10 s: base locomotion %llu, other actions %llu, no action %llu, with a motion index %llu",
+                static_cast<unsigned long long>(g_res_base_rows), static_cast<unsigned long long>(g_res_other_rows),
+                static_cast<unsigned long long>(g_res_none_rows), static_cast<unsigned long long>(g_res_motion_rows));
+        g_res_base_rows = g_res_other_rows = g_res_none_rows = g_res_motion_rows = 0;
+        std::lock_guard<std::mutex> lk(g_rep_mu);
+        for (unsigned s = 0; s < players::kSlots; ++s)
+            if (g_seated[s].load(std::memory_order_acquire))
+                NXLOG_I(kTag, "entities: player %u reports form %u, motion %u, action %u%s", s, g_rep[s].form, g_rep[s].motion, g_rep[s].action,
+                        g_rep_air[s] ? ", in the air" : "");
     }
+}
+
+void report(unsigned pm_slot, const proto::Anim& a, bool airborne) {
+    if (pm_slot >= players::kSlots) return;
+    std::lock_guard<std::mutex> lk(g_rep_mu);
+    if (a.form != g_rep[pm_slot].form)
+        NXLOG_I(kTag, "entities: player %u's form %u -> %u (its client's own player)", pm_slot, g_rep[pm_slot].form, a.form);
+    g_rep[pm_slot] = a;
+    g_rep_air[pm_slot] = airborne;
 }
 
 bool take(Out* out) {

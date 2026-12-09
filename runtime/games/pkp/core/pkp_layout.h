@@ -147,6 +147,32 @@ constexpr uint8_t kInputLockBit = 0x20;
 // u16: the action running now. StartAction stores the started id at 0x710027e5d8 (its only non-zero writer); every end path writes 0.
 constexpr uint64_t kActionId = 0x984;
 
+// ---- actor animation state (world/shared/pkp_world_anim; modding-docs play-as/PLAY-AS-RE.md 1, 4, 5; lift 0x271360 / 0x71b590 / 0x277acc) ----
+// A player's form = a character number (1 human, 70 Ditto, ...): u16 +kPlayerForm now, +kPlayerWantedForm asked for (verified runtime). The
+// game's own change: kSetWantedForm(player, w1 form), then kFormRequestWrite(player + kFormRequest, w1 form, w2 1, w3 0, w4 0, w5
+// kFormChangeMotion) (verified runtime).
+constexpr uint64_t kPlayerForm = 0x5a44, kPlayerWantedForm = 0x5a46, kFormRequest = 0x3778;
+constexpr uint64_t kSetWantedForm = 0x6671bc, kFormRequestWrite = 0x2f14e0;
+constexpr uint16_t kFormChangeMotion = 0x3b2, kFormMax = 1000;
+constexpr uint64_t kActorCharaNumber = 0x1d0;   // actor vt+: () -> u16 character number (a player's: its form)
+constexpr uint64_t kActorStartAction = 0x338;   // actor vt+: StartAction(actor, id, params, 0, 1, 0, 0, 0)
+// kMovementIndex(actor) -> u16 its movement component index (0xffff: none). *(main + kMovementManager) + kMovementComponents + idx * 8 = the
+// component (idx < kMovementCount); component + kMoveMotion -> the motion it plays (first u32: its index in the set) (verified runtime).
+constexpr uint64_t kMovementIndex = 0x240404, kMovementManager = 0x356a778, kMovementComponents = 0x58;
+constexpr uint32_t kMovementCount = 75;
+constexpr uint64_t kMoveMotion = 0x228, kMoveMotionSet = 0x260;
+// The game's remote-pose apply (Link Play's record apply 0x271360 calls it): kPlayMotionById(x0 &u16 actor id, w1 form, w2 motion index,
+// w3 -1, w4 flag, s0): refused unless the actor's character number is w1 and it has a movement component (verified static).
+constexpr uint64_t kPlayMotionById = 0x71b590;
+// kStartBaseLocomotion(actor): StartAction of 100 (ground) or 101 / 103 by movement-component flags: what the creature AI's behaviours call
+// (cut with the AI tick on a logic-off client) (verified static).
+constexpr uint64_t kStartBaseLocomotion = 0x277acc;
+constexpr uint16_t kActionGround = 100, kActionBase101 = 101, kActionBase103 = 103, kActionTurn = 884;
+// Motion packs: *(main + kMotionPackMgr) + kMotionPacks; + kPackOfChara + number * 2 = u16 pack id (0 none); kPackRequest(packs, id),
+// kPackRelease(packs, id, flush), kPackLoaded(packs, id) bit 0 (verified runtime). A form whose pack is not loaded draws as nothing.
+constexpr uint64_t kMotionPackMgr = 0x3561738, kMotionPacks = 0x8c830, kPackOfChara = 0x4e08;
+constexpr uint64_t kPackRequest = 0x8d20a0, kPackRelease = 0x8d2420, kPackLoaded = 0x8d1130;
+
 // ---- save data ----
 constexpr uint64_t kSaveHeading = 0x741a10;      // the local player's heading while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSavePlayTime = 0x4a5418;     // double: the save's play time in seconds (0x71011358e0 reads it for "PlayHour")

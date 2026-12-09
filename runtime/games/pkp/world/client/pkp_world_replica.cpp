@@ -15,6 +15,8 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/client/pkp_world_remote_anim.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 
@@ -33,6 +35,7 @@ struct Sample {
     float pos[3] = {};
     float heading = 0;
     proto::Motion motion = proto::Motion::Idle;
+    proto::Anim anim;
 };
 struct Ent {
     proto::EntityKind kind = proto::EntityKind::Resident;
@@ -47,6 +50,7 @@ struct Pose {
     float pos[3];
     float heading;
     bool have;
+    proto::Anim anim;   // of the older sample around the pose's time (the pose and its animation keep the same delay)
 };
 
 constexpr double kSpawnRetrySeconds = 5.0;   // a refused spawn is tried again after this, kSpawnTries times in all
@@ -63,6 +67,10 @@ bool g_held = false;   // P7: an area travel runs (Begin .. Done): nothing is dr
 proto::WorldTime g_time;
 float g_own[3] = {}, g_own_head = 0;
 bool g_own_ok = false, g_own_air = false;
+proto::Anim g_own_anim;                  // g_mu
+constexpr double kLateRowSeconds = 2.0;  // rows for a despawned player that come this soon after its despawn are dropped
+std::map<uint32_t, double> g_despawned_s;   // g_mu: player entity id -> when its despawn came
+uint64_t g_rx_late_rows = 0;                // g_mu
 // main-thread counters (g_mu)
 uint64_t g_rx_states = 0, g_rx_rows = 0, g_rx_spawns = 0, g_rx_despawns = 0, g_rx_times = 0, g_rx_unspawned_rows = 0;
 // game thread
@@ -77,6 +85,8 @@ uint64_t g_player_frames = 0, g_player_moving_frames = 0;
 constexpr float kMaxStep = 100.0f;               // per frame; more is a teleport, not a stride (a run is ~8 units a frame at 60)
 bool g_first_drive = false, g_up = false;
 std::map<uint16_t, bool> g_missing_logged;
+proto::Anim g_own_logged;        // the own player's state last frame (its form-change line)
+uint64_t g_stale_players = 0;
 struct SpawnTry {
     int tries = 0;
     double next_s = 0;
@@ -106,6 +116,7 @@ bool pose_at(const Ent& e, double t, Pose* p) {
     if (t >= b->t) {
         std::memcpy(p->pos, b->pos, sizeof p->pos);
         p->heading = b->heading;
+        p->anim = b->anim;
         return true;
     }
     for (size_t i = 1; i < e.s.size(); ++i)
@@ -117,11 +128,13 @@ bool pose_at(const Ent& e, double t, Pose* p) {
     if (t <= a->t || b->t <= a->t) {
         std::memcpy(p->pos, a->pos, sizeof p->pos);
         p->heading = a->heading;
+        p->anim = a->anim;
         return true;
     }
     const float f = static_cast<float>((t - a->t) / (b->t - a->t));
     for (int k = 0; k < 3; ++k) p->pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * f;
     p->heading = lerp_angle(a->heading, b->heading, f);
+    p->anim = a->anim;
     return true;
 }
 
@@ -181,7 +194,7 @@ int pm_slot_for(int k, int member) {
     return k;
 }
 
-void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint16_t, std::vector<uint8_t>>& looks, int member) {
+void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint16_t, std::vector<uint8_t>>& looks, int member, double t) {
     std::array<bool, players::kSlots> want{};
     for (const Pose& p : poses) {
         if (p.kind != proto::EntityKind::Player || !p.have) continue;
@@ -210,18 +223,20 @@ void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint
             g_made_key[slot] = p.key;
             NXLOG_I(kTag, "replica: player member %u's body in PM slot %d got its look from the server %s", p.key, slot, ok ? "" : "(NOT applied)");
         }
-        // The step (this frame's displacement) goes to the body as its movement controller's would, so the player's animation shows a
-        // walk while it moves and the idle pose when it stands (P3-NOTES 2); then the transform.
+        // The step (this frame's displacement) feeds the body's physics step; the pose comes from remote_anim (a remote body has no
+        // input, so its own movement update picks idle whatever the step is: G0.1-RUNTIME).
         float step[3] = {p.pos[0] - g_last_pos[slot][0], p.pos[1] - g_last_pos[slot][1], p.pos[2] - g_last_pos[slot][2]};
         if (step[0] * step[0] + step[2] * step[2] > kMaxStep * kMaxStep) step[0] = step[1] = step[2] = 0;   // a jump in place: no stride
         players::set_transform(c, g_base, ch, p.pos, p.heading);
         players::set_step(c, g_base, ch, step);
+        remote_anim::player(c, static_cast<unsigned>(slot), p.key, ch, p.anim, t);
         std::memcpy(g_last_pos[slot], p.pos, sizeof p.pos);
         if (step[0] != 0 || step[2] != 0) ++g_player_moving_frames;
         ++g_player_frames;
     }
     for (unsigned s = 1; s < players::kSlots; ++s) {
         if (!g_made[s] || want[s]) continue;
+        remote_anim::removed(c, s);
         players::remove(c, g_base, s);
         g_made[s] = false;
         g_made_look[s].clear();
@@ -331,7 +346,9 @@ void remove_local_only(::Ctx* c, const std::vector<Pose>& poses, double t) {
 
 void start(uint64_t base) {
     g_base = base;
+    remote_anim::start(base);
     std::lock_guard<std::mutex> lk(g_mu);
+    g_despawned_s.clear();
     g_ents.clear();
     g_records.clear();
     g_despawn_q.clear();
@@ -352,6 +369,7 @@ void on_spawn(const proto::EntitySpawn& s) {
     e.actor_id = s.actor_id;
     e.look = s.look;
     e.spawned = true;
+    g_despawned_s.erase(id_of(s.kind, s.key));
     if (s.kind == proto::EntityKind::Resident) g_records[s.key] = s.look;
     if (++g_rx_spawns <= 100 || s.kind == proto::EntityKind::Player)
         NXLOG_I(kTag, "replica: spawn %s %u (server actor id 0x%04x, look %zu bytes)", proto::kind_name(s.kind), s.key, s.actor_id, s.look.size());
@@ -362,6 +380,7 @@ void on_despawn(const proto::EntityDespawn& d) {
     ++g_rx_despawns;
     NXLOG_I(kTag, "replica: despawn %s %u (%s)", proto::kind_name(d.kind), d.key, g_ents.count(id_of(d.kind, d.key)) ? "known" : "UNKNOWN");
     g_ents.erase(id_of(d.kind, d.key));
+    if (d.kind == proto::EntityKind::Player) g_despawned_s[id_of(d.kind, d.key)] = now_s();
     if (d.kind == proto::EntityKind::Resident) {
         g_records.erase(d.key);
         g_despawn_q.push_back(d.key);
@@ -373,6 +392,17 @@ void on_state(const proto::EntityState& st, double now) {
     if (++g_rx_states == 1) NXLOG_I(kTag, "replica: first entity state: seq %u, part %u/%u, %zu rows", st.seq, st.part + 1u, st.parts, st.rows.size());
     for (const proto::EntityRow& r : st.rows) {
         ++g_rx_rows;
+        // A row for a player after its despawn (reliable and unreliable are not ordered against each other): it made the entry again and
+        // the body was driven at its last spot forever (#1275's husk).
+        if (r.kind == proto::EntityKind::Player && !g_ents.count(id_of(r.kind, r.key))) {
+            const auto ds = g_despawned_s.find(id_of(r.kind, r.key));
+            if (ds != g_despawned_s.end() && now - ds->second < kLateRowSeconds) {
+                if (++g_rx_late_rows <= 20 || g_rx_late_rows % 200 == 0)
+                    NXLOG_I(kTag, "replica: row for player %u %.2f s after its despawn dropped (a late unreliable row; %llu so far)", r.key, now - ds->second,
+                            static_cast<unsigned long long>(g_rx_late_rows));
+                continue;
+            }
+        }
         Ent& e = g_ents[id_of(r.kind, r.key)];
         if (!e.spawned) {
             e.kind = r.kind;
@@ -384,6 +414,7 @@ void on_state(const proto::EntityState& st, double now) {
         std::memcpy(s.pos, r.pos, sizeof s.pos);
         s.heading = r.heading;
         s.motion = r.motion;
+        s.anim = r.anim;
         e.s.push_back(s);
         while (e.s.size() > kKeep) e.s.pop_front();
     }
@@ -410,12 +441,13 @@ void on_time(const proto::WorldTime& t) {
     g_time_new = true;
 }
 
-bool own_position(float pos[3], float* heading, bool* airborne) {
+bool own_position(float pos[3], float* heading, bool* airborne, proto::Anim* anim) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_own_ok) return false;
     std::memcpy(pos, g_own, sizeof g_own);
     *heading = g_own_head;
     *airborne = g_own_air;
+    *anim = g_own_anim;
     return true;
 }
 
@@ -430,6 +462,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_local_only_since.clear();
         if (!up) {
             g_made.fill(false);   // an area load wipes PM slots 1..3 and every resident
+            remote_anim::area_load();
             std::lock_guard<std::mutex> lk(g_mu);
             g_own_ok = false;
             g_despawn_q.clear();
@@ -439,10 +472,14 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
     if (const uint64_t own = players::in_slot(g_base, 0)) {
         float p[4];
         players::position(own, p);
+        const proto::Anim a = anim::read(c, g_base, own, true);   // its form, motion and action go with its next Position
+        if (a.form != g_own_logged.form) NXLOG_I(kTag, "replica: own player form %u -> %u", g_own_logged.form, a.form);
+        g_own_logged = a;
         std::lock_guard<std::mutex> lk(g_mu);
         std::memcpy(g_own, p, sizeof g_own);
         g_own_head = guest::rd<float>(own + L::kHeading);
         g_own_air = players::airborne(own);
+        g_own_anim = a;
         g_own_ok = true;
     }
     if (!logic_off) return;   // the game's own logic still places this stage (the settle): nothing is driven yet
@@ -466,7 +503,15 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         for (const auto& [id, e] : g_ents) {
             Pose p;
             if (!pose_at(e, t - kDelaySeconds, &p)) continue;
-            if (!e.s.empty() && t - e.s.back().t > kStaleSeconds) ++stale;
+            if (!e.s.empty() && t - e.s.back().t > kStaleSeconds) {
+                ++stale;
+                if (e.kind == proto::EntityKind::Player) {   // a full refresh comes every 1 s: a player with none for 3 s is gone here
+                    if (++g_stale_players <= 20 || g_stale_players % 200 == 0)
+                        NXLOG_I(kTag, "replica: player %u has had no state for %.1f s (spawned %d): its body is not driven (removed)", e.key,
+                                t - e.s.back().t, e.spawned ? 1 : 0);
+                    continue;
+                }
+            }
             poses.push_back(p);
             if (e.kind == proto::EntityKind::Player && !e.look.empty()) looks[e.key] = e.look;
         }
@@ -494,6 +539,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             }
         }
         set_resident(c, a, p.pos, p.heading);
+        remote_anim::resident(c, p.key, a, p.anim.action, t);
         ++bound;
         ++g_driven;
     }
@@ -502,7 +548,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         NXLOG_I(kTag, "replica: driving %zu residents from the server's states now (%zu local kind-2 actors with an index)", bound, g_by_chara.size());
     }
     remove_local_only(c, poses, t);
-    drive_players(c, poses, looks, member);
+    drive_players(c, poses, looks, member, t);
     if (t - g_log_s >= kLogSeconds) {
         g_log_s = t;
         size_t local_only = 0;
@@ -533,11 +579,13 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             const uint64_t body = ch ? guest::rd<uint64_t>(ch + L::kPlayerBody) : 0;
             float st[3] = {};
             if (guest::ok(body, L::kBodyFlags + 2)) std::memcpy(st, reinterpret_cast<const void*>(body + L::kBodyStep), sizeof st);
-            NXLOG_I(kTag, "replica: other player member %d in PM slot %u at %.1f %.1f %.1f (server said %.1f %.1f %.1f), body step %.2f %.2f %.2f",
-                    g_made_key[s], s, at[0], at[1], at[2], g_last_pos[s][0], g_last_pos[s][1], g_last_pos[s][2], st[0], st[1], st[2]);
+            NXLOG_I(kTag, "replica: other player member %d in PM slot %u at %.1f %.1f %.1f (server said %.1f %.1f %.1f), body step %.2f %.2f %.2f; %s",
+                    g_made_key[s], s, at[0], at[1], at[2], g_last_pos[s][0], g_last_pos[s][1], g_last_pos[s][2], st[0], st[1], st[2],
+                    remote_anim::line(c, s, ch).c_str());
         }
-        NXLOG_I(kTag, "replica: other players driven %llu frames, %llu of them moving", static_cast<unsigned long long>(g_player_frames),
-                static_cast<unsigned long long>(g_player_moving_frames));
+        NXLOG_I(kTag, "replica: other players driven %llu frames, %llu of them moving; late player rows dropped %llu, stale player drops %llu; %s",
+                static_cast<unsigned long long>(g_player_frames), static_cast<unsigned long long>(g_player_moving_frames),
+                static_cast<unsigned long long>(g_rx_late_rows), static_cast<unsigned long long>(g_stale_players), remote_anim::totals().c_str());
     }
 }
 

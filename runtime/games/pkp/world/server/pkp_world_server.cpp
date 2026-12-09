@@ -211,6 +211,7 @@ void Server::on_request(const wl::Event& e) {
     s.pos_rx = s.pos_rx_logged = s.pos_stale = 0;   // a rejoining client counts its positions from 1 again
     s.pos_seq = 0;
     s.pos_last_s = 0;
+    s.absent = false;
     s.streaming = false;
     s.travelling = false;
     s.go_s = 0;
@@ -237,6 +238,10 @@ void Server::on_disconnected(const wl::Event& e) {
         NXLOG_I(kTag, "server: %s %s dropped from slot %d after %.1f s: %s (%s); the slot waits %.0f s for a rejoin", s->name.c_str(),
                 short_uuid(s->uuid).c_str(), slot, stayed, wl::reason_name(e.reason), e.text.c_str(), kHoldSeconds);
         s->state = Slot::Held;   // the body stays for a rejoin
+        // ... but nobody sees it until then: it stood streamed at its last spot for the whole hold, and a rejoin moved that "husk" to the
+        // new place with its followers walking over (#1275). The rejoin's seat shows it again.
+        entities::seat(static_cast<unsigned>(slot), false);
+        s->absent = false;
         talks::gone(static_cast<unsigned>(slot), "dropped (slot held)");   // a talk does not wait for the rejoin
         logs::gone(static_cast<unsigned>(slot));                           // nor a gather-logs
         followers::release(static_cast<unsigned>(slot), "dropped (slot held)");   // PLAN 8: its followers stop
@@ -338,6 +343,19 @@ void Server::frame(double now_s, uint64_t ticks) {
         NXLOG_I(kTag, "server: %s %s did not come back within %.0f s; slot %d free", s.name.c_str(), short_uuid(s.uuid).c_str(), kHoldSeconds,
                 static_cast<int>(&s - slots_.data()));
         free_slot(s, "did not come back");
+    }
+    // A seated player whose client sends no position (at the title through the game's own menu, loading, gone without a goodbye yet):
+    // its body is hidden from every client and its followers let go until it sends one (the title case never ended the session).
+    for (Slot& s : slots_) {
+        if (s.state != Slot::Connected || !s.placed || s.travelling || s.absent || s.pos_last_s <= 0 || now_s - s.pos_last_s < kAbsentSeconds)
+            continue;
+        const int i = static_cast<int>(&s - slots_.data());
+        s.absent = true;
+        s.absent_s = now_s;
+        entities::seat(static_cast<unsigned>(i), false);
+        followers::release(static_cast<unsigned>(i), "absent (no position)");
+        NXLOG_I(kTag, "server: %s (slot %d) sent no position for %.1f s (not travelling): its body is hidden from every client and its followers "
+                      "let go until it sends one", s.name.c_str(), i, now_s - s.pos_last_s);
     }
     travel_frame();
     on_snapshot();
@@ -507,7 +525,7 @@ bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
     constexpr float kMoveUnits = 2.0f, kTurnRad = 0.02f;   // smaller changes wait for the next full refresh
     const float dx = a.pos[0] - b.pos[0], dy = a.pos[1] - b.pos[1], dz = a.pos[2] - b.pos[2];
     return dx * dx + dy * dy + dz * dz > kMoveUnits * kMoveUnits || std::fabs(a.heading - b.heading) > kTurnRad || a.motion != b.motion ||
-           a.flags != b.flags;
+           a.flags != b.flags || !(a.anim == b.anim);   // a pose, form or action change goes at once, not with the 1 s refresh
 }
 }  // namespace
 
@@ -734,11 +752,19 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     s.pos_flags = p.flags;
     std::memcpy(s.pos, p.pos, sizeof s.pos);
     s.heading = p.heading;
+    entities::report(static_cast<unsigned>(slot), p.anim, (p.flags & proto::kPosAirborne) != 0);   // its rows carry its own client's pose
     if (!(p.flags & proto::kPosPlaced)) {   // still the boot's spawn point: the record keeps the place the client is about to be put at
         if (++s.unplaced_rx == 1 || s.unplaced_rx % 100 == 0)
             NXLOG_I(kTag, "server: %s (slot %d) is not placed yet (%llu positions so far, now at %.1f %.1f %.1f): record and body wait", s.name.c_str(),
                     slot, static_cast<unsigned long long>(s.unplaced_rx), p.pos[0], p.pos[1], p.pos[2]);
         return;
+    }
+    if (s.absent) {
+        s.absent = false;
+        entities::seat(static_cast<unsigned>(slot), true);
+        followers::seat(static_cast<unsigned>(slot), s.uuid, s.name);   // the restore gives its followers back
+        NXLOG_I(kTag, "server: %s (slot %d) is back after %.1f s with no position: shown again at %.1f %.1f %.1f", s.name.c_str(), slot,
+                now_s_ - s.absent_s, p.pos[0], p.pos[1], p.pos[2]);
     }
     if (!s.placed) {
         s.placed = true;
