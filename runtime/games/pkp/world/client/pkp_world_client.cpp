@@ -18,6 +18,7 @@
 #include "world/client/pkp_world_craft.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_menu_cuts.h"
+#include "world/client/pkp_world_moments.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_photo.h"
@@ -209,6 +210,12 @@ void Client::on_message(const wl::Event& e) {
             proto::Photo p;
             if (!proto::decode(body, n, &p, &why)) break;
             photo::on_photo(std::move(p));
+            return;
+        }
+        case proto::Kind::Moment: {   // H16
+            proto::Moment m;
+            if (!proto::decode(body, n, &m, &why)) break;
+            moments::on_moment(m);
             return;
         }
         case proto::Kind::EntityDespawn: {

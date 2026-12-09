@@ -21,6 +21,7 @@
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_menu_cuts.h"
+#include "world/client/pkp_world_moments.h"
 #include "world/client/pkp_world_objects.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
@@ -41,6 +42,7 @@
 #include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_mode_stack.h"
+#include "world/server/pkp_world_moments.h"
 #include "world/server/pkp_world_own_scenes.h"
 #include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_dirty.h"
@@ -130,6 +132,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::outcomes::remove();
         world::client::craft::remove();
         world::client::photo::remove();
+        world::client::moments::stop();
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();
@@ -189,6 +192,7 @@ void install_server(const FeatureInstall& in) {
     world::server::requests::install(in.hooks, in.base);
     world::server::dirty::install(in.hooks, in.base);
     world::server::talks::install(in.hooks, in.base);
+    world::server::moments::install(in.hooks, in.base);  // H16: forward dex/recipe/habitat scenes to acting client
     world::server::friends::install(in.hooks, in.base);
     world::server::followers::install(in.hooks, in.base);   // P7 people: who follows whom, restored after moves and rejoins
     world::server::passcode::install(in.hooks, in.base);    // P7 people: a passcode box is its placer's
@@ -226,6 +230,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::outcomes::install(in.hooks, in.base);
     world::client::craft::install(in.hooks, in.base);    // H14: crafting result intent
     world::client::photo::install(in.hooks, in.base);    // H15: photo histories & island photo slots
+    world::client::moments::start(in.base);              // H16: play server-forwarded moments
     world::client::shared::start(in.base);
     world::client::drift::start(in.base);   // P7w: this client's own writes into the shared state, put back
     world::client::digest::start(in.base);                // H13: drift detection & resync
@@ -306,6 +311,7 @@ void game_frame(::Ctx* c) {
         world::client::craft::game_frame(up, now_s());   // H14: expire timed-out in-flight craft tags
         world::client::photo::game_frame(up, now_s());   // H15: apply island photo broadcasts & expire in-flight tags
         world::client::talk::game_frame(c, up);
+        world::client::moments::game_frame(c, up);   // H16: play dex/recipe/habitat moments from server
         world::client::shared::game_frame(up);
         world::client::drift::game_frame(up, now_s());   // P7w: after the shared layer's writes of this frame
         world::client::digest::game_frame(c, up, world::client::logic_off::on());   // H13
@@ -325,6 +331,7 @@ void remove() {
         world::server::tick::stop();
         world::server::pause::stop();
         world::server::talks::stop();
+        world::server::moments::stop();
         world::server::actions::stop();
         world::server::building::stop();
         world::server::followers::stop();
@@ -356,6 +363,7 @@ void remove() {
         world::client::outcomes::remove();
         world::client::craft::remove();
         world::client::photo::remove();
+        world::client::moments::stop();
         world::client::shared::stop();
         world::client::drift::stop();
         world::client::apply::stop();

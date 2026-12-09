@@ -1461,5 +1461,16 @@ constexpr uint32_t kPhotoSlotBuf = 0x8;                  // mgr +: u8* buffer (4
 constexpr uint32_t kPhotoSlotSizes = 0x678;              // mgr +: u64 sizes[40]
 constexpr uint32_t kPhotoSlotCount = 40;
 constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, image_ptr, size <= 0x6400) -> 1
+// ---- World server H16: server-forwarded moments + client challenge-tick cut ----
+// Moments forwarded to the acting client (world/server/pkp_world_moments.*, world/client/pkp_world_moments.*):
+//   kDexScene(slot, &actor_id), kRecipeLearn(player, id, quiet, w3..w7) -> kRecipeNotice(slot, id, w2..w6),
+//   kHabitatScene(slot, habitat, placed, flag).
+// Client challenge-history writer (o.client-challenge-history-writer): kChallengeTick(CM) steps 15 challenges/frame
+// and calls 0x637040 to reset R+0x6fb0ae+id*0xd8 to 0x01; skipped on a logic-off client.
+constexpr uint64_t kDexScene = 0x3b9060;
+constexpr uint64_t kRecipeLearn = 0x2e7240;
+constexpr uint64_t kRecipeNotice = 0x2f5480;
+constexpr uint64_t kHabitatScene = 0x45f2a0;
+constexpr uint64_t kChallengeTick = 0x631220;
 
 }  // namespace nxrt::games::pkp::layout

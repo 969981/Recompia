@@ -59,8 +59,9 @@ enum class Kind : uint8_t {
     DigestResync = 28,  // both ways, reliable: mismatch report + domain snapshot replace (P8 / PLAN 6.5)
     CraftResult = 29,   // client -> server, reliable: craft world-state replay (H14)
     Photo = 30,        // both ways, reliable: photo history credit + island photo slot sync (H15)
+    Moment = 31,        // server -> acting client, reliable: dex/recipe/habitat presentation moments (H16)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 30;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 31;
 
 struct KindInfo {
     Kind kind;
@@ -606,6 +607,21 @@ struct Photo {
 };
 std::vector<uint8_t> encode(const Photo& p);
 bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why);
+// ---- presentation moments (H16, pkp_world_proto_moment.cpp) ----
+// Kind::Moment (31, server -> acting client, reliable): u8 type, u32 seq, 5 x u32 args.
+enum class MomentType : uint8_t {
+    DexRegistered = 1,   // a = u16 actor_id -> client plays 0x3b9060(0, &actor_id)
+    RecipeLearned = 2,   // a = recipe_id, b..e = notice flags -> client plays 0x2f5480(0, a, b, c, d, e, 0)
+    HabitatFound = 3,    // a = habitat, b = placed, c = flag -> client plays 0x45f2a0(0, a, b, c)
+};
+const char* moment_type_name(MomentType t);
+struct Moment {
+    MomentType type = MomentType::DexRegistered;
+    uint32_t seq = 0;
+    uint32_t a = 0, b = 0, c = 0, d = 0, e = 0;
+};
+std::vector<uint8_t> encode(const Moment& m);
+bool decode(const uint8_t* body, size_t n, Moment* m, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

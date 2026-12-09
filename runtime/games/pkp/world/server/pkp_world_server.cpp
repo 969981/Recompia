@@ -19,6 +19,7 @@
 #include "world/server/pkp_world_craft.h"
 #include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_photo.h"
+#include "world/server/pkp_world_moments.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_followers.h"
@@ -340,6 +341,13 @@ void Server::frame(double now_s, uint64_t ticks) {
             if (i == b.from_slot || slots_[i].state != Slot::Connected || slots_[i].awaiting) continue;
             link_->send(slots_[i].conn, wl::Channel::Reliable, msg);
         }
+    for (const moments::Outgoing& o : moments::take_out()) {   // H16: send server-queued moments to the acting client
+        if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || slots_[o.slot].awaiting) continue;
+        const std::vector<uint8_t> body = proto::encode(o.moment);
+        const bool ok = link_->send(slots_[o.slot].conn, wl::Channel::Reliable,
+                                    proto::frame(proto::Kind::Moment, body.data(), body.size()));
+        NXLOG_I(kTag, "server: sent Moment %s seq %u to slot %u (%s)", proto::moment_type_name(o.moment.type),
+                o.moment.seq, o.slot, ok ? "ok" : "COULD NOT be queued");
     }
     if (!backups_.busy()) records::flush(now_s, false, "positions moved");
     if (unhandled_ != unhandled_logged_ && now_s - unhandled_log_s_ >= 1.0) {

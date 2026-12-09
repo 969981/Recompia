@@ -1252,3 +1252,7 @@ entryhook 0x710074df80
 #   and island photo slot writer 0x7100610d14 (x0 R+0x1232b40, w1 slot 0..39, x2 image ptr, x3 size <= 0x6400).
 entryhook 0x7101136580
 entryhook 0x7100610d14
+#   World server H16 (world/client/pkp_world_logic_off.cpp): periodic challenge evaluator 0x7100631220 (steps 15 active challenges/frame
+#   and calls 0x637040 to write 0x01 into R+0x6fb0ae+id*0xd8 when 0x6371b0 says a challenge regressed; o.client-challenge-history-writer):
+#   skipped on a logic-off client so the server's challenge states stay authoritative.
+entryhook 0x7100631220
