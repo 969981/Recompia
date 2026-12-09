@@ -194,17 +194,18 @@ bool file(::Ctx* c, uint64_t base, const Move& m, std::string* why) {
     const uint32_t before = guest::rd<uint32_t>(gm + L::kTripRecord);
     if (!idle(base, why)) return false;
     const uint64_t rec = gm + L::kTripRecord;
-    // H11: kMoveByStage w3 = 1 sets GM+0x38 = 1 ("Return Home": 0xb3480 -> 0x4e7c40 + loader 0x24316c -> event 0xeb2),
-    // which shows "Your home could not be found" whenever the area's R+0xa316a0 home record is empty. World-server area
-    // moves always arrive at the area's normal entrance / safe arrival point (w3 = 0).
-    uint32_t w3 = m.w[1];
-    if (m.filer == Filer::ByStage && w3 != 0) {
-        NXLOG_I(kTag, "%s trip: normalizing w3 %u -> 0 (area-entrance arrival, skipping home-return event 0xeb2)", g_who, w3);
-        w3 = 0;
-    }
     const uint64_t r = save_root(base);
     const uint16_t home_room = r && guest::ok(r + L::kHomeRecord, 8) ? guest::rd<uint16_t>(r + L::kHomeRecord) : 0;
     const uint32_t home_flag = r && guest::ok(r + L::kHomeRecord, 8) ? guest::rd<uint32_t>(r + L::kHomeRecord + 4) : 0;
+    const bool has_home = home_room != 0 || home_flag != 0;
+    // H11: kMoveByStage w3 = 1 sets GM+0x38 = 1 ("Return Home": 0xb3480 -> 0x4e7c40 + loader 0x24316c -> event 0xeb2),
+    // which shows "Your home could not be found" when R+0xa316a0 is empty. Keep w3 = 1 when a home record exists,
+    // and clear w3 -> 0 when there is no home so the player arrives cleanly at the area entrance without event 0xeb2.
+    uint32_t w3 = m.w[1];
+    if (m.filer == Filer::ByStage && w3 != 0 && !has_home) {
+        NXLOG_I(kTag, "%s trip: normalizing w3 %u -> 0 (no home in R+0xa316a0: room=0 flag=0; skipping event 0xeb2)", g_who, w3);
+        w3 = 0;
+    }
     g_replay = true;
     if (m.filer == Filer::ByIndex)
         guest::call(c, base + L::kMoveByIndex, rec, m.index, m.w[0], 0, 0, guest::scratch(c));

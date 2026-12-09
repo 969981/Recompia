@@ -87,7 +87,7 @@ int on_depart_event(::Ctx* c, uint64_t, void*) {
     if (!g_base || (ev != L::kDepartPlain && ev != L::kDepartOnline)) return 0;
     trip::Move m;
     m.stage = static_cast<uint8_t>(c->x[3]);
-    m.w[1] = 0;  // H11: area-entrance arrival (w3=1 triggers Return Home 0x4e7c40 + event 0xeb2 "home not found")
+    m.w[1] = 1;  // H11: map trips ask for home arrival; trip::file keeps w3=1 if R+0xa316a0 has a home, else clears to 0
     if (m.stage == L::kStageCloudIsland || m.stage < 1 || m.stage > trip::kMaxStage) return 0;
     request(m, proto::TravelReason::Map, ev == L::kDepartPlain ? "map departure (event 0xeb1)" : "map departure (event 0xed8)");
     return 1;
@@ -97,7 +97,7 @@ int on_depart_follower(::Ctx* c, uint64_t addr, void*) {
     if (!g_base) return 0;
     trip::Move m;
     m.stage = static_cast<uint8_t>(addr == g_base + L::kDepartFollower ? c->x[3] : c->x[2]);
-    m.w[1] = 0;  // H11: area-entrance arrival (w3=1 triggers Return Home 0x4e7c40 + event 0xeb2 "home not found")
+    m.w[1] = 1;  // H11: map trips ask for home arrival; trip::file keeps w3=1 if R+0xa316a0 has a home, else clears to 0
     if (m.stage == L::kStageCloudIsland || m.stage < 1 || m.stage > trip::kMaxStage) return 0;
     request(m, proto::TravelReason::Map, "map departure with a follower");
     return 1;
