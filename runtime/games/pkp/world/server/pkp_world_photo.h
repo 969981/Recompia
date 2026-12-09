@@ -18,6 +18,8 @@ namespace nxrt::games::pkp::world::server::photo {
 
 struct Broadcast {
     unsigned from_slot = 0;   // sender pm_slot (skip echo back to sender)
+    uint8_t stage = 0;        // stage whose R+0x1232b40 holds this slot (H19)
+    std::string who;          // sender name for logs
     proto::Photo photo;
 };
 
@@ -25,8 +27,10 @@ void start(uint64_t base);
 void stop();
 // Main thread: enqueue a Photo intent received from `pm_slot`.
 void push(unsigned pm_slot, const std::string& who, proto::Photo p);
-// Main thread: take pending PlaceSlot broadcasts to send to other clients.
+// Main thread: take pending PlaceSlot broadcasts to send to peers in the same stage.
 std::vector<Broadcast> take_broadcasts();
+// Main thread: the PlaceSlot photos placed this run on the server's current stage (a joiner's catch-up at stream start, H19).
+std::vector<proto::Photo> catchup_for_current_stage(uint8_t* out_stage = nullptr);
 // Game thread: replay queued Photo intents inside the acting player's scope.
 void game_frame(::Ctx* c, bool stage_up);
 

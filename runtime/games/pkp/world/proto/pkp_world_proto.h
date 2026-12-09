@@ -29,8 +29,8 @@ namespace nxrt::games::pkp::world::proto {
 // the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
 // and BreakDrop intents (P6e); 15: left for area travel, unused; 16: building kits (BuildKit intent, H6); 17: Travel, the area move with
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
-// 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31)
-inline constexpr uint16_t kProtocolVersion = 20;
+// 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19)
+inline constexpr uint16_t kProtocolVersion = 21;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -591,16 +591,17 @@ struct CraftResult {
 };
 std::vector<uint8_t> encode(const CraftResult& cr);
 bool decode(const uint8_t* body, size_t n, CraftResult* cr, std::string* why);
-// ---- photos (H15, pkp_world_proto_photo.cpp) ----
-// Kind::Photo (30, both ways, reliable): u8 type, u32 seq, u16 subject_or_slot, u32 image_len, image bytes.
+// ---- photos (H15 / H19, pkp_world_proto_photo.cpp) ----
+// Kind::Photo (30, both ways, reliable): u8 type, u8 stage, u32 seq, u16 subject_or_slot, u32 image_len, image bytes.
 inline constexpr uint32_t kPhotoSlotMaxBytes = 0x6400;   // 25600 B per island photo slot
 enum class PhotoType : uint8_t {
     TookSubject = 1,   // client -> server: player took photo of subject_id (1..0xcf)
-    PlaceSlot = 2,     // client -> server -> other clients: placed photo image in island slot (0..39)
+    PlaceSlot = 2,     // client -> server -> peers in same stage: placed photo image in stage's island slot (0..39)
 };
 const char* photo_type_name(PhotoType t);
 struct Photo {
     PhotoType type = PhotoType::TookSubject;
+    uint8_t stage = 0;            // PlaceSlot: stage id whose R+0x1232b40 holds the slot (0 = TookSubject / unspecified)
     uint32_t seq = 0;
     uint16_t subject_or_slot = 0;
     std::vector<uint8_t> image;

@@ -193,7 +193,7 @@ bool enter(::Ctx* c, uint64_t base, uint8_t requester, const State& s, std::stri
     c->v[0].f[0] = s.scale > 0.0f ? s.scale : 1.0f;
     // The replay runs on the server for everyone: the requester must be this process's own member index, or 0x99cac0 undoes the
     // enter (island phase 0). The asked requester stays in the logs only.
-    const uint32_t own = static_cast<uint32_t>(guest::call(c, base + L::kOwnMemberIndex) & 0xffu);
+    const uint32_t own = static_cast<uint32_t>(guest::call(c, base + L::kOwnMemberIndexFn, 0) & 0xffu);
     NXLOG_I(kTag, "server dream: enter replay for requester %u runs as this process's own member index %u", requester, own);
     g_replay = true;
     guest::call_n<6>(c, base + L::kDreamIslandEnter,

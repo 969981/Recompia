@@ -334,13 +334,21 @@ void Server::frame(double now_s, uint64_t ticks) {
         snapshot::ask("timed autosave");
     }
     stream();
-    for (const photo::Broadcast& b : photo::take_broadcasts()) {   // H15: broadcast island photo placements to peers
+    for (const photo::Broadcast& b : photo::take_broadcasts()) {   // H15/H19: island photo placements to the streaming peers
         const std::vector<uint8_t> body = proto::encode(b.photo);
         const std::vector<uint8_t> msg = proto::frame(proto::Kind::Photo, body.data(), body.size());
+        int sent = 0, skipped = 0;   // a joiner still awaiting its snapshot gets this placement in its catch-up instead
         for (size_t i = 0; i < slots_.size(); ++i) {
-            if (i == b.from_slot || slots_[i].state != Slot::Connected || slots_[i].awaiting) continue;
-            link_->send(slots_[i].conn, wl::Channel::Reliable, msg);
+            if (i == b.from_slot || slots_[i].state != Slot::Connected) continue;
+            if (slots_[i].awaiting || !slots_[i].streaming) {
+                ++skipped;
+                continue;
+            }
+            sent += link_->send(slots_[i].conn, wl::Channel::Reliable, msg) ? 1 : 0;
         }
+        NXLOG_I(kTag, "photo: SENT PlaceSlot stage %u slot %u (%zu B, seq %u) from %s to %d peers (%d not streaming yet)",
+                static_cast<unsigned>(b.stage), static_cast<unsigned>(b.photo.subject_or_slot), b.photo.image.size(), b.photo.seq,
+                b.who.c_str(), sent, skipped);
     }
     for (const moments::Outgoing& o : moments::take_out()) {   // H16: send server-queued moments to the acting client
         if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || slots_[o.slot].awaiting) continue;
@@ -460,6 +468,16 @@ void Server::start_stream(Slot& s, uint32_t gen) {
             s.name.c_str(), slot, items.size(), rec && rec->has_bag ? "its bag record" : "no bag yet (its starter bag follows)", replay.rows.size());
     regions::stream(static_cast<unsigned>(slot), gen);   // P6a: its catch-up of the shared regions since its save's ask
     player_data::resend(static_cast<unsigned>(slot));    // and its own claims and friendships
+    uint8_t photo_stage = 0;
+    const std::vector<proto::Photo> photos = photo::catchup_for_current_stage(&photo_stage);   // H19: placed since its save's ask
+    size_t photo_bytes = 0;
+    for (const proto::Photo& ph : photos) {
+        photo_bytes += ph.image.size();
+        send_reliable(s, proto::Kind::Photo, proto::encode(ph));
+    }
+    if (!photos.empty())
+        NXLOG_I(kTag, "photo: CATCHUP %zu island slots (%zu B) of stage %u to %s (slot %d)", photos.size(), photo_bytes,
+                static_cast<unsigned>(photo_stage), s.name.c_str(), slot);
     s.streaming = true;
     s.sent.clear();
     s.full_s = 0;

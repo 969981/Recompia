@@ -15,6 +15,7 @@ const char* photo_type_name(PhotoType t) {
 std::vector<uint8_t> encode(const Photo& p) {
     Writer w;
     w.u8(static_cast<uint8_t>(p.type))
+        .u8(p.stage)
         .u32(p.seq)
         .u16(p.subject_or_slot)
         .u32(static_cast<uint32_t>(p.image.size()));
@@ -30,6 +31,7 @@ bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why) {
         return false;
     }
     p->type = static_cast<PhotoType>(ty);
+    p->stage = r.u8();
     p->seq = r.u32();
     p->subject_or_slot = r.u16();
     const uint32_t img_len = r.u32();

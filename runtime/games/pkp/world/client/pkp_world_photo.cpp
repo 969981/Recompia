@@ -10,6 +10,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::client::photo {
 namespace {
@@ -90,9 +91,12 @@ int on_photo_slot_write(::Ctx* c, uint64_t, void*) {
     const uint64_t img_size = c->x[3];
     if (slot >= L::kPhotoSlotCount || img_size > proto::kPhotoSlotMaxBytes) return 0;
     if (img_size > 0 && !guest::ok(img_ptr, static_cast<size_t>(img_size))) return 0;
+    const int st_id = trip::stage(s.base);
+    const uint8_t stage = st_id > 0 && st_id <= 0xff ? static_cast<uint8_t>(st_id) : 0;
 
     proto::Photo p;
     p.type = proto::PhotoType::PlaceSlot;
+    p.stage = stage;
     p.subject_or_slot = static_cast<uint16_t>(slot);
     if (img_size > 0) {
         p.image.resize(static_cast<size_t>(img_size));
@@ -106,8 +110,8 @@ int on_photo_slot_write(::Ctx* c, uint64_t, void*) {
         s.out.push_back(std::move(p));
         ++s.sent_slot;
     }
-    NXLOG_I(kTag, "photo: client placed photo in island slot %u (%llu B, seq %u): queued Photo::PlaceSlot",
-            slot, static_cast<unsigned long long>(img_size), seq);
+    NXLOG_I(kTag, "photo: client placed photo in stage %u island slot %u (%llu B, seq %u): queued Photo::PlaceSlot",
+            static_cast<unsigned>(stage), slot, static_cast<unsigned long long>(img_size), seq);
     return 0;
 }
 
@@ -115,6 +119,13 @@ void apply_slot(uint64_t base, const proto::Photo& p) {
     State& s = st();
     const uint16_t slot = p.subject_or_slot;
     if (slot >= L::kPhotoSlotCount || p.image.size() > proto::kPhotoSlotMaxBytes) return;
+    const int cur_i = trip::stage(base);
+    const uint8_t cur_stage = cur_i > 0 && cur_i <= 0xff ? static_cast<uint8_t>(cur_i) : 0;
+    if (p.stage != 0 && cur_stage != 0 && p.stage != cur_stage) {
+        NXLOG_I(kTag, "photo: IGNORED server Photo::PlaceSlot stage=%u (client in stage=%u) slot=%u size=%zu B seq=%u",
+                static_cast<unsigned>(p.stage), static_cast<unsigned>(cur_stage), static_cast<unsigned>(slot), p.image.size(), p.seq);
+        return;
+    }
     const uint64_t r = guest::deref(base + L::kSaveRoot);
     if (!r) return;
     const uint64_t mgr = r + L::kPhotoSlots;
@@ -123,13 +134,15 @@ void apply_slot(uint64_t base, const proto::Photo& p) {
     if (!buf || !guest::ok(buf + uint64_t{slot} * proto::kPhotoSlotMaxBytes, proto::kPhotoSlotMaxBytes)) return;
 
     const uint64_t old_size = guest::rd<uint64_t>(mgr + L::kPhotoSlotSizes + uint64_t{slot} * 8);
+    guest::wr<uint8_t>(mgr + L::kPhotoSlotValid + slot, p.image.empty() ? 0u : 1u);
     guest::wr<uint64_t>(mgr + L::kPhotoSlotSizes + uint64_t{slot} * 8, static_cast<uint64_t>(p.image.size()));
     if (!p.image.empty()) {
         std::memcpy(reinterpret_cast<void*>(buf + uint64_t{slot} * proto::kPhotoSlotMaxBytes), p.image.data(), p.image.size());
     }
     ++s.applied_slot;
-    NXLOG_I(kTag, "photo: applied server Photo::PlaceSlot seq %u into island slot %u (%llu -> %zu B)",
-            p.seq, static_cast<unsigned>(slot), static_cast<unsigned long long>(old_size), p.image.size());
+    NXLOG_I(kTag, "photo: APPLIED server Photo::PlaceSlot stage=%u slot=%u (%llu -> %zu B, seq %u)",
+            static_cast<unsigned>(p.stage ? p.stage : cur_stage), static_cast<unsigned>(slot),
+            static_cast<unsigned long long>(old_size), p.image.size(), p.seq);
 }
 
 }  // namespace

@@ -15,6 +15,7 @@
 // advance, a choice list with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering (the server's
 // deadlines answer), `answers on`. P6a: buy, claim, container, peek (the commands' list is at intent_command). What the field deltas and
 // the player data bring is logged by the view (pkp_world_bot_view.h). P7: travel <stage>, vote yes|no|none (pkp_world_bot_travel.h).
+// H19: placebox x y z [dir] and placeboxrel dx dy dz [dir] (the passcode box's part); island photo messages are logged.
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
 //   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
@@ -37,6 +38,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/world_link.h"
 #include "world/bot/pkp_world_bot_intents.h"
@@ -47,6 +49,7 @@
 namespace wl = nxrt::world_link;
 namespace proto = nxrt::games::pkp::world::proto;
 namespace intents = nxrt::games::pkp::world::bot::intents;
+namespace layout = nxrt::games::pkp::layout;
 using nxrt::games::pkp::world::bot::Traveller;
 using nxrt::games::pkp::world::bot::View;
 
@@ -417,6 +420,16 @@ private:
                 }
                 break;
             }
+            case proto::Kind::Photo: {   // H19: island photo placements from the server (logged, not kept)
+                proto::Photo ph;
+                if (!proto::decode(body, n, &ph, &why)) {
+                    NXLOG_W(kTag, "%s: photo message does not decode: %s", a_.name.c_str(), why.c_str());
+                    break;
+                }
+                NXLOG_I(kTag, "%s: photo %s stage %u slot %u (%zu B, seq %u)", a_.name.c_str(), proto::photo_type_name(ph.type),
+                        static_cast<unsigned>(ph.stage), static_cast<unsigned>(ph.subject_or_slot), ph.image.size(), ph.seq);
+                break;
+            }
             default: break;
         }
     }
@@ -559,7 +572,7 @@ bool intent_command(Bot& bot, const std::string& line) {
     for (std::string s; is >> s;) w.push_back(s);
     auto num = [](const std::string& s) { return std::strtoll(s.c_str(), nullptr, 0); };
     auto at = [&](size_t i) { return i < w.size() ? static_cast<int>(num(w[i])) : 0; };
-    const bool rel = verb == "breakrel" || verb == "placerel" || verb == "placepartrel" || verb == "pickuppartrel";
+    const bool rel = verb == "breakrel" || verb == "placerel" || verb == "placepartrel" || verb == "pickuppartrel" || verb == "placeboxrel";
     int x = at(0), y = at(1), z = at(2);
     if (rel) {
         int ox, oy, oz;
@@ -585,6 +598,10 @@ bool intent_command(Bot& bot, const std::string& line) {
     }
     if (verb == "placepart" || verb == "placepartrel") {
         bot.send_intent(intents::add_part(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint8_t>(at(4)), w.size() > 5 && w[5] == "rm"));
+        return true;
+    }
+    if (verb == "placebox" || verb == "placeboxrel") {   // H19: the passcode box's part, as placepart with that part id
+        bot.send_intent(intents::add_part(x, y, z, layout::kPasscodeBoxPart, static_cast<uint8_t>(at(3)), false));
         return true;
     }
     if (verb == "pickuppart" || verb == "pickuppartrel") {
