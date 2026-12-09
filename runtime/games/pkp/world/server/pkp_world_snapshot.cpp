@@ -16,7 +16,9 @@
 #include "nxrt/services_api.h"
 #include "world/server/pkp_world_backups.h"
 #include "world/server/pkp_world_regions.h"
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server::snapshot {
 namespace {
@@ -169,6 +171,14 @@ void done(uint64_t tick) {
     s.id = g_next_id++;
     s.tick = static_cast<uint32_t>(tick);
     for (auto& [path, bytes] : files) s.files.push_back({path, std::move(bytes)});
+    // H8: embed memory-only Dream Island state in snapshots taken on stage 0xb so late joiners and Go followers restore it cleanly.
+    if (g_base && trip::stage(g_base) == L::kStageDreamIsland) {
+        dream::State ds;
+        if (dream::read_memory(g_base, &ds)) {
+            s.files.push_back({dream::kSidecarPath, dream::encode_sidecar(ds)});
+            NXLOG_I(kTag, "snapshot %u: embedded %s (%s)", s.id, dream::kSidecarPath, dream::describe(ds).c_str());
+        }
+    }
     NXLOG_I(kTag, "snapshot %u: the autosave is back at idle %.2f s after the ask; %zu files from %llu writes; packing", s.id, took, s.files.size(),
             static_cast<unsigned long long>(writes));
     std::thread([s = std::move(s), took, gen = g_gen]() mutable {

@@ -27,7 +27,7 @@ constexpr KindInfo kKinds[] = {
     {Kind::Place, "Place", Channel::Reliable, 1, true},
     {Kind::Refusal, "Refusal", Channel::Reliable, 1, true},
     {Kind::PlayerData, "PlayerData", Channel::Reliable, 1, true},
-    {Kind::Travel, "Travel", Channel::Reliable, 1, true},
+    {Kind::Travel, "Travel", Channel::Reliable, 2, true},
 };
 static_assert(std::size(kKinds) == kKindLast - kKindFirst + 1, "one row per kind id");
 

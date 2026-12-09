@@ -1242,3 +1242,6 @@ entryhook 0x71001fbbf4
 #   0x71002cfc88 (x0 &16-byte out, x1 player; offline the save's own id for everyone). Its passcode-box callers (return 0x7100778530 in
 #   the placement 0x71007784a0, 0x71007848c0 in the owner test 0x7100784800) get the asked player's UUID on the server.
 entryhook 0x71002cfc88
+#   World server H8 (world/server/pkp_world_travel.cpp, world/client/pkp_world_travel.cpp; DREAM-ISLAND-WS-RE.md):
+#   Dream Island leave entry 0x71009a5260 (x0 islandState, w1 requester; 0x71009a50ac enter and 0x7100241324 save request are declared above).
+entryhook 0x71009a5260

@@ -127,6 +127,7 @@ void Client::on_message(const wl::Event& e) {
         NXLOG_I(kTag, "client: snapshot %u (server tick %u) in %.2f s after the welcome: %zu bytes -> %zu bytes of %zu files, unpacked in %.1f ms",
                 s.id, s.tick, now_s_ - joined_s_, n, sz.raw, s.files.size(), sz.ms);
         for (const proto::SnapshotFile& f : s.files) NXLOG_I(kTag, "client: snapshot file %s: %zu bytes", f.path.c_str(), f.bytes.size());
+        travel::apply_snapshot_dream(s);
         snapshot_ = std::move(s);
         snapshot_sizes_ = sz;
         have_snapshot_ = true;

@@ -322,6 +322,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/shared/pkp_world_domains.cpp"
         "${_pkp}/world/server/pkp_world_domain_writers.cpp"
         "${_pkp}/world/server/pkp_world_weather.cpp"
+        "${_pkp}/world/shared/pkp_world_dream.cpp"
         "${_pkp}/world/server/pkp_world_server.cpp"
         "${_pkp}/world/server/pkp_world_server_travel.cpp"
         "${_pkp}/world/server/pkp_world_travel.cpp"

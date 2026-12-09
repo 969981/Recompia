@@ -22,6 +22,7 @@ bool g_open = false;
 uint32_t g_id = 0;
 std::string g_asker;
 uint8_t g_stage = 0;
+proto::TravelReason g_reason = proto::TravelReason::Map;
 double g_until = 0;
 int g_shown_left = -1;
 uint64_t g_prev = 0;   // game thread: last frame's buttons
@@ -29,24 +30,33 @@ uint64_t g_prev = 0;   // game thread: last frame's buttons
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 void show(int left) {
-    notices::post(kNotice, g_asker + " wants to travel to area " + std::to_string(g_stage) + ". L + A: go, L + B: stay (" + std::to_string(left) +
+    std::string dest;
+    if (g_reason == proto::TravelReason::DreamEnter)
+        dest = "go to Dream Island";
+    else if (g_reason == proto::TravelReason::DreamLeave)
+        dest = "leave Dream Island for area " + std::to_string(g_stage);
+    else
+        dest = "travel to area " + std::to_string(g_stage);
+    notices::post(kNotice, g_asker + " wants to " + dest + ". L + A: go, L + B: stay (" + std::to_string(left) +
                                " s; no answer counts as go)",
                   1.5);
 }
 
 }  // namespace
 
-void open(uint32_t id, const std::string& asker, uint8_t stage, double wait_s) {
+void open(uint32_t id, const std::string& asker, uint8_t stage, double wait_s, proto::TravelReason reason) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_open = true;
     g_id = id;
     g_asker = asker;
     g_stage = stage;
+    g_reason = reason;
     g_until = now_s() + wait_s;
     g_shown_left = static_cast<int>(std::ceil(wait_s));
     g_prev = hid::sampled_buttons();   // a pair held already is not an answer
     show(g_shown_left);
-    NXLOG_I(kTag, "travel prompt: move %u: %s asks to go to stage %u; %.0f s to answer (L + A go, L + B stay)", id, asker.c_str(), stage, wait_s);
+    NXLOG_I(kTag, "travel prompt: move %u (%s): %s asks to go to stage %u; %.0f s to answer (L + A go, L + B stay)", id, proto::reason_name(reason),
+            asker.c_str(), stage, wait_s);
 }
 
 void close(const std::string& message) {
