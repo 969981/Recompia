@@ -130,6 +130,12 @@ constexpr uint64_t kHeading = 0x2404;            // heading (radians, atan2(x, z
 // The local player's class (vtable main+0x322fda8) overrides both getters (0x71002e4084, 0x71002e4420): while its mode word at +0x5a34 is 0
 // and the byte at +0x5a39 is 0 (vtable slots 504/512), the position and heading come from the save data instead (+0x7419f0, +0x741a10).
 constexpr uint64_t kPlayerMode = 0x5a34, kPlayerModeByte = 0x5a39;
+// The local class's "who am I" virtuals (lifted bodies, #1267): kIsLocalPlayer vt+0x200 (0x2e3d9c) = 1 if u32 +kPlayerMode (the PM slot
+// 0x28bcb4 stored) is 0, (u8 +kPlayerModeByte == 1) if it is 1, else 0: offline only PM slot 0's body is "this process's own player".
+// kIsLocalPad vt+0x1f8 (0x2e3d5c)(actor, w1 pad) = (+kPlayerModeByte == pad) && vt+0x200: the position / heading getters ask it with
+// pad 0 and read the save copy (root+0x7419f0 / +0x741a10) when it is 1. vt+0x210 0x667188 returns +kPlayerMode, vt+0x218 0x667194
+// returns +kPlayerModeByte (the local pad index; the bag drop 0x2ebe0c picks the bag and the bar cursor R+0x13e0990 / +0x13e0992 by it).
+constexpr uint64_t kIsLocalPlayer = 0x2e3d9c, kIsLocalPad = 0x2e3d5c;
 constexpr uint64_t kMouseModeOn = 0xaa81;        // the game's Joy-Con 2 mouse mode is on (u8)
 constexpr uint64_t kMouseHitValid = 0xaa82;      // the pointer's hit is valid (u8)
 constexpr uint64_t kMouseSwingPos = 0xaa50, kMouseSwingValid = 0xaa84;   // the swing tools' position under the pointer (vec4), its flag
@@ -1049,9 +1055,10 @@ constexpr uint64_t kBreakDrop = 0x42cd5c;
 // [kPlaceBlock, kPlaceBlockEnd).
 constexpr uint64_t kPlaceBlock = 0x593e9c, kPlaceBlockEnd = 0x594da0, kCellWriter = 0x137e20;
 constexpr uint64_t kPlaceRecordBytes = 0x16;
-// The bag drop (player, w1 count) -> w0 1 dropped: takes the item bar's selected slot (u8 player + kBarSelected) from the bag, spawns
-// it on the ground (kDropSpawn with w4 1) and removes it from the bag.
-constexpr uint64_t kBagDrop = 0x2ebe0c, kBarSelected = 0x5a39;
+// The bag drop (player, w1 count) -> w0 1 dropped: takes the bag slot under the player's pad cursor (kBarSlotOf(save root + kSaveCommon,
+// pad = player + kPlayerModeByte): u16 cursor at save root + kSelectedSlot for pad 0) from the bag, spawns it on the ground (kDropSpawn
+// with w4 1) and removes it from the bag.
+constexpr uint64_t kBagDrop = 0x2ebe0c;
 constexpr uint64_t kBarSlotOf = 0x2ec2ec;        // (save root + kSaveCommon, bar slot) -> the bag slot it shows (the drop's own lookup)
 constexpr uint64_t kDigSpotReward = 0x980ca0;    // run by the cell writer for a natural cell (relic / dig spot, drop, found bit)
 // The drop manager: *(GM + kDropManager). Runtime entries of kDropEntrySize: the important list at + kDropImportant (kDropImportantCount),
@@ -1198,6 +1205,14 @@ constexpr uint64_t kTextArgSize = 0x18, kTextBuf = 0x1000;
 // Event runner layout for a Ui wait: the tracks at runner + kRunnerTracks + i * proto::kTrackBytes (track + kTrackRunner = the runner),
 // the generic handler step at track + kTrackHandlerStep (0x42's step 0..3; the message body's own step is kTrackStep).
 constexpr uint64_t kRunnerTracks = 0x38, kTrackHandlerStep = 0x68;
+// A track's script (#1266, lifted 0x4520c4, the skip / timeout test of 66 handlers): u64 track + kTrackScript -> script object (+
+// kScriptCommandArray u64 -> commands of kScriptCommandSize bytes {u32 id, u64 args, u32 count}, + kScriptCommandCount u32), u32 track +
+// kTrackCommandIndex the command it runs. Both live in the process that started the talk: a copied runner image carries the server's.
+constexpr uint64_t kTrackScript = 0x48, kTrackCommandIndex = 0x50;
+constexpr uint64_t kScriptCommandArray = 0x18, kScriptCommandCount = 0x20, kScriptCommandSize = 0x18;
+// The creature status panel (UI class 0xcf; #1265): kStatusPanelOpen(&u16 actor id) shows it (command 0x3a with an int arg1 != 0),
+// kStatusPanelClose() hides it (0x3a otherwise, and the talk end 0x3daea0 on the process that ran the talk).
+constexpr uint64_t kStatusPanelOpen = 0xa949b8, kStatusPanelClose = 0xa94a5c;
 // Command 0x42 (0x43ce14, "show an item": step 0 closes the message window, 1 opens the bag picker 0xa99e98(slot, params), 2 waits on
 // 0xa9a37c(slot, 8)); on a pick it stores the picked bag slot (R + 0x13e0990 / 0x13e0992 by the bag, -1 when > 130) as u16 at the
 // lane's player body + kShowItemSlot, which the talk's reaction reads.

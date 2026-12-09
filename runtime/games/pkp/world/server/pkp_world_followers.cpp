@@ -443,13 +443,38 @@ int on_leave_all(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
-// Log hooks: who the game's own party calls name (ours are marked).
+// The game's own invites (a talk's "follow me" choice, a story step). Outside a scope, and ours, the game runs as it is (logged). Inside a
+// player's acting scope the acting body is the own player (#1267, pkp_world_acting.h), so 0x658fc0 takes it; the invite writes no leader
+// id offline (0 = the own player, which after the scope is the server's body), so the acting body's id goes into the block afterwards and
+// the watch records the creature for that player.
 int on_invite(::Ctx* c, uint64_t, void*) {
     const uint16_t lead = guest::ok(c->x[1], 2) ? guest::rd<uint16_t>(c->x[1]) : 0, npc = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0;
+    const int scope = acting::current_slot(), lane = acting::current_into();
+    const uint64_t caller = c->x[30] - g_base;
     NXLOG_I(kTag, "followers: the game's invite 0x657a20(leader 0x%x, creature 0x%x, %llu, %llu) from main+0x%llx (scope=%d, lane=%d)%s", lead, npc,
             static_cast<unsigned long long>(c->x[3] & 0xff), static_cast<unsigned long long>(c->x[4] & 0xff),
-            static_cast<unsigned long long>(c->x[30] - g_base), acting::current_slot(), acting::current_into(), g_ours ? " (ours)" : "");
-    return 0;
+            static_cast<unsigned long long>(caller), scope, lane, g_ours ? " (ours)" : "");
+    const uint64_t body = acting::acting_body();
+    if (g_ours || scope < 0 || !body) return 0;
+    const uint16_t body_id = guest::rd<uint16_t>(body + L::kPlayerActorId);
+    const uint64_t a = residents::actor_by_id(g_base, npc), p = a ? part_of(c, a) : 0, blk = p ? p + L::kFollowBlock : 0;
+    const uint16_t before = blk ? guest::rd<uint16_t>(blk + L::kFollowLeader) : 0;
+    ++g_ours;
+    const uint64_t r = guest::call(c, g_base + L::kFollowInvite, c->x[0], c->x[1], c->x[2], c->x[3], c->x[4]);
+    --g_ours;
+    const uint64_t row = p ? row_of(p) : 0;
+    const uint8_t on = row ? guest::rd<uint8_t>(row + L::kFollowRowOn) : 0;
+    const uint16_t after = blk ? guest::rd<uint16_t>(blk + L::kFollowLeader) : 0;
+    const bool named = lead == body_id && blk && on;
+    if (named && slot_of_leader(after) < 0) guest::wr<uint16_t>(blk + L::kFollowLeader, body_id);
+    NXLOG_I(kTag, "followers: invite in slot %d's scope (lane %d, caller main+0x%llx): creature 0x%x data %u, returned %llu, follow row byte %u, "
+                  "leader id 0x%x -> 0x%x after the game -> 0x%x now (%s)",
+            scope, lane, static_cast<unsigned long long>(caller), npc, p ? guest::rd<uint16_t>(p + L::kFollowDataId) : 0,
+            static_cast<unsigned long long>(r & 0xff), on, before, after, blk ? guest::rd<uint16_t>(blk + L::kFollowLeader) : 0,
+            !blk ? "no party block" : lead != body_id ? "the invite names another leader: left as the game set it"
+                 : !on ? "the game did not take it" : slot_of_leader(after) >= 0 ? "the game named a player" : "named the acting player");
+    c->x[0] = r;
+    return 1;
 }
 int on_leave(::Ctx* c, uint64_t, void*) {
     const uint16_t lead = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0, npc = guest::ok(c->x[3], 2) ? guest::rd<uint16_t>(c->x[3]) : 0;
@@ -481,12 +506,8 @@ int on_leave(::Ctx* c, uint64_t, void*) {
                     npc, data, lead_slot, scope, static_cast<unsigned long long>(caller), lane);
             return 1;
         }
-        // Run the player's own "stop following" wish through the server's own player id so offline 0x659588 -> 0x658aa0
-        // (which requires vt+0x200 = own player) succeeds, then drop the creature from the record.
-        if (own && lead != own_id) {
-            if (p) guest::wr<uint16_t>(p + L::kFollowBlock + L::kFollowLeader, own_id);
-            if (guest::ok(c->x[2], 2)) guest::wr<uint16_t>(c->x[2], own_id);
-        }
+        // The player's own "stop following" wish: inside the scope the acting body is the own player (#1267), so 0x659588 -> 0x658aa0
+        // takes it as the game sends it; the creature leaves the record.
         std::string rec_before, rec_after;
         bool erased = false;
         {
@@ -502,9 +523,10 @@ int on_leave(::Ctx* c, uint64_t, void*) {
             rec_after = format_record_locked();
         }
         NXLOG_I(kTag, "followers: leave decision=ALLOW_PLAYER_WISH (slot %d, lane=%d, caller main+0x%llx, creature 0x%x data %u, "
-                      "routed leader 0x%x -> own 0x%x, erased=%d; record before={%s} after={%s})",
-                scope, lane, static_cast<unsigned long long>(caller), npc, data, lead, own_id, erased ? 1 : 0, rec_before.c_str(),
-                rec_after.c_str());
+                      "leader 0x%x = the acting body 0x%x: %s, erased=%d; record before={%s} after={%s})",
+                scope, lane, static_cast<unsigned long long>(caller), npc, data, lead,
+                acting::acting_body() ? guest::rd<uint16_t>(acting::acting_body() + L::kPlayerActorId) : 0,
+                p ? "the game's leave runs as sent" : "no party block", erased ? 1 : 0, rec_before.c_str(), rec_after.c_str());
         return 0;
     }
 

@@ -12,6 +12,9 @@
 // player's body into another PM slot (`into`); the same swap with that slot. A talk's scope lasts one runner tick (pkp_world_talks.h).
 // P6a: the player's own friendship fields go into the creatures' records for the scope too (pkp_world_friends.h), so every gain in it
 // is the acting player's.
+// #1267: inside a scope the acting body is "this process's own player" (the is-local virtual vt+0x200 answers 1 for it and 0 for the
+// server's own body), so every offline own-player test (invite, leave, pickups, tool reach, ...) passes for players 2-4 without a
+// per-function rewrite; the local-pad test vt+0x1f8 keeps the game's answer (position, heading and pad binding are unchanged).
 // Game thread only.
 #pragma once
 #include <array>
@@ -40,6 +43,7 @@ struct Scope {
     int prev_slot = -1;       // previous acting slot (restored on leave; supports nested scopes)
     int prev_into = -1;       // previous acting lane/into (restored on leave)
     uint64_t prev_own = 0;    // previous server own body (restored on leave)
+    uint64_t prev_body = 0;   // previous acting body (restored on leave)
     bag::Contents own_bag;    // put back by leave()
     friends::Saved friends;   // the world's friendship fields, put back by leave()
 };
@@ -57,5 +61,7 @@ int current_slot();
 int current_into();
 // Game thread: the server's own player body (PM slot 0 outside any scope, or saved own_body when a lane-0 scope swapped PM slot 0).
 uint64_t server_own_body(uint64_t base);
+// Game thread: the acting body of the innermost open scope, or 0 outside any scope.
+uint64_t acting_body();
 
 }  // namespace nxrt::games::pkp::world::server::acting

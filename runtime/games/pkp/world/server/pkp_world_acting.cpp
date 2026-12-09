@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <set>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -23,9 +25,13 @@ constexpr double kSwapLogIntervalS = 2.0;
 int g_current_slot = -1;
 int g_current_into = -1;
 uint64_t g_server_own_body = 0;
+uint64_t g_acting_body = 0;        // the acting body of the innermost open scope (0 outside any)
 int g_last_log_slot = -1;
 int g_last_log_into = -1;
 double g_last_log_s = 0.0;
+constexpr size_t kMaxLoggedCallers = 256;
+std::set<std::pair<uint64_t, int>> g_is_local_callers;   // (caller, slot) whose first is-local answer in a scope was logged
+unsigned g_is_local_unlogged = 0;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -52,12 +58,64 @@ int on_move_in_leader_cmp(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// The game's own answer of 0x2e3d9c from the fields (layout kIsLocalPlayer).
+bool fields_say_local(uint64_t a) {
+    const uint32_t mode = guest::rd<uint32_t>(a + L::kPlayerMode);
+    return mode == 0 || (mode == 1 && guest::rd<uint8_t>(a + L::kPlayerModeByte) == 1);
+}
+
+void log_is_local(::Ctx* c, uint64_t base, uint64_t a, bool answer, bool game) {
+    const uint64_t caller = c->x[30] - base;
+    if (g_is_local_callers.size() >= kMaxLoggedCallers) {
+        ++g_is_local_unlogged;
+        return;
+    }
+    if (!g_is_local_callers.insert({caller, g_current_slot}).second) return;
+    NXLOG_I(kTag, "acting: is-local 0x2e3d9c from main+0x%llx (slot %d, lane %d): %s 0x%llx -> %d (the game's fields say %d; %u answers not logged)",
+            static_cast<unsigned long long>(caller), g_current_slot, g_current_into, a == g_acting_body ? "acting body" : "server's own body",
+            static_cast<unsigned long long>(a), answer ? 1 : 0, game ? 1 : 0, g_is_local_unlogged);
+}
+
+uint64_t g_hook_base = 0;
+
+// #1267: offline, "this process's own player" (vt+0x200) is PM slot 0's body by its PM-slot field, which the PM swap does not change, so
+// every own-player test failed for players 2-4 inside their scope (the talk's invite 0x657a20 -> 0x658fc0, the leave 0x659588 -> 0x658aa0,
+// walk-over pickup 0x3fb9e0, tool eligibility 0x40a6e8, pull-back 0x4e794c and the rest of R2 group E). Inside a scope the acting body is
+// the own player and the server's own body is not; outside a scope, and for every other body, the game answers.
+int on_is_local(::Ctx* c, uint64_t, void*) {
+    if (g_current_slot < 0 || !g_acting_body) return 0;
+    const uint64_t a = c->x[0];
+    if (a != g_acting_body && a != g_server_own_body) return 0;
+    const bool answer = a == g_acting_body;
+    log_is_local(c, g_hook_base, a, answer, fields_say_local(a));
+    c->x[0] = answer ? 1 : 0;
+    return 1;
+}
+
+// vt+0x1f8 (actor, w1 pad) calls vt+0x200; it keeps the fields' answer for the two bodies the scope changes, so the position and heading
+// getters (pad 0: the save copy when local) and the pad-bound code see each body as the game set it up.
+int on_is_local_pad(::Ctx* c, uint64_t, void*) {
+    if (g_current_slot < 0 || !g_acting_body) return 0;
+    const uint64_t a = c->x[0];
+    if (a != g_acting_body && a != g_server_own_body) return 0;
+    const uint8_t pad = guest::rd<uint8_t>(a + L::kPlayerModeByte);
+    c->x[0] = pad == static_cast<uint8_t>(c->x[1] & 0xff) && fields_say_local(a) ? 1 : 0;
+    return 1;
+}
+
 }  // namespace
 
 void install(HookSet& hooks, uint64_t base) {
+    g_hook_base = base;
+    g_is_local_callers.clear();
+    g_is_local_unlogged = 0;
     hooks.add_mid(base + L::kMoveInLeaderCmp, &on_move_in_leader_cmp);
-    NXLOG_I(kTag, "acting: identity swap active (49 B R+0x%llx + lane-1 PM[0] alias; 0x4dbcbc test hook installed)",
-            static_cast<unsigned long long>(L::kOwnPlayerName));
+    hooks.add_entry(base + L::kIsLocalPlayer, &on_is_local);
+    hooks.add_entry(base + L::kIsLocalPad, &on_is_local_pad);
+    NXLOG_I(kTag, "acting: identity swap active (49 B R+0x%llx + lane-1 PM[0] alias; 0x4dbcbc test hook installed); is-local 0x%llx answers "
+                  "for the acting body inside a scope, local-pad 0x%llx keeps the fields' answer",
+            static_cast<unsigned long long>(L::kOwnPlayerName), static_cast<unsigned long long>(L::kIsLocalPlayer),
+            static_cast<unsigned long long>(L::kIsLocalPad));
 }
 
 void stop() {}
@@ -133,8 +191,10 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
     s->prev_slot = g_current_slot;
     s->prev_into = g_current_into;
     s->prev_own = g_server_own_body;
+    s->prev_body = g_acting_body;
     g_current_slot = static_cast<int>(slot);
     g_current_into = static_cast<int>(into);
+    g_acting_body = s->body;
     if (!g_server_own_body) g_server_own_body = s->saved_pm[0];
     s->ok = true;
 
@@ -156,6 +216,7 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
     g_current_slot = s.prev_slot;
     g_current_into = s.prev_into;
     g_server_own_body = s.prev_own;
+    g_acting_body = s.prev_body;
     friends::swap_out(base, s.friends);
     if (s.identity_swapped) {
         const uint64_t r = guest::deref(base + L::kSaveRoot);
@@ -178,5 +239,6 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
 int current_slot() { return g_current_slot; }
 int current_into() { return g_current_into; }
 uint64_t server_own_body(uint64_t base) { return g_server_own_body ? g_server_own_body : players::in_slot(base, 0); }
+uint64_t acting_body() { return g_acting_body; }
 
 }  // namespace nxrt::games::pkp::world::server::acting
