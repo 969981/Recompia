@@ -135,8 +135,8 @@ int on_dream_enter(::Ctx* c, uint64_t, void*) {
     ds.param = static_cast<uint16_t>(c->x[5]);
     ds.scale = c->v[0].f[0] > 0.0f ? c->v[0].f[0] : 1.0f;
     trip::Move m;
-    m.stage = L::kStageDreamIsland;
-    m.w[3] = 1;
+    m.stage = L::kStageDreamOffline;
+    m.w[2] = 1;
     const double t = now_s();
     if (same(m, g_last_cut) && t - g_last_cut_s < kAskAgainSeconds) return 1;
     g_last_cut = m;
@@ -145,8 +145,8 @@ int on_dream_enter(::Ctx* c, uint64_t, void*) {
     r.type = proto::TravelType::Request;
     r.reason = proto::TravelReason::DreamEnter;
     r.filer = 1;
-    r.stage = L::kStageDreamIsland;
-    r.w[3] = 1;
+    r.stage = L::kStageDreamOffline;
+    r.w[2] = 1;
     r.dream_seed = ds.seed;
     r.dream_theme = ds.theme;
     r.dream_themed = ds.themed;
@@ -380,7 +380,22 @@ void game_frame(::Ctx* c, bool up) {
             m.stage = g_move.stage;
             m.index = g_move.index;
             std::memcpy(m.w, g_move.w, sizeof m.w);
-            if (g_move.reason == proto::TravelReason::DreamLeave || trip::stage(g_base) == L::kStageDreamIsland) dream::clear_phases(g_base);
+            if (g_move.reason == proto::TravelReason::DreamEnter) {
+                // #1270: ensure seed/theme/themed + islandState+0x1dc=1 are in memory before filing stage 0xc (w4=1).
+                dream::State ds;
+                ds.seed = g_move.dream_seed ? g_move.dream_seed : 1u;
+                ds.theme = g_move.dream_theme ? g_move.dream_theme : 1u;
+                ds.themed = g_move.dream_themed;
+                ds.param = g_move.dream_param;
+                ds.scale = g_move.dream_scale > 0.0f ? g_move.dream_scale : 1.0f;
+                ds.return_stage = g_move.dream_return_stage ? g_move.dream_return_stage : 1;
+                dream::apply_memory(g_base, ds, "client enter");
+                dream::set_pending_enter(ds);
+                g_has_pending_dream = false;
+            } else if (g_move.reason == proto::TravelReason::DreamLeave || dream::active(g_base)) {
+                dream::clear_pending_enter();
+                dream::clear_phases(g_base);
+            }
             if (!trip::visited(g_base, m.stage)) trip::set_visited(g_base, m.stage, "the server's area: the act must read its STGDAT");
             std::string why;
             if (!trip::file(c, g_base, m, &why)) return give_up("the filer did not take the move: " + why);

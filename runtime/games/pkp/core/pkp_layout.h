@@ -1442,7 +1442,12 @@ constexpr uint64_t kPasscodeBoxes = 0xa35ad8, kPasscodeBoxSize = 0x30, kPasscode
 // kDreamStateOffset (memory-only), then 0x99ae98 saves the return stage into R + kDreamReturnStage (saved in CMNDAT) and files stage 0xb.
 // Leave: kDreamIslandLeave(x0 islandState, w1 requester) -> 0x99d380 -> 0x99bea8 -> return stage from R + kDreamReturnStage.
 // Save: kSaveRequest(mgr, &req, mode, flag) refuses kind 0/1 when stage_table[stage]+3 == 0; kind 2 passes and writes CMNDAT + STGDAT11 + SCSHDAT.
-constexpr uint8_t kStageDreamIsland = 0xb;
+// Stage 0xb (Dream Island, map 0xb) has no static map data; offline Dream Island runs on stage 0xc (kStageDreamOffline) with w4 = 1
+// (GM + 0x41 = 1) and GM + kGmDreamFlags bit 0 set (#1270). Loader state 11 (0xb2748) checks *(islandState + kDreamStateThemed) != 0
+// and calls 0x99cac0 with seed/theme/themed from *(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed; state 22 -> 27 (0xb2834) waits
+// for 0x99ae98 terrain gen. islandState + kDreamStateTarget (+0x1f0) is the return stage from R + kDreamReturnStage.
+constexpr uint8_t kStageDreamIsland = 0xb, kStageDreamOffline = 0xc;
+constexpr uint64_t kGmDreamFlags = 0x10;   // GM + 0x10 bit 0: Dream Island active in-place on stage 0xc
 constexpr uint64_t kDreamIslandEnter = 0x9a50ac, kDreamIslandLeave = 0x9a5260;
 // kOwnMemberIndexFn() -> u8 at kOwnMemberIndex of *(main + kOwnMemberIndexRef): this process's own member index. The enter's 0x99cac0
 // keeps island phase 1 only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).

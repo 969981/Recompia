@@ -171,8 +171,8 @@ void done(uint64_t tick) {
     s.id = g_next_id++;
     s.tick = static_cast<uint32_t>(tick);
     for (auto& [path, bytes] : files) s.files.push_back({path, std::move(bytes)});
-    // H8: embed memory-only Dream Island state in snapshots taken on stage 0xb so late joiners and Go followers restore it cleanly.
-    if (g_base && trip::stage(g_base) == L::kStageDreamIsland) {
+    // H8/#1270: embed memory-only Dream Island state in snapshots taken on Dream Island so late joiners and Go followers restore it cleanly.
+    if (g_base && dream::active(g_base)) {
         dream::State ds;
         if (dream::read_memory(g_base, &ds)) {
             s.files.push_back({dream::kSidecarPath, dream::encode_sidecar(ds)});

@@ -10,6 +10,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_dream.h"
 
 namespace nxrt::games::pkp::world::trip {
 namespace {
@@ -56,11 +57,33 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
     const uint64_t ld = c->x[0];
     if (!g_base || !guest::ok(ld + L::kStepState, 4)) return 0;
     const uint32_t s = guest::rd<uint32_t>(ld + L::kStepState);
-    if (s == g_loader_state && ld == g_loader) return 0;
     const double t = now_s();
+    if (s == g_loader_state && ld == g_loader) {
+        static double g_stall_log_s = 0;
+        if ((s == 22 || s == 27) && g_loader_since && t - g_loader_since >= 4.0 && t - g_stall_log_s >= 5.0) {
+            g_stall_log_s = t;
+            const uint64_t gm = game_state(g_base);
+            const uint64_t world = guest::deref(g_base + L::kWorld);
+            const float prog = (world && guest::ok(world + 0x6c050e8, 4)) ? guest::rd<float>(world + 0x6c050e8) : -1.0f;
+            const uint32_t gen_done = (world && guest::ok(world + 0x6c050c0, 4)) ? guest::rd<uint32_t>(world + 0x6c050c0) : 0xffffffffu;
+            const uint64_t st = dream::island_state_ptr(g_base);
+            const uint32_t d_ph = st ? guest::rd<uint32_t>(st + L::kDreamStatePhase) : 0xffffffffu;
+            const uint32_t d_lv = st ? guest::rd<uint32_t>(st + L::kDreamStateLeavePhase) : 0xffffffffu;
+            const uint8_t d_fl = st ? guest::rd<uint8_t>(st + L::kDreamStateThemed) : 0xff;
+            const uint8_t gm10 = (gm && guest::ok(gm + L::kGmDreamFlags, 1)) ? guest::rd<uint8_t>(gm + L::kGmDreamFlags) : 0xff;
+            const uint8_t gm41 = (gm && guest::ok(gm + 0x41, 1)) ? guest::rd<uint8_t>(gm + 0x41) : 0xff;
+            NXLOG_I(kTag, "%s trip: loader state %u stall %.1fs (stage %d, mesh_prog %.3f, gen_done %u, GM+0x10 0x%x, GM+0x41 %u, dream phase %u leave %u flag %u)",
+                    g_who, s, t - g_loader_since, stage(g_base), prog, gen_done, gm10, gm41, d_ph, d_lv, d_fl);
+        }
+        return 0;
+    }
     NXLOG_I(kTag, "%s trip: stage loader 0x%llx state %u -> %u (%.2f s in the last; stage %d, load kind %u, visited bits 0x%08x)", g_who,
             static_cast<unsigned long long>(ld), g_loader_state, s, g_loader_since ? t - g_loader_since : 0.0, stage(g_base),
             game_state(g_base) ? guest::rd<uint32_t>(game_state(g_base) + L::kStateLoadKind) : 0, visited_word(g_base));
+    if (s == 11 && stage(g_base) == L::kStageDreamOffline) {
+        if (dream::apply_pending_enter(g_base, g_who))
+            NXLOG_I(kTag, "%s trip: applied pending Dream Island state at loader state 11 (right before 0xb2748)", g_who);
+    }
     if (s == L::kLoaderSettled) {
         const uint64_t gm = game_state(g_base);
         const uint8_t arrive_home = gm && guest::ok(gm + L::kStateArriveHome, 1) ? guest::rd<uint8_t>(gm + L::kStateArriveHome) : 0;

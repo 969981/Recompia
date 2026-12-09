@@ -23,6 +23,8 @@ constexpr uint8_t kMagic[4] = {'P', 'K', 'P', 'D'};
 constexpr uint16_t kSidecarVersion = 1;
 
 bool g_replay = false;
+bool g_has_pending_enter = false;
+State g_pending_enter;
 
 uint64_t gen_obj(uint64_t base) {
     const uint64_t gm = trip::game_state(base);
@@ -43,6 +45,15 @@ std::string describe(const State& s) {
     std::snprintf(b, sizeof b, "seed 0x%08x theme %u themed %u param %u scale %.2f return stage %u", s.seed, s.theme, s.themed, s.param, s.scale,
                   s.return_stage);
     return b;
+}
+
+bool active(uint64_t base) {
+    if (!base) return false;
+    const int stg = trip::stage(base);
+    if (stg == L::kStageDreamIsland) return true;
+    if (stg != L::kStageDreamOffline) return false;
+    const uint64_t gm = trip::game_state(base);
+    return gm && (guest::rd<uint8_t>(gm + L::kGmDreamFlags) & 1u) != 0;
 }
 
 uint64_t island_state_ptr(uint64_t base) {
@@ -102,11 +113,23 @@ bool apply_memory(uint64_t base, const State& s, const char* who) {
     }
     if (st) {
         guest::wr<uint16_t>(st + L::kDreamStateParam, s.param);
-        guest::wr<float>(st + L::kDreamStateScale, s.scale);
-        guest::wr<uint8_t>(st + L::kDreamStateThemed, s.themed ? 1 : 0);
-        guest::wr<uint8_t>(st + L::kDreamStateTarget, L::kStageDreamIsland);
+        guest::wr<float>(st + L::kDreamStateScale, s.scale > 0.0f ? s.scale : 1.0f);
+        // 0xb2748 (loader state 11) gates 0x99cac0 on *(islandState + 0x1dc) != 0 unconditionally (even for unthemed islands).
+        guest::wr<uint8_t>(st + L::kDreamStateThemed, 1);
+        // islandState + 0x1f0 is the return stage (populated from R + 0x7416da by 0x99fc9c), not 0xb (#1270).
+        guest::wr<uint8_t>(st + L::kDreamStateTarget, s.return_stage ? s.return_stage : 1);
     }
     write_return_stage(base, s.return_stage);
+    // #1270: 0x99a988 gates 0x99ae98 on function flag 0x1d (R + 0x4a26a8 bit 29). Ensure it is set so early-game saves / console
+    // dream enters don't stall at loader state 22 waiting on 0x99ae98 to enable chunk meshing.
+    if (const uint64_t r = save_root(base); r && guest::ok(r + 0x4a26a8 + (0x1du >> 3), 1)) {
+        const uint64_t faddr = r + 0x4a26a8 + (0x1du >> 3);
+        const uint8_t cur = guest::rd<uint8_t>(faddr);
+        if ((cur & (1u << (0x1du & 7))) == 0) {
+            guest::wr<uint8_t>(faddr, static_cast<uint8_t>(cur | (1u << (0x1du & 7))));
+            NXLOG_I(kTag, "%s dream: set function flag 0x1d (R+0x4a26ab 0x%02x -> 0x%02x)", who, cur, cur | (1u << (0x1du & 7)));
+        }
+    }
     NXLOG_I(kTag, "%s dream: applied state to memory (%s; gen %d state %d)", who, describe(s).c_str(), g ? 1 : 0, st ? 1 : 0);
     return g != 0 || st != 0;
 }
@@ -116,6 +139,7 @@ void clear_phases(uint64_t base) {
     if (!st) return;
     guest::wr<uint32_t>(st + L::kDreamStatePhase, 0);
     guest::wr<uint32_t>(st + L::kDreamStateLeavePhase, 0);
+    guest::wr<uint8_t>(st + L::kDreamStateThemed, 0);
 }
 
 std::vector<uint8_t> encode_sidecar(const State& s) {
@@ -179,6 +203,19 @@ void remove_disk(const std::string& world_dir) {
     std::error_code ec;
     const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
     if (std::filesystem::remove(p, ec)) NXLOG_I(kTag, "server dream: removed %s (left Dream Island)", p.string().c_str());
+}
+
+void set_pending_enter(const State& s) {
+    g_pending_enter = s;
+    g_has_pending_enter = true;
+}
+
+void clear_pending_enter() { g_has_pending_enter = false; }
+
+bool apply_pending_enter(uint64_t base, const char* who) {
+    if (!g_has_pending_enter) return false;
+    g_has_pending_enter = false;
+    return apply_memory(base, g_pending_enter, who);
 }
 
 bool enter(::Ctx* c, uint64_t base, uint8_t requester, const State& s, std::string* why) {

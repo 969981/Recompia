@@ -70,19 +70,22 @@ std::string Server::travel(const trip::Move& m) { return travel_request(m, proto
 
 std::string Server::dream_enter(uint32_t seed, uint16_t theme, uint8_t themed) {
     trip::Move m;
-    m.stage = layout::kStageDreamIsland;
-    m.w[3] = 1;
+    // Offline Dream Island loads stage 0xc with w4 = 1 (GM + 0x41 = 1); loader state 11 (0xb2748) & 27 (0xb2834) run 0x99ae98 (#1270).
+    m.stage = layout::kStageDreamOffline;
+    m.w[2] = 1;
     dream::State ds;
     ds.seed = seed ? seed : 1u;
-    ds.theme = theme;
+    ds.theme = theme ? theme : 1u;
     ds.themed = themed ? 1 : 0;
     const int here = trip::stage(main_base_);
-    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
+    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland && here != layout::kStageCloudIsland)
+                          ? static_cast<uint8_t>(here)
+                          : 1;
     return travel_request(m, proto::TravelReason::DreamEnter, proto::kTravelByServer, "the console", ds);
 }
 
 std::string Server::dream_leave() {
-    if (trip::stage(main_base_) != layout::kStageDreamIsland) return "dream leave: refused: not on Dream Island";
+    if (!dream::active(main_base_)) return "dream leave: refused: not on Dream Island";
     const uint8_t ret = dream::read_return_stage(main_base_);
     trip::Move m;
     m.stage = ret;
@@ -110,13 +113,14 @@ std::string Server::travel_request(const trip::Move& m, proto::TravelReason reas
     if (tstate_ != TravelState::None) return refuse("another move is being decided or made");
     if (m.stage < 1 || m.stage > trip::kMaxStage) return refuse(tfmt("stage %u is not an area", m.stage));
     if (m.stage == layout::kStageCloudIsland) return refuse("Cloud Island is not reachable on a world server");
-    // Parked like H9/H10: on the server the enter replay sets island phase 1 and the stage 0xb filing loads, but the stage loader
-    // stops at state 21 and the travel times out (rig3 run 4), dropping every player. Offline, the game's own go machine 0x99ae98
-    // files stage 0xc instead (BUG-MATRIX a.99ae98), so the H8 path needs new RE before it is offered again.
+    // #1270: offline stage 0xc + w4=1 + loader state 11 apply + function flag 0x1d now advances 0x99ae98 through phases 1..5
+    // (submitting 0x202408 terrain gen), but phase 6 stalls waiting for the async generator job completion word during loader state 22.
+    // Keep refused until the phase-6 job wait is resolved.
     if (reason == proto::TravelReason::DreamEnter)
         return refuse("Dream Island trips are not in this build yet (" + dream::describe(dream_state) + ")");
     const int here = trip::stage(main_base_);
-    if (here == m.stage) return refuse(tfmt("the world is in stage %u already", m.stage));
+    if (reason != proto::TravelReason::DreamEnter && reason != proto::TravelReason::DreamLeave && here == m.stage)
+        return refuse(tfmt("the world is in stage %u already", m.stage));
     if (travel::busy()) return refuse("the server's game is still making the last move");
     tmove_ = proto::Travel{};
     tmove_.id = ++travel_id_;
@@ -184,10 +188,14 @@ void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
             trip::Move mv = move_of(t);
             if (t.reason == proto::TravelReason::DreamEnter) {
                 mv.filer = trip::Filer::ByStage;
-                mv.stage = layout::kStageDreamIsland;
-                mv.w[3] = 1;
+                mv.stage = layout::kStageDreamOffline;
+                mv.w[0] = mv.w[1] = mv.w[3] = 0;
+                mv.w[2] = 1;
+                if (!ds.seed) ds.seed = 1u;
+                if (!ds.theme) ds.theme = 1u;
                 const int here = trip::stage(main_base_);
-                if (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ds.return_stage = static_cast<uint8_t>(here);
+                if (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland && here != layout::kStageCloudIsland)
+                    ds.return_stage = static_cast<uint8_t>(here);
             } else if (t.reason == proto::TravelReason::DreamLeave) {
                 mv.filer = trip::Filer::ByStage;
                 mv.stage = ds.return_stage;

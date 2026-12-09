@@ -29,6 +29,7 @@ struct State {
 std::string describe(const State& s);
 
 // Guest memory reads / writes (game thread or plain reads while GM exists).
+bool active(uint64_t base);                   // true when on Dream Island (stage 0xc with GM + 0x10 bit 0 set, or stage 0xb)
 uint64_t island_state_ptr(uint64_t base);   // *(main + kDreamStateRoot) + kDreamStateOffset, or 0
 uint8_t read_return_stage(uint64_t base);   // R + kDreamReturnStage (falls back to 1 if invalid or 0xb)
 void write_return_stage(uint64_t base, uint8_t stage);
@@ -44,6 +45,11 @@ bool decode_sidecar(const uint8_t* data, size_t n, State* out, std::string* why 
 bool save_disk(const std::string& world_dir, const State& s);
 bool load_disk(const std::string& world_dir, State* out);
 void remove_disk(const std::string& world_dir);
+
+// Pending enter state applied inside the stage loader at state 10 (after teardown, right before state 11's 0xb2748 reads it).
+void set_pending_enter(const State& s);
+void clear_pending_enter();
+bool apply_pending_enter(uint64_t base, const char* who);
 
 // Calls kDreamIslandEnter (0x9a50ac) with the replay flag up so our hooks let it through.
 bool enter(::Ctx* c, uint64_t base, uint8_t requester, const State& s, std::string* why);

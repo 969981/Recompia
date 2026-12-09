@@ -100,8 +100,9 @@ int on_filer(::Ctx* c, uint64_t addr, void*) {
     c->x[0] = 0;
     const double t = now_s();
     if (trip::dream_island_caller(g_base, lr)) {
-        // H8: when we replayed kDreamIslandEnter (0x9a50ac) for an agreed DreamEnter move, let the game's own 0x99ae98 stage 0xb filing pass.
-        if (g_phase == Phase::Moving && g_reason == proto::TravelReason::DreamEnter && m.stage == L::kStageDreamIsland) {
+        // #1270: offline 0x99ae98 files stage 0xc with w4 = 1 (m.w[2] == 1).
+        if (g_phase == Phase::Moving && g_reason == proto::TravelReason::DreamEnter &&
+            (m.stage == L::kStageDreamOffline || m.stage == L::kStageDreamIsland)) {
             NXLOG_I(kTag, "server travel %u: allowing Dream Island state machine filing %s from main+0x%llx", g_id, trip::describe(m).c_str(),
                     static_cast<unsigned long long>(lr - g_base));
             return 0;
@@ -141,10 +142,12 @@ int on_dream_enter(::Ctx* c, uint64_t, void*) {
     ds.param = static_cast<uint16_t>(c->x[5]);
     ds.scale = c->v[0].f[0] > 0.0f ? c->v[0].f[0] : 1.0f;
     const int here = trip::stage(g_base);
-    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != L::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
+    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != L::kStageDreamIsland && here != L::kStageCloudIsland)
+                          ? static_cast<uint8_t>(here)
+                          : 1;
     trip::Move m;
-    m.stage = L::kStageDreamIsland;
-    m.w[3] = 1;
+    m.stage = L::kStageDreamOffline;
+    m.w[2] = 1;
     const double t = now_s();
     if (same(m, g_last_story) && t - g_last_story_s < kAskAgainSeconds) return 1;
     g_last_story = m;
@@ -152,7 +155,7 @@ int on_dream_enter(::Ctx* c, uint64_t, void*) {
     NXLOG_I(kTag, "server dream: kDreamIslandEnter cut from main+0x%llx (%s): routed to O1 travel vote",
             static_cast<unsigned long long>(c->x[30] - g_base), dream::describe(ds).c_str());
     std::lock_guard<std::mutex> lk(g_mu);
-    g_requests.push_back({m, proto::TravelReason::DreamEnter, ds, "Drifloon Dream Island trip"});
+    g_requests.push_back({m, proto::TravelReason::DreamEnter, ds, "Dream Island trip"});
     return 1;
 }
 
@@ -251,10 +254,11 @@ bool take_result(Result* out) {
 
 void game_frame(::Ctx* c, bool up) {
     if (!g_base) return;
-    // H8: on server restart mid-Dream-Island, restore memory-only Dream Island state from world-server/dream-state.bin once stage 0xb is up.
+    // #1270: on server restart mid-Dream-Island, restore memory-only Dream Island state from world-server/dream-state.bin once stage 0xc/0xb is up.
     if (up && !g_dream_disk_checked) {
         g_dream_disk_checked = true;
-        if (trip::stage(g_base) == L::kStageDreamIsland) {
+        const int stg = trip::stage(g_base);
+        if (stg == L::kStageDreamOffline || stg == L::kStageDreamIsland) {
             dream::State ds;
             if (dream::load_disk(save_files::u8(save_files::save_dir()), &ds)) dream::apply_memory(g_base, ds, "server boot");
         }
@@ -296,14 +300,14 @@ void game_frame(::Ctx* c, bool up) {
             g_wait_why.clear();
             std::string why;
             if (g_reason == proto::TravelReason::DreamEnter) {
-                if (!dream::enter(c, g_base, g_requester, g_dream, &why)) return report(false, "Dream Island enter failed: " + why, c);
+                // #1270: queue seed/theme/themed + islandState+0x1dc=1 for loader state 10 (teardown zeroes islandState before state 11's 0xb2748).
+                dream::apply_memory(g_base, g_dream, "server enter");
+                dream::set_pending_enter(g_dream);
                 dream::save_disk(save_files::u8(save_files::save_dir()), g_dream);
-                // the enter only sets the island state (phase 1); the stage move is the same filing the clients make for the island
-                // (rig3 run 3: no filing here -> the server stayed in stage 1 and the travel timed out after 300 s)
-                NXLOG_I(kTag, "server travel %u: Dream Island state set %.2f s after it began (%s); filing the move to stage 0xb", g_id, t - g_since,
+                NXLOG_I(kTag, "server travel %u: Dream Island state set %.2f s after it began (%s); filing stage 0xc (w4=1)", g_id, t - g_since,
                         dream::describe(g_dream).c_str());
-            }
-            if (g_reason == proto::TravelReason::DreamLeave || trip::stage(g_base) == L::kStageDreamIsland) {
+            } else if (g_reason == proto::TravelReason::DreamLeave || dream::active(g_base)) {
+                dream::clear_pending_enter();
                 dream::clear_phases(g_base);
                 dream::remove_disk(save_files::u8(save_files::save_dir()));
             }
