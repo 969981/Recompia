@@ -10,6 +10,7 @@
 
 #include "core/pkp_hook_set.h"
 #include "core/pkp_settings.h"
+#include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/play.h"
 #include "nxrt/services_api.h"
@@ -22,6 +23,8 @@
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
 #include "world/terminal/pkp_terminal_client.h"
+#include "world/terminal/pkp_terminal_frame.h"
+#include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp {
 namespace {
@@ -81,11 +84,18 @@ void install(const FeatureInstall& in) {
     s.client_ptr.store(s.client.get(), std::memory_order_release);
     fsapi::set_save_image_provider(&provide_save, {kKeptLocal, kKeptAlbum});
     world::title::install(in.hooks, in.base, "client");
+    world::terminal::frame::install(in.hooks, in.base);
+    world::terminal::wall::Mode wmode = world::terminal::wall::Mode::Census;
+    const std::string wm = nxrt::config_get_str("world", "wall", "census");
+    if (wm == "hard") wmode = world::terminal::wall::Mode::HardFail;
+    else if (wm == "detect") wmode = world::terminal::wall::Mode::DetectLog;
+    world::terminal::wall::install(in.hooks, in.base, wmode);
     wc::own_player::install(in.hooks, in.base);
     wc::replica::start(in.base);
     wc::apply::start(in.base);
     wc::moments::start(in.base);
     wc::shared::start(in.base);
+    wc::shared::set_save_writer(&world::terminal::wall::write_save);
 }
 
 void frame(bool, double, play::GameFrame*) {
@@ -97,12 +107,15 @@ void game_frame(::Ctx* c) {
     State& s = st();
     if (!s.base || !s.client) return;
     const bool up = world::players::world_up(s.base);
-    // F3 replaces 0xb8400 with the zero-up frame + hard write wall; in F2, kept display/apply modules are active once stage is up.
-    wc::own_player::game_frame(c, up, s.client->member(), false);
-    wc::replica::game_frame(c, up, true, s.client->member());
-    wc::apply::game_frame(c, up, true);
-    wc::moments::game_frame(c, up);
-    wc::shared::game_frame(up);
+    world::terminal::wall::game_frame(up);
+    {
+        world::terminal::wall::OwnerScope own_scope;
+        wc::own_player::game_frame(c, up, s.client->member(), false);
+        wc::replica::game_frame(c, up, true, s.client->member());
+        wc::apply::game_frame(c, up, true);
+        wc::moments::game_frame(c, up);
+        wc::shared::game_frame(up);
+    }
 }
 
 void remove() {
@@ -114,8 +127,11 @@ void remove() {
         wc::own_player::stop();
         wc::replica::stop();
         wc::moments::stop();
+        wc::shared::set_save_writer(nullptr);
         wc::shared::stop();
         wc::apply::stop();
+        world::terminal::wall::remove();
+        world::terminal::frame::remove();
         world::title::reset();
     }
     s.client.reset();

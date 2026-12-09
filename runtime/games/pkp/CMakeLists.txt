@@ -505,6 +505,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_game.cpp"
         "${_pkp}/world/terminal/pkp_terminal_feature.cpp"
         "${_pkp}/world/terminal/pkp_terminal_client.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_frame.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_wall.cpp"
         # kept display/apply modules
         "${_pkp}/world/client/pkp_world_apply.cpp"
         "${_pkp}/world/client/pkp_world_logs_reply.cpp"

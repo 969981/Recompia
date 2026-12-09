@@ -1277,3 +1277,12 @@ entryhook 0x7100fce300
 #   World client (world/client/pkp_world_follow_call.cpp): the player's follow call 0x7100404e34 (w0 lane, x1 &u16 creature id, w2, w3;
 #   from the d-pad Up path 0x3fc460 at return 0x3fc808): sent as a Follow intent, not invited on the client.
 entryhook 0x7100404e34
+#   Terminal client F3 (world/terminal/pkp_terminal_frame.cpp, pkp_terminal_wall.cpp):
+#   Zero-up client frame (0x71000b8400, 0x71000b8180) and outside-frame cut-roots (0x71000bb244 GM post-frame / placed-object vt+0xb8,
+#   0x71002de8d4 target scan, 0x71003fb9e0 auto-pickup, 0x71002d9b20 player vt+0x108).
+entryhook 0x71000b8400
+entryhook 0x71000b8180
+entryhook 0x71000bb244
+entryhook 0x71002de8d4
+entryhook 0x71003fb9e0
+entryhook 0x71002d9b20

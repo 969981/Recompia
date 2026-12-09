@@ -19,6 +19,7 @@ namespace L = layout;
 
 uint64_t g_base = 0;
 WriteObserver g_write_observer = nullptr;
+SaveWriter g_save_writer = nullptr;
 std::mutex g_mu;
 std::vector<proto::FieldDelta> g_fields_in;
 bool g_have_data_in = false;
@@ -37,6 +38,11 @@ bool in_shared(uint32_t at, size_t n) {
 
 uint64_t state_at(uint64_t root, uint32_t id) { return root + L::kSaveChallenges + uint64_t{id} * L::kChallengeSize; }
 
+void write_root(uint64_t root, uint32_t off, const void* data, size_t n) {
+    if (g_save_writer && g_save_writer(root, off, data, n)) return;
+    std::memcpy(reinterpret_cast<void*>(root + off), data, n);
+}
+
 // The claims overlay; returns how many bytes it wrote.
 int overlay(uint64_t root) {
     if (!g_have_data) return 0;
@@ -46,11 +52,13 @@ int overlay(uint64_t root) {
         const uint8_t s = guest::rd<uint8_t>(a);
         const bool mine = g_claimed.count(static_cast<uint16_t>(id)) != 0;
         if (mine && s != L::kChallengeClaimed) {
-            guest::wr<uint8_t>(a, L::kChallengeClaimed);
+            const uint8_t v = L::kChallengeClaimed;
+            write_root(root, static_cast<uint32_t>(a - root), &v, 1);
             if (g_write_observer) g_write_observer(static_cast<uint32_t>(a - root), 1);
             ++n;
         } else if (!mine && s == L::kChallengeClaimed) {
-            guest::wr<uint8_t>(a, L::kChallengeDone);
+            const uint8_t v = L::kChallengeDone;
+            write_root(root, static_cast<uint32_t>(a - root), &v, 1);
             if (g_write_observer) g_write_observer(static_cast<uint32_t>(a - root), 1);
             ++n;
         }
@@ -83,7 +91,14 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
             }
         }
         // a player's own bytes (the camera) are never the world's: a run over them would snap this client's camera to the server's
-        domains::copy_world(reinterpret_cast<uint8_t*>(root + r.at), r.bytes.data(), r.at, r.bytes.size());
+        if (g_save_writer) {
+            std::vector<uint8_t> buf(r.bytes.size());
+            std::memcpy(buf.data(), reinterpret_cast<const void*>(root + r.at), r.bytes.size());
+            domains::copy_world(buf.data(), r.bytes.data(), r.at, r.bytes.size());
+            write_root(root, r.at, buf.data(), buf.size());
+        } else {
+            domains::copy_world(reinterpret_cast<uint8_t*>(root + r.at), r.bytes.data(), r.at, r.bytes.size());
+        }
         if (g_write_observer) g_write_observer(r.at, r.bytes.size());
         bytes += r.bytes.size();
     }
@@ -110,7 +125,7 @@ void apply_data(uint64_t root, const proto::PlayerData& p) {
         bool diff = false;
         for (const proto::FriendField& f : proto::kFriendFields) {
             if (std::memcmp(reinterpret_cast<const void*>(rec + f.at), in + o, f.size) != 0) {
-                std::memcpy(reinterpret_cast<void*>(rec + f.at), in + o, f.size);
+                write_root(root, static_cast<uint32_t>((rec + f.at) - root), in + o, f.size);
                 diff = true;
             }
             o += f.size;
@@ -121,7 +136,7 @@ void apply_data(uint64_t root, const proto::PlayerData& p) {
     if (p.stamp.size() == L::kStampCardEnd - L::kStampCard) {
         auto* card = reinterpret_cast<uint8_t*>(root + L::kStampCard);
         if (std::memcmp(card, p.stamp.data(), p.stamp.size()) != 0) {
-            std::memcpy(card, p.stamp.data(), p.stamp.size());
+            write_root(root, L::kStampCard, p.stamp.data(), p.stamp.size());
             NXLOG_I(kTag, "shared: the player's own stamp card written from the server's record (card byte %u, flags 0x%02x)", p.stamp[0], p.stamp[0xa1]);
         }
     } else if (!g_have_data) {
@@ -144,6 +159,7 @@ void start(uint64_t base) {
 }
 
 void set_write_observer(WriteObserver fn) { g_write_observer = fn; }
+void set_save_writer(SaveWriter fn) { g_save_writer = fn; }
 
 void stop() {
     std::lock_guard<std::mutex> lk(g_mu);

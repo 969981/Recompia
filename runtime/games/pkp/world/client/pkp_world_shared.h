@@ -15,10 +15,12 @@
 namespace nxrt::games::pkp::world::client::shared {
 
 using WriteObserver = void (*)(uint32_t at, size_t n);
+using SaveWriter = bool (*)(uint64_t root, uint32_t off, const void* data, size_t n);
 
 void start(uint64_t base);
 void stop();
 void set_write_observer(WriteObserver fn);
+void set_save_writer(SaveWriter fn);
 void on_fields(proto::FieldDelta d);         // main thread
 void on_player_data(proto::PlayerData p);    // main thread
 void game_frame(bool stage_up);

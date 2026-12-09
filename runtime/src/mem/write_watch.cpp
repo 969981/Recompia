@@ -51,6 +51,8 @@ struct Region {
     int slot = -1;
     SRWLOCK lock = SRWLOCK_INIT;
     std::unique_ptr<std::atomic<uint16_t>[]> releasing;   // per page: releasers that saw it armed and have not finished its VirtualProtect (release_page)
+    std::atomic<WriteFaultHandler> fault_fn{nullptr};
+    std::atomic<void*> fault_ctx{nullptr};
 };
 
 struct SharedLock {
@@ -339,19 +341,41 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
         }
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    uint64_t host_rip = 0;
+    if (ep->ContextRecord) {
+#if defined(_WIN32)
+#if defined(_M_X64) || defined(__x86_64__)
+        host_rip = static_cast<uint64_t>(ep->ContextRecord->Rip);
+#elif defined(_M_ARM64) || defined(__aarch64__)
+        host_rip = static_cast<uint64_t>(ep->ContextRecord->Pc);
+#endif
+#elif defined(__aarch64__)
+        host_rip = static_cast<uint64_t>(ep->ContextRecord->pc);
+#endif
+    }
     bool ours = false;
+    bool abort = false;
     g_busy.fetch_add(1, std::memory_order_seq_cst);
     const int hi = g_hi.load(std::memory_order_seq_cst);
     for (int i = 0; i < hi; ++i) {
         Region* r = g_slots[i].load(std::memory_order_seq_cst);
         if (!r || addr < r->base || addr >= r->base + r->npages * kPage) continue;
         SharedLock lk(r);
-        const bool mine = release_page(r, (addr - r->base) / kPage);
+        const uint64_t page = (addr - r->base) / kPage;
+        if (WriteFaultHandler fn = r->fault_fn.load(std::memory_order_acquire)) {
+            if (test(r->prot.get(), page)) {
+                if (fn(addr, host_rip, r->fault_ctx.load(std::memory_order_acquire)) == FaultAction::Abort) {
+                    abort = true;
+                    continue;
+                }
+            }
+        }
+        const bool mine = release_page(r, page);
         if (mine) fault_stat(r, addr);
         ours |= mine;
     }
     g_busy.fetch_sub(1, std::memory_order_seq_cst);
-    if (!ours) return EXCEPTION_CONTINUE_SEARCH;
+    if (abort || !ours) return EXCEPTION_CONTINUE_SEARCH;
     g_faults.fetch_add(1, std::memory_order_relaxed);
     return EXCEPTION_CONTINUE_EXECUTION;
 }
@@ -733,6 +757,12 @@ void forget(uint64_t addr, uint64_t size, bool ban) {
 }
 
 void ban_section(uint64_t offset, uint64_t size) { forget(kHeapBase + offset, size, true); }
+
+void set_write_fault_handler(Region* r, WriteFaultHandler fn, void* ctx) {
+    if (!r) return;
+    r->fault_ctx.store(ctx, std::memory_order_release);
+    r->fault_fn.store(fn, std::memory_order_release);
+}
 
 uint64_t faults() { return g_faults.load(std::memory_order_relaxed); }
 
