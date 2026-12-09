@@ -23,7 +23,7 @@ uint64_t g_base = 0;
 uint64_t g_res_vt = 0;
 std::atomic<bool> g_on{false};
 std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_skip_challenge{0}, g_pass_ai{0}, g_pass_res{0}, g_pass_cm{0};
-std::atomic<uint64_t> g_skip_home{0}, g_skip_batch{0}, g_skip_weather{0}, g_skip_fruit{0}, g_detects{0};
+std::atomic<uint64_t> g_skip_home{0}, g_skip_batch{0}, g_skip_weather{0}, g_skip_fruit{0}, g_skip_fruit_fall{0}, g_detects{0};
 bool g_up = false;             // game thread
 double g_up_s = 0, g_count_s = 0;
 unsigned g_stages = 0;
@@ -78,6 +78,22 @@ int on_skip_zero(::Ctx* c, uint64_t, void* at) {   // at: the function (main-rel
     return 1;
 }
 
+// The fruit-tree tick's two "no fruit" stores into the world's fruit slot (#1269): when fruit create 0x7a6e0c fails here, the tick
+// writes -1 to its own object (kept: stops the retry) and to the save slot (x8 + kFruitSlotOff*, the server's). The store is pointed
+// at a sink below the stack, so the tick still runs and a client still grows and shows fruit. Rate-limited log, counted.
+template <uint64_t Off>
+int on_fruit_slot_store(::Ctx* c, uint64_t, void*) {
+    if (!g_on.load(std::memory_order_relaxed)) return 0;
+    const uint64_t slot = c->x[8] + Off;
+    const uint64_t n = g_skip_fruit.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 20 || n % 1000 == 0)
+        NXLOG_I(kTag, "logic off: fruit-tree tick's no-fruit store to save root + 0x%llx (+%llu) dropped here (the server owns it; drop %llu)",
+                static_cast<unsigned long long>(slot - guest::deref(g_base + L::kSaveRoot)), static_cast<unsigned long long>(Off),
+                static_cast<unsigned long long>(n));
+    c->x[8] = guest::scratch(c) - Off;
+    return 0;
+}
+
 // A placed habitat's detection on this client (P7w, logged: the server detects every habitat; what this one writes is reverted by drift).
 int on_detect(::Ctx* c, uint64_t, void*) {
     const uint64_t n = g_detects.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -129,11 +145,11 @@ void log_counts(const char* when) {
             static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_pass_ai.load()),
             static_cast<unsigned long long>(g_skip_challenge.load()),
             static_cast<unsigned long long>(g_clock_fixes));
-    NXLOG_I(kTag, "logic off (%s): skipped %llu habitat / home recomputes, %llu population batches, %llu weather ticks, %llu fruit-tree ticks; "
-                  "%llu habitat detections ran here",
+    NXLOG_I(kTag, "logic off (%s): skipped %llu habitat / home recomputes, %llu population batches, %llu weather ticks, %llu fruit falls; "
+                  "dropped %llu fruit-slot stores; %llu habitat detections ran here",
             when, static_cast<unsigned long long>(g_skip_home.load()), static_cast<unsigned long long>(g_skip_batch.load()),
-            static_cast<unsigned long long>(g_skip_weather.load()), static_cast<unsigned long long>(g_skip_fruit.load()),
-            static_cast<unsigned long long>(g_detects.load()));
+            static_cast<unsigned long long>(g_skip_weather.load()), static_cast<unsigned long long>(g_skip_fruit_fall.load()),
+            static_cast<unsigned long long>(g_skip_fruit.load()), static_cast<unsigned long long>(g_detects.load()));
 }
 
 }  // namespace
@@ -161,10 +177,14 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kChallengeTick, &on_skip<&g_skip_challenge>);   // H16: o.client-challenge-history-writer (0x631220 -> 0x637040)
     NXLOG_I(kTag, "logic off: the challenge evaluator 0x%llx is cut too (H16: it writes challenge states the server owns)",
             static_cast<unsigned long long>(L::kChallengeTick));
-    hooks.add_entry(base + L::kFruitTreeTick, &on_skip<&g_skip_fruit>);   // #1269: writes fruit slots in R+0xa27b98..0xa2c670
-    hooks.add_entry(base + L::kFruitTreeFall, &on_skip<&g_skip_fruit>);
-    NXLOG_I(kTag, "logic off: fruit-tree tick 0x%llx and fall 0x%llx are cut too (#1269: server owns fruit-tree save slots)",
-            static_cast<unsigned long long>(L::kFruitTreeTick), static_cast<unsigned long long>(L::kFruitTreeFall));
+    // #1269: the fruit slots R+0xa27b98..0xa2c670 are the server's. The tick runs (it grows and shows fruit); only its two slot stores
+    // are dropped. The fall (fruit leaving a tree, its ground drop) is the server's and is cut whole.
+    hooks.add_mid(base + L::kFruitSlotStore0, &on_fruit_slot_store<L::kFruitSlotOff0>);
+    hooks.add_mid(base + L::kFruitSlotStore1, &on_fruit_slot_store<L::kFruitSlotOff1>);
+    hooks.add_entry(base + L::kFruitTreeFall, &on_skip<&g_skip_fruit_fall>);
+    NXLOG_I(kTag, "logic off: fruit-tree slot stores 0x%llx / 0x%llx dropped and fall 0x%llx cut (#1269: the server owns the fruit slots)",
+            static_cast<unsigned long long>(L::kFruitSlotStore0), static_cast<unsigned long long>(L::kFruitSlotStore1),
+            static_cast<unsigned long long>(L::kFruitTreeFall));
 }
 
 bool on() { return g_on.load(std::memory_order_relaxed); }

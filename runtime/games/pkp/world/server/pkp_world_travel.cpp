@@ -300,12 +300,13 @@ void game_frame(::Ctx* c, bool up) {
             g_wait_why.clear();
             std::string why;
             if (g_reason == proto::TravelReason::DreamEnter) {
-                // #1270: queue seed/theme/themed + islandState+0x1dc=1 for loader state 10 (teardown zeroes islandState before state 11's 0xb2748).
+                // #1270: queue seed/theme/themed + islandState+0x1dc=1; trip.cpp applies it at loader step entry on state 11 (teardown
+                // zeroes islandState before then, and state 11's 0xb2748 reads it).
                 dream::apply_memory(g_base, g_dream, "server enter");
                 dream::set_pending_enter(g_dream);
                 dream::save_disk(save_files::u8(save_files::save_dir()), g_dream);
-                NXLOG_I(kTag, "server travel %u: Dream Island state set %.2f s after it began (%s); filing stage 0xc (w4=1)", g_id, t - g_since,
-                        dream::describe(g_dream).c_str());
+                NXLOG_I(kTag, "server travel %u: Dream Island state set %.2f s after it began (requester %u; %s); filing stage 0xc (w4=1)", g_id,
+                        t - g_since, static_cast<unsigned>(g_requester), dream::describe(g_dream).c_str());
             } else if (g_reason == proto::TravelReason::DreamLeave || dream::active(g_base)) {
                 dream::clear_pending_enter();
                 dream::clear_phases(g_base);

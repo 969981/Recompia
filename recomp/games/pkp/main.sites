@@ -1265,7 +1265,9 @@ entryhook 0x7100631220
 #   commands 0x21/0x3c, and SM states 5/6 at 0xe7be40/0xe7c050/0xe7d120/0xe7d22c): cut outside a player acting scope so boot/background
 #   calls never wipe seated players' followers.
 entryhook 0x7100472460
-#   World server #1269 (world/client/pkp_world_logic_off.cpp): fruit tree gimmick tick vt+0xb0 0x71007a7440 and fruit fall 0x71007a82a0.
-#   Both write fruit slots in R+0xa27b98..0xa2c670 (266 x 72 B) on an offline client (IsVisitor is 0), causing drift reverts and H13 resyncs.
-entryhook 0x71007a7440
+#   World server #1269 (world/client/pkp_world_logic_off.cpp): the fruit tree tick's two save-slot stores after a failed fruit create
+#   (0x71007a7678 +16, 0x71007a772c +40) and the fruit fall 0x71007a82a0. They write fruit slots in R+0xa27b98..0xa2c670 (266 x 72 B) on
+#   an offline client (IsVisitor is 0), causing drift reverts and H13 resyncs. The tick itself runs (it grows and shows fruit).
+midhook 0x71007a7678
+midhook 0x71007a772c
 entryhook 0x71007a82a0

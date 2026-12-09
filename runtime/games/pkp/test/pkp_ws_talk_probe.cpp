@@ -625,9 +625,10 @@ void step(::Ctx* c, uint64_t m, double u) {
 void frame(bool in_game, double, play::GameFrame*) { g_in_game.store(in_game, std::memory_order_relaxed); }
 
 void game_frame(::Ctx* c) {
+    // The frame count is one per game frame, shared by the save trap and the talk probe.
+    ++g.frames;
+    g_hit_frame.store(g.frames);
     if (g_save_trap_len) {
-        ++g.frames;
-        g_hit_frame.store(g.frames);
         if (!g_veh && g_base) {
             const uint64_t sr = guest::deref(g_base + layout::kSaveRoot);
             if (sr && guest::ok(sr + g_save_trap_off, g_save_trap_len)) {
@@ -642,11 +643,8 @@ void game_frame(::Ctx* c) {
             trap_report();
             if (g.frames % 600 == 0) trap_summary();
         }
-        if (g_mode == Mode::Off) return;
     }
     if (g_mode == Mode::Off) return;
-    ++g.frames;
-    g_hit_frame.store(g.frames);
     const uint64_t m = pm();
     if (!m || !guest::ok(guest::deref(m + 0x10), 0x100)) return;
     // play mode's in_game only: the resident-table test of the other probes is already true behind the title (run tk2a: the

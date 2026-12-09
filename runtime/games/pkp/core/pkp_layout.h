@@ -1217,6 +1217,9 @@ constexpr uint64_t kStatusPanelOpen = 0xa949b8, kStatusPanelClose = 0xa94a5c;
 // actor resolve/find for cue null-checks, and closers for commands that leave UI/camera/fade active or are aborted mid-wait.
 constexpr uint64_t kRunnerActorArray = 0x1a88, kRunnerActorCount = 0x1a90;
 constexpr uint64_t kActorResolve = 0x452220, kActorFind = 0x281360;
+// The highest actor code a camera cue's arg resolves to an actor (R15: codes 1024..1057 go 0x456814 -> kActorFind); the cue check
+// tests 1..kCueActorCodeMax, other values name no actor and need no check.
+constexpr int32_t kCueActorCodeMax = 1057;
 constexpr uint64_t kEventCamRestore = 0x454ef8;       // (u8 slot, bool instant): restores Event Camera mode 2 (runner cleanup 0x47f260)
 constexpr uint64_t kMaterialsDropClose = 0xa94b70;    // (): closes uiMgr+4568 widget left open by command 0x8a (arg0 >= 1)
 constexpr uint64_t kTipPopupClose = 0xa8a9f0;         // (u8 slot): closes tutorial popup 0xde (0x05)
@@ -1448,6 +1451,10 @@ constexpr uint64_t kPasscodeBoxes = 0xa35ad8, kPasscodeBoxSize = 0x30, kPasscode
 // for 0x99ae98 terrain gen. islandState + kDreamStateTarget (+0x1f0) is the return stage from R + kDreamReturnStage.
 constexpr uint8_t kStageDreamIsland = 0xb, kStageDreamOffline = 0xc;
 constexpr uint64_t kGmDreamFlags = 0x10;   // GM + 0x10 bit 0: Dream Island active in-place on stage 0xc
+constexpr uint64_t kGmDreamOffline = 0x41;   // GM + 0x41 (u8): the move's w4 (1 = offline Dream Island load)
+// Read by the loader stall log (#1270, loader states 22 / 27): *(main + kWorld) + these.
+constexpr uint64_t kWorldMeshProgress = 0x6c050e8;   // f32, terrain mesh build progress
+constexpr uint64_t kWorldGenDone = 0x6c050c0;        // u32, terrain generator job completion word
 constexpr uint64_t kDreamIslandEnter = 0x9a50ac, kDreamIslandLeave = 0x9a5260;
 // kOwnMemberIndexFn() -> u8 at kOwnMemberIndex of *(main + kOwnMemberIndexRef): this process's own member index. The enter's 0x99cac0
 // keeps island phase 1 only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).
@@ -1509,8 +1516,11 @@ constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, ima
 // kDexScene, kRecipeLearn and kHabitatScene are declared with the P7w writers above (same addresses).
 constexpr uint64_t kRecipeNotice = 0x2f5480;
 constexpr uint64_t kChallengeTick = 0x631220;
-// Client fruit-tree gimmick writers (#1269; R+0xa27b98 266 x 72 B): skipped on a logic-off client so the server owns fruit state.
+// Client fruit-tree gimmick writers (#1269; R+0xa27b98 266 x 72 B fruit slots, the server's). The tick vt+0xb0 0x7a7440 calls fruit
+// create 0x7a6e0c per spot; on a failed create it stores -1 into its object and, at kFruitSlotStore0/1 (`str w25, [x8, #16/#40]`,
+// x8 = slot + spot*4), into the save slot. The fall 0x7a82a0 clears slots and drops the fruit.
 constexpr uint64_t kFruitTreeTick = 0x7a7440, kFruitTreeFall = 0x7a82a0;
+constexpr uint64_t kFruitSlotStore0 = 0x7a7678, kFruitSlotStore1 = 0x7a772c, kFruitSlotOff0 = 16, kFruitSlotOff1 = 40;
 // ---- World server H17: follower leave-all cut and player stop-following (world/server/pkp_world_followers.cpp) ----
 // kFollowLeaveAll() reads [PM+0x30]+0x27fe and calls 0x551b40(&id), which offline walks PG+0x148 (all seated players' followers)
 // and calls kFollowLeave (0x659588) at return offset kFollowLeaveAllCall (0x551e60).

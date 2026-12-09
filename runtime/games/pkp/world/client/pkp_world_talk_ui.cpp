@@ -345,6 +345,7 @@ std::optional<proto::Answer> frame(::Ctx* c) {
     guest::wr<uint32_t>(track + L::kTrackCommandIndex, 0);
     // Six camera cues (0x07, 0x08, 0x0a arg5, 0x59, 0x62, 0x64) dereference kActorFind(PM, &id) with no null-check (R15).
     if (g_run->cue && g_run->frames == 0) {
+        // A script arg is 8 bytes: u32 tag, u32 value; (tag & 5) == 1 is a plain int (the handlers' own int test).
         auto read_int_arg = [&](size_t idx, int32_t* out) -> bool {
             if ((idx + 1) * 8 > g_run->args.size()) return false;
             uint32_t tag = 0, val = 0;
@@ -357,11 +358,11 @@ std::optional<proto::Answer> frame(::Ctx* c) {
         int32_t code = 0;
         bool check = false;
         if (g_run->command == 0x07 || g_run->command == 0x08 || g_run->command == 0x59 || g_run->command == 0x62 || g_run->command == 0x64) {
-            check = read_int_arg(0, &code) && code >= 1 && code <= 1057;
+            check = read_int_arg(0, &code) && code >= 1 && code <= L::kCueActorCodeMax;
         } else if (g_run->command == 0x0a) {
             int32_t a1 = 0, a3 = 0;
             if (read_int_arg(1, &a1) && a1 >= 1 && (!read_int_arg(3, &a3) || a3 < 1))
-                check = read_int_arg(5, &code) && code >= 1 && code <= 1057;
+                check = read_int_arg(5, &code) && code >= 1 && code <= L::kCueActorCodeMax;
         }
         if (check) {
             const uint64_t id_slot = sp + 0x58;

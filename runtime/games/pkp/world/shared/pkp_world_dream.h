@@ -46,7 +46,8 @@ bool save_disk(const std::string& world_dir, const State& s);
 bool load_disk(const std::string& world_dir, State* out);
 void remove_disk(const std::string& world_dir);
 
-// Pending enter state applied inside the stage loader at state 10 (after teardown, right before state 11's 0xb2748 reads it).
+// Pending enter state applied inside the stage loader at step entry on state 11 (after teardown, right before state 11's 0xb2748
+// reads it; pkp_world_trip.cpp on_loader_step).
 void set_pending_enter(const State& s);
 void clear_pending_enter();
 bool apply_pending_enter(uint64_t base, const char* who);

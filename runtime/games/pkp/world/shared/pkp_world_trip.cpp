@@ -64,14 +64,16 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
             g_stall_log_s = t;
             const uint64_t gm = game_state(g_base);
             const uint64_t world = guest::deref(g_base + L::kWorld);
-            const float prog = (world && guest::ok(world + 0x6c050e8, 4)) ? guest::rd<float>(world + 0x6c050e8) : -1.0f;
-            const uint32_t gen_done = (world && guest::ok(world + 0x6c050c0, 4)) ? guest::rd<uint32_t>(world + 0x6c050c0) : 0xffffffffu;
+            const float prog =
+                (world && guest::ok(world + L::kWorldMeshProgress, 4)) ? guest::rd<float>(world + L::kWorldMeshProgress) : -1.0f;
+            const uint32_t gen_done =
+                (world && guest::ok(world + L::kWorldGenDone, 4)) ? guest::rd<uint32_t>(world + L::kWorldGenDone) : 0xffffffffu;
             const uint64_t st = dream::island_state_ptr(g_base);
             const uint32_t d_ph = st ? guest::rd<uint32_t>(st + L::kDreamStatePhase) : 0xffffffffu;
             const uint32_t d_lv = st ? guest::rd<uint32_t>(st + L::kDreamStateLeavePhase) : 0xffffffffu;
             const uint8_t d_fl = st ? guest::rd<uint8_t>(st + L::kDreamStateThemed) : 0xff;
             const uint8_t gm10 = (gm && guest::ok(gm + L::kGmDreamFlags, 1)) ? guest::rd<uint8_t>(gm + L::kGmDreamFlags) : 0xff;
-            const uint8_t gm41 = (gm && guest::ok(gm + 0x41, 1)) ? guest::rd<uint8_t>(gm + 0x41) : 0xff;
+            const uint8_t gm41 = (gm && guest::ok(gm + L::kGmDreamOffline, 1)) ? guest::rd<uint8_t>(gm + L::kGmDreamOffline) : 0xff;
             NXLOG_I(kTag, "%s trip: loader state %u stall %.1fs (stage %d, mesh_prog %.3f, gen_done %u, GM+0x10 0x%x, GM+0x41 %u, dream phase %u leave %u flag %u)",
                     g_who, s, t - g_loader_since, stage(g_base), prog, gen_done, gm10, gm41, d_ph, d_lv, d_fl);
         }
