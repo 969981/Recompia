@@ -1317,7 +1317,6 @@ export default {
   "Joining {name}": "Uniéndose a {name}",
   "Host a server": "Alojar un servidor",
   "Join a server": "Unirse a un servidor",
-  "Enter a relay address, or enable Direct connect under Advanced.": "Introduce una dirección de repetidor o activa Conexión directa en Avanzado.",
   "Server ID must be 1 to 32 letters, numbers, hyphens or underscores.": "El ID del servidor debe tener entre 1 y 32 letras, números, guiones o guiones bajos.",
   "Relay address": "Dirección del repetidor",
   "Server ID": "ID del servidor",

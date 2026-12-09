@@ -1,8 +1,30 @@
 // Pure model and validation helpers for the World Server (co-op v3) launcher screens.
 // No DOM and no Tauri, so node scripts can import and test it directly.
+import { PUBLIC_RELAY } from './linkplay-model.js';
 
 export const DEFAULT_PORT = 47620;
 export const DEFAULT_RELAY_PORT = 47621;
+// The public world relay runs on the same VM as the co-op relay, on its own port.
+export const PUBLIC_WORLD_RELAY = `${PUBLIC_RELAY.split(':')[0]}:${DEFAULT_RELAY_PORT}`;
+
+/** The relay to use: the player's own address when set, else the public world relay. */
+export function relayOrPublic(addr) {
+  return String(addr ?? '').trim() || PUBLIC_WORLD_RELAY;
+}
+
+/** A fresh random server id (`world-` + 8 hex), for hosts who did not pick one. */
+export function newServerId() {
+  const b = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(b);
+  return `world-${[...b].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** True when a join-list entry goes through a relay: an own relay address, or a Server ID with no direct address. */
+export function entryUsesRelay(entry) {
+  if (!entry) return false;
+  if (String(entry.relay ?? '').trim()) return true;
+  return Boolean(String(entry.server_id ?? '').trim()) && !String(entry.address ?? '').trim();
+}
 export const MIN_PLAYERS = 1;
 export const MAX_PLAYERS = 4;
 export const READY_MARKER = 'bodies: stage up';
@@ -50,7 +72,6 @@ export function validateHostSettings(host) {
   if (parsePort(host.port, null) === null) return 'bad_port';
   if (parseMaxPlayers(host.max_players, null) === null) return 'bad_max_players';
   if ((host.mode || 'relay') !== 'direct') {
-    if (!String(host.relay ?? '').trim()) return 'no_relay';
     if (!isValidServerId(host.server_id)) return 'bad_server_id';
   }
   return null;
@@ -59,8 +80,7 @@ export function validateHostSettings(host) {
 /** Validates a join-list server entry. Returns an error code or null when valid. */
 export function validateServerEntry(entry) {
   if (!entry || !String(entry.name ?? '').trim()) return 'no_name';
-  const hasRelay = Boolean(String(entry.relay ?? '').trim());
-  if (hasRelay) {
+  if (entryUsesRelay(entry)) {
     if (!isValidServerId(entry.server_id)) return 'bad_server_id';
     return null;
   }

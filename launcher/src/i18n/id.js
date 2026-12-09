@@ -1314,7 +1314,6 @@ export default {
   "Joining {name}": "Bergabung ke {name}",
   "Host a server": "Host server",
   "Join a server": "Gabung server",
-  "Enter a relay address, or enable Direct connect under Advanced.": "Masukkan alamat relay, atau aktifkan Koneksi langsung di Lanjutan.",
   "Server ID must be 1 to 32 letters, numbers, hyphens or underscores.": "ID server harus 1 hingga 32 huruf, angka, tanda hubung, atau garis bawah.",
   "Relay address": "Alamat relay",
   "Server ID": "ID server",

@@ -1317,7 +1317,6 @@ export default {
   "Joining {name}": "正在加入 {name}",
   "Host a server": "架設伺服器",
   "Join a server": "加入伺服器",
-  "Enter a relay address, or enable Direct connect under Advanced.": "請輸入中繼位址，或在進階設定中啟用直連。",
   "Server ID must be 1 to 32 letters, numbers, hyphens or underscores.": "伺服器 ID 必須為 1 到 32 個字母、數字、連字號或底線。",
   "Relay address": "中繼位址",
   "Server ID": "伺服器 ID",

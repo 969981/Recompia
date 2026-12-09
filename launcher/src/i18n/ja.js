@@ -1317,7 +1317,6 @@ export default {
   "Joining {name}": "{name} に参加中",
   "Host a server": "サーバーをホスト",
   "Join a server": "サーバーに参加",
-  "Enter a relay address, or enable Direct connect under Advanced.": "リレーアドレスを入力するか、詳細設定で直接接続を有効にしてください。",
   "Server ID must be 1 to 32 letters, numbers, hyphens or underscores.": "サーバーIDは1〜32文字の英数字、ハイフン、アンダースコアにしてください。",
   "Relay address": "リレーアドレス",
   "Server ID": "サーバーID",

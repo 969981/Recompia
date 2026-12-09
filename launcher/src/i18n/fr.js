@@ -1317,7 +1317,6 @@ export default {
   "Joining {name}": "Connexion à {name}",
   "Host a server": "Héberger un serveur",
   "Join a server": "Rejoindre un serveur",
-  "Enter a relay address, or enable Direct connect under Advanced.": "Entrez une adresse de relais ou activez la connexion directe dans Avancé.",
   "Server ID must be 1 to 32 letters, numbers, hyphens or underscores.": "L'ID du serveur doit contenir de 1 à 32 lettres, chiffres, tirets ou tirets bas.",
   "Relay address": "Adresse du relais",
   "Server ID": "ID du serveur",

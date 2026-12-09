@@ -1317,7 +1317,6 @@ export default {
   "Joining {name}": "{name}에 참가 중",
   "Host a server": "서버 호스트",
   "Join a server": "서버 참가",
-  "Enter a relay address, or enable Direct connect under Advanced.": "릴레이 주소를 입력하거나 고급 설정에서 직접 연결을 활성화하세요.",
   "Server ID must be 1 to 32 letters, numbers, hyphens or underscores.": "서버 ID는 1~32자의 영문자, 숫자, 하이픈 또는 밑줄이어야 합니다.",
   "Relay address": "릴레이 주소",
   "Server ID": "서버 ID",

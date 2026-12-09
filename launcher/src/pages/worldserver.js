@@ -5,7 +5,8 @@ import { t } from '../i18n.js';
 import { errText, esc, field, group, icon, row, segmented, toast, toggle } from '../ui.js';
 import {
   DEFAULT_PORT, MAX_PLAYERS, formatConnectAddress, isServerReady, normalizeWorldName,
-  parseMaxPlayers, parsePort, validateHostSettings, validateServerEntry,
+  PUBLIC_WORLD_RELAY, entryUsesRelay, newServerId, parseMaxPlayers, parsePort, relayOrPublic,
+  validateHostSettings, validateServerEntry,
 } from '../world-server-model.js';
 
 const POLL_MS = 1500;
@@ -27,7 +28,7 @@ export async function render(el, ctx) {
     max_players: config.world_host?.max_players || MAX_PLAYERS,
     mode: config.world_host?.mode || 'relay',
     relay: config.world_host?.relay || '',
-    server_id: config.world_host?.server_id || '',
+    server_id: config.world_host?.server_id || newServerId(),
   };
   let servers = Array.isArray(config.world_servers) ? config.world_servers.map((s) => ({ ...s })) : [];
   let advOpen = host.mode === 'direct';
@@ -53,7 +54,6 @@ export async function render(el, ctx) {
     if (code === 'no_world') return t('Choose or create a world folder first');
     if (code === 'bad_port') return t('Port must be between 1 and 65535');
     if (code === 'bad_max_players') return t('Max players must be between 1 and 4');
-    if (code === 'no_relay') return t('Enter a relay address, or enable Direct connect under Advanced.');
     if (code === 'bad_server_id') return t('Server ID must be 1 to 32 letters, numbers, hyphens or underscores.');
     return '';
   }
@@ -122,7 +122,7 @@ export async function render(el, ctx) {
       </div>` : '';
 
     const relayRows = host.mode !== 'direct' ? `
-          ${row(t('Relay address'), field('ws-relay', host.relay, '127.0.0.1:47621', { mono: true }))}
+          ${row(t('Relay address'), field('ws-relay', host.relay, PUBLIC_WORLD_RELAY, { mono: true }))}
           ${row(t('Server ID'), field('ws-server-id', host.server_id, 'my-island', { mono: true }))}
     ` : '';
 
@@ -202,7 +202,7 @@ export async function render(el, ctx) {
         <div class="ws-server-item">
           <div class="ws-server-meta">
             <span class="ws-server-name">${esc(s.name)}</span>
-            <span class="ws-server-addr">${esc(s.relay ? `${s.relay} / ${s.server_id}` : formatConnectAddress(s.address, s.port))}${s.password ? ` · ${esc(t('Password set'))}` : ''}</span>
+            <span class="ws-server-addr">${esc(entryUsesRelay(s) ? `${relayOrPublic(s.relay)} / ${s.server_id}` : formatConnectAddress(s.address, s.port))}${s.password ? ` · ${esc(t('Password set'))}` : ''}</span>
           </div>
           <div class="ws-actions">
             <button class="btn primary sm" data-join="${esc(s.id)}" ${busy ? 'disabled' : ''}>${esc(t('Join'))}</button>
@@ -269,7 +269,7 @@ export async function render(el, ctx) {
           password: host.password,
           maxPlayers: host.max_players,
           mode: host.mode,
-          relay: host.relay,
+          relay: relayOrPublic(host.relay),
           serverId: host.server_id,
         },
       });
@@ -500,7 +500,7 @@ export async function render(el, ctx) {
             address: entry.address || '',
             port: entry.port || DEFAULT_PORT,
             password: entry.password || '',
-            relay: entry.relay || null,
+            relay: entryUsesRelay(entry) ? relayOrPublic(entry.relay) : null,
             serverId: entry.server_id || null,
           });
           toast(t('Joining {name}', { name: entry.name }), 'ok');
