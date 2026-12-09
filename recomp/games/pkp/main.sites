@@ -1256,3 +1256,8 @@ entryhook 0x7100610d14
 #   and calls 0x637040 to write 0x01 into R+0x6fb0ae+id*0xd8 when 0x6371b0 says a challenge regressed; o.client-challenge-history-writer):
 #   skipped on a logic-off client so the server's challenge states stay authoritative.
 entryhook 0x7100631220
+#   World server H17 (world/server/pkp_world_followers.cpp): dismiss-all-followers helper 0x7100472460 (reads [PM+0x30]+0x27fe and calls
+#   0x551b40 -> 0x659588 at 0x551e60 on every entry in the offline solo party list PG+0x148; callers: 0xb6254, 0xbd1f4, 0x45596c via talk
+#   commands 0x21/0x3c, and SM states 5/6 at 0xe7be40/0xe7c050/0xe7d120/0xe7d22c): cut outside a player acting scope so boot/background
+#   calls never wipe seated players' followers.
+entryhook 0x7100472460

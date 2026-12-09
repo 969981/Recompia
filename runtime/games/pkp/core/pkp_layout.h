@@ -1464,13 +1464,15 @@ constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, ima
 // ---- World server H16: server-forwarded moments + client challenge-tick cut ----
 // Moments forwarded to the acting client (world/server/pkp_world_moments.*, world/client/pkp_world_moments.*):
 //   kDexScene(slot, &actor_id), kRecipeLearn(player, id, quiet, w3..w7) -> kRecipeNotice(slot, id, w2..w6),
-//   kHabitatScene(slot, habitat, placed, flag).
+//   kHabitatScene(slot, habitat, placed, flag). (kDexScene, kRecipeLearn, kHabitatScene are declared above.)
 // Client challenge-history writer (o.client-challenge-history-writer): kChallengeTick(CM) steps 15 challenges/frame
 // and calls 0x637040 to reset R+0x6fb0ae+id*0xd8 to 0x01; skipped on a logic-off client.
-constexpr uint64_t kDexScene = 0x3b9060;
-constexpr uint64_t kRecipeLearn = 0x2e7240;
 constexpr uint64_t kRecipeNotice = 0x2f5480;
-constexpr uint64_t kHabitatScene = 0x45f2a0;
 constexpr uint64_t kChallengeTick = 0x631220;
+// ---- World server H17: follower leave-all cut and player stop-following (world/server/pkp_world_followers.cpp) ----
+// kFollowLeaveAll() reads [PM+0x30]+0x27fe and calls 0x551b40(&id), which offline walks PG+0x148 (all seated players' followers)
+// and calls kFollowLeave (0x659588) at return offset kFollowLeaveAllCall (0x551e60).
+constexpr uint64_t kFollowLeaveAll = 0x472460;
+constexpr uint64_t kFollowLeaveAllCall = 0x551e60;
 
 }  // namespace nxrt::games::pkp::layout

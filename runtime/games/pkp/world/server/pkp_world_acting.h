@@ -30,6 +30,8 @@ struct Scope {
     uint64_t own_body = 0;    // the body PM slot `into` holds outside the scope (slot 0: the server's own)
     bool swapped = false;
     int prev_slot = -1;       // previous acting slot (restored on leave; supports nested scopes)
+    int prev_into = -1;       // previous acting lane/into (restored on leave)
+    uint64_t prev_own = 0;    // previous server own body (restored on leave)
     bag::Contents own_bag;    // put back by leave()
     friends::Saved friends;   // the world's friendship fields, put back by leave()
 };
@@ -40,5 +42,9 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
 void leave(uint64_t base, Scope& s, bag::Contents* after);
 // Game thread: the pm_slot of the currently active acting scope, or -1 outside any scope (H16).
 int current_slot();
+// Game thread: the `into` PM slot (0 = lane 0, 1 = lane 1) of the currently active acting scope, or -1 outside any scope (H17).
+int current_into();
+// Game thread: the server's own player body (PM slot 0 outside any scope, or saved own_body when a lane-0 scope swapped PM slot 0).
+uint64_t server_own_body(uint64_t base);
 
 }  // namespace nxrt::games::pkp::world::server::acting
