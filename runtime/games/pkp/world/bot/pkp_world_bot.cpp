@@ -79,6 +79,7 @@ struct Args {
     float center[3] = {-1850.f, 3800.f, 8250.f};
     float radius = 200.f, speed = 300.f;
     bool join = true;
+    bool fuzz = false;
 };
 
 bool read_builds(const std::string& log, Args* a) {
@@ -107,6 +108,63 @@ public:
     void dream_enter(uint32_t seed, uint16_t theme, uint8_t themed) { send_travel(travel_.dream_enter(seed, theme, themed)); }
     void dream_leave() { send_travel(travel_.dream_leave()); }
     void vote(proto::TravelVote v) { travel_.policy(v); }
+    bool joined() const { return joined_; }
+    bool placed() const { return have_place_; }
+
+    // P8 bad-intent fuzzer: sends malformed frames, short bodies, unknown types, and out-of-range ids/cells.
+    // The server must refuse every case with a logged reason and never crash.
+    void fuzz() {
+        if (!link_ || !joined_) {
+            NXLOG_W(kTag, "%s: fuzz not sent: not joined", a_.name.c_str());
+            return;
+        }
+        auto raw = [&](const char* label, const std::vector<uint8_t>& wire) {
+            const bool ok = link_->send(conn_, wl::Channel::Reliable, wire);
+            NXLOG_I(kTag, "%s: fuzz [%s] (%zu B) %s", a_.name.c_str(), label, wire.size(), ok ? "sent" : "FAILED");
+        };
+        auto framed = [&](const char* label, proto::Kind k, const std::vector<uint8_t>& body) {
+            raw(label, proto::frame(k, body.data(), body.size()));
+        };
+        // 1. Unknown frame kind and wrong schema version
+        raw("unknown-kind-0xfe", {0xfe, 0x01, 0x00, 0x00});
+        raw("bad-schema-ver-intent", {static_cast<uint8_t>(proto::Kind::Intent), 0xff, 0x01, 0x02, 0x03, 0x04});
+        // 2. Empty / truncated Intent bodies
+        framed("intent-empty", proto::Kind::Intent, {});
+        framed("intent-1b", proto::Kind::Intent, {0x01});
+        framed("intent-4b", proto::Kind::Intent, {0x01, 0x00, 0x00, 0x00});
+        framed("intent-8b", proto::Kind::Intent, {0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04});
+        // 3. Unknown IntentType values (seq=9001/9002 + bad type byte)
+        framed("intent-type-0x00", proto::Kind::Intent, {0x29, 0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+        framed("intent-type-0xff", proto::Kind::Intent, {0x2a, 0x23, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00});
+        // 4. Out-of-range Break / Place / AddPart / PickUpPart / Pickup / Drop / Talk / Buy / Claim / Container / BuildKit
+        send_intent(intents::break_cell(99, -9999, -9999, -9999, {}));
+        send_intent(intents::break_cell(99, 32000, 32000, 32000, {}));
+        send_intent(intents::place(99, 32000, 32000, 32000, 0xffff, 0xffffffffu));
+        send_intent(intents::add_part(-9999, -9999, -9999, 0xffff, 0xff, true));
+        send_intent(intents::pick_up_part(32000, 32000, 32000, 0xffff));
+        send_intent(intents::pickup(0xffff, 0xffffffffu));
+        send_intent(intents::drop(255, 255));
+        send_intent(intents::talk(0xffff));
+        send_intent(intents::menu(proto::IntentType::Buy, {99, 0xffffffffu, 255, 99}));
+        send_intent(intents::menu(proto::IntentType::Claim, {0xffffffffu, 0, 0, 0}));
+        {
+            intents::Built b;
+            b.in.type = proto::IntentType::Container;
+            b.in.menu[0] = 999;
+            b.in.menu[1] = 999;
+            b.in.menu[2] = 0xffffffffu;
+            b.what = "fuzz container (empty bag, bad id)";
+            send_intent(std::move(b));
+        }
+        send_intent(intents::build_kit(32000, 32000, 32000, static_cast<proto::BuildAction>(99)));
+        // 5. Malformed Travel and Answer frames
+        framed("travel-empty", proto::Kind::Travel, {});
+        framed("travel-2b", proto::Kind::Travel, {0x01, 0x00});
+        travel(0xff);
+        framed("answer-empty", proto::Kind::Answer, {});
+        framed("answer-bad-talk", proto::Kind::Answer, {0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00});
+        NXLOG_I(kTag, "%s: fuzz suite sent (25 cases)", a_.name.c_str());
+    }
 
     void join() {
         if (link_) return;
@@ -697,6 +755,7 @@ int main(int argc, char** argv) {
         else if (k == "--cmds") a.cmds = next();
         else if (k == "--log") a.log = next();
         else if (k == "--no-join") a.join = false;
+        else if (k == "--fuzz") a.fuzz = true;
         else if (k == "--center") {
             const std::string v = next();
             std::sscanf(v.c_str(), "%f,%f,%f", &a.center[0], &a.center[1], &a.center[2]);
@@ -729,11 +788,24 @@ int main(int argc, char** argv) {
     Bot bot(a);
     if (a.join) bot.join();
     Commands cmds{a.cmds};
+    bool fuzz_sent = false;
+    double fuzz_at = 0;
     for (;;) {
         const double t = now_s();
+        if (a.fuzz && !fuzz_sent && bot.joined() && bot.placed()) {
+            bot.fuzz();
+            fuzz_sent = true;
+            fuzz_at = t;
+        }
+        if (a.fuzz && fuzz_sent && t - fuzz_at >= 5.0) {
+            bot.leave(true);
+            nxrt::log_shutdown();
+            return 0;
+        }
         for (const std::string& c : cmds.take()) {
             NXLOG_I(kTag, "%s: command '%s'", a.name.c_str(), c.c_str());
             if (c == "join") bot.join();
+            else if (c == "fuzz") bot.fuzz();
             else if (c == "leave") bot.leave(true);
             else if (c == "drop") bot.leave(false);
             else if (c == "rejoin") {
