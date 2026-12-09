@@ -18,6 +18,7 @@
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
+#include "world/server/pkp_world_followers.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
 #include "world/server/pkp_world_regions.h"
@@ -106,6 +107,7 @@ void Server::free_slot(Slot& s, const char* why) {
     entities::seat(slot, false);   // its body's despawn goes to every client with the next sample
     actions::unseat(slot);
     talks::gone(slot, why);
+    followers::unseat(slot, why);
     player_data::unseat(slot);
     records::flush(now_s_, true, why);
     player_data::flush(now_s_, true, why);
@@ -192,6 +194,7 @@ void Server::on_request(const wl::Event& e) {
     actions::seat(static_cast<unsigned>(i), who, rec.has_bag, rec.bag);   // a rejoin of a held slot: the record has its last bag
     talks::seat(static_cast<unsigned>(i), who);
     player_data::seat(static_cast<unsigned>(i), h.uuid, who);
+    followers::seat(static_cast<unsigned>(i), h.uuid, who);
     s.placed = false;
     s.unplaced_rx = 0;
     s.have_last = false;
@@ -225,6 +228,7 @@ void Server::on_disconnected(const wl::Event& e) {
                 short_uuid(s->uuid).c_str(), slot, stayed, wl::reason_name(e.reason), e.text.c_str(), kHoldSeconds);
         s->state = Slot::Held;   // the body stays for a rejoin
         talks::gone(static_cast<unsigned>(slot), "dropped (slot held)");   // a talk does not wait for the rejoin
+        followers::release(static_cast<unsigned>(slot), "dropped (slot held)");   // PLAN 8: its followers stop
         s->conn = 0;
         s->awaiting = false;
         s->streaming = false;

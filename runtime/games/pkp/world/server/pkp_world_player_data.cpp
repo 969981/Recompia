@@ -194,6 +194,11 @@ std::string who(unsigned slot) {
     return g_seats[slot].who.empty() ? "slot " + std::to_string(slot) : g_seats[slot].who + " (slot " + std::to_string(slot) + ")";
 }
 
+std::string uuid(unsigned slot) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return slot < players::kSlots ? g_seats[slot].uuid : std::string();
+}
+
 bool claimed(unsigned slot, uint16_t id) {
     std::lock_guard<std::mutex> lk(g_mu);
     const Data* d = data_of(slot);

@@ -2,9 +2,11 @@
 // World server: the terminal console (pkp_world_console.h).
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_actions.h"
+#include "world/server/pkp_world_followers.h"
 #include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
+#include "world/server/pkp_world_weather.h"
 
 #include <cstdio>
 #include <deque>
@@ -141,12 +143,19 @@ bool Console::frame(Server& s) {
                 m.w[1] = 1;
                 say(s.travel(m));
             }
+        } else if (cmd == "weather") {   // P7w
+            unsigned id = 0, lock = 0;
+            if (std::sscanf(arg.c_str(), "%u %u", &id, &lock) < 1) say("weather: give an id (1..4) and optionally 1 to lock it");
+            else say(weather::set(id, lock != 0));
+        } else if (cmd == "follow" || cmd == "unfollow" || cmd == "followers") {   // P7 people (rig aid)
+            say(followers::command(cmd, arg));
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
             say("commands: list | status | kick <name or UUID start> | save | backup | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
-                "give <slot> <item> <count> | travel <stage> | say <text> | stop");
+                "give <slot> <item> <count> | travel <stage> | weather <id> [lock] | follow <chara> <slot> | unfollow <chara> | followers | "
+                "say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

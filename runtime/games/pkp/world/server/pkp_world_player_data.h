@@ -35,6 +35,7 @@ void resend(unsigned slot);
 void game_frame(double now_s);
 bool seated(unsigned slot);
 std::string who(unsigned slot);
+std::string uuid(unsigned slot);   // the seated player's UUID (32 hex digits), empty for nobody
 // The player's claims.
 bool claimed(unsigned slot, uint16_t id);
 void add_claim(unsigned slot, uint16_t id);

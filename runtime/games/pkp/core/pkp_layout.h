@@ -1244,6 +1244,7 @@ struct SharedRegion {
     const char* name;
 };
 inline constexpr SharedRegion kSharedRegions[] = {
+    {0x8b860, 0x93ba0, "homes (m_Home: which habitat or house each creature lives in, P7w)"},
     {0x22fef0, 0x23c3d0, "general requests (one entry per chara, P6b)"},
     {0x4a26a0, 0x4a4404, "story and abilities"},
     {0x4a4408, 0x4a5410, "story and abilities (after the clock)"},
@@ -1336,5 +1337,72 @@ constexpr uint64_t kLeaveStep = 0x240460, kLoaderStep = 0x241f00, kStepState = 0
 // 0x322ee88 slot 3, run by the trip manager 0x113b4dc when the next sequence is swapped in) joins that thread. So a move filed
 // before 0x26 deadlocks the game thread in 0x241a30 for good (P7 run s1: filed at state 0x23, no frame after).
 constexpr uint32_t kLoaderSettled = 0x26;
+
+// World server P7w: the world-state domains (modding-docs world-server/P7W-NOTES.md; extract/save_fields.tsv, serializer 0x5ca320: save
+// root = its object + 0x108). One world (owner call): every domain below is one copy, the server's; all of them lie in kSharedRegions.
+// Named for the logs (digests, a client's own writes) and the digest of each.
+struct WorldDomain {
+    uint32_t from, to;
+    const char* name;
+};
+inline constexpr WorldDomain kWorldDomains[] = {
+    {0x8b860, 0x93ba0, "homes"},                     // m_Home 0x41a x 0x20 (writer 0x2c6bc0: +8 type, +0xa house id, +0xc stage)
+    {0x4a26a8, 0x4a26c8, "abilities"},               // m_functionFlag, 256 bits (bag capacity reads 0x3f..0x42)
+    {0x4a4400, 0x4a4401, "trainer level"},           // m_trainerLevel (only writer 0x10c248)
+    {0x6bee48, 0x6cec30, "user history"},            // m_UserHistorySaveData
+    {0x6cfdd8, 0x6cfde0, "tip flags"},               // m_flags, m_flags2 (tutorial / hint bits)
+    {0x6cfdec, 0x6d2114, "recipes"},                 // m_recipeHistory (kSaveRecipes, 6 B per id)
+    {0x6d6179, 0x6d7371, "item history"},            // m_itemHistory (kSaveItemHistory, 1 B per item)
+    {0x6d7df4, 0x6d81f4, "tutorials"},               // m_tutorialHistory
+    {0x6d82ec, 0x6d84f4, "skills"},                  // m_pokeSkillHistory + m_pokeSkillWheelHistory
+    {0x6d84f4, 0x6d8574, "emotes"},                  // m_emoteHistory (R9's S35 row named 0x6d6179: that is m_itemHistory)
+    {0x6d85a4, 0x6f89a4, "habitat hints"},           // m_pokemonHistory 0x400 x 0x81
+    {0x6f89a4, 0x6fa1a4, "habitat history"},         // m_habitatHistory 500 x 0xc
+    {0x6fa1a4, 0x6faa09, "dex"},                     // m_pokemonDexHistory, m_pokemonDexReadHistory, m_pokeDexLvFinishHistory
+    {0x6fab09, 0x6fabd9, "photo histories"},         // m_photoDoneHistory, m_photoFrameHistory, m_photoFilterHistory
+    {0x6fafda, 0x73a532, "challenge history"},       // m_challengeStateHistory (claims overlaid per player: kSaveChallenges)
+    {0x73b278, 0x73b2f8, "refine recipes"},          // m_refineRecipeTableHistory
+    {0x740158, 0x7401bd, "item recipes"},            // m_itemAcquireRecipe
+    {0xa44198, 0xa4e1c0, "habitat records"},         // the stage's habitat records 0x401 x 0x28
+};
+// Bytes in kSharedRegions that are each player's own and never the world's: the camera (m_cameraRotationX / Y, m_cameraDistance).
+constexpr uint32_t kClientOwnFrom = 0x6cfde0, kClientOwnTo = 0x6cfdec;
+// The world-state writers (log hooks on the server; on a client the decisions are cut while its logic is off):
+// kHabitatRecompute (homes; spawns and removes residents 0x1c9dfc / 0x28ccc8) and kPopulationBatch run only while byte GM + 0x8c bit 7
+// is set (`ldrsb; tbnz #31`: mask bit 7, set in the offline pattern; coop-story/MASK-RE.md's "bit 31, set = skip" is wrong).
+// kHomeWrite(w0 chara, w1 type, w2 house id, w3 stage). kHabitatDetect(x0 habitat manager, w1, w2 placed index): a placed habitat's
+// detection (the world scan 0x9aa160 -> 0x9abe40 -> 0x9b1ebc). kHabitatFound(w0 hab) / kHabitatScene(w0 slot, w1 hab, w2 placed, w3
+// flag) / kDexSetters[i](w0 creature): bit i of the dex byte / kDexScene(w0 slot, x1 &actor id) / kRecipeLearn (kRecipeMax above):
+// coop-v2/DISCOVERY-RE.md. kWeatherTick(W) applies a pending weather and rolls every 1800 s of game time (ENVIRONMENT-RE.md).
+constexpr uint64_t kHabitatRecompute = 0x1cad60, kPopulationBatch = 0x1caa60, kHomeWrite = 0x2c6bc0;
+constexpr uint64_t kHabitatDetect = 0x957630, kHabitatFound = 0xa96f5c, kHabitatScene = 0x45f2a0;
+inline constexpr uint64_t kDexSetters[4] = {0xa982b0, 0xa983d4, 0xa984e4, 0xa985c8};
+constexpr uint64_t kDexScene = 0x3b9060, kRecipeLearn = 0x2e7240, kWeatherTick = 0x1fbbf4;
+// m_Home (kSaveHome above, kHomeSize per chara): + kHomeHouse u16 the house id (HOME-RE.md). m_habitatHistory: save root +
+// kHabitatHistory + hab * kHabitatHistorySize (hab < kHabitatMax): byte +0 bit 0 found, bit 1 scene shown.
+constexpr uint64_t kHomeHouse = 0xa;
+constexpr uint64_t kHabitatHistory = 0x6f89a4, kHabitatHistorySize = 0xc;
+
+// ---- World server P7 people domains: followers, passcode boxes, the event queue (modding-docs world-server/P7F-NOTES.md) ----
+// The party (offline one party, the local player's): kFollowInvite(PG, &u16 leader id, &u16 creature id, w3, w4) takes, offline,
+// only a leader whose player is this process's own (0x658fc0: vt+0x200); kFollowLeave(PG, w1 slot, &leader id, &creature id, w4,
+// w5) (w5 bit 0 skips the "still near" test); kFollowLeaveNpc(w0 0, &creature id, w2, w3) = the leave of whoever leads it (it reads
+// the leader from the block); kFollowStoryAttach(PG, &leader id, &creature id, x3). A resident (actor vt + kActorIsResident true):
+// part = actor vt + kFollowPart; part + kFollowBlock = its party block: + kFollowSaveIndex u32 its follow row index, + kFollowLeader
+// u16 its leader's actor id (offline the invite writes none; the follow walk reads it); part + kFollowDataId u16 its data id.
+// Follow row (kFollowRows) byte kFollowRowOn: following (0x3f1090).
+constexpr uint64_t kFollowInvite = 0x657a20, kFollowLeave = 0x659588, kFollowLeaveNpc = 0x2a1dc0, kFollowStoryAttach = 0x659280;
+constexpr uint64_t kActorIsResident = 0x1d8, kFollowPart = 0x408, kFollowBlock = 0x35e0, kFollowSaveIndex = 0xc, kFollowLeader = 0x10;
+constexpr uint64_t kFollowDataId = 0x39f0, kFollowRowOn = 9;
+// The area-move carry (save root + kFollowCarry, kFollowCarryCount entries of kFollowCarrySize: u16 data id, +2 16-byte parents id
+// (all zero = empty), +0x12 flag): read and cleared by the arrival 0x6571a0, offline only; each creature is found or spawned beside
+// PM slot 0's player and invited to it.
+constexpr uint64_t kFollowCarry = 0x7400f4, kFollowCarrySize = 0x14, kFollowCarryCount = 5, kFollowCarryParents = 2;
+// Passcode boxes: kUserIdOf(x0 &16-byte out, x1 player) = the player's user id (offline: the save's own id, save root + kOwnUserId).
+// Callers kPasscodeRegisterRet (inside 0x7784a0, the box's registration at placement: x1 = the placing actor (obj+0x40); one box per
+// id) and kPasscodeOwnerRet (inside 0x784800, "is this box mine": x1 = PM slot 0's player). Records: save root + kPasscodeBoxes,
+// kPasscodeBoxCount of kPasscodeBoxSize: +8 u32 x | y << 16, +0xc u16 z, +0xe bit 0 in use, +0x18 u32 passcode, + kPasscodeOwner 16-byte id.
+constexpr uint64_t kUserIdOf = 0x2cfc88, kPasscodeRegisterRet = 0x778530, kPasscodeOwnerRet = 0x7848c0;
+constexpr uint64_t kPasscodeBoxes = 0xa35ad8, kPasscodeBoxSize = 0x30, kPasscodeBoxCount = 32, kPasscodeOwner = 0x1c;
 
 }  // namespace nxrt::games::pkp::layout

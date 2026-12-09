@@ -9,6 +9,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/client/pkp_world_drift.h"
 
 namespace nxrt::games::pkp::world::client::shared {
 namespace {
@@ -44,9 +45,11 @@ int overlay(uint64_t root) {
         const bool mine = g_claimed.count(static_cast<uint16_t>(id)) != 0;
         if (mine && s != L::kChallengeClaimed) {
             guest::wr<uint8_t>(a, L::kChallengeClaimed);
+            drift::note(static_cast<uint32_t>(a - root), 1);
             ++n;
         } else if (!mine && s == L::kChallengeClaimed) {
             guest::wr<uint8_t>(a, L::kChallengeDone);
+            drift::note(static_cast<uint32_t>(a - root), 1);
             ++n;
         }
     }
@@ -78,6 +81,7 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
             }
         }
         std::memcpy(reinterpret_cast<void*>(root + r.at), r.bytes.data(), r.bytes.size());
+        drift::note(r.at, r.bytes.size());
         bytes += r.bytes.size();
     }
     ++g_deltas;

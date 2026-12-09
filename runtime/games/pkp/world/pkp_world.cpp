@@ -15,6 +15,7 @@
 #include "world/client/pkp_world_building_cuts.h"
 #include "world/client/pkp_world_client.h"
 #include "world/client/pkp_world_cuts.h"
+#include "world/client/pkp_world_drift.h"
 #include "world/client/pkp_world_leave.h"
 #include "world/client/pkp_world_logic_off.h"
 #include "world/client/pkp_world_menu_cuts.h"
@@ -30,11 +31,15 @@
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_building.h"
 #include "world/server/pkp_world_console.h"
+#include "world/server/pkp_world_followers.h"
+#include "world/server/pkp_world_passcode.h"
+#include "world/server/pkp_world_event_watch.h"
 #include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_mode_stack.h"
 #include "world/server/pkp_world_own_scenes.h"
 #include "world/server/pkp_world_dirty.h"
+#include "world/server/pkp_world_domain_writers.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_pause.h"
@@ -46,6 +51,7 @@
 #include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_tick.h"
 #include "world/server/pkp_world_travel.h"
+#include "world/server/pkp_world_weather.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
 
@@ -116,6 +122,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::objects::remove();
         world::client::outcomes::remove();
         world::client::shared::stop();
+        world::client::drift::stop();
         world::client::apply::stop();
         world::client::travel::remove();
         world::title::hold();
@@ -171,7 +178,12 @@ void install_server(const FeatureInstall& in) {
     world::server::dirty::install(in.hooks, in.base);
     world::server::talks::install(in.hooks, in.base);
     world::server::friends::install(in.hooks, in.base);
+    world::server::followers::install(in.hooks, in.base);   // P7 people: who follows whom, restored after moves and rejoins
+    world::server::passcode::install(in.hooks, in.base);    // P7 people: a passcode box is its placer's
+    world::server::event_watch::start(in.base);             // P7 people: held events logged per lane
     world::server::travel::install(in.hooks, in.base);   // P7: the filers' funnel and the move's progress lines
+    world::server::domain_writers::install(in.hooks, in.base);   // P7w: the world-state domains' writers and digests, logged
+    world::server::weather::start(in.base);                      // P7w: the console's weather
     world::title::install(in.hooks, in.base, "server");
 }
 
@@ -200,6 +212,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::objects::install(in.hooks, in.base);
     world::client::outcomes::install(in.hooks, in.base);
     world::client::shared::start(in.base);
+    world::client::drift::start(in.base);   // P7w: this client's own writes into the shared state, put back
     world::client::travel::install(in.hooks, in.base);   // P7
 }
 
@@ -251,6 +264,11 @@ void game_frame(::Ctx* c) {
         world::server::regions::game_frame(up);    // P6a: the shared save regions, after everything that writes them this frame
         world::server::requests::game_frame(up);   // P6b: request and quest changes logged (they reach clients as field deltas)
         world::server::building::game_frame(up);   // H6: building record state/step changes logged
+        world::server::followers::game_frame(c, up);   // P7 people: after the bodies were made this frame
+        world::server::passcode::game_frame(c, up);
+        world::server::event_watch::game_frame(c, up);
+        world::server::weather::game_frame(c, up);              // P7w: a console weather, before the next scan carries it
+        world::server::domain_writers::game_frame(up, now_s());   // P7w: the world domains' digests
         world::server::player_data::game_frame(now_s());
         world::server::world_import::game_frame(up, now_s());
         world::server::travel::game_frame(c, up);   // P7: files an agreed move once the frame's other work is done
@@ -268,6 +286,7 @@ void game_frame(::Ctx* c) {
         world::client::outcomes::game_frame(c, up);
         world::client::talk::game_frame(c, up);
         world::client::shared::game_frame(up);
+        world::client::drift::game_frame(up, now_s());   // P7w: after the shared layer's writes of this frame
         world::client::building_cuts::game_frame(c, up, world::client::logic_off::on());
         world::client::travel::game_frame(c, up);
     }
@@ -286,10 +305,15 @@ void remove() {
         world::server::talks::stop();
         world::server::actions::stop();
         world::server::building::stop();
+        world::server::followers::stop();
+        world::server::passcode::stop();
+        world::server::event_watch::stop();
         world::server::dirty::stop();
         world::server::regions::stop();
         world::server::requests::stop();
         world::server::travel::stop();
+        world::server::domain_writers::stop();
+        world::server::weather::stop();
         world::server::player_data::flush(0, true, "server stop");
     }
     if (s.client) {
@@ -306,6 +330,7 @@ void remove() {
         world::client::objects::remove();
         world::client::outcomes::remove();
         world::client::shared::stop();
+        world::client::drift::stop();
         world::client::apply::stop();
         world::client::travel::remove();
     }

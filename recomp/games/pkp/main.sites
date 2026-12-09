@@ -1228,3 +1228,17 @@ entryhook 0x71004656e0
 entryhook 0x7100240460
 entryhook 0x7100241f00
 entryhook 0x71000b12a0
+#   World server P7w (world/server/pkp_world_domain_writers.cpp, world/client/pkp_world_logic_off.cpp; modding-docs world-server/
+#   P7W-NOTES.md): the world-state writers. The habitat / home recompute 0x71001cad60 (writes m_Home through 0x2c6bc0, spawns and
+#   removes residents) and the population batch 0x71001caa60, the m_Home writer 0x71002c6bc0 (w0 chara, w1 type, w2 house, w3 stage),
+#   a placed habitat's detection 0x7100957630 (x0 the habitat manager, w2 the placed index) and the weather tick 0x71001fbbf4 (W:
+#   applies a pending weather, rolls every 1800 s of game time): logged on the server, cut on a client while its logic is off.
+entryhook 0x71001cad60
+entryhook 0x71001caa60
+entryhook 0x71002c6bc0
+entryhook 0x7100957630
+entryhook 0x71001fbbf4
+#   World server P7 people (world/server/pkp_world_passcode.cpp; modding-docs world-server/P7F-NOTES.md): the user-id getter
+#   0x71002cfc88 (x0 &16-byte out, x1 player; offline the save's own id for everyone). Its passcode-box callers (return 0x7100778530 in
+#   the placement 0x71007784a0, 0x71007848c0 in the owner test 0x7100784800) get the asked player's UUID on the server.
+entryhook 0x71002cfc88

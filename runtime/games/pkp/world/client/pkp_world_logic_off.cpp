@@ -23,6 +23,7 @@ uint64_t g_base = 0;
 uint64_t g_res_vt = 0;
 std::atomic<bool> g_on{false};
 std::atomic<uint64_t> g_skip_res{0}, g_skip_pop{0}, g_skip_cm{0}, g_skip_ai{0}, g_pass_ai{0}, g_pass_res{0}, g_pass_cm{0};
+std::atomic<uint64_t> g_skip_home{0}, g_skip_batch{0}, g_skip_weather{0}, g_detects{0};
 bool g_up = false;             // game thread
 double g_up_s = 0, g_count_s = 0;
 unsigned g_stages = 0;
@@ -66,6 +67,27 @@ int on_cm_frame(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// A world decision that returns a value its callers read (P7w: the habitat / home recompute, the population batch): skipped with 0.
+template <std::atomic<uint64_t>* Count>
+int on_skip_zero(::Ctx* c, uint64_t, void* at) {   // at: the function (main-relative)
+    if (!g_on.load(std::memory_order_relaxed)) return 0;
+    if (Count->fetch_add(1, std::memory_order_relaxed) == 0)
+        NXLOG_I(kTag, "logic off: first skip of a world decision at 0x%llx (from 0x%llx): the server's result comes as field deltas and entities",
+                static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(at)), static_cast<unsigned long long>(c->x[30] - g_base));
+    c->x[0] = 0;
+    return 1;
+}
+
+// A placed habitat's detection on this client (P7w, logged: the server detects every habitat; what this one writes is reverted by drift).
+int on_detect(::Ctx* c, uint64_t, void*) {
+    const uint64_t n = g_detects.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 50 || n % 100 == 0)
+        NXLOG_I(kTag, "logic off: this client's game detects placed habitat %u (w1 %u; from 0x%llx; logic off %d; detection %llu)",
+                static_cast<unsigned>(c->x[2] & 0xffff), static_cast<unsigned>(c->x[1] & 0xffff),
+                static_cast<unsigned long long>(c->x[30] - g_base), g_on.load() ? 1 : 0, static_cast<unsigned long long>(n));
+    return 0;
+}
+
 // An event runs: its script can wait on a creature AI order (the stage-entry event 3737 sat in its script state for good with every
 // tick skipped, screen faded out; P3-NOTES section 6), so the AI ticks while one runs.
 int on_ai_tick(::Ctx*, uint64_t, void*) {
@@ -105,6 +127,10 @@ void log_counts(const char* when) {
             static_cast<unsigned long long>(g_pass_cm.load()),
             static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_pass_ai.load()),
             static_cast<unsigned long long>(g_clock_fixes));
+    NXLOG_I(kTag, "logic off (%s): skipped %llu habitat / home recomputes, %llu population batches, %llu weather ticks; %llu habitat detections "
+                  "ran here",
+            when, static_cast<unsigned long long>(g_skip_home.load()), static_cast<unsigned long long>(g_skip_batch.load()),
+            static_cast<unsigned long long>(g_skip_weather.load()), static_cast<unsigned long long>(g_detects.load()));
 }
 
 }  // namespace
@@ -121,8 +147,14 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kPopulationDriver, &on_skip<&g_skip_pop>);
     hooks.add_entry(base + L::kCharacterManagerFrame, &on_cm_frame);   // only between comfort passes (P6c)
     hooks.add_entry(base + L::kCreatureAiTick, &on_ai_tick);   // the AI behaviours start resident actions and bubbles (P2d)
-    NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver, the character manager frame and the creature AI tick "
-                  "(on %.0f s after each stage comes up)", kSettleSeconds);
+    // P7w: homes and spawns (the recompute writes m_Home and spawns / removes residents), and the weather's own roll and apply.
+    hooks.add_entry(base + L::kHabitatRecompute, &on_skip_zero<&g_skip_home>, reinterpret_cast<void*>(L::kHabitatRecompute));
+    hooks.add_entry(base + L::kPopulationBatch, &on_skip_zero<&g_skip_batch>, reinterpret_cast<void*>(L::kPopulationBatch));
+    hooks.add_entry(base + L::kWeatherTick, &on_skip<&g_skip_weather>);
+    hooks.add_entry(base + L::kHabitatDetect, &on_detect);
+    NXLOG_I(kTag, "logic off: hooks on the resident update, the population driver, the character manager frame, the creature AI tick, the "
+                  "habitat / home recompute, the population batch and the weather tick (on %.0f s after each stage comes up); habitat "
+                  "detection logged", kSettleSeconds);
 }
 
 bool on() { return g_on.load(std::memory_order_relaxed); }
