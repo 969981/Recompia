@@ -28,8 +28,9 @@ namespace nxrt::games::pkp::world::proto {
 // of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a); 12: the Outcome intent,
 // the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
 // and BreakDrop intents (P6e); 15: left for area travel, unused; 16: building kits (BuildKit intent, H6); 17: Travel, the area move with
-// 16: building kits (BuildKit intent, H6); 17: Travel, the area move with its vote (P7); 18: drift detection & resync (H13, kinds 27-28)
-inline constexpr uint16_t kProtocolVersion = 18;
+// 16: building kits (BuildKit intent, H6); 17: Travel, the area move with its vote (P7); 18: drift detection & resync (H13, kinds 27-28);
+// 19: crafting result replay (H14, kind 29)
+inline constexpr uint16_t kProtocolVersion = 19;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -56,8 +57,9 @@ enum class Kind : uint8_t {
     // H13: kinds 27-28 reserved to avoid colliding with concurrent branches (18-26); renumbered at merge.
     DigestCheck = 27,   // server -> client, reliable: per-domain hashes at a tick boundary (P8 / PLAN 6.5)
     DigestResync = 28,  // both ways, reliable: mismatch report + domain snapshot replace (P8 / PLAN 6.5)
+    CraftResult = 29,   // client -> server, reliable: craft world-state replay (H14)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 28;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 29;
 
 struct KindInfo {
     Kind kind;
@@ -569,6 +571,16 @@ std::vector<uint8_t> encode(const DigestCheck& d);
 bool decode(const uint8_t* body, size_t n, DigestCheck* d, std::string* why);
 std::vector<uint8_t> encode(const DigestResync& r);
 bool decode(const uint8_t* body, size_t n, DigestResync* r, std::string* why);
+
+// ---- crafting result (H14, pkp_world_proto_craft.cpp) ----
+// Kind::CraftResult (29, client -> server, reliable): u32 seq, u16 recipe_id, u16 count.
+struct CraftResult {
+    uint32_t seq = 0;
+    uint16_t recipe_id = 0;
+    uint16_t count = 0;
+};
+std::vector<uint8_t> encode(const CraftResult& cr);
+bool decode(const uint8_t* body, size_t n, CraftResult* cr, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

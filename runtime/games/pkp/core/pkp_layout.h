@@ -1337,4 +1337,27 @@ constexpr uint64_t kLeaveStep = 0x240460, kLoaderStep = 0x241f00, kStepState = 0
 // before 0x26 deadlocks the game thread in 0x241a30 for good (P7 run s1: filed at state 0x23, no frame after).
 constexpr uint32_t kLoaderSettled = 0x26;
 
+// ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
+// kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
+// craft count (R+kCraftCountSave), challenge progress (kChallengeCraft), and reports (kCraftReport).
+constexpr uint64_t kCraftExecute = 0x74df80;
+constexpr uint64_t kCraftRecipeTable = 0x3483ab8;        // GOT: data-table manager (**); recipe table at +0x330 (+0x10)
+constexpr uint64_t kCraftResultNullRec = 0x3483c10;      // GOT: fallback recipe record when [entry+8] == 0
+constexpr uint32_t kCraftCountSave = 0x7416b0;           // save root +: u16 total craft count (clamped to 9999 = 0x270f)
+constexpr uint32_t kItemHistory = 0x6d6179;              // save root +: m_itemHistory (1 B per item, bits 0/1/6)
+constexpr uint32_t kItemHistoryMax = 0x11f8;
+constexpr uint32_t kRecipeHistory = 0x6cfdec;            // save root +: m_recipeHistory base (0x2328 B)
+constexpr uint32_t kRecipeHistoryFlags = 0x6cfdf0;       // save root +: flags byte at +id*6 (bit 1 learned, bit 4 crafted)
+constexpr uint32_t kRecipeHistoryStride = 6;
+constexpr uint32_t kRecipeHistoryMax = 1499;
+constexpr uint32_t kRecipeHistoryBytes = 0x2328;
+constexpr uint32_t kChallengeHistory = 0x6fafda;         // save root +: m_challengeStateHistory
+constexpr uint32_t kChallengeHistoryBytes = 0x3f558;
+constexpr uint64_t kItemHistoryMark = 0x2e51d8;          // (player, item_id, show_notice, w3, count): sets R+0x6d6179 bits
+constexpr uint64_t kItemAcquireRecipes = 0x2e5fc0;       // (player, item_id, quiet, out_info, w4): unlocks item-acquire recipes
+constexpr uint64_t kRecipeCraftedCheck = 0x450f1c;       // (recipe_id) -> bit 0: m_recipeHistory bit 4 (already crafted)
+constexpr uint64_t kChallengeCraft = 0x63ff00;           // (challenge_mgr, recipe_id, count, is_first_craft)
+constexpr uint64_t kRecipeSetCrafted = 0x5c0458;         // (recipe_id, bool): sets bit 4 (0x10) of R+0x6cfdf0+id*6
+constexpr uint64_t kCraftReport = 0x1136af4;             // (result_item_id, count, total_craft_count)
+
 }  // namespace nxrt::games::pkp::layout

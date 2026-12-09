@@ -16,6 +16,7 @@
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_backups.h"
 #include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_craft.h"
 #include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
@@ -259,6 +260,17 @@ void Server::on_message(const wl::Event& e) {
             return;
         }
         digest::on_resync(static_cast<unsigned>(s - slots_.data()), r);
+        return;
+    }
+    if (k->kind == proto::Kind::CraftResult && s) {   // H14 (pkp_world_craft.h)
+        proto::CraftResult cr;
+        if (!proto::decode(body, n, &cr, &why)) {
+            NXLOG_I(kTag, "server: CraftResult from %s refused: %s", who.c_str(), why.c_str());
+            return;
+        }
+        const unsigned slot = static_cast<unsigned>(s - slots_.data());
+        digest::record_flight(slot, "craft", "seq=" + std::to_string(cr.seq) + " recipe=" + std::to_string(cr.recipe_id) + " x" + std::to_string(cr.count));
+        craft::push(slot, who, cr);
         return;
     }
     ++unhandled_;   // counted, one line a second
