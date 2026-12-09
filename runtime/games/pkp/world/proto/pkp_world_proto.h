@@ -27,8 +27,8 @@ namespace nxrt::games::pkp::world::proto {
 // intent, Present, Answer; P5a); 10: expanded texts with Message / Choices, the Ui present and its UiDone answer (P5b); 11: field deltas
 // of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a); 12: the Outcome intent,
 // the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
-// and BreakDrop intents (P6e)
-inline constexpr uint16_t kProtocolVersion = 14;
+// and BreakDrop intents (P6e); 15: area travel (P7); 16: building kits (BuildKit intent, H6)
+inline constexpr uint16_t kProtocolVersion = 16;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -235,6 +235,15 @@ enum class IntentType : uint8_t {
                     // Break / BreakPart: regs[3], regs[5], regs[6] = w3, w5, w6, regs[4] = s0's bits, stack[0] = [sp]; `slot` the item
                     // slot x1 points at, `at` the position x2 points at; the server spawns it through the same function in the player's
                     // scope when that player's break before it removed something
+    BuildKit = 15,  // (H6) building kit deposit / press / completion: cell[0..2] = 6-byte object key (x, y, z), menu[0] = BuildAction
+                    // (1 Start, 2 Recall, 3 Complete, 4 Press), bag = post-deposit bag (Start only, empty otherwise)
+};
+// BuildKit's menu[0]: which building kit operation the player asked for.
+enum class BuildAction : uint32_t {
+    Start = 1,      // kit screen confirmed Start (materials taken from bag; server verifies subset & sets state 6)
+    Recall = 2,     // state-9 kit press when worker is away (0x8739f8 -> state 0xa)
+    Complete = 3,   // state-9 completion press on class 0x327d8d8 (0x85ec8c -> state 0xc)
+    Press = 4,      // generic kit press at (x, y, z) (bot `kit` command: starts if 0/1, recalls/completes if 9)
 };
 // Outcome's menu[0]: which client-run feature produced it.
 enum class OutcomeKind : uint32_t {

@@ -16,6 +16,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_acting.h"
+#include "world/server/pkp_world_building.h"
 #include "world/server/pkp_world_menu_ops.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_requests.h"
@@ -506,6 +507,9 @@ void run(::Ctx* c, const Queued& q) {
         case proto::IntentType::Claim:
         case proto::IntentType::Container:   // P6a: the menu operations (pkp_world_menu_ops.h)
             menu_ok = menu_ops::run(c, g_base, slot, in, &what, &menu_why);
+            break;
+        case proto::IntentType::BuildKit:    // H6: building kits (pkp_world_building.h)
+            menu_ok = building::run(c, g_base, slot, in, &what, &menu_why);
             break;
         case proto::IntentType::BagOrder:
         case proto::IntentType::Outcome:       // both taken above, before the scope

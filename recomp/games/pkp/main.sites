@@ -1206,3 +1206,12 @@ entryhook 0x71009c1590
 #   the block break leaf or the part break leaf: the block's or the part's item; x0 drop manager, x1 &item slot, x2 &position, w3 w5 w6,
 #   s0, [sp] u8; it spawns through 0x9c1df8 -> kDropSpawn): cut on a client after its break was cut, run by the server after the leaf.
 entryhook 0x710042cd5c
+#   World server H6 (world/client/pkp_world_building_cuts.cpp): building kits and construction ticks.
+#   0x710085b430: building kit deposit / start screen close (x0 = building); cut on client when 0xa93d44() && 0xa93d78(), sent as BuildKit::Start.
+#   0x71008739f8: class 0x327cf68/0x327e248 state-9 kit press (worker recall -> 0xa); cut on client, sent as BuildKit::Recall.
+#   0x710086adb0 / 0x710086b3e0: state-7 / state-8 construction ticks (s0 = dt, x0 = building); skipped on client so only the server advances construction.
+#   (0x710085ec8c, class 0x327d8d8 state-9 completion -> 0xc, is already hooked above.)
+entryhook 0x710085b430
+entryhook 0x71008739f8
+entryhook 0x710086adb0
+entryhook 0x710086b3e0
