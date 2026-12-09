@@ -228,7 +228,8 @@ void run(::Ctx* c, const Queued& q) {
         // P6c owner call (LOCAL-REVIEW 2): own-bag logic (crafting) runs on the client; its outcome is only this player's bag and money.
         // Refused when the record changed since the version the client started from (another change landed first: the record goes
         // back and the client's bag follows it); else taken as sent (prototype: no recipe or material check; logged with the diff).
-        const char* kind = in.menu[0] == static_cast<uint32_t>(proto::OutcomeKind::Craft) ? "crafting" : "unknown kind";
+        const bool stamp = in.menu[0] == static_cast<uint32_t>(proto::OutcomeKind::StampRally);
+        const char* kind = in.menu[0] == static_cast<uint32_t>(proto::OutcomeKind::Craft) ? "crafting" : stamp ? "stamp rally" : "unknown kind";
         const uint32_t cur = g_version[slot].load(std::memory_order_relaxed);
         if (in.menu[2] != cur) {
             char t_refuse[200];
@@ -237,6 +238,12 @@ void run(::Ctx* c, const Queued& q) {
             return refuse(slot, in, t_refuse);
         }
         if (in.bag.size() != proto::kBagSlots) return refuse(slot, in, "the outcome's bag is not a whole bag");
+        if (stamp) {   // the player's own card: kept per player (sent back in its PlayerData), never the world's
+            if (in.blob.size() != L::kStampCardEnd - L::kStampCard) return refuse(slot, in, "the stamp card is not a whole card");
+            player_data::set_stamp(slot, in.blob);
+            NXLOG_I(kTag, "actions: intent %u stamp card of %s taken: card byte %u, flags 0x%02x; coins %u -> %u", in.seq, who(slot).c_str(), in.blob[0],
+                    in.blob[0xa1], g_bags[slot]->money, in.menu[1]);
+        }
         bag::Contents now = *g_bags[slot];
         now.slots = in.bag;
         now.money = in.menu[1];
@@ -522,6 +529,7 @@ void run(::Ctx* c, const Queued& q) {
         case proto::IntentType::BagOrder:
         case proto::IntentType::Outcome:       // both taken above, before the scope
         case proto::IntentType::Talk: break;   // talks go to pkp_world_talks.h, never here
+        case proto::IntentType::Follow: break; // follow calls go to pkp_world_followers.h, never here
     }
     bag::Contents after;
     acting::leave(g_base, s, &after);

@@ -381,6 +381,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/client/pkp_world_shared.cpp"
         "${_pkp}/world/client/pkp_world_drift.cpp"
         "${_pkp}/world/client/pkp_world_glows.cpp"
+        "${_pkp}/world/client/pkp_world_follow_call.cpp"
         "${_pkp}/world/client/pkp_world_remote_anim.cpp"
         "${_pkp}/world/client/pkp_world_digest.cpp"
         "${_pkp}/world/client/pkp_world_talk.cpp"

@@ -25,6 +25,7 @@ constexpr const char* kHead = "recompia-world-player-data 1";
 struct Data {
     std::set<uint16_t> claims;
     std::map<uint16_t, Fields> friends;
+    std::vector<uint8_t> stamp;   // the player's own stamp card (empty: none recorded)
 };
 struct Seat {
     std::string uuid, name, who;   // name: the join name (the game's m_PlayerName in the acting scope); who: the log label
@@ -60,6 +61,7 @@ proto::PlayerData pack(const Data& d) {
         std::memcpy(r.bytes, f.data(), f.size());
         p.friends.push_back(r);
     }
+    p.stamp = d.stamp;
     return p;
 }
 
@@ -93,6 +95,12 @@ void write_locked(double now_s, bool force, const char* why) {
             first = false;
         }
         if (first) o << '-';
+        o << '\t';
+        if (d.stamp.empty()) o << '-';
+        for (uint8_t b : d.stamp) {
+            std::snprintf(t, sizeof t, "%02x", b);
+            o << t;
+        }
         o << '\n';
     }
     std::string err;
@@ -128,7 +136,7 @@ void load() {
         NXLOG_W(kTag, "player data: %s starts with '%s', not '%s': not read (kept until the next write replaces it)", p.c_str(), line.c_str(), kHead);
         return;
     }
-    size_t bad = 0, claims = 0, rows = 0;
+    size_t bad = 0, claims = 0, rows = 0, stamps = 0;
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
@@ -141,7 +149,16 @@ void load() {
         std::stringstream cs(line.substr(a + 1, b - a - 1));
         for (std::string id; std::getline(cs, id, ',');)
             if (id != "-" && !id.empty()) d.claims.insert(static_cast<uint16_t>(std::strtoul(id.c_str(), nullptr, 10))), ++claims;
-        std::stringstream fs(line.substr(b + 1));
+        const size_t e = line.find('\t', b + 1);   // a 4th field: the stamp card in hex ("-": none); older files have three
+        if (e != std::string::npos) {
+            const std::string s = line.substr(e + 1);
+            if (s != "-" && s.size() % 2 == 0 && s.size() <= 2 * proto::kMaxOutcomeBlob) {
+                d.stamp.resize(s.size() / 2);
+                for (size_t k = 0; k < d.stamp.size(); ++k) d.stamp[k] = static_cast<uint8_t>(std::strtoul(s.substr(2 * k, 2).c_str(), nullptr, 16));
+                ++stamps;
+            }
+        }
+        std::stringstream fs(line.substr(b + 1, e == std::string::npos ? std::string::npos : e - b - 1));
         for (std::string row; std::getline(fs, row, ',');) {
             const size_t c = row.find(':');
             if (c == std::string::npos || row.size() - c - 1 != 2 * proto::kFriendBytes) continue;
@@ -151,8 +168,8 @@ void load() {
             ++rows;
         }
     }
-    NXLOG_I(kTag, "player data: %zu players from %s (%zu claims, %zu friendship rows%s)", g_data.size(), p.c_str(), claims, rows,
-            bad ? ", some lines skipped" : "");
+    NXLOG_I(kTag, "player data: %zu players from %s (%zu claims, %zu friendship rows, %zu stamp cards%s)", g_data.size(), p.c_str(), claims, rows,
+            stamps, bad ? ", some lines skipped" : "");
 }
 
 void seat(unsigned slot, const std::string& uuid, const std::string& name_, const std::string& who_) {
@@ -161,7 +178,8 @@ void seat(unsigned slot, const std::string& uuid, const std::string& name_, cons
     g_seats[slot] = {uuid, name_, who_};
     const Data& d = g_data[uuid];
     g_send[slot] = true;
-    NXLOG_I(kTag, "player data: %s seated in slot %u: %zu claims, %zu friendship rows of its own", who_.c_str(), slot, d.claims.size(), d.friends.size());
+    NXLOG_I(kTag, "player data: %s seated in slot %u: %zu claims, %zu friendship rows, %zu stamp card bytes of its own", who_.c_str(), slot,
+            d.claims.size(), d.friends.size(), d.stamp.size());
 }
 
 void unseat(unsigned slot) {
@@ -257,6 +275,14 @@ void set_friend_row(unsigned slot, uint16_t chara, const Fields& f) {
     Data* d = data_of(slot);
     if (!d) return;
     d->friends[chara] = f;
+    mark(slot);
+}
+
+void set_stamp(unsigned slot, const std::vector<uint8_t>& card) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Data* d = data_of(slot);
+    if (!d) return;
+    d->stamp = card;
     mark(slot);
 }
 

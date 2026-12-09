@@ -1271,3 +1271,9 @@ entryhook 0x7100472460
 midhook 0x71007a7678
 midhook 0x71007a772c
 entryhook 0x71007a82a0
+#   World client (world/client/pkp_world_outcomes.cpp): the PC's stamp rally screen update 0x7100fce300 (vtable slot 0x710333a7e8; per
+#   frame while the screen is up): seen; its card bytes and the exchange's coins go to the server as one outcome.
+entryhook 0x7100fce300
+#   World client (world/client/pkp_world_follow_call.cpp): the player's follow call 0x7100404e34 (w0 lane, x1 &u16 creature id, w2, w3;
+#   from the d-pad Up path 0x3fc460 at return 0x3fc808): sent as a Follow intent, not invited on the client.
+entryhook 0x7100404e34

@@ -393,11 +393,13 @@ void run_orders(::Ctx* c) {
         }
         const uint64_t a = residents::actor_of(g_base, o.chara);
         if (!a) {
-            NXLOG_I(kTag, "followers: console %s chara %u: no such resident alive", o.kind == Order::Follow ? "follow" : "unfollow", o.chara);
+            NXLOG_I(kTag, "followers: %s %s chara %u (slot %u): no such resident alive here", o.why.c_str(), o.kind == Order::Follow ? "follow" : "unfollow",
+                    o.chara, o.slot);
             continue;
         }
         if (o.kind == Order::Follow) {
-            attach(c, o.slot, a, "console follow");
+            NXLOG_I(kTag, "followers: %s: resident %u (actor 0x%x) to follow slot %u", o.why.c_str(), o.chara, guest::rd<uint16_t>(a + L::kPlayerActorId), o.slot);
+            attach(c, o.slot, a, (o.why + " follow").c_str());
         } else {
             const uint64_t p = part_of(c, a);
             const uint16_t d = p ? guest::rd<uint16_t>(p + L::kFollowDataId) : 0;
@@ -615,6 +617,17 @@ void release(unsigned slot, const std::string& why) {
     g_orders.push_back({Order::Release, slot, 0, why});
     g_seats[slot].held = true;
     flush_record_locked("a player dropped");
+}
+
+void call(unsigned slot, uint16_t chara, uint16_t client_actor) {
+    if (slot >= kSlots) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_seats[slot].uuid.empty()) {
+        NXLOG_I(kTag, "followers: follow call from slot %u at resident %u (client actor 0x%x): nobody seated there, dropped", slot, chara, client_actor);
+        return;
+    }
+    NXLOG_I(kTag, "followers: follow call from slot %u at resident %u (client actor 0x%x): queued for the next game frame", slot, chara, client_actor);
+    g_orders.push_back({Order::Follow, slot, chara, "the player's follow call"});
 }
 
 std::string command(const std::string& cmd, const std::string& arg) {

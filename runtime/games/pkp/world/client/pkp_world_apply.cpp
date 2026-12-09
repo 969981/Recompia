@@ -274,4 +274,10 @@ bool server_bag(std::vector<proto::BagSlot>* out, uint32_t* version) {
     return true;
 }
 
+bool server_money(uint32_t* out) {
+    if (!g_have_bag) return false;
+    *out = g_server_bag.money;
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::client::apply

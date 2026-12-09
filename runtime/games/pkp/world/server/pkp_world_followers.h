@@ -42,6 +42,9 @@ void seat(unsigned slot, const std::string& uuid, const std::string& who);
 void unseat(unsigned slot, const std::string& why);    // a clean leave or a held slot running out: released, seat forgotten
 void release(unsigned slot, const std::string& why);   // a drop (the slot is held): released, the seat kept for the rejoin
 // Console: `follow <chara> <slot>`, `unfollow <chara>`, `followers`; the answer line.
+// Main thread: a client's own follow call (proto::IntentType::Follow): resident `chara` follows slot `slot`'s body from the next game
+// frame (the same attach as the console's; the watch then records it for that player).
+void call(unsigned slot, uint16_t chara, uint16_t client_actor);
 std::string command(const std::string& cmd, const std::string& arg);
 std::vector<std::string> status_lines();
 void game_frame(::Ctx* c, bool stage_up);

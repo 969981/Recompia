@@ -49,6 +49,8 @@ std::vector<uint8_t> encode(const PlayerData& p) {
     for (uint16_t id : p.claimed) w.u16(id);
     w.u16(static_cast<uint16_t>(p.friends.size()));
     for (const FriendRow& f : p.friends) w.u16(f.chara).bytes(f.bytes, kFriendBytes);
+    w.u16(static_cast<uint16_t>(p.stamp.size()));
+    if (!p.stamp.empty()) w.bytes(p.stamp.data(), p.stamp.size());
     return std::move(w.b);
 }
 
@@ -71,6 +73,13 @@ bool decode(const uint8_t* body, size_t n, PlayerData* p, std::string* why) {
         row.chara = r.u16();
         r.bytes(row.bytes, kFriendBytes);
     }
+    const size_t s = r.u16();
+    if (!r.ok || s > 0x100 || !r.need(s)) {
+        *why = "player data cut short (stamp card, " + std::to_string(s) + " bytes)";
+        return false;
+    }
+    p->stamp.resize(s);
+    if (s) r.bytes(p->stamp.data(), s);
     return finish(r, "player data", why);
 }
 

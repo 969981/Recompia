@@ -1329,7 +1329,8 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {0x4a26a0, 0x4a4404, "story and abilities"},
     {0x4a4408, 0x4a5410, "story and abilities (after the clock)"},
     {0x6a54f0, 0x741490, "contents, challenges, shop, histories"},
-    {0x741494, 0x7416ac, "area levels and contents (after the own u32)"},
+    {0x741494, 0x7415e0, "area levels and contents (after the own u32)"},
+    {0x74169a, 0x7416ac, "contents before the money (after the stamp card: kStampCard .. kStampCardEnd is each player's own)"},
     {0x7416b0, 0x7419d0, "contents tail (after the money)"},
     {0x9659a0, 0x96c600, "quests (27 KB, PLAN 14; rounded up)"},
     {0xa0ee20, 0xa516a8, "gimmicks, growth, placement, habitats (to kRelicSaveEnd: the last two buried items' cells)"},
@@ -1473,6 +1474,17 @@ constexpr uint64_t kHabitatHistory = 0x6f89a4, kHabitatHistorySize = 0xc;
 // u16 its leader's actor id (offline the invite writes none; the follow walk reads it); part + kFollowDataId u16 its data id.
 // Follow row (kFollowRows) byte kFollowRowOn: following (0x3f1090).
 constexpr uint64_t kFollowInvite = 0x657a20, kFollowLeave = 0x659588, kFollowLeaveNpc = 0x2a1dc0, kFollowStoryAttach = 0x659280;
+// The player's follow call (likely the d-pad Up handler 0x2da9c0 -> 0x3fc460(x0, player)): per nearby creature kFollowCall(w0 lane,
+// &u16 creature id, w2 1, w3 1), which invites with leader = lane 0 ? [PM+0x30]+0x27fe : [PM+0x38]+0x27fe (lane = player vt+0x218).
+// kFollowCallFromPlayer: its return address in 0x3fc460. Other callers (0x117b98, 0x12cae4) are the event / contents side (a talk's
+// "follow me") (verified static).
+constexpr uint64_t kFollowCall = 0x404e34, kFollowCallFromPlayer = 0x3fc808;
+// The stamp rally (each player's own, so not in kSharedRegions; player_data keeps it per UUID): save root + kStampCard .. kStampCardEnd.
+// The weekly reset 0x64ecc0 clears +0 .. +0xa2 (u8 +0 the card); u8 +0xa1 flags (bits 3-4 tested); 0x741682 the dates (u64, u32, u64,
+// u32). Cloud Island keeps its own at kStampCardCloud (outside every region). The PC's stamp rally screen update kStampScreen (vtable slot
+// main+0x333a7e8, per frame while shown) pays the exchange with the coin setter 0x645ebc (verified static; the end 0x74169a likely).
+constexpr uint32_t kStampCard = 0x7415e0, kStampCardEnd = 0x74169a, kStampCardCloud = 0xfd83f4;
+constexpr uint64_t kStampScreen = 0xfce300;
 constexpr uint64_t kActorIsResident = 0x1d8, kFollowPart = 0x408, kFollowBlock = 0x35e0, kFollowSaveIndex = 0xc, kFollowLeader = 0x10;
 constexpr uint64_t kFollowDataId = 0x39f0, kFollowRowOn = 9;
 // The area-move carry (save root + kFollowCarry, kFollowCarryCount entries of kFollowCarrySize: u16 data id, +2 16-byte parents id

@@ -31,7 +31,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 23;   // 23: Anim in Position and EntityRow
+inline constexpr uint16_t kProtocolVersion = 24;   // 24: Follow intent, outcome blob, stamp card in PlayerData; 23: Anim rows
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -258,6 +258,8 @@ enum class IntentType : uint8_t {
                     // scope when that player's break before it removed something
     BuildKit = 15,  // (H6) building kit deposit / press / completion: cell[0..2] = 6-byte object key (x, y, z), menu[0] = BuildAction
                     // (1 Start, 2 Recall, 3 Complete, 4 Press), bag = post-deposit bag (Start only, empty otherwise)
+    Follow = 16,    // the player's own follow call (d-pad Up: 0x3fc460 -> 0x404e34 per nearby creature): chara, actor as Talk; the server
+                    // gives that resident to the player's body (followers::call), so the party is the server's
 };
 // BuildKit's menu[0]: which building kit operation the player asked for.
 enum class BuildAction : uint32_t {
@@ -268,7 +270,8 @@ enum class BuildAction : uint32_t {
 };
 // Outcome's menu[0]: which client-run feature produced it.
 enum class OutcomeKind : uint32_t {
-    Craft = 1,   // the workbench crafting screen (0xeec660): materials out, the crafted item in
+    Craft = 1,        // the workbench crafting screen (0xeec660): materials out, the crafted item in
+    StampRally = 2,   // the PC's stamp rally screen (0xfce300): the card (blob = save root + kStampCard .. kStampCardEnd), the coins after
 };
 inline constexpr size_t kPartRec = 0x14, kPartDesc = 0x4c;
 inline constexpr size_t kRemoveStack = 0x98;   // the part remove 0x137620's stack arguments as the placement passes them ([sp] .. [sp+0x90])
@@ -308,11 +311,13 @@ struct Intent {
     bool has_desc = false;               // AddPart: false: the game's default descriptor
     uint8_t part_desc[kPartDesc] = {};   // AddPart
     std::vector<PartRemove> removes;     // AddPart: the part removes the placement ran first (at most kMaxRemoves)
-    uint16_t chara = 0;                  // Talk: the resident's CharacterStatus index (the same on server and client)
-    uint16_t actor = 0;                  // Talk: the client's own actor id of it (logs; actor ids differ between processes)
+    uint16_t chara = 0;                  // Talk, Follow: the resident's CharacterStatus index (the same on server and client)
+    uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs; actor ids differ between processes)
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
+    std::vector<uint8_t> blob;           // Outcome StampRally: the stamp card bytes (at most kMaxOutcomeBlob)
 };
+inline constexpr size_t kMaxOutcomeBlob = 0x100;
 inline constexpr size_t kMaxContainerSlots = 4096;
 // CellDelta (server -> client, reliable): u16 rows, each: u32 cell word (x & 0xfff | (y & 0xff) << 12 | z << 20), u8 flags, u8 length,
 // the bytes the game's cell serializer 0x20df00 wrote for those flags (flags bit 0: the 0x1c-byte cell record with the anchored part).
@@ -480,6 +485,7 @@ struct FriendRow {
 struct PlayerData {
     std::vector<uint16_t> claimed;
     std::vector<FriendRow> friends;
+    std::vector<uint8_t> stamp;   // the player's own stamp card (empty: none recorded yet, the client keeps its save's); at most 0x100
 };
 std::vector<uint8_t> encode(const FieldDelta& d);
 bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why);

@@ -600,6 +600,10 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
             NXLOG_I(kTag, "server: intent %u talk from %s (slot %d): resident %u (client actor id 0x%x)", in.seq, s.name.c_str(), slot, in.chara,
                     in.actor);
             return talks::push(static_cast<unsigned>(slot), in);
+        case proto::IntentType::Follow:
+            NXLOG_I(kTag, "server: intent %u follow from %s (slot %d): resident %u (client actor id 0x%x)", in.seq, s.name.c_str(), slot, in.chara,
+                    in.actor);
+            return followers::call(static_cast<unsigned>(slot), in.chara, in.actor);
         case proto::IntentType::Buy:
             NXLOG_I(kTag, "server: intent %u buy from %s (slot %d): entry %u x%u flag %u (screen player %u)", in.seq, s.name.c_str(), slot, in.menu[1],
                     in.menu[2], in.menu[3], in.menu[0]);

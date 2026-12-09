@@ -5,7 +5,8 @@
 //   friendships  per creature (chara < layout::kFriendCount) the per-player fields of its live record (proto::kFriendFields: points,
 //                thanks, received-present level, the daily gate bytes). A creature this player never met has none: its fields are 0.
 // The file is the world folder's <[fs] save_dir>/world-server/player-data.txt (text; line 1 the format, then per player, tab-separated:
-// uuid, the claimed ids (comma-separated decimal, or "-"), the friendship rows ("chara:28 hex digits" comma-separated, or "-")). Loaded at
+// uuid, the claimed ids (comma-separated decimal, or "-"), the friendship rows ("chara:28 hex digits" comma-separated, or "-"), the stamp
+// card in hex (or "-"; files without the field load with none)). Loaded at
 // start, written whole (temp file + rename) at most every kFlushSeconds while something changed and at once on a forced flush.
 // Threads: seat / unseat on the main thread (the session layer knows the UUIDs); everything else on the game thread. A change marks the
 // player's data to be sent (take(): the slot and its PlayerData), so its client shows its own claims and friendships.
@@ -49,6 +50,8 @@ std::set<uint16_t> all_claims();
 Fields friend_row(unsigned slot, uint16_t chara);
 std::map<uint16_t, Fields> friend_rows(unsigned slot);   // every row of the player (creatures it met)
 void set_friend_row(unsigned slot, uint16_t chara, const Fields& f);
+// The player's own stamp card (layout::kStampCard .. kStampCardEnd, from its stamp rally outcome; sent back in its PlayerData).
+void set_stamp(unsigned slot, const std::vector<uint8_t>& card);
 // Offline seeding (world_import): stores a friendship row directly for `uuid` (marks dirty for the next flush).
 void seed_friend_row(const std::string& uuid, uint16_t chara, const Fields& f);
 // Every player's fields of `chara` (the island tally takes the highest), seated or not.

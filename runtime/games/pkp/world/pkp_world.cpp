@@ -17,6 +17,7 @@
 #include "world/client/pkp_world_craft.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_drift.h"
+#include "world/client/pkp_world_follow_call.h"
 #include "world/client/pkp_world_glows.h"
 #include "world/client/pkp_world_digest.h"
 #include "world/client/pkp_world_leave.h"
@@ -129,6 +130,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::cuts::remove();
         world::client::talk::remove();
         world::client::menu_cuts::remove();
+        world::client::follow_call::remove();
         world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();
@@ -229,6 +231,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::cuts::install(in.hooks, in.base);
     world::client::talk::install(in.hooks, in.base);
     world::client::menu_cuts::install(in.hooks, in.base);
+    world::client::follow_call::install(in.hooks, in.base);
     world::client::building_cuts::install(in.hooks, in.base);
     world::client::objects::install(in.hooks, in.base);
     world::client::outcomes::install(in.hooks, in.base);
@@ -365,6 +368,7 @@ void remove() {
         world::client::cuts::remove();
         world::client::talk::remove();
         world::client::menu_cuts::remove();
+        world::client::follow_call::remove();
         world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();

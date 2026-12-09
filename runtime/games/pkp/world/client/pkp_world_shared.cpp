@@ -117,6 +117,16 @@ void apply_data(uint64_t root, const proto::PlayerData& p) {
         }
         changed += diff;
     }
+    // the player's own stamp card (not in the shared regions: neither drift nor the digest looks at it)
+    if (p.stamp.size() == L::kStampCardEnd - L::kStampCard) {
+        auto* card = reinterpret_cast<uint8_t*>(root + L::kStampCard);
+        if (std::memcmp(card, p.stamp.data(), p.stamp.size()) != 0) {
+            std::memcpy(card, p.stamp.data(), p.stamp.size());
+            NXLOG_I(kTag, "shared: the player's own stamp card written from the server's record (card byte %u, flags 0x%02x)", p.stamp[0], p.stamp[0xa1]);
+        }
+    } else if (!g_have_data) {
+        NXLOG_I(kTag, "shared: no stamp card recorded for this player on the server (%zu bytes): the save's stays until its first stamp", p.stamp.size());
+    }
     g_claimed = std::set<uint16_t>(p.claimed.begin(), p.claimed.end());
     g_have_data = true;
     const int ov = overlay(root);
