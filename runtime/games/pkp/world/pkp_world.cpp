@@ -12,6 +12,7 @@
 #include "nxrt/play.h"
 #include "nxrt/services_api.h"
 #include "world/client/pkp_world_apply.h"
+#include "world/client/pkp_world_building_cuts.h"
 #include "world/client/pkp_world_client.h"
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_leave.h"
@@ -26,6 +27,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_building.h"
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_import.h"
@@ -106,6 +108,7 @@ void leave_world(::Ctx* c, bool up) {
         world::client::cuts::remove();
         world::client::talk::remove();
         world::client::menu_cuts::remove();
+        world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();
         world::client::shared::stop();
@@ -157,6 +160,7 @@ void install_server(const FeatureInstall& in) {
     world::server::tick::start(in.base);
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
+    world::server::building::start(in.base);
     world::server::regions::start(in.base);
     world::server::requests::install(in.hooks, in.base);
     world::server::dirty::install(in.hooks, in.base);
@@ -186,6 +190,7 @@ void install_client(const FeatureInstall& in, uint16_t port) {
     world::client::cuts::install(in.hooks, in.base);
     world::client::talk::install(in.hooks, in.base);
     world::client::menu_cuts::install(in.hooks, in.base);
+    world::client::building_cuts::install(in.hooks, in.base);
     world::client::objects::install(in.hooks, in.base);
     world::client::outcomes::install(in.hooks, in.base);
     world::client::shared::start(in.base);
@@ -237,6 +242,7 @@ void game_frame(::Ctx* c) {
         world::server::dirty::game_frame(c, up);   // after the intents and talks: their cells go out in the same frame
         world::server::regions::game_frame(up);    // P6a: the shared save regions, after everything that writes them this frame
         world::server::requests::game_frame(up);   // P6b: request and quest changes logged (they reach clients as field deltas)
+        world::server::building::game_frame(up);   // H6: building record state/step changes logged
         world::server::player_data::game_frame(now_s());
         world::server::world_import::game_frame(up, now_s());
         world::server::snapshot::game_frame(c, tick);
@@ -252,6 +258,7 @@ void game_frame(::Ctx* c) {
         world::client::outcomes::game_frame(c, up);
         world::client::talk::game_frame(c, up);
         world::client::shared::game_frame(up);
+        world::client::building_cuts::game_frame(c, up, world::client::logic_off::on());
     }
 }
 
@@ -267,6 +274,7 @@ void remove() {
         world::server::pause::stop();
         world::server::talks::stop();
         world::server::actions::stop();
+        world::server::building::stop();
         world::server::dirty::stop();
         world::server::regions::stop();
         world::server::requests::stop();
@@ -282,6 +290,7 @@ void remove() {
         world::client::cuts::remove();
         world::client::talk::remove();
         world::client::menu_cuts::remove();
+        world::client::building_cuts::remove();
         world::client::objects::remove();
         world::client::outcomes::remove();
         world::client::shared::stop();

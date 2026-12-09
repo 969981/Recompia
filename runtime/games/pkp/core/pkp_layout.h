@@ -1269,4 +1269,24 @@ constexpr uint64_t kObjectPressCall = 0x313eb4, kObjectPressSlot = 0x28;
 constexpr uint64_t kPcTimer = 0x3c;
 constexpr uint64_t kGeneralChecker = 0x61f800;
 
+// ---- World server H6: building kits and construction (BUILDING-RE.md, BUILD-KIT-1205-RE.md, BUILD-KIT-TIMER-RE.md) ----
+// Three building classes (all derived from placed-object base 0x32643d0): vtables kBuildClass0/1/2.
+// Object fields: +0x18 u32 / +0x1c u16 = 6-byte object key (same 6 bytes kPlacedObjectByKey 0x7716c0 takes),
+// +0x51 s8 BuildState (kBuildState), +0x52 u8 pre-screen state (kBuildBeforeScreen), +0x57 u8 scaffold step (kBuildStep),
+// +0x59 u8 build record slot 0..15 / 0xff (kBuildSlot).
+// Build record R + kBuildRecords + slot * kBuildRecordSize: +0 6-byte key, +6 active (bit 0), +8 u16 worker chara id,
+// +0x10 f32 start time, +0x18 s8 state, +0x19 u8 scaffold step, +0x20 u8 worker-at-work.
+constexpr uint64_t kBuildClass0 = 0x327cf68, kBuildClass1 = 0x327d8d8, kBuildClass2 = 0x327e248;
+constexpr uint64_t kBuildObjKey = 0x18, kBuildBeforeScreen = 0x52;
+constexpr uint64_t kBuildRecordWorker = 0x08, kBuildRecordStep = 0x19, kBuildRecordWorking = 0x20;
+constexpr uint64_t kBuildKitStart = 0x85b430;          // kit deposit / start screen close (x0 = building)
+constexpr uint64_t kBuildKitScreenDone = 0xa93d44;     // () -> bit 0: kit screen closed
+constexpr uint64_t kBuildKitScreenStarted = 0xa93d78;  // () -> bit 0: player chose Start (else Cancel)
+constexpr uint64_t kBuildRecall = 0x8739f8;            // vt+0x4b8 of 0x327cf68/0x327e248: state-9 worker recall -> 0xa
+constexpr uint64_t kBuildTick7 = 0x86adb0;             // vt+0x870: state-7 construction tick (s0 = dt, x0 = building)
+constexpr uint64_t kBuildTick8 = 0x86b3e0;             // vt+0x878: state-8 construction tick (s0 = dt, x0 = building)
+constexpr uint64_t kBuildVtSetState = 0x778;           // SetBuildState 0x865da4(obj, state, from, leave_screen)
+constexpr uint64_t kBuildVtScreenClose = 0x900;        // 0x872160(obj, 0): close presser's kit screen UI
+constexpr uint64_t kBuildVtPreStart = 0x928;           // called with (obj, 0) before SetBuildState(obj, 6, 0xff, 1)
+
 }  // namespace nxrt::games::pkp::layout

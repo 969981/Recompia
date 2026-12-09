@@ -581,6 +581,16 @@ bool intent_command(Bot& bot, const std::string& line) {
         bot.send_intent(intents::menu(proto::IntentType::Claim, {static_cast<uint32_t>(at(0)), 0, 0, 0}));
         return true;
     }
+    if (verb == "kit" && w.size() >= 3) {
+        proto::BuildAction act = proto::BuildAction::Press;
+        if (w.size() >= 4) {
+            if (w[3] == "start") act = proto::BuildAction::Start;
+            else if (w[3] == "recall") act = proto::BuildAction::Recall;
+            else if (w[3] == "complete") act = proto::BuildAction::Complete;
+        }
+        bot.send_intent(intents::build_kit(x, y, z, act));
+        return true;
+    }
     if (verb == "container" && w.size() >= 5) {
         intents::Built b;
         std::string why;

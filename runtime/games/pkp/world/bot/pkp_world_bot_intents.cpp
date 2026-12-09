@@ -143,4 +143,19 @@ bool container(const std::vector<proto::BagSlot>& bag, uint32_t kind, uint32_t t
     return true;
 }
 
+Built build_kit(int x, int y, int z, proto::BuildAction action) {
+    Built b;
+    b.in.type = proto::IntentType::BuildKit;
+    b.in.cell[0] = static_cast<int16_t>(x);
+    b.in.cell[1] = static_cast<int16_t>(y);
+    b.in.cell[2] = static_cast<int16_t>(z);
+    b.in.menu[0] = static_cast<uint32_t>(action);
+    const char* name = action == proto::BuildAction::Start ? "start" : action == proto::BuildAction::Recall ? "recall" :
+                       action == proto::BuildAction::Complete ? "complete" : "press";
+    char s[96];
+    std::snprintf(s, sizeof s, "build-kit %s at (%d,%d,%d)", name, x, y, z);
+    b.what = s;
+    return b;
+}
+
 }  // namespace nxrt::games::pkp::world::bot::intents

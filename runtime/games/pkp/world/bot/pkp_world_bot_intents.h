@@ -36,5 +36,7 @@ Built menu(proto::IntentType t, std::array<uint32_t, 4> args);
 // P6a: `count` of bag slot `bag_slot` into the container's first slot. False (with *why) when the bag record does not hold them.
 bool container(const std::vector<proto::BagSlot>& bag, uint32_t kind, uint32_t type, uint32_t id, size_t bag_slot, uint8_t count, Built* out,
                std::string* why);
+// H6: building kit press / start / recall / complete at object key (x, y, z).
+Built build_kit(int x, int y, int z, proto::BuildAction action);
 
 }  // namespace nxrt::games::pkp::world::bot::intents

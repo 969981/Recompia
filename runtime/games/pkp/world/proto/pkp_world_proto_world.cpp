@@ -51,6 +51,7 @@ const char* intent_name(IntentType t) {
         case IntentType::Outcome: return "outcome";
         case IntentType::BreakPart: return "break-part";
         case IntentType::BreakDrop: return "break-drop";
+        case IntentType::BuildKit: return "build-kit";
     }
     return "?";
 }
@@ -112,6 +113,12 @@ std::vector<uint8_t> encode(const Intent& i) {
         case IntentType::Outcome:
             for (uint32_t v : i.menu) w.u32(v);
             put_bag(w, i.bag);
+            break;
+        case IntentType::BuildKit:
+            for (int16_t v : i.cell) w.u16(static_cast<uint16_t>(v));
+            w.u32(i.menu[0]);
+            w.u8(i.bag.size() == kBagSlots ? 1 : 0);
+            if (i.bag.size() == kBagSlots) put_bag(w, i.bag);
             break;
     }
     return std::move(w.b);
@@ -217,6 +224,16 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             if (!get_bag(r, &i->bag)) {
                 *why = "an outcome intent cut short (bag)";
                 return false;
+            }
+            break;
+        case IntentType::BuildKit:
+            for (int16_t& v : i->cell) v = static_cast<int16_t>(r.u16());
+            i->menu[0] = r.u32();
+            if (r.u8() != 0) {
+                if (!get_bag(r, &i->bag)) {
+                    *why = "a build-kit intent cut short (bag)";
+                    return false;
+                }
             }
             break;
         default:
