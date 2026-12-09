@@ -23,6 +23,7 @@
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_followers.h"
+#include "world/server/pkp_world_logs.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
 #include "world/server/pkp_world_regions.h"
@@ -111,6 +112,7 @@ void Server::free_slot(Slot& s, const char* why) {
     entities::seat(slot, false);   // its body's despawn goes to every client with the next sample
     actions::unseat(slot);
     talks::gone(slot, why);
+    logs::gone(slot);
     followers::unseat(slot, why);
     player_data::unseat(slot);
     digest::seat(slot, false, "");
@@ -234,6 +236,7 @@ void Server::on_disconnected(const wl::Event& e) {
                 short_uuid(s->uuid).c_str(), slot, stayed, wl::reason_name(e.reason), e.text.c_str(), kHoldSeconds);
         s->state = Slot::Held;   // the body stays for a rejoin
         talks::gone(static_cast<unsigned>(slot), "dropped (slot held)");   // a talk does not wait for the rejoin
+        logs::gone(static_cast<unsigned>(slot));                           // nor a gather-logs
         followers::release(static_cast<unsigned>(slot), "dropped (slot held)");   // PLAN 8: its followers stop
         s->conn = 0;
         s->awaiting = false;
@@ -277,6 +280,15 @@ void Server::on_message(const wl::Event& e) {
         const unsigned slot = static_cast<unsigned>(s - slots_.data());
         digest::record_flight(slot, "craft", "seq=" + std::to_string(cr.seq) + " recipe=" + std::to_string(cr.recipe_id) + " x" + std::to_string(cr.count));
         craft::push(slot, who, cr);
+        return;
+    }
+    if (k->kind == proto::Kind::Logs && s) {   // gather-logs (pkp_world_logs.h)
+        proto::Logs l;
+        if (!proto::decode(body, n, &l, &why) || l.type != proto::LogsType::Bundle) {
+            NXLOG_I(kTag, "server: Logs from %s refused: %s", who.c_str(), why.empty() ? "not a Bundle" : why.c_str());
+            return;
+        }
+        logs::on_bundle(static_cast<unsigned>(s - slots_.data()), std::move(l), now_s_);
         return;
     }
     if (k->kind == proto::Kind::Photo && s) {   // H15 (pkp_world_photo.h)
@@ -359,6 +371,7 @@ void Server::frame(double now_s, uint64_t ticks) {
                 o.moment.seq, o.slot, ok ? "ok" : "COULD NOT be queued");
     }
     if (!backups_.busy()) records::flush(now_s, false, "positions moved");
+    for (std::string& l : logs::frame(now_s)) notes_.push_back(std::move(l));   // gather-logs: its end when due, its zip's line later
     if (unhandled_ != unhandled_logged_ && now_s - unhandled_log_s_ >= 1.0) {
         NXLOG_I(kTag, "server: %llu messages of kinds this build does not handle yet dropped (last: %s)",
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
@@ -803,6 +816,21 @@ bool Server::stop_ready() const {
     if (now_s_ - stop_asked_s_ < kStopSaveSeconds) return false;
     NXLOG_W(kTag, "server: the world save asked for the stop did not finish within %.0f s; stopping without it", kStopSaveSeconds);
     return true;
+}
+
+std::string Server::gather_logs() {
+    std::vector<logs::Player> players;
+    for (size_t i = 0; i < slots_.size(); ++i)
+        if (slots_[i].state == Slot::Connected) players.push_back({static_cast<unsigned>(i), slots_[i].name, slots_[i].uuid});
+    std::vector<proto::Logs> requests;
+    const std::string line = logs::begin(players, now_s_, &requests);
+    for (size_t i = 0; i < requests.size() && i < players.size(); ++i) {
+        Slot& s = slots_[players[i].slot];
+        const bool ok = send_reliable(s, proto::Kind::Logs, proto::encode(requests[i]));
+        NXLOG_I(kTag, "logs: request %u to %s (slot %u) %s", requests[i].id, s.name.c_str(), players[i].slot, ok ? "sent" : "COULD NOT be queued");
+        if (!ok) logs::gone(players[i].slot);
+    }
+    return line;
 }
 
 std::vector<std::string> Server::take_notes() {

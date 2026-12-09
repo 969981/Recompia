@@ -58,7 +58,7 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
 
 Console::Console() : q_(std::make_shared<Queue>()) {
     std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
-    NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, backup, setblock <x> <y> <z> <block>, say <text>, stop, help)");
+    NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, backup, gather-logs, setblock <x> <y> <z> <block>, say <text>, stop, help)");
 }
 
 Console::~Console() = default;
@@ -95,6 +95,8 @@ bool Console::frame(Server& s) {
             say(s.save());
         } else if (cmd == "backup") {
             say(s.backup());
+        } else if (cmd == "gather-logs" || cmd == "gatherlogs") {
+            say(s.gather_logs());
         } else if (cmd == "import") {
             say(world_import::request(arg));
         } else if (cmd == "setblock") {
@@ -171,7 +173,7 @@ bool Console::frame(Server& s) {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | backup | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
+            say("commands: list | status | kick <name or UUID start> | save | backup | gather-logs | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
                 "give <slot> <item> <count> | travel <stage> | dream <seed> [theme] [themed] | dream leave | weather <id> [lock] | "
                 "follow <chara> <slot> | unfollow <chara> | followers | say <text> | stop");
         } else {

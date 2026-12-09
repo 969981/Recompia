@@ -29,8 +29,9 @@ namespace nxrt::games::pkp::world::proto {
 // the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
 // and BreakDrop intents (P6e); 15: left for area travel, unused; 16: building kits (BuildKit intent, H6); 17: Travel, the area move with
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
-// 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19)
-inline constexpr uint16_t kProtocolVersion = 21;
+// 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
+// 22: log gathering (kind 32, the console's gather-logs)
+inline constexpr uint16_t kProtocolVersion = 22;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -60,8 +61,9 @@ enum class Kind : uint8_t {
     CraftResult = 29,   // client -> server, reliable: craft world-state replay (H14)
     Photo = 30,        // both ways, reliable: photo history credit + island photo slot sync (H15)
     Moment = 31,        // server -> acting client, reliable: dex/recipe/habitat presentation moments (H16)
+    Logs = 32,          // both ways, reliable: the server asks for a client's logs, the client answers with them zipped (gather-logs)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 31;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 32;
 
 struct KindInfo {
     Kind kind;
@@ -623,6 +625,20 @@ struct Moment {
 };
 std::vector<uint8_t> encode(const Moment& m);
 bool decode(const uint8_t* body, size_t n, Moment* m, std::string* why);
+// ---- log gathering (pkp_world_proto_logs.cpp) ----
+// Kind::Logs (32, both ways, reliable): u8 type, u32 id, str prefix, str note, u32 zip length, zip bytes.
+// Request (server -> client): `prefix` is the folder the client's files go under in the server's bundle (players/<slot>-<name>/).
+// Bundle (client -> server): `zip` holds the client's log files, already under `prefix`; `note` says what was cut or could not be read.
+inline constexpr uint32_t kLogsZipMax = 48u << 20;   // a Bundle's zip, below the link's kMaxMessage
+enum class LogsType : uint8_t { Request = 1, Bundle = 2 };
+struct Logs {
+    LogsType type = LogsType::Request;
+    uint32_t id = 0;   // the gather this message belongs to (the server's count of gather-logs runs)
+    std::string prefix, note;
+    std::vector<uint8_t> zip;
+};
+std::vector<uint8_t> encode(const Logs& l);
+bool decode(const uint8_t* body, size_t n, Logs* l, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

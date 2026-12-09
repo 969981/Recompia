@@ -73,6 +73,9 @@ public:
     std::string save();
     // Console: saves the world and then copies the world folder into world-server/backups/<timestamp>/ (pkp_world_backups.h).
     std::string backup();
+    // Console `gather-logs`: asks every connected player for its logs and zips them with the server's (pkp_world_logs.h); the answer
+    // line. The zip's path comes later as a note.
+    std::string gather_logs();
     // Lines for the console that came later (a save's result); emptied.
     std::vector<std::string> take_notes();
     // P7 console `travel` / `travelgate`: the move goes to the players' vote like a player's request; the answer line.

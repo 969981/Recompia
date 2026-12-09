@@ -77,6 +77,7 @@ Type commands in the launcher's **Console** box or into standard input when runn
 | `kick <name or UUID>` | Disconnects a player by name or UUID prefix. |
 | `save` | Saves the world immediately. |
 | `backup` | Takes a timestamped backup of the world folder right away. |
+| `gather-logs` | Collects the logs of the server and of every connected player into one zip for a bug report: `world-logs-<date>-<time>.zip` in `<world>/world-server/`. Players are asked over the connection and have up to 60 seconds to answer; IP addresses are hidden. |
 | `travel <stage>` | Moves the world to the given area stage number. |
 | `weather <id> [lock]` | Sets the weather (`1`–`4`); pass `1` as the second argument to lock it. |
 | `say <text>` | Logs an operator message to the server console. |

@@ -19,6 +19,7 @@
 #include "world/client/pkp_world_cuts.h"
 #include "world/client/pkp_world_menu_cuts.h"
 #include "world/client/pkp_world_digest.h"
+#include "world/client/pkp_world_logs_reply.h"
 #include "world/client/pkp_world_moments.h"
 #include "world/client/pkp_world_outcomes.h"
 #include "world/client/pkp_world_own_player.h"
@@ -232,6 +233,12 @@ void Client::on_message(const wl::Event& e) {
             moments::on_moment(m);
             return;
         }
+        case proto::Kind::Logs: {   // the server's gather-logs
+            proto::Logs l;
+            if (!proto::decode(body, n, &l, &why)) break;
+            if (l.type == proto::LogsType::Request) logs_reply::on_request(l);
+            return;
+        }
         case proto::Kind::EntityDespawn: {
             proto::EntityDespawn d;
             if (!proto::decode(body, n, &d, &why)) break;
@@ -392,6 +399,12 @@ void Client::send_intents() {
         const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Photo, body.data(), body.size()));
         NXLOG_I(kTag, "client: Photo %s seq %u (arg %u, %zu B) %s", proto::photo_type_name(p.type), p.seq,
                 static_cast<unsigned>(p.subject_or_slot), p.image.size(), ok ? "sent" : "COULD NOT be queued");
+    }
+    proto::Logs bundle;   // the answer to a gather-logs, once its worker zipped it
+    while (logs_reply::take(&bundle)) {
+        const std::vector<uint8_t> body = proto::encode(bundle);
+        const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Logs, body.data(), body.size()));
+        NXLOG_I(kTag, "client: logs for gather %u (%zu bytes) %s", bundle.id, body.size(), ok ? "sent" : "COULD NOT be queued");
     }
     std::vector<proto::DigestResync> resyncs;   // H13: this client's mismatch reports, each asking for one domain's snapshot
     if (digest::take_out(&resyncs)) {

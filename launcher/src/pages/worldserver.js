@@ -138,6 +138,7 @@ export async function render(el, ctx) {
           <div class="ws-actions">
             <button class="btn sm" data-cmd="list" ${status.running ? '' : 'disabled'}>list</button>
             <button class="btn sm" data-cmd="save" ${status.running ? '' : 'disabled'}>save</button>
+            <button class="btn sm" data-cmd="gather-logs" ${status.running ? '' : 'disabled'}>gather-logs</button>
             <button class="btn sm danger" data-act="stop" ${status.running && !busy ? '' : 'disabled'}>stop</button>
           </div>
         </div>
