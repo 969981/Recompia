@@ -485,6 +485,10 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
             NXLOG_I(kTag, "server: intent %u outcome from %s (slot %d): kind %u, from record version %u, money %u, %d bag stacks", in.seq,
                     s.name.c_str(), slot, in.menu[0], in.menu[2], in.menu[1], bag::used(in.bag));
             break;
+        case proto::IntentType::BuildKit:
+            NXLOG_I(kTag, "server: intent %u build kit from %s (slot %d): action %u at (%d,%d,%d), %d bag stacks sent", in.seq,
+                    s.name.c_str(), slot, in.menu[0], in.cell[0], in.cell[1], in.cell[2], bag::used(in.bag));
+            break;
     }
     actions::push(static_cast<unsigned>(slot), in);
 }
