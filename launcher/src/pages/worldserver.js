@@ -163,7 +163,7 @@ export async function render(el, ctx) {
           </div>
         </div>
         ${joiningWhenReady ? `<div class="banner info">${icon('info')}<div class="grow">${esc(t('Waiting for the world server to finish starting before joining...'))}</div></div>` : ''}
-        ${group(t('World folder'), `
+        ${group(t('World folder'), [`
           ${row(t('Selected world'), `
             <div class="ws-world-picker">
               <select id="ws-world-select" ${status.running ? 'disabled' : ''}>
@@ -176,21 +176,21 @@ export async function render(el, ctx) {
             </div>
           `)}
           ${createPanel}
-        `)}
-        ${group(t('Server settings'), `
+        `])}
+        ${group(t('Server settings'), [`
           ${row(t('Port'), field('ws-port', String(host.port), String(DEFAULT_PORT), { mono: true }))}
           ${row(t('Password'), field('ws-password', host.password, t('Optional')))}
           ${row(t('Max players'), field('ws-max-players', String(host.max_players), '4', { mono: true }))}
           ${row(t('Connection mode'), `<span class="chip">${esc(host.mode === 'direct' ? t('Direct connect') : t('Relay'))}</span>`)}
           ${relayRows}
-        `)}
+        `])}
         ${connBanner}
         <details class="ws-adv" id="ws-adv"${advOpen ? ' open' : ''}>
           <summary>${icon('chevron-right')}${esc(t('Advanced'))}</summary>
           <div class="ws-adv-body">
-            ${group(t('Direct connect'), `
-              ${row(t('Use direct connect (UDP port forward)'), toggle('ws-direct-toggle', host.mode === 'direct'))}
-            `)}
+            ${group(t('Direct connect'), [
+              row(t('Use direct connect (UDP port forward)'), toggle('ws-direct-toggle', host.mode === 'direct')),
+            ])}
           </div>
         </details>
         ${consolePanel}
@@ -214,8 +214,8 @@ export async function render(el, ctx) {
 
     return `
       <div class="ws-section">
-        ${group(t('Saved servers'), `<div class="ws-server-list">${items}</div>`)}
-        ${group(t('Add a server'), `
+        ${group(t('Saved servers'), [`<div class="ws-server-list">${items}</div>`])}
+        ${group(t('Add a server'), [`
           <div class="ws-add-grid">
             ${field('ws-add-name', addForm.name, t('Server name'))}
             ${field('ws-add-addr', addForm.address, '127.0.0.1', { mono: true })}
@@ -227,7 +227,7 @@ export async function render(el, ctx) {
           <div class="ws-actions">
             <button class="btn primary sm" data-act="add-server">${esc(t('Add server'))}</button>
           </div>
-        `)}
+        `])}
       </div>`;
   }
 
@@ -359,10 +359,11 @@ export async function render(el, ctx) {
   }
 
   function bind() {
-    el.querySelectorAll('[data-seg]').forEach((b) => {
-      b.addEventListener('click', () => {
+    el.querySelectorAll('input[name="ws-tab"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        if (!r.checked || r.value === tab) return;
         if (tab === 'host') readHostInputs();
-        tab = b.dataset.seg;
+        tab = r.value;
         draw();
       });
     });
@@ -525,10 +526,10 @@ export async function render(el, ctx) {
       <div class="page worldserver">
         <div class="ws-head">
           <h1>${esc(t('Servers'))}</h1>
-          ${segmented([
-            { id: 'host', label: t('Host a server') },
-            { id: 'join', label: t('Join a server') },
-          ], tab)}
+          ${segmented('ws-tab', [
+            { value: 'host', label: t('Host a server') },
+            { value: 'join', label: t('Join a server') },
+          ], tab, { label: t('Servers') })}
         </div>
         ${tab === 'host' ? hostHtml() : joinHtml()}
       </div>`;
