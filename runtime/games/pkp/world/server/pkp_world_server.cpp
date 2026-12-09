@@ -16,6 +16,7 @@
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_backups.h"
 #include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_player_data.h"
@@ -107,6 +108,7 @@ void Server::free_slot(Slot& s, const char* why) {
     actions::unseat(slot);
     talks::gone(slot, why);
     player_data::unseat(slot);
+    digest::seat(slot, false, "");
     records::flush(now_s_, true, why);
     player_data::flush(now_s_, true, why);
     s = Slot{};
@@ -192,6 +194,7 @@ void Server::on_request(const wl::Event& e) {
     actions::seat(static_cast<unsigned>(i), who, rec.has_bag, rec.bag);   // a rejoin of a held slot: the record has its last bag
     talks::seat(static_cast<unsigned>(i), who);
     player_data::seat(static_cast<unsigned>(i), h.uuid, who);
+    digest::seat(static_cast<unsigned>(i), true, who);
     s.placed = false;
     s.unplaced_rx = 0;
     s.have_last = false;
@@ -249,6 +252,15 @@ void Server::on_message(const wl::Event& e) {
     if (k->kind == proto::Kind::Intent && s) return on_intent(*s, body, n);
     if (k->kind == proto::Kind::Answer && s) return on_answer(*s, body, n);
     if (k->kind == proto::Kind::Travel && s) return on_travel(*s, body, n);   // P7 (pkp_world_server_travel.cpp)
+    if (k->kind == proto::Kind::DigestResync && s) {   // H13 (pkp_world_digest.h)
+        proto::DigestResync r;
+        if (!proto::decode(body, n, &r, &why)) {
+            NXLOG_I(kTag, "server: DigestResync from %s refused: %s", who.c_str(), why.c_str());
+            return;
+        }
+        digest::on_resync(static_cast<unsigned>(s - slots_.data()), r);
+        return;
+    }
     ++unhandled_;   // counted, one line a second
     unhandled_last_ = std::string(k->name) + " from " + who;
 }
@@ -451,6 +463,7 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_I(kTag, "server: intent %u %s from %s (slot %d) refused: its stream has not started", in.seq, proto::intent_name(in.type), s.name.c_str(), slot);
         return;
     }
+    digest::record_flight(static_cast<unsigned>(slot), "intent", std::string(proto::intent_name(in.type)) + " seq=" + std::to_string(in.seq));
     switch (in.type) {
         case proto::IntentType::Break:
         case proto::IntentType::BreakPart:

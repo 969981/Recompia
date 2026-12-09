@@ -541,4 +541,37 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
     }
 }
 
+void alive_summary(std::vector<EntitySummary>* out) {
+    out->clear();
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const auto& [k, e] : g_ents) {
+        if (!e.spawned) continue;
+        out->push_back({e.kind, e.key, e.actor_id});
+    }
+}
+
+void replace_entities(const std::vector<proto::EntitySpawn>& spawns) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::map<uint32_t, bool> keep;
+    for (const proto::EntitySpawn& s : spawns) keep[id_of(s.kind, s.key)] = true;
+    for (auto it = g_ents.begin(); it != g_ents.end();) {
+        if (!keep.count(it->first)) {
+            if (it->second.kind == proto::EntityKind::Resident) g_despawn_q.push_back(it->second.key);
+            it = g_ents.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const proto::EntitySpawn& s : spawns) {
+        const uint32_t k = id_of(s.kind, s.key);
+        Ent& e = g_ents[k];
+        e.kind = s.kind;
+        e.key = s.key;
+        e.actor_id = s.actor_id;
+        e.look = s.look;
+        e.spawned = true;
+        if (s.kind == proto::EntityKind::Resident && s.look.size() == residents::kRecordBytes) g_records[s.key] = s.look;
+    }
+}
+
 }  // namespace nxrt::games::pkp::world::client::replica

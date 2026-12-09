@@ -85,5 +85,7 @@ bool take(Out* out);
 // Main thread: every ground item alive now (spawns), for a client that just got its snapshot.
 std::vector<proto::EntitySpawn> current_items();
 void game_frame(::Ctx* c, bool stage_up);
+// H13: game-thread read of the player's authoritative bag & money for PlayerData digest/resync.
+bool bag_of(unsigned slot, bag::Contents* out);
 
 }  // namespace nxrt::games::pkp::world::server::actions

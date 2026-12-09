@@ -28,8 +28,8 @@ namespace nxrt::games::pkp::world::proto {
 // of the shared save regions, the player's own data (claims, friendships), buy / claim / container intents (P6a); 12: the Outcome intent,
 // the record version (P6c); 13: a Cue present can carry the lane's runner for the client to play the command (P6d); 14: the BreakPart
 // and BreakDrop intents (P6e); 15: left for area travel, unused; 16: building kits (BuildKit intent, H6); 17: Travel, the area move with
-// its vote (P7)
-inline constexpr uint16_t kProtocolVersion = 17;
+// 16: building kits (BuildKit intent, H6); 17: Travel, the area move with its vote (P7); 18: drift detection & resync (H13, kinds 27-28)
+inline constexpr uint16_t kProtocolVersion = 18;
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -53,8 +53,11 @@ enum class Kind : uint8_t {
     Refusal = 15,       // server -> client, reliable: an intent of this player the server did not run, and why
     PlayerData = 16,    // server -> client, reliable: the player's own game data the world keeps per player (claims, friendships; P6a)
     Travel = 17,        // both ways, reliable: an area move, its vote and the clients' follow (P7)
+    // H13: kinds 27-28 reserved to avoid colliding with concurrent branches (18-26); renumbered at merge.
+    DigestCheck = 27,   // server -> client, reliable: per-domain hashes at a tick boundary (P8 / PLAN 6.5)
+    DigestResync = 28,  // both ways, reliable: mismatch report + domain snapshot replace (P8 / PLAN 6.5)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 17;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 28;
 
 struct KindInfo {
     Kind kind;
@@ -504,6 +507,68 @@ std::vector<uint8_t> encode(const Travel& t);
 bool decode(const uint8_t* body, size_t n, Travel* t, std::string* why);
 const char* travel_name(TravelType t);
 const char* reason_name(TravelReason r);
+
+// ---- drift detection & resync (H13 / P8, PLAN 6.5, pkp_world_proto_digest.cpp) ----
+enum class DigestDomain : uint8_t {
+    SharedRegions = 1,   // layout::kSharedRegions (excluding server hot blocks)
+    WorldCells = 2,      // one loaded chunk's 3-byte cell array (sub = chunk slot)
+    PlayerData = 3,      // this player's bag, money, claims, friendship rows
+    EntityState = 4,     // sorted alive (kind, key, actor_id) set
+};
+const char* domain_name(DigestDomain d);
+
+struct DigestEntry {
+    DigestDomain domain = DigestDomain::SharedRegions;
+    uint16_t sub = 0;    // WorldCells: chunk slot; others: 0
+    uint64_t hash = 0;   // FNV-1a 64-bit
+};
+
+// Kind::DigestCheck (27, server -> client, reliable).
+struct DigestCheck {
+    uint32_t digest_seq = 0;   // monotonic per-client digest sequence (gap -> FullRequest)
+    uint32_t field_seq = 0;    // server's FieldDelta seq at this tick boundary
+    uint32_t cell_seq = 0;     // server's CellDelta seq at this tick boundary
+    uint32_t record_ver = 0;   // this player's PlayerRecord version at this tick boundary
+    uint32_t entity_seq = 0;   // server's EntityState seq at this tick boundary
+    std::vector<uint8_t> hot_mask;       // 1 bit per kSharedRegions block marked hot on server
+    std::vector<DigestEntry> entries;
+};
+
+enum class ResyncType : uint8_t {
+    Request = 1,       // client -> server: 2-in-a-row mismatch on (domain, sub); carries client/server hashes & detail
+    Snapshot = 2,      // server -> client: authoritative single-domain replacement payload (zlib-compressed for large domains)
+    FullRequest = 3,   // client -> server: reliable sequence gap or full resync request for all domains
+};
+const char* resync_name(ResyncType t);
+
+// Kind::DigestResync (28, both ways, reliable).
+struct DigestResync {
+    ResyncType type = ResyncType::Request;
+    DigestDomain domain = DigestDomain::SharedRegions;
+    uint16_t sub = 0;          // WorldCells: chunk slot
+    uint32_t digest_seq = 0;
+    uint64_t client_hash = 0;
+    uint64_t server_hash = 0;
+    std::string detail;        // mismatch report / first differing field
+    std::vector<uint8_t> payload;   // Snapshot body (domain-specific)
+    std::vector<uint8_t> extra;     // Snapshot aux (e.g. hot_mask for SharedRegions)
+};
+
+inline constexpr uint64_t kFnvOffset = 14695981039346656037ull;
+inline constexpr uint64_t kFnvPrime = 1099511628211ull;
+inline uint64_t fnv1a_step(uint64_t h, const void* data, size_t n) {
+    const auto* p = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < n; ++i) {
+        h ^= p[i];
+        h *= kFnvPrime;
+    }
+    return h;
+}
+
+std::vector<uint8_t> encode(const DigestCheck& d);
+bool decode(const uint8_t* body, size_t n, DigestCheck* d, std::string* why);
+std::vector<uint8_t> encode(const DigestResync& r);
+bool decode(const uint8_t* body, size_t n, DigestResync* r, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
 struct Writer {

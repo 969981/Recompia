@@ -793,4 +793,10 @@ void game_frame(::Ctx* c, bool stage_up) {
     if (g_frames % menu_ops::kResetFrames == 0) menu_ops::reset_check(g_base);
 }
 
+bool bag_of(unsigned slot, bag::Contents* out) {
+    if (slot >= players::kSlots || !g_bags[slot]) return false;
+    *out = *g_bags[slot];
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::server::actions

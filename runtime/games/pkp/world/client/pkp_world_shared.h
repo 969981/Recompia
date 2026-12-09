@@ -19,5 +19,10 @@ void stop();
 void on_fields(proto::FieldDelta d);         // main thread
 void on_player_data(proto::PlayerData p);    // main thread
 void game_frame(bool stage_up);
+// H13: game-thread helpers for digest sync-point, claims overlay, and wholesale player-data replace.
+uint32_t last_field_seq();
+void reapply_claims_overlay();
+bool current_claims(std::vector<uint16_t>* out);
+void replace_player_data(const proto::PlayerData& p);
 
 }  // namespace nxrt::games::pkp::world::client::shared
