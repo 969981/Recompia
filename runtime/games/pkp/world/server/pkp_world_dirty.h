@@ -7,6 +7,8 @@
 // anchored placed part) and, when its bytes differ from what clients last got for it, becomes a row of the next CellDelta. Marks before a
 // stage is up (the stage's own load) are dropped (counted). Every row sent is kept per cell (the replay): a client that joins gets the
 // whole replay after its snapshot, so a cell changed after the save it loaded still reaches it (apply compares, a cell it has is a no-op).
+// #1268: a third source, the sweep (game_frame, one loaded chunk a frame against its last copy): a cell changed with no game mark
+// (field grass drying to dry grass never marked) is marked too and logged, so writers that skip the mark reach every client anyway.
 // Hooks: any thread (mutex); game_frame: the game thread; take / replay: the main thread.
 #pragma once
 #include <cstdint>
