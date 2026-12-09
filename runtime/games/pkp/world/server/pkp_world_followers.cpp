@@ -21,6 +21,7 @@
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -408,41 +409,137 @@ void run_orders(::Ctx* c) {
     }
 }
 
+// Under g_mu: compact summary of the follower record for logs (before/after a leave).
+std::string format_record_locked() {
+    std::ostringstream o;
+    bool first_u = true;
+    for (const auto& [u, ids] : g_record) {
+        if (ids.empty()) continue;
+        o << (first_u ? "" : "; ") << uuid_short(u) << ":[";
+        first_u = false;
+        bool first_d = true;
+        for (uint16_t d : ids) {
+            o << (first_d ? "" : ",") << d;
+            first_d = false;
+        }
+        o << "]";
+    }
+    return o.str().empty() ? "empty" : o.str();
+}
+
+// H17: cut 0x472460 ("dismiss all followers of PM slot 0") outside any player's acting scope so boot/background/save
+// triggers never invoke 0x551b40 -> 0x659588 (0x551e60) across the offline solo party list PG+0x148.
+int on_leave_all(::Ctx* c, uint64_t, void*) {
+    const uint64_t caller = c->x[30] - g_base;
+    const int scope = acting::current_slot();
+    const int lane = acting::current_into();
+    if (scope < 0) {
+        NXLOG_I(kTag, "followers: leave-all 0x472460 from main+0x%llx (scope=%d, lane=%d): CUT (outside any player acting scope)",
+                static_cast<unsigned long long>(caller), scope, lane);
+        return 1;
+    }
+    NXLOG_I(kTag, "followers: leave-all 0x472460 from main+0x%llx (scope=%d, lane=%d): ALLOW (on_leave will restrict to acting slot %d)",
+            static_cast<unsigned long long>(caller), scope, lane, scope);
+    return 0;
+}
+
 // Log hooks: who the game's own party calls name (ours are marked).
 int on_invite(::Ctx* c, uint64_t, void*) {
     const uint16_t lead = guest::ok(c->x[1], 2) ? guest::rd<uint16_t>(c->x[1]) : 0, npc = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0;
-    NXLOG_I(kTag, "followers: the game's invite 0x657a20(leader 0x%x, creature 0x%x, %llu, %llu) from main+0x%llx%s", lead, npc,
+    NXLOG_I(kTag, "followers: the game's invite 0x657a20(leader 0x%x, creature 0x%x, %llu, %llu) from main+0x%llx (scope=%d, lane=%d)%s", lead, npc,
             static_cast<unsigned long long>(c->x[3] & 0xff), static_cast<unsigned long long>(c->x[4] & 0xff),
-            static_cast<unsigned long long>(c->x[30] - g_base), g_ours ? " (ours)" : "");
+            static_cast<unsigned long long>(c->x[30] - g_base), acting::current_slot(), acting::current_into(), g_ours ? " (ours)" : "");
     return 0;
 }
 int on_leave(::Ctx* c, uint64_t, void*) {
     const uint16_t lead = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0, npc = guest::ok(c->x[3], 2) ? guest::rd<uint16_t>(c->x[3]) : 0;
-    NXLOG_I(kTag, "followers: the game's leave 0x659588(leader 0x%x, creature 0x%x, %llu, %llu) from main+0x%llx%s", lead, npc,
-            static_cast<unsigned long long>(c->x[4] & 0xff), static_cast<unsigned long long>(c->x[5] & 0xff),
-            static_cast<unsigned long long>(c->x[30] - g_base), g_ours ? " (ours)" : "");
+    const uint64_t w4 = c->x[4] & 0xff, w5 = c->x[5] & 0xff;
+    const uint64_t caller = c->x[30] - g_base;
+    const int scope = acting::current_slot();
+    const int lane = acting::current_into();
+    NXLOG_I(kTag, "followers: leave 0x659588(leader 0x%x, creature 0x%x, w4=%llu, w5=%llu) from main+0x%llx (scope=%d, lane=%d)%s", lead, npc,
+            static_cast<unsigned long long>(w4), static_cast<unsigned long long>(w5), static_cast<unsigned long long>(caller), scope, lane,
+            g_ours ? " (ours)" : "");
     if (g_ours || !g_up) return 0;
-    // The game's own leave (a story step, the talk-command arm 0x551e60, an AI state change 0x2b5f68): offline it lets go only for
-    // this process's own player, so one naming a player's body does nothing and the record stays. Left so on purpose: after a server
-    // restart the game sends a 0x551e60 leave ~6 s after the restore (runs f4 / f5, after the first autosave's fade, no talk running);
-    // made to take effect (f5) it dropped the follower for nothing. Which game leaves are a player's own wish is open (P7F-NOTES 1).
-    const int s = slot_of_leader(lead);
-    if (s < 0) return 0;
-    const uint64_t own = players::in_slot(g_base, 0);
-    if (own && lead != guest::rd<uint16_t>(own + L::kPlayerActorId)) {
-        NXLOG_I(kTag, "followers: the game's leave of creature 0x%x from slot %d's body 0x%x: no effect offline (not the server's own "
-                      "player); it keeps following and stays in the record", npc, s, lead);
+
+    const int lead_slot = slot_of_leader(lead);
+    const uint64_t a = residents::actor_by_id(g_base, npc);
+    const uint64_t p = a ? part_of(c, a) : 0;
+    uint16_t data = p ? guest::rd<uint16_t>(p + L::kFollowDataId) : 0;
+    if (!data) {
+        for (const auto& [d, l] : g_live)
+            if (l.npc == npc) { data = d; break; }
+    }
+    const uint64_t own = acting::server_own_body(g_base);
+    const uint16_t own_id = own ? guest::rd<uint16_t>(own + L::kPlayerActorId) : 0;
+
+    // H17: inside a player's acting scope (talk or intent), honour leaves for that player's own followers and cut leaves
+    // targeting any other player's follower (e.g. 0x551b40 iterating PG+0x148 offline).
+    if (scope >= 0) {
+        if (lead_slot != scope) {
+            NXLOG_I(kTag, "followers: leave decision=CUT (creature 0x%x data %u led by slot %d, not acting slot %d; caller main+0x%llx lane=%d)",
+                    npc, data, lead_slot, scope, static_cast<unsigned long long>(caller), lane);
+            return 1;
+        }
+        // Run the player's own "stop following" wish through the server's own player id so offline 0x659588 -> 0x658aa0
+        // (which requires vt+0x200 = own player) succeeds, then drop the creature from the record.
+        if (own && lead != own_id) {
+            if (p) guest::wr<uint16_t>(p + L::kFollowBlock + L::kFollowLeader, own_id);
+            if (guest::ok(c->x[2], 2)) guest::wr<uint16_t>(c->x[2], own_id);
+        }
+        std::string rec_before, rec_after;
+        bool erased = false;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            rec_before = format_record_locked();
+            if (data) {
+                for (auto& [u, ids] : g_record)
+                    if (ids.erase(data)) {
+                        erased = true;
+                        g_record_dirty = true;
+                    }
+            }
+            rec_after = format_record_locked();
+        }
+        NXLOG_I(kTag, "followers: leave decision=ALLOW_PLAYER_WISH (slot %d, lane=%d, caller main+0x%llx, creature 0x%x data %u, "
+                      "routed leader 0x%x -> own 0x%x, erased=%d; record before={%s} after={%s})",
+                scope, lane, static_cast<unsigned long long>(caller), npc, data, lead, own_id, erased ? 1 : 0, rec_before.c_str(),
+                rec_after.c_str());
         return 0;
     }
-    for (const auto& [d, l] : g_live)
-        if (l.npc == npc) {
-            std::lock_guard<std::mutex> lk(g_mu);
+
+    // Outside any player's acting scope: cut any spurious 0x551e60 leave; ignore leaves naming remote seated bodies.
+    if (caller == L::kFollowLeaveAllCall) {
+        NXLOG_I(kTag, "followers: leave decision=CUT (spurious 0x551e60 leave outside acting scope; creature 0x%x data %u leader 0x%x)",
+                npc, data, lead);
+        return 1;
+    }
+    if (lead_slot < 0) {
+        NXLOG_I(kTag, "followers: leave decision=PASS (not a player leader 0x%x, creature 0x%x data %u)", lead, npc, data);
+        return 0;
+    }
+    if (own && lead != own_id) {
+        NXLOG_I(kTag, "followers: leave decision=IGNORE (outside acting scope, leader 0x%x slot %d is not server own 0x%x; creature 0x%x "
+                      "data %u stays in record)", lead, lead_slot, own_id, npc, data);
+        return 0;
+    }
+    std::string rec_before, rec_after;
+    bool erased = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        rec_before = format_record_locked();
+        if (data) {
             for (auto& [u, ids] : g_record)
-                if (ids.erase(d)) {
-                    NXLOG_I(kTag, "followers: data %u leaves player %s's record (the game's own leave)", d, uuid_short(u).c_str());
+                if (ids.erase(data)) {
+                    erased = true;
                     g_record_dirty = true;
                 }
         }
+        rec_after = format_record_locked();
+    }
+    NXLOG_I(kTag, "followers: leave decision=PASS_GAME_OWN (outside acting scope, leader 0x%x == own 0x%x, caller main+0x%llx, creature 0x%x "
+                  "data %u, erased=%d; record before={%s} after={%s})",
+            lead, own_id, static_cast<unsigned long long>(caller), npc, data, erased ? 1 : 0, rec_before.c_str(), rec_after.c_str());
     return 0;
 }
 int on_story_attach(::Ctx* c, uint64_t, void*) {
@@ -462,6 +559,7 @@ void install(HookSet& hooks, uint64_t base) {
     load_record();
     hooks.add_entry(base + L::kFollowInvite, &on_invite);
     hooks.add_entry(base + L::kFollowLeave, &on_leave);
+    hooks.add_entry(base + L::kFollowLeaveAll, &on_leave_all);
     hooks.add_entry(base + L::kFollowStoryAttach, &on_story_attach);
     NXLOG_I(kTag, "followers: up (watch and restore every %u frames, %u restore tries, %.0f s settle after a stage comes up)", kScanFrames,
             kRestoreTries, kSettleSeconds);

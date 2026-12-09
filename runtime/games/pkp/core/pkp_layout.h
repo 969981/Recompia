@@ -1467,11 +1467,25 @@ constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, ima
 // ---- World server H16: server-forwarded moments + client challenge-tick cut ----
 // Moments forwarded to the acting client (world/server/pkp_world_moments.*, world/client/pkp_world_moments.*):
 //   kDexScene(slot, &actor_id), kRecipeLearn(player, id, quiet, w3..w7) -> kRecipeNotice(slot, id, w2..w6),
-//   kHabitatScene(slot, habitat, placed, flag).
+//   kHabitatScene(slot, habitat, placed, flag). (kDexScene, kRecipeLearn, kHabitatScene are declared above.)
 // Client challenge-history writer (o.client-challenge-history-writer): kChallengeTick(CM) steps 15 challenges/frame
 // and calls 0x637040 to reset R+0x6fb0ae+id*0xd8 to 0x01; skipped on a logic-off client.
 // kDexScene, kRecipeLearn and kHabitatScene are declared with the P7w writers above (same addresses).
 constexpr uint64_t kRecipeNotice = 0x2f5480;
 constexpr uint64_t kChallengeTick = 0x631220;
+// ---- World server H17: follower leave-all cut and player stop-following (world/server/pkp_world_followers.cpp) ----
+// kFollowLeaveAll() reads [PM+0x30]+0x27fe and calls 0x551b40(&id), which offline walks PG+0x148 (all seated players' followers)
+// and calls kFollowLeave (0x659588) at return offset kFollowLeaveAllCall (0x551e60).
+constexpr uint64_t kFollowLeaveAll = 0x472460;
+constexpr uint64_t kFollowLeaveAllCall = 0x551e60;
+// ---- World server H18: lane-1 identity & PM[0] swap (world/server/pkp_world_acting.*) ----
+// Save root + kOwnPlayerName (0x13d3a68): 33 B m_PlayerName + 16 B m_UserID at kOwnUserId (0x13d3a89) = 49 B total.
+// kMoveInLeaderCmp (0x4dbcbc, midhook in main.sites): inside 0x4db9f4 ("Wanna move in here?"), compares w8 (creature
+// leader actor id) against w9 ([PM+0x30]+0x27fe).
+constexpr uint64_t kOwnPlayerName = 0x13d3a68;
+constexpr size_t kOwnPlayerNameSize = 0x21;
+constexpr size_t kOwnIdentityBytes = kOwnPlayerNameSize + kUserIdSize;
+static_assert(kOwnPlayerName + kOwnPlayerNameSize == kOwnUserId && kOwnIdentityBytes == 49, "49 B identity block");
+constexpr uint64_t kMoveInLeaderCmp = 0x4dbcbc;
 
 }  // namespace nxrt::games::pkp::layout

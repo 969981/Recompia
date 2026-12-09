@@ -14,11 +14,15 @@
 // is the acting player's.
 // Game thread only.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <string>
 
+#include "core/pkp_hook_set.h"
+#include "core/pkp_layout.h"
 #include "world/server/pkp_world_friends.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::acting {
 
@@ -29,16 +33,29 @@ struct Scope {
     uint64_t body = 0;        // the acting body (the game's player inside the scope)
     uint64_t own_body = 0;    // the body PM slot `into` holds outside the scope (slot 0: the server's own)
     bool swapped = false;
+    bool identity_swapped = false;
+    bool logged = false;      // whether enter() emitted a swap-in log line (so leave() logs symmetrically)
+    std::array<uint64_t, players::kSlots> saved_pm{};
+    std::array<uint8_t, layout::kOwnIdentityBytes> own_identity{};
     int prev_slot = -1;       // previous acting slot (restored on leave; supports nested scopes)
+    int prev_into = -1;       // previous acting lane/into (restored on leave)
+    uint64_t prev_own = 0;    // previous server own body (restored on leave)
     bag::Contents own_bag;    // put back by leave()
     friends::Saved friends;   // the world's friendship fields, put back by leave()
 };
 
+// Install/stop diagnostic hooks for tests that read acting identity inside a scope (H18).
+void install(HookSet& hooks, uint64_t base);
+void stop();
 // False (with *why) when there is no player manager, no body in the player's slot or the bag cannot be swapped; nothing changed then.
 bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope* s, std::string* why, unsigned into = 0);
-// The player's bag after the scope into *after; the server's own bag and slot pointers restored.
+// The player's bag after the scope into *after; the server's own bag, 49 B identity, and slot pointers restored.
 void leave(uint64_t base, Scope& s, bag::Contents* after);
 // Game thread: the pm_slot of the currently active acting scope, or -1 outside any scope (H16).
 int current_slot();
+// Game thread: the `into` PM slot (0 = lane 0, 1 = lane 1) of the currently active acting scope, or -1 outside any scope (H17).
+int current_into();
+// Game thread: the server's own player body (PM slot 0 outside any scope, or saved own_body when a lane-0 scope swapped PM slot 0).
+uint64_t server_own_body(uint64_t base);
 
 }  // namespace nxrt::games::pkp::world::server::acting

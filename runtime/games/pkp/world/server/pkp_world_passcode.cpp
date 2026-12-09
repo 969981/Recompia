@@ -11,6 +11,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/shared/pkp_world_players.h"
 
@@ -45,33 +46,40 @@ bool id_of_uuid(const std::string& u, Id* out) {
     return true;
 }
 
-// The getter, for its two passcode callers only: the id of the player it is asked about. A player's actor id names its member
-// index (0x1000 | slot + 1); slot 0 is the server's own player, which keeps the save's id.
+// The getter 0x2cfc88(x0 player, x8 &16-byte out [ARM64 sret]), for its two passcode callers only: the id of the
+// player it is asked about. A player's actor id names its member index (0x1000 | slot + 1). Inside an acting scope
+// (H18), PM+0x30 is already aliased to the acting player's body and R+0x13d3a89 holds its UUID; we still return the
+// seated player's UUID explicitly and log scope/lane/caller.
 int on_user_id(::Ctx* c, uint64_t, void*) {
     const uint64_t ret = c->x[30] - g_base;
     const char* what = ret == L::kPasscodeRegisterRet ? "placement" : ret == L::kPasscodeOwnerRet ? "owner test" : nullptr;
     if (!what) return 0;
-    const uint64_t player = c->x[1];
+    const uint64_t player = c->x[0];
+    const uint64_t out_ptr = c->x[8];
+    const int scope = acting::current_slot();
+    const int lane = acting::current_into();
     const uint16_t id = player && guest::ok(player + L::kPlayerActorId, 2) ? guest::rd<uint16_t>(player + L::kPlayerActorId) : 0;
     const unsigned slot = (id >> 12) == 1 && !(id & 0x800) ? (id & 0xff) - 1u : ~0u;
-    if (slot == 0 || slot >= players::kSlots) {
-        NXLOG_I(kTag, "passcode: %s asks the user id of actor 0x%x: the game's answer (the server's own player or none)", what, id);
+    if (slot >= players::kSlots) {
+        NXLOG_I(kTag, "passcode: %s asks user id of actor 0x%x (scope=%d lane=%d): the game's answer (invalid actor)", what, id, scope, lane);
         return 0;
     }
     const std::string u = player_data::uuid(slot);
     Id out{};
-    if (!id_of_uuid(u, &out)) {
-        NXLOG_W(kTag, "passcode: %s asks the user id of slot %u (actor 0x%x): no seated UUID (\"%s\"): the game's answer", what, slot, id, u.c_str());
+    if (!id_of_uuid(u, &out) || !guest::ok(out_ptr, out.size())) {
+        NXLOG_I(kTag, "passcode: %s asks user id of slot %u (actor 0x%x, scope=%d lane=%d): no seated UUID (\"%s\"): the game's answer",
+                what, slot, id, scope, lane, u.c_str());
         return 0;
     }
-    std::memcpy(reinterpret_cast<void*>(c->x[0]), out.data(), out.size());
-    NXLOG_I(kTag, "passcode: %s asks the user id of %s (actor 0x%x): its UUID %s", what, player_data::who(slot).c_str(), id, u.c_str());
+    std::memcpy(reinterpret_cast<void*>(out_ptr), out.data(), out.size());
+    NXLOG_I(kTag, "passcode: %s asks user id of %s (slot %u, actor 0x%x, scope=%d lane=%d): UUID %s",
+            what, player_data::who(slot).c_str(), slot, id, scope, lane, u.c_str());
     return 1;
 }
 
 std::string owner_name(const uint8_t* p) {
     const std::string h = hex(p, L::kUserIdSize);
-    for (unsigned s = 1; s < players::kSlots; ++s)
+    for (unsigned s = 0; s < players::kSlots; ++s)
         if (player_data::uuid(s) == h) return player_data::who(s);
     const uint64_t r = guest::deref(g_base + L::kSaveRoot);
     if (r && std::memcmp(p, reinterpret_cast<const void*>(r + L::kOwnUserId), L::kUserIdSize) == 0) return "the server's own id";

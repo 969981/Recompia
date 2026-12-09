@@ -31,6 +31,7 @@
 #include "world/client/pkp_world_talk.h"
 #include "world/client/pkp_world_travel.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_building.h"
@@ -185,6 +186,7 @@ void install_server(const FeatureInstall& in) {
     world::server::tick::start(in.base);
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
+    world::server::acting::install(in.hooks, in.base);   // H18: 49 B identity + lane-1 PM[0] swap and test logs
     world::server::building::start(in.base);
     world::server::craft::start(in.base);                // H14: crafting result replay
     world::server::photo::start(in.base);                // H15: photo history & island photo slots
@@ -333,6 +335,7 @@ void remove() {
         world::server::talks::stop();
         world::server::moments::stop();
         world::server::actions::stop();
+        world::server::acting::stop();
         world::server::building::stop();
         world::server::followers::stop();
         world::server::passcode::stop();
