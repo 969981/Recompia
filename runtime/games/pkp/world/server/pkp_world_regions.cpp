@@ -233,12 +233,22 @@ std::vector<Out> take() {
     return v;
 }
 
+// The block holds a challenge's state byte (save root + kSaveChallenges + id * kChallengeSize, id 1..kChallengeMax). Those bytes are
+// each player's own: every client lays its own claims over the world's copy (client/pkp_world_shared, the claims overlay), so they
+// never match the server's (rig3 run 2: R+0x6fb186 client 03, server 04, a resync every 20 s that changed nothing).
+static bool holds_claims(const Block& k) {
+    const uint64_t first = L::kSaveChallenges + L::kChallengeSize, last = L::kSaveChallenges + uint64_t{L::kChallengeMax} * L::kChallengeSize;
+    if (k.at + k.size <= first || k.at > last) return false;
+    const uint64_t id = k.at <= first ? 1 : (k.at - L::kSaveChallenges + L::kChallengeSize - 1) / L::kChallengeSize;
+    return id <= L::kChallengeMax && L::kSaveChallenges + id * L::kChallengeSize < uint64_t{k.at} + k.size;
+}
+
 bool shadow_digest(uint64_t* hash, std::vector<uint8_t>* hot_mask, uint32_t* seq) {
     if (!g_ready || g_shadow.size() != g_flat) return false;
     hot_mask->assign((g_blocks.size() + 7) / 8, 0);
     uint64_t h = proto::kFnvOffset;
     for (size_t b = 0; b < g_blocks.size(); ++b) {
-        if (g_off[b]) {
+        if (g_off[b] || holds_claims(g_blocks[b])) {
             (*hot_mask)[b >> 3] |= static_cast<uint8_t>(1u << (b & 7));
             continue;
         }

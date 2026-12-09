@@ -1413,6 +1413,9 @@ constexpr uint64_t kPasscodeBoxes = 0xa35ad8, kPasscodeBoxSize = 0x30, kPasscode
 // Save: kSaveRequest(mgr, &req, mode, flag) refuses kind 0/1 when stage_table[stage]+3 == 0; kind 2 passes and writes CMNDAT + STGDAT11 + SCSHDAT.
 constexpr uint8_t kStageDreamIsland = 0xb;
 constexpr uint64_t kDreamIslandEnter = 0x9a50ac, kDreamIslandLeave = 0x9a5260;
+// kOwnMemberIndex() -> u8 *([main + 0x3484d68]) + 0xb3381: this process's own member index. The enter's 0x99cac0 keeps island phase 1
+// only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).
+constexpr uint64_t kOwnMemberIndex = 0x25a480;
 constexpr uint64_t kDreamStateRoot = 0x3483bc8, kDreamStateOffset = 0x327d40;
 constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
