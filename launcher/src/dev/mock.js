@@ -616,39 +616,6 @@ function handle(cmd, args) {
     case 'backup_restore': return { restored: mockBackups.find((b) => b.name === args.name), safety: null };
     case 'open_backup_dir': console.info('[mock] open backups'); return null;
     case 'coop_list': return structuredClone(mockCoop);
-    case 'coop_create':
-    case 'coop_create_split': {
-      if (mockCoop.some((c) => c.profile.name.toLowerCase() === args.name.toLowerCase())) throw `There is already a co-op save called ${args.name}.`;
-      const split = cmd === 'coop_create_split';
-      const members = (split ? args.players : [args.myName]).map((name, i) => ({ id: `m${mockCoop.length}${split ? i : 'a'}`, name }));
-      mockCoop.push(coopView(args.name, members, members[0].id, { split }));
-      return structuredClone(mockCoop);
-    }
-    case 'coop_add_member': mockCoop.find((c) => c.profile.id === args.id).profile.members.push({ id: `m${Date.now()}`, name: args.name }); return structuredClone(mockCoop);
-    case 'coop_remove_member': { const m = mockCoop.find((c) => c.profile.id === args.id).profile.members; m.splice(m.findIndex((x) => x.id === args.member), 1); return structuredClone(mockCoop); }
-    case 'coop_invite': {
-      if (mockCoop.find((c) => c.profile.id === args.id)?.profile.split) throw 'A split screen save is played on this PC only: it has no invite.';
-      return { long: `${MOCK_LONG_INVITE}${args.id}`, short: inviteState === 'long' ? null : MOCK_SHORT };
-    }
-    case 'coop_resolve_invite': {
-      const code = args.text.replace(/[-\s]/g, '').toUpperCase();
-      if (!/^[2-9A-HJKMNP-TV-Z]{6}$/.test(code)) return args.text.trim();
-      if (inviteState === 'down') throw 'The relay could not look up this code. Ask your friend for the long code instead.';
-      if (code !== MOCK_SHORT.replace('-', '')) throw { code: 'invite_not_found', message: 'No invite has this code. Codes last 6 hours: ask for a new one, or for the long code.' };
-      return `${MOCK_LONG_INVITE}cmistyisland`;
-    }
-    case 'coop_invite_members': return args.invite.startsWith('PKCOOP1.') && args.invite.length > 12 ? structuredClone(MOCK_INVITE) : null;
-    case 'coop_accept': {
-      if (!args.invite.startsWith('PKCOOP1.')) throw 'This is not a co-op invite.';
-      const have = mockCoop.find((c) => c.profile.id === MOCK_INVITE.id);
-      if (have?.profile.split) throw 'A split screen save is played on this PC only: it has no invite.';
-      if (have) { have.profile.members = structuredClone(MOCK_INVITE.members); return structuredClone(mockCoop); }
-      mockCoop.push({ ...coopView("Gary's island", structuredClone(MOCK_INVITE.members), args.member), profile: { ...coopView('x', MOCK_INVITE.members, args.member).profile, id: MOCK_INVITE.id, name: "Gary's island" } });
-      return structuredClone(mockCoop);
-    }
-    case 'coop_delete': mockCoop.splice(mockCoop.findIndex((c) => c.profile.id === args.id), 1); return structuredClone(mockCoop);
-    case 'coop_last_run': return coopFinding;
-    case 'coop_play': console.info('[mock] co-op play', args); return runPlay();
     case 'profiles_list': return structuredClone(mockProfiles);
     case 'profiles_play_time': return { ...mockPlayTimes };
     case 'profile_add': mockProfiles.profiles.push({ id: `p${mockProfiles.profiles.length}`, name: args.name, uid: '', nickname: args.name, net_uid: '' }); return structuredClone(mockProfiles);

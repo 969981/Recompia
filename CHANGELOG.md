@@ -17,6 +17,7 @@
   - **1-to-1 differential & reconnect test harness (`tools/world-diff/run_diff.py`)**: compares solo play against server + world client across 10 core gameplay scenarios (break, pickup, place, bag, drop, pickup drop, walk & NPC replication, talk, quest/main menu, PC center) plus 3x cold-reconnect persistence, with HTML reports and save-domain parity checks.
 
 ### Changed (World Server)
+- **Co-op launcher section**: World Server (Co-op v3) now replaces Co-op v2 under the **Co-op** (`Recompia: Co-op`) section on the launcher rail, removing the separate **Servers** tab and legacy Co-op v2 UI.
 - **Protocol v26**: bumped the world-server protocol version after removing legacy client-side screen, craft replay, digest repair, and outcome message types; server and client must be on the same build.
 - **Authoritative break, pickup, and place**: world edits and ground-item drops/pickups run directly in the server's acting scope from raw client input + camera ray, syncing back via cell deltas, ground-item spawns/despawns, and bag records.
 - **Pure puppet rendering**: remote players and NPCs run as pure server-driven puppets with replicated animations, lighting, and weather visuals, without running local AI or simulation on the client.

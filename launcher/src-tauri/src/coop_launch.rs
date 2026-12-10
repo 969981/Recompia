@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![allow(dead_code)]
 //! How the launcher tells the game it is a co-op start, and which member plays.
 //!
 //! Everything goes through the game's environment, for this one start: the runtime lets `NXRT_<SECTION>_<KEY>` win over pkp.ini

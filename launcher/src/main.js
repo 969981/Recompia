@@ -15,7 +15,6 @@ import { padGlyph, startGamepadNav } from './gamepad-nav.js';
 import { zonithBadge } from './zonith-model.js';
 import { channelOf } from './version-model.js';
 import { applyTheme, cycleTheme, setGameLook, syncThemes } from './themes.js';
-import * as coop from './pages/coop.js';
 import * as home from './pages/home.js';
 import * as linkplay from './pages/linkplay.js';
 import * as worldserver from './pages/worldserver.js';
@@ -37,11 +36,10 @@ import { crestBadge, crestTask } from './crest-model.js';
 // nav: shown as a tab in the top bar. art: 'sharp' shows the game's picture, otherwise the blurred copy. Which game offers a page is games.js.
 const PAGES = {
   home: { mod: home, nav: t('Home'), art: 'sharp' },
-  coop: { mod: coop, nav: t('Home'), art: 'sharp' },   // Recompia: Co-op's Home opens on its own hero
+  coop: { mod: worldserver, nav: t('Home'), art: 'sharp' },   // Recompia: Co-op's Home is World Server (Co-op v3)
   zonith: { mod: zonith, nav: t('Home'), art: 'sharp' },
   crest: { mod: crest, nav: t('Home'), art: 'sharp' },
   linkplay: { mod: linkplay, nav: t('Link Play') },
-  worldserver: { mod: worldserver, nav: t('Servers') },
   mods: { mod: mods, nav: t('Mods') },
   achievements: { mod: achievements, nav: t('Achievements') },
   saveedit: { mod: saveedit, nav: t('Save Editor') },

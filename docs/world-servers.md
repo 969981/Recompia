@@ -22,23 +22,23 @@ Run a shared world server so up to 4 players can build, explore and play through
 
 ## Host a server from the launcher
 
-1. Open the launcher and go to the **Servers** tab.
-2. On the **Host a server** tab, choose an existing world folder or click **Create server world** to start a new world (or copy from an existing save).
+1. Open the launcher and select **Co-op** (`Recompia: Co-op`) on the left rail.
+2. On the **Host a world** tab, choose an existing world folder or click **New / Copy** to start a new blank world, copy your single-player save, or pick another save folder.
 3. Choose how friends will connect:
    - **Relay (recommended):** No port forwarding required. Share the **Server ID** (and optional **Password**) with your friends.
-   - **Direct connect (under Advanced):** Listen directly on a UDP port (default `47620`). Share your IP address, port and optional password.
-4. Set **Max players** (`1` to `4`) and an optional **Password**, then press **Start server**.
+   - **Direct connect:** Listen directly on a UDP port (default `47620`). Share your IP address, port and optional password.
+4. Set **Max players** (`1` to `4`) and an optional **Password**, then press **Start server** (or **Start and join**).
 5. Wait until the status changes to **Server ready**. You can press **Join local server** on the same PC to play on your own server, or leave it running for friends.
-6. Use the **Console** box on the **Host a server** tab to run server commands or read live log output, and press **Stop server** when finished so the world saves cleanly.
+6. Use the **Server console** on the **Host a world** tab to run server commands or read live log output, and press **Stop server** when finished so the world saves cleanly.
 
 ## Join a server from the launcher
 
-1. Open the **Servers** tab and switch to **Join a server**.
-2. Under **Add a server**, enter:
-   - **Name:** any label you want to see in your list.
-   - **Connection:** either the host's **Server ID** (for relay) or **Address** and **Port** (for direct connect, default `47620`).
+1. Select **Co-op** on the left rail and switch to **Join a world**.
+2. Under **Add a world**, enter:
+   - **World name:** any label you want to see in your list.
+   - **Connection:** either the host's **Server ID** (for relay) or **Server address** and **Port** (for direct connect, default `47620`).
    - **Password:** if the host set one.
-3. Press **Add server**, then **Join** next to it in **Saved servers**. The launcher starts the game directly into the server's world without overwriting your local single-player save.
+3. Press **Add world**, then **Join** next to it in **Saved worlds**. The launcher starts the game directly into the server's world without overwriting your local single-player save.
 
 ## Relay vs direct connect (port forwarding)
 
@@ -132,4 +132,4 @@ Run automated side-by-side verification comparing solo play (`pkp`) against `rec
 - **Build mismatch when joining:** make sure the host and all players are on the exact same release and have completed **Set up** in the launcher.
 - **Cannot connect via direct connect:** check that the server status is **Ready**, the UDP port matches on both sides, and your firewall/router allows UDP traffic on that port.
 - **Cannot connect via relay:** confirm both host and players use the exact same **Relay** address and **Server ID**.
-- **World folder has no save yet:** create a world through **Create server world** on the launcher's **Servers** tab so the folder is initialized properly.
+- **World folder has no save yet:** create a world through **New / Copy** in the launcher's **Co-op** section so the folder is initialized properly.

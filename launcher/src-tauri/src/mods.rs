@@ -163,6 +163,7 @@ pub fn refresh_plan_without_component_sync(game_dir: &Path) -> Result<(), String
 /// Refuses a start in `scope` (a co-op group) when a mod it has on needs a hook point pkp.exe was not built with. Set up builds the
 /// active profile's plan only (refresh_plan), so a point only this scope needs is never built in, and the game would start that mod
 /// switched off on this PC while the other members run it.
+#[allow(dead_code)]
 pub fn ensure_points_built(game_dir: &Path, scope: &Scope) -> Result<(), String> {
     let core = open_scope(game_dir, scope)?;
     if core.plan_count() == 0 {
@@ -181,6 +182,7 @@ pub fn ensure_points_built(game_dir: &Path, scope: &Scope) -> Result<(), String>
     }
 }
 
+#[allow(dead_code)]
 const POINTS_NOT_BUILT: &str = "A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.";
 
 /// One setting row of a mod.

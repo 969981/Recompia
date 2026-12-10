@@ -1,4 +1,4 @@
-// World Server page: Host a persistent server on this PC, port/import solo or co-op saves, manage backups, Console, and Join saved servers.
+// Co-op page (World Server / Co-op v3): Host a shared persistent world on this PC, create or copy a solo save, manage backups, Console, and Join saved worlds.
 import './worldserver.css';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
@@ -22,7 +22,6 @@ function formatBackupStamp(name) {
 export async function render(el, ctx) {
   let config = await api.getConfig();
   let worlds = await api.worldServerWorlds().catch(() => []);
-  let coopSaves = await api.coopList().catch(() => []);
   let hasStarter = await api.worldServerHasStarter().catch(() => false);
   let status = await api.worldServerStatus({ tailLines: 120 }).catch(() => ({
     running: false, ready: false, port: DEFAULT_PORT, worldDir: '', logPath: '', exitCode: null, logTail: [],
@@ -44,7 +43,6 @@ export async function render(el, ctx) {
   let createOpen = worlds.length === 0 && !host.world_dir;
   let createName = '';
   let createSource = '';
-  let createCoopFolder = coopSaves[0]?.folder ?? '';
   let addForm = {
     mode: 'relay',
     name: '',
@@ -89,7 +87,7 @@ export async function render(el, ctx) {
   }
 
   function entryErrorText(code) {
-    if (code === 'no_name') return t('Enter a server name');
+    if (code === 'no_name') return t('Enter a world name');
     if (code === 'no_address') return t('Enter a server address');
     if (code === 'bad_port') return t('Port must be between 1 and 65535');
     if (code === 'bad_server_id') return t('Server ID must be 1 to 32 letters, numbers, hyphens or underscores.');
@@ -165,7 +163,7 @@ export async function render(el, ctx) {
           <div class="ws-share-info">
             <span class="ws-share-label">${esc(t('Share with friends (Relay — no router setup)'))}</span>
             <span class="ws-share-code">${icon('globe')}<span>${esc(sid || t('Enter a Server ID below'))}</span></span>
-            <span class="ws-share-hint">${esc(t('Friends choose Join a server, pick Relay, and enter this Server ID (plus your password if you set one).'))}</span>
+            <span class="ws-share-hint">${esc(t('Friends open Co-op, choose Join a world, pick Relay, and enter this Server ID (plus your password if you set one).'))}</span>
           </div>
           <div class="ws-actions">
             <button class="btn sm" data-act="copy-sid" ${sid ? '' : 'disabled'}>${icon('copy')}${esc(t('Copy ID'))}</button>
@@ -197,19 +195,10 @@ export async function render(el, ctx) {
       worldItems.push({ value: host.world_dir, label: host.world_dir });
     }
 
-    const coopImportHtml = coopSaves.length ? `
-      <div class="form-field">
-        <span>${esc(t('Or copy an existing Co-op save'))}</span>
-        <div class="ws-create-coop">
-          ${select('ws-create-coop', coopSaves.map((c) => ({ value: c.folder, label: c.profile?.name || c.folder })), createCoopFolder)}
-          <button class="btn sm" data-act="create-from-coop" ${busy || !createCoopFolder ? 'disabled' : ''}>${icon('users')}${esc(t('Copy Co-op save'))}</button>
-        </div>
-      </div>` : '';
-
     const createPanel = createOpen ? `
       <div class="ws-create-box">
         <div class="ws-create-head">
-          <strong>${esc(t('Create or import a server world'))}</strong>
+          <strong>${esc(t('Create or copy a world'))}</strong>
           <button class="btn quiet sm" data-act="close-create" ${busy ? 'disabled' : ''}>${esc(t('Cancel'))}</button>
         </div>
         <div class="ws-create-grid">
@@ -217,7 +206,6 @@ export async function render(el, ctx) {
             <span>${esc(t('World name'))}</span>
             ${field('ws-create-name', createName, t('My Island'))}
           </label>
-          ${coopImportHtml}
         </div>
         <div class="ws-actions">
           <button class="btn primary sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${icon('upload')}${esc(t('Copy my single-player save'))}</button>
@@ -226,7 +214,7 @@ export async function render(el, ctx) {
             ? `<button class="btn sm" data-act="create-new" ${busy ? 'disabled' : ''}>${icon('plus')}${esc(t('New blank world'))}</button>`
             : `<button class="btn quiet sm" disabled title="${esc(t('No starter world template found'))}">${icon('plus')}${esc(t('New blank world'))} <span class="chip ws-badge-soon">${esc(t('Coming soon'))}</span></button>`}
         </div>
-        <div class="faint">${esc(t('Your original single-player and co-op saves are only copied into a new world folder and never changed.'))}</div>
+        <div class="faint">${esc(t('Your original single-player save is only copied into a new world folder and never changed.'))}</div>
       </div>` : '';
 
     const newest = backups[0];
@@ -300,7 +288,7 @@ export async function render(el, ctx) {
               ${select('ws-world-select', worldItems, host.world_dir, { disabled: status.running })}
               <button class="btn sm" data-act="open-world" title="${esc(t('Open world folder'))}">${icon('folder-open')}${esc(t('Open'))}</button>
               <button class="btn sm" data-act="pick-world" ${status.running ? 'disabled' : ''}>${esc(t('Browse'))}</button>
-              <button class="btn primary sm" data-act="open-create" ${status.running ? 'disabled' : ''}>${icon('plus')}${esc(t('Create / Import'))}</button>
+              <button class="btn primary sm" data-act="open-create" ${status.running ? 'disabled' : ''}>${icon('plus')}${esc(t('New / Copy'))}</button>
             </div>
           `)}
           ${createPanel}
@@ -360,8 +348,8 @@ export async function render(el, ctx) {
         }).join('')
       : `<div class="empty">
           ${icon('globe')}
-          <strong>${esc(t('No saved servers yet'))}</strong>
-          <span>${esc(t('Add a friend\'s server below to join in one click.'))}</span>
+          <strong>${esc(t('No saved worlds yet'))}</strong>
+          <span>${esc(t('Add a friend\'s world below to join in one click.'))}</span>
         </div>`;
 
     const isDirect = addForm.mode === 'direct';
@@ -370,10 +358,10 @@ export async function render(el, ctx) {
       <div class="ws-section">
         <div class="banner info">
           ${icon('info')}
-          <div class="grow">${esc(t('Joining a world server uses a separate client profile — your single-player save is never overwritten.'))}</div>
+          <div class="grow">${esc(t('Joining a co-op world uses a separate client profile — your single-player save is never overwritten.'))}</div>
         </div>
-        ${group(t('Saved servers'), [`<div class="ws-server-list">${items}</div>`])}
-        ${group(editingId ? t('Edit server') : t('Add a server'), [`
+        ${group(t('Saved worlds'), [`<div class="ws-server-list">${items}</div>`])}
+        ${group(editingId ? t('Edit world') : t('Add a world'), [`
           <div class="ws-add-body">
             <div class="ws-head">
               <span class="dim">${esc(t('Connection type'))}</span>
@@ -384,7 +372,7 @@ export async function render(el, ctx) {
             </div>
             <div class="ws-add-grid">
               <label class="form-field">
-                <span>${esc(t('Server name'))}</span>
+                <span>${esc(t('World name'))}</span>
                 ${field('ws-add-name', addForm.name, t('Friends Island'))}
               </label>
               ${!isDirect ? `
@@ -417,7 +405,7 @@ export async function render(el, ctx) {
             </div>
             ${addError ? `<div class="ws-inline-err" role="alert">${esc(addError)}</div>` : ''}
             <div class="ws-actions">
-              <button class="btn primary sm" data-act="add-server">${icon(editingId ? 'check' : 'plus')}${esc(editingId ? t('Save changes') : t('Add server'))}</button>
+              <button class="btn primary sm" data-act="add-server">${icon(editingId ? 'check' : 'plus')}${esc(editingId ? t('Save changes') : t('Add world'))}</button>
               ${editingId ? `<button class="btn quiet sm" data-act="cancel-edit">${esc(t('Cancel'))}</button>` : ''}
             </div>
           </div>
@@ -620,13 +608,6 @@ export async function render(el, ctx) {
       });
     }
 
-    const coopSel = el.querySelector('#ws-create-coop');
-    if (coopSel) {
-      coopSel.addEventListener('change', () => {
-        createCoopFolder = coopSel.value;
-      });
-    }
-
     // Live-sync Server ID into the Share card as the user types.
     const sidInput = el.querySelector('#ws-server-id');
     if (sidInput) {
@@ -798,10 +779,6 @@ export async function render(el, ctx) {
         if (act === 'open-create') { readHostInputs(); createOpen = true; draw(); return; }
         if (act === 'close-create') { createOpen = false; draw(); return; }
         if (act === 'create-from-current') return doCreate(null, false);
-        if (act === 'create-from-coop') {
-          if (!createCoopFolder) return;
-          return doCreate(createCoopFolder, false);
-        }
         if (act === 'create-from-pick') return doCreate(null, true);
         if (act === 'create-new') return doCreateNew();
         if (act === 'send-cmd') return sendCmd();
@@ -852,10 +829,10 @@ export async function render(el, ctx) {
           if (editingId) {
             servers = servers.map((s) => (s.id === editingId ? entry : s));
             editingId = null;
-            toast(t('Server updated'), 'ok');
+            toast(t('World updated'), 'ok');
           } else {
             servers.push(entry);
-            toast(t('Server added'), 'ok');
+            toast(t('World added'), 'ok');
           }
           addForm = { mode: 'relay', name: '', address: '', port: String(DEFAULT_PORT), password: '', relay: '', server_id: '' };
           await persistConfig().catch((e) => toast(errText(e), 'error'));
@@ -936,13 +913,13 @@ export async function render(el, ctx) {
       <div class="page worldserver">
         <div class="ws-head">
           <div class="ws-title-wrap">
-            <h1>${esc(t('Servers'))}</h1>
-            <p class="ws-subtitle">${esc(t('Host a persistent shared island on this PC, or join a friend\'s server.'))}</p>
+            <h1>${esc(t('Co-op'))}</h1>
+            <p class="ws-subtitle">${esc(t('Host a shared persistent world on this PC, or join a friend\'s world.'))}</p>
           </div>
           ${segmented('ws-tab', [
-            { value: 'host', label: t('Host a server') },
-            { value: 'join', label: t('Join a server') },
-          ], tab, { label: t('Servers') })}
+            { value: 'host', label: t('Host a world') },
+            { value: 'join', label: t('Join a world') },
+          ], tab, { label: t('Co-op') })}
         </div>
         ${tab === 'host' ? hostHtml() : joinHtml()}
       </div>`;

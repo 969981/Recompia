@@ -14,7 +14,9 @@ mod components;
 mod config;
 mod coop;
 mod coop_cmds;
+#[cfg(test)]
 mod coop_code;
+#[cfg(test)]
 mod coop_diag;
 mod coop_launch;
 mod coop_save;
@@ -259,19 +261,6 @@ fn main() {
             profile_cmds::profile_remove,
             profile_cmds::profile_select,
             coop_cmds::coop_list,
-            coop_cmds::coop_create,
-            coop_cmds::coop_set_relay,
-            coop_cmds::coop_relay_state,
-            coop_cmds::coop_create_split,
-            coop_cmds::coop_add_member,
-            coop_cmds::coop_remove_member,
-            coop_cmds::coop_invite,
-            coop_cmds::coop_resolve_invite,
-            coop_cmds::coop_invite_members,
-            coop_cmds::coop_accept,
-            coop_cmds::coop_play,
-            coop_cmds::coop_delete,
-            coop_cmds::coop_last_run,
             repair_cmds::repair_plan,
             repair_cmds::repair_apply,
             repair_cmds::repair_undo,

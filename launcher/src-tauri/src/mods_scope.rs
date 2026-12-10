@@ -67,6 +67,7 @@ impl Scope {
     }
 
     /// The folder of the scope's layer, as the Modtopia core lays it out (header); None for the global defaults.
+    #[allow(dead_code)]
     pub fn layer_dir(&self, game_dir: &Path) -> Result<Option<std::path::PathBuf>, String> {
         Ok(self.account(game_dir)?.map(|key| game_dir.join("config").join("accounts").join(key)))
     }

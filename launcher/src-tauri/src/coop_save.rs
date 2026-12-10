@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![allow(dead_code)]
 //! A co-op save's folder: the marker that says "co-op save", the save stamp its files carry, the refusal both ways, and which member's
 //! copy hosts the next session.
 //!
