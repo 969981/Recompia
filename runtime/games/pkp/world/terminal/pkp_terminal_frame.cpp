@@ -25,6 +25,8 @@ constexpr uint64_t kFrameAltArm = 0xb8180;      // alternate frame arm (cutscene
 constexpr uint64_t kStageBringUp = 0xb93fc;     // A1: 23-state stage/HUD/lighting bring-up FSM (x0 = *(*(main+0x3483fd8)))
 constexpr uint64_t kWindAndShader = 0xb99c0;    // A6: cosmetic wind & shader time (x0 = *(*(main+0x3484040)))
 constexpr uint64_t kMovementMgr = 0x69f160;     // A2: slot-0 movement components (x0 = *(*(main+0x3484008)))
+constexpr uint64_t kPlayerCtrl = 0x300080;      // A2: slot-0 locomotion/stick controller (x0 = *(GM + 0xa0); non-jump buttons masked)
+constexpr uint64_t kEnvRender = 0x1e31c0;       // A6: env/sky/lighting render uniforms (x0 = *(*(main+0x3484058)), 0, 1)
 constexpr uint64_t kActorModelSync = 0x26b0f0;  // A1/A2: actor model/anim sync (with vt+0x108 AI/logic cut)
 constexpr uint64_t kActorPostSync = 0x26da4c;   // A1/A2: actor post-update
 constexpr uint64_t kChunkMeshStep = 0xbada0;    // A1: focus pos + chunk/terrain mesh updater 0x2015a0 (x0 = *(*(main+0x3483b10)))
@@ -39,9 +41,12 @@ constexpr uint64_t kGotWind = 0x3484040;
 constexpr uint64_t kGotMovement = 0x3484008;
 constexpr uint64_t kGotCameraMgr = 0x3483df8;
 constexpr uint64_t kGotChunkMesh = 0x3483b10;
+constexpr uint64_t kGotEnvRender = 0x3484058;
 constexpr uint64_t kGotReadyA = 0x3484030;
 constexpr uint64_t kGotReadyB = 0x3484038;
+constexpr uint64_t kGmPlayerCtrlOff = 0xa0;
 constexpr uint64_t kGmStageChangeOff = 0x3bb600;
+constexpr uint64_t kPadBytesOff = 1704;         // [main + L::kInputMgr] + 1704..1719: 16 button bytes (code 7 = B/jump)
 
 // Outside-0xb8400 cut-roots (0x3128a0 is already uncalled once 0x300080 is omitted from 0xb8400, and own_player logs it):
 constexpr uint64_t kGmPostFrame = 0xbb244;      // placed-object vt+0xb8 (0x76df60), drops, weather, world frame, followers
@@ -114,6 +119,16 @@ void sync_puppets(::Ctx* c, float dt) {
         c->v[0].d[1] = 0;
         c->v[0].f[0] = dt;
         guest::call(c, g_base + kActorPostSync, actor, 0);
+        // Commit skeleton & world render transform (vt+0x60 = 0x273a44, normally called by 0x288c80 inside 0xbb244)
+        const uint64_t vt = guest::rd<uint64_t>(actor);
+        if (vt && guest::ok(vt + 0x60, 8)) {
+            if (const uint64_t post_fn = guest::rd<uint64_t>(vt + 0x60)) {
+                c->v[0].d[0] = 0;
+                c->v[0].d[1] = 0;
+                c->v[0].f[0] = dt;
+                guest::call(c, post_fn, actor);
+            }
+        }
     };
 
     for (unsigned i = 0; i < L::kManagerPlayers; ++i)
@@ -134,6 +149,24 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     call_f(c, kStageBringUp, got_obj(kGotStageBringUp), dt);
     // 2. A6: Cosmetic wind & shader time
     call_f(c, kWindAndShader, got_obj(kGotWind), dt);
+    // 2b. A2: Slot-0 locomotion/stick controller (0x300080) with non-jump action buttons masked off so native gameplay/menus never fire
+    if (gm && guest::ok(gm + kGmPlayerCtrlOff, 8)) {
+        if (const uint64_t pctrl = guest::rd<uint64_t>(gm + kGmPlayerCtrlOff)) {
+            const uint64_t imgr = guest::deref(g_base + L::kInputMgr);
+            uint8_t saved[16] = {};
+            const bool have_pad = imgr && guest::ok(imgr + kPadBytesOff, 16);
+            if (have_pad) {
+                for (int i = 0; i < 16; ++i) {
+                    saved[i] = guest::rd<uint8_t>(imgr + kPadBytesOff + static_cast<uint64_t>(i));
+                    if (i != 7) guest::wr<uint8_t>(imgr + kPadBytesOff + static_cast<uint64_t>(i), 0);   // keep only B (jump)
+                }
+            }
+            call_f(c, kPlayerCtrl, pctrl, dt);
+            if (have_pad) {
+                for (int i = 0; i < 16; ++i) guest::wr<uint8_t>(imgr + kPadBytesOff + static_cast<uint64_t>(i), saved[i]);
+            }
+        }
+    }
     // 3. A2: Slot-0 movement components
     call_f(c, kMovementMgr, got_obj(kGotMovement), dt);
     // 4. A2: Active camera update
@@ -145,6 +178,13 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     mark_ready_table(kGotReadyB);
     // 7. A1: Focus pos + chunk/terrain mesh updater (0x2015a0)
     call_f(c, kChunkMeshStep, got_obj(kGotChunkMesh), dt);
+    // 7b. A6: Env/sky/lighting render uniforms (0x1e31c0)
+    if (const uint64_t env = got_obj(kGotEnvRender)) {
+        c->v[0].d[0] = 0;
+        c->v[0].d[1] = 0;
+        c->v[0].f[0] = dt;
+        guest::call(c, g_base + kEnvRender, env, 0, 1);
+    }
     // 8. A1: Dig-spot glow visual draw passes (skips 0x97d920 generation/table logic)
     if (const uint64_t fm = guest::deref(g_base + L::kDigSpotRoot)) {
         const uint64_t rm = fm + L::kDigSpotManager;

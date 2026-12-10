@@ -34,6 +34,26 @@ State& st() {
     return s;
 }
 
+// Strips game rich-text markup tags (<oneline>, <$emotion(...)>, <$cdef(...)>, </color>, etc.)
+// and converts <br> into newlines for clean OverlayCanvas display.
+std::string clean_text(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size();) {
+        if (raw[i] == '<') {
+            const size_t end = raw.find('>', i + 1);
+            if (end != std::string::npos) {
+                const std::string tag = raw.substr(i + 1, end - i - 1);
+                if (tag == "br" || tag == "BR") out.push_back('\n');
+                i = end + 1;
+                continue;
+            }
+        }
+        out.push_back(raw[i++]);
+    }
+    return out;
+}
+
 }  // namespace
 
 void clear() {
@@ -88,21 +108,21 @@ void on_present(const proto::Present& p) {
             s.seq = p.seq;
             s.choices.clear();
             s.choice_ids.clear();
-            if (!p.texts.empty() && !p.texts[0].expanded.empty()) s.message = p.texts[0].expanded;
-            else if (!p.texts.empty() && !p.texts[0].raw.empty()) s.message = p.texts[0].raw;
+            if (!p.texts.empty() && !p.texts[0].expanded.empty()) s.message = clean_text(p.texts[0].expanded);
+            else if (!p.texts.empty() && !p.texts[0].raw.empty()) s.message = clean_text(p.texts[0].raw);
             else s.message = "(message)";
             break;
         case proto::PresentType::Choices:
             s.is_open = true;
             s.watcher = (p.flags & proto::kPresentWatcher) != 0;
-            s.is_choices = true;
+            s.is_choices = !s.watcher;   // watchers see dialogue only, never an interactive choice box
             s.talk_id = p.talk;
             s.seq = p.seq;
             s.choices.clear();
             s.choice_ids = p.choice_ids;
             for (size_t i = 0; i < p.choice_ids.size(); ++i) {
-                if (i < p.texts.size() && !p.texts[i].expanded.empty()) s.choices.push_back(p.texts[i].expanded);
-                else if (i < p.texts.size() && !p.texts[i].raw.empty()) s.choices.push_back(p.texts[i].raw);
+                if (i < p.texts.size() && !p.texts[i].expanded.empty()) s.choices.push_back(clean_text(p.texts[i].expanded));
+                else if (i < p.texts.size() && !p.texts[i].raw.empty()) s.choices.push_back(clean_text(p.texts[i].raw));
                 else s.choices.push_back("Choice " + std::to_string(i + 1));
             }
             s.cursor = 0;
