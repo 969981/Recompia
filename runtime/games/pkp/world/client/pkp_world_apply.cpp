@@ -259,8 +259,6 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
     }
 }
 
-bool applying() { return g_applying; }
-
 int net_of(uint64_t client_entry) {
     for (const auto& [n, e] : g_net_entry)
         if (e == client_entry) return n;

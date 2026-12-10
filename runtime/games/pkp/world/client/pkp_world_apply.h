@@ -35,7 +35,6 @@ void on_photo(proto::Photo p);
 void on_travel();
 // Game thread.
 void game_frame(::Ctx* c, bool stage_up, bool logic_off);
-bool applying();                       // one of our writes is running (the cut hooks let the game's code through)
 int net_of(uint64_t client_entry);     // the server's net slot of this client's ground item entry; -1 for one the server never sent
 // The server's last record of this player's bag (false before one came) and its record version (P6c: what an Outcome starts from).
 bool server_bag(std::vector<proto::BagSlot>* out, uint32_t* version = nullptr);

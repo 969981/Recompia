@@ -37,7 +37,6 @@
 #include "nxrt/play.h"
 #include "nxrt/qpc.h"
 #include "nxrt/screenshot.h"
-#include "world/client/pkp_world_logic_off.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 
@@ -196,7 +195,7 @@ int on_action(::Ctx* c, uint64_t, void*) {
     }
     if (g_act_logged.fetch_add(1) < 150)
         NXLOG_I(kTag, "action start: resident chara %u actor 0x%04x id %u, callers %s, logic off %d", chara, guest::rd<uint16_t>(actor + L::kPlayerActorId),
-                id, key.c_str(), world::client::logic_off::on() ? 1 : 0);
+                id, key.c_str(), 1);
     return 0;
 }
 
@@ -308,7 +307,6 @@ void growth_step(double since) {
 
 void mask_step(double t) {
     constexpr size_t n = sizeof kMaskPhases / sizeof kMaskPhases[0];
-    if (!world::client::logic_off::on()) return;
     if (g.on_t == 0) g.on_t = t;
     const double since = t - g.on_t - 10.0;
     if (since < 0) return;
@@ -421,7 +419,6 @@ void areas_step(::Ctx* c, double t, bool up) {
 
 void leave_step(::Ctx* c, double t, bool up) {
     if (g.l_step == 0) {
-        if (!world::client::logic_off::on()) return;
         if (g.on_t == 0) g.on_t = t;
         if (t - g.on_t < 20) return;
         const uint64_t gg = gm(), tm = guest::deref(g_base + kTripMgr);

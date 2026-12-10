@@ -48,7 +48,6 @@
 #include "ui/pkp_box_tabs.h"
 #include "render/pkp_taa.h"
 #include "ui/pkp_title.h"
-#include "world/pkp_world.h"
 
 #include <algorithm>
 #include <array>
@@ -140,11 +139,6 @@ constexpr Entry kEntries[] = {
     port(&key_guide::kKeyGuideFeature),
     port(&kOptionsFeature),
     port(&kPlayTimeFeature),
-    // world: the world server or its client for this launch ([pkp] world_mode; off installs nothing). A way to run the game, not a mod,
-    // so port(). Its entry hooks (the title result getter, a client's logic-off sites) return 0 except where it skips a function on
-    // purpose, so they need no order against the co-op title hook on the same getter (co-op and world modes never run together). Last:
-    // its frame sees every other feature's frame done
-    port(&kWorldFeature),
 };
 constexpr size_t kFeatureCount = std::size(kEntries);
 
