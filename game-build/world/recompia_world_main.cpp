@@ -16,6 +16,7 @@
 #include "nxrt/dispatch.h"
 #include "nxrt/game.h"
 #include "nxrt/gfx.h"
+#include "nxrt/input_source.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
@@ -146,6 +147,81 @@ DWORD WINAPI deadline_thread(LPVOID p) {
     NXLOG_W("boot", "recompia-world: max_seconds reached; ending process");
     nxrt::log_flush();
     TerminateProcess(GetCurrentProcess(), 124);
+    return 0;
+}
+
+// [boot] press = "LUP@34:3000,X@39:300,B@41:300": scripted buttons and left-stick pushes for headless bot tests.
+struct ScriptedPress { uint64_t bit = 0; int32_t lx = 0, ly = 0; double at = 0; int hold_ms = 300; };
+std::shared_ptr<nxrt::hid::ManualInputSource> g_pad;
+std::vector<ScriptedPress> g_presses;
+DWORD WINAPI press_thread(LPVOID) {
+    const ULONGLONG t0 = GetTickCount64();
+    for (const ScriptedPress& p : g_presses) {
+        const ULONGLONG due = t0 + static_cast<ULONGLONG>(p.at * 1000);
+        for (ULONGLONG now = GetTickCount64(); now < due; now = GetTickCount64()) Sleep(static_cast<DWORD>(due - now > 50 ? 50 : due - now));
+        NXLOG_I("boot", "scripted input at %.1f s (bit 0x%llx, lstick %d,%d, hold %d ms)", p.at,
+                static_cast<unsigned long long>(p.bit), p.lx, p.ly, p.hold_ms);
+        if (p.bit) g_pad->press(0, p.bit);
+        if (p.lx || p.ly) {
+            auto snap = g_pad->get();
+            snap.npad[0].left.x = p.lx;
+            snap.npad[0].left.y = p.ly;
+            g_pad->set(snap);
+        }
+        Sleep(p.hold_ms);
+        if (p.bit) g_pad->release(0, p.bit);
+        if (p.lx || p.ly) {
+            auto snap = g_pad->get();
+            snap.npad[0].left.x = 0;
+            snap.npad[0].left.y = 0;
+            g_pad->set(snap);
+        }
+    }
+    return 0;
+}
+void parse_presses(const std::string& spec) {
+    using namespace nxrt::hid;
+    static const struct { const char* n; NpadButtonBit b; } names[] = {
+        {"A", kBtnA}, {"B", kBtnB}, {"X", kBtnX}, {"Y", kBtnY}, {"PLUS", kBtnPlus}, {"MINUS", kBtnMinus},
+        {"UP", kBtnUp}, {"DOWN", kBtnDown}, {"LEFT", kBtnLeft}, {"RIGHT", kBtnRight},
+        {"L", kBtnL}, {"R", kBtnR}, {"ZL", kBtnZL}, {"ZR", kBtnZR}};
+    size_t i = 0;
+    while (i < spec.size()) {
+        size_t j = spec.find(',', i);
+        if (j == std::string::npos) j = spec.size();
+        const std::string item = spec.substr(i, j - i);
+        i = j + 1;
+        const size_t at = item.find('@');
+        if (at == std::string::npos) continue;
+        const std::string name = item.substr(0, at);
+        const size_t colon = item.find(':', at);
+        ScriptedPress sp;
+        sp.at = std::atof(item.c_str() + at + 1);
+        sp.hold_ms = colon == std::string::npos ? 300 : std::atoi(item.c_str() + colon + 1);
+        if (name == "LUP") sp.ly = 32000;
+        else if (name == "LDOWN") sp.ly = -32000;
+        else if (name == "LLEFT") sp.lx = -32000;
+        else if (name == "LRIGHT") sp.lx = 32000;
+        else { for (const auto& e : names) if (name == e.n) sp.bit = btn(e.b); }
+        if (sp.bit || sp.lx || sp.ly) g_presses.push_back(sp);
+    }
+}
+
+DWORD WINAPI shot_thread(LPVOID) {
+    const int64_t first = nxrt::config_get_int("boot", "screenshot_at", 0);
+    const int64_t every = nxrt::config_get_int("boot", "screenshot_every", 0);
+    int n = 0;
+    Sleep(static_cast<DWORD>(first * 1000));
+    for (;;) {
+        if (g_gfx_renderer) {
+            char path[64];
+            std::snprintf(path, sizeof path, "shot_%d.png", n++);
+            g_gfx_renderer->request_screenshot(path);
+            NXLOG_I("boot", "screenshot requested: %s", path);
+        }
+        if (every <= 0) break;
+        Sleep(static_cast<DWORD>(every * 1000));
+    }
     return 0;
 }
 
@@ -332,6 +408,15 @@ int main(int argc, char** argv) {
 
     if (const int64_t s = nxrt::config_get_int("boot", "max_seconds", 0); s > 0)
         CreateThread(nullptr, 0, deadline_thread, reinterpret_cast<void*>(static_cast<uintptr_t>(s * 1000)), 0, nullptr);
+    if (const std::string spec = nxrt::config_get_str("boot", "press", ""); !spec.empty()) {
+        parse_presses(spec);
+        g_pad = std::make_shared<nxrt::hid::ManualInputSource>();
+        g_pad->connect(0, nxrt::hid::NpadStyle::FullKey);
+        nxrt::hid::set_input_source(g_pad);
+        if (!g_presses.empty()) CreateThread(nullptr, 0, press_thread, nullptr, 0, nullptr);
+    }
+    if (nxrt::config_get_int("boot", "screenshot_at", 0) > 0 && g_gfx_renderer)
+        CreateThread(nullptr, 0, shot_thread, nullptr, 0, nullptr);
 
     const uint64_t stack = static_cast<uint64_t>(nxrt::config_get_int("boot", "main_stack_kb", 1024)) << 10;
     const uint32_t h = nxrt::kernel::main_thread_adopt(stack, "main");

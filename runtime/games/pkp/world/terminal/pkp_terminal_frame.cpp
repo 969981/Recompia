@@ -109,8 +109,17 @@ void sync_puppets(::Ctx* c, float dt) {
     const uint64_t pm = guest::deref(g_base + L::kPlayerManager);
     if (!pm || !guest::ok(pm + L::kManagerKind2 + L::kManagerKind2Count * 8, 8)) return;
 
-    auto sync_one = [&](uint64_t actor) {
+    auto sync_one = [&](uint64_t actor, bool is_own) {
         if (!actor || !guest::ok(actor, 8)) return;
+        const uint64_t vt = guest::rd<uint64_t>(actor);
+        if (is_own && vt && guest::ok(vt + 0x58, 8)) {
+            if (const uint64_t pre_fn = guest::rd<uint64_t>(vt + 0x58)) {
+                c->v[0].d[0] = 0;
+                c->v[0].d[1] = 0;
+                c->v[0].f[0] = dt;
+                guest::call(c, pre_fn, actor);
+            }
+        }
         c->v[0].d[0] = 0;
         c->v[0].d[1] = 0;
         c->v[0].f[0] = dt;
@@ -120,7 +129,6 @@ void sync_puppets(::Ctx* c, float dt) {
         c->v[0].f[0] = dt;
         guest::call(c, g_base + kActorPostSync, actor, 0);
         // Commit skeleton & world render transform (vt+0x60 = 0x273a44, normally called by 0x288c80 inside 0xbb244)
-        const uint64_t vt = guest::rd<uint64_t>(actor);
         if (vt && guest::ok(vt + 0x60, 8)) {
             if (const uint64_t post_fn = guest::rd<uint64_t>(vt + 0x60)) {
                 c->v[0].d[0] = 0;
@@ -132,9 +140,9 @@ void sync_puppets(::Ctx* c, float dt) {
     };
 
     for (unsigned i = 0; i < L::kManagerPlayers; ++i)
-        sync_one(guest::rd<uint64_t>(pm + L::kManagerPlayer + uint64_t{i} * 8));
+        sync_one(guest::rd<uint64_t>(pm + L::kManagerPlayer + uint64_t{i} * 8), i == 0);
     for (unsigned i = 0; i < L::kManagerKind2Count; ++i)
-        sync_one(guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8));
+        sync_one(guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8), false);
 }
 
 int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
@@ -203,13 +211,13 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
         if (out && !busy) {
             guest::call_nf<5, 1>(c, g_base + L::kFadeIn, {0, 0, 0, 0, 0}, {0.3f});
             guest::call_nf<1, 1>(c, g_base + L::kSlotHoldRelease, {0}, {-1.0f});
-            if (const uint64_t own = world::players::in_slot(g_base, 0)) {
-                if (guest::ok(own + L::kInputLock, 1)) {
-                    const uint8_t f = guest::rd<uint8_t>(own + L::kInputLock);
-                    if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
-                }
-            }
             NXLOG_I(kTag, "zero-up frame: lifted black fade curtain (0xa9fa34 0.3 s) and released script hold on slot 0");
+        }
+        if (const uint64_t own = world::players::in_slot(g_base, 0)) {
+            if (guest::ok(own + L::kInputLock, 1)) {
+                const uint8_t f = guest::rd<uint8_t>(own + L::kInputLock);
+                if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
+            }
         }
     }
 
@@ -217,6 +225,30 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
 }
 
 int cut_void(::Ctx*, uint64_t, void*) { return (g_base && world::players::world_up(g_base)) ? 1 : 0; }
+
+// Player vt+0x108 (0x2d9b20): allow ONLY on own player (PM slot 0) for A2 locomotion state machine;
+// cut on all remote player puppets (PM slots 1..3).
+int cut_remote_player_logic(::Ctx* c, uint64_t, void*) {
+    if (!g_base || !world::players::world_up(g_base)) return 0;
+    const uint64_t own = world::players::in_slot(g_base, 0);
+    return (own && c->x[0] == own) ? 0 : 1;
+}
+
+// Entry hook on 0x3128a0 (L::kInputUpdate): clear all 13 native gameplay action button bytes in
+// comp + L::kInputHeld + id so native Bag/A/ZR/ZL/D-Pad/menus never fire while left-stick locomotion
+// and jump stay 100% live for A2. Returns 0 so own_player's logger and stick update continue.
+int mask_native_actions(::Ctx* c, uint64_t, void*) {
+    if (!g_base || !world::players::world_up(g_base)) return 0;
+    const uint64_t comp = c->x[0];
+    const uint64_t ids = guest::deref(g_base + L::kInputActionIds);
+    if (comp && ids && guest::ok(ids, L::kInputActions * 2)) {
+        for (unsigned i = 0; i < L::kInputActions; ++i) {
+            const uint16_t id = guest::rd<uint16_t>(ids + 2 * i);
+            if (guest::ok(comp + L::kInputHeld + id, 1)) guest::wr<uint8_t>(comp + L::kInputHeld + id, 0);
+        }
+    }
+    return 0;
+}
 
 }  // namespace
 
@@ -229,8 +261,9 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + kTargetScan, &cut_void);
     hooks.add_entry(base + kAutoPickup, &cut_void);
     hooks.add_entry(base + kResidentAi, &cut_void);
-    hooks.add_entry(base + kPlayerLogic, &cut_void);
-    NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + outside-frame cuts 0xbb244, 0x2de8d4, 0x3fb9e0, 0x298b20, 0x2d9b20)");
+    hooks.add_entry(base + kPlayerLogic, &cut_remote_player_logic);
+    hooks.add_entry(base + L::kInputUpdate, &mask_native_actions);
+    NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + outside-frame cuts 0xbb244, 0x2de8d4, 0x3fb9e0, 0x298b20, remote 0x2d9b20, 0x3128a0 action mask)");
 }
 
 void remove() {

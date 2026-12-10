@@ -558,6 +558,28 @@ pub fn valid_server_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Dedicated world-server executable (`recompia-server` / `recompia-server.exe`) when present in `game_dir`,
+/// falling back to the main game executable (`pkp` / `pkp.exe`) so older installs keep working.
+fn server_exe(game_dir: &Path) -> (PathBuf, bool) {
+    let dedicated = game_dir.join(if host::native_game() { "recompia-server" } else { "recompia-server.exe" });
+    if dedicated.is_file() {
+        (dedicated, true)
+    } else {
+        (host::game_exe(game_dir), false)
+    }
+}
+
+/// Clean-room terminal client executable (`recompia-world` / `recompia-world.exe`) when present in `game_dir`,
+/// falling back to the main game executable (`pkp` / `pkp.exe`).
+fn client_exe(game_dir: &Path) -> PathBuf {
+    let dedicated = game_dir.join(if host::native_game() { "recompia-world" } else { "recompia-world.exe" });
+    if dedicated.is_file() {
+        dedicated
+    } else {
+        host::game_exe(game_dir)
+    }
+}
+
 pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptions) -> Result<ServerStatus, String> {
     let mode = opts.mode.trim().to_lowercase();
     let use_relay = mode != "direct";
@@ -581,7 +603,7 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     if opts.world_dir.trim().is_empty() || !world_dir.is_dir() {
         return Err("Choose or create a world folder before starting the server.".into());
     }
-    let exe = host::game_exe(game_dir);
+    let (exe, is_dedicated_server) = server_exe(game_dir);
     if !exe.is_file() {
         return Err(format!("Game executable not found at {}. Run Set up first.", exe.display()));
     }
@@ -601,8 +623,11 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     let _ = fs::remove_file(&log_path);
 
     let mut cmd = host::command(&exe);
-    cmd.current_dir(game_dir)
-        .arg("--log")
+    cmd.current_dir(game_dir);
+    if is_dedicated_server {
+        cmd.arg("--world").arg(&world_dir);
+    }
+    cmd.arg("--log")
         .arg(&log_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -719,7 +744,7 @@ pub fn join_server(
             return Err("Port must be between 1 and 65535.".into());
         }
     }
-    let exe = host::game_exe(game_dir);
+    let exe = client_exe(game_dir);
     if !exe.is_file() {
         return Err(format!("Game executable not found at {}. Run Set up first.", exe.display()));
     }

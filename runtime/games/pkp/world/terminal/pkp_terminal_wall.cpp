@@ -41,6 +41,17 @@ constexpr uint64_t kMinimapWriter = 0x1047704;  // m_mapSaveData (R+0x4a5428) mi
 constexpr uint64_t kArrivalFlagsA = 0x4edf60;   // item/dex/tutorial save-flag sync (R+0x94630)
 constexpr uint64_t kArrivalFlagsB = 0x4ee360;   // event/campaign/area flag writer (R+0x6cecb4)
 constexpr uint64_t kPartyRestore = 0x6571a0;    // party/follower save-restore (R+0x740154)
+// Follow-up census leaf R writers (0x300080/vt+0x60/0x1e31c0 + live deck-world joins):
+constexpr uint64_t kSaveLeafA = 0x31f540;       // R+0x779c5b
+constexpr uint64_t kSaveLeafB = 0x3e5dc8;       // R+0x76766c
+constexpr uint64_t kSaveLeafC = 0x3243f4;       // R+0x7aa9c0
+constexpr uint64_t kSaveLeafD = 0x2b7990;       // R+0x7b8279
+constexpr uint64_t kSaveLeafE = 0x2a6580;       // R+0x7b80f0
+constexpr uint64_t kEnvSaveLeaf = 0x4eb500;     // R+0x13d3a5a
+constexpr uint64_t kStageSaveLeafA = 0x9cae1c;  // R+0x13e29c0..a80
+constexpr uint64_t kStageSaveLeafB = 0x60c518;  // R+0xa51590
+constexpr uint64_t kPlayerSaveFlag = 0x2dbeb4;  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
+constexpr uint64_t kPlayerSaveTool = 0x2e8678;  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
 
 thread_local int g_owner_depth = 0;
 
@@ -248,6 +259,16 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + kArrivalFlagsA, &cut_server_writer);
     hooks.add_entry(base + kArrivalFlagsB, &cut_server_writer);
     hooks.add_entry(base + kPartyRestore, &cut_server_writer);
+    hooks.add_entry(base + kSaveLeafA, &cut_server_writer);
+    hooks.add_entry(base + kSaveLeafB, &cut_server_writer);
+    hooks.add_entry(base + kSaveLeafC, &cut_server_writer);
+    hooks.add_entry(base + kSaveLeafD, &cut_server_writer);
+    hooks.add_entry(base + kSaveLeafE, &cut_server_writer);
+    hooks.add_entry(base + kEnvSaveLeaf, &cut_server_writer);
+    hooks.add_entry(base + kStageSaveLeafA, &cut_server_writer);
+    hooks.add_entry(base + kStageSaveLeafB, &cut_server_writer);
+    hooks.add_entry(base + kPlayerSaveFlag, &cut_server_writer);
+    hooks.add_entry(base + kPlayerSaveTool, &cut_server_writer);
     NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + 0x2e3d5c off-R + 0x83b40 + 0x1047704/0x4edf60/0x4ee360/0x6571a0 cuts)", mode_name(mode));
 }
 

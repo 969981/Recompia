@@ -1295,3 +1295,15 @@ entryhook 0x7101047704
 entryhook 0x71004edf60
 entryhook 0x71004ee360
 entryhook 0x71006571a0
+#   Terminal client F9+ follow-up census (world/terminal/pkp_terminal_wall.cpp):
+#   Leaf R writers observed with 0x300080/vt+0x60/0x1e31c0 active and on live deck-world joins.
+entryhook 0x710031f540
+entryhook 0x71003e5dc8
+entryhook 0x71003243f4
+entryhook 0x71002b7990
+entryhook 0x71002a6580
+entryhook 0x71004eb500
+entryhook 0x71009cae1c
+entryhook 0x710060c518
+entryhook 0x71002dbeb4
+entryhook 0x71002e8678
