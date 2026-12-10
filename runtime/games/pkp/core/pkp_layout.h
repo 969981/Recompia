@@ -1799,6 +1799,9 @@ constexpr uint64_t kBagSortR = 0xe70130, kItemAcquireNotice = 0x2e5f30;
 constexpr uint64_t kMainMenuOpen = 0xa8977c;
 constexpr uint32_t kFeatureMainMenu = 0x4c;
 constexpr uint64_t kPcObjCloseR = 0x7d440c;
+constexpr uint64_t kPcCloseCheck2p = 0x207d4;        // (): returns bit 0 = 1 if 2P split-screen active
+constexpr uint64_t kGotPcInteractLockArg = 0x3483b38; // GOT -> arg2 passed to kInteractLockSet (0x74fb80)
+constexpr uint64_t kInteractLockSet = 0x74fb80;      // (mask, set, arg2, slot, 0): sets/clears off-R interact lock (0x10=PC, 0x8=Chest)
 constexpr uint64_t kPcTopLevelR = 0xefdfd0, kPcTopPopupA = 0xf00a7c, kPcTopPopupB = 0xf00c90;
 constexpr uint64_t kChallengeFavR = 0xf06260;
 constexpr uint64_t kShopSubPaneR = 0xf18714;

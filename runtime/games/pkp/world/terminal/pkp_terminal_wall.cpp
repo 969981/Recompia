@@ -436,6 +436,28 @@ int on_native_bag_drop(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// Native PC object close (0x7d440c): clear PC interact state (obj+0x4c/0x4e) and release the player's
+// interact lock via 0x74fb80(0x10, 0, ...), omitting only the R+0x6cfddc flag writes and local tutorial event 0xbc5.
+int on_native_pc_close(::Ctx* c, uint64_t, void*) {
+    const uint64_t base = st().base;
+    const uint64_t pc = c->x[0];
+    const uint32_t skip_unlock = static_cast<uint32_t>(c->x[1] & 1u);
+    if (!base || !pc || !guest::ok(pc + 0x50, 1)) return 1;
+    uint32_t slot = 0;
+    if ((guest::rd<uint16_t>(pc + 0x0a) >> 13) & 1u) {
+        if ((guest::call(c, base + L::kPcCloseCheck2p) & 1u) != 0) slot = 1;
+    }
+    guest::wr<uint8_t>(pc + 0x4c, 0);
+    guest::wr<uint16_t>(pc + 0x4e, 0);
+    if (!skip_unlock) {
+        const uint64_t arg2 = guest::deref(base + L::kGotPcInteractLockArg);
+        guest::call(c, base + L::kInteractLockSet, 0x10, 0, arg2, slot, 0);
+    }
+    NXLOG_I(kTag, "write-wall: PC close (0x7d440c) cleared PC state & released interact lock 0x10 (slot=%u skip=%u)",
+            slot, skip_unlock);
+    return 1;
+}
+
 // Native Shop buy intercept (0xe88868): never mutate R locally; route Buy intent to recompia-server.
 int on_native_shop_buy(::Ctx* c, uint64_t, void*) {
     const uint32_t player = static_cast<uint32_t>(c->x[0] & 0xffu);
@@ -681,7 +703,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kBagDropSelected, &on_native_bag_drop);
     hooks.add_entry(base + L::kShopBuy, &on_native_shop_buy);
     hooks.add_entry(base + L::kChallengeClaim, &on_native_challenge_claim);
-    hooks.add_entry(base + L::kPcObjCloseR, &cut_server_writer);
+    hooks.add_entry(base + L::kPcObjCloseR, &on_native_pc_close);
     hooks.add_entry(base + L::kPcTopLevelR, &cut_server_writer);
     hooks.add_entry(base + L::kPcTopPopupA, &cut_server_writer);
     hooks.add_entry(base + L::kPcTopPopupB, &cut_server_writer);
