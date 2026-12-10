@@ -9,6 +9,7 @@
 #if NXRT_TESTTOOLS
 #include "test/pkp_test_bridge.h"
 #include "test/pkp_test_bridge_probes.h"
+#include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_weather.h"
 #endif
 
@@ -71,6 +72,11 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     };
     br.server_weather = [](unsigned id, bool lock, std::string* out_msg) {
         *out_msg = world::server::weather::set(id, lock);
+        return true;
+    };
+    br.server_give = [](unsigned slot, uint32_t item, uint8_t count, std::string* out_msg) {
+        world::server::actions::give(slot, item, count);
+        *out_msg = "queued";
         return true;
     };
     test_bridge::set_role(br);

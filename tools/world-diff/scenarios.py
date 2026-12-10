@@ -98,12 +98,22 @@ def _s04_open_bag(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx
 
 def _s05_drop_item(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx: dict[str, Any]) -> dict[str, Any]:
     stabilize(mut_b)
+    slot = int(ctx.get("tp_slot", 0))
+    ok_n, npcs = view_b.safe_call("npcs")
+    if ok_n and npcs.get("npcs"):
+        npc = npcs["npcs"][0]
+        mut_b.safe_call("tp", slot=slot, x=float(npc["x"]), y=float(npc["y"]), z=float(npc["z"]) + 320.0, yaw=0.0)
+        _step_wait(view_b, 30)
+    view_b.safe_call("camera.set", yaw=0.0, pitch=0.35)
+    _step_wait(view_b, 6)
+    mut_b.safe_call("bag.give", slot=slot, item=1, count=5)
+    _step_wait(view_b, 30)
     view_b.safe_call("pad.press", button="X", frames=8)
+    _step_wait(view_b, 36)
+    view_b.safe_call("pad.press", button="PLUS", frames=8)
     _step_wait(view_b, 30)
-    view_b.safe_call("pad.press", button="Y", frames=8)
-    _step_wait(view_b, 24)
     view_b.safe_call("pad.press", button="A", frames=8)
-    _step_wait(view_b, 30)
+    _step_wait(view_b, 45)
     snap = probe_all(view_b, mut_b, shot_path)
     view_b.safe_call("pad.press", button="B", frames=8)
     _step_wait(view_b, 24)
@@ -112,8 +122,17 @@ def _s05_drop_item(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ct
 
 def _s06_pickup_item(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx: dict[str, Any]) -> dict[str, Any]:
     stabilize(mut_b)
+    # Walk away from the just-dropped pouch to clear Pokopia's per-player drop-ignore list,
+    # then walk back over it (auto-pickup on solo) and press A (pickup_drop on world_b).
+    view_b.safe_call("pad.stick", lx=0, ly=32767, frames=35)
+    _step_wait(view_b, 40)
+    view_b.safe_call("pad.stick", lx=0, ly=-32767, frames=35)
+    _step_wait(view_b, 40)
+    view_b.safe_call("pad.clear")
+    view_b.safe_call("pad.press", button="Y", frames=12)
+    _step_wait(view_b, 36)
     view_b.safe_call("pad.press", button="A", frames=8)
-    _step_wait(view_b, 30)
+    _step_wait(view_b, 36)
     return probe_all(view_b, mut_b, shot_path)
 
 

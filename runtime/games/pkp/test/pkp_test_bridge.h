@@ -25,6 +25,7 @@ struct Role {
     bool (*extra_target)(std::string* out_json) = nullptr;
     bool (*server_tp)(unsigned slot, const float pos[3], float yaw, std::string* out_msg) = nullptr;
     bool (*server_weather)(unsigned id, bool lock, std::string* out_msg) = nullptr;
+    bool (*server_give)(unsigned slot, uint32_t item, uint8_t count, std::string* out_msg) = nullptr;
     void (*on_logic_violation)(const char* detail, uint64_t fn_rel) = nullptr;
 };
 

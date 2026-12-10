@@ -1772,4 +1772,10 @@ constexpr uint64_t kDropCamRefRoot = 0x3482e78, kDropCamRefOff = 0x30;
 constexpr uint64_t kBlockHasDrop = 0x17d680, kBlockDropItem = 0x1f4260;
 constexpr uint64_t kGotBlockDropMgr = 0x3483c80, kBlockDropMgrOff = 0x11058;
 
+// M8: native Bag (0x8d) open wrapper (0xa99e04(slot=0, flag=0) -> 0xa99cb0), R-writer cuts, and drop intercept:
+constexpr uint64_t kBagScreenOpen = 0xa99e04;
+constexpr uint64_t kBagHotbarSyncA = 0x2eff9c, kBagHotbarSyncB = 0x2ec198;
+constexpr uint64_t kBagDropSelected = 0xe70334;
+constexpr uint64_t kBagSortR = 0xe70130, kItemAcquireNotice = 0x2e5f30;
+
 }  // namespace nxrt::games::pkp::layout

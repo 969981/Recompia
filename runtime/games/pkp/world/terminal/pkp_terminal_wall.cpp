@@ -17,7 +17,9 @@
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/write_watch.h"
+#include "ui/pkp_screens.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/terminal/pkp_terminal_input.h"
 
 namespace nxrt::games::pkp::world::terminal::wall {
 namespace {
@@ -241,6 +243,36 @@ int on_cam_post_update(::Ctx* c, uint64_t, void*) {
 
 int cut_server_writer(::Ctx*, uint64_t, void*) { return 1; }
 
+int cut_outside_owner(::Ctx*, uint64_t, void*) { return g_owner_depth == 0 ? 1 : 0; }
+
+// Native Bag (0x8d) drop intercept (0xe70334 selected-slot drop):
+// Never mutate R locally; route the drop command to recompia-server when on native 0x8d Bag with a valid cursor slot.
+int on_native_bag_drop(::Ctx* c, uint64_t, void*) {
+    const uint64_t base = st().base;
+    const uint32_t count = static_cast<uint32_t>(c->x[1] & 0xffffu);
+    if (!base || count == 0) {
+        c->x[0] = 0;
+        return 1;
+    }
+    const screens::Top t = screens::top(base, 0);
+    if (t.cls != L::kClassBag || !t.screen) {
+        c->x[0] = 0;
+        return 1;
+    }
+    const uint64_t sel = screens::selector(t.screen, 0);
+    const int idx = sel ? screens::selected(sel) : -1;
+    if (idx < 0 || idx >= static_cast<int>(proto::kBagSlots)) {
+        c->x[0] = 0;
+        return 1;
+    }
+    const uint8_t slot = static_cast<uint8_t>(idx);
+    const uint8_t drop_cnt = static_cast<uint8_t>(count > 99u ? 99u : count);
+    input::queue_drop(slot, drop_cnt);
+    c->x[0] = 1;
+    NXLOG_I(kTag, "write-wall: intercepted native Bag drop (slot %u, count %u) -> queued server Drop command", slot, drop_cnt);
+    return 1;
+}
+
 void tear_down_region() {
     State& s = st();
     if (s.region) {
@@ -329,6 +361,15 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kPlayerGetHeadHook, &on_get_heading);
     hooks.add_entry(base + L::kAbilitySet, &cut_server_writer);
     hooks.add_entry(base + L::kDropSpawnNotice, &cut_server_writer);
+    hooks.add_entry(base + L::kBagHotbarSyncA, &cut_server_writer);
+    hooks.add_entry(base + L::kBagHotbarSyncB, &cut_server_writer);
+    hooks.add_entry(base + L::kBagCommit, &cut_server_writer);
+    hooks.add_entry(base + L::kContainerCommit, &cut_server_writer);
+    hooks.add_entry(base + L::kBagSortR, &cut_server_writer);
+    hooks.add_entry(base + L::kBagDrop, &cut_server_writer);
+    hooks.add_entry(base + L::kItemHistoryMark, &cut_outside_owner);
+    hooks.add_entry(base + L::kItemAcquireNotice, &cut_outside_owner);
+    hooks.add_entry(base + L::kBagDropSelected, &on_native_bag_drop);
     hooks.add_entry(base + kCamPostUpdate, &on_cam_post_update);
     hooks.add_entry(base + kMinimapJob, &cut_server_writer);
     hooks.add_entry(base + kMinimapWriter, &cut_server_writer);

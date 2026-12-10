@@ -9,6 +9,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "ui/pkp_screens.h"
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_talk.h"
@@ -133,8 +134,9 @@ void game_frame(::Ctx* c, bool stage_up) {
     s.prev_mask = mask;
     if (!rising) return;
 
-    // While a native 0xa9 / 0x27 talk window is up, let the game's UI InputMgr handle A/B/D-pad natively.
-    if (talk::open()) return;
+    // While a native 0xa9 / 0x27 talk window or native game screen (e.g. 0x8d Bag) is up,
+    // let the game's UI InputMgr handle A/B/Y/D-pad natively without sending gameplay RawInput.
+    if (talk::open() || screens::menu_up(s.base)) return;
     if (ui::open()) {
         ui::on_pad_edges(rising);
         return;
@@ -153,7 +155,10 @@ void game_frame(::Ctx* c, bool stage_up) {
     if (rising & (1u << 1)) queue_raw(proto::RawButton::AbilityNext);         // D-Pad Right
     if (rising & (1u << 2)) queue_raw(proto::RawButton::DPadUp);              // D-Pad Up
     if (rising & (1u << 3)) queue_raw(proto::RawButton::DPadDown);           // D-Pad Down
-    if (rising & (1u << 6)) queue_raw(proto::RawButton::OpenBag);            // X
+    if (rising & (1u << 6)) {                                                // X: open Pokopia's native 0x8d Bag
+        const uint64_t ok = guest::call(c, s.base + L::kBagScreenOpen, 0, 0);
+        NXLOG_I(kTag, "terminal input: X -> native Bag (0x8d) via 0xa99e04(0, 0): ok=%llu", static_cast<unsigned long long>(ok & 1));
+    }
     if (rising & (1u << 10)) {                                               // L: prev hotbar slot
         s.bar_slot = static_cast<uint8_t>((s.bar_slot + 9) % 10);
         queue_raw(proto::RawButton::HotbarSlot, s.bar_slot);
@@ -162,6 +167,21 @@ void game_frame(::Ctx* c, bool stage_up) {
         s.bar_slot = static_cast<uint8_t>((s.bar_slot + 1) % 10);
         queue_raw(proto::RawButton::HotbarSlot, s.bar_slot);
     }
+}
+
+void queue_drop(uint8_t bar_slot, uint8_t count) {
+    State& s = st();
+    proto::RawInput ri;
+    ri.seq = ++s.seq;
+    ri.button = proto::RawButton::DPadDown;
+    ri.bar_slot = bar_slot;
+    ri.arg = count > 0 ? count : 1;
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (s.have_ray) {
+        std::memcpy(ri.ray_origin, s.ray_origin, sizeof ri.ray_origin);
+        std::memcpy(ri.ray_dir, s.ray_dir, sizeof ri.ray_dir);
+    }
+    s.out.push_back(ri);
 }
 
 bool camera_ray(float origin[3], float dir[3]) {

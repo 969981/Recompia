@@ -251,7 +251,7 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
         return;
     }
     if (req.in.button == proto::RawButton::OpenBag) {
-        screens::open(req.slot, proto::ScreenKind::Bag);
+        NXLOG_I(kTag, "executor: slot %d ignored legacy OpenBag (native 0x8d Bag runs on client)", req.slot);
         return;
     }
     if (req.in.button == proto::RawButton::OpenCraft) {
@@ -328,7 +328,9 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
     // Direct authoritative server world-action handlers in acting::Scope (no legacy leaf-intent replay).
     const unsigned slot = static_cast<unsigned>(req.slot);
     if (req.in.button == proto::RawButton::DPadDown) {
-        actions::drop_held(c, slot, sv.bar_slot, 1);
+        const uint8_t drop_slot = req.in.bar_slot < proto::kBagSlots ? req.in.bar_slot : sv.bar_slot;
+        const uint8_t drop_count = (req.in.arg > 0 && req.in.arg <= 99) ? static_cast<uint8_t>(req.in.arg) : 1;
+        actions::drop_held(c, slot, drop_slot, drop_count);
     } else if (req.in.button == proto::RawButton::Interact && target.target == proto::PromptTarget::Drop) {
         actions::pickup_drop(c, slot, target.target_id);
     } else if ((req.in.button == proto::RawButton::Interact || req.in.button == proto::RawButton::Primary) &&

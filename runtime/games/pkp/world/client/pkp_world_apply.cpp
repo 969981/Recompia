@@ -9,6 +9,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "ui/pkp_screens.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_drops.h"
@@ -119,7 +120,12 @@ void write_record(::Ctx* c, const proto::PlayerRecord& r, const char* why) {
         return;
     }
     guest::call(c, g_base + L::kItemBarRefresh, 0, 0, 0);
-    NXLOG_I(kTag, "apply: bag record written (%s): %d stacks, money %u; item bar refreshed", why, bag::used(r.bag), r.money);
+    const screens::Top top = screens::top(g_base, 0);
+    if (top.kind == screens::Kind::Bag && top.screen) {
+        guest::call(c, g_base + L::kContainerScreenRefresh, top.screen);
+    }
+    NXLOG_I(kTag, "apply: bag record written (%s): %d stacks, money %u; item bar refreshed%s", why, bag::used(r.bag), r.money,
+            (top.kind == screens::Kind::Bag && top.screen) ? " + 0x8d grid refreshed" : "");
 }
 
 }  // namespace

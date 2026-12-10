@@ -1323,3 +1323,12 @@ entryhook 0x71002e4420
 #   World server M7 (world/terminal/pkp_terminal_wall.cpp):
 #   Drop spawn event/tutorial notice (0x710030c9ec inside 0x74f7a0->0x9cb190): wholesale client cut.
 entryhook 0x710030c9ec
+#   World server M8 (world/terminal/pkp_terminal_wall.cpp):
+#   Native Bag (0x8d) R-writer cuts (hotbar/equip 0x2eff9c/0x2ec198, item-history/acquire-notice
+#   0x2e51d8/0x2e5f30) and native Bag drop intercept (0xe70334). 0xe6e828 is kStagedTake (stays unhooked).
+entryhook 0x71002eff9c
+entryhook 0x71002ec198
+entryhook 0x7100e70334
+entryhook 0x7100e6e828
+entryhook 0x71002e51d8
+entryhook 0x71002e5f30

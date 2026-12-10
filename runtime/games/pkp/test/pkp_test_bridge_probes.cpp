@@ -651,6 +651,73 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
         *ok_out = true;
         return true;
     }
+    if (method == "bag.give") {
+        if (!role.allow_world_mut) {
+            if (role.on_logic_violation) role.on_logic_violation("bridge bag.give attempted on world_client", 0);
+            *reply_out = "bag.give is server/solo only (forbidden on terminal client)";
+            *ok_out = false;
+            return true;
+        }
+        int64_t slot = 0, item = 1, count = 1;
+        field_int(line, "slot", &slot);
+        field_int(line, "item", &item);
+        field_int(line, "count", &count);
+        if (item <= 0 || count <= 0 || count > 99) {
+            *reply_out = "bag.give requires item>0 and count 1..99";
+            *ok_out = false;
+            return true;
+        }
+        if (role.server_give) {
+            std::string msg;
+            *ok_out = role.server_give(static_cast<unsigned>(slot), static_cast<uint32_t>(item), static_cast<uint8_t>(count), &msg);
+            *reply_out = *ok_out ? ("{\"slot\":" + std::to_string(slot) + ",\"item\":" + std::to_string(item) + ",\"count\":" + std::to_string(count) +
+                                    ",\"message\":" + jstr(msg) + "}")
+                                 : msg;
+            return true;
+        }
+        const uint64_t root = guest::deref(base + L::kSaveRoot);
+        if (!root) {
+            *reply_out = "save root not ready";
+            *ok_out = false;
+            return true;
+        }
+        const uint64_t bag_base = root + L::kSaveCommon + L::kBagOffline;
+        int placed = -1;
+        for (uint32_t i = 0; i < L::kBagSlots; ++i) {
+            const uint64_t a = bag_base + static_cast<uint64_t>(i) * items::kSlotSize + items::kSlotPayload;
+            const uint64_t payload = guest::rd<uint64_t>(a);
+            const uint32_t cur_item = items::id_of(payload);
+            const uint32_t cur_cnt = items::count_of(payload);
+            if (cur_item == static_cast<uint32_t>(item) && cur_cnt > 0 && cur_cnt < 99) {
+                const uint32_t next_cnt = std::min<uint32_t>(99, cur_cnt + static_cast<uint32_t>(count));
+                guest::wr<uint64_t>(a, (payload & 0xffffffffULL) | (static_cast<uint64_t>(next_cnt) << 32));
+                placed = static_cast<int>(i);
+                break;
+            }
+        }
+        if (placed < 0) {
+            for (uint32_t i = 0; i < L::kBagSlots; ++i) {
+                const uint64_t a = bag_base + static_cast<uint64_t>(i) * items::kSlotSize + items::kSlotPayload;
+                const uint64_t payload = guest::rd<uint64_t>(a);
+                if (items::id_of(payload) == 0 || items::count_of(payload) == 0) {
+                    guest::wr<uint64_t>(a, static_cast<uint64_t>(static_cast<uint32_t>(item) & 0x1fffu) |
+                                               (static_cast<uint64_t>(static_cast<uint32_t>(count)) << 32));
+                    placed = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        if (placed < 0) {
+            *reply_out = "bag full";
+            *ok_out = false;
+            return true;
+        }
+        guest::call(c, base + L::kItemBarRefresh, 0);
+        NXLOG_I(kTag, "Test bridge bag.give: slot=%d item=%lld count=%lld", placed, static_cast<long long>(item), static_cast<long long>(count));
+        *reply_out = "{\"slot\":" + std::to_string(placed) + ",\"item\":" + std::to_string(item) + ",\"count\":" + std::to_string(count) + "}";
+        *ok_out = true;
+        return true;
+    }
     if (method == "camera.set") {
         if (!role.has_renderer) {
             *reply_out = "camera.set requires renderer";

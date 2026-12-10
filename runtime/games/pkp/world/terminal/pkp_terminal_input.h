@@ -18,6 +18,9 @@ void stop();
 // Game thread: reads raw button edges, routes to open UI/talk or queues RawInput, and refreshes the camera ray.
 void game_frame(::Ctx* c, bool stage_up);
 
+// Game thread: queues a server-authoritative drop command for a specific bag slot (from native 0x8d drop intercept).
+void queue_drop(uint8_t bar_slot, uint8_t count = 1);
+
 // Main thread: latest camera look ray for 20 Hz Position messages (returns false if unavailable).
 bool camera_ray(float origin[3], float dir[3]);
 
