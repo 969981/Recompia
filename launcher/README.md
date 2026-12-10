@@ -20,8 +20,8 @@ down the left, with its own Home, page tabs along the top and Play button:
 
 What each game offers is one row in `src/games.js`: its pages, whether it has game settings, and its look. Recompia and its Co-op take
 the player's colours (the Colours button, the theme picker and theme packs); a game with a `look` of its own (Zonith) always shows its
-fixed art and colours (`theme.css` `:root[data-theme="<look>"]`), with no Colours button. Zonith's picture is a hero picture from the
-SteamGridDB community (`src/art/zonith-hero-*.webp`).
+fixed art and colours (`theme.css` `:root[data-theme="<look>"]`), with no Colours button. The launcher carries no game art: a look's
+picture is a SteamGridDB hero (`games.js` `LOOKS`), downloaded once and kept by `griddb.rs`, its artist credited in Settings > About.
 
 **Controller**: the d-pad or left stick moves, A selects, B goes back, LB/RB switch pages, LT/RT switch games, Start presses the shown
 Home's Play, the right stick scrolls. A bar along the bottom shows these while a pad is in use. On Linux, where WebKitGTK has no

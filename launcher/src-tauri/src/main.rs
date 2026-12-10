@@ -31,6 +31,9 @@ mod local_files;
 mod gamebuild;
 mod gh_product;
 mod gh_product_job;
+mod griddb;
+mod griddb_api;
+mod griddb_cmds;
 mod guard;
 mod harness;
 mod home_count;
@@ -159,6 +162,7 @@ fn main() {
         .register_uri_scheme_protocol(saveedit_data::PROTOCOL, |ctx, request| saveedit_data::respond(&game_dir(ctx.app_handle()), &request))
         // the themes (themes.rs): their pictures, read only, from the player's themes folder or the community packs' folder
         .register_uri_scheme_protocol(themes::PROTOCOL, |_, request| themes::respond(&request))
+        .register_uri_scheme_protocol(griddb::PROTOCOL, |_, request| griddb::respond(&request))
         .setup(|app| {
             themes::init_default();
             if let Some(window) = app.get_webview_window("main") {
@@ -262,6 +266,11 @@ fn main() {
             saveedit_cmds::save_edit_prepare,
             branding_cmds::apply_branding,
             themes_cmds::list_themes,
+            griddb_cmds::griddb_hero,
+            griddb_cmds::griddb_thumb,
+            griddb_cmds::griddb_heroes,
+            griddb_cmds::griddb_has_key,
+            griddb_cmds::griddb_set_key,
             themes_cmds::add_theme,
             themes_cmds::remove_theme_pack,
             themes_cmds::set_theme,

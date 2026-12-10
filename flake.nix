@@ -246,9 +246,11 @@
             ./recomp
             ./runtime
             ./tools/kbm_icons.py
+            ./tools/release/licenses
             ./tools/shaders
             ./tools/textures
             ./tools/tiling
+            ./CREDITS.md
           ];
         };
 
@@ -368,6 +370,14 @@
           cp -R runtime/assets/prompts "$share/assets/prompts"
           cp tools/shaders/ampere/extract_corpus.py "$share/tools/shaders/"
 
+          # the licences/ folder the launcher's Settings > Licences button opens, staged like the release packages' one
+          # (launcher/scripts/stage-licenses.sh): licence texts, the project's notices and the bundled tools' notices.
+          mkdir -p "$share/licenses"
+          cp tools/release/licenses/* tools/shaders/licenses/* "$share/licenses/"
+          cp runtime/THIRD_PARTY_NOTICES.md "$share/licenses/"
+          cp recomp/THIRD_PARTY.md "$share/licenses/THIRD_PARTY_RECOMP.md"
+          cp CREDITS.md game-build/release_b/BUNDLED_TOOLS.txt "$share/licenses/"
+
           runHook postInstall
         '';
 
@@ -467,6 +477,10 @@
           ln -sfn "$rt_share/libpkp_rt.so" "$data_dir/libpkp_rt.so"
           ln -sfn "$rt_share/assets/prompts" "$data_dir/assets/prompts"
           ln -sfn "$rt_share/tools/shaders/extract_corpus.py" "$data_dir/tools/shaders/extract_corpus.py"
+          if [ -d "$data_dir/licenses" ] && [ ! -L "$data_dir/licenses" ]; then
+            rm -rf "$data_dir/licenses"
+          fi
+          ln -sfn "$rt_share/licenses" "$data_dir/licenses"
 
           if [ -d "$data_dir/tools/harness" ] && [ ! -L "$data_dir/tools/harness" ]; then
             rm -rf "$data_dir/tools/harness"
