@@ -209,6 +209,9 @@ Copy the `save` folder somewhere first if you want a backup. A save that a newer
 
 ## Playing together
 
+> [!NOTE]
+> **Co-op is off in release 0.25.0.** Co-op on game update 3.0.0 is not good enough yet, so the launcher and the Android app hide co-op and Link Play for now. They come back in a later release.
+
 Link Play puts several players on one island. Everyone in a session needs the same game version: **3.0.0** with 3.0.0, or 2.0.1a with 2.0.1a. Cross-play with players of the parent project works on game version **2.0.1** only, so it needs a 2.0.1a dump. Players on game 1.0.5 cannot join.
 
 **What changed.** Link Play now speaks the parent project's co-op protocol. It does not work with earlier Link Play builds of this port, so everyone updates to this release.

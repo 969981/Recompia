@@ -1,14 +1,6 @@
 # Changelog
 
-## 0.25.0 (build C: Chimera)
-
-**Game version 3.0.0 is now the main version. Support for 2.0.1a is limited and will end.** A 2.0.1a dump still works with this release, but it stays as it is: new features and fixes are made for 3.0.0 only, and a future release will stop supporting 2.0.1a. Dump update 3.0.0 when you can; after the update the launcher asks for your 3.0.0 files.
-
-**Update:** press **Update** in the launcher, then **Set up** once. Co-op and Link Play: every player of a session needs this version and the same game version.
-
-**Shaders:**
-- **Switching to a 3.0.0 dump:** game update 3.0.0 changed about a third of the game's shaders, so Set up translates those again: about 33,000 of 99,000. The other two thirds and your saves are kept, so there is no full rebuild. Expect a few minutes on a fast desktop PC and longer on a handheld. The first runs afterwards may stutter a little while the game prepares the new shaders.
-- **Staying on 2.0.1a:** Set up only relinks the game. No shader is translated again.
+## Unreleased
 
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
@@ -33,6 +25,18 @@
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
+
+## 0.25.0 (build C: Chimera)
+
+**Game version 3.0.0 is now the main version. Support for 2.0.1a is limited and will end.** A 2.0.1a dump still works with this release, but it stays as it is: new features and fixes are made for 3.0.0 only, and a future release will stop supporting 2.0.1a. Dump update 3.0.0 when you can; after the update the launcher asks for your 3.0.0 files.
+
+**Co-op is off in this release.** Co-op on game update 3.0.0 is not good enough yet, so the launcher and the Android app hide co-op and Link Play for now. They come back in a later release. Your singleplayer game and saves are not affected.
+
+**Update:** press **Update** in the launcher, then **Set up** once.
+
+**Shaders:**
+- **Switching to a 3.0.0 dump:** game update 3.0.0 changed about a third of the game's shaders, so Set up translates those again: about 33,000 of 99,000. The other two thirds and your saves are kept, so there is no full rebuild. Expect a few minutes on a fast desktop PC and longer on a handheld. The first runs afterwards may stutter a little while the game prepares the new shaders.
+- **Staying on 2.0.1a:** Set up only relinks the game. No shader is translated again.
 
 ### Added
 - Game update 3.0.0 is supported and is now the main version; 2.0.1a dumps keep working.

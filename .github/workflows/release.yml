@@ -61,6 +61,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       prerelease: ${{ steps.v.outputs.prerelease }}
+      stable: ${{ steps.v.outputs.stable }}
       pokohex_source: ${{ steps.src.outputs.pokohex_source }}
       libusb_source: ${{ steps.src.outputs.libusb_source }}
     timeout-minutes: 10
@@ -85,6 +86,9 @@ jobs:
           # every other job reads these: one place validates the ref and parses the tag
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+          # a plain v<x.y.z> publish is a stable release: its launcher hides co-op (src/games.js applyCoopShown); build-only and
+          # prerelease runs (the testers' builds) keep it
+          if [ -n "$REL_TAG" ] && [ "$pre" = false ]; then echo "stable=1" >> "$GITHUB_OUTPUT"; else echo "stable=" >> "$GITHUB_OUTPUT"; fi
 
       # The file names of the GPL and LGPL source archives this build ships, named once here: the sources job builds them under
       # these names and the release notes link to them on the permanent `sources` release.
@@ -428,6 +432,7 @@ jobs:
       - name: Launcher
         working-directory: launcher
         env:
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if ($env:REL_TAG) {   # the launcher window shows its own version
@@ -706,6 +711,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1     # linuxdeploy is an AppImage itself; no FUSE on the runner
           NO_STRIP: true
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window shows its own version
@@ -1049,6 +1055,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then
@@ -1378,6 +1385,7 @@ jobs:
       - name: Launcher
         working-directory: launcher
         env:
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window and the bundle show the release's version
@@ -1602,6 +1610,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's app hides co-op (build-apk.sh)
         run: |
           set -euo pipefail
           [ -d refs/ryubing/.git ] || git clone --filter=blob:none https://git.ryujinx.app/ryubing/ryujinx.git refs/ryubing
