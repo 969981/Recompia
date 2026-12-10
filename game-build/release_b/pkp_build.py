@@ -141,14 +141,22 @@ if os.path.isfile(os.path.join(SDK, 'guest_base.txt')):
 def use_game_build(main_build_id):
     """The module table and site lists of the build of main the dump is (config.py for_build: 3.0.0's main.sites, 2.0.1a's
     main201.sites), placed at the kit's guest base. Called at load for the main build and again by verify() for the dump's."""
-    global GAME, MODULES, SITES
+    global GAME, MODULES, SITES, RUNTIME_SUFFIX
     GAME = GAME_BASE.for_build(main_build_id)
+    # the runtime is built per game build (game-build/CMakeLists.txt PKP_RT_NAME): pkp_rt for 3.0.0, pkp_rt201 for 2.0.1a
+    RUNTIME_SUFFIX = '201' if GAME.version == '2.0.1' else ''
     if GUEST_SLIDE:
         GAME = guest_layout.placed(GAME, GUEST_SLIDE)
     # name, NSO file, guest base, NxModule.index, translation units
     MODULES = [(m.name, m.source, m.base, i, m.shards) for i, m in enumerate(GAME.modules)]
     # site lists per module, as paths under RECOMP (main's main.sites)
     SITES = {m.name: 'games/pkp/' + m.sites for m in GAME.modules if m.sites}
+
+
+def runtime_lib():
+    """The runtime library (in SDK) the exe of this dump links against: RUNTIME_LIB for 3.0.0, its 2.0.1a twin (pkp_rt201.lib,
+    libpkp_rt201.so, libpkp_rt201.dylib) for a 2.0.1a dump."""
+    return RUNTIME_LIB.replace('pkp_rt', 'pkp_rt' + RUNTIME_SUFFIX, 1)
 
 
 use_game_build(None)
@@ -1270,7 +1278,7 @@ def link(runner, lib, out, env):
         # and libc do not define fails here, not at dlopen on the phone.
         stubs = [os.path.join(SDK, f) for f in SDK_FILES if f.endswith('.cpp')]
         cmd = list(COMPILER) + CXXFLAGS + ['-Dmain=pkp_stub_main', '-I', SDK, '-I', os.path.join(lib, 'gen')] + stubs + libs + [
-            os.path.join(SDK, RUNTIME_LIB), '-shared', '-o', tmp, '-Wl,-soname,' + exe,
+            os.path.join(SDK, runtime_lib()), '-shared', '-o', tmp, '-Wl,-soname,' + exe,
             '-Wl,--version-script,' + os.path.join(SDK, 'pkpgame_android.ver'), '-Wl,-z,max-page-size=16384', '-Wl,--no-undefined',
             '-Wl,--strip-debug', '-Wl,--build-id=sha1', '-Wl,-z,noexecstack', '-Wl,-z,relro', '-Wl,-z,now'] + LINK_EXTRA
         rc, tail = runner.run(cmd, env=env, cwd=SDK)
@@ -1280,7 +1288,7 @@ def link(runner, lib, out, env):
         # Apple clang, the runtime dylib next to the exe (@rpath), and the guest segment in the Mach-O header afterwards.
         # __info_plist is the executable's own identity (write_identity): Metal's shader cache is keyed on it.
         cmd = list(CLANGXX) + CXXFLAGS + ['-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp')] + libs + [
-            os.path.join(SDK, RUNTIME_LIB), '-o', tmp, '-Wl,-stack_size,0x8000000', '-Wl,-rpath,@executable_path',
+            os.path.join(SDK, runtime_lib()), '-o', tmp, '-Wl,-stack_size,0x8000000', '-Wl,-rpath,@executable_path',
             '-Wl,-sectcreate,__TEXT,__info_plist,' + write_identity(lib, out.game),
             # guest_segment.py adds a load command for __GUEST after the link, which needs room in the header.
             '-Wl,-headerpad,0x4000']
@@ -1298,13 +1306,13 @@ def link(runner, lib, out, env):
         # --strip-debug: Zig's Linux output carries full DWARF (1.4 GB against 278 MB stripped); the symbol table stays, so the
         # crash reporter's host frames still resolve.
         cmd = list(COMPILER) + CXXFLAGS + ['-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp')] + libs + [
-            os.path.join(SDK, RUNTIME_LIB), '-o', tmp, '-Wl,-rpath,$ORIGIN', '-Wl,-z,stack-size=134217728', '-Wl,--strip-debug'] + LINK_EXTRA
+            os.path.join(SDK, runtime_lib()), '-o', tmp, '-Wl,-rpath,$ORIGIN', '-Wl,-z,stack-size=134217728', '-Wl,--strip-debug'] + LINK_EXTRA
         rc, tail = runner.run(cmd, env=env, cwd=SDK)
         if rc != 0:
             raise Fail('Linking %s failed (exit %d):\n%s' % (exe, rc, tail))
     else:
         cmd = [ZIG, 'c++', '-target', 'x86_64-windows-gnu', '-mcpu=x86_64+cx16', '-O1', '-fno-exceptions', '-fno-rtti', '-I', SDK, '-I', os.path.join(lib, 'gen'),
-               os.path.join(SDK, 'pkp_stub.cpp'), os.path.join(SDK, 'pkp.rc')] + libs + [os.path.join(SDK, 'pkp_rt.lib'),
+               os.path.join(SDK, 'pkp_stub.cpp'), os.path.join(SDK, 'pkp.rc')] + libs + [os.path.join(SDK, runtime_lib()),
                '-o', tmp, '-Wl,--stack,134217728', '-Wl,--subsystem,windows'] + LINK_EXTRA
         rc, tail = runner.run(cmd, env=env, cwd=SDK)
         if rc != 0:
@@ -1320,7 +1328,7 @@ def link(runner, lib, out, env):
         written.append(rel)
     if (DARWIN or LINUX) and not TARGET:      # Android: the runtime and the assets are in the APK and the data folder
         # The exe loads the runtime from its own folder (-rpath @executable_path / $ORIGIN), as pkp.exe finds pkp_rt.dll beside it.
-        beside(os.path.join(SDK, RUNTIME_LIB), RUNTIME_LIB)
+        beside(os.path.join(SDK, runtime_lib()), runtime_lib())
         if DARWIN:
             # volk dlopen()s libvulkan.1.dylib from the same place: the package ships MoltenVK under that name. Linux uses the
             # system Vulkan loader and its ICDs, so there is nothing to copy.
@@ -1532,17 +1540,19 @@ def build(a, out, cancel_file, count=None, cache=True):
     mismatched = 0
     times = {}
     # The link needs the runtime library from the package's sdk folder. A payload staged without it fails at the link,
-    # after the lift and the compile: say so now instead.
-    runtime_lib = os.path.join(SDK, RUNTIME_LIB)
-    if not os.path.isfile(runtime_lib):
-        raise Fail('The package is missing %s, which the link needs: extract the release zip again, or copy the runtime '
-                   'library into %s.' % (RUNTIME_LIB, os.path.dirname(runtime_lib)))
+    # after the lift and the compile: say so now instead. Which one (3.0.0's or 2.0.1a's) is known once verify() has read the dump.
     if DARWIN:
         if subprocess.run(['xcrun', '--find', 'clang++'], capture_output=True).returncode != 0:
             raise Fail('Apple clang was not found: run "xcode-select --install" and press Set up again.')
     elif not os.path.isfile(COMPILER[0]):
         raise Fail('The bundled compiler is missing (%s). Extract the release zip again.' % COMPILER[0])
     want = verify(a.exefs)
+    rt_path = os.path.join(SDK, runtime_lib())
+    if not os.path.isfile(rt_path):
+        if RUNTIME_SUFFIX and TARGET:
+            raise Fail('This app supports the game\'s update 3.0.0 only: dump update 3.0.0 and choose it, then set up again.')
+        raise Fail('The package is missing %s, which the link needs: extract the release zip again, or copy the runtime '
+                   'library into %s.' % (runtime_lib(), os.path.dirname(rt_path)))
     tools = tool_stamp()
     plan = modplan.read_plan(os.path.join(out.game, MOD_PLAN))
     mod_hooks = plan.hash if plan else ''
