@@ -353,26 +353,33 @@ int on_native_break_part(::Ctx* c, uint64_t, void*) {
 }
 
 // Native cell writer (0x137e20): outside OwnerScope (e.g. Water Gun, Leafage, Rototiller, block place),
-// cut local cell/R write and forward exact cell + block id to server for authoritative validation & apply.
+// cut local cell/R write and forward exact cell + block id + upper state byte to server for authoritative apply.
 int on_native_cell_write(::Ctx* c, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
     const uint16_t block = static_cast<uint16_t>(c->x[4] & 0xffffu);
-    if (block != 0) {
+    const uint8_t upper = static_cast<uint8_t>(c->x[5] & 0xffu);
+    if (block != 0 || upper != 0) {
         proto::Intent in;
         in.type = proto::IntentType::Place;
         in.cell[0] = static_cast<int16_t>(c->x[1] & 0xffffu);
         in.cell[1] = static_cast<int16_t>(c->x[2] & 0xffu);
         in.cell[2] = static_cast<int16_t>(c->x[3] & 0xffffu);
         in.block = block;
+        in.regs[5] = upper;
         const uint64_t base = st().base;
         const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
         in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
         input::queue_intent(in);
+        static uint32_t cell_logs = 0;
+        if (++cell_logs <= 20 || cell_logs % 50 == 0)
+            NXLOG_I(kTag, "write-wall: intercepted native cell_write (%d,%d,%d) block=0x%x upper=0x%x slot=%u",
+                    in.cell[0], in.cell[1], in.cell[2], block, upper, in.item);
     }
     return 1;
 }
 
-// Native placed-part add (0x211de0): outside OwnerScope, cut local write and forward part record to server.
+// Native placed-part add (0x211de0): outside OwnerScope (item placement OR Leafage grass/flower growth),
+// cut local write and forward part record to server.
 int on_native_part_add(::Ctx* c, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
     const uint64_t rec = c->x[1];
@@ -391,6 +398,11 @@ int on_native_part_add(::Ctx* c, uint64_t, void*) {
         const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
         in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
         input::queue_intent(in);
+        uint16_t part_id = 0;
+        std::memcpy(&part_id, in.part_rec, sizeof part_id);
+        static uint32_t part_logs = 0;
+        if (++part_logs <= 20 || part_logs % 50 == 0)
+            NXLOG_I(kTag, "write-wall: intercepted native part_add part=%u slot=%u", part_id, in.item);
     }
     c->x[0] = 0;
     return 1;

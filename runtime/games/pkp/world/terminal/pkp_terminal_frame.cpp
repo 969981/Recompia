@@ -179,9 +179,29 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     }
     // 3. A2: Slot-0 movement components (0x69f160)
     call_f(c, L::kMovementMgr, guest::deref(guest::deref(g_base + L::kGotMovement)), dt);
-    // 3b. A2: Placed-object/gimmick manager (0x76ccc0), ability hitboxes/interact sensor (*(GM + 0xb0) -> 0x426420),
-    // and action-lock clearer (GM + 0xe0 -> 0x4305a0) so PC/Chest/Workbench/Door/Bed open on A,
-    // ability hitboxes resolve into intercepted world leaves, and casts never lock out.
+    // 3b. A2: Own-player action timeline & terrain-ability effect manager (*(GM + 0xa8) -> 0x584760 on own slot + 0x590320/0x5906a0),
+    // placed-object/gimmick manager (0x76ccc0), ability hitboxes/interact sensor (*(GM + 0xb0) -> 0x426420),
+    // and action-lock clearer (GM + 0xe0 -> 0x4305a0) so Water Gun/Leafage/Rock Smash/Cut execute and finish cleanly,
+    // PC/Chest/Workbench/Door/Bed open on A, and casts never lock out.
+    if (gm && guest::ok(gm + L::kGmActionTimelineOff, 8)) {
+        const uint64_t atm = guest::rd<uint64_t>(gm + L::kGmActionTimelineOff);
+        const uint64_t gate_obj = guest::deref(guest::deref(g_base + L::kGotPauseGate));
+        const bool paused = gate_obj && ((guest::call(c, g_base + L::kPauseGateQuery, gate_obj) & 1u) != 0);
+        if (atm && !paused) {
+            if (const uint64_t own = world::players::in_slot(g_base, 0)) {
+                for (uint32_t i = 0; i < L::kActionTimelineSlotCount; ++i) {
+                    const uint64_t slot = atm + L::kActionTimelineSlotBase + uint64_t{i} * L::kActionTimelineSlotStride;
+                    if (!guest::ok(slot + L::kActionTimelineActorOff + 8, 8)) break;
+                    if (guest::rd<uint64_t>(slot + L::kActionTimelineActorOff) == own) {
+                        call_f(c, L::kActionTimelineSlotTick, slot, dt);
+                        break;
+                    }
+                }
+            }
+            call_f(c, L::kActionEffectTickA, atm + 0x10, dt);
+            call_f(c, L::kActionEffectTickB, atm + 0x10, dt);
+        }
+    }
     // The client does not run kCharacterManagerFrame's comfort tally pass (the server owns it), so clear kComfortPassBusy
     // before ObjectMgrTick so PC open (0x7d41f4 -> 0xa88490) does not wait forever on it.
     if (const uint64_t cm = guest::deref(guest::deref(g_base + L::kCharaManagerRoot))) {
@@ -273,13 +293,30 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
                 if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
             }
         }
-        // Clear any stale local stage-entry event queued on slot 0 (events come from the server via Present;
-        // leaving a local event queued makes IsEventQueued 0x240fe0 return 1 forever and locks out all buttons).
-        if (const uint64_t evq = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr))) {
-            if (guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count) != 0) {
-                const uint32_t dropped = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
-                guest::wr<uint32_t>(evq + L::kEventQueueSlot0Count, 0);
-                NXLOG_I(kTag, "zero-up frame: cleared %u stale local event-queue entries on slot 0", dropped);
+        // Clear any stale local stage-entry event queued on slot 0 ONCE on frame 1 (stage entry);
+        // server-forwarded presentation moments (RecipeLearned, DexRegistered, HabitatFound) run via the slot-0 runner below.
+        if (n == 1) {
+            if (const uint64_t evq = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr))) {
+                if (guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count) != 0) {
+                    const uint32_t dropped = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
+                    guest::wr<uint32_t>(evq + L::kEventQueueSlot0Count, 0);
+                    NXLOG_I(kTag, "zero-up frame: cleared %u stale stage-entry event-queue entries on slot 0", dropped);
+                }
+            }
+        }
+    }
+    // 12. A1: Tick slot-0 event queue/runner ONLY when a server-forwarded moment (e.g. RecipeLearned, DexRegistered,
+    // HabitatFound) is pending or active on slot 0 so its native animation + UI popup plays and releases the player cleanly.
+    {
+        const uint64_t evq = guest::deref(g_base + L::kEventQueue);
+        const uint64_t r0 = guest::deref(g_base + L::kEventRunners);
+        if (evq && r0 && guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::ok(r0 + L::kRunnerNext, 4)) {
+            const uint32_t pending = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
+            const uint32_t rnow = guest::rd<uint32_t>(r0 + L::kRunnerNow);
+            const uint32_t rnext = guest::rd<uint32_t>(r0 + L::kRunnerNext);
+            if (pending != 0 || rnow < L::kRunnerIdleFrom || rnext < L::kRunnerIdleFrom) {
+                guest::call(c, g_base + L::kQueueDispatch, evq, 0);
+                guest::call(c, g_base + L::kRunnerTick, r0);
             }
         }
     }

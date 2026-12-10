@@ -273,36 +273,46 @@ void run(::Ctx* c, const Queued& q) {
     }
     if (in.type == proto::IntentType::Place) {
         if (in.item < proto::kBagSlots && place_block(c, slot, in.cell[0], in.cell[1], in.cell[2], static_cast<uint8_t>(in.item))) return;
-        // Terrain-transforming abilities (Water Gun, Leafage, Rototiller) write a non-empty block/state directly.
-        if (in.block != 0) {
+        // Terrain-transforming abilities (Water Gun, Leafage, Rototiller) write a block and/or upper state byte directly.
+        const uint8_t upper = static_cast<uint8_t>(in.regs[5] & 0xffu);
+        if (in.block != 0 || upper != 0) {
             uint16_t before = 0, after_cell = 0;
-            uint8_t b2 = 0;
-            if (cells::read(w, in.cell[0], in.cell[1], in.cell[2], &before, &b2)) {
+            uint8_t b2_before = 0, b2_after = 0;
+            if (cells::read(w, in.cell[0], in.cell[1], in.cell[2], &before, &b2_before)) {
                 acting::Scope s;
                 std::string why;
                 if (acting::enter(g_base, slot, *g_bags[slot], &s, &why)) {
-                    write_cell_plain(c, w, in.cell[0], in.cell[1], in.cell[2], in.block);
-                    cells::read(w, in.cell[0], in.cell[1], in.cell[2], &after_cell, &b2);
+                    const uint64_t sp = guest::scratch(c, 0x200), rec = sp + 0x40;
+                    std::memset(reinterpret_cast<void*>(rec), 0, L::kPlaceRecordBytes);
+                    guest::call_n<8>(c, g_base + L::kCellWriter,
+                                     {w, static_cast<uint64_t>(static_cast<uint16_t>(in.cell[0])),
+                                      static_cast<uint64_t>(static_cast<uint8_t>(in.cell[1])),
+                                      static_cast<uint64_t>(static_cast<uint16_t>(in.cell[2])),
+                                      in.block, upper, rec, 0}, sp);
+                    cells::read(w, in.cell[0], in.cell[1], in.cell[2], &after_cell, &b2_after);
                     bag::Contents after;
                     acting::leave(g_base, s, &after);
-                    NXLOG_I(kTag, "actions: %s ability cell_write (%d,%d,%d): 0x%04x -> 0x%04x",
-                            who(slot).c_str(), in.cell[0], in.cell[1], in.cell[2], before, after_cell);
+                    NXLOG_I(kTag, "actions: %s ability cell_write (%d,%d,%d): 0x%04x(b2=%u) -> 0x%04x(b2=%u)",
+                            who(slot).c_str(), in.cell[0], in.cell[1], in.cell[2], before, b2_before, after_cell, b2_after);
                 }
             }
         }
         return;
     }
     if (in.type == proto::IntentType::AddPart) {
-        if (in.item >= proto::kBagSlots) return refuse(slot, in, "no held item");
-        const proto::BagSlot held = g_bags[slot]->slots[in.item];
-        if (!held.item || !held.count) return refuse(slot, in, "empty slot");
-        const placing::ItemPlaces pl = placing::item_places(c, g_base, held.item);
         uint16_t part_id = 0;
         std::memcpy(&part_id, in.part_rec, sizeof part_id);
-        if (pl.kind != L::kItemKindPart || !part_id) return refuse(slot, in, "held item is not a placeable part");
-        const uint32_t expected_item = placing::part_item(c, g_base, part_id);
-        if (expected_item && expected_item != (held.item & items::kIdMask))
-            return refuse(slot, in, "part id does not match held item");
+        if (!part_id) return refuse(slot, in, "empty part id");
+        const bool from_bag = in.item < proto::kBagSlots;
+        if (from_bag) {
+            const proto::BagSlot held = g_bags[slot]->slots[in.item];
+            if (!held.item || !held.count) return refuse(slot, in, "empty slot");
+            const placing::ItemPlaces pl = placing::item_places(c, g_base, held.item);
+            if (pl.kind != L::kItemKindPart) return refuse(slot, in, "held item is not a placeable part");
+            const uint32_t expected_item = placing::part_item(c, g_base, part_id);
+            if (expected_item && expected_item != (held.item & items::kIdMask))
+                return refuse(slot, in, "part id does not match held item");
+        }
         acting::Scope s;
         std::string why;
         if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return refuse(slot, in, why);
@@ -318,12 +328,16 @@ void run(::Ctx* c, const Queued& q) {
         bag::Contents after;
         acting::leave(g_base, s, &after);
         if (placed) {
-            take_one(after, static_cast<int>(in.item));
-            g_bags[slot] = after;
-            emit_bag(slot, after, "place part");
-            NXLOG_I(kTag, "actions: %s place_part id=%u from slot %u: placed", who(slot).c_str(), part_id, in.item);
+            if (from_bag) {
+                take_one(after, static_cast<int>(in.item));
+                g_bags[slot] = after;
+                emit_bag(slot, after, "place part");
+            }
+            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): placed", who(slot).c_str(),
+                    from_bag ? "place_part" : "ability_part", part_id, in.item);
         } else {
-            NXLOG_I(kTag, "actions: %s place_part id=%u from slot %u: refused by game", who(slot).c_str(), part_id, in.item);
+            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): refused by game", who(slot).c_str(),
+                    from_bag ? "place_part" : "ability_part", part_id, in.item);
         }
         return;
     }
