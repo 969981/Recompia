@@ -75,7 +75,7 @@ constexpr uint64_t kAsk = M(0x1277be0);             // (mode, char* buf, size, o
 constexpr uint64_t kAlloc = M(0x1267d68);           // (allocator, 3, size, align, tag*)
 constexpr uint64_t kAllocator = M(0x35fa780);
 using layout::kOnline;
-constexpr uint64_t kRecipeTable = 0x330;
+constexpr uint64_t kRecipeTable = V300(0x398ull, 0x330ull);
 constexpr uint64_t kChildren = 0x48, kState = 0xa8;
 constexpr uint32_t kGridElem = 0x1fd, kDetailElem = 0x1ff;
 constexpr uint16_t kGridClass = 0xe4, kDetailClass = 0xe5;

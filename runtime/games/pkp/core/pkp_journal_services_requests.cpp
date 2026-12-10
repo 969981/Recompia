@@ -18,7 +18,7 @@ namespace nxrt::games::pkp::journal::services {
 
 namespace {
 
-constexpr uint64_t kEntryStage = 0xc81488, kEntryMirror = 0x16f2af8, kEntryOwn = 0x22fef0;   // save root +: the general entries' copies
+constexpr uint64_t kEntryStage = V300(0xca03f8ull, 0xc81488ull), kEntryMirror = V300(0x16c2dc8ull, 0x16f2af8ull), kEntryOwn = 0x22fef0;   // save root +: the general entries' copies
 constexpr uint64_t kEntrySize = 0x30;
 constexpr uint32_t kEntryCharaMax = 0x41a;
 constexpr uint64_t kManager = M(0x36e8060);       // *(main+...): MU

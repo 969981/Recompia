@@ -24,7 +24,7 @@ namespace {
 using proto::kTag;
 namespace L = layout;
 
-constexpr uint64_t kPlayerNameOffset = 0x13d3a68;   // R9-SLOTS.md 3.2: m_PlayerName (SYDAT, up to 0x21 bytes)
+constexpr uint64_t kPlayerNameOffset = V300(0x1400f38ull, 0x13d3a68ull);  // R9-SLOTS.md 3.2: m_PlayerName (SYDAT, up to 0x21 bytes)
 constexpr size_t kPlayerNameMax = 32;
 constexpr uint64_t kFriendParentOffset = 0x08;      // R9-SLOTS.md 5.3: live friend record parent UUID (16 bytes)
 

@@ -18,7 +18,7 @@ constexpr WatchSite kSites[] = {
     {{M(0x22d700), V300(0xd001a5a8u, 0x90019a68u), true}, &on_record_send, "talk-end-send 0x22d700"},      // adrp x8, 0x3561000 (co-op's site too)
     {{M(0x2315e0), kPacibsp, true}, &on_host_apply, "talk-end-apply 0x2315e0"},
     // creature work
-    {{M(0x4d3280), kPacibsp, true}, &on_talk_end, "talk-end 0x4d3280"},
+    {{M(0x4d3280), V300(0xf0018928u, kPacibsp), true}, &on_talk_end, "talk-end 0x4d3280"},   // adrp x8, 0x35fa000 (3.0.0 tests its global before the prologue)
     {{M(0x4e52ac), 0x79400008u, true}, &on_service_offer, "service-offer 0x4e52ac"},    // ldrh w8, [x0]
     {{M(0x4edc40), 0x79400008u, true}, &on_service_start, "service-start 0x4edc40"},    // ldrh w8, [x0]
     {{M(0x381b24), kPacibsp, true}, &on_job_start, "job-start 0x381b24"},

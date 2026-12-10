@@ -46,7 +46,7 @@ constexpr uint64_t kAirAdd = M(0x790364);           // controller virtual +0x40 
 using layout::kPlayerManager;
 using layout::kManagerPlayer;
 using layout::kController;
-constexpr uint64_t kBody = 0x18a8, kBodyFlags = 0xb8;
+constexpr uint64_t kBody = V300(0x19c8ull, 0x18a8ull), kBodyFlags = 0xb8;
 constexpr uint64_t kAirborne = 0x8;              // body flags: set from the take-off frame to the landing
 constexpr int kHistory = 8;                      // ground frames averaged for the take-off speed
 constexpr float kMaxScale = 2.0f;

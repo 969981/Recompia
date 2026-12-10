@@ -23,7 +23,7 @@ namespace nxrt::games::pkp::sprites {
 constexpr uint64_t kSheet = M(0x9d4efc);             // (u16* sheet id) -> the sprite sheet
 constexpr uint64_t kSheetSprite = M(0x2632440);      // (sheet, sprite id) -> the 88-byte sprite record, 0 if the sheet has none
 constexpr uint64_t kSetIcon = M(0xb5efdc);           // (pane holder, slot, icon id, 0, 0): a picture pane shows that icon
-constexpr uint64_t kIconTable = 0x10b0;           // data table: icon id -> row, [row + 8] = {u32 sprite id, u16 sheet id}
+constexpr uint64_t kIconTable = V300(0x1280ull, 0x10b0ull);          // data table: icon id -> row, [row + 8] = {u32 sprite id, u16 sheet id}
 constexpr uint32_t kIconMax = 500;
 constexpr uint64_t kSpriteQuad = 80, kQuadUv = 24;
 constexpr uint32_t kGuestMagic = 0x4e585433;      // "NXT3": the runtime's header in the game's NVN objects (+8)

@@ -42,7 +42,8 @@ namespace {
 constexpr const char* kTag = "wsmove";
 constexpr uint64_t kSetPos = M(0x29cee4), kWarp = M(0x29bf80);
 constexpr uint64_t kVtStartAction = 0x338;
-constexpr uint64_t kBody = 0x18a8, kActionComp = 0x18b8, kActionId = 0x984, kModeCur = 0x1ec1;
+constexpr uint64_t kBody = V300(0x19c8ull, 0x18a8ull), kActionComp = V300(0x19d8ull, 0x18b8ull), kActionId = 0x984,
+                   kModeCur = V300(0x1ff1ull, 0x1ec1ull);
 constexpr uint64_t kBodyStep = 0x30, kBodyVel = 0x40, kBodyFlags = 0xb8;
 
 uint64_t g_base = 0;
@@ -69,7 +70,7 @@ uint64_t me() {
     const uint64_t m = guest::deref(g_base + layout::kPlayerManager);
     if (!guest::ok(m, 0x300)) return 0;
     const uint64_t ch = guest::deref(m + layout::kManagerPlayer);
-    return guest::ok(ch, 0xab10) && guest::ok(guest::rd<uint64_t>(ch), 0x500) ? ch : 0;
+    return guest::ok(ch, V300(0xb9a0ull, 0xab10ull)) && guest::ok(guest::rd<uint64_t>(ch), 0x500) ? ch : 0;
 }
 void read_pos(uint64_t ch, float* out) { std::memcpy(out, reinterpret_cast<const void*>(ch + layout::kPosition), 16); }
 

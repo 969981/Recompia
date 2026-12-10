@@ -54,10 +54,11 @@ namespace {
 constexpr const char* kTag = "wstalk";
 constexpr uint64_t kER = M(0x36e7ff8), kQ = M(0x36e8000), kD = M(0x36e7ff0), kT = M(0x3672080), kTalkObj = M(0x35fb140), kModeWords = M(0x36e7fe8);
 constexpr uint64_t kTalk = M(0x348880), kDispatch = M(0x4cb5c0), kRunner = M(0x4c8058), kLaneCount = M(0x89350);
-constexpr uint64_t kRunnerSize = 0x2010, kQLaneSize = 0x20fa0, kQPending = 0x20e08, kQLocks = 0x41f40;
+constexpr uint64_t kRunnerSize = V300(0x2030ull, 0x2010ull), kQLaneSize = 0x20fa0, kQPending = 0x20e08, kQLocks = 0x41f40;
 constexpr uint64_t kSpawn = M(0x2b1460), kWarp = M(0x29bf80), kLookLoad = M(0x304c6c), kLookApply = M(0x304fa0);
-constexpr uint64_t kLook = 0x37a8, kInitMode = 0x2474, kId = 0x27fe, kVfLocal = 0x200;
-constexpr uint64_t kResidentVt = M(0x3399840), kActorChara = 0x382c, kCharStatus = 0x835af0;
+constexpr uint64_t kLook = V300(0x39c8ull, 0x37a8ull), kInitMode = V300(0x2624ull, 0x2474ull), kId = V300(0x2a10ull, 0x27feull),
+                   kVfLocal = V300(0x208ull, 0x200ull);
+constexpr uint64_t kResidentVt = M(0x3399840), kActorChara = V300(0x3a9cull, 0x382cull), kCharStatus = V300(0x855ce0ull, 0x835af0ull);
 constexpr uint64_t kTBytes = 0x40;
 
 enum class Mode { Off, Two, Swap };
@@ -101,7 +102,7 @@ double now() { return static_cast<double>(qpc::ticks()) / static_cast<double>(qp
 uint64_t gd(uint64_t off) { return guest::deref(g_base + off); }
 uint64_t pm() { const uint64_t p = gd(layout::kPlayerManager); return guest::ok(p, 0x6000) ? p : 0; }
 uint64_t slot(uint64_t m, unsigned s) { return guest::deref(m + layout::kManagerPlayer + 8 * s); }
-bool live(uint64_t ch) { return guest::ok(ch, 0xab10) && guest::ok(guest::rd<uint64_t>(ch), 0x500); }
+bool live(uint64_t ch) { return guest::ok(ch, V300(0xb9a0ull, 0xab10ull)) && guest::ok(guest::rd<uint64_t>(ch), 0x500); }
 uint64_t er() { const uint64_t p = gd(kER); return guest::ok(p, 0x4040) ? p : 0; }
 uint64_t q() { const uint64_t p = gd(kQ); return guest::ok(p, kQLocks + 8) ? p : 0; }
 uint64_t tobj() { const uint64_t p = gd(kT); return guest::ok(p, kTBytes) ? p : 0; }
@@ -250,7 +251,7 @@ void spawn_all(::Ctx* c, uint64_t m) {
         float p[4] = {p0[0] + dx[s], p0[1], p0[2], p0[3]};
         warp(c, r, p);
         NXLOG_I(kTag, "spawn: slot %u = 0x%llx id 0x%x local %u at %.1f %.1f %.1f", s, static_cast<unsigned long long>(r), guest::rd<uint16_t>(r + kId),
-                guest::rd<uint8_t>(r + 0x5a39), p[0], p[1], p[2]);
+                guest::rd<uint8_t>(r + V300(0x6869ull, 0x5a39ull)), p[0], p[1], p[2]);
     }
 }
 
@@ -319,7 +320,7 @@ std::string lane_sig(uint64_t e, uint64_t ql) {
     char b[768];
     int n = std::snprintf(b, sizeof b, "st %u/%u ev 0x%x slot %u subj 0x%x fl 0x%x act 0x%x qpend %u +1f48 0x%x ch %u tr %u", guest::rd<uint32_t>(e + 8),
                           guest::rd<uint32_t>(e + 0xc), guest::rd<uint32_t>(e + 0x10), guest::rd<uint8_t>(e + 0x2000), guest::rd<uint16_t>(e + 0x1a86),
-                          guest::rd<uint16_t>(e + 0x2002), guest::rd<uint16_t>(e + 0x1514), guest::rd<uint32_t>(ql + kQPending), guest::rd<uint32_t>(e + 0x1f48),
+                          guest::rd<uint16_t>(e + V300(0x2018ull, 0x2002ull)), guest::rd<uint16_t>(e + 0x1514), guest::rd<uint32_t>(ql + kQPending), guest::rd<uint32_t>(e + 0x1f48),
                           guest::rd<uint32_t>(e + 0x1c60), guest::rd<uint32_t>(e + 0x30));
     for (uint32_t i = 0; i < guest::rd<uint32_t>(e + 0x1c60) && i < 8 && n < 600; ++i)
         n += std::snprintf(b + n, sizeof b - n, " [ch%u id 0x%x v %u]", i, guest::rd<uint16_t>(e + 0x1c64 + i * 8), guest::rd<uint32_t>(e + 0x1c68 + i * 8));
@@ -407,7 +408,7 @@ void save_image(Image& im, const char* name) {
     im.queue.resize(kQLaneSize);
     std::memcpy(im.runner.data(), reinterpret_cast<const void*>(e + kRunnerSize), kRunnerSize);
     std::memcpy(im.queue.data(), reinterpret_cast<const void*>(qq + kQLaneSize), kQLaneSize);
-    im.tail = guest::rd<uint8_t>(e + 0x4021);
+    im.tail = guest::rd<uint8_t>(e + V300(0x4061ull, 0x4021ull));
     im.mode_word = mw ? guest::rd<uint32_t>(mw) : 0;
     if (t) std::memcpy(im.t, reinterpret_cast<const void*>(t), kTBytes);
     im.player = m ? slot(m, 1) : 0;
@@ -420,7 +421,7 @@ void load_image(const Image& im) {
     if (!e || !qq || !im.valid) return;
     std::memcpy(reinterpret_cast<void*>(e + kRunnerSize), im.runner.data(), kRunnerSize);
     std::memcpy(reinterpret_cast<void*>(qq + kQLaneSize), im.queue.data(), kQLaneSize);
-    guest::wr<uint8_t>(e + 0x4021, im.tail);
+    guest::wr<uint8_t>(e + V300(0x4061ull, 0x4021ull), im.tail);
     if (mw) guest::wr<uint32_t>(mw, im.mode_word);
     if (t) {   // T's vtable word stays; only the data words after it
         std::memcpy(reinterpret_cast<void*>(t + 8), im.t + 8, kTBytes - 8);

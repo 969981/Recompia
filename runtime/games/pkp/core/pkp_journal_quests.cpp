@@ -54,18 +54,18 @@ namespace {
 constexpr Area kQ = Area::Quest;
 
 constexpr uint32_t kQuestMax = layout::kQuestWordCount, kBaseCount = layout::kQuestBaseCount;
-constexpr uint64_t kStoryBaseRun = 0x1060, kStoryDlcRun = 0x1860;   // m_story + : 0x5d865c's two runs (id * 2, (id - 800) * 2)
+constexpr uint64_t kStoryBaseRun = V300(0x1064ull, 0x1060ull), kStoryDlcRun = V300(0x1864ull, 0x1860ull);  // m_story + : 0x5d865c's two runs (id * 2, (id - 800) * 2)
 constexpr uint16_t kFlagBit = 0x100;                                  // the word's flag (byte +1 bit 0, 0x5d8774)
 constexpr uint8_t kStateMax = 4;                                      // the setter writes states 1..4 only (0x5d8680..0x5d8688)
 
 // Quest lists QL = GM + 0x3b9328 (copied from pkp_coop_story.cpp's anonymous namespace: kGmQuestLists, kList*, kListAEntry).
-constexpr uint64_t kGmQuestLists = 0x3b9328;
+constexpr uint64_t kGmQuestLists = V300(0x43a108ull, 0x3b9328ull);
 constexpr uint64_t kListC = 0x0, kListCIds = 0x4, kListA = 0x60, kListAEntries = 0x64, kListAEntry = 8, kListB = 0x1b8, kListBIds = 0x1bc;
 constexpr uint64_t kListsEnd = 0x258;
 constexpr uint32_t kListCap = 0x28;
 
 // Story lines (EVENT-END-RE.md "The story lines"): records b = 1..0xfe of 0x10 bytes at R + 0x4a4410 + b * 0x10.
-constexpr uint64_t kLines = 0x4a4410, kLineSize = 0x10, kLineId = 8, kLineStep = 0xa, kLineBits = 0xc;
+constexpr uint64_t kLines = V300(0x4b0d30ull, 0x4a4410ull), kLineSize = 0x10, kLineId = 8, kLineStep = 0xa, kLineBits = 0xc;
 constexpr uint32_t kLineCount = 0xff;   // index 0 unused
 // The story bus (GM + 0xd0, 0x10d260's x0): 3-byte entries at +1 + k * 3 up to +0x2fe, +0 the line, +2 busy.
 constexpr uint64_t kBusFirst = 1, kBusEnd = 0x2fe, kBusEntry = 3;

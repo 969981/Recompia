@@ -118,11 +118,10 @@ midhook 0x710075c4b0
 midhook 0x710077ab38
 #   StartAction 0x710027da60 right before it records the started action (w28 = action id, x19 = action component): the character turns to the aim
 midhook 0x71002a54f8
-#   reach ([pkp] camera_aim_reach): the target query once its start cell is final (x28 = character, cell x29 - 0xb8 / - 0xb4), the swing
+#   reach ([pkp] camera_aim_reach): the target query once its start cell is final (x26 = character, cell x29 - 0xb8 / - 0xb4), the swing
 #   preview right before its shape constructor call (x22 = character, position x29 - 0x60) and the live hit once its position is chosen
 #   (w22 = tool path, x27 = character, position x29 - 0x80): moved to the column of a farther camera ray hit
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x71002e1de8
+midhook 0x71003105f4
 midhook 0x71007a729c
 midhook 0x710075cd50
 # over-the-shoulder camera (runtime games/pkp/render/pkp_shoulder_camera.cpp, [pkp] camera_shoulder_side / camera_shoulder_height): the
@@ -227,12 +226,10 @@ midhook 0x71024fdde8
 midhook 0x71024fe224
 entryhook 0x710250478c
 entryhook 0x71009a98a0
-#   quality: placed-object LOD switch in 0x71008f3660 ([pkp] lod_distance): s11 = squared switch distance x FOV factor before the
-#   compare with s8 (x22 = the object), and s0 = the squared switch distance handed to the batch update 0x71008f4c20
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x71008f3a20
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x71008f3fa0
+#   quality: placed-object LOD switch in 0x71009b2140 ([pkp] lod_distance): s10 = squared switch distance x FOV factor before the
+#   compare with s8, and s0 = the squared switch distance handed to the batch update 0x71009b39c0
+midhook 0x71009b25c0
+midhook 0x71009b2428
 #   job workers' idle spin governor (core/pkp_job_spin.cpp, phones): the head of a worker's scan, x25 = the job system
 midhook 0x7102135bb4
 #   the same governor: a class's re-check after its queue was found empty (the scan's inner loop)
@@ -259,14 +256,13 @@ midhook 0x71020dee38
 #   online block at `movk x13, #1, lsl #32` (x13 = the pattern's bits 0-31, x22 = the session's Spectator flag)
 midhook 0x71000ba810
 #   Seamless co-op (pkp_coop.cpp, [pkp] coop; hooked only in a co-op launch). The shared story: the mask builder's `mov x19, x0` (it
-#   starts) and its online pattern (above, shared with Interact everywhere); the talk start 0x71003180e0, the `mov w0, wzr` right after
-#   its talk event call returns (w22 bit 0 clear next: "no talk after all") and the end of a talk's event chain 0x710047bd00; the setters of a story quest's state (m_story,
+#   starts) and its online pattern (above, shared with Interact everywhere); the talk start 0x7100348880, the instruction right after
+#   its talk event call returns in its helper 0x710051d054 (w19 bit 0 clear: "no talk after all") and the end of a talk's event chain 0x710047bd00; the setters of a story quest's state (m_story,
 #   id, state) and flag (m_story, id, bool); one effect command of a completed quest; event-script commands 0x44
 #   (the name entry) and 0xbea (items); the wild-creature appearance 0x71001240dc (script command 0xc1e, quest effect 0x33)
 midhook 0x71000ba754
 entryhook 0x7100348880
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x71003181cc
+midhook 0x710051d0e0
 entryhook 0x71004cdee0
 #   the talk handler 0x71004c024c at `orr w8, w25, w0` (w0 = IsHost's answer): a member takes the host's path, not the visitor's stub
 #   (pkp_coop_talk.cpp; lifted since the retired Story co-op, so no new lift)
@@ -369,10 +365,6 @@ entryhook 0x7100618420
 midhook 0x7100242900
 midhook 0x7100242f58
 midhook 0x71002442f8
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x71002267fc
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x7100226868
 #   and the sixth of the family, kind 0x19 (the container close's release): the `cbz x0` after the bag selector in 0x710022a0e0's
 #   refusal path (RE-Q14-Q16-Q23.md Q16: the bag selector's seven callers in the reply are kinds 0xb, 0xf, 0x19, 0x1a, 0x1d, 0x1e, 0x1f)
 midhook 0x7100244178
@@ -488,19 +480,7 @@ midhook 0x7100890bf8
 midhook 0x7100891558
 midhook 0x710089197c
 midhook 0x71008919a0
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x710081ce3c
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): order+inserted-code
-# midhook 0x710081d584
 midhook 0x71008b56a8
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): unmatched-function
-# midhook 0x710081d728
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x710081d874
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): unmatched-function
-# midhook 0x710081dce8
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): unmatched-function
-# midhook 0x710081de30
 midhook 0x71008b76b0
 midhook 0x71008b76d0
 midhook 0x7100a1b6b0
@@ -511,19 +491,9 @@ midhook 0x7100a257e4
 midhook 0x7100a53aac
 midhook 0x7100b9b358
 midhook 0x7100b9ebbc
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x7100ab959c
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x7100ab98a8
 midhook 0x7100f7b68c
 midhook 0x7100f7bda0
 midhook 0x71010c1c80
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x7100faa3d0
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x7100faa3e4
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls+inserted-code
-# midhook 0x7100faa3f8
 midhook 0x71010c38e0
 midhook 0x71010d4034
 midhook 0x71010df168
@@ -863,8 +833,7 @@ entryhook 0x710022c5e4
 entryhook 0x710022c6b8
 entryhook 0x71002315e0
 # creature work: the talk-end walk (runner), service script callbacks 25 (offer) and 76 (start), the job start (comp, count, item, &user, flag)
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls (instruction differs: d503237f vs f0018928)
-# entryhook 0x7100480b60
+entryhook 0x71004d3280
 entryhook 0x71004e52ac
 entryhook 0x71004edc40
 entryhook 0x7100381b24
@@ -960,8 +929,6 @@ entryhook 0x71002cb164
 #   own claims is made on the authority instead
 entryhook 0x710013d55c
 entryhook 0x710013ec6c
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls (instruction differs: b9400408 vs aa0003e8)
-# entryhook 0x710012caf4
 entryhook 0x710013eec0
 entryhook 0x710013eef0
 entryhook 0x710013ef74
@@ -969,11 +936,7 @@ entryhook 0x710013f4dc
 entryhook 0x710013f510
 entryhook 0x710013f54c
 entryhook 0x710013f630
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): unmatched-function
-# entryhook 0x710012cfb0
 entryhook 0x710013f7a0
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): calls (instruction differs: aa0003e8 vs d503237f)
-# entryhook 0x710012d558
 entryhook 0x710013fcec
 #   Seamless co-op, a creature's talk record flag a member's talk arms (pkp_coop_talkrec.cpp): in script callback slot 195
 #   0x71004ae68c, the `bl 0x77ecb0` after its store of the talk record's +0x10 outside Cloud Island (w23 = the chara)
@@ -1131,8 +1094,7 @@ entryhook 0x71007d7440
 #   frame 0x71002ca740 (comfort tally, Environment Level) and the three unnamed environment sub-ticks after the clock in the stage
 #   frame 0x71000b8400: 0x71001e5c48 (Env+0x110), 0x71001ef1c0 (Env+0x11058), 0x71001f7ce0 (Env+0x14f98)
 entryhook 0x7100291898
-# VMAP-UNRESOLVED (old build address, not lifted until a person places it): unmatched-function
-# entryhook 0x7100298b20
+entryhook 0x71002bdc38
 entryhook 0x710040fbf0
 entryhook 0x71000c4940
 entryhook 0x71002f5660

@@ -31,7 +31,7 @@ using proto::kTag;
 
 constexpr uint64_t kPage = 0x1000;
 constexpr uint64_t kAllocGran = 0x10000;
-constexpr uint64_t kSaveRootSize = 0x171b4e0;   // single contiguous allocation in 0x22f520
+constexpr uint64_t kSaveRootSize = V300(0x170a3c0ull, 0x171b4e0ull);  // single contiguous allocation in 0x22f520
 
 constexpr uint64_t kDigSpotReward = M(0xa4af20);   // non-A1 side effect inside SetBlock (0x137e20)
 // F3 Census remaining R writers (all eliminated cleanly -> zero hot-page exclusions!):
@@ -94,7 +94,7 @@ const char* mode_name(Mode m) {
 const char* domain_of(uint32_t off) {
     for (const L::WorldDomain& d : L::kWorldDomains)
         if (off >= d.from && off < d.to) return d.name;
-    if (off >= 0x13d3a60 && off < 0x13d4920) return "m_systemSave";
+    if (off >= V300(0x1400f30u, 0x13d3a60u) && off < V300(0x1401df0u, 0x13d4920u)) return "m_systemSave";
     return "unmapped";
 }
 
@@ -216,12 +216,12 @@ int on_get_heading(::Ctx* c, uint64_t, void*) {
 int on_cam_post_update(::Ctx* c, uint64_t, void*) {
     const uint64_t base = st().base;
     const uint64_t cm = c->x[0];
-    if (!base || !cm || !guest::ok(cm + 0xd0c, 4)) return 0;
-    if (guest::rd<uint8_t>(cm + 0xcca) == 0) return 1;
+    if (!base || !cm || !guest::ok(cm + V300(0xd4cull, 0xd0cull), 4)) return 0;
+    if (guest::rd<uint8_t>(cm + V300(0xd0aull, 0xccaull)) == 0) return 1;
     const float dt = c->v[0].f[0];
-    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + 0xcc8));
+    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08ull, 0xcc8ull)));
     if (idx >= 0 && idx < 16) {
-        const uint64_t cam = guest::rd<uint64_t>(cm + 0xc58 + static_cast<uint64_t>(idx) * 8);
+        const uint64_t cam = guest::rd<uint64_t>(cm + V300(0xc98ull, 0xc58ull) + static_cast<uint64_t>(idx) * 8);
         if (cam && guest::ok(cam, 8)) {
             const uint64_t vt = guest::rd<uint64_t>(cam);
             if (vt && guest::ok(vt + 0x38, 8)) {
@@ -234,11 +234,11 @@ int on_cam_post_update(::Ctx* c, uint64_t, void*) {
     c->v[0].d[1] = 0;
     c->v[0].f[0] = dt;
     guest::call(c, base + kCamPostCore, cm);
-    guest::wr<uint8_t>(cm + 0xccb, 1);
-    const float t0 = guest::rd<float>(cm + 0xd04);
-    if (t0 > 0.0f) guest::wr<float>(cm + 0xd04, t0 - dt);
-    const float t1 = guest::rd<float>(cm + 0xd08);
-    if (t1 > 0.0f) guest::wr<float>(cm + 0xd08, t1 - dt);
+    guest::wr<uint8_t>(cm + V300(0xd0bull, 0xccbull), 1);
+    const float t0 = guest::rd<float>(cm + V300(0xd44ull, 0xd04ull));
+    if (t0 > 0.0f) guest::wr<float>(cm + V300(0xd44ull, 0xd04ull), t0 - dt);
+    const float t1 = guest::rd<float>(cm + V300(0xd48ull, 0xd08ull));
+    if (t1 > 0.0f) guest::wr<float>(cm + V300(0xd48ull, 0xd08ull), t1 - dt);
     return 1;
 }
 

@@ -27,7 +27,7 @@ constexpr uint64_t kPlayerHelper = 0x30, kType = 0x148, kId = 0x154, kState = 0x
 constexpr uint32_t kOwnsCopies = 1u << 5;    // +0x1a0: the screen took the temp copies
 constexpr uint8_t kHolding = 3, kHoldingPart = 4;
 constexpr uint8_t kBagKind = 0;
-constexpr uint32_t kMaxItemId = 0x11f7;
+constexpr uint32_t kMaxItemId = V300(0x176fu, 0x11f7u);
 
 using guest::call;
 using guest::call_n;

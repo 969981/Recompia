@@ -64,9 +64,9 @@ constexpr uint64_t kBarTitle = M(0xfa9780);      // (bar, title byte): the title
 constexpr uint64_t kBarTitleBuild = M(0x112cfc8), kBarTitleChange = M(0x112da34), kBarTitleChangeAlt = M(0x112dae4);   // its return addresses in the Options bar (x19 = the bar's holder)
 using layout::kChildOf;
 using layout::kTables;
-constexpr uint64_t kOptionTable = 0x10 + 0x828, kRowId = 0x420, kItemValue = 0x358;
+constexpr uint64_t kOptionTable = 0x10 + V300(0x910ull, 0x828ull), kRowId = 0x420, kItemValue = 0x358;
 constexpr uint64_t kScreenState = 0x90;
-constexpr uint64_t kVecPtr = 0xa8, kVecCount = 0xb0, kMode = 0x358, kCategory = 0x360, kGroup = 0x361, kTabIndex = 0x364, kDirty = 0x383;
+constexpr uint64_t kVecPtr = 0xa8, kVecCount = 0xb0, kMode = 0x358, kCategory = 0x360, kGroup = 0x361, kTabIndex = 0x364, kDirty = V300(0x385ull, 0x383ull);
 constexpr uint32_t kCustomText = 801;         // past the game's guards (1..800): text id 801 + slot is that slot's description
 constexpr uint32_t kFirstValueSlot = 7;       // text slots of the value names
 constexpr uint32_t kSliderSlot = 0x14, kLabelSlot = 4, kTitleSlot = 0x19;
@@ -316,7 +316,7 @@ int hook_store(::Ctx* c, uint64_t, void*) {
 int change_tab(::Ctx* c, int dir) {
     const uint64_t child = c->x[0];
     if (!g.active || child != g.child) return 0;
-    if (rd<uint32_t>(child + kScreenState) - 1u > 1 || rd<int>(child + 0x350) != 0 || rd<uint8_t>(child + 0x385) != 0) {
+    if (rd<uint32_t>(child + kScreenState) - 1u > 1 || rd<int>(child + 0x350) != 0 || rd<uint8_t>(child + V300(0x387ull, 0x385ull)) != 0) {
         c->x[0] = 0;
         return 1;
     }

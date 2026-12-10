@@ -88,7 +88,8 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kHeadingRead = M(0x3101d4);      // mid: in the target query after the heading call (s0 = heading, x28 = character)
+constexpr uint64_t kHeadingRead = M(0x3101d4);      // mid: in the target query after the heading call (s0 = heading, kHeadingChar = character)
+constexpr int kHeadingChar = V300(22, 28);          // the target query's character register at kHeadingRead (x22 on 3.0.0, x28 on 2.0.1a)
 constexpr uint64_t kSwingPreview = M(0x7a6cbc);     // mid: in the swing preview shape after the heading load (s9 = heading, x22 = character)
 constexpr uint64_t kSwingLive = M(0x75c4b0);        // mid: in the live hit shape after the heading load (s8 = heading, x19 = character)
 constexpr uint64_t kPitchRead = M(0x77ab38);        // mid: in the row helper after the pitch wrap (s5 = pitch, x22 = character, w21 = extremes allowed)
@@ -114,13 +115,14 @@ constexpr uint64_t kCameraManager = M(0x36e3e90);   // qword: the camera manager
 using layout::kManagerPlayer;
 using layout::kMouseModeOn;
 constexpr uint64_t kFollow = 0x10;               // camera manager + 0x10: the embedded follow camera of slot 0
-constexpr uint64_t kActiveTable = 0xc58;         // + signed byte(manager + 0xcc8) * 8: the active camera pointer of slot 0
-constexpr uint64_t kActiveIndex = 0xcc8;
+constexpr uint64_t kActiveTable = V300(0xc98ull, 0xc58ull);        // + signed byte(manager + 0xcc8) * 8: the active camera pointer of slot 0
+constexpr uint64_t kActiveIndex = V300(0xd08ull, 0xcc8ull);
 constexpr uint64_t kLook = 0x50, kEye = 0x60;    // follow camera: look-at and eye (vec4)
 constexpr uint64_t kSwingPreviewReturn = M(0x7a6fac), kSwingLiveReturn = M(0x75cb98);  // the row helper's return into the swing shapes
-constexpr uint64_t kStepRows = 0x5a84, kStepFlag = 0x5a8c;  // character: step count ahead (int) and its flag; the swing shapes raise by it
+constexpr uint64_t kStepRows = V300(0x68b4ull, 0x5a84ull), kStepFlag = V300(0x68bcull, 0x5a8cull); // character: step count ahead (int) and its flag; the swing shapes raise by it
 constexpr int kReach = 2;                          // cells from the character's column within which a hit is accepted without extra reach
-constexpr uint64_t kQueryBase = M(0x2e1de8);        // mid: in the target query after the start cell is final (x28 = character, cell at x29 - 0xb8 / - 0xb4)
+constexpr uint64_t kQueryBase = M(0x3105f4);        // mid: in the target query after the start cell is final (kQueryChar = character, cell at x29 - 0xb8 / - 0xb4)
+constexpr int kQueryChar = V300(26, 28);            // the target query's character register at kQueryBase (x26 on 3.0.0, x28 on 2.0.1a)
 constexpr uint64_t kSwingPreviewPos = M(0x7a729c);  // mid: in the swing preview right before the shape constructor (x22 = character, position at x29 - 0x60)
 constexpr uint64_t kSwingLivePos = M(0x75cd50);     // mid: in the live hit after the position is chosen (w22 = tool path, x27 = character, position at x29 - 0x80)
 constexpr uint64_t kQueryRowReturn = M(0x310588);   // the row helper's return into the target query
@@ -128,7 +130,7 @@ constexpr uint64_t kInteractReturn = M(0x326588);   // the target query's return
 // The target query's returns into the callers that place: the placement collector 0x58aac0 (three calls), its validator 0x58b100 and
 // the held item's target 0x40b9a0 (the preview cell; all three ask while a block is held), and the callers whose screen-ray branch
 // takes the cell beside the hit (+0x5a26): 0x3e5c44, 0x598b14, 0x59bd4c, 0x5a0658.
-constexpr uint64_t kPlacingReturns[] = {M(0x5f1f6c), M(0x5f1fc0), M(0x5f1ff4), M(0x58c170), M(0x4538fc), M(0x429c94), M(0x600260), M(0x6033e0), M(0x607cf8)};
+constexpr uint64_t kPlacingReturns[] = {M(0x5f1f6c), M(0x5f1fc0), M(0x5f1ff4), M(0x5f3134), M(0x4538fc), M(0x429c94), M(0x600260), M(0x6033e0), M(0x607cf8)};
 constexpr uint64_t kReachLogs = 8;               // reach column moves logged (on change)
 
 using guest::rd;
@@ -356,7 +358,7 @@ bool placing_query(uint64_t fp) {
 
 int hook_heading(::Ctx* c, uint64_t, void*) {
     const bool ia = interaction(c->x[29]);
-    replace(c, 0, c->x[28], "query", ia ? kReach : g.reach, !ia);
+    replace(c, 0, c->x[kHeadingChar], "query", ia ? kReach : g.reach, !ia);
     return 0;
 }
 int hook_swing_preview(::Ctx* c, uint64_t, void*) { replace(c, 9, c->x[22], "swing preview", g.reach); return 0; }
@@ -412,7 +414,7 @@ void log_reach(const char* what, int ox, int oz, const RayHit& r) {
 // front of it; the row is still chosen after this (a hit past the bands: band 0 and the start row is the hit's). The nearby-object
 // interaction keeps the game's forward cell.
 int hook_query_base(::Ctx* c, uint64_t, void*) {
-    const uint64_t ch = c->x[28], fp = c->x[29];
+    const uint64_t ch = c->x[kQueryChar], fp = c->x[29];
     if (interaction(fp)) return 0;
     const int ox = rd<int16_t>(fp - 0xb8), oz = rd<int16_t>(fp - 0xb4);
     RayHit r;

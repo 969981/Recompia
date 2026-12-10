@@ -44,14 +44,16 @@ constexpr const char* kTag = "wslive";
 // guest addresses (main-relative)
 constexpr uint64_t kEnv = M(0x36e3c38);              // Env: +0x10 weather W, +0x58 clock C, +0x150c0 tick gate
 constexpr uint64_t kResidentVt = M(0x3399840);        // resident actor vtable (ctor 0x294f20)
-constexpr uint64_t kActorUpdate = M(0x291898), kResidentUpdate = M(0x298b20), kBrainUpdate = M(0x40fbf0), kBrainComp = 0x2d30, kPopDriver = M(0xc4940), kCmFrame = M(0x2f5660);
+constexpr uint64_t kActorUpdate = M(0x291898), kResidentUpdate = M(0x2bdc38), kBrainUpdate = M(0x40fbf0), kBrainComp = 0x2d30, kPopDriver = M(0xc4940), kCmFrame = M(0x2f5660);
 constexpr uint64_t kEnvTick1 = M(0x1fc528), kEnvTick2 = M(0x205aa0), kEnvTick3 = M(0x20e5e0);
 constexpr uint64_t kZoneUpdate = M(0x2101a8), kSetWeather = M(0x20ef60);
 // save root R offsets
-constexpr uint64_t kDaytime = 0x13d363c, kElapsedDays = 0x13d3638, kFastForward = 0x4a4404, kStageFlags = 0x13d3630,
-                   kWeatherId = 0x13d3a56, kFunctionFlag = 0x4a26a8, kCharStatus = 0x835af0;
+constexpr uint64_t kDaytime = V300(0x1400b04ull, 0x13d363cull), kElapsedDays = V300(0x1400b00ull, 0x13d3638ull),
+                   kFastForward = V300(0x4b0d08ull, 0x4a4404ull), kStageFlags = V300(0x1400af8ull, 0x13d3630ull),
+                   kWeatherId = V300(0x1400f1eull, 0x13d3a56ull), kFunctionFlag = V300(0x4aebacull, 0x4a26a8ull),
+                   kCharStatus = V300(0x855ce0ull, 0x835af0ull);
 // actor offsets
-constexpr uint64_t kActorId = 0x27fe, kActorChara = 0x382c;
+constexpr uint64_t kActorId = V300(0x2a10ull, 0x27feull), kActorChara = V300(0x3a9cull, 0x382cull);
 
 enum Off : unsigned { kClock = 1, kWeather = 2, kAi = 4, kPop = 8, kCm = 16, kEnv1 = 32, kEnv2 = 64, kEnv3 = 128, kBrain = 256, kActor = 512 };
 
@@ -83,7 +85,7 @@ double now() { return static_cast<double>(qpc::ticks()) / static_cast<double>(qp
 uint64_t root() { const uint64_t r = guest::deref(g_base + layout::kSaveRoot); return guest::ok(r, kCharStatus + 0x30 * 0x41a) ? r : 0; }
 uint64_t env() { const uint64_t e = guest::deref(g_base + kEnv); return guest::ok(e, 0x150c8) ? e : 0; }
 uint64_t pm() { const uint64_t m = guest::deref(g_base + layout::kPlayerManager); return guest::ok(m, 0x300) ? m : 0; }
-uint64_t me() { const uint64_t m = pm(); const uint64_t ch = m ? guest::deref(m + layout::kManagerPlayer) : 0; return guest::ok(ch, 0xab10) ? ch : 0; }
+uint64_t me() { const uint64_t m = pm(); const uint64_t ch = m ? guest::deref(m + layout::kManagerPlayer) : 0; return guest::ok(ch, V300(0xb9a0ull, 0xab10ull)) ? ch : 0; }
 bool is_resident(uint64_t a) { return guest::ok(a, 0x3d20) && guest::rd<uint64_t>(a) == g_base + kResidentVt; }
 uint64_t status(uint64_t a) {   // CharacterStatus record of a resident (+0x10 position, +0x20 heading)
     const uint64_t r = root();
