@@ -130,6 +130,12 @@ constexpr uint64_t kHeading = 0x2404;            // heading (radians, atan2(x, z
 // The local player's class (vtable main+0x322fda8) overrides both getters (0x71002e4084, 0x71002e4420): while its mode word at +0x5a34 is 0
 // and the byte at +0x5a39 is 0 (vtable slots 504/512), the position and heading come from the save data instead (+0x7419f0, +0x741a10).
 constexpr uint64_t kPlayerMode = 0x5a34, kPlayerModeByte = 0x5a39;
+// The local class's "who am I" virtuals (lifted bodies, #1267): kIsLocalPlayer vt+0x200 (0x2e3d9c) = 1 if u32 +kPlayerMode (the PM slot
+// 0x28bcb4 stored) is 0, (u8 +kPlayerModeByte == 1) if it is 1, else 0: offline only PM slot 0's body is "this process's own player".
+// kIsLocalPad vt+0x1f8 (0x2e3d5c)(actor, w1 pad) = (+kPlayerModeByte == pad) && vt+0x200: the position / heading getters ask it with
+// pad 0 and read the save copy (root+0x7419f0 / +0x741a10) when it is 1. vt+0x210 0x667188 returns +kPlayerMode, vt+0x218 0x667194
+// returns +kPlayerModeByte (the local pad index; the bag drop 0x2ebe0c picks the bag and the bar cursor R+0x13e0990 / +0x13e0992 by it).
+constexpr uint64_t kIsLocalPlayer = 0x2e3d9c, kIsLocalPad = 0x2e3d5c;
 constexpr uint64_t kMouseModeOn = 0xaa81;        // the game's Joy-Con 2 mouse mode is on (u8)
 constexpr uint64_t kMouseHitValid = 0xaa82;      // the pointer's hit is valid (u8)
 constexpr uint64_t kMouseSwingPos = 0xaa50, kMouseSwingValid = 0xaa84;   // the swing tools' position under the pointer (vec4), its flag
@@ -141,7 +147,34 @@ constexpr uint8_t kInputLockBit = 0x20;
 // u16: the action running now. StartAction stores the started id at 0x710027e5d8 (its only non-zero writer); every end path writes 0.
 constexpr uint64_t kActionId = 0x984;
 
+// ---- actor animation state (world/shared/pkp_world_anim; modding-docs play-as/PLAY-AS-RE.md 1, 4, 5; lift 0x271360 / 0x71b590 / 0x277acc) ----
+// A player's form = a character number (1 human, 70 Ditto, ...): u16 +kPlayerForm now, +kPlayerWantedForm asked for (verified runtime). The
+// game's own change: kSetWantedForm(player, w1 form), then kFormRequestWrite(player + kFormRequest, w1 form, w2 1, w3 0, w4 0, w5
+// kFormChangeMotion) (verified runtime).
+constexpr uint64_t kPlayerForm = 0x5a44, kPlayerWantedForm = 0x5a46, kFormRequest = 0x3778;
+constexpr uint64_t kSetWantedForm = 0x6671bc, kFormRequestWrite = 0x2f14e0;
+constexpr uint16_t kFormChangeMotion = 0x3b2, kFormMax = 1000;
+constexpr uint64_t kActorCharaNumber = 0x1d0;   // actor vt+: () -> u16 character number (a player's: its form)
+constexpr uint64_t kActorStartAction = 0x338;   // actor vt+: StartAction(actor, id, params, 0, 1, 0, 0, 0)
+// kMovementIndex(actor) -> u16 its movement component index (0xffff: none). *(main + kMovementManager) + kMovementComponents + idx * 8 = the
+// component (idx < kMovementCount); component + kMoveMotion -> the motion it plays (first u32: its index in the set) (verified runtime).
+constexpr uint64_t kMovementIndex = 0x240404, kMovementManager = 0x356a778, kMovementComponents = 0x58;
+constexpr uint32_t kMovementCount = 75;
+constexpr uint64_t kMoveMotion = 0x228, kMoveMotionSet = 0x260;
+// The game's remote-pose apply (Link Play's record apply 0x271360 calls it): kPlayMotionById(x0 &u16 actor id, w1 form, w2 motion index,
+// w3 -1, w4 flag, s0): refused unless the actor's character number is w1 and it has a movement component (verified static).
+constexpr uint64_t kPlayMotionById = 0x71b590;
+// kStartBaseLocomotion(actor): StartAction of 100 (ground) or 101 / 103 by movement-component flags: what the creature AI's behaviours call
+// (cut with the AI tick on a logic-off client) (verified static).
+constexpr uint64_t kStartBaseLocomotion = 0x277acc;
+constexpr uint16_t kActionGround = 100, kActionBase101 = 101, kActionBase103 = 103, kActionTurn = 884;
+// Motion packs: *(main + kMotionPackMgr) + kMotionPacks; + kPackOfChara + number * 2 = u16 pack id (0 none); kPackRequest(packs, id),
+// kPackRelease(packs, id, flush), kPackLoaded(packs, id) bit 0 (verified runtime). A form whose pack is not loaded draws as nothing.
+constexpr uint64_t kMotionPackMgr = 0x3561738, kMotionPacks = 0x8c830, kPackOfChara = 0x4e08;
+constexpr uint64_t kPackRequest = 0x8d20a0, kPackRelease = 0x8d2420, kPackLoaded = 0x8d1130;
+
 // ---- save data ----
+constexpr uint64_t kSavePosition = 0x7419f0;     // the local player's position while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSaveHeading = 0x741a10;      // the local player's heading while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSavePlayTime = 0x4a5418;     // double: the save's play time in seconds (0x71011358e0 reads it for "PlayHour")
 // The items (pkp_items.h has a slot's fields and how they were measured).
@@ -194,6 +227,22 @@ constexpr uint64_t kStateAutosaveFlags = 0x3bb5e8;   // game state: u32, bit 0 t
 constexpr uint64_t kWorldDirty = 0x3558bc4;       // main + : u8, "the world changed since the last save"; the autosave's step 1 stops
                                                   // without writing while it is 0 (0x5adc94); saves clear it (pkp_coop_savenow.cpp)
 constexpr uint64_t kSaveManager = 0x35619d0;      // main + : the save manager (its job queue; the autosave's step 2 waits on it)
+// The autosave's start gate kAutosaveGate() (no arguments; bit 0 = may start, coop/SAVE-BAG-RE.md; lift f_71005ae060). In order it
+// refuses when: with a save manager, the object *(main + kSaveSystem)'s vt+0x30 says not ready or the manager's u32
+// + kSaveManagerState is not 1 (0x5ae080..0x5ae0b8); a local player's byte + kPlayerSaveBlock is 13 (0x5ae2a8, players of *(main + 0x3561928) +0x30 / +0x38); the scene
+// object *(GM + kStateSceneObj) has u32 + kSceneState in 12..21 or a pointer at + kSceneHold (an event or menu holds the scene,
+// 0x5ae2f8); GM + kStateSaveReady is 0 (set by the stage ready 0xb56e0); then 0xb345c() and the tail 0xbba74.
+constexpr uint64_t kAutosaveGate = 0x5ae060, kPlayerSaveBlock = 0x1ec2, kStateSaveReady = 0x12, kStateSceneObj = 0xc0;
+constexpr uint64_t kSceneState = 0x10820, kSceneHold = 0x10f48, kSaveSystem = 0x36cadf0, kSaveManagerState = 0x28;
+// Also in the gate: kWorldBusy() true refuses (0x5ae228; GM+0xd0 obj +0x6ea), the island phase u32 *(*(main + kIslandRoot)) +
+// kIslandPhase in 3..14 refuses (0x5ae334), then kMaskBit30() and kMaskBit28() must be true (coop-story/MASK-RE.md rows 28 / 30).
+// Before those, per local player i: u32 *(main + kLocalPlayerStates) + kLocalPlayerState + 4i must be non-zero and not 4 or 0xc, and
+// none of the player's event queue records (kEventQueue below) may hold a scene (u16 + kQueueRecScene in 1..2999; 0x5ae104..).
+// *(main + kLocalPlayerStates) is the mode stack (ctor 0x42ff7c, made at every stage load by 0xae10c): per slot a 0xa0 record (u32
+// count +0, entries +4.., default + kModeStackDefault); push 0x4308f8, pop 0x430c80; its tick 0x4307c0 writes the first entry (or the
+// default when empty) into the mode word + kLocalPlayerState + 4 * slot. Made fresh, that word is 0 until the tick runs.
+constexpr uint64_t kLocalPlayerStates = 0x35650e8, kLocalPlayerState = 0x140, kModeStackDefault = 0x90;
+constexpr uint64_t kWorldBusy = 0x1176a4, kIslandRoot = 0x3483bc8, kIslandPhase = 0x327d44, kMaskBit30 = 0xb345c, kMaskBit28 = 0xbba74;
 constexpr uint64_t kSaveMgrJob = 0xb8, kSaveJobResult = 0x608;   // manager + : the last job; job + : u32 its result, 0 written
                                                   // (the autosave's step 2 / 3, 0x5add04 / 0x5add68: null job or 0 = written)
 constexpr uint64_t kStateEvent = 0xd0, kEventBusy = 0x6ea;   // game state: the event bus, its busy byte
@@ -209,6 +258,10 @@ constexpr uint64_t kQueueRecId = 0, kQueueRecKind = 0x664, kQueueRecFlags = 0x70
 constexpr uint64_t kQueueNodeRec = 8, kQueueNodeChildren = 0x10, kQueueNodeStarted = 0x128;
 constexpr uint32_t kQueueRecords = 0x40, kQueuePendingMax = 0x30;
 constexpr uint64_t kEventRunners = 0x35650f8, kRunnerSize = 0x2010, kRunnerNow = 8, kRunnerNext = 0xc, kRunnerEvent = 0x10;
+// Runner + kRunnerScene u32: the scene its event plays (kNoScene: none; the journal's runner lines). A queue record's u16 + kQueueRecScene
+// is the same scene id; the autosave gate 0x5ae060 refuses while any record of a local player has one in 1..2999 (0x5ae104..0x5ae1b4).
+constexpr uint64_t kRunnerScene = 0x1468, kQueueRecScene = 0x30;
+constexpr uint32_t kRunnerIdleFrom = 9, kNoScene = 0x80000000u, kSceneIdMax = 2999;   // runner states >= kRunnerIdleFrom are idle
 // The vote prompt of the game's polls (coop-v2 wave-1127 SHOP-POLL-DOWSING-RE.md): 0xa891f8 queues this event on a participant that is
 // not the requester, with flag bit 15 (the ready test waits while 0xa89480 says the screen is busy).
 constexpr uint16_t kVotePromptEvent = 4220;
@@ -217,6 +270,8 @@ constexpr uint16_t kVotePromptEvent = 4220;
 // mid: the frame step (0xbfc404) where its frame multiplier is joined (s0 the multiplier, s8 the frame time): the game thread, once a
 // frame. The feature registry's game-frame tick (pkp_game.cpp) and the frame-rate hook (pkp_frame_rate.cpp) sit here, in that order.
 constexpr uint64_t kFrameStep = 0xbfc4fc;
+// entry: the main loop's frame boundary that pumps window events and samples input for play mode.
+constexpr uint64_t kFrameUpdate = 0x1fdcde4;
 
 // ---- game functions ----
 constexpr uint64_t kOnline = 0x376c4;            // () -> bit 0: Link Play session
@@ -934,5 +989,809 @@ constexpr uint64_t kPartySlotLists = 4, kPartyStoryList = 9, kPartyOwnList = 10;
 // follower. A visiting game reads the host's rows in its mirror (kFollowRowsVisiting), Cloud Island its own copy.
 constexpr uint64_t kFollowRows = 0x23c3d0, kFollowRowsVisiting = 0x16fefd8, kFollowRowSize = 0x10, kFollowRowStory = 0xa;
 constexpr uint32_t kFollowRowCount = 0x41a;
+
+// ---- world server mode (runtime/games/pkp/world; modding-docs world-server/gate0 G0.1, G0.5, G0.6) ----
+// The player manager's player objects: PM + kManagerPool + slot * kPlayerObjectSize (spawned in place); PM + kManagerIdCount i32 the
+// players' id count; PM + kManagerKind2 + 8 * i (i < kManagerKind2Count): the kind-2 actors (residents), non-empty once a stage is up.
+constexpr uint64_t kManagerPool = 0x10, kPlayerObjectSize = 0xab10, kManagerIdCount = 0x2ac, kManagerKind2 = 0x50, kManagerKind2Count = 64;
+constexpr uint64_t kPlayerActorId = 0x27fe;       // player character + : u16 its actor id, 0x1000 | (member index + 1)
+// (PM, pm slot, member index, place, local) -> the player made in that slot. A player made in slot 1..3 once the stage is up gets the
+// init mode 0x91 (u16 kPlayerInitMode) and is never drawn until it is written 0; local 0 loads no look (kLookLoad / kLookApply do).
+constexpr uint64_t kSpawnPlayer = 0x289b40;
+constexpr uint64_t kDeletePlayer = 0x28b760;      // (PM, pm slot): the slot's player is removed at once
+constexpr uint64_t kPlayerInitMode = 0x2474;
+// Actor draw/visibility fields (render handle, occlusion-dither fade, and model/draw/transform gate bytes; verified runtime):
+constexpr uint64_t kActorModelFlag = 0x186f, kActorXformFlag = 0x21ac, kActorRenderHandle = 0x23d4;
+constexpr uint64_t kActorDrawAlpha = 0x23e0, kActorDrawFlag = 0x2431;
+constexpr uint64_t kPlayerLook = 0x37a8;          // player character + : the appearance component A
+constexpr uint64_t kLookLoad = 0x2d7fcc;          // (A, generate): 1 makes a random look
+constexpr uint64_t kLookApply = 0x2d81f4;         // (A): builds the model from the look
+constexpr uint64_t kPlayerVfLocal = 0x200;        // player vtable + : () -> bit 0, the player is this process's own (input bound)
+// (player, &pos vec4, 0, 1, 1, 1, 0, 0, [sp] u8 0): the warp (eight registers and one stack byte)
+constexpr uint64_t kWarpPlayer = 0x275760;
+// A client's "logic off" switches (G0.5-RUNTIME): the resident's own update (x0 = actor, vtable kResidentVtable), the population
+// driver and the character manager frame: an entry hook returning 1 skips each. Save root + kClockState u8 = kClockFastForward: the
+// clock tick adds no time and skips its 10 s resync, the rollover and the zone update (m_daytime at save root + kDaytime holds).
+constexpr uint64_t kResidentUpdate = 0x298b20, kResidentVtable = 0x322f7f8, kPopulationDriver = 0xba8c0, kCharacterManagerFrame = 0x2ca740;
+constexpr uint64_t kClockState = 0x4a4404, kDaytime = 0x13d363c;
+constexpr uint8_t kClockFastForward = 3;
+// The creature AI state tick (vt 0x32500a8 slot 5, AI thread): carries out AIState orders and starts the behaviours' actions and
+// bubbles; it returns at once on a visitor (0x376c4), so an entry hook returning 1 is the visitor's own path (P2D-NOTES section 2).
+constexpr uint64_t kCreatureAiTick = 0x31bc10;
+constexpr uint64_t kTitleResultGetter = 0xa88214;   // () -> the title's result; its only caller is the save load sequence's state 7
+// Entities (world-server P2c, R5-ENTITIES.md, G0.4 / G0.5-RUNTIME): a resident (kind-2 actor) + kResidentChara u32 = its CharacterStatus
+// index (< kCharaCount; the record at save root + kCharaStatus + index * kCharaStatusStride: +0x10 position, +0x20 heading).
+// Actor vtable + kActorSetPosition: (actor, &pos vec4, 1) and + kActorSetHeading: (actor, s0 heading) (residents 0x29e100 / 0x29e230,
+// players 0x2e4314 for the heading). A player's position: kPlayerSetPosition (player, &pos vec4, 1) (undone the next frame on a player
+// with input; remote bodies keep it, G0.6). Actor + kPosition / kHeading hold both kinds' drawn transform.
+constexpr uint64_t kResidentChara = 0x382c;
+constexpr uint64_t kActorSetPosition = 0x130, kActorSetHeading = 0x150, kPlayerSetPosition = 0x2765b0;
+// The game's own resident spawn and removal (R5-ENTITIES 2, RESIDENTS-RE 5; world-server P2D-NOTES). CM = **(main + kCharaManagerRoot)
+// + kCharaManagerOffset (the character manager, as the spawn primitive 0x1c9dfc and quest effect 0x0f pass it).
+// kSpawnResident(CM, chara - kSpawnCharaBias, 0, 1, kSpawnResidentMode, 0, 0) -> the actor or 0: its id is the CharacterStatus /
+// AIState index minus 4 (it reads row id + 4: 0x2c2fbc adds 4 before both lookups; verified runtime P2d: the bare index made none).
+// Refuses on a visitor, when AIState + kAiStateKind of the row is 0, or when an actor of that chara is alive; places it at its
+// CharacterStatus position (warp 0x275760). kRemoveResident(CM, actor, 1, 0): the actor removed (it is gone the next frame).
+constexpr uint64_t kCharaManagerRoot = 0x3483b30, kCharaManagerOffset = 0x10;
+constexpr uint64_t kSpawnResident = 0x2c2e80, kRemoveResident = 0x28ccc8;
+constexpr uint32_t kSpawnResidentMode = 0x387, kSpawnCharaBias = 4;
+// Back to the title (world-server re/R10-BOOT.md 5.1; verified runtime P2d run l1): the pause menu's Save and Quit tail with no save.
+// GM + kQuitRequest = {u32 2, u16 0, u8 0, pad, u64 kQuitNoSave (kind -1: no save), u16 0xffff}, then kSceneSubmit(TM, kSceneLeave) on
+// the game thread, TM = *(main + kTripManager). The leave sequence unloads the stage and, the trip request being empty, submits scene
+// kind 1 (save load + title): the title shows ~2.5 s later and CMNDAT is read again from the save volume.
+constexpr uint64_t kQuitRequest = 0x78, kQuitNoSave = 0x1ffffffffull, kTripManager = 0x3561890, kSceneSubmit = 0x113b460;
+constexpr uint32_t kSceneLeave = 4;
+constexpr uint64_t kAiStateKind = 0x8;
+// The environment (G0.5-RUNTIME): *(main + kEnvironment); + kEnvClock the clock C, + kEnvWeather the weather W. After a daytime write
+// (clock held at kClockFastForward) kZoneUpdate(C) moves the time zone (the scene's light) at once. Save root + kElapsedDays u32 the day
+// count, + kWeatherId u8 the weather shown; kSetWeather(W, id, lock 1, s0 0, s1 -1) changes it (drawn at once).
+constexpr uint64_t kEnvironment = 0x35616f8, kEnvClock = 0x58, kEnvWeather = 0x10, kZoneUpdate = 0x1f97d0, kSetWeather = 0x1f8604;
+constexpr uint64_t kElapsedDays = 0x13d3638, kWeatherId = 0x13d3a56;
+// The four live look records (split/IDENTITY-GUEST-RE 2): save root + kLookRecords + i * kLookRecordSize, payload (kLookBytes: sex, hair,
+// hat, bag, upper, lower, shoes, hair / skin / hat / bag / shoes colour) at + kLookPayload. Appearance component A (player + kPlayerLook)
+// + kLookIndex u32: the record it reads; kLookLoad(A, 0) loads that record into A, kLookLoad(A, 1) makes a random look and writes it there.
+constexpr uint64_t kLookRecords = 0x250bf0, kLookRecordSize = 0x18, kLookPayload = 0x08, kLookIndex = 0x0c;
+constexpr size_t kLookBytes = 12;
+// A player's body (G0.7-RUNTIME): *(player + kPlayerBody); body + kBodyStep vec4 the per-frame displacement the movement controller
+// made (kSetMovementStep(player, &vec4) writes it, the call the movement update 0x714628 makes at 0x714aac), body + kBodyFlags u16
+// (0x2 on the ground, bit kBodyAirborne set in the air).
+constexpr uint64_t kPlayerBody = 0x18a8, kBodyStep = 0x30, kBodyFlags = 0xb8, kSetMovementStep = 0x2778cc;
+constexpr uint16_t kBodyAirborne = 0x8;
+// The stage save's member UUID table (world-server re/R9-SLOTS.md S11, m_accessFlowerHoney): save root + kSlotUuids + slot *
+// kSlotUuidStride, 16 bytes (the setter 0x5d6304 writes there; the byte before each is a per-slot value it leaves alone).
+constexpr uint64_t kSlotUuids = 0x13d32ff, kSlotUuidStride = 0x11;
+// World server P4 (modding-docs world-server/P4-NOTES.md). The cell replication leaf (G0.4): kCellApply(world, &{stream, 0}, &cell word,
+// &flags u8 1, &out u8) over a stream on a kCellRecordSize-byte record (+8 u16 block id, +0xc u8 upper bits, +0x18 u16 0xff), made with
+// kStreamInit(stream), kStreamSet(stream, rec, 0, size) and closed with kStreamEnd + kStreamFree. It compares with the live cell and
+// writes only a difference (through the cell writer).
+constexpr uint64_t kCellApply = 0x20eda0, kStreamInit = 0x1789f78, kStreamSet = 0x1789fe0, kStreamEnd = 0x178a004, kStreamFree = 0x1789fb0;
+constexpr uint64_t kCellRecordSize = 0x1c;
+// The block break leaf (value arguments only: w0, x w1, y w2, z w3, x4, w5..w7 bytes, seven stack words; it calls 0xbb640, 0x135a84 and
+// the break core 0x17f818). Callers: the tool code 0x427ae0, 0x42b188, 0x42f77c.
+constexpr uint64_t kBreakLeaf = 0x9c0810;
+// The placed-part break leaf (P6e, P6-NOTES 22): the swing tools' hit on a placed part (callers 0x42c8a0 at 0x42cc08, 0x42f77c). Value
+// arguments as kBreakLeaf (w0 lane, w1 x, w2 y u8, w3 z, x4 unused, w6, w7, seven stack words; stack +0x28 bit 0 set: returns at once)
+// plus x5, a pointer: the tool caller's x6 record (the swing's tool record; a stack struct of the tool hit, +4 u32 read with mask 0xfff,
+// may be 0). The leaf puts x5 in its break descriptor (+8); the break core 0x17f818(x, y, z, &desc) reads [x5 + 4] and hands x5 to
+// kPartRemove. It calls the broken notice 0x135b00(contents scheduler, ...) first. The part's own item is not spawned here: the tool
+// hit spawns it right after through kBreakDrop (a container's contents are dropped by the remove itself).
+constexpr uint64_t kBreakPartLeaf = 0x9c1590;
+constexpr size_t kBreakPartTool = 0x18;   // bytes of the x5 record a client sends (only +4 is known to be read)
+// The swing tool's drop of what it broke (only caller 0x42c3dc in the tool hit 0x42b188, right after kBreakLeaf or kBreakPartLeaf: the
+// block's item, the part's item; neither leaf spawns it): x0 the drop manager (GM + kDropManager), x1 &item slot {kItemSlotVtable, u32
+// word, u8 count}, x2 &position (3 floats), w3, w5, w6, s0, [sp] u8; x4 and x7 are 0. It fills a spawn descriptor and calls 0x9c1df8
+// (-> 0x9c25bc -> 0x9ce940 -> kDropSpawn).
+constexpr uint64_t kBreakDrop = 0x42cd5c;
+// The block placement (x1 item stack, item word at +8; x2 cell s16[3]; returns 0 placed, 4 not) and the cell writer it calls
+// (world, x, y, z, block id, upper, &record 0x16 bytes, flag) for the placed block; the writer's return address lies inside
+// [kPlaceBlock, kPlaceBlockEnd).
+constexpr uint64_t kPlaceBlock = 0x593e9c, kPlaceBlockEnd = 0x594da0, kCellWriter = 0x137e20;
+constexpr uint64_t kPlaceRecordBytes = 0x16;
+// The bag drop (player, w1 count) -> w0 1 dropped: takes the bag slot under the player's pad cursor (kBarSlotOf(save root + kSaveCommon,
+// pad = player + kPlayerModeByte): u16 cursor at save root + kSelectedSlot for pad 0) from the bag, spawns it on the ground (kDropSpawn
+// with w4 1) and removes it from the bag.
+constexpr uint64_t kBagDrop = 0x2ebe0c;
+constexpr uint64_t kBarSlotOf = 0x2ec2ec;        // (save root + kSaveCommon, bar slot) -> the bag slot it shows (the drop's own lookup)
+constexpr uint64_t kDigSpotReward = 0x980ca0;    // run by the cell writer for a natural cell (relic / dig spot, drop, found bit)
+// The dig-spot manager RM = *(main + kDigSpotRoot) + kDigSpotManager (modding-docs coop/GLOW-RE.md). Both lists draw glow effect 0x1b1;
+// kGlowKill(0, &handle) ends one, kGlowNone is "no effect".
+//   list 1, buried items / relics: kRelicCount entries of kRelicSize at RM: + kRelicCell s16[3], + kRelicGlow u16 handle, + kRelicValid
+//           u8 (+0x21, +0x25 cleared with it). Entry i is the save's m_relicSaveData entry i (save root + kRelicSave: u64 bitset, then
+//           entry i's cell s16[3] at + i * 8 + kRelicSaveCell; kRelicSaveEnd ends it, 424 B).
+//   list 2, story dig spots (id 1..kSpotCount): RM + kSpots + (id - 1) * kSpotSize: + kSpotGlow handle, + kSpotStage u8, + kSpotKey u16
+//           data row, + kSpotValid u8. kSpotCell(RM, id) -> x | y << 16 | z << 32 (s16 each). Found bits at save root + kSpotFound (bit id).
+// The per-frame 0x97dfc0 skips a found id without touching its live entry, and list 1 is never rebuilt from the save while entries exist:
+// only 0x980ca0 (cut on a world client) ends either.
+constexpr uint64_t kDigSpotRoot = 0x3561900, kDigSpotManager = 0x2f30e0;
+constexpr uint64_t kRelicSize = 0x28, kRelicCell = 0x12, kRelicGlow = 0x18, kRelicValid = 0x20;
+constexpr uint32_t kRelicCount = 0x34;
+constexpr uint64_t kRelicSave = 0xa51500, kRelicSaveCell = 0xa, kRelicSaveEnd = 0xa516a8;
+constexpr uint64_t kSpots = 0x820, kSpotSize = 10, kSpotGlow = 2, kSpotStage = 4, kSpotKey = 6, kSpotValid = 8;
+constexpr uint32_t kSpotCount = 19;
+constexpr uint64_t kSpotFound = 0x7416cc, kSpotCell = 0x94c8b4, kGlowKill = 0x8f8d0;
+constexpr uint16_t kGlowNone = 0x401;
+// The drop manager: *(GM + kDropManager). Runtime entries of kDropEntrySize: the important list at + kDropImportant (kDropImportantCount),
+// the normal list at + kDropNormal (kDropNormalCount); entry +0 -> its save element (+kDropElemItem u32 item word, +kDropElemCount u8,
+// +kDropElemPos vec4). Net slot = important index, or kDropImportantCount + normal index.
+constexpr uint64_t kDropManager = 0xb8, kDropImportant = 0x10, kDropNormal = 0x6810, kDropEntrySize = 0xd0;
+constexpr uint32_t kDropImportantCount = 0x80, kDropNormalCount = 0x200;
+constexpr uint64_t kDropElemItem = 0x10, kDropElemCount = 0x14, kDropElemPos = 0x20;
+// kDropSpawn(mgr, &item slot {vtable, u32 word, u8 count}, &pos vec4, &fling vec3, w4 player drop, x5 optional, w6, w7, [sp] u8) ->
+// runtime entry (0 when none); x2 and x3 are both read (a null x2 faults at 0x74f7c8);
+// kDropPickup(mgr, entry, player, w3 auto, w4 forced); kDropRemove(entry, quiet).
+constexpr uint64_t kDropSpawn = 0x74f7a0, kDropPickup = 0x9cdba0, kDropRemove = 0x9cb680;
+// World server P4b (P4-NOTES.md P4b). Every cell writer (the cell writer, the part add / remove, the placed objects) marks the cell
+// through 0x3f4344 -> kCellMark(world, &u32 cell word, w2 kind < 6, w3, w4, x5); the mark does its work only on a Link Play host, its
+// entry runs on every process. kCellSerialize(world, &{0, stream}, &cell word, &flags u8) writes what kCellApply reads (flags bit 0: the
+// kCellRecordSize-byte record: block, upper bits, and the part anchored at the cell with its direction, variant and state; bit 1: the
+// anchored part's id + its on bit; bit 2: the part's variant bytes or the block) to a writer stream {vtable, buffer +8, capacity +0x10,
+// position +0x18}: kWriterInit(stream), kWriterSet(stream, buffer, 0, capacity), kWriterUsed(stream) -> bytes written.
+constexpr uint64_t kCellMark = 0x20d240, kCellSerialize = 0x20df00;
+constexpr uint64_t kWriterInit = 0x178a0f8, kWriterSet = 0x178a160, kWriterUsed = 0x178a218;
+constexpr uint64_t kWriterBytes = 0x40;   // a stream object, with room
+// Items: record + kItemKindByte u8 (1 a block, 2 a placed part, 7 food, ...), + kItemBlockId u16 the block a kind-1 item places.
+constexpr uint64_t kItemKindByte = 0x3a, kItemBlockId = 0xc;
+constexpr uint8_t kItemKindBlock = 1, kItemKindPart = 2;
+// The natural-block table (byte per block id, [GOT kNaturalTable]): nonzero = a natural block (the placement may store a variant of the
+// item's block, 0x14a0c0).
+constexpr uint64_t kNaturalTableGot = 0x3483c28;
+// Placed parts. The pool: *(world + kPartPool); its capacity u32 at pool + kPartPoolCap; handle -> record index u32 at pool + handle * 4 +
+// kPartPoolIndex. Records: *GOT(kPartRecordsGot) + index * 0x10: +4 u32 part id (bits 0..11) | x & 31 << 13 | y << 18 | z & 31 << 25 |
+// dir << 30; +8 u32 (>> 4: handle). The handle at a cell: u16 [*GOT(kPartHandlesGot) + (local + chunk * 0x20000) * 2] | (byte 2 of
+// [*(world + chunk * kPartLayerStride + kPartLayer) + local * 3] & 0xf) << 16, local = y << 10 | (z & 31) << 5 | x & 31; valid when
+// handle - 1 < 0xc7fff and handle < capacity. kPartAnchor(record, &u16[3]) -> the part's anchor cell.
+constexpr uint64_t kPartPool = 0x6c050b0, kPartPoolCap = 0x640020, kPartPoolIndex = 0x18;
+constexpr uint64_t kPartRecordsGot = 0x3483b20, kPartHandlesGot = 0x3483b18, kPartLayer = 0x6001038, kPartLayerStride = 0xc040;
+constexpr uint64_t kPartAnchor = 0x84f64;
+// kPartAdd(world, &rec, x2 out u8*, x3 desc (null: the default), w4, x5, x6, x7 out pos u16*, [sp] u8) -> 1 placed. rec (kPartRecBytes):
+// +0 u16 part id, +2/+4/+6 u16 x, y, z, +0xa u8 direction, +0xe..+0x10 the variant bytes, +0x11 flags. The player's placement
+// kPartPlace (0x594da0) calls it at kPartAddFromPlace (its return address) and the part remove kPartRemove (the replaceable parts in the
+// footprint) at kPartRemoveFromPlace. kPartItem(part id) -> the item id the part is picked up as.
+constexpr uint64_t kPartAdd = 0x211de0, kPartRemove = 0x137620, kPartItem = 0x1137c;
+constexpr uint64_t kPartAddFromPlace = 0x5966d0, kPartRemoveFromPlace = 0x596684;
+// After a part is placed, the player's placement tells the contents scheduler (*(*(main + kGameState) + kContentsScheduler)):
+// kPlacedNotice(scheduler, part id, x, y, z, dir) (quests that wait for a placed object; pkp_coop_placement.cpp).
+constexpr uint64_t kPlacedNotice = 0x13596c;
+constexpr uint64_t kPartRecBytes = 0x14, kPartDescBytes = 0x4c;
+// kPartPickUp(pool record, w1 lane: 0 the player in PM slot 0, else slot 1): the item goes into the bag and the part is removed (offline).
+constexpr uint64_t kPartPickUp = 0x1a921c;
+// The player's placement (x0 player, ...): calls kPlaceBlock and kPartPlace (0x593a38 / 0x593a94); logged on a client.
+constexpr uint64_t kPlayerPlace = 0x593120;
+// The player's ability (u8 player + kPlayerAbility: 2 Rototiller, 3 Water Gun, 4 Rock Smash, 5 Cut); the d-pad cycles it.
+constexpr uint64_t kPlayerAbility = 0x396a;
+// World server P4c (P4-NOTES.md P4c). The player input component's update kInputUpdate(component) (virtual; component + 8 = the
+// player): 13 hold timers f32 at component + kInputTimers (+4 per action: 3 use item, 11 the bag on X), the per-action pad bytes at
+// component + kInputHeld + pad action id (the ids: u16[] at *GOT kInputActionIds), the local pad index u8 at component + kInputLocal.
+constexpr uint64_t kInputUpdate = 0x3128a0, kInputTimers = 0x634, kInputHeld = 0x230, kInputLocal = 0x640, kInputActionIds = 0x3485120;
+// The component is pad 0's sub-object A of the pad router below (component = router + kRouterA, verified runtime): its listener
+// node at component + kInputNode, with component + kInputBound u64 the node's owner (the component while bound) and + kInputPad u8
+// its pad; its deinit 0x3127ac (vtable + 0x18) clears both (0, 0xff) and takes the node out of the pad listener list.
+constexpr uint64_t kInputBound = 0x18, kInputPad = 0x20, kInputNode = 0x10;
+constexpr unsigned kInputActions = 13;
+// The pad listener list: *( *(main + kPadListenersRoot) + kPadListenerList ); kPadListenerAdd(list, node) appends a node unless it
+// is in already (array at list + 0x18, u64 count at + 0x20, capacity + 0x28); 0x104eb40(list, node) removes one. A node: + 8 its
+// owner, + 0x10 u8 its pad (0xff: none); the input manager hands the pad state to the owner.
+constexpr uint64_t kPadListenersRoot = 0x3561780, kPadListenerList = 0x11f8, kPadListenerAdd = 0x104eae0;
+constexpr uint64_t kListCount = 0x20;
+// The local pad router: *( GM + kPadRouter ), GM = **GOT kGameManagerGot. One block per local pad (stride kPadRouterStride): + 0x460
+// the player input component above (vtable: + 0x10 init, + 0x18 deinit; + 8 = router + 0x468 the pad's player), its node + 0x470;
+// + 0x1280 + 0x40 * pad a second sub-object with its node at + 0x1290 (pad byte + 0x12a0, + 0x12b8 a second pad byte). Its stage
+// setup 0x2ffe04(router, player) inits both for pad 0 and adds both nodes to the list (pad 0). Removing pad 0's player
+// (0x298240(router, player), from kDeletePlayer) deinits them and takes both nodes out of the list; the spawn's 0x2d8508(router,
+// pad, player) sets + 0x468 again but adds the nodes only for pad 1, so a pad-0 player made again gets no buttons (the stick moves it
+// on another path) until they are bound again (P4-NOTES.md P4c).
+constexpr uint64_t kGameManagerGot = 0x3483b58, kPadRouter = 0xa0, kPadRouterStride = 0x710;
+constexpr uint64_t kRouterA = 0x460, kRouterAPlayer = 0x468, kRouterANode = 0x470, kRouterAPad2 = 0xac8;
+constexpr uint64_t kRouterB = 0x1280, kRouterBNode = 0x1290, kRouterBPad2 = 0x12b8;
+constexpr uint64_t kVfInit = 0x10;
+// The component's pad callback 0x667680 (vtable + 0x68; x1 = the pad state) writes the held (+0x230), trigger (+0x30) and release
+// (+0x430) bytes per pad action; it does nothing while GM + kPadGateFlags has bit kPadGateBit set (GM = *(main + kPadGateRoot), the
+// game manager; set while loading, clear in play).
+constexpr uint64_t kPadGateRoot = 0x3561710, kPadGateFlags = 0x10;
+constexpr uint8_t kPadGateBit = 0x10;
+
+// World server P5a: talks (modding-docs world-server/P5-NOTES.md, gate0/EVENT-LANES-*.md). The A press handler 0x31347c calls the talk
+// start kTalkStart(ctx, lane, &u16 target actor id, 1) (return address kTalkStartFromPress; ctx = *(*(main + kTalkCtxGot))) and, when it
+// returns 1, the contents notice kTalkedNotice(*(GM + kGameContents), &u16 target id) (GM = **GOT kGameManagerGot). The talk start runs the
+// talk selector 0x4c3ec8 on the lane's player (PM + 0x30 for lane 0, PM + 0x38 otherwise) and queues the talk's record on the lane
+// (kEventQueue lane, kQueuePending + 1); a busy lane drops it (EVENT-LANES-RUNTIME 4).
+constexpr uint64_t kTalkStart = 0x3180e0, kTalkStartFromPress = 0x314058, kTalkCtxGot = 0x3484678;
+constexpr uint64_t kTalkedNotice = 0x1355ec, kGameContents = 0xd8;
+// The press handler kPressHandler(component, player) (static, 0x31347c): it returns 0 at once while the player moves (player +
+// kPressMover -> +0x40/+0x48 speed^2 >= 0.01), the camera manager's +0xccc + slot byte is set, player + kPressBusy u8 is set or player +
+// kPressState u32 is 1 or 3. Then a talk needs component + kPressTalk u8 (a talk target picked) and not +0x33 / +0x32 / +0x4cf, the
+// target id at component + kPressTarget (u16, kind bits >> 12 in 1..4); the resident's part (actor vt+0x410) then passes 0x29d910,
+// 0x2f190c(player), 0x317f18, its +0x249c not 1..5 and 0x317fc0(ER, &id) false, or the press gets notice 0xf1 instead of the talk start.
+// Component + kPressPickup / kPressCarry (+0x36 / +0xc9) route to pickups first.
+constexpr uint64_t kPressHandler = 0x31347c, kPressMover = 0x18a8, kPressBusy = 0x5a10, kPressState = 0x53a8;
+constexpr uint64_t kPressTalk = 0x436, kPressTarget = 0x66c, kPressPickup = 0x36, kPressCarry = 0xc9, kPressCameraBusy = 0xccc;
+// comp + kPressPopSlot: the population target slot of the press handler's newcomer branch (0x314284: 0x1cc5d8 check, then 0x1ca554
+// plays event 3708, the appear; verified static).
+constexpr uint64_t kPressPopSlot = 0x674;
+// The lanes: two (runner kEventRunners + lane * kRunnerSize, queue lane kEventQueue + lane * kQueueSlot). kRunnerTick(runner) is one
+// runner's state machine (the game's per-frame tick 0x475e40 runs it on lane 0 only offline); kQueueDispatch(Q, lane) starts the lane's
+// next ready record. Runner + kRunnerSlot u8 = its lane, + kRunnerSkip u16 bit 0 = the skip bit every 0x4520c4 caller reads (the command
+// finishes at once).
+constexpr uint64_t kRunnerTick = 0x475fb8, kQueueDispatch = 0x479380, kRunnerSkip = 0x2002;
+constexpr unsigned kTalkLanes = 2;
+// The script dispatcher kScriptDispatch(track, &command {u32 id, args}) (track + kTrackRunner = its runner); before commands in its
+// close sets (ids <= 0x29 in kCloseMaskLow, 0x79 + i for bit i of kCloseMaskHigh) it closes the lane's open message window.
+constexpr uint64_t kScriptDispatch = 0x44f6e8, kTrackRunner = 0x38, kTrackStep = 0x6c;
+constexpr uint64_t kCloseMaskLow = 0x2600c000021ull, kCloseMaskHigh = 0x321;
+// The message body kMessageBody(track, ...) (a step machine at track + kTrackStep, 0..6) asks the lane's window (w0 = runner + kRunnerSlot)
+// through these, and only these, window calls (verified static, 0x44f820..0x450ebc):
+//   kWinCanOpen(slot) -> bit 0: no window up, open a new one: kWinOpen(slot, &msg) -> handle (stored at runner + 0x1fec), or the timed
+//   one kWinOpenTimed(s0 15.0, slot, &msg, 1, 1); else kWinCanNext(slot, &msg) -> bit 0: kWinNext(slot, &msg) puts the text in the open one.
+//   kWinShowing(slot) -> nonzero while the text is up (step 3 waits; kWinAuto(slot) -> bit 0 lets it pass anyway).
+//   kWinChoices(slot, &list) opens the choice list (kChoiceListBytes, proto kChoice*), then kWinChoiceArg(slot, w1).
+//   kWinPicked(slot) -> the picked entry's text id, < 0 while none; kWinPickedIndex(slot) -> its index (step 5).
+//   kWinChoiceDone(slot) -> kWinChoiceClose(slot); kWinChoiceDone2(slot) -> kWinChoiceClose2(slot) (after a pick).
+//   kWinUp(slot) -> bit 0: a window is up; kWinUpClosable(slot); kWinClose(slot) and kWinCloseStyle(slot) close it.
+constexpr uint64_t kMessageBody = 0x44f820, kMessageBodyEnd = 0x450ebc;
+// Step 1 (before the window is asked) holds the message (returns 1, step stays 1) while either holds (static, 0x44f820 case 1):
+//   the lane's camera entry (kLaneStates is the camera manager) + slot * kLaneStateStride has +kLaneStateMode == 1 (the event
+//   camera) and +kLaneStateBusy != 0 (its move is under way; only slot 0's camera is ticked offline, so slot 1's never finishes:
+//   verified runtime, P5 run 6, lane 1 held 660+ dispatches with mode 1 busy 1)
+//   (unless the command's flag argument skips that test), or runner + kRunnerHoldMotion is 1..2000 and kBodyMotion(the lane's body,
+//   PM+0x30 / +0x38) returns it (the message waits for the body to leave that motion); a fade test holds it 180 frames at most.
+constexpr uint64_t kLaneStates = 0x3561948, kLaneStateStride = 0x150, kLaneStateMode = 0x4a0, kLaneStateBusy = 0x5d1;
+constexpr uint64_t kRunnerHoldMotion = 0x15f4, kBodyMotion = 0x27d900;
+constexpr uint64_t kWinCanOpen = 0xaa2e64, kWinOpen = 0xaa1324, kWinOpenTimed = 0xaa1600, kWinCanNext = 0xaa2d8c, kWinNext = 0xaa1438;
+constexpr uint64_t kWinShowing = 0xaa1e6c, kWinAuto = 0xbf270, kWinChoices = 0xaa1510, kWinChoiceArg = 0xaa31c0;
+constexpr uint64_t kWinPicked = 0xaa237c, kWinPickedIndex = 0xaa21cc, kWinChoiceDone = 0xaa2f40, kWinChoiceClose = 0xaa2a30;
+constexpr uint64_t kWinChoiceDone2 = 0xaa3298, kWinChoiceClose2 = 0xaa30ec;
+constexpr uint64_t kWinUp = 0xaa2bdc, kWinUpClosable = 0xaa2454, kWinClose = 0xaa2604, kWinCloseStyle = 0xaa26dc;
+// (list): clears a choice list (kChoiceListBytes) as 0x44f820 step 4 does first. Step 4 then writes per entry i (text id valid,
+// 1..0xf9f) u32 0x1c at + i * 0x358 + 8 and u16 id at + 0x10, every id at + kChoiceIds + 4 * i, then the tail: u8 count + 0x1430,
+// u32 + 0x1434 (cancel index), + 0x1438, + 0x143c (0x480046 when the cancel index < 6), u8 + 0x1442 (cancel index < 6).
+constexpr uint64_t kChoiceListInit = 0x451500, kChoiceIds = 0x1418;
+constexpr float kWinTimedSeconds = 15.0f;
+
+// World server P5b (modding-docs world-server/P5-NOTES.md P5b). Text: kTextLookup(&text ref) -> the bank's UTF-8 text with its tags
+// (0x248338, by text kind); kTextExpand(x0 unused, w1 slot 0..1, in, size <= 0x1000, out, args, w6 n <= 6, w7 0) resolves every tag
+// for that window slot (it stores the slot in a global byte the resolvers read) into `out` (in == out allowed; the caller 0xa80a40
+// renders a pane's text this way). Args: n x 0x18 bytes {u64 kTextArgVtable, u32 type (1 number, 5 string), u64 value}, built by
+// 0xa80a40 from a text ref's 0x88-byte args (type 0..5 a number at +8, 6 a char pointer at +8, 7 an inline string at +8).
+constexpr uint64_t kTextLookup = 0x248338, kTextExpand = 0xe97160, kTextArgVtable = 0x333cd20;
+constexpr uint64_t kTextArgSize = 0x18, kTextBuf = 0x1000;
+// Event runner layout for a Ui wait: the tracks at runner + kRunnerTracks + i * proto::kTrackBytes (track + kTrackRunner = the runner),
+// the generic handler step at track + kTrackHandlerStep (0x42's step 0..3; the message body's own step is kTrackStep).
+constexpr uint64_t kRunnerTracks = 0x38, kTrackHandlerStep = 0x68;
+// A track's script (#1266, lifted 0x4520c4, the skip / timeout test of 66 handlers): u64 track + kTrackScript -> script object (+
+// kScriptCommandArray u64 -> commands of kScriptCommandSize bytes {u32 id, u64 args, u32 count}, + kScriptCommandCount u32), u32 track +
+// kTrackCommandIndex the command it runs. Both live in the process that started the talk: a copied runner image carries the server's.
+constexpr uint64_t kTrackScript = 0x48, kTrackCommandIndex = 0x50;
+constexpr uint64_t kScriptCommandArray = 0x18, kScriptCommandCount = 0x20, kScriptCommandSize = 0x18;
+// The creature status panel (UI class 0xcf; #1265): kStatusPanelOpen(&u16 actor id) shows it (command 0x3a with an int arg1 != 0),
+// kStatusPanelClose() hides it (0x3a otherwise, and the talk end 0x3daea0 on the process that ran the talk).
+constexpr uint64_t kStatusPanelOpen = 0xa949b8, kStatusPanelClose = 0xa94a5c;
+// Talk-replay census (R15-TALK-REPLAY-CENSUS.md): server heap pointers in the runner image (must be zeroed on the client),
+// actor resolve/find for cue null-checks, and closers for commands that leave UI/camera/fade active or are aborted mid-wait.
+constexpr uint64_t kRunnerActorArray = 0x1a88, kRunnerActorCount = 0x1a90;
+constexpr uint64_t kActorResolve = 0x452220, kActorFind = 0x281360;
+// The highest actor code a camera cue's arg resolves to an actor (R15: codes 1024..1057 go 0x456814 -> kActorFind); the cue check
+// tests 1..kCueActorCodeMax, other values name no actor and need no check.
+constexpr int32_t kCueActorCodeMax = 1057;
+constexpr uint64_t kEventCamRestore = 0x454ef8;       // (u8 slot, bool instant): restores Event Camera mode 2 (runner cleanup 0x47f260)
+constexpr uint64_t kMaterialsDropClose = 0xa94b70;    // (): closes uiMgr+4568 widget left open by command 0x8a (arg0 >= 1)
+constexpr uint64_t kTipPopupClose = 0xa8a9f0;         // (u8 slot): closes tutorial popup 0xde (0x05)
+constexpr uint64_t kInfoCardClose = 0xa8754c;         // (): closes info card 0xc3 (0x25, 0x39, 0xca)
+constexpr uint64_t kPreviewModelMgr = 0x3561858, kPreviewModelUnload = 0x1fe67c;   // (mgr): unloads 3D preview (0x25, 0xca)
+constexpr uint64_t kBagUiClose = 0xa9a170;            // (u8 slot, 0, 0): closes bag/storage UI 0x8d (0x29, 0x42)
+constexpr uint64_t kShopUiClose = 0xa9554c;           // (): closes shop UI 0x132 (0x2b)
+constexpr uint64_t kMenuLockClear = 0xa86ea4;         // (0): clears PC menu lock bit (0x57)
+constexpr uint64_t kGateUiClose = 0xa9c070;           // (u8 slot): closes gate destination UI 0x61 (0x9b)
+// Command 0x42 (0x43ce14, "show an item": step 0 closes the message window, 1 opens the bag picker 0xa99e98(slot, params), 2 waits on
+// 0xa9a37c(slot, 8)); on a pick it stores the picked bag slot (R + 0x13e0990 / 0x13e0992 by the bag, -1 when > 130) as u16 at the
+// lane's player body + kShowItemSlot, which the talk's reaction reads.
+constexpr uint64_t kShowItemSlot = 0xa98a;
+// What a Ui command leaves on the causer's own body that the server's script reads after it (a client reports these in its UiDone).
+struct UiBodyField {
+    uint32_t command;
+    uint32_t at;
+    uint8_t size;
+};
+inline constexpr UiBodyField kUiBodyFields[] = {{0x42, static_cast<uint32_t>(kShowItemSlot), 2}};
+// The player's lock bytes (player + kPlayerLocks, 3 bytes): the field's action handlers 0x31703c run only while all are 0 (P4-NOTES P4c).
+constexpr uint64_t kPlayerLocks = 0xa9ea;
+constexpr unsigned kPlayerLockBytes = 3;
+// The event-script handler table (0x34c1230, 209 entries, extract/script_commands.tsv): what a client calls for a Ui wait.
+constexpr uint64_t kScriptHandlers = 0x34c1230;
+constexpr unsigned kScriptCommands = 0xd1;
+// The lane-image swap (gate0/EVENT-LANES-RUNTIME.md 5): what a lane-1 talk owns besides runner 1 and queue lane 1.
+constexpr uint64_t kLaneImageByte = 0x4021;                      // ER + 0x4021
+constexpr uint64_t kEventModeWord = 0x35650e8, kEventModeLane1 = 0x144;   // *(main + 0x35650e8) + 0x144
+
+// World server P6a (modding-docs world-server/P6-NOTES.md; re/R7-UI.md, R9-SLOTS.md). The menu operations a client sends as intents:
+// kShopBuy(w0 screen player, w1 entry 1..0x7ff, w2 count, w3 flag) -> bit 0 bought (stock 0xe88568, price 0xe88424, money on CM,
+// purchase record 0x5bdc5c, then the give 0xe889f8: bag add, recipe); its UI caller 0xf154a0 sets screen + 201 bit 0 on a buy.
+// kChallengeClaim(x0 CM, w1 id 1..kChallengeMax): state 3 -> 4 (0x63732c, kind 7 raised) and the coins (0x637480) when not a visitor.
+// kBagCommit / kContainerCommit(w0 player, w1 kind, x2 &{data, length} of 16-byte slots (+8 item word, +0xc count), w3 type, w4 id) -> 1:
+// the screen's temp copy written over the live slots (kind 0 or 4: the 130 bag slots of the player; another kind: the slice
+// kSliceOf(w0 type, w1 id, &first, &count) of kStoreOf(w0 player, w1 kind, w2 type, w3 id, w4 0)). Only the container screen's staged
+// path (an item held with X, commit 0xff3be8) goes through them; its A "Add" / "Take" moves write the live slots directly (P6-NOTES 18),
+// so a client watches the open screen's slots (kContainerScreenFrame, x0 = the screen: kind u8 +0x168, type u8 +0x148, id u16 +0x154).
+constexpr uint64_t kShopBuy = 0xe88868, kChallengeClaim = 0x645c90;
+constexpr uint64_t kBagCommit = 0xe707c0, kContainerCommit = 0xe709c0, kStoreOf = 0xe6dc2c, kSliceOf = 0x2ee4bc;
+constexpr uint64_t kContainerScreenFrame = 0xfeee78, kContainerScreenType = 0x148, kContainerScreenId = 0x154, kContainerScreenKind = 0x168;
+// The screen's u32 state at + kContainerScreenState (kContainerBrowsing: no item held); kContainerScreenCanAct(screen) bit 0: the container
+// is still there; kContainerScreenRefresh(screen): both panels re-read the live slots (ui/pkp_sort uses the same three).
+constexpr uint64_t kContainerScreenState = 0x160, kContainerScreenCanAct = 0xfef220, kContainerScreenRefresh = 0xff12e8;
+constexpr uint32_t kContainerBrowsing = 1;
+constexpr uint32_t kCommitKindBag = 0, kCommitKindBag2 = 4, kCommitKindNone = 9;
+// The funnel every item that enters a player's bag goes through: kBagGiveFunnel(x0 player, x1 stack (+8 u16 item & 0x1fff, +0xc count),
+// ...) (co-op's give log, pkp_coop_gives.cpp). P6a's craft probe logs its callers on a client (the craft commit is not found, R7 O1).
+constexpr uint64_t kBagGiveFunnel = 0x2e49c0;
+// The save regions the world shares (world/server/pkp_world_regions.h): save root + [from, to). Left out on purpose: the friendship
+// rows (save root + 0x120 .. 0x62f20, per player), the bags (0x13d5150 + 130 x 16, per player), the money (kSaveMoney, per player),
+// the identity (0x13d3a89), the clock (0x4a4404, the world time message), m_systemSave, the character status (0x7419d0 on: positions)
+// and the map data (cells: the cell deltas). Also the u32 at 0x741490 (just before m_developmentLevel): a client writes its own value
+// there again after every put-back and digest replace (rig3 run 4: drift put it back every 4 scans, the shared-regions digest never
+// matched); its writer is not mapped, so it stays each process's own.
+struct SharedRegion {
+    uint32_t from, to;
+    const char* name;
+};
+inline constexpr SharedRegion kSharedRegions[] = {
+    {0x8b860, 0x93ba0, "homes (m_Home: which habitat or house each creature lives in, P7w)"},
+    {0x22fef0, 0x23c3d0, "general requests (one entry per chara, P6b)"},
+    {0x4a26a0, 0x4a4404, "story and abilities"},
+    {0x4a4408, 0x4a5410, "story and abilities (after the clock)"},
+    {0x6a54f0, 0x741490, "contents, challenges, shop, histories"},
+    {0x741494, 0x7415e0, "area levels and contents (after the own u32)"},
+    {0x74169a, 0x7416ac, "contents before the money (after the stamp card: kStampCard .. kStampCardEnd is each player's own)"},
+    {0x7416b0, 0x7419d0, "contents tail (after the money)"},
+    {0x9659a0, 0x96c600, "quests (27 KB, PLAN 14; rounded up)"},
+    {0xa0ee20, 0xa516a8, "gimmicks, growth, placement, habitats (to kRelicSaveEnd: the last two buried items' cells)"},
+    {0x13d5970, 0x13db7c0, "common store"},
+    {0x13ea9a8, 0x1462438, "stage store"},
+};
+constexpr uint64_t kFriendGain = 0x3a89fc;      // (comp, s16 amount, w2 flag): every friendship gain; comp +0xc = u32 chara
+constexpr uint64_t kFriendGainChara = 0xc;
+
+// World server P6b (modding-docs world-server/P6-NOTES.md P6b; coop-v2/REQUESTS-RE.md 1, U1, U2). The general request entries: one per
+// chara (< kGeneralRequestCount) at save root + kGeneralRequests + chara * kGeneralRequestSize (the own CMNDAT copy; offline the game's
+// 3-way select takes it): +8 u8 state (0 none, 2 offered, 3 accepted, 4 fulfilled, 5 done), +0xe u8 progress, +0xf u8 type, +0x10 u16 the
+// request id, +0x12 u8 the target count, +0x14 u16 the reward item, +0x16 u8 its count, +0x18 u8 active (a request today). The unique
+// request manager MU = *(main + kUniqueManager): per id a 16-byte slot at MU + id * 16, +0 u16 the bound resident's actor id.
+constexpr uint64_t kGeneralRequests = 0x22fef0, kGeneralRequestSize = 0x30;
+constexpr uint32_t kGeneralRequestCount = 0x41a;
+constexpr uint64_t kGeneralState = 8, kGeneralProgress = 0xe, kGeneralType = 0xf, kGeneralId = 0x10, kGeneralTarget = 0x12;
+constexpr uint64_t kGeneralReward = 0x14, kGeneralRewardCount = 0x16, kGeneralActive = 0x18;
+constexpr uint64_t kUniqueManager = 0x3565160, kUniqueSlotSize = 0x10;
+// A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
+// (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
+// slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set
+// or kind (id >> 12) not 1..4: every item greyed, A does nothing) and a pick callback (GOT 0x34857f0 = 0x456d4c slot 0, 0x3485800 =
+// 0x456d58 slot 1 -> 0x473a60(slot, _, pick)) that opens the confirm and writes its handle to runner(slot) + kRunnerAnswer, which step 2
+// polls with 0xaa1f44 (a handle of -1 is never answered: 0xfe20f4). (0x456d64 / 0x456d70 -> 0x473be0 are another picker's pair.)
+constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
+
+// World server P6c (modding-docs world-server/P6-NOTES.md P6c). The workbench crafting screen (UI class 0xe3, one instance, vtable
+// pointer main + kCraftScreenVtable): per frame kCraftScreenFrame(x0 screen) while shown; + kCraftScreenState u32 (1 browsing, 6 the
+// yes / no confirm, 7 crafting (handler 0xeec9e0), 9 after). The general requests' met checker kGeneralChecker(x0 the request manager
+// M6): 3 <-> 4 from the bag count of the game's own player (coop-v2/REQUESTS-RE.md; called every frame by the general tick 0x61f220).
+constexpr uint64_t kCraftScreenFrame = 0xeec660, kCraftScreenVtable = 0x333cf28, kCraftScreenState = 0xa8;
+// CM (kCharacterManagerFrame's x0) + kComfortPassBusy: u8 set while a comfort tally pass 0x2c17c0 runs (the pass's cursor u16 at
+// CM + 0x800a4); the PC's per-frame open 0x7d41f4 reads it as *(GOT kCharaManagerRoot) + 0x800b8 and opens nothing while it is set.
+constexpr uint64_t kComfortPassBusy = 0x800a8;
+// The player's call of a world object's interaction handler (midhook kObjectPressCall: x0 the object, w1 kind 4 = press; the handler
+// is vtable + kObjectPressSlot). The PC object (kPcClass, kPcPending, kPcMenuOpen above) + kPcTimer: f32 the open delay.
+constexpr uint64_t kObjectPressCall = 0x313eb4, kObjectPressSlot = 0x28;
+constexpr uint64_t kPcTimer = 0x3c;
+constexpr uint64_t kGeneralChecker = 0x61f800;
+
+// ---- World server H6: building kits and construction (BUILDING-RE.md, BUILD-KIT-1205-RE.md, BUILD-KIT-TIMER-RE.md) ----
+// Three building classes (all derived from placed-object base 0x32643d0): vtables kBuildClass0/1/2.
+// Object fields: +0x18 u32 / +0x1c u16 = 6-byte object key (same 6 bytes kPlacedObjectByKey 0x7716c0 takes),
+// +0x51 s8 BuildState (kBuildState), +0x52 u8 pre-screen state (kBuildBeforeScreen), +0x57 u8 scaffold step (kBuildStep),
+// +0x59 u8 build record slot 0..15 / 0xff (kBuildSlot).
+// Build record R + kBuildRecords + slot * kBuildRecordSize: +0 6-byte key, +6 active (bit 0), +8 u16 worker chara id,
+// +0x10 f32 start time, +0x18 s8 state, +0x19 u8 scaffold step, +0x20 u8 worker-at-work.
+constexpr uint64_t kBuildClass0 = 0x327cf68, kBuildClass1 = 0x327d8d8, kBuildClass2 = 0x327e248;
+constexpr uint64_t kBuildObjKey = 0x18, kBuildBeforeScreen = 0x52;
+constexpr uint64_t kBuildRecordWorker = 0x08, kBuildRecordStep = 0x19, kBuildRecordWorking = 0x20;
+constexpr uint64_t kBuildKitStart = 0x85b430;          // kit deposit / start screen close (x0 = building)
+constexpr uint64_t kBuildKitScreenDone = 0xa93d44;     // () -> bit 0: kit screen closed
+constexpr uint64_t kBuildKitScreenStarted = 0xa93d78;  // () -> bit 0: player chose Start (else Cancel)
+constexpr uint64_t kBuildRecall = 0x8739f8;            // vt+0x4b8 of 0x327cf68/0x327e248: state-9 worker recall -> 0xa
+constexpr uint64_t kBuildTick7 = 0x86adb0;             // vt+0x870: state-7 construction tick (s0 = dt, x0 = building)
+constexpr uint64_t kBuildTick8 = 0x86b3e0;             // vt+0x878: state-8 construction tick (s0 = dt, x0 = building)
+constexpr uint64_t kBuildVtSetState = 0x778;           // SetBuildState 0x865da4(obj, state, from, leave_screen)
+constexpr uint64_t kBuildVtScreenClose = 0x900;        // 0x872160(obj, 0): close presser's kit screen UI
+constexpr uint64_t kBuildVtPreStart = 0x928;           // called with (obj, 0) before SetBuildState(obj, 6, 0xff, 1)
+
+// World server P7: area travel (modding-docs world-server/P7-NOTES.md, re/R11-AREAS.md). The filers on the trip record (kTripRecord):
+// kMoveByStage(rec, stage, w2, w3, w4, w5), kMoveByIndex(rec, destination index, w2); kIndexStage(index) -> the stage. Save root +
+// kVisitedBits u8[4]: a bit per stage visited (byte stage >> 3, bit stage & 7), which the act 0xbcde0 turns into GM + kStateLoadKind
+// (1 read STGDAT, 0 reset the stage). Dream Island's filer calls kMoveByStage from three exact return sites.
+constexpr uint64_t kMoveByStage = 0xbd5a0, kMoveByIndex = 0xbda20, kIndexStage = 0xa3ed34;
+constexpr uint64_t kVisitedBits = 0x98;
+constexpr uint64_t kDreamIslandMoveRet0 = 0x99bae0, kDreamIslandMoveRet1 = 0x99be6c, kDreamIslandMoveRet2 = 0x99c5a0;
+// The map page's departures (UI step 0xfb9270's confirm), each void and followed by the map closing: kDepartEvent(w0 player, w1 event,
+// w2 flag, w3 stage) for the events kDepartPlain / kDepartOnline (the same entry starts other events too), kDepartFollower(w0 player,
+// x1 &chara, w2 flag, w3 stage) and kDepartFollower2(w0 player, w1 flag, w2 stage). The event's callback 0x4b1b34 files kMoveByStage
+// (rec, stage, w2, 1, 0, 0) with w2 = 0, but for kPaletteTown the bit 1 of **(main + kFlagRoot) + kPaletteFlag when kPaletteAsk() is true.
+constexpr uint64_t kDepartEvent = 0x243820, kDepartFollower = 0x465840, kDepartFollower2 = 0x4656e0;
+constexpr uint32_t kDepartPlain = 0xeb1, kDepartOnline = 0xed8;
+constexpr uint64_t kFlagRoot = 0x3483b60, kPaletteFlag = 0x13d40d0, kPaletteAsk = 0xa40bc;
+constexpr uint8_t kPaletteTown = 0xc;
+// An area gate's entry kGateEntry(x0 trigger): its door kRoomFind(*(main + kRoomManager), &{u32 trigger + kTriggerKey, u16 + 4}), door +
+// kDoorGate s8 the gate id, kGateIndex(gate) -> the destination index (0xff none). Its passage's exit files kMoveByIndex.
+constexpr uint64_t kGateEntry = 0x7b0d80, kRoomManager = 0x3577da0, kRoomFind = 0x724680, kTriggerKey = 0x18, kDoorGate = 0x118;
+constexpr uint64_t kGateIndex = 0x7cc01c;
+// Progress of a move (log hooks): the leave sequence's step kLeaveStep(x0 seq) and the stage loader's step kLoaderStep(x0 loader), each
+// u32 state at + kStepState; the loader state 4 body kVisitedWriter (writes the visited bit of the stage it loads).
+constexpr uint64_t kLeaveStep = 0x240460, kLoaderStep = 0x241f00, kStepState = 0xc, kVisitedWriter = 0xb12a0;
+// The loader's entry is over at state kLoaderSettled (0x26, after the fade-in of states 0x23 / 0x24, ~6 s headless). Its job thread
+// GmSetupSub 0x241e60 (thread slot 8) loops on 100 ms sleeps until the state is 0x26 or 0x28, and the loader's exit 0x241a30 (vtable
+// 0x322ee88 slot 3, run by the trip manager 0x113b4dc when the next sequence is swapped in) joins that thread. So a move filed
+// before 0x26 deadlocks the game thread in 0x241a30 for good (P7 run s1: filed at state 0x23, no frame after).
+constexpr uint32_t kLoaderSettled = 0x26;
+
+// World server P7w: the world-state domains (modding-docs world-server/P7W-NOTES.md; extract/save_fields.tsv, serializer 0x5ca320: save
+// root = its object + 0x108). One world (owner call): every domain below is one copy, the server's; all of them lie in kSharedRegions.
+// Named for the logs (digests, a client's own writes) and the digest of each.
+struct WorldDomain {
+    uint32_t from, to;
+    const char* name;
+};
+inline constexpr WorldDomain kWorldDomains[] = {
+    {0x8b860, 0x93ba0, "homes"},                     // m_Home 0x41a x 0x20 (writer 0x2c6bc0: +8 type, +0xa house id, +0xc stage)
+    {0x4a26a8, 0x4a26c8, "abilities"},               // m_functionFlag, 256 bits (bag capacity reads 0x3f..0x42)
+    {0x4a4400, 0x4a4401, "trainer level"},           // m_trainerLevel (only writer 0x10c248)
+    {0x6bee48, 0x6cec30, "user history"},            // m_UserHistorySaveData
+    {0x6cfdd8, 0x6cfde0, "tip flags"},               // m_flags, m_flags2 (tutorial / hint bits)
+    {0x6cfdec, 0x6d2114, "recipes"},                 // m_recipeHistory (kSaveRecipes, 6 B per id)
+    {0x6d6179, 0x6d7371, "item history"},            // m_itemHistory (kSaveItemHistory, 1 B per item)
+    {0x6d7df4, 0x6d81f4, "tutorials"},               // m_tutorialHistory
+    {0x6d82ec, 0x6d84f4, "skills"},                  // m_pokeSkillHistory + m_pokeSkillWheelHistory
+    {0x6d84f4, 0x6d8574, "emotes"},                  // m_emoteHistory (R9's S35 row named 0x6d6179: that is m_itemHistory)
+    {0x6d85a4, 0x6f89a4, "habitat hints"},           // m_pokemonHistory 0x400 x 0x81
+    {0x6f89a4, 0x6fa1a4, "habitat history"},         // m_habitatHistory 500 x 0xc
+    {0x6fa1a4, 0x6faa09, "dex"},                     // m_pokemonDexHistory, m_pokemonDexReadHistory, m_pokeDexLvFinishHistory
+    {0x6fab09, 0x6fabd9, "photo histories"},         // m_photoDoneHistory, m_photoFrameHistory, m_photoFilterHistory
+    {0x6fafda, 0x73a532, "challenge history"},       // m_challengeStateHistory (claims overlaid per player: kSaveChallenges)
+    {0x73b278, 0x73b2f8, "refine recipes"},          // m_refineRecipeTableHistory
+    {0x740158, 0x7401bd, "item recipes"},            // m_itemAcquireRecipe
+    {0xa44198, 0xa4e1c0, "habitat records"},         // the stage's habitat records 0x401 x 0x28
+};
+// Bytes in kSharedRegions that are each player's own and never the world's: the camera (m_cameraRotationX / Y, m_cameraDistance).
+constexpr uint32_t kClientOwnFrom = 0x6cfde0, kClientOwnTo = 0x6cfdec;
+// The world-state writers (log hooks on the server; on a client the decisions are cut while its logic is off):
+// kHabitatRecompute (homes; spawns and removes residents 0x1c9dfc / 0x28ccc8) and kPopulationBatch run only while byte GM + 0x8c bit 7
+// is set (`ldrsb; tbnz #31`: mask bit 7, set in the offline pattern; coop-story/MASK-RE.md's "bit 31, set = skip" is wrong).
+// kHomeWrite(w0 chara, w1 type, w2 house id, w3 stage). kHabitatDetect(x0 habitat manager, w1, w2 placed index): a placed habitat's
+// detection (the world scan 0x9aa160 -> 0x9abe40 -> 0x9b1ebc). kHabitatFound(w0 hab) / kHabitatScene(w0 slot, w1 hab, w2 placed, w3
+// flag) / kDexSetters[i](w0 creature): bit i of the dex byte / kDexScene(w0 slot, x1 &actor id) / kRecipeLearn (kRecipeMax above):
+// coop-v2/DISCOVERY-RE.md. kWeatherTick(W) applies a pending weather and rolls every 1800 s of game time (ENVIRONMENT-RE.md).
+constexpr uint64_t kHabitatRecompute = 0x1cad60, kPopulationBatch = 0x1caa60, kHomeWrite = 0x2c6bc0;
+constexpr uint64_t kHabitatDetect = 0x957630, kHabitatFound = 0xa96f5c, kHabitatScene = 0x45f2a0;
+inline constexpr uint64_t kDexSetters[4] = {0xa982b0, 0xa983d4, 0xa984e4, 0xa985c8};
+constexpr uint64_t kDexScene = 0x3b9060, kRecipeLearn = 0x2e7240, kWeatherTick = 0x1fbbf4;
+// m_Home (kSaveHome above, kHomeSize per chara): + kHomeHouse u16 the house id (HOME-RE.md). m_habitatHistory: save root +
+// kHabitatHistory + hab * kHabitatHistorySize (hab < kHabitatMax): byte +0 bit 0 found, bit 1 scene shown.
+constexpr uint64_t kHomeHouse = 0xa;
+constexpr uint64_t kHabitatHistory = 0x6f89a4, kHabitatHistorySize = 0xc;
+
+// ---- World server P7 people domains: followers, passcode boxes, the event queue (modding-docs world-server/P7F-NOTES.md) ----
+// The party (offline one party, the local player's): kFollowInvite(PG, &u16 leader id, &u16 creature id, w3, w4) takes, offline,
+// only a leader whose player is this process's own (0x658fc0: vt+0x200); kFollowLeave(PG, w1 slot, &leader id, &creature id, w4,
+// w5) (w5 bit 0 skips the "still near" test); kFollowLeaveNpc(w0 0, &creature id, w2, w3) = the leave of whoever leads it (it reads
+// the leader from the block); kFollowStoryAttach(PG, &leader id, &creature id, x3). A resident (actor vt + kActorIsResident true):
+// part = actor vt + kFollowPart; part + kFollowBlock = its party block: + kFollowSaveIndex u32 its follow row index, + kFollowLeader
+// u16 its leader's actor id (offline the invite writes none; the follow walk reads it); part + kFollowDataId u16 its data id.
+// Follow row (kFollowRows) byte kFollowRowOn: following (0x3f1090).
+constexpr uint64_t kFollowInvite = 0x657a20, kFollowLeave = 0x659588, kFollowLeaveNpc = 0x2a1dc0, kFollowStoryAttach = 0x659280;
+// The player's follow call (likely the d-pad Up handler 0x2da9c0 -> 0x3fc460(x0, player)): per nearby creature kFollowCall(w0 lane,
+// &u16 creature id, w2 1, w3 1), which invites with leader = lane 0 ? [PM+0x30]+0x27fe : [PM+0x38]+0x27fe (lane = player vt+0x218).
+// kFollowCallFromPlayer: its return address in 0x3fc460. Other callers (0x117b98, 0x12cae4) are the event / contents side (a talk's
+// "follow me") (verified static).
+constexpr uint64_t kFollowCall = 0x404e34, kFollowCallFromPlayer = 0x3fc808;
+// The stamp rally (each player's own, so not in kSharedRegions; player_data keeps it per UUID): save root + kStampCard .. kStampCardEnd.
+// The weekly reset 0x64ecc0 clears +0 .. +0xa2 (u8 +0 the card); u8 +0xa1 flags (bits 3-4 tested); 0x741682 the dates (u64, u32, u64,
+// u32). Cloud Island keeps its own at kStampCardCloud (outside every region). The PC's stamp rally screen update kStampScreen (vtable slot
+// main+0x333a7e8, per frame while shown) pays the exchange with the coin setter 0x645ebc (verified static; the end 0x74169a likely).
+constexpr uint32_t kStampCard = 0x7415e0, kStampCardEnd = 0x74169a, kStampCardCloud = 0xfd83f4;
+constexpr uint64_t kStampScreen = 0xfce300;
+constexpr uint64_t kActorIsResident = 0x1d8, kFollowPart = 0x408, kFollowBlock = 0x35e0, kFollowSaveIndex = 0xc, kFollowLeader = 0x10;
+constexpr uint64_t kFollowDataId = 0x39f0, kFollowRowOn = 9;
+// The area-move carry (save root + kFollowCarry, kFollowCarryCount entries of kFollowCarrySize: u16 data id, +2 16-byte parents id
+// (all zero = empty), +0x12 flag): read and cleared by the arrival 0x6571a0, offline only; each creature is found or spawned beside
+// PM slot 0's player and invited to it.
+constexpr uint64_t kFollowCarry = 0x7400f4, kFollowCarrySize = 0x14, kFollowCarryCount = 5, kFollowCarryParents = 2;
+// Passcode boxes: kUserIdOf(x0 &16-byte out, x1 player) = the player's user id (offline: the save's own id, save root + kOwnUserId).
+// Callers kPasscodeRegisterRet (inside 0x7784a0, the box's registration at placement: x1 = the placing actor (obj+0x40); one box per
+// id) and kPasscodeOwnerRet (inside 0x784800, "is this box mine": x1 = PM slot 0's player). Records: save root + kPasscodeBoxes,
+// kPasscodeBoxCount of kPasscodeBoxSize: +8 u32 x | y << 16, +0xc u16 z, +0xe bit 0 in use, +0x18 u32 passcode, + kPasscodeOwner 16-byte id.
+constexpr uint64_t kUserIdOf = 0x2cfc88, kPasscodeRegisterRet = 0x778530, kPasscodeOwnerRet = 0x7848c0;
+constexpr uint64_t kPasscodeBoxes = 0xa35ad8, kPasscodeBoxSize = 0x30, kPasscodeBoxCount = 32, kPasscodeOwner = 0x1c;
+
+// ---- World server H8: Dream Island trips (modding-docs world-server/re/DREAM-ISLAND-WS-RE.md) ----
+// Stage 0xb (Dream Island, map 0xb). Enter: kDreamIslandEnter(s0 scale, x0 islandState, w1 requester, w2 seed, w3 theme, w4 themed, w5 param)
+// writes seed/theme/themed to *(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed (memory-only) and islandState = *(main + kDreamStateRoot) +
+// kDreamStateOffset (memory-only), then 0x99ae98 saves the return stage into R + kDreamReturnStage (saved in CMNDAT) and files stage 0xb.
+// Leave: kDreamIslandLeave(x0 islandState, w1 requester) -> 0x99d380 -> 0x99bea8 -> return stage from R + kDreamReturnStage.
+// Save: kSaveRequest(mgr, &req, mode, flag) refuses kind 0/1 when stage_table[stage]+3 == 0; kind 2 passes and writes CMNDAT + STGDAT11 + SCSHDAT.
+// Stage 0xb (Dream Island, map 0xb) has no static map data; offline Dream Island runs on stage 0xc (kStageDreamOffline) with w4 = 1
+// (GM + 0x41 = 1) and GM + kGmDreamFlags bit 0 set (#1270). Loader state 11 (0xb2748) checks *(islandState + kDreamStateThemed) != 0
+// and calls 0x99cac0 with seed/theme/themed from *(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed; state 22 -> 27 (0xb2834) waits
+// for 0x99ae98 terrain gen. islandState + kDreamStateTarget (+0x1f0) is the return stage from R + kDreamReturnStage.
+constexpr uint8_t kStageDreamIsland = 0xb, kStageDreamOffline = 0xc;
+constexpr uint64_t kGmDreamFlags = 0x10;   // GM + 0x10 bit 0: Dream Island active in-place on stage 0xc
+constexpr uint64_t kGmDreamOffline = 0x41;   // GM + 0x41 (u8): the move's w4 (1 = offline Dream Island load)
+// Read by the loader stall log (#1270, loader states 22 / 27): *(main + kWorld) + these.
+constexpr uint64_t kWorldMeshProgress = 0x6c050e8;   // f32, terrain mesh build progress
+constexpr uint64_t kWorldGenDone = 0x6c050c0;        // u32, terrain generator job completion word
+constexpr uint64_t kDreamIslandEnter = 0x9a50ac, kDreamIslandLeave = 0x9a5260;
+// kOwnMemberIndexFn() -> u8 at kOwnMemberIndex of *(main + kOwnMemberIndexRef): this process's own member index. The enter's 0x99cac0
+// keeps island phase 1 only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).
+constexpr uint64_t kOwnMemberIndexFn = 0x25a480;
+constexpr uint64_t kDreamStateRoot = 0x3483bc8, kDreamStateOffset = 0x327d40;
+constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
+constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
+constexpr uint64_t kDreamGenObj = 0x98, kDreamGenSeed = 0xa1ec, kDreamGenTheme = 0xa1f0, kDreamGenThemed = 0xa1f2;
+constexpr uint64_t kDreamReturnStage = 0x7416da;
+
+// ---- World server H11: home-return arrival flag (modding-docs world-server/re/HOME-ARRIVAL-RE.md) ----
+// GM + kStateArriveHome u8: copied from kMoveByStage's w3 & 1 (rec+0x10 -> 0xbcde0 GM+0x68 -> GM+0x38 on load).
+// When 1 offline, stage arrival 0xb3480 calls 0x4e7c40(home_mgr, 0, 1) reading save root + kHomeRecord (u16 room +0,
+// u32 flag +4), and loader 0x24316c queues event 0xeb2 ("Your home could not be found...") when no home exists.
+// When 0, 0xb3480 uses normal area entrance / 0x6ffb90 safe arrival and 0x24316c skips event 0xeb2.
+constexpr uint64_t kStateArriveHome = 0x38;
+constexpr uint64_t kHomeRecord = 0xa316a0;
+// ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
+// kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
+// craft count (R+kCraftCountSave), challenge progress (kChallengeCraft), and reports (kCraftReport).
+constexpr uint64_t kCraftExecute = 0x74df80;
+constexpr uint64_t kCraftRecipeTable = 0x3483ab8;        // GOT: data-table manager (**); recipe table at +0x330 (+0x10)
+constexpr uint64_t kCraftResultNullRec = 0x3483c10;      // GOT: fallback recipe record when [entry+8] == 0
+constexpr uint32_t kCraftCountSave = 0x7416b0;           // save root +: u16 total craft count (clamped to 9999 = 0x270f)
+constexpr uint32_t kItemHistory = 0x6d6179;              // save root +: m_itemHistory (1 B per item, bits 0/1/6)
+constexpr uint32_t kItemHistoryMax = 0x11f8;
+constexpr uint32_t kRecipeHistory = 0x6cfdec;            // save root +: m_recipeHistory base (0x2328 B)
+constexpr uint32_t kRecipeHistoryFlags = 0x6cfdf0;       // save root +: flags byte at +id*6 (bit 1 learned, bit 4 crafted)
+constexpr uint32_t kRecipeHistoryStride = 6;
+constexpr uint32_t kRecipeHistoryMax = 1499;
+constexpr uint32_t kRecipeHistoryBytes = 0x2328;
+constexpr uint32_t kChallengeHistory = 0x6fafda;         // save root +: m_challengeStateHistory
+constexpr uint32_t kChallengeHistoryBytes = 0x3f558;
+constexpr uint64_t kItemHistoryMark = 0x2e51d8;          // (player, item_id, show_notice, w3, count): sets R+0x6d6179 bits
+constexpr uint64_t kItemAcquireRecipes = 0x2e5fc0;       // (player, item_id, quiet, out_info, w4): unlocks item-acquire recipes
+constexpr uint64_t kRecipeCraftedCheck = 0x450f1c;       // (recipe_id) -> bit 0: m_recipeHistory bit 4 (already crafted)
+constexpr uint64_t kChallengeCraft = 0x63ff00;           // (challenge_mgr, recipe_id, count, is_first_craft)
+constexpr uint64_t kRecipeSetCrafted = 0x5c0458;         // (recipe_id, bool): sets bit 4 (0x10) of R+0x6cfdf0+id*6
+constexpr uint64_t kCraftReport = 0x1136af4;             // (result_item_id, count, total_craft_count)
+// ---- World server H15: photos (world/client/pkp_world_photo.*, world/server/pkp_world_photo.*) ----
+// Album (R+0x1718bb0, /G00/SCSHDAT.BIN) stays local per client via the save overlay keep list.
+// Photo histories: R+kPhotoHistory (0xd0 B, bit 0 = taken, bit 1 = viewed), reported via kHistoryReport(4, subject).
+// Island photo slots: R+kPhotoSlots (inside m_saveStage / STGDAT), 40 slots x 0x6400 B at [mgr + kPhotoSlotBuf],
+// sizes u64 at mgr + kPhotoSlotSizes + slot * 8, written by kPhotoSlotWrite(mgr, slot, image, size).
+constexpr uint32_t kPhotoHistory = 0x6fab09;
+constexpr uint32_t kPhotoHistoryBytes = 0xd0;
+constexpr uint64_t kHistoryReport = 0x1136580;           // (w0 kind: 2=recipe, 3=item, 4=photo subject; w1 id)
+constexpr uint32_t kPhotoSlots = 0x1232b40;              // save root +: stage photo slot manager (40 slots)
+constexpr uint32_t kPhotoSlotBuf = 0x8;                  // mgr +: u8* buffer (40 * 0x6400 B)
+constexpr uint32_t kPhotoSlotSizes = 0x678;              // mgr +: u64 sizes[40]
+constexpr uint32_t kPhotoSlotCount = 40;
+constexpr uint64_t kPhotoSlotWrite = 0x610d14;           // (mgr, slot < 40, image_ptr, size <= 0x6400) -> 1
+// ---- World server H16: server-forwarded moments + client challenge-tick cut ----
+// Moments forwarded to the acting client (world/server/pkp_world_moments.*, world/client/pkp_world_moments.*):
+//   kDexScene(slot, &actor_id), kRecipeLearn(player, id, quiet, w3..w7) -> kRecipeNotice(slot, id, w2..w6),
+//   kHabitatScene(slot, habitat, placed, flag). (kDexScene, kRecipeLearn, kHabitatScene are declared above.)
+// Client challenge-history writer (o.client-challenge-history-writer): kChallengeTick(CM) steps 15 challenges/frame
+// and calls 0x637040 to reset R+0x6fb0ae+id*0xd8 to 0x01; skipped on a logic-off client.
+// kDexScene, kRecipeLearn and kHabitatScene are declared with the P7w writers above (same addresses).
+constexpr uint64_t kRecipeNotice = 0x2f5480;
+constexpr uint64_t kChallengeTick = 0x631220;
+// Client fruit-tree gimmick writers (#1269; R+0xa27b98 266 x 72 B fruit slots, the server's). The tick vt+0xb0 0x7a7440 calls fruit
+// create 0x7a6e0c per spot; on a failed create it stores -1 into its object and, at kFruitSlotStore0/1 (`str w25, [x8, #16/#40]`,
+// x8 = slot + spot*4), into the save slot. The fall 0x7a82a0 clears slots and drops the fruit.
+constexpr uint64_t kFruitTreeTick = 0x7a7440, kFruitTreeFall = 0x7a82a0;
+constexpr uint64_t kFruitSlotStore0 = 0x7a7678, kFruitSlotStore1 = 0x7a772c, kFruitSlotOff0 = 16, kFruitSlotOff1 = 40;
+// ---- World server H17: follower leave-all cut and player stop-following (world/server/pkp_world_followers.cpp) ----
+// kFollowLeaveAll() reads [PM+0x30]+0x27fe and calls 0x551b40(&id), which offline walks PG+0x148 (all seated players' followers)
+// and calls kFollowLeave (0x659588) at return offset kFollowLeaveAllCall (0x551e60).
+constexpr uint64_t kFollowLeaveAll = 0x472460;
+constexpr uint64_t kFollowLeaveAllCall = 0x551e60;
+// ---- World server H18: lane-1 identity & PM[0] swap (world/server/pkp_world_acting.*) ----
+// Save root + kOwnPlayerName (0x13d3a68): 33 B m_PlayerName + 16 B m_UserID at kOwnUserId (0x13d3a89) = 49 B total.
+// kMoveInLeaderCmp (0x4dbcbc, midhook in main.sites): inside 0x4db9f4 ("Wanna move in here?"), compares w8 (creature
+// leader actor id) against w9 ([PM+0x30]+0x27fe).
+constexpr uint64_t kOwnPlayerName = 0x13d3a68;
+constexpr size_t kOwnPlayerNameSize = 0x21;
+constexpr size_t kOwnIdentityBytes = kOwnPlayerNameSize + kUserIdSize;
+static_assert(kOwnPlayerName + kOwnPlayerNameSize == kOwnUserId && kOwnIdentityBytes == 49, "49 B identity block");
+constexpr uint64_t kMoveInLeaderCmp = 0x4dbcbc;
+// ---- World server H19: stage-scoped island photo slots + passcode box IDs ----
+// R+kPhotoSlots (0x1232b40) = m_saveStage.m_photoSlotSaveData (per-stage STGDAT; serializer 0x610188 writes
+// m_sPhotoSlotInfo +0x10, m_bPhotoSlotValid +0x650, m_arImageDataSize +0x678, and the heap buffer [mgr+8] 40*0x6400 B).
+// Passcode box (gimmick 0x1b, "safe"): item id 1677 (0x68d), placed variation / part id 2958 (0xb8e, 1x1x1).
+constexpr uint32_t kPhotoSlotValid = 0x650;              // mgr +: u8 m_bPhotoSlotValid[40]
+constexpr uint32_t kPasscodeBoxItem = 1677;              // 0x68d "safe"
+constexpr uint16_t kPasscodeBoxPart = 2958;              // 0xb8e 1x1x1 (gimmick 0x1b)
+
+// ---- Clean-room terminal client M3: rendering parity & pure puppet pipeline ----
+// Primary/alternate in-world frame arms and outside-frame cut-roots (main-relative):
+constexpr uint64_t kFrameInWorld = 0xb8400;
+constexpr uint64_t kFrameAltArm = 0xb8180;
+constexpr uint64_t kGmPostFrame = 0xbb244;
+constexpr uint64_t kTargetScan = 0x2de8d4;
+constexpr uint64_t kAutoPickup = 0x3fb9e0;
+constexpr uint64_t kPlayerLogic = 0x2d9b20;
+// In-world visual/A1/A2/A6 calls and GOT slots:
+constexpr uint64_t kStageBringUp = 0xb93fc;              // 23-state stage/sky/lighting bring-up FSM
+constexpr uint64_t kWindAndShader = 0xb99c0;             // cosmetic wind & shader time
+constexpr uint64_t kWorldDirtyReset = 0xb9e80;           // world render dirty-flag reset & 3s temp list decay
+constexpr uint64_t kMovementMgr = 0x69f160;              // slot-0 movement components
+constexpr uint64_t kEnvRender = 0x1e31c0;                // env/sky/lighting render uniforms (eye 0 / 1)
+constexpr uint64_t kWeatherVisualApply = 0x1d88b8;       // pure visual weather sky/fog/rain applier (no R writes)
+constexpr uint64_t kChunkMeshStep = 0xbada0;             // focus pos + chunk/terrain mesh updater (0x2015a0)
+constexpr uint64_t kStageChangeFsm = 0xbaf54;            // stage-change FSM (GM + 0x3bb600)
+constexpr uint64_t kGlowDraw1 = 0x97d280, kGlowDraw2 = 0x97d3e0, kGlowDraw3 = 0x97d660;
+constexpr uint64_t kGotStageBringUp = 0x3483fd8;
+constexpr uint64_t kGotWind = 0x3484040;
+constexpr uint64_t kGotMovement = 0x3484008;
+constexpr uint64_t kGotCameraMgr = 0x3483df8;
+constexpr uint64_t kGotChunkMesh = 0x3483b10;
+constexpr uint64_t kGotEnvRender = 0x3484058;
+constexpr uint64_t kGotWeatherVisual = 0x3484000;
+constexpr uint64_t kGotTwoPlayerSwitch = 0x3483ad0;
+constexpr uint64_t kGotReadyA = 0x3484030, kGotReadyB = 0x3484038;
+constexpr uint64_t kGotAttachMgr = 0x3484d90;
+constexpr uint64_t kGotRenderRoot = 0x3483bc8;
+constexpr uint64_t kGmFlagsOff = 0x10;
+constexpr uint8_t kGmActiveBit = 0x20;
+constexpr uint64_t kGmPlayerCtrlOff = 0xa0;
+constexpr uint64_t kGmStageChangeOff = 0x3bb600;
+constexpr uint64_t kPadBytesOff = 1704;
+constexpr uint64_t kTwoPlayerFlagOff = 562;
+// StageBringUp (0xb93fc) diagnostic / ready fields:
+constexpr uint64_t kSbuStateOff = 0x28;                  // u32 FSM state (0..22; 0x16 = ready)
+constexpr uint64_t kSbuFlagsOff = 0x30;                  // u32 flags (bit 0 set when 0xbb52c completes)
+constexpr uint64_t kSbuStepOff = 0x34;                   // s8 progress counter (>= 7 for state 0x16)
+// EnvRender / Weather visual offsets:
+constexpr uint64_t kEnvRender2pFlag = 0x80471;
+constexpr uint64_t kEnvRender2pClearA = 0x700f0, kEnvRender2pClearB = 0x70114, kEnvRender2pClearC = 0x7011c;
+constexpr uint64_t kEnvWeatherActiveOff = 0x150c0;
+constexpr uint64_t kEnvWeatherDirtyOff = 0x44;           // (Env + kEnvWeather) + 68: dirty flag set by kSetWeather
+constexpr uint64_t kEnvWeatherTimerOff = 0x8;            // (Env + kEnvWeather) + 8: float transition timer
+constexpr uint64_t kEnvWeatherHoldOff = 0x108;           // Env + 264: weather hold byte cleared each post-frame
+constexpr uint64_t kWorldIndoorFlagOff = 0x8bba738;
+// Pure puppet pipeline (replaces 0x288574/0x26b0f0 + 0x288c80/vt+0x58/vt+0x60 without AI, warps, or R writes):
+constexpr uint64_t kManagerKind3 = 0x250;                // PM +: 2 kind-3 special actor slots
+constexpr unsigned kManagerKind3Count = 2;
+constexpr uint64_t kManagerKind4 = 0x260;                // PM +: 5 kind-4 extra actor slots
+constexpr unsigned kManagerKind4Count = 5;
+constexpr uint64_t kActorRemovedStateOff = 0x1ec1;       // u8 == 8 when actor pending cleanup
+constexpr uint64_t kGotPauseGate = 0x3484da0;
+constexpr uint64_t kGotVisCfg = 0x3483b70;               // GOT -> ptr -> +8 -> +0x6b8 s32 actor fade-in ms (tail of 0x26944c)
+constexpr uint64_t kVisCfgPtrOff = 0x08;
+constexpr uint64_t kActorVisFadeMsOff = 0x6b8;
+constexpr uint64_t kGotMoveRef = 0x3483d50;              // GOT -> float default/reference speed for 0x26b0f0 move-target sync
+constexpr uint64_t kPauseGateQuery = 0x08a324;           // (obj) -> bit 0 paused/cutscene gate
+constexpr uint64_t kPlayerCtrlSlot0Off = 0x238;          // pctrl + 0x238: own-player controller (slot 0); +0x18..+0x230 are resident CreatureAIs
+constexpr uint64_t kPlayerCtrlActiveOff = 0x179;         // ctrl + 0x179: active byte
+constexpr uint64_t kPlayerCtrlVtTick = 0x28;             // ctrl->vt[+0x28](ctrl, dt)
+constexpr uint64_t kActorVtGetPos = 0x10;
+constexpr uint64_t kActorVtPreStep = 0x58;
+constexpr uint64_t kActorVtPostStep = 0x60;
+constexpr uint64_t kActorVtLogic = 0x108;
+constexpr uint64_t kActorVtPostBone = 0x110;
+constexpr uint64_t kActorVtModelReady = 0x3e0;
+constexpr uint64_t kActorVtXformPost = 0x438;            // actor->vt[+0x438](actor, dt) tail of 0x273abc
+constexpr uint64_t kActorVtMoveGate = 0x478;             // actor->vt[+0x478](actor) -> bit 0 move-sync gate
+constexpr uint64_t kActorMoveGateCheck = 0x6e0ad0;       // (u16 id) -> u32 move-sync gate fallback
+constexpr uint64_t kActorPreStepA = 0x265f20;            // (actor + 0x20)
+constexpr uint64_t kActorPreStepB = 0x266278;            // (actor + 0x08)
+constexpr uint64_t kActorSubAnimA = 0x3c1878;            // (actor + 0x4f8, dt)
+constexpr uint64_t kActorSubAnimB = 0x3c19b8;            // (actor + 0x4f8)
+constexpr uint64_t kActorSubAnimC = 0x3c1ea0;            // (actor + 0x4f8, dt)
+constexpr uint64_t kActorSubVisA = 0x266864;             // (actor + 0x598)
+constexpr uint64_t kActorSubVisB = 0x266a10;             // (actor + 0x580)
+constexpr uint64_t kActorXformStep = 0x266b30;           // (actor + 0x20b0, dt)
+constexpr uint64_t kActorVisStep = 0x266f00;             // (actor + 0x21c0)
+constexpr uint64_t kActorDitherQuery = 0x0ec1c8;         // (target_actor) -> bit 0 occluded
+constexpr uint64_t kActorRenderSubmit = 0x109ca4;        // (render_mgr, render_handle, alpha)
+constexpr uint64_t kActorFadeSet = 0x233ebc;             // (actor, mode, val, fade_sec)
+constexpr uint64_t kActorFlagSync = 0x268910;            // (actor, kind, val)
+constexpr uint64_t kActorModelFsm = 0x268a80;            // 4-state model/motion-pack loader FSM (sets kActorModelFlag/kActorDrawFlag)
+constexpr uint64_t kActorAttachStep = 0x269240;          // (slot, dt)
+constexpr uint64_t kActorAttachSlotCount = 0x01149c;     // () -> u32 extra attachment slots
+constexpr uint64_t kActorAttachNotify = 0x269324;        // (attach_mgr, byte)
+constexpr uint64_t kActorModelPostB = 0x2697a0;          // (actor + 0xfb0, actor, dt)
+constexpr uint64_t kActorModelPostC = 0x269b20;          // (actor + 0x1570, actor, dt)
+constexpr uint64_t kActorModelPostD = 0x269e6c;          // (actor + 0x1980, actor)
+constexpr uint64_t kActorAnimPre = 0x26b3cc;             // (actor + 0x18f8)
+constexpr uint64_t kActorAnimPlay = 0x26b660;            // (actor + 0x1980, actor, dt)
+constexpr uint64_t kActorAnimFace = 0x26bb98;            // (actor + 0x1f10, actor, dt)
+constexpr uint64_t kActorAnimScale = 0x3efc2c;           // (actor + 0x1f80, actor)
+constexpr uint64_t kActorAnimGroundA = 0x26bd58;         // (actor)
+constexpr uint64_t kActorAnimGroundB = 0x26c260;         // (actor)
+constexpr uint64_t kActorAnimPostA = 0x26cb30;           // (actor)
+constexpr uint64_t kActorAnimPostB = 0x26cc3c;           // (actor, dt)
+constexpr uint64_t kActorAnimPostE = 0x26d7e4;           // (actor)
+constexpr uint64_t kActorPostSync = 0x26da4c;            // (actor, 0, dt)
+constexpr uint64_t kActorAttachSnap = 0x27451c;          // (actor, xform_vec, kind, flag): visual bone/xform snap from 0x273abc
+constexpr uint64_t kActorXformBias = 0x28037e0;          // rodata float4 visual bias added to actor + 0x2110 in 0x273abc
+constexpr uint64_t kActorPlayerPostBone = 0x3fab00;      // (player + 0x28b0, player): visual IK/bone post-pass from Player vt+0x110 (0x2df798)
+constexpr uint64_t kActorSkelCommit = 0x3e731c;          // (actor + 0x5b8, dt): commits world render skeleton
+constexpr uint64_t kActorVisBudget = 0x288e80;           // (PM): distance-sorts actors, requests motion packs, arms 0x268a80
+// Actor sub-component offsets used by pure puppet steps:
+constexpr uint64_t kActorOffPreB = 0x08, kActorOffPreA = 0x20;
+constexpr uint64_t kActorOffSubAnim = 0x4f8, kActorOffPostDirty = 0x515, kActorOffSubVisB = 0x580;
+constexpr uint64_t kActorOffSubVisA = 0x598, kActorOffSkel = 0x5b8, kActorOffModelPostB = 0xfb0;
+constexpr uint64_t kActorOffModelPostC = 0x1570, kActorOffAttach0 = 0x1860, kActorOffAttachN = 0x1878;
+constexpr uint64_t kActorAttachSlotStride = 24, kActorAttachSlotActiveOff = 15;
+constexpr uint64_t kActorOffAnimPre = 0x18f8, kActorOffAnimFlagSrc = 0x1944, kActorOffAnimPlay = 0x1980;
+constexpr uint64_t kActorOffModelPostDGate = 0x1e6c, kActorOffAnimFace = 0x1f10;
+constexpr uint64_t kActorOffScaleTimer = 0x1f70, kActorOffAnimScale = 0x1f80, kActorAnimScaleValOff = 0xe4;
+constexpr uint64_t kActorOffXformStep = 0x20b0, kActorOffVisStep = 0x21c0;
+constexpr uint64_t kActorOffXformVecA = 0x2100, kActorOffXformPos = 0x2110, kActorOffXformVecB = 0x2130, kActorOffXformSkip = 0x21b6;
+constexpr uint64_t kActorOffDitherTarget = 0x23d0, kActorOffRenderClearA = 0x23d8, kActorOffRenderClearB = 0x23dc;
+constexpr uint64_t kActorOffModelReadyFlag = 0x23ee, kActorOffAnimFlagByte = 0x2423, kActorOffVisBit = 0x2427;
+constexpr uint64_t kActorOffFadeTimer = 0x2438;
+constexpr uint64_t kActorOffMoveDst = 0x243c, kActorOffMoveSrcA = 0x2444, kActorOffMoveSrcB = 0x244c;
+constexpr uint64_t kActorOffAttachByte = 0x2456, kActorOffEdgeFlags = 0x245e, kActorOffExtraTimer = 0x246c;
+constexpr uint64_t kActorOffPlayerPostBone = 0x28b0;
+constexpr uint64_t kRenderMgrFromWorld = 0x2f4350;       // [*(GOT 0x3483bc8)] + 3096576 + 848 = 0x2f4350
+// Follow camera (via kGotCameraMgr -> CameraManager + 0x10 for local player 0):
+constexpr uint64_t kCamMgrFollow0 = 0x10;                // CameraManager + 0x10: player 0 embedded follow camera
+constexpr uint64_t kCamOffPitch = 0xa0, kCamOffYaw = 0xa4, kCamOffDist = 0xb0, kCamOffDistTgt = 0xb4, kCamOffDistBase = 0xb8;
+constexpr uint64_t kCamOffManual = 0xff, kCamOffPreset = 0x120;
+constexpr uint64_t kCamOffTwinPitch = 0x124, kCamOffTwinYaw = 0x128, kCamOffIdle = 0x13c, kCamOffSnap = 0x148;
+// Title 9-language player name table (R + 0x741799 raw m_PlayerName; R + 0x74187c unpacked table checked by kTitleNameMissing 0xf71250):
+constexpr uint64_t kPlayerNameRaw = 0x741799;            // R +: 9 * 0x19 B raw UTF-8 name per language
+constexpr uint64_t kPlayerNameRawStride = 0x19;
+constexpr uint64_t kPlayerNameTable = 0x74187c;          // R +: 9 * 0x20 B unpacked (25 B UTF-8 + u32 lang at +0x1c)
+constexpr uint64_t kPlayerNameTableStride = 0x20;
+constexpr uint64_t kPlayerNameLangOff = 0x1c;
+constexpr uint32_t kPlayerNameLangs = 9;
+// Stage-enter daily spawn-date refresh (0xb5340 -> 0x9c8d8c -> 0x993460; writes 18x12 B date slots at R+0x13d3344/0x13d33b8):
+constexpr uint64_t kDailySpawnRefresh = 0x993460;
+// Native talk Message (0x370 B) & text_ref field offsets for kWinOpen / kWinNext / kWinChoices:
+constexpr uint64_t kTextRefTextId = 0x08, kTextRefArgsCount = 0x18, kTextRefArgsCap = 0x20, kTextArgPtrOff = 0x08;
+constexpr uint32_t kTextArgTypePtr = 6;
+constexpr uint64_t kMsgClosable = 0x366;
+
+// M6: off-R player position/heading accessors, native block outline renderer, and ability wheel/setter:
+constexpr uint64_t kPlayerSetPosHook = 0x2e3e1c, kPlayerGetPosHook = 0x2e4084;
+constexpr uint64_t kPlayerSetHeadHook = 0x2e4314, kPlayerGetHeadHook = 0x2e4420;
+constexpr uint64_t kBodyPos0 = 0x70, kBodyPos1 = 0x80;
+constexpr uint64_t kSetPosGuardRoot = 0x3565118;
+constexpr uint64_t kSetPosGuardMode = 0x58, kSetPosGuardActive = 0x85, kSetPosLimitOff = 0x24c;
+constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = 0x9328e0, kOutlineAdd = 0x932460;
+constexpr uint64_t kAbilitySet = 0x2f85f0, kAbilityCycle = 0x3e35b8, kAbilityPresent = 0x2d7440;
+constexpr uint64_t kPlayerAbilityComp = 0x3950;
+
+// M7: drop-spawn notice client cut, pure-visual drop sync (0x9cd380 pools), and block break-drop lookup:
+constexpr uint64_t kDropSpawnNotice = 0x30c9ec;
+constexpr uint64_t kDropVisPos = 0x3f4d74, kDropVisTick = 0x3f6934, kDropVisOff = 0x10;
+constexpr uint64_t kDropThird = 0x20810, kDropThirdCount = 128;
+constexpr uint64_t kDropCamRefRoot = 0x3482e78, kDropCamRefOff = 0x30;
+constexpr uint64_t kBlockHasDrop = 0x17d680, kBlockDropItem = 0x1f4260;
+constexpr uint64_t kGotBlockDropMgr = 0x3483c80, kBlockDropMgrOff = 0x11058;
+
+// M8: native Bag (0x8d) open wrapper (0xa99e04(slot=0, flag=0) -> 0xa99cb0), R-writer cuts, and drop intercept:
+constexpr uint64_t kBagScreenOpen = 0xa99e04;
+constexpr uint64_t kBagHotbarSyncA = 0x2eff9c, kBagHotbarSyncB = 0x2ec198;
+constexpr uint64_t kBagDropSelected = 0xe70334;
+constexpr uint64_t kBagSortR = 0xe70130, kItemAcquireNotice = 0x2e5f30;
+
+// M9: native MainMenu (0xba) open wrapper (0xa8977c(slot=0), gated on kFlagTest(kFeatureMainMenu)) and PC/Shop/Challenges/Dex leaf R-writer cuts:
+constexpr uint64_t kMainMenuOpen = 0xa8977c;
+constexpr uint32_t kFeatureMainMenu = 0x4c;
+constexpr uint64_t kPcObjCloseR = 0x7d440c;
+constexpr uint64_t kPcTopLevelR = 0xefdfd0, kPcTopPopupA = 0xf00a7c, kPcTopPopupB = 0xf00c90;
+constexpr uint64_t kChallengeFavR = 0xf06260;
+constexpr uint64_t kShopSubPaneR = 0xf18714;
+constexpr uint64_t kPcItemsR1 = 0xf4d354, kPcItemsR2 = 0xf4ed68;
+constexpr uint64_t kDexUnreadA = 0xeeea04, kDexUnreadB = 0xf75990, kDexUnreadC = 0xf856a8;
+
+// M10: native Stamp Rally (0x127) coin getter/setter, coins-due sum, current-stamp bytes, and stamp-card R-writer cuts (kCraftExecute & kContainerCommit already defined):
+constexpr uint64_t kMoneyGet = 0x645ee8, kMoneySet = 0x645ebc, kStampExchangeSum = 0x6506c0;
+constexpr uint64_t kStampCardWriteA = 0x650400, kStampCardWriteB = 0x650e2c, kStampCardWriteC = 0x650c34;
+constexpr uint32_t kStampCurrent = 0x73ce4e, kStampCurrentSize = 5;
+constexpr uint16_t kClassStampRally = 0x127;
 
 }  // namespace nxrt::games::pkp::layout

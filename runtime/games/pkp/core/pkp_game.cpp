@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: the whole game module as one nxrt::game::Info (pkp_game.h). Play-mode hooks come here as they are found.
 #include "core/pkp_game.h"
-#include "core/pkp_coop.h"
 #include "core/pkp_journal_feature.h"
 #include "input/pkp_aim.h"
 #include "input/pkp_aim_debug.h"
@@ -22,11 +21,18 @@
 #include "ui/pkp_menu.h"
 #include "ui/pkp_prompt_scale.h"
 #if NXRT_TESTTOOLS
-#include "test/pkp_coop_probe.h"
 #include "test/pkp_movie_test.h"
 #include "test/pkp_taa_probe.h"
 #include "test/pkp_test_bridge.h"
+#include "test/pkp_test_bridge_probes.h"
 #include "test/pkp_touch_probe.h"
+#include "test/pkp_ws_probe.h"
+#include "test/pkp_ws_world_probe.h"
+#include "test/pkp_ws_live_probe.h"
+#include "test/pkp_ws_move_probe.h"
+#include "test/pkp_ws_talk_probe.h"
+#include "test/pkp_ws_motion_probe.h"
+#include "test/pkp_ws_batch_probe.h"
 #endif
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
@@ -106,9 +112,9 @@ constexpr Entry port(const Feature* f) { return {f, {settings::Key::Count, setti
 
 using enum settings::Key;
 constexpr Entry kEntries[] = {
-    port(&kSaveUuidFeature), port(&kLinkplayFeature), port(&kJournalFeature), port(&kCoopFeature),
+    port(&kSaveUuidFeature), port(&kLinkplayFeature), port(&kJournalFeature),
 #if NXRT_TESTTOOLS
-    port(&kCoopProbeFeature), port(&kTestBridgeFeature),
+    port(&kTestBridgeFeature),
 #endif
     port(&kLinkTripsFeature), port(&kLinkDigSpotsFeature), port(&kModsFeature), port(&kPlayFeature), port(&kKbmFeature),
 #if NXRT_TESTTOOLS
@@ -117,7 +123,13 @@ constexpr Entry kEntries[] = {
     port(&prompt_scale::kPromptScaleFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature),
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
-    port(&kTaaProbeFeature), port(&kTouchProbeFeature),
+    port(&kTaaProbeFeature), port(&kTouchProbeFeature), port(&kWsProbeFeature),   // ws_probe: world-server Gate 0, env NXRT_WS_PROBE
+    port(&kWsWorldProbeFeature),   // ws_world_probe: world-server Gate 0 G0.3 / G0.4, env NXRT_WS_WORLD
+    port(&kWsLiveProbeFeature),    // ws_live_probe: world-server Gate 0 G0.4 parts 2-3 / G0.5, env NXRT_WS_LIVE
+    port(&kWsMoveProbeFeature),    // ws_move_probe: world-server Gate 0 G0.7, env NXRT_WS_MOVE
+    port(&kWsTalkProbeFeature),    // ws_talk_probe: world-server Gate 0 event lanes (concurrent talks), env NXRT_WS_TALK
+    port(&kWsMotionProbeFeature),  // ws_motion_probe: world-server P2c motion spike, env NXRT_WS_MOTION
+    port(&kWsBatchProbeFeature),   // ws_batch_probe: world-server P2d runtime batch, env NXRT_WS_BATCH
 #endif
     port(&kShoulderCameraFeature),
     mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
@@ -179,6 +191,20 @@ void install_render_all(uint64_t base, const play::DisplaySettings& d, int windo
 void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     Registry& r = reg();
     if (r.installed) return;
+#if NXRT_TESTTOOLS
+    test_bridge::Role br;
+    br.name = "solo";
+    br.has_renderer = true;
+    br.allow_world_mut = true;
+    br.status = [](::Ctx* c, uint64_t b, uint64_t frame, std::string* out) {
+        *out = "{\"bridge_role\":\"solo\",\"node\":0,\"role\":\"solo\",\"standing\":\"offline\",\"authority\":false,"
+               "\"in_session\":false,\"synced\":false,\"members\":0,\"stage_up\":" +
+               std::string(test_bridge::b2s(test_bridge::stage_is_up(b))) + ",\"area\":" + std::to_string(test_bridge::current_area(b)) +
+               ",\"title_name_missing\":" + test_bridge::b2s(test_bridge::title_name_missing(c, b)) + ",\"frame\":" + std::to_string(frame) + "}";
+        return true;
+    };
+    test_bridge::set_role(br);
+#endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);
     for (size_t i = 0; i < kFeatureCount; ++i)
         if (kFeatures[i]->install) kFeatures[i]->install(FeatureInstall{base, host, s, r.sets[i]});

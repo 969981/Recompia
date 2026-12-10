@@ -79,10 +79,10 @@ export const GAMES = [
     pages: ['home', 'linkplay', 'mods', 'achievements', 'saveedit', 'news', 'setup'],
   },
   {
-    // co-op saves are played only from here (coop_save.rs refuses one as the singleplayer save); the install itself is Recompia's
+    // co-op worlds are hosted and joined from here (worldserver.js); the install itself is Recompia's
     id: 'coop', product: 'recompia', name: t('Recompia: Co-op'), tab: t('Co-op'), icon: 'users', home: 'coop', mods: 'coop', install: false,
     look: null, settings: true,
-    feature: { title: t('Play the story together'), text: t('Up to 4 players, on their own PCs or together on one') },
+    feature: { title: t('Play the story together'), text: t('Up to 4 players on a shared persistent world') },
     pages: ['coop', 'mods', 'news'],
   },
   {

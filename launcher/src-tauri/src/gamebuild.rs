@@ -166,6 +166,7 @@ pub fn mod_plan_changed(game_dir: &Path) -> bool {
 
 /// The points a hooks file lists, as `module offset kind word` (the core and modplan.py write them in the same spelling); the record of
 /// what was built has the site as a fifth column, left off here.
+#[allow(dead_code)]
 fn points_of(path: &Path) -> Vec<String> {
     let body = fs::read_to_string(path).unwrap_or_default();
     body.lines()
@@ -176,6 +177,7 @@ fn points_of(path: &Path) -> Vec<String> {
 }
 
 /// Every point of the plan in `plan` is built into pkp.exe. The game turns a mod whose point is missing off at start (hook_built_in).
+#[allow(dead_code)]
 pub fn plan_is_built(game_dir: &Path, plan: &Path) -> bool {
     let built = points_of(&game_dir.join(MOD_HOOKS_BUILT));
     points_of(plan).iter().all(|p| built.contains(p))

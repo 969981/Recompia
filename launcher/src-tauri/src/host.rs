@@ -767,8 +767,19 @@ pub fn sync_runtime_files(src: &Path, game_dir: &Path) -> Result<(), String> {
         return Ok(());
     }
     let lib = runtime_lib_name();
+    let world_libs: &[&str] = if cfg!(windows) {
+        &["recompia_server_rt.dll", "recompia_world_rt.dll"]
+    } else if cfg!(target_os = "macos") {
+        &["librecompia_server_rt.dylib", "librecompia_world_rt.dylib"]
+    } else {
+        &["librecompia_server_rt.so", "librecompia_world_rt.so"]
+    };
     let decoders = has_decoder_dlls();
-    let wanted = |n: &str| n == lib || (decoders && n.starts_with("astcdec-") && n.ends_with(".dll"));
+    let wanted = |n: &str| {
+        n == lib
+            || world_libs.contains(&n)
+            || (decoders && n.starts_with("astcdec-") && n.ends_with(".dll"))
+    };
     let Ok(rd) = std::fs::read_dir(src) else { return Ok(()) };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();

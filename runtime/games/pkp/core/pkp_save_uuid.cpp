@@ -211,6 +211,80 @@ void save_uuid_repair() {
     repair();
 }
 
+bool save_identity(std::string* uuid_hex, std::string* name, std::string* why) {
+    constexpr size_t kUserIdAt = 0x61, kUserNameAt = 0x40, kUserNameSize = 0x21;
+    const stdfs::path p = save_files::account_dir() / "S00" / "SYDAT.BIN";
+    Bytes b;
+    if (!read_all(p, &b)) {
+        *why = "no " + u8(p);
+        return false;
+    }
+    if (b.size() < kUserIdAt + 16) {
+        *why = u8(p) + " is " + std::to_string(b.size()) + " bytes, too short";
+        return false;
+    }
+    static const uint8_t kZero[16] = {};
+    if (std::memcmp(b.data() + kUserIdAt, kZero, 16) == 0) {
+        *why = u8(p) + " has no player UUID (all zero)";
+        return false;
+    }
+    char hex[33];
+    for (size_t i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", b[kUserIdAt + i]);
+    *uuid_hex = hex;
+    const char* n = reinterpret_cast<const char*>(b.data() + kUserNameAt);
+    name->assign(n, strnlen(n, kUserNameSize));
+    return true;
+}
+
+bool save_look(std::vector<uint8_t>* look, std::string* why) {
+    // m_CharacterCreate[0] in the unpacked CMNDAT of this game version (coop-save/SAVE-FILES-RE.md anchors; re-read 2026-12-07 on the
+    // world rig's save: record 0 = the owner's look). The offset moves between save versions, so the bytes are checked for sense.
+    constexpr size_t kLookAt = 0x21ff84, kLookBytes = 12;
+    // A world client's save holds only S00; the launcher puts the player's own single-player CMNDAT beside it (#1264,
+    // launcher world_server.rs LOOK_SOURCE_DIR), outside account/ so the game never loads it.
+    const stdfs::path own = save_files::account_dir() / "G00" / "CMNDAT.BIN";
+    const stdfs::path copy = save_files::save_dir() / "look-source" / "CMNDAT.BIN";
+    std::error_code ec;
+    const stdfs::path p = stdfs::is_regular_file(own, ec) ? own : copy;
+    Bytes file;
+    if (!read_all(p, &file)) {
+        *why = "no " + u8(own) + " and no " + u8(copy) + " (no single-player save to take the look from)";
+        return false;
+    }
+    NXLOG_I(kTag, "look: read from %s (%s)", u8(p).c_str(), p == own ? "this launch's own save" : "the launcher's copy of the single-player save");
+    if (file.size() < kCmnHeader || rd32(file, 0) != kCmnMagic) {
+        *why = u8(p) + " is not a game common save";
+        return false;
+    }
+    const uint32_t end = rd32(file, kCmnEndAt);
+    if (end <= kCmnHeader || end > file.size()) {
+        *why = u8(p) + " has a bad compressed size";
+        return false;
+    }
+    size_t raw_n = 0;
+    void* raw_p = tinfl_decompress_mem_to_heap(file.data() + kCmnHeader, end - kCmnHeader, &raw_n, TINFL_FLAG_PARSE_ZLIB_HEADER);
+    if (!raw_p) {
+        *why = u8(p) + " does not decompress";
+        return false;
+    }
+    const uint8_t* raw = static_cast<const uint8_t*>(raw_p);
+    const bool fits = raw_n >= kLookAt + kLookBytes;
+    if (fits) look->assign(raw + kLookAt, raw + kLookAt + kLookBytes);
+    mz_free(raw_p);
+    if (!fits) {
+        *why = u8(p) + " is too short for the look (" + std::to_string(raw_n) + " bytes unpacked)";
+        return false;
+    }
+    bool sane = (*look)[0] <= 1;   // sex 0 / 1; every part and colour index is small
+    for (uint8_t v : *look) sane = sane && v < 0x80;
+    if (!sane) {
+        *why = u8(p) + " holds no look where this game version keeps it (another save version?)";
+        look->clear();
+        return false;
+    }
+    return true;
+}
+
 namespace {
 void install(const FeatureInstall&) { save_uuid_repair(); }
 }  // namespace

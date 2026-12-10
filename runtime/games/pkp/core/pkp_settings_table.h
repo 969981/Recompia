@@ -111,12 +111,6 @@ inline constexpr Spec kSpecs[] = {
     b(QualityProbe, "quality_probe", false, "Log what the quality hooks see (diagnostics)."),
     i(GameTaa, "game_taa", 0, 0, 2, "Experimental: 1 turns on the engine's camera TAA jitter, 2 also its TemporalAA3 pass switch (0: the game's)."),
     player(b(LinkInteractEverywhere, "link_interact_everywhere", false, "Experimental: Link Play visitors can interact outside Palette Town.")),
-    // Seamless co-op: written by the launcher into the environment of one launch (NXRT_PKP_COOP, NXRT_PKP_COOP_ROLE, ...), never by a
-    // Settings row. Not a gameplay mod: it is a way to start the game, not a change to how it plays.
-    b(Coop, "coop", false, "Launcher only: this launch plays a seamless co-op session (with coop_role, coop_group and coop_member)."),
-    unset_by_default(s(CoopRole, "coop_role", "", "host visit", "Launcher only, with coop: host opens the co-op session, visit joins it.")),
-    s(CoopGroup, "coop_group", "", "", "Launcher only, with coop: the id of the co-op group this launch plays in."),
-    s(CoopMember, "coop_member", "", "", "Launcher only, with coop: this player's member id in the group (32 hex digits)."),
     b(UuidRepair, "uuid_repair", true, "At start, give a save with the player UUID earlier builds shared a UUID of its own."),
     gameplay(b(JumpMomentum, "jump_momentum", true, "A running jump keeps the running speed in the air.")),
     player(d(JumpMomentumStrength, "jump_momentum_strength", 1.0, 0.0, 1.0, "With jump_momentum: how much of the extra running speed is kept.")),
@@ -145,14 +139,32 @@ inline constexpr Spec kSpecs[] = {
     live(i(Resolution, "resolution", 0, 0, 100, "On a phone, the 3D picture's resolution in percent of the screen per side, 15 to 100 (0: worked out once from [display] render_scale and [upscale] scene_scale, the keys before it).")),
     live(s(DynamicResolutionMode, "dynamic_resolution_mode", "gpu", "gpu thermal", "On a phone with Dynamic Resolution: gpu follows the GPU's time per frame; thermal also caps the resolution by the phone's thermal headroom (dynamic_resolution_headroom, same section), so the GPU can run at lower clocks before the phone throttles.")),
     live(d(DynamicResolutionHeadroom, "dynamic_resolution_headroom", 0.85, 0.5, 0.95, "With dynamic_resolution_mode = thermal: the thermal headroom to hold (1.0 = the severe throttling status; about 0.033 per degree C); the device's light-throttling threshold minus 0.03 when lower.")),
-    live(s(DynamicResolutionState, "dynamic_resolution_state", "", "", "Written by a phone's Dynamic Resolution: what it learned (the settled percent, its floor, the thermal cap) for one screen, mode, Resolution, upscaler and frame cap, so the next start begins there. Cleared by deleting it."))
+    live(s(DynamicResolutionState, "dynamic_resolution_state", "", "", "Written by a phone's Dynamic Resolution: what it learned (the settled percent, its floor, the thermal cap) for one screen, mode, Resolution, upscaler and frame cap, so the next start begins there. Cleared by deleting it.")),
+    // World server: how one launch plays, like coop above: written by the launcher (NXRT_PKP_WORLD_MODE, ...) or the command line
+    // (pkp --world-server, --connect <address>), never by a Settings row (it cannot change while the game runs). Not a gameplay mod.
+    s(WorldMode, "world_mode", "off", "off server client", "Launch mode: off plays the game alone, server runs this game as the world server (with [boot] gfx = null: no window), client joins the server at world_connect."),
+    i(WorldPort, "world_port", 47620, 1, 65535, "With world_mode = server: the UDP port the world server listens on (clients use it when world_connect names no port)."),
+    s(WorldConnect, "world_connect", "", "", "With world_mode = client: the world server's address, host or IPv4 with an optional :port."),
+    s(WorldPassword, "world_password", "", "", "With world_mode: the server's password (server: empty lets anyone join; client: the one sent at join)."),
+    i(WorldMaxPlayers, "world_max_players", 4, 1, 4, "With world_mode = server: how many players may be connected at once."),
+    i(WorldAutosaveMinutes, "world_autosave_minutes", 10, 0, 1440, "With world_mode = server: minutes between automatic world saves (0: off)."),
+    i(WorldBackupEvery, "world_backup_every", 6, 0, 1000, "With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only)."),
+    i(WorldBackupsKept, "world_backups_kept", 10, 1, 1000, "With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first)."),
+    s(WorldRelay, "world_relay", "", "", "With world_mode: optional UDP relay address (host[:port], default port 47621) for NAT traversal."),
+    s(WorldServerId, "world_server_id", "", "", "With world_relay: server id on the relay (1..32 ASCII letters, digits, '-' or '_')."),
+    s(WorldImportUuid, "world_import_uuid", "", "", "With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag, money and friendships on first boot (empty: read from the save)."),
+    b(WorldPauseWhenEmpty, "world_pause_when_empty", false, "With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused.")
 };
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<size_t>(Count), "one Spec per Key");
 
 // Keys of older builds, read and ignored without a warning (an old pkp.ini keeps loading); the launcher never writes them.
 inline constexpr const char* kRetired[] = {
-    "link_story_coop",   // Story co-op (every player's own story), replaced by seamless co-op (coop)
-    "coop_members",      // the launch roster a co-op session waited for, retired by drop-in / drop-out (members join any time)
+    "link_story_coop",   // Story co-op (every player's own story), retired
+    "coop",              // Co-op v2, replaced by World Server
+    "coop_role",         // Co-op v2, replaced by World Server
+    "coop_group",        // Co-op v2, replaced by World Server
+    "coop_member",       // Co-op v2, replaced by World Server
+    "coop_members",      // Co-op v2 launch roster, retired
     "native_touch",      // native touch on / off, replaced by touch_mode; never shipped
 };
 

@@ -84,6 +84,51 @@ pub struct Config {
     pub game: String,
     /// Crest's own options (crest_cmds.rs), under a key of their own. Set only by Crest's commands: a page's copy never changes them.
     pub crest: CrestOptions,
+    /// Saved World Server (co-op v3) join list: name, address, port and optional password. Kept in launcher.json, never in pkp.ini.
+    pub world_servers: Vec<WorldServerEntry>,
+    /// Last-used World Server host settings on this PC (world folder, port, password, max players, connection mode).
+    pub world_host: WorldHostConfig,
+}
+
+/// One saved server in the launcher's World Server join list (launcher.json `world_servers`).
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(default)]
+pub struct WorldServerEntry {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub port: u16,
+    pub password: String,
+    pub relay: String,
+    pub server_id: String,
+}
+
+/// Host settings for running a World Server on this PC (launcher.json `world_host`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct WorldHostConfig {
+    pub world_dir: String,
+    pub port: u16,
+    pub password: String,
+    pub max_players: u8,
+    /// "relay" (default) or "direct" (opt-in under Advanced).
+    pub mode: String,
+    pub relay: String,
+    pub server_id: String,
+}
+
+impl Default for WorldHostConfig {
+    fn default() -> Self {
+        Self {
+            world_dir: String::new(),
+            port: 47620,
+            password: String::new(),
+            max_players: 4,
+            mode: "relay".to_string(),
+            relay: String::new(),
+            server_id: String::new(),
+        }
+    }
 }
 
 /// launcher.json `crest`.

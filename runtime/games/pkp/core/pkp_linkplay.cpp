@@ -13,7 +13,6 @@
 // host's Spectator setting, the session flag and the advertise data are not touched. Known gaps (the parent project): the visitor's join notice
 // and the host's settings row still say Spectator Mode; a visitor's bag goes home with it as in Palette Town.
 #include "core/pkp_linkplay.h"
-#include "core/pkp_coop.h"
 #include "core/pkp_settings.h"
 
 #include <atomic>
@@ -177,11 +176,6 @@ namespace {
 // Initialize, CreateNetwork and Scan (coop_ldn.c cldn_ident), all after the game's first frame.
 void publish_coop_mods() {
     std::vector<std::string> mods = nxrt::mods::gameplay_mods();
-    if (settings::get_bool(settings::Key::Coop)) {
-        mods.insert(mods.begin(), kCoopRules);
-        NXLOG_I("pkp", "Co-op rules: \"%s\" (hook sites hash %s): a join from a build with other rules or other sites is refused", kCoopRules,
-                PKP_SITES_HASH);
-    }
     services::ldnapi::set_coop_mods(mods);
 }
 

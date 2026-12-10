@@ -1111,3 +1111,243 @@ midhook 0x710072cda4
 midhook 0x710072cdb0
 midhook 0x710072d040
 midhook 0x710072d04c
+#   World server Gate 0 G0.4 / G0.5 (test/pkp_ws_live_probe.cpp, test-only): "logic off" switches of a client. The whole actor
+#   update 0x710026b0f0 (x0 = actor, s0 dt; players, residents, kinds 3/4), the resident's own update 0x7100298b20 (vt 0x322f7f8 +0x108, x0 = actor, from the actor update 0x710026b0f0 on the job workers), its component
+#   update 0x71003cc8d0 (x0 = actor+0x2d30), the population driver 0x71000ba8c0 (spawners, traces, respawn), the character manager
+#   frame 0x71002ca740 (comfort tally, Environment Level) and the three unnamed environment sub-ticks after the clock in the stage
+#   frame 0x71000b8400: 0x71001e5c48 (Env+0x110), 0x71001ef1c0 (Env+0x11058), 0x71001f7ce0 (Env+0x14f98)
+entryhook 0x710026b0f0
+entryhook 0x7100298b20
+entryhook 0x71003cc8d0
+entryhook 0x71000ba8c0
+entryhook 0x71002ca740
+entryhook 0x71001e5c48
+entryhook 0x71001ef1c0
+entryhook 0x71001f7ce0
+#   World server P2d (world/client/pkp_world_logic_off.cpp): the creature AI state tick 0x710031bc10 (vt 0x32500a8 slot 5, on the AI
+#   thread; carries out AIState orders, starts the behaviours' actions and bubbles). It returns at once on a visitor; a logic-off client
+#   returns the same way.
+entryhook 0x710031bc10
+#   World server P4 (world/client/pkp_world_cuts.cpp: the client's cut points, where a player action becomes an intent for the server):
+#   the block break leaf 0x71009c0810 (all value arguments: member?, x, y, z, ...; it calls 0x17f818), the block placement 0x7100593e9c
+#   (x1 item stack, x2 cell s16[3]; read only, for the item word) and the cell writer it calls 0x7100137e20 (cut when called from
+#   0x593e9c), the bag drop 0x71002ebe0c (x0 player, w1 count; the selected bar slot at player+0x5a39), the dig-spot reward 0x7100980ca0
+#   (its only caller is 0x137e20; a client never runs it).
+entryhook 0x71009c0810
+entryhook 0x7100593e9c
+entryhook 0x7100137e20
+entryhook 0x71002ebe0c
+entryhook 0x7100980ca0
+#   World server P4b (world/server/pkp_world_dirty.cpp, world/client/pkp_world_cuts.cpp): the dirty-cell mark 0x710020d240 (world,
+#   &u32 cell word, w2 kind < 6, w3, w4, x5; every cell writer reaches it through 0x3f4344; the server turns each mark into a delta),
+#   the part add 0x7100211de0 (cut when called from the placement 0x594da0 at LR 0x5966d0), the part remove 0x7100137620 (cut when
+#   called from 0x594da0 at LR 0x596684), the placed-part pick-up 0x71001a921c (x0 pool record, w1 lane), the player placement
+#   0x7100593120 (logged on the client, to see the button path).
+entryhook 0x710020d240
+entryhook 0x7100211de0
+entryhook 0x7100137620
+entryhook 0x71001a921c
+entryhook 0x7100593120
+#   World server P4c (world/client/pkp_world_own_player.cpp): the player input component update 0x71003128a0 (virtual, x0 = component,
+#   component+8 = the player): logs the own player's pad bytes, hold timers and the pad gate (the button path; P4-NOTES.md P4c).
+entryhook 0x71003128a0
+#   World server P5a (world/server/pkp_world_talks.cpp, pkp_world_talk_window.cpp; the client's talk start cut 0x71003180e0 is declared
+#   above): an event lane's runner tick 0x7100475fb8 (x0 = runner) and queue dispatch 0x7100479380 (x0 = Q, w1 = lane), run in the
+#   causer's acting scope; the script dispatcher 0x710044f6e8 (x0 track, x1 command; census and cues); the message window calls of
+#   the message body 0x44f820 (w0 = the window slot = the lane), answered by the server for a lane that runs a player's talk: can-open
+#   0x7100aa2e64, open 0x7100aa1324, timed open 0x7100aa1600, can-next 0x7100aa2d8c, next 0x7100aa1438, showing 0x7100aa1e6c, auto
+#   0x71000bf270, choices 0x7100aa1510, choice arg 0x7100aa31c0, picked 0x7100aa237c, picked index 0x7100aa21cc, choice done / close
+#   0x7100aa2f40 / 0x7100aa2a30 and 0x7100aa3298 / 0x7100aa30ec, up 0x7100aa2bdc, up-closable 0x7100aa2454, close 0x7100aa2604, close
+#   style 0x7100aa26dc.
+entryhook 0x7100475fb8
+entryhook 0x7100479380
+entryhook 0x710044f6e8
+entryhook 0x7100aa2e64
+entryhook 0x7100aa1324
+entryhook 0x7100aa1600
+entryhook 0x7100aa2d8c
+entryhook 0x7100aa1438
+entryhook 0x7100aa1e6c
+entryhook 0x71000bf270
+entryhook 0x7100aa1510
+entryhook 0x7100aa31c0
+entryhook 0x7100aa237c
+entryhook 0x7100aa21cc
+entryhook 0x7100aa2f40
+entryhook 0x7100aa2a30
+entryhook 0x7100aa3298
+entryhook 0x7100aa30ec
+entryhook 0x7100aa2bdc
+entryhook 0x7100aa2454
+entryhook 0x7100aa2604
+entryhook 0x7100aa26dc
+#   The client's A press 0x710031347c (x0 = the player's action component, x1 = the player): what it holds when pressed is logged
+#   (world/client/pkp_world_talk.cpp), which settles why a press reaches the talk start or not.
+entryhook 0x710031347c
+#   World server P5b (world/client/pkp_world_talk_text.cpp): the text tag expansion 0x7100e97160 (x1 slot, x2 in, x3 size, x4 out): a
+#   talk's texts the server resolved for its causer replace what this PC would resolve (names, numbers, items).
+entryhook 0x7100e97160
+#   World server P6a (world/client/pkp_world_menu_cuts.cpp): the menu operations a client sends as intents instead of running: the
+#   shop's buy 0x7100e88868 (w0 screen player, w1 entry, w2 count, w3 flag; returns bit 0 = bought), the challenge claim 0x7100645c90
+#   (x0 the challenge manager, w1 id), the bag commit 0x7100e707c0 and the container commit 0x7100e709c0 (w0 player, w1 kind, x2 the
+#   screen's temp vector {data, length} of 16-byte slots, w3 type, w4 id; the container screen's commit 0xff3be8 calls both).
+entryhook 0x7100e88868
+entryhook 0x7100645c90
+entryhook 0x7100e707c0
+entryhook 0x7100e709c0
+#   World server P6c (world/server/pkp_world_requests.cpp): the general requests' met checker 0x710061f800 (x0 the request manager; 3 <-> 4
+#   from the game's own player's bag): skipped per frame on the server, run in each acting player's scope.
+entryhook 0x710061f800
+#   World server P6e (world/client/pkp_world_cuts.cpp): the placed-part break leaf 0x71009c1590 (the swing tools' hit on a placed part,
+#   from 0x42c8a0 / 0x42f77c; value arguments w0 lane, w1 x, w2 y, w3 z, x5, w6, w7 and seven stack words; it calls the broken notice
+#   0x135b00 and the break core 0x17f818, which removes the part with its drops and contents): cut on a client, run by the server.
+entryhook 0x71009c1590
+#   World server P6e: the swing tool's drop of what it broke, 0x710042cd5c (only caller 0x42c3dc in the tool hit 0x42b188, right after
+#   the block break leaf or the part break leaf: the block's or the part's item; x0 drop manager, x1 &item slot, x2 &position, w3 w5 w6,
+#   s0, [sp] u8; it spawns through 0x9c1df8 -> kDropSpawn): cut on a client after its break was cut, run by the server after the leaf.
+entryhook 0x710042cd5c
+#   World server H6 (world/client/pkp_world_building_cuts.cpp): building kits and construction ticks.
+#   0x710085b430: building kit deposit / start screen close (x0 = building); cut on client when 0xa93d44() && 0xa93d78(), sent as BuildKit::Start.
+#   0x71008739f8: class 0x327cf68/0x327e248 state-9 kit press (worker recall -> 0xa); cut on client, sent as BuildKit::Recall.
+#   0x710086adb0 / 0x710086b3e0: state-7 / state-8 construction ticks (s0 = dt, x0 = building); skipped on client so only the server advances construction.
+#   (0x710085ec8c, class 0x327d8d8 state-9 completion -> 0xc, is already hooked above.)
+entryhook 0x710085b430
+entryhook 0x71008739f8
+entryhook 0x710086adb0
+entryhook 0x710086b3e0
+#   World server P7 (world/client/pkp_world_travel.cpp; modding-docs world-server/re/R11-AREAS.md T1): the map page's departures, which
+#   play the departure event before the filer: the event start 0x7100243820 (w0 player, w1 event 0xeb1 / 0xed8, w2 flag, w3 stage; also
+#   called with other events from the loader and callbacks) and the departures with a follower 0x7100465840 (w0 player, x1 &chara, w2
+#   flag, w3 stage) and 0x71004656e0 (w0 player, w1 flag, w2 stage): cut on a client, the press goes to the server as a travel request.
+entryhook 0x7100243820
+entryhook 0x7100465840
+entryhook 0x71004656e0
+#   World server P7 (world/shared/pkp_world_trip.cpp): the move's progress for the logs (R11-A, the first-visit stall): the leave
+#   sequence's step 0x7100240460 and the stage loader's step 0x7100241f00 (x0 the sequence, u32 state at +0xc), the visited-bit writer
+#   0x71000b12a0 (loader state 4).
+entryhook 0x7100240460
+entryhook 0x7100241f00
+entryhook 0x71000b12a0
+#   World server P7w (world/server/pkp_world_domain_writers.cpp, world/client/pkp_world_logic_off.cpp; modding-docs world-server/
+#   P7W-NOTES.md): the world-state writers. The habitat / home recompute 0x71001cad60 (writes m_Home through 0x2c6bc0, spawns and
+#   removes residents) and the population batch 0x71001caa60, the m_Home writer 0x71002c6bc0 (w0 chara, w1 type, w2 house, w3 stage),
+#   a placed habitat's detection 0x7100957630 (x0 the habitat manager, w2 the placed index) and the weather tick 0x71001fbbf4 (W:
+#   applies a pending weather, rolls every 1800 s of game time): logged on the server, cut on a client while its logic is off.
+entryhook 0x71001cad60
+entryhook 0x71001caa60
+entryhook 0x71002c6bc0
+entryhook 0x7100957630
+entryhook 0x71001fbbf4
+#   World server P7 people (world/server/pkp_world_passcode.cpp; modding-docs world-server/P7F-NOTES.md): the user-id getter
+#   0x71002cfc88 (x0 &16-byte out, x1 player; offline the save's own id for everyone). Its passcode-box callers (return 0x7100778530 in
+#   the placement 0x71007784a0, 0x71007848c0 in the owner test 0x7100784800) get the asked player's UUID on the server.
+entryhook 0x71002cfc88
+#   World server H8 (world/server/pkp_world_travel.cpp, world/client/pkp_world_travel.cpp; DREAM-ISLAND-WS-RE.md):
+#   Dream Island leave entry 0x71009a5260 (x0 islandState, w1 requester; 0x71009a50ac enter and 0x7100241324 save request are declared above).
+entryhook 0x71009a5260
+#   World server H14 (world/client/pkp_world_craft.cpp): craft executor 0x710074df80 (x0 workbench, w1 recipe_id, w2 count, w3 consume,
+#   w4 skip_online): observed on the client (never skipped) to send CraftResult (kind 29) so the server replays world-state writes.
+entryhook 0x710074df80
+#   World server H15 (world/client/pkp_world_photo.cpp): history report 0x7101136580 (w0 kind 4 = photo subject, w1 subject id)
+#   and island photo slot writer 0x7100610d14 (x0 R+0x1232b40, w1 slot 0..39, x2 image ptr, x3 size <= 0x6400).
+entryhook 0x7101136580
+entryhook 0x7100610d14
+#   World server #1267 (world/server/pkp_world_acting.cpp): the local class's is-local vt+0x200 0x71002e3d9c (true for PM slot 0's body
+#   only) answers true for the acting body inside an acting scope; its local-pad test vt+0x1f8 0x71002e3d5c keeps the fields' answer.
+entryhook 0x71002e3d9c
+entryhook 0x71002e3d5c
+#   World server H16 (world/client/pkp_world_logic_off.cpp): periodic challenge evaluator 0x7100631220 (steps 15 active challenges/frame
+#   and calls 0x637040 to write 0x01 into R+0x6fb0ae+id*0xd8 when 0x6371b0 says a challenge regressed; o.client-challenge-history-writer):
+#   skipped on a logic-off client so the server's challenge states stay authoritative.
+entryhook 0x7100631220
+#   World server H17 (world/server/pkp_world_followers.cpp): dismiss-all-followers helper 0x7100472460 (reads [PM+0x30]+0x27fe and calls
+#   0x551b40 -> 0x659588 at 0x551e60 on every entry in the offline solo party list PG+0x148; callers: 0xb6254, 0xbd1f4, 0x45596c via talk
+#   commands 0x21/0x3c, and SM states 5/6 at 0xe7be40/0xe7c050/0xe7d120/0xe7d22c): cut outside a player acting scope so boot/background
+#   calls never wipe seated players' followers.
+entryhook 0x7100472460
+#   World server #1269 (world/client/pkp_world_logic_off.cpp): the fruit tree tick's two save-slot stores after a failed fruit create
+#   (0x71007a7678 +16, 0x71007a772c +40) and the fruit fall 0x71007a82a0. They write fruit slots in R+0xa27b98..0xa2c670 (266 x 72 B) on
+#   an offline client (IsVisitor is 0), causing drift reverts and H13 resyncs. The tick itself runs (it grows and shows fruit).
+midhook 0x71007a7678
+midhook 0x71007a772c
+entryhook 0x71007a82a0
+#   World client (world/client/pkp_world_outcomes.cpp): the PC's stamp rally screen update 0x7100fce300 (vtable slot 0x710333a7e8; per
+#   frame while the screen is up): seen; its card bytes and the exchange's coins go to the server as one outcome.
+entryhook 0x7100fce300
+#   World client (world/client/pkp_world_follow_call.cpp): the player's follow call 0x7100404e34 (w0 lane, x1 &u16 creature id, w2, w3;
+#   from the d-pad Up path 0x3fc460 at return 0x3fc808): sent as a Follow intent, not invited on the client.
+entryhook 0x7100404e34
+#   Terminal client F3 (world/terminal/pkp_terminal_frame.cpp, pkp_terminal_wall.cpp):
+#   Zero-up client frame (0x71000b8400, 0x71000b8180) and outside-frame cut-roots (0x71000bb244 GM post-frame / placed-object vt+0xb8,
+#   0x71002de8d4 target scan, 0x71003fb9e0 auto-pickup, 0x71002d9b20 player vt+0x108).
+entryhook 0x71000b8400
+entryhook 0x71000b8180
+entryhook 0x71000bb244
+entryhook 0x71002de8d4
+entryhook 0x71003fb9e0
+entryhook 0x71002d9b20
+#   Terminal client F4 (world/terminal/pkp_terminal_wall.cpp):
+#   Remaining R writers found in F3 Census: camera save-sync 0x7100083b40, m_mapSaveData minimap writer 0x7101047704,
+#   arrival save-flag syncs 0x71004edf60 / 0x71004ee360, and party/follower save-restore 0x71006571a0.
+entryhook 0x7100083b40
+entryhook 0x7101042600
+entryhook 0x7101047704
+entryhook 0x71004edf60
+entryhook 0x71004ee360
+entryhook 0x71006571a0
+#   Terminal client F9+ follow-up census (world/terminal/pkp_terminal_wall.cpp):
+#   Leaf R writers observed with 0x300080/vt+0x60/0x1e31c0 active and on live deck-world joins.
+entryhook 0x710031f540
+entryhook 0x71003e5dc8
+entryhook 0x71003243f4
+entryhook 0x71002b7990
+entryhook 0x71002a6580
+entryhook 0x71004eb500
+entryhook 0x71009cae1c
+entryhook 0x710060c518
+entryhook 0x71002dbeb4
+entryhook 0x71002e8678
+#   World server M4 (world/shared/pkp_world_title.cpp & world/terminal/pkp_terminal_wall.cpp):
+#   Title name-missing check (0x7100f71250): wholesale replacement for world-client join identity.
+#   Stage-enter daily spawn-date R writer (0x7100993460 -> R+0x13d3344..0x13d3424): wholesale client cut.
+entryhook 0x7100f71250
+entryhook 0x7100993460
+#   World server M6 (world/terminal/pkp_terminal_wall.cpp):
+#   Wholesale off-R replacements for SetPosition/GetPosition/SetHeading/GetHeading (0x2e3e1c/0x2e4084/0x2e4314/0x2e4420,
+#   eliminating the lr-range check in on_is_local_pad) and wholesale client cut of ability setter (0x2f85f0).
+entryhook 0x71002f85f0
+entryhook 0x71002e3e1c
+entryhook 0x71002e4084
+entryhook 0x71002e4314
+entryhook 0x71002e4420
+#   World server M7 (world/terminal/pkp_terminal_wall.cpp):
+#   Drop spawn event/tutorial notice (0x710030c9ec inside 0x74f7a0->0x9cb190): wholesale client cut.
+entryhook 0x710030c9ec
+#   World server M8 (world/terminal/pkp_terminal_wall.cpp):
+#   Native Bag (0x8d) R-writer cuts (hotbar/equip 0x2eff9c/0x2ec198, item-history/acquire-notice
+#   0x2e51d8/0x2e5f30) and native Bag drop intercept (0xe70334). 0xe6e828 is kStagedTake (stays unhooked).
+entryhook 0x71002eff9c
+entryhook 0x71002ec198
+entryhook 0x7100e70334
+entryhook 0x7100e6e828
+entryhook 0x71002e51d8
+entryhook 0x71002e5f30
+#   World server M9 (world/terminal/pkp_terminal_wall.cpp):
+#   PC (0x10a/0x12d), Challenges (0x110), Shop (0x111/0x10f), and Pokedex leaf R-writer cuts.
+entryhook 0x71007d440c
+entryhook 0x7100efdfd0
+entryhook 0x7100f00a7c
+entryhook 0x7100f00c90
+entryhook 0x7100f06260
+entryhook 0x7100f18714
+entryhook 0x7100f4d354
+entryhook 0x7100f4ed68
+entryhook 0x7100eeea04
+entryhook 0x7100f75990
+entryhook 0x7100f856a8
+#   World server M10 (world/terminal/pkp_terminal_wall.cpp):
+#   Native coin setter intercept (0x645ebc -> Stamp Rally exchange) and stamp-card R-writer cuts (0x650400/0x650c34/0x650e2c).
+entryhook 0x7100645ebc
+entryhook 0x7100650400
+entryhook 0x7100650c34
+entryhook 0x7100650e2c
