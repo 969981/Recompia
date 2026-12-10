@@ -244,8 +244,31 @@ void run(::Ctx* c, const Queued& q) {
         const int cx = static_cast<int>(static_cast<int16_t>(in.regs[1] & 0xffffu));
         const int cy = static_cast<int>(in.regs[2] & 0xffu);
         const int cz = static_cast<int>(static_cast<int16_t>(in.regs[3] & 0xffffu));
-        if (!pickup_part(c, slot, cx, cy, cz))
-            NXLOG_I(kTag, "actions: native BreakPart (%d,%d,%d) from %s did not pick up part", cx, cy, cz, who(slot).c_str());
+        const uint64_t prec = placing::part_at(g_base, cx, cy, cz, true);
+        if (!prec) {
+            NXLOG_I(kTag, "actions: native BreakPart (%d,%d,%d) from %s: no part at cell", cx, cy, cz, who(slot).c_str());
+            return;
+        }
+        const uint16_t part_id = static_cast<uint16_t>(guest::rd<uint32_t>(prec + 4) & 0xfffu);
+        const uint32_t drop_item = placing::part_item(c, g_base, part_id);
+        acting::Scope s;
+        std::string why;
+        if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return;
+        const uint64_t sp = guest::scratch(c, 0x400);
+        for (uint64_t o = 0; o < 0x40; o += 8) guest::wr<uint64_t>(sp + o, 0);
+        guest::call_n<8>(c, g_base + L::kBreakPartLeaf, {0, static_cast<uint64_t>(static_cast<uint16_t>(cx)),
+                         static_cast<uint64_t>(static_cast<uint8_t>(cy)), static_cast<uint64_t>(static_cast<uint16_t>(cz)),
+                         0, 0, 0, 0}, sp);
+        const bool broke = placing::part_at(g_base, cx, cy, cz, true) == 0;
+        if (broke && drop_item) {
+            const float pos[3] = {cx * 100.0f - 100000.0f + 50.0f, cy * 100.0f + 25.0f, cz * 100.0f - 100000.0f + 50.0f};
+            drops::spawn(c, g_base, drop_item, 1, pos);
+        }
+        bag::Contents after;
+        acting::leave(g_base, s, &after);
+        if (broke) poll_items();
+        NXLOG_I(kTag, "actions: %s break_part (%d,%d,%d) part=%u: %s (drop item 0x%x)",
+                who(slot).c_str(), cx, cy, cz, part_id, broke ? "broken" : "remained", drop_item);
         return;
     }
     if (in.type == proto::IntentType::Place) {

@@ -147,8 +147,9 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
     }
     b.motion = want.motion;
     b.motion_s = t;
-    ++(anim::play_motion(c, g_base, ch, form, want.motion) ? b.plays : b.refused);
-    if (b.refused == 1 || (b.refused && b.refused % 500 == 0))
+    const bool ok = anim::play_motion(c, g_base, ch, form, want.motion);
+    ++(ok ? b.plays : b.refused);
+    if (!ok && (b.refused == 1 || b.refused % 500 == 0))
         NXLOG_W(kTag, "remote anim: player member %u: motion %u of form %u refused (%llu; the body's form %u, movement index %u)", member, want.motion,
                 form, static_cast<unsigned long long>(b.refused), guest::rd<uint16_t>(ch + L::kPlayerForm), anim::movement_index(c, g_base, ch));
 }

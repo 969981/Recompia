@@ -1643,7 +1643,13 @@ constexpr uint64_t kGotRenderRoot = 0x3483bc8;
 constexpr uint64_t kGmFlagsOff = 0x10;
 constexpr uint8_t kGmActiveBit = 0x20;
 constexpr uint64_t kGmPlayerCtrlOff = 0xa0;
+constexpr uint64_t kGmAbilityHitboxOff = 0xb0;
+constexpr uint64_t kGmActionLockOff = 0xe0;
 constexpr uint64_t kGmStageChangeOff = 0x3bb600;
+constexpr uint64_t kAbilityHitboxTick = 0x426420;        // (*(GM + 0xb0), dt): active ability hitboxes, block/voxel hits, cooldown expiry, interact sensor
+constexpr uint64_t kActionLockTick = 0x4305a0;           // (GM + 0xe0, dt): clears player + 0xa9ea[0..2] action-lock bits after ability casts
+constexpr uint64_t kGotObjectMgr = 0x3483b98;            // GOT -> ptr -> placed-object / gimmick manager (PC, chest, workbench, door, bed)
+constexpr uint64_t kObjectMgrTick = 0x76ccc0;            // (ObjectMgr, dt): ticks placed-object interact FSMs so pressing A opens PC/Chest/Workbench/Door/Bed
 constexpr uint64_t kPadBytesOff = 1704;
 constexpr uint64_t kTwoPlayerFlagOff = 562;
 // StageBringUp (0xb93fc) diagnostic / ready fields:
@@ -1761,7 +1767,7 @@ constexpr uint64_t kBodyPos0 = 0x70, kBodyPos1 = 0x80;
 constexpr uint64_t kSetPosGuardRoot = 0x3565118;
 constexpr uint64_t kSetPosGuardMode = 0x58, kSetPosGuardActive = 0x85, kSetPosLimitOff = 0x24c;
 constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = 0x9328e0, kOutlineAdd = 0x932460, kOutlineGroundClear = 0x932d28;
-constexpr uint64_t kTargetAbilityShape = 0x4050a4, kTargetPlaceGhost = 0x405240;
+constexpr uint64_t kTargetAbilityShape = 0x4050a4, kTargetPlaceGhost = 0x405240, kTargetFollowPrompt = 0x406e14;
 constexpr uint64_t kGotTargetActive = 0x3483b58, kGotTargetUiGate = 0x3483df8, kGotTargetOutlineRoot = 0x3483bc8;
 constexpr uint64_t kGotEventQueueMgr = 0x3483eb0, kEventQueueSlot0Count = 0x20e08;
 constexpr uint64_t kAbilitySet = 0x2f85f0, kAbilityCycle = 0x3e35b8, kAbilityPresent = 0x2d7440;

@@ -48,7 +48,7 @@ struct Live {             // one resident that follows someone, as the last watc
     uint8_t row = 0;      // its follow row byte kFollowRowOn
 };
 struct Order {            // console / session work for the game thread
-    enum Kind : uint8_t { Follow, Unfollow, Release } kind = Follow;
+    enum Kind : uint8_t { Follow, Unfollow, Toggle, Release } kind = Follow;
     unsigned slot = 0;
     uint32_t chara = 0;
     std::string why;
@@ -400,6 +400,20 @@ void run_orders(::Ctx* c) {
         if (o.kind == Order::Follow) {
             NXLOG_I(kTag, "followers: %s: resident %u (actor 0x%x) to follow slot %u", o.why.c_str(), o.chara, guest::rd<uint16_t>(a + L::kPlayerActorId), o.slot);
             attach(c, o.slot, a, (o.why + " follow").c_str());
+        } else if (o.kind == Order::Toggle) {
+            const uint64_t p = part_of(c, a);
+            const uint16_t cur_lead = p ? guest::rd<uint16_t>(p + L::kFollowBlock + L::kFollowLeader) : 0;
+            const uint16_t npc = guest::rd<uint16_t>(a + L::kPlayerActorId);
+            if (slot_of_leader(cur_lead) == static_cast<int>(o.slot)) {
+                const uint16_t d = p ? guest::rd<uint16_t>(p + L::kFollowDataId) : 0;
+                leave_npc(c, npc, "player unfollow");
+                std::lock_guard<std::mutex> lk(g_mu);
+                for (auto& [u, ids] : g_record)
+                    if (ids.erase(d)) g_record_dirty = true;
+            } else {
+                NXLOG_I(kTag, "followers: %s: resident %u (actor 0x%x) to follow slot %u", o.why.c_str(), o.chara, npc, o.slot);
+                attach(c, o.slot, a, (o.why + " follow").c_str());
+            }
         } else {
             const uint64_t p = part_of(c, a);
             const uint16_t d = p ? guest::rd<uint16_t>(p + L::kFollowDataId) : 0;
@@ -626,8 +640,8 @@ void call(unsigned slot, uint16_t chara, uint16_t client_actor) {
         NXLOG_I(kTag, "followers: follow call from slot %u at resident %u (client actor 0x%x): nobody seated there, dropped", slot, chara, client_actor);
         return;
     }
-    NXLOG_I(kTag, "followers: follow call from slot %u at resident %u (client actor 0x%x): queued for the next game frame", slot, chara, client_actor);
-    g_orders.push_back({Order::Follow, slot, chara, "the player's follow call"});
+    NXLOG_I(kTag, "followers: follow call from slot %u at resident %u (client actor 0x%x): queued toggle for the next game frame", slot, chara, client_actor);
+    g_orders.push_back({Order::Toggle, slot, chara, "the player's follow call"});
 }
 
 std::string command(const std::string& cmd, const std::string& arg) {

@@ -179,6 +179,20 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     }
     // 3. A2: Slot-0 movement components (0x69f160)
     call_f(c, L::kMovementMgr, guest::deref(guest::deref(g_base + L::kGotMovement)), dt);
+    // 3b. A2: Placed-object/gimmick manager (0x76ccc0), ability hitboxes/interact sensor (*(GM + 0xb0) -> 0x426420),
+    // and action-lock clearer (GM + 0xe0 -> 0x4305a0) so PC/Chest/Workbench/Door/Bed open on A,
+    // ability hitboxes resolve into intercepted world leaves, and casts never lock out.
+    // The client does not run kCharacterManagerFrame's comfort tally pass (the server owns it), so clear kComfortPassBusy
+    // before ObjectMgrTick so PC open (0x7d41f4 -> 0xa88490) does not wait forever on it.
+    if (const uint64_t cm = guest::deref(guest::deref(g_base + L::kCharaManagerRoot))) {
+        const uint64_t busy = cm + L::kCharaManagerOffset + L::kComfortPassBusy;
+        if (guest::ok(busy, 1) && guest::rd<uint8_t>(busy) != 0) guest::wr<uint8_t>(busy, 0);
+    }
+    call_f(c, L::kObjectMgrTick, guest::deref(guest::deref(g_base + L::kGotObjectMgr)), dt);
+    if (gm && guest::ok(gm + L::kGmAbilityHitboxOff, 8))
+        call_f(c, L::kAbilityHitboxTick, guest::rd<uint64_t>(gm + L::kGmAbilityHitboxOff), dt);
+    if (gm)
+        call_f(c, L::kActionLockTick, gm + L::kGmActionLockOff, dt);
     // 4. A2: Active camera update
     tick_camera(c, gm, dt);
     // 5. A1/A2: Pure puppet & slot-0 render/anim/skeleton/visibility pipeline (replaces 0x288574/0x26b0f0 + 0x288c80)
@@ -311,6 +325,8 @@ int on_target_scan(::Ctx* c, uint64_t, void*) {
     guest::call(c, g_base + L::kTargetAbilityShape, ctx, player);
     c->v[0].d[0] = 0; c->v[0].d[1] = 0; c->v[0].f[0] = dt;
     guest::call(c, g_base + L::kTargetPlaceGhost, ctx, player);
+    c->v[0].d[0] = 0; c->v[0].d[1] = 0; c->v[0].f[0] = dt;
+    guest::call(c, g_base + L::kTargetFollowPrompt, ctx, player);
     return 1;
 }
 

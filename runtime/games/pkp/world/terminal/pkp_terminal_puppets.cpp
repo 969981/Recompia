@@ -206,9 +206,9 @@ void actor_anim_step(::Ctx* c, uint64_t base, uint64_t actor, float dt, bool is_
 
     guest::call(c, base + L::kActorAnimPostA, actor);
 
-    // Local move-target sync from 0x26b0f0 (replaces 0x272680 without Link Play net sync 0x5345a0):
-    // copies desired move speed/flags (actor + 0x2444 or 0x244c -> actor + 0x243c..0x2441) consumed by 0x26cc3c.
-    {
+    // Local move-target sync + kActorAnimPostB (0x26cc3c -> kStartBaseLocomotion) run ONLY on the own player;
+    // on puppets they restart base locomotion when local velocity == 0 and override remote_anim::play_motion back to idle (53).
+    if (is_own) {
         const uint64_t vt = guest::rd<uint64_t>(actor);
         bool gate = false;
         if (vt && guest::ok(vt + L::kActorVtMoveGate, 8)) {
@@ -225,10 +225,9 @@ void actor_anim_step(::Ctx* c, uint64_t base, uint64_t actor, float dt, bool is_
             guest::wr<uint32_t>(actor + L::kActorOffMoveDst, guest::rd<uint32_t>(src));
             guest::wr<uint16_t>(actor + L::kActorOffMoveDst + 4, guest::rd<uint16_t>(src + 4));
         }
+        set_s0(c, dt);
+        guest::call(c, base + L::kActorAnimPostB, actor);
     }
-
-    set_s0(c, dt);
-    guest::call(c, base + L::kActorAnimPostB, actor);
     // Intentionally OMIT 0x26d020 and 0x26d1b8 (IsOnline Link Play net replication -> 0x3c0200 -> 0x275760).
     guest::call(c, base + L::kActorAnimPostE, actor);
     // Intentionally OMIT tail-call 0x26d944 (unstuck warp -> 0x275760 -> R+0x7aa9b4 / 0x373380 -> R+0x23c6d8).
