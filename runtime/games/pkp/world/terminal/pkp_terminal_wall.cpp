@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -19,7 +20,9 @@
 #include "nxrt/memory.h"
 #include "nxrt/write_watch.h"
 #include "ui/pkp_screens.h"
+#include "world/client/pkp_world_apply.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 #include "world/terminal/pkp_terminal_input.h"
@@ -76,6 +79,8 @@ struct State {
     std::vector<ViolationEntry> entries;
 #endif
     std::vector<uint64_t> written_scratch;
+    std::unordered_map<uint16_t, int64_t> pickup_drop_cd_ms;
+    std::unordered_map<uint64_t, int64_t> pickup_part_cd_ms;
 };
 
 State& st() {
@@ -318,11 +323,106 @@ int on_native_talk_start(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-// Native ground-drop pickup (0x9cdba0): never mutate R locally; route Interact to server.
+int64_t now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+void queue_pickup_drop(uint16_t net) {
+    State& s = st();
+    const int64_t t = now_ms();
+    auto& last = s.pickup_drop_cd_ms[net];
+    if (last != 0 && (t - last) < 250) return;
+    last = t;
+    proto::Intent in;
+    in.type = proto::IntentType::Pickup;
+    in.net = net;
+    input::queue_intent(in);
+}
+
+void queue_pickup_part(const int16_t anchor[3], bool auto_inhale) {
+    State& s = st();
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint16_t>(anchor[0])) << 32) |
+                         (static_cast<uint64_t>(static_cast<uint16_t>(anchor[1])) << 16) |
+                         static_cast<uint64_t>(static_cast<uint16_t>(anchor[2]));
+    const int64_t t = now_ms();
+    auto& last = s.pickup_part_cd_ms[key];
+    if (last != 0 && (t - last) < 250) return;
+    last = t;
+    proto::Intent in;
+    in.type = proto::IntentType::PickUpPart;
+    in.cell[0] = anchor[0];
+    in.cell[1] = anchor[1];
+    in.cell[2] = anchor[2];
+    in.block = auto_inhale ? 1 : 0;
+    input::queue_intent(in);
+}
+
+// Native ground-drop pickup (0x9cdba0): never mutate R locally; route exact net slot to server.
 int on_native_drop_pickup(::Ctx* c, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
-    input::queue_button(proto::RawButton::Interact, 0);
+    const int net = world::client::apply::net_of(c->x[1]);
+    if (net >= 0) queue_pickup_drop(static_cast<uint16_t>(net));
+    else input::queue_button(proto::RawButton::Interact, 0);
     c->x[0] = 0;
+    return 1;
+}
+
+// Native placed-part manual pickup (0x1a921c): never mutate R locally; route exact anchor cell to server.
+int on_native_part_pickup(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t prec = c->x[0];
+    int16_t anchor[3] = {};
+    if (base && prec && placing::part_anchor(c, base, prec, anchor)) {
+        queue_pickup_part(anchor, false);
+    }
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native AOE inhale / walk-over pickup (0x3fb9e0): read the engine's hit-list off-R and route each
+// nearby ground drop and suckable placed part to recompia-server without mutating R locally.
+int on_native_auto_pickup(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t hits = c->x[1];
+    const uint64_t own = base ? players::in_slot(base, 0) : 0;
+    if (!base || !hits || !own || !guest::ok(own + L::kPlayerPickupStateOff, 1)) return 1;
+    const uint8_t pstate = guest::rd<uint8_t>(own + L::kPlayerPickupStateOff);
+    if (pstate != 0x26 && pstate != 0x28) return 1;
+
+    // 1. Nearby ground drops (hits + 0xa8, count u16 at hits + 0x1a8)
+    if (guest::ok(hits + L::kHitDropsCountOff, 2)) {
+        const uint16_t n_drops = std::min<uint16_t>(guest::rd<uint16_t>(hits + L::kHitDropsCountOff), 32);
+        if (n_drops > 0 && guest::ok(hits + L::kHitDropsOff, static_cast<size_t>(n_drops) * 8)) {
+            for (uint16_t i = 0; i < n_drops; ++i) {
+                const uint64_t entry = guest::rd<uint64_t>(hits + L::kHitDropsOff + static_cast<uint64_t>(i) * 8);
+                if (!entry) continue;
+                const int net = world::client::apply::net_of(entry);
+                if (net >= 0) queue_pickup_drop(static_cast<uint16_t>(net));
+            }
+        }
+    }
+
+    // 2. Nearby placed parts (6-byte {s16 x, y, z} cells at *(hits + 8), count u32 at hits + 16)
+    if (guest::ok(hits + L::kHitCellsPtrOff, 12)) {
+        const uint64_t cells_ptr = guest::rd<uint64_t>(hits + L::kHitCellsPtrOff);
+        const uint32_t n_cells = std::min<uint32_t>(guest::rd<uint32_t>(hits + L::kHitCellsCountOff), 64);
+        if (cells_ptr && n_cells > 0 && guest::ok(cells_ptr, static_cast<size_t>(n_cells) * 6)) {
+            for (uint32_t i = 0; i < n_cells; ++i) {
+                const uint64_t cp = cells_ptr + static_cast<uint64_t>(i) * 6;
+                const int16_t cx = guest::rd<int16_t>(cp + 0);
+                const int16_t cy = guest::rd<int16_t>(cp + 2);
+                const int16_t cz = guest::rd<int16_t>(cp + 4);
+                const uint64_t prec = placing::part_at(base, cx, cy, cz, false);
+                int16_t anchor[3] = {};
+                if (prec && placing::part_anchor(c, base, prec, anchor)) {
+                    queue_pickup_part(anchor, true);
+                }
+            }
+        }
+    }
     return 1;
 }
 
@@ -675,6 +775,8 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
         s.entries.clear();
 #endif
     }
+    s.pickup_drop_cd_ms.clear();
+    s.pickup_part_cd_ms.clear();
     hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
     hooks.add_entry(base + L::kPlayerSetPosHook, &on_set_position);
     hooks.add_entry(base + L::kPlayerGetPosHook, &on_get_position);
@@ -686,6 +788,8 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kBagHotbarSyncB, &on_native_hotbar_sync_b);
     hooks.add_entry(base + L::kTalkStart, &on_native_talk_start);
     hooks.add_entry(base + L::kDropPickup, &on_native_drop_pickup);
+    hooks.add_entry(base + L::kPartPickUp, &on_native_part_pickup);
+    hooks.add_entry(base + L::kAutoPickup, &on_native_auto_pickup);
     hooks.add_entry(base + L::kGateEntry, &cut_outside_owner);
     hooks.add_entry(base + L::kBreakLeaf, &on_native_break_block);
     hooks.add_entry(base + L::kBreakPartLeaf, &on_native_break_part);

@@ -75,7 +75,7 @@ bool commit_bag(unsigned slot, const bag::Contents& b, const char* why);
 // M7: direct authoritative game-thread world-action handlers in acting::Scope (replace legacy leaf-intent replay).
 bool break_block(::Ctx* c, unsigned slot, int cx, int cy, int cz);
 bool pickup_drop(::Ctx* c, unsigned slot, uint16_t net);
-bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz);
+bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz, bool auto_inhale = false);
 bool place_block(::Ctx* c, unsigned slot, int cx, int cy, int cz, uint8_t bar_slot);
 bool drop_held(::Ctx* c, unsigned slot, uint8_t bar_slot, uint8_t count);
 

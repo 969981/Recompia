@@ -341,8 +341,38 @@ void run(::Ctx* c, const Queued& q) {
         }
         return;
     }
-    if (in.type == proto::IntentType::BreakDrop || in.type == proto::IntentType::PickUpPart ||
-        in.type == proto::IntentType::Pickup || in.type == proto::IntentType::Drop) {
+    if (in.type == proto::IntentType::Pickup) {
+        const uint64_t body = players::in_slot(g_base, slot);
+        float pp[4] = {};
+        if (!body || !players::position(body, pp)) return refuse(slot, in, "player body unavailable");
+        bool found = false;
+        float dist2 = 0.0f;
+        for (const drops::Ground& g : drops::list(g_base)) {
+            if (g.net != in.net) continue;
+            const float dx = g.pos[0] - pp[0], dy = g.pos[1] - pp[1], dz = g.pos[2] - pp[2];
+            dist2 = dx * dx + dy * dy + dz * dz;
+            found = true;
+            break;
+        }
+        if (!found) return refuse(slot, in, "ground item not present");
+        if (dist2 > 700.0f * 700.0f) return refuse(slot, in, "ground item out of pickup range");
+        pickup_drop(c, slot, in.net);
+        return;
+    }
+    if (in.type == proto::IntentType::PickUpPart) {
+        const uint64_t body = players::in_slot(g_base, slot);
+        float pp[4] = {};
+        if (!body || !players::position(body, pp)) return refuse(slot, in, "player body unavailable");
+        const float cx = static_cast<float>(in.cell[0]) * 100.0f - 102400.0f + 50.0f;
+        const float cy = static_cast<float>(in.cell[1]) * 100.0f + 50.0f;
+        const float cz = static_cast<float>(in.cell[2]) * 100.0f - 102400.0f + 50.0f;
+        const float dx = cx - pp[0], dy = cy - pp[1], dz = cz - pp[2];
+        if (dx * dx + dy * dy + dz * dz > 700.0f * 700.0f) return refuse(slot, in, "placed part out of pickup range");
+        if (!placing::part_at(g_base, in.cell[0], in.cell[1], in.cell[2], false)) return refuse(slot, in, "placed part not present");
+        pickup_part(c, slot, in.cell[0], in.cell[1], in.cell[2], in.block != 0);
+        return;
+    }
+    if (in.type == proto::IntentType::BreakDrop || in.type == proto::IntentType::Drop) {
         return refuse(slot, in, "legacy leaf-intent replay removed");
     }
     acting::Scope s;
@@ -677,7 +707,7 @@ bool pickup_drop(::Ctx* c, unsigned slot, uint16_t net) {
     return taken;
 }
 
-bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz) {
+bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz, bool auto_inhale) {
     if (!g_base || slot >= players::kSlots || !g_bags[slot]) return false;
     const uint64_t prec = placing::part_at(g_base, cx, cy, cz, true);
     if (!prec) return false;
@@ -685,15 +715,19 @@ bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz) {
     std::string why;
     if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return false;
     const uint64_t sp = guest::scratch(c, 0x400);
-    const uint64_t r = guest::call(c, g_base + L::kPartPickUp, prec, 0, 0, 0, 0, sp);
+    const uint64_t fn = auto_inhale ? L::kPartAutoPickUp : L::kPartPickUp;
+    const uint64_t r = guest::call(c, g_base + fn, prec, 0, 0, 0, 0, sp);
     bag::Contents after;
     acting::leave(g_base, s, &after);
-    if (!(after.money == g_bags[slot]->money && after.slots == g_bags[slot]->slots)) {
+    const bool bag_changed = !(after.money == g_bags[slot]->money && after.slots == g_bags[slot]->slots);
+    if (bag_changed) {
         g_bags[slot] = after;
-        emit_bag(slot, after, "pickup part");
+        emit_bag(slot, after, auto_inhale ? "inhale part" : "pickup part");
     }
-    NXLOG_I(kTag, "actions: %s pickup_part (%d,%d,%d): r=%llu", who(slot).c_str(), cx, cy, cz, static_cast<unsigned long long>(r & 0xff));
-    return (r & 1u) != 0;
+    const bool ok = auto_inhale ? (bag_changed || placing::part_at(g_base, cx, cy, cz, true) == 0) : ((r & 1u) != 0);
+    NXLOG_I(kTag, "actions: %s %s (%d,%d,%d): ok=%d", who(slot).c_str(),
+            auto_inhale ? "inhale_part" : "pickup_part", cx, cy, cz, ok ? 1 : 0);
+    return ok;
 }
 
 bool place_block(::Ctx* c, unsigned slot, int cx, int cy, int cz, uint8_t bar_slot) {

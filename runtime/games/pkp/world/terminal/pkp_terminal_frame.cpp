@@ -406,7 +406,6 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kFrameAltArm, &on_zero_up_frame);
     hooks.add_entry(base + L::kGmPostFrame, &cut_void);
     hooks.add_entry(base + L::kTargetScan, &on_target_scan);
-    hooks.add_entry(base + L::kAutoPickup, &cut_void);
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_ai);
     hooks.add_entry(base + L::kPlayerLogic, &cut_remote_player_logic);
     NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + pure puppet pipeline + native target shapes + logic-wall tripwires)");

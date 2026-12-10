@@ -2,11 +2,14 @@
 // World client: the server's world changes on this client (pkp_world_apply.h).
 #include "world/client/pkp_world_apply.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "ui/pkp_screens.h"
@@ -107,6 +110,28 @@ void apply_items(::Ctx* c, const std::vector<ItemIn>& in) {
         if (e) g_net_entry[i.net] = e;
         NXLOG_I(kTag, "apply: ground item %u (item 0x%x x%u at %.0f %.0f %.0f) %s: client entry 0x%llx", i.net, i.look.item, i.look.count,
                 i.look.pos[0], i.look.pos[1], i.look.pos[2], how, static_cast<unsigned long long>(e));
+    }
+}
+
+void notify_bag_gains(::Ctx* c, const std::vector<proto::BagSlot>& before, const std::vector<proto::BagSlot>& after) {
+    if (!g_base) return;
+    std::unordered_map<uint16_t, uint32_t> prev_counts;
+    std::unordered_map<uint16_t, uint32_t> next_counts;
+    for (const proto::BagSlot& s : before) {
+        const uint16_t id = static_cast<uint16_t>(s.item & items::kIdMask);
+        if (id && s.count) prev_counts[id] += s.count;
+    }
+    for (const proto::BagSlot& s : after) {
+        const uint16_t id = static_cast<uint16_t>(s.item & items::kIdMask);
+        if (id && s.count) next_counts[id] += s.count;
+    }
+    for (const auto& [id, cur] : next_counts) {
+        const auto it = prev_counts.find(id);
+        const uint32_t old = it != prev_counts.end() ? it->second : 0;
+        if (cur > old) {
+            const uint16_t delta = static_cast<uint16_t>(std::min<uint32_t>(cur - old, 999u));
+            guest::call(c, g_base + L::kPickupToast, 0, id, delta, 0);
+        }
     }
 }
 
@@ -247,11 +272,14 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
         if (r.bag.size() != proto::kBagSlots) {
             NXLOG_W(kTag, "apply: a bag record of %zu slots (not %zu): dropped", r.bag.size(), proto::kBagSlots);
         } else {
+            const bool had_bag = g_have_bag;
+            const std::vector<proto::BagSlot> prev_slots = had_bag ? g_server_bag.slots : std::vector<proto::BagSlot>{};
             g_server_bag.money = r.money;
             g_server_bag.slots = r.bag;
             g_server_version = r.version;
             g_have_bag = true;
             write_record(c, r, "from the server");
+            if (had_bag) notify_bag_gains(c, prev_slots, r.bag);
         }
     }
 }

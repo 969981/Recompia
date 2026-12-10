@@ -1154,7 +1154,8 @@ constexpr uint64_t kPartAddFromPlace = 0x5966d0, kPartRemoveFromPlace = 0x596684
 constexpr uint64_t kPlacedNotice = 0x13596c;
 constexpr uint64_t kPartRecBytes = 0x14, kPartDescBytes = 0x4c;
 // kPartPickUp(pool record, w1 lane: 0 the player in PM slot 0, else slot 1): the item goes into the bag and the part is removed (offline).
-constexpr uint64_t kPartPickUp = 0x1a921c;
+// kPartAutoPickUp(pool record, w1 lane): inhale/walk-over auto pickup (checks part_row + 14 bit 12).
+constexpr uint64_t kPartPickUp = 0x1a921c, kPartAutoPickUp = 0x1a8bac;
 // The player's placement (x0 player, ...): calls kPlaceBlock and kPartPlace (0x593a38 / 0x593a94); logged on a client.
 constexpr uint64_t kPlayerPlace = 0x593120;
 // The player's ability (u8 player + kPlayerAbility: 2 Rototiller, 3 Water Gun, 4 Rock Smash, 5 Cut); the d-pad cycles it.
@@ -1618,6 +1619,9 @@ constexpr uint64_t kFrameAltArm = 0xb8180;
 constexpr uint64_t kGmPostFrame = 0xbb244;
 constexpr uint64_t kTargetScan = 0x2de8d4;
 constexpr uint64_t kAutoPickup = 0x3fb9e0;
+constexpr uint64_t kPlayerPickupStateOff = 0x1ec1; // u8: 0x26 walk-over, 0x28 inhale/suck-in
+constexpr uint64_t kHitCellsPtrOff = 0x8, kHitCellsCountOff = 0x10;
+constexpr uint64_t kHitDropsOff = 0xa8, kHitDropsCountOff = 0x1a8;
 constexpr uint64_t kPlayerLogic = 0x2d9b20;
 // In-world visual/A1/A2/A6 calls and GOT slots:
 constexpr uint64_t kStageBringUp = 0xb93fc;              // 23-state stage/sky/lighting bring-up FSM
@@ -1794,6 +1798,8 @@ constexpr uint64_t kBagScreenOpen = 0xa99e04;
 constexpr uint64_t kBagHotbarSyncA = 0x2eff9c, kBagHotbarSyncB = 0x2ec198;
 constexpr uint64_t kBagDropSelected = 0xe70334;
 constexpr uint64_t kBagSortR = 0xe70130, kItemAcquireNotice = 0x2e5f30;
+// Native item-acquired HUD toast: kPickupToast(slot=0, item_id, count, is_new) -> UI layer 0x8c (0xf6ab40, zero R writes).
+constexpr uint64_t kPickupToast = 0xa8df2c;
 
 // M9: native MainMenu (0xba) open wrapper (0xa8977c(slot=0), gated on kFlagTest(kFeatureMainMenu)) and PC/Shop/Challenges/Dex leaf R-writer cuts:
 constexpr uint64_t kMainMenuOpen = 0xa8977c;
