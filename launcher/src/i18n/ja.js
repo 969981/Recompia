@@ -1330,4 +1330,12 @@ export default {
   "Relay address (optional)": "リレーアドレス (任意)",
   "Server ID (with relay)": "サーバーID (リレー使用時)",
   'No starter world template found': "スターターワールドのテンプレートが見つかりません",
+  'The 3.0.0 update is supported': '3.0.0アップデートに対応しました',
+  'The 3.0.0 update is now supported and is the main version. If you have it as a .nup file, select it and the game is set up from it. Otherwise you can keep playing your 2.0.1a files, but future updates expect 3.0.0 and may not install cleanly on a 2.0.1a copy.': '3.0.0アップデートに対応し、これがメインバージョンになりました。.nupファイルをお持ちの場合は選択すると、そこからゲームをセットアップします。お持ちでない場合は2.0.1aのファイルでそのまま遊べますが、今後のアップデートは3.0.0を前提とするため、2.0.1aのコピーでは正常にインストールできない可能性があります。',
+  'Select the 3.0.0 file': '3.0.0のファイルを選択',
+  'Keep 2.0.1a': '2.0.1aのままにする',
+  '3.0.0 files saved': '3.0.0のファイルを保存しました',
+  'The game has to be set up again from them. Your saves and shaders are kept.': 'このファイルからゲームをセットアップし直す必要があります。セーブデータとシェーダーはそのまま残ります。',
+  'These are not the 3.0.0 files.': 'これらは3.0.0のファイルではありません。',
+  'Those game files are not usable.': 'そのゲームファイルは使用できません。',
 };

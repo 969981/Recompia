@@ -1330,4 +1330,12 @@ export default {
   "Relay address (optional)": "Indirizzo relay (facoltativo)",
   "Server ID (with relay)": "ID server (con relay)",
   'No starter world template found': "Nessun modello di mondo iniziale trovato",
+  'The 3.0.0 update is supported': 'L\'aggiornamento 3.0.0 è supportato',
+  'The 3.0.0 update is now supported and is the main version. If you have it as a .nup file, select it and the game is set up from it. Otherwise you can keep playing your 2.0.1a files, but future updates expect 3.0.0 and may not install cleanly on a 2.0.1a copy.': 'L\'aggiornamento 3.0.0 è ora supportato ed è la versione principale. Se lo hai come file .nup, selezionalo e il gioco verrà configurato da quello. Altrimenti puoi continuare a giocare con i tuoi file 2.0.1a, ma gli aggiornamenti futuri si aspettano la 3.0.0 e potrebbero non installarsi correttamente su una copia 2.0.1a.',
+  'Select the 3.0.0 file': 'Seleziona il file 3.0.0',
+  'Keep 2.0.1a': 'Mantieni 2.0.1a',
+  '3.0.0 files saved': 'File 3.0.0 salvati',
+  'The game has to be set up again from them. Your saves and shaders are kept.': 'Il gioco va configurato di nuovo a partire da questi file. I salvataggi e gli shader vengono mantenuti.',
+  'These are not the 3.0.0 files.': 'Questi non sono i file 3.0.0.',
+  'Those game files are not usable.': 'Quei file di gioco non sono utilizzabili.',
 };

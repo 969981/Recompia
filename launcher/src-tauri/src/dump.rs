@@ -71,6 +71,8 @@ pub struct DumpReport {
     pub aoc_dir: String,
     /// The add-on ids found there (16 hex digits, upper case), sorted.
     pub aoc: Vec<String>,
+    /// The id of the supported build `chosen` is ("300", "201", the `dump_hashes.json` ids); empty without a chosen candidate or without that file.
+    pub build: String,
 }
 
 /// The add-ons in an add-on folder: its subfolders named by a 16-digit hex id that hold a `romfs/` folder (upper case, sorted).
@@ -306,6 +308,21 @@ fn check_candidate(kind: &str, version: &str, dir: &Path, want: Option<&[Build]>
     }
 }
 
+/// The id of the supported build whose main build ID the `exefs` folder holds; empty when it is none of them (or `want` is None).
+fn build_id_of(exefs: &str, want: Option<&[Build]>) -> String {
+    let got = main_build_id(&Path::new(exefs).join("main"));
+    want.and_then(|b| b.iter().find(|x| Some(&x.main_build_id) == got.as_ref())).map(|b| b.id.clone()).unwrap_or_default()
+}
+
+/// The build id (see `DumpReport::build`) of the dump the launcher has saved; empty when none is saved, it is a bare .nup file, or it is unusable.
+pub fn saved_build(dump_dir: &str) -> String {
+    let p = dump_dir.trim();
+    if p.is_empty() || Path::new(p).is_file() {
+        return String::new();
+    }
+    scan(p).build
+}
+
 /// Newest first: numeric versions by value, then anything non-numeric by name.
 fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
     match (a.parse::<u64>(), b.parse::<u64>()) {
@@ -350,6 +367,7 @@ fn scan_need(path: &str, want: Option<Vec<Build>>) -> DumpReport {
         chosen: None,
         aoc_dir: String::new(),
         aoc: Vec::new(),
+        build: String::new(),
     };
     if path.trim().is_empty() {
         report.errors.push("No folder chosen yet.".to_string());
@@ -402,6 +420,7 @@ fn scan_need(path: &str, want: Option<Vec<Build>>) -> DumpReport {
     }
 
     report.chosen = report.candidates.iter().find(|c| c.ok).cloned();
+    report.build = report.chosen.as_ref().map(|c| build_id_of(&c.exefs, want)).unwrap_or_default();
     (report.aoc_dir, report.aoc) = add_ons_near(&root);
     if report.chosen.is_none() {
         let failed = |pat: &str| report.candidates.iter().any(|c| c.checks.iter().any(|k| k.label.contains(pat) && !k.ok));

@@ -1330,4 +1330,12 @@ export default {
   "Relay address (optional)": "Adresse du relais (facultatif)",
   "Server ID (with relay)": "ID du serveur (avec relais)",
   'No starter world template found': "Aucun modèle de monde de départ trouvé",
+  'The 3.0.0 update is supported': 'La mise à jour 3.0.0 est prise en charge',
+  'The 3.0.0 update is now supported and is the main version. If you have it as a .nup file, select it and the game is set up from it. Otherwise you can keep playing your 2.0.1a files, but future updates expect 3.0.0 and may not install cleanly on a 2.0.1a copy.': 'La mise à jour 3.0.0 est maintenant prise en charge et devient la version principale. Si tu l\'as sous forme de fichier .nup, sélectionne-le et le jeu sera installé à partir de lui. Sinon, tu peux continuer à jouer avec tes fichiers 2.0.1a, mais les prochaines mises à jour attendent la 3.0.0 et pourraient ne pas s\'installer correctement sur une copie 2.0.1a.',
+  'Select the 3.0.0 file': 'Sélectionner le fichier 3.0.0',
+  'Keep 2.0.1a': 'Garder 2.0.1a',
+  '3.0.0 files saved': 'Fichiers 3.0.0 enregistrés',
+  'The game has to be set up again from them. Your saves and shaders are kept.': 'Le jeu doit être réinstallé à partir de ces fichiers. Tes sauvegardes et tes shaders sont conservés.',
+  'These are not the 3.0.0 files.': 'Ce ne sont pas les fichiers 3.0.0.',
+  'Those game files are not usable.': 'Ces fichiers du jeu sont inutilisables.',
 };

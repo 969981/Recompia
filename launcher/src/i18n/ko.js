@@ -1330,4 +1330,12 @@ export default {
   "Relay address (optional)": "릴레이 주소 (선택)",
   "Server ID (with relay)": "서버 ID (릴레이 사용 시)",
   'No starter world template found': "스타터 월드 템플릿을 찾을 수 없습니다",
+  'The 3.0.0 update is supported': '3.0.0 업데이트를 지원합니다',
+  'The 3.0.0 update is now supported and is the main version. If you have it as a .nup file, select it and the game is set up from it. Otherwise you can keep playing your 2.0.1a files, but future updates expect 3.0.0 and may not install cleanly on a 2.0.1a copy.': '3.0.0 업데이트를 이제 지원하며 주 버전입니다. .nup 파일이 있다면 선택하세요. 그 파일로 게임을 설정합니다. 없다면 2.0.1a 파일로 계속 플레이할 수 있지만, 앞으로의 업데이트는 3.0.0을 전제로 하므로 2.0.1a 사본에는 제대로 설치되지 않을 수 있습니다.',
+  'Select the 3.0.0 file': '3.0.0 파일 선택',
+  'Keep 2.0.1a': '2.0.1a 유지',
+  '3.0.0 files saved': '3.0.0 파일을 저장했습니다',
+  'The game has to be set up again from them. Your saves and shaders are kept.': '이 파일로 게임을 다시 설정해야 합니다. 저장 데이터와 셰이더는 유지됩니다.',
+  'These are not the 3.0.0 files.': '3.0.0 파일이 아닙니다.',
+  'Those game files are not usable.': '해당 게임 파일은 사용할 수 없습니다.',
 };

@@ -1330,4 +1330,12 @@ export default {
   "Relay address (optional)": "中繼位址（選填）",
   "Server ID (with relay)": "伺服器 ID（搭配中繼）",
   'No starter world template found': "找不到初始世界範本",
+  'The 3.0.0 update is supported': '已支援 3.0.0 更新',
+  'The 3.0.0 update is now supported and is the main version. If you have it as a .nup file, select it and the game is set up from it. Otherwise you can keep playing your 2.0.1a files, but future updates expect 3.0.0 and may not install cleanly on a 2.0.1a copy.': '現已支援 3.0.0 更新，它是主要版本。如果你有 .nup 檔案，請選擇它，遊戲將據此設定。否則你仍可繼續使用 2.0.1a 檔案遊玩，但日後的更新以 3.0.0 為準，在 2.0.1a 副本上可能無法正常安裝。',
+  'Select the 3.0.0 file': '選擇 3.0.0 檔案',
+  'Keep 2.0.1a': '保留 2.0.1a',
+  '3.0.0 files saved': '3.0.0 檔案已儲存',
+  'The game has to be set up again from them. Your saves and shaders are kept.': '需要根據這些檔案重新設定遊戲。你的存檔和著色器會保留。',
+  'These are not the 3.0.0 files.': '這些不是 3.0.0 檔案。',
+  'Those game files are not usable.': '這些遊戲檔案無法使用。',
 };

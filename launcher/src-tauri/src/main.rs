@@ -226,6 +226,7 @@ fn main() {
             dump_cmds::import_package,
             dump_cmds::cancel_unpack,
             dump_cmds::save_dump,
+            dump_cmds::saved_game_build,
             settings_cmds::read_settings,
             settings_cmds::write_settings,
             settings_cmds::prompt_icon_pack,
