@@ -135,6 +135,8 @@ void game_frame(::Ctx* c) {
         world::terminal::travel::game_frame(c, up);
         world::terminal::input::game_frame(c, up);
     }
+    // Native 0xa9 / 0x27 talk & choice presentation runs OUTSIDE OwnerScope so the write-wall verifies zero R writes.
+    world::terminal::talk::game_frame(c, s.base, up);
 }
 
 void remove() {
@@ -163,12 +165,11 @@ void remove() {
 }
 
 bool overlay_active() {
-    return world::terminal::ui::active() || world::terminal::talk::active() || world::terminal::hud::active();
+    return world::terminal::ui::active() || (!world::terminal::talk::open() && world::terminal::hud::active());
 }
 
 void overlay_draw(gfx::OverlayCanvas& c) {
-    if (world::terminal::hud::active()) world::terminal::hud::draw(c);
-    if (world::terminal::talk::active()) world::terminal::talk::draw(c);
+    if (!world::terminal::talk::open() && world::terminal::hud::active()) world::terminal::hud::draw(c);
     if (world::terminal::ui::active()) world::terminal::ui::draw(c);
 }
 

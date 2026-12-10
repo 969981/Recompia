@@ -271,11 +271,10 @@ public:
 private:
     // P5a: a Present logged; a message or a choice list of its own talk answered after answer_delay_.
     void on_present(const proto::Present& p, double t) {
-        const bool watcher = p.flags & proto::kPresentWatcher;
         if (p.type != proto::PresentType::Cue)
-            NXLOG_I(kTag, "%s: present %s of talk %u (seq %u, lane %u, resident %u, causer %u%s)%s%s", a_.name.c_str(), proto::present_name(p.type),
-                    p.talk, p.seq, p.lane, p.chara, p.causer, watcher ? ", as a watcher" : "", p.why.empty() ? "" : ": ", p.why.c_str());
-        if (watcher || !answers_on_) return;
+            NXLOG_I(kTag, "%s: present %s of talk %u (seq %u, lane %u, resident %u, causer %u)%s%s", a_.name.c_str(), proto::present_name(p.type),
+                    p.talk, p.seq, p.lane, p.chara, p.causer, p.why.empty() ? "" : ": ", p.why.c_str());
+        if (!answers_on_) return;
         proto::Answer a;
         a.talk = p.talk;
         a.seq = p.seq;
@@ -291,12 +290,6 @@ private:
             std::string ids;
             for (uint16_t id : p.choice_ids) ids += (ids.empty() ? "" : ", ") + std::to_string(id);
             NXLOG_I(kTag, "%s: choices %u: [%s]; picks %u", a_.name.c_str(), p.seq, ids.c_str(), a.index);
-        } else if (p.type == proto::PresentType::Ui) {
-            // A bot has no screen: the command ends with result 0 and no change (P5b).
-            a.type = proto::AnswerType::UiDone;
-            a.text_id = static_cast<uint16_t>(p.value);
-            NXLOG_I(kTag, "%s: ui wait %u: command 0x%x (%u args, %zu image bytes): done with no change", a_.name.c_str(), p.seq, p.value, p.ui_argc,
-                    p.ui_image.size());
         } else return;
         for (const proto::TextPair& tp : p.texts)
             if (tp.raw != tp.expanded) NXLOG_I(kTag, "%s: text \"%s\" -> \"%s\"", a_.name.c_str(), tp.raw.c_str(), tp.expanded.c_str());

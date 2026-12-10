@@ -18,12 +18,12 @@ namespace nxrt::games::pkp::world::server {
 using proto::kTag;
 
 void Server::world_deltas() {
-    for (const talks::Out& o : talks::take()) {   // P5a: what the talks show, to the causer and the watchers
+    for (const talks::Out& o : talks::take()) {   // speaker-only: talks go exclusively to the causer
         if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || !slots_[o.slot].streaming) continue;
         send_reliable(slots_[o.slot], proto::Kind::Present, proto::encode(o.present));
         if (o.present.type != proto::PresentType::Cue)
-            NXLOG_I(kTag, "server: present %s of talk %u (seq %u%s) to %s", proto::present_name(o.present.type), o.present.talk, o.present.seq,
-                    o.present.flags & proto::kPresentWatcher ? ", as a watcher" : "", slots_[o.slot].name.c_str());
+            NXLOG_I(kTag, "server: present %s of talk %u (seq %u) to %s", proto::present_name(o.present.type), o.present.talk, o.present.seq,
+                    slots_[o.slot].name.c_str());
     }
     proto::CellDelta cells;
     if (dirty::take(&cells)) {

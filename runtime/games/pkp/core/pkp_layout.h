@@ -1749,5 +1749,9 @@ constexpr uint64_t kPlayerNameLangOff = 0x1c;
 constexpr uint32_t kPlayerNameLangs = 9;
 // Stage-enter daily spawn-date refresh (0xb5340 -> 0x9c8d8c -> 0x993460; writes 18x12 B date slots at R+0x13d3344/0x13d33b8):
 constexpr uint64_t kDailySpawnRefresh = 0x993460;
+// Native talk Message (0x370 B) & text_ref field offsets for kWinOpen / kWinNext / kWinChoices:
+constexpr uint64_t kTextRefTextId = 0x08, kTextRefArgsCount = 0x18, kTextRefArgsCap = 0x20, kTextArgPtrOff = 0x08;
+constexpr uint32_t kTextArgTypePtr = 6;
+constexpr uint64_t kMsgClosable = 0x366;
 
 }  // namespace nxrt::games::pkp::layout

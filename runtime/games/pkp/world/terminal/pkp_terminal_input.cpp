@@ -133,11 +133,8 @@ void game_frame(::Ctx* c, bool stage_up) {
     s.prev_mask = mask;
     if (!rising) return;
 
-    // When a server-driven talk or terminal_ui screen is open, route pad edges exclusively to it.
-    if (talk::open()) {
-        talk::on_pad_edges(rising);
-        return;
-    }
+    // While a native 0xa9 / 0x27 talk window is up, let the game's UI InputMgr handle A/B/D-pad natively.
+    if (talk::open()) return;
     if (ui::open()) {
         ui::on_pad_edges(rising);
         return;

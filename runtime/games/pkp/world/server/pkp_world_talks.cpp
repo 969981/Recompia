@@ -4,7 +4,6 @@
 
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -60,7 +59,6 @@ std::vector<std::pair<unsigned, proto::Intent>> g_asks_in;
 std::vector<std::pair<unsigned, proto::Answer>> g_answers_in;
 std::vector<std::pair<unsigned, std::string>> g_gone_in;
 std::array<std::string, players::kSlots> g_names_in;
-std::array<bool, players::kSlots> g_seated_in{};
 std::vector<Out> g_out;
 std::vector<std::string> g_status;
 // game thread
@@ -68,7 +66,6 @@ std::deque<Talk> g_queue;
 std::array<std::optional<Talk>, kPlaces> g_places;
 std::array<int, kLanes> g_live = {0, -1};   // the place whose talk is in the lane now (lane 0: place 0; lane 1: the image loaded, -1 none)
 std::array<std::string, players::kSlots> g_names;
-std::array<bool, players::kSlots> g_seated{};
 std::array<bool, kLanes> g_tick_in{}, g_dispatch_in{}, g_dispatch_orig{};
 uint32_t g_ids = 0;
 uint64_t g_started = 0, g_ended = 0, g_refused = 0, g_act_fail = 0;
@@ -148,7 +145,7 @@ void emit(unsigned slot, const proto::Present& p) {
     g_out.push_back({slot, p});
 }
 
-// To the causer and (not a Cue, Queued or Ui) to every seated player whose body is within kWatchRadius of the causer's.
+// Speaker-only: every Present goes exclusively to the speaking player (t.slot).
 void present(const Talk& t, proto::Present p) {
     p.talk = t.id;
     p.causer = static_cast<uint8_t>(t.slot);
@@ -156,19 +153,6 @@ void present(const Talk& t, proto::Present p) {
     p.chara = t.chara;
     p.flags = 0;
     emit(t.slot, p);
-    if (p.type == proto::PresentType::Cue || p.type == proto::PresentType::Queued || p.type == proto::PresentType::Ui) return;
-    float at[4] = {};
-    if (!players::position(players::in_slot(g_base, t.slot), at)) return;
-    p.flags = proto::kPresentWatcher;
-    for (unsigned s = 0; s < players::kSlots; ++s) {
-        float o[4] = {};
-        if (s == t.slot || !g_seated[s] || !players::position(players::in_slot(g_base, s), o)) continue;
-        const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
-        if (std::sqrt(dx * dx + dy * dy + dz * dz) > kWatchRadius) continue;
-        if (p.type == proto::PresentType::Start)
-            NXLOG_I(kTag, "talks: talk %u: %s watches (%.0f units from the causer)", t.id, who(s).c_str(), std::sqrt(dx * dx + dy * dy + dz * dz));
-        emit(s, p);
-    }
 }
 
 void end_present(const Talk& t, const std::string& why) {
@@ -226,7 +210,6 @@ void end(unsigned place, const std::string& why) {
         if (guest::ok(r, L::kRunnerSize)) guest::wr<uint16_t>(r + L::kRunnerSkip, guest::rd<uint16_t>(r + L::kRunnerSkip) & ~uint16_t{1});
     }
     talk_window::unbind(t.id);
-    talk_ui::forget(t.id);
     route_shown();
     ++g_ended;
     NXLOG_I(kTag, "talks: talk %u of %s with resident %u in place %u (lane %u) over after %.1f s: %s; %llu ticks, %u answers (%u by default)%s; "
@@ -358,7 +341,7 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
     const talk_ui::Kind kind = talk_ui::kind(id);
     uint64_t ret;
     if (kind == talk_ui::Kind::Stub || kind == talk_ui::Kind::Remote || kind == talk_ui::Kind::Cue) {
-        ret = talk_ui::dispatch(g_base, t.id, lane, track, cmd, id, [&](proto::Present p) { present(t, std::move(p)); });
+        ret = talk_ui::dispatch(t.id, lane, track, cmd, id, [&](proto::Present p) { present(t, std::move(p)); });
     } else {
         g_dispatch_orig[lane] = true;
         ret = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
@@ -550,19 +533,12 @@ void progress(unsigned place, double now) {
                 t.id, place, kOrphanSeconds, kIdle, lane_line(lane).c_str());
     }
     if (t.forced && now - t.orphan_s > 2 * kOrphanSeconds) return end(place, "given up (the runner would not stop)");
-    uint32_t ui_seq = 0, ui_cmd = 0;
-    double ui_since = 0;
-    if (talk_ui::waiting(t.id, &ui_seq, &ui_cmd, &ui_since)) {
-        if (t.orphan) talk_ui::give_default(t.id, "the talk is orphaned");
-        else if (now - ui_since > talk_ui::kUiSeconds) talk_ui::give_default(t.id, "the causer did not answer in time");
-    }
     talk_window::Wait w;
     if (!talk_window::waiting(t.id, &w)) {
         // Nothing waits on the causer: a server-run command that keeps returning 1 is the talk's only hold, which had no deadline but
         // kTalkSeconds (#1275's appraisal: 0xdf4 in state 3 for 95 s, the client's menu long closed). Named, then orphaned (PROJECT.md 7).
-        const bool ui_wait = talk_ui::waiting(t.id, &ui_seq, &ui_cmd, &ui_since);
         const double still = t.changed_s > 0 ? now - t.changed_s : 0;
-        if (!t.orphan && !ui_wait && still > kStallSeconds && now - t.stall_logged_s > kStallSeconds) {
+        if (!t.orphan && still > kStallSeconds && now - t.stall_logged_s > kStallSeconds) {
             t.stall_logged_s = now;
             NXLOG_W(kTag, "talks: talk %u lane %u: command 0x%x (%s) made no progress for %.0f s (%llu repeats, trace 0x%llx) and nothing waits on "
                           "the causer; lane %s; window: %s%s",
@@ -592,7 +568,6 @@ void take_inputs(std::vector<std::pair<unsigned, proto::Intent>>* asks, std::vec
     answers->swap(g_answers_in);
     gone->swap(g_gone_in);
     g_names = g_names_in;
-    g_seated = g_seated_in;
 }
 
 void on_gone(unsigned slot, const std::string& why) {
@@ -613,16 +588,19 @@ void on_answer(unsigned slot, const proto::Answer& a) {
         if (!pl || pl->slot != slot) continue;
         Talk& t = *pl;
         if (a.talk != t.id) break;
+        if (a.type == proto::AnswerType::UiDone) {
+            NXLOG_W(kTag, "talks: rejected legacy AnswerType::UiDone from %s on talk %u seq %u", who(slot).c_str(), a.talk, a.seq);
+            return;
+        }
         std::string why;
-        const bool ui = a.type == proto::AnswerType::UiDone;
-        if (!(ui ? talk_ui::answer(t.id, a, &why) : talk_window::answer(t.id, a, &why))) {
+        if (!talk_window::answer(t.id, a, &why)) {
             NXLOG_I(kTag, "talks: answer of %s to talk %u seq %u not taken: %s", who(slot).c_str(), a.talk, a.seq, why.c_str());
             return;
         }
         ++t.answered;
         NXLOG_I(kTag, "talks: talk %u place %u: %s answers %u with %s%s (%.1f s after it was shown)", t.id, t.place, who(slot).c_str(), a.seq,
-                a.type == proto::AnswerType::Choice ? "pick " : a.type == proto::AnswerType::Text ? "text" : ui ? "ui done, result " : "advance",
-                a.type == proto::AnswerType::Choice || ui ? std::to_string(a.index).c_str() : "", now_s() - t.wait_s);
+                a.type == proto::AnswerType::Choice ? "pick " : a.type == proto::AnswerType::Text ? "text" : "advance",
+                a.type == proto::AnswerType::Choice ? std::to_string(a.index).c_str() : "", now_s() - t.wait_s);
         return;
     }
     NXLOG_I(kTag, "talks: answer of %s to talk %u seq %u: no such talk of it runs (ended or orphaned): dropped", who(slot).c_str(), a.talk, a.seq);
@@ -695,9 +673,9 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kRunnerTick, &on_runner_tick);
     hooks.add_entry(base + L::kQueueDispatch, &on_queue_dispatch);
     hooks.add_entry(base + L::kScriptDispatch, &on_dispatch);
-    NXLOG_I(kTag, "talks: up (%u places: lane 1's %u images first, then lane 0; queue %.0f s, start %.0f s, answer %.0f s, ui %.0f s, talk %.0f s, "
-                  "orphan %.0f s; watchers within %.0f)",
-            kPlaces, talk_lanes::kImages, kQueueSeconds, kStartSeconds, kAnswerSeconds, talk_ui::kUiSeconds, kTalkSeconds, kOrphanSeconds, kWatchRadius);
+    NXLOG_I(kTag, "talks: up (%u places: lane 1's %u images first, then lane 0; queue %.0f s, start %.0f s, answer %.0f s, talk %.0f s, "
+                  "orphan %.0f s; speaker-only)",
+            kPlaces, talk_lanes::kImages, kQueueSeconds, kStartSeconds, kAnswerSeconds, kTalkSeconds, kOrphanSeconds);
 }
 
 void stop() {
@@ -733,13 +711,11 @@ void seat(unsigned slot, const std::string& name) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
     g_names_in[slot] = name;
-    g_seated_in[slot] = true;
 }
 
 void gone(unsigned slot, const char* why) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_seated_in[slot] = false;
     g_gone_in.push_back({slot, why});
 }
 

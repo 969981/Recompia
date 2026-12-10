@@ -133,9 +133,9 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
             ch += test_bridge::jstr(snap.choices[i]);
         }
         ch += "]";
-        *out = "{\"open\":" + std::string(test_bridge::b2s(snap.open)) + ",\"watcher\":" + test_bridge::b2s(snap.watcher) +
+        *out = "{\"open\":" + std::string(test_bridge::b2s(snap.open)) +
                ",\"is_choices\":" + test_bridge::b2s(snap.is_choices) + ",\"talk_id\":" + std::to_string(snap.talk_id) +
-               ",\"chara\":" + std::to_string(snap.chara) + ",\"cursor\":" + std::to_string(snap.cursor) +
+               ",\"chara\":" + std::to_string(snap.chara) +
                ",\"message\":" + test_bridge::jstr(snap.message) + ",\"choices\":" + ch + "}";
         return true;
     };

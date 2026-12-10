@@ -1,27 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Clean-room terminal client talk presentation (Phase F7, Allowlist A5): renders server Present messages
-// (Start, Queued, Message, Choices, Close, End) on OverlayCanvas using the server's expanded texts and sends only
-// Answer (Advance / Choice). Never runs remote runner images or emits UiDone.
+// Clean-room terminal client talk presentation: drives Pokopia's native Talk (0xa9) and Choice (0x27) windows
+// via kWin* guest calls using server-expanded UTF-8 text, and sends only Answer (Advance / Choice).
+// Speaker-only: never shows watcher dialogues, never runs remote runner images, never emits UiDone, and never writes R.
 #pragma once
 #include <cstdint>
 #include <string>
 #include <vector>
 
-#include "nxrt/overlay_canvas.h"
 #include "world/proto/pkp_world_proto.h"
+
+struct Ctx;
 
 namespace nxrt::games::pkp::world::terminal::talk {
 
 #if NXRT_TESTTOOLS
 struct Snapshot {
     bool open = false;
-    bool watcher = false;
     bool is_choices = false;
     uint32_t talk_id = 0;
     uint16_t chara = 0;
     std::string message;
     std::vector<std::string> choices;
-    int cursor = 0;
 };
 #endif
 
@@ -31,17 +30,13 @@ bool open();
 Snapshot snapshot();
 #endif
 
-// Main thread: server Present message.
+// Main thread: server Present message (speaker-only).
 void on_present(const proto::Present& p);
 
-// Game thread: rising pad button bitmask when talk is open.
-void on_pad_edges(uint16_t rising);
+// Game thread (called OUTSIDE OwnerScope so the write-wall verifies zero R writes).
+void game_frame(::Ctx* c, uint64_t base, bool stage_up);
 
 // Main thread: drains queued Answer messages to send reliably to recompia-server.
 std::vector<proto::Answer> take_answers();
-
-// Overlay presenting thread.
-bool active();
-void draw(nxrt::gfx::OverlayCanvas& c);
 
 }  // namespace nxrt::games::pkp::world::terminal::talk

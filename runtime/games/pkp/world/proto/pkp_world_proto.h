@@ -399,7 +399,6 @@ enum class PresentType : uint8_t {
     Ui = 8,        // a script command that waits on the causer's own UI (seq): `value` = the command id; the causer runs its handler on
                    // `ui_image` (the lane's runner, kRunnerImage bytes) with the command's `ui_args`, and answers UiDone (P5b)
 };
-inline constexpr uint8_t kPresentWatcher = 1;      // Present::flags: sent to a player in range of the scene (D8), not the causer
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;

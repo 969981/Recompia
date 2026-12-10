@@ -3,7 +3,7 @@
 // resident becomes a Talk intent (pkp_world_talk.h on the client); the server starts that talk with the game's own talk start
 // (layout::kTalkStart, then the contents notice kTalkedNotice, as the press handler does) for the player's body on a free event lane and
 // runs its event script there; the lane's message window is answered by talk_window (pkp_world_talk_window.h), whose every message,
-// choice list and close goes to the causer as a Present, and to the players near the causer's body (kWatchRadius) as a watcher's Present.
+// choice list and close goes exclusively to the speaking player (causer) as a Present.
 // The causer's Answers release the window's waits. What the script changes (bag, money, cells) reaches clients through the actions'
 // bag records and the dirty-cell deltas like any other server change.
 //   places     kPlaces talks at once, one per seated player (P5-NOTES.md P5b 1): place 0 is lane 0 (ticked by the game; free when no
@@ -44,7 +44,6 @@ inline constexpr double kOrphanSeconds = 30.0;
 // A server-run command that returned the same trace this long, with no window or UI wait open for the causer, is logged (once per
 // kStallSeconds); after 2 * kStallSeconds the talk is orphaned (skip bit, its waits get defaults).
 inline constexpr double kStallSeconds = 30.0;
-inline constexpr float kWatchRadius = 1500.0f;
 
 struct Out {
     unsigned slot = 0;   // PM slot = the player it goes to
