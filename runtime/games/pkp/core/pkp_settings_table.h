@@ -125,9 +125,6 @@ inline constexpr Spec kSpecs[] = {
     opt_in(gameplay(b(CraftSearch, "craft_search", false, "A Search button in the crafting screen's key guide."))),
     opt_in(gameplay(b(ItemEditor, "item_editor", false, "Experimental: an Items tab in the game's Settings screen that changes the count of a stack in the bag."))),
     hidden(gameplay(b(TitleQuit, "title_quit", true, "A Quit Game key guide on the title screen."))),
-    gameplay(b(PokemonCap, "pokemon_cap_50", true, "Experimental: more creatures can live in the town than the game's 25 (pokemon_cap_limit).")),
-    under(PokemonCap, i(PokemonCapLimit, "pokemon_cap_limit", 31, 25, 50,
-                        "With pokemon_cap_50: how many creatures can live in the town; visitors and spawns share the same room, and the game draws at most 50 creatures.")),
     b(OptionsMenu, "options_menu", true, "The PC settings as tabs and rows of the game's own Settings screen."),
     s(EventsFile, "events_file", "pokopia_events.tsv", "", "The Events tab's list: one event per line, start date, end date and name, separated by tabs. No file: the built-in list of the game's events."),
     gameplay(b(SaveNow, "save_now", true, "The pause menu's Save prompt and the quick-save key write the save and keep the player in the world.")),
@@ -166,6 +163,8 @@ inline constexpr const char* kRetired[] = {
     "coop_member",       // Co-op v2, replaced by World Server
     "coop_members",      // Co-op v2 launch roster, retired
     "native_touch",      // native touch on / off, replaced by touch_mode; never shipped
+    "pokemon_cap_50",    // More creatures in town, retired: game update 3.0.0 raises the town limit itself
+    "pokemon_cap_limit", // its number of creatures, retired with it
 };
 
 constexpr bool in_key_order() {

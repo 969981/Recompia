@@ -1104,13 +1104,6 @@ entryhook 0x710093e2f0
 entryhook 0x71007ab170
 entryhook 0x7100803698
 entryhook 0x710074f7a0
-#   Creature cap (pkp_pokemon_cap.cpp, #1203): a motion pack's bind 0x710072cd40 (from 0x71008d11c0, the pack's first user)
-#   leaves the pack unbound when an engine allocation returns null; each midhook sits on the `cbz x0` right after one: the motion
-#   buffer 0x7101fdd220 and its handle 0x7101ff94f4, then the same two per sub-motion slot (x24 = slot, x19 = the motion entry)
-midhook 0x710072cda4
-midhook 0x710072cdb0
-midhook 0x710072d040
-midhook 0x710072d04c
 #   World server Gate 0 G0.4 / G0.5 (test/pkp_ws_live_probe.cpp, test-only): "logic off" switches of a client. The whole actor
 #   update 0x710026b0f0 (x0 = actor, s0 dt; players, residents, kinds 3/4), the resident's own update 0x7100298b20 (vt 0x322f7f8 +0x108, x0 = actor, from the actor update 0x710026b0f0 on the job workers), its component
 #   update 0x71003cc8d0 (x0 = actor+0x2d30), the population driver 0x71000ba8c0 (spawners, traces, respawn), the character manager

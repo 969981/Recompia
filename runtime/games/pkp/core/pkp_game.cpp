@@ -39,7 +39,6 @@
 #include "core/pkp_play_time.h"
 #include "core/pkp_job_spin.h"
 #include "render/pkp_quality.h"
-#include "core/pkp_pokemon_cap.h"
 #include "core/pkp_save_uuid.h"
 #include "ui/pkp_save_now.h"
 #include "render/pkp_shoulder_camera.h"
@@ -134,7 +133,7 @@ constexpr Entry kEntries[] = {
     port(&kShoulderCameraFeature),
     mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
     mod(&kBoxTabsFeature, BoxTabs),   // shares Sort's screen frame; both hooks let the game frame run
-    mod(&kCraftFeature, CraftSearch), mod(&kItemEditFeature, ItemEditor), mod(&kPokemonCapFeature, PokemonCap), mod(&kSaveNowFeature, SaveNow),
+    mod(&kCraftFeature, CraftSearch), mod(&kItemEditFeature, ItemEditor), mod(&kSaveNowFeature, SaveNow),
     port(&key_guide::kKeyGuideFeature),
     port(&kOptionsFeature),
     port(&kPlayTimeFeature),

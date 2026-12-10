@@ -489,8 +489,6 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `craft_search` | player | `0` | `1` `0` | `NXRT_PKP_CRAFT_SEARCH` | A Search button in the crafting screen's key guide. Next start. |
 | `pkp` | `item_editor` | player | `0` | `1` `0` | `NXRT_PKP_ITEM_EDITOR` | Experimental: an Items tab in the game's Settings screen that changes the count of a stack in the bag. Next start. |
 | `pkp` | `title_quit` | player | `1` | `1` `0` | `NXRT_PKP_TITLE_QUIT` | A Quit Game key guide on the title screen. Next start. |
-| `pkp` | `pokemon_cap_50` | player | `1` | `1` `0` | `NXRT_PKP_POKEMON_CAP_50` | Experimental: more creatures can live in the town than the game's 25 (pokemon_cap_limit). Next start. |
-| `pkp` | `pokemon_cap_limit` | player | `31` | `25` to `50` (clamped into it) | `NXRT_PKP_POKEMON_CAP_LIMIT` | With pokemon_cap_50: how many creatures can live in the town; visitors and spawns share the same room, and the game draws at most 50 creatures. Next start. |
 | `pkp` | `options_menu` | pc | `1` | `1` `0` | `NXRT_PKP_OPTIONS_MENU` | The PC settings as tabs and rows of the game's own Settings screen. Next start. |
 | `pkp` | `events_file` | pc | `pokopia_events.tsv` | text | `NXRT_PKP_EVENTS_FILE` | The Events tab's list: one event per line, start date, end date and name, separated by tabs. No file: the built-in list of the game's events. Next start. |
 | `pkp` | `save_now` | player | `1` | `1` `0` | `NXRT_PKP_SAVE_NOW` | The pause menu's Save prompt and the quick-save key write the save and keep the player in the world. Next start. |
@@ -513,7 +511,7 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `world_import_uuid` | pc |  | text | `NXRT_PKP_WORLD_IMPORT_UUID` | With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag, money and friendships on first boot (empty: read from the save). Next start. |
 | `pkp` | `world_pause_when_empty` | pc | `0` | `1` `0` | `NXRT_PKP_WORLD_PAUSE_WHEN_EMPTY` | With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused. Next start. |
 
-Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop`, `coop_role`, `coop_group`, `coop_member`, `coop_members`, `native_touch`.
+Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop`, `coop_role`, `coop_group`, `coop_member`, `coop_members`, `native_touch`, `pokemon_cap_50`, `pokemon_cap_limit`.
 
 <!-- end of the generated game ini keys -->
 
