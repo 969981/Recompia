@@ -211,30 +211,6 @@ const mockBackups = [
   { version: 1, name: '20261108-143000-auto', created: '2026-11-08T19:30:00Z', kind: 'auto', key: 'k', profile: 'Player', files: 6, bytes: 17825792, hash: 'a' },
   { version: 1, name: '20261108-142000-auto', created: '2026-11-08T19:20:00Z', kind: 'auto', key: 'k', profile: 'Player', files: 6, bytes: 17825000, hash: 'b' },
 ];
-// co-op saves as coop_cmds.rs CoopView sends them. &coop=<state>: none | solo (one player) | many (default: one joined, one made here) |
-// long (long names) | mismatch (the last start found a host with other mods) | build (another version)
-const coopState = params.get('coop') || 'many';
-const ASH = { id: 'a1', name: 'Ash' }, MISTY = { id: 'b2', name: 'Misty' }, BROCK = { id: 'c3', name: 'Brock' }, DAWN = { id: 'd4', name: 'Dawn' };
-const coopView = (name, members, me, { hostId = members[0].id, split = false, peers = split, savedAt = 0 } = {}) => ({
-  profile: { version: 1, id: `c${name.replace(/\W/g, '').toLowerCase()}`, name, account_uid: '0'.repeat(32), room_code: 'K7QM-2XRA-9DPH-TV4E', relay: split ? '' : '192.0.2.10:47610', members, me, split },
-  host: { host: hostId, role: hostId === me ? 'host' : 'visit', own: { seq: 0, saved_at: savedAt }, peers_known: peers },
-  folder: `D:/Games/coop-saves/c${name}`, creator: members[0].id === me, saved_at: savedAt, created: 1763300000,
-});
-const mockCoop = {
-  none: [],
-  solo: [coopView('Our island', [ASH], 'a1')],
-  many: [coopView('Island', [ASH, MISTY], 'b2', { savedAt: 1763390000 }), coopView('Beach weekend', [ASH, BROCK, DAWN], 'a1', { hostId: 'c3', peers: true, savedAt: 1763200000 })],
-  long: [coopView('The very long island name', [{ id: 'a1', name: 'Bartholomew the 3rd' }, { id: 'b2', name: 'Maximiliana Rose' }, { id: 'c3', name: 'Christopherson' }, { id: 'd4', name: 'Anastasia-Marie' }], 'b2')],
-  mismatch: [coopView('Island', [ASH, MISTY], 'b2', { savedAt: 1763390000 })],
-  build: [coopView('Island', [ASH, MISTY], 'b2', { savedAt: 1763390000 })],
-}[coopState] ?? [];
-const coopFinding = coopState === 'mismatch' ? { mismatch: 'mods', own_mods: 'bigger_stacks@1.1.0' } : coopState === 'build' ? { mismatch: 'build', own_mods: '' } : null;
-const MOCK_INVITE = { id: 'cmistyisland', members: [{ id: 'z9', name: 'Gary' }, MISTY, BROCK] };
-// invites as coop_cmds.rs sends them: &invite=<state>: short (default: the relay keeps a short code, K7Q-M2X finds MOCK_INVITE) | long (no
-// short code: an older relay) | down (the relay does not answer lookups)
-const inviteState = params.get('invite') || 'short';
-const MOCK_SHORT = 'K7Q-M2X';
-const MOCK_LONG_INVITE = 'PKCOOP1.eyJpZCI6IiR7YXJncy5pZH0iLCJuYW1lIjoiSXNsYW5kIiwiYWNjb3VudF91aWQiOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCIsInJvb21fY29kZSI6Iks3UU0tMlhSQS05RFBILVRWNEUiLCJyZWxheSI6IjE5Mi4wLjIuMTA6NDc2MTAi';
 const mockProfiles = { active: 'default', profiles: [{ id: 'default', name: 'Player', uid: '', nickname: 'Player', net_uid: '' }] };
 const mockPlayTimes = { default: 13104 };   // 3 h 38 min; a profile added in the mock has none yet
 
@@ -462,18 +438,16 @@ const mockLocks = { kept: true, sharing: true };
 const mockModOverrides = new Map();
 function modOverrides(profile, id, create = false) {
   if (!profile) return null;
-  if (!profile.startsWith('coop:') && !mockProfiles.profiles.some((p) => p.id === profile)) throw 'That profile does not exist.';
+  if (!mockProfiles.profiles.some((p) => p.id === profile)) throw 'That profile does not exist.';
   if (create && !mockModOverrides.has(profile)) mockModOverrides.set(profile, new Map());
   const mods = mockModOverrides.get(profile);
   if (create && !mods.has(id)) mods.set(id, { settings: {} });
   return mods?.get(id);
 }
-// a scope's key: a profile id, or 'coop:<group id>' for a co-op group's set (mods_scope.rs)
-const scopeKey = (args) => (args.coop ? `coop:${args.coop}` : args.profile ?? null);
+const scopeKey = (args) => args.profile ?? null;
 function markedMods(profile = null) {
   const v = structuredClone(mockMods);
-  v.profile = profile?.startsWith('coop:') ? null : profile;
-  v.coop = profile?.startsWith('coop:') ? profile.slice(5) : null;
+  v.profile = profile;
   v.locks = { ...mockLocks };
   for (const m of v.mods) {
     const overrides = modOverrides(profile, m.id);
@@ -607,7 +581,6 @@ function handle(cmd, args) {
     case 'steam_remove': mockSteam[`${args.target}_added`] = 0; return 'Removed it from Steam. Start Steam again.';
     case 'backup_status': return { settings: { minutes: 0, keep: 10, on_exit: true }, count: mockBackups.length, bytes: mockBackups.reduce((n, b) => n + b.bytes, 0), last: mockBackups[0] ?? null };
     case 'backup_list': return structuredClone(mockBackups);
-    case 'save_edit_coop_targets': return [];
     case 'save_edit_read': return { files: [{ path: 'G00/CMNDAT.BIN', data: '' }, { path: 'S00/SYDAT.BIN', data: '' }], bags: [] };
     case 'save_edit_write': return { files: args.files.length, safety: null };
     case 'save_edit_data_ready': return false;
@@ -615,7 +588,6 @@ function handle(cmd, args) {
     case 'backup_now': mockBackups.unshift({ version: 1, name: `20261108-15${String(mockBackups.length).padStart(2, '0')}00-manual`, created: '2026-11-08T20:00:00Z', kind: 'manual', key: 'k', profile: 'Player', files: 6, bytes: 17825792, hash: String(mockBackups.length) }); return { result: 'made', entry: mockBackups[0] };
     case 'backup_restore': return { restored: mockBackups.find((b) => b.name === args.name), safety: null };
     case 'open_backup_dir': console.info('[mock] open backups'); return null;
-    case 'coop_list': return structuredClone(mockCoop);
     case 'profiles_list': return structuredClone(mockProfiles);
     case 'profiles_play_time': return { ...mockPlayTimes };
     case 'profile_add': mockProfiles.profiles.push({ id: `p${mockProfiles.profiles.length}`, name: args.name, uid: '', nickname: args.name, net_uid: '' }); return structuredClone(mockProfiles);

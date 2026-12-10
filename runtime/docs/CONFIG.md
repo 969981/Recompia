@@ -475,10 +475,6 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `quality_probe` | pc | `0` | `1` `0` | `NXRT_PKP_QUALITY_PROBE` | Log what the quality hooks see (diagnostics). Next start. |
 | `pkp` | `game_taa` | pc | `0` | `0` to `2` (clamped into it) | `NXRT_PKP_GAME_TAA` | Experimental: 1 turns on the engine's camera TAA jitter, 2 also its TemporalAA3 pass switch (0: the game's). Next start. |
 | `pkp` | `link_interact_everywhere` | player | `0` | `1` `0` | `NXRT_PKP_LINK_INTERACT_EVERYWHERE` | Experimental: Link Play visitors can interact outside Palette Town. Next start. |
-| `pkp` | `coop` | pc | `0` | `1` `0` | `NXRT_PKP_COOP` | Launcher only: this launch plays a seamless co-op session (with coop_role, coop_group and coop_member). Next start. |
-| `pkp` | `coop_role` | pc | unset | `host` `visit` | `NXRT_PKP_COOP_ROLE` | Launcher only, with coop: host opens the co-op session, visit joins it. Next start. |
-| `pkp` | `coop_group` | pc |  | text | `NXRT_PKP_COOP_GROUP` | Launcher only, with coop: the id of the co-op group this launch plays in. Next start. |
-| `pkp` | `coop_member` | pc |  | text | `NXRT_PKP_COOP_MEMBER` | Launcher only, with coop: this player's member id in the group (32 hex digits). Next start. |
 | `pkp` | `uuid_repair` | pc | `1` | `1` `0` | `NXRT_PKP_UUID_REPAIR` | At start, give a save with the player UUID earlier builds shared a UUID of its own. Next start. |
 | `pkp` | `jump_momentum` | player | `1` | `1` `0` | `NXRT_PKP_JUMP_MOMENTUM` | A running jump keeps the running speed in the air. Next start. |
 | `pkp` | `jump_momentum_strength` | player | `1` | `0` to `1` (clamped into it) | `NXRT_PKP_JUMP_MOMENTUM_STRENGTH` | With jump_momentum: how much of the extra running speed is kept. Next start. |
@@ -517,7 +513,7 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `world_import_uuid` | pc |  | text | `NXRT_PKP_WORLD_IMPORT_UUID` | With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag, money and friendships on first boot (empty: read from the save). Next start. |
 | `pkp` | `world_pause_when_empty` | pc | `0` | `1` `0` | `NXRT_PKP_WORLD_PAUSE_WHEN_EMPTY` | With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused. Next start. |
 
-Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop_members`, `native_touch`.
+Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop`, `coop_role`, `coop_group`, `coop_member`, `coop_members`, `native_touch`.
 
 <!-- end of the generated game ini keys -->
 

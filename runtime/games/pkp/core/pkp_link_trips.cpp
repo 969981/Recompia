@@ -94,8 +94,8 @@ void remove_hooks(State& s) {
 void install(const FeatureInstall& in) {
     State& s = st();
     if (s.ids[0]) return;
-    // story areas reach a session in seamless co-op and in Link Play with interact everywhere; without either they stay Spectator Mode
-    if (!settings::get_bool(settings::Key::Coop) && !settings::get_bool(settings::Key::LinkInteractEverywhere)) return;
+    // story areas reach a session in Link Play with interact everywhere; without it they stay Spectator Mode
+    if (!settings::get_bool(settings::Key::LinkInteractEverywhere)) return;
     s.base = in.base;
     s.hooks = &in.hooks;
     s.armed.store(false);

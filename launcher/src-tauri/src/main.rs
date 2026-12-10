@@ -12,14 +12,6 @@ mod cli;
 mod cli_progress;
 mod components;
 mod config;
-mod coop;
-mod coop_cmds;
-#[cfg(test)]
-mod coop_code;
-#[cfg(test)]
-mod coop_diag;
-mod coop_launch;
-mod coop_save;
 mod crest;
 mod crest_cmds;
 mod crest_host;
@@ -47,7 +39,6 @@ mod ini;
 mod lan;
 mod logbundle;
 mod logbundle_cmds;
-mod logbundle_flight;
 mod machine_id;
 mod managed;
 #[cfg(test)]
@@ -100,7 +91,6 @@ mod runtime_api;
 mod savebackup;
 mod saveedit;
 mod saveedit_cmds;
-mod saveedit_coop;
 mod saveedit_data;
 mod saveimport;
 mod saves;
@@ -194,9 +184,6 @@ fn main() {
                     branding::on_start(&load_config(&handle));
                 });
             }
-            // a co-op save on this PC's own relay: the relay runs while the launcher is open, whoever in the group starts first (#1071)
-            let handle = app.handle().clone();
-            std::thread::spawn(move || coop_cmds::start_own_relays(&handle));
             // controllers read natively, for a webview without the Gamepad API (pad.rs)
             pad::start(app.handle().clone());
             // Modular background components (currently Modtopia shared core & mappings): activate cached copy, then check `latest`.
@@ -260,7 +247,6 @@ fn main() {
             profile_cmds::profile_rename,
             profile_cmds::profile_remove,
             profile_cmds::profile_select,
-            coop_cmds::coop_list,
             repair_cmds::repair_plan,
             repair_cmds::repair_apply,
             repair_cmds::repair_undo,
@@ -270,7 +256,6 @@ fn main() {
             backup_cmds::backup_now,
             backup_cmds::backup_restore,
             backup_cmds::open_backup_dir,
-            saveedit_cmds::save_edit_coop_targets,
             saveedit_cmds::save_edit_read,
             saveedit_cmds::save_edit_write,
             saveedit_cmds::save_edit_data_ready,

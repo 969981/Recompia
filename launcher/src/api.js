@@ -71,9 +71,8 @@ export const api = {
   backupList: () => invoke('backup_list'),
   backupNow: () => invoke('backup_now'),
   backupRestore: (args) => invoke('backup_restore', args),   // { name }
-  saveEditCoopTargets: () => invoke('save_edit_coop_targets'),   // [{ id, name, host, host_name }]: co-op saves; only their host edits one
-  saveEditRead: (args) => invoke('save_edit_read', args),   // { coop? } -> { files: [{ path, data (base64) }], bags: [{ path, name }] }: G00 and S00 (+ a co-op save's bag records)
-  saveEditWrite: (args) => invoke('save_edit_write', args),   // { files: [{ path, data }], coop? }
+  saveEditRead: () => invoke('save_edit_read'),   // -> { files: [{ path, data (base64) }], bags: [{ path, name }] }: G00 and S00
+  saveEditWrite: (args) => invoke('save_edit_write', args),   // { files: [{ path, data }] }
   saveEditDataReady: () => invoke('save_edit_data_ready'),   // the editor's game data (names, pictures) is made and current
   saveEditPrepare: () => invoke('save_edit_prepare'),   // makes it from the game files; "save-edit-data-progress" { done, total }
   repairPlan: (args) => invoke('repair_plan', args),   // { actions, groups }
@@ -88,7 +87,6 @@ export const api = {
   profileSelect: (args) => invoke('profile_select', args),   // { id }
 
   // Co-op save scopes (used by Mods page)
-  coopList: () => invoke('coop_list'),
 
   // Steam
   steamStatus: () => invoke('steam_status'),
