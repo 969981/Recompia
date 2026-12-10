@@ -48,7 +48,6 @@ const char* intent_name(IntentType t) {
         case IntentType::Buy: return "buy";
         case IntentType::Claim: return "claim";
         case IntentType::Container: return "container";
-        case IntentType::Outcome: return "outcome";
         case IntentType::BreakPart: return "break-part";
         case IntentType::BreakDrop: return "break-drop";
         case IntentType::BuildKit: return "build-kit";
@@ -113,14 +112,6 @@ std::vector<uint8_t> encode(const Intent& i) {
             const size_t k = i.slots.size() < kMaxContainerSlots ? i.slots.size() : kMaxContainerSlots;
             w.u16(static_cast<uint16_t>(k));
             for (size_t s = 0; s < k; ++s) w.u32(i.slots[s].item).u8(i.slots[s].count);
-            break;
-        }
-        case IntentType::Outcome: {
-            for (uint32_t v : i.menu) w.u32(v);
-            put_bag(w, i.bag);
-            const size_t k = i.blob.size() < kMaxOutcomeBlob ? i.blob.size() : kMaxOutcomeBlob;
-            w.u16(static_cast<uint16_t>(k));
-            if (k) w.bytes(i.blob.data(), k);
             break;
         }
         case IntentType::Follow: w.u16(i.chara).u16(i.actor); break;
@@ -231,22 +222,6 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             }
             break;
         }
-        case IntentType::Outcome:
-            for (uint32_t& v : i->menu) v = r.u32();
-            if (!get_bag(r, &i->bag)) {
-                *why = "an outcome intent cut short (bag)";
-                return false;
-            }
-            {
-                const size_t k = r.u16();
-                if (!r.ok || k > kMaxOutcomeBlob || !r.need(k)) {
-                    *why = "an outcome intent with a " + std::to_string(k) + "-byte blob";
-                    return false;
-                }
-                i->blob.resize(k);
-                if (k) r.bytes(i->blob.data(), k);
-            }
-            break;
         case IntentType::Follow:
             i->chara = r.u16();
             i->actor = r.u16();

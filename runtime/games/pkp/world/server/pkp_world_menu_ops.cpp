@@ -195,11 +195,14 @@ bool stamp_exchange(::Ctx* c, uint64_t base, const proto::Intent&, std::string* 
         *why = "stamp exchange total is 0";
         return false;
     }
+    if (!guest::ok(root + L::kStampCurrent, L::kStampCurrentSize)) {
+        *why = "stamp current area not readable on server";
+        return false;
+    }
     const uint32_t cur = static_cast<uint32_t>(guest::call_n<1>(c, base + L::kMoneyGet, {cm}, sp));
     guest::call_n<2>(c, base + L::kMoneySet, {cm, cur + total}, sp);
     // Consume the 5 current-stamp bytes at R+kStampCurrent so replaying StampExchange cannot pay twice.
-    if (guest::ok(root + L::kStampCurrent, L::kStampCurrentSize))
-        std::memset(reinterpret_cast<void*>(root + L::kStampCurrent), 0, L::kStampCurrentSize);
+    std::memset(reinterpret_cast<void*>(root + L::kStampCurrent), 0, L::kStampCurrentSize);
     char t[128];
     std::snprintf(t, sizeof t, "stamp exchange paid %u coins (%u -> %u) and cleared current stamps", total, cur, cur + total);
     *what = t;

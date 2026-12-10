@@ -19,8 +19,6 @@
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_building.h"
 #include "world/server/pkp_world_console.h"
-#include "world/server/pkp_world_craft.h"
-#include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_domain_writers.h"
 #include "world/server/pkp_world_entities.h"
@@ -38,7 +36,6 @@
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_requests.h"
-#include "world/server/pkp_world_screens.h"
 #include "world/server/pkp_world_server.h"
 #include "world/server/pkp_world_server_config.h"
 #include "world/server/pkp_world_snapshot.h"
@@ -116,10 +113,8 @@ void install(const FeatureInstall& in) {
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
     world::server::executor::start(in.base);
-    world::server::screens::start(in.base);
     world::server::acting::install(in.hooks, in.base);
     world::server::building::start(in.base);
-    world::server::craft::start(in.base);
     world::server::photo::start(in.base);
     world::server::regions::start(in.base);
     world::server::requests::install(in.hooks, in.base);
@@ -130,7 +125,6 @@ void install(const FeatureInstall& in) {
     world::server::followers::install(in.hooks, in.base);
     world::server::passcode::install(in.hooks, in.base);
     world::server::event_watch::start(in.base);
-    world::server::digest::start(in.base);
     world::server::travel::install(in.hooks, in.base);
     world::server::domain_writers::install(in.hooks, in.base);
     world::server::weather::start(in.base);
@@ -179,8 +173,6 @@ void game_frame(::Ctx* c) {
     world::server::pause::game_frame(up);
     world::server::actions::game_frame(c, up);
     world::server::executor::game_frame(c, up);
-    world::server::screens::game_frame(c, up);
-    world::server::craft::game_frame(c, up);
     world::server::photo::game_frame(c, up);
     world::server::talks::game_frame(c, up);
     world::server::own_scenes::game_frame(s.base);
@@ -194,7 +186,6 @@ void game_frame(::Ctx* c) {
     world::server::weather::game_frame(c, up);
     world::server::domain_writers::game_frame(up, now_s());
     world::server::player_data::game_frame(now_s());
-    world::server::digest::game_frame(up);
     world::server::world_import::game_frame(up, now_s());
     world::server::travel::game_frame(c, up);
     world::server::mode_stack::game_frame(s.base);
@@ -215,17 +206,14 @@ void remove() {
         world::server::moments::stop();
         world::server::actions::stop();
         world::server::executor::stop();
-        world::server::screens::stop();
         world::server::acting::stop();
         world::server::building::stop();
         world::server::followers::stop();
         world::server::passcode::stop();
         world::server::event_watch::stop();
-        world::server::craft::stop();
         world::server::photo::stop();
         world::server::dirty::stop();
         world::server::regions::stop();
-        world::server::digest::stop();
         world::server::requests::stop();
         world::server::travel::stop();
         world::server::domain_writers::stop();

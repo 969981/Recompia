@@ -13,7 +13,6 @@
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_talk.h"
-#include "world/terminal/pkp_terminal_ui.h"
 
 namespace nxrt::games::pkp::world::terminal::input {
 namespace {
@@ -138,10 +137,6 @@ void game_frame(::Ctx* c, bool stage_up) {
     // While a native 0xa9 / 0x27 talk window or native game screen (e.g. 0x8d Bag) is up,
     // let the game's UI InputMgr handle A/B/Y/D-pad natively without sending gameplay RawInput.
     if (talk::open() || screens::menu_up(s.base)) return;
-    if (ui::open()) {
-        ui::on_pad_edges(rising);
-        return;
-    }
 
     if (rising & (1u << 5)) queue_raw(proto::RawButton::Interact);          // A: interact / pickup / talk
     if (rising & (1u << 13)) {                                               // ZR: primary ability / break

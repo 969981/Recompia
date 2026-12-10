@@ -27,7 +27,6 @@
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_travel.h"
-#include "world/terminal/pkp_terminal_ui.h"
 
 namespace nxrt::games::pkp::world::terminal {
 namespace {
@@ -267,24 +266,6 @@ void TerminalClient::on_message(const wl::Event& e) {
             hud::on_cue(cue);
             return;
         }
-        case proto::Kind::ScreenOpen: {
-            proto::ScreenState sc;
-            if (!proto::decode(body, n, &sc, &why)) break;
-            ui::on_open(sc);
-            return;
-        }
-        case proto::Kind::ScreenUpdate: {
-            proto::ScreenState sc;
-            if (!proto::decode(body, n, &sc, &why)) break;
-            ui::on_update(sc);
-            return;
-        }
-        case proto::Kind::ScreenClose: {
-            proto::ScreenClose cl;
-            if (!proto::decode(body, n, &cl, &why)) break;
-            ui::on_close(cl);
-            return;
-        }
         case proto::Kind::Present: {
             proto::Present pr;
             if (!proto::decode(body, n, &pr, &why)) break;
@@ -416,10 +397,6 @@ void TerminalClient::send_replies() {
     for (const proto::Intent& in : input::take_intents()) {
         const std::vector<uint8_t> body = proto::encode(in);
         link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));
-    }
-    for (const proto::ScreenAction& act : ui::take_actions()) {
-        const std::vector<uint8_t> body = proto::encode(act);
-        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::ScreenAction, body.data(), body.size()));
     }
     for (const proto::Answer& ans : talk::take_answers()) {
         const std::vector<uint8_t> body = proto::encode(ans);

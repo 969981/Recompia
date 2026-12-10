@@ -74,7 +74,7 @@ bool decode(const uint8_t* body, size_t n, PlayerData* p, std::string* why) {
         r.bytes(row.bytes, kFriendBytes);
     }
     const size_t s = r.u16();
-    if (!r.ok || s > 0x100 || !r.need(s)) {
+    if (!r.ok || s > kMaxStampBytes || !r.need(s)) {
         *why = "player data cut short (stamp card, " + std::to_string(s) + " bytes)";
         return false;
     }

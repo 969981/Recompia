@@ -16,8 +16,6 @@
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_backups.h"
 #include "world/server/pkp_world_bodies.h"
-#include "world/server/pkp_world_craft.h"
-#include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_photo.h"
 #include "world/server/pkp_world_moments.h"
 #include "world/server/pkp_world_dirty.h"
@@ -28,7 +26,6 @@
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
 #include "world/server/pkp_world_regions.h"
-#include "world/server/pkp_world_screens.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_talks.h"
 
@@ -114,12 +111,10 @@ void Server::free_slot(Slot& s, const char* why) {
     entities::seat(slot, false);   // its body's despawn goes to every client with the next sample
     actions::unseat(slot);
     executor::on_leave(static_cast<int>(slot));
-    screens::on_leave(static_cast<int>(slot));
     talks::gone(slot, why);
     logs::gone(slot);
     followers::unseat(slot, why);
     player_data::unseat(slot);
-    digest::seat(slot, false, "");
     records::flush(now_s_, true, why);
     player_data::flush(now_s_, true, why);
     s = Slot{};
@@ -215,7 +210,6 @@ void Server::on_request(const wl::Event& e) {
     talks::seat(static_cast<unsigned>(i), shown);
     player_data::seat(static_cast<unsigned>(i), h.uuid, shown, who);
     followers::seat(static_cast<unsigned>(i), h.uuid, who);
-    digest::seat(static_cast<unsigned>(i), true, who);
     s.placed = false;
     s.unplaced_rx = 0;
     s.have_last = false;
@@ -255,7 +249,6 @@ void Server::on_disconnected(const wl::Event& e) {
         s->absent = false;
         talks::gone(static_cast<unsigned>(slot), "dropped (slot held)");   // a talk does not wait for the rejoin
         executor::on_leave(slot);
-        screens::on_leave(slot);
         logs::gone(static_cast<unsigned>(slot));                           // nor a gather-logs
         followers::release(static_cast<unsigned>(slot), "dropped (slot held)");   // PLAN 8: its followers stop
         s->conn = 0;
@@ -282,26 +275,6 @@ void Server::on_message(const wl::Event& e) {
     if (k->kind == proto::Kind::Intent && s) return on_intent(*s, body, n);
     if (k->kind == proto::Kind::Answer && s) return on_answer(*s, body, n);
     if (k->kind == proto::Kind::Travel && s) return on_travel(*s, body, n);   // P7 (pkp_world_server_travel.cpp)
-    if (k->kind == proto::Kind::DigestResync && s) {   // H13 (pkp_world_digest.h)
-        proto::DigestResync r;
-        if (!proto::decode(body, n, &r, &why)) {
-            NXLOG_I(kTag, "server: DigestResync from %s refused: %s", who.c_str(), why.c_str());
-            return;
-        }
-        digest::on_resync(static_cast<unsigned>(s - slots_.data()), r);
-        return;
-    }
-    if (k->kind == proto::Kind::CraftResult && s) {   // H14 (pkp_world_craft.h)
-        proto::CraftResult cr;
-        if (!proto::decode(body, n, &cr, &why)) {
-            NXLOG_I(kTag, "server: CraftResult from %s refused: %s", who.c_str(), why.c_str());
-            return;
-        }
-        const unsigned slot = static_cast<unsigned>(s - slots_.data());
-        digest::record_flight(slot, "craft", "seq=" + std::to_string(cr.seq) + " recipe=" + std::to_string(cr.recipe_id) + " x" + std::to_string(cr.count));
-        craft::push(slot, who, cr);
-        return;
-    }
     if (k->kind == proto::Kind::Logs && s) {   // gather-logs (pkp_world_logs.h)
         proto::Logs l;
         if (!proto::decode(body, n, &l, &why) || l.type != proto::LogsType::Bundle) {
@@ -318,7 +291,6 @@ void Server::on_message(const wl::Event& e) {
             return;
         }
         const unsigned slot = static_cast<unsigned>(s - slots_.data());
-        digest::record_flight(slot, "photo", std::string(proto::photo_type_name(p.type)) + " arg=" + std::to_string(p.subject_or_slot));
         photo::push(slot, who, std::move(p));
         return;
     }
@@ -329,15 +301,6 @@ void Server::on_message(const wl::Event& e) {
             return;
         }
         executor::on_raw_input(static_cast<int>(s - slots_.data()), ri);
-        return;
-    }
-    if (k->kind == proto::Kind::ScreenAction && s) {
-        proto::ScreenAction sa;
-        if (!proto::decode(body, n, &sa, &why)) {
-            NXLOG_I(kTag, "server: ScreenAction from %s refused: %s", who.c_str(), why.c_str());
-            return;
-        }
-        screens::on_action(static_cast<int>(s - slots_.data()), std::move(sa));
         return;
     }
     ++unhandled_;   // counted, one line a second
@@ -436,13 +399,6 @@ void Server::frame(double now_s, uint64_t ticks) {
             Slot& s = slots_[co.slot];
             if (s.state == Slot::Connected && s.streaming) send_reliable(s, proto::Kind::Cue, body);
         }
-    }
-    for (const screens::Outgoing& so : screens::take_outgoing()) {
-        if (so.slot < 0 || static_cast<size_t>(so.slot) >= slots_.size()) continue;
-        Slot& s = slots_[so.slot];
-        if (s.state != Slot::Connected || !s.streaming) continue;
-        if (so.kind == proto::Kind::ScreenClose) send_reliable(s, proto::Kind::ScreenClose, proto::encode(so.close));
-        else send_reliable(s, so.kind, proto::encode(so.state));
     }
     if (!backups_.busy()) records::flush(now_s, false, "positions moved");
     for (std::string& l : logs::frame(now_s)) notes_.push_back(std::move(l));   // gather-logs: its end when due, its zip's line later
@@ -613,7 +569,6 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_I(kTag, "server: intent %u %s from %s (slot %d) refused: its stream has not started", in.seq, proto::intent_name(in.type), s.name.c_str(), slot);
         return;
     }
-    digest::record_flight(static_cast<unsigned>(slot), "intent", std::string(proto::intent_name(in.type)) + " seq=" + std::to_string(in.seq));
     switch (in.type) {
         case proto::IntentType::Break:
         case proto::IntentType::BreakPart:
@@ -669,13 +624,15 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
             NXLOG_I(kTag, "server: intent %u container from %s (slot %d): kind %u type %u id %u (bag kind %u), %d bag stacks, %zu container slots",
                     in.seq, s.name.c_str(), slot, in.menu[0], in.menu[1], in.menu[2], in.menu[3], bag::used(in.bag), in.slots.size());
             break;
-        case proto::IntentType::Outcome:
-            NXLOG_W(kTag, "server: intent %u outcome from %s (slot %d) REFUSED (server-authoritative mode forbids client outcomes)", in.seq,
-                    s.name.c_str(), slot);
-            return;
         case proto::IntentType::BuildKit:
             NXLOG_I(kTag, "server: intent %u build kit from %s (slot %d): action %u at (%d,%d,%d), %d bag stacks sent", in.seq,
                     s.name.c_str(), slot, in.menu[0], in.cell[0], in.cell[1], in.cell[2], bag::used(in.bag));
+            break;
+        case proto::IntentType::Craft:
+            NXLOG_I(kTag, "server: intent %u craft from %s (slot %d): recipe %u x%u", in.seq, s.name.c_str(), slot, in.menu[0], in.menu[1]);
+            break;
+        case proto::IntentType::StampExchange:
+            NXLOG_I(kTag, "server: intent %u stamp-exchange from %s (slot %d)", in.seq, s.name.c_str(), slot);
             break;
     }
     actions::push(static_cast<unsigned>(slot), in);

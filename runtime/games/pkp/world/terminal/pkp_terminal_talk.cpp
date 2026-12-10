@@ -232,9 +232,6 @@ void on_present(const proto::Present& p) {
             }
             s.inbox.push_back(p);
             break;
-        case proto::PresentType::Ui:
-            NXLOG_W(kTag, "terminal talk: ignored legacy Present::Ui (cmd 0x%x) on talk %u", p.value, p.talk);
-            break;
         case proto::PresentType::Queued:
             NXLOG_I(kTag, "terminal talk: talk %u queued (#%u)", p.talk, p.value);
             break;

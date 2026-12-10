@@ -152,7 +152,7 @@ void load() {
         const size_t e = line.find('\t', b + 1);   // a 4th field: the stamp card in hex ("-": none); older files have three
         if (e != std::string::npos) {
             const std::string s = line.substr(e + 1);
-            if (s != "-" && s.size() % 2 == 0 && s.size() <= 2 * proto::kMaxOutcomeBlob) {
+            if (s != "-" && s.size() % 2 == 0 && s.size() <= 2 * proto::kMaxStampBytes) {
                 d.stamp.resize(s.size() / 2);
                 for (size_t k = 0; k < d.stamp.size(); ++k) d.stamp[k] = static_cast<uint8_t>(std::strtoul(s.substr(2 * k, 2).c_str(), nullptr, 16));
                 ++stamps;

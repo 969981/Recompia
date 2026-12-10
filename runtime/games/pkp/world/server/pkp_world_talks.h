@@ -11,7 +11,6 @@
 //              frame every lane-1 talk's image is loaded into lane 1, ticked and saved back. Lane 1's images are used first (the game's
 //              own events on the server use lane 0). A talk with no free place waits in a queue (a Queued Present, its place), at
 //              most kQueueSeconds (then an End). Each talk has its own window state (pkp_world_talk_window.h, by talk id).
-//   ui         a command that waits on the causer's own UI runs on the causer's game (pkp_world_talk_ui.h).
 //   acting     the talk start, the lane's queue dispatch (layout::kQueueDispatch) and its runner tick (layout::kRunnerTick) run inside the
 //              causer's acting scope with its body in the lane's PM slot (lane 0: PM + 0x30, lane 1: PM + 0x38), through
 //              actions::act. The game ticks lane 0 itself; lane 1 is ticked here once a game frame (offline the game never does).

@@ -31,7 +31,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 25;   // 25: terminal client RawInput/Prompt/Cue/Screen* + ray look_target on Position
+inline constexpr uint16_t kProtocolVersion = 26;   // 26: M11 legacy protocol removal (no Screen*, DigestCheck/Resync, CraftResult, Outcome, UiDone)
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -55,22 +55,14 @@ enum class Kind : uint8_t {
     Refusal = 15,       // server -> client, reliable: an intent of this player the server did not run, and why
     PlayerData = 16,    // server -> client, reliable: the player's own game data the world keeps per player (claims, friendships; P6a)
     Travel = 17,        // both ways, reliable: an area move, its vote and the clients' follow (P7)
-    // H13: kinds 27-28 reserved to avoid colliding with concurrent branches (18-26); renumbered at merge.
-    DigestCheck = 27,   // server -> client, reliable: per-domain hashes at a tick boundary (P8 / PLAN 6.5)
-    DigestResync = 28,  // both ways, reliable: mismatch report + domain snapshot replace (P8 / PLAN 6.5)
-    CraftResult = 29,   // client -> server, reliable: craft world-state replay (H14)
     Photo = 30,        // both ways, reliable: photo history credit + island photo slot sync (H15)
     Moment = 31,        // server -> acting client, reliable: dex/recipe/habitat presentation moments (H16)
     Logs = 32,          // both ways, reliable: the server asks for a client's logs, the client answers with them zipped (gather-logs)
     RawInput = 33,      // client -> server, reliable: raw button press + look ray (strict A4, never results)
     Prompt = 34,        // server -> client, unreliable: authoritative server-resolved look target prompt
     Cue = 35,           // server -> client, unreliable: ephemeral A1 visual/audio/camera/banner cue
-    ScreenOpen = 36,    // server -> client, reliable: open thin terminal_ui screen (window_id + rev)
-    ScreenUpdate = 37,  // server -> client, reliable: live refresh of open terminal_ui screen (window_id + rev)
-    ScreenClose = 38,   // server -> client, reliable: close terminal_ui screen (window_id)
-    ScreenAction = 39,  // client -> server, reliable: screen op (window_id + rev + op + args)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 39;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 35;
 
 struct KindInfo {
     Kind kind;
@@ -260,9 +252,6 @@ enum class IntentType : uint8_t {
     Buy = 9,        // (P6a) the shop's buy 0xe88868: menu = {screen player, entry, count, flag}
     Claim = 10,     // (P6a) the challenge claim 0x645c90: menu[0] = the challenge id
     Container = 11, // (P6a) the container screen's commit 0xff3be8: menu = {kind, type, id}; `bag` the new bag, `slots` the new container
-    Outcome = 12,   // (P6c, LOCAL-REVIEW 2) own-bag logic ran on the client (owner call: crafting): menu = {OutcomeKind, money after,
-                    // the record version it started from, 0}, `bag` the bag after; refused when that version is not the player's
-                    // current one, else taken as the player's record (prototype: logged, no recipe check)
     BreakPart = 13, // (P6e) a swing tool's hit on a placed part: the part break leaf 0x9c1590's arguments as the client's player called it
                     // (8 registers + 7 stack words, as Break) and `tool`, the kBreakPartTool bytes its x5 points at (has_tool false: x5
                     // was 0); the server runs the leaf (the part and, for a container, its contents)
@@ -275,7 +264,7 @@ enum class IntentType : uint8_t {
     Follow = 16,    // the player's own follow call (d-pad Up: 0x3fc460 -> 0x404e34 per nearby creature): chara, actor as Talk; the server
                     // gives that resident to the player's body (followers::call), so the party is the server's
     Craft = 17,     // native Craft (0xe3/0xee) execution intercept 0x74df80: menu = {recipe_id, count, consume, 0}
-    StampExchange = 18, // native Stamp Rally (0x127) coin exchange intercept 0x6506c0: menu = {arg, 0, 0, 0}
+    StampExchange = 18, // native Stamp Rally (0x127) coin exchange intercept 0x645ebc: menu = {0, 0, 0, 0}
 };
 // BuildKit's menu[0]: which building kit operation the player asked for.
 enum class BuildAction : uint32_t {
@@ -283,11 +272,6 @@ enum class BuildAction : uint32_t {
     Recall = 2,     // state-9 kit press when worker is away (0x8739f8 -> state 0xa)
     Complete = 3,   // state-9 completion press on class 0x327d8d8 (0x85ec8c -> state 0xc)
     Press = 4,      // generic kit press at (x, y, z) (bot `kit` command: starts if 0/1, recalls/completes if 9)
-};
-// Outcome's menu[0]: which client-run feature produced it.
-enum class OutcomeKind : uint32_t {
-    Craft = 1,        // the workbench crafting screen (0xeec660): materials out, the crafted item in
-    StampRally = 2,   // the PC's stamp rally screen (0xfce300): the card (blob = save root + kStampCard .. kStampCardEnd), the coins after
 };
 inline constexpr size_t kPartRec = 0x14, kPartDesc = 0x4c;
 inline constexpr size_t kRemoveStack = 0x98;   // the part remove 0x137620's stack arguments as the placement passes them ([sp] .. [sp+0x90])
@@ -331,9 +315,7 @@ struct Intent {
     uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs; actor ids differ between processes)
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
-    std::vector<uint8_t> blob;           // Outcome StampRally: the stamp card bytes (at most kMaxOutcomeBlob)
 };
-inline constexpr size_t kMaxOutcomeBlob = 0x100;
 inline constexpr size_t kMaxContainerSlots = 4096;
 // CellDelta (server -> client, reliable): u16 rows, each: u32 cell word (x & 0xfff | (y & 0xff) << 12 | z << 20), u8 flags, u8 length,
 // the bytes the game's cell serializer 0x20df00 wrote for those flags (flags bit 0: the 0x1c-byte cell record with the anchored part).
@@ -398,8 +380,6 @@ enum class PresentType : uint8_t {
                    // (camera, fade): the causer plays it on its own lane 0 and answers nothing
     End = 6,       // the talk is over (`why`); the lane is free
     Queued = 7,    // every talk lane is busy: the talk waits, `value` = its place in the queue
-    Ui = 8,        // a script command that waits on the causer's own UI (seq): `value` = the command id; the causer runs its handler on
-                   // `ui_image` (the lane's runner, kRunnerImage bytes) with the command's `ui_args`, and answers UiDone (P5b)
 };
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
@@ -435,34 +415,13 @@ struct Present {
     std::vector<uint8_t> ui_image;       // Ui: the runner, kRunnerImage bytes
     std::vector<uint8_t> ui_args;        // Ui: the argument list, 8 bytes each (at most kUiArgsMax)
 };
-enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3, UiDone = 4 };
-// UiDone: what the causer's run of a Ui command changed. Patches: bytes of the runner (outside the waiting track) that differ after the
-// handler ended; items / money: the causer's bag before -> after (a take window removes inside the window class); fields: values the
-// command left on the causer's own player body (layout::kUiBodyFields).
-struct UiPatch {
-    uint16_t at = 0;
-    std::vector<uint8_t> bytes;
-};
-struct ItemDelta {
-    uint32_t item = 0;   // item word bits 0..30
-    int32_t count = 0;
-};
-struct BodyField {
-    uint32_t at = 0;
-    uint8_t size = 0;    // 1, 2 or 4
-    uint32_t value = 0;
-};
+enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3 };
 struct Answer {   // client -> server, reliable
     uint32_t talk = 0, seq = 0;
     AnswerType type = AnswerType::Advance;
-    uint8_t index = 0;      // Choice: the picked index; UiDone: the handler's last result (0 next command, 2 finished)
-    uint16_t text_id = 0;   // Choice: the picked entry's text id (the server checks it); UiDone: the command id
+    uint8_t index = 0;      // Choice: the picked index
+    uint16_t text_id = 0;   // Choice: the picked entry's text id (the server checks it)
     std::string text;       // Text: a keyboard's text
-    std::vector<UiPatch> patches;     // UiDone
-    std::vector<ItemDelta> items;     // UiDone
-    int32_t money = 0;                // UiDone: money after - before
-    std::vector<BodyField> fields;    // UiDone
-    bool window_up = false;           // UiDone: the causer's message window is still up after the command (its handler closes it or not)
 };
 std::vector<uint8_t> encode(const Present& p);
 bool decode(const uint8_t* body, size_t n, Present* p, std::string* why);
@@ -497,10 +456,11 @@ struct FriendRow {
     uint16_t chara = 0;
     uint8_t bytes[kFriendBytes] = {};
 };
+inline constexpr size_t kMaxStampBytes = 0x100;
 struct PlayerData {
     std::vector<uint16_t> claimed;
     std::vector<FriendRow> friends;
-    std::vector<uint8_t> stamp;   // the player's own stamp card (empty: none recorded yet, the client keeps its save's); at most 0x100
+    std::vector<uint8_t> stamp;   // the player's own stamp card (empty: none recorded yet, the client keeps its save's); at most kMaxStampBytes
 };
 std::vector<uint8_t> encode(const FieldDelta& d);
 bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why);
@@ -553,52 +513,6 @@ bool decode(const uint8_t* body, size_t n, Travel* t, std::string* why);
 const char* travel_name(TravelType t);
 const char* reason_name(TravelReason r);
 
-// ---- drift detection & resync (H13 / P8, PLAN 6.5, pkp_world_proto_digest.cpp) ----
-enum class DigestDomain : uint8_t {
-    SharedRegions = 1,   // layout::kSharedRegions (excluding server hot blocks)
-    WorldCells = 2,      // one loaded chunk's 3-byte cell array (sub = chunk slot)
-    PlayerData = 3,      // this player's bag, money, claims, friendship rows
-    EntityState = 4,     // sorted alive (kind, key, actor_id) set
-};
-const char* domain_name(DigestDomain d);
-
-struct DigestEntry {
-    DigestDomain domain = DigestDomain::SharedRegions;
-    uint16_t sub = 0;    // WorldCells: chunk slot; others: 0
-    uint64_t hash = 0;   // FNV-1a 64-bit
-};
-
-// Kind::DigestCheck (27, server -> client, reliable).
-struct DigestCheck {
-    uint32_t digest_seq = 0;   // monotonic per-client digest sequence (gap -> FullRequest)
-    uint32_t field_seq = 0;    // server's FieldDelta seq at this tick boundary
-    uint32_t cell_seq = 0;     // server's CellDelta seq at this tick boundary
-    uint32_t record_ver = 0;   // this player's PlayerRecord version at this tick boundary
-    uint32_t entity_seq = 0;   // server's EntityState seq at this tick boundary
-    std::vector<uint8_t> hot_mask;       // 1 bit per kSharedRegions block marked hot on server
-    std::vector<DigestEntry> entries;
-};
-
-enum class ResyncType : uint8_t {
-    Request = 1,       // client -> server: 2-in-a-row mismatch on (domain, sub); carries client/server hashes & detail
-    Snapshot = 2,      // server -> client: authoritative single-domain replacement payload (zlib-compressed for large domains)
-    FullRequest = 3,   // client -> server: reliable sequence gap or full resync request for all domains
-};
-const char* resync_name(ResyncType t);
-
-// Kind::DigestResync (28, both ways, reliable).
-struct DigestResync {
-    ResyncType type = ResyncType::Request;
-    DigestDomain domain = DigestDomain::SharedRegions;
-    uint16_t sub = 0;          // WorldCells: chunk slot
-    uint32_t digest_seq = 0;
-    uint64_t client_hash = 0;
-    uint64_t server_hash = 0;
-    std::string detail;        // mismatch report / first differing field
-    std::vector<uint8_t> payload;   // Snapshot body (domain-specific)
-    std::vector<uint8_t> extra;     // Snapshot aux (e.g. hot_mask for SharedRegions)
-};
-
 inline constexpr uint64_t kFnvOffset = 14695981039346656037ull;
 inline constexpr uint64_t kFnvPrime = 1099511628211ull;
 inline uint64_t fnv1a_step(uint64_t h, const void* data, size_t n) {
@@ -610,20 +524,6 @@ inline uint64_t fnv1a_step(uint64_t h, const void* data, size_t n) {
     return h;
 }
 
-std::vector<uint8_t> encode(const DigestCheck& d);
-bool decode(const uint8_t* body, size_t n, DigestCheck* d, std::string* why);
-std::vector<uint8_t> encode(const DigestResync& r);
-bool decode(const uint8_t* body, size_t n, DigestResync* r, std::string* why);
-
-// ---- crafting result (H14, pkp_world_proto_craft.cpp) ----
-// Kind::CraftResult (29, client -> server, reliable): u32 seq, u16 recipe_id, u16 count.
-struct CraftResult {
-    uint32_t seq = 0;
-    uint16_t recipe_id = 0;
-    uint16_t count = 0;
-};
-std::vector<uint8_t> encode(const CraftResult& cr);
-bool decode(const uint8_t* body, size_t n, CraftResult* cr, std::string* why);
 // ---- photos (H15 / H19, pkp_world_proto_photo.cpp) ----
 // Kind::Photo (30, both ways, reliable): u8 type, u8 stage, u32 seq, u16 subject_or_slot, u32 image_len, image bytes.
 inline constexpr uint32_t kPhotoSlotMaxBytes = 0x6400;   // 25600 B per island photo slot
@@ -714,58 +614,13 @@ struct Cue {
     std::string text;
 };
 
-enum class ScreenKind : uint8_t {
-    Bag = 1, Container = 2, Shop = 3, Storage = 4, StampRally = 5, Appraisal = 6, Craft = 7, Challenges = 8, TextEntry = 9
-};
-struct ScreenEntry {
-    uint16_t index = 0;
-    uint32_t item_id = 0;
-    uint16_t count = 0;
-    uint32_t extra = 0;   // price, status, or recipe id
-    uint8_t flags = 0;
-    std::string label;
-};
-struct ScreenState {
-    uint32_t window_id = 0;
-    uint32_t rev = 0;
-    ScreenKind kind = ScreenKind::Bag;
-    uint32_t money = 0;
-    uint32_t flags = 0;
-    std::string title;
-    std::vector<ScreenEntry> primary;
-    std::vector<ScreenEntry> secondary;
-};
-struct ScreenClose {
-    uint32_t window_id = 0;
-    std::string reason;
-};
-enum class ScreenOp : uint8_t {
-    Close = 1, Swap = 2, MoveToSecondary = 3, MoveToPrimary = 4, Drop = 5, Buy = 6, Craft = 7, Claim = 8, SubmitText = 9, Select = 10
-};
-struct ScreenAction {
-    uint32_t window_id = 0;
-    uint32_t rev = 0;
-    ScreenOp op = ScreenOp::Close;
-    uint16_t slot_a = 0;
-    uint16_t slot_b = 0;
-    uint16_t count = 1;
-    std::string text;
-};
-
 std::vector<uint8_t> encode(const RawInput& m);
 bool decode(const uint8_t* body, size_t n, RawInput* m, std::string* why);
 std::vector<uint8_t> encode(const Prompt& m);
 bool decode(const uint8_t* body, size_t n, Prompt* m, std::string* why);
 std::vector<uint8_t> encode(const Cue& m);
 bool decode(const uint8_t* body, size_t n, Cue* m, std::string* why);
-std::vector<uint8_t> encode(const ScreenState& m);
-bool decode(const uint8_t* body, size_t n, ScreenState* m, std::string* why);
-std::vector<uint8_t> encode(const ScreenClose& m);
-bool decode(const uint8_t* body, size_t n, ScreenClose* m, std::string* why);
-std::vector<uint8_t> encode(const ScreenAction& m);
-bool decode(const uint8_t* body, size_t n, ScreenAction* m, std::string* why);
 const char* raw_button_name(RawButton b);
-const char* screen_kind_name(ScreenKind k);
 
 struct Writer {
     std::vector<uint8_t> b;

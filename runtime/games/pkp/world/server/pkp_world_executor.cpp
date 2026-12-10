@@ -13,7 +13,6 @@
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_followers.h"
-#include "world/server/pkp_world_screens.h"
 #include "world/server/pkp_world_talks.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_cells.h"
@@ -250,20 +249,9 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
         sv.bar_slot = static_cast<uint8_t>(req.in.arg % 10);
         return;
     }
-    if (req.in.button == proto::RawButton::OpenBag) {
-        NXLOG_I(kTag, "executor: slot %d ignored legacy OpenBag (native 0x8d Bag runs on client)", req.slot);
-        return;
-    }
-    if (req.in.button == proto::RawButton::OpenCraft) {
-        screens::open(req.slot, proto::ScreenKind::Craft);
-        return;
-    }
-    if (req.in.button == proto::RawButton::OpenShop) {
-        screens::open(req.slot, proto::ScreenKind::Shop);
-        return;
-    }
-    if (req.in.button == proto::RawButton::OpenClaims) {
-        screens::open(req.slot, proto::ScreenKind::Challenges);
+    if (req.in.button == proto::RawButton::OpenBag || req.in.button == proto::RawButton::OpenCraft ||
+        req.in.button == proto::RawButton::OpenShop || req.in.button == proto::RawButton::OpenClaims) {
+        NXLOG_I(kTag, "executor: slot %d ignored legacy %s (native screens run on client)", req.slot, proto::raw_button_name(req.in.button));
         return;
     }
 
@@ -308,7 +296,6 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
     }
 
     if (req.in.button == proto::RawButton::Interact && target.target == proto::PromptTarget::Container) {
-        screens::open(req.slot, proto::ScreenKind::Container, 0, sv.cabinet_type, sv.cabinet_idx);
         return;
     }
 

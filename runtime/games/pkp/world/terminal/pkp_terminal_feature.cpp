@@ -28,7 +28,6 @@
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_travel.h"
-#include "world/terminal/pkp_terminal_ui.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp {
@@ -111,7 +110,6 @@ void install(const FeatureInstall& in) {
     world::terminal::input::start(in.base);
     world::terminal::travel::start(in.base);
     world::terminal::hud::clear();
-    world::terminal::ui::clear();
     world::terminal::talk::clear();
 }
 
@@ -156,7 +154,6 @@ void remove() {
         world::terminal::input::stop();
         world::terminal::travel::stop();
         world::terminal::hud::clear();
-        world::terminal::ui::clear();
         world::terminal::talk::clear();
         world::terminal::wall::remove();
         world::terminal::frame::remove();
@@ -167,12 +164,11 @@ void remove() {
 }
 
 bool overlay_active() {
-    return world::terminal::ui::active() || (!world::terminal::talk::open() && world::terminal::hud::active());
+    return !world::terminal::talk::open() && world::terminal::hud::active();
 }
 
 void overlay_draw(gfx::OverlayCanvas& c) {
     if (!world::terminal::talk::open() && world::terminal::hud::active()) world::terminal::hud::draw(c);
-    if (world::terminal::ui::active()) world::terminal::ui::draw(c);
 }
 
 }  // namespace

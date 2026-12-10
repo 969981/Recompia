@@ -294,7 +294,7 @@ private:
             const std::vector<uint8_t> b = proto::encode(a);
             const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, b.data(), b.size()));
             NXLOG_I(kTag, "%s: answer to talk %u seq %u: %s %u %s", a_.name.c_str(), a.talk, a.seq,
-                    a.type == proto::AnswerType::Choice ? "pick" : a.type == proto::AnswerType::UiDone ? "ui done" : "advance", a.index,
+                    a.type == proto::AnswerType::Choice ? "pick" : "advance", a.index,
                     ok ? "sent" : "COULD NOT be queued");
             due_.erase(due_.begin());
         }

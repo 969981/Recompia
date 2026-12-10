@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server protocol: terminal client RawInput, Prompt, Cue, and Screen* codecs (pkp_world_proto.h).
+// World server protocol: terminal client RawInput, Prompt, and Cue codecs (pkp_world_proto.h).
 #include "world/proto/pkp_world_proto.h"
 
 #include <cmath>
@@ -8,34 +8,6 @@ namespace nxrt::games::pkp::world::proto {
 namespace {
 
 bool fin3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
-
-void write_entries(Writer& w, const std::vector<ScreenEntry>& v) {
-    const uint16_t n = static_cast<uint16_t>(v.size() < 256 ? v.size() : 256);
-    w.u16(n);
-    for (uint16_t i = 0; i < n; ++i) {
-        const ScreenEntry& e = v[i];
-        w.u16(e.index).u32(e.item_id).u16(e.count).u32(e.extra).u8(e.flags).str(e.label);
-    }
-}
-
-bool read_entries(Reader& r, std::vector<ScreenEntry>* out) {
-    const uint16_t n = r.u16();
-    if (!r.ok || n > 256) return false;
-    out->clear();
-    out->reserve(n);
-    for (uint16_t i = 0; i < n; ++i) {
-        ScreenEntry e;
-        e.index = r.u16();
-        e.item_id = r.u32();
-        e.count = r.u16();
-        e.extra = r.u32();
-        e.flags = r.u8();
-        e.label = r.str();
-        if (!r.ok) return false;
-        out->push_back(std::move(e));
-    }
-    return true;
-}
 
 }  // namespace
 
@@ -106,68 +78,6 @@ bool decode(const uint8_t* body, size_t n, Cue* m, std::string* why) {
     return true;
 }
 
-std::vector<uint8_t> encode(const ScreenState& m) {
-    Writer w;
-    w.u32(m.window_id).u32(m.rev).u8(static_cast<uint8_t>(m.kind)).u32(m.money).u32(m.flags).str(m.title);
-    write_entries(w, m.primary);
-    write_entries(w, m.secondary);
-    return std::move(w.b);
-}
-
-bool decode(const uint8_t* body, size_t n, ScreenState* m, std::string* why) {
-    Reader r(body, n);
-    m->window_id = r.u32();
-    m->rev = r.u32();
-    m->kind = static_cast<ScreenKind>(r.u8());
-    m->money = r.u32();
-    m->flags = r.u32();
-    m->title = r.str();
-    if (!read_entries(r, &m->primary) || !read_entries(r, &m->secondary) || !r.done()) {
-        *why = "bad ScreenState";
-        return false;
-    }
-    return true;
-}
-
-std::vector<uint8_t> encode(const ScreenClose& m) {
-    Writer w;
-    w.u32(m.window_id).str(m.reason);
-    return std::move(w.b);
-}
-
-bool decode(const uint8_t* body, size_t n, ScreenClose* m, std::string* why) {
-    Reader r(body, n);
-    m->window_id = r.u32();
-    m->reason = r.str();
-    if (!r.done()) {
-        *why = "bad ScreenClose";
-        return false;
-    }
-    return true;
-}
-
-std::vector<uint8_t> encode(const ScreenAction& m) {
-    Writer w;
-    w.u32(m.window_id).u32(m.rev).u8(static_cast<uint8_t>(m.op)).u16(m.slot_a).u16(m.slot_b).u16(m.count).str(m.text);
-    return std::move(w.b);
-}
-
-bool decode(const uint8_t* body, size_t n, ScreenAction* m, std::string* why) {
-    Reader r(body, n);
-    m->window_id = r.u32();
-    m->rev = r.u32();
-    m->op = static_cast<ScreenOp>(r.u8());
-    m->slot_a = r.u16();
-    m->slot_b = r.u16();
-    m->count = r.u16();
-    m->text = r.str();
-    if (!r.done()) {
-        *why = "bad ScreenAction";
-        return false;
-    }
-    return true;
-}
-
 const char* raw_button_name(RawButton b) {
     switch (b) {
         case RawButton::Primary: return "Primary";
@@ -182,21 +92,6 @@ const char* raw_button_name(RawButton b) {
         case RawButton::HotbarSlot: return "HotbarSlot";
         case RawButton::AbilityPrev: return "AbilityPrev";
         case RawButton::AbilityNext: return "AbilityNext";
-    }
-    return "?";
-}
-
-const char* screen_kind_name(ScreenKind k) {
-    switch (k) {
-        case ScreenKind::Bag: return "Bag";
-        case ScreenKind::Container: return "Container";
-        case ScreenKind::Shop: return "Shop";
-        case ScreenKind::Storage: return "Storage";
-        case ScreenKind::StampRally: return "StampRally";
-        case ScreenKind::Appraisal: return "Appraisal";
-        case ScreenKind::Craft: return "Craft";
-        case ScreenKind::Challenges: return "Challenges";
-        case ScreenKind::TextEntry: return "TextEntry";
     }
     return "?";
 }

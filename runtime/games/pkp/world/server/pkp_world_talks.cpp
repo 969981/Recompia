@@ -2,6 +2,7 @@
 // World server: talks run by the server (pkp_world_talks.h).
 #include "world/server/pkp_world_talks.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -16,7 +17,6 @@
 #include "nxrt/log.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_talk_lanes.h"
-#include "world/server/pkp_world_talk_ui.h"
 #include "world/server/pkp_world_talk_window.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -31,6 +31,53 @@ constexpr uint32_t kIdle = 9;                    // runner states >= 9 are idle
 static_assert(kLanes == talk_window::kLanes, "one live window per lane");
 static_assert(kPlaces == 1 + talk_lanes::kImages, "place 0 is lane 0, the others lane 1's images");
 constexpr std::array<unsigned, kPlaces> kPlaceOrder = {1, 2, 3, 0};   // lane 1's images first (the game's own events use lane 0)
+
+enum class CmdKind : uint8_t { Window, Server, Stub, Remote, Cue, Other };
+
+constexpr uint32_t kCmdWindow[] = {0x03, 0x04, 0x1e, 0x68, 0xa4, 0xb3};
+constexpr uint32_t kCmdServer[] = {0x79, 0x7e};
+constexpr uint32_t kCmdStub[] = {0x44, 0x76, 0x82, 0x83};
+constexpr uint32_t kCmdRemote[] = {0x05, 0x25, 0x26, 0x29, 0x2a, 0x2b, 0x39, 0x3a, 0x42, 0x43, 0x4a, 0x4b, 0x57, 0x65,
+                                   0x71, 0x81, 0x88, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x97, 0x9b, 0xad, 0xca, 0xcf};
+constexpr uint32_t kCmdCue[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x59, 0x5a, 0x5b, 0x60, 0x61, 0x62, 0x64, 0x6d};
+constexpr uint64_t kCmdArgsOff = 8, kCmdCountOff = 0x10;
+uint64_t g_cues = 0;
+
+template <size_t N>
+bool cmd_in(const uint32_t (&set)[N], uint32_t id) { return std::find(std::begin(set), std::end(set), id) != std::end(set); }
+
+CmdKind cmd_kind(uint32_t id) {
+    if (cmd_in(kCmdWindow, id)) return CmdKind::Window;
+    if (cmd_in(kCmdServer, id)) return CmdKind::Server;
+    if (cmd_in(kCmdStub, id)) return CmdKind::Stub;
+    if (cmd_in(kCmdRemote, id)) return CmdKind::Remote;
+    if (cmd_in(kCmdCue, id)) return CmdKind::Cue;
+    return CmdKind::Other;
+}
+
+const char* cmd_kind_name(CmdKind k) {
+    switch (k) {
+        case CmdKind::Window: return "window";
+        case CmdKind::Server: return "server";
+        case CmdKind::Stub: return "stub";
+        case CmdKind::Remote: return "remote";
+        case CmdKind::Cue: return "cue";
+        case CmdKind::Other: return "other";
+    }
+    return "?";
+}
+
+bool fill_cue_image(uint64_t track, uint64_t cmd, proto::Present* p) {
+    const uint64_t runner = guest::rd<uint64_t>(track + L::kTrackRunner);
+    if (!guest::ok(runner, proto::kRunnerImage) || track < runner || track + proto::kTrackBytes > runner + proto::kRunnerImage) return false;
+    p->ui_track = static_cast<uint32_t>(track - runner);
+    const uint64_t args = guest::rd<uint64_t>(cmd + kCmdArgsOff);
+    p->ui_argc = guest::rd<uint32_t>(cmd + kCmdCountOff);
+    const size_t k = std::min<size_t>(p->ui_argc, proto::kUiArgsMax) * 8;
+    if (args && k && guest::ok(args, k)) p->ui_args.assign(reinterpret_cast<const uint8_t*>(args), reinterpret_cast<const uint8_t*>(args) + k);
+    p->ui_image.assign(reinterpret_cast<const uint8_t*>(runner), reinterpret_cast<const uint8_t*>(runner) + proto::kRunnerImage);
+    return true;
+}
 
 unsigned lane_of(unsigned place) { return place ? 1 : 0; }
 
@@ -305,8 +352,8 @@ void log_hold(::Ctx* c, const Talk& t, unsigned lane, uint64_t runner) {
 
 // A message on a lane other than 0 waits at step 1 for that slot's event camera to finish its move (layout kLaneStates), and offline
 // the game ticks only slot 0's camera, so it never does (run 6). The server has no view: the move is ended here (its busy byte
-// cleared) before the message's step 1 runs. Each client moves its own camera. P6d: camera script commands are cues now (not run here,
-// pkp_world_talk_ui.h); the line names the command and the talk's commands run so far, to show what started the move.
+// cleared) before the message's step 1 runs. Each client moves its own camera. Camera script commands are cues (not run here);
+// the line names the command and the talk's commands run so far, to show what started the move.
 void end_camera_move(Talk& t, unsigned lane, uint64_t track, uint32_t command) {
     if (lane == 0 || guest::rd<uint32_t>(track + L::kTrackStep) != 1) return;
     const uint64_t states = guest::rd<uint64_t>(g_base + L::kLaneStates);
@@ -323,7 +370,7 @@ void end_camera_move(Talk& t, unsigned lane, uint64_t track, uint32_t command) {
 
 // The script dispatcher: every command of a talk's lane counted; a new (track, command) pair is a Cue. The dispatch itself runs here
 // (under a guard) so its result and the track's step (the message body's step machine) are logged whenever they change: where a
-// command waits shows in the log. A command that waits on the causer's own UI is not run here (pkp_world_talk_ui.h).
+// command waits shows in the log. Stub, remote-UI, and camera/fade cue commands do not run on the headless server.
 int on_dispatch(::Ctx* c, uint64_t, void*) {
     if (!g_base) return 0;
     const uint64_t track = c->x[0], cmd = c->x[1];
@@ -338,10 +385,20 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
     const uint32_t id = guest::rd<uint32_t>(cmd);
     end_camera_move(t, lane, track, id);
     const uint32_t step0 = guest::rd<uint32_t>(track + L::kTrackStep);
-    const talk_ui::Kind kind = talk_ui::kind(id);
-    uint64_t ret;
-    if (kind == talk_ui::Kind::Stub || kind == talk_ui::Kind::Remote || kind == talk_ui::Kind::Cue) {
-        ret = talk_ui::dispatch(t.id, lane, track, cmd, id, [&](proto::Present p) { present(t, std::move(p)); });
+    const CmdKind kind = cmd_kind(id);
+    uint64_t ret = 0;
+    if (kind == CmdKind::Stub || kind == CmdKind::Remote) {
+        NXLOG_I(kTag, "talks: talk %u lane %u %s command 0x%x ended immediately with 0", t.id, lane, cmd_kind_name(kind), id);
+    } else if (kind == CmdKind::Cue) {
+        proto::Present p;
+        p.type = proto::PresentType::Cue;
+        p.value = id;
+        fill_cue_image(track, cmd, &p);
+        ++g_cues;
+        if (g_cues <= 20 || g_cues % 100 == 0)
+            NXLOG_I(kTag, "talks: talk %u lane %u cue command 0x%x sent to speaker (%llu cues so far)", t.id, lane, id,
+                    static_cast<unsigned long long>(g_cues));
+        present(t, std::move(p));
     } else {
         g_dispatch_orig[lane] = true;
         ret = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
@@ -351,13 +408,13 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
     const uint64_t trace = uint64_t{id} | uint64_t{step0 & 0xff} << 32 | uint64_t{step1 & 0xff} << 40 | (ret & 0xff) << 48;
     if (trace != t.last_trace) {
         NXLOG_I(kTag, "talks: talk %u lane %u command 0x%x (%s): step %u -> %u, dispatch says %llu (the previous state repeated %llu times)", t.id, lane,
-                id, talk_ui::kind_name(kind), step0, step1, static_cast<unsigned long long>(ret & 0xff), static_cast<unsigned long long>(t.trace_repeats));
+                id, cmd_kind_name(kind), step0, step1, static_cast<unsigned long long>(ret & 0xff), static_cast<unsigned long long>(t.trace_repeats));
         t.last_trace = trace;
         t.trace_repeats = 0;
         t.changed_s = now_s();
         t.cur_cmd = id;
     } else ++t.trace_repeats;
-    if (kind != talk_ui::Kind::Remote && step0 == 1 && step1 == 1 && (ret & 0xff) == 1 && (t.trace_repeats == 1 || t.trace_repeats % 600 == 60))
+    if (kind != CmdKind::Remote && step0 == 1 && step1 == 1 && (ret & 0xff) == 1 && (t.trace_repeats == 1 || t.trace_repeats % 600 == 60))
         log_hold(c, t, lane, r);
     c->x[0] = ret;
     ++t.cmds[id];
@@ -367,7 +424,7 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
         if (t.cmds[id] == 1)
             NXLOG_I(kTag, "talks: talk %u lane %u runs command 0x%x (%u) first (track 0x%llx, step %u)", t.id, lane, id, id,
                     static_cast<unsigned long long>(track), guest::rd<uint32_t>(track + L::kTrackStep));
-        if (kind != talk_ui::Kind::Cue) {   // a cue command sent its own (playable) Cue above
+        if (kind != CmdKind::Cue) {   // a cue command sent its own (playable) Cue above
             proto::Present p;
             p.type = proto::PresentType::Cue;
             p.value = id;
@@ -542,7 +599,7 @@ void progress(unsigned place, double now) {
             t.stall_logged_s = now;
             NXLOG_W(kTag, "talks: talk %u lane %u: command 0x%x (%s) made no progress for %.0f s (%llu repeats, trace 0x%llx) and nothing waits on "
                           "the causer; lane %s; window: %s%s",
-                    t.id, lane, t.cur_cmd, talk_ui::kind_name(talk_ui::kind(t.cur_cmd)), still, static_cast<unsigned long long>(t.trace_repeats),
+                    t.id, lane, t.cur_cmd, cmd_kind_name(cmd_kind(t.cur_cmd)), still, static_cast<unsigned long long>(t.trace_repeats),
                     static_cast<unsigned long long>(t.last_trace), lane_line(lane).c_str(), talk_window::census(t.id).c_str(),
                     still > 2 * kStallSeconds ? "; orphaned now" : "");
             if (still > 2 * kStallSeconds) {
@@ -588,10 +645,6 @@ void on_answer(unsigned slot, const proto::Answer& a) {
         if (!pl || pl->slot != slot) continue;
         Talk& t = *pl;
         if (a.talk != t.id) break;
-        if (a.type == proto::AnswerType::UiDone) {
-            NXLOG_W(kTag, "talks: rejected legacy AnswerType::UiDone from %s on talk %u seq %u", who(slot).c_str(), a.talk, a.seq);
-            return;
-        }
         std::string why;
         if (!talk_window::answer(t.id, a, &why)) {
             NXLOG_I(kTag, "talks: answer of %s to talk %u seq %u not taken: %s", who(slot).c_str(), a.talk, a.seq, why.c_str());
@@ -683,7 +736,7 @@ void stop() {
             static_cast<unsigned long long>(g_ended), static_cast<unsigned long long>(g_refused), g_queue.size(), g_most);
     g_base = 0;
     talk_window::stop();
-    talk_ui::stop();
+    g_cues = 0;
     talk_lanes::stop();
     g_queue.clear();
     for (auto& p : g_places) p.reset();

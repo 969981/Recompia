@@ -59,7 +59,6 @@ const char* present_name(PresentType t) {
         case PresentType::Cue: return "cue";
         case PresentType::End: return "end";
         case PresentType::Queued: return "queued";
-        case PresentType::Ui: return "ui";
     }
     return "?";
 }
@@ -91,11 +90,6 @@ std::vector<uint8_t> encode(const Present& p) {
             break;
         case PresentType::End: w.str(p.why); break;
         case PresentType::Queued: w.u32(p.value).str(p.why); break;
-        case PresentType::Ui:
-            w.u32(p.seq).u32(p.value).u32(p.ui_track).u32(p.ui_argc);
-            put_blob(w, p.ui_args);
-            put_blob(w, p.ui_image);
-            break;
     }
     return std::move(w.b);
 }
@@ -156,16 +150,6 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
             p->value = r.u32();
             p->why = r.str();
             break;
-        case PresentType::Ui:
-            p->seq = r.u32();
-            p->value = r.u32();
-            p->ui_track = r.u32();
-            p->ui_argc = r.u32();
-            if (!get_blob(r, &p->ui_args, kUiArgsMax * 8) || !get_blob(r, &p->ui_image, kRunnerImage)) {
-                *why = "a ui present with arguments or an image too long";
-                return false;
-            }
-            break;
         default:
             *why = "unknown present type " + std::to_string(t);
             return false;
@@ -176,22 +160,6 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
 std::vector<uint8_t> encode(const Answer& a) {
     Writer w;
     w.u32(a.talk).u32(a.seq).u8(static_cast<uint8_t>(a.type)).u8(a.index).u16(a.text_id).str(a.text);
-    if (a.type == AnswerType::UiDone) {
-        const size_t np = a.patches.size() < 0xffff ? a.patches.size() : 0xffff;
-        w.u16(static_cast<uint16_t>(np));
-        for (size_t i = 0; i < np; ++i) {
-            const UiPatch& p = a.patches[i];
-            w.u16(p.at).u16(static_cast<uint16_t>(p.bytes.size())).bytes(p.bytes.data(), p.bytes.size());
-        }
-        const size_t ni = a.items.size() < 0xff ? a.items.size() : 0xff;
-        w.u8(static_cast<uint8_t>(ni));
-        for (size_t i = 0; i < ni; ++i) w.u32(a.items[i].item).u32(static_cast<uint32_t>(a.items[i].count));
-        w.u32(static_cast<uint32_t>(a.money));
-        const size_t nf = a.fields.size() < 0xff ? a.fields.size() : 0xff;
-        w.u8(static_cast<uint8_t>(nf));
-        for (size_t i = 0; i < nf; ++i) w.u32(a.fields[i].at).u8(a.fields[i].size).u32(a.fields[i].value);
-        w.u8(a.window_up ? 1 : 0);
-    }
     return std::move(w.b);
 }
 
@@ -204,36 +172,9 @@ bool decode(const uint8_t* body, size_t n, Answer* a, std::string* why) {
     a->index = r.u8();
     a->text_id = r.u16();
     a->text = r.str();
-    if (r.ok && (t < 1 || t > 4)) {
+    if (r.ok && (t < 1 || t > 3)) {
         *why = "unknown answer type " + std::to_string(t);
         return false;
-    }
-    if (a->type == AnswerType::UiDone) {
-        const size_t np = r.u16();
-        for (size_t i = 0; i < np && r.ok; ++i) {
-            UiPatch p;
-            p.at = r.u16();
-            const size_t k = r.u16();
-            if (p.at + k > kRunnerImage || !r.need(k)) {
-                *why = "a ui answer's patch out of the runner";
-                return false;
-            }
-            p.bytes.resize(k);
-            r.bytes(p.bytes.data(), k);
-            a->patches.push_back(std::move(p));
-        }
-        const size_t ni = r.u8();
-        for (size_t i = 0; i < ni && r.ok; ++i) a->items.push_back({r.u32(), static_cast<int32_t>(r.u32())});
-        a->money = static_cast<int32_t>(r.u32());
-        const size_t nf = r.u8();
-        for (size_t i = 0; i < nf && r.ok; ++i) {
-            BodyField f;
-            f.at = r.u32();
-            f.size = r.u8();
-            f.value = r.u32();
-            a->fields.push_back(f);
-        }
-        a->window_up = r.u8() != 0;
     }
     return finish(r, "an answer", why);
 }

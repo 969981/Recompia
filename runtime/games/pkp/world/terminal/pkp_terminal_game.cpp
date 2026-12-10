@@ -19,7 +19,6 @@
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_talk.h"
-#include "world/terminal/pkp_terminal_ui.h"
 #include "world/terminal/pkp_terminal_wall.h"
 #endif
 
@@ -117,13 +116,6 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     };
     br.on_logic_violation = [](const char* detail, uint64_t fn_rel) {
         world::terminal::wall::record_logic_violation(detail, fn_rel);
-    };
-    br.extra_ui_screen = [](std::string* out) {
-        const auto snap = world::terminal::ui::snapshot();
-        *out = "{\"open\":" + std::string(test_bridge::b2s(snap.open)) + ",\"window_id\":" + std::to_string(snap.window_id) +
-               ",\"rev\":" + std::to_string(snap.rev) + ",\"kind\":" + std::to_string(snap.kind) +
-               ",\"title\":" + test_bridge::jstr(snap.title) + "}";
-        return true;
     };
     br.extra_talk = [](std::string* out) {
         const auto snap = world::terminal::talk::snapshot();

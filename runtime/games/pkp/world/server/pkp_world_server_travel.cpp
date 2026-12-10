@@ -17,7 +17,6 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_bodies.h"
-#include "world/server/pkp_world_digest.h"
 #include "world/server/pkp_world_records.h"
 #include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_travel.h"
@@ -245,7 +244,6 @@ void Server::travel_begin() {
     }
     records::clear_positions("area travel");
     bodies::on_travel();
-    digest::on_travel();
     const bool map = tmove_.reason == proto::TravelReason::Map;
     dream::State ds;
     ds.seed = tmove_.dream_seed;
