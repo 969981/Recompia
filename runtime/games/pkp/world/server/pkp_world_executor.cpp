@@ -164,9 +164,11 @@ proto::Prompt resolve_target(uint64_t base, SlotView& sv) {
         }
     }
 
-    // 3. Ray DDA over cells & placed parts
+    // 3. Ray DDA over cells & placed parts (advance past the third-person camera offset so the ray marches in front of the player).
     float orig[3] = {sv.pos[0], sv.pos[1] + 90.0f, sv.pos[2]};
     float dir[3] = {std::sin(sv.heading), -0.25f, std::cos(sv.heading)};
+    float start_dist = 50.0f;
+    float max_dist = kRayMaxDist;
     if (sv.has_ray) {
         const float len = std::sqrt(sv.ray_dir[0] * sv.ray_dir[0] + sv.ray_dir[1] * sv.ray_dir[1] + sv.ray_dir[2] * sv.ray_dir[2]);
         if (len > 0.01f) {
@@ -176,6 +178,12 @@ proto::Prompt resolve_target(uint64_t base, SlotView& sv) {
             dir[0] = sv.ray_dir[0] / len;
             dir[1] = sv.ray_dir[1] / len;
             dir[2] = sv.ray_dir[2] / len;
+            const float to_p[3] = {sv.pos[0] - orig[0], (sv.pos[1] + 90.0f) - orig[1], sv.pos[2] - orig[2]};
+            const float proj = to_p[0] * dir[0] + to_p[1] * dir[1] + to_p[2] * dir[2];
+            if (proj > 0.0f && proj < 1200.0f) {
+                start_dist = proj + 35.0f;
+                max_dist = proj + 550.0f;
+            }
         }
     }
     const uint64_t w = cells::world(base);
@@ -183,7 +191,7 @@ proto::Prompt resolve_target(uint64_t base, SlotView& sv) {
 
     int32_t prev_cell[3] = {};
     bool have_prev = false;
-    for (float dist = 50.0f; dist <= kRayMaxDist; dist += kRayStep) {
+    for (float dist = start_dist; dist <= max_dist; dist += kRayStep) {
         const float pt[3] = {orig[0] + dir[0] * dist, orig[1] + dir[1] * dist, orig[2] + dir[2] * dist};
         int32_t cell[3] = {};
         world_to_cell(pt, cell);
@@ -390,7 +398,7 @@ void on_position(int slot, const proto::Position& p) {
     if (pi.has_ray) {
         // Authority check: reject client ray origins far from the player's own body position.
         const float dx = p.cam_pos[0] - p.pos[0], dy = p.cam_pos[1] - p.pos[1], dz = p.cam_pos[2] - p.pos[2];
-        if (dx * dx + dy * dy + dz * dz <= 600.0f * 600.0f) {
+        if (dx * dx + dy * dy + dz * dz <= 1000.0f * 1000.0f) {
             std::memcpy(pi.ray_origin, p.cam_pos, sizeof pi.ray_origin);
         } else {
             pi.ray_origin[0] = p.pos[0];

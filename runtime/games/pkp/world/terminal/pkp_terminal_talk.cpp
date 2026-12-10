@@ -310,10 +310,12 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         }
     } else if (s.waiting_choice) {
         if (++s.wait_frames >= 2) {
+            const int32_t picked = static_cast<int32_t>(guest::call(c, base + L::kWinPicked, 0));
             const uint64_t ch_open = guest::call(c, base + L::kWinChoiceDone, 0) & 1;
-            if (!ch_open) {
+            if (picked >= 0 || !ch_open) {
                 const int32_t idx = static_cast<int32_t>(guest::call(c, base + L::kWinPickedIndex, 0));
-                const int32_t picked = static_cast<int32_t>(guest::call(c, base + L::kWinPicked, 0));
+                if (ch_open) guest::call(c, base + L::kWinChoiceClose, 0);
+                if (guest::call(c, base + L::kWinChoiceDone2, 0) & 1) guest::call(c, base + L::kWinChoiceClose2, 0);
                 proto::Answer a;
                 a.talk = s.wait_talk;
                 a.seq = s.wait_seq;
@@ -324,7 +326,8 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
                 } else if (idx >= 0 && static_cast<size_t>(idx) < s.wait_choice_ids.size()) {
                     a.text_id = s.wait_choice_ids[static_cast<size_t>(idx)];
                 }
-                NXLOG_I(kTag, "terminal talk: choice talk %u seq %u picked idx=%d id=0x%x", s.wait_talk, s.wait_seq, idx, a.text_id);
+                NXLOG_I(kTag, "terminal talk: choice talk %u seq %u picked idx=%d id=0x%x (ch_open=%llu)", s.wait_talk, s.wait_seq, idx, a.text_id,
+                        static_cast<unsigned long long>(ch_open));
                 push_answer(s, std::move(a));
                 s.waiting_choice = false;
                 {

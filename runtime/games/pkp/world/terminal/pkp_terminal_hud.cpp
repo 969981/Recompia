@@ -123,36 +123,22 @@ proto::Prompt current_prompt() {
 bool active() {
     const double t = now_s();
     std::lock_guard<std::mutex> lk(st().mu);
-    return (st().prompt.target != proto::PromptTarget::None && !st().prompt.label.empty()) ||
-           (!st().cue_text.empty() && t < st().cue_until_s);
+    return !st().cue_text.empty() && t < st().cue_until_s;
 }
 
 void draw(nxrt::gfx::OverlayCanvas& c) {
-    proto::Prompt pr;
     std::string cue;
     const double t = now_s();
     {
         std::lock_guard<std::mutex> lk(st().mu);
-        pr = st().prompt;
         if (!st().cue_text.empty() && t < st().cue_until_s) cue = st().cue_text;
     }
-    const float w = c.width(), h = c.height(), lh = c.line_height();
+    if (cue.empty()) return;
+    const float w = c.width(), lh = c.line_height();
     const float pad = lh * 0.5f;
 
-    // Authoritative Prompt pill (bottom center)
-    if (pr.target != proto::PromptTarget::None && !pr.label.empty()) {
-        const float tw = c.text_width(pr.label.c_str());
-        const float bx0 = (w - tw) * 0.5f - pad * 1.5f;
-        const float bx1 = (w + tw) * 0.5f + pad * 1.5f;
-        const float by1 = h - lh * 2.2f;
-        const float by0 = by1 - lh - pad * 1.4f;
-        c.fill(bx0, by0, bx1, by1, 0x101824d8u, lh * 0.4f);
-        c.rect(bx0, by0, bx1, by1, 0x7cc8ffffu, 1.5f, lh * 0.4f);
-        c.text((w - tw) * 0.5f, by0 + pad * 0.7f, 0xffffffffu, pr.label.c_str());
-    }
-
     // Ephemeral Cue banner (top center)
-    if (!cue.empty()) {
+    {
         const float tw = c.text_width(cue.c_str());
         const float bx0 = (w - tw) * 0.5f - pad * 1.5f;
         const float bx1 = (w + tw) * 0.5f + pad * 1.5f;

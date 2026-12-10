@@ -129,6 +129,15 @@ void game_frame(::Ctx* c, bool stage_up) {
         return;
     }
     update_ray(s.base);
+    // Sync bar_slot from R + kSelectedSlot only when the game's cursor changes (so L/R hotbar cycling isn't overwritten).
+    static uint16_t last_r_slot = 0xffff;
+    if (const uint64_t root = guest::deref(s.base + L::kSaveRoot); root && guest::ok(root + L::kSelectedSlot, 2)) {
+        const uint16_t cur = guest::rd<uint16_t>(root + L::kSelectedSlot);
+        if (cur != last_r_slot) {
+            last_r_slot = cur;
+            if (cur < 10) s.bar_slot = static_cast<uint8_t>(cur);
+        }
+    }
     const uint16_t mask = read_pad_mask(s.base);
     const uint16_t rising = static_cast<uint16_t>(mask & ~s.prev_mask);
     s.prev_mask = mask;
