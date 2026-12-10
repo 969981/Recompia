@@ -5,6 +5,7 @@
 Modes:
   --mode noise-floor   Runs Solo A1 vs Solo A2 on fresh copies of the same save to calibrate screenshot noise floor.
   --mode diff          Runs Solo A vs recompia-server + recompia-world B (+ optional B2) on fresh copies of the same save.
+  --mode reconnect     Runs recompia-server + N consecutive recompia-world sessions from an empty client save dir (M4 gate).
 
 Never mutates the source save: always copies into a scratch folder under --work-dir.
 Never moves real OS mouse/keyboard: drives processes exclusively through kTestBridgeFeature virtual pad.* RPCs.
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -317,11 +319,195 @@ def run_world_pass(
     return scratch_copy, boot_b, results
 
 
+def _read_identity_ini(cli_save_dir: str) -> dict[str, str]:
+    path = os.path.join(cli_save_dir, "world_identity.ini")
+    if not os.path.isfile(path):
+        return {}
+    out: dict[str, str] = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if "=" in line:
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip()
+    return out
+
+
+def _parse_join_log(log_path: str) -> dict[str, Any]:
+    info: dict[str, Any] = {"found": False, "slot": None, "name": "", "known": None}
+    if not os.path.isfile(log_path):
+        return info
+    pat = re.compile(r"terminal: joined session [0-9a-fA-F]+ as slot (\d+) '([^']*)' \(known=([01]);")
+    with open(log_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = pat.search(line)
+            if m:
+                info = {"found": True, "slot": int(m.group(1)), "name": m.group(2), "known": int(m.group(3))}
+    return info
+
+
+def run_reconnect_pass(
+    server_exe: str,
+    world_exe: str,
+    exefs: str,
+    romfs: str,
+    shader_cache: str,
+    save_src: str,
+    scratch_dir: str,
+    srv_port: int,
+    srv_bridge_port: int,
+    cli_bridge_port: int,
+    reconnects: int,
+    out_dir: str,
+    timeout: float,
+) -> dict[str, Any]:
+    srv_world_dir = os.path.join(scratch_dir, "world_server")
+    cli_save_dir = os.path.join(scratch_dir, "world_client_clean")
+    copy_save_scratch(save_src, srv_world_dir)
+    if os.path.exists(cli_save_dir):
+        shutil.rmtree(cli_save_dir)
+    os.makedirs(cli_save_dir, exist_ok=True)
+    with open(os.path.join(srv_world_dir, "server.toml"), "w", encoding="utf-8", newline="\n") as f:
+        f.write('world_name = "world-diff-reconnect"\n')
+
+    srv_log = os.path.join(out_dir, "server.log")
+    srv_env = base_env(srv_bridge_port, romfs, shader_cache, {
+        "NXRT_PKP_WORLD_PAUSE_WHEN_EMPTY": "0",
+        "NXRT_PKP_WORLD_AUTOSAVE_MINUTES": "0",
+    })
+    srv_proc = launch_proc(
+        server_exe,
+        ["--exefs", exefs, "--world", srv_world_dir, "--port", str(srv_port), "--log", srv_log],
+        srv_env,
+        os.path.join(out_dir, "server_stdout.log"),
+    )
+    srv_br = BridgeClient("server", srv_bridge_port)
+    attempts: list[dict[str, Any]] = []
+    first_uuid = ""
+    try:
+        srv_br.connect(timeout=timeout, alive=lambda: srv_proc.poll() is None)
+        boot_srv = wait_stage_up(srv_br, timeout=timeout, press_title=False, alive=lambda: srv_proc.poll() is None)
+        say(f"server: stage_up={boot_srv['stage_up']} area={boot_srv.get('last_status', {}).get('area')}")
+        if not boot_srv["stage_up"]:
+            raise BridgeError("recompia-server did not reach stage_up")
+        stabilize(srv_br, daytime=43200.0, weather_id=1, hold_npcs=True)
+
+        for idx in range(1, reconnects + 1):
+            cli_log = os.path.join(out_dir, f"world_c{idx}.log")
+            cli_env = base_env(cli_bridge_port, romfs, shader_cache, {
+                "NXRT_FS_SAVE_DIR": cli_save_dir,
+                "NXRT_WORLD_WALL": "detect",
+            })
+            say(f"=== Reconnect {idx}/{reconnects} (empty-origin cli_save_dir) ===")
+            cli_proc = launch_proc(
+                world_exe,
+                ["--exefs", exefs, "--connect", f"127.0.0.1:{srv_port}", "--log", cli_log],
+                cli_env,
+                os.path.join(out_dir, f"world_c{idx}_stdout.log"),
+            )
+            cli_br = BridgeClient(f"world_c{idx}", cli_bridge_port)
+            rec: dict[str, Any] = {"attempt": idx, "failures": []}
+            try:
+                cli_br.connect(timeout=timeout, alive=lambda: cli_proc.poll() is None)
+                boot = wait_stage_up(cli_br, timeout=timeout, press_title=False, alive=lambda: cli_proc.poll() is None)
+                rec["boot"] = boot
+                if boot["stage_up"]:
+                    # Let the world settle a handful of frames, then probe wall, npcs, pos, and screenshot
+                    time.sleep(1.5)
+                    ok_w, wall = cli_br.safe_call("wall.violations")
+                    ok_n, npcs = cli_br.safe_call("npcs")
+                    ok_p, pos = cli_br.safe_call("pos")
+                    rec["wall"] = wall if ok_w else {"_error": wall}
+                    rec["npcs"] = npcs if ok_n else {"_error": npcs}
+                    rec["pos"] = pos if ok_p else {"_error": pos}
+                    try:
+                        rec["shot"] = capture_shot(cli_br, os.path.join(out_dir, f"reconnect_{idx}.png"), bare=True)
+                    except Exception as exc:
+                        rec["shot_error"] = str(exc)
+                else:
+                    say(f"reconnect {idx}: boot diagnostic status={boot.get('last_status')} ui={boot.get('last_ui')}")
+                    try:
+                        rec["shot"] = capture_shot(cli_br, os.path.join(out_dir, f"reconnect_{idx}_fail.png"), bare=True)
+                    except Exception as exc:
+                        rec["shot_error"] = str(exc)
+            finally:
+                cli_br.safe_call("pad.clear")
+                cli_br.close()
+                stop_proc(cli_proc)
+
+            ident = _read_identity_ini(cli_save_dir)
+            join_info = _parse_join_log(cli_log)
+            rec["identity_ini"] = ident
+            rec["join_log"] = join_info
+            # Wait briefly so the server releases the disconnected link before the next connect
+            time.sleep(1.0)
+
+            boot = rec.get("boot", {})
+            if not boot.get("stage_up"):
+                rec["failures"].append("did not reach stage_up")
+            if boot.get("title_name_missing_seen"):
+                rec["failures"].append("title_name_missing_seen=true")
+            if boot.get("stuck_on_title"):
+                rec["failures"].append("stuck_on_title=true")
+            uuid_val = ident.get("uuid", "")
+            if not re.fullmatch(r"[0-9a-f]{32}", uuid_val):
+                rec["failures"].append(f"invalid or missing world_identity.ini uuid ({uuid_val!r})")
+            elif idx == 1:
+                first_uuid = uuid_val
+            elif uuid_val != first_uuid:
+                rec["failures"].append(f"UUID changed across reconnect ({first_uuid} -> {uuid_val})")
+            expected_known = 0 if idx == 1 else 1
+            if not join_info.get("found"):
+                rec["failures"].append("missing join handshake line in client log")
+            elif join_info.get("known") != expected_known:
+                rec["failures"].append(f"expected known={expected_known}, got known={join_info.get('known')}")
+            wall = rec.get("wall")
+            if not isinstance(wall, dict) or "_error" in wall:
+                rec["failures"].append(f"wall.violations failed: {wall}")
+            else:
+                if wall.get("logic_wall_instrumented") is not True:
+                    rec["failures"].append("logic_wall_instrumented != true")
+                if int(wall.get("write_violations", 1)) != 0 or int(wall.get("logic_violations", 1)) != 0:
+                    rec["failures"].append(f"wall violations: write={wall.get('write_violations')}, logic={wall.get('logic_violations')}")
+            npcs = rec.get("npcs")
+            if isinstance(npcs, dict) and "_error" not in npcs:
+                cnt = int(npcs.get("count", 0))
+                drawn = int(npcs.get("drawn_count", 0))
+                if cnt > 0 and drawn != cnt:
+                    rec["failures"].append(f"NPC drawn_count mismatch ({drawn}/{cnt})")
+            rec["passed"] = len(rec["failures"]) == 0
+            say(
+                f"reconnect {idx}: {'PASS' if rec['passed'] else 'FAIL'} "
+                f"stage_up={boot.get('stage_up')} title_name_missing={boot.get('title_name_missing_seen')} "
+                f"uuid={uuid_val[:8]} known={join_info.get('known')} "
+                f"npcs={rec.get('npcs', {}).get('drawn_count')}/{rec.get('npcs', {}).get('count')} "
+                f"wall={rec.get('wall', {}).get('write_violations')}/{rec.get('wall', {}).get('logic_violations')}"
+            )
+            attempts.append(rec)
+
+        players_txt = os.path.join(srv_world_dir, "world-server", "players.txt")
+        players_has_uuid = False
+        if first_uuid and os.path.isfile(players_txt):
+            with open(players_txt, encoding="utf-8", errors="replace") as f:
+                players_has_uuid = first_uuid in f.read()
+    finally:
+        srv_br.close()
+        stop_proc(srv_proc)
+
+    return {
+        "uuid": first_uuid,
+        "players_txt_has_uuid": players_has_uuid,
+        "attempts": attempts,
+        "overall_passed": bool(attempts) and players_has_uuid and all(a["passed"] for a in attempts),
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Recompia World 1-to-1 differential test harness")
-    ap.add_argument("--mode", choices=("noise-floor", "diff"), required=True)
+    ap.add_argument("--mode", choices=("noise-floor", "diff", "reconnect"), required=True)
     ap.add_argument("--save", required=True, help="Source save folder (read-only; copied to scratch)")
     ap.add_argument("--scenarios", default="7,4,8", help="Comma-separated scenario numbers or 'all'")
+    ap.add_argument("--reconnects", type=int, default=3, help="Number of consecutive clean-client connects in --mode reconnect")
     ap.add_argument("--out", default="", help="Output report directory (default under work/world-diff/<run>)")
     ap.add_argument("--noise-floor", default="", help="Path to calibrated noise_floor.json")
     ap.add_argument("--solo-exe", default=DEFAULT_SOLO_EXE)
@@ -396,6 +582,45 @@ def main() -> int:
         say(f"Noise floor calibrated: max_mae={max_mae:.3f}, max_pct={max_pct:.3f}% -> limits ({nf_out['mae_limit']}, {nf_out['pct_limit']}%)")
         say(f"Report: {html_path}")
         return 0 if report_data["overall_passed"] else 1
+
+    if args.mode == "reconnect":
+        rc = run_reconnect_pass(
+            args.server_exe,
+            args.world_exe,
+            args.exefs,
+            args.romfs,
+            args.shader_cache,
+            args.save,
+            scratch_dir,
+            47641,
+            47731,
+            47732,
+            max(1, args.reconnects),
+            out_dir,
+            args.timeout,
+        )
+        attempts = rc["attempts"]
+        total_wall = max(
+            (int(a.get("wall", {}).get("write_violations", 0)) + int(a.get("wall", {}).get("logic_violations", 0)) for a in attempts if isinstance(a.get("wall"), dict)),
+            default=0,
+        )
+        report_data = {
+            "mode": "reconnect",
+            "timestamp": stamp,
+            "save_source": args.save,
+            "reconnect": rc,
+            "total_wall_violations": total_wall,
+            "passed_count": sum(1 for a in attempts if a["passed"]),
+            "total_count": len(attempts),
+            "overall_passed": rc["overall_passed"],
+            "scenarios": [],
+        }
+        html_path = write_html_report(os.path.join(out_dir, "report.html"), report_data)
+        with open(os.path.join(out_dir, "results.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(report_data, f, indent=2)
+        say(f"Reconnect result: {'PASS' if rc['overall_passed'] else 'FAIL'} ({report_data['passed_count']}/{report_data['total_count']}, uuid={rc['uuid']}, players_txt={rc['players_txt_has_uuid']})")
+        say(f"Report: {html_path}")
+        return 0 if rc["overall_passed"] else 1
 
     # mode == "diff"
     shared_ctx: dict[str, Any] = {}

@@ -44,16 +44,6 @@ std::string hex16(const uint8_t raw[16]) {
     return buf;
 }
 
-bool parse_hex16(const std::string& hex, uint8_t out[16]) {
-    if (!proto::valid_uuid(hex)) return false;
-    for (int i = 0; i < 16; ++i) {
-        unsigned v = 0;
-        std::sscanf(hex.c_str() + i * 2, "%2x", &v);
-        out[i] = static_cast<uint8_t>(v);
-    }
-    return true;
-}
-
 bool all_zero(const uint8_t* p, size_t n) {
     for (size_t i = 0; i < n; ++i)
         if (p[i]) return false;
@@ -91,7 +81,7 @@ void run_import(uint64_t base, const std::string& uuid_in, const std::string& re
             uuid = hex16(save_uid_raw);
             std::memcpy(target_uid_raw, save_uid_raw, 16);
         }
-    } else if (!parse_hex16(uuid, target_uid_raw)) {
+    } else if (!proto::parse_uuid(uuid, target_uid_raw)) {
         NXLOG_W(kTag, "import (%s): invalid UUID '%s' (must be 32 hex digits)", reason.c_str(), uuid.c_str());
         push_note("import failed: UUID must be 32 hex digits");
         return;

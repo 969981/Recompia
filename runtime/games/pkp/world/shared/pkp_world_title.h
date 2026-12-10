@@ -6,6 +6,7 @@
 // this process, never online). A save whose player name still needs the name entry is left at the title (logged).
 #pragma once
 #include <cstdint>
+#include <string>
 
 namespace nxrt::games::pkp {
 class HookSet;
@@ -14,6 +15,9 @@ class HookSet;
 namespace nxrt::games::pkp::world::title {
 
 void install(HookSet& hooks, uint64_t base, const char* who);   // who: "server" / "client", for the log
+// Sets the client's authoritative join-handshake identity (UUID + display name). Once non-empty, kTitleNameMissing (0xf71250)
+// is replaced wholesale for this client and the joining player's own name/UUID are applied before title continue. Any thread.
+void set_identity(const std::string& uuid_hex, const std::string& name);
 void hold();    // from now on the title waits for the player's own press (a client that left its server; any thread)
 void reset();
 

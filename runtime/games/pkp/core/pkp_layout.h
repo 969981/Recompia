@@ -1740,5 +1740,14 @@ constexpr uint64_t kCamMgrFollow0 = 0x10;                // CameraManager + 0x10
 constexpr uint64_t kCamOffPitch = 0xa0, kCamOffYaw = 0xa4, kCamOffDist = 0xb0, kCamOffDistTgt = 0xb4, kCamOffDistBase = 0xb8;
 constexpr uint64_t kCamOffManual = 0xff, kCamOffPreset = 0x120;
 constexpr uint64_t kCamOffTwinPitch = 0x124, kCamOffTwinYaw = 0x128, kCamOffIdle = 0x13c, kCamOffSnap = 0x148;
+// Title 9-language player name table (R + 0x741799 raw m_PlayerName; R + 0x74187c unpacked table checked by kTitleNameMissing 0xf71250):
+constexpr uint64_t kPlayerNameRaw = 0x741799;            // R +: 9 * 0x19 B raw UTF-8 name per language
+constexpr uint64_t kPlayerNameRawStride = 0x19;
+constexpr uint64_t kPlayerNameTable = 0x74187c;          // R +: 9 * 0x20 B unpacked (25 B UTF-8 + u32 lang at +0x1c)
+constexpr uint64_t kPlayerNameTableStride = 0x20;
+constexpr uint64_t kPlayerNameLangOff = 0x1c;
+constexpr uint32_t kPlayerNameLangs = 9;
+// Stage-enter daily spawn-date refresh (0xb5340 -> 0x9c8d8c -> 0x993460; writes 18x12 B date slots at R+0x13d3344/0x13d33b8):
+constexpr uint64_t kDailySpawnRefresh = 0x993460;
 
 }  // namespace nxrt::games::pkp::layout

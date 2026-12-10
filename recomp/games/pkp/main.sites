@@ -1307,3 +1307,8 @@ entryhook 0x71009cae1c
 entryhook 0x710060c518
 entryhook 0x71002dbeb4
 entryhook 0x71002e8678
+#   World server M4 (world/shared/pkp_world_title.cpp & world/terminal/pkp_terminal_wall.cpp):
+#   Title name-missing check (0x7100f71250): wholesale replacement for world-client join identity.
+#   Stage-enter daily spawn-date R writer (0x7100993460 -> R+0x13d3344..0x13d3424): wholesale client cut.
+entryhook 0x7100f71250
+entryhook 0x7100993460

@@ -289,7 +289,8 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + kStageSaveLeafB, &cut_server_writer);
     hooks.add_entry(base + kPlayerSaveFlag, &cut_server_writer);
     hooks.add_entry(base + kPlayerSaveTool, &cut_server_writer);
-    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + 0x2e3d5c off-R + 0x83b40 + 0x1047704/0x4edf60/0x4ee360/0x6571a0 cuts)", mode_name(mode));
+    hooks.add_entry(base + L::kDailySpawnRefresh, &cut_server_writer);
+    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + 0x2e3d5c off-R + 0x83b40 + 0x1047704/0x4edf60/0x4ee360/0x6571a0/0x993460 cuts)", mode_name(mode));
 }
 
 void remove() {

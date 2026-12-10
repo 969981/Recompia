@@ -120,12 +120,16 @@ struct Hello {
     std::string password;        // empty: none. Sent as given (v1 trusts the network, PLAN 3.5)
     std::vector<uint8_t> look;   // the player's look (layout::kLookBytes = 12 bytes, m_CharacterCreate[0] of its own save), or empty
 };
+inline constexpr uint8_t kWelcomeKnown = 1;   // server already had a record for this UUID before this join
+
 struct Welcome {
     uint8_t slot = 0;          // the PM slot = member index the server bound this player to (1..3 first; 0, the server's own body, for a 4th)
     uint8_t max_players = 0;
     uint8_t players = 0;       // connected, this one included
     uint32_t session = 0;      // random per server start (logs on both sides name the same run)
     uint16_t tick_hz = 0;      // the server's sim tick
+    std::string name;          // authoritative display name for this player (from server record / hello)
+    uint8_t flags = 0;         // bitmask of kWelcome*
 };
 
 std::vector<uint8_t> encode(const Hello& h);
@@ -136,7 +140,8 @@ bool decode(const std::vector<uint8_t>& b, Welcome* w, std::string* why);
 Hello local_hello(uint64_t main_base);
 // The exact-build rule: 0 when `theirs` may join a server whose own hello is `ours`, else the refusal code with *text for the player.
 uint16_t check_build(const Hello& theirs, const Hello& ours, std::string* text);
-bool valid_uuid(const std::string& s);   // 32 lowercase hex digits, not all zero
+bool valid_uuid(const std::string& s);                  // 32 lowercase hex digits, not all zero
+bool parse_uuid(const std::string& s, uint8_t out[16]); // decodes valid_uuid() into 16 bytes
 
 // ---- the join snapshot (pkp_world_proto_snapshot.cpp) ----
 // The world's save files as the server's own save wrote them (paths "/DIR/FILE" in the save, bytes = what was written, not the file's

@@ -45,6 +45,8 @@ private:
     State state_ = State::Idle;
     std::unique_ptr<nxrt::world_link::Endpoint> link_;
     nxrt::world_link::ConnId conn_ = 0;
+    std::string uuid_;
+    bool from_s00_ = false;
     proto::Welcome welcome_;
     std::atomic<int> member_{-1};
     bool have_snapshot_ = false;

@@ -171,12 +171,20 @@ void Server::on_request(const wl::Event& e) {
     s.conn = e.conn;
     s.since_s = now_s_;
     ++s.joins;
+    const records::Record* prev = records::find(h.uuid);
+    const bool existed = prev != nullptr;
+    const std::string want_name = !h.name.empty() ? h.name : (existed && !prev->name.empty() ? prev->name : std::string("Player"));
+    records::Record& rec = records::touch(h.uuid, want_name);
+    const std::string shown = !rec.name.empty() ? rec.name : want_name;
+    s.name = shown;
     proto::Welcome w;
     w.slot = static_cast<uint8_t>(i);   // the PM slot = the player's member index
     w.max_players = static_cast<uint8_t>(cap_);
     w.players = static_cast<uint8_t>(players());
     w.session = session_;
     w.tick_hz = static_cast<uint16_t>(tick_hz_ + 0.5);
+    w.name = shown;
+    w.flags = existed ? proto::kWelcomeKnown : 0;
     if (!link_->accept(e.conn, proto::encode(w))) {
         NXLOG_W(kTag, "server: %s: the link no longer waits for this join (connection %u); slot %d freed", who.c_str(), e.conn, w.slot);
         if (rejoin) free_slot(s, "rejoin lost before the welcome");
@@ -189,7 +197,7 @@ void Server::on_request(const wl::Event& e) {
     else
         NXLOG_I(kTag, "server: %s (UUID %s) joined slot %d from %s (build %s, connection %u; players %d/%d)", who.c_str(), h.uuid.c_str(),
                 w.slot, e.peer.c_str(), h.runtime_build.c_str(), e.conn, players(), cap_);
-    records::Record& rec = records::touch(h.uuid, h.name);
+    if (!existed) records::flush(now_s_, true, "new player record");
     if (h.look.size() == layout::kLookBytes) records::set_look(h.uuid, h.look, "sent in the hello");
     else NXLOG_I(kTag, "server: %s sent no look (%zu bytes); %s", who.c_str(), h.look.size(),
                  rec.look.empty() ? "its body gets the game's random look, recorded as its own" : "the record's look is used");
@@ -204,7 +212,6 @@ void Server::on_request(const wl::Event& e) {
     entities::seat(static_cast<unsigned>(i), true);
     actions::seat(static_cast<unsigned>(i), who, rec.has_bag, rec.bag);   // a rejoin of a held slot: the record has its last bag
     // the talks' <pname;N> tags and the acting scope's m_PlayerName get the player's own name; `who` (name + UUID head) is a log label
-    const std::string shown = h.name.empty() ? std::string("Player") : h.name;
     talks::seat(static_cast<unsigned>(i), shown);
     player_data::seat(static_cast<unsigned>(i), h.uuid, shown, who);
     followers::seat(static_cast<unsigned>(i), h.uuid, who);

@@ -2,7 +2,7 @@
 // World server protocol: hello, welcome, the exact-build check and the refusal codes (pkp_world_proto.h).
 // Hello  = u16 protocol, then (this protocol only) str runtime build, str main build, str sites, str uuid, str name, str password,
 //          str look (raw bytes; empty or the 12 look bytes).
-// Welcome = u8 slot, u8 max players, u8 players, u32 session, u16 tick Hz.
+// Welcome = u8 slot, u8 max players, u8 players, u32 session, u16 tick Hz, str name, u8 flags.
 // local_hello() (this process's builds) is in pkp_world_proto_local.cpp, so a tool that speaks the protocol (the bot client,
 // world/bot/) links this file without the game's module table.
 #include "world/proto/pkp_world_proto.h"
@@ -66,7 +66,7 @@ bool decode(const std::vector<uint8_t>& b, Hello* h, std::string* why) {
 
 std::vector<uint8_t> encode(const Welcome& w) {
     Writer x;
-    x.u8(w.slot).u8(w.max_players).u8(w.players).u32(w.session).u16(w.tick_hz);
+    x.u8(w.slot).u8(w.max_players).u8(w.players).u32(w.session).u16(w.tick_hz).str(w.name).u8(w.flags);
     return std::move(x.b);
 }
 
@@ -77,6 +77,8 @@ bool decode(const std::vector<uint8_t>& b, Welcome* w, std::string* why) {
     w->players = r.u8();
     w->session = r.u32();
     w->tick_hz = r.u16();
+    w->name = r.str();
+    w->flags = r.u8();
     if (!r.done()) {
         *why = "welcome of " + std::to_string(b.size()) + " bytes does not parse";
         return false;
@@ -117,6 +119,14 @@ bool valid_uuid(const std::string& s) {
         if (c != '0') nonzero = true;
     }
     return nonzero;
+}
+
+bool parse_uuid(const std::string& s, uint8_t out[16]) {
+    if (!valid_uuid(s)) return false;
+    auto nib = [](char c) -> uint8_t { return static_cast<uint8_t>(c >= 'a' ? (c - 'a' + 10) : (c - '0')); };
+    for (size_t i = 0; i < 16; ++i)
+        out[i] = static_cast<uint8_t>((nib(s[2 * i]) << 4) | nib(s[2 * i + 1]));
+    return true;
 }
 
 }  // namespace nxrt::games::pkp::world::proto

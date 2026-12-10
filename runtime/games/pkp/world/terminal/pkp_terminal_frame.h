@@ -11,5 +11,7 @@ namespace nxrt::games::pkp::world::terminal::frame {
 
 void install(HookSet& hooks, uint64_t base);
 void remove();
+// True once the stage loader (0x241e60) has finished bring-up: world_up, GM+kStateSaveReady != 0, and kPadGateBit clear.
+bool stage_ready(uint64_t base);
 
 }  // namespace nxrt::games::pkp::world::terminal::frame

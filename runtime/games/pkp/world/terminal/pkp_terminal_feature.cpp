@@ -123,7 +123,7 @@ void frame(bool, double, play::GameFrame*) {
 void game_frame(::Ctx* c) {
     State& s = st();
     if (!s.base || !s.client) return;
-    const bool up = world::players::world_up(s.base);
+    const bool up = world::terminal::frame::stage_ready(s.base);
     world::terminal::wall::game_frame(up);
     {
         world::terminal::wall::OwnerScope own_scope;

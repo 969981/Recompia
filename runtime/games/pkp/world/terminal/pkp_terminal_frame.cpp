@@ -123,7 +123,7 @@ void tick_env_render(::Ctx* c, float dt) {
 }
 
 int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
-    if (!g_base || !world::players::world_up(g_base)) return 0;
+    if (!g_base || !stage_ready(g_base)) return 0;
     const uint64_t gm = c->x[0];
     const float dt = c->v[0].f[0];
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -237,22 +237,22 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-int cut_void(::Ctx*, uint64_t, void*) { return (g_base && world::players::world_up(g_base)) ? 1 : 0; }
+int cut_void(::Ctx*, uint64_t, void*) { return (g_base && stage_ready(g_base)) ? 1 : 0; }
 
-// Logic-wall tripwire on resident AI (0x298b20): pure puppets never invoke vt+0x108, so any entry is a logic violation.
+// Logic-wall tripwire on resident AI (0x298b20): cut during stage bring-up too, and count any invocation once stage_ready is active.
 int on_resident_ai(::Ctx*, uint64_t, void*) {
     if (!g_base || !world::players::world_up(g_base)) return 0;
-    wall::record_logic_violation("resident_ai (0x298b20) invoked on client", L::kResidentUpdate);
+    if (stage_ready(g_base)) wall::record_logic_violation("resident_ai (0x298b20) invoked on client", L::kResidentUpdate);
     return 1;
 }
 
 // Player vt+0x108 (0x2d9b20): allow ONLY on own player (PM slot 0) for A2 locomotion state machine;
-// any call on a remote player puppet (PM slots 1..3) is a logic-wall violation.
+// cut remote player puppets during bring-up and count any invocation once stage_ready is active.
 int cut_remote_player_logic(::Ctx* c, uint64_t, void*) {
     if (!g_base || !world::players::world_up(g_base)) return 0;
     const uint64_t own = world::players::in_slot(g_base, 0);
     if (own && c->x[0] == own) return 0;
-    wall::record_logic_violation("remote_player_logic (0x2d9b20) invoked on client", L::kPlayerLogic);
+    if (stage_ready(g_base)) wall::record_logic_violation("remote_player_logic (0x2d9b20) invoked on client", L::kPlayerLogic);
     return 1;
 }
 
@@ -273,6 +273,15 @@ int mask_native_actions(::Ctx* c, uint64_t, void*) {
 }
 
 }  // namespace
+
+bool stage_ready(uint64_t base) {
+    if (!base || !world::players::world_up(base)) return false;
+    const uint64_t gs = guest::deref(base + L::kGameState);
+    if (!gs || !guest::ok(gs, L::kStateSaveReady + 1)) return false;
+    const bool save_ready = guest::rd<uint8_t>(gs + L::kStateSaveReady) != 0;
+    const bool loading = (guest::rd<uint8_t>(gs + L::kPadGateFlags) & L::kPadGateBit) != 0;
+    return save_ready && !loading;
+}
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;

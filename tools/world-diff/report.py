@@ -19,6 +19,8 @@ def write_html_report(report_path: str, data: dict[str, Any]) -> str:
     banner_cls = "pass" if passed else "fail"
     if mode == "noise-floor":
         banner_txt = "NOISE FLOOR CALIBRATED" if passed else "FAIL (NOISE FLOOR)"
+    elif mode == "reconnect":
+        banner_txt = "RECONNECT IDENTITY PASS" if passed else "FAIL (RECONNECT IDENTITY)"
     else:
         banner_txt = "PASS" if passed else "FAIL (RED BASELINE)"
 
@@ -107,6 +109,32 @@ def write_html_report(report_path: str, data: dict[str, Any]) -> str:
             )
         parts.append("</table>")
     parts.append("</div>")
+
+    # Reconnect mode summary table
+    rc = data.get("reconnect")
+    if isinstance(rc, dict):
+        parts.append("<div class='card'><h2>Clean-Client Reconnect Persistence</h2>")
+        parts.append(
+            f"<div class='meta'>UUID: <code>{_esc(rc.get('uuid', '-'))}</code> | "
+            f"Server players.txt recorded UUID: <code>{_esc(rc.get('players_txt_has_uuid'))}</code></div>"
+        )
+        parts.append("<table><tr><th>Connect #</th><th>Stage Up</th><th>title_name_missing</th><th>Known</th><th>UUID</th><th>NPCs Drawn</th><th>Wall (W/L)</th><th>Status</th></tr>")
+        for a in rc.get("attempts", []):
+            boot = a.get("boot", {})
+            jl = a.get("join_log", {})
+            ident = a.get("identity_ini", {})
+            npcs = a.get("npcs", {})
+            wall = a.get("wall", {})
+            cls = "" if a.get("passed") else " class='bad'"
+            parts.append(
+                f"<tr{cls}><td>{_esc(a.get('attempt'))}</td><td>{_esc(boot.get('stage_up'))}</td>"
+                f"<td>{_esc(boot.get('title_name_missing_seen'))}</td><td>{_esc(jl.get('known'))}</td>"
+                f"<td><code>{_esc(ident.get('uuid', '-'))}</code></td>"
+                f"<td>{_esc(npcs.get('drawn_count', '-'))}/{_esc(npcs.get('count', '-'))}</td>"
+                f"<td>{_esc(wall.get('write_violations', '-'))}/{_esc(wall.get('logic_violations', '-'))}</td>"
+                f"<td>{'PASS' if a.get('passed') else _esc('; '.join(a.get('failures', [])))}</td></tr>"
+            )
+        parts.append("</table></div>")
 
     # Per-scenario cards
     for sc in data.get("scenarios", []):
