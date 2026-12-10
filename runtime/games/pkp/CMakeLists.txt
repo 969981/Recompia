@@ -425,6 +425,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_feature.cpp"
         "${_pkp}/world/terminal/pkp_terminal_client.cpp"
         "${_pkp}/world/terminal/pkp_terminal_frame.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_puppets.cpp"
         "${_pkp}/world/terminal/pkp_terminal_hud.cpp"
         "${_pkp}/world/terminal/pkp_terminal_input.cpp"
         "${_pkp}/world/terminal/pkp_terminal_talk.cpp"

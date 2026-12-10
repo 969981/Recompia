@@ -651,6 +651,52 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
         *ok_out = true;
         return true;
     }
+    if (method == "camera.set") {
+        if (!role.has_renderer) {
+            *reply_out = "camera.set requires renderer";
+            *ok_out = false;
+            return true;
+        }
+        const uint64_t cm = guest::deref(guest::deref(base + L::kGotCameraMgr));
+        const uint64_t cam = cm ? (cm + L::kCamMgrFollow0) : 0;
+        if (!cam || !guest::ok(cam, L::kCamOffSnap + 1)) {
+            *reply_out = "follow camera not ready";
+            *ok_out = false;
+            return true;
+        }
+        const float prev_dist = guest::rd<float>(cam + L::kCamOffDist);
+        const uint32_t prev_preset = guest::rd<uint32_t>(cam + L::kCamOffPreset);
+        double yaw = static_cast<double>(guest::rd<float>(cam + L::kCamOffYaw));
+        double pitch = static_cast<double>(guest::rd<float>(cam + L::kCamOffPitch));
+        field_double(line, "yaw", &yaw);
+        field_double(line, "pitch", &pitch);
+        const float fy = static_cast<float>(yaw);
+        const float fp = static_cast<float>(pitch);
+        guest::wr<float>(cam + L::kCamOffYaw, fy);
+        guest::wr<float>(cam + L::kCamOffPitch, fp);
+        guest::wr<float>(cam + L::kCamOffTwinYaw, fy);
+        guest::wr<float>(cam + L::kCamOffTwinPitch, fp);
+        guest::wr<uint8_t>(cam + L::kCamOffManual, 1);
+        guest::wr<float>(cam + L::kCamOffIdle, 0.0f);
+        double dist = 0.0;
+        if (field_double(line, "dist", &dist) && dist > 50.0) {
+            const float fd = static_cast<float>(dist);
+            guest::wr<float>(cam + L::kCamOffDist, fd);
+            guest::wr<float>(cam + L::kCamOffDistTgt, fd);
+            guest::wr<float>(cam + L::kCamOffDistBase, fd);
+        }
+        int64_t preset = -1;
+        if (field_int(line, "preset", &preset) && preset >= 0 && preset <= 4) {
+            guest::wr<uint32_t>(cam + L::kCamOffPreset, static_cast<uint32_t>(preset));
+        }
+        guest::wr<uint8_t>(cam + L::kCamOffSnap, 1);
+        char buf[192];
+        std::snprintf(buf, sizeof buf, "{\"yaw\":%.4f,\"pitch\":%.4f,\"dist\":%.2f,\"preset\":%u,\"prev_dist\":%.2f,\"prev_preset\":%u}",
+                      fy, fp, guest::rd<float>(cam + L::kCamOffDist), guest::rd<uint32_t>(cam + L::kCamOffPreset), prev_dist, prev_preset);
+        *reply_out = buf;
+        *ok_out = true;
+        return true;
+    }
     return false;
 }
 

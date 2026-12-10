@@ -23,7 +23,7 @@ from typing import Any
 from bridge import BridgeClient, BridgeError, capture_shot, wait_stage_up
 from import_parity import check_boot_import_parity, check_scratch_copy_parity
 from report import write_html_report
-from scenarios import ALL_SCENARIOS, evaluate_scenario
+from scenarios import ALL_SCENARIOS, evaluate_scenario, stabilize
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_EXEFS = os.environ.get("PKP_EXEFS", os.path.join(REPO_ROOT, "game", "dump", "exefs"))
@@ -120,6 +120,7 @@ def run_solo_pass(
     scenario_nums: list[int],
     out_dir: str,
     timeout: float,
+    shared_ctx: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
     save_dir = os.path.join(scratch_dir, f"save_{label}")
     copy_save_scratch(save_src, save_dir)
@@ -138,11 +139,13 @@ def run_solo_pass(
             if ok_rd:
                 boot_info["boot_r_digest"] = boot_rd
             spec_map = {s.num: s for s in ALL_SCENARIOS}
+            ctx_pass: dict[str, Any] = shared_ctx if shared_ctx is not None else {}
+            ctx_pass["tp_slot"] = 0
             for num in scenario_nums:
                 spec = spec_map[num]
                 say(f"{label}: running scenario {num} ({spec.slug})")
                 shot_path = os.path.join(out_dir, f"{spec.slug}_{label}.png")
-                results[num] = spec.run_side(br, br, shot_path, {"tp_slot": 0})
+                results[num] = spec.run_side(br, br, shot_path, ctx_pass)
         else:
             for num in scenario_nums:
                 results[num] = {"_skipped": True, "_reason": f"not run: {label} did not reach stage_up"}
@@ -168,6 +171,7 @@ def run_world_pass(
     out_dir: str,
     timeout: float,
     with_b2: bool = False,
+    shared_ctx: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[int, dict[str, Any]]]:
     srv_world_dir = os.path.join(scratch_dir, "world_server")
     cli_save_dir = os.path.join(scratch_dir, "world_client_b")
@@ -207,6 +211,8 @@ def run_world_pass(
             raise BridgeError("recompia-server did not reach stage_up")
         ok_srd, srv_boot_rd = srv_br.safe_call("r_digest")
         boot_b["server_boot_r_digest"] = srv_boot_rd if ok_srd else {}
+        # Freeze server clock, weather, and NPCs right at stage_up so NPCs stay at their exact initial save positions while client B boots.
+        stabilize(srv_br, daytime=43200.0, weather_id=1, hold_npcs=True)
 
         # Launch world client B
         cli_log = os.path.join(out_dir, "world_b.log")
@@ -283,11 +289,14 @@ def run_world_pass(
         spec_map = {s.num: s for s in ALL_SCENARIOS}
         member = int(boot_b.get("last_status", {}).get("member", 1))
         if in_world:
+            ctx_pass = dict(shared_ctx) if shared_ctx is not None else {}
+            ctx_pass["tp_slot"] = max(0, member)
+            ctx_pass["client_b2"] = b2_br
             for num in scenario_nums:
                 spec = spec_map[num]
                 say(f"world_b: running scenario {num} ({spec.slug})")
                 shot_path = os.path.join(out_dir, f"{spec.slug}_world_b.png")
-                results[num] = spec.run_side(cli_br, srv_br, shot_path, {"tp_slot": max(0, member), "client_b2": b2_br})
+                results[num] = spec.run_side(cli_br, srv_br, shot_path, ctx_pass)
         else:
             say("world_b: target did not reach stage_up; marking scenarios not run")
             for num in scenario_nums:
@@ -323,6 +332,7 @@ def main() -> int:
     ap.add_argument("--shader-cache", default=DEFAULT_SHADER_CACHE)
     ap.add_argument("--timeout", type=float, default=180.0)
     ap.add_argument("--with-b2", action="store_true", help="Spawn 2nd client for scenario 8 speaker-only isolation")
+    ap.add_argument("--strict-pixels", action="store_true", help="Also fail diff mode on pixel MAE/pct thresholds (default: gameplay/UI/wall gate)")
     args = ap.parse_args()
 
     scenario_nums = parse_scenarios(args.scenarios)
@@ -388,8 +398,9 @@ def main() -> int:
         return 0 if report_data["overall_passed"] else 1
 
     # mode == "diff"
+    shared_ctx: dict[str, Any] = {}
     say("=== Running Solo A ===")
-    boot_a, res_a = run_solo_pass("solo_a", args.solo_exe, args.exefs, args.romfs, args.shader_cache, args.save, scratch_dir, 47721, scenario_nums, out_dir, args.timeout)
+    boot_a, res_a = run_solo_pass("solo_a", args.solo_exe, args.exefs, args.romfs, args.shader_cache, args.save, scratch_dir, 47721, scenario_nums, out_dir, args.timeout, shared_ctx=shared_ctx)
     say("=== Running Server + World Client B ===")
     scratch_copy, boot_b, res_b = run_world_pass(
         args.server_exe,
@@ -406,10 +417,20 @@ def main() -> int:
         out_dir,
         args.timeout,
         with_b2=args.with_b2,
+        shared_ctx=shared_ctx,
     )
     imp_parity = check_boot_import_parity(boot_a.get("boot_r_digest"), boot_b.get("server_boot_r_digest"))
     evals = [
-        evaluate_scenario(spec_map[n], res_a.get(n, {}), res_b.get(n, {}), out_dir, mae_limit, pct_limit, noise_floor_mode=False)
+        evaluate_scenario(
+            spec_map[n],
+            res_a.get(n, {}),
+            res_b.get(n, {}),
+            out_dir,
+            mae_limit,
+            pct_limit,
+            noise_floor_mode=False,
+            strict_pixels=args.strict_pixels,
+        )
         for n in scenario_nums
     ]
     total_wall = max(

@@ -1611,4 +1611,134 @@ constexpr uint32_t kPhotoSlotValid = 0x650;              // mgr +: u8 m_bPhotoSl
 constexpr uint32_t kPasscodeBoxItem = 1677;              // 0x68d "safe"
 constexpr uint16_t kPasscodeBoxPart = 2958;              // 0xb8e 1x1x1 (gimmick 0x1b)
 
+// ---- Clean-room terminal client M3: rendering parity & pure puppet pipeline ----
+// Primary/alternate in-world frame arms and outside-frame cut-roots (main-relative):
+constexpr uint64_t kFrameInWorld = 0xb8400;
+constexpr uint64_t kFrameAltArm = 0xb8180;
+constexpr uint64_t kGmPostFrame = 0xbb244;
+constexpr uint64_t kTargetScan = 0x2de8d4;
+constexpr uint64_t kAutoPickup = 0x3fb9e0;
+constexpr uint64_t kPlayerLogic = 0x2d9b20;
+// In-world visual/A1/A2/A6 calls and GOT slots:
+constexpr uint64_t kStageBringUp = 0xb93fc;              // 23-state stage/sky/lighting bring-up FSM
+constexpr uint64_t kWindAndShader = 0xb99c0;             // cosmetic wind & shader time
+constexpr uint64_t kWorldDirtyReset = 0xb9e80;           // world render dirty-flag reset & 3s temp list decay
+constexpr uint64_t kMovementMgr = 0x69f160;              // slot-0 movement components
+constexpr uint64_t kEnvRender = 0x1e31c0;                // env/sky/lighting render uniforms (eye 0 / 1)
+constexpr uint64_t kWeatherVisualApply = 0x1d88b8;       // pure visual weather sky/fog/rain applier (no R writes)
+constexpr uint64_t kChunkMeshStep = 0xbada0;             // focus pos + chunk/terrain mesh updater (0x2015a0)
+constexpr uint64_t kStageChangeFsm = 0xbaf54;            // stage-change FSM (GM + 0x3bb600)
+constexpr uint64_t kGlowDraw1 = 0x97d280, kGlowDraw2 = 0x97d3e0, kGlowDraw3 = 0x97d660;
+constexpr uint64_t kGotStageBringUp = 0x3483fd8;
+constexpr uint64_t kGotWind = 0x3484040;
+constexpr uint64_t kGotMovement = 0x3484008;
+constexpr uint64_t kGotCameraMgr = 0x3483df8;
+constexpr uint64_t kGotChunkMesh = 0x3483b10;
+constexpr uint64_t kGotEnvRender = 0x3484058;
+constexpr uint64_t kGotWeatherVisual = 0x3484000;
+constexpr uint64_t kGotTwoPlayerSwitch = 0x3483ad0;
+constexpr uint64_t kGotReadyA = 0x3484030, kGotReadyB = 0x3484038;
+constexpr uint64_t kGotAttachMgr = 0x3484d90;
+constexpr uint64_t kGotRenderRoot = 0x3483bc8;
+constexpr uint64_t kGmFlagsOff = 0x10;
+constexpr uint8_t kGmActiveBit = 0x20;
+constexpr uint64_t kGmPlayerCtrlOff = 0xa0;
+constexpr uint64_t kGmStageChangeOff = 0x3bb600;
+constexpr uint64_t kPadBytesOff = 1704;
+constexpr uint64_t kTwoPlayerFlagOff = 562;
+// StageBringUp (0xb93fc) diagnostic / ready fields:
+constexpr uint64_t kSbuStateOff = 0x28;                  // u32 FSM state (0..22; 0x16 = ready)
+constexpr uint64_t kSbuFlagsOff = 0x30;                  // u32 flags (bit 0 set when 0xbb52c completes)
+constexpr uint64_t kSbuStepOff = 0x34;                   // s8 progress counter (>= 7 for state 0x16)
+// EnvRender / Weather visual offsets:
+constexpr uint64_t kEnvRender2pFlag = 0x80471;
+constexpr uint64_t kEnvRender2pClearA = 0x700f0, kEnvRender2pClearB = 0x70114, kEnvRender2pClearC = 0x7011c;
+constexpr uint64_t kEnvWeatherActiveOff = 0x150c0;
+constexpr uint64_t kEnvWeatherDirtyOff = 0x44;           // (Env + kEnvWeather) + 68: dirty flag set by kSetWeather
+constexpr uint64_t kEnvWeatherTimerOff = 0x8;            // (Env + kEnvWeather) + 8: float transition timer
+constexpr uint64_t kEnvWeatherHoldOff = 0x108;           // Env + 264: weather hold byte cleared each post-frame
+constexpr uint64_t kWorldIndoorFlagOff = 0x8bba738;
+// Pure puppet pipeline (replaces 0x288574/0x26b0f0 + 0x288c80/vt+0x58/vt+0x60 without AI, warps, or R writes):
+constexpr uint64_t kManagerKind3 = 0x250;                // PM +: 2 kind-3 special actor slots
+constexpr unsigned kManagerKind3Count = 2;
+constexpr uint64_t kManagerKind4 = 0x260;                // PM +: 5 kind-4 extra actor slots
+constexpr unsigned kManagerKind4Count = 5;
+constexpr uint64_t kActorRemovedStateOff = 0x1ec1;       // u8 == 8 when actor pending cleanup
+constexpr uint64_t kGotPauseGate = 0x3484da0;
+constexpr uint64_t kGotVisCfg = 0x3483b70;               // GOT -> ptr -> +8 -> +0x6b8 s32 actor fade-in ms (tail of 0x26944c)
+constexpr uint64_t kVisCfgPtrOff = 0x08;
+constexpr uint64_t kActorVisFadeMsOff = 0x6b8;
+constexpr uint64_t kGotMoveRef = 0x3483d50;              // GOT -> float default/reference speed for 0x26b0f0 move-target sync
+constexpr uint64_t kPauseGateQuery = 0x08a324;           // (obj) -> bit 0 paused/cutscene gate
+constexpr uint64_t kPlayerCtrlSlot0Off = 0x238;          // pctrl + 0x238: own-player controller (slot 0); +0x18..+0x230 are resident CreatureAIs
+constexpr uint64_t kPlayerCtrlActiveOff = 0x179;         // ctrl + 0x179: active byte
+constexpr uint64_t kPlayerCtrlVtTick = 0x28;             // ctrl->vt[+0x28](ctrl, dt)
+constexpr uint64_t kActorVtGetPos = 0x10;
+constexpr uint64_t kActorVtPreStep = 0x58;
+constexpr uint64_t kActorVtPostStep = 0x60;
+constexpr uint64_t kActorVtLogic = 0x108;
+constexpr uint64_t kActorVtPostBone = 0x110;
+constexpr uint64_t kActorVtModelReady = 0x3e0;
+constexpr uint64_t kActorVtXformPost = 0x438;            // actor->vt[+0x438](actor, dt) tail of 0x273abc
+constexpr uint64_t kActorVtMoveGate = 0x478;             // actor->vt[+0x478](actor) -> bit 0 move-sync gate
+constexpr uint64_t kActorMoveGateCheck = 0x6e0ad0;       // (u16 id) -> u32 move-sync gate fallback
+constexpr uint64_t kActorPreStepA = 0x265f20;            // (actor + 0x20)
+constexpr uint64_t kActorPreStepB = 0x266278;            // (actor + 0x08)
+constexpr uint64_t kActorSubAnimA = 0x3c1878;            // (actor + 0x4f8, dt)
+constexpr uint64_t kActorSubAnimB = 0x3c19b8;            // (actor + 0x4f8)
+constexpr uint64_t kActorSubAnimC = 0x3c1ea0;            // (actor + 0x4f8, dt)
+constexpr uint64_t kActorSubVisA = 0x266864;             // (actor + 0x598)
+constexpr uint64_t kActorSubVisB = 0x266a10;             // (actor + 0x580)
+constexpr uint64_t kActorXformStep = 0x266b30;           // (actor + 0x20b0, dt)
+constexpr uint64_t kActorVisStep = 0x266f00;             // (actor + 0x21c0)
+constexpr uint64_t kActorDitherQuery = 0x0ec1c8;         // (target_actor) -> bit 0 occluded
+constexpr uint64_t kActorRenderSubmit = 0x109ca4;        // (render_mgr, render_handle, alpha)
+constexpr uint64_t kActorFadeSet = 0x233ebc;             // (actor, mode, val, fade_sec)
+constexpr uint64_t kActorFlagSync = 0x268910;            // (actor, kind, val)
+constexpr uint64_t kActorModelFsm = 0x268a80;            // 4-state model/motion-pack loader FSM (sets kActorModelFlag/kActorDrawFlag)
+constexpr uint64_t kActorAttachStep = 0x269240;          // (slot, dt)
+constexpr uint64_t kActorAttachSlotCount = 0x01149c;     // () -> u32 extra attachment slots
+constexpr uint64_t kActorAttachNotify = 0x269324;        // (attach_mgr, byte)
+constexpr uint64_t kActorModelPostB = 0x2697a0;          // (actor + 0xfb0, actor, dt)
+constexpr uint64_t kActorModelPostC = 0x269b20;          // (actor + 0x1570, actor, dt)
+constexpr uint64_t kActorModelPostD = 0x269e6c;          // (actor + 0x1980, actor)
+constexpr uint64_t kActorAnimPre = 0x26b3cc;             // (actor + 0x18f8)
+constexpr uint64_t kActorAnimPlay = 0x26b660;            // (actor + 0x1980, actor, dt)
+constexpr uint64_t kActorAnimFace = 0x26bb98;            // (actor + 0x1f10, actor, dt)
+constexpr uint64_t kActorAnimScale = 0x3efc2c;           // (actor + 0x1f80, actor)
+constexpr uint64_t kActorAnimGroundA = 0x26bd58;         // (actor)
+constexpr uint64_t kActorAnimGroundB = 0x26c260;         // (actor)
+constexpr uint64_t kActorAnimPostA = 0x26cb30;           // (actor)
+constexpr uint64_t kActorAnimPostB = 0x26cc3c;           // (actor, dt)
+constexpr uint64_t kActorAnimPostE = 0x26d7e4;           // (actor)
+constexpr uint64_t kActorPostSync = 0x26da4c;            // (actor, 0, dt)
+constexpr uint64_t kActorAttachSnap = 0x27451c;          // (actor, xform_vec, kind, flag): visual bone/xform snap from 0x273abc
+constexpr uint64_t kActorXformBias = 0x28037e0;          // rodata float4 visual bias added to actor + 0x2110 in 0x273abc
+constexpr uint64_t kActorPlayerPostBone = 0x3fab00;      // (player + 0x28b0, player): visual IK/bone post-pass from Player vt+0x110 (0x2df798)
+constexpr uint64_t kActorSkelCommit = 0x3e731c;          // (actor + 0x5b8, dt): commits world render skeleton
+constexpr uint64_t kActorVisBudget = 0x288e80;           // (PM): distance-sorts actors, requests motion packs, arms 0x268a80
+// Actor sub-component offsets used by pure puppet steps:
+constexpr uint64_t kActorOffPreB = 0x08, kActorOffPreA = 0x20;
+constexpr uint64_t kActorOffSubAnim = 0x4f8, kActorOffPostDirty = 0x515, kActorOffSubVisB = 0x580;
+constexpr uint64_t kActorOffSubVisA = 0x598, kActorOffSkel = 0x5b8, kActorOffModelPostB = 0xfb0;
+constexpr uint64_t kActorOffModelPostC = 0x1570, kActorOffAttach0 = 0x1860, kActorOffAttachN = 0x1878;
+constexpr uint64_t kActorAttachSlotStride = 24, kActorAttachSlotActiveOff = 15;
+constexpr uint64_t kActorOffAnimPre = 0x18f8, kActorOffAnimFlagSrc = 0x1944, kActorOffAnimPlay = 0x1980;
+constexpr uint64_t kActorOffModelPostDGate = 0x1e6c, kActorOffAnimFace = 0x1f10;
+constexpr uint64_t kActorOffScaleTimer = 0x1f70, kActorOffAnimScale = 0x1f80, kActorAnimScaleValOff = 0xe4;
+constexpr uint64_t kActorOffXformStep = 0x20b0, kActorOffVisStep = 0x21c0;
+constexpr uint64_t kActorOffXformVecA = 0x2100, kActorOffXformPos = 0x2110, kActorOffXformVecB = 0x2130, kActorOffXformSkip = 0x21b6;
+constexpr uint64_t kActorOffDitherTarget = 0x23d0, kActorOffRenderClearA = 0x23d8, kActorOffRenderClearB = 0x23dc;
+constexpr uint64_t kActorOffModelReadyFlag = 0x23ee, kActorOffAnimFlagByte = 0x2423, kActorOffVisBit = 0x2427;
+constexpr uint64_t kActorOffFadeTimer = 0x2438;
+constexpr uint64_t kActorOffMoveDst = 0x243c, kActorOffMoveSrcA = 0x2444, kActorOffMoveSrcB = 0x244c;
+constexpr uint64_t kActorOffAttachByte = 0x2456, kActorOffEdgeFlags = 0x245e, kActorOffExtraTimer = 0x246c;
+constexpr uint64_t kActorOffPlayerPostBone = 0x28b0;
+constexpr uint64_t kRenderMgrFromWorld = 0x2f4350;       // [*(GOT 0x3483bc8)] + 3096576 + 848 = 0x2f4350
+// Follow camera (via kGotCameraMgr -> CameraManager + 0x10 for local player 0):
+constexpr uint64_t kCamMgrFollow0 = 0x10;                // CameraManager + 0x10: player 0 embedded follow camera
+constexpr uint64_t kCamOffPitch = 0xa0, kCamOffYaw = 0xa4, kCamOffDist = 0xb0, kCamOffDistTgt = 0xb4, kCamOffDistBase = 0xb8;
+constexpr uint64_t kCamOffManual = 0xff, kCamOffPreset = 0x120;
+constexpr uint64_t kCamOffTwinPitch = 0x124, kCamOffTwinYaw = 0x128, kCamOffIdle = 0x13c, kCamOffSnap = 0x148;
+
 }  // namespace nxrt::games::pkp::layout
