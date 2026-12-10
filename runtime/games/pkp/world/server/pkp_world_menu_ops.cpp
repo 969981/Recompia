@@ -161,6 +161,51 @@ bool container(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* wh
     return true;
 }
 
+bool craft(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* what, std::string* why) {
+    const uint32_t recipe_id = in.menu[0], count = in.menu[1];
+    if (!recipe_id || !count || count > 999u) {
+        *why = "craft recipe " + std::to_string(recipe_id) + " x" + std::to_string(count) + " is out of range";
+        return false;
+    }
+    const uint64_t sp = guest::scratch(c, kScratchRoom);
+    // 0x74eae0 reads *(uint16_t*)(wb + 10) unconditionally; place zeroed dummy workbench ABOVE stack (sp+0x200) so 0x74df80's frame cannot collide.
+    const uint64_t wb = sp + 0x200;
+    std::memset(reinterpret_cast<void*>(wb), 0, 0x80);
+    // Always consume materials on server (w3 = 1; never trust client's consume flag).
+    const uint64_t r = guest::call_n<5>(c, base + L::kCraftExecute, {wb, recipe_id, count, 1, 0}, sp);
+    char t[160];
+    std::snprintf(t, sizeof t, "craft recipe %u x%u: returned %llu", recipe_id, count, static_cast<unsigned long long>(r & 0xff));
+    if (!(r & 1)) {
+        *why = std::string(t) + ": the game did not craft it";
+        return false;
+    }
+    *what = t;
+    return true;
+}
+
+bool stamp_exchange(::Ctx* c, uint64_t base, const proto::Intent&, std::string* what, std::string* why) {
+    const uint64_t root = guest::deref(base + L::kSaveRoot), cm = guest::deref(base + L::kChallengeManager);
+    if (!root || !cm) {
+        *why = "no save root or challenge manager on server";
+        return false;
+    }
+    const uint64_t sp = guest::scratch(c, kScratchRoom);
+    const uint32_t total = static_cast<uint32_t>(guest::call_n<0>(c, base + L::kStampExchangeSum, {}, sp));
+    if (total == 0) {
+        *why = "stamp exchange total is 0";
+        return false;
+    }
+    const uint32_t cur = static_cast<uint32_t>(guest::call_n<1>(c, base + L::kMoneyGet, {cm}, sp));
+    guest::call_n<2>(c, base + L::kMoneySet, {cm, cur + total}, sp);
+    // Consume the 5 current-stamp bytes at R+kStampCurrent so replaying StampExchange cannot pay twice.
+    if (guest::ok(root + L::kStampCurrent, L::kStampCurrentSize))
+        std::memset(reinterpret_cast<void*>(root + L::kStampCurrent), 0, L::kStampCurrentSize);
+    char t[128];
+    std::snprintf(t, sizeof t, "stamp exchange paid %u coins (%u -> %u) and cleared current stamps", total, cur, cur + total);
+    *what = t;
+    return true;
+}
+
 }  // namespace
 
 uint8_t challenge_state(uint64_t base, uint32_t id) {
@@ -173,6 +218,8 @@ bool run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, std::s
         case proto::IntentType::Buy: return buy(c, base, in, what, why);
         case proto::IntentType::Claim: return claim(c, base, slot, in, what, why);
         case proto::IntentType::Container: return container(c, base, in, what, why);
+        case proto::IntentType::Craft: return craft(c, base, in, what, why);
+        case proto::IntentType::StampExchange: return stamp_exchange(c, base, in, what, why);
         default: *why = "not a menu operation"; return false;
     }
 }

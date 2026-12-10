@@ -53,6 +53,8 @@ const char* intent_name(IntentType t) {
         case IntentType::BreakDrop: return "break-drop";
         case IntentType::BuildKit: return "build-kit";
         case IntentType::Follow: return "follow";
+        case IntentType::Craft: return "craft";
+        case IntentType::StampExchange: return "stamp-exchange";
     }
     return "?";
 }
@@ -101,6 +103,8 @@ std::vector<uint8_t> encode(const Intent& i) {
         case IntentType::Talk: w.u16(i.chara).u16(i.actor); break;
         case IntentType::Buy:
         case IntentType::Claim:
+        case IntentType::Craft:
+        case IntentType::StampExchange:
             for (uint32_t v : i.menu) w.u32(v);
             break;
         case IntentType::Container: {
@@ -205,6 +209,8 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             break;
         case IntentType::Buy:
         case IntentType::Claim:
+        case IntentType::Craft:
+        case IntentType::StampExchange:
             for (uint32_t& v : i->menu) v = r.u32();
             break;
         case IntentType::Container: {

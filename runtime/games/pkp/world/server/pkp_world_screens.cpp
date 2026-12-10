@@ -315,7 +315,10 @@ void on_leave(int slot) {
 }
 
 void open(int slot, proto::ScreenKind kind, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
-    if (kind == proto::ScreenKind::Bag || kind == proto::ScreenKind::Shop || kind == proto::ScreenKind::Challenges) return;
+    if (kind == proto::ScreenKind::Bag || kind == proto::ScreenKind::Shop || kind == proto::ScreenKind::Challenges ||
+        kind == proto::ScreenKind::Container || kind == proto::ScreenKind::Storage ||
+        kind == proto::ScreenKind::Craft || kind == proto::ScreenKind::StampRally)
+        return;
     std::lock_guard<std::mutex> lk(st().mu);
     st().opens.push_back({slot, kind, arg0, arg1, arg2});
 }

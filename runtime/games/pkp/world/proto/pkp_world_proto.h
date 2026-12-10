@@ -274,6 +274,8 @@ enum class IntentType : uint8_t {
                     // (1 Start, 2 Recall, 3 Complete, 4 Press), bag = post-deposit bag (Start only, empty otherwise)
     Follow = 16,    // the player's own follow call (d-pad Up: 0x3fc460 -> 0x404e34 per nearby creature): chara, actor as Talk; the server
                     // gives that resident to the player's body (followers::call), so the party is the server's
+    Craft = 17,     // native Craft (0xe3/0xee) execution intercept 0x74df80: menu = {recipe_id, count, consume, 0}
+    StampExchange = 18, // native Stamp Rally (0x127) coin exchange intercept 0x6506c0: menu = {arg, 0, 0, 0}
 };
 // BuildKit's menu[0]: which building kit operation the player asked for.
 enum class BuildAction : uint32_t {

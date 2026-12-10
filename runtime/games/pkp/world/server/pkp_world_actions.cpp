@@ -276,6 +276,8 @@ void run(::Ctx* c, const Queued& q) {
         case proto::IntentType::Buy:
         case proto::IntentType::Claim:
         case proto::IntentType::Container:   // P6a: the menu operations (pkp_world_menu_ops.h)
+        case proto::IntentType::Craft:
+        case proto::IntentType::StampExchange:
             menu_ok = menu_ops::run(c, g_base, slot, in, &what, &menu_why);
             break;
         case proto::IntentType::BuildKit:    // H6: building kits (pkp_world_building.h)

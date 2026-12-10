@@ -1788,4 +1788,10 @@ constexpr uint64_t kShopSubPaneR = 0xf18714;
 constexpr uint64_t kPcItemsR1 = 0xf4d354, kPcItemsR2 = 0xf4ed68;
 constexpr uint64_t kDexUnreadA = 0xeeea04, kDexUnreadB = 0xf75990, kDexUnreadC = 0xf856a8;
 
+// M10: native Stamp Rally (0x127) coin getter/setter, coins-due sum, current-stamp bytes, and stamp-card R-writer cuts (kCraftExecute & kContainerCommit already defined):
+constexpr uint64_t kMoneyGet = 0x645ee8, kMoneySet = 0x645ebc, kStampExchangeSum = 0x6506c0;
+constexpr uint64_t kStampCardWriteA = 0x650400, kStampCardWriteB = 0x650e2c, kStampCardWriteC = 0x650c34;
+constexpr uint32_t kStampCurrent = 0x73ce4e, kStampCurrentSize = 5;
+constexpr uint16_t kClassStampRally = 0x127;
+
 }  // namespace nxrt::games::pkp::layout

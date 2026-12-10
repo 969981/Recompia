@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/log.h"
@@ -311,6 +312,104 @@ int on_native_challenge_claim(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// Staged bag capture for native Chest/Container (0x8d) commits (0xe707c0 followed by 0xe709c0).
+struct StagedBag {
+    uint32_t kind = 0;
+    std::vector<proto::BagSlot> slots;
+    bool valid = false;
+};
+StagedBag& staged_bag() {
+    static StagedBag sb;
+    return sb;
+}
+
+bool read_commit_vec(uint64_t vec_ptr, size_t max_slots, std::vector<proto::BagSlot>* out) {
+    out->clear();
+    if (!vec_ptr || !guest::ok(vec_ptr, 16)) return false;
+    const uint64_t data = guest::rd<uint64_t>(vec_ptr);
+    const uint64_t len = guest::rd<uint64_t>(vec_ptr + 8);
+    if (!data || len == 0 || len > max_slots || !guest::ok(data, len * items::kSlotSize)) return false;
+    out->resize(static_cast<size_t>(len));
+    for (size_t i = 0; i < len; ++i) {
+        const uint64_t payload = guest::rd<uint64_t>(data + i * items::kSlotSize + items::kSlotPayload);
+        (*out)[i].item = static_cast<uint32_t>(payload & 0x7fffffffu);
+        (*out)[i].count = static_cast<uint8_t>(items::count_of(payload));
+    }
+    return true;
+}
+
+// Native Bag staged commit (0xe707c0): capture staged slots without writing R.
+int on_native_bag_commit(::Ctx* c, uint64_t, void*) {
+    StagedBag& sb = staged_bag();
+    sb.kind = static_cast<uint32_t>(c->x[1] & 0xffu);
+    sb.valid = read_commit_vec(c->x[2], proto::kBagSlots, &sb.slots) && sb.slots.size() == proto::kBagSlots;
+    c->x[0] = 1;
+    return 1;
+}
+
+// Native Chest/Container commit (0xe709c0): pair with staged bag and queue server Container intent without writing R.
+int on_native_container_commit(::Ctx* c, uint64_t, void*) {
+    const uint32_t kind = static_cast<uint32_t>(c->x[1] & 0xffu);
+    const uint32_t type = static_cast<uint32_t>(c->x[3] & 0xffu);
+    const uint32_t id = static_cast<uint32_t>(c->x[4] & 0xffffu);
+    std::vector<proto::BagSlot> cslots;
+    StagedBag& sb = staged_bag();
+    if (sb.valid && read_commit_vec(c->x[2], proto::kMaxContainerSlots, &cslots)) {
+        proto::Intent in;
+        in.type = proto::IntentType::Container;
+        in.menu[0] = kind;
+        in.menu[1] = type;
+        in.menu[2] = id;
+        in.menu[3] = sb.kind;
+        in.bag = sb.slots;
+        in.slots = std::move(cslots);
+        input::queue_intent(in);
+        NXLOG_I(kTag, "write-wall: intercepted native Container commit (kind %u type %u id %u, %zu slots) -> queued server Container",
+                kind, type, id, in.slots.size());
+    }
+    sb.valid = false;
+    c->x[0] = 1;
+    return 1;
+}
+
+// Native Craft execution intercept (0x74df80): never mutate R locally; route Craft intent to recompia-server.
+int on_native_craft_execute(::Ctx* c, uint64_t, void*) {
+    const uint32_t recipe_id = static_cast<uint32_t>(c->x[1] & 0xffffu);
+    const uint32_t count = static_cast<uint32_t>(c->x[2] & 0xffffu);
+    const uint32_t consume = static_cast<uint32_t>(c->x[3] & 1u);
+    if (!recipe_id || !count || count > 999u) {
+        c->x[0] = 0;
+        return 1;
+    }
+    proto::Intent in;
+    in.type = proto::IntentType::Craft;
+    in.menu[0] = recipe_id;
+    in.menu[1] = count;
+    in.menu[2] = consume;
+    in.menu[3] = 0;
+    input::queue_intent(in);
+    c->x[0] = 1;
+    NXLOG_I(kTag, "write-wall: intercepted native Craft (recipe %u x%u) -> queued server Craft", recipe_id, count);
+    return 1;
+}
+
+// Native coin setter intercept (0x645ebc): never mutate R+0x7416ac locally; route Stamp Rally (0x127) exchanges to recompia-server.
+int on_native_money_set(::Ctx*, uint64_t, void*) {
+    const uint64_t base = st().base;
+    const uint16_t cls = base ? screens::top(base, 0).cls : 0;
+    if (cls == L::kClassStampRally) {
+        proto::Intent in;
+        in.type = proto::IntentType::StampExchange;
+        input::queue_intent(in);
+        NXLOG_I(kTag, "write-wall: intercepted native Stamp Rally coin pay (0x645ebc) -> queued server StampExchange");
+    } else {
+        static uint32_t other_cuts = 0;
+        if (++other_cuts <= 5 || other_cuts % 100 == 0)
+            NXLOG_I(kTag, "write-wall: cut client coin write 0x645ebc (top cls=0x%x, count=%u)", cls, other_cuts);
+    }
+    return 1;
+}
+
 void tear_down_region() {
     State& s = st();
     if (s.region) {
@@ -401,8 +500,8 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kDropSpawnNotice, &cut_server_writer);
     hooks.add_entry(base + L::kBagHotbarSyncA, &cut_server_writer);
     hooks.add_entry(base + L::kBagHotbarSyncB, &cut_server_writer);
-    hooks.add_entry(base + L::kBagCommit, &cut_server_writer);
-    hooks.add_entry(base + L::kContainerCommit, &cut_server_writer);
+    hooks.add_entry(base + L::kBagCommit, &on_native_bag_commit);
+    hooks.add_entry(base + L::kContainerCommit, &on_native_container_commit);
     hooks.add_entry(base + L::kBagSortR, &cut_server_writer);
     hooks.add_entry(base + L::kBagDrop, &cut_server_writer);
     hooks.add_entry(base + L::kItemHistoryMark, &cut_outside_owner);
@@ -421,6 +520,11 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kDexUnreadA, &cut_server_writer);
     hooks.add_entry(base + L::kDexUnreadB, &cut_server_writer);
     hooks.add_entry(base + L::kDexUnreadC, &cut_server_writer);
+    hooks.add_entry(base + L::kCraftExecute, &on_native_craft_execute);
+    hooks.add_entry(base + L::kMoneySet, &on_native_money_set);
+    hooks.add_entry(base + L::kStampCardWriteA, &cut_outside_owner);
+    hooks.add_entry(base + L::kStampCardWriteB, &cut_outside_owner);
+    hooks.add_entry(base + L::kStampCardWriteC, &cut_outside_owner);
     hooks.add_entry(base + kCamPostUpdate, &on_cam_post_update);
     hooks.add_entry(base + kMinimapJob, &cut_server_writer);
     hooks.add_entry(base + kMinimapWriter, &cut_server_writer);
