@@ -17,8 +17,6 @@ struct ItemPlaces {
     uint16_t block = 0;   // a block item's block id
 };
 ItemPlaces item_places(::Ctx* c, uint64_t base, uint32_t item_id);
-// The natural-block table says the placement may store a variant of this block (a natural block: soil, grass ...).
-bool natural(uint64_t base, uint16_t block);
 
 // The pool record of the part covering the cell, 0 for none (or an unloaded chunk). anchored_here: only a part whose anchor is this cell.
 uint64_t part_at(uint64_t base, int x, int y, int z, bool anchored_here);

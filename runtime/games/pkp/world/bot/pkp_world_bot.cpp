@@ -3,19 +3,12 @@
 // protocol (world/proto) as a player would. It joins with its own UUID, name and look, takes the snapshot and the streams (counted and
 // thrown away; other players' positions are kept for the log), and sends its own position kHz times a second along a scripted path
 // near its start (a circle or a back-and-forth line at walking speed). It answers the server's Place like a client: its path continues
-// from the place its record holds. Commands (one per line, from a file it follows, like the server rig's console): join, leave (a clean
+// Commands (one per line, from a file it follows, like the server rig's console): join, leave (a clean
 // quit), drop (the connection ends without the player's goodbye: the server holds the slot), rejoin (leave + join), still, walk, quit.
-// P4 intents (sent to the server, which acts them out; the bot applies nothing itself, pkp_world_bot_intents.h): break x y z [k=v ...]
-// and breakrel dx dy dz [k=v ...] (relative to the bot's own cell; k = w0 x4 w5 w6 w7 s0..s6, the break leaf's other arguments, hex or
-// decimal), place x y z block [item] and placerel dx dy dz block [item] (item 0 or none: the first stack of the bot's bag record), pickup
-// [net] (none: the nearest ground item), drop bar count (a bar slot of the bag). P4b: placepart x y z part dir and placepartrel dx dy dz
-// part dir (the game's default descriptor; a trailing `rm`: the part at the anchor cell is removed first, as the placement removes a
-// replaceable part, P4c), pickuppart x y z part and pickuppartrel dx dy dz part (the part anchored there). P5a: talk chara (a talk
-// intent for that resident); the server's Presents are logged and answered after `answerdelay s` (default 1): a message with an
-// advance, a choice list with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering (the server's
-// deadlines answer), `answers on`. P6a: buy, claim, container, peek (the commands' list is at intent_command). What the field deltas and
-// the player data bring is logged by the view (pkp_world_bot_view.h). P7: travel <stage>, vote yes|no|none (pkp_world_bot_travel.h).
-// H19: placebox x y z [dir] and placeboxrel dx dy dz [dir] (the passcode box's part); island photo messages are logged.
+// Talk: talk chara (a talk intent for that resident); the server's Presents are logged and answered after `answerdelay s` (default 1):
+// a message with an advance, a choice list with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering
+// (the server's deadlines answer), `answers on`. Menu/travel: buy, claim, container, peek, travel <stage>, vote yes|no|none.
+// Legacy break/pickup/place leaf-intent commands were removed in M7 (malformed-intent fuzz probes remain).
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
 //   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
@@ -623,49 +616,7 @@ bool intent_command(Bot& bot, const std::string& line) {
     for (std::string s; is >> s;) w.push_back(s);
     auto num = [](const std::string& s) { return std::strtoll(s.c_str(), nullptr, 0); };
     auto at = [&](size_t i) { return i < w.size() ? static_cast<int>(num(w[i])) : 0; };
-    const bool rel = verb == "breakrel" || verb == "placerel" || verb == "placepartrel" || verb == "pickuppartrel" || verb == "placeboxrel";
-    int x = at(0), y = at(1), z = at(2);
-    if (rel) {
-        int ox, oy, oz;
-        bot.own_cell(&ox, &oy, &oz);
-        x += ox;
-        y += oy;
-        z += oz;
-    }
-    if (verb == "break" || verb == "breakrel") {
-        std::map<std::string, uint64_t> kv;
-        for (size_t i = 3; i < w.size(); ++i) {
-            const size_t eq = w[i].find('=');
-            if (eq != std::string::npos) kv[w[i].substr(0, eq)] = static_cast<uint64_t>(num(w[i].substr(eq + 1)));
-        }
-        bot.send_intent(intents::break_cell(bot.member(), x, y, z, kv));
-        return true;
-    }
-    if (verb == "place" || verb == "placerel") {
-        uint32_t item = static_cast<uint32_t>(w.size() > 4 ? num(w[4]) : 0);
-        if (!item) item = bot.first_item();
-        bot.send_intent(intents::place(bot.member(), x, y, z, static_cast<uint16_t>(at(3)), item));
-        return true;
-    }
-    if (verb == "placepart" || verb == "placepartrel") {
-        bot.send_intent(intents::add_part(x, y, z, static_cast<uint16_t>(at(3)), static_cast<uint8_t>(at(4)), w.size() > 5 && w[5] == "rm"));
-        return true;
-    }
-    if (verb == "placebox" || verb == "placeboxrel") {   // H19: the passcode box's part, as placepart with that part id
-        bot.send_intent(intents::add_part(x, y, z, layout::kPasscodeBoxPart, static_cast<uint8_t>(at(3)), false));
-        return true;
-    }
-    if (verb == "pickuppart" || verb == "pickuppartrel") {
-        bot.send_intent(intents::pick_up_part(x, y, z, static_cast<uint16_t>(at(3))));
-        return true;
-    }
-    if (verb == "pickup") {
-        uint16_t key = 0;
-        uint32_t item = 0;
-        if (bot.ground_item(w.empty() ? -1 : at(0), &key, &item)) bot.send_intent(intents::pickup(key, item));
-        else NXLOG_I(kTag, "pickup: no ground item %s known", w.empty() ? "near" : w[0].c_str());
-        return true;
-    }
+    const int x = at(0), y = at(1), z = at(2);
     if (verb == "talk" && !w.empty()) {
         bot.send_intent(intents::talk(static_cast<uint16_t>(at(0))));
         return true;
@@ -716,10 +667,6 @@ bool intent_command(Bot& bot, const std::string& line) {
     }
     if (verb == "peek" && w.size() >= 2) {
         bot.view().peek(static_cast<uint32_t>(num(w[0])), static_cast<size_t>(at(1)));
-        return true;
-    }
-    if (verb == "drop" && !w.empty()) {   // a bare "drop" is the connection drop
-        bot.send_intent(intents::drop(static_cast<uint8_t>(at(0)), static_cast<uint8_t>(w.size() > 1 ? at(1) : 1)));
         return true;
     }
     return false;

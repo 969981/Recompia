@@ -154,11 +154,13 @@ int on_set_position(::Ctx* c, uint64_t, void*) {
     if (!base || !actor || !pos_ptr || !guest::ok(pos_ptr, 16) || !guest::ok(actor + L::kPosition, 16)) return 1;
     float p[4];
     std::memcpy(p, reinterpret_cast<const void*>(pos_ptr), sizeof p);
+    const float raw_y = p[1];
     // Native 0x2e3e1c Y-floor clamp when the world global is active.
     if (guest::deref(base + L::kWorld) != 0) {
-        if (static_cast<int16_t>(std::trunc(p[1] / 100.0f)) < 1) p[1] = 100.0f;
+        const int32_t cell_y = static_cast<int32_t>(std::trunc(raw_y / 100.0f));
+        if (static_cast<int16_t>(cell_y & 0xffff) < 1) p[1] = 100.0f;
     }
-    // Native 0x2e3e1c early-return guard below the stage floor limit.
+    // Native 0x2e3e1c early-return guard below the stage floor limit (compares raw input y).
     const uint64_t guard = guest::deref(base + L::kSetPosGuardRoot);
     if (guard && guest::ok(guard + L::kSetPosGuardActive, 1) &&
         guest::rd<uint8_t>(guard + L::kSetPosGuardMode) <= 5 &&
@@ -167,7 +169,7 @@ int on_set_position(::Ctx* c, uint64_t, void*) {
         const uint64_t s1 = s0 ? guest::deref(s0 + 8) : 0;
         if (s1 && guest::ok(s1 + L::kSetPosLimitOff, 4)) {
             const float limit = static_cast<float>(guest::rd<int32_t>(s1 + L::kSetPosLimitOff)) - 100.0f;
-            if (p[1] <= limit) return 1;
+            if (raw_y <= limit) return 1;
         }
     }
     std::memcpy(reinterpret_cast<void*>(actor + L::kPosition), p, sizeof p);
@@ -326,6 +328,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kPlayerSetHeadHook, &on_set_heading);
     hooks.add_entry(base + L::kPlayerGetHeadHook, &on_get_heading);
     hooks.add_entry(base + L::kAbilitySet, &cut_server_writer);
+    hooks.add_entry(base + L::kDropSpawnNotice, &cut_server_writer);
     hooks.add_entry(base + kCamPostUpdate, &on_cam_post_update);
     hooks.add_entry(base + kMinimapJob, &cut_server_writer);
     hooks.add_entry(base + kMinimapWriter, &cut_server_writer);

@@ -1764,4 +1764,12 @@ constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = 0x9328e0, kOutlineAdd 
 constexpr uint64_t kAbilitySet = 0x2f85f0, kAbilityCycle = 0x3e35b8, kAbilityPresent = 0x2d7440;
 constexpr uint64_t kPlayerAbilityComp = 0x3950;
 
+// M7: drop-spawn notice client cut, pure-visual drop sync (0x9cd380 pools), and block break-drop lookup:
+constexpr uint64_t kDropSpawnNotice = 0x30c9ec;
+constexpr uint64_t kDropVisPos = 0x3f4d74, kDropVisTick = 0x3f6934, kDropVisOff = 0x10;
+constexpr uint64_t kDropThird = 0x20810, kDropThirdCount = 128;
+constexpr uint64_t kDropCamRefRoot = 0x3482e78, kDropCamRefOff = 0x30;
+constexpr uint64_t kBlockHasDrop = 0x17d680, kBlockDropItem = 0x1f4260;
+constexpr uint64_t kGotBlockDropMgr = 0x3483c80, kBlockDropMgrOff = 0x11058;
+
 }  // namespace nxrt::games::pkp::layout

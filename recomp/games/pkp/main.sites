@@ -1320,3 +1320,6 @@ entryhook 0x71002e3e1c
 entryhook 0x71002e4084
 entryhook 0x71002e4314
 entryhook 0x71002e4420
+#   World server M7 (world/terminal/pkp_terminal_wall.cpp):
+#   Drop spawn event/tutorial notice (0x710030c9ec inside 0x74f7a0->0x9cb190): wholesale client cut.
+entryhook 0x710030c9ec

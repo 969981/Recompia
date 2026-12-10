@@ -1,28 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the players' actions (modding-docs world-server/PLAN.md 6.2, D9; P4-NOTES.md). The session layer hands in each intent a
-// client sent (main thread); the game thread runs it through the game's own path for that player and reports what it changed. Every
-// intent runs inside the acting scope (pkp_world_acting.h): the player's own bag in the game's one bag and the player's own server body in
-// PM slot 0, so drops land at the player's body, pickups use its reach, and the 4th player (slot 0) acts through the server's own body.
-//   break         the block break leaf (layout::kBreakLeaf) with the arguments the client's player called it with.
-//   break part    (P6e) a placed part covers the cell; the part break leaf (layout::kBreakPartLeaf) with the client's arguments, its x5
-//                 tool record copied into the scratch area: the part goes, a container's contents drop as ground items.
-//   break drop    (P6e) the player's last break or part break removed something here; the tool hit's drop (layout::kBreakDrop) with
-//                 the client's item slot and position (the block's or the part's item).
-//   place         the item's record must say it places a block (kind 1) and the block must be the item's (or, for a natural block, a
-//                 variant the game's placement stores); the item must be in the player's bag. The cell writer (layout::kCellWriter)
-//                 with the client's arguments, then one of the item taken from the player's bag.
-//   add part      the item the part is picked up as (layout::kPartItem) must be in the player's bag; the part add (layout::kPartAdd)
-//                 with the client's record and descriptor (none: the game's default); one of the item taken when it placed the part.
-//   pick up part  the part anchored at the cell must be the part the client saw; the placed-part pick-up (layout::kPartPickUp, lane 0 =
-//                 the acting body) puts its item in the player's bag and removes it.
-//   pickup        the ground item in that net slot, when it still holds the item the client saw, through the game's pickup
-//                 (layout::kDropPickup) with the acting body.
-//   drop          the bag drop (layout::kBagDrop) on the acting body with the client's bar slot.
-//   bag order     taken when it holds the same items as the player's record.
-// A refused intent is logged and answered with a Refusal and the player's record (its bag as the server keeps it). Cells reach clients
-// through the dirty-cell module (pkp_world_dirty.h), whatever wrote them. Ground items: the drop manager's lists are read every
-// kItemFrames frames; a new item is a spawn, a gone one a despawn (EntitySpawn / EntityDespawn of kind Item). A changed bag goes to its
-// owner (PlayerRecord) and into its record. Every intent, refusal and change is logged.
+// World server: authoritative player world actions & menu/bag operations.
+// World-modifying actions (break_block, pickup_drop, pickup_part, place_block, drop_held) run directly on the game thread inside
+// acting::Scope (pkp_world_acting.h) with immediate poll_items() flushes for ground drops and BagChange emissions for bag mutations.
+// Legacy break/pickup/place leaf-intent replay is removed (refused if received). Remaining queued intents (BagOrder, Buy, Claim,
+// Container, BuildKit, Outcome) are phased out in M8-M11.
+// Cells reach clients through the dirty-cell module (pkp_world_dirty.h). Ground items are polled every kItemFrames frames and
+// immediately after drop-mutating actions (EntitySpawn / EntityDespawn of kind Item).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -89,5 +72,11 @@ void game_frame(::Ctx* c, bool stage_up);
 bool bag_of(unsigned slot, bag::Contents* out);
 // Game-thread commit of a server-authoritative bag/money change (screens/executor); emits BagChange + PlayerRecord.
 bool commit_bag(unsigned slot, const bag::Contents& b, const char* why);
+// M7: direct authoritative game-thread world-action handlers in acting::Scope (replace legacy leaf-intent replay).
+bool break_block(::Ctx* c, unsigned slot, int cx, int cy, int cz);
+bool pickup_drop(::Ctx* c, unsigned slot, uint16_t net);
+bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz);
+bool place_block(::Ctx* c, unsigned slot, int cx, int cy, int cz, uint8_t bar_slot);
+bool drop_held(::Ctx* c, unsigned slot, uint8_t bar_slot, uint8_t count);
 
 }  // namespace nxrt::games::pkp::world::server::actions

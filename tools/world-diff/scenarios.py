@@ -64,7 +64,7 @@ def _step_wait(bridge: BridgeClient, frames: int) -> None:
 def _s01_break_block(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx: dict[str, Any]) -> dict[str, Any]:
     stabilize(mut_b)
     _step_wait(view_b, 24)
-    view_b.safe_call("pad.press", button="Y", frames=12)
+    view_b.safe_call("pad.press", button="ZR", frames=12)
     _step_wait(view_b, 36)
     return probe_all(view_b, mut_b, shot_path)
 
@@ -80,7 +80,7 @@ def _s02_pickup_block(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str,
 
 def _s03_place_block(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx: dict[str, Any]) -> dict[str, Any]:
     stabilize(mut_b)
-    view_b.safe_call("pad.press", button="ZR", frames=10)
+    view_b.safe_call("pad.press", button="Y", frames=10)
     _step_wait(view_b, 36)
     return probe_all(view_b, mut_b, shot_path)
 

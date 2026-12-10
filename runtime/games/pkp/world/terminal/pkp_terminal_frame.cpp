@@ -6,9 +6,11 @@
 #include <cstdint>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_drops.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_puppets.h"
 #include "world/terminal/pkp_terminal_wall.h"
@@ -198,6 +200,32 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
             guest::call(c, g_base + L::kGlowDraw1, rm);
             guest::call(c, g_base + L::kGlowDraw2, rm);
             guest::call(c, g_base + L::kGlowDraw3, rm);
+        }
+    }
+    // 9b. A1: Pure-visual ground-drop sync (0x3f4d74 + 0x3f6934 from 0x9cd380, omitting local despawn 0x52d0ec/0x9cb680; zero R writes)
+    if (const uint64_t dmgr = world::drops::manager(g_base)) {
+        const uint64_t cam_root = guest::deref(g_base + L::kDropCamRefRoot);
+        if (cam_root) {
+            const uint64_t cam_ref = cam_root + L::kDropCamRefOff;
+            const struct { uint64_t off; uint32_t count; } pools[3] = {
+                {L::kDropImportant, L::kDropImportantCount},
+                {L::kDropNormal, L::kDropNormalCount},
+                {L::kDropThird, L::kDropThirdCount},
+            };
+            for (const auto& pool : pools) {
+                if (!guest::ok(dmgr + pool.off, pool.count * L::kDropEntrySize)) continue;
+                for (uint32_t i = 0; i < pool.count; ++i) {
+                    const uint64_t slot = dmgr + pool.off + static_cast<uint64_t>(i) * L::kDropEntrySize;
+                    const uint64_t rec = guest::rd<uint64_t>(slot);
+                    if (!rec || !guest::ok(rec, L::kDropElemPos + 0x10)) continue;
+                    const uint32_t item_id = guest::rd<uint32_t>(rec + L::kDropElemItem) & items::kIdMask;
+                    const uint8_t cnt = guest::rd<uint8_t>(rec + L::kDropElemCount);
+                    if (item_id < 1 || item_id > 0x11f7 || !cnt) continue;
+                    const uint64_t vis = slot + L::kDropVisOff;
+                    guest::call(c, g_base + L::kDropVisPos, vis, rec + L::kDropElemPos, cam_ref);
+                    guest::call_nf<1, 1>(c, g_base + L::kDropVisTick, {vis}, {dt});
+                }
+            }
         }
     }
     // 10. A1: Stage-change FSM (for server-commanded travel)

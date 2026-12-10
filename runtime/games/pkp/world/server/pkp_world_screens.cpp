@@ -245,12 +245,8 @@ void run_action(::Ctx* c, uint64_t base, const ActionReq& req) {
         }
         case proto::ScreenOp::Drop: {
             if (req.action.slot_a < b.slots.size() && b.slots[req.action.slot_a].item != 0 && b.slots[req.action.slot_a].count > 0) {
-                proto::Intent in;
-                in.type = proto::IntentType::Drop;
-                in.bar = static_cast<uint8_t>(req.action.slot_a);
-                in.item = b.slots[req.action.slot_a].item;
-                in.count = static_cast<uint8_t>(req.action.count ? req.action.count : 1);
-                actions::push(static_cast<unsigned>(req.slot), in);
+                const uint8_t cnt = static_cast<uint8_t>(req.action.count ? req.action.count : 1);
+                actions::drop_held(c, static_cast<unsigned>(req.slot), static_cast<uint8_t>(req.action.slot_a), cnt);
             }
             break;
         }

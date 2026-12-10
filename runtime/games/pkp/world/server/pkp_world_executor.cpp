@@ -229,7 +229,7 @@ proto::Prompt resolve_target(uint64_t base, SlotView& sv) {
                 std::memcpy(sv.adj_cell, prev_cell, sizeof sv.adj_cell);
                 sv.have_adj = true;
             }
-            pr.label = "ZR: Break / Place";
+            pr.label = "ZR: Break / Y: Place";
             return pr;
         }
         std::memcpy(prev_cell, cell, sizeof prev_cell);
@@ -325,42 +325,17 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
     bag::Contents b;
     if (!actions::bag_of(static_cast<unsigned>(req.slot), &b)) return;
 
-    // Route world mutations through actions::push / actions::edit_cell (exact verified game signatures, tool drops, and bag validation).
+    // Direct authoritative server world-action handlers in acting::Scope (no legacy leaf-intent replay).
+    const unsigned slot = static_cast<unsigned>(req.slot);
     if (req.in.button == proto::RawButton::DPadDown) {
-        if (sv.bar_slot < b.slots.size() && b.slots[sv.bar_slot].item != 0 && b.slots[sv.bar_slot].count > 0) {
-            proto::Intent in;
-            in.type = proto::IntentType::Drop;
-            in.seq = req.in.seq;
-            in.bar = sv.bar_slot;
-            in.item = b.slots[sv.bar_slot].item;
-            in.count = 1;
-            actions::push(static_cast<unsigned>(req.slot), in);
-        }
+        actions::drop_held(c, slot, sv.bar_slot, 1);
     } else if (req.in.button == proto::RawButton::Interact && target.target == proto::PromptTarget::Drop) {
-        for (const drops::Ground& g : drops::list(base)) {
-            if (g.net == static_cast<int>(target.target_id)) {
-                proto::Intent in;
-                in.type = proto::IntentType::Pickup;
-                in.seq = req.in.seq;
-                in.net = static_cast<uint16_t>(g.net);
-                in.item = g.item;
-                actions::push(static_cast<unsigned>(req.slot), in);
-                break;
-            }
-        }
+        actions::pickup_drop(c, slot, target.target_id);
     } else if ((req.in.button == proto::RawButton::Interact || req.in.button == proto::RawButton::Primary) &&
                target.target == proto::PromptTarget::Part) {
         const uint64_t prec = placing::part_at(base, target.cell[0], target.cell[1], target.cell[2], false);
         int16_t anchor[3] = {};
-        if (prec && placing::part_anchor(c, base, prec, anchor)) {
-            proto::Intent in;
-            in.type = proto::IntentType::PickUpPart;
-            in.seq = req.in.seq;
-            in.cell[0] = anchor[0];
-            in.cell[1] = anchor[1];
-            in.cell[2] = anchor[2];
-            in.block = placing::part_id(prec);
-            actions::push(static_cast<unsigned>(req.slot), in);
+        if (prec && placing::part_anchor(c, base, prec, anchor) && actions::pickup_part(c, slot, anchor[0], anchor[1], anchor[2])) {
             proto::Cue cue;
             cue.kind = proto::CueKind::Effect;
             cue.id = 1;
@@ -370,30 +345,17 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
             emit_cue(-1, cue);
         }
     } else if (req.in.button == proto::RawButton::Primary && target.target == proto::PromptTarget::Block) {
-        actions::edit_cell(target.cell[0], target.cell[1], target.cell[2], 0);
-        proto::Cue cue;
-        cue.kind = proto::CueKind::Effect;
-        cue.id = 2;
-        cue.at[0] = target.cell[0] * kCellUnits - kCellOriginXZ;
-        cue.at[1] = target.cell[1] * kCellUnits;
-        cue.at[2] = target.cell[2] * kCellUnits - kCellOriginXZ;
-        emit_cue(-1, cue);
-    } else if (req.in.button == proto::RawButton::Secondary && sv.have_adj && sv.bar_slot < b.slots.size()) {
-        const proto::BagSlot& held = b.slots[sv.bar_slot];
-        if (held.item != 0 && held.count > 0) {
-            const placing::ItemPlaces pl = placing::item_places(c, base, held.item);
-            if (pl.kind == L::kItemKindBlock && pl.block != 0) {
-                proto::Intent in;
-                in.type = proto::IntentType::Place;
-                in.seq = req.in.seq;
-                in.cell[0] = sv.adj_cell[0];
-                in.cell[1] = sv.adj_cell[1];
-                in.cell[2] = sv.adj_cell[2];
-                in.block = pl.block;
-                in.item = held.item;
-                actions::push(static_cast<unsigned>(req.slot), in);
-            }
+        if (actions::break_block(c, slot, target.cell[0], target.cell[1], target.cell[2])) {
+            proto::Cue cue;
+            cue.kind = proto::CueKind::Effect;
+            cue.id = 2;
+            cue.at[0] = target.cell[0] * kCellUnits - kCellOriginXZ;
+            cue.at[1] = target.cell[1] * kCellUnits;
+            cue.at[2] = target.cell[2] * kCellUnits - kCellOriginXZ;
+            emit_cue(-1, cue);
         }
+    } else if (req.in.button == proto::RawButton::Secondary && sv.have_adj) {
+        actions::place_block(c, slot, sv.adj_cell[0], sv.adj_cell[1], sv.adj_cell[2], sv.bar_slot);
     }
 }
 

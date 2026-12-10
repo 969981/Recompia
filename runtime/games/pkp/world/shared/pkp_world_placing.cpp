@@ -25,11 +25,6 @@ ItemPlaces item_places(::Ctx* c, uint64_t base, uint32_t item_id) {
     return p;
 }
 
-bool natural(uint64_t base, uint16_t block) {
-    const uint64_t t = guest::deref(base + L::kNaturalTableGot);
-    return t && block < 0x800 && guest::ok(t + block, 1) && guest::rd<uint8_t>(t + block) != 0;
-}
-
 uint64_t part_at(uint64_t base, int x, int y, int z, bool anchored_here) {
     const uint64_t w = cells::world(base);
     if (!w || x < 0 || x > cells::kMaxXZ || z < 0 || z > cells::kMaxXZ || y < 0 || y > cells::kMaxY) return 0;

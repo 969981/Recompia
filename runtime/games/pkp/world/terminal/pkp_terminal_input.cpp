@@ -140,12 +140,12 @@ void game_frame(::Ctx* c, bool stage_up) {
         return;
     }
 
-    if (rising & (1u << 5)) queue_raw(proto::RawButton::Interact);          // A
-    if (rising & (1u << 13)) {                                               // ZR
+    if (rising & (1u << 5)) queue_raw(proto::RawButton::Interact);          // A: interact / pickup / talk
+    if (rising & (1u << 13)) {                                               // ZR: primary ability / break
         play_a3_swing(c, s.base);
         queue_raw(proto::RawButton::Primary);
     }
-    if (rising & (1u << 12)) {                                               // ZL
+    if (rising & ((1u << 4) | (1u << 12))) {                                 // Y (native place/use) or ZL: secondary
         play_a3_swing(c, s.base);
         queue_raw(proto::RawButton::Secondary);
     }
