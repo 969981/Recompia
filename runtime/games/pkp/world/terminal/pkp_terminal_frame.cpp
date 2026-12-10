@@ -29,6 +29,9 @@ constexpr uint64_t kActorModelSync = 0x26b0f0;  // A1/A2: actor model/anim sync 
 constexpr uint64_t kActorPostSync = 0x26da4c;   // A1/A2: actor post-update
 constexpr uint64_t kChunkMeshStep = 0xbada0;    // A1: focus pos + chunk/terrain mesh updater 0x2015a0 (x0 = *(*(main+0x3483b10)))
 constexpr uint64_t kStageChangeFsm = 0xbaf54;   // A1: stage-change FSM (x0 = GM + 0x3bb600)
+constexpr uint64_t kGlowDraw1 = 0x97d280;       // A1: dig-spot glow draw pass 1 (skips 0x97d920 host logic)
+constexpr uint64_t kGlowDraw2 = 0x97d3e0;       // A1: dig-spot glow draw pass 2
+constexpr uint64_t kGlowDraw3 = 0x97d660;       // A1: dig-spot glow draw pass 3
 
 // GOT pointers for the managers above (main-relative):
 constexpr uint64_t kGotStageBringUp = 0x3483fd8;
@@ -142,7 +145,16 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     mark_ready_table(kGotReadyB);
     // 7. A1: Focus pos + chunk/terrain mesh updater (0x2015a0)
     call_f(c, kChunkMeshStep, got_obj(kGotChunkMesh), dt);
-    // 8. A1: Stage-change FSM (for server-commanded travel)
+    // 8. A1: Dig-spot glow visual draw passes (skips 0x97d920 generation/table logic)
+    if (const uint64_t fm = guest::deref(g_base + L::kDigSpotRoot)) {
+        const uint64_t rm = fm + L::kDigSpotManager;
+        if (guest::ok(rm, 0x20)) {
+            guest::call(c, g_base + kGlowDraw1, rm);
+            guest::call(c, g_base + kGlowDraw2, rm);
+            guest::call(c, g_base + kGlowDraw3, rm);
+        }
+    }
+    // 9. A1: Stage-change FSM (for server-commanded travel)
     if (gm) call_f(c, kStageChangeFsm, gm + kGmStageChangeOff, dt);
 
     return 1;

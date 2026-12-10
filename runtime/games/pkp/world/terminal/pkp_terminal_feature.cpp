@@ -26,6 +26,8 @@
 #include "world/terminal/pkp_terminal_frame.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_travel.h"
 #include "world/terminal/pkp_terminal_ui.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
@@ -100,8 +102,10 @@ void install(const FeatureInstall& in) {
     wc::shared::start(in.base);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
     world::terminal::input::start(in.base);
+    world::terminal::travel::start(in.base);
     world::terminal::hud::clear();
     world::terminal::ui::clear();
+    world::terminal::talk::clear();
 }
 
 void frame(bool, double, play::GameFrame*) {
@@ -121,6 +125,7 @@ void game_frame(::Ctx* c) {
         wc::apply::game_frame(c, up, true);
         wc::moments::game_frame(c, up);
         wc::shared::game_frame(up);
+        world::terminal::travel::game_frame(c, up);
         world::terminal::input::game_frame(c, up);
     }
 }
@@ -138,8 +143,10 @@ void remove() {
         wc::shared::stop();
         wc::apply::stop();
         world::terminal::input::stop();
+        world::terminal::travel::stop();
         world::terminal::hud::clear();
         world::terminal::ui::clear();
+        world::terminal::talk::clear();
         world::terminal::wall::remove();
         world::terminal::frame::remove();
         world::title::reset();
@@ -149,11 +156,12 @@ void remove() {
 }
 
 bool overlay_active() {
-    return world::terminal::ui::active() || world::terminal::hud::active();
+    return world::terminal::ui::active() || world::terminal::talk::active() || world::terminal::hud::active();
 }
 
 void overlay_draw(gfx::OverlayCanvas& c) {
     if (world::terminal::hud::active()) world::terminal::hud::draw(c);
+    if (world::terminal::talk::active()) world::terminal::talk::draw(c);
     if (world::terminal::ui::active()) world::terminal::ui::draw(c);
 }
 

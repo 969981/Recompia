@@ -21,6 +21,8 @@
 #include "world/client/pkp_world_shared.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_travel.h"
 #include "world/terminal/pkp_terminal_ui.h"
 
 namespace nxrt::games::pkp::world::terminal {
@@ -240,6 +242,24 @@ void TerminalClient::on_message(const wl::Event& e) {
             ui::on_close(cl);
             return;
         }
+        case proto::Kind::Present: {
+            proto::Present pr;
+            if (!proto::decode(body, n, &pr, &why)) break;
+            talk::on_present(pr);
+            return;
+        }
+        case proto::Kind::Travel: {
+            proto::Travel tr;
+            if (!proto::decode(body, n, &tr, &why)) break;
+            travel::on_message(tr);
+            return;
+        }
+        case proto::Kind::Photo: {
+            proto::Photo ph;
+            if (!proto::decode(body, n, &ph, &why)) break;
+            wc::apply::on_photo(std::move(ph));
+            return;
+        }
         default:
             ++unhandled_;
             unhandled_last_ = k->name;
@@ -315,6 +335,7 @@ bool TerminalClient::await_snapshot(double timeout_s, proto::Snapshot* out, std:
 }
 
 void TerminalClient::send_position(double now_s) {
+    if (travel::holding()) return;
     if (now_s - pos_s_ < 1.0 / kPositionHz) return;
     proto::Position p;
     bool air = false;
@@ -348,6 +369,14 @@ void TerminalClient::send_replies() {
     for (const proto::ScreenAction& act : ui::take_actions()) {
         const std::vector<uint8_t> body = proto::encode(act);
         link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::ScreenAction, body.data(), body.size()));
+    }
+    for (const proto::Answer& ans : talk::take_answers()) {
+        const std::vector<uint8_t> body = proto::encode(ans);
+        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, body.data(), body.size()));
+    }
+    for (const proto::Travel& tr : travel::take_outgoing()) {
+        const std::vector<uint8_t> body = proto::encode(tr);
+        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Travel, body.data(), body.size()));
     }
 }
 

@@ -514,6 +514,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_frame.cpp"
         "${_pkp}/world/terminal/pkp_terminal_hud.cpp"
         "${_pkp}/world/terminal/pkp_terminal_input.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_talk.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_travel.cpp"
         "${_pkp}/world/terminal/pkp_terminal_ui.cpp"
         "${_pkp}/world/terminal/pkp_terminal_wall.cpp"
         # kept display/apply modules

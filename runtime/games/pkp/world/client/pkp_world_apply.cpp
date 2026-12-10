@@ -30,6 +30,7 @@ uint64_t g_base = 0;
 std::mutex g_mu;
 std::vector<proto::CellRow> g_cells_in;
 std::vector<ItemIn> g_items_in;
+std::vector<proto::Photo> g_photos_in;
 bool g_record_in = false;
 proto::PlayerRecord g_record;
 bool g_clear_items = false;   // P7: an area travel began: the ground item map goes at the stage change
@@ -180,12 +181,19 @@ void on_record(const proto::PlayerRecord& r) {
     g_record_in = true;
 }
 
+void on_photo(proto::Photo p) {
+    if (p.type != proto::PhotoType::PlaceSlot || p.image.empty() || p.subject_or_slot >= layout::kPhotoSlotCount) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_photos_in.push_back(std::move(p));
+}
+
 void on_travel() {
     std::lock_guard<std::mutex> lk(g_mu);
     NXLOG_I(kTag, "apply: area travel: %zu queued cells and %zu queued ground item changes of the old area dropped; ground item map cleared at "
                   "the stage change", g_cells_in.size(), g_items_in.size());
     g_cells_in.clear();
     g_items_in.clear();
+    g_photos_in.clear();
     g_clear_items = true;
 }
 
@@ -202,12 +210,14 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
     if (!stage_up || !logic_off) return;   // applied once the client's own logic is off (the replica's rule)
     std::vector<proto::CellRow> cells_in;
     std::vector<ItemIn> items_in;
+    std::vector<proto::Photo> photos_in;
     bool rec = false;
     proto::PlayerRecord r;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         cells_in.swap(g_cells_in);
         items_in.swap(g_items_in);
+        photos_in.swap(g_photos_in);
         if (g_record_in) {
             r = g_record;
             rec = true;
@@ -216,6 +226,26 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off) {
     }
     if (!cells_in.empty()) apply_cells(c, cells_in);
     if (!items_in.empty()) apply_items(c, items_in);
+    if (!photos_in.empty()) {
+        const uint64_t root = guest::deref(g_base + layout::kSaveRoot);
+        if (root) {
+            const uint64_t mgr = root + layout::kPhotoSlots;
+            const uint64_t buf = guest::ok(mgr + layout::kPhotoSlotBuf, 8) ? guest::rd<uint64_t>(mgr + layout::kPhotoSlotBuf) : 0;
+            if (buf) {
+                for (const proto::Photo& ph : photos_in) {
+                    const uint32_t slot = ph.subject_or_slot;
+                    const size_t sz = std::min<size_t>(ph.image.size(), 0x6400);
+                    const uint64_t dst = buf + uint64_t{slot} * 0x6400;
+                    if (guest::ok(dst, sz) && guest::ok(mgr + layout::kPhotoSlotSizes + uint64_t{slot} * 8, 8) &&
+                        guest::ok(mgr + layout::kPhotoSlotValid + slot, 1)) {
+                        std::memcpy(reinterpret_cast<void*>(dst), ph.image.data(), sz);
+                        guest::wr<uint64_t>(mgr + layout::kPhotoSlotSizes + uint64_t{slot} * 8, sz);
+                        guest::wr<uint8_t>(mgr + layout::kPhotoSlotValid + slot, 1);
+                    }
+                }
+            }
+        }
+    }
     if (rec) {
         if (r.bag.size() != proto::kBagSlots) {
             NXLOG_W(kTag, "apply: a bag record of %zu slots (not %zu): dropped", r.bag.size(), proto::kBagSlots);

@@ -11,6 +11,7 @@
 #include "nxrt/log.h"
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_ui.h"
 
 namespace nxrt::games::pkp::world::terminal::input {
@@ -132,7 +133,11 @@ void game_frame(::Ctx* c, bool stage_up) {
     s.prev_mask = mask;
     if (!rising) return;
 
-    // When a server-driven terminal_ui screen is open, route pad edges exclusively to it.
+    // When a server-driven talk or terminal_ui screen is open, route pad edges exclusively to it.
+    if (talk::open()) {
+        talk::on_pad_edges(rising);
+        return;
+    }
     if (ui::open()) {
         ui::on_pad_edges(rising);
         return;
