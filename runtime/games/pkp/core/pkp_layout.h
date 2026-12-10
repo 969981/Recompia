@@ -1760,7 +1760,10 @@ constexpr uint64_t kPlayerSetHeadHook = 0x2e4314, kPlayerGetHeadHook = 0x2e4420;
 constexpr uint64_t kBodyPos0 = 0x70, kBodyPos1 = 0x80;
 constexpr uint64_t kSetPosGuardRoot = 0x3565118;
 constexpr uint64_t kSetPosGuardMode = 0x58, kSetPosGuardActive = 0x85, kSetPosLimitOff = 0x24c;
-constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = 0x9328e0, kOutlineAdd = 0x932460;
+constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = 0x9328e0, kOutlineAdd = 0x932460, kOutlineGroundClear = 0x932d28;
+constexpr uint64_t kTargetAbilityShape = 0x4050a4, kTargetPlaceGhost = 0x405240;
+constexpr uint64_t kGotTargetActive = 0x3483b58, kGotTargetUiGate = 0x3483df8, kGotTargetOutlineRoot = 0x3483bc8;
+constexpr uint64_t kGotEventQueueMgr = 0x3483eb0, kEventQueueSlot0Count = 0x20e08;
 constexpr uint64_t kAbilitySet = 0x2f85f0, kAbilityCycle = 0x3e35b8, kAbilityPresent = 0x2d7440;
 constexpr uint64_t kPlayerAbilityComp = 0x3950;
 

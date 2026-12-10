@@ -20,6 +20,8 @@
 #include "nxrt/write_watch.h"
 #include "ui/pkp_screens.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 #include "world/terminal/pkp_terminal_input.h"
 
 namespace nxrt::games::pkp::world::terminal::wall {
@@ -52,7 +54,6 @@ constexpr uint64_t kEnvSaveLeaf = 0x4eb500;     // R+0x13d3a5a
 constexpr uint64_t kStageSaveLeafA = 0x9cae1c;  // R+0x13e29c0..a80
 constexpr uint64_t kStageSaveLeafB = 0x60c518;  // R+0xa51590
 constexpr uint64_t kPlayerSaveFlag = 0x2dbeb4;  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
-constexpr uint64_t kPlayerSaveTool = 0x2e8678;  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
 
 thread_local int g_owner_depth = 0;
 
@@ -245,6 +246,155 @@ int on_cam_post_update(::Ctx* c, uint64_t, void*) {
 int cut_server_writer(::Ctx*, uint64_t, void*) { return 1; }
 
 int cut_outside_owner(::Ctx*, uint64_t, void*) { return g_owner_depth == 0 ? 1 : 0; }
+
+// Native equipped-slot sync (0x2e8678 kSetSlot / 0x2ec198 kBagHotbarSyncB):
+// Write u16 bag_slot to R+kSelectedSlot via write_save (zero violations), refresh native item bar, and sync to server.
+void apply_selected_slot(::Ctx* c, uint16_t bag_slot) {
+    const uint64_t base = st().base;
+    const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
+    if (root) write_save(root, static_cast<uint32_t>(L::kSelectedSlot), &bag_slot, sizeof bag_slot);
+    if (base) guest::call(c, base + L::kItemBarRefresh, 0, 1, 1);
+    input::notify_bar_slot(bag_slot);
+}
+
+int on_native_set_slot(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint16_t bag_slot = static_cast<uint16_t>(c->x[1] & 0xffffu);
+    apply_selected_slot(c, bag_slot);
+    return 1;
+}
+
+int on_native_hotbar_sync_b(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint8_t idx = static_cast<uint8_t>(c->x[1] & 0xffu);
+    const uint16_t bag_slot = idx <= 9 ? static_cast<uint16_t>(L::kHandySlot0 + idx) : static_cast<uint16_t>(0xffffu);
+    apply_selected_slot(c, bag_slot);
+    return 1;
+}
+
+// Native ability setter (0x2f85f0): update off-R own+kPlayerAbility and native HUD/SFX via 0x2d7440,
+// omit R+0x13e09a4 write, and notify recompia-server so server ability stays in sync.
+int on_native_ability_set(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t actor = c->x[0];
+    const uint8_t ab = static_cast<uint8_t>(c->x[1] & 0xffu);
+    const uint64_t own = base ? players::in_slot(base, 0) : 0;
+    if (own && actor == own && ab <= 60 && guest::ok(own + L::kPlayerAbility, 1)) {
+        guest::wr<uint8_t>(own + L::kPlayerAbility, ab);
+        guest::call(c, base + L::kAbilityPresent, own);
+        input::notify_ability(ab);
+    }
+    return 1;
+}
+
+// Native NPC talk start (0x3180e0): resolve resident chara from *(u16*)x2 and queue IntentType::Talk to server.
+int on_native_talk_start(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t id_ptr = c->x[2];
+    if (base && id_ptr && guest::ok(id_ptr, 2)) {
+        const uint16_t actor_id = guest::rd<uint16_t>(id_ptr);
+        const uint64_t pm = players::manager(base);
+        if (pm && guest::ok(pm + L::kManagerKind2 + L::kManagerKind2Count * 8, 8)) {
+            for (unsigned i = 0; i < L::kManagerKind2Count; ++i) {
+                const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8);
+                if (!a || !guest::ok(a + L::kPlayerActorId, 2)) continue;
+                if (guest::rd<uint16_t>(a + L::kPlayerActorId) != actor_id) continue;
+                const uint32_t chara = residents::chara_of(base, a);
+                if (chara < L::kCharaCount) {
+                    proto::Intent in;
+                    in.type = proto::IntentType::Talk;
+                    in.chara = static_cast<uint16_t>(chara);
+                    in.actor = actor_id;
+                    input::queue_intent(in);
+                    NXLOG_I(kTag, "write-wall: intercepted native TalkStart (actor 0x%x, resident %u) -> queued server Talk", actor_id, chara);
+                }
+                break;
+            }
+        }
+    }
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native ground-drop pickup (0x9cdba0): never mutate R locally; route Interact to server.
+int on_native_drop_pickup(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    input::queue_button(proto::RawButton::Interact, 0);
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native block break leaf (0x9c0810): cut local mutation and route exact cell to server.
+int on_native_break_block(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    proto::Intent in;
+    in.type = proto::IntentType::Break;
+    in.regs[1] = static_cast<uint64_t>(static_cast<int16_t>(c->x[1] & 0xffffu));
+    in.regs[2] = static_cast<uint64_t>(c->x[2] & 0xffu);
+    in.regs[3] = static_cast<uint64_t>(static_cast<int16_t>(c->x[3] & 0xffffu));
+    input::queue_intent(in);
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native placed-part break leaf (0x9c1590): cut local mutation and route exact cell to server.
+int on_native_break_part(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    proto::Intent in;
+    in.type = proto::IntentType::BreakPart;
+    in.regs[1] = static_cast<uint64_t>(static_cast<int16_t>(c->x[1] & 0xffffu));
+    in.regs[2] = static_cast<uint64_t>(c->x[2] & 0xffu);
+    in.regs[3] = static_cast<uint64_t>(static_cast<int16_t>(c->x[3] & 0xffffu));
+    input::queue_intent(in);
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native cell writer (0x137e20): outside OwnerScope (e.g. Water Gun, Leafage, Rototiller, block place),
+// cut local cell/R write and forward exact cell + block id to server for authoritative validation & apply.
+int on_native_cell_write(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint16_t block = static_cast<uint16_t>(c->x[4] & 0xffffu);
+    if (block != 0) {
+        proto::Intent in;
+        in.type = proto::IntentType::Place;
+        in.cell[0] = static_cast<int16_t>(c->x[1] & 0xffffu);
+        in.cell[1] = static_cast<int16_t>(c->x[2] & 0xffu);
+        in.cell[2] = static_cast<int16_t>(c->x[3] & 0xffffu);
+        in.block = block;
+        const uint64_t base = st().base;
+        const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
+        in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
+        input::queue_intent(in);
+    }
+    return 1;
+}
+
+// Native placed-part add (0x211de0): outside OwnerScope, cut local write and forward part record to server.
+int on_native_part_add(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t rec = c->x[1];
+    const uint64_t ok_ptr = c->x[2];
+    if (ok_ptr && guest::ok(ok_ptr, 1)) guest::wr<uint8_t>(ok_ptr, 0);
+    if (rec && guest::ok(rec, proto::kPartRec)) {
+        proto::Intent in;
+        in.type = proto::IntentType::AddPart;
+        std::memcpy(in.part_rec, reinterpret_cast<const void*>(rec), proto::kPartRec);
+        const uint64_t desc = c->x[3];
+        if (desc && guest::ok(desc, proto::kPartDesc)) {
+            in.has_desc = true;
+            std::memcpy(in.part_desc, reinterpret_cast<const void*>(desc), proto::kPartDesc);
+        }
+        const uint64_t base = st().base;
+        const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
+        in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
+        input::queue_intent(in);
+    }
+    c->x[0] = 0;
+    return 1;
+}
 
 // Native Bag (0x8d) drop intercept (0xe70334 selected-slot drop):
 // Never mutate R locally; route the drop command to recompia-server when on native 0x8d Bag with a valid cursor slot.
@@ -496,10 +646,20 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kPlayerGetPosHook, &on_get_position);
     hooks.add_entry(base + L::kPlayerSetHeadHook, &on_set_heading);
     hooks.add_entry(base + L::kPlayerGetHeadHook, &on_get_heading);
-    hooks.add_entry(base + L::kAbilitySet, &cut_server_writer);
+    hooks.add_entry(base + L::kAbilitySet, &on_native_ability_set);
     hooks.add_entry(base + L::kDropSpawnNotice, &cut_server_writer);
-    hooks.add_entry(base + L::kBagHotbarSyncA, &cut_server_writer);
-    hooks.add_entry(base + L::kBagHotbarSyncB, &cut_server_writer);
+    hooks.add_entry(base + L::kSetSlot, &on_native_set_slot);
+    hooks.add_entry(base + L::kBagHotbarSyncB, &on_native_hotbar_sync_b);
+    hooks.add_entry(base + L::kTalkStart, &on_native_talk_start);
+    hooks.add_entry(base + L::kDropPickup, &on_native_drop_pickup);
+    hooks.add_entry(base + L::kGateEntry, &cut_outside_owner);
+    hooks.add_entry(base + L::kBreakLeaf, &on_native_break_block);
+    hooks.add_entry(base + L::kBreakPartLeaf, &on_native_break_part);
+    hooks.add_entry(base + L::kBreakDrop, &cut_outside_owner);
+    hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
+    hooks.add_entry(base + L::kPartAdd, &on_native_part_add);
+    hooks.add_entry(base + L::kPartRemove, &cut_outside_owner);
+    hooks.add_entry(base + L::kPlacedNotice, &cut_outside_owner);
     hooks.add_entry(base + L::kBagCommit, &on_native_bag_commit);
     hooks.add_entry(base + L::kContainerCommit, &on_native_container_commit);
     hooks.add_entry(base + L::kBagSortR, &cut_server_writer);
@@ -540,7 +700,6 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + kStageSaveLeafA, &cut_server_writer);
     hooks.add_entry(base + kStageSaveLeafB, &cut_server_writer);
     hooks.add_entry(base + kPlayerSaveFlag, &cut_server_writer);
-    hooks.add_entry(base + kPlayerSaveTool, &cut_server_writer);
     hooks.add_entry(base + L::kDailySpawnRefresh, &cut_server_writer);
     NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + off-R pos/head 0x2e3e1c..0x2e4420 + 0x2f85f0 + 0x83b40 + R-writer cuts)", mode_name(mode));
 }

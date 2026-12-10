@@ -231,11 +231,82 @@ void run(::Ctx* c, const Queued& q) {
         emit_bag(slot, *g_bags[slot], "bag rearranged");
         return;
     }
-    // Legacy break/pickup/place leaf-intent replay removed (M7): refuse if received from an old client/bot.
-    if (in.type == proto::IntentType::Break || in.type == proto::IntentType::BreakPart || in.type == proto::IntentType::BreakDrop ||
-        in.type == proto::IntentType::Place || in.type == proto::IntentType::AddPart || in.type == proto::IntentType::PickUpPart ||
+    // Authoritative world-mutation intents forwarded from native client ability/place/break leaves.
+    if (in.type == proto::IntentType::Break) {
+        const int cx = static_cast<int>(static_cast<int16_t>(in.regs[1] & 0xffffu));
+        const int cy = static_cast<int>(in.regs[2] & 0xffu);
+        const int cz = static_cast<int>(static_cast<int16_t>(in.regs[3] & 0xffffu));
+        if (!break_block(c, slot, cx, cy, cz))
+            NXLOG_I(kTag, "actions: native Break (%d,%d,%d) from %s did not change cell", cx, cy, cz, who(slot).c_str());
+        return;
+    }
+    if (in.type == proto::IntentType::BreakPart) {
+        const int cx = static_cast<int>(static_cast<int16_t>(in.regs[1] & 0xffffu));
+        const int cy = static_cast<int>(in.regs[2] & 0xffu);
+        const int cz = static_cast<int>(static_cast<int16_t>(in.regs[3] & 0xffffu));
+        if (!pickup_part(c, slot, cx, cy, cz))
+            NXLOG_I(kTag, "actions: native BreakPart (%d,%d,%d) from %s did not pick up part", cx, cy, cz, who(slot).c_str());
+        return;
+    }
+    if (in.type == proto::IntentType::Place) {
+        if (in.item < proto::kBagSlots && place_block(c, slot, in.cell[0], in.cell[1], in.cell[2], static_cast<uint8_t>(in.item))) return;
+        // Terrain-transforming abilities (Water Gun, Leafage, Rototiller) write a non-empty block/state directly.
+        if (in.block != 0) {
+            uint16_t before = 0, after_cell = 0;
+            uint8_t b2 = 0;
+            if (cells::read(w, in.cell[0], in.cell[1], in.cell[2], &before, &b2)) {
+                acting::Scope s;
+                std::string why;
+                if (acting::enter(g_base, slot, *g_bags[slot], &s, &why)) {
+                    write_cell_plain(c, w, in.cell[0], in.cell[1], in.cell[2], in.block);
+                    cells::read(w, in.cell[0], in.cell[1], in.cell[2], &after_cell, &b2);
+                    bag::Contents after;
+                    acting::leave(g_base, s, &after);
+                    NXLOG_I(kTag, "actions: %s ability cell_write (%d,%d,%d): 0x%04x -> 0x%04x",
+                            who(slot).c_str(), in.cell[0], in.cell[1], in.cell[2], before, after_cell);
+                }
+            }
+        }
+        return;
+    }
+    if (in.type == proto::IntentType::AddPart) {
+        if (in.item >= proto::kBagSlots) return refuse(slot, in, "no held item");
+        const proto::BagSlot held = g_bags[slot]->slots[in.item];
+        if (!held.item || !held.count) return refuse(slot, in, "empty slot");
+        const placing::ItemPlaces pl = placing::item_places(c, g_base, held.item);
+        uint16_t part_id = 0;
+        std::memcpy(&part_id, in.part_rec, sizeof part_id);
+        if (pl.kind != L::kItemKindPart || !part_id) return refuse(slot, in, "held item is not a placeable part");
+        const uint32_t expected_item = placing::part_item(c, g_base, part_id);
+        if (expected_item && expected_item != (held.item & items::kIdMask))
+            return refuse(slot, in, "part id does not match held item");
+        acting::Scope s;
+        std::string why;
+        if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return refuse(slot, in, why);
+        const uint64_t sp = guest::scratch(c, 0x300);
+        const uint64_t rec = sp + 0x40;
+        const uint64_t ok_out = sp + 0x80;
+        const uint64_t desc = sp + 0x90;
+        std::memcpy(reinterpret_cast<void*>(rec), in.part_rec, proto::kPartRec);
+        guest::wr<uint8_t>(ok_out, 0);
+        if (in.has_desc) std::memcpy(reinterpret_cast<void*>(desc), in.part_desc, proto::kPartDesc);
+        guest::call_n<8>(c, g_base + L::kPartAdd, {w, rec, ok_out, in.has_desc ? desc : 0, 0, 0, 0, 0}, sp);
+        const bool placed = guest::rd<uint8_t>(ok_out) != 0;
+        bag::Contents after;
+        acting::leave(g_base, s, &after);
+        if (placed) {
+            take_one(after, static_cast<int>(in.item));
+            g_bags[slot] = after;
+            emit_bag(slot, after, "place part");
+            NXLOG_I(kTag, "actions: %s place_part id=%u from slot %u: placed", who(slot).c_str(), part_id, in.item);
+        } else {
+            NXLOG_I(kTag, "actions: %s place_part id=%u from slot %u: refused by game", who(slot).c_str(), part_id, in.item);
+        }
+        return;
+    }
+    if (in.type == proto::IntentType::BreakDrop || in.type == proto::IntentType::PickUpPart ||
         in.type == proto::IntentType::Pickup || in.type == proto::IntentType::Drop) {
-        return refuse(slot, in, "legacy break/pickup/place leaf-intent replay removed");
+        return refuse(slot, in, "legacy leaf-intent replay removed");
     }
     acting::Scope s;
     std::string why;

@@ -163,14 +163,6 @@ void remove() {
     s.base = 0;
 }
 
-bool overlay_active() {
-    return !world::terminal::talk::open() && world::terminal::hud::active();
-}
-
-void overlay_draw(gfx::OverlayCanvas& c) {
-    if (!world::terminal::talk::open() && world::terminal::hud::active()) world::terminal::hud::draw(c);
-}
-
 }  // namespace
 
 const Feature kTerminalClientFeature = {
@@ -179,8 +171,6 @@ const Feature kTerminalClientFeature = {
     .remove = &remove,
     .frame = &frame,
     .game_frame = &game_frame,
-    .overlay_active = &overlay_active,
-    .overlay_draw = &overlay_draw,
 };
 
 #if NXRT_TESTTOOLS

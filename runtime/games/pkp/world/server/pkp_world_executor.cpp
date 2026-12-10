@@ -254,7 +254,7 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
     if (req.slot < 0 || req.slot >= 4) return;
     SlotView& sv = st().slots[req.slot];
     if (req.in.button == proto::RawButton::HotbarSlot) {
-        sv.bar_slot = static_cast<uint8_t>(req.in.arg % 10);
+        sv.bar_slot = req.in.arg < proto::kBagSlots ? static_cast<uint8_t>(req.in.arg) : static_cast<uint8_t>(0xff);
         return;
     }
     if (req.in.button == proto::RawButton::OpenBag || req.in.button == proto::RawButton::OpenCraft ||
@@ -273,7 +273,12 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
             uint8_t cur_ab = 0;
             const uint32_t dir = req.in.button == proto::RawButton::AbilityNext ? 1u : 0u;
             if (actor && guest::ok(actor + L::kPlayerAbilityComp, 0x20)) {
-                const uint32_t next_ab = static_cast<uint32_t>(guest::call(c, base + L::kAbilityCycle, actor + L::kPlayerAbilityComp, dir, 1)) & 0xffu;
+                uint32_t next_ab = 0;
+                if (req.in.arg >= 1 && req.in.arg <= 60) {
+                    next_ab = req.in.arg;
+                } else {
+                    next_ab = static_cast<uint32_t>(guest::call(c, base + L::kAbilityCycle, actor + L::kPlayerAbilityComp, dir, 1)) & 0xffu;
+                }
                 if (next_ab >= 1 && next_ab <= 60) {
                     guest::call(c, base + L::kAbilitySet, actor, next_ab);
                 }
@@ -292,7 +297,7 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
         return;
     }
 
-    sv.bar_slot = req.in.bar_slot < 10 ? req.in.bar_slot : sv.bar_slot;
+    sv.bar_slot = req.in.bar_slot < proto::kBagSlots ? req.in.bar_slot : sv.bar_slot;
     const proto::Prompt target = resolve_target(base, sv);
 
     if (req.in.button == proto::RawButton::DPadUp) {

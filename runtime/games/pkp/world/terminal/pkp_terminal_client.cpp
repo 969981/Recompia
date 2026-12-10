@@ -13,7 +13,6 @@
 #include "nxrt/entropy.h"
 #include "nxrt/file_write.h"
 #include "nxrt/log.h"
-#include "nxrt/notices.h"
 #include "nxrt/play.h"
 #include "nxrt/text.h"
 #include "world/client/pkp_world_apply.h"
@@ -35,11 +34,9 @@ namespace wl = nxrt::world_link;
 namespace wc = nxrt::games::pkp::world::client;
 using proto::kTag;
 
-constexpr const char* kNotice = "world";
-constexpr double kNoticeSeconds = 8.0;
 constexpr int kPumpMs = 5;
 constexpr double kWaitLogSeconds = 5.0;
-constexpr double kPositionHz = 20.0;
+constexpr double kPositionHz = 30.0;
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -127,13 +124,11 @@ void TerminalClient::connect() {
     state_ = State::Connecting;
     connect_s_ = now_s_;
     NXLOG_I(kTag, "terminal: connecting to %s", target.c_str());
-    notices::post(kNotice, "Connecting to " + target + "...", kNoticeSeconds);
 }
 
 void TerminalClient::end(const std::string& why) {
     if (state_ == State::Ended) return;
     NXLOG_W(kTag, "terminal: session ended (%s); quitting (terminal client has no solo mode)", why.c_str());
-    notices::post(kNotice, "Disconnected: " + why, kNoticeSeconds);
     state_ = State::Ended;
     play::request_quit("recompia-world: session ended");
 }
@@ -251,7 +246,6 @@ void TerminalClient::on_message(const wl::Event& e) {
             proto::Refusal f;
             if (!proto::decode(body, n, &f, &why)) break;
             NXLOG_I(kTag, "terminal: server refused %u (%s): %s", f.seq, proto::intent_name(f.type), f.why.c_str());
-            notices::post(kNotice, std::string("Not done: ") + f.why, kNoticeSeconds);
             return;
         }
         case proto::Kind::Prompt: {
@@ -314,7 +308,6 @@ void TerminalClient::pump(double now_s) {
             NXLOG_I(kTag, "terminal: joined session %08x as slot %u '%s' (known=%u; %u/%u players, server tick %u/s) in %.2f s",
                     welcome_.session, welcome_.slot, resolved.c_str(), (welcome_.flags & proto::kWelcomeKnown) ? 1u : 0u,
                     welcome_.players, welcome_.max_players, welcome_.tick_hz, now_s - connect_s_);
-            notices::post(kNotice, "Joined world server (slot " + std::to_string(welcome_.slot) + ")", kNoticeSeconds);
         } else if (e.kind == wl::Event::Disconnected) {
             const bool refused = e.reason == wl::Reason::Refused;
             NXLOG_I(kTag, "terminal: %s: %s (code 0x%x %s): %s", refused ? "refused" : "disconnected", wl::reason_name(e.reason),

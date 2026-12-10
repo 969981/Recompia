@@ -147,32 +147,31 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     call_f(c, L::kWindAndShader, guest::deref(guest::deref(g_base + L::kGotWind)), dt);
     // 2a. A1: World render dirty-flag reset & 3 s temp list decay (0xb9e80; zero R writes)
     call_f(c, L::kWorldDirtyReset, world, dt);
-    // 2b. A2: Slot-0 own-player controller ONLY (replaces 0x300080: omits 0x300360 AI manager and resident CreatureAI 0x31bc10 loop)
+    // 2b. A2: Slot-0 own-player input component (*(pctrl + 0x18) -> 0x3128a0) + locomotion controller (*(pctrl + 0x238)) ONLY
+    // (replaces 0x300080: omits 0x300360 AI manager and resident CreatureAI 0x31bc10 loop at slots 4..67)
     if (gm && guest::ok(gm + L::kGmPlayerCtrlOff, 8)) {
         const uint64_t pctrl = guest::rd<uint64_t>(gm + L::kGmPlayerCtrlOff);
         const uint64_t gate_obj = guest::deref(guest::deref(g_base + L::kGotPauseGate));
         const bool paused = gate_obj && ((guest::call(c, g_base + L::kPauseGateQuery, gate_obj) & 1u) != 0);
-        if (pctrl && !paused && guest::ok(pctrl + L::kPlayerCtrlSlot0Off + 8, 8)) {
-            const uint64_t ctrl0 = guest::rd<uint64_t>(pctrl + L::kPlayerCtrlSlot0Off);
-            if (ctrl0 && guest::ok(ctrl0 + L::kPlayerCtrlActiveOff + 1, 1) && guest::rd<uint8_t>(ctrl0 + L::kPlayerCtrlActiveOff) != 0) {
-                const uint64_t vt = guest::rd<uint64_t>(ctrl0);
-                const uint64_t tick_fn = (vt && guest::ok(vt + L::kPlayerCtrlVtTick, 8)) ? guest::rd<uint64_t>(vt + L::kPlayerCtrlVtTick) : 0;
-                if (tick_fn) {
-                    const uint64_t imgr = guest::deref(g_base + L::kInputMgr);
-                    uint8_t saved[16] = {};
-                    const bool have_pad = imgr && guest::ok(imgr + L::kPadBytesOff, 16);
-                    if (have_pad) {
-                        for (int i = 0; i < 16; ++i) {
-                            saved[i] = guest::rd<uint8_t>(imgr + L::kPadBytesOff + static_cast<uint64_t>(i));
-                            if (i != 7) guest::wr<uint8_t>(imgr + L::kPadBytesOff + static_cast<uint64_t>(i), 0);   // keep only B (jump)
-                        }
-                    }
-                    c->v[0].d[0] = 0;
-                    c->v[0].d[1] = 0;
-                    c->v[0].f[0] = dt;
-                    guest::call(c, tick_fn, ctrl0);
-                    if (have_pad) {
-                        for (int i = 0; i < 16; ++i) guest::wr<uint8_t>(imgr + L::kPadBytesOff + static_cast<uint64_t>(i), saved[i]);
+        if (pctrl && !paused) {
+            if (guest::ok(pctrl + 0x18, 8)) {
+                const uint64_t in0 = guest::rd<uint64_t>(pctrl + 0x18);
+                if (in0 && guest::ok(in0, 8)) {
+                    const uint64_t vt = guest::rd<uint64_t>(in0);
+                    const uint64_t tick_fn = (vt && guest::ok(vt + L::kPlayerCtrlVtTick, 8)) ? guest::rd<uint64_t>(vt + L::kPlayerCtrlVtTick) : 0;
+                    if (tick_fn) call_f(c, tick_fn - g_base, in0, dt);
+                }
+            }
+            if (guest::ok(pctrl + L::kPlayerCtrlSlot0Off + 8, 8)) {
+                const uint64_t ctrl0 = guest::rd<uint64_t>(pctrl + L::kPlayerCtrlSlot0Off);
+                if (ctrl0 && guest::ok(ctrl0 + L::kPlayerCtrlActiveOff + 1, 1) && guest::rd<uint8_t>(ctrl0 + L::kPlayerCtrlActiveOff) != 0) {
+                    const uint64_t vt = guest::rd<uint64_t>(ctrl0);
+                    const uint64_t tick_fn = (vt && guest::ok(vt + L::kPlayerCtrlVtTick, 8)) ? guest::rd<uint64_t>(vt + L::kPlayerCtrlVtTick) : 0;
+                    if (tick_fn) {
+                        c->v[0].d[0] = 0;
+                        c->v[0].d[1] = 0;
+                        c->v[0].f[0] = dt;
+                        guest::call(c, tick_fn, ctrl0);
                     }
                 }
             }
@@ -260,8 +259,58 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
                 if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
             }
         }
+        // Clear any stale local stage-entry event queued on slot 0 (events come from the server via Present;
+        // leaving a local event queued makes IsEventQueued 0x240fe0 return 1 forever and locks out all buttons).
+        if (const uint64_t evq = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr))) {
+            if (guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count) != 0) {
+                const uint32_t dropped = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
+                guest::wr<uint32_t>(evq + L::kEventQueueSlot0Count, 0);
+                NXLOG_I(kTag, "zero-up frame: cleared %u stale local event-queue entries on slot 0", dropped);
+            }
+        }
     }
 
+    return 1;
+}
+
+// Native target scan (0x2de8d4): runs ability target shapes (0x4050a4: Rock Smash/Cut outlines, Water Gun/Leafage
+// cross-section) and held-item placement ghost (0x405240), omitting only local tutorial popups (0x406e14). Zero R writes.
+int on_target_scan(::Ctx* c, uint64_t, void*) {
+    if (!g_base || !stage_ready(g_base)) return 0;
+    const uint64_t ctx = c->x[0];
+    const uint64_t player = c->x[1];
+    const float dt = c->v[0].f[0];
+    if (!ctx || !player || !guest::ok(player, 8)) return 1;
+    const uint64_t active_obj = guest::deref(guest::deref(g_base + L::kGotTargetActive));
+    if (!active_obj || !guest::ok(active_obj + 0x10, 1) || !(guest::rd<uint8_t>(active_obj + 0x10) & 0x20u)) return 1;
+    const uint64_t vt = guest::rd<uint64_t>(player);
+    if (!vt || !guest::ok(vt + 0x218, 8)) return 1;
+    const uint64_t slot_fn = guest::rd<uint64_t>(vt + 0x218);
+    const int8_t slot = slot_fn ? static_cast<int8_t>(guest::call(c, slot_fn, player) & 0xffu) : 0;
+    bool suppressed = false;
+    if (const uint64_t gate = guest::deref(guest::deref(g_base + L::kGotTargetUiGate))) {
+        const uint64_t g = gate + static_cast<int64_t>(slot);
+        if (guest::ok(g + 0xcc8, 5)) {
+            const uint8_t s1 = guest::rd<uint8_t>(g + 0xccc);
+            const uint8_t s2 = guest::rd<uint8_t>(g + 0xcc8);
+            suppressed = (s1 != 0) || (s2 == 5) || (s2 == 6);
+        }
+    }
+    if (suppressed) {
+        if (guest::ok(ctx + 0xaf4, 4)) guest::wr<uint32_t>(ctx + 0xaf4, 0);
+        if (guest::ok(ctx + 0xbf2, 1)) guest::wr<uint8_t>(ctx + 0xbf2, 0);
+        if (const uint64_t oroot = guest::deref(guest::deref(g_base + L::kGotTargetOutlineRoot))) {
+            const uint64_t omgr = oroot + L::kOutlineMgrOff;
+            const uint64_t uslot = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(slot)));
+            guest::call(c, g_base + L::kOutlineClear, omgr, uslot);
+            guest::call(c, g_base + L::kOutlineGroundClear, omgr, uslot);
+        }
+        return 1;
+    }
+    c->v[0].d[0] = 0; c->v[0].d[1] = 0; c->v[0].f[0] = dt;
+    guest::call(c, g_base + L::kTargetAbilityShape, ctx, player);
+    c->v[0].d[0] = 0; c->v[0].d[1] = 0; c->v[0].f[0] = dt;
+    guest::call(c, g_base + L::kTargetPlaceGhost, ctx, player);
     return 1;
 }
 
@@ -284,22 +333,6 @@ int cut_remote_player_logic(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-// Entry hook on 0x3128a0 (L::kInputUpdate): clear all 13 native gameplay action button bytes in
-// comp + L::kInputHeld + id so native Bag/A/ZR/ZL/D-Pad/menus never fire while left-stick locomotion
-// and jump stay 100% live for A2. Returns 0 so own_player's logger and stick update continue.
-int mask_native_actions(::Ctx* c, uint64_t, void*) {
-    if (!g_base || !world::players::world_up(g_base)) return 0;
-    const uint64_t comp = c->x[0];
-    const uint64_t ids = guest::deref(g_base + L::kInputActionIds);
-    if (comp && ids && guest::ok(ids, L::kInputActions * 2)) {
-        for (unsigned i = 0; i < L::kInputActions; ++i) {
-            const uint16_t id = guest::rd<uint16_t>(ids + 2 * i);
-            if (guest::ok(comp + L::kInputHeld + id, 1)) guest::wr<uint8_t>(comp + L::kInputHeld + id, 0);
-        }
-    }
-    return 0;
-}
-
 }  // namespace
 
 bool stage_ready(uint64_t base) {
@@ -319,12 +352,11 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kFrameInWorld, &on_zero_up_frame);
     hooks.add_entry(base + L::kFrameAltArm, &on_zero_up_frame);
     hooks.add_entry(base + L::kGmPostFrame, &cut_void);
-    hooks.add_entry(base + L::kTargetScan, &cut_void);
+    hooks.add_entry(base + L::kTargetScan, &on_target_scan);
     hooks.add_entry(base + L::kAutoPickup, &cut_void);
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_ai);
     hooks.add_entry(base + L::kPlayerLogic, &cut_remote_player_logic);
-    hooks.add_entry(base + L::kInputUpdate, &mask_native_actions);
-    NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + pure puppet pipeline + logic-wall tripwires on 0x298b20/remote 0x2d9b20)");
+    NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + pure puppet pipeline + native target shapes + logic-wall tripwires)");
 }
 
 void remove() {

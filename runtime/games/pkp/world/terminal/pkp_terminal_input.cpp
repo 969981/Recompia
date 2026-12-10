@@ -27,7 +27,6 @@ constexpr uint64_t kRenderViewMgr = 0x3561758;
 constexpr uint64_t kRenderViewBase = 0x49b0;
 constexpr uint64_t kViewEye = 0x10;
 constexpr uint64_t kViewLookAt = 0x20;
-constexpr uint16_t kSwingMotionIndex = 42;   // A3 cosmetic own-avatar swing motion
 
 struct State {
     uint64_t base = 0;
@@ -94,13 +93,6 @@ void queue_raw(proto::RawButton button, uint16_t arg = 0) {
     s.out.push_back(ri);
 }
 
-void play_a3_swing(::Ctx* c, uint64_t base) {
-    const uint64_t own = players::in_slot(base, 0);
-    if (!own) return;
-    const uint16_t form = guest::ok(own + L::kPlayerForm, 2) ? guest::rd<uint16_t>(own + L::kPlayerForm) : 0;
-    anim::play_motion(c, base, own, form, kSwingMotionIndex);
-}
-
 }  // namespace
 
 void start(uint64_t base) {
@@ -129,13 +121,13 @@ void game_frame(::Ctx* c, bool stage_up) {
         return;
     }
     update_ray(s.base);
-    // Sync bar_slot from R + kSelectedSlot only when the game's cursor changes (so L/R hotbar cycling isn't overwritten).
+    // Sync bar_slot from R + kSelectedSlot when the game's cursor changes (covers both bag 0..119 and handy bar 120..129).
     static uint16_t last_r_slot = 0xffff;
     if (const uint64_t root = guest::deref(s.base + L::kSaveRoot); root && guest::ok(root + L::kSelectedSlot, 2)) {
         const uint16_t cur = guest::rd<uint16_t>(root + L::kSelectedSlot);
         if (cur != last_r_slot) {
             last_r_slot = cur;
-            if (cur < 10) s.bar_slot = static_cast<uint8_t>(cur);
+            s.bar_slot = cur < proto::kBagSlots ? static_cast<uint8_t>(cur) : static_cast<uint8_t>(0xff);
         }
     }
     const uint16_t mask = read_pad_mask(s.base);
@@ -147,37 +139,26 @@ void game_frame(::Ctx* c, bool stage_up) {
     // let the game's UI InputMgr handle A/B/Y/D-pad natively without sending gameplay RawInput.
     if (talk::open() || screens::menu_up(s.base)) return;
 
-    if (rising & (1u << 5)) queue_raw(proto::RawButton::Interact);          // A: interact / pickup / talk
-    if (rising & (1u << 13)) {                                               // ZR: primary ability / break
-        play_a3_swing(c, s.base);
-        queue_raw(proto::RawButton::Primary);
-    }
-    if (rising & ((1u << 4) | (1u << 12))) {                                 // Y (native place/use) or ZL: secondary
-        play_a3_swing(c, s.base);
-        queue_raw(proto::RawButton::Secondary);
-    }
-    if (rising & (1u << 0)) queue_raw(proto::RawButton::AbilityPrev);         // D-Pad Left
-    if (rising & (1u << 1)) queue_raw(proto::RawButton::AbilityNext);         // D-Pad Right
-    if (rising & (1u << 2)) queue_raw(proto::RawButton::DPadUp);              // D-Pad Up
-    if (rising & (1u << 3)) queue_raw(proto::RawButton::DPadDown);           // D-Pad Down
-    if (rising & (1u << 6)) {                                                // X: open Pokopia's native 0x8d Bag
-        const uint64_t ok = guest::call(c, s.base + L::kBagScreenOpen, 0, 0);
-        NXLOG_I(kTag, "terminal input: X -> native Bag (0x8d) via 0xa99e04(0, 0): ok=%llu", static_cast<unsigned long long>(ok & 1));
-    }
-    if (rising & (1u << 9)) {                                                // +: open Pokopia's native 0xba MainMenu if unlocked
-        if ((guest::call(c, s.base + L::kFlagTest, L::kFeatureMainMenu) & 1) != 0) {
-            const uint64_t ok = guest::call(c, s.base + L::kMainMenuOpen, 0);
-            NXLOG_I(kTag, "terminal input: PLUS -> native MainMenu (0xba) via 0xa8977c(0): ok=%llu", static_cast<unsigned long long>(ok & 1));
-        }
-    }
-    if (rising & (1u << 10)) {                                               // L: prev hotbar slot
-        s.bar_slot = static_cast<uint8_t>((s.bar_slot + 9) % 10);
-        queue_raw(proto::RawButton::HotbarSlot, s.bar_slot);
-    }
-    if (rising & (1u << 11)) {                                               // R: next hotbar slot
-        s.bar_slot = static_cast<uint8_t>((s.bar_slot + 1) % 10);
-        queue_raw(proto::RawButton::HotbarSlot, s.bar_slot);
-    }
+    if (rising & (1u << 2)) queue_raw(proto::RawButton::DPadUp);              // D-Pad Up: follow call
+    if (rising & (1u << 3)) queue_raw(proto::RawButton::DPadDown);           // D-Pad Down: drop held item
+    // A (interact/PC/chest/workbench/door/bed/talk/pickup), B (jump/cancel), X (Bag), Y (use/place),
+    // ZR/ZL (abilities), D-Pad L/R (ability wheel), L/R (hotbar), and + (Main Menu) all run through
+    // Pokopia's native player controller; world/R-mutating leaves are intercepted in pkp_terminal_wall.cpp
+    // and routed authoritatively to recompia-server.
+}
+
+void notify_bar_slot(uint16_t bag_slot) {
+    State& s = st();
+    s.bar_slot = bag_slot < proto::kBagSlots ? static_cast<uint8_t>(bag_slot) : static_cast<uint8_t>(0xff);
+    queue_raw(proto::RawButton::HotbarSlot, bag_slot);
+}
+
+void notify_ability(uint8_t ability) {
+    queue_raw(proto::RawButton::AbilityNext, ability);
+}
+
+void queue_button(proto::RawButton button, uint16_t arg) {
+    queue_raw(button, arg);
 }
 
 void queue_drop(uint8_t bar_slot, uint8_t count) {

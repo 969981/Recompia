@@ -314,9 +314,15 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
     collect_actors(pm, actors);
 
     // Phase 1 (replaces 0x288640): own player runs vt+0x58 (0x2faca0); puppets run pure puppet_pre_step (includes 0x268a80 model loader FSM).
+    // Remote player puppets also tick kLookApply (0x2d81f4) so their async outfit/hair/skin build finishes once the model is ready.
     for (const ActorEntry& e : actors) {
-        if (e.is_own) call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
-        else puppet_pre_step(c, base, pm, gm, e.actor, dt);
+        if (e.is_own) {
+            call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
+        } else {
+            puppet_pre_step(c, base, pm, gm, e.actor, dt);
+            if (e.is_player && guest::ok(e.actor + L::kPlayerLook, 0x110))
+                guest::call(c, base + L::kLookApply, e.actor + L::kPlayerLook);
+        }
     }
 
     // Phase 2 (replaces 0x2887e0 / 0x26b0f0): anim/visual step (vt+0x108 only on own player; 0x26d020/0x26d1b8/0x26d944 omitted on all).

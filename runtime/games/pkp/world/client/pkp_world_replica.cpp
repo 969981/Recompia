@@ -539,7 +539,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             }
         }
         set_resident(c, a, p.pos, p.heading);
-        remote_anim::resident(c, p.key, a, p.anim.action, t);
+        remote_anim::resident(c, p.key, a, p.anim, t);
         ++bound;
         ++g_driven;
     }

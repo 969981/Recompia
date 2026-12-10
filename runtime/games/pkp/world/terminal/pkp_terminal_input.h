@@ -21,6 +21,15 @@ void game_frame(::Ctx* c, bool stage_up);
 // Game thread: queues a server-authoritative drop command for a specific bag slot (from native 0x8d drop intercept).
 void queue_drop(uint8_t bar_slot, uint8_t count = 1);
 
+// Game thread: notifies the server of the active bag/hotbar slot (from native 0x2e8678 / 0x2ec198 intercepts).
+void notify_bar_slot(uint16_t bag_slot);
+
+// Game thread: notifies the server of the active ability (from native 0x2f85f0 intercept).
+void notify_ability(uint8_t ability);
+
+// Game thread: queues a server-authoritative RawButton command (e.g. from native drop pickup intercept).
+void queue_button(proto::RawButton button, uint16_t arg = 0);
+
 // Game thread: queues a server-authoritative menu intent (native Shop Buy, Challenge Claim, etc.).
 void queue_intent(const proto::Intent& in);
 
