@@ -106,14 +106,9 @@ cp "$repo/LICENSE" "$pkg/LICENSE.txt"
 # what RecompLauncher reads at the top of a release (its docs/DEVELOPERS.md): which launcher file to start, the saves to back up
 cp "$repo/game-build/release_b/recomplauncher.json" "$pkg/recomplauncher.json"
 cp "$repo/CHANGELOG.md" "$pkg/CHANGELOG.txt"
-# the READMEs name the launcher file of their archive
+# the README names the launcher file of its archive
 readmes() {
     sed -e "s/@VERSION@/$version/g" -e "s/@LAUNCHER@/$2/g" "$repo/game-build/release_b/README.linux.txt" > "$1/README.txt"
-    for t in "$repo"/game-build/release_b/README.linux.*.txt; do
-        [ -f "$t" ] || continue
-        lang=${t##*/README.linux.}
-        sed -e "s/@VERSION@/$version/g" -e "s/@LAUNCHER@/$2/g" "$t" > "$1/README.${lang%.txt}.txt"
-    done
 }
 readmes "$pkg" Recompia.AppImage
 
