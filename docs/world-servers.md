@@ -11,6 +11,7 @@ Run a shared world server so up to 4 players can build, explore and play through
 - [World configuration (`server.toml`)](#world-configuration-servertoml)
 - [Console commands](#console-commands)
 - [Autosaves and backups](#autosaves-and-backups)
+- [Developer and testing tools](#developer-and-testing-tools)
 - [Troubleshooting](#troubleshooting)
 
 ## What you need
@@ -78,9 +79,17 @@ Type commands in the launcher's **Console** box or into standard input when runn
 | `save` | Saves the world immediately. |
 | `backup` | Takes a timestamped backup of the world folder right away. |
 | `gather-logs` | Collects the logs of the server and of every connected player into one zip for a bug report: `world-logs-<date>-<time>.zip` in `<world>/world-server/`. Players are asked over the connection and have up to 60 seconds to answer; IP addresses are hidden. |
-| `travel <stage>` | Moves the world to the given area stage number. |
+| `import [uuid]` | Requests a one-time single-player save import into the server world. |
+| `give <slot> <item> <count>` | Adds `count` (`1`–`255`) of item `item` (`1`–`0x1fff`) to player slot `0`–`3`'s authoritative bag and syncs their bag record. |
+| `setblock <x> <y> <z> <block>` | Sets the cell at `(x, y, z)` to block ID `block` (`0`–`0x7ff`) and streams the change to all connected clients. |
+| `tp <slot> <x> <y> <z> <heading>` | Teleports player slot `0`–`3` to `(x, y, z)` facing `heading` (radians). |
+| `tpnpc <chara> <slot>` | Teleports resident `chara` in front of player slot `0`–`3`. |
+| `travel <stage>` | Moves the world to the given area stage number (`1`–`31`). |
+| `dream <seed> [theme] [themed]` | Enters a Dream Island with the given seed, optional theme (`1` default), and optional themed flag (`0` or `1`). Use `dream leave` to return. |
 | `weather <id> [lock]` | Sets the weather (`1`–`4`); pass `1` as the second argument to lock it. |
-| `say <text>` | Logs an operator message to the server console. |
+| `follow <chara> <slot>` | Assigns resident `chara` to follow player slot `0`–`3`. Use `unfollow <chara>` to release, or `followers` to list active followers. |
+| `requests` | Lists currently active town requests. |
+| `say <text>` | Logs an operator message to the server console (logged only; in-game chat broadcast is not yet implemented). |
 | `stop` | Saves the world and shuts the server down cleanly. |
 
 ## Autosaves and backups
@@ -90,6 +99,33 @@ Type commands in the launcher's **Console** box or into standard input when runn
 - Every `backup_every` autosaves (or whenever you run `backup`), the server copies the world into `<world>/world-server/backups/<YYYYMMDD-HHMMSS>/`, skipping temporary and log files, and keeps the newest `backups_kept` copies.
 - **Restoring a backup:** stop the server, back up the current world folder just in case, copy the files from the chosen timestamped folder in `world-server/backups/` back into the world folder, and start the server again.
 - **After an unexpected shutdown:** restart the server on the same world folder. The world resumes from the last completed save; only changes made since that save are lost.
+
+## Developer and testing tools
+
+These tools are intended for contributors and QA testing and are disabled or compiled out in release builds.
+
+### Client write-wall mode (`[world] wall`)
+
+The clean-room world client enforces that all authoritative world and save mutations happen on the server. The write-wall mode can be configured under `[world]`:
+
+- `hard` (default in dev builds): intercepts and flags every unauthorized client write or cut gameplay-logic path.
+- `detect` (default in release builds): logs violations without hard-failing.
+- `census`: logs a summary of write-wall activity for diagnostics.
+
+### Loopback JSON-RPC dev bridge (`NXRT_TEST_BRIDGE_PORT`)
+
+In builds compiled with `NXRT_TESTTOOLS=1`, setting the environment variable `NXRT_TEST_BRIDGE_PORT=<port>` (or `[test] bridge_port` in config) opens a local TCP JSON-lines bridge on `127.0.0.1:<port>` across `pkp`, `recompia-world`, and `recompia-server`.
+
+- **Read-only probes (all roles):** `ping`, `status`, `stores`, `pos`, `bag`, `ui.screen`, `talk.text`, `npcs`, `target`, `ability`, `r_digest`, `wall.violations`, `log`.
+- **Renderer & virtual pad controls (solo and `recompia-world`):** `shot`, `camera.set`, `pad.set`, `pad.press`, `pad.release`, `pad.stick`, `pad.clear`, `pad.state`.
+- **World-mutation controls (solo and `recompia-server` only — refused and logged as a logic violation on `recompia-world`):** `tp`, `time.freeze`, `weather`, `npc.hold`, `bag.give`.
+
+### Differential & reconnect test harness (`tools/world-diff/run_diff.py`)
+
+Run automated side-by-side verification comparing solo play (`pkp`) against `recompia-server` + `recompia-world` on the same save copy:
+
+- `--mode diff --scenarios 1,2,3,4,5,6,7,8,9,10`: runs all 10 core gameplay scenarios (break, pickup, place, native Bag open, drop, pickup drop, walk & NPC replication, native talk/choices, quest/MainMenu, PC center), verifies save-domain parity and zero write/logic wall violations, and writes an HTML report.
+- `--mode reconnect`: verifies persistent client UUID, player seating, and zero wall violations across 3 consecutive cold reconnects.
 
 ## Troubleshooting
 

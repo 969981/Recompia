@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Added (World Server)
+- **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
+- **Native in-game UI across all menus**:
+  - **Talk & Choices**: server-driven dialogue and choice windows now render using the game's native message and choice UI, shown exclusively to the speaking player (no longer broadcast to other players' screens).
+  - **Bag (`X`)**: opens the game's native Bag screen with live grid refresh when the server updates your inventory, and routes item drops (with slot and stack count) authoritatively through the server.
+  - **Main Menu (`+`)**: opens the game's native Main Menu once unlocked in the world save.
+  - **PC, Shop, Challenges, Requests, Chests, Workbench Crafting, and Stamp Rally**: open and navigate using the game's native screens, with final state-changing commits (Shop Buy, Challenge Claim, Container Transfer, Craft Execute, and Stamp Rally Exchange) intercepted and executed authoritatively on the server.
+- **Server-driven targeting & ability HUD**: look-ray block outlines and ability cycling (`D-Pad Left` / `D-Pad Right`) are resolved by the server and synced to the client's native outline and ability display.
+- **Persistent client identity & seamless reconnect**: fresh clients generate a persistent UUID, seat cleanly in the server's player registry, skip redundant title/name-entry prompts on join and reconnect, and hold the loading fade until the stage is ready (preventing white-void flashes).
+- **Hard write-wall & logic-wall (dev/QA)**: client save memory is write-protected outside authorized server delta applies, and client-side gameplay mutators are cut with violation counters (`[world] wall = hard | detect | census`, defaulting to `hard` in dev builds and `detect` in release builds).
+- **Developer & testing tooling**:
+  - **Loopback JSON-RPC dev bridge (`NXRT_TEST_BRIDGE_PORT`, `NXRT_TESTTOOLS=1`)**: shared across solo `pkp`, `recompia-world`, and `recompia-server` for state inspection (`status`, `pos`, `bag`, `ui.screen`, `talk.text`, `npcs`, `target`, `ability`, `r_digest`, `wall.violations`), screenshots (`shot`), virtual gamepad input (`pad.*`), camera positioning (`camera.set`), and server/solo-only world controls (`tp`, `time.freeze`, `weather`, `npc.hold`, `bag.give`).
+  - **1-to-1 differential & reconnect test harness (`tools/world-diff/run_diff.py`)**: compares solo play against server + world client across 10 core gameplay scenarios (break, pickup, place, bag, drop, pickup drop, walk & NPC replication, talk, quest/main menu, PC center) plus 3x cold-reconnect persistence, with HTML reports and save-domain parity checks.
+
+### Changed (World Server)
+- **Protocol v26**: bumped the world-server protocol version after removing legacy client-side screen, craft replay, digest repair, and outcome message types; server and client must be on the same build.
+- **Authoritative break, pickup, and place**: world edits and ground-item drops/pickups run directly in the server's acting scope from raw client input + camera ray, syncing back via cell deltas, ground-item spawns/despawns, and bag records.
+- **Pure puppet rendering**: remote players and NPCs run as pure server-driven puppets with replicated animations, lighting, and weather visuals, without running local AI or simulation on the client.
+
+### Removed (World Server)
+- Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
+- Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
+
 ### Fixed
 - Co-op: the "You cannot use moves or items right now because this area is in Spectator Mode" message no longer shows on every area change in a session.
 - Co-op: the tutorials "Playing on a Cloud Island", "Ask Again If You're Stuck" and "Making Walkable Roads" show again in a session.
