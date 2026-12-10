@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.25.0 (build C: Chimera)
+
+**Game version 3.0.0 is now the main version. Support for 2.0.1a is limited and will end.** A 2.0.1a dump still works with this release, but it stays as it is: new features and fixes are made for 3.0.0 only, and a future release will stop supporting 2.0.1a. Dump update 3.0.0 when you can; after the update the launcher asks for your 3.0.0 files.
+
+**Update:** press **Update** in the launcher, then **Set up** once. With a 3.0.0 dump, Set up builds the game from it and translates only the shaders the update changed (about a third of them; your other shaders and your saves are kept). With a 2.0.1a dump, it relinks the game and no shader is rebuilt. Co-op and Link Play: every player of a session needs this version and the same game version.
 
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
@@ -34,11 +38,9 @@
 ### Changed
 - Releases ship a second runtime (`pkp_rt201`) that Set up uses for 2.0.1a dumps.
 - The game stops at start with a message when its files are another update than the one Set up built for.
-- Update: Set up again is needed (relink); with a 3.0.0 dump it translates only the update's new shaders.
 
 ### Removed
 - Removed **More creatures in town** and **Creatures in town**: game update 3.0.0 raises the town limit itself. Old settings files keep loading.
-**Update:** press **Update** in the launcher, then **Set up again** once. Saves and shaders are kept; no shader is rebuilt.
 
 ### Fixed
 - Mouse: hovering over mapped menu entries now selects and highlights them immediately, including distant inventory slots and move/emote wheel slots; clicking activates entries and on-screen prompts, confirms wheel slots, and selects mapped menu tabs without hiding the cursor
