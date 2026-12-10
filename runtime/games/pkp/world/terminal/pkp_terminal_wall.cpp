@@ -445,7 +445,7 @@ int on_native_pc_close(::Ctx* c, uint64_t, void*) {
     if (!base || !pc || !guest::ok(pc + 0x50, 1)) return 1;
     uint32_t slot = 0;
     if ((guest::rd<uint16_t>(pc + 0x0a) >> 13) & 1u) {
-        if ((guest::call(c, base + L::kPcCloseCheck2p) & 1u) != 0) slot = 1;
+        if ((guest::call(c, base + L::kPcCloseCheck2p, 0) & 1u) != 0) slot = 1;
     }
     guest::wr<uint8_t>(pc + 0x4c, 0);
     guest::wr<uint16_t>(pc + 0x4e, 0);
