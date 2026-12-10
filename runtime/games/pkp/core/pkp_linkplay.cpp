@@ -84,7 +84,7 @@ int hook_mask(::Ctx* c, uint64_t, void*) {
 const char* check_str(InteractCheck c) {
     switch (c) {
         case InteractCheck::Ok: return "ok";
-        case InteractCheck::UnknownBuild: return "main is not a supported build (2.0.1 only)";
+        case InteractCheck::UnknownBuild: return "main is not a supported build (3.0.0 or 2.0.1a)";
         case InteractCheck::NotLifted: return "the lifted game libraries lack the hook site (rebuild them)";
         case InteractCheck::WordDiffers: return "the instruction at the site is not the expected one";
     }
