@@ -4,7 +4,11 @@
 
 **Game version 3.0.0 is now the main version. Support for 2.0.1a is limited and will end.** A 2.0.1a dump still works with this release, but it stays as it is: new features and fixes are made for 3.0.0 only, and a future release will stop supporting 2.0.1a. Dump update 3.0.0 when you can; after the update the launcher asks for your 3.0.0 files.
 
-**Update:** press **Update** in the launcher, then **Set up** once. With a 3.0.0 dump, Set up builds the game from it and translates only the shaders the update changed (about a third of them; your other shaders and your saves are kept). With a 2.0.1a dump, it relinks the game and no shader is rebuilt. Co-op and Link Play: every player of a session needs this version and the same game version.
+**Update:** press **Update** in the launcher, then **Set up** once. Co-op and Link Play: every player of a session needs this version and the same game version.
+
+**Shaders:**
+- **Switching to a 3.0.0 dump:** game update 3.0.0 changed about a third of the game's shaders, so Set up translates those again: about 33,000 of 99,000. The other two thirds and your saves are kept, so there is no full rebuild. Expect a few minutes on a fast desktop PC and longer on a handheld. The first runs afterwards may stutter a little while the game prepares the new shaders.
+- **Staying on 2.0.1a:** Set up only relinks the game. No shader is translated again.
 
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
