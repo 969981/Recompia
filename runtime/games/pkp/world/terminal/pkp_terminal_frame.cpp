@@ -156,6 +156,22 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     }
     // 9. A1: Stage-change FSM (for server-commanded travel)
     if (gm) call_f(c, kStageChangeFsm, gm + kGmStageChangeOff, dt);
+    // 10. A1: Lift any black fade curtain / script hold left by the cut stage-entry event (3737)
+    if (n == 1 || (n % 30) == 0) {
+        const bool out = guest::call(c, g_base + L::kFadeIsOut, 0) != 0;
+        const bool busy = guest::call(c, g_base + L::kFadeBusy, 0) != 0;
+        if (out && !busy) {
+            guest::call_nf<5, 1>(c, g_base + L::kFadeIn, {0, 0, 0, 0, 0}, {0.3f});
+            guest::call_nf<1, 1>(c, g_base + L::kSlotHoldRelease, {0}, {-1.0f});
+            if (const uint64_t own = world::players::in_slot(g_base, 0)) {
+                if (guest::ok(own + L::kInputLock, 1)) {
+                    const uint8_t f = guest::rd<uint8_t>(own + L::kInputLock);
+                    if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
+                }
+            }
+            NXLOG_I(kTag, "zero-up frame: lifted black fade curtain (0xa9fa34 0.3 s) and released script hold on slot 0");
+        }
+    }
 
     return 1;
 }
