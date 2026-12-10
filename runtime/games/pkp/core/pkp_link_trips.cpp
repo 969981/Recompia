@@ -32,10 +32,10 @@ constexpr uint64_t kGoesReg = 9;
 
 enum class SiteKind : uintptr_t { Result, Request };
 constexpr HookSite kSites[] = {
-    {0x49ccfc, 0x794002a8u, false},   // ldrh w8, [x21] (0x49cc40)
-    {0x49d274, 0x794002a8u, false},   // ldrh w8, [x21] (0x49d040)
-    {0x49d894, 0x79400288u, false},   // ldrh w8, [x20] (0x49d7c0)
-    {0x9a50ac, 0xd503237fu, true},    // pacibsp
+    {M(0x49ccfc), 0x794002a8u, false},   // ldrh w8, [x21] (0x49cc40)
+    {M(0x49d274), 0x794002a8u, false},   // ldrh w8, [x21] (0x49d040)
+    {M(0x49d894), 0x79400288u, false},   // ldrh w8, [x20] (0x49d7c0)
+    {M(0x9a50ac), 0xd503237fu, true},    // pacibsp
 };
 constexpr size_t kSiteCount = sizeof kSites / sizeof kSites[0];
 

@@ -52,12 +52,12 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "wstalk";
-constexpr uint64_t kER = 0x35650f8, kQ = 0x3565100, kD = 0x35650f0, kT = 0x34efd40, kTalkObj = 0x3484678, kModeWords = 0x35650e8;
-constexpr uint64_t kTalk = 0x3180e0, kDispatch = 0x479380, kRunner = 0x475fb8, kLaneCount = 0x83af0;
+constexpr uint64_t kER = M(0x35650f8), kQ = M(0x3565100), kD = M(0x35650f0), kT = M(0x34efd40), kTalkObj = M(0x3484678), kModeWords = M(0x35650e8);
+constexpr uint64_t kTalk = M(0x3180e0), kDispatch = M(0x479380), kRunner = M(0x475fb8), kLaneCount = M(0x83af0);
 constexpr uint64_t kRunnerSize = 0x2010, kQLaneSize = 0x20fa0, kQPending = 0x20e08, kQLocks = 0x41f40;
-constexpr uint64_t kSpawn = 0x289b40, kWarp = 0x275760, kLookLoad = 0x2d7fcc, kLookApply = 0x2d81f4;
+constexpr uint64_t kSpawn = M(0x289b40), kWarp = M(0x275760), kLookLoad = M(0x2d7fcc), kLookApply = M(0x2d81f4);
 constexpr uint64_t kLook = 0x37a8, kInitMode = 0x2474, kId = 0x27fe, kVfLocal = 0x200;
-constexpr uint64_t kResidentVt = 0x322f7f8, kActorChara = 0x382c, kCharStatus = 0x835af0;
+constexpr uint64_t kResidentVt = M(0x322f7f8), kActorChara = 0x382c, kCharStatus = 0x835af0;
 constexpr uint64_t kTBytes = 0x40;
 
 enum class Mode { Off, Two, Swap };
@@ -467,7 +467,7 @@ void answer_lane1(::Ctx* c, Stuck& st, const char* who) {
         NXLOG_I(kTag, "answer %s: cmd 0x3 args (tag:value)%s", who, an ? al : " none");
         // The A press on lane 0 (run tk2e, the same creature) left choice {id 0xcc, value 0} on the stack before the greeting
         // ended, and the runner then started the talk proper (0x966). 0x44f820 pushes {[sp+0x14c0], window result 0xaa21cc(slot)}.
-        guest::call(c, g_base + 0x451c5c, r, 0xcc, 0);
+        guest::call(c, g_base + M(0x451c5c), r, 0xcc, 0);
         // run tk2f, the whole diff of lane 0's runner across the A press: track +0x6c 5 -> 6, +0x1438 0x141 -> 0x142, +0x1440
         // 0x80000000 -> 0, the push. Copy the two result words too.
         NXLOG_I(kTag, "answer %s: before: track +0x6c %u, +0x1438 0x%x, +0x1440 0x%x", who, guest::rd<uint32_t>(t + 0x6c), guest::rd<uint32_t>(r + 0x1438),
@@ -478,10 +478,10 @@ void answer_lane1(::Ctx* c, Stuck& st, const char* who) {
         if (chained >= 1 && chained <= 999) {
             const uint64_t sp = guest::scratch(c);
             guest::wr<uint16_t>(sp + 0x10, static_cast<uint16_t>(chained));
-            guest::call(c, g_base + 0x482dc0, r + 0x1f90, sp + 0x10, 0, 0, 0, sp);
+            guest::call(c, g_base + M(0x482dc0), r + 0x1f90, sp + 0x10, 0, 0, 0, sp);
         }
     } else {
-        guest::call(c, g_base + 0x451c5c, r, ev & 0xffff, 0);
+        guest::call(c, g_base + M(0x451c5c), r, ev & 0xffff, 0);
     }
     NXLOG_I(kTag, "answer %s: cmd 0x%x arg1 %u (%s)", who, cmd, chained, cmd == 0x3 ? (chained >= 1 && chained <= 999 ? "chained" : "no chain") : "choice 0");
     guest::wr<uint32_t>(t + 0x50, idx + 1);

@@ -88,13 +88,13 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kHeadingRead = 0x2e1a14;      // mid: in the target query after the heading call (s0 = heading, x28 = character)
-constexpr uint64_t kSwingPreview = 0x7220dc;     // mid: in the swing preview shape after the heading load (s9 = heading, x22 = character)
-constexpr uint64_t kSwingLive = 0x6d9d70;        // mid: in the live hit shape after the heading load (s8 = heading, x19 = character)
-constexpr uint64_t kPitchRead = 0x6f7918;        // mid: in the row helper after the pitch wrap (s5 = pitch, x22 = character, w21 = extremes allowed)
+constexpr uint64_t kHeadingRead = M(0x2e1a14);      // mid: in the target query after the heading call (s0 = heading, x28 = character)
+constexpr uint64_t kSwingPreview = M(0x7220dc);     // mid: in the swing preview shape after the heading load (s9 = heading, x22 = character)
+constexpr uint64_t kSwingLive = M(0x6d9d70);        // mid: in the live hit shape after the heading load (s8 = heading, x19 = character)
+constexpr uint64_t kPitchRead = M(0x6f7918);        // mid: in the row helper after the pitch wrap (s5 = pitch, x22 = character, w21 = extremes allowed)
 using layout::kWorld;
-constexpr uint64_t kCollisionMeta = 0x355d3c6;   // u16[block id]: bit 0 = solid for the tool rays
-constexpr uint64_t kActionStart = 0x27e5d8;      // mid: StartAction, the action really starts (w28 = action id, x19 = action component)
+constexpr uint64_t kCollisionMeta = M(0x355d3c6);   // u16[block id]: bit 0 = solid for the tool rays
+constexpr uint64_t kActionStart = M(0x27e5d8);      // mid: StartAction, the action really starts (w28 = action id, x19 = action component)
 constexpr uint64_t kActionOwner = 0x978;         // action component: the character
 using layout::kAction;
 using layout::kActionId;
@@ -105,30 +105,30 @@ using layout::kSaveRoot;
 using layout::kSaveHeading;
 using layout::kPlayerMode;
 using layout::kPlayerModeByte;
-constexpr uint64_t kMoveTable = 0x356a778;       // qword: + 0x58 + slot * 8 = the movement component of a local slot
+constexpr uint64_t kMoveTable = M(0x356a778);       // qword: + 0x58 + slot * 8 = the movement component of a local slot
 using layout::kController;                       // movement component: the controller; + kControllerYaw its heading (what the model and attacks use)
 constexpr uint64_t kControllerYaw = 0x64;
 using layout::kPosition;
 using layout::kPlayerManager;
-constexpr uint64_t kCameraManager = 0x3561948;   // qword: the camera manager
+constexpr uint64_t kCameraManager = M(0x3561948);   // qword: the camera manager
 using layout::kManagerPlayer;
 using layout::kMouseModeOn;
 constexpr uint64_t kFollow = 0x10;               // camera manager + 0x10: the embedded follow camera of slot 0
 constexpr uint64_t kActiveTable = 0xc58;         // + signed byte(manager + 0xcc8) * 8: the active camera pointer of slot 0
 constexpr uint64_t kActiveIndex = 0xcc8;
 constexpr uint64_t kLook = 0x50, kEye = 0x60;    // follow camera: look-at and eye (vec4)
-constexpr uint64_t kSwingPreviewReturn = 0x7223cc, kSwingLiveReturn = 0x6da458;  // the row helper's return into the swing shapes
+constexpr uint64_t kSwingPreviewReturn = M(0x7223cc), kSwingLiveReturn = M(0x6da458);  // the row helper's return into the swing shapes
 constexpr uint64_t kStepRows = 0x5a84, kStepFlag = 0x5a8c;  // character: step count ahead (int) and its flag; the swing shapes raise by it
 constexpr int kReach = 2;                          // cells from the character's column within which a hit is accepted without extra reach
-constexpr uint64_t kQueryBase = 0x2e1de8;        // mid: in the target query after the start cell is final (x28 = character, cell at x29 - 0xb8 / - 0xb4)
-constexpr uint64_t kSwingPreviewPos = 0x7226bc;  // mid: in the swing preview right before the shape constructor (x22 = character, position at x29 - 0x60)
-constexpr uint64_t kSwingLivePos = 0x6da610;     // mid: in the live hit after the position is chosen (w22 = tool path, x27 = character, position at x29 - 0x80)
-constexpr uint64_t kQueryRowReturn = 0x2e1d78;   // the row helper's return into the target query
-constexpr uint64_t kInteractReturn = 0x2f73a8;   // the target query's return into the nearby-object interaction 0x2f7340
+constexpr uint64_t kQueryBase = M(0x2e1de8);        // mid: in the target query after the start cell is final (x28 = character, cell at x29 - 0xb8 / - 0xb4)
+constexpr uint64_t kSwingPreviewPos = M(0x7226bc);  // mid: in the swing preview right before the shape constructor (x22 = character, position at x29 - 0x60)
+constexpr uint64_t kSwingLivePos = M(0x6da610);     // mid: in the live hit after the position is chosen (w22 = tool path, x27 = character, position at x29 - 0x80)
+constexpr uint64_t kQueryRowReturn = M(0x2e1d78);   // the row helper's return into the target query
+constexpr uint64_t kInteractReturn = M(0x2f73a8);   // the target query's return into the nearby-object interaction 0x2f7340
 // The target query's returns into the callers that place: the placement collector 0x58aac0 (three calls), its validator 0x58b100 and
 // the held item's target 0x40b9a0 (the preview cell; all three ask while a block is held), and the callers whose screen-ray branch
 // takes the cell beside the hit (+0x5a26): 0x3e5c44, 0x598b14, 0x59bd4c, 0x5a0658.
-constexpr uint64_t kPlacingReturns[] = {0x58afe0, 0x58b034, 0x58b068, 0x58c170, 0x40bb78, 0x3e5cd4, 0x598cc0, 0x59be00, 0x5a06f8};
+constexpr uint64_t kPlacingReturns[] = {M(0x58afe0), M(0x58b034), M(0x58b068), M(0x58c170), M(0x40bb78), M(0x3e5cd4), M(0x598cc0), M(0x59be00), M(0x5a06f8)};
 constexpr uint64_t kReachLogs = 8;               // reach column moves logged (on change)
 
 using guest::rd;

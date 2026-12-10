@@ -30,9 +30,9 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "wsworld";
-constexpr uint64_t kMoveByStage = 0xbd5a0;
-constexpr uint64_t kCellApply = 0x20eda0, kStreamInit = 0x1789f78, kStreamSet = 0x1789fe0, kStreamEnd = 0x178a004, kStreamFree = 0x1789fb0;
-constexpr uint64_t kNaturalTable = 0x3483c28;   // GOT: -> u8 per block id, 0 = natural terrain (0x20eda0's cVar4)
+constexpr uint64_t kMoveByStage = M(0xbd5a0);
+constexpr uint64_t kCellApply = M(0x20eda0), kStreamInit = M(0x1789f78), kStreamSet = M(0x1789fe0), kStreamEnd = M(0x178a004), kStreamFree = M(0x1789fb0);
+constexpr uint64_t kNaturalTable = M(0x3483c28);   // GOT: -> u8 per block id, 0 = natural terrain (0x20eda0's cVar4)
 constexpr uint64_t kFoundBit = 0x7416cc;        // R + : the dig-spot found bits 0x980ca0 sets
 constexpr uint64_t kRecSize = 0x1c;
 

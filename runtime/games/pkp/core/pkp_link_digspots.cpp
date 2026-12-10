@@ -26,10 +26,10 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr HookSite kSites[] = {
-    {0x97d1c4, 0x94000127u, false},   // bl 0x97d660
+    {M(0x97d1c4), 0x94000127u, false},   // bl 0x97d660
 };
-constexpr uint64_t kWorld = 0x34efc98, kNaturalTable = 0x3483c28;
-constexpr uint64_t kBlockId = 0x17d7c, kLocalBreaker = 0x2fc0bc, kEndSpot = layout::kDigSpotReward;
+constexpr uint64_t kWorld = M(0x34efc98), kNaturalTable = M(0x3483c28);
+constexpr uint64_t kBlockId = M(0x17d7c), kLocalBreaker = M(0x2fc0bc), kEndSpot = layout::kDigSpotReward;
 using layout::kSpotCell, layout::kSpots, layout::kSpotSize, layout::kSpotStage, layout::kSpotKey, layout::kSpotValid, layout::kSpotCount;
 constexpr uint32_t kNaturalMax = 0x485;
 

@@ -43,7 +43,7 @@ namespace {
 constexpr Area kArea = Area::Event;
 constexpr double kRepeat = 5.0;          // a key's repeats are counted this long, then written as one line
 constexpr double kLostWindow = 2.0;      // a record removal this soon after a refused content offer is flagged
-constexpr uint64_t kTextEnd = 0x2749480; // main's code ends here (text.bin): a return address below it is main's
+constexpr uint64_t kTextEnd = M(0x2749480); // main's code ends here (text.bin): a return address below it is main's
 
 // ---- the event queue (0x45d5a0; per slot kSlotSize from Q) ----
 // The queue and runner layout as pkp_coop_trace.cpp / pkp_coop_talk.cpp have it (anonymous there), plus this pass's 0x45d5a0 read.
@@ -62,7 +62,7 @@ constexpr uint32_t kIdCount = 0x18ff, kKindFree = 0xd1, kMergedId = 0x107c, kNoV
 constexpr uint32_t kBitNoDup = 1u << 1, kBitOne = 1u << 2, kBitAnyStage = 1u << 4, kBitChain = 1u << 10, kBitPlayer = 1u << 13;
 
 // ---- the runners (ER + slot * kRunnerSize) ----
-constexpr uint64_t kRunners = 0x35650f8, kRunnerSize = 0x2010;
+constexpr uint64_t kRunners = M(0x35650f8), kRunnerSize = 0x2010;
 constexpr uint64_t kRunNow = 8, kRunNext = 0xc;   // u32: the state 0x475fb8 runs this frame (copied from +0xc first), the state asked for
 constexpr uint64_t kRunEvent = 0x10, kRunCmd = 0x14, kRunSub1 = 0x15ec, kRunSub2 = 0x15f0, kRunScene = 0x1468, kRunSubject = 0x1a86;
 constexpr uint64_t kRunSlot = 0x2000, kRunChainA = 0x2008, kRunChainB = 0x2009;   // u8 each
@@ -87,9 +87,9 @@ constexpr uint64_t kStoryOn = 0x8c;           // GM: u8 bit 0, the contents gate
 constexpr uint64_t kPlayedFlags = 0x4a2cec;   // save root: the played-scene bits (0x117650)
 constexpr uint32_t kSceneCount = 0xbb7;       // scenes 1..0xbb7 (0x12b544, 0x47e140)
 constexpr uint64_t kSecondPlayer = 0x38, kActorIdOf = 0x27fe;   // player manager +0x38 the second player; player: u16 actor id
-constexpr uint64_t kBusyDefault = 0x3567e50, kBusyPart = 0x3778, kBusyByte = 0x15;   // bit 13: the busy part's byte (default record)
+constexpr uint64_t kBusyDefault = M(0x3567e50), kBusyPart = 0x3778, kBusyByte = 0x15;   // bit 13: the busy part's byte (default record)
 constexpr uint64_t kVtHasPart = 0x1e0, kVtPart = 0x3f0;   // actor vtable slots 0x45d5a0 calls (leaves: pkp_journal_actor.h)
-constexpr uint64_t kUiBusy = 0xa89bd8;        // (slot) -> bool: a leaf (loads only, no call, no store)
+constexpr uint64_t kUiBusy = M(0xa89bd8);       // (slot) -> bool: a leaf (loads only, no call, no store)
 
 // ---- contents scheduler (SC) ----
 constexpr uint32_t kListCount = 39;
@@ -105,11 +105,11 @@ struct Fn {
     const char* name;
 };
 constexpr Fn kBuilders[] = {
-    {0x2e6ce0, 0x2e7058, "scene"},    {0x4bf7c0, 0x4c024c, "talk"},    {0x243820, 0x243b60, "callback"},
-    {0x2400e0, 0x2402a0, "generic"},  {0x4628e0, 0x462ac0, "item-get"}, {0x3b9060, 0x3b91c0, "dex"},
-    {0x45f2a0, 0x45f580, "habitat"},
+    {M(0x2e6ce0), M(0x2e7058), "scene"},    {M(0x4bf7c0), M(0x4c024c), "talk"},    {M(0x243820), M(0x243b60), "callback"},
+    {M(0x2400e0), M(0x2402a0), "generic"},  {M(0x4628e0), M(0x462ac0), "item-get"}, {M(0x3b9060), M(0x3b91c0), "dex"},
+    {M(0x45f2a0), M(0x45f580), "habitat"},
 };
-constexpr Fn kPlaySceneFn = {0x12b544, 0x12b634, "content 2000"};
+constexpr Fn kPlaySceneFn = {M(0x12b544), M(0x12b634), "content 2000"};
 
 // ---- helpers ----
 uint64_t main_at(uint64_t off) { return base() + off; }
@@ -756,13 +756,13 @@ void on_unknown_condition(::Ctx* c) {   // mid 0x125e7c
 }
 
 constexpr WatchSite kSites[] = {
-    {{0x45d5a0, kPacibsp, true}, &on_offer, "event queue enqueue 0x45d5a0"},
-    {{0x125e7c, 0xb9400268u, false}, &on_unknown_condition, "content condition default 0x125e7c"},   // ldr w8, [x19]
-    {{0x12b544, 0xb9400408u, true}, &on_play_scene, "content play scene 0x12b544"},      // ldr w8, [x0, #4]
-    {{0x132f00, 0x39403028u, true}, &on_record_removal, "content record removal 0x132f00"},   // ldrb w8, [x1, #0xc]
-    {{0x1353a0, kPacibsp, true}, &on_notice, "contents notifier 0x1353a0"},
-    {{0x47e140, kPacibsp, true}, &on_end_writes, "runner state 4 0x47e140"},
-    {{0x47bd00, kPacibsp, true}, &on_chain_end, "runner chain end 0x47bd00"},
+    {{M(0x45d5a0), kPacibsp, true}, &on_offer, "event queue enqueue 0x45d5a0"},
+    {{M(0x125e7c), 0xb9400268u, false}, &on_unknown_condition, "content condition default 0x125e7c"},   // ldr w8, [x19]
+    {{M(0x12b544), 0xb9400408u, true}, &on_play_scene, "content play scene 0x12b544"},      // ldr w8, [x0, #4]
+    {{M(0x132f00), 0x39403028u, true}, &on_record_removal, "content record removal 0x132f00"},   // ldrb w8, [x1, #0xc]
+    {{M(0x1353a0), kPacibsp, true}, &on_notice, "contents notifier 0x1353a0"},
+    {{M(0x47e140), kPacibsp, true}, &on_end_writes, "runner state 4 0x47e140"},
+    {{M(0x47bd00), kPacibsp, true}, &on_chain_end, "runner chain end 0x47bd00"},
 };
 
 }  // namespace

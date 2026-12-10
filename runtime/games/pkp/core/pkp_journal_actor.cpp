@@ -18,13 +18,13 @@ namespace nxrt::games::pkp::journal::actor {
 
 namespace {
 
-constexpr uint64_t kActorsGot = 0x3483bd0;                 // main + : -> the actor manager (= the player manager)
+constexpr uint64_t kActorsGot = M(0x3483bd0);                 // main + : -> the actor manager (= the player manager)
 constexpr uint64_t kVtNetSlot = 0x4a8;                     // a player's net slot getter (0x66725c: u8 +0x5a38)
 constexpr uint64_t kVtIsResident = 0x1d8, kVtResident = 0x410, kVtIsOther = 0x1f0, kVtOther = 0x420;
 constexpr uint64_t kDataId = 0x39f0, kIdx = 0x39f2, kTalkKey = 0x398e, kOtherDataId = 0x2ba4;
 constexpr uint32_t kDataIds = 0x3ff, kOtherKey = 0x80000000u;
-constexpr uint64_t kCharaTable = 0x270, kCharaDefaultGot = 0x3483b40, kSpecies = 0x12;
-constexpr uint64_t kRowsGetter = 0xae9d9c, kRowGetter = 0xa343b4;   // the two table getters this reads (anything else: unread)
+constexpr uint64_t kCharaTable = 0x270, kCharaDefaultGot = M(0x3483b40), kSpecies = 0x12;
+constexpr uint64_t kRowsGetter = M(0xae9d9c), kRowGetter = M(0xa343b4);   // the two table getters this reads (anything else: unread)
 // The talk component (0x618490): resident vt+0x408 + 0x29c0, other vt+0x418 + 0x2800. Three balloon lists (u32 count, up to 4
 // entries of 0x14 B: u16 event, u16 scene, i32 kind +8, u8 shown +0x10), the replication list +0x178 (u32 count, 0x18-B entries).
 constexpr uint64_t kVtTalkResident = 0x408, kVtTalkOther = 0x418, kTalkCompResident = 0x29c0, kTalkCompOther = 0x2800;

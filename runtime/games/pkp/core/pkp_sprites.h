@@ -20,9 +20,9 @@
 
 namespace nxrt::games::pkp::sprites {
 
-constexpr uint64_t kSheet = 0x9125e0;             // (u16* sheet id) -> the sprite sheet
-constexpr uint64_t kSheetSprite = 0x24ec2c0;      // (sheet, sprite id) -> the 88-byte sprite record, 0 if the sheet has none
-constexpr uint64_t kSetIcon = 0xa7c05c;           // (pane holder, slot, icon id, 0, 0): a picture pane shows that icon
+constexpr uint64_t kSheet = M(0x9125e0);             // (u16* sheet id) -> the sprite sheet
+constexpr uint64_t kSheetSprite = M(0x24ec2c0);      // (sheet, sprite id) -> the 88-byte sprite record, 0 if the sheet has none
+constexpr uint64_t kSetIcon = M(0xa7c05c);           // (pane holder, slot, icon id, 0, 0): a picture pane shows that icon
 constexpr uint64_t kIconTable = 0x10b0;           // data table: icon id -> row, [row + 8] = {u32 sprite id, u16 sheet id}
 constexpr uint32_t kIconMax = 500;
 constexpr uint64_t kSpriteQuad = 80, kQuadUv = 24;
