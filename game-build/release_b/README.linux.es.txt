@@ -4,7 +4,7 @@ Esta es una traducción automática del texto en inglés; puede contener errores
 Recompia @VERSION@ para Linux, SteamOS y Steam Deck
 
 1. Necesitas un controlador Vulkan: los controladores Mesa para AMD e Intel o el propietario de NVIDIA. Nada más, porque el juego, el runtime y el traductor de sombreadores son binarios de Linux.
-2. Ejecuta @LAUNCHER@ y elige la carpeta de tu volcado (base/ y updates/<version>/, cada una con exefs/ y romfs/) o un archivo .nup o .nx. Se necesita la versión 2.0.1a.
+2. Ejecuta @LAUNCHER@ y elige la carpeta de tu volcado (base/ y updates/<version>/, cada una con exefs/ y romfs/) o un archivo .nup o .nx. Se necesita la versión 3.0.0 (la 2.0.1a también funciona).
 3. Pulsa Set up. La primera vez descarga las herramientas de compilación (Python y Zig, unos 100 MB) y después compila el juego y traduce sus sombreadores en este PC. Puedes pausar y continuar más tarde.
 4. Pulsa Play. El juego se ejecuta de forma nativa: sin Proton y sin Wine. Los escaladores FSR 3 y DLSS son solo para Windows.
 

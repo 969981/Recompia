@@ -550,7 +550,7 @@ export default {
   'version {1}': 'versi {1}',
   'No folder chosen yet.': 'Belum ada folder yang dipilih.',
   'That folder does not exist or cannot be read.': 'Folder itu tidak ada atau tidak dapat dibaca.',
-  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v2.0.1a).': 'Folder ini tidak memiliki subfolder base/ atau updates/, maupun exefs/ dan romfs/. Pilih folder yang berisi folder tersebut (misalnya Game_v2.0.1a).',
+  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v3.0.0).': 'Folder ini tidak memiliki subfolder base/ atau updates/, maupun exefs/ dan romfs/. Pilih folder yang berisi folder tersebut (misalnya Game_v3.0.0).',
   'Some game files are shorter than they should be: the dump was copied in text mode, which damages them. Copy the exefs and romfs folders again in binary mode (FileZilla: Transfer > Transfer type > Binary).': 'Beberapa file game lebih pendek dari seharusnya: dump disalin dalam mode teks sehingga rusak. Salin ulang folder exefs dan romfs dalam mode biner (FileZilla: Transfer > Transfer type > Binary).',
   'Update the game on your Switch 2 to {1}, then dump again.': 'Perbarui game di Switch 2 Anda ke {1}, lalu dump ulang.',
   'These game files are from an older version. {1}': 'File game ini berasal dari versi yang lebih lama. {1}',

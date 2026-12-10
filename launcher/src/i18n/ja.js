@@ -550,7 +550,7 @@ export default {
   'version {1}': 'バージョン {1}',
   'No folder chosen yet.': 'まだフォルダーが選択されていません。',
   'That folder does not exist or cannot be read.': 'そのフォルダーは存在しないか、読み取れません。',
-  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v2.0.1a).': 'このフォルダーには base/ も updates/ もなく、exefs/ と romfs/ もありません。それらを含むフォルダーを選んでください（例: Game_v2.0.1a）。',
+  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v3.0.0).': 'このフォルダーには base/ も updates/ もなく、exefs/ と romfs/ もありません。それらを含むフォルダーを選んでください（例: Game_v3.0.0）。',
   'Some game files are shorter than they should be: the dump was copied in text mode, which damages them. Copy the exefs and romfs folders again in binary mode (FileZilla: Transfer > Transfer type > Binary).': '一部のゲームファイルが本来より短くなっています。ダンプがテキストモードでコピーされ、破損した可能性があります。exefs と romfs のフォルダーをバイナリモードでもう一度コピーしてください（FileZilla: 転送 > 転送タイプ > バイナリ）。',
   'Update the game on your Switch 2 to {1}, then dump again.': 'Switch 2でゲームを {1} に更新してから、もう一度ダンプしてください。',
   'These game files are from an older version. {1}': 'これらのゲームファイルは古いバージョンのものです。{1}',

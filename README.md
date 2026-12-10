@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <b>A cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, title ID 0400A3A01EE4C000, version 2.0.1a), recompiled to run natively on Windows, Linux, Mac & Android with multiplayer support.</b>
+  <b>A cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, title ID 0400A3A01EE4C000, version 3.0.0), recompiled to run natively on Windows, Linux, Mac & Android with multiplayer support.</b>
 </p>
 
 <p align="center">
@@ -53,7 +53,7 @@
  i18n-bar:end -->
 
 > [!IMPORTANT]
-> **No game files are included.** You need your own extracted copy of this cozy life-simulation and sandbox builder with fantastical creatures (title ID 0400A3A01EE4C000, version **2.0.1a**). This project provides no game files, keys or dumping tools. See [LEGAL.md](LEGAL.md).
+> **No game files are included.** You need your own extracted copy of this cozy life-simulation and sandbox builder with fantastical creatures (title ID 0400A3A01EE4C000, version **3.0.0**, or 2.0.1a). This project provides no game files, keys or dumping tools. See [LEGAL.md](LEGAL.md).
 
 ## Features
 
@@ -258,8 +258,8 @@ Link Play: joining and walking around together work. See [docs/multiplayer](docs
 
 - **The window is black, or the game stutters a lot, on the first launch.** The game makes some shaders while it runs. The launcher translates the ones it has seen before every start and again after you quit, so the first runs are rough and later ones are better. Give it a minute and keep playing. If the setup stopped half way, open **Game files** and press **Set up** to continue. It keeps finished work.
 - **Windows says "Smart App Control blocked" the launcher, the setup or the game.** Smart App Control only runs programs that are digitally signed or already known to Microsoft, and it has no **Run anyway** button. The game (`pkp.exe`) is compiled on your own PC during setup, so it can never carry a signature. Turn Smart App Control off: **Windows Security**, **App & browser control**, **Smart App Control settings**, **Off**. On some Windows 11 versions it cannot be turned back on without resetting Windows, so read Windows' own message before you confirm. Then run `Recompia.exe` again and press **Set up** if it stopped.
-- **The launcher says the game files are from an older version, or that the update is missing.** This release needs version 2.0.1a. Dump the game again with the update installed. The base game alone is not enough.
-- **The launcher says it found no usable game files, or Set up says a file does not match.** Pick the folder that holds `base` and `updates` (for example `Game_v2.0.1a`). Each needs `exefs` (`main`, `sdk`, `subsdk0`, `rtld`, `main.npdm`) and `romfs`. A file that does not match is damaged. Dump it again, or copy it again.
+- **The launcher says the game files are from an older version, or that the update is missing.** This release needs version 3.0.0 (2.0.1a also works). Dump the game again with the update installed. The base game alone is not enough.
+- **The launcher says it found no usable game files, or Set up says a file does not match.** Pick the folder that holds `base` and `updates` (for example `Game_v3.0.0`). Each needs `exefs` (`main`, `sdk`, `subsdk0`, `rtld`, `main.npdm`) and `romfs`. A file that does not match is damaged. Dump it again, or copy it again.
 - **The launcher says the game data (romfs) is incomplete, or the game closed at start with "pkp.exe exited with code 4".** Your dumping tool wrote the update's `romfs` without the base game's files under it (an update only holds the files it changes). Keep the base game in the same dump (`base` next to `updates`, each with `exefs` and `romfs`) and pick the folder that holds both: the launcher adds the missing files from `base` itself. Then press **Set up** once more. Otherwise dump the game again with the update merged into the base game.
 - **The launcher says the dump was copied in text mode.** You copied it with FTP in text mode, which damages `main`, `sdk` and `subsdk0`. Copy the `exefs` and `romfs` folders again with the transfer type set to **Binary** (FileZilla: Transfer, Transfer type, Binary).
 - **Your dump is one file** (`.nsp`, `.xci`). The launcher takes the game as folders, or as a `.nup` or `.nx` package (an `.nx` made from extracted files or from a `.nup`, not straight from the `.nsp` or `.xci`). Extract the `.nsp` or `.xci` to folders with your dumping tool.

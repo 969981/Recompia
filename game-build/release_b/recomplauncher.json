@@ -6,9 +6,9 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your own dump of the game for Nintendo Switch 2, version 2.0.1a (update 655360), as one decrypted .nup file.",
+      "label": "Your own dump of the game for Nintendo Switch 2, version 3.0.0 (2.0.1a also works), as one decrypted .nup file.",
       "formats": [{ "type": "file", "extensions": ["nup"] }],
-      "check": { "nup_build_id": "76a489f3bd3642fa5e18bd83d32c98bacc5f7d0e" }
+      "check": { "nup_build_id": "24b7f2793553d9d274609fdd0db4b90f032c50db" }
     },
     {
       "id": "dlc1",

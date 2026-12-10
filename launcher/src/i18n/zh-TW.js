@@ -550,7 +550,7 @@ export default {
   'version {1}': '版本 {1}',
   'No folder chosen yet.': '尚未選擇資料夾。',
   'That folder does not exist or cannot be read.': '該資料夾不存在或無法讀取。',
-  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v2.0.1a).': '此資料夾中沒有 base/ 或 updates/ 子資料夾，也沒有 exefs/ 和 romfs/。請選擇包含它們的資料夾（例如 Game_v2.0.1a）。',
+  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v3.0.0).': '此資料夾中沒有 base/ 或 updates/ 子資料夾，也沒有 exefs/ 和 romfs/。請選擇包含它們的資料夾（例如 Game_v3.0.0）。',
   'Some game files are shorter than they should be: the dump was copied in text mode, which damages them. Copy the exefs and romfs folders again in binary mode (FileZilla: Transfer > Transfer type > Binary).': '部分遊戲檔案比應有的短：傾印是以文字模式複製的，這會損壞它們。請以二進位模式重新複製 exefs 和 romfs 資料夾（FileZilla：傳輸 > 傳輸類型 > 二進位）。',
   'Update the game on your Switch 2 to {1}, then dump again.': '請將你的 Switch 2 上的遊戲更新到 {1}，然後重新傾印。',
   'These game files are from an older version. {1}': '這些遊戲檔案來自較舊的版本。{1}',

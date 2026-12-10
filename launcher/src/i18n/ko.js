@@ -550,7 +550,7 @@ export default {
   'version {1}': '버전 {1}',
   'No folder chosen yet.': '아직 선택한 폴더가 없습니다.',
   'That folder does not exist or cannot be read.': '해당 폴더가 없거나 읽을 수 없습니다.',
-  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v2.0.1a).': '이 폴더에는 base/나 updates/ 하위 폴더도, exefs/와 romfs/도 없습니다. 그것들이 들어 있는 폴더를 선택하세요(예: Game_v2.0.1a).',
+  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v3.0.0).': '이 폴더에는 base/나 updates/ 하위 폴더도, exefs/와 romfs/도 없습니다. 그것들이 들어 있는 폴더를 선택하세요(예: Game_v3.0.0).',
   'Some game files are shorter than they should be: the dump was copied in text mode, which damages them. Copy the exefs and romfs folders again in binary mode (FileZilla: Transfer > Transfer type > Binary).': '일부 게임 파일이 원래보다 짧습니다. 덤프가 텍스트 모드로 복사되어 손상되었습니다. exefs와 romfs 폴더를 바이너리 모드로 다시 복사하세요(FileZilla: 전송 > 전송 유형 > 바이너리).',
   'Update the game on your Switch 2 to {1}, then dump again.': 'Switch 2에서 게임을 {1}(으)로 업데이트한 다음 다시 덤프하세요.',
   'These game files are from an older version. {1}': '이 게임 파일은 이전 버전의 것입니다. {1}',

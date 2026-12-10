@@ -661,8 +661,11 @@ OLDER_MAIN_BUILD = '816c5358e8178d802fcec4a7ce5a741a'
 
 
 def verify(exefs):
-    want = json.load(open(os.path.join(HERE, 'dump_hashes.json'), encoding='utf-8'))
-    missing = [n for n in want['sha256'] if not os.path.isfile(os.path.join(exefs, n))]
+    """Checks the exefs against the supported builds of dump_hashes.json ("builds", the main one first) and returns the entry of
+    the build it is, plus 'game_build' (its id: '300' = 3.0.0, '201' = 2.0.1a), so later steps can pick per-build files."""
+    builds = json.load(open(os.path.join(HERE, 'dump_hashes.json'), encoding='utf-8'))['builds']
+    main_version = builds[0]['version']
+    missing = [n for n in builds[0]['sha256'] if not os.path.isfile(os.path.join(exefs, n))]
     if missing:
         raise Fail('The game files folder %s is missing %s. Pick the exefs of a complete dump.' % (exefs, ', '.join(missing)))
     with open(os.path.join(exefs, 'main'), 'rb') as f:
@@ -670,11 +673,13 @@ def verify(exefs):
     if head[:4] != b'NSO0':
         raise Fail('exefs/main is not a decrypted NSO. Extract the game files with your own keys first (decrypted exefs and romfs).')
     bid = head[0x40:0x54].hex()
-    if bid != want['main_build_id'] and bid.startswith(OLDER_MAIN_BUILD):
-        raise Fail('These game files are from an older version. Update the game on your Switch 2 to %s, then dump again.' % want['version'].split()[0])
-    if bid != want['main_build_id']:
-        raise Fail('This is a different version of the game (main build ID %s). This release supports %s (build ID %s).'
-                   % (bid, want['version'], want['main_build_id']))
+    found = [b for b in builds if b['main_build_id'] == bid]
+    if not found and bid.startswith(OLDER_MAIN_BUILD):
+        raise Fail('These game files are from an older version. Update the game on your Switch 2 to %s, then dump again.' % main_version.split()[0])
+    if not found:
+        raise Fail('This is a different version of the game (main build ID %s). This release supports %s. Dump version %s.'
+                   % (bid, ' and '.join(b['version'] for b in builds), main_version.split()[0]))
+    want = dict(found[0], game_build=found[0]['id'])
     names = list(want['sha256'])
     for n in names:
         short = nso_short(os.path.join(exefs, n))

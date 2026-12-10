@@ -4,7 +4,7 @@
 Recompia @VERSION@，适用于 Linux、SteamOS 和 Steam Deck
 
 1. 你需要一个 Vulkan 驱动：Mesa 的 AMD 和 Intel 驱动，或者 NVIDIA 的专有驱动。除此之外不需要别的，因为游戏、运行时和着色器翻译器都是 Linux 原生程序。
-2. 运行 @LAUNCHER@，选择你的转储文件夹（base/ 和 updates/<version>/，各自包含 exefs/ 和 romfs/）或一个 .nup 或 .nx 文件。需要版本 2.0.1a。
+2. 运行 @LAUNCHER@，选择你的转储文件夹（base/ 和 updates/<version>/，各自包含 exefs/ 和 romfs/）或一个 .nup 或 .nx 文件。需要版本 3.0.0（2.0.1a 仍可使用）。
 3. 点击 Set up。第一次会下载构建工具（Python 和 Zig，约 100 MB），然后在这台电脑上编译游戏并翻译它的着色器。你可以暂停，之后再继续。
 4. 点击 Play。游戏原生运行：不需要 Proton，也不需要 Wine。FSR 3 和 DLSS 超分只支持 Windows。
 

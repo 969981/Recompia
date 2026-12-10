@@ -550,7 +550,7 @@ export default {
   'version {1}': 'version {1}',
   'No folder chosen yet.': 'Aucun dossier choisi pour l\'instant.',
   'That folder does not exist or cannot be read.': 'Ce dossier n\'existe pas ou ne peut pas être lu.',
-  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v2.0.1a).': 'Ce dossier n\'a pas de sous-dossier base/ ni updates/, ni exefs/ et romfs/. Choisissez le dossier qui les contient (par exemple Game_v2.0.1a).',
+  'This folder has no base/ or updates/ subfolder, and no exefs/ and romfs/ either. Pick the folder that contains them (for example Game_v3.0.0).': 'Ce dossier n\'a pas de sous-dossier base/ ni updates/, ni exefs/ et romfs/. Choisissez le dossier qui les contient (par exemple Game_v3.0.0).',
   'Some game files are shorter than they should be: the dump was copied in text mode, which damages them. Copy the exefs and romfs folders again in binary mode (FileZilla: Transfer > Transfer type > Binary).': 'Certains fichiers du jeu sont plus courts qu\'ils ne devraient l\'être : le dump a été copié en mode texte, ce qui les abîme. Copiez de nouveau les dossiers exefs et romfs en mode binaire (FileZilla : Transfert > Type de transfert > Binaire).',
   'Update the game on your Switch 2 to {1}, then dump again.': 'Mettez le jeu à jour sur votre Switch 2 vers {1}, puis refaites le dump.',
   'These game files are from an older version. {1}': 'Ces fichiers de jeu sont d\'une version plus ancienne. {1}',
