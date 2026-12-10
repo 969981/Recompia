@@ -48,8 +48,6 @@
         {"key": "craft_search", "type": "bool", "default": "0", "env": "NXRT_PKP_CRAFT_SEARCH", "group": "gameplay", "opt_in": true, "scope": "player", "doc": "A Search button in the crafting screen's key guide. Next start."},
         {"key": "item_editor", "type": "bool", "default": "0", "env": "NXRT_PKP_ITEM_EDITOR", "group": "gameplay", "opt_in": true, "scope": "player", "doc": "Experimental: an Items tab in the game's Settings screen that changes the count of a stack in the bag. Next start."},
         {"key": "title_quit", "type": "bool", "default": "1", "env": "NXRT_PKP_TITLE_QUIT", "group": "gameplay", "hidden": true, "scope": "player", "doc": "A Quit Game key guide on the title screen. Next start."},
-        {"key": "pokemon_cap_50", "type": "bool", "default": "1", "env": "NXRT_PKP_POKEMON_CAP_50", "group": "gameplay", "scope": "player", "doc": "Experimental: more creatures can live in the town than the game's 25 (pokemon_cap_limit). Next start."},
-        {"key": "pokemon_cap_limit", "type": "int", "default": "31", "min": 25, "max": 50, "clamped": true, "env": "NXRT_PKP_POKEMON_CAP_LIMIT", "group": "gameplay", "parent": "pokemon_cap_50", "scope": "player", "doc": "With pokemon_cap_50: how many creatures can live in the town; visitors and spawns share the same room, and the game draws at most 50 creatures. Next start."},
         {"key": "options_menu", "type": "bool", "default": "1", "env": "NXRT_PKP_OPTIONS_MENU", "scope": "pc", "doc": "The PC settings as tabs and rows of the game's own Settings screen. Next start."},
         {"key": "events_file", "type": "text", "default": "pokopia_events.tsv", "env": "NXRT_PKP_EVENTS_FILE", "scope": "pc", "doc": "The Events tab's list: one event per line, start date, end date and name, separated by tabs. No file: the built-in list of the game's events. Next start."},
         {"key": "save_now", "type": "bool", "default": "1", "env": "NXRT_PKP_SAVE_NOW", "group": "gameplay", "scope": "player", "doc": "The pause menu's Save prompt and the quick-save key write the save and keep the player in the world. Next start."},
@@ -80,6 +78,8 @@
     {"section": "pkp", "key": "coop_group"},
     {"section": "pkp", "key": "coop_member"},
     {"section": "pkp", "key": "coop_members"},
-    {"section": "pkp", "key": "native_touch"}
+    {"section": "pkp", "key": "native_touch"},
+    {"section": "pkp", "key": "pokemon_cap_50"},
+    {"section": "pkp", "key": "pokemon_cap_limit"}
   ]
 }
