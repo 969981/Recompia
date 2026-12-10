@@ -114,7 +114,7 @@ Mirror "$root\runtime\assets\prompts" 'assets\prompts'   # button prompt icon pa
 Put "$root\recomp\LICENSE" 'tools\build\recomp\LICENSE'
 Mirror "$root\recomp\nxrecomp" 'tools\build\recomp\nxrecomp' @('*__pycache__*', '*.pyc')
 Mirror "$root\recomp\include\nxrecomp" 'tools\build\recomp\include\nxrecomp'
-foreach ($f in 'CMakeLists.txt', 'config.py', 'main.sites') { Put "$root\recomp\games\pkp\$f" "tools\build\recomp\games\pkp\$f" }
+foreach ($f in 'CMakeLists.txt', 'config.py', 'main.sites', 'main201.sites') {   # main201.sites: 2.0.1a dumps (config.py for_build) Put "$root\recomp\games\pkp\$f" "tools\build\recomp\games\pkp\$f" }
 # what the package ships under tools\build\recomp: pkp_build.py stamps a build by these files only, so a file an older release
 # left in an updated install (an update never removes one) does not change the stamp
 $recompDir = Join-Path $pkg 'tools\build\recomp'
