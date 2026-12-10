@@ -124,7 +124,8 @@ else:
 sys.path.insert(0, RECOMP)
 from nxrecomp import compile_flags, modheader, modplan   # noqa: E402
 from nxrecomp.config import load_game, reg_locals_mode   # noqa: E402
-GAME = load_game('pkp')
+GAME_BASE = load_game('pkp')
+GAME = GAME_BASE
 # A kit whose runtime is built for another guest base than the canonical one has sdk/guest_base.txt (written by the runtime build,
 # runtime/cmake/guest_layout.cmake): the module table and the site lists are then moved there (guest_layout.py, next to this script).
 # Without the file nothing here changes: guest_layout.py is not even loaded.
@@ -135,11 +136,22 @@ if os.path.isfile(os.path.join(SDK, 'guest_base.txt')):
     guest_layout = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(guest_layout)
     GUEST_SLIDE = guest_layout.slide(GAME, guest_layout.read_base(os.path.join(SDK, 'guest_base.txt')))
-    GAME = guest_layout.placed(GAME, GUEST_SLIDE)
-# name, NSO file, guest base, NxModule.index, translation units
-MODULES = [(m.name, m.source, m.base, i, m.shards) for i, m in enumerate(GAME.modules)]
-# site lists per module, as paths under RECOMP (main's main.sites)
-SITES = {m.name: 'games/pkp/' + m.sites for m in GAME.modules if m.sites}
+
+
+def use_game_build(main_build_id):
+    """The module table and site lists of the build of main the dump is (config.py for_build: 3.0.0's main.sites, 2.0.1a's
+    main201.sites), placed at the kit's guest base. Called at load for the main build and again by verify() for the dump's."""
+    global GAME, MODULES, SITES
+    GAME = GAME_BASE.for_build(main_build_id)
+    if GUEST_SLIDE:
+        GAME = guest_layout.placed(GAME, GUEST_SLIDE)
+    # name, NSO file, guest base, NxModule.index, translation units
+    MODULES = [(m.name, m.source, m.base, i, m.shards) for i, m in enumerate(GAME.modules)]
+    # site lists per module, as paths under RECOMP (main's main.sites)
+    SITES = {m.name: 'games/pkp/' + m.sites for m in GAME.modules if m.sites}
+
+
+use_game_build(None)
 if DARWIN:
     # macOS: Apple clang from the Command Line Tools (the package needs them, and the launcher says so when they are missing),
     # and the runtime as a dylib. The exe is Mach-O, so the guest segment is injected after the link.
@@ -680,6 +692,7 @@ def verify(exefs):
         raise Fail('This is a different version of the game (main build ID %s). This release supports %s. Dump version %s.'
                    % (bid, ' and '.join(b['version'] for b in builds), main_version.split()[0]))
     want = dict(found[0], game_build=found[0]['id'])
+    use_game_build(want['main_build_id'])
     names = list(want['sha256'])
     for n in names:
         short = nso_short(os.path.join(exefs, n))
