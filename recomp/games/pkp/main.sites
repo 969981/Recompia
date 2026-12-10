@@ -1312,3 +1312,11 @@ entryhook 0x71002e8678
 #   Stage-enter daily spawn-date R writer (0x7100993460 -> R+0x13d3344..0x13d3424): wholesale client cut.
 entryhook 0x7100f71250
 entryhook 0x7100993460
+#   World server M6 (world/terminal/pkp_terminal_wall.cpp):
+#   Wholesale off-R replacements for SetPosition/GetPosition/SetHeading/GetHeading (0x2e3e1c/0x2e4084/0x2e4314/0x2e4420,
+#   eliminating the lr-range check in on_is_local_pad) and wholesale client cut of ability setter (0x2f85f0).
+entryhook 0x71002f85f0
+entryhook 0x71002e3e1c
+entryhook 0x71002e4084
+entryhook 0x71002e4314
+entryhook 0x71002e4420

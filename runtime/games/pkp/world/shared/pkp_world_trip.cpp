@@ -179,7 +179,9 @@ void set_visited(uint64_t base, uint8_t stage, const char* why) {
     NXLOG_I(kTag, "%s trip: visited bit of stage %u set (%s): visited bits 0x%08x -> 0x%08x", g_who, stage, why, before, visited_word(base));
 }
 
-bool dream_island_caller(uint64_t base, uint64_t lr) { return lr >= base + L::kDreamIslandFrom && lr < base + L::kDreamIslandTo; }
+bool dream_island_caller(uint64_t base, uint64_t lr) {
+    return lr == base + L::kDreamIslandMoveRet0 || lr == base + L::kDreamIslandMoveRet1 || lr == base + L::kDreamIslandMoveRet2;
+}
 
 uint8_t index_stage(::Ctx* c, uint64_t base, uint32_t index) {
     if (index > kMaxStage) return 0;

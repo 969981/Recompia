@@ -149,7 +149,9 @@ void game_frame(::Ctx* c, bool stage_up) {
         play_a3_swing(c, s.base);
         queue_raw(proto::RawButton::Secondary);
     }
-    if (rising & (1u << 2)) queue_raw(proto::RawButton::DPadUp);             // D-Pad Up
+    if (rising & (1u << 0)) queue_raw(proto::RawButton::AbilityPrev);         // D-Pad Left
+    if (rising & (1u << 1)) queue_raw(proto::RawButton::AbilityNext);         // D-Pad Right
+    if (rising & (1u << 2)) queue_raw(proto::RawButton::DPadUp);              // D-Pad Up
     if (rising & (1u << 3)) queue_raw(proto::RawButton::DPadDown);           // D-Pad Down
     if (rising & (1u << 6)) queue_raw(proto::RawButton::OpenBag);            // X
     if (rising & (1u << 10)) {                                               // L: prev hotbar slot

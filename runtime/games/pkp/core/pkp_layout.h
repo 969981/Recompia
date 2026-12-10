@@ -1404,10 +1404,10 @@ constexpr uint64_t kBuildVtPreStart = 0x928;           // called with (obj, 0) b
 // World server P7: area travel (modding-docs world-server/P7-NOTES.md, re/R11-AREAS.md). The filers on the trip record (kTripRecord):
 // kMoveByStage(rec, stage, w2, w3, w4, w5), kMoveByIndex(rec, destination index, w2); kIndexStage(index) -> the stage. Save root +
 // kVisitedBits u8[4]: a bit per stage visited (byte stage >> 3, bit stage & 7), which the act 0xbcde0 turns into GM + kStateLoadKind
-// (1 read STGDAT, 0 reset the stage). Dream Island's filer calls return into [kDreamIslandFrom, kDreamIslandTo).
+// (1 read STGDAT, 0 reset the stage). Dream Island's filer calls kMoveByStage from three exact return sites.
 constexpr uint64_t kMoveByStage = 0xbd5a0, kMoveByIndex = 0xbda20, kIndexStage = 0xa3ed34;
 constexpr uint64_t kVisitedBits = 0x98;
-constexpr uint64_t kDreamIslandFrom = 0x99ae98, kDreamIslandTo = 0x99c5f4;
+constexpr uint64_t kDreamIslandMoveRet0 = 0x99bae0, kDreamIslandMoveRet1 = 0x99be6c, kDreamIslandMoveRet2 = 0x99c5a0;
 // The map page's departures (UI step 0xfb9270's confirm), each void and followed by the map closing: kDepartEvent(w0 player, w1 event,
 // w2 flag, w3 stage) for the events kDepartPlain / kDepartOnline (the same entry starts other events too), kDepartFollower(w0 player,
 // x1 &chara, w2 flag, w3 stage) and kDepartFollower2(w0 player, w1 flag, w2 stage). The event's callback 0x4b1b34 files kMoveByStage
@@ -1753,5 +1753,15 @@ constexpr uint64_t kDailySpawnRefresh = 0x993460;
 constexpr uint64_t kTextRefTextId = 0x08, kTextRefArgsCount = 0x18, kTextRefArgsCap = 0x20, kTextArgPtrOff = 0x08;
 constexpr uint32_t kTextArgTypePtr = 6;
 constexpr uint64_t kMsgClosable = 0x366;
+
+// M6: off-R player position/heading accessors, native block outline renderer, and ability wheel/setter:
+constexpr uint64_t kPlayerSetPosHook = 0x2e3e1c, kPlayerGetPosHook = 0x2e4084;
+constexpr uint64_t kPlayerSetHeadHook = 0x2e4314, kPlayerGetHeadHook = 0x2e4420;
+constexpr uint64_t kBodyPos0 = 0x70, kBodyPos1 = 0x80;
+constexpr uint64_t kSetPosGuardRoot = 0x3565118;
+constexpr uint64_t kSetPosGuardMode = 0x58, kSetPosGuardActive = 0x85, kSetPosLimitOff = 0x24c;
+constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = 0x9328e0, kOutlineAdd = 0x932460;
+constexpr uint64_t kAbilitySet = 0x2f85f0, kAbilityCycle = 0x3e35b8, kAbilityPresent = 0x2d7440;
+constexpr uint64_t kPlayerAbilityComp = 0x3950;
 
 }  // namespace nxrt::games::pkp::layout

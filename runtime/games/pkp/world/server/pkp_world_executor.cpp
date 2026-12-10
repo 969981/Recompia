@@ -267,6 +267,35 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
         return;
     }
 
+    if (req.in.button == proto::RawButton::AbilityPrev || req.in.button == proto::RawButton::AbilityNext) {
+        const unsigned slot = static_cast<unsigned>(req.slot);
+        bag::Contents b_ab;
+        acting::Scope scope;
+        std::string why;
+        if (actions::bag_of(slot, &b_ab) && acting::enter(base, slot, b_ab, &scope, &why)) {
+            const uint64_t actor = scope.body;
+            uint8_t cur_ab = 0;
+            const uint32_t dir = req.in.button == proto::RawButton::AbilityNext ? 1u : 0u;
+            if (actor && guest::ok(actor + L::kPlayerAbilityComp, 0x20)) {
+                const uint32_t next_ab = static_cast<uint32_t>(guest::call(c, base + L::kAbilityCycle, actor + L::kPlayerAbilityComp, dir, 1)) & 0xffu;
+                if (next_ab >= 1 && next_ab <= 60) {
+                    guest::call(c, base + L::kAbilitySet, actor, next_ab);
+                }
+                cur_ab = guest::rd<uint8_t>(actor + L::kPlayerAbility);
+            }
+            bag::Contents after;
+            acting::leave(base, scope, &after);
+            proto::Cue cue;
+            cue.kind = proto::CueKind::AbilitySync;
+            cue.id = cur_ab;
+            emit_cue(req.slot, cue);
+            NXLOG_I(kTag, "executor: slot %d %s -> ability %u", req.slot, dir ? "AbilityNext" : "AbilityPrev", cur_ab);
+        } else {
+            NXLOG_W(kTag, "executor: slot %d ability cycle failed: %s", req.slot, why.c_str());
+        }
+        return;
+    }
+
     sv.bar_slot = req.in.bar_slot < 10 ? req.in.bar_slot : sv.bar_slot;
     const proto::Prompt target = resolve_target(base, sv);
 

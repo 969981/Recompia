@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -30,10 +31,7 @@ constexpr uint64_t kAllocGran = 0x10000;
 constexpr uint64_t kSaveRootSize = 0x171b4e0;   // single contiguous allocation in 0x22f520
 
 constexpr uint64_t kDigSpotReward = 0x980ca0;   // non-A1 side effect inside SetBlock (0x137e20)
-// F3 Census remaining R writers (all 7 eliminated cleanly -> zero hot-page exclusions!):
-constexpr uint64_t kIsLocalPad = 0x2e3d5c;      // vt+0x1f8: return 0 for SetPos/GetPos/SetHeading/GetHeading -> uses actor+0x20c0/+0x2404
-constexpr uint64_t kPosHeadingFrom = 0x2e3e1c;  // start of SetPosition (0x2e3e1c) .. end of GetHeading (0x2e4420)
-constexpr uint64_t kPosHeadingTo = 0x2e4480;
+// F3 Census remaining R writers (all eliminated cleanly -> zero hot-page exclusions!):
 constexpr uint64_t kCamPostUpdate = 0x83b40;    // camera post-step: skip R+0x6cfde0..+0x6cfde8 save-sync, keep vt+0x38 + 0x83d00 + timers
 constexpr uint64_t kCamPostCore = 0x83d00;
 constexpr uint64_t kMinimapJob = 0x1042600;     // m_mapSaveData (R+0x4a5428) background minimap reveal worker (calls 0x1047704)
@@ -145,17 +143,68 @@ int on_dig_spot_reward(::Ctx*, uint64_t, void*) {
     return 1;
 }
 
-// Redirect SetPosition (0x2e3e1c), GetPosition (0x2e4084), SetHeading (0x2e4314), and GetHeading (0x2e4420) to built-in off-R
-// actor fields (+0x20c0, +0x2404) by answering 0 from vt+0x1f8 (0x2e3d5c) for those 4 callers only. Preserves full physics & rotation.
-int on_is_local_pad(::Ctx* c, uint64_t, void*) {
+// Wholesale off-R replacements for SetPosition (0x2e3e1c), GetPosition (0x2e4084), SetHeading (0x2e4314),
+// and GetHeading (0x2e4420): read/write the actor's off-R transform fields (+kPosition, +kHeading, body +0x70/+0x80/+0xb8)
+// directly without touching R or inspecting link registers.
+int on_set_position(::Ctx* c, uint64_t, void*) {
     const uint64_t base = st().base;
-    if (!base) return 0;
-    const uint64_t lr = c->x[30];
-    if (lr >= base + kPosHeadingFrom && lr < base + kPosHeadingTo) {
-        c->x[0] = 0;
-        return 1;
+    const uint64_t actor = c->x[0];
+    const uint64_t pos_ptr = c->x[1];
+    const uint32_t sync_body = static_cast<uint32_t>(c->x[2]);
+    if (!base || !actor || !pos_ptr || !guest::ok(pos_ptr, 16) || !guest::ok(actor + L::kPosition, 16)) return 1;
+    float p[4];
+    std::memcpy(p, reinterpret_cast<const void*>(pos_ptr), sizeof p);
+    // Native 0x2e3e1c Y-floor clamp when the world global is active.
+    if (guest::deref(base + L::kWorld) != 0) {
+        if (static_cast<int16_t>(std::trunc(p[1] / 100.0f)) < 1) p[1] = 100.0f;
     }
-    return 0;
+    // Native 0x2e3e1c early-return guard below the stage floor limit.
+    const uint64_t guard = guest::deref(base + L::kSetPosGuardRoot);
+    if (guard && guest::ok(guard + L::kSetPosGuardActive, 1) &&
+        guest::rd<uint8_t>(guard + L::kSetPosGuardMode) <= 5 &&
+        guest::rd<uint8_t>(guard + L::kSetPosGuardActive) != 0) {
+        const uint64_t s0 = guest::deref(guest::deref(base + L::kGotVisCfg));
+        const uint64_t s1 = s0 ? guest::deref(s0 + 8) : 0;
+        if (s1 && guest::ok(s1 + L::kSetPosLimitOff, 4)) {
+            const float limit = static_cast<float>(guest::rd<int32_t>(s1 + L::kSetPosLimitOff)) - 100.0f;
+            if (p[1] <= limit) return 1;
+        }
+    }
+    std::memcpy(reinterpret_cast<void*>(actor + L::kPosition), p, sizeof p);
+    if (sync_body && guest::ok(actor + L::kPlayerBody, 8)) {
+        const uint64_t body = guest::rd<uint64_t>(actor + L::kPlayerBody);
+        if (body && guest::ok(body + L::kBodyFlags, 2)) {
+            std::memcpy(reinterpret_cast<void*>(body + L::kBodyPos0), p, sizeof p);
+            std::memcpy(reinterpret_cast<void*>(body + L::kBodyPos1), p, sizeof p);
+            const uint16_t flags = guest::rd<uint16_t>(body + L::kBodyFlags);
+            guest::wr<uint16_t>(body + L::kBodyFlags, static_cast<uint16_t>(flags & ~uint16_t{5}));
+        }
+    }
+    return 1;
+}
+
+int on_get_position(::Ctx* c, uint64_t, void*) {
+    c->x[0] = c->x[0] + L::kPosition;
+    return 1;
+}
+
+int on_set_heading(::Ctx* c, uint64_t, void*) {
+    const uint64_t actor = c->x[0];
+    float h = c->v[0].f[0];
+    if (!actor || !std::isfinite(h) || !guest::ok(actor + L::kHeading, 4)) return 1;
+    constexpr float kPi = 3.14159265358979323846f;
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    if (h > kPi) h -= kTwoPi;
+    else if (h < -kPi) h += kTwoPi;
+    guest::wr<float>(actor + L::kHeading, h);
+    return 1;
+}
+
+int on_get_heading(::Ctx* c, uint64_t, void*) {
+    const uint64_t actor = c->x[0];
+    std::memset(&c->v[0], 0, sizeof c->v[0]);
+    if (actor && guest::ok(actor + L::kHeading, 4)) c->v[0].f[0] = guest::rd<float>(actor + L::kHeading);
+    return 1;
 }
 
 // Camera post-step (0x83b40): runs vt+0x38 + 0x83d00(cm, dt) + timers without the pure save-sync write to R+0x6cfde0..+0x6cfde8.
@@ -272,7 +321,11 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
 #endif
     }
     hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
-    hooks.add_entry(base + kIsLocalPad, &on_is_local_pad);
+    hooks.add_entry(base + L::kPlayerSetPosHook, &on_set_position);
+    hooks.add_entry(base + L::kPlayerGetPosHook, &on_get_position);
+    hooks.add_entry(base + L::kPlayerSetHeadHook, &on_set_heading);
+    hooks.add_entry(base + L::kPlayerGetHeadHook, &on_get_heading);
+    hooks.add_entry(base + L::kAbilitySet, &cut_server_writer);
     hooks.add_entry(base + kCamPostUpdate, &on_cam_post_update);
     hooks.add_entry(base + kMinimapJob, &cut_server_writer);
     hooks.add_entry(base + kMinimapWriter, &cut_server_writer);
@@ -290,7 +343,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + kPlayerSaveFlag, &cut_server_writer);
     hooks.add_entry(base + kPlayerSaveTool, &cut_server_writer);
     hooks.add_entry(base + L::kDailySpawnRefresh, &cut_server_writer);
-    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + 0x2e3d5c off-R + 0x83b40 + 0x1047704/0x4edf60/0x4ee360/0x6571a0/0x993460 cuts)", mode_name(mode));
+    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + off-R pos/head 0x2e3e1c..0x2e4420 + 0x2f85f0 + 0x83b40 + R-writer cuts)", mode_name(mode));
 }
 
 void remove() {

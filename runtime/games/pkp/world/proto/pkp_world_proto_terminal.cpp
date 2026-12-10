@@ -180,6 +180,8 @@ const char* raw_button_name(RawButton b) {
         case RawButton::OpenShop: return "OpenShop";
         case RawButton::OpenClaims: return "OpenClaims";
         case RawButton::HotbarSlot: return "HotbarSlot";
+        case RawButton::AbilityPrev: return "AbilityPrev";
+        case RawButton::AbilityNext: return "AbilityNext";
     }
     return "?";
 }

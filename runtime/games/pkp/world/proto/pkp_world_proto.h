@@ -682,6 +682,8 @@ enum class RawButton : uint8_t {
     OpenShop = 8,     // open terminal_ui Shop screen
     OpenClaims = 9,   // open terminal_ui Challenges/Stamp screen
     HotbarSlot = 10,  // select hotbar slot (arg = 0..9)
+    AbilityPrev = 11, // D-Pad Left: cycle to previous ability
+    AbilityNext = 12, // D-Pad Right: cycle to next ability
 };
 struct RawInput {
     uint32_t seq = 0;
@@ -701,7 +703,7 @@ struct Prompt {
     std::string label;
 };
 
-enum class CueKind : uint8_t { Effect = 1, Sound = 2, Animate = 3, Banner = 4, Camera = 5, Fade = 6 };
+enum class CueKind : uint8_t { Effect = 1, Sound = 2, Animate = 3, Banner = 4, Camera = 5, Fade = 6, AbilitySync = 7 };
 struct Cue {
     CueKind kind = CueKind::Effect;
     uint16_t id = 0;

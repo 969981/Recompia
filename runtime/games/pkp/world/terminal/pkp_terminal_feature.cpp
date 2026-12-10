@@ -135,8 +135,9 @@ void game_frame(::Ctx* c) {
         world::terminal::travel::game_frame(c, up);
         world::terminal::input::game_frame(c, up);
     }
-    // Native 0xa9 / 0x27 talk & choice presentation runs OUTSIDE OwnerScope so the write-wall verifies zero R writes.
+    // Native 0xa9 / 0x27 talk & choice and block outline / ability presentation run OUTSIDE OwnerScope so the write-wall verifies zero R writes.
     world::terminal::talk::game_frame(c, s.base, up);
+    world::terminal::hud::game_frame(c, s.base, up);
 }
 
 void remove() {

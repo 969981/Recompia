@@ -172,7 +172,7 @@ def _s08_talk_npc(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx
         mut_b.safe_call("tp", slot=slot, x=nx, y=ny, z=nz + 110.0, yaw=3.14159)
         _step_wait(view_b, 42)
     view_b.safe_call("pad.press", button="A", frames=8)
-    _step_wait(view_b, 50)
+    _step_wait(view_b, 75)
     snap = probe_all(view_b, mut_b, shot_path)
     # Check 2nd client isolation if provided
     b2: BridgeClient | None = ctx.get("client_b2")
