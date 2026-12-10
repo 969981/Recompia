@@ -1332,3 +1332,29 @@ entryhook 0x7100e70334
 entryhook 0x7100e6e828
 entryhook 0x71002e51d8
 entryhook 0x71002e5f30
+#   World server M9 (world/terminal/pkp_terminal_wall.cpp):
+#   Native Quest/MainMenu (0xba/0xcb), PC (0x10a/0x12d), Challenges (0x110), Shop (0x111/0x10f),
+#   and Pokedex unread R-writer client cuts.
+entryhook 0x71007d440c
+entryhook 0x7100efdfd0
+entryhook 0x7100efe640
+entryhook 0x7100f00a7c
+entryhook 0x7100f00c90
+entryhook 0x7100f046a0
+entryhook 0x7100f05934
+entryhook 0x7100f05e60
+entryhook 0x7100f06260
+entryhook 0x7100f0ede0
+entryhook 0x7100f154a0
+entryhook 0x7100f18714
+entryhook 0x7100f4d354
+entryhook 0x7100f4ed68
+entryhook 0x7100fa3e80
+entryhook 0x7100fa71dc
+entryhook 0x7100fa7aa8
+entryhook 0x7100fa9180
+entryhook 0x7100fa9540
+entryhook 0x7100fac758
+entryhook 0x7100eeea04
+entryhook 0x7100f75990
+entryhook 0x7100f856a8

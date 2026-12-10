@@ -1778,4 +1778,14 @@ constexpr uint64_t kBagHotbarSyncA = 0x2eff9c, kBagHotbarSyncB = 0x2ec198;
 constexpr uint64_t kBagDropSelected = 0xe70334;
 constexpr uint64_t kBagSortR = 0xe70130, kItemAcquireNotice = 0x2e5f30;
 
+// M9: native MainMenu (0xba) open wrapper (0xa8977c(slot=0), gated on kFlagTest(kFeatureMainMenu)) and PC/Shop/Challenges/Dex leaf R-writer cuts:
+constexpr uint64_t kMainMenuOpen = 0xa8977c;
+constexpr uint32_t kFeatureMainMenu = 0x4c;
+constexpr uint64_t kPcObjCloseR = 0x7d440c;
+constexpr uint64_t kPcTopLevelR = 0xefdfd0, kPcTopPopupA = 0xf00a7c, kPcTopPopupB = 0xf00c90;
+constexpr uint64_t kChallengeFavR = 0xf06260;
+constexpr uint64_t kShopSubPaneR = 0xf18714;
+constexpr uint64_t kPcItemsR1 = 0xf4d354, kPcItemsR2 = 0xf4ed68;
+constexpr uint64_t kDexUnreadA = 0xeeea04, kDexUnreadB = 0xf75990, kDexUnreadC = 0xf856a8;
+
 }  // namespace nxrt::games::pkp::layout

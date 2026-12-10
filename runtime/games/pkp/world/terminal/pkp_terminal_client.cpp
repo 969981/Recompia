@@ -413,6 +413,10 @@ void TerminalClient::send_replies() {
         const std::vector<uint8_t> body = proto::encode(ri);
         link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::RawInput, body.data(), body.size()));
     }
+    for (const proto::Intent& in : input::take_intents()) {
+        const std::vector<uint8_t> body = proto::encode(in);
+        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));
+    }
     for (const proto::ScreenAction& act : ui::take_actions()) {
         const std::vector<uint8_t> body = proto::encode(act);
         link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::ScreenAction, body.data(), body.size()));

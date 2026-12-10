@@ -200,10 +200,13 @@ def _s08_talk_npc(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx
         ok_u2, u2 = b2.safe_call("ui.screen")
         snap["client_b2_talk"] = t2 if ok_t2 else {"_error": t2}
         snap["client_b2_ui"] = u2 if ok_u2 else {"_error": u2}
-    # Advance / exit talk
-    for _ in range(3):
+    # Advance / exit talk cleanly
+    for _ in range(8):
+        ok_u, u = view_b.safe_call("ui.screen")
+        if ok_u and u.get("kind") == "none":
+            break
         view_b.safe_call("pad.press", button="B", frames=6)
-        _step_wait(view_b, 18)
+        _step_wait(view_b, 20)
     return snap
 
 
@@ -219,6 +222,12 @@ def _s09_quest(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx: d
 
 def _s10_pc_center(view_b: BridgeClient, mut_b: BridgeClient, shot_path: str, ctx: dict[str, Any]) -> dict[str, Any]:
     stabilize(mut_b)
+    ok_n, npcs = view_b.safe_call("npcs")
+    if ok_n and npcs.get("npcs"):
+        npc = npcs["npcs"][0]
+        slot = int(ctx.get("tp_slot", 0))
+        mut_b.safe_call("tp", slot=slot, x=float(npc["x"]), y=float(npc["y"]), z=float(npc["z"]) + 320.0, yaw=0.0)
+        _step_wait(view_b, 30)
     view_b.safe_call("pad.press", button="A", frames=8)
     _step_wait(view_b, 36)
     snap = probe_all(view_b, mut_b, shot_path)

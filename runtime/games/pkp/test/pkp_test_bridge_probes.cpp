@@ -313,10 +313,16 @@ std::string build_r_digest(uint64_t base) {
         if (guest::ok(root + d.from, d.to - d.from)) {
             const uint8_t* p = reinterpret_cast<const uint8_t*>(root + d.from);
             const size_t n = d.to - d.from;
-            if (uint64_t{d.from} + n > L::kClientOwnFrom && d.from < L::kClientOwnTo) {
+            const uint64_t claim_from = L::kSaveChallenges + L::kChallengeSize;
+            const uint64_t claim_to = L::kSaveChallenges + uint64_t{L::kChallengeMax + 1} * L::kChallengeSize;
+            const bool has_own = (uint64_t{d.from} + n > L::kClientOwnFrom && d.from < L::kClientOwnTo);
+            const bool has_claims = (uint64_t{d.from} + n > claim_from && d.from < claim_to);
+            if (has_own || has_claims) {
                 for (size_t k = 0; k < n; ++k) {
-                    const uint32_t at = d.from + static_cast<uint32_t>(k);
-                    if (at < L::kClientOwnFrom || at >= L::kClientOwnTo) h = world::proto::fnv1a_step(h, p + k, 1);
+                    const uint64_t at = uint64_t{d.from} + k;
+                    if (at >= L::kClientOwnFrom && at < L::kClientOwnTo) continue;
+                    if (at >= claim_from && at < claim_to && (at - L::kSaveChallenges) % L::kChallengeSize == 0) continue;
+                    h = world::proto::fnv1a_step(h, p + k, 1);
                 }
             } else {
                 h = world::proto::fnv1a_step(h, p, n);

@@ -273,6 +273,44 @@ int on_native_bag_drop(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// Native Shop buy intercept (0xe88868): never mutate R locally; route Buy intent to recompia-server.
+int on_native_shop_buy(::Ctx* c, uint64_t, void*) {
+    const uint32_t player = static_cast<uint32_t>(c->x[0] & 0xffu);
+    const uint32_t entry = static_cast<uint32_t>(c->x[1] & 0xffffu);
+    const uint32_t count = static_cast<uint32_t>(c->x[2] & 0xffffu);
+    const uint32_t flag = static_cast<uint32_t>(c->x[3] & 0xffu);
+    if (!entry || entry > 0x7ffu || !count || count > 999u) {
+        c->x[0] = 0;
+        return 1;
+    }
+    proto::Intent in;
+    in.type = proto::IntentType::Buy;
+    in.menu[0] = player;
+    in.menu[1] = entry;
+    in.menu[2] = count;
+    in.menu[3] = flag;
+    input::queue_intent(in);
+    c->x[0] = 1;
+    NXLOG_I(kTag, "write-wall: intercepted native Shop buy (entry %u x%u, flag %u) -> queued server Buy", entry, count, flag);
+    return 1;
+}
+
+// Native Challenge claim intercept (0x645c90): never mutate R locally; route Claim intent to recompia-server.
+int on_native_challenge_claim(::Ctx* c, uint64_t, void*) {
+    const uint32_t id = static_cast<uint32_t>(c->x[1] & 0xffffu);
+    if (!id || id > L::kChallengeMax) {
+        c->x[0] = 0;
+        return 1;
+    }
+    proto::Intent in;
+    in.type = proto::IntentType::Claim;
+    in.menu[0] = id;
+    input::queue_intent(in);
+    c->x[0] = 1;
+    NXLOG_I(kTag, "write-wall: intercepted native Challenge claim (id %u) -> queued server Claim", id);
+    return 1;
+}
+
 void tear_down_region() {
     State& s = st();
     if (s.region) {
@@ -370,6 +408,19 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kItemHistoryMark, &cut_outside_owner);
     hooks.add_entry(base + L::kItemAcquireNotice, &cut_outside_owner);
     hooks.add_entry(base + L::kBagDropSelected, &on_native_bag_drop);
+    hooks.add_entry(base + L::kShopBuy, &on_native_shop_buy);
+    hooks.add_entry(base + L::kChallengeClaim, &on_native_challenge_claim);
+    hooks.add_entry(base + L::kPcObjCloseR, &cut_server_writer);
+    hooks.add_entry(base + L::kPcTopLevelR, &cut_server_writer);
+    hooks.add_entry(base + L::kPcTopPopupA, &cut_server_writer);
+    hooks.add_entry(base + L::kPcTopPopupB, &cut_server_writer);
+    hooks.add_entry(base + L::kChallengeFavR, &cut_server_writer);
+    hooks.add_entry(base + L::kShopSubPaneR, &cut_server_writer);
+    hooks.add_entry(base + L::kPcItemsR1, &cut_server_writer);
+    hooks.add_entry(base + L::kPcItemsR2, &cut_server_writer);
+    hooks.add_entry(base + L::kDexUnreadA, &cut_server_writer);
+    hooks.add_entry(base + L::kDexUnreadB, &cut_server_writer);
+    hooks.add_entry(base + L::kDexUnreadC, &cut_server_writer);
     hooks.add_entry(base + kCamPostUpdate, &on_cam_post_update);
     hooks.add_entry(base + kMinimapJob, &cut_server_writer);
     hooks.add_entry(base + kMinimapWriter, &cut_server_writer);

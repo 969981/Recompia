@@ -40,6 +40,7 @@ struct State {
     float ray_origin[3] = {};
     float ray_dir[3] = {0, 0, 1};
     std::vector<proto::RawInput> out;
+    std::vector<proto::Intent> intents_out;
 };
 
 State& st() {
@@ -159,6 +160,12 @@ void game_frame(::Ctx* c, bool stage_up) {
         const uint64_t ok = guest::call(c, s.base + L::kBagScreenOpen, 0, 0);
         NXLOG_I(kTag, "terminal input: X -> native Bag (0x8d) via 0xa99e04(0, 0): ok=%llu", static_cast<unsigned long long>(ok & 1));
     }
+    if (rising & (1u << 9)) {                                                // +: open Pokopia's native 0xba MainMenu if unlocked
+        if ((guest::call(c, s.base + L::kFlagTest, L::kFeatureMainMenu) & 1) != 0) {
+            const uint64_t ok = guest::call(c, s.base + L::kMainMenuOpen, 0);
+            NXLOG_I(kTag, "terminal input: PLUS -> native MainMenu (0xba) via 0xa8977c(0): ok=%llu", static_cast<unsigned long long>(ok & 1));
+        }
+    }
     if (rising & (1u << 10)) {                                               // L: prev hotbar slot
         s.bar_slot = static_cast<uint8_t>((s.bar_slot + 9) % 10);
         queue_raw(proto::RawButton::HotbarSlot, s.bar_slot);
@@ -193,11 +200,27 @@ bool camera_ray(float origin[3], float dir[3]) {
     return true;
 }
 
+void queue_intent(const proto::Intent& in) {
+    State& s = st();
+    proto::Intent copy = in;
+    copy.seq = ++s.seq;
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.intents_out.push_back(std::move(copy));
+}
+
 std::vector<proto::RawInput> take_inputs() {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     std::vector<proto::RawInput> r;
     r.swap(s.out);
+    return r;
+}
+
+std::vector<proto::Intent> take_intents() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    std::vector<proto::Intent> r;
+    r.swap(s.intents_out);
     return r;
 }
 

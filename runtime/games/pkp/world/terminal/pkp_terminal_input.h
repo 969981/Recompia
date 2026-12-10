@@ -21,10 +21,14 @@ void game_frame(::Ctx* c, bool stage_up);
 // Game thread: queues a server-authoritative drop command for a specific bag slot (from native 0x8d drop intercept).
 void queue_drop(uint8_t bar_slot, uint8_t count = 1);
 
+// Game thread: queues a server-authoritative menu intent (native Shop Buy, Challenge Claim, etc.).
+void queue_intent(const proto::Intent& in);
+
 // Main thread: latest camera look ray for 20 Hz Position messages (returns false if unavailable).
 bool camera_ray(float origin[3], float dir[3]);
 
-// Main thread: drains queued RawInput messages to send reliably to recompia-server.
+// Main thread: drains queued RawInput & Intent messages to send reliably to recompia-server.
 std::vector<proto::RawInput> take_inputs();
+std::vector<proto::Intent> take_intents();
 
 }  // namespace nxrt::games::pkp::world::terminal::input
