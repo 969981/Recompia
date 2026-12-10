@@ -78,7 +78,7 @@ constexpr double kPumpSkipMin = 5.0;           // a shorter skip (a short talk) 
 constexpr double kPumpSkipLong = 60.0;         // a skip this long gets a "still busy" line while it runs (event 3707 held minutes)
 constexpr double kPumpSkipGap = 0.5;          // the test not reached this long (the story update did not run): the skip ended
 // The event runners (as pkp_journal_events.cpp has them, anonymous there): *(main + kRunners), slot 0 first, u16 +kRunEvent its event.
-constexpr uint64_t kRunners = M(0x35650f8), kRunEvent = 0x10;
+constexpr uint64_t kRunners = M(0x36e7ff8), kRunEvent = 0x10;
 
 struct Caller {
     uint64_t ret;   // return address, main +
@@ -86,36 +86,36 @@ struct Caller {
 };
 // 0x5d865c's callers (pkp_coop_story.cpp kPumpStateWrites).
 constexpr Caller kStateCallers[] = {
-    {M(0x11bcc0), "start (0x11bc60, state 2)"},
-    {M(0x11bda8), "complete (0x11bd3c, state 3)"},
-    {M(0x11c00c), "close (0x11bf9c, state 4: the pump's list B step or effect 0x15)"},
+    {M(0x12b9f0), "start (0x11bc60, state 2)"},
+    {M(0x12bad8), "complete (0x11bd3c, state 3)"},
+    {M(0x12bd4c), "close (0x11bf9c, state 4: the pump's list B step or effect 0x15)"},
 };
 // 0x5d8774's callers (PR #805's table, pkp_coop_quests.cpp's header).
 constexpr Caller kFlagCallers[] = {
-    {M(0x119c0c), "C pass: start condition holds (0x119920, state 1)"},
-    {M(0x119d94), "A pass: the list A timer passed (state 2)"},
-    {M(0x119f38), "B pass: close condition holds (state 3)"},
-    {M(0x11d644), "event-end match (0x11d4a0: talk / scene end)"},
-    {M(0x11d744), "event-end match (0x11d4a0: talk / scene end)"},
-    {M(0x115ae0), "list A quest tied to a request (0x11598c)"},
-    {M(0x1fbad8), "new day (0x1fb880)"},
-    {M(0x11bcd4), "clear: the pump's start step (0x11bc60)"},
-    {M(0x11bdbc), "clear: the pump's complete step (0x11bd3c)"},
-    {M(0x11c024), "clear: the close step (0x11bf9c)"},
+    {M(0x129638), "C pass: start condition holds (0x119920, state 1)"},
+    {M(0x1297e4), "A pass: the list A timer passed (state 2)"},
+    {M(0x1299b8), "B pass: close condition holds (state 3)"},
+    {M(0x12d404), "event-end match (0x11d4a0: talk / scene end)"},
+    {M(0x12d504), "event-end match (0x11d4a0: talk / scene end)"},
+    {M(0x124e20), "list A quest tied to a request (0x11598c)"},
+    {M(0x2126b8), "new day (0x1fb880)"},
+    {M(0x12ba04), "clear: the pump's start step (0x11bc60)"},
+    {M(0x12baec), "clear: the pump's complete step (0x11bd3c)"},
+    {M(0x12bd64), "clear: the close step (0x11bf9c)"},
 };
 // 0x11b214's callers: 0x11c0a4's slots, 0xb4b60's re-runs (P0-RE.md: quest 523 slots 2 / 1, quest 234 slot 0, set 1).
-constexpr uint64_t kEffectSlots[] = {M(0x11c124), M(0x11c16c), M(0x11c1b4), M(0x11c1fc)};
+constexpr uint64_t kEffectSlots[] = {M(0x12be64), M(0x12beac), M(0x12bef4), M(0x12bf3c)};
 constexpr Caller kEffectReruns[] = {
-    {M(0xb4ca8), "stage-start re-run (0xb4b60: quest 523 slot 2)"},
-    {M(0xb4d64), "stage-start re-run (0xb4b60: quest 523 slot 1)"},
-    {M(0xb4e40), "stage-start re-run (0xb4b60: quest 234 slot 0)"},
+    {M(0xbe668), "stage-start re-run (0xb4b60: quest 523 slot 2)"},
+    {M(0xbe758), "stage-start re-run (0xb4b60: quest 523 slot 1)"},
+    {M(0xbe838), "stage-start re-run (0xb4b60: quest 234 slot 0)"},
 };
 constexpr Caller kActionCallers[] = {
-    {M(0x10ab50), "line start (0x10aaa8, the stage start)"},
-    {M(0x10b77c), "step advance (0x10b580)"},
+    {M(0x118a90), "line start (0x10aaa8, the stage start)"},
+    {M(0x1196bc), "step advance (0x10b580)"},
 };
-constexpr Caller kBusCallers[] = {{M(0x47e1f8), "event end (runner state 4, 0x47e140)"}};
-constexpr Caller kFollowUpCallers[] = {{M(0x11b7b8),"the pump's list B close (0x11b600)"}};
+constexpr Caller kBusCallers[] = {{M(0x4d0678), "event end (runner state 4, 0x47e140)"}};
+constexpr Caller kFollowUpCallers[] = {{M(0x12b478),"the pump's list B close (0x11b600)"}};
 constexpr const char* kNotGame = "not a game caller (co-op's own call, or unknown)";
 
 template <size_t N>
@@ -658,14 +658,14 @@ void reset() {
 }
 
 constexpr WatchSite kSites[] = {
-    {{M(0x5d865c), 0x51000428u, true}, &on_state, "quest state setter 0x5d865c"},        // sub w8, w1, #1
-    {{M(0x5d8774), 0x51000428u, true}, &on_flag, "quest flag setter 0x5d8774"},          // sub w8, w1, #1
-    {{M(0x11b214), 0x39400008u, true}, &on_effect, "step effect runner 0x11b214"},       // ldrb w8, [x0]
-    {{M(0x11b6a4), 0x3607fde0u, false}, &on_pump_flag, "pump flag test 0x11b6a4"},       // tbz w0, #0, 0x11b660
-    {{M(0x10afc0), kPacibsp, true}, &on_line_actions, "step action dispatcher 0x10afc0"},
-    {{M(0x10d260), kPacibsp, true}, &on_bus_scene, "story bus scene end 0x10d260"},
-    {{M(0x11c220), kPacibsp, true}, &on_follow_ups, "follow-up listing 0x11c220"},
-    {{M(0xba728), 0x370001e0u, false}, &on_pump_busy, "story update busy test 0xba728"},   // tbnz w0, #0, 0xba764
+    {{M(0x6474e0), 0x51000428u, true}, &on_state, "quest state setter 0x6474e0"},        // sub w8, w1, #1
+    {{M(0x647680), 0x51000428u, true}, &on_flag, "quest flag setter 0x647680"},          // sub w8, w1, #1
+    {{M(0x12adb4), 0x39400008u, true}, &on_effect, "step effect runner 0x12adb4"},       // ldrb w8, [x0]
+    {{M(0x12b364), 0x3607fde0u, false}, &on_pump_flag, "pump flag test 0x12b364"},       // tbz w0, #0, 0x11b660
+    {{M(0x118f00), kPacibsp, true}, &on_line_actions, "step action dispatcher 0x118f00"},
+    {{M(0x11b900), kPacibsp, true}, &on_bus_scene, "story bus scene end 0x11b900"},
+    {{M(0x12bf60), kPacibsp, true}, &on_follow_ups, "follow-up listing 0x12bf60"},
+    {{M(0xc4728), 0x370001e0u, false}, &on_pump_busy, "story update busy test 0xc4728"},   // tbnz w0, #0, 0xba764
 };
 
 }  // namespace

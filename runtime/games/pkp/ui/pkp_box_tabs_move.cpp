@@ -13,7 +13,7 @@ namespace {
 
 // (player, Slot* with the requested count, source slot, to kind, from kind, type, id, result*, [sp] s32 page -1 = all, [sp+8] u32 page
 // size 0, [sp+0x10] u8 receive flag 0) -> bit 0: something moved. Takes what was accepted out of the source slot.
-constexpr uint64_t kMove = M(0xe6ad0c);
+constexpr uint64_t kMove = M(0xf5f62c);
 constexpr uint8_t kBoxKind = 1;
 
 using guest::call_n;

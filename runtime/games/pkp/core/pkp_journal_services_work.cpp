@@ -26,7 +26,7 @@ namespace {
 
 constexpr uint64_t kRunnerSlot = 0x2000, kRunnerEvent = 0x10, kRunnerActors = 0x1ab0;   // runner: u8 slot, u16 event, u32 count then u16 handles at +0x1ab4
 constexpr uint32_t kRunnerActorMax = 6;
-constexpr uint64_t kEventRunners = M(0x35650f8), kRunnerBusy = 0x4022;                      // *(main+...) then u8: set -> no forward
+constexpr uint64_t kEventRunners = M(0x36e7ff8), kRunnerBusy = 0x4022;                      // *(main+...) then u8: set -> no forward
 constexpr uint64_t kTripRecord = 0x3bb600;                                               // GM +: the stage-change request record {u32 phase, u32 kind}
 constexpr uint64_t kStateVisitorFlag = 0x11;                                             // GM +: u8, bit 0 set -> the talk end does not forward
 constexpr uint64_t kRecItems = 0x1c60, kRecItemList = 0x1c64, kRecSlot = 0x2000;         // event record
@@ -36,7 +36,7 @@ constexpr uint32_t kJobMax = layout::kCharaCount;                               
 constexpr uint64_t kCompChara = 0xc, kCompHandle = 8;                                    // job component: u32 chara, u16 actor handle
 constexpr uint32_t kCharaFromDataId = 4;                                                 // a resident's chara = data id + 4
 constexpr uint16_t kTakeEvent = 0x1c6, kPartTakeEvent = 0x29e;                           // balloons: the take (454), the partial take
-constexpr uint64_t kApplyJobReturn = M(0x21c518);                                           // 0x2197a0's call of 0x34dc64 (after 0x2cfc88 at 0x21c4fc)
+constexpr uint64_t kApplyJobReturn = M(0x234c44);                                           // 0x2197a0's call of 0x34dc64 (after 0x2cfc88 at 0x21c4fc)
 constexpr uint64_t kApplySender = 0x24;                                                  // 0x2197a0: x29 - : u8 the sender's Link Play index
 
 // The records of the base the readers select now, and its name.

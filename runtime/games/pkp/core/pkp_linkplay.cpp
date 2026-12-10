@@ -34,9 +34,11 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 
-// The game 2.0.1 main (build 76a489f3...): the mask builder and its story-area online block.
+// The mask builder and its story-area online block, per main build (3.0.0 keeps the same registers: x22 flag, x13 pattern).
+constexpr const char* kBuild300 = "24b7f2793553d9d274609fdd0db4b90f";
 constexpr const char* kBuild201 = "76a489f3bd3642fa5e18bd83d32c98ba";
 constexpr InteractSite kSites[] = {
+    {kBuild300, 0xba740, 0xba810, 0xf2c0002du},
     {kBuild201, 0xb0f60, 0xb1030, 0xf2c0002du},
 };
 constexpr uint64_t kSpectatorFlagReg = 22, kPatternReg = 13;

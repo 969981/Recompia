@@ -44,8 +44,8 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 
-constexpr uint64_t kPassConfig = M(0x112f008);     // mid: 0x112ec80 calling the graphics init 0x1793db0 (x1 = sp+8, the config)
-constexpr uint64_t kArenaConfig = M(0x112fb08);    // mid: the memory-config callback 0x112fae4 branching on (x3 = the struct)
+constexpr uint64_t kPassConfig = M(0x12754d8);     // mid: 0x112ec80 calling the graphics init 0x1793db0 (x1 = sp+8, the config)
+constexpr uint64_t kArenaConfig = M(0x1275fd8);    // mid: the memory-config callback 0x112fae4 branching on (x3 = the struct)
 constexpr uint64_t kGeneralOff = 0x40, kRtOff = 0xa0;   // from sp at kPassConfig
 constexpr uint64_t kArenaOff = 0x48;                    // from x3 at kArenaConfig
 

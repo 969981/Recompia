@@ -40,6 +40,14 @@ string(SHA256 _pkp_world_src_hash "${_pkp_src_manifest}")
 string(SUBSTRING "${_pkp_world_src_hash}" 0 12 _pkp_world_src_hash)
 message(STATUS "pkp: world source hash ${_pkp_world_src_hash}")
 add_compile_definitions(PKP_WORLD_SOURCE_HASH="${_pkp_world_src_hash}")
+# Which build of the game's main this game layer is for (core/pkp_game_version.h): 300 = 3.0.0 (the source's own values), 201 = 2.0.1a
+# (every M()/A() goes through the generated core/pkp_layout_v201.inc; a value with no 2.0.1a counterpart does not compile).
+set(PKP_GAME_BUILD "300" CACHE STRING "game main build: 300 (3.0.0) or 201 (2.0.1a)")
+set_property(CACHE PKP_GAME_BUILD PROPERTY STRINGS 300 201)
+if(NOT PKP_GAME_BUILD MATCHES "^(300|201)$")
+    message(FATAL_ERROR "PKP_GAME_BUILD must be 300 or 201, not '${PKP_GAME_BUILD}'")
+endif()
+add_compile_definitions(PKP_GAME_BUILD=${PKP_GAME_BUILD})
 set(NXRT_GAME_PKP_INCLUDES "${_rt}/include" "${_rt}/games" "${_pkp}" "${_rt}/src/gfx" "${_rt}/src/gfx/play")
 if(NXRT_TESTTOOLS OR NXRT_TEST_SCRIPTS)
     list(APPEND NXRT_GAME_PKP_INCLUDES "${_rt}/src/testtools")   # test/pkp_tt_probe.cpp

@@ -51,8 +51,8 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 
-constexpr uint64_t kCamCommitEnd = M(0x22aced8);   // mid: kids camera commit 0x71022a9f60 after the lock release, x19 = the camera (probe)
-constexpr uint64_t kLodJobs[] = {M(0x2371280), M(0x23719ac), M(0x2371d80)};   // entry: model LOD job builders
+constexpr uint64_t kCamCommitEnd = M(0x23f3058);   // mid: kids camera commit 0x71022a9f60 after the lock release, x19 = the camera (probe)
+constexpr uint64_t kLodJobs[] = {M(0x24b7400), M(0x24b7b2c), M(0x24b7f00)};   // entry: model LOD job builders
 
 // camera fields (property table 0x71009d3010)
 constexpr size_t kNear = 0x10, kFar = 0x14, kFxaaEnable = 0x1ec, kFxaaType = 0x1f0, kFxaaLevel = 0x200, kCascade1 = 0xafc, kCascade2 = 0xb00,
@@ -221,8 +221,8 @@ int hook_parts_lod(::Ctx* c, uint64_t at_fn, void*) {
 //                          SetLodLevel(1) (else 0). s11 * k^2 (the compare is squared), x22 = the object, s0 = the FOV factor.
 //  objb  mid 0x71008f3fa0  same function, batched objects: s0 = +0x184 handed to 0x71008f4c20, whose per-instance dist^2 <= s0 bits
 //                          (+0x350) keep the batch's models at LOD 0 (0x71008f2ca0). s0 * k^2.
-constexpr uint64_t kLodInst = M(0x2350520), kLodCell = M(0x23501bc), kLodErrA = M(0x23b7c68), kLodErrB = M(0x23b80a4), kLodSel = M(0x23be60c),
-                   kLodSet = M(0x8eb6e0), kLodObj = M(0x8f3a20), kLodObjB = M(0x8f3fa0);
+constexpr uint64_t kLodInst = M(0x24966a0), kLodCell = M(0x249633c), kLodErrA = M(0x24fdde8), kLodErrB = M(0x24fe224), kLodSel = M(0x250478c),
+                   kLodSet = M(0x9a98a0), kLodObj = M(0x8f3a20), kLodObjB = M(0x8f3fa0);
 struct LodSite {
     const char* name;
     std::atomic<uint64_t> calls{0};

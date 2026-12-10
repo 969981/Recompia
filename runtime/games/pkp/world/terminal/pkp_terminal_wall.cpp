@@ -33,26 +33,26 @@ constexpr uint64_t kPage = 0x1000;
 constexpr uint64_t kAllocGran = 0x10000;
 constexpr uint64_t kSaveRootSize = 0x171b4e0;   // single contiguous allocation in 0x22f520
 
-constexpr uint64_t kDigSpotReward = M(0x980ca0);   // non-A1 side effect inside SetBlock (0x137e20)
+constexpr uint64_t kDigSpotReward = M(0xa4af20);   // non-A1 side effect inside SetBlock (0x137e20)
 // F3 Census remaining R writers (all eliminated cleanly -> zero hot-page exclusions!):
-constexpr uint64_t kCamPostUpdate = M(0x83b40);    // camera post-step: skip R+0x6cfde0..+0x6cfde8 save-sync, keep vt+0x38 + 0x83d00 + timers
-constexpr uint64_t kCamPostCore = M(0x83d00);
-constexpr uint64_t kMinimapJob = M(0x1042600);     // m_mapSaveData (R+0x4a5428) background minimap reveal worker (calls 0x1047704)
-constexpr uint64_t kMinimapWriter = M(0x1047704);  // m_mapSaveData (R+0x4a5428) minimap reveal writer
-constexpr uint64_t kArrivalFlagsA = M(0x4edf60);   // item/dex/tutorial save-flag sync (R+0x94630)
-constexpr uint64_t kArrivalFlagsB = M(0x4ee360);   // event/campaign/area flag writer (R+0x6cecb4)
-constexpr uint64_t kPartyRestore = M(0x6571a0);    // party/follower save-restore (R+0x740154)
+constexpr uint64_t kCamPostUpdate = M(0x893a0);    // camera post-step: skip R+0x6cfde0..+0x6cfde8 save-sync, keep vt+0x38 + 0x83d00 + timers
+constexpr uint64_t kCamPostCore = M(0x89560);
+constexpr uint64_t kMinimapJob = M(0x11619c0);     // m_mapSaveData (R+0x4a5428) background minimap reveal worker (calls 0x1047704)
+constexpr uint64_t kMinimapWriter = M(0x1166ba4);  // m_mapSaveData (R+0x4a5428) minimap reveal writer
+constexpr uint64_t kArrivalFlagsA = M(0x551940);   // item/dex/tutorial save-flag sync (R+0x94630)
+constexpr uint64_t kArrivalFlagsB = M(0x551ea0);   // event/campaign/area flag writer (R+0x6cecb4)
+constexpr uint64_t kPartyRestore = M(0x6d29a0);    // party/follower save-restore (R+0x740154)
 // Follow-up census leaf R writers (0x300080/vt+0x60/0x1e31c0 + live deck-world joins):
-constexpr uint64_t kSaveLeafA = M(0x31f540);       // R+0x779c5b
-constexpr uint64_t kSaveLeafB = M(0x3e5dc8);       // R+0x76766c
-constexpr uint64_t kSaveLeafC = M(0x3243f4);       // R+0x7aa9c0
-constexpr uint64_t kSaveLeafD = M(0x2b7990);       // R+0x7b8279
-constexpr uint64_t kSaveLeafE = M(0x2a6580);       // R+0x7b80f0
-constexpr uint64_t kEnvSaveLeaf = M(0x4eb500);     // R+0x13d3a5a
-constexpr uint64_t kStageSaveLeafA = M(0x9cae1c);  // R+0x13e29c0..a80
-constexpr uint64_t kStageSaveLeafB = M(0x60c518);  // R+0xa51590
-constexpr uint64_t kPlayerSaveFlag = M(0x2dbeb4);  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
-constexpr uint64_t kPlayerSaveTool = M(0x2e8678);  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
+constexpr uint64_t kSaveLeafA = M(0x3509c0);       // R+0x779c5b
+constexpr uint64_t kSaveLeafB = M(0x429d88);       // R+0x76766c
+constexpr uint64_t kSaveLeafC = M(0x356444);       // R+0x7aa9c0
+constexpr uint64_t kSaveLeafD = M(0x2e29a4);       // R+0x7b8279
+constexpr uint64_t kSaveLeafE = M(0x2d02c0);       // R+0x7b80f0
+constexpr uint64_t kEnvSaveLeaf = M(0x54e3a0);     // R+0x13d3a5a
+constexpr uint64_t kStageSaveLeafA = M(0xaa96d8);  // R+0x13e29c0..a80
+constexpr uint64_t kStageSaveLeafB = M(0x681fb8);  // R+0xa51590
+constexpr uint64_t kPlayerSaveFlag = M(0x308ff0);  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
+constexpr uint64_t kPlayerSaveTool = M(0x317340);  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
 
 thread_local int g_owner_depth = 0;
 

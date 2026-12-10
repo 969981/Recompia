@@ -11,7 +11,7 @@
 namespace nxrt::games::pkp::view_projection {
 namespace {
 
-constexpr uint64_t kViewRoot = M(0x3483e18);     // GOT: -> the qword that holds the render views' root (0x7100088ad4..88ae8)
+constexpr uint64_t kViewRoot = M(0x35fa840);     // GOT: -> the qword that holds the render views' root (0x7100088ad4..88ae8)
 constexpr uint64_t kViewFirst = 0x49b0, kViewStride = 0x260;
 constexpr uint64_t kEye = 0x10, kLook = 0x20, kUp = 0x30, kProj = 0xc0, kViewProj = 0x100, kFov = 0x148, kAspect = 0x14c;
 constexpr uint64_t kBlockBytes = 0x150;

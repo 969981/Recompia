@@ -42,11 +42,11 @@ namespace {
 
 constexpr const char* kTag = "wslive";
 // guest addresses (main-relative)
-constexpr uint64_t kEnv = M(0x35616f8);              // Env: +0x10 weather W, +0x58 clock C, +0x150c0 tick gate
-constexpr uint64_t kResidentVt = M(0x322f7f8);        // resident actor vtable (ctor 0x294f20)
-constexpr uint64_t kActorUpdate = M(0x26b0f0), kResidentUpdate = M(0x298b20), kBrainUpdate = M(0x3cc8d0), kBrainComp = 0x2d30, kPopDriver = M(0xba8c0), kCmFrame = M(0x2ca740);
-constexpr uint64_t kEnvTick1 = M(0x1e5c48), kEnvTick2 = M(0x1ef1c0), kEnvTick3 = M(0x1f7ce0);
-constexpr uint64_t kZoneUpdate = M(0x1f97d0), kSetWeather = M(0x1f8604);
+constexpr uint64_t kEnv = M(0x36e3c38);              // Env: +0x10 weather W, +0x58 clock C, +0x150c0 tick gate
+constexpr uint64_t kResidentVt = M(0x3399840);        // resident actor vtable (ctor 0x294f20)
+constexpr uint64_t kActorUpdate = M(0x291898), kResidentUpdate = M(0x298b20), kBrainUpdate = M(0x40fbf0), kBrainComp = 0x2d30, kPopDriver = M(0xc4940), kCmFrame = M(0x2f5660);
+constexpr uint64_t kEnvTick1 = M(0x1fc528), kEnvTick2 = M(0x205aa0), kEnvTick3 = M(0x20e5e0);
+constexpr uint64_t kZoneUpdate = M(0x2101a8), kSetWeather = M(0x20ef60);
 // save root R offsets
 constexpr uint64_t kDaytime = 0x13d363c, kElapsedDays = 0x13d3638, kFastForward = 0x4a4404, kStageFlags = 0x13d3630,
                    kWeatherId = 0x13d3a56, kFunctionFlag = 0x4a26a8, kCharStatus = 0x835af0;

@@ -1,0 +1,5 @@
+# main offsets placed by hand: 2.0.1a  3.0.0  # evidence. vmap.py convert reads this before the map.
+0x3485120 0x35fbc20  # GOT slot of the pad action id table (u16[]): neighbour slots 0x3485108/0x3485128 place at 0x35fbc08/0x35fbc28; the table gained ids 97, 52 at index 13
+0x3684310 0x380bd10  # held item per player: one data vote; kStagedBag below keeps its +0x30 distance
+0x3684340 0x380bd40  # staged bag per player: one data vote, +0x30 from the held item as in 2.0.1a
+0x28037e0 0x294a5b0  # rodata float4 {0, 70, 0, 0}: same bytes, one data vote

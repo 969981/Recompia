@@ -35,7 +35,7 @@ void on_interact(::Ctx* c) {
 }
 
 constexpr WatchSite kSites[] = {
-    {{M(0x313eb4), 0xd63f0100u, false}, &on_interact, "interaction handler call 0x313eb4"},   // blr x8
+    {{M(0x343eb0), 0xd63f0100u, false}, &on_interact, "interaction handler call 0x343eb0"},   // blr x8
 };
 
 }  // namespace

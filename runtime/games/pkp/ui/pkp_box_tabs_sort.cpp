@@ -14,8 +14,8 @@ namespace nxrt::games::pkp::box_sort {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kMerge = M(0x5b3420);   // (-, Slot* first, count): tops equal stacks up from later ones
-constexpr uint64_t kSort = M(0x5b25e0);    // (1 container, Slot* base, first, count <= 600): the game's order, empty slots last
+constexpr uint64_t kMerge = M(0x61c720);   // (-, Slot* first, count): tops equal stacks up from later ones
+constexpr uint64_t kSort = M(0x61b8e0);    // (1 container, Slot* base, first, count <= 600): the game's order, empty slots last
 constexpr uint32_t kMaxSlots = 600;
 
 using guest::call;

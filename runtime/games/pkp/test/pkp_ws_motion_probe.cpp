@@ -36,7 +36,7 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "wsmotion";
-constexpr uint64_t kResidentVt = M(0x322f7f8), kResidentUpdate = M(0x298b20), kSetStep = M(0x2778cc), kZeroStep = M(0x276520);
+constexpr uint64_t kResidentVt = M(0x3399840), kResidentUpdate = M(0x298b20), kSetStep = M(0x29e20c), kZeroStep = M(0x29ce18);
 constexpr uint64_t kBody = 0x18a8, kAction = 0x18b8, kActionId = 0x984, kPos = 0x20c0, kActorSize = 0x3d20;
 constexpr size_t kBodySize = 0x100, kActSize = 0xa00;
 constexpr size_t kRegion[3] = {kActorSize, kBodySize, kActSize};
