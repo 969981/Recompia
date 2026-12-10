@@ -4,7 +4,7 @@ Ini adalah terjemahan bahasa Indonesia dari teks bahasa Inggris. Jika ada perbed
 Recompia @VERSION@ untuk Linux, SteamOS, dan Steam Deck
 
 1. Anda memerlukan driver Vulkan: driver Mesa untuk AMD dan Intel atau driver proprietary NVIDIA. Tidak perlu hal lain, karena game, runtime, dan penerjemah shader adalah biner native Linux.
-2. Jalankan @LAUNCHER@ dan pilih folder dump Anda (base/ dan updates/<version>/, masing-masing berisi exefs/ dan romfs/) atau paket .nup maupun .nx. Versi 2.0.1a wajib digunakan.
+2. Jalankan @LAUNCHER@ dan pilih folder dump Anda (base/ dan updates/<version>/, masing-masing berisi exefs/ dan romfs/) atau paket .nup maupun .nx. Versi 3.0.0 wajib digunakan (2.0.1a masih berfungsi).
 3. Tekan Set up. Pada kali pertama, alat build akan diunduh (Python dan Zig, sekitar 100 MB), lalu game dikompilasi dan shadernya diterjemahkan di PC ini. Anda dapat menjeda lalu melanjutkannya nanti.
 4. Tekan Play. Game berjalan secara native: tanpa Proton, tanpa Wine. Upscaler FSR 3 dan DLSS hanya tersedia di Windows.
 

@@ -34,9 +34,11 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 
-// The game 2.0.1 main (build 76a489f3...): the mask builder and its story-area online block.
+// The mask builder and its story-area online block, per main build (3.0.0 keeps the same registers: x22 flag, x13 pattern).
+constexpr const char* kBuild300 = "24b7f2793553d9d274609fdd0db4b90f";
 constexpr const char* kBuild201 = "76a489f3bd3642fa5e18bd83d32c98ba";
 constexpr InteractSite kSites[] = {
+    {kBuild300, 0xba740, 0xba810, 0xf2c0002du},
     {kBuild201, 0xb0f60, 0xb1030, 0xf2c0002du},
 };
 constexpr uint64_t kSpectatorFlagReg = 22, kPatternReg = 13;
@@ -82,7 +84,7 @@ int hook_mask(::Ctx* c, uint64_t, void*) {
 const char* check_str(InteractCheck c) {
     switch (c) {
         case InteractCheck::Ok: return "ok";
-        case InteractCheck::UnknownBuild: return "main is not a supported build (2.0.1 only)";
+        case InteractCheck::UnknownBuild: return "main is not a supported build (3.0.0 or 2.0.1a)";
         case InteractCheck::NotLifted: return "the lifted game libraries lack the hook site (rebuild them)";
         case InteractCheck::WordDiffers: return "the instruction at the site is not the expected one";
     }

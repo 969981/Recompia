@@ -36,8 +36,9 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "wsmotion";
-constexpr uint64_t kResidentVt = 0x322f7f8, kResidentUpdate = 0x298b20, kSetStep = 0x2778cc, kZeroStep = 0x276520;
-constexpr uint64_t kBody = 0x18a8, kAction = 0x18b8, kActionId = 0x984, kPos = 0x20c0, kActorSize = 0x3d20;
+constexpr uint64_t kResidentVt = M(0x3399840), kResidentUpdate = M(0x2bdc38), kSetStep = M(0x29e20c), kZeroStep = M(0x29ce18);
+constexpr uint64_t kBody = V300(0x19c8ull, 0x18a8ull), kAction = V300(0x19d8ull, 0x18b8ull), kActionId = 0x984,
+                   kPos = V300(0x2200ull, 0x20c0ull), kActorSize = 0x3d20;
 constexpr size_t kBodySize = 0x100, kActSize = 0xa00;
 constexpr size_t kRegion[3] = {kActorSize, kBodySize, kActSize};
 const char* kRegionName[3] = {"actor", "body", "action"};
@@ -86,7 +87,7 @@ struct S {
 
 double now() { return static_cast<double>(qpc::ticks()) / static_cast<double>(qpc::freq()); }
 uint64_t pm() { const uint64_t m = guest::deref(g_base + layout::kPlayerManager); return guest::ok(m, 0x300) ? m : 0; }
-uint64_t me() { const uint64_t m = pm(); const uint64_t ch = m ? guest::deref(m + layout::kManagerPlayer) : 0; return guest::ok(ch, 0xab10) ? ch : 0; }
+uint64_t me() { const uint64_t m = pm(); const uint64_t ch = m ? guest::deref(m + layout::kManagerPlayer) : 0; return guest::ok(ch, V300(0xb9a0ull, 0xab10ull)) ? ch : 0; }
 bool is_res(uint64_t a) { return guest::ok(a, kActorSize) && guest::rd<uint64_t>(a) == g_base + kResidentVt; }
 uint64_t region_ptr(uint64_t a, int r) {
     if (r == 0) return a;
@@ -223,10 +224,11 @@ void pick(::Ctx* c) {
     for (int i = 0; i < 4 && i < static_cast<int>(v.size()); ++i) {
         g_e[i].a = v[i].second;
         g_e[i].name = names[i];
-        const uint32_t chara = guest::rd<uint32_t>(v[i].second + 0x382c);
+        const uint32_t chara = guest::rd<uint32_t>(v[i].second + V300(0x3a9cull, 0x382cull));
         const uint64_t root = guest::deref(g_base + layout::kSaveRoot);
         NXLOG_I(kTag, "%s: actor 0x%llx id 0x%04x chara %u species %u at %.1f from the player", names[i], static_cast<unsigned long long>(v[i].second),
-                guest::rd<uint16_t>(v[i].second + 0x27fe), chara, root && chara < 0x41a ? guest::rd<uint16_t>(root + 0x835af0 + chara * 0x30 + 0x24) : 0,
+                guest::rd<uint16_t>(v[i].second + V300(0x2a10ull, 0x27feull)), chara,
+                root && chara < 0x41a ? guest::rd<uint16_t>(root + V300(0x855ce0ull, 0x835af0ull) + chara * 0x30 + 0x24) : 0,
                 std::sqrt(v[i].first));
     }
     if (v.size() > 4) g_free = v[4].second;
@@ -285,7 +287,7 @@ void line(const char* name, uint64_t a) {
         if (k > sizeof vals - 64) break;
     }
     NXLOG_I(kTag, "%s 0x%llx: pos %.1f %.1f %.1f head %.2f act %u step %.2f %.2f %.2f |%s", name, static_cast<unsigned long long>(a),
-            guest::rd<float>(a + kPos), guest::rd<float>(a + kPos + 4), guest::rd<float>(a + kPos + 8), guest::rd<float>(a + 0x2404),
+            guest::rd<float>(a + kPos), guest::rd<float>(a + kPos + 4), guest::rd<float>(a + kPos + 8), guest::rd<float>(a + V300(0x25acull, 0x2404ull)),
             act ? guest::rd<uint16_t>(act + kActionId) : 0xffffu, body ? guest::rd<float>(body + 0x30) : 0.f, body ? guest::rd<float>(body + 0x34) : 0.f,
             body ? guest::rd<float>(body + 0x38) : 0.f, vals);
 }

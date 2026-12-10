@@ -30,10 +30,10 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "wsworld";
-constexpr uint64_t kMoveByStage = 0xbd5a0;
-constexpr uint64_t kCellApply = 0x20eda0, kStreamInit = 0x1789f78, kStreamSet = 0x1789fe0, kStreamEnd = 0x178a004, kStreamFree = 0x1789fb0;
-constexpr uint64_t kNaturalTable = 0x3483c28;   // GOT: -> u8 per block id, 0 = natural terrain (0x20eda0's cVar4)
-constexpr uint64_t kFoundBit = 0x7416cc;        // R + : the dig-spot found bits 0x980ca0 sets
+constexpr uint64_t kMoveByStage = M(0xc7ae0);
+constexpr uint64_t kCellApply = M(0x226ae0), kStreamInit = M(0x18d0218), kStreamSet = M(0x18d0280), kStreamEnd = M(0x18d02a4), kStreamFree = M(0x18d0250);
+constexpr uint64_t kNaturalTable = M(0x35fa640);   // GOT: -> u8 per block id, 0 = natural terrain (0x20eda0's cVar4)
+constexpr uint64_t kFoundBit = V300(0x75f7b4ull, 0x7416ccull);       // R + : the dig-spot found bits 0x980ca0 sets
 constexpr uint64_t kRecSize = 0x1c;
 
 enum class Mode { Off, Save, Block };
@@ -70,7 +70,7 @@ uint64_t world() { const uint64_t w = guest::deref(g_base + layout::kWorld); ret
 uint64_t me() {
     const uint64_t m = guest::deref(g_base + layout::kPlayerManager);
     const uint64_t ch = guest::ok(m, 0x100) ? guest::deref(m + layout::kManagerPlayer) : 0;
-    return guest::ok(ch, 0xab10) ? ch : 0;
+    return guest::ok(ch, V300(0xb9a0ull, 0xab10ull)) ? ch : 0;
 }
 
 void shot(const char* name) {
@@ -287,7 +287,7 @@ void save_step(::Ctx* c, double t) {
         const uint32_t phase = guest::rd<uint32_t>(s + layout::kTripRecord);
         NXLOG_I(kTag, "area move: 0xbd5a0(rec, stage %u, 0, 1, 0, 0) from stage %u, record phase %u", stage, guest::rd<uint8_t>(s + layout::kStateStage), phase);
         if (phase >= layout::kTripRecordReady)
-            guest::call_n<6>(c, g_base + kMoveByStage, {s + layout::kTripRecord, stage, 0, 1, 0, 0}, guest::scratch(c));
+            guest::call_n<8>(c, g_base + kMoveByStage, {s + layout::kTripRecord, stage, 0, 1, 0, 0, 0, 0}, guest::scratch(c));
         NXLOG_I(kTag, "area move: record phase now %u", guest::rd<uint32_t>(s + layout::kTripRecord));
     }
     if (g.moved && g.loads > 0 && !g.move_shot && since > 8.0) {

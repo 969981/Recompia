@@ -26,6 +26,16 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Added
+- Game update 3.0.0 is supported and is now the main version; 2.0.1a dumps keep working.
+- The launcher offers to switch to a 3.0.0 dump when the saved one is 2.0.1a.
+- Modtopia mappings for 3.0.0.
+
+### Changed
+- Releases ship a second runtime (`pkp_rt201`) that Set up uses for 2.0.1a dumps.
+- The game stops at start with a message when its files are another update than the one Set up built for.
+- Update: Set up again is needed (relink); with a 3.0.0 dump it translates only the update's new shaders.
+
 ### Removed
 - Removed **More creatures in town** and **Creatures in town**: game update 3.0.0 raises the town limit itself. Old settings files keep loading.
 **Update:** press **Update** in the launcher, then **Set up again** once. Saves and shaders are kept; no shader is rebuilt.

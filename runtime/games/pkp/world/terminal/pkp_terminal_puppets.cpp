@@ -9,11 +9,33 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "nxrt/log.h"
+#include "world/proto/pkp_world_proto.h"
 
 namespace nxrt::games::pkp::world::terminal::puppets {
 namespace {
 
 namespace L = layout;
+using proto::kTag;
+
+constexpr uint64_t kSummaryTicks = 600;   // 3.0.0 pipeline summary line every ~10 s of world frames (PROJECT.md 6.8)
+
+// 3.0.0 budget port counters (vis_budget_300), per summary window; first_* make the one-time lines.
+struct BudgetStats {
+    uint64_t runs = 0, gated = 0, gate_flips = 0, refreshes = 0, requests = 0;
+    uint64_t skip_owner = 0, skip_cap = 0, skip_cooldown = 0, waiting = 0, cleared = 0, rearmed = 0, other_state = 0;
+    uint64_t bad_ids = 0, clamped = 0;
+    int32_t inflight = 0, cap = 0, list = 0, ids = 0;
+    bool last_open = false, first_logged = false;
+};
+
+// The module's state: only the 3.0.0 logs read it (rate limit and counts); the pipeline itself is stateless.
+struct State {
+    uint64_t ticks = 0;
+    unsigned kind5_seen = 0;
+    BudgetStats budget;
+};
+State g_state;
 
 void set_s0(::Ctx* c, float dt) {
     c->v[0].d[0] = 0;
@@ -302,6 +324,182 @@ void collect_actors(uint64_t pm, std::vector<ActorEntry>& out) {
         const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind4 + uint64_t{i} * 8);
         if (a && guest::ok(a, 8)) out.push_back({a, false, false});
     }
+    // 3.0.0 added a kind-5 group (PM + 0x490, 4 slots) that every phase of the game's PM update runs (0x2affa0 / 0x2b01a0 /
+    // 0x2b0680 / 0x2b09a0 after the kind-4 slots); 2.0.1a has none.
+    if constexpr (kGameBuild == 300) {
+        if (!guest::ok(pm + L::kManagerKind5 + L::kManagerKind5Count * 8, 8)) return;
+        unsigned seen = 0;
+        for (unsigned i = 0; i < L::kManagerKind5Count; ++i) {
+            const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind5 + uint64_t{i} * 8);
+            if (!a || !guest::ok(a, 8)) continue;
+            out.push_back({a, false, false});
+            ++seen;
+        }
+        if (seen != g_state.kind5_seen) {
+            const uint64_t a0 = guest::rd<uint64_t>(pm + L::kManagerKind5);
+            const uint64_t vt0 = (a0 && guest::ok(a0, 8)) ? guest::rd<uint64_t>(a0) : 0;
+            NXLOG_I(kTag, "puppets: kind-5 actors %u -> %u (slot 0 actor 0x%llx vt 0x%llx); run as puppets like kind 3/4",
+                    g_state.kind5_seen, seen, static_cast<unsigned long long>(a0), static_cast<unsigned long long>(vt0));
+            g_state.kind5_seen = seen;
+        }
+    }
+}
+
+// (PM, actor id) -> actor or 0, through the game's lookup 0x2a8384 [0x281360]. The id sits above the call's stack.
+uint64_t find_actor(::Ctx* c, uint64_t base, uint64_t pm, uint16_t id) {
+    const uint64_t sp = guest::scratch(c, 0x40);
+    guest::wr<uint16_t>(sp + 0x30, id);
+    return guest::call(c, base + L::kActorFind, pm, sp + 0x30, 0, 0, 0, sp + 0x20);
+}
+
+// 3.0.0 visibility / motion-pack budget: a port of the PM update's tail 0x2b0ba0..0x2b0dd0 (2.0.1a called it as 0x288e80), with the
+// game's own helpers. The client never runs 0x2b09a0 (kGmPostFrame is cut), so this is the only place the budget runs. Steps:
+// gate, the 1 s refresh 0x2b3ca0 (zeroes kPmVisTimer itself), the in-flight count over the id list at kPmVisCount, then the walk of
+// kPmVisList: state 1 waits for the model and clears (re-arming the extra timer when edge-flags bit 7 is set), state 2 requests a
+// motion pack through 0x2b0dfc while fewer than the cap are in flight. Differences from the game: unresolved ids are skipped (the game
+// has no null check) and the id count is clamped to the list's 128 slots; both are counted in the log.
+void vis_budget_300(::Ctx* c, uint64_t base, uint64_t pm, float dt) {
+    BudgetStats& st = g_state.budget;
+    ++st.runs;
+
+    const uint64_t cm = guest::deref(guest::deref(base + L::kCharaManagerRoot));
+    const bool cm_on = cm && guest::ok(cm + L::kVisGateCmByte, 1) && guest::rd<uint8_t>(cm + L::kVisGateCmByte) != 0;
+    const uint64_t isl = guest::deref(guest::deref(base + L::kIslandRoot));
+    const bool have_phase = isl && guest::ok(isl + L::kIslandPhase, 4);
+    const uint32_t phase = have_phase ? guest::rd<uint32_t>(isl + L::kIslandPhase) : 0xffffffffu;
+    const uint64_t gm = guest::deref(guest::deref(base + L::kGameManagerGot));
+    const uint8_t gm_flags = (gm && guest::ok(gm + L::kGmFlagsOff, 1)) ? guest::rd<uint8_t>(gm + L::kGmFlagsOff) : 0;
+    // 0x2b0bb0..0x2b0bd4: chara byte set and phase - 15 not in [-12, -1]; else 0x2b0bd8..0x2b0bf4: GM present with 0x80 | 0x20.
+    const bool open = (cm_on && have_phase && !(phase >= 3 && phase <= 14)) ||
+                      (gm && (gm_flags & L::kVisGateGmBits) == L::kVisGateGmBits);
+    if (!st.first_logged || open != st.last_open) {
+        if (st.first_logged) ++st.gate_flips;
+        if (!st.first_logged || st.gate_flips <= 8)
+            NXLOG_I(kTag, "puppets: 3.0.0 budget gate %s (chara byte %d, island phase %d/%u, gm 0x%llx flags 0x%02x)%s",
+                    open ? "open" : "closed", cm_on ? 1 : 0, have_phase ? 1 : 0, phase, static_cast<unsigned long long>(gm),
+                    gm_flags, st.gate_flips == 8 ? "; further flips only counted" : "");
+        st.first_logged = true;
+        st.last_open = open;
+    }
+    if (!open) {
+        ++st.gated;
+        return;
+    }
+
+    // 0x2b0bf8..0x2b0c1c: not a Link Play visitor -> sum dt, refresh once it reaches 1 s.
+    if ((guest::call(c, base + L::kIsVisitor, 0) & 1u) == 0 && guest::ok(pm + L::kPmVisTimer, 4)) {
+        const float t = guest::rd<float>(pm + L::kPmVisTimer) + dt;
+        guest::wr<float>(pm + L::kPmVisTimer, t);
+        if (!(t < 1.0f)) {
+            guest::call(c, base + L::kVisBudgetRefresh, pm);
+            ++st.refreshes;
+        }
+    }
+
+    // 0x2b0c20..0x2b0ca8: in flight = sum over the id list of (edge-flags bit 7 ? 1 : kActorVisInflight).
+    constexpr int32_t kIdSlots = 128;
+    const uint64_t ids = pm + L::kPmVisCount;
+    int32_t inflight = 0;
+    int32_t n_ids = guest::ok(ids, 4 + 2 * kIdSlots + 2) ? guest::rd<int32_t>(ids) : 0;
+    if (n_ids > kIdSlots) {
+        ++st.clamped;
+        n_ids = kIdSlots;
+    }
+    for (int32_t i = 0; i < n_ids; ++i) {
+        const uint64_t slot = (i < guest::rd<int32_t>(ids)) ? ids + 4 + 2 * uint64_t(i) : ids + 4 + 2 * uint64_t(kIdSlots);
+        const uint64_t a = find_actor(c, base, pm, guest::rd<uint16_t>(slot));
+        if (!a || !guest::ok(a + L::kActorVisInflight, 1)) {
+            ++st.bad_ids;
+            continue;
+        }
+        inflight += (guest::rd<uint8_t>(a + L::kActorOffEdgeFlags) & 0x80u) ? 1 : guest::rd<uint8_t>(a + L::kActorVisInflight);
+    }
+    st.ids = n_ids;
+
+    // 0x2b0cac..0x2b0db4: walk the list; the pointer and count are re-read after each actor, as the game does.
+    int32_t cap = 0;
+    if (const uint64_t cfg = guest::deref(guest::deref(guest::deref(base + L::kGotVisCfg))); cfg && guest::ok(cfg + L::kVisBudgetCapOff, 4))
+        cap = guest::rd<int32_t>(cfg + L::kVisBudgetCapOff);
+    st.cap = cap;
+    st.list = 0;
+    for (int32_t i = 0;; ++i) {
+        if (!guest::ok(pm + L::kPmVisListCount, 4)) break;
+        const uint64_t list = guest::rd<uint64_t>(pm + L::kPmVisList);
+        const int32_t n = guest::rd<int32_t>(pm + L::kPmVisListCount);
+        if (!list || i >= n || !guest::ok(list + 2 * uint64_t(i), 2)) break;
+        st.list = n;
+        const uint64_t a = find_actor(c, base, pm, guest::rd<uint16_t>(list + 2 * uint64_t(i)));
+        if (!a || !guest::ok(a, 8) || !guest::ok(a + L::kActorVisInflight, 1)) {
+            ++st.bad_ids;
+            continue;
+        }
+        const uint8_t state = guest::rd<uint8_t>(a + L::kActorVisState);
+        if (state == 2) {
+            const uint64_t vt = guest::rd<uint64_t>(a);
+            const uint64_t fn = (vt && guest::ok(vt + L::kActorVtVisOwner, 8)) ? guest::rd<uint64_t>(vt + L::kActorVtVisOwner) : 0;
+            const uint64_t owner = fn ? guest::call(c, fn, a) : 0;
+            if (!owner || !guest::ok(owner + L::kVisOwnerCooldown, 4)) {
+                ++st.skip_owner;
+            } else if (inflight >= cap) {
+                ++st.skip_cap;
+            } else if (!(guest::rd<float>(owner + L::kVisOwnerCooldown) <= 0.0f)) {
+                ++st.skip_cooldown;
+            } else {
+                const bool asked = (guest::call(c, base + L::kActorMotionRequest, a) & 1u) != 0;
+                inflight += asked ? 1 : 0;
+                st.requests += asked ? 1 : 0;
+            }
+        } else if (state == 1) {
+            const uint8_t ph = guest::rd<uint8_t>(a + L::kActorModelPhase);
+            const bool loaded = ph > 3 || (ph == 2 && guest::rd<uint8_t>(a + L::kActorModelFlag) != 0);
+            if (!loaded || guest::rd<float>(a + L::kActorOffExtraTimer) > 0.0f) {
+                ++st.waiting;
+                continue;
+            }
+            if (guest::rd<uint8_t>(a + L::kActorOffEdgeFlags) & 0x80u) {
+                guest::wr<uint8_t>(a + L::kActorVisRearm, static_cast<uint8_t>(guest::rd<uint8_t>(a + L::kActorVisRearm) | 2u));
+                guest::wr<float>(a + L::kActorOffExtraTimer, 1.0f);
+                ++st.rearmed;
+            }
+            guest::wr<uint8_t>(a + L::kActorVisState, 0);
+            ++st.cleared;
+        } else if (state != 0) {
+            ++st.other_state;
+        }
+    }
+    st.inflight = inflight;
+}
+
+// 3.0.0: one rate-limited line with the window's counts, enough to tell from a tester log whether puppets get their motion packs.
+void log_summary_300(const std::vector<ActorEntry>& actors) {
+    if (++g_state.ticks % kSummaryTicks != 0) return;
+    unsigned drawn = 0, modeled = 0, edge7 = 0, players = 0;
+    for (const ActorEntry& e : actors) {
+        if (e.is_player) ++players;
+        if (!guest::ok(e.actor + L::kActorVisInflight, 1)) continue;
+        drawn += guest::rd<uint8_t>(e.actor + L::kActorDrawFlag) != 0;
+        modeled += guest::rd<uint8_t>(e.actor + L::kActorModelFlag) != 0;
+        edge7 += (guest::rd<uint8_t>(e.actor + L::kActorOffEdgeFlags) & 0x80u) != 0;
+    }
+    BudgetStats& st = g_state.budget;
+    NXLOG_I(kTag,
+            "puppets: %llu ticks, %zu actors (%u players, %u kind-5), drawn %u, model %u, edge bit7 %u; budget %llu runs, %llu gated "
+            "(%llu flips), %llu refreshes, ids %d in flight %d cap %d list %d, requests %llu, skipped owner %llu cap %llu "
+            "cooldown %llu, state1 waiting %llu cleared %llu rearmed %llu, other states %llu, bad ids %llu, clamped %llu",
+            static_cast<unsigned long long>(g_state.ticks), actors.size(), players, g_state.kind5_seen, drawn, modeled, edge7,
+            static_cast<unsigned long long>(st.runs), static_cast<unsigned long long>(st.gated),
+            static_cast<unsigned long long>(st.gate_flips), static_cast<unsigned long long>(st.refreshes), st.ids, st.inflight, st.cap,
+            st.list, static_cast<unsigned long long>(st.requests), static_cast<unsigned long long>(st.skip_owner),
+            static_cast<unsigned long long>(st.skip_cap), static_cast<unsigned long long>(st.skip_cooldown),
+            static_cast<unsigned long long>(st.waiting), static_cast<unsigned long long>(st.cleared),
+            static_cast<unsigned long long>(st.rearmed), static_cast<unsigned long long>(st.other_state),
+            static_cast<unsigned long long>(st.bad_ids), static_cast<unsigned long long>(st.clamped));
+    const bool first_logged = st.first_logged, last_open = st.last_open;
+    const uint64_t flips = st.gate_flips;
+    st = BudgetStats{};
+    st.first_logged = first_logged;
+    st.last_open = last_open;
+    st.gate_flips = flips;
 }
 
 }  // namespace
@@ -313,13 +511,22 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
     actors.reserve(80);
     collect_actors(pm, actors);
 
+    // 3.0.0 [2.0.1a] game phases: 0x2afed0 [0x288574] -> 0x2affa0 [0x288640], 0x2b01a0 [0x2887e0], 0x2b0680 [0x2889c0], then
+    // 0x2b09a0 [0x288c80] from kGmPostFrame. The client runs none of them (both frames are replaced, kGmPostFrame is cut), so the
+    // per-actor jobs 0x2b01a0 registers (0xb1224 / 0xb1284, all run and waited inside it) never run either.
     // Phase 1 (replaces 0x288640): own player runs vt+0x58 (0x2faca0); puppets run pure puppet_pre_step (includes 0x268a80 model loader FSM).
+    // 3.0.0's resident vt+0x58 (0x28b6e0) adds two sub-steps after the render submit, 0x28e480(actor + 0x2528) and
+    // 0x28e7e8(actor + 0x2580); they read save data by creature id and are left out like the other logic sub-steps.
     for (const ActorEntry& e : actors) {
         if (e.is_own) call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
         else puppet_pre_step(c, base, pm, gm, e.actor, dt);
     }
 
     // Phase 2 (replaces 0x2887e0 / 0x26b0f0): anim/visual step (vt+0x108 only on own player; 0x26d020/0x26d1b8/0x26d944 omitted on all).
+    // 3.0.0 split 0x26b0f0 into 0x2916bc (to kActorAnimGroundB) and 0x291898 (from kActorAnimPostA, tail 0x293e48 = 0x26d944) and
+    // hoisted vt+0x108 into 0x2b01a0. Residents run as three jobs: 0x2bdb9c = 0x2916bc + 0x2bdc38 (kResidentUpdate), 0x2bdbdc =
+    // 0x2c5d60 [0x29c820], 0x2bdbf8 = 0x2be324 + 0x291898. 0x2bdc38, 0x2c5d60 and 0x2be324 are the three pieces of 2.0.1a's resident
+    // vt+0x108 body 0x298b20 (its vt slot is now a bare ret), so leaving them out keeps 2.0.1a's puppet behaviour.
     for (const ActorEntry& e : actors) {
         actor_anim_step(c, base, e.actor, dt, e.is_own);
     }
@@ -330,12 +537,18 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
         guest::call(c, base + L::kActorPostSync, e.actor, 0);
     }
 
-    // Phase 4 (replaces 0x288c80): visual skeleton/transform commit (omitting 0x276950/0x258b78/vt+0x68 on puppets) + 0x288e80 visibility/LOD budget owner.
+    // Phase 4 (replaces 0x288c80): visual skeleton/transform commit (omitting 0x276950/0x258b78/vt+0x68 on puppets) + 0x288e80 visibility/LOD budget owner
+    // (3.0.0: the budget is inlined in 0x2b09a0, ported as vis_budget_300).
     for (const ActorEntry& e : actors) {
         if (e.is_own) call_vt(c, e.actor, L::kActorVtPostStep, dt, true);
         else puppet_post_step(c, base, e.actor, dt, e.is_player);
     }
-    guest::call(c, base + L::kActorVisBudget, pm);
+    if constexpr (kGameBuild == 300) {
+        vis_budget_300(c, base, pm, dt);
+        log_summary_300(actors);
+    } else {
+        guest::call(c, base + L::kActorVisBudget, pm);
+    }
 }
 
 }  // namespace nxrt::games::pkp::world::terminal::puppets

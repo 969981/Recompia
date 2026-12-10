@@ -31,19 +31,19 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "wsprobe";
-constexpr uint64_t kSpawn = 0x289b40, kDelete = 0x28b760, kWarp = 0x275760, kSetPos = 0x2765b0, kLookup = 0x281360;
+constexpr uint64_t kSpawn = M(0x2b1460), kDelete = M(0x2b3680), kWarp = M(0x29bf80), kSetPos = M(0x29cee4), kLookup = M(0x2a8384);
 constexpr uint64_t kPool = 0x10, kIdCount = 0x2ac, kKind2 = 0x50;
-constexpr uint64_t kId = 0x27fe, kNet = 0x5a38;
-constexpr uint64_t kVfGetPos = 0x10, kVfLocal = 0x200, kVfMine = 0x478;
-constexpr uint64_t kLook = 0x37a8, kLookLoad = 0x2d7fcc, kLookApply = 0x2d81f4;
-constexpr uint64_t kModeCur = 0x1ec1;   // mode state machine ch+0x1eb0: +0x1ec1 current, +0x1ec2 requested
+constexpr uint64_t kId = V300(0x2a10ull, 0x27feull), kNet = V300(0x6868ull, 0x5a38ull);
+constexpr uint64_t kVfGetPos = 0x10, kVfLocal = V300(0x208ull, 0x200ull), kVfMine = V300(0x4a0ull, 0x478ull);
+constexpr uint64_t kLook = V300(0x39c8ull, 0x37a8ull), kLookLoad = M(0x304c6c), kLookApply = M(0x304fa0);
+constexpr uint64_t kModeCur = V300(0x1ff1ull, 0x1ec1ull);  // mode state machine ch+0x1eb0: +0x1ec1 current, +0x1ec2 requested
 constexpr unsigned kPlace = 1;
-constexpr uint64_t kInitMode = 0x2474;  // u16, 0x263160's 2nd argument (ch+0x1ec0+0x5b4)
-constexpr uint64_t kDaytimeA = 0x13d363c, kDaytimeB = 0x13d373c;   // static doc's m_daytime / tt probe's time of day (float s)
+constexpr uint64_t kInitMode = V300(0x2624ull, 0x2474ull); // u16, 0x263160's 2nd argument (ch+0x1ec0+0x5b4)
+constexpr uint64_t kDaytimeA = V300(0x1400b04ull, 0x13d363cull), kDaytimeB = V300(0x1400c04ull, 0x13d373cull);  // static doc's m_daytime / tt probe's time of day (float s)
 constexpr double kSettle = 5.0, kCircleSeconds = 45.0, kRadius = 90.0, kOmega = 0.9;
 constexpr float kSpacing = 70.0f;
 
-constexpr uint64_t kResidentVt = 0x322f7f8, kActorChara = 0x382c, kCharStatus = 0x835af0;
+constexpr uint64_t kResidentVt = M(0x3399840), kActorChara = V300(0x3a9cull, 0x382cull), kCharStatus = V300(0x855ce0ull, 0x835af0ull);
 
 enum class Mode { Off, G01, G06, G02 };
 Mode g_mode = Mode::Off;
@@ -73,7 +73,7 @@ State g;
 double now() { return static_cast<double>(qpc::ticks()) / static_cast<double>(qpc::freq()); }
 uint64_t pm() { const uint64_t p = guest::deref(g_base + layout::kPlayerManager); return guest::ok(p, 0x6000) ? p : 0; }
 uint64_t slot(uint64_t m, unsigned s) { return guest::deref(m + layout::kManagerPlayer + 8 * s); }
-bool live(uint64_t ch) { return guest::ok(ch, 0xab10) && guest::ok(guest::rd<uint64_t>(ch), 0x500); }
+bool live(uint64_t ch) { return guest::ok(ch, V300(0xb9a0ull, 0xab10ull)) && guest::ok(guest::rd<uint64_t>(ch), 0x500); }
 uint64_t vf(::Ctx* c, uint64_t ch, uint64_t off) { return guest::call(c, guest::rd<uint64_t>(guest::rd<uint64_t>(ch) + off), ch); }
 
 uint64_t lookup(::Ctx* c, uint64_t m, uint16_t id) {
@@ -128,7 +128,7 @@ uint64_t spawn(::Ctx* c, uint64_t m, unsigned s, unsigned net) {
             live(r) ? guest::rd<uint16_t>(r + kId) : 0u);
     if (!live(r)) return r;
     NXLOG_I(kTag, "spawn: slot %u: init mode +0x2474 = 0x%x (%s), +0x5a39 %u, mode %u/%u", s, guest::rd<uint16_t>(r + kInitMode),
-            clear ? "writing 0" : "kept", guest::rd<uint8_t>(r + 0x5a39), guest::rd<uint8_t>(r + kModeCur), guest::rd<uint8_t>(r + kModeCur + 1));
+            clear ? "writing 0" : "kept", guest::rd<uint8_t>(r + V300(0x6869ull, 0x5a39ull)), guest::rd<uint8_t>(r + kModeCur), guest::rd<uint8_t>(r + kModeCur + 1));
     if (clear) guest::wr<uint16_t>(r + kInitMode, 0);
     if (look && (vf(c, r, kVfLocal) & 0xff) == 0) build_look(c, r);
     return r;
@@ -214,10 +214,10 @@ void diff_words(const char* what, uint64_t a, uint64_t b, uint64_t size) {
 void diff_players(::Ctx* c, uint64_t m) {
     const uint64_t a = slot(m, 0), b = slot(m, 1);
     if (!live(a) || !live(b)) return;
-    diff_words("player 0 vs 1", a, b, 0xab10);
-    const uint64_t ma = guest::rd<uint64_t>(a + 0x18b0), mb = guest::rd<uint64_t>(b + 0x18b0);
+    diff_words("player 0 vs 1", a, b, V300(0xb9a0ull, 0xab10ull));
+    const uint64_t ma = guest::rd<uint64_t>(a + V300(0x19d0ull, 0x18b0ull)), mb = guest::rd<uint64_t>(b + V300(0x19d0ull, 0x18b0ull));
     NXLOG_I(kTag, "diff: +0x18b0 = 0x%llx / 0x%llx", static_cast<unsigned long long>(ma), static_cast<unsigned long long>(mb));
-    const uint64_t ra = guest::ok(ma, 0x100) ? guest::call(c, g_base + 0x69e3b0, ma) : 0, rb = guest::ok(mb, 0x100) ? guest::call(c, g_base + 0x69e3b0, mb) : 0;
+    const uint64_t ra = guest::ok(ma, 0x100) ? guest::call(c, g_base + M(0x720370), ma) : 0, rb = guest::ok(mb, 0x100) ? guest::call(c, g_base + M(0x720370), mb) : 0;
     NXLOG_I(kTag, "diff: 0x69e3b0 = 0x%llx / 0x%llx, +0xd3e %x / %x", static_cast<unsigned long long>(ra), static_cast<unsigned long long>(rb),
             guest::ok(ra, 0xd40) ? guest::rd<uint8_t>(ra + 0xd3e) : 0xffu, guest::ok(rb, 0xd40) ? guest::rd<uint8_t>(rb + 0xd3e) : 0xffu);
     if (guest::ok(ma, 0x2000) && guest::ok(mb, 0x2000)) diff_words("+0x18b0 object 0 vs 1", ma, mb, 0x2000);
@@ -332,7 +332,7 @@ void cap_after_arrival(uint64_t m) {
     if (g_cap <= 0 || g_arrival == 2) return;
     const uint64_t me = slot(m, 0);
     if (!live(me)) return;
-    const uint64_t a = guest::rd<uint64_t>(me + 0x18b8);
+    const uint64_t a = guest::rd<uint64_t>(me + V300(0x19d8ull, 0x18b8ull));
     const uint32_t act = guest::ok(a, 0x988) ? guest::rd<uint32_t>(a + 0x984) : 0;
     if (g_arrival == 0 && act == 100) {
         g_arrival = 1;

@@ -237,7 +237,8 @@ bool file(::Ctx* c, uint64_t base, const Move& m, std::string* why) {
     if (m.filer == Filer::ByIndex)
         guest::call(c, base + L::kMoveByIndex, rec, m.index, m.w[0], 0, 0, guest::scratch(c));
     else
-        guest::call_n<6>(c, base + L::kMoveByStage, {rec, m.stage, m.w[0], w3, m.w[2], m.w[3]}, guest::scratch(c));
+        // 3.0.0's filer takes w6/w7 too; every game caller passes 0 (2.0.1a ignores them)
+        guest::call_n<8>(c, base + L::kMoveByStage, {rec, m.stage, m.w[0], w3, m.w[2], m.w[3], 0, 0}, guest::scratch(c));
     g_replay = false;
     const uint32_t after = guest::rd<uint32_t>(gm + L::kTripRecord);
     NXLOG_I(kTag, "%s trip: filed %s (w3=%u [%s], home_record room=%u flag=%u) from stage %d (visited bit of stage %u: %d): record phase 0x%x -> 0x%x",

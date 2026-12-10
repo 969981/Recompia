@@ -31,28 +31,28 @@ using proto::kTag;
 
 constexpr uint64_t kPage = 0x1000;
 constexpr uint64_t kAllocGran = 0x10000;
-constexpr uint64_t kSaveRootSize = 0x171b4e0;   // single contiguous allocation in 0x22f520
+constexpr uint64_t kSaveRootSize = V300(0x170a3c0ull, 0x171b4e0ull);  // single contiguous allocation in 0x22f520
 
-constexpr uint64_t kDigSpotReward = 0x980ca0;   // non-A1 side effect inside SetBlock (0x137e20)
+constexpr uint64_t kDigSpotReward = M(0xa4af20);   // non-A1 side effect inside SetBlock (0x137e20)
 // F3 Census remaining R writers (all eliminated cleanly -> zero hot-page exclusions!):
-constexpr uint64_t kCamPostUpdate = 0x83b40;    // camera post-step: skip R+0x6cfde0..+0x6cfde8 save-sync, keep vt+0x38 + 0x83d00 + timers
-constexpr uint64_t kCamPostCore = 0x83d00;
-constexpr uint64_t kMinimapJob = 0x1042600;     // m_mapSaveData (R+0x4a5428) background minimap reveal worker (calls 0x1047704)
-constexpr uint64_t kMinimapWriter = 0x1047704;  // m_mapSaveData (R+0x4a5428) minimap reveal writer
-constexpr uint64_t kArrivalFlagsA = 0x4edf60;   // item/dex/tutorial save-flag sync (R+0x94630)
-constexpr uint64_t kArrivalFlagsB = 0x4ee360;   // event/campaign/area flag writer (R+0x6cecb4)
-constexpr uint64_t kPartyRestore = 0x6571a0;    // party/follower save-restore (R+0x740154)
+constexpr uint64_t kCamPostUpdate = M(0x893a0);    // camera post-step: skip R+0x6cfde0..+0x6cfde8 save-sync, keep vt+0x38 + 0x83d00 + timers
+constexpr uint64_t kCamPostCore = M(0x89560);
+constexpr uint64_t kMinimapJob = M(0x11619c0);     // m_mapSaveData (R+0x4a5428) background minimap reveal worker (calls 0x1047704)
+constexpr uint64_t kMinimapWriter = M(0x1166ba4);  // m_mapSaveData (R+0x4a5428) minimap reveal writer
+constexpr uint64_t kArrivalFlagsA = M(0x551940);   // item/dex/tutorial save-flag sync (R+0x94630)
+constexpr uint64_t kArrivalFlagsB = M(0x551ea0);   // event/campaign/area flag writer (R+0x6cecb4)
+constexpr uint64_t kPartyRestore = M(0x6d29a0);    // party/follower save-restore (R+0x740154)
 // Follow-up census leaf R writers (0x300080/vt+0x60/0x1e31c0 + live deck-world joins):
-constexpr uint64_t kSaveLeafA = 0x31f540;       // R+0x779c5b
-constexpr uint64_t kSaveLeafB = 0x3e5dc8;       // R+0x76766c
-constexpr uint64_t kSaveLeafC = 0x3243f4;       // R+0x7aa9c0
-constexpr uint64_t kSaveLeafD = 0x2b7990;       // R+0x7b8279
-constexpr uint64_t kSaveLeafE = 0x2a6580;       // R+0x7b80f0
-constexpr uint64_t kEnvSaveLeaf = 0x4eb500;     // R+0x13d3a5a
-constexpr uint64_t kStageSaveLeafA = 0x9cae1c;  // R+0x13e29c0..a80
-constexpr uint64_t kStageSaveLeafB = 0x60c518;  // R+0xa51590
-constexpr uint64_t kPlayerSaveFlag = 0x2dbeb4;  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
-constexpr uint64_t kPlayerSaveTool = 0x2e8678;  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
+constexpr uint64_t kSaveLeafA = M(0x3509c0);       // R+0x779c5b
+constexpr uint64_t kSaveLeafB = M(0x429d88);       // R+0x76766c
+constexpr uint64_t kSaveLeafC = M(0x356444);       // R+0x7aa9c0
+constexpr uint64_t kSaveLeafD = M(0x2e29a4);       // R+0x7b8279
+constexpr uint64_t kSaveLeafE = M(0x2d02c0);       // R+0x7b80f0
+constexpr uint64_t kEnvSaveLeaf = M(0x54e3a0);     // R+0x13d3a5a
+constexpr uint64_t kStageSaveLeafA = M(0xaa96d8);  // R+0x13e29c0..a80
+constexpr uint64_t kStageSaveLeafB = M(0x681fb8);  // R+0xa51590
+constexpr uint64_t kPlayerSaveFlag = M(0x308ff0);  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
+constexpr uint64_t kPlayerSaveTool = M(0x317340);  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
 
 thread_local int g_owner_depth = 0;
 
@@ -94,7 +94,7 @@ const char* mode_name(Mode m) {
 const char* domain_of(uint32_t off) {
     for (const L::WorldDomain& d : L::kWorldDomains)
         if (off >= d.from && off < d.to) return d.name;
-    if (off >= 0x13d3a60 && off < 0x13d4920) return "m_systemSave";
+    if (off >= V300(0x1400f30u, 0x13d3a60u) && off < V300(0x1401df0u, 0x13d4920u)) return "m_systemSave";
     return "unmapped";
 }
 
@@ -216,12 +216,12 @@ int on_get_heading(::Ctx* c, uint64_t, void*) {
 int on_cam_post_update(::Ctx* c, uint64_t, void*) {
     const uint64_t base = st().base;
     const uint64_t cm = c->x[0];
-    if (!base || !cm || !guest::ok(cm + 0xd0c, 4)) return 0;
-    if (guest::rd<uint8_t>(cm + 0xcca) == 0) return 1;
+    if (!base || !cm || !guest::ok(cm + V300(0xd4cull, 0xd0cull), 4)) return 0;
+    if (guest::rd<uint8_t>(cm + V300(0xd0aull, 0xccaull)) == 0) return 1;
     const float dt = c->v[0].f[0];
-    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + 0xcc8));
+    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08ull, 0xcc8ull)));
     if (idx >= 0 && idx < 16) {
-        const uint64_t cam = guest::rd<uint64_t>(cm + 0xc58 + static_cast<uint64_t>(idx) * 8);
+        const uint64_t cam = guest::rd<uint64_t>(cm + V300(0xc98ull, 0xc58ull) + static_cast<uint64_t>(idx) * 8);
         if (cam && guest::ok(cam, 8)) {
             const uint64_t vt = guest::rd<uint64_t>(cam);
             if (vt && guest::ok(vt + 0x38, 8)) {
@@ -234,11 +234,11 @@ int on_cam_post_update(::Ctx* c, uint64_t, void*) {
     c->v[0].d[1] = 0;
     c->v[0].f[0] = dt;
     guest::call(c, base + kCamPostCore, cm);
-    guest::wr<uint8_t>(cm + 0xccb, 1);
-    const float t0 = guest::rd<float>(cm + 0xd04);
-    if (t0 > 0.0f) guest::wr<float>(cm + 0xd04, t0 - dt);
-    const float t1 = guest::rd<float>(cm + 0xd08);
-    if (t1 > 0.0f) guest::wr<float>(cm + 0xd08, t1 - dt);
+    guest::wr<uint8_t>(cm + V300(0xd0bull, 0xccbull), 1);
+    const float t0 = guest::rd<float>(cm + V300(0xd44ull, 0xd04ull));
+    if (t0 > 0.0f) guest::wr<float>(cm + V300(0xd44ull, 0xd04ull), t0 - dt);
+    const float t1 = guest::rd<float>(cm + V300(0xd48ull, 0xd08ull));
+    if (t1 > 0.0f) guest::wr<float>(cm + V300(0xd48ull, 0xd08ull), t1 - dt);
     return 1;
 }
 
