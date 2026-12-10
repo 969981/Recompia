@@ -6,5 +6,8 @@
 namespace nxrt::games::pkp {
 
 extern const Feature kTerminalClientFeature;
+#if NXRT_TESTTOOLS
+int terminal_client_member();
+#endif
 
 }  // namespace nxrt::games::pkp

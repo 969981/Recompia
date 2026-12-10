@@ -13,6 +13,15 @@
 #include "render/pkp_shoulder_camera.h"
 #include "render/pkp_taa.h"
 #include "world/terminal/pkp_terminal_feature.h"
+#if NXRT_TESTTOOLS
+#include "test/pkp_test_bridge.h"
+#include "test/pkp_test_bridge_probes.h"
+#include "world/terminal/pkp_terminal_hud.h"
+#include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_ui.h"
+#include "world/terminal/pkp_terminal_wall.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -24,7 +33,7 @@
 namespace nxrt::games::pkp {
 namespace {
 
-constexpr std::array<const Feature*, 9> kFeatures = {
+constexpr const Feature* kFeatures[] = {
     &kSaveUuidFeature,
     &kPlayFeature,
     &kKbmFeature,
@@ -34,10 +43,14 @@ constexpr std::array<const Feature*, 9> kFeatures = {
     &kTaaFeature,
     &kShoulderCameraFeature,
     &kTerminalClientFeature,
+#if NXRT_TESTTOOLS
+    &kTestBridgeFeature,
+#endif
 };
+constexpr size_t kFeatureCount = std::size(kFeatures);
 
 struct Registry {
-    HookSet sets[kFeatures.size()];
+    HookSet sets[kFeatureCount];
     HookSet tick;
     bool render_installed = false;
     bool installed = false;
@@ -57,7 +70,7 @@ int hook_game_frame(::Ctx* c, uint64_t, void*) {
 void install_render_all(uint64_t base, const play::DisplaySettings& d, int window_w, int window_h) {
     Registry& r = reg();
     if (r.render_installed) return;
-    for (size_t i = 0; i < kFeatures.size(); ++i)
+    for (size_t i = 0; i < kFeatureCount; ++i)
         if (kFeatures[i]->install_render) kFeatures[i]->install_render(base, d, window_w, window_h, r.sets[i]);
     r.render_installed = true;
 }
@@ -65,8 +78,81 @@ void install_render_all(uint64_t base, const play::DisplaySettings& d, int windo
 void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     Registry& r = reg();
     if (r.installed) return;
+#if NXRT_TESTTOOLS
+    test_bridge::Role br;
+    br.name = "world_client";
+    br.has_renderer = true;
+    br.allow_world_mut = false;
+    br.status = [](::Ctx* c, uint64_t b, uint64_t frame, std::string* out) {
+        const uint64_t wv = world::terminal::wall::violation_count();
+        const uint64_t lv = world::terminal::wall::logic_violation_count();
+        *out = "{\"bridge_role\":\"world_client\",\"member\":" + std::to_string(terminal_client_member()) +
+               ",\"stage_up\":" + test_bridge::b2s(test_bridge::stage_is_up(b)) +
+               ",\"area\":" + std::to_string(test_bridge::current_area(b)) +
+               ",\"title_name_missing\":" + test_bridge::b2s(test_bridge::title_name_missing(c, b)) +
+               ",\"wall_armed\":" + test_bridge::b2s(world::terminal::wall::armed()) +
+               ",\"write_violations\":" + std::to_string(wv) + ",\"logic_violations\":" + std::to_string(lv) +
+               ",\"frame\":" + std::to_string(frame) + "}";
+        return true;
+    };
+    br.wall_violations = [](std::string* out) {
+        const uint64_t wv = world::terminal::wall::violation_count();
+        const uint64_t lv = world::terminal::wall::logic_violation_count();
+        const auto entries = world::terminal::wall::recent_violations();
+        std::string arr = "[";
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const auto& e = entries[i];
+            if (i > 0) arr += ",";
+            arr += "{\"kind\":" + test_bridge::jstr(e.is_logic ? "logic" : "write") +
+                   ",\"r_off\":" + std::to_string(e.r_off) + ",\"fn_rel\":" + std::to_string(e.fn_rel) +
+                   ",\"hits\":" + std::to_string(e.hits) + ",\"domain\":" + test_bridge::jstr(e.domain) +
+                   ",\"detail\":" + test_bridge::jstr(e.detail) + "}";
+        }
+        arr += "]";
+        *out = "{\"armed\":" + std::string(test_bridge::b2s(world::terminal::wall::armed())) +
+               ",\"logic_wall_instrumented\":true,\"write_violations\":" + std::to_string(wv) +
+               ",\"logic_violations\":" + std::to_string(lv) +
+               ",\"total\":" + std::to_string(wv + lv) + ",\"entries\":" + arr + "}";
+        return true;
+    };
+    br.on_logic_violation = [](const char* detail, uint64_t fn_rel) {
+        world::terminal::wall::record_logic_violation(detail, fn_rel);
+    };
+    br.extra_ui_screen = [](std::string* out) {
+        const auto snap = world::terminal::ui::snapshot();
+        *out = "{\"open\":" + std::string(test_bridge::b2s(snap.open)) + ",\"window_id\":" + std::to_string(snap.window_id) +
+               ",\"rev\":" + std::to_string(snap.rev) + ",\"kind\":" + std::to_string(snap.kind) +
+               ",\"title\":" + test_bridge::jstr(snap.title) + "}";
+        return true;
+    };
+    br.extra_talk = [](std::string* out) {
+        const auto snap = world::terminal::talk::snapshot();
+        std::string ch = "[";
+        for (size_t i = 0; i < snap.choices.size(); ++i) {
+            if (i > 0) ch += ",";
+            ch += test_bridge::jstr(snap.choices[i]);
+        }
+        ch += "]";
+        *out = "{\"open\":" + std::string(test_bridge::b2s(snap.open)) + ",\"watcher\":" + test_bridge::b2s(snap.watcher) +
+               ",\"is_choices\":" + test_bridge::b2s(snap.is_choices) + ",\"talk_id\":" + std::to_string(snap.talk_id) +
+               ",\"chara\":" + std::to_string(snap.chara) + ",\"cursor\":" + std::to_string(snap.cursor) +
+               ",\"message\":" + test_bridge::jstr(snap.message) + ",\"choices\":" + ch + "}";
+        return true;
+    };
+    br.extra_target = [](std::string* out) {
+        float orig[3] = {}, dir[3] = {};
+        const bool have_ray = world::terminal::input::camera_ray(orig, dir);
+        const auto pr = world::terminal::hud::current_prompt();
+        *out = "{\"have_ray\":" + std::string(test_bridge::b2s(have_ray)) + ",\"origin\":[" + test_bridge::jnum(orig[0]) + "," +
+               test_bridge::jnum(orig[1]) + "," + test_bridge::jnum(orig[2]) + "],\"dir\":[" + test_bridge::jnum(dir[0]) + "," +
+               test_bridge::jnum(dir[1]) + "," + test_bridge::jnum(dir[2]) + "],\"prompt_target\":" +
+               std::to_string(static_cast<uint8_t>(pr.target)) + ",\"prompt_label\":" + test_bridge::jstr(pr.label) + "}";
+        return true;
+    };
+    test_bridge::set_role(br);
+#endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);
-    for (size_t i = 0; i < kFeatures.size(); ++i)
+    for (size_t i = 0; i < kFeatureCount; ++i)
         if (kFeatures[i]->install) kFeatures[i]->install(FeatureInstall{base, host, s, r.sets[i]});
     r.installed = true;
 }
@@ -84,7 +170,7 @@ void settings_changed_all(const play::Settings& s) {
 void remove_all() {
     Registry& r = reg();
     r.tick.clear();
-    for (size_t i = kFeatures.size(); i-- > 0;) {
+    for (size_t i = kFeatureCount; i-- > 0;) {
         r.sets[i].clear();
         if (kFeatures[i]->remove) kFeatures[i]->remove();
     }
@@ -92,7 +178,7 @@ void remove_all() {
 }
 
 bool layer_on(const Feature* f) { return f->overlay_active && f->overlay_draw && f->overlay_active(); }
-bool overlay_active_all() { return std::any_of(kFeatures.begin(), kFeatures.end(), layer_on); }
+bool overlay_active_all() { return std::any_of(std::begin(kFeatures), std::end(kFeatures), layer_on); }
 void overlay_draw_all(gfx::OverlayCanvas& c) {
     for (const Feature* f : kFeatures)
         if (layer_on(f)) f->overlay_draw(c);

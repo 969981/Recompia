@@ -174,6 +174,7 @@ constexpr uint64_t kMotionPackMgr = 0x3561738, kMotionPacks = 0x8c830, kPackOfCh
 constexpr uint64_t kPackRequest = 0x8d20a0, kPackRelease = 0x8d2420, kPackLoaded = 0x8d1130;
 
 // ---- save data ----
+constexpr uint64_t kSavePosition = 0x7419f0;     // the local player's position while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSaveHeading = 0x741a10;      // the local player's heading while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSavePlayTime = 0x4a5418;     // double: the save's play time in seconds (0x71011358e0 reads it for "PlayHour")
 // The items (pkp_items.h has a slot's fields and how they were measured).
@@ -999,6 +1000,9 @@ constexpr uint64_t kPlayerActorId = 0x27fe;       // player character + : u16 it
 constexpr uint64_t kSpawnPlayer = 0x289b40;
 constexpr uint64_t kDeletePlayer = 0x28b760;      // (PM, pm slot): the slot's player is removed at once
 constexpr uint64_t kPlayerInitMode = 0x2474;
+// Actor draw/visibility fields (render handle, occlusion-dither fade, and model/draw/transform gate bytes; verified runtime):
+constexpr uint64_t kActorModelFlag = 0x186f, kActorXformFlag = 0x21ac, kActorRenderHandle = 0x23d4;
+constexpr uint64_t kActorDrawAlpha = 0x23e0, kActorDrawFlag = 0x2431;
 constexpr uint64_t kPlayerLook = 0x37a8;          // player character + : the appearance component A
 constexpr uint64_t kLookLoad = 0x2d7fcc;          // (A, generate): 1 makes a random look
 constexpr uint64_t kLookApply = 0x2d81f4;         // (A): builds the model from the look

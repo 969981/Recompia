@@ -6,9 +6,15 @@
 #include "core/pkp_layout.h"
 #include "core/pkp_save_uuid.h"
 #include "world/server/program/pkp_server_feature.h"
+#if NXRT_TESTTOOLS
+#include "test/pkp_test_bridge.h"
+#include "test/pkp_test_bridge_probes.h"
+#include "world/server/pkp_world_weather.h"
+#endif
 
 #include <array>
 #include <cstring>
+#include <iterator>
 
 #include "play_game.h"
 #include "play_types.h"
@@ -16,14 +22,18 @@
 namespace nxrt::games::pkp {
 namespace {
 
-constexpr std::array<const Feature*, 3> kFeatures = {
+constexpr const Feature* kFeatures[] = {
     &kSaveUuidFeature,
     &kJobSpinFeature,
     &kServerFeature,
+#if NXRT_TESTTOOLS
+    &kTestBridgeFeature,
+#endif
 };
+constexpr size_t kFeatureCount = std::size(kFeatures);
 
 struct Registry {
-    HookSet sets[kFeatures.size()];
+    HookSet sets[kFeatureCount];
     HookSet tick;
     bool installed = false;
 };
@@ -42,8 +52,31 @@ int hook_game_frame(::Ctx* c, uint64_t, void*) {
 void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     Registry& r = reg();
     if (r.installed) return;
+#if NXRT_TESTTOOLS
+    test_bridge::Role br;
+    br.name = "world_server";
+    br.has_renderer = false;
+    br.allow_world_mut = true;
+    br.status = [](::Ctx* c, uint64_t b, uint64_t frame, std::string* out) {
+        *out = "{\"bridge_role\":\"world_server\",\"players\":" + std::to_string(server_player_count()) +
+               ",\"stage_up\":" + test_bridge::b2s(test_bridge::stage_is_up(b)) +
+               ",\"area\":" + std::to_string(test_bridge::current_area(b)) +
+               ",\"title_name_missing\":" + test_bridge::b2s(test_bridge::title_name_missing(c, b)) +
+               ",\"frame\":" + std::to_string(frame) + "}";
+        return true;
+    };
+    br.server_tp = [](unsigned slot, const float pos[3], float yaw, std::string* out_msg) {
+        *out_msg = server_queue_tp(slot, pos, yaw);
+        return true;
+    };
+    br.server_weather = [](unsigned id, bool lock, std::string* out_msg) {
+        *out_msg = world::server::weather::set(id, lock);
+        return true;
+    };
+    test_bridge::set_role(br);
+#endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);
-    for (size_t i = 0; i < kFeatures.size(); ++i)
+    for (size_t i = 0; i < kFeatureCount; ++i)
         if (kFeatures[i]->install) kFeatures[i]->install(FeatureInstall{base, host, s, r.sets[i]});
     r.installed = true;
 }
@@ -56,7 +89,7 @@ void frame_all(bool in_game, double step_seconds, play::GameFrame* out) {
 void remove_all() {
     Registry& r = reg();
     r.tick.clear();
-    for (size_t i = kFeatures.size(); i-- > 0;) {
+    for (size_t i = kFeatureCount; i-- > 0;) {
         r.sets[i].clear();
         if (kFeatures[i]->remove) kFeatures[i]->remove();
     }

@@ -3,6 +3,7 @@
 // server ScreenOpen / ScreenUpdate / ScreenClose messages (window_id + rev). Sends only ScreenAction back to the server.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "nxrt/overlay_canvas.h"
@@ -10,8 +11,21 @@
 
 namespace nxrt::games::pkp::world::terminal::ui {
 
+#if NXRT_TESTTOOLS
+struct Snapshot {
+    bool open = false;
+    uint32_t window_id = 0;
+    uint32_t rev = 0;
+    uint8_t kind = 0;
+    std::string title;
+};
+#endif
+
 void clear();
 bool open();
+#if NXRT_TESTTOOLS
+Snapshot snapshot();
+#endif
 
 // Main thread: server screen lifecycle messages.
 void on_open(const proto::ScreenState& s);

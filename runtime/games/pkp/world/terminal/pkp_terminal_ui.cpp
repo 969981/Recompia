@@ -61,6 +61,14 @@ bool open() {
     return st().is_open;
 }
 
+#if NXRT_TESTTOOLS
+Snapshot snapshot() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    return {s.is_open, s.screen.window_id, s.screen.rev, static_cast<uint8_t>(s.screen.kind), s.screen.title};
+}
+#endif
+
 void on_open(const proto::ScreenState& sc) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);

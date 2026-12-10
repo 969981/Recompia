@@ -10,6 +10,9 @@ namespace nxrt::games::pkp::world::terminal::hud {
 void clear();
 void on_prompt(const proto::Prompt& p);
 void on_cue(const proto::Cue& c);
+#if NXRT_TESTTOOLS
+proto::Prompt current_prompt();
+#endif
 
 bool active();
 void draw(nxrt::gfx::OverlayCanvas& c);

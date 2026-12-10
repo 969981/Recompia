@@ -184,4 +184,11 @@ const Feature kTerminalClientFeature = {
     .overlay_draw = &overlay_draw,
 };
 
+#if NXRT_TESTTOOLS
+int terminal_client_member() {
+    auto* c = st().client_ptr.load(std::memory_order_acquire);
+    return c ? c->member() : -1;
+}
+#endif
+
 }  // namespace nxrt::games::pkp

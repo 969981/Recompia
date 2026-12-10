@@ -67,8 +67,12 @@ struct State {
     uint64_t alias_size = 0;
     bool is_armed = false;
     std::atomic<uint64_t> violations{0};
+    std::atomic<uint64_t> logic_violations{0};
     std::mutex log_mu;
     std::unordered_map<uint64_t, uint64_t> seen;  // key = (page << 24) ^ (guest_fn & 0xffffff) -> hit count
+#if NXRT_TESTTOOLS
+    std::vector<ViolationEntry> entries;
+#endif
     std::vector<uint64_t> written_scratch;
 };
 
@@ -108,6 +112,14 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         std::lock_guard<std::mutex> lk(s.log_mu);
         const uint64_t key = ((addr >> 12) << 24) ^ (fn_rel & 0xffffffull);
         hits = ++s.seen[key];
+#if NXRT_TESTTOOLS
+        if (s.entries.size() < 64 && hits == 1)
+            s.entries.push_back({false, r_off, fn_rel, hits, dom, ""});
+        else {
+            for (auto& e : s.entries)
+                if (!e.is_logic && (e.r_off >> 12) == (r_off >> 12) && e.fn_rel == fn_rel) { e.hits = hits; break; }
+        }
+#endif
         if (s.mode == Mode::DetectLog) should_log = (hits == 1);
         else if (s.mode == Mode::Census) should_log = (hits <= 5 || hits % 100 == 0);
     }
@@ -127,7 +139,11 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
 }
 
 // Non-A1 dig-spot/drop/sound trigger inside SetBlock (0x137e20): never run on terminal client.
-int on_dig_spot_reward(::Ctx*, uint64_t, void*) { return 1; }
+// Replicated server cell applies run inside OwnerScope (g_owner_depth > 0); only count unauthorized calls outside OwnerScope.
+int on_dig_spot_reward(::Ctx*, uint64_t, void*) {
+    if (g_owner_depth == 0) record_logic_violation("dig_spot_reward invoked on client", kDigSpotReward);
+    return 1;
+}
 
 // Redirect SetPosition (0x2e3e1c), GetPosition (0x2e4084), SetHeading (0x2e4314), and GetHeading (0x2e4420) to built-in off-R
 // actor fields (+0x20c0, +0x2404) by answering 0 from vt+0x1f8 (0x2e3d5c) for those 4 callers only. Preserves full physics & rotation.
@@ -247,9 +263,13 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     s.base = base;
     s.mode = mode;
     s.violations.store(0, std::memory_order_relaxed);
+    s.logic_violations.store(0, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(s.log_mu);
         s.seen.clear();
+#if NXRT_TESTTOOLS
+        s.entries.clear();
+#endif
     }
     hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
     hooks.add_entry(base + kIsLocalPad, &on_is_local_pad);
@@ -336,6 +356,27 @@ bool write_save(uint64_t root, uint32_t off, const void* data, size_t len) {
 }
 
 uint64_t violation_count() { return st().violations.load(std::memory_order_relaxed); }
+uint64_t logic_violation_count() { return st().logic_violations.load(std::memory_order_relaxed); }
+void record_logic_violation(const char* detail, uint64_t fn_rel) {
+    State& s = st();
+    const uint64_t n = s.logic_violations.fetch_add(1, std::memory_order_relaxed) + 1;
+#if NXRT_TESTTOOLS
+    {
+        std::lock_guard<std::mutex> lk(s.log_mu);
+        if (s.entries.size() < 64)
+            s.entries.push_back({true, 0, fn_rel, 1, "logic", detail ? detail : ""});
+    }
+#endif
+    NXLOG_E(kTag, "logic-wall VIOLATION #%llu: %s (main+0x%llx)",
+            static_cast<unsigned long long>(n), detail ? detail : "", static_cast<unsigned long long>(fn_rel));
+}
+#if NXRT_TESTTOOLS
+std::vector<ViolationEntry> recent_violations() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.log_mu);
+    return s.entries;
+}
+#endif
 bool armed() { return st().is_armed; }
 
 }  // namespace nxrt::games::pkp::world::terminal::wall

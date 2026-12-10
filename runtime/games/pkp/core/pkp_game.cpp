@@ -22,10 +22,14 @@
 #include "ui/pkp_menu.h"
 #include "ui/pkp_prompt_scale.h"
 #if NXRT_TESTTOOLS
+#include "core/pkp_coop_internal.h"
+#include "core/pkp_coop_standing.h"
+#include "core/pkp_coop_stores.h"
 #include "test/pkp_coop_probe.h"
 #include "test/pkp_movie_test.h"
 #include "test/pkp_taa_probe.h"
 #include "test/pkp_test_bridge.h"
+#include "test/pkp_test_bridge_probes.h"
 #include "test/pkp_touch_probe.h"
 #include "test/pkp_ws_probe.h"
 #include "test/pkp_ws_world_probe.h"
@@ -192,6 +196,46 @@ void install_render_all(uint64_t base, const play::DisplaySettings& d, int windo
 void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     Registry& r = reg();
     if (r.installed) return;
+#if NXRT_TESTTOOLS
+    test_bridge::Role br;
+    br.name = "solo";
+    br.has_renderer = true;
+    br.allow_world_mut = true;
+    br.status = [](::Ctx* c, uint64_t b, uint64_t frame, std::string* out) {
+        using namespace coop;
+        if (coop::base() != 0) {
+            const link::Standing st = link::standing();
+            *out = "{\"bridge_role\":\"solo\",\"node\":" + std::to_string(link::self()) + ",\"role\":\"" +
+                   (role() == CoopRole::Host ? "host" : "visit") + "\",\"standing\":\"" + link::standing_name(st) +
+                   "\",\"authority\":" + test_bridge::b2s(link::is_authority()) + ",\"in_session\":" + test_bridge::b2s(link::in_session()) +
+                   ",\"synced\":" + test_bridge::b2s(entry::synced()) + ",\"members\":" + std::to_string(link::member_count()) +
+                   ",\"stage_up\":" + test_bridge::b2s(test_bridge::stage_is_up(b)) + ",\"area\":" + std::to_string(test_bridge::current_area(b)) +
+                   ",\"title_name_missing\":" + test_bridge::b2s(test_bridge::title_name_missing(c, b)) + ",\"frame\":" + std::to_string(frame) + "}";
+        } else {
+            *out = "{\"bridge_role\":\"solo\",\"node\":0,\"role\":\"solo\",\"standing\":\"offline\",\"authority\":false,"
+                   "\"in_session\":false,\"synced\":false,\"members\":0,\"stage_up\":" +
+                   std::string(test_bridge::b2s(test_bridge::stage_is_up(b))) + ",\"area\":" + std::to_string(test_bridge::current_area(b)) +
+                   ",\"title_name_missing\":" + test_bridge::b2s(test_bridge::title_name_missing(c, b)) + ",\"frame\":" + std::to_string(frame) + "}";
+        }
+        return true;
+    };
+    br.stores = [](::Ctx* c, uint64_t, std::string* out) {
+        namespace st = coop::stores;
+        std::string s = "{";
+        std::vector<st::Entry> v;
+        for (size_t i = 0; i < st::count(); ++i) {
+            const bool ok = st::read(c, static_cast<st::Store>(i), v);
+            s += std::string(i ? "," : "") + "\"" + st::name(static_cast<st::Store>(i)) + "\":{\"readable\":" + test_bridge::b2s(ok) +
+                 ",\"entries\":[";
+            for (size_t k = 0; k < v.size(); ++k)
+                s += std::string(k ? "," : "") + "[" + std::to_string(v[k].key) + "," + std::to_string(v[k].value) + "]";
+            s += "]}";
+        }
+        *out = s + "}";
+        return true;
+    };
+    test_bridge::set_role(br);
+#endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);
     for (size_t i = 0; i < kFeatureCount; ++i)
         if (kFeatures[i]->install) kFeatures[i]->install(FeatureInstall{base, host, s, r.sets[i]});

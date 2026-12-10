@@ -305,6 +305,7 @@ if(TARGET nxrt_gfx)
             "${_pkp}/test/pkp_movie_test.cpp"
             "${_pkp}/test/pkp_taa_probe.cpp"
             "${_pkp}/test/pkp_test_bridge.cpp"
+            "${_pkp}/test/pkp_test_bridge_probes.cpp"
             "${_pkp}/test/pkp_touch_probe.cpp"
             "${_pkp}/test/pkp_ws_probe.cpp"
             "${_pkp}/test/pkp_ws_world_probe.cpp"
@@ -312,7 +313,11 @@ if(TARGET nxrt_gfx)
             "${_pkp}/test/pkp_ws_move_probe.cpp"
             "${_pkp}/test/pkp_ws_talk_probe.cpp"
             "${_pkp}/test/pkp_ws_motion_probe.cpp"
-            "${_pkp}/test/pkp_ws_batch_probe.cpp")   # test-only features (pkp_game.cpp, NXRT_TESTTOOLS)
+            "${_pkp}/test/pkp_ws_batch_probe.cpp"
+            "${_pkp}/world/shared/pkp_world_players.cpp"
+            "${_pkp}/world/shared/pkp_world_residents.cpp"
+            "${_pkp}/world/shared/pkp_world_trip.cpp"
+            "${_pkp}/world/shared/pkp_world_dream.cpp")   # test-only features (pkp_game.cpp, NXRT_TESTTOOLS)
         target_include_directories(nxrt_game_pkp PRIVATE "${_rt}/src/net")   # win_sock.h for test/pkp_test_bridge.cpp
     endif()
     target_link_libraries(nxrt_game_pkp PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)
@@ -405,6 +410,13 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_moments.cpp"
         "${_pkp}/world/server/pkp_world_logs.cpp")
     target_link_libraries(nxrt_game_pkp_server PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
+    if(NXRT_TESTTOOLS)
+        target_sources(nxrt_game_pkp_server PRIVATE
+            "${_pkp}/test/pkp_test_bridge.cpp"
+            "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/ui/pkp_screens.cpp")
+        target_include_directories(nxrt_game_pkp_server PRIVATE "${_rt}/src/net")
+    endif()
 
     # Clean-room terminal client game layer (recompia-world): port display/input + world/terminal/* + kept display/apply modules ONLY.
     # NEVER links legacy world/client/ cuts, drift, digest repair, outcomes, craft, glows, follow_call, logic_off, leave, or talk_ui.
@@ -451,6 +463,13 @@ if(TARGET nxrt_gfx)
         "${_pkp}/input/pkp_baked_prompts.cpp"
         "${_pkp}/input/pkp_touch_mode.cpp")
     target_link_libraries(nxrt_game_pkp_terminal PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
+    if(NXRT_TESTTOOLS)
+        target_sources(nxrt_game_pkp_terminal PRIVATE
+            "${_pkp}/test/pkp_test_bridge.cpp"
+            "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/ui/pkp_screens.cpp")
+        target_include_directories(nxrt_game_pkp_terminal PRIVATE "${_rt}/src/net")
+    endif()
     if(PKP_RELEASE)
         target_compile_definitions(nxrt_game_pkp_terminal PRIVATE PKP_RELEASE=1)
     endif()

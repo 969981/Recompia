@@ -8,6 +8,8 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "core/pkp_hook_set.h"
 
@@ -41,8 +43,21 @@ public:
     OwnerScope& operator=(const OwnerScope&) = delete;
 };
 
-// Runtime stats for F3 census / F4 gate verification.
+// Runtime stats for F3 census / F4 / M2+ gate verification.
 uint64_t violation_count();
+uint64_t logic_violation_count();
+void record_logic_violation(const char* detail, uint64_t fn_rel = 0);
+#if NXRT_TESTTOOLS
+struct ViolationEntry {
+    bool is_logic = false;
+    uint32_t r_off = 0;
+    uint64_t fn_rel = 0;
+    uint64_t hits = 0;
+    std::string domain;
+    std::string detail;
+};
+std::vector<ViolationEntry> recent_violations();
+#endif
 bool armed();
 
 }  // namespace nxrt::games::pkp::world::terminal::wall

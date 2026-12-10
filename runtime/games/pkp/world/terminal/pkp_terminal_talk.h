@@ -4,6 +4,7 @@
 // Answer (Advance / Choice). Never runs remote runner images or emits UiDone.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "nxrt/overlay_canvas.h"
@@ -11,8 +12,24 @@
 
 namespace nxrt::games::pkp::world::terminal::talk {
 
+#if NXRT_TESTTOOLS
+struct Snapshot {
+    bool open = false;
+    bool watcher = false;
+    bool is_choices = false;
+    uint32_t talk_id = 0;
+    uint16_t chara = 0;
+    std::string message;
+    std::vector<std::string> choices;
+    int cursor = 0;
+};
+#endif
+
 void clear();
 bool open();
+#if NXRT_TESTTOOLS
+Snapshot snapshot();
+#endif
 
 // Main thread: server Present message.
 void on_present(const proto::Present& p);

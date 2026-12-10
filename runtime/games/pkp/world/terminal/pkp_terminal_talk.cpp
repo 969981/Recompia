@@ -77,6 +77,14 @@ bool open() {
     return st().is_open && !st().watcher;
 }
 
+#if NXRT_TESTTOOLS
+Snapshot snapshot() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    return {s.is_open, s.watcher, s.is_choices, s.talk_id, s.chara, s.message, s.choices, s.cursor};
+}
+#endif
+
 void on_present(const proto::Present& p) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);

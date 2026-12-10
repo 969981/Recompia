@@ -50,6 +50,13 @@ void on_cue(const proto::Cue& c) {
     }
 }
 
+#if NXRT_TESTTOOLS
+proto::Prompt current_prompt() {
+    std::lock_guard<std::mutex> lk(st().mu);
+    return st().prompt;
+}
+#endif
+
 bool active() {
     const double t = now_s();
     std::lock_guard<std::mutex> lk(st().mu);

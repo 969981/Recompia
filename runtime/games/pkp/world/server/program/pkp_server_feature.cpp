@@ -5,7 +5,9 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 #include "core/pkp_hook_set.h"
 #include "core/pkp_settings.h"
@@ -52,11 +54,24 @@ namespace {
 
 using world::proto::kTag;
 
+#if NXRT_TESTTOOLS
+struct PendingTp {
+    unsigned slot = 0;
+    float pos[3] = {};
+    float heading = 0;
+};
+#endif
+
 struct State {
     uint64_t base = 0;
     std::unique_ptr<world::server::Server> server;
     std::unique_ptr<world::server::Console> console;
     std::atomic<uint64_t> ticks{0};
+#if NXRT_TESTTOOLS
+    std::atomic<int> player_count{0};
+    std::mutex tp_mu;
+    std::vector<PendingTp> pending_tp;
+#endif
     bool stopping = false;
     bool quit_asked = false;
 };
@@ -126,7 +141,22 @@ void frame(bool, double, play::GameFrame*) {
     State& s = st();
     if (!s.server) return;
     s.server->frame(now_s(), s.ticks.load(std::memory_order_relaxed));
-    world::server::pause::set_players(s.server->players());
+    const int pcount = s.server->players();
+#if NXRT_TESTTOOLS
+    s.player_count.store(pcount, std::memory_order_relaxed);
+    {
+        std::vector<PendingTp> tps;
+        {
+            std::lock_guard<std::mutex> lk(s.tp_mu);
+            tps.swap(s.pending_tp);
+        }
+        for (const PendingTp& tp : tps) {
+            const std::string r = s.server->place_player(tp.slot, tp.pos, tp.heading);
+            NXLOG_I(kTag, "recompia-server: bridge tp slot %u -> %s", tp.slot, r.c_str());
+        }
+    }
+#endif
+    world::server::pause::set_players(pcount);
     if (s.console && !s.stopping && s.console->frame(*s.server)) {
         s.stopping = true;
         s.server->begin_stop();
@@ -218,5 +248,16 @@ const Feature kServerFeature = {
     .frame = &frame,
     .game_frame = &game_frame,
 };
+
+#if NXRT_TESTTOOLS
+int server_player_count() { return st().player_count.load(std::memory_order_relaxed); }
+
+std::string server_queue_tp(unsigned slot, const float pos[3], float heading) {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.tp_mu);
+    s.pending_tp.push_back({slot, {pos[0], pos[1], pos[2]}, heading});
+    return "queued tp for slot " + std::to_string(slot);
+}
+#endif
 
 }  // namespace nxrt::games::pkp
