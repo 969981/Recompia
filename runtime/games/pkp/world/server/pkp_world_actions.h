@@ -87,5 +87,7 @@ std::vector<proto::EntitySpawn> current_items();
 void game_frame(::Ctx* c, bool stage_up);
 // H13: game-thread read of the player's authoritative bag & money for PlayerData digest/resync.
 bool bag_of(unsigned slot, bag::Contents* out);
+// Game-thread commit of a server-authoritative bag/money change (screens/executor); emits BagChange + PlayerRecord.
+bool commit_bag(unsigned slot, const bag::Contents& b, const char* why);
 
 }  // namespace nxrt::games::pkp::world::server::actions

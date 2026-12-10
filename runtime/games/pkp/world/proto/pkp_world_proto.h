@@ -31,7 +31,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 24;   // 24: Follow intent, outcome blob, stamp card in PlayerData; 23: Anim rows
+inline constexpr uint16_t kProtocolVersion = 25;   // 25: terminal client RawInput/Prompt/Cue/Screen* + ray look_target on Position
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -62,8 +62,15 @@ enum class Kind : uint8_t {
     Photo = 30,        // both ways, reliable: photo history credit + island photo slot sync (H15)
     Moment = 31,        // server -> acting client, reliable: dex/recipe/habitat presentation moments (H16)
     Logs = 32,          // both ways, reliable: the server asks for a client's logs, the client answers with them zipped (gather-logs)
+    RawInput = 33,      // client -> server, reliable: raw button press + look ray (strict A4, never results)
+    Prompt = 34,        // server -> client, unreliable: authoritative server-resolved look target prompt
+    Cue = 35,           // server -> client, unreliable: ephemeral A1 visual/audio/camera/banner cue
+    ScreenOpen = 36,    // server -> client, reliable: open thin terminal_ui screen (window_id + rev)
+    ScreenUpdate = 37,  // server -> client, reliable: live refresh of open terminal_ui screen (window_id + rev)
+    ScreenClose = 38,   // server -> client, reliable: close terminal_ui screen (window_id)
+    ScreenAction = 39,  // client -> server, reliable: screen op (window_id + rev + op + args)
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 32;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 39;
 
 struct KindInfo {
     Kind kind;
@@ -204,13 +211,15 @@ struct WorldTime {       // reliable: f32 daytime (s since midnight), u32 days, 
 };
 // Position flags: kPosPlaced = the client has put its player where the Place said (or there was nothing to restore): before it, its
 // positions are the boot's spawn point and the server keeps the record as it was; kPosAirborne = the player is in the air (G0.7).
-inline constexpr uint8_t kPosPlaced = 1, kPosAirborne = 2;
-struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags, u16 form, u16 motion, u16 action
+inline constexpr uint8_t kPosPlaced = 1, kPosAirborne = 2, kPosHasRay = 4;
+struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags, anim, [optional cam_pos[3] + cam_dir[3]]
     uint32_t seq = 0;
     float pos[3] = {};
     float heading = 0;
     uint8_t flags = 0;
     Anim anim;            // the sender's own player
+    float cam_pos[3] = {};
+    float cam_dir[3] = {};
 };
 struct Place {           // server -> client, reliable: u8 has (0: no record, stay where the boot put you), 3 x f32 pos, f32 heading
     bool has = false;
@@ -657,6 +666,99 @@ std::vector<uint8_t> encode(const Logs& l);
 bool decode(const uint8_t* body, size_t n, Logs* l, std::string* why);
 
 // ---- byte codec used by the encoders (little-endian) ----
+// ---- terminal client interaction & screen protocol (pkp_world_proto_terminal.cpp) ----
+enum class RawButton : uint8_t {
+    Primary = 1,      // break / tool swing
+    Secondary = 2,    // place / use held item
+    Interact = 3,     // A press: pickup / talk / open container / gimmick
+    DPadUp = 4,       // follow call
+    DPadDown = 5,     // drop held item
+    OpenBag = 6,      // open terminal_ui Bag screen
+    OpenCraft = 7,    // open terminal_ui Craft screen
+    OpenShop = 8,     // open terminal_ui Shop screen
+    OpenClaims = 9,   // open terminal_ui Challenges/Stamp screen
+    HotbarSlot = 10,  // select hotbar slot (arg = 0..9)
+};
+struct RawInput {
+    uint32_t seq = 0;
+    RawButton button = RawButton::Interact;
+    uint8_t bar_slot = 0;
+    uint16_t arg = 0;
+    float ray_origin[3] = {};
+    float ray_dir[3] = {};
+};
+
+enum class PromptTarget : uint8_t { None = 0, Block = 1, Part = 2, Resident = 3, Drop = 4, Container = 5, Gimmick = 6 };
+struct Prompt {
+    PromptTarget target = PromptTarget::None;
+    uint8_t button = 0;
+    uint16_t target_id = 0;
+    int32_t cell[3] = {};
+    std::string label;
+};
+
+enum class CueKind : uint8_t { Effect = 1, Sound = 2, Animate = 3, Banner = 4, Camera = 5, Fade = 6 };
+struct Cue {
+    CueKind kind = CueKind::Effect;
+    uint16_t id = 0;
+    uint16_t actor_id = 0;
+    float at[3] = {};
+    std::string text;
+};
+
+enum class ScreenKind : uint8_t {
+    Bag = 1, Container = 2, Shop = 3, Storage = 4, StampRally = 5, Appraisal = 6, Craft = 7, Challenges = 8, TextEntry = 9
+};
+struct ScreenEntry {
+    uint16_t index = 0;
+    uint32_t item_id = 0;
+    uint16_t count = 0;
+    uint32_t extra = 0;   // price, status, or recipe id
+    uint8_t flags = 0;
+    std::string label;
+};
+struct ScreenState {
+    uint32_t window_id = 0;
+    uint32_t rev = 0;
+    ScreenKind kind = ScreenKind::Bag;
+    uint32_t money = 0;
+    uint32_t flags = 0;
+    std::string title;
+    std::vector<ScreenEntry> primary;
+    std::vector<ScreenEntry> secondary;
+};
+struct ScreenClose {
+    uint32_t window_id = 0;
+    std::string reason;
+};
+enum class ScreenOp : uint8_t {
+    Close = 1, Swap = 2, MoveToSecondary = 3, MoveToPrimary = 4, Drop = 5, Buy = 6, Craft = 7, Claim = 8, SubmitText = 9, Select = 10
+};
+struct ScreenAction {
+    uint32_t window_id = 0;
+    uint32_t rev = 0;
+    ScreenOp op = ScreenOp::Close;
+    uint16_t slot_a = 0;
+    uint16_t slot_b = 0;
+    uint16_t count = 1;
+    std::string text;
+};
+
+std::vector<uint8_t> encode(const RawInput& m);
+bool decode(const uint8_t* body, size_t n, RawInput* m, std::string* why);
+std::vector<uint8_t> encode(const Prompt& m);
+bool decode(const uint8_t* body, size_t n, Prompt* m, std::string* why);
+std::vector<uint8_t> encode(const Cue& m);
+bool decode(const uint8_t* body, size_t n, Cue* m, std::string* why);
+std::vector<uint8_t> encode(const ScreenState& m);
+bool decode(const uint8_t* body, size_t n, ScreenState* m, std::string* why);
+std::vector<uint8_t> encode(const ScreenClose& m);
+bool decode(const uint8_t* body, size_t n, ScreenClose* m, std::string* why);
+std::vector<uint8_t> encode(const ScreenAction& m);
+bool decode(const uint8_t* body, size_t n, ScreenAction* m, std::string* why);
+const char* raw_button_name(RawButton b);
+const char* screen_kind_name(ScreenKind k);
+
 struct Writer {
     std::vector<uint8_t> b;
     Writer& u8(uint8_t v) { b.push_back(v); return *this; }

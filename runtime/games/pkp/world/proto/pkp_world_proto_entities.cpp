@@ -139,6 +139,10 @@ std::vector<uint8_t> encode(const Position& p) {
     Writer w;
     w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading).u8(p.flags);
     w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action);
+    if (p.flags & kPosHasRay) {
+        w.f32(p.cam_pos[0]).f32(p.cam_pos[1]).f32(p.cam_pos[2]);
+        w.f32(p.cam_dir[0]).f32(p.cam_dir[1]).f32(p.cam_dir[2]);
+    }
     return std::move(w.b);
 }
 
@@ -151,6 +155,10 @@ bool decode(const uint8_t* body, size_t n, Position* p, std::string* why) {
     p->anim.form = r.u16();
     p->anim.motion = r.u16();
     p->anim.action = r.u16();
+    if (p->flags & kPosHasRay) {
+        for (float& f : p->cam_pos) f = r.f32();
+        for (float& f : p->cam_dir) f = r.f32();
+    }
     if (r.ok && !(std::isfinite(p->pos[0]) && std::isfinite(p->pos[1]) && std::isfinite(p->pos[2]) && std::isfinite(p->heading))) {
         *why = "a position that is not a number";
         return false;

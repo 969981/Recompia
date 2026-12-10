@@ -815,4 +815,11 @@ bool bag_of(unsigned slot, bag::Contents* out) {
     return true;
 }
 
+bool commit_bag(unsigned slot, const bag::Contents& b, const char* why) {
+    if (slot >= players::kSlots || !g_bags[slot]) return false;
+    *g_bags[slot] = b;
+    emit_bag(slot, b, why ? why : "server commit");
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::server::actions

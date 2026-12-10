@@ -34,6 +34,13 @@ constexpr KindInfo kKinds[] = {
     {Kind::Photo, "Photo", Channel::Reliable, 1, true},
     {Kind::Moment, "Moment", Channel::Reliable, 1, true},
     {Kind::Logs, "Logs", Channel::Reliable, 1, true},
+    {Kind::RawInput, "RawInput", Channel::Reliable, 1, true},
+    {Kind::Prompt, "Prompt", Channel::Unreliable, 1, true},
+    {Kind::Cue, "Cue", Channel::Unreliable, 1, true},
+    {Kind::ScreenOpen, "ScreenOpen", Channel::Reliable, 1, true},
+    {Kind::ScreenUpdate, "ScreenUpdate", Channel::Reliable, 1, true},
+    {Kind::ScreenClose, "ScreenClose", Channel::Reliable, 1, true},
+    {Kind::ScreenAction, "ScreenAction", Channel::Reliable, 1, true},
 };
 
 constexpr bool strictly_increasing() {

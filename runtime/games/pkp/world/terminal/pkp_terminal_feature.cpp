@@ -24,6 +24,9 @@
 #include "world/shared/pkp_world_title.h"
 #include "world/terminal/pkp_terminal_client.h"
 #include "world/terminal/pkp_terminal_frame.h"
+#include "world/terminal/pkp_terminal_hud.h"
+#include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_ui.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp {
@@ -96,6 +99,9 @@ void install(const FeatureInstall& in) {
     wc::moments::start(in.base);
     wc::shared::start(in.base);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
+    world::terminal::input::start(in.base);
+    world::terminal::hud::clear();
+    world::terminal::ui::clear();
 }
 
 void frame(bool, double, play::GameFrame*) {
@@ -115,6 +121,7 @@ void game_frame(::Ctx* c) {
         wc::apply::game_frame(c, up, true);
         wc::moments::game_frame(c, up);
         wc::shared::game_frame(up);
+        world::terminal::input::game_frame(c, up);
     }
 }
 
@@ -130,12 +137,24 @@ void remove() {
         wc::shared::set_save_writer(nullptr);
         wc::shared::stop();
         wc::apply::stop();
+        world::terminal::input::stop();
+        world::terminal::hud::clear();
+        world::terminal::ui::clear();
         world::terminal::wall::remove();
         world::terminal::frame::remove();
         world::title::reset();
     }
     s.client.reset();
     s.base = 0;
+}
+
+bool overlay_active() {
+    return world::terminal::ui::active() || world::terminal::hud::active();
+}
+
+void overlay_draw(gfx::OverlayCanvas& c) {
+    if (world::terminal::hud::active()) world::terminal::hud::draw(c);
+    if (world::terminal::ui::active()) world::terminal::ui::draw(c);
 }
 
 }  // namespace
@@ -146,6 +165,8 @@ const Feature kTerminalClientFeature = {
     .remove = &remove,
     .frame = &frame,
     .game_frame = &game_frame,
+    .overlay_active = &overlay_active,
+    .overlay_draw = &overlay_draw,
 };
 
 }  // namespace nxrt::games::pkp

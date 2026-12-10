@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Clean-room terminal client raw input & camera ray reader (Phase F5, Allowlist A3 & A4).
+// Reads raw mapped pad buttons from the input manager and the follow camera's eye/look-at ray, plays unconditional own
+// A3 swing animations on Primary/Secondary, and queues RawInput messages for the server. Zero target-picking logic.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "world/proto/pkp_world_proto.h"
+
+struct Ctx;
+
+namespace nxrt::games::pkp::world::terminal::input {
+
+void start(uint64_t base);
+void stop();
+
+// Game thread: reads raw button edges, routes to open UI/talk or queues RawInput, and refreshes the camera ray.
+void game_frame(::Ctx* c, bool stage_up);
+
+// Main thread: latest camera look ray for 20 Hz Position messages (returns false if unavailable).
+bool camera_ray(float origin[3], float dir[3]);
+
+// Main thread: drains queued RawInput messages to send reliably to recompia-server.
+std::vector<proto::RawInput> take_inputs();
+
+}  // namespace nxrt::games::pkp::world::terminal::input

@@ -24,6 +24,7 @@ struct Slice {
 // The container's slice; false (and *out the lookups' answer, for the log) when the game has none or it is out of range.
 bool slice(::Ctx* c, uint64_t base, uint32_t kind, uint32_t type, uint32_t id, Slice* out);
 std::vector<proto::BagSlot> read(const Slice& s);   // its slots (item word, count)
+void write(const Slice& s, const std::vector<proto::BagSlot>& slots);
 // The slice's bytes: guest address s.store + s.first * slot size, span(s) long; parse() reads slots from a copy of them (a client
 // compares its live slice with the server's copy of the same bytes).
 uint64_t first_byte(const Slice& s);

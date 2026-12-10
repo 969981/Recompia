@@ -19,6 +19,9 @@
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
+#include "world/terminal/pkp_terminal_hud.h"
+#include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_ui.h"
 
 namespace nxrt::games::pkp::world::terminal {
 namespace {
@@ -207,6 +210,36 @@ void TerminalClient::on_message(const wl::Event& e) {
             notices::post(kNotice, std::string("Not done: ") + f.why, kNoticeSeconds);
             return;
         }
+        case proto::Kind::Prompt: {
+            proto::Prompt pr;
+            if (!proto::decode(body, n, &pr, &why)) break;
+            hud::on_prompt(pr);
+            return;
+        }
+        case proto::Kind::Cue: {
+            proto::Cue cue;
+            if (!proto::decode(body, n, &cue, &why)) break;
+            hud::on_cue(cue);
+            return;
+        }
+        case proto::Kind::ScreenOpen: {
+            proto::ScreenState sc;
+            if (!proto::decode(body, n, &sc, &why)) break;
+            ui::on_open(sc);
+            return;
+        }
+        case proto::Kind::ScreenUpdate: {
+            proto::ScreenState sc;
+            if (!proto::decode(body, n, &sc, &why)) break;
+            ui::on_update(sc);
+            return;
+        }
+        case proto::Kind::ScreenClose: {
+            proto::ScreenClose cl;
+            if (!proto::decode(body, n, &cl, &why)) break;
+            ui::on_close(cl);
+            return;
+        }
         default:
             ++unhandled_;
             unhandled_last_ = k->name;
@@ -289,6 +322,7 @@ void TerminalClient::send_position(double now_s) {
     pos_s_ = now_s;
     p.seq = ++pos_seq_;
     p.flags = static_cast<uint8_t>((wc::own_player::placed() ? proto::kPosPlaced : 0) | (air ? proto::kPosAirborne : 0));
+    if (input::camera_ray(p.cam_pos, p.cam_dir)) p.flags |= proto::kPosHasRay;
     if ((p.flags & proto::kPosPlaced) && !placed_sent_) {
         placed_sent_ = true;
         NXLOG_I(kTag, "terminal: first placed position %u: (%.1f, %.1f, %.1f)", p.seq, p.pos[0], p.pos[1], p.pos[2]);
@@ -306,6 +340,14 @@ void TerminalClient::send_replies() {
     while (wc::logs_reply::take(&bundle)) {
         const std::vector<uint8_t> body = proto::encode(bundle);
         link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Logs, body.data(), body.size()));
+    }
+    for (const proto::RawInput& ri : input::take_inputs()) {
+        const std::vector<uint8_t> body = proto::encode(ri);
+        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::RawInput, body.data(), body.size()));
+    }
+    for (const proto::ScreenAction& act : ui::take_actions()) {
+        const std::vector<uint8_t> body = proto::encode(act);
+        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::ScreenAction, body.data(), body.size()));
     }
 }
 

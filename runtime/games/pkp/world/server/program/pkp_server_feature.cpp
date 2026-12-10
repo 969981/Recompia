@@ -23,6 +23,7 @@
 #include "world/server/pkp_world_domain_writers.h"
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_event_watch.h"
+#include "world/server/pkp_world_executor.h"
 #include "world/server/pkp_world_followers.h"
 #include "world/server/pkp_world_friends.h"
 #include "world/server/pkp_world_import.h"
@@ -35,6 +36,7 @@
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_requests.h"
+#include "world/server/pkp_world_screens.h"
 #include "world/server/pkp_world_server.h"
 #include "world/server/pkp_world_server_config.h"
 #include "world/server/pkp_world_snapshot.h"
@@ -98,6 +100,8 @@ void install(const FeatureInstall& in) {
     world::server::tick::start(in.base);
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
+    world::server::executor::start(in.base);
+    world::server::screens::start(in.base);
     world::server::acting::install(in.hooks, in.base);
     world::server::building::start(in.base);
     world::server::craft::start(in.base);
@@ -144,6 +148,8 @@ void game_frame(::Ctx* c) {
     world::server::tick::game_frame(up);
     world::server::pause::game_frame(up);
     world::server::actions::game_frame(c, up);
+    world::server::executor::game_frame(c, up);
+    world::server::screens::game_frame(c, up);
     world::server::craft::game_frame(c, up);
     world::server::photo::game_frame(c, up);
     world::server::talks::game_frame(c, up);
@@ -178,6 +184,8 @@ void remove() {
         world::server::talks::stop();
         world::server::moments::stop();
         world::server::actions::stop();
+        world::server::executor::stop();
+        world::server::screens::stop();
         world::server::acting::stop();
         world::server::building::stop();
         world::server::followers::stop();
