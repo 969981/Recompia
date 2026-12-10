@@ -55,10 +55,22 @@ struct SlotView {
     uint8_t cabinet_type = 0;
 };
 
+struct PoseIn {
+    bool dirty = false;
+    bool valid = false;
+    float pos[3] = {};
+    float heading = 0;
+    bool has_ray = false;
+    float ray_origin[3] = {};
+    float ray_dir[3] = {};
+};
+
 struct State {
     uint64_t base = 0;
     SlotView slots[4];
     std::mutex mu;
+    PoseIn pose_in[4];
+    bool leave_in[4] = {};
     std::vector<InputReq> inputs;
     std::vector<PromptOut> prompts;
     std::vector<CueOut> cues;
@@ -283,37 +295,43 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
 
     bag::Contents b;
     if (!actions::bag_of(static_cast<unsigned>(req.slot), &b)) return;
-    acting::Scope sc;
-    std::string why;
-    if (!acting::enter(base, req.slot, b, &sc, &why)) return;
 
-    bool bag_changed = false;
-
+    // Route world mutations through actions::push / actions::edit_cell (exact verified game signatures, tool drops, and bag validation).
     if (req.in.button == proto::RawButton::DPadDown) {
-        const uint64_t root = guest::deref(base + L::kSaveRoot);
-        if (root) {
-            const uint8_t prev = guest::rd<uint8_t>(root + L::kSelectedSlot);
-            guest::wr<uint8_t>(root + L::kSelectedSlot, sv.bar_slot);
-            guest::call(c, base + L::kBagDrop, sc.body, 1);
-            guest::wr<uint8_t>(root + L::kSelectedSlot, prev);
-            bag::read(base, &b);
-            bag_changed = true;
+        if (sv.bar_slot < b.slots.size() && b.slots[sv.bar_slot].item != 0 && b.slots[sv.bar_slot].count > 0) {
+            proto::Intent in;
+            in.type = proto::IntentType::Drop;
+            in.seq = req.in.seq;
+            in.bar = sv.bar_slot;
+            in.item = b.slots[sv.bar_slot].item;
+            in.count = 1;
+            actions::push(static_cast<unsigned>(req.slot), in);
         }
     } else if (req.in.button == proto::RawButton::Interact && target.target == proto::PromptTarget::Drop) {
-        const uint64_t entry = drops::entry_of(base, target.target_id);
-        const uint64_t mgr = drops::manager(base);
-        if (entry && mgr) {
-            guest::call(c, base + L::kDropPickup, mgr, sc.body, entry, 1);
-            bag::read(base, &b);
-            bag_changed = true;
+        for (const drops::Ground& g : drops::list(base)) {
+            if (g.net == static_cast<int>(target.target_id)) {
+                proto::Intent in;
+                in.type = proto::IntentType::Pickup;
+                in.seq = req.in.seq;
+                in.net = static_cast<uint16_t>(g.net);
+                in.item = g.item;
+                actions::push(static_cast<unsigned>(req.slot), in);
+                break;
+            }
         }
     } else if ((req.in.button == proto::RawButton::Interact || req.in.button == proto::RawButton::Primary) &&
                target.target == proto::PromptTarget::Part) {
         const uint64_t prec = placing::part_at(base, target.cell[0], target.cell[1], target.cell[2], false);
-        if (prec) {
-            guest::call(c, base + L::kPartPickUp, prec, 0);
-            bag::read(base, &b);
-            bag_changed = true;
+        int16_t anchor[3] = {};
+        if (prec && placing::part_anchor(c, base, prec, anchor)) {
+            proto::Intent in;
+            in.type = proto::IntentType::PickUpPart;
+            in.seq = req.in.seq;
+            in.cell[0] = anchor[0];
+            in.cell[1] = anchor[1];
+            in.cell[2] = anchor[2];
+            in.block = placing::part_id(prec);
+            actions::push(static_cast<unsigned>(req.slot), in);
             proto::Cue cue;
             cue.kind = proto::CueKind::Effect;
             cue.id = 1;
@@ -323,45 +341,31 @@ void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
             emit_cue(-1, cue);
         }
     } else if (req.in.button == proto::RawButton::Primary && target.target == proto::PromptTarget::Block) {
-        const uint64_t w = cells::world(base);
-        if (w) {
-            uint8_t desc[0x16] = {};
-            const uint64_t sp = c->x[31] - 0x40;
-            std::memcpy(reinterpret_cast<void*>(sp), desc, sizeof desc);
-            guest::call(c, base + L::kCellWriter, w,
-                        static_cast<uint64_t>(target.cell[0]) | (static_cast<uint64_t>(target.cell[1]) << 16) | (static_cast<uint64_t>(target.cell[2]) << 32),
-                        0, 0, 1, sp);
-            proto::Cue cue;
-            cue.kind = proto::CueKind::Effect;
-            cue.id = 2;
-            cue.at[0] = target.cell[0] * kCellUnits - kCellOriginXZ;
-            cue.at[1] = target.cell[1] * kCellUnits;
-            cue.at[2] = target.cell[2] * kCellUnits - kCellOriginXZ;
-            emit_cue(-1, cue);
-        }
+        actions::edit_cell(target.cell[0], target.cell[1], target.cell[2], 0);
+        proto::Cue cue;
+        cue.kind = proto::CueKind::Effect;
+        cue.id = 2;
+        cue.at[0] = target.cell[0] * kCellUnits - kCellOriginXZ;
+        cue.at[1] = target.cell[1] * kCellUnits;
+        cue.at[2] = target.cell[2] * kCellUnits - kCellOriginXZ;
+        emit_cue(-1, cue);
     } else if (req.in.button == proto::RawButton::Secondary && sv.have_adj && sv.bar_slot < b.slots.size()) {
         const proto::BagSlot& held = b.slots[sv.bar_slot];
         if (held.item != 0 && held.count > 0) {
             const placing::ItemPlaces pl = placing::item_places(c, base, held.item);
             if (pl.kind == L::kItemKindBlock && pl.block != 0) {
-                const uint64_t w = cells::world(base);
-                if (w) {
-                    uint8_t desc[0x16] = {};
-                    const uint64_t sp = c->x[31] - 0x40;
-                    std::memcpy(reinterpret_cast<void*>(sp), desc, sizeof desc);
-                    guest::call(c, base + L::kCellWriter, w,
-                                static_cast<uint64_t>(sv.adj_cell[0]) | (static_cast<uint64_t>(sv.adj_cell[1]) << 16) | (static_cast<uint64_t>(sv.adj_cell[2]) << 32),
-                                pl.block, 0, 1, sp);
-                    if (--b.slots[sv.bar_slot].count == 0) b.slots[sv.bar_slot].item = 0;
-                    bag::write(base, b);
-                    bag_changed = true;
-                }
+                proto::Intent in;
+                in.type = proto::IntentType::Place;
+                in.seq = req.in.seq;
+                in.cell[0] = sv.adj_cell[0];
+                in.cell[1] = sv.adj_cell[1];
+                in.cell[2] = sv.adj_cell[2];
+                in.block = pl.block;
+                in.item = held.item;
+                actions::push(static_cast<unsigned>(req.slot), in);
             }
         }
     }
-
-    acting::leave(base, sc, &b);
-    if (bag_changed) actions::commit_bag(static_cast<unsigned>(req.slot), b, "executor action");
 }
 
 }  // namespace
@@ -388,20 +392,32 @@ void stop() {
 }
 
 void on_leave(int slot) {
-    if (slot >= 0 && slot < 4) st().slots[slot] = {};
+    if (slot < 0 || slot >= 4) return;
+    std::lock_guard<std::mutex> lk(st().mu);
+    st().leave_in[slot] = true;
+    st().pose_in[slot] = {};
 }
 
 void on_position(int slot, const proto::Position& p) {
     if (slot < 0 || slot >= 4) return;
     std::lock_guard<std::mutex> lk(st().mu);
-    SlotView& sv = st().slots[slot];
-    sv.valid = true;
-    std::memcpy(sv.pos, p.pos, sizeof sv.pos);
-    sv.heading = p.heading;
-    sv.has_ray = (p.flags & proto::kPosHasRay) != 0;
-    if (sv.has_ray) {
-        std::memcpy(sv.ray_origin, p.cam_pos, sizeof sv.ray_origin);
-        std::memcpy(sv.ray_dir, p.cam_dir, sizeof sv.ray_dir);
+    PoseIn& pi = st().pose_in[slot];
+    pi.dirty = true;
+    pi.valid = true;
+    std::memcpy(pi.pos, p.pos, sizeof pi.pos);
+    pi.heading = p.heading;
+    pi.has_ray = (p.flags & proto::kPosHasRay) != 0;
+    if (pi.has_ray) {
+        // Authority check: reject client ray origins far from the player's own body position.
+        const float dx = p.cam_pos[0] - p.pos[0], dy = p.cam_pos[1] - p.pos[1], dz = p.cam_pos[2] - p.pos[2];
+        if (dx * dx + dy * dy + dz * dz <= 600.0f * 600.0f) {
+            std::memcpy(pi.ray_origin, p.cam_pos, sizeof pi.ray_origin);
+        } else {
+            pi.ray_origin[0] = p.pos[0];
+            pi.ray_origin[1] = p.pos[1] + 120.0f;
+            pi.ray_origin[2] = p.pos[2];
+        }
+        std::memcpy(pi.ray_dir, p.cam_dir, sizeof pi.ray_dir);
     }
 }
 
@@ -415,9 +431,29 @@ void game_frame(::Ctx* c, bool stage_up) {
     State& s = st();
     if (!s.base || !stage_up) return;
     std::vector<InputReq> inputs;
+    PoseIn poses[4];
+    bool leaves[4];
     {
         std::lock_guard<std::mutex> lk(s.mu);
         inputs.swap(s.inputs);
+        for (int i = 0; i < 4; ++i) {
+            poses[i] = s.pose_in[i];
+            s.pose_in[i].dirty = false;
+            leaves[i] = s.leave_in[i];
+            s.leave_in[i] = false;
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (leaves[i]) s.slots[i] = {};
+        if (poses[i].dirty) {
+            SlotView& sv = s.slots[i];
+            sv.valid = poses[i].valid;
+            std::memcpy(sv.pos, poses[i].pos, sizeof sv.pos);
+            sv.heading = poses[i].heading;
+            sv.has_ray = poses[i].has_ray;
+            std::memcpy(sv.ray_origin, poses[i].ray_origin, sizeof sv.ray_origin);
+            std::memcpy(sv.ray_dir, poses[i].ray_dir, sizeof sv.ray_dir);
+        }
     }
     for (const InputReq& req : inputs) run_input(c, s.base, req);
 

@@ -34,21 +34,14 @@ std::vector<proto::Photo> g_photos_in;
 bool g_record_in = false;
 proto::PlayerRecord g_record;
 bool g_clear_items = false;   // P7: an area travel began: the ground item map goes at the stage change
-// game thread (g_server_bag also read by the cuts on the game thread)
-bool g_applying = false;
+// game thread
 std::map<uint16_t, uint64_t> g_net_entry;   // server net slot -> client entry
 bool g_have_bag = false;
 bag::Contents g_server_bag;
 uint32_t g_server_version = 0;
 uint64_t g_cells_done = 0, g_cells_same = 0, g_cells_missing = 0;
 
-struct Applying {
-    Applying() { g_applying = true; }
-    ~Applying() { g_applying = false; }
-};
-
 void apply_cells(::Ctx* c, const std::vector<proto::CellRow>& rows) {
-    Applying a;
     const uint64_t w = cells::world(g_base);
     for (const proto::CellRow& r : rows) {
         uint16_t before = 0, after = 0;
@@ -87,7 +80,6 @@ uint64_t adopt(const proto::ItemLook& l) {
 }
 
 void apply_items(::Ctx* c, const std::vector<ItemIn>& in) {
-    Applying a;
     for (const ItemIn& i : in) {
         auto it = g_net_entry.find(i.net);
         if (!i.spawn) {
@@ -121,7 +113,6 @@ void write_record(::Ctx* c, const proto::PlayerRecord& r, const char* why) {
     bag::Contents b;
     b.money = r.money;
     b.slots = r.bag;
-    Applying a;
     if (!bag::write(g_base, b)) {
         NXLOG_W(kTag, "apply: the bag record (%s) could not be written (%zu slots, save root %s)", why, r.bag.size(),
                 guest::deref(g_base + L::kSaveRoot) ? "up" : "not up");

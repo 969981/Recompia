@@ -451,6 +451,9 @@ if(TARGET nxrt_gfx)
         "${_pkp}/input/pkp_baked_prompts.cpp"
         "${_pkp}/input/pkp_touch_mode.cpp")
     target_link_libraries(nxrt_game_pkp_terminal PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
+    if(PKP_RELEASE)
+        target_compile_definitions(nxrt_game_pkp_terminal PRIVATE PKP_RELEASE=1)
+    endif()
 endif()
 
 # The world server bot client (world/bot/pkp_world_bot.cpp): a headless player that speaks the world protocol, for scripted and

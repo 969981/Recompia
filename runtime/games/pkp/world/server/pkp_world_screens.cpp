@@ -46,6 +46,7 @@ struct State {
     uint32_t next_id = 1;
     Window wins[4];
     std::mutex mu;
+    bool leave_in[4] = {};
     std::vector<OpenReq> opens;
     std::vector<ActionReq> actions;
     std::vector<Outgoing> out;
@@ -164,10 +165,8 @@ void run_action(::Ctx* c, uint64_t base, const ActionReq& req) {
     if (req.slot < 0 || req.slot >= 4) return;
     State& s = st();
     Window& w = s.wins[req.slot];
-    if (!w.open || w.window_id != req.action.window_id) return;
-
     if (req.action.op == proto::ScreenOp::Close) {
-        w.open = false;
+        if (w.open && w.window_id == req.action.window_id) w.open = false;
         Outgoing o;
         o.slot = req.slot;
         o.kind = proto::Kind::ScreenClose;
@@ -176,6 +175,7 @@ void run_action(::Ctx* c, uint64_t base, const ActionReq& req) {
         push_out(std::move(o));
         return;
     }
+    if (!w.open || w.window_id != req.action.window_id) return;
 
     // Optimistic concurrency: stale rev -> ignore op and resend latest rev.
     if (req.action.rev != w.rev) {
@@ -212,51 +212,66 @@ void run_action(::Ctx* c, uint64_t base, const ActionReq& req) {
             if ((w.kind == proto::ScreenKind::Container || w.kind == proto::ScreenKind::Storage) &&
                 container::slice(c, base, w.a0, w.a1, w.a2, &sl)) {
                 std::vector<proto::BagSlot> cslots = container::read(sl);
-                if (req.action.op == proto::ScreenOp::MoveToSecondary &&
-                    req.action.slot_a < b.slots.size() && req.action.slot_b < cslots.size()) {
-                    std::swap(b.slots[req.action.slot_a], cslots[req.action.slot_b]);
-                    bag::write(base, b);
-                    container::write(sl, cslots);
-                    bag_changed = true;
-                    container_changed = true;
-                } else if (req.action.op == proto::ScreenOp::MoveToPrimary &&
-                           req.action.slot_a < cslots.size() && req.action.slot_b < b.slots.size()) {
-                    std::swap(cslots[req.action.slot_a], b.slots[req.action.slot_b]);
-                    bag::write(base, b);
-                    container::write(sl, cslots);
-                    bag_changed = true;
-                    container_changed = true;
+                auto find_empty = [](const std::vector<proto::BagSlot>& v) -> int {
+                    for (size_t i = 0; i < v.size(); ++i)
+                        if (v[i].item == 0 || v[i].count == 0) return static_cast<int>(i);
+                    return -1;
+                };
+                if (req.action.op == proto::ScreenOp::MoveToSecondary && req.action.slot_a < b.slots.size()) {
+                    const int dst = req.action.slot_b > 0 && req.action.slot_b < cslots.size()
+                                        ? static_cast<int>(req.action.slot_b)
+                                        : find_empty(cslots);
+                    if (dst >= 0) {
+                        std::swap(b.slots[req.action.slot_a], cslots[static_cast<size_t>(dst)]);
+                        bag::write(base, b);
+                        container::write(sl, cslots);
+                        bag_changed = true;
+                        container_changed = true;
+                    }
+                } else if (req.action.op == proto::ScreenOp::MoveToPrimary && req.action.slot_a < cslots.size()) {
+                    const int dst = req.action.slot_b > 0 && req.action.slot_b < b.slots.size()
+                                        ? static_cast<int>(req.action.slot_b)
+                                        : find_empty(b.slots);
+                    if (dst >= 0) {
+                        std::swap(cslots[req.action.slot_a], b.slots[static_cast<size_t>(dst)]);
+                        bag::write(base, b);
+                        container::write(sl, cslots);
+                        bag_changed = true;
+                        container_changed = true;
+                    }
                 }
             }
             break;
         }
         case proto::ScreenOp::Drop: {
-            if (req.action.slot_a < 10) {
-                const uint64_t root = guest::deref(base + L::kSaveRoot);
-                if (root) {
-                    const uint8_t prev = guest::rd<uint8_t>(root + L::kSelectedSlot);
-                    guest::wr<uint8_t>(root + L::kSelectedSlot, static_cast<uint8_t>(req.action.slot_a));
-                    guest::call(c, base + L::kBagDrop, sc.body, req.action.count ? req.action.count : 1);
-                    guest::wr<uint8_t>(root + L::kSelectedSlot, prev);
-                    bag::read(base, &b);
-                    bag_changed = true;
-                }
+            if (req.action.slot_a < b.slots.size() && b.slots[req.action.slot_a].item != 0 && b.slots[req.action.slot_a].count > 0) {
+                proto::Intent in;
+                in.type = proto::IntentType::Drop;
+                in.bar = static_cast<uint8_t>(req.action.slot_a);
+                in.item = b.slots[req.action.slot_a].item;
+                in.count = static_cast<uint8_t>(req.action.count ? req.action.count : 1);
+                actions::push(static_cast<unsigned>(req.slot), in);
             }
             break;
         }
         case proto::ScreenOp::Buy: {
             if (w.kind == proto::ScreenKind::Shop) {
-                guest::call(c, base + L::kShopBuy, 0, req.action.slot_a, req.action.count ? req.action.count : 1, 0);
-                bag::read(base, &b);
-                bag_changed = true;
+                proto::Intent in;
+                in.type = proto::IntentType::Buy;
+                in.menu[0] = 0;
+                in.menu[1] = req.action.slot_a;
+                in.menu[2] = req.action.count ? req.action.count : 1;
+                in.menu[3] = 0;
+                actions::push(static_cast<unsigned>(req.slot), in);
             }
             break;
         }
         case proto::ScreenOp::Claim: {
             if (w.kind == proto::ScreenKind::Challenges && req.action.slot_a >= 1 && req.action.slot_a <= L::kChallengeMax) {
-                guest::call(c, base + L::kChallengeClaim, req.action.slot_a);
-                bag::read(base, &b);
-                bag_changed = true;
+                proto::Intent in;
+                in.type = proto::IntentType::Claim;
+                in.menu[0] = req.action.slot_a;
+                actions::push(static_cast<unsigned>(req.slot), in);
             }
             break;
         }
@@ -298,7 +313,9 @@ void stop() {
 }
 
 void on_leave(int slot) {
-    if (slot >= 0 && slot < 4) st().wins[slot] = {};
+    if (slot < 0 || slot >= 4) return;
+    std::lock_guard<std::mutex> lk(st().mu);
+    st().leave_in[slot] = true;
 }
 
 void open(int slot, proto::ScreenKind kind, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
@@ -316,11 +333,18 @@ void game_frame(::Ctx* c, bool stage_up) {
     if (!s.base || !stage_up) return;
     std::vector<OpenReq> opens;
     std::vector<ActionReq> actions;
+    bool leaves[4];
     {
         std::lock_guard<std::mutex> lk(s.mu);
         opens.swap(s.opens);
         actions.swap(s.actions);
+        for (int i = 0; i < 4; ++i) {
+            leaves[i] = s.leave_in[i];
+            s.leave_in[i] = false;
+        }
     }
+    for (int i = 0; i < 4; ++i)
+        if (leaves[i]) s.wins[i] = {};
     for (const OpenReq& o : opens) run_open(c, s.base, o);
     for (const ActionReq& a : actions) run_action(c, s.base, a);
 }
