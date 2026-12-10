@@ -120,7 +120,7 @@ void sync_puppets(::Ctx* c, float dt) {
 }
 
 int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
-    if (!g_base) return 0;
+    if (!g_base || !world::players::world_up(g_base)) return 0;
     const uint64_t gm = c->x[0];
     const float dt = c->v[0].f[0];
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -148,7 +148,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-int cut_void(::Ctx*, uint64_t, void*) { return 1; }
+int cut_void(::Ctx*, uint64_t, void*) { return (g_base && world::players::world_up(g_base)) ? 1 : 0; }
 
 }  // namespace
 

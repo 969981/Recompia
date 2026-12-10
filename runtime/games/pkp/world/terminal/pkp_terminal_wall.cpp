@@ -30,6 +30,17 @@ constexpr uint64_t kAllocGran = 0x10000;
 constexpr uint64_t kSaveRootSize = 0x171b4e0;   // single contiguous allocation in 0x22f520
 
 constexpr uint64_t kDigSpotReward = 0x980ca0;   // non-A1 side effect inside SetBlock (0x137e20)
+// F3 Census remaining R writers (all 7 eliminated cleanly -> zero hot-page exclusions!):
+constexpr uint64_t kIsLocalPad = 0x2e3d5c;      // vt+0x1f8: return 0 for SetPos/GetPos/SetHeading/GetHeading -> uses actor+0x20c0/+0x2404
+constexpr uint64_t kPosHeadingFrom = 0x2e3e1c;  // start of SetPosition (0x2e3e1c) .. end of GetHeading (0x2e4420)
+constexpr uint64_t kPosHeadingTo = 0x2e4480;
+constexpr uint64_t kCamPostUpdate = 0x83b40;    // camera post-step: skip R+0x6cfde0..+0x6cfde8 save-sync, keep vt+0x38 + 0x83d00 + timers
+constexpr uint64_t kCamPostCore = 0x83d00;
+constexpr uint64_t kMinimapJob = 0x1042600;     // m_mapSaveData (R+0x4a5428) background minimap reveal worker (calls 0x1047704)
+constexpr uint64_t kMinimapWriter = 0x1047704;  // m_mapSaveData (R+0x4a5428) minimap reveal writer
+constexpr uint64_t kArrivalFlagsA = 0x4edf60;   // item/dex/tutorial save-flag sync (R+0x94630)
+constexpr uint64_t kArrivalFlagsB = 0x4ee360;   // event/campaign/area flag writer (R+0x6cecb4)
+constexpr uint64_t kPartyRestore = 0x6571a0;    // party/follower save-restore (R+0x740154)
 
 thread_local int g_owner_depth = 0;
 
@@ -106,6 +117,51 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
 
 // Non-A1 dig-spot/drop/sound trigger inside SetBlock (0x137e20): never run on terminal client.
 int on_dig_spot_reward(::Ctx*, uint64_t, void*) { return 1; }
+
+// Redirect SetPosition (0x2e3e1c), GetPosition (0x2e4084), SetHeading (0x2e4314), and GetHeading (0x2e4420) to built-in off-R
+// actor fields (+0x20c0, +0x2404) by answering 0 from vt+0x1f8 (0x2e3d5c) for those 4 callers only. Preserves full physics & rotation.
+int on_is_local_pad(::Ctx* c, uint64_t, void*) {
+    const uint64_t base = st().base;
+    if (!base) return 0;
+    const uint64_t lr = c->x[30];
+    if (lr >= base + kPosHeadingFrom && lr < base + kPosHeadingTo) {
+        c->x[0] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+// Camera post-step (0x83b40): runs vt+0x38 + 0x83d00(cm, dt) + timers without the pure save-sync write to R+0x6cfde0..+0x6cfde8.
+int on_cam_post_update(::Ctx* c, uint64_t, void*) {
+    const uint64_t base = st().base;
+    const uint64_t cm = c->x[0];
+    if (!base || !cm || !guest::ok(cm + 0xd0c, 4)) return 0;
+    if (guest::rd<uint8_t>(cm + 0xcca) == 0) return 1;
+    const float dt = c->v[0].f[0];
+    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + 0xcc8));
+    if (idx >= 0 && idx < 16) {
+        const uint64_t cam = guest::rd<uint64_t>(cm + 0xc58 + static_cast<uint64_t>(idx) * 8);
+        if (cam && guest::ok(cam, 8)) {
+            const uint64_t vt = guest::rd<uint64_t>(cam);
+            if (vt && guest::ok(vt + 0x38, 8)) {
+                const uint64_t fn = guest::rd<uint64_t>(vt + 0x38);
+                if (fn) guest::call(c, fn, cam);
+            }
+        }
+    }
+    c->v[0].d[0] = 0;
+    c->v[0].d[1] = 0;
+    c->v[0].f[0] = dt;
+    guest::call(c, base + kCamPostCore, cm);
+    guest::wr<uint8_t>(cm + 0xccb, 1);
+    const float t0 = guest::rd<float>(cm + 0xd04);
+    if (t0 > 0.0f) guest::wr<float>(cm + 0xd04, t0 - dt);
+    const float t1 = guest::rd<float>(cm + 0xd08);
+    if (t1 > 0.0f) guest::wr<float>(cm + 0xd08, t1 - dt);
+    return 1;
+}
+
+int cut_server_writer(::Ctx*, uint64_t, void*) { return 1; }
 
 void tear_down_region() {
     State& s = st();
@@ -185,7 +241,14 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
         s.seen.clear();
     }
     hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
-    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 cut)", mode_name(mode));
+    hooks.add_entry(base + kIsLocalPad, &on_is_local_pad);
+    hooks.add_entry(base + kCamPostUpdate, &on_cam_post_update);
+    hooks.add_entry(base + kMinimapJob, &cut_server_writer);
+    hooks.add_entry(base + kMinimapWriter, &cut_server_writer);
+    hooks.add_entry(base + kArrivalFlagsA, &cut_server_writer);
+    hooks.add_entry(base + kArrivalFlagsB, &cut_server_writer);
+    hooks.add_entry(base + kPartyRestore, &cut_server_writer);
+    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + 0x2e3d5c off-R + 0x83b40 + 0x1047704/0x4edf60/0x4ee360/0x6571a0 cuts)", mode_name(mode));
 }
 
 void remove() {

@@ -1286,3 +1286,12 @@ entryhook 0x71000bb244
 entryhook 0x71002de8d4
 entryhook 0x71003fb9e0
 entryhook 0x71002d9b20
+#   Terminal client F4 (world/terminal/pkp_terminal_wall.cpp):
+#   Remaining R writers found in F3 Census: camera save-sync 0x7100083b40, m_mapSaveData minimap writer 0x7101047704,
+#   arrival save-flag syncs 0x71004edf60 / 0x71004ee360, and party/follower save-restore 0x71006571a0.
+entryhook 0x7100083b40
+entryhook 0x7101042600
+entryhook 0x7101047704
+entryhook 0x71004edf60
+entryhook 0x71004ee360
+entryhook 0x71006571a0

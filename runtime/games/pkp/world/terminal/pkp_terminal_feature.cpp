@@ -85,9 +85,9 @@ void install(const FeatureInstall& in) {
     fsapi::set_save_image_provider(&provide_save, {kKeptLocal, kKeptAlbum});
     world::title::install(in.hooks, in.base, "client");
     world::terminal::frame::install(in.hooks, in.base);
-    world::terminal::wall::Mode wmode = world::terminal::wall::Mode::Census;
-    const std::string wm = nxrt::config_get_str("world", "wall", "census");
-    if (wm == "hard") wmode = world::terminal::wall::Mode::HardFail;
+    world::terminal::wall::Mode wmode = world::terminal::wall::Mode::HardFail;
+    const std::string wm = nxrt::config_get_str("world", "wall", "hard");
+    if (wm == "census") wmode = world::terminal::wall::Mode::Census;
     else if (wm == "detect") wmode = world::terminal::wall::Mode::DetectLog;
     world::terminal::wall::install(in.hooks, in.base, wmode);
     wc::own_player::install(in.hooks, in.base);
