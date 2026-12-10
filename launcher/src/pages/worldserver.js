@@ -1,8 +1,9 @@
-// World Server (co-op v3) page: Host a server on this PC, Create server world, Console, and Join server list.
+// World Server page: Host a persistent server on this PC, port/import solo or co-op saves, manage backups, Console, and Join saved servers.
 import './worldserver.css';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { errText, esc, field, group, icon, row, segmented, toast, toggle } from '../ui.js';
+import { size as formatBytes } from './backups.js';
+import { errText, esc, field, group, icon, row, segmented, select, toast } from '../ui.js';
 import {
   DEFAULT_PORT, MAX_PLAYERS, formatConnectAddress, isServerReady, normalizeWorldName,
   PUBLIC_WORLD_RELAY, entryUsesRelay, newServerId, parseMaxPlayers, parsePort, relayOrPublic,
@@ -12,9 +13,16 @@ import {
 const POLL_MS = 1500;
 const READY_WAIT_MS = 180000;
 
+function formatBackupStamp(name) {
+  const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(String(name ?? ''));
+  if (!m) return String(name ?? '');
+  return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
+}
+
 export async function render(el, ctx) {
   let config = await api.getConfig();
   let worlds = await api.worldServerWorlds().catch(() => []);
+  let coopSaves = await api.coopList().catch(() => []);
   let hasStarter = await api.worldServerHasStarter().catch(() => false);
   let status = await api.worldServerStatus({ tailLines: 120 }).catch(() => ({
     running: false, ready: false, port: DEFAULT_PORT, worldDir: '', logPath: '', exitCode: null, logTail: [],
@@ -31,14 +39,36 @@ export async function render(el, ctx) {
     server_id: config.world_host?.server_id || newServerId(),
   };
   let servers = Array.isArray(config.world_servers) ? config.world_servers.map((s) => ({ ...s })) : [];
-  let advOpen = host.mode === 'direct';
-  let createOpen = false;
+  let backups = host.world_dir ? await api.worldServerBackups({ worldDir: host.world_dir }).catch(() => []) : [];
+  let advOpen = false;
+  let createOpen = worlds.length === 0 && !host.world_dir;
   let createName = '';
   let createSource = '';
-  let addForm = { name: '', address: '', port: String(DEFAULT_PORT), password: '', relay: '', server_id: '' };
+  let createCoopFolder = coopSaves[0]?.folder ?? '';
+  let addForm = {
+    mode: 'relay',
+    name: '',
+    address: '',
+    port: String(DEFAULT_PORT),
+    password: '',
+    relay: '',
+    server_id: '',
+  };
+  let addError = '';
+  let editingId = null;
   let busy = false;
+  let backingUp = false;
+  let joiningId = null;
   let joiningWhenReady = false;
   let destroyed = false;
+
+  async function refreshBackups() {
+    if (!host.world_dir) {
+      backups = [];
+      return;
+    }
+    backups = await api.worldServerBackups({ worldDir: host.world_dir }).catch(() => []);
+  }
 
   async function persistConfig() {
     const safeHost = {
@@ -66,12 +96,33 @@ export async function render(el, ctx) {
     return '';
   }
 
+  async function copyWithFeedback(btn, text, okMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (btn) {
+        const orig = btn.innerHTML;
+        btn.innerHTML = `${icon('check')}${esc(t('Copied!'))}`;
+        btn.disabled = true;
+        setTimeout(() => {
+          if (!destroyed && btn.isConnected) {
+            btn.innerHTML = orig;
+            btn.disabled = false;
+          }
+        }, 1800);
+      }
+      if (okMsg) toast(okMsg, 'ok');
+    } catch {
+      toast(t('Could not copy to clipboard'), 'error');
+    }
+  }
+
   async function refreshStatus() {
     if (destroyed) return;
     const next = await api.worldServerStatus({ tailLines: 120 }).catch(() => null);
     if (!next || destroyed) return;
     const wasRunning = status.running;
     const wasReady = status.ready;
+    const prevExit = status.exitCode;
     status = next;
     const logEl = el.querySelector('#ws-log');
     if (logEl) {
@@ -79,7 +130,10 @@ export async function render(el, ctx) {
       logEl.textContent = status.logTail.length ? status.logTail.join('\n') : t('No log output yet.');
       if (atBottom) logEl.scrollTop = logEl.scrollHeight;
     }
-    if (wasRunning !== status.running || wasReady !== status.ready) draw();
+    if (wasRunning !== status.running || wasReady !== status.ready || prevExit !== status.exitCode) {
+      if (wasRunning && !status.running) await refreshBackups();
+      draw();
+    }
   }
 
   const pollTimer = setInterval(refreshStatus, POLL_MS);
@@ -90,143 +144,282 @@ export async function render(el, ctx) {
   };
 
   function statusBadge() {
-    if (status.running && status.ready) return `<span class="chip ok">${esc(t('Server ready'))}</span>`;
-    if (status.running) return `<span class="chip">${esc(t('Server starting'))}</span>`;
-    return `<span class="chip">${esc(t('Server stopped'))}</span>`;
+    if (status.running && status.ready) {
+      return `<span class="chip ok"><span class="dot"></span>${esc(t('Server ready'))}</span>`;
+    }
+    if (status.running) {
+      return `<span class="chip">${icon('loader-circle', 'spin')}${esc(t('Server starting'))}</span>`;
+    }
+    const exitChip = status.exitCode && status.exitCode !== 0
+      ? `<span class="chip danger">${icon('circle-alert')}${esc(t('Stopped with code {code}', { code: status.exitCode }))}</span>`
+      : '';
+    return `<span class="chip">${esc(t('Server stopped'))}</span>${exitChip}`;
+  }
+
+  function shareCardHtml() {
+    const isDirect = host.mode === 'direct';
+    if (!isDirect) {
+      const sid = host.server_id || '';
+      return `
+        <div class="ws-share-card glass">
+          <div class="ws-share-info">
+            <span class="ws-share-label">${esc(t('Share with friends (Relay — no router setup)'))}</span>
+            <span class="ws-share-code">${icon('globe')}<span>${esc(sid || t('Enter a Server ID below'))}</span></span>
+            <span class="ws-share-hint">${esc(t('Friends choose Join a server, pick Relay, and enter this Server ID (plus your password if you set one).'))}</span>
+          </div>
+          <div class="ws-actions">
+            <button class="btn sm" data-act="copy-sid" ${sid ? '' : 'disabled'}>${icon('copy')}${esc(t('Copy ID'))}</button>
+            <button class="btn sm" data-act="copy-share" ${sid ? '' : 'disabled'}>${icon('link')}${esc(t('Copy details'))}</button>
+            <button class="btn quiet sm" data-act="regen-sid" ${status.running ? 'disabled' : ''} title="${esc(t('Generate a new random Server ID'))}">${icon('refresh-cw')}${esc(t('New ID'))}</button>
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="banner warn">
+        ${icon('triangle-alert')}
+        <div class="grow">
+          <strong>${esc(t('Direct connect (UDP port {port})', { port: host.port }))}</strong>
+          <div>${esc(t('Forward UDP port {port} on your router so friends can reach your PC, or switch back to Relay for zero setup.', { port: host.port }))}</div>
+        </div>
+        <button class="btn sm" data-act="copy-share">${icon('copy')}${esc(t('Copy port'))}</button>
+      </div>`;
   }
 
   function hostHtml() {
-    const worldOpts = worlds.map((w) =>
-      `<option value="${esc(w.path)}"${w.path === host.world_dir ? ' selected' : ''}>${esc(w.name)}</option>`,
-    ).join('');
-    const customSelected = host.world_dir && !worlds.some((w) => w.path === host.world_dir)
-      ? `<option value="${esc(host.world_dir)}" selected>${esc(host.world_dir)}</option>`
-      : '';
+    const worldItems = [
+      { value: '', label: t('Select a world folder') },
+      ...worlds.map((w) => ({
+        value: w.path,
+        label: w.has_save ? w.name : `${w.name} (${t('empty')})`,
+      })),
+    ];
+    if (host.world_dir && !worlds.some((w) => w.path === host.world_dir)) {
+      worldItems.push({ value: host.world_dir, label: host.world_dir });
+    }
+
+    const coopImportHtml = coopSaves.length ? `
+      <div class="form-field">
+        <span>${esc(t('Or copy an existing Co-op save'))}</span>
+        <div class="ws-create-coop">
+          ${select('ws-create-coop', coopSaves.map((c) => ({ value: c.folder, label: c.profile?.name || c.folder })), createCoopFolder)}
+          <button class="btn sm" data-act="create-from-coop" ${busy || !createCoopFolder ? 'disabled' : ''}>${icon('users')}${esc(t('Copy Co-op save'))}</button>
+        </div>
+      </div>` : '';
 
     const createPanel = createOpen ? `
       <div class="ws-create-box">
-        <div class="ws-create-row">
-          <strong>${esc(t('Create server world'))}</strong>
-          <button class="btn quiet sm" data-act="close-create">${esc(t('Cancel'))}</button>
+        <div class="ws-create-head">
+          <strong>${esc(t('Create or import a server world'))}</strong>
+          <button class="btn quiet sm" data-act="close-create" ${busy ? 'disabled' : ''}>${esc(t('Cancel'))}</button>
         </div>
-        <div class="ws-create-row">
-          ${field('ws-create-name', createName, t('World name'))}
+        <div class="ws-create-grid">
+          <label class="form-field">
+            <span>${esc(t('World name'))}</span>
+            ${field('ws-create-name', createName, t('My Island'))}
+          </label>
+          ${coopImportHtml}
         </div>
-        <div class="ws-create-row">
-          <button class="btn primary sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${esc(t('Copy current save'))}</button>
-          <button class="btn sm" data-act="create-from-pick" ${busy ? 'disabled' : ''}>${esc(t('Copy another save folder'))}</button>
+        <div class="ws-actions">
+          <button class="btn primary sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${icon('upload')}${esc(t('Copy my single-player save'))}</button>
+          <button class="btn sm" data-act="create-from-pick" ${busy ? 'disabled' : ''}>${icon('folder-open')}${esc(t('Pick another save folder'))}</button>
           ${hasStarter
-            ? `<button class="btn sm" data-act="create-new" ${busy ? 'disabled' : ''}>${esc(t('New world'))}</button>`
-            : `<button class="btn quiet sm" disabled title="${esc(t('No starter world template found'))}">${esc(t('New world'))} <span class="chip ws-badge-soon">${esc(t('Coming soon'))}</span></button>`}
+            ? `<button class="btn sm" data-act="create-new" ${busy ? 'disabled' : ''}>${icon('plus')}${esc(t('New blank world'))}</button>`
+            : `<button class="btn quiet sm" disabled title="${esc(t('No starter world template found'))}">${icon('plus')}${esc(t('New blank world'))} <span class="chip ws-badge-soon">${esc(t('Coming soon'))}</span></button>`}
         </div>
-        <small class="muted">${esc(t('Your original single-player save is copied into a new world folder and never touched.'))}</small>
+        <div class="faint">${esc(t('Your original single-player and co-op saves are only copied into a new world folder and never changed.'))}</div>
       </div>` : '';
 
-    const relayRows = host.mode !== 'direct' ? `
-          ${row(t('Relay address'), field('ws-relay', host.relay, PUBLIC_WORLD_RELAY, { mono: true }))}
-          ${row(t('Server ID'), field('ws-server-id', host.server_id, 'my-island', { mono: true }))}
-    ` : '';
+    const newest = backups[0];
+    const backupSummary = newest
+      ? t('{count} backups · newest {when} ({size})', {
+          count: backups.length,
+          when: formatBackupStamp(newest.name),
+          size: formatBytes(newest.bytes),
+        })
+      : t('No backups yet');
 
-    const connBanner = host.mode === 'direct'
-      ? `<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(t('Direct connect requires forwarding UDP port {port} on your router so friends can reach your PC.', { port: host.port }))}</div></div>`
-      : `<div class="banner info">${icon('info')}<div class="grow">${esc(t('Relay mode lets friends join by Server ID without forwarding ports on your router.'))}</div></div>`;
+    const backupsRow = host.world_dir ? `
+      <div class="row-item">
+        <div class="row-label ws-backup-meta">
+          <span>${esc(t('World backups'))}</span>
+          <small>${esc(backupSummary)}</small>
+        </div>
+        <div class="row-control">
+          <div class="ws-actions">
+            <button class="btn sm" data-act="backup-now" ${backingUp || busy ? 'disabled' : ''}>${icon('save')}${esc(backingUp ? t('Backing up...') : t('Back up now'))}</button>
+            <button class="btn quiet sm" data-act="open-backups" ${backups.length ? '' : 'disabled'}>${icon('folder-open')}${esc(t('Open backups'))}</button>
+          </div>
+        </div>
+      </div>` : '';
+
+    const isDirect = host.mode === 'direct';
+    const playerOpts = [1, 2, 3, 4].map((n) => ({
+      value: String(n),
+      label: n === 1 ? t('1 player') : t('{count} players', { count: n }),
+    }));
 
     const consolePanel = (status.running || status.logTail.length) ? `
-      <div class="ws-console">
+      <div class="ws-console glass">
         <div class="ws-head">
           <strong>${esc(t('Server console'))}</strong>
           <div class="ws-actions">
-            <button class="btn sm" data-cmd="list" ${status.running ? '' : 'disabled'}>list</button>
-            <button class="btn sm" data-cmd="save" ${status.running ? '' : 'disabled'}>save</button>
-            <button class="btn sm" data-cmd="gather-logs" ${status.running ? '' : 'disabled'}>gather-logs</button>
-            <button class="btn sm danger" data-act="stop" ${status.running && !busy ? '' : 'disabled'}>stop</button>
+            <button class="btn sm" data-cmd="list" ${status.running ? '' : 'disabled'}>${icon('users')}${esc(t('Players'))}</button>
+            <button class="btn sm" data-cmd="save" ${status.running ? '' : 'disabled'}>${icon('save')}${esc(t('Save'))}</button>
+            <button class="btn sm" data-cmd="backup" ${status.running ? '' : 'disabled'}>${icon('file-archive')}${esc(t('Backup'))}</button>
+            <button class="btn sm" data-cmd="gather-logs" ${status.running ? '' : 'disabled'}>${icon('file-text')}${esc(t('Gather logs'))}</button>
+            <button class="btn quiet sm" data-act="copy-log">${icon('copy')}${esc(t('Copy log'))}</button>
+            <button class="btn sm danger" data-act="stop" ${status.running && !busy ? '' : 'disabled'}>${icon('square')}${esc(t('Stop'))}</button>
           </div>
         </div>
         <pre class="ws-log selectable" id="ws-log">${esc(status.logTail.length ? status.logTail.join('\n') : t('No log output yet.'))}</pre>
         <div class="ws-console-input">
-          <input id="ws-cmd-input" type="text" placeholder="${esc(t('Type a console command (for example: help, list, save)'))}" ${status.running ? '' : 'disabled'} />
-          <button class="btn sm" data-act="send-cmd" ${status.running ? '' : 'disabled'}>${esc(t('Send'))}</button>
+          <input class="input mono" id="ws-cmd-input" type="text" placeholder="${esc(t('Type a console command (for example: help, list, save, backup)'))}" ${status.running ? '' : 'disabled'} autocomplete="off" spellcheck="false" />
+          <button class="btn sm" data-act="send-cmd" ${status.running ? '' : 'disabled'}>${icon('send')}${esc(t('Send'))}</button>
         </div>
       </div>` : '';
 
     return `
       <div class="ws-section">
-        <div class="ws-head">
-          <div>${statusBadge()}</div>
+        <div class="ws-status-card glass">
+          <div class="ws-status-meta">${statusBadge()}</div>
           <div class="ws-actions">
             ${!status.running ? `
-              <button class="btn primary" data-act="start" ${busy ? 'disabled' : ''}>${icon('play')}${esc(t('Start server'))}</button>
+              <button class="btn primary" data-act="start" ${busy ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Starting...') : t('Start server'))}</button>
               <button class="btn" data-act="start-join" ${busy ? 'disabled' : ''}>${esc(t('Start and join'))}</button>
             ` : `
-              <button class="btn" data-act="join-local" ${status.ready && !busy ? '' : 'disabled'}>${esc(t('Join local server'))}</button>
-              <button class="btn danger" data-act="stop" ${busy ? 'disabled' : ''}>${esc(t('Stop server'))}</button>
+              <button class="btn primary" data-act="join-local" ${status.ready && !busy ? '' : 'disabled'}>${icon('play')}${esc(t('Join local server'))}</button>
+              <button class="btn danger" data-act="stop" ${busy ? 'disabled' : ''}>${icon('square')}${esc(busy ? t('Stopping...') : t('Stop server'))}</button>
             `}
           </div>
         </div>
-        ${joiningWhenReady ? `<div class="banner info">${icon('info')}<div class="grow">${esc(t('Waiting for the world server to finish starting before joining...'))}</div></div>` : ''}
+        ${joiningWhenReady ? `<div class="banner info">${icon('loader-circle', 'spin')}<div class="grow">${esc(t('Waiting for the world server to finish starting before joining...'))}</div></div>` : ''}
+        ${shareCardHtml()}
         ${group(t('World folder'), [`
           ${row(t('Selected world'), `
             <div class="ws-world-picker">
-              <select id="ws-world-select" ${status.running ? 'disabled' : ''}>
-                <option value="">${esc(t('Select a world folder'))}</option>
-                ${worldOpts}
-                ${customSelected}
-              </select>
+              ${select('ws-world-select', worldItems, host.world_dir, { disabled: status.running })}
+              <button class="btn sm" data-act="open-world" title="${esc(t('Open world folder'))}">${icon('folder-open')}${esc(t('Open'))}</button>
               <button class="btn sm" data-act="pick-world" ${status.running ? 'disabled' : ''}>${esc(t('Browse'))}</button>
-              <button class="btn sm" data-act="open-create" ${status.running ? 'disabled' : ''}>${esc(t('Create server world'))}</button>
+              <button class="btn primary sm" data-act="open-create" ${status.running ? 'disabled' : ''}>${icon('plus')}${esc(t('Create / Import'))}</button>
             </div>
           `)}
           ${createPanel}
+          ${backupsRow}
         `])}
         ${group(t('Server settings'), [`
-          ${row(t('Port'), field('ws-port', String(host.port), String(DEFAULT_PORT), { mono: true }))}
-          ${row(t('Password'), field('ws-password', host.password, t('Optional')))}
-          ${row(t('Max players'), field('ws-max-players', String(host.max_players), '4', { mono: true }))}
-          ${row(t('Connection mode'), `<span class="chip">${esc(host.mode === 'direct' ? t('Direct connect') : t('Relay'))}</span>`)}
-          ${relayRows}
+          ${row(t('Connection mode'), segmented('ws-host-mode', [
+            { value: 'relay', label: t('Relay (Recommended)') },
+            { value: 'direct', label: t('Direct connect') },
+          ], isDirect ? 'direct' : 'relay', { label: t('Connection mode'), disabled: status.running }))}
+          ${!isDirect
+            ? row(t('Server ID'), field('ws-server-id', host.server_id, 'my-island', { mono: true, disabled: status.running }))
+            : row(t('UDP Port'), field('ws-port', String(host.port), String(DEFAULT_PORT), { mono: true, disabled: status.running }))}
+          ${row(t('Password'), field('ws-password', host.password, t('Optional (leave blank for none)'), { disabled: status.running }))}
+          ${row(t('Max players'), select('ws-max-players', playerOpts, String(host.max_players), { disabled: status.running }))}
         `])}
-        ${connBanner}
+        ${!isDirect ? `
         <details class="ws-adv" id="ws-adv"${advOpen ? ' open' : ''}>
-          <summary>${icon('chevron-right')}${esc(t('Advanced'))}</summary>
+          <summary>${icon('chevron-right')}${esc(t('Advanced network settings'))}</summary>
           <div class="ws-adv-body">
-            ${group(t('Direct connect'), [
-              row(t('Use direct connect (UDP port forward)'), toggle('ws-direct-toggle', host.mode === 'direct')),
+            ${group(t('Advanced'), [
+              row(t('Custom relay address'), field('ws-relay', host.relay, PUBLIC_WORLD_RELAY, { mono: true, disabled: status.running })),
+              row(t('Local UDP port'), field('ws-port', String(host.port), String(DEFAULT_PORT), { mono: true, disabled: status.running })),
             ])}
           </div>
-        </details>
+        </details>` : ''}
         ${consolePanel}
       </div>`;
   }
 
   function joinHtml() {
     const items = servers.length
-      ? servers.map((s) => `
-        <div class="ws-server-item">
-          <div class="ws-server-meta">
-            <span class="ws-server-name">${esc(s.name)}</span>
-            <span class="ws-server-addr">${esc(entryUsesRelay(s) ? `${relayOrPublic(s.relay)} / ${s.server_id}` : formatConnectAddress(s.address, s.port))}${s.password ? ` · ${esc(t('Password set'))}` : ''}</span>
-          </div>
-          <div class="ws-actions">
-            <button class="btn primary sm" data-join="${esc(s.id)}" ${busy ? 'disabled' : ''}>${esc(t('Join'))}</button>
-            <button class="btn quiet sm" data-remove="${esc(s.id)}" ${busy ? 'disabled' : ''}>${esc(t('Remove'))}</button>
-          </div>
-        </div>`).join('')
-      : `<div class="muted">${esc(t('No saved servers yet. Add one below to join.'))}</div>`;
+      ? servers.map((s) => {
+          const usesRelay = entryUsesRelay(s);
+          const customRelay = usesRelay && s.relay && s.relay.trim() && s.relay.trim() !== PUBLIC_WORLD_RELAY;
+          const subtitle = usesRelay
+            ? (customRelay ? `${s.server_id} · ${s.relay}` : s.server_id)
+            : formatConnectAddress(s.address, s.port);
+          const isJoining = joiningId === s.id;
+          return `
+            <div class="ws-server-item">
+              <div class="ws-server-meta">
+                <div class="ws-server-title">
+                  <span class="ws-server-name">${esc(s.name)}</span>
+                  <span class="chip">${icon(usesRelay ? 'globe' : 'link')}${esc(usesRelay ? t('Relay') : t('Direct'))}</span>
+                  ${s.password ? `<span class="chip">${icon('lock')}${esc(t('Password'))}</span>` : ''}
+                </div>
+                <span class="ws-server-addr">${esc(subtitle)}</span>
+              </div>
+              <div class="ws-actions">
+                <button class="btn primary sm" data-join="${esc(s.id)}" ${busy || isJoining ? 'disabled' : ''}>${icon(isJoining ? 'loader-circle' : 'play', isJoining ? 'spin' : '')}${esc(isJoining ? t('Launching...') : t('Join'))}</button>
+                <button class="btn quiet sm" data-copy-srv="${esc(s.id)}" title="${esc(t('Copy server info'))}">${icon('copy')}</button>
+                <button class="btn quiet sm" data-edit="${esc(s.id)}" ${busy ? 'disabled' : ''} title="${esc(t('Edit'))}">${icon('pencil')}</button>
+                <button class="btn quiet sm" data-remove="${esc(s.id)}" ${busy ? 'disabled' : ''} title="${esc(t('Remove'))}">${icon('trash-2')}</button>
+              </div>
+            </div>`;
+        }).join('')
+      : `<div class="empty">
+          ${icon('globe')}
+          <strong>${esc(t('No saved servers yet'))}</strong>
+          <span>${esc(t('Add a friend\'s server below to join in one click.'))}</span>
+        </div>`;
+
+    const isDirect = addForm.mode === 'direct';
 
     return `
       <div class="ws-section">
+        <div class="banner info">
+          ${icon('info')}
+          <div class="grow">${esc(t('Joining a world server uses a separate client profile — your single-player save is never overwritten.'))}</div>
+        </div>
         ${group(t('Saved servers'), [`<div class="ws-server-list">${items}</div>`])}
-        ${group(t('Add a server'), [`
-          <div class="ws-add-grid">
-            ${field('ws-add-name', addForm.name, t('Server name'))}
-            ${field('ws-add-addr', addForm.address, '127.0.0.1', { mono: true })}
-            ${field('ws-add-port', addForm.port, String(DEFAULT_PORT), { mono: true })}
-            ${field('ws-add-relay', addForm.relay, t('Relay address (optional)'), { mono: true })}
-            ${field('ws-add-sid', addForm.server_id, t('Server ID (with relay)'), { mono: true })}
-            ${field('ws-add-pass', addForm.password, t('Password (optional)'))}
-          </div>
-          <div class="ws-actions">
-            <button class="btn primary sm" data-act="add-server">${esc(t('Add server'))}</button>
+        ${group(editingId ? t('Edit server') : t('Add a server'), [`
+          <div class="ws-add-body">
+            <div class="ws-head">
+              <span class="dim">${esc(t('Connection type'))}</span>
+              ${segmented('ws-add-mode', [
+                { value: 'relay', label: t('Relay (Server ID)') },
+                { value: 'direct', label: t('Direct connect (IP & Port)') },
+              ], isDirect ? 'direct' : 'relay', { label: t('Connection type') })}
+            </div>
+            <div class="ws-add-grid">
+              <label class="form-field">
+                <span>${esc(t('Server name'))}</span>
+                ${field('ws-add-name', addForm.name, t('Friends Island'))}
+              </label>
+              ${!isDirect ? `
+                <label class="form-field">
+                  <span>${esc(t('Server ID'))}</span>
+                  ${field('ws-add-sid', addForm.server_id, 'my-island', { mono: true })}
+                </label>
+                <label class="form-field">
+                  <span>${esc(t('Password (optional)'))}</span>
+                  ${field('ws-add-pass', addForm.password, t('Leave blank if none'))}
+                </label>
+                <label class="form-field">
+                  <span>${esc(t('Custom relay address (optional)'))}</span>
+                  ${field('ws-add-relay', addForm.relay, PUBLIC_WORLD_RELAY, { mono: true })}
+                </label>
+              ` : `
+                <label class="form-field">
+                  <span>${esc(t('Server address'))}</span>
+                  ${field('ws-add-addr', addForm.address, 'example.com', { mono: true })}
+                </label>
+                <label class="form-field">
+                  <span>${esc(t('Port'))}</span>
+                  ${field('ws-add-port', addForm.port, String(DEFAULT_PORT), { mono: true })}
+                </label>
+                <label class="form-field">
+                  <span>${esc(t('Password (optional)'))}</span>
+                  ${field('ws-add-pass', addForm.password, t('Leave blank if none'))}
+                </label>
+              `}
+            </div>
+            ${addError ? `<div class="ws-inline-err" role="alert">${esc(addError)}</div>` : ''}
+            <div class="ws-actions">
+              <button class="btn primary sm" data-act="add-server">${icon(editingId ? 'check' : 'plus')}${esc(editingId ? t('Save changes') : t('Add server'))}</button>
+              ${editingId ? `<button class="btn quiet sm" data-act="cancel-edit">${esc(t('Cancel'))}</button>` : ''}
+            </div>
           </div>
         `])}
       </div>`;
@@ -253,11 +446,26 @@ export async function render(el, ctx) {
     if (sidEl) host.server_id = sidEl.value.trim();
   }
 
+  function readAddInputs() {
+    const nameEl = el.querySelector('#ws-add-name');
+    if (nameEl) addForm.name = nameEl.value;
+    const addrEl = el.querySelector('#ws-add-addr');
+    if (addrEl) addForm.address = addrEl.value;
+    const portEl = el.querySelector('#ws-add-port');
+    if (portEl) addForm.port = portEl.value;
+    const passEl = el.querySelector('#ws-add-pass');
+    if (passEl) addForm.password = passEl.value;
+    const relayEl = el.querySelector('#ws-add-relay');
+    if (relayEl) addForm.relay = relayEl.value;
+    const sidEl = el.querySelector('#ws-add-sid');
+    if (sidEl) addForm.server_id = sidEl.value;
+  }
+
   async function doStart(andJoin) {
     readHostInputs();
     const err = validateHostSettings(host);
     if (err) {
-      toast(hostErrorText(err), err === 'relay_soon' ? 'info' : 'error');
+      toast(hostErrorText(err), 'error');
       return;
     }
     busy = true;
@@ -267,9 +475,9 @@ export async function render(el, ctx) {
       status = await api.worldServerStart({
         opts: {
           worldDir: host.world_dir,
-          port: host.port,
+          port: parsePort(host.port, DEFAULT_PORT) ?? DEFAULT_PORT,
           password: host.password,
-          maxPlayers: host.max_players,
+          maxPlayers: parseMaxPlayers(host.max_players, MAX_PLAYERS) ?? MAX_PLAYERS,
           mode: host.mode,
           relay: relayOrPublic(host.relay),
           serverId: host.server_id,
@@ -292,7 +500,13 @@ export async function render(el, ctx) {
           status = st;
           if (st.ready || isServerReady(st.logTail)) {
             joiningWhenReady = false;
-            await api.worldServerJoin({ address: '127.0.0.1', port: host.port, password: host.password });
+            await api.worldServerJoin({
+              address: '127.0.0.1',
+              port: parsePort(host.port, DEFAULT_PORT) ?? DEFAULT_PORT,
+              password: host.password,
+              relay: null,
+              serverId: null,
+            });
             toast(t('Joining local world server'), 'ok');
             draw();
             return;
@@ -321,6 +535,7 @@ export async function render(el, ctx) {
       host.world_dir = created.path;
       createOpen = false;
       createName = '';
+      await refreshBackups();
       await persistConfig();
       toast(t('Created server world {name}', { name: created.name }), 'ok');
     } catch (e) {
@@ -331,12 +546,12 @@ export async function render(el, ctx) {
     }
   }
 
-  async function doCreate(pickFolder) {
+  async function doCreate(sourceDirOverride, pickFolder) {
     const nameEl = el.querySelector('#ws-create-name');
     createName = normalizeWorldName(nameEl ? nameEl.value : createName);
-    let sourceDir = null;
+    let sourceDir = sourceDirOverride ?? null;
     if (pickFolder) {
-      const picked = await api.pickFolder({ title: t('Choose a single-player save folder'), start: createSource || null });
+      const picked = await api.pickFolder({ title: t('Choose a save folder to copy'), start: createSource || null });
       if (!picked) return;
       createSource = picked;
       sourceDir = picked;
@@ -349,6 +564,7 @@ export async function render(el, ctx) {
       host.world_dir = created.path;
       createOpen = false;
       createName = '';
+      await refreshBackups();
       await persistConfig();
       toast(t('Created server world {name}', { name: created.name }), 'ok');
     } catch (e) {
@@ -364,7 +580,28 @@ export async function render(el, ctx) {
       r.addEventListener('change', () => {
         if (!r.checked || r.value === tab) return;
         if (tab === 'host') readHostInputs();
+        else readAddInputs();
         tab = r.value;
+        draw();
+      });
+    });
+
+    el.querySelectorAll('input[name="ws-host-mode"]').forEach((r) => {
+      r.addEventListener('change', async () => {
+        if (!r.checked) return;
+        readHostInputs();
+        host.mode = r.value === 'direct' ? 'direct' : 'relay';
+        await persistConfig().catch(() => {});
+        draw();
+      });
+    });
+
+    el.querySelectorAll('input[name="ws-add-mode"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        if (!r.checked) return;
+        readAddInputs();
+        addForm.mode = r.value === 'direct' ? 'direct' : 'relay';
+        addError = '';
         draw();
       });
     });
@@ -372,22 +609,33 @@ export async function render(el, ctx) {
     const adv = el.querySelector('#ws-adv');
     if (adv) adv.addEventListener('toggle', () => { advOpen = adv.open; });
 
-    const directToggle = el.querySelector('#ws-direct-toggle');
-    if (directToggle) {
-      directToggle.addEventListener('change', async () => {
+    const worldSel = el.querySelector('#ws-world-select');
+    if (worldSel) {
+      worldSel.addEventListener('change', async () => {
         readHostInputs();
-        host.mode = directToggle.checked ? 'direct' : 'relay';
+        host.world_dir = worldSel.value;
+        await refreshBackups();
         await persistConfig().catch(() => {});
         draw();
       });
     }
 
-    const worldSel = el.querySelector('#ws-world-select');
-    if (worldSel) {
-      worldSel.addEventListener('change', async () => {
-        host.world_dir = worldSel.value;
-        await persistConfig().catch(() => {});
+    const coopSel = el.querySelector('#ws-create-coop');
+    if (coopSel) {
+      coopSel.addEventListener('change', () => {
+        createCoopFolder = coopSel.value;
       });
+    }
+
+    // Live-sync Server ID into the Share card as the user types.
+    const sidInput = el.querySelector('#ws-server-id');
+    if (sidInput) {
+      sidInput.addEventListener('input', () => {
+        host.server_id = sidInput.value.trim();
+        const codeSpan = el.querySelector('.ws-share-code span');
+        if (codeSpan) codeSpan.textContent = host.server_id || t('Enter a Server ID below');
+      });
+      sidInput.addEventListener('change', () => persistConfig().catch(() => {}));
     }
 
     const sendCmd = async () => {
@@ -414,6 +662,10 @@ export async function render(el, ctx) {
       b.addEventListener('click', async () => {
         try {
           await api.worldServerSend({ command: b.dataset.cmd });
+          if (b.dataset.cmd === 'backup') {
+            toast(t('Backup requested'), 'ok');
+            setTimeout(async () => { await refreshBackups(); if (!destroyed) draw(); }, 1500);
+          }
           setTimeout(refreshStatus, 400);
         } catch (e) {
           toast(errText(e), 'error');
@@ -431,6 +683,7 @@ export async function render(el, ctx) {
           draw();
           try {
             status = await api.worldServerStop();
+            await refreshBackups();
             toast(t('World server stopped'), 'ok');
           } catch (e) {
             toast(errText(e), 'error');
@@ -441,53 +694,170 @@ export async function render(el, ctx) {
           return;
         }
         if (act === 'join-local') {
+          busy = true;
+          draw();
           try {
-            await api.worldServerJoin({ address: '127.0.0.1', port: status.port || host.port, password: host.password });
+            await api.worldServerJoin({
+              address: '127.0.0.1',
+              port: status.port || parsePort(host.port, DEFAULT_PORT) || DEFAULT_PORT,
+              password: host.password,
+              relay: null,
+              serverId: null,
+            });
             toast(t('Joining local world server'), 'ok');
           } catch (e) {
             toast(errText(e), 'error');
+          } finally {
+            busy = false;
+            if (!destroyed) draw();
+          }
+          return;
+        }
+        if (act === 'copy-sid') {
+          readHostInputs();
+          return copyWithFeedback(b, host.server_id, t('Server ID copied'));
+        }
+        if (act === 'copy-share') {
+          readHostInputs();
+          const lines = host.mode === 'direct'
+            ? [`Port: ${host.port}`, ...(host.password ? [`Password: ${host.password}`] : [])]
+            : [
+                `Server ID: ${host.server_id}`,
+                ...(host.relay && host.relay !== PUBLIC_WORLD_RELAY ? [`Relay: ${host.relay}`] : []),
+                ...(host.password ? [`Password: ${host.password}`] : []),
+              ];
+          return copyWithFeedback(b, lines.join('\n'), t('Connection details copied'));
+        }
+        if (act === 'regen-sid') {
+          readHostInputs();
+          host.server_id = newServerId();
+          await persistConfig().catch(() => {});
+          draw();
+          return;
+        }
+        if (act === 'copy-log') {
+          const text = status.logTail.length ? status.logTail.join('\n') : '';
+          if (!text) return toast(t('No log output yet.'), 'error');
+          return copyWithFeedback(b, text, t('Server log copied'));
+        }
+        if (act === 'open-world') {
+          try {
+            await api.worldServerOpenDir({ path: host.world_dir || null });
+          } catch (e) {
+            toast(errText(e), 'error');
+          }
+          return;
+        }
+        if (act === 'open-backups') {
+          if (!host.world_dir) return;
+          try {
+            const sep = host.world_dir.includes('\\') ? '\\' : '/';
+            await api.worldServerOpenDir({ path: `${host.world_dir}${sep}world-server${sep}backups` });
+          } catch (e) {
+            toast(errText(e), 'error');
+          }
+          return;
+        }
+        if (act === 'backup-now') {
+          if (!host.world_dir) return;
+          if (status.running) {
+            try {
+              await api.worldServerSend({ command: 'backup' });
+              toast(t('Backup requested from running server'), 'ok');
+              setTimeout(async () => { await refreshBackups(); if (!destroyed) draw(); }, 1500);
+            } catch (e) {
+              toast(errText(e), 'error');
+            }
+            return;
+          }
+          backingUp = true;
+          draw();
+          try {
+            await api.worldServerBackupNow({ worldDir: host.world_dir });
+            await refreshBackups();
+            toast(t('World backup created'), 'ok');
+          } catch (e) {
+            toast(errText(e), 'error');
+          } finally {
+            backingUp = false;
+            if (!destroyed) draw();
           }
           return;
         }
         if (act === 'pick-world') {
           const picked = await api.pickFolder({ title: t('Choose a world folder'), start: host.world_dir || null });
           if (picked) {
+            readHostInputs();
             host.world_dir = picked;
+            await refreshBackups();
             await persistConfig().catch(() => {});
             draw();
           }
           return;
         }
-        if (act === 'open-create') { createOpen = true; draw(); return; }
+        if (act === 'open-create') { readHostInputs(); createOpen = true; draw(); return; }
         if (act === 'close-create') { createOpen = false; draw(); return; }
-        if (act === 'create-from-current') return doCreate(false);
-        if (act === 'create-from-pick') return doCreate(true);
+        if (act === 'create-from-current') return doCreate(null, false);
+        if (act === 'create-from-coop') {
+          if (!createCoopFolder) return;
+          return doCreate(createCoopFolder, false);
+        }
+        if (act === 'create-from-pick') return doCreate(null, true);
         if (act === 'create-new') return doCreateNew();
         if (act === 'send-cmd') return sendCmd();
+        if (act === 'cancel-edit') {
+          editingId = null;
+          addError = '';
+          addForm = { mode: 'relay', name: '', address: '', port: String(DEFAULT_PORT), password: '', relay: '', server_id: '' };
+          draw();
+          return;
+        }
         if (act === 'add-server') {
-          addForm = {
-            name: el.querySelector('#ws-add-name')?.value ?? '',
-            address: el.querySelector('#ws-add-addr')?.value ?? '',
-            port: el.querySelector('#ws-add-port')?.value ?? String(DEFAULT_PORT),
-            password: el.querySelector('#ws-add-pass')?.value ?? '',
-            relay: el.querySelector('#ws-add-relay')?.value ?? '',
-            server_id: el.querySelector('#ws-add-sid')?.value ?? '',
-          };
-          const err = validateServerEntry(addForm);
+          readAddInputs();
+          const candidate = addForm.mode === 'direct'
+            ? {
+                mode: 'direct',
+                name: addForm.name,
+                address: addForm.address,
+                port: addForm.port,
+                password: addForm.password,
+                relay: '',
+                server_id: '',
+              }
+            : {
+                mode: 'relay',
+                name: addForm.name,
+                address: '',
+                port: DEFAULT_PORT,
+                password: addForm.password,
+                relay: addForm.relay,
+                server_id: addForm.server_id,
+              };
+          const err = validateServerEntry(candidate);
           if (err) {
-            toast(entryErrorText(err), 'error');
+            addError = entryErrorText(err);
+            draw();
             return;
           }
-          servers.push({
-            id: `srv-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-            name: addForm.name.trim(),
-            address: addForm.address.trim(),
-            port: parsePort(addForm.port, DEFAULT_PORT) ?? DEFAULT_PORT,
-            password: addForm.password,
-            relay: addForm.relay.trim(),
-            server_id: addForm.server_id.trim(),
-          });
-          addForm = { name: '', address: '', port: String(DEFAULT_PORT), password: '', relay: '', server_id: '' };
+          addError = '';
+          const entry = {
+            id: editingId || `srv-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            name: candidate.name.trim(),
+            address: candidate.address.trim(),
+            port: parsePort(candidate.port, DEFAULT_PORT) ?? DEFAULT_PORT,
+            password: candidate.password,
+            relay: candidate.relay.trim(),
+            server_id: candidate.server_id.trim(),
+          };
+          if (editingId) {
+            servers = servers.map((s) => (s.id === editingId ? entry : s));
+            editingId = null;
+            toast(t('Server updated'), 'ok');
+          } else {
+            servers.push(entry);
+            toast(t('Server added'), 'ok');
+          }
+          addForm = { mode: 'relay', name: '', address: '', port: String(DEFAULT_PORT), password: '', relay: '', server_id: '' };
           await persistConfig().catch((e) => toast(errText(e), 'error'));
           draw();
         }
@@ -498,24 +868,63 @@ export async function render(el, ctx) {
       b.addEventListener('click', async () => {
         const entry = servers.find((s) => s.id === b.dataset.join);
         if (!entry) return;
+        joiningId = entry.id;
+        draw();
         try {
+          const usesRelay = entryUsesRelay(entry);
           await api.worldServerJoin({
-            address: entry.address || '',
+            address: usesRelay ? '' : (entry.address || ''),
             port: entry.port || DEFAULT_PORT,
             password: entry.password || '',
-            relay: entryUsesRelay(entry) ? relayOrPublic(entry.relay) : null,
-            serverId: entry.server_id || null,
+            relay: usesRelay ? relayOrPublic(entry.relay) : null,
+            serverId: usesRelay ? (entry.server_id || null) : null,
           });
           toast(t('Joining {name}', { name: entry.name }), 'ok');
         } catch (e) {
           toast(errText(e), 'error');
+        } finally {
+          joiningId = null;
+          if (!destroyed) draw();
         }
+      });
+    });
+
+    el.querySelectorAll('[data-copy-srv]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const entry = servers.find((s) => s.id === b.dataset.copySrv);
+        if (!entry) return;
+        const text = entryUsesRelay(entry)
+          ? entry.server_id
+          : formatConnectAddress(entry.address, entry.port);
+        await copyWithFeedback(b, text, t('Server info copied'));
+      });
+    });
+
+    el.querySelectorAll('[data-edit]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const entry = servers.find((s) => s.id === b.dataset.edit);
+        if (!entry) return;
+        editingId = entry.id;
+        addError = '';
+        addForm = {
+          mode: entryUsesRelay(entry) ? 'relay' : 'direct',
+          name: entry.name || '',
+          address: entry.address || '',
+          port: String(entry.port || DEFAULT_PORT),
+          password: entry.password || '',
+          relay: entry.relay || '',
+          server_id: entry.server_id || '',
+        };
+        draw();
+        el.querySelector('#ws-add-name')?.focus();
       });
     });
 
     el.querySelectorAll('[data-remove]').forEach((b) => {
       b.addEventListener('click', async () => {
-        servers = servers.filter((s) => s.id !== b.dataset.remove);
+        const id = b.dataset.remove;
+        if (editingId === id) editingId = null;
+        servers = servers.filter((s) => s.id !== id);
         await persistConfig().catch((e) => toast(errText(e), 'error'));
         draw();
       });
@@ -526,7 +935,10 @@ export async function render(el, ctx) {
     el.innerHTML = `
       <div class="page worldserver">
         <div class="ws-head">
-          <h1>${esc(t('Servers'))}</h1>
+          <div class="ws-title-wrap">
+            <h1>${esc(t('Servers'))}</h1>
+            <p class="ws-subtitle">${esc(t('Host a persistent shared island on this PC, or join a friend\'s server.'))}</p>
+          </div>
           ${segmented('ws-tab', [
             { value: 'host', label: t('Host a server') },
             { value: 'join', label: t('Join a server') },

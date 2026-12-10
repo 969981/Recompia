@@ -344,6 +344,9 @@ fn main() {
             world_server_cmds::world_server_stop,
             world_server_cmds::world_server_send,
             world_server_cmds::world_server_join,
+            world_server_cmds::world_server_open_dir,
+            world_server_cmds::world_server_backups,
+            world_server_cmds::world_server_backup_now,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the launcher");

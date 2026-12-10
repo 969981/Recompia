@@ -170,5 +170,8 @@ export const api = {
   worldServerStart: (args) => invoke('world_server_start', args),   // { opts }
   worldServerStop: () => invoke('world_server_stop'),
   worldServerSend: (args) => invoke('world_server_send', args),   // { command }
-  worldServerJoin: (args) => invoke('world_server_join', args),   // { address, port, password }
+  worldServerJoin: (args) => invoke('world_server_join', args),   // { address, port, password, relay, serverId }
+  worldServerOpenDir: (args = {}) => invoke('world_server_open_dir', args),   // { path }
+  worldServerBackups: (args) => invoke('world_server_backups', args),   // { worldDir }
+  worldServerBackupNow: (args) => invoke('world_server_backup_now', args),   // { worldDir }
 };

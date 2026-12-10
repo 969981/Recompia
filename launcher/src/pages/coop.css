@@ -1,6 +1,6 @@
 /* Co-op Home (coop.js): a head with the two ways in, one glass card per co-op save, the three steps when there is none. */
 
-.coop { max-width: 960px; margin-inline: var(--space-8) auto; }
+.coop { max-width: 960px; margin-inline: auto; }
 /* the co-op hero: its own wordmark over the island, the two ways in beside the first save */
 .coop-hero { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: var(--space-7) 0 var(--space-2); }
 .coop-logo { display: block; width: min(380px, 100%); height: auto; margin: 0 0 calc(var(--space-2) * -1) -14px; filter: drop-shadow(0 6px 24px rgb(0 0 0 / 0.4)); }
@@ -57,7 +57,7 @@
 .coop-split-pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-2) var(--space-4); }
 .coop-split-player { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .coop-split-pad { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.coop-split-player select { width: 100%; }
+.coop-split-player .select, .coop-split-player select { width: 100%; }
 
 /* New co-op save: the save's own relay (#1071), the switch and its address under it */
 .coop-relay-own { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
@@ -80,7 +80,7 @@
 /* the invite dialog: the short code to read out, the long one folded under it */
 .coop-short-code {
   display: block; margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md, var(--radius-sm));
-  background: var(--surface-1); font-family: ui-monospace, Consolas, monospace; font-size: 32px; font-weight: var(--weight-bold); letter-spacing: 0.12em;
+  background: var(--surface-1); font-family: var(--font-mono); font-size: 32px; font-weight: var(--weight-bold); letter-spacing: 0.12em;
   text-align: center; user-select: all;
 }
 .coop-long { margin-bottom: var(--space-3); }
@@ -92,3 +92,7 @@
 .coop-who legend { margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-medium); }
 .coop-note { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .coop-hero-actions[hidden] { display: none; }
+
+@media (max-width: 780px) {
+  .coop-logo { margin-left: 0; }
+}

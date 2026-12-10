@@ -37,7 +37,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::{fsutil, host, paths, saveimport};
+use crate::{fsutil, host, paths, play, saveimport};
 
 pub const READY_MARKER: &str = "bodies: stage up";
 // Must exceed the server's kStopSaveSeconds (60 s, pkp_world_server.h) so we never kill it mid-save on stop.
@@ -50,6 +50,14 @@ pub struct WorldFolder {
     pub name: String,
     pub path: String,
     pub has_save: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldBackup {
+    pub name: String,
+    pub path: String,
+    pub bytes: u64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -191,7 +199,19 @@ fn copy_dir_filtered(src: &Path, dst: &Path, top_level: bool) -> std::io::Result
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if top_level && name == "world-server" {
+        if top_level
+            && matches!(
+                name.as_str(),
+                "world-server"
+                    | "coop.marker"
+                    | "coop.json"
+                    | "stamp.json"
+                    | "group.bin"
+                    | "peers.json"
+                    | "incoming"
+                    | "split"
+            )
+        {
             continue;
         }
         if name.contains(".work.") || name.ends_with(".tmp") || name == "play_time.ini" {
@@ -358,9 +378,17 @@ fn toml_quote(s: &str) -> String {
     out
 }
 
-/// Writes or updates `<world_dir>/server.toml` atomically with `port`, `password` and `max_players`, preserving any
-/// other keys (world_name, autosave_minutes, backup_every, backups_kept, log_level) and comments.
-pub fn write_server_toml(world_dir: &Path, port: u16, password: &str, max_players: u8) -> Result<(), String> {
+/// Writes or updates `<world_dir>/server.toml` atomically with `port`, `password`, `max_players`, `relay` and
+/// `server_id`, preserving any other keys (world_name, autosave_minutes, backup_every, backups_kept, log_level,
+/// pause_when_empty, import_uuid) and comments.
+pub fn write_server_toml(
+    world_dir: &Path,
+    port: u16,
+    password: &str,
+    max_players: u8,
+    relay: &str,
+    server_id: &str,
+) -> Result<(), String> {
     let path = world_dir.join("server.toml");
     let max_p = max_players.clamp(1, 4);
     let world_name = world_dir
@@ -373,6 +401,8 @@ pub fn write_server_toml(world_dir: &Path, port: u16, password: &str, max_player
         let mut seen_port = false;
         let mut seen_pass = false;
         let mut seen_max = false;
+        let mut seen_relay = false;
+        let mut seen_sid = false;
         let mut lines: Vec<String> = existing
             .lines()
             .map(|line| {
@@ -391,6 +421,14 @@ pub fn write_server_toml(world_dir: &Path, port: u16, password: &str, max_player
                             seen_max = true;
                             return format!("max_players = {max_p}");
                         }
+                        "relay" => {
+                            seen_relay = true;
+                            return format!("relay = {}", toml_quote(relay));
+                        }
+                        "server_id" => {
+                            seen_sid = true;
+                            return format!("server_id = {}", toml_quote(server_id));
+                        }
                         _ => {}
                     }
                 }
@@ -406,6 +444,12 @@ pub fn write_server_toml(world_dir: &Path, port: u16, password: &str, max_player
         if !seen_pass {
             lines.push(format!("password = {}", toml_quote(password)));
         }
+        if !seen_relay {
+            lines.push(format!("relay = {}", toml_quote(relay)));
+        }
+        if !seen_sid {
+            lines.push(format!("server_id = {}", toml_quote(server_id)));
+        }
         format!("{}\n", lines.join("\n"))
     } else {
         format!(
@@ -418,9 +462,13 @@ pub fn write_server_toml(world_dir: &Path, port: u16, password: &str, max_player
              autosave_minutes = 10\n\
              backup_every = 6\n\
              backups_kept = 10\n\
-             log_level = \"info\"\n",
+             log_level = \"info\"\n\
+             relay = {}\n\
+             server_id = {}\n",
             toml_quote(&world_name),
             toml_quote(password),
+            toml_quote(relay),
+            toml_quote(server_id),
         )
     };
 
@@ -446,19 +494,25 @@ pub fn build_server_env(world_dir: &Path) -> Vec<(&'static str, String)> {
 
 pub fn build_client_env(client_save: &Path, address: &str, port: u16, password: &str) -> Vec<(&'static str, String)> {
     let connect = format_connect_address(address, port);
-    vec![
+    let mut env = vec![
         ("NXRT_ALLOW_MULTIPLE", "1".into()),
         ("NXRT_DIAG_WATCHDOG_SECONDS", "86400".into()),
         ("NXRT_MEMORY_LAZY_COMMIT", "on".into()),
         ("NXRT_FS_SAVE_DIR", client_save.display().to_string()),
         ("NXRT_PKP_WORLD_MODE", "client".into()),
-        ("NXRT_PKP_WORLD_CONNECT", connect),
         ("NXRT_PKP_WORLD_PASSWORD", password.to_string()),
-    ]
+    ];
+    if !connect.is_empty() {
+        env.push(("NXRT_PKP_WORLD_CONNECT", connect));
+    }
+    env
 }
 
 pub fn format_connect_address(address: &str, port: u16) -> String {
     let host = address.trim();
+    if host.is_empty() {
+        return String::new();
+    }
     if host.contains(':') {
         host.to_string()
     } else {
@@ -558,26 +612,130 @@ pub fn valid_server_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Dedicated world-server executable (`recompia-server` / `recompia-server.exe`) when present in `game_dir`,
-/// falling back to the main game executable (`pkp` / `pkp.exe`) so older installs keep working.
-fn server_exe(game_dir: &Path) -> (PathBuf, bool) {
-    let dedicated = game_dir.join(if host::native_game() { "recompia-server" } else { "recompia-server.exe" });
-    if dedicated.is_file() {
-        (dedicated, true)
+/// Locates a dedicated world program (`recompia-server` or `recompia-world`) in `game_dir` first, then `paths::exe_dir()`.
+/// Never falls back to solo `pkp.exe`, which has no world-server or world-client code.
+fn find_world_exe(game_dir: &Path, stem: &str) -> Result<PathBuf, String> {
+    let name = if host::native_game() {
+        stem.to_string()
     } else {
-        (host::game_exe(game_dir), false)
+        format!("{stem}.exe")
+    };
+    let in_game = game_dir.join(&name);
+    if in_game.is_file() {
+        return Ok(in_game);
     }
+    let in_launcher = paths::exe_dir().join(&name);
+    if in_launcher.is_file() {
+        return Ok(in_launcher);
+    }
+    Err(format!(
+        "{name} was not found in {}. Make sure your World Server build is installed and Set up has finished.",
+        game_dir.display()
+    ))
 }
 
-/// Clean-room terminal client executable (`recompia-world` / `recompia-world.exe`) when present in `game_dir`,
-/// falling back to the main game executable (`pkp` / `pkp.exe`).
-fn client_exe(game_dir: &Path) -> PathBuf {
-    let dedicated = game_dir.join(if host::native_game() { "recompia-world" } else { "recompia-world.exe" });
-    if dedicated.is_file() {
-        dedicated
-    } else {
-        host::game_exe(game_dir)
+fn server_exe(game_dir: &Path) -> Result<PathBuf, String> {
+    find_world_exe(game_dir, "recompia-server")
+}
+
+fn client_exe(game_dir: &Path) -> Result<PathBuf, String> {
+    find_world_exe(game_dir, "recompia-world")
+}
+
+pub fn open_world_dir(game_dir: &Path, path: Option<&str>) -> Result<(), String> {
+    let target = match path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let root = worlds_root(game_dir);
+            fs::create_dir_all(&root).map_err(|e| format!("Cannot create {}: {e}", root.display()))?;
+            root
+        }
+    };
+    if !target.exists() {
+        return Err(format!("Folder does not exist: {}", target.display()));
     }
+    play::open_with_shell(&target)
+}
+
+fn dir_bytes(dir: &Path) -> u64 {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if let Ok(m) = entry.metadata() {
+            if m.is_dir() {
+                total = total.saturating_add(dir_bytes(&p));
+            } else {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    total
+}
+
+/// Lists timestamped backups under `<world_dir>/world-server/backups/`, newest first.
+pub fn list_backups(world_dir: &str) -> Vec<WorldBackup> {
+    let trimmed = world_dir.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let root = PathBuf::from(trimmed).join("world-server").join("backups");
+    let Ok(rd) = fs::read_dir(&root) else {
+        return Vec::new();
+    };
+    let mut list = Vec::new();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        list.push(WorldBackup {
+            bytes: dir_bytes(&path),
+            name,
+            path: path.display().to_string(),
+        });
+    }
+    list.sort_by(|a, b| b.name.cmp(&a.name));
+    list
+}
+
+/// Creates a manual backup of `world_dir` under `<world_dir>/world-server/backups/<YYYYMMDD-HHMMSS>` when the server is stopped.
+pub fn backup_world_now(state: &WorldServerState, world_dir: &str) -> Result<WorldBackup, String> {
+    let trimmed = world_dir.trim();
+    if trimmed.is_empty() {
+        return Err("Select a world folder first.".into());
+    }
+    let src = PathBuf::from(trimmed);
+    if !src.is_dir() {
+        return Err(format!("World folder does not exist: {}", src.display()));
+    }
+    if is_running(state) {
+        return Err("Server is running; use the Backup console button so it saves safely first.".into());
+    }
+    let backups_root = src.join("world-server").join("backups");
+    fs::create_dir_all(&backups_root).map_err(|e| format!("Cannot create {}: {e}", backups_root.display()))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let mut dst = backups_root.join(&stamp);
+    if dst.exists() {
+        let mut n = 2u32;
+        while backups_root.join(format!("{stamp}-{n}")).exists() {
+            n += 1;
+        }
+        dst = backups_root.join(format!("{stamp}-{n}"));
+    }
+    copy_dir_filtered(&src, &dst, true).map_err(|e| format!("Failed creating world backup: {e}"))?;
+    let name = dst
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or(stamp);
+    Ok(WorldBackup {
+        bytes: dir_bytes(&dst),
+        name,
+        path: dst.display().to_string(),
+    })
 }
 
 pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptions) -> Result<ServerStatus, String> {
@@ -587,7 +745,7 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     let server_id = opts.server_id.trim();
     if use_relay {
         if relay.is_empty() {
-            return Err("Enter a relay address, or enable Direct connect under Advanced.".into());
+            return Err("Enter a relay address, or switch to Direct connect.".into());
         }
         if !valid_server_id(server_id) {
             return Err("Server ID must be 1 to 32 letters, numbers, '-' or '_'.".into());
@@ -603,10 +761,8 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     if opts.world_dir.trim().is_empty() || !world_dir.is_dir() {
         return Err("Choose or create a world folder before starting the server.".into());
     }
-    let (exe, is_dedicated_server) = server_exe(game_dir);
-    if !exe.is_file() {
-        return Err(format!("Game executable not found at {}. Run Set up first.", exe.display()));
-    }
+    let exe = server_exe(game_dir)?;
+    let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
 
     let mut inner = state.0.lock().unwrap();
     refresh_locked(&mut inner);
@@ -614,8 +770,9 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         return Err("A world server is already running.".into());
     }
 
-    // server.toml owns port, password and max_players so hand-run and launcher-run servers stay in sync.
-    write_server_toml(&world_dir, opts.port, &opts.password, opts.max_players)?;
+    // server.toml owns port, password, max_players, relay and server_id so hand-run and launcher-run servers stay in sync.
+    let (toml_relay, toml_sid) = if use_relay { (relay, server_id) } else { ("", "") };
+    write_server_toml(&world_dir, opts.port, &opts.password, opts.max_players, toml_relay, toml_sid)?;
 
     let srv_dir = world_dir.join("world-server");
     fs::create_dir_all(&srv_dir).map_err(|e| format!("Cannot create {}: {e}", srv_dir.display()))?;
@@ -623,11 +780,12 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     let _ = fs::remove_file(&log_path);
 
     let mut cmd = host::command(&exe);
-    cmd.current_dir(game_dir);
-    if is_dedicated_server {
-        cmd.arg("--world").arg(&world_dir);
-    }
-    cmd.arg("--log")
+    cmd.current_dir(game_dir)
+        .arg("--game")
+        .arg(game_dir)
+        .arg("--world")
+        .arg(&world_dir)
+        .arg("--log")
         .arg(&log_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -744,10 +902,8 @@ pub fn join_server(
             return Err("Port must be between 1 and 65535.".into());
         }
     }
-    let exe = client_exe(game_dir);
-    if !exe.is_file() {
-        return Err(format!("Game executable not found at {}. Run Set up first.", exe.display()));
-    }
+    let exe = client_exe(game_dir)?;
+    let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
 
     let save = client_save_dir(game_dir);
     let (sp_save, sp_key) = saveimport::locate(game_dir);
@@ -763,11 +919,17 @@ pub fn join_server(
     let log_path = save.join("client.log");
 
     let mut cmd = host::command(&exe);
-    cmd.current_dir(game_dir).arg("--log").arg(&log_path);
-    for (k, v) in build_client_env(&save, host_addr, port, password) {
+    cmd.current_dir(game_dir)
+        .arg("--game")
+        .arg(game_dir)
+        .arg("--log")
+        .arg(&log_path);
+    let connect_host = if via_relay { "" } else { host_addr };
+    for (k, v) in build_client_env(&save, connect_host, port, password) {
         cmd.env(k, v);
     }
     if via_relay {
+        cmd.env_remove("NXRT_PKP_WORLD_CONNECT");
         cmd.env("NXRT_PKP_WORLD_RELAY", relay_addr);
         cmd.env("NXRT_PKP_WORLD_SERVER_ID", sid);
     } else {
@@ -804,6 +966,11 @@ mod tests {
         assert_eq!(get("NXRT_PKP_WORLD_CONNECT"), Some("127.0.0.1:47630"));
         assert_eq!(get("NXRT_PKP_WORLD_PASSWORD"), Some("pw"));
         assert_eq!(get("NXRT_MEMORY_LAZY_COMMIT"), Some("on"));
+
+        // Relay joins pass empty address: never emit ":47620".
+        assert_eq!(format_connect_address("", 47620), "");
+        let relay_env = build_client_env(Path::new("C:/client"), "", 47620, "");
+        assert!(relay_env.iter().all(|(key, _)| *key != "NXRT_PKP_WORLD_CONNECT"));
     }
 
     #[test]
@@ -836,21 +1003,25 @@ mod tests {
         let base = std::env::temp_dir().join(format!("pkp_ws_toml_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
-        write_server_toml(&base, 47630, "abc", 3).unwrap();
+        write_server_toml(&base, 47630, "abc", 3, "relay.example:47621", "my-island").unwrap();
         let first = fs::read_to_string(base.join("server.toml")).unwrap();
         assert!(first.contains("port = 47630"));
         assert!(first.contains("max_players = 3"));
         assert!(first.contains("password = \"abc\""));
         assert!(first.contains("backup_every = 6"));
+        assert!(first.contains("relay = \"relay.example:47621\""));
+        assert!(first.contains("server_id = \"my-island\""));
 
         let custom = first.replace("autosave_minutes = 10", "autosave_minutes = 5");
         fs::write(base.join("server.toml"), custom).unwrap();
-        write_server_toml(&base, 47640, "", 2).unwrap();
+        write_server_toml(&base, 47640, "", 2, "", "").unwrap();
         let second = fs::read_to_string(base.join("server.toml")).unwrap();
         assert!(second.contains("port = 47640"));
         assert!(second.contains("max_players = 2"));
         assert!(second.contains("password = \"\""));
         assert!(second.contains("autosave_minutes = 5"));
+        assert!(second.contains("relay = \"\""));
+        assert!(second.contains("server_id = \"\""));
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -862,16 +1033,24 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(src.join("account/abc")).unwrap();
         fs::create_dir_all(src.join("world-server")).unwrap();
+        fs::create_dir_all(src.join("incoming")).unwrap();
         fs::write(src.join("account/abc/save.dat"), b"hello").unwrap();
         fs::write(src.join("account/temp.work.1"), b"skip").unwrap();
         fs::write(src.join("world-server/old.txt"), b"skip").unwrap();
+        fs::write(src.join("coop.marker"), b"{}").unwrap();
+        fs::write(src.join("coop.json"), b"{}").unwrap();
+        fs::write(src.join("incoming/part.bin"), b"skip").unwrap();
 
         copy_save_into_world(&src, &dst).unwrap();
         assert!(dst.join("account/abc/save.dat").is_file());
         assert!(!dst.join("account/temp.work.1").exists());
         assert!(!dst.join("world-server/old.txt").exists());
+        assert!(!dst.join("coop.marker").exists());
+        assert!(!dst.join("coop.json").exists());
+        assert!(!dst.join("incoming").exists());
         // Original untouched
         assert!(src.join("account/temp.work.1").is_file());
+        assert!(src.join("coop.marker").is_file());
         let _ = fs::remove_dir_all(&base);
     }
 

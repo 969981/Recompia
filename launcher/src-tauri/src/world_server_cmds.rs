@@ -5,7 +5,7 @@ use tauri::AppHandle;
 
 use crate::config::game_dir;
 use crate::states::WorldServerArg;
-use crate::world_server::{self, ServerStatus, StartOptions, WorldFolder};
+use crate::world_server::{self, ServerStatus, StartOptions, WorldBackup, WorldFolder};
 
 #[tauri::command]
 pub fn world_server_status(state: WorldServerArg, tail_lines: Option<usize>) -> ServerStatus {
@@ -60,4 +60,19 @@ pub fn world_server_join(
     server_id: Option<String>,
 ) -> Result<(), String> {
     world_server::join_server(&game_dir(&app), &address, port, &password, relay.as_deref(), server_id.as_deref())
+}
+
+#[tauri::command]
+pub fn world_server_open_dir(app: AppHandle, path: Option<String>) -> Result<(), String> {
+    world_server::open_world_dir(&game_dir(&app), path.as_deref())
+}
+
+#[tauri::command]
+pub fn world_server_backups(world_dir: String) -> Vec<WorldBackup> {
+    world_server::list_backups(&world_dir)
+}
+
+#[tauri::command]
+pub fn world_server_backup_now(state: WorldServerArg, world_dir: String) -> Result<WorldBackup, String> {
+    world_server::backup_world_now(&state, &world_dir)
 }

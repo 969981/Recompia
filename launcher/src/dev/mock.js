@@ -743,7 +743,6 @@ function handle(cmd, args) {
     }
     case 'world_server_start': {
       const o = args?.opts || {};
-      if ((o.mode || 'relay') !== 'direct') throw 'Relay is coming soon. Use Direct connect under Advanced for now.';
       mockWorldServer = {
         running: true, ready: true, port: o.port || 47620, worldDir: o.worldDir || '', logPath: `${o.worldDir || ''}/world-server/server.log`,
         exitCode: null, logTail: ['[0.10 I] world: server starting', '[1.20 I] world: bodies: stage up'],
@@ -759,6 +758,12 @@ function handle(cmd, args) {
       return null;
     }
     case 'world_server_join': return null;
+    case 'world_server_open_dir': return null;
+    case 'world_server_backups': return [];
+    case 'world_server_backup_now': {
+      const name = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 15).replace(/^(\d{8})(\d{6})/, '$1-$2');
+      return { name, path: `${args?.worldDir || ''}/world-server/backups/${name}`, bytes: 1024 * 512 };
+    }
     default: {
       const crest = crestMock(cmd, args);   // Crest's commands (mock-crest.js, &c=<state>)
       if (crest !== undefined) return crest;

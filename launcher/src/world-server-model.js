@@ -19,9 +19,11 @@ export function newServerId() {
   return `world-${[...b].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** True when a join-list entry goes through a relay: an own relay address, or a Server ID with no direct address. */
+/** True when a join-list entry goes through a relay: explicit mode 'relay', an own relay address, or a Server ID with no direct address. */
 export function entryUsesRelay(entry) {
   if (!entry) return false;
+  if (entry.mode === 'direct') return false;
+  if (entry.mode === 'relay') return true;
   if (String(entry.relay ?? '').trim()) return true;
   return Boolean(String(entry.server_id ?? '').trim()) && !String(entry.address ?? '').trim();
 }
