@@ -564,6 +564,41 @@ class Layout:
         return os.path.join(self.work, *parts)
 
 
+ASKED_EXEFS = None   # --exefs of this run (main()): the dump Set up or prepare builds from, before verify() has read it
+
+
+def main_build_of(exefs):
+    """The main build ID in exefs/main's NSO header (as verify() reads it), or None when it cannot be read."""
+    try:
+        with open(os.path.join(exefs, 'main'), 'rb') as f:
+            head = f.read(0x60)
+    except OSError:
+        return None
+    return head[0x40:0x54].hex() if head[:4] == b'NSO0' else None
+
+
+def played_main_build(game):
+    """The main build ID of the dump that is played: this run's --exefs, else [fs] exefs of the game folder's pkp.ini (relative
+    to the game folder or absolute; --check and --adopt get no dump). None when neither can be read."""
+    if ASKED_EXEFS:
+        return main_build_of(ASKED_EXEFS)
+    exefs = None
+    try:
+        with open(os.path.join(game, 'pkp.ini'), encoding='utf-8-sig', errors='replace') as f:
+            section = ''
+            for line in f:
+                line = line.strip()
+                if line.startswith('[') and line.endswith(']'):
+                    section = line[1:-1].strip().lower()
+                elif section == 'fs' and '=' in line:
+                    k, v = line.split('=', 1)
+                    if k.strip().lower() == 'exefs' and v.strip():
+                        exefs = v.strip()
+    except OSError:
+        return None
+    return main_build_of(os.path.join(game, exefs)) if exefs else None
+
+
 def check(out, asked=None):
     """Whether the executable and done.json of the build `out` (a Layout) were made with this package's tools:
     (current, reason, relink). relink: not current, but its kept libraries match this package (the dump done.json names,
@@ -577,6 +612,13 @@ def check(out, asked=None):
         return False, '%s has no finished build record' % EXE, False
     if done.get('format') != FORMAT or not isinstance(done.get('tools'), dict):
         return False, '%s was built by an older release' % EXE, False
+    # the build must be of the game files that are played: the dump verify() selected (Set up, prepare), else the one pkp.ini
+    # names (--check, --adopt read no dump). 0.25.1: a 2.0.1a build read as current after the player switched to 3.0.0 files,
+    # so Set up skipped the build and the game stopped at start (pkp_main.cpp main build guard).
+    played = GAME_BUILD_ID or played_main_build(out.game)
+    built_for = done.get('main_build_id') or ''
+    if played and built_for and played[:40].lower() != built_for[:40].lower():
+        return False, 'the game files are another game update than %s was built for' % EXE, False
     made = done['tools'].get('options') or {}
     if asked is not None and asked != {k: bool(made.get(k)) for k in asked}:
         return False, 'the build options changed', False
@@ -1808,6 +1850,8 @@ def main():
     if not a.game:
         ap.error('--game is required')
     game = os.path.abspath(a.game)
+    global ASKED_EXEFS
+    ASKED_EXEFS = a.exefs or None
     if a.check:
         try:
             current, reason, relink = check(Layout(game, prepared=a.next), asked_options(a))

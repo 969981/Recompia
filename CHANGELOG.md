@@ -26,6 +26,13 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+## 0.25.2 (build C: Centaur Hotfix a2)
+
+**Update:** press **Update** in the launcher. If the game stops at start with "These game files are a different game update", press **Set up** once: it builds the game again from your game files. Saves and shaders are kept; no shader is rebuilt.
+
+### Fixed
+- After switching to 3.0.0 game files, Set up skipped the game build and the game stopped at start with "These game files are a different game update than the one Recompia was set up for". The game is now built again whenever its game files are another update than it was built for.
+
 ## 0.25.1 (build C: Cockatrice Hotfix a1)
 
 **Update:** press **Update** in the launcher. If you installed 0.25.0 by hand, press **Set up** once more. Saves and shaders are kept; no shader is rebuilt.
