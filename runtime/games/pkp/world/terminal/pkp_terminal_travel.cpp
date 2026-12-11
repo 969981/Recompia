@@ -16,6 +16,7 @@
 #include "world/client/pkp_world_replica.h"
 #include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_trip.h"
+#include "world/terminal/pkp_terminal_frame.h"
 
 namespace nxrt::games::pkp::world::terminal::travel {
 namespace {
@@ -86,7 +87,7 @@ int on_gate_entry(::Ctx* c, uint64_t, void*) {
 // Allow our own trip::file() replay from server TravelType::Go; route local PC/Map/Home moves to server.
 int on_filer(::Ctx* c, uint64_t addr, void*) {
     const uint64_t base = st().base;
-    if (!base || trip::replaying()) return 0;
+    if (!base || trip::replaying() || !frame::stage_ready(base)) return 0;
     const bool by_index = addr == base + L::kMoveByIndex;
     proto::Travel req;
     req.reason = by_index ? proto::TravelReason::Gate : proto::TravelReason::Map;
