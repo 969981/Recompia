@@ -112,11 +112,56 @@ void on_present(::Ctx* c, uint64_t base, const proto::Present& p) {
                 guest::wr<uint16_t>(own + L::kShowItemSlot, 0xffffu);
             s.mask = p.ui_blob;
             s.mask_active = true;
+            // Build exact 184-byte (0xb8) params struct matching native 0x43ce14 (c_024.cpp:41454-41570).
+            const uint32_t mode = p.ui_p[0];
             const uint64_t params = sp + 0x40;
-            std::memset(reinterpret_cast<void*>(params), 0, 0x20);
-            guest::wr<uint32_t>(params, p.ui_p[0]);
+            std::memset(reinterpret_cast<void*>(params), 0, L::kBagPickParamsBytes);
+            const uint64_t empty_base = base + L::kBagPickEmptyFnBase;
+            const uint64_t q0 = guest::rd<uint64_t>(empty_base + 0xe48);
+            const uint64_t q1 = guest::rd<uint64_t>(empty_base + 0xe50);
+            const uint64_t q2 = guest::rd<uint64_t>(empty_base + 0xe58);
+            const uint64_t p0 = guest::rd<uint64_t>(empty_base + 0x00);
+            const uint64_t p1 = guest::rd<uint64_t>(empty_base + 0x08);
+            auto write_triple = [](uint64_t dst, uint64_t a, uint64_t b, uint64_t d) {
+                guest::wr<uint64_t>(dst + 0x00, a);
+                guest::wr<uint64_t>(dst + 0x08, b);
+                guest::wr<uint64_t>(dst + 0x10, d);
+            };
+            write_triple(params + 0x10, q0, q1, q2);
+            write_triple(params + 0x40, q0, q1, q2);
+            write_triple(params + 0x70, q0, q1, q2);
+            if (mode < 7u) {
+                const uint64_t got = base + L::kBagPickCbGotBase;
+                const uint64_t a0 = guest::rd<uint64_t>(got + 0x00);
+                const uint64_t a1 = guest::rd<uint64_t>(got + 0x08);
+                const uint64_t a2 = guest::rd<uint64_t>(got + 0x10);
+                const uint64_t a3 = guest::rd<uint64_t>(got + 0x18);
+                const uint64_t a5 = guest::rd<uint64_t>(got + 0x28);
+                const uint64_t a6 = guest::rd<uint64_t>(got + 0x30);
+                const uint64_t a7 = guest::rd<uint64_t>(got + 0x38);
+                const uint64_t a10 = guest::rd<uint64_t>(got + 0x50);
+                // Client is always lane 0 (slot 0).
+                const uint64_t t1[7] = {a0, a1, a2, a7, a3, a5, 0ull};
+                const uint64_t t2[7] = {a0, a6, a2, a7, a3, a5, a10};
+                write_triple(params + 0x28, t1[mode], 0ull, 0ull);
+                write_triple(params + 0x58, t2[mode], 0ull, 0ull);
+            } else {
+                write_triple(params + 0x28, q0, q1, q2);
+                write_triple(params + 0x58, q0, q1, q2);
+            }
+            guest::wr<uint64_t>(params + 0x88, p0);
+            guest::wr<uint64_t>(params + 0x90, p1);
+            guest::wr<uint8_t>(params + 0x9e, 1u);
+            uint32_t mode_val = 0xffffffffu;
+            if (mode <= 6u) {
+                const uint64_t mode_fn = guest::rd<uint64_t>(base + L::kBagPickModeFnTable + uint64_t{mode} * 8);
+                if (mode_fn) mode_val = static_cast<uint32_t>(guest::call(c, mode_fn, 0, 0, 0, 0, 0, sp));
+            }
+            guest::wr<uint32_t>(params + 0xa4, mode_val);
+            guest::wr<uint32_t>(params + 0xb0, 0x0001ffffu);
             guest::call(c, base + L::kBagPickOpen, 0, params, 0, 0, 0, sp);
-            NXLOG_I(kTag, "terminal talk: remote 0x42 BagPicker opened (talk=%u seq=%u mode=%u)", p.talk, p.seq, p.ui_p[0]);
+            NXLOG_I(kTag, "terminal talk: remote 0x42 BagPicker opened (talk=%u seq=%u mode=%u mode_val=0x%x)",
+                    p.talk, p.seq, mode, mode_val);
             break;
         }
         case proto::RemoteUiKind::QuantityPicker: {

@@ -1356,7 +1356,11 @@ entryhook 0x7100650e2c
 #   - 0x7100428ea0 (kAbilityActorHit): intercepts ability hits on residents on client, forwards IntentType::ActorHit to server.
 #   - 0x7100948dc0 (kRoomInteriorWrite): visitor cut on terminal client (eliminates R+0xa4fabc write-wall violation on room enter).
 #   - 0x710046eb30 (kBagPickEligible): client hook answering from server eligibility bitmask during remote BagPicker (0x42).
+#   - 0x71006d17b8 (kMoveGraphEval): skips offline per-frame motion-graph transition eval for puppets (matches native Link Play).
+#   - 0x71002f9680 (kAbilityUseSave): cuts client R+0x250c58/R+0x6d82ec ability PP/use-count save writer on terminal client.
 entryhook 0x71006e25c0
 entryhook 0x7100428ea0
 entryhook 0x7100948dc0
 entryhook 0x710046eb30
+entryhook 0x71006d17b8
+entryhook 0x71002f9680

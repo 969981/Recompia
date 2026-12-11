@@ -138,7 +138,12 @@ uint64_t dispatch(::Ctx* c, uint64_t base, uint32_t talk_id, uint16_t chara, uns
 
     switch (id) {
         case 0x42: {
-            const uint32_t raw_mode = cmd_arg(cmd, 0, 0xffffffffu);
+            uint32_t raw_mode = 0xffffffffu;
+            if (cmd && guest::ok(cmd + kCmdCountOff + 4, 4) && guest::rd<uint32_t>(cmd + kCmdCountOff) >= 1u) {
+                const uint64_t args = guest::rd<uint64_t>(cmd + kCmdArgsOff);
+                if (args && guest::ok(args, 8) && (guest::rd<uint32_t>(args) & 5u) == 1u)
+                    raw_mode = guest::rd<uint32_t>(args + 4);
+            }
             const uint32_t mode = raw_mode <= 6 ? raw_mode : 0xffffffffu;
             std::vector<uint8_t> mask(kMaskBytes, 0);
             unsigned eligible_n = 0;

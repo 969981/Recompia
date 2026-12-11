@@ -58,6 +58,7 @@ constexpr uint64_t kEnvSaveLeaf = 0x4eb500;     // R+0x13d3a5a
 constexpr uint64_t kStageSaveLeafA = 0x9cae1c;  // R+0x13e29c0..a80
 constexpr uint64_t kStageSaveLeafB = 0x60c518;  // R+0xa51590
 constexpr uint64_t kPlayerSaveFlag = 0x2dbeb4;  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
+constexpr uint64_t kAbilityUseSave = 0x2f9680;  // R+0x250c58 / R+0x6d82ec (ability PP/stamina + use-count save writer)
 
 thread_local int g_owner_depth = 0;
 
@@ -83,6 +84,8 @@ struct State {
     std::unordered_map<uint16_t, int64_t> pickup_drop_cd_ms;
     std::unordered_map<uint64_t, int64_t> pickup_part_cd_ms;
     std::unordered_map<uint32_t, int64_t> actor_hit_cd_ms;
+    uint64_t cached_own_actor = 0;
+    uint16_t cached_own_mov_idx = 0xffffu;
 };
 
 State& st() {
@@ -295,17 +298,45 @@ int on_native_ability_set(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+uint16_t resolve_own_mov_idx(::Ctx* c, State& s) {
+    const uint64_t own = players::in_slot(s.base, 0);
+    if (!own) {
+        s.cached_own_actor = 0;
+        s.cached_own_mov_idx = 0xffffu;
+        return 0xffffu;
+    }
+    if (own != s.cached_own_actor || s.cached_own_mov_idx >= L::kMovementCount) {
+        s.cached_own_actor = own;
+        s.cached_own_mov_idx = anim::movement_index(c, s.base, own);
+    }
+    return s.cached_own_mov_idx;
+}
+
 // Motion-graph local-control query (0x6e25c0(u16 mov_idx)): return 0 for all puppets (non-own mov_idx)
 // so 0x6d1540 / 0x6d0f88 skip local zero-velocity transitions and keep server-streamed motions playing.
 int on_move_is_local_controlled(::Ctx* c, uint64_t, void*) {
-    const State& s = st();
-    if (!s.base || !s.is_armed) return 0;
+    State& s = st();
+    if (!s.base) return 0;
     const uint16_t mov_idx = static_cast<uint16_t>(c->x[0] & 0xffffu);
-    const uint64_t own = players::in_slot(s.base, 0);
-    if (!own) return 0;
-    const uint16_t own_idx = anim::movement_index(c, s.base, own);
-    if (own_idx < L::kMovementCount && mov_idx == own_idx) return 0;
+    const uint16_t own_idx = resolve_own_mov_idx(c, s);
+    if (own_idx >= L::kMovementCount || mov_idx == own_idx) return 0;
     c->x[0] = 0;
+    return 1;
+}
+
+// Per-frame motion-graph transition evaluator (0x6d17b8(motion_ctrl)): in offline mode it checks
+// IsOnline (0x257e44) first and bypasses 0x6e25c0, transitioning puppet walk motions back to idle on
+// the very next frame. Skip it for all non-own mov_idx to match native Link Play (L_71006d1814).
+int on_move_graph_eval(::Ctx* c, uint64_t, void*) {
+    State& s = st();
+    if (!s.base) return 0;
+    const uint64_t motion_ctrl = c->x[0];
+    if (!motion_ctrl || !guest::ok(motion_ctrl + 0x08, 8)) return 0;
+    const uint64_t hdr = guest::rd<uint64_t>(motion_ctrl + 0x08);
+    if (!hdr || !guest::ok(hdr + 0x1c, 4)) return 0;
+    const uint16_t mov_idx = static_cast<uint16_t>(guest::rd<uint32_t>(hdr + 0x1c) & 0xffffu);
+    const uint16_t own_idx = resolve_own_mov_idx(c, s);
+    if (own_idx >= L::kMovementCount || mov_idx == own_idx) return 0;
     return 1;
 }
 
@@ -830,7 +861,10 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     s.pickup_drop_cd_ms.clear();
     s.pickup_part_cd_ms.clear();
     s.actor_hit_cd_ms.clear();
+    s.cached_own_actor = 0;
+    s.cached_own_mov_idx = 0xffffu;
     hooks.add_entry(base + L::kMoveIsLocalControlled, &on_move_is_local_controlled);
+    hooks.add_entry(base + L::kMoveGraphEval, &on_move_graph_eval);
     hooks.add_entry(base + L::kAbilityActorHit, &on_ability_actor_hit);
     hooks.add_entry(base + L::kRoomInteriorWrite, &cut_outside_owner);
     hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
@@ -893,6 +927,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + kStageSaveLeafA, &cut_server_writer);
     hooks.add_entry(base + kStageSaveLeafB, &cut_server_writer);
     hooks.add_entry(base + kPlayerSaveFlag, &cut_server_writer);
+    hooks.add_entry(base + kAbilityUseSave, &cut_server_writer);
     hooks.add_entry(base + L::kDailySpawnRefresh, &cut_server_writer);
     NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + off-R pos/head 0x2e3e1c..0x2e4420 + 0x2f85f0 + 0x83b40 + R-writer cuts)", mode_name(mode));
 }
@@ -904,6 +939,8 @@ void remove() {
         NXLOG_I(kTag, "write-wall: removed (%llu total violations)", static_cast<unsigned long long>(v));
     tear_down_region();
     s.base = 0;
+    s.cached_own_actor = 0;
+    s.cached_own_mov_idx = 0xffffu;
 }
 
 void game_frame(bool stage_up) {

@@ -1825,6 +1825,7 @@ constexpr uint16_t kClassStampRally = 0x127;
 
 // Root-cause fixes: puppet motion-graph local-control gate, ability actor-hit handler, room transition tick & visitor cut, follower idle flag, and unified remote talk UIs:
 constexpr uint64_t kMoveIsLocalControlled = 0x6e25c0;  // (u16 mov_idx) -> bit 0: 1 if locally controlled (0 for remote puppets)
+constexpr uint64_t kMoveGraphEval = 0x6d17b8;          // (motion_ctrl): per-frame motion-graph transition eval (skips 0x6e25c0 when offline)
 constexpr uint64_t kAbilityActorHit = 0x428ea0;        // (handler, attacker, target, w3..w7, [sp+0..0x10]): ability hitbox hit on actor
 constexpr uint64_t kAbilityHitVfx = 0x71ee90;          // (u16 mov_idx, u8 hit_type): pure-visual hit flash/VFX
 constexpr uint64_t kAbilityHitHandlerOff = 0xc39a98;   // *(GM + kGmAbilityHitboxOff) + 0xc39a98 = handler passed to kAbilityActorHit
@@ -1835,7 +1836,11 @@ constexpr uint64_t kPlayerIdleTimer = 0x5150;          // player + 0x5150 f32 st
 constexpr uint64_t kPlayerIdleFlag = 0x5154;           // player + 0x5154 u8 is_standing_idle (read by follower AI 0x484c0 -> 0x281a14)
 // Unified remote talk UIs (0x42, 0x43, 0x71, 0xcf, 0x4a, 0x88, 0x05, 0x25/0x39/0xca, 0x8a/0x8b, 0x8c/0x8d/0x8e, 0x9b):
 constexpr uint64_t kBagPickEligible = 0x46eb30;        // (u8 lane, u32 item_id) -> bit 0: item eligible for 0x42 bag picker
-constexpr uint64_t kBagPickOpen = 0xa99e98;            // (u8 slot, const void* params): opens 0x8d bag picker
+constexpr uint64_t kBagPickOpen = 0xa99e98;            // (u8 slot, const void* params): opens 0x8d bag picker (params = 0xb8 bytes)
+constexpr uint64_t kBagPickParamsBytes = 0xb8;         // size of params struct passed to kBagPickOpen (built by 0x43ce14)
+constexpr uint64_t kBagPickEmptyFnBase = 0x3566a38;    // +0/+8 tail ptrs, +0xe48/+0xe50/+0xe58 default std::function triple
+constexpr uint64_t kBagPickCbGotBase = 0x34857c0;      // 11 GOT slots (A0..A10) for 0x42 mode-indexed callback tables
+constexpr uint64_t kBagPickModeFnTable = 0x3252308;    // mode (0..6) -> u32(*)(u8 lane) for params + 0xa4
 constexpr uint64_t kBagPickOpenCheck = 0xa9a37c;       // (u8 slot, u32 mode): returns bit 0 = 1 while 0x8d picker is open
 constexpr uint64_t kBagPickResult = 0xa9a688;          // (u8 slot) -> u16 picked bag slot (<130 or 0xffff)
 constexpr uint64_t kBagPickItemPtr = 0xa9a68c;         // (u8 slot) -> Item* of picked bag slot
