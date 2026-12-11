@@ -268,9 +268,9 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     }
     // 10. A1: Stage-change FSM (for server-commanded travel)
     if (gm) call_f(c, L::kStageChangeFsm, gm + L::kGmStageChangeOff, dt);
-    // 11. A1: Lift black fade curtain once StageBringUp (0xb93fc) finishes sky/env init (flags bit 0), avoiding white-void exposure.
-    // Skip while a coordinated area/home travel transition is actively leaving the stage.
-    if ((n == 1 || !g_fade_lifted || (n % 30) == 0) && world::trip::phase(g_base) >= L::kTripRecordReady) {
+    // 11. A1: Lift black fade curtain ONCE after StageBringUp (0xb93fc) finishes sky/env init (flags bit 0), avoiding white-void exposure.
+    // Never re-lift after g_fade_lifted is true so intentional cutscene / gate / home / travel fade-outs are not aborted.
+    if (!g_fade_lifted && world::trip::phase(g_base) >= L::kTripRecordReady) {
         const bool sbu_ready = !sbu || !guest::ok(sbu + L::kSbuFlagsOff + 4, 4) ||
                                ((guest::rd<uint32_t>(sbu + L::kSbuFlagsOff) & 1u) != 0);
         const bool out = guest::call(c, g_base + L::kFadeIsOut, 0) != 0;

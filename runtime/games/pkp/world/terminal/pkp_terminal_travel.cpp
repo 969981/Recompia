@@ -73,6 +73,8 @@ int on_gate_entry(::Ctx* c, uint64_t, void*) {
     if (!base) return 0;
     uint32_t idx = 0;
     const uint8_t stg = trip::gate_stage(c, base, c->x[0], &idx);
+    NXLOG_I(kTag, "terminal travel: kGateEntry(0x%llx) -> stage=%u index=%u",
+            static_cast<unsigned long long>(c->x[0]), static_cast<unsigned>(stg), idx);
     if (stg == 0) return 0;
     proto::Travel req;
     req.reason = proto::TravelReason::Gate;
@@ -87,8 +89,14 @@ int on_gate_entry(::Ctx* c, uint64_t, void*) {
 // Allow our own trip::file() replay from server TravelType::Go; route local PC/Map/Home moves to server.
 int on_filer(::Ctx* c, uint64_t addr, void*) {
     const uint64_t base = st().base;
-    if (!base || trip::replaying() || !frame::stage_ready(base)) return 0;
+    if (!base || trip::replaying()) return 0;
     const bool by_index = addr == base + L::kMoveByIndex;
+    if (!frame::stage_ready(base)) {
+        NXLOG_I(kTag, "terminal travel: allowing %s during bring-up (x1=%llu lr=main+0x%llx)",
+                by_index ? "kMoveByIndex" : "kMoveByStage", static_cast<unsigned long long>(c->x[1]),
+                static_cast<unsigned long long>(c->x[30] - base));
+        return 0;
+    }
     proto::Travel req;
     req.reason = by_index ? proto::TravelReason::Gate : proto::TravelReason::Map;
     req.filer = static_cast<uint8_t>(by_index ? trip::Filer::ByIndex : trip::Filer::ByStage);

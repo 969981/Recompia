@@ -272,7 +272,16 @@ void run(::Ctx* c, const Queued& q) {
         return;
     }
     if (in.type == proto::IntentType::Place) {
-        if (in.item < proto::kBagSlots && place_block(c, slot, in.cell[0], in.cell[1], in.cell[2], static_cast<uint8_t>(in.item))) return;
+        if (in.item < proto::kBagSlots) {
+            const proto::BagSlot held = g_bags[slot]->slots[in.item];
+            if (held.item && held.count) {
+                const placing::ItemPlaces pl = placing::item_places(c, g_base, held.item);
+                if (pl.kind == L::kItemKindBlock && pl.block != 0 && pl.block == in.block) {
+                    place_block(c, slot, in.cell[0], in.cell[1], in.cell[2], static_cast<uint8_t>(in.item));
+                    return;
+                }
+            }
+        }
         // Terrain-transforming abilities (Water Gun, Leafage, Rototiller) write a block and/or upper state byte directly.
         const uint8_t upper = static_cast<uint8_t>(in.regs[5] & 0xffu);
         if (in.block != 0 || upper != 0) {
@@ -323,8 +332,24 @@ void run(::Ctx* c, const Queued& q) {
         std::memcpy(reinterpret_cast<void*>(rec), in.part_rec, proto::kPartRec);
         guest::wr<uint8_t>(ok_out, 0);
         if (in.has_desc) std::memcpy(reinterpret_cast<void*>(desc), in.part_desc, proto::kPartDesc);
-        guest::call_n<8>(c, g_base + L::kPartAdd, {w, rec, ok_out, in.has_desc ? desc : 0, 0, 0, 0, 0}, sp);
-        const bool placed = guest::rd<uint8_t>(ok_out) != 0;
+        const uint64_t r = guest::call_n<8>(c, g_base + L::kPartAdd, {w, rec, ok_out, in.has_desc ? desc : 0, 0, 0, 0, 0}, sp);
+        const bool placed = (r & 1u) != 0;
+        if (placed) {
+            const uint64_t gs = guest::deref(g_base + L::kGameState);
+            const uint64_t sched = (gs && guest::ok(gs + L::kContentsScheduler, 8)) ? guest::rd<uint64_t>(gs + L::kContentsScheduler) : 0;
+            if (sched) {
+                int16_t cx = 0, cy = 0, cz = 0;
+                std::memcpy(&cx, in.part_rec + 2, 2);
+                std::memcpy(&cy, in.part_rec + 4, 2);
+                std::memcpy(&cz, in.part_rec + 6, 2);
+                const uint8_t dir = in.part_rec[8];
+                guest::call_n<6>(c, g_base + L::kPlacedNotice,
+                                 {sched, part_id, static_cast<uint64_t>(static_cast<uint16_t>(cx)),
+                                  static_cast<uint64_t>(static_cast<uint16_t>(cy)),
+                                  static_cast<uint64_t>(static_cast<uint16_t>(cz)), dir},
+                                 sp);
+            }
+        }
         bag::Contents after;
         acting::leave(g_base, s, &after);
         if (placed) {
@@ -333,11 +358,13 @@ void run(::Ctx* c, const Queued& q) {
                 g_bags[slot] = after;
                 emit_bag(slot, after, "place part");
             }
-            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): placed", who(slot).c_str(),
-                    from_bag ? "place_part" : "ability_part", part_id, in.item);
+            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): placed (r=%llu ok_out=%u)", who(slot).c_str(),
+                    from_bag ? "place_part" : "ability_part", part_id, in.item,
+                    static_cast<unsigned long long>(r & 0xff), static_cast<unsigned>(guest::rd<uint8_t>(ok_out)));
         } else {
-            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): refused by game", who(slot).c_str(),
-                    from_bag ? "place_part" : "ability_part", part_id, in.item);
+            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): refused by game (r=%llu ok_out=%u)", who(slot).c_str(),
+                    from_bag ? "place_part" : "ability_part", part_id, in.item,
+                    static_cast<unsigned long long>(r & 0xff), static_cast<unsigned>(guest::rd<uint8_t>(ok_out)));
         }
         return;
     }
