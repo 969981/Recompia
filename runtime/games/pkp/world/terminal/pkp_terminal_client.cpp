@@ -70,27 +70,33 @@ void save_local_identity(const std::string& uuid, const std::string& name) {
 void identity(std::string* uuid, std::string* name, bool* from_s00) {
     // Check world_identity.ini first: a clean client with no pre-existing S00 creates a fresh S00/SYDAT.BIN
     // during its first boot (with a game-generated UUID), so world_identity.ini must take precedence on reconnects.
+    std::string why;
     if (load_local_identity(uuid, name)) {
         *from_s00 = false;
         NXLOG_I(kTag, "terminal: player UUID %s, name '%s' (from %s)", uuid->c_str(), name->c_str(), kIdentityFile);
-        return;
-    }
-    std::string why;
-    if (save_identity(uuid, name, &why)) {
+    } else if (save_identity(uuid, name, &why)) {
         *from_s00 = true;
         NXLOG_I(kTag, "terminal: player UUID %s, name '%s' (from local S00)", uuid->c_str(), name->c_str());
-        return;
+    } else {
+        *from_s00 = false;
+        uint8_t b[16];
+        entropy::fill(b, sizeof b);
+        char hex[33];
+        for (int i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", b[i]);
+        *uuid = hex;
+        if (name->empty()) *name = "Player";
+        save_local_identity(*uuid, *name);
+        NXLOG_I(kTag, "terminal: no local S00 (%s); generated persistent client UUID %s, name '%s' in %s",
+                why.c_str(), uuid->c_str(), name->c_str(), kIdentityFile);
     }
-    *from_s00 = false;
-    uint8_t b[16];
-    entropy::fill(b, sizeof b);
-    char hex[33];
-    for (int i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", b[i]);
-    *uuid = hex;
-    if (name->empty()) *name = "Player";
-    save_local_identity(*uuid, *name);
-    NXLOG_I(kTag, "terminal: no local S00 (%s); generated persistent client UUID %s, name '%s' in %s",
-            why.c_str(), uuid->c_str(), name->c_str(), kIdentityFile);
+    // Port the in-game character name from the active single-player save's CMNDAT.BIN (m_PlayerName) when available,
+    // since S00/SYDAT.BIN holds the default profile nickname ("Player") rather than the player's character name.
+    std::string char_name, name_why;
+    if (save_character_name(&char_name, &name_why) && !char_name.empty()) {
+        NXLOG_I(kTag, "terminal: ported character name '%s' from single-player CMNDAT (was '%s')",
+                char_name.c_str(), name->c_str());
+        *name = std::move(char_name);
+    }
 }
 
 }  // namespace
