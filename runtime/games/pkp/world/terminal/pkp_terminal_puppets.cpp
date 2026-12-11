@@ -228,9 +228,9 @@ void actor_anim_step(::Ctx* c, uint64_t base, uint64_t actor, float dt, bool is_
 
     guest::call(c, base + L::kActorAnimPostA, actor);
 
-    // Local move-target sync from 0x26b0f0 (replaces 0x272680 without Link Play net sync 0x5345a0):
-    // copies desired move speed/flags (actor + 0x2444 or 0x244c -> actor + 0x243c..0x2441) consumed by 0x26cc3c.
-    {
+    // Local move-target sync + kActorAnimPostB (0x26cc3c -> kStartBaseLocomotion) run ONLY on the own player;
+    // on puppets they restart base locomotion when local velocity == 0 and override remote_anim::play_motion back to idle (53).
+    if (is_own) {
         const uint64_t vt = guest::rd<uint64_t>(actor);
         bool gate = false;
         if (vt && guest::ok(vt + L::kActorVtMoveGate, 8)) {
@@ -247,10 +247,9 @@ void actor_anim_step(::Ctx* c, uint64_t base, uint64_t actor, float dt, bool is_
             guest::wr<uint32_t>(actor + L::kActorOffMoveDst, guest::rd<uint32_t>(src));
             guest::wr<uint16_t>(actor + L::kActorOffMoveDst + 4, guest::rd<uint16_t>(src + 4));
         }
+        set_s0(c, dt);
+        guest::call(c, base + L::kActorAnimPostB, actor);
     }
-
-    set_s0(c, dt);
-    guest::call(c, base + L::kActorAnimPostB, actor);
     // Intentionally OMIT 0x26d020 and 0x26d1b8 (IsOnline Link Play net replication -> 0x3c0200 -> 0x275760).
     guest::call(c, base + L::kActorAnimPostE, actor);
     // Intentionally OMIT tail-call 0x26d944 (unstuck warp -> 0x275760 -> R+0x7aa9b4 / 0x373380 -> R+0x23c6d8).
@@ -515,11 +514,17 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
     // 0x2b09a0 [0x288c80] from kGmPostFrame. The client runs none of them (both frames are replaced, kGmPostFrame is cut), so the
     // per-actor jobs 0x2b01a0 registers (0xb1224 / 0xb1284, all run and waited inside it) never run either.
     // Phase 1 (replaces 0x288640): own player runs vt+0x58 (0x2faca0); puppets run pure puppet_pre_step (includes 0x268a80 model loader FSM).
+    // Remote player puppets also tick kLookApply (0x2d81f4) so their async outfit/hair/skin build finishes once the model is ready.
     // 3.0.0's resident vt+0x58 (0x28b6e0) adds two sub-steps after the render submit, 0x28e480(actor + 0x2528) and
     // 0x28e7e8(actor + 0x2580); they read save data by creature id and are left out like the other logic sub-steps.
     for (const ActorEntry& e : actors) {
-        if (e.is_own) call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
-        else puppet_pre_step(c, base, pm, gm, e.actor, dt);
+        if (e.is_own) {
+            call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
+        } else {
+            puppet_pre_step(c, base, pm, gm, e.actor, dt);
+            if (e.is_player && guest::ok(e.actor + L::kPlayerLook, 0x110))
+                guest::call(c, base + L::kLookApply, e.actor + L::kPlayerLook);
+        }
     }
 
     // Phase 2 (replaces 0x2887e0 / 0x26b0f0): anim/visual step (vt+0x108 only on own player; 0x26d020/0x26d1b8/0x26d944 omitted on all).

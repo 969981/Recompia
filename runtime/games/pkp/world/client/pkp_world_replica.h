@@ -22,7 +22,7 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::client::replica {
 
-inline constexpr double kDelaySeconds = 0.1;   // interpolation buffer (two 20/s states)
+inline constexpr double kDelaySeconds = 0.05;   // interpolation buffer (1.5 samples at 30/s)
 
 void start(uint64_t base);
 void stop();

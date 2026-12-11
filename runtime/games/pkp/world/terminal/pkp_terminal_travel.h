@@ -6,12 +6,14 @@
 #include <cstdint>
 #include <vector>
 
+#include "core/pkp_hook_set.h"
 #include "world/proto/pkp_world_proto.h"
 
 struct Ctx;
 
 namespace nxrt::games::pkp::world::terminal::travel {
 
+void install(HookSet& hooks, uint64_t base);
 void start(uint64_t base);
 void stop();
 

@@ -16,7 +16,7 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::server::entities {
 
-inline constexpr double kSampleHz = 20.0;
+inline constexpr double kSampleHz = 30.0;
 inline constexpr float kWalkUnitsPerS = 20.0f;   // slower is Idle (creatures walk ~100-200 units/s, players 350)
 
 struct Out {

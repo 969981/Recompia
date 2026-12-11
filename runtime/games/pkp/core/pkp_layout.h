@@ -489,6 +489,9 @@ constexpr uint64_t kBuildVtComplete = V300(0x4d0ull, 0x4b8ull);        // buildi
 constexpr uint64_t kQuestStage = M(0x12a768);        // (quest id) -> u8 the quest's stage (its row +0xad)
 // ---- the contents scheduler SC = *(*(main + kGameState) + kContentsScheduler) (RE-Q5-Q11-Q14-scheduler.md 14.1) ----
 constexpr uint64_t kContentsScheduler = V300(0xf8ull, 0xd8ull);
+constexpr uint64_t kContentsSchedulerTick = M(0xbea00);   // (sched, 0, dt)
+constexpr uint64_t kGmStoryGateOff = V300(0xf0ull, 0xd0ull), kGmStoryPumpOff = V300(0x43a108ull, 0x3b9328ull);
+constexpr uint64_t kStoryPumpTick = M(0xc4660);           // (gm + kGmStoryPumpOff, dt)
 constexpr uint64_t kContentsLists = V300(0x79338ull, 0x786b8ull), kContentsListSize = 0x4208;   // SC +: 39 trigger lists; 0..2 the polled ones
 constexpr uint64_t kContentsPolled = kContentsLists;   // SC +: the first polled records' list (trigger mask 0, script ids < 6000)
 constexpr uint64_t kBuildListDone = kContentsLists + 24 * kContentsListSize;   // = 0xdb778: list 24, the one 0x136308 posts kind 23 on
@@ -1162,7 +1165,8 @@ constexpr uint64_t kPartAddFromPlace = M(0x5fdbd0), kPartRemoveFromPlace = M(0x5
 constexpr uint64_t kPlacedNotice = M(0x147fec);
 constexpr uint64_t kPartRecBytes = 0x14, kPartDescBytes = 0x4c;
 // kPartPickUp(pool record, w1 lane: 0 the player in PM slot 0, else slot 1): the item goes into the bag and the part is removed (offline).
-constexpr uint64_t kPartPickUp = M(0x1bd808);
+// kPartAutoPickUp(pool record, w1 lane): inhale/walk-over auto pickup (checks part_row + 14 bit 12).
+constexpr uint64_t kPartPickUp = M(0x1bd808), kPartAutoPickUp = M(0x1bd194);
 // The player's placement (x0 player, ...): calls kPlaceBlock and kPartPlace (0x593a38 / 0x593a94); logged on a client.
 constexpr uint64_t kPlayerPlace = M(0x5fa400);
 // The player's ability (u8 player + kPlayerAbility: 2 Rototiller, 3 Water Gun, 4 Rock Smash, 5 Cut); the d-pad cycles it.
@@ -1629,6 +1633,9 @@ constexpr uint64_t kFrameAltArm = M(0xc1f40);
 constexpr uint64_t kGmPostFrame = M(0xc52e4);
 constexpr uint64_t kTargetScan = M(0x30ba30);
 constexpr uint64_t kAutoPickup = M(0x443220);
+constexpr uint64_t kPlayerPickupStateOff = V300(0x1ff1ull, 0x1ec1ull); // u8: 0x26 walk-over, 0x28 inhale/suck-in
+constexpr uint64_t kHitCellsPtrOff = 0x8, kHitCellsCountOff = 0x10;
+constexpr uint64_t kHitDropsOff = 0xa8, kHitDropsCountOff = 0x1a8;
 constexpr uint64_t kPlayerLogic = M(0x306960);
 // In-world visual/A1/A2/A6 calls and GOT slots:
 constexpr uint64_t kStageBringUp = M(0xc31fc);              // 23-state stage/sky/lighting bring-up FSM
@@ -1654,7 +1661,21 @@ constexpr uint64_t kGotRenderRoot = M(0x35fa5d0);
 constexpr uint64_t kGmFlagsOff = 0x10;
 constexpr uint8_t kGmActiveBit = 0x20;
 constexpr uint64_t kGmPlayerCtrlOff = V300(0xc0ull, 0xa0ull);
+constexpr uint64_t kGmActionTimelineOff = V300(0xc8ull, 0xa8ull);
+constexpr uint64_t kGmAbilityHitboxOff = V300(0xd0ull, 0xb0ull);
+constexpr uint64_t kGmActionLockOff = V300(0x100ull, 0xe0ull);
 constexpr uint64_t kGmStageChangeOff = V300(0x43c3e0ull, 0x3bb600ull);
+constexpr uint64_t kActionTimelineSlotBase = V300(0x7090ull, 0x4c70ull);
+constexpr uint64_t kActionTimelineSlotStride = 2536;
+constexpr uint32_t kActionTimelineSlotCount = V300(143u, 75u);
+constexpr uint64_t kActionTimelineActorOff = 2424;
+constexpr uint64_t kActionTimelineSlotTick = M(0x5eb900); // (slot, dt): advances own-player action timeline (Water Gun/Leafage) & clears action_id
+constexpr uint64_t kActionEffectTickA = M(0x5f75e0);      // (mgr + 0x10, dt): terrain/water/leafage ability beam effect pass A
+constexpr uint64_t kActionEffectTickB = M(0x5f7960);      // (mgr + 0x10, dt): terrain/water/leafage ability beam effect pass B
+constexpr uint64_t kAbilityHitboxTick = M(0x4717c0);      // (*(GM + kGmAbilityHitboxOff), dt): active ability hitboxes, block/voxel hits, cooldown expiry, interact sensor
+constexpr uint64_t kActionLockTick = M(0x47c580);         // (GM + kGmActionLockOff, dt): clears player action-lock bits after ability casts
+constexpr uint64_t kGotObjectMgr = M(0x35fa5a0);          // GOT -> ptr -> placed-object / gimmick manager (PC, chest, workbench, door, bed)
+constexpr uint64_t kObjectMgrTick = M(0x7f6c20);          // (ObjectMgr, dt): ticks placed-object interact FSMs so pressing A opens PC/Chest/Workbench/Door/Bed
 constexpr uint64_t kPadBytesOff = 1704;
 constexpr uint64_t kTwoPlayerFlagOff = 562;
 // StageBringUp (0xb93fc) diagnostic / ready fields:
@@ -1799,7 +1820,10 @@ constexpr uint64_t kPlayerSetHeadHook = M(0x312c58), kPlayerGetHeadHook = M(0x31
 constexpr uint64_t kBodyPos0 = 0x70, kBodyPos1 = 0x80;
 constexpr uint64_t kSetPosGuardRoot = M(0x36e8018);
 constexpr uint64_t kSetPosGuardMode = 0x58, kSetPosGuardActive = 0x85, kSetPosLimitOff = 0x24c;
-constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = M(0x9f50c0), kOutlineAdd = M(0x9f4c40);
+constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = M(0x9f50c0), kOutlineAdd = M(0x9f4c40), kOutlineGroundClear = M(0x9f5508);
+constexpr uint64_t kTargetAbilityShape = M(0x44cb64), kTargetPlaceGhost = M(0x44cd00), kTargetFollowPrompt = M(0x44eb88);
+constexpr uint64_t kGotTargetActive = M(0x35fa560), kGotTargetUiGate = M(0x35fa820), kGotTargetOutlineRoot = M(0x35fa5d0);
+constexpr uint64_t kGotEventQueueMgr = M(0x35fa8e0), kEventQueueSlot0Count = 0x20e08;
 constexpr uint64_t kAbilitySet = M(0x3277c0), kAbilityCycle = M(0x427578), kAbilityPresent = M(0x30403c);
 constexpr uint64_t kPlayerAbilityComp = V300(0x3c50ull, 0x3950ull);
 
@@ -1816,11 +1840,16 @@ constexpr uint64_t kBagScreenOpen = M(0xb7dcc4);
 constexpr uint64_t kBagHotbarSyncA = M(0x31ecb4), kBagHotbarSyncB = M(0x31aef8);
 constexpr uint64_t kBagDropSelected = M(0xf64cd4);
 constexpr uint64_t kBagSortR = M(0xf64ad0), kItemAcquireNotice = M(0x314970);
+// Native item-acquired HUD toast: kPickupToast(slot=0, item_id, count, is_new) -> UI layer 0x8c (0xf6ab40, zero R writes).
+constexpr uint64_t kPickupToast = M(0xb71b4c);
 
 // M9: native MainMenu (0xba) open wrapper (0xa8977c(slot=0), gated on kFlagTest(kFeatureMainMenu)) and PC/Shop/Challenges/Dex leaf R-writer cuts:
 constexpr uint64_t kMainMenuOpen = M(0xb6caa4);
 constexpr uint32_t kFeatureMainMenu = 0x4c;
 constexpr uint64_t kPcObjCloseR = M(0x863f10);
+constexpr uint64_t kPcCloseCheck2p = M(0x20f34);         // (): returns bit 0 = 1 if 2P split-screen active
+constexpr uint64_t kGotPcInteractLockArg = M(0x35fa540); // GOT -> arg2 passed to kInteractLockSet (0x7d7820)
+constexpr uint64_t kInteractLockSet = M(0x7d7820);       // (mask, set, arg2, slot, 0): sets/clears off-R interact lock (0x10=PC, 0x8=Chest)
 constexpr uint64_t kPcTopLevelR = M(0xff9ed0), kPcTopPopupA = M(0xffc8fc), kPcTopPopupB = M(0xffcd30);
 constexpr uint64_t kChallengeFavR = M(0x1002840);
 constexpr uint64_t kShopSubPaneR = M(0x10154b4);
@@ -1832,5 +1861,57 @@ constexpr uint64_t kMoneyGet = M(0x6c0108), kMoneySet = M(0x6c00dc), kStampExcha
 constexpr uint64_t kStampCardWriteA = M(0x6cada0), kStampCardWriteB = M(0x6cb78c), kStampCardWriteC = M(0x6cb5d4);
 constexpr uint32_t kStampCurrent = V300(0x75ab92u, 0x73ce4eu), kStampCurrentSize = 5;
 constexpr uint16_t kClassStampRally = 0x127;
+
+// Root-cause fixes: puppet motion-graph local-control gate, ability actor-hit handler, room transition tick & visitor cut, follower idle flag, and unified remote talk UIs:
+constexpr uint64_t kMoveIsLocalControlled = M(0x764f00); // (u16 mov_idx) -> bit 0: 1 if locally controlled (0 for remote puppets)
+constexpr uint64_t kMoveGraphEval = M(0x753d38);         // (motion_ctrl): per-frame motion-graph transition eval (skips 0x6e25c0 when offline)
+constexpr uint64_t kAbilityActorHit = M(0x474520);       // (handler, attacker, target, w3..w7, [sp+0..0x10]): ability hitbox hit on actor
+constexpr uint64_t kAbilityHitVfx = M(0x7a36b0);         // (u16 mov_idx, u8 hit_type): pure-visual hit flash/VFX
+constexpr uint64_t kAbilityHitHandlerOff = 0xc39a98;     // *(GM + kGmAbilityHitboxOff) + 0xc39a98 = handler passed to kAbilityActorHit
+constexpr uint64_t kRoomManagerTick = M(0xa2a620);       // (RoomManager, dt): room enter/exit transition FSM (zero R writes)
+constexpr uint64_t kRoomInteriorWrite = M(0xa0f920);     // offline/host room interior R+0xa4f880 writer (skipped by Link Play visitors)
+constexpr uint64_t kDoorVtIsAreaGate = V300(0x118ull, 0x110ull); // door vtable slot -> bit 0 = 1 if area gate (0 if indoor/building door)
+constexpr uint64_t kPlayerIdleTimer = V300(0x5450ull, 0x5150ull); // player + f32 standing-idle seconds
+constexpr uint64_t kPlayerIdleFlag = V300(0x5454ull, 0x5154ull);  // player + u8 is_standing_idle (read by follower AI 0x4b2e0 -> 0x2a8ad0)
+// Unified remote talk UIs (0x42, 0x43, 0x71, 0xcf, 0x4a, 0x88, 0x05, 0x25/0x39/0xca, 0x8a/0x8b, 0x8c/0x8d/0x8e, 0x9b):
+constexpr uint64_t kBagPickEligible = M(0x4c0410);       // (u8 lane, u32 item_id) -> bit 0: item eligible for 0x42 bag picker
+constexpr uint64_t kBagPickOpen = M(0xb7dd58);           // (u8 slot, const void* params): opens 0x8d bag picker (params = 0xb8 bytes)
+constexpr uint64_t kBagPickParamsBytes = 0xb8;           // size of params struct passed to kBagPickOpen (built by 0x489028 [0x43ce14])
+constexpr uint64_t kBagPickEmptyFnBase = M(0x36e9a08);   // +0/+8 tail ptrs, +V300(0xe58,0xe48) default std::function triple
+constexpr uint64_t kBagPickCbGotBase = M(0x35fc328);     // GOT slots for 0x42 mode-indexed callback tables
+constexpr uint64_t kBagPickModeFnTable = M(0x33bdfa8);   // mode -> u32(*)(u8 lane) for params + 0xa4
+constexpr uint64_t kBagPickOpenCheck = M(0xb7e2e4);      // (u8 slot, u32 mode): returns bit 0 = 1 while 0x8d picker is open
+constexpr uint64_t kBagPickResult = M(0xb7e5f0);         // (u8 slot) -> u16 picked bag slot (<130 or 0xffff)
+constexpr uint64_t kBagPickItemPtr = M(0xb7e5f4);        // (u8 slot) -> Item* of picked bag slot
+constexpr uint64_t kQtyReqItemId = M(0x4a5160);          // (u8 lane) -> u32 request item id (0x43)
+constexpr uint64_t kQtyStockBag = M(0x318b60);           // (u8 lane, u32 item_id) -> u32 bag stock
+constexpr uint64_t kQtyStockStorage = M(0x318d8c);       // (u8 lane, u32 item_id) -> u32 storage stock
+constexpr uint64_t kQtyPickOpen = M(0xb7f390);           // (u32 item_id, u32 min, u32 max, u8 flag): opens 0xae qty picker (0x43)
+constexpr uint64_t kQtyPickCheck = M(0xb7f430);          // () -> bit 0 = 1 while 0xae qty picker is open (0x43)
+constexpr uint64_t kQtyPickResult = M(0xb7f4d8);         // () -> u32 chosen qty (0x43)
+constexpr uint64_t kQtyItemBuild = M(0xaa906c);          // (out_item*, u32 item_id)
+constexpr uint64_t kQtyPick2Open = M(0xb77094);          // (item*, u32 min, u32 max, u8 flag, u32 stock): opens 0xae (0x71/0xcf)
+constexpr uint64_t kQtyPick2Check = M(0xb77138);         // () -> bit 0 = 1 while open (0x71/0xcf)
+constexpr uint64_t kQtyPick2Result = M(0xb771e0);        // () -> u32 chosen qty (0x71/0xcf)
+constexpr uint64_t kVariantItemOpen = M(0xb7ee74);       // (Item*, u32 mode): opens 0xfd item variant picker (0x4a)
+constexpr uint64_t kVariantCheck = M(0xb7efac);          // () -> bit 0 = 1 while 0xfd is open (0x4a/0x88)
+constexpr uint64_t kVariantResult = M(0xb7f060);         // () -> const u32[6]* result (0x4a)
+constexpr uint64_t kTipPopupOpenA = M(0xb6dbd4);         // (u8 slot, u32 id, u8 a, u8 b): tutorial popup 0xde (0x05)
+constexpr uint64_t kTipPopupOpenB = M(0xb706a0);         // (u8 slot, u32 id, u32 a, u8 b): tutorial popup 0x8c (0x05)
+constexpr uint64_t kTipPopupCheck = M(0xb6dd80);         // (u8 slot) -> bit 0 = 1 while 0xde/0x8c open
+constexpr uint64_t kTipUnlockCall = M(0x63f980);         // (R + 0x108, u32 id, u8 1): server tutorial unlock
+constexpr uint64_t kTipSeenBase = V300(0x6f5a4dull, 0x6d7df5ull); // R + kTipSeenBase + id * 2 bit 2 = seen
+constexpr uint64_t kInfoCardOpenA = M(0xb6a55c);         // (u32 card_id): 0x25
+constexpr uint64_t kInfoCardOpenB = M(0xb6a5fc);         // (u32 card_id, u32 sub): 0x39
+constexpr uint64_t kInfoCardOpenC = M(0xb6a690);         // (u32 card_id): 0xca
+constexpr uint64_t kInfoCardCheck = M(0xb6a8d0);         // (u8 slot) -> bit 0 = 1 while 0xc3 open
+constexpr uint64_t kMaterialsDropCheck = M(0xb788c8);    // (u8 a, u8 b) -> bit 0 = 1 while widget open (0x8b)
+constexpr uint64_t kBannerOpenA = M(0xb76624);           // (u32 id): 0x8c
+constexpr uint64_t kBannerOpenB = M(0xb766c8);           // (u32 id): 0x8d
+constexpr uint64_t kBannerCheck = M(0xb7676c);           // () -> bit 0 = 1 while 0xaa banner open (0x8e)
+constexpr uint64_t kRunnerQty43 = V300(0x1670ull, 0x1658ull);     // runner + u32 qty result (0x43)
+constexpr uint64_t kRunnerQty71 = V300(0x1690ull, 0x1678ull);     // runner + u32 qty result (0x71)
+constexpr uint64_t kRunnerQtyCfItem = V300(0x1628ull, 0x1610ull); // runner + u32 item_id, +4 cap, +8 result (0xcf)
+constexpr uint64_t kRunnerVariantOut = V300(0x16dcull, 0x16c4ull);// runner + u32s (0x4a)
 
 }  // namespace nxrt::games::pkp::layout

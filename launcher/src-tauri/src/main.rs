@@ -324,6 +324,7 @@ fn main() {
             world_server_cmds::world_server_create_from_save,
             world_server_cmds::world_server_has_starter,
             world_server_cmds::world_server_create_new,
+            world_server_cmds::world_server_init_world,
             world_server_cmds::world_server_start,
             world_server_cmds::world_server_stop,
             world_server_cmds::world_server_send,

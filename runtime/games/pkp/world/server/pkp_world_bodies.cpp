@@ -40,6 +40,11 @@ struct Seat {
     uint64_t applied = 0, warps = 0;
     bool made = false;           // we made the player in this slot (and have not seen it go)
     unsigned spawns = 0;
+    // Standing-idle tracker for remote PM slots 1..3 (updates player+0x5150/+0x5154 for follower specialty AI 0x484c0)
+    bool idle_tracked = false;
+    float idle_last_pos[3] = {};
+    double still_since_s = 0;
+    uint8_t idle_flag = 0;
 };
 std::array<Seat, players::kSlots> g_seats;
 std::mutex g_mu;
@@ -221,6 +226,46 @@ void apply_targets(::Ctx* c) {
             g_slot0_tracked = true;
         } else {
             players::set_transform(c, g_base, ch, t, h);
+            uint64_t idle_base = ch;
+            if (guest::ok(ch, 8)) {
+                const uint64_t vt = guest::rd<uint64_t>(ch);
+                if (vt && guest::ok(vt + V300(0x408ull, 0x3f0ull), 8)) {
+                    const uint64_t fn = guest::rd<uint64_t>(vt + V300(0x408ull, 0x3f0ull));
+                    if (fn) {
+                        const uint64_t sub = guest::call(c, fn, ch);
+                        if (sub && guest::ok(sub + L::kPlayerIdleFlag, 1)) idle_base = sub;
+                    }
+                }
+            }
+            if (guest::ok(idle_base + L::kPlayerIdleFlag, 1)) {
+                const double now = now_s();
+                const float dx = t[0] - s.idle_last_pos[0], dy = t[1] - s.idle_last_pos[1], dz = t[2] - s.idle_last_pos[2];
+                const bool moved = !s.idle_tracked || (dx * dx + dy * dy + dz * dz > 4.0f);
+                if (moved) {
+                    std::memcpy(s.idle_last_pos, t, sizeof s.idle_last_pos);
+                    s.idle_tracked = true;
+                    s.still_since_s = now;
+                    guest::wr<float>(idle_base + L::kPlayerIdleTimer, 0.0f);
+                    guest::wr<uint8_t>(idle_base + L::kPlayerIdleFlag, 0);
+                    s.idle_flag = 0;
+                } else {
+                    const float idle_s = static_cast<float>(now - s.still_since_s);
+                    guest::wr<float>(idle_base + L::kPlayerIdleTimer, idle_s);
+                    const uint8_t want_idle = idle_s >= 0.5f ? 1u : 0u;
+                    guest::wr<uint8_t>(idle_base + L::kPlayerIdleFlag, want_idle);
+                    if (want_idle != s.idle_flag) {
+                        s.idle_flag = want_idle;
+                        const uint64_t gm = guest::deref(g_base + L::kGameState);
+                        const uint8_t gm8d = (gm && guest::ok(gm + 0x8d, 1)) ? guest::rd<uint8_t>(gm + 0x8d) : 0;
+                        const uint8_t gm90 = (gm && guest::ok(gm + 0x90, 1)) ? guest::rd<uint8_t>(gm + 0x90) : 0;
+                        const uint64_t unlock28 = guest::call(c, g_base + M(0x122910), 0x28, 0xff);
+                        NXLOG_I(kTag, "bodies: PM slot %u standing-idle -> %u (ch=0x%llx idle_base=0x%llx gm8d=0x%02x gm90=0x%02x u28=%u h=%.2f)",
+                                i, static_cast<unsigned>(want_idle), static_cast<unsigned long long>(ch),
+                                static_cast<unsigned long long>(idle_base), static_cast<unsigned>(gm8d),
+                                static_cast<unsigned>(gm90), static_cast<unsigned>(unlock28 & 1u), h);
+                    }
+                }
+            }
         }
         if (++s.applied == 1) NXLOG_I(kTag, "bodies: PM slot %u follows its player's own position now (%.1f %.1f %.1f)", i, t[0], t[1], t[2]);
     }

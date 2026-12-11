@@ -23,6 +23,8 @@ struct ResAnim {
     uint16_t want = 0;
     int tries = 0;
     double asked_s = 0;
+    uint16_t motion = 0;
+    double motion_s = 0;
 };
 struct BodyAnim {
     uint16_t form = 0, pack = 0, motion = 0, server_motion = 0;
@@ -36,6 +38,7 @@ uint64_t g_base = 0;
 std::map<uint16_t, ResAnim> g_res;   // chara -> the server action last tried
 std::array<BodyAnim, players::kSlots> g_body{};
 uint64_t g_act_started = 0, g_act_refused = 0, g_act_logged = 0;
+uint64_t g_res_motion_plays = 0, g_res_motion_refused = 0;
 
 }  // namespace
 
@@ -44,6 +47,7 @@ void start(uint64_t base) {
     g_res.clear();
     g_body.fill(BodyAnim{});
     g_act_started = g_act_refused = g_act_logged = 0;
+    g_res_motion_plays = g_res_motion_refused = 0;
 }
 
 void area_load() {
@@ -51,22 +55,32 @@ void area_load() {
     g_body.fill(BodyAnim{});
 }
 
-void resident(::Ctx* c, uint16_t chara, uint64_t a, uint16_t want, double t) {
+void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, double t) {
     if (!g_base) return;
-    const uint16_t have = anim::action(a);
     ResAnim& r = g_res[chara];
-    if (want != r.want) r = ResAnim{want, 0, 0};
-    const bool base_want = anim::is_base(want) || (want == 0 && have == 0);
-    if (base_want ? anim::is_base(have) : (want == 0 || have == want)) return;
-    if (r.tries >= kActionTries || t - r.asked_s < kActionRetrySeconds) return;
-    ++r.tries;
-    r.asked_s = t;
-    const bool ok = base_want ? anim::start_base(c, g_base, a) : anim::start_action(c, g_base, a, want);
-    ++(ok ? g_act_started : g_act_refused);
-    if (++g_act_logged <= 100 || g_act_logged % 500 == 0)
-        NXLOG_I(kTag, "remote anim: resident %u: action %u here, server %u: %s %s (now %u; try %d/%d; %llu started, %llu refused)", chara, have, want,
-                base_want ? "base locomotion" : "StartAction", ok ? "started" : "NOT started", anim::action(a), r.tries, kActionTries,
-                static_cast<unsigned long long>(g_act_started), static_cast<unsigned long long>(g_act_refused));
+    if (!want.motion) return;
+    if (anim::motion_index(c, g_base, a) == want.motion) {
+        r.motion = want.motion;
+        return;
+    }
+    const bool fresh = want.motion != r.motion;
+    if (!fresh && t - r.motion_s < kMotionReplaySeconds) return;
+    r.motion = want.motion;
+    r.motion_s = t;
+    uint16_t chara_num = chara;
+    if (guest::ok(a, 8)) {
+        const uint64_t vt = guest::rd<uint64_t>(a);
+        if (vt && guest::ok(vt + L::kActorCharaNumber, 8)) {
+            if (const uint64_t fn = guest::rd<uint64_t>(vt + L::kActorCharaNumber))
+                chara_num = static_cast<uint16_t>(guest::call(c, fn, a) & 0xffff);
+        }
+    }
+    const uint16_t have_m = anim::motion_index(c, g_base, a);
+    const bool ok = anim::play_motion(c, g_base, a, chara_num, want.motion);
+    ++(ok ? g_res_motion_plays : g_res_motion_refused);
+    if (g_res_motion_plays + g_res_motion_refused <= 20 || (g_res_motion_plays + g_res_motion_refused) % 500 == 0)
+        NXLOG_I(kTag, "remote anim: resident %u (chara_num %u) action %u motion %u -> %u: %s (now %u)",
+                chara, chara_num, anim::action(a), have_m, want.motion, ok ? "played" : "refused", anim::motion_index(c, g_base, a));
 }
 
 void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::Anim& want, double t) {
@@ -119,8 +133,9 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
     }
     b.motion = want.motion;
     b.motion_s = t;
-    ++(anim::play_motion(c, g_base, ch, form, want.motion) ? b.plays : b.refused);
-    if (b.refused == 1 || (b.refused && b.refused % 500 == 0))
+    const bool ok = anim::play_motion(c, g_base, ch, form, want.motion);
+    ++(ok ? b.plays : b.refused);
+    if (!ok && (b.refused == 1 || b.refused % 500 == 0))
         NXLOG_W(kTag, "remote anim: player member %u: motion %u of form %u refused (%llu; the body's form %u, movement index %u)", member, want.motion,
                 form, static_cast<unsigned long long>(b.refused), guest::rd<uint16_t>(ch + L::kPlayerForm), anim::movement_index(c, g_base, ch));
 }
@@ -143,9 +158,10 @@ std::string line(::Ctx* c, unsigned slot, uint64_t ch) {
 }
 
 std::string totals() {
-    char t[96];
-    std::snprintf(t, sizeof t, "resident actions started %llu, refused %llu", static_cast<unsigned long long>(g_act_started),
-                  static_cast<unsigned long long>(g_act_refused));
+    char t[160];
+    std::snprintf(t, sizeof t, "resident actions started %llu, refused %llu; resident motions played %llu, refused %llu",
+                  static_cast<unsigned long long>(g_act_started), static_cast<unsigned long long>(g_act_refused),
+                  static_cast<unsigned long long>(g_res_motion_plays), static_cast<unsigned long long>(g_res_motion_refused));
     return t;
 }
 

@@ -231,11 +231,176 @@ void run(::Ctx* c, const Queued& q) {
         emit_bag(slot, *g_bags[slot], "bag rearranged");
         return;
     }
-    // Legacy break/pickup/place leaf-intent replay removed (M7): refuse if received from an old client/bot.
-    if (in.type == proto::IntentType::Break || in.type == proto::IntentType::BreakPart || in.type == proto::IntentType::BreakDrop ||
-        in.type == proto::IntentType::Place || in.type == proto::IntentType::AddPart || in.type == proto::IntentType::PickUpPart ||
-        in.type == proto::IntentType::Pickup || in.type == proto::IntentType::Drop) {
-        return refuse(slot, in, "legacy break/pickup/place leaf-intent replay removed");
+    // Authoritative world-mutation intents forwarded from native client ability/place/break leaves.
+    if (in.type == proto::IntentType::Break) {
+        const int cx = static_cast<int>(static_cast<int16_t>(in.regs[1] & 0xffffu));
+        const int cy = static_cast<int>(in.regs[2] & 0xffu);
+        const int cz = static_cast<int>(static_cast<int16_t>(in.regs[3] & 0xffffu));
+        if (!break_block(c, slot, cx, cy, cz))
+            NXLOG_I(kTag, "actions: native Break (%d,%d,%d) from %s did not change cell", cx, cy, cz, who(slot).c_str());
+        return;
+    }
+    if (in.type == proto::IntentType::BreakPart) {
+        const int cx = static_cast<int>(static_cast<int16_t>(in.regs[1] & 0xffffu));
+        const int cy = static_cast<int>(in.regs[2] & 0xffu);
+        const int cz = static_cast<int>(static_cast<int16_t>(in.regs[3] & 0xffffu));
+        const uint64_t prec = placing::part_at(g_base, cx, cy, cz, true);
+        if (!prec) {
+            NXLOG_I(kTag, "actions: native BreakPart (%d,%d,%d) from %s: no part at cell", cx, cy, cz, who(slot).c_str());
+            return;
+        }
+        const uint16_t part_id = static_cast<uint16_t>(guest::rd<uint32_t>(prec + 4) & 0xfffu);
+        const uint32_t drop_item = placing::part_item(c, g_base, part_id);
+        acting::Scope s;
+        std::string why;
+        if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return;
+        const uint64_t sp = guest::scratch(c, 0x400);
+        for (uint64_t o = 0; o < 0x40; o += 8) guest::wr<uint64_t>(sp + o, 0);
+        guest::call_n<8>(c, g_base + L::kBreakPartLeaf, {0, static_cast<uint64_t>(static_cast<uint16_t>(cx)),
+                         static_cast<uint64_t>(static_cast<uint8_t>(cy)), static_cast<uint64_t>(static_cast<uint16_t>(cz)),
+                         0, 0, 0, 0}, sp);
+        const bool broke = placing::part_at(g_base, cx, cy, cz, true) == 0;
+        if (broke && drop_item) {
+            const float pos[3] = {cx * 100.0f - 100000.0f + 50.0f, cy * 100.0f + 25.0f, cz * 100.0f - 100000.0f + 50.0f};
+            drops::spawn(c, g_base, drop_item, 1, pos);
+        }
+        bag::Contents after;
+        acting::leave(g_base, s, &after);
+        if (broke) poll_items();
+        NXLOG_I(kTag, "actions: %s break_part (%d,%d,%d) part=%u: %s (drop item 0x%x)",
+                who(slot).c_str(), cx, cy, cz, part_id, broke ? "broken" : "remained", drop_item);
+        return;
+    }
+    if (in.type == proto::IntentType::Place) {
+        if (in.item < proto::kBagSlots) {
+            const proto::BagSlot held = g_bags[slot]->slots[in.item];
+            if (held.item && held.count) {
+                const placing::ItemPlaces pl = placing::item_places(c, g_base, held.item);
+                if (pl.kind == L::kItemKindBlock && pl.block != 0 && pl.block == in.block) {
+                    place_block(c, slot, in.cell[0], in.cell[1], in.cell[2], static_cast<uint8_t>(in.item));
+                    return;
+                }
+            }
+        }
+        // Terrain-transforming abilities (Water Gun, Leafage, Rototiller) write a block and/or upper state byte directly.
+        const uint8_t upper = static_cast<uint8_t>(in.regs[5] & 0xffu);
+        if (in.block != 0 || upper != 0) {
+            uint16_t before = 0, after_cell = 0;
+            uint8_t b2_before = 0, b2_after = 0;
+            if (cells::read(w, in.cell[0], in.cell[1], in.cell[2], &before, &b2_before)) {
+                acting::Scope s;
+                std::string why;
+                if (acting::enter(g_base, slot, *g_bags[slot], &s, &why)) {
+                    const uint64_t sp = guest::scratch(c, 0x200), rec = sp + 0x40;
+                    std::memset(reinterpret_cast<void*>(rec), 0, L::kPlaceRecordBytes);
+                    guest::call_n<8>(c, g_base + L::kCellWriter,
+                                     {w, static_cast<uint64_t>(static_cast<uint16_t>(in.cell[0])),
+                                      static_cast<uint64_t>(static_cast<uint8_t>(in.cell[1])),
+                                      static_cast<uint64_t>(static_cast<uint16_t>(in.cell[2])),
+                                      in.block, upper, rec, 0}, sp);
+                    cells::read(w, in.cell[0], in.cell[1], in.cell[2], &after_cell, &b2_after);
+                    bag::Contents after;
+                    acting::leave(g_base, s, &after);
+                    NXLOG_I(kTag, "actions: %s ability cell_write (%d,%d,%d): 0x%04x(b2=%u) -> 0x%04x(b2=%u)",
+                            who(slot).c_str(), in.cell[0], in.cell[1], in.cell[2], before, b2_before, after_cell, b2_after);
+                }
+            }
+        }
+        return;
+    }
+    if (in.type == proto::IntentType::AddPart) {
+        uint16_t part_id = 0;
+        std::memcpy(&part_id, in.part_rec, sizeof part_id);
+        if (!part_id) return refuse(slot, in, "empty part id");
+        const bool from_bag = in.item < proto::kBagSlots;
+        if (from_bag) {
+            const proto::BagSlot held = g_bags[slot]->slots[in.item];
+            if (!held.item || !held.count) return refuse(slot, in, "empty slot");
+            const placing::ItemPlaces pl = placing::item_places(c, g_base, held.item);
+            if (pl.kind != L::kItemKindPart) return refuse(slot, in, "held item is not a placeable part");
+            const uint32_t expected_item = placing::part_item(c, g_base, part_id);
+            if (expected_item && expected_item != (held.item & items::kIdMask))
+                return refuse(slot, in, "part id does not match held item");
+        }
+        acting::Scope s;
+        std::string why;
+        if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return refuse(slot, in, why);
+        const uint64_t sp = guest::scratch(c, 0x300);
+        const uint64_t rec = sp + 0x40;
+        const uint64_t ok_out = sp + 0x80;
+        const uint64_t desc = sp + 0x90;
+        std::memcpy(reinterpret_cast<void*>(rec), in.part_rec, proto::kPartRec);
+        guest::wr<uint8_t>(ok_out, 0);
+        if (in.has_desc) std::memcpy(reinterpret_cast<void*>(desc), in.part_desc, proto::kPartDesc);
+        const uint64_t r = guest::call_n<8>(c, g_base + L::kPartAdd, {w, rec, ok_out, in.has_desc ? desc : 0, 0, 0, 0, 0}, sp);
+        const bool placed = (r & 1u) != 0;
+        if (placed) {
+            const uint64_t gs = guest::deref(g_base + L::kGameState);
+            const uint64_t sched = (gs && guest::ok(gs + L::kContentsScheduler, 8)) ? guest::rd<uint64_t>(gs + L::kContentsScheduler) : 0;
+            if (sched) {
+                int16_t cx = 0, cy = 0, cz = 0;
+                std::memcpy(&cx, in.part_rec + 2, 2);
+                std::memcpy(&cy, in.part_rec + 4, 2);
+                std::memcpy(&cz, in.part_rec + 6, 2);
+                const uint8_t dir = in.part_rec[8];
+                guest::call_n<6>(c, g_base + L::kPlacedNotice,
+                                 {sched, part_id, static_cast<uint64_t>(static_cast<uint16_t>(cx)),
+                                  static_cast<uint64_t>(static_cast<uint16_t>(cy)),
+                                  static_cast<uint64_t>(static_cast<uint16_t>(cz)), dir},
+                                 sp);
+            }
+        }
+        bag::Contents after;
+        acting::leave(g_base, s, &after);
+        if (placed) {
+            if (from_bag) {
+                take_one(after, static_cast<int>(in.item));
+                g_bags[slot] = after;
+                emit_bag(slot, after, "place part");
+            }
+            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): placed (r=%llu ok_out=%u)", who(slot).c_str(),
+                    from_bag ? "place_part" : "ability_part", part_id, in.item,
+                    static_cast<unsigned long long>(r & 0xff), static_cast<unsigned>(guest::rd<uint8_t>(ok_out)));
+        } else {
+            NXLOG_I(kTag, "actions: %s %s id=%u (slot %u): refused by game (r=%llu ok_out=%u)", who(slot).c_str(),
+                    from_bag ? "place_part" : "ability_part", part_id, in.item,
+                    static_cast<unsigned long long>(r & 0xff), static_cast<unsigned>(guest::rd<uint8_t>(ok_out)));
+        }
+        return;
+    }
+    if (in.type == proto::IntentType::Pickup) {
+        const uint64_t body = players::in_slot(g_base, slot);
+        float pp[4] = {};
+        if (!body || !players::position(body, pp)) return refuse(slot, in, "player body unavailable");
+        bool found = false;
+        float dist2 = 0.0f;
+        for (const drops::Ground& g : drops::list(g_base)) {
+            if (g.net != in.net) continue;
+            const float dx = g.pos[0] - pp[0], dy = g.pos[1] - pp[1], dz = g.pos[2] - pp[2];
+            dist2 = dx * dx + dy * dy + dz * dz;
+            found = true;
+            break;
+        }
+        if (!found) return refuse(slot, in, "ground item not present");
+        if (dist2 > 700.0f * 700.0f) return refuse(slot, in, "ground item out of pickup range");
+        pickup_drop(c, slot, in.net);
+        return;
+    }
+    if (in.type == proto::IntentType::PickUpPart) {
+        const uint64_t body = players::in_slot(g_base, slot);
+        float pp[4] = {};
+        if (!body || !players::position(body, pp)) return refuse(slot, in, "player body unavailable");
+        const float cx = static_cast<float>(in.cell[0]) * 100.0f - 102400.0f + 50.0f;
+        const float cy = static_cast<float>(in.cell[1]) * 100.0f + 50.0f;
+        const float cz = static_cast<float>(in.cell[2]) * 100.0f - 102400.0f + 50.0f;
+        const float dx = cx - pp[0], dy = cy - pp[1], dz = cz - pp[2];
+        if (dx * dx + dy * dy + dz * dz > 700.0f * 700.0f) return refuse(slot, in, "placed part out of pickup range");
+        if (!placing::part_at(g_base, in.cell[0], in.cell[1], in.cell[2], false)) return refuse(slot, in, "placed part not present");
+        pickup_part(c, slot, in.cell[0], in.cell[1], in.cell[2], in.block != 0);
+        return;
+    }
+    if (in.type == proto::IntentType::BreakDrop || in.type == proto::IntentType::Drop) {
+        return refuse(slot, in, "legacy leaf-intent replay removed");
     }
     acting::Scope s;
     std::string why;
@@ -254,6 +419,32 @@ void run(::Ctx* c, const Queued& q) {
         case proto::IntentType::BuildKit:    // H6: building kits (pkp_world_building.h)
             menu_ok = building::run(c, g_base, slot, in, &what, &menu_why);
             break;
+        case proto::IntentType::ActorHit: {
+            const uint64_t gm = guest::deref(g_base + L::kGameState);
+            const uint64_t hit_mgr = (gm && guest::ok(gm + L::kGmAbilityHitboxOff, 8)) ? guest::rd<uint64_t>(gm + L::kGmAbilityHitboxOff) : 0;
+            const uint64_t attacker = players::in_slot(g_base, slot);
+            const uint64_t target = residents::actor_of(g_base, in.chara);
+            if (!hit_mgr || !attacker || !target || !guest::ok(attacker + L::kPlayerActorId + 2, 2) ||
+                !guest::ok(target + L::kPlayerActorId + 2, 2)) {
+                menu_ok = false;
+                menu_why = "actor-hit target or attacker unavailable";
+                break;
+            }
+            const uint64_t handler = hit_mgr + L::kAbilityHitHandlerOff;
+            const uint64_t sp = guest::scratch(c, 0x100);
+            const uint64_t rec_addr = sp + 0x40;
+            std::memcpy(reinterpret_cast<void*>(rec_addr), in.hit_rec, sizeof in.hit_rec);
+            guest::wr<uint16_t>(rec_addr + 0x18, guest::rd<uint16_t>(attacker + L::kPlayerActorId));
+            guest::wr<uint16_t>(rec_addr + 0x1a, guest::rd<uint16_t>(target + L::kPlayerActorId));
+            guest::wr<uint64_t>(sp + 0x00, static_cast<uint64_t>(in.flag));
+            guest::wr<uint64_t>(sp + 0x08, rec_addr);
+            guest::wr<uint64_t>(sp + 0x10, static_cast<uint64_t>(in.upper));
+            guest::call_n<8>(c, g_base + L::kAbilityActorHit,
+                             {handler, attacker, target, in.regs[3], in.regs[4], in.regs[5], in.regs[6], in.regs[7]}, sp);
+            what = "actor-hit chara " + std::to_string(in.chara) + " ability " + std::to_string(in.regs[4]) + " react " +
+                   std::to_string(in.regs[6]);
+            break;
+        }
         default:
             break;
     }
@@ -274,6 +465,40 @@ void run(::Ctx* c, const Queued& q) {
     if (!changed) return;
     g_bags[slot] = after;
     emit_bag(slot, after, std::string(proto::intent_name(in.type)) + " " + std::to_string(in.seq));
+}
+
+void tick_quests_for_players(::Ctx* c) {
+    static unsigned next_slot = 1;
+    unsigned chosen = 0;
+    for (unsigned step = 0; step < players::kSlots - 1; ++step) {
+        const unsigned cand = 1 + ((next_slot - 1 + step) % (players::kSlots - 1));
+        if (g_bags[cand] && players::in_slot(g_base, cand)) {
+            chosen = cand;
+            next_slot = 1 + (cand % (players::kSlots - 1));
+            break;
+        }
+    }
+    if (!chosen) return;
+    acting::Scope s;
+    std::string why;
+    if (!acting::enter(g_base, chosen, *g_bags[chosen], &s, &why)) return;
+    requests::check_in_scope(c, who(chosen).c_str());
+    const uint64_t gm = guest::deref(g_base + L::kGameState);
+    if (gm && guest::ok(gm + L::kContentsScheduler, 8)) {
+        const uint64_t sp = guest::scratch(c, 0x200);
+        if (const uint64_t sched = guest::rd<uint64_t>(gm + L::kContentsScheduler)) {
+            guest::call_nf<2, 1>(c, g_base + L::kContentsSchedulerTick, {sched, 0}, {0.0f}, nullptr, sp);
+        }
+        if (guest::ok(gm + L::kGmStoryGateOff, 8) && guest::rd<uint64_t>(gm + L::kGmStoryGateOff) != 0) {
+            guest::call_nf<1, 1>(c, g_base + L::kStoryPumpTick, {gm + L::kGmStoryPumpOff}, {0.0f}, nullptr, sp);
+        }
+    }
+    bag::Contents after;
+    acting::leave(g_base, s, &after);
+    if (!(after.money == g_bags[chosen]->money && after.slots == g_bags[chosen]->slots)) {
+        g_bags[chosen] = after;
+        emit_bag(chosen, after, "quest/contents update");
+    }
 }
 
 void run_edit(::Ctx* c, const CellEdit& e) {
@@ -508,6 +733,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     if (g_frames % kItemFrames == 0) poll_items();
     if (g_frames % menu_ops::kResetFrames == 0) menu_ops::reset_check(g_base);
+    if (g_frames % 6 == 0) tick_quests_for_players(c);
 }
 
 bool bag_of(unsigned slot, bag::Contents* out) {
@@ -569,7 +795,7 @@ bool pickup_drop(::Ctx* c, unsigned slot, uint16_t net) {
     return taken;
 }
 
-bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz) {
+bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz, bool auto_inhale) {
     if (!g_base || slot >= players::kSlots || !g_bags[slot]) return false;
     const uint64_t prec = placing::part_at(g_base, cx, cy, cz, true);
     if (!prec) return false;
@@ -577,15 +803,19 @@ bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz) {
     std::string why;
     if (!acting::enter(g_base, slot, *g_bags[slot], &s, &why)) return false;
     const uint64_t sp = guest::scratch(c, 0x400);
-    const uint64_t r = guest::call(c, g_base + L::kPartPickUp, prec, 0, 0, 0, 0, sp);
+    const uint64_t fn = auto_inhale ? L::kPartAutoPickUp : L::kPartPickUp;
+    const uint64_t r = guest::call(c, g_base + fn, prec, 0, 0, 0, 0, sp);
     bag::Contents after;
     acting::leave(g_base, s, &after);
-    if (!(after.money == g_bags[slot]->money && after.slots == g_bags[slot]->slots)) {
+    const bool bag_changed = !(after.money == g_bags[slot]->money && after.slots == g_bags[slot]->slots);
+    if (bag_changed) {
         g_bags[slot] = after;
-        emit_bag(slot, after, "pickup part");
+        emit_bag(slot, after, auto_inhale ? "inhale part" : "pickup part");
     }
-    NXLOG_I(kTag, "actions: %s pickup_part (%d,%d,%d): r=%llu", who(slot).c_str(), cx, cy, cz, static_cast<unsigned long long>(r & 0xff));
-    return (r & 1u) != 0;
+    const bool ok = auto_inhale ? (bag_changed || placing::part_at(g_base, cx, cy, cz, true) == 0) : ((r & 1u) != 0);
+    NXLOG_I(kTag, "actions: %s %s (%d,%d,%d): ok=%d", who(slot).c_str(),
+            auto_inhale ? "inhale_part" : "pickup_part", cx, cy, cz, ok ? 1 : 0);
+    return ok;
 }
 
 bool place_block(::Ctx* c, unsigned slot, int cx, int cy, int cz, uint8_t bar_slot) {

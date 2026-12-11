@@ -11,6 +11,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/terminal/pkp_terminal_talk_remote.h"
 
 namespace nxrt::games::pkp::world::terminal::talk {
 namespace {
@@ -170,6 +171,7 @@ void clear() {
     s.wait_frames = 0;
     s.can_open_waits = 0;
     s.wait_choice_ids.clear();
+    talk_remote::clear();
 }
 
 bool open() {
@@ -235,6 +237,9 @@ void on_present(const proto::Present& p) {
         case proto::PresentType::Queued:
             NXLOG_I(kTag, "terminal talk: talk %u queued (#%u)", p.talk, p.value);
             break;
+        case proto::PresentType::RemoteUi:
+            s.inbox.push_back(p);
+            break;
         default:
             break;
     }
@@ -275,6 +280,7 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
                 break;
             case proto::PresentType::Close:
             case proto::PresentType::End:
+                if (p.type == proto::PresentType::End) talk_remote::on_talk_end(c, base);
                 if (p.talk == 0 || p.talk == s.wait_talk || !s.wait_talk) {
                     close_native_window(c, base, p.type == proto::PresentType::Close ? p.mode : 0);
                     s.waiting_advance = false;
@@ -283,6 +289,9 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
                     s.wait_seq = 0;
                     s.wait_choice_ids.clear();
                 }
+                break;
+            case proto::PresentType::RemoteUi:
+                talk_remote::on_present(c, base, p);
                 break;
             default:
                 break;
@@ -310,10 +319,12 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         }
     } else if (s.waiting_choice) {
         if (++s.wait_frames >= 2) {
+            const int32_t picked = static_cast<int32_t>(guest::call(c, base + L::kWinPicked, 0));
             const uint64_t ch_open = guest::call(c, base + L::kWinChoiceDone, 0) & 1;
-            if (!ch_open) {
+            if (picked >= 0 || !ch_open) {
                 const int32_t idx = static_cast<int32_t>(guest::call(c, base + L::kWinPickedIndex, 0));
-                const int32_t picked = static_cast<int32_t>(guest::call(c, base + L::kWinPicked, 0));
+                if (ch_open) guest::call(c, base + L::kWinChoiceClose, 0);
+                if (guest::call(c, base + L::kWinChoiceDone2, 0) & 1) guest::call(c, base + L::kWinChoiceClose2, 0);
                 proto::Answer a;
                 a.talk = s.wait_talk;
                 a.seq = s.wait_seq;
@@ -324,7 +335,8 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
                 } else if (idx >= 0 && static_cast<size_t>(idx) < s.wait_choice_ids.size()) {
                     a.text_id = s.wait_choice_ids[static_cast<size_t>(idx)];
                 }
-                NXLOG_I(kTag, "terminal talk: choice talk %u seq %u picked idx=%d id=0x%x", s.wait_talk, s.wait_seq, idx, a.text_id);
+                NXLOG_I(kTag, "terminal talk: choice talk %u seq %u picked idx=%d id=0x%x (ch_open=%llu)", s.wait_talk, s.wait_seq, idx, a.text_id,
+                        static_cast<unsigned long long>(ch_open));
                 push_answer(s, std::move(a));
                 s.waiting_choice = false;
                 {
@@ -333,6 +345,10 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
                 }
             }
         }
+    }
+    proto::Answer remote_ans;
+    if (talk_remote::poll(c, base, &remote_ans)) {
+        push_answer(s, std::move(remote_ans));
     }
 }
 

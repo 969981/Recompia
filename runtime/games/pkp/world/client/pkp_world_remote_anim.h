@@ -23,7 +23,7 @@ inline constexpr double kActionRetrySeconds = 0.5, kFormRetrySeconds = 1.0, kMot
 inline constexpr int kActionTries = 3, kFormTries = 10;
 
 void start(uint64_t base);
-void resident(::Ctx* c, uint16_t chara, uint64_t actor, uint16_t want_action, double now_s);
+void resident(::Ctx* c, uint16_t chara, uint64_t actor, const proto::Anim& want, double now_s);
 void player(::Ctx* c, unsigned pm_slot, uint16_t member, uint64_t body, const proto::Anim& want, double now_s);
 void removed(::Ctx* c, unsigned pm_slot);   // the body in pm_slot went (its motion pack given back)
 void area_load();                           // every body and resident went with the stage (nothing to give back: the load freed it)

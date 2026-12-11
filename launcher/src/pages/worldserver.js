@@ -29,7 +29,7 @@ export async function render(el, ctx) {
 
   let tab = 'host';
   let host = {
-    world_dir: config.world_host?.world_dir || (worlds[0]?.path ?? ''),
+    world_dir: config.world_host?.world_dir || (status.running && status.worldDir ? status.worldDir : '') || (worlds[0]?.path ?? ''),
     port: config.world_host?.port || DEFAULT_PORT,
     password: config.world_host?.password || '',
     max_players: config.world_host?.max_players || MAX_PLAYERS,
@@ -41,6 +41,7 @@ export async function render(el, ctx) {
   let backups = host.world_dir ? await api.worldServerBackups({ worldDir: host.world_dir }).catch(() => []) : [];
   let advOpen = false;
   let createOpen = worlds.length === 0 && !host.world_dir;
+  let createMode = 'fresh';
   let createName = '';
   let createSource = '';
   let addForm = {
@@ -58,7 +59,22 @@ export async function render(el, ctx) {
   let backingUp = false;
   let joiningId = null;
   let joiningWhenReady = false;
+  let stopRequested = false;
   let destroyed = false;
+
+  function selectedWorldNeedsInit() {
+    if (!host.world_dir) return false;
+    const match = worlds.find((w) => w.path === host.world_dir);
+    return Boolean(match && !match.has_save);
+  }
+
+  function updateLogView(logTail) {
+    const logEl = el.querySelector('#ws-log');
+    if (!logEl) return;
+    const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
+    logEl.textContent = logTail.length ? logTail.join('\n') : t('No log output yet.');
+    if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+  }
 
   async function refreshBackups() {
     if (!host.world_dir) {
@@ -122,13 +138,18 @@ export async function render(el, ctx) {
     const wasReady = status.ready;
     const prevExit = status.exitCode;
     status = next;
-    const logEl = el.querySelector('#ws-log');
-    if (logEl) {
-      const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
-      logEl.textContent = status.logTail.length ? status.logTail.join('\n') : t('No log output yet.');
-      if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+    updateLogView(status.logTail);
+    let worldsChanged = false;
+    if (!status.running && selectedWorldNeedsInit()) {
+      const updated = await api.worldServerWorlds().catch(() => null);
+      if (updated && !destroyed) {
+        const prevSave = worlds.find((w) => w.path === host.world_dir)?.has_save;
+        const nextSave = updated.find((w) => w.path === host.world_dir)?.has_save;
+        worlds = updated;
+        worldsChanged = prevSave !== nextSave;
+      }
     }
-    if (wasRunning !== status.running || wasReady !== status.ready || prevExit !== status.exitCode) {
+    if (wasRunning !== status.running || wasReady !== status.ready || prevExit !== status.exitCode || worldsChanged) {
       if (wasRunning && !status.running) await refreshBackups();
       draw();
     }
@@ -147,6 +168,12 @@ export async function render(el, ctx) {
     }
     if (status.running) {
       return `<span class="chip">${icon('loader-circle', 'spin')}${esc(t('Server starting'))}</span>`;
+    }
+    if (!host.world_dir) {
+      return `<span class="chip">${esc(t('No world selected'))}</span>`;
+    }
+    if (selectedWorldNeedsInit()) {
+      return `<span class="chip">${icon('info')}${esc(t('Needs one-time setup'))}</span>`;
     }
     const exitChip = status.exitCode && status.exitCode !== 0
       ? `<span class="chip danger">${icon('circle-alert')}${esc(t('Stopped with code {code}', { code: status.exitCode }))}</span>`
@@ -184,37 +211,51 @@ export async function render(el, ctx) {
   }
 
   function hostHtml() {
+    const needsInit = selectedWorldNeedsInit();
     const worldItems = [
-      { value: '', label: t('Select a world folder') },
+      { value: '', label: t('Select a world') },
       ...worlds.map((w) => ({
         value: w.path,
-        label: w.has_save ? w.name : `${w.name} (${t('empty')})`,
+        label: w.has_save ? w.name : `${w.name} (${t('needs setup')})`,
       })),
     ];
     if (host.world_dir && !worlds.some((w) => w.path === host.world_dir)) {
       worldItems.push({ value: host.world_dir, label: host.world_dir });
     }
 
-    const createPanel = createOpen ? `
+    const isFresh = createMode !== 'copy';
+    const createPanel = (!status.running && createOpen) ? `
       <div class="ws-create-box">
         <div class="ws-create-head">
-          <strong>${esc(t('Create or copy a world'))}</strong>
-          <button class="btn quiet sm" data-act="close-create" ${busy ? 'disabled' : ''}>${esc(t('Cancel'))}</button>
+          <strong>${esc(t('Create a world'))}</strong>
+          ${segmented('ws-create-mode', [
+            { value: 'fresh', label: t('Fresh new world') },
+            { value: 'copy', label: t('Copy solo save') },
+          ], isFresh ? 'fresh' : 'copy', { label: t('How to start your world'), disabled: busy })}
         </div>
         <div class="ws-create-grid">
           <label class="form-field">
             <span>${esc(t('World name'))}</span>
-            ${field('ws-create-name', createName, t('My Island'))}
+            ${field('ws-create-name', createName, t('My Island'), { disabled: busy })}
           </label>
         </div>
+        <p class="ws-create-hint">${esc(isFresh
+          ? (hasStarter
+            ? t('Creates a brand-new island ready to host right away. No single-player save needed — your solo save is never touched.')
+            : t('Creates a brand-new island with no single-player save needed. After creating, click Set up fresh world once to generate the island (your solo save is never touched).'))
+          : t('Duplicates your single-player save into a separate co-op world. Your original solo save is never modified.'))}</p>
         <div class="ws-actions">
-          <button class="btn primary sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${icon('upload')}${esc(t('Copy my single-player save'))}</button>
-          <button class="btn sm" data-act="create-from-pick" ${busy ? 'disabled' : ''}>${icon('folder-open')}${esc(t('Pick another save folder'))}</button>
-          ${hasStarter
-            ? `<button class="btn sm" data-act="create-new" ${busy ? 'disabled' : ''}>${icon('plus')}${esc(t('New blank world'))}</button>`
-            : `<button class="btn quiet sm" disabled title="${esc(t('No starter world template found'))}">${icon('plus')}${esc(t('New blank world'))} <span class="chip ws-badge-soon">${esc(t('Coming soon'))}</span></button>`}
+          ${isFresh ? `
+            <button class="btn primary sm" data-act="create-new" ${busy ? 'disabled' : ''}>${icon('plus')}${esc(t('Create fresh world'))}</button>
+          ` : `
+            <button class="btn primary sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${icon('upload')}${esc(t('Copy my single-player save'))}</button>
+            <button class="btn sm" data-act="create-from-pick" ${busy ? 'disabled' : ''}>${icon('folder-open')}${esc(t('Choose another save folder…'))}</button>
+          `}
         </div>
-        <div class="faint">${esc(t('Your original single-player save is only copied into a new world folder and never changed.'))}</div>
+        <div class="ws-create-foot">
+          <span class="faint">${esc(t('Already have a world folder on disk?'))}</span>
+          <button class="btn quiet sm" data-act="pick-world" ${status.running || busy ? 'disabled' : ''}>${icon('folder-open')}${esc(t('Browse…'))}</button>
+        </div>
       </div>` : '';
 
     const newest = backups[0];
@@ -256,7 +297,6 @@ export async function render(el, ctx) {
             <button class="btn sm" data-cmd="backup" ${status.running ? '' : 'disabled'}>${icon('file-archive')}${esc(t('Backup'))}</button>
             <button class="btn sm" data-cmd="gather-logs" ${status.running ? '' : 'disabled'}>${icon('file-text')}${esc(t('Gather logs'))}</button>
             <button class="btn quiet sm" data-act="copy-log">${icon('copy')}${esc(t('Copy log'))}</button>
-            <button class="btn sm danger" data-act="stop" ${status.running && !busy ? '' : 'disabled'}>${icon('square')}${esc(t('Stop'))}</button>
           </div>
         </div>
         <pre class="ws-log selectable" id="ws-log">${esc(status.logTail.length ? status.logTail.join('\n') : t('No log output yet.'))}</pre>
@@ -271,29 +311,40 @@ export async function render(el, ctx) {
         <div class="ws-status-card glass">
           <div class="ws-status-meta">${statusBadge()}</div>
           <div class="ws-actions">
-            ${!status.running ? `
-              <button class="btn primary" data-act="start" ${busy ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Starting...') : t('Start server'))}</button>
-              <button class="btn" data-act="start-join" ${busy ? 'disabled' : ''}>${esc(t('Start and join'))}</button>
-            ` : `
-              <button class="btn primary" data-act="join-local" ${status.ready && !busy ? '' : 'disabled'}>${icon('play')}${esc(t('Join local server'))}</button>
+            ${status.running ? `
+              <button class="btn primary" data-act="join-local" ${status.ready && !busy && !joiningWhenReady ? '' : 'disabled'}>${icon(joiningWhenReady ? 'loader-circle' : 'play', joiningWhenReady ? 'spin' : '')}${esc(joiningWhenReady ? t('Joining...') : t('Join world'))}</button>
               <button class="btn danger" data-act="stop" ${busy ? 'disabled' : ''}>${icon('square')}${esc(busy ? t('Stopping...') : t('Stop server'))}</button>
+            ` : needsInit ? `
+              <button class="btn primary" data-act="init-world" ${busy ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Launching...') : t('Set up fresh world'))}</button>
+            ` : `
+              <button class="btn primary" data-act="start-join" ${busy || !host.world_dir ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Starting...') : t('Start & Join'))}</button>
+              <button class="btn" data-act="start" ${busy || !host.world_dir ? 'disabled' : ''}>${esc(t('Start server'))}</button>
             `}
           </div>
         </div>
+        ${!status.running && needsInit ? `
+        <div class="banner info">
+          ${icon('info')}
+          <div class="grow">
+            <strong>${esc(t('One-time fresh world setup'))}</strong>
+            <div>${esc(t('1. Click Set up fresh world above to launch the game into this isolated world (your single-player save is never touched). 2. Pick your language and play until you arrive on the island. 3. Close the game — Start & Join will unlock automatically.'))}</div>
+          </div>
+        </div>` : ''}
         ${joiningWhenReady ? `<div class="banner info">${icon('loader-circle', 'spin')}<div class="grow">${esc(t('Waiting for the world server to finish starting before joining...'))}</div></div>` : ''}
-        ${shareCardHtml()}
-        ${group(t('World folder'), [`
+        ${group(t('World'), [`
           ${row(t('Selected world'), `
             <div class="ws-world-picker">
               ${select('ws-world-select', worldItems, host.world_dir, { disabled: status.running })}
-              <button class="btn sm" data-act="open-world" title="${esc(t('Open world folder'))}">${icon('folder-open')}${esc(t('Open'))}</button>
-              <button class="btn sm" data-act="pick-world" ${status.running ? 'disabled' : ''}>${esc(t('Browse'))}</button>
-              <button class="btn primary sm" data-act="open-create" ${status.running ? 'disabled' : ''}>${icon('plus')}${esc(t('New / Copy'))}</button>
+              ${host.world_dir ? `<button class="btn quiet sm" data-act="open-world" title="${esc(t('Open world folder'))}" aria-label="${esc(t('Open world folder'))}">${icon('folder-open')}</button>` : ''}
+              ${createOpen && worlds.length > 0
+                ? `<button class="btn quiet sm" data-act="close-create" ${busy ? 'disabled' : ''}>${esc(t('Cancel'))}</button>`
+                : `<button class="btn primary sm" data-act="open-create" ${status.running || createOpen ? 'disabled' : ''}>${icon('plus')}${esc(t('Create world'))}</button>`}
             </div>
           `)}
           ${createPanel}
           ${backupsRow}
         `])}
+        ${shareCardHtml()}
         ${group(t('Server settings'), [`
           ${row(t('Connection mode'), segmented('ws-host-mode', [
             { value: 'relay', label: t('Relay (Recommended)') },
@@ -456,6 +507,11 @@ export async function render(el, ctx) {
       toast(hostErrorText(err), 'error');
       return;
     }
+    if (selectedWorldNeedsInit()) {
+      toast(t('This fresh world needs one-time setup first. Click Set up fresh world above.'), 'error');
+      return;
+    }
+    stopRequested = false;
     busy = true;
     draw();
     try {
@@ -477,36 +533,46 @@ export async function render(el, ctx) {
         busy = false;
         draw();
         const deadline = Date.now() + READY_WAIT_MS;
-        while (!destroyed && Date.now() < deadline) {
+        while (!destroyed && !stopRequested && Date.now() < deadline) {
           const st = await api.worldServerStatus({ tailLines: 120 }).catch(() => null);
+          if (destroyed || stopRequested) return;
           if (!st || !st.running) {
             joiningWhenReady = false;
-            toast(t('World server stopped before becoming ready'), 'error');
+            status = st || status;
+            const msg = st?.exitCode && st.exitCode !== 0
+              ? t('World server stopped before becoming ready (code {code})', { code: st.exitCode })
+              : t('World server stopped before becoming ready');
+            toast(msg, 'error');
             draw();
             return;
           }
+          const wasReady = status.ready;
           status = st;
+          updateLogView(status.logTail);
           if (st.ready || isServerReady(st.logTail)) {
-            joiningWhenReady = false;
             await api.worldServerJoin({
               address: '127.0.0.1',
-              port: parsePort(host.port, DEFAULT_PORT) ?? DEFAULT_PORT,
+              port: st.port || parsePort(host.port, DEFAULT_PORT) || DEFAULT_PORT,
               password: host.password,
               relay: null,
               serverId: null,
             });
+            joiningWhenReady = false;
             toast(t('Joining local world server'), 'ok');
             draw();
             return;
           }
+          if (wasReady !== status.ready) draw();
           await new Promise((r) => setTimeout(r, POLL_MS));
         }
         joiningWhenReady = false;
-        if (!destroyed) toast(t('Timed out waiting for the world server to become ready'), 'error');
+        if (!destroyed && !stopRequested) toast(t('Timed out waiting for the world server to become ready'), 'error');
       }
     } catch (e) {
+      joiningWhenReady = false;
       toast(errText(e), 'error');
     } finally {
+      joiningWhenReady = false;
       busy = false;
       if (!destroyed) draw();
     }
@@ -525,7 +591,11 @@ export async function render(el, ctx) {
       createName = '';
       await refreshBackups();
       await persistConfig();
-      toast(t('Created server world {name}', { name: created.name }), 'ok');
+      if (created.has_save) {
+        toast(t('Created server world {name}', { name: created.name }), 'ok');
+      } else {
+        toast(t('Created fresh world {name} — click Set up fresh world to generate the island', { name: created.name }), 'ok');
+      }
     } catch (e) {
       toast(errText(e), 'error');
     } finally {
@@ -580,6 +650,16 @@ export async function render(el, ctx) {
         readHostInputs();
         host.mode = r.value === 'direct' ? 'direct' : 'relay';
         await persistConfig().catch(() => {});
+        draw();
+      });
+    });
+
+    el.querySelectorAll('input[name="ws-create-mode"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        if (!r.checked) return;
+        const nameEl = el.querySelector('#ws-create-name');
+        if (nameEl) createName = nameEl.value;
+        createMode = r.value === 'copy' ? 'copy' : 'fresh';
         draw();
       });
     });
@@ -659,7 +739,24 @@ export async function render(el, ctx) {
         const act = b.dataset.act;
         if (act === 'start') return doStart(false);
         if (act === 'start-join') return doStart(true);
+        if (act === 'init-world') {
+          if (!host.world_dir) return;
+          busy = true;
+          draw();
+          try {
+            await api.worldServerInitWorld({ worldDir: host.world_dir });
+            toast(t('Game launched to initialize fresh world. Close the game once you reach the island, then start the server.'), 'ok');
+          } catch (e) {
+            toast(errText(e), 'error');
+          } finally {
+            busy = false;
+            if (!destroyed) draw();
+          }
+          return;
+        }
         if (act === 'stop') {
+          stopRequested = true;
+          joiningWhenReady = false;
           busy = true;
           draw();
           try {
@@ -770,13 +867,14 @@ export async function render(el, ctx) {
           if (picked) {
             readHostInputs();
             host.world_dir = picked;
+            createOpen = false;
             await refreshBackups();
             await persistConfig().catch(() => {});
             draw();
           }
           return;
         }
-        if (act === 'open-create') { readHostInputs(); createOpen = true; draw(); return; }
+        if (act === 'open-create') { readHostInputs(); createOpen = true; draw(); el.querySelector('#ws-create-name')?.focus(); return; }
         if (act === 'close-create') { createOpen = false; draw(); return; }
         if (act === 'create-from-current') return doCreate(null, false);
         if (act === 'create-from-pick') return doCreate(null, true);

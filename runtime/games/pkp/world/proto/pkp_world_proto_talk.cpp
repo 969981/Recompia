@@ -59,6 +59,7 @@ const char* present_name(PresentType t) {
         case PresentType::Cue: return "cue";
         case PresentType::End: return "end";
         case PresentType::Queued: return "queued";
+        case PresentType::RemoteUi: return "remote-ui";
     }
     return "?";
 }
@@ -90,6 +91,11 @@ std::vector<uint8_t> encode(const Present& p) {
             break;
         case PresentType::End: w.str(p.why); break;
         case PresentType::Queued: w.u32(p.value).str(p.why); break;
+        case PresentType::RemoteUi:
+            w.u32(p.seq).u8(static_cast<uint8_t>(p.ui_kind));
+            for (uint32_t v : p.ui_p) w.u32(v);
+            put_blob(w, p.ui_blob);
+            break;
     }
     return std::move(w.b);
 }
@@ -150,6 +156,15 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
             p->value = r.u32();
             p->why = r.str();
             break;
+        case PresentType::RemoteUi:
+            p->seq = r.u32();
+            p->ui_kind = static_cast<RemoteUiKind>(r.u8());
+            for (uint32_t& v : p->ui_p) v = r.u32();
+            if (!get_blob(r, &p->ui_blob, 64)) {
+                *why = "a remote-ui present blob too long";
+                return false;
+            }
+            break;
         default:
             *why = "unknown present type " + std::to_string(t);
             return false;
@@ -160,6 +175,11 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
 std::vector<uint8_t> encode(const Answer& a) {
     Writer w;
     w.u32(a.talk).u32(a.seq).u8(static_cast<uint8_t>(a.type)).u8(a.index).u16(a.text_id).str(a.text);
+    if (a.type == AnswerType::UiResult) {
+        const uint8_t cnt = a.ui_count <= 6 ? a.ui_count : 6;
+        w.u8(a.ui_status).u8(cnt);
+        for (uint8_t i = 0; i < cnt; ++i) w.u32(a.ui_vals[i]);
+    }
     return std::move(w.b);
 }
 
@@ -172,9 +192,18 @@ bool decode(const uint8_t* body, size_t n, Answer* a, std::string* why) {
     a->index = r.u8();
     a->text_id = r.u16();
     a->text = r.str();
-    if (r.ok && (t < 1 || t > 3)) {
+    if (r.ok && (t < 1 || t > 4)) {
         *why = "unknown answer type " + std::to_string(t);
         return false;
+    }
+    if (r.ok && a->type == AnswerType::UiResult) {
+        a->ui_status = r.u8();
+        a->ui_count = r.u8();
+        if (a->ui_count > 6) {
+            *why = "ui-result answer has too many values";
+            return false;
+        }
+        for (uint8_t i = 0; i < a->ui_count; ++i) a->ui_vals[i] = r.u32();
     }
     return finish(r, "an answer", why);
 }

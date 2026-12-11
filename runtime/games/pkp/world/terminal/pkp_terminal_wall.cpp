@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -19,7 +20,12 @@
 #include "nxrt/memory.h"
 #include "nxrt/write_watch.h"
 #include "ui/pkp_screens.h"
+#include "world/client/pkp_world_apply.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_anim.h"
+#include "world/shared/pkp_world_placing.h"
+#include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 #include "world/terminal/pkp_terminal_input.h"
 
 namespace nxrt::games::pkp::world::terminal::wall {
@@ -53,6 +59,7 @@ constexpr uint64_t kStageSaveLeafA = M(0xaa96d8);  // R+0x13e29c0..a80
 constexpr uint64_t kStageSaveLeafB = M(0x681fb8);  // R+0xa51590
 constexpr uint64_t kPlayerSaveFlag = M(0x308ff0);  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
 constexpr uint64_t kPlayerSaveTool = M(0x317340);  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
+constexpr uint64_t kAbilityUseSave = M(0x328880);  // R+0x250c58 / R+0x6d82ec (ability PP/stamina + use-count save writer)
 
 thread_local int g_owner_depth = 0;
 
@@ -75,6 +82,11 @@ struct State {
     std::vector<ViolationEntry> entries;
 #endif
     std::vector<uint64_t> written_scratch;
+    std::unordered_map<uint16_t, int64_t> pickup_drop_cd_ms;
+    std::unordered_map<uint64_t, int64_t> pickup_part_cd_ms;
+    std::unordered_map<uint32_t, int64_t> actor_hit_cd_ms;
+    uint64_t cached_own_actor = 0;
+    uint16_t cached_own_mov_idx = 0xffffu;
 };
 
 State& st() {
@@ -246,6 +258,340 @@ int cut_server_writer(::Ctx*, uint64_t, void*) { return 1; }
 
 int cut_outside_owner(::Ctx*, uint64_t, void*) { return g_owner_depth == 0 ? 1 : 0; }
 
+// Native equipped-slot sync (0x2e8678 kSetSlot / 0x2ec198 kBagHotbarSyncB):
+// Write u16 bag_slot to R+kSelectedSlot via write_save (zero violations), refresh native item bar, and sync to server.
+void apply_selected_slot(::Ctx* c, uint16_t bag_slot) {
+    const uint64_t base = st().base;
+    const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
+    if (root) write_save(root, static_cast<uint32_t>(L::kSelectedSlot), &bag_slot, sizeof bag_slot);
+    if (base) guest::call(c, base + L::kItemBarRefresh, 0, 1, 1);
+    input::notify_bar_slot(bag_slot);
+}
+
+int on_native_set_slot(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint16_t bag_slot = static_cast<uint16_t>(c->x[1] & 0xffffu);
+    apply_selected_slot(c, bag_slot);
+    return 1;
+}
+
+int on_native_hotbar_sync_b(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint8_t idx = static_cast<uint8_t>(c->x[1] & 0xffu);
+    const uint16_t bag_slot = idx <= 9 ? static_cast<uint16_t>(L::kHandySlot0 + idx) : static_cast<uint16_t>(0xffffu);
+    apply_selected_slot(c, bag_slot);
+    return 1;
+}
+
+// Native ability setter (0x2f85f0): update off-R own+kPlayerAbility and native HUD/SFX via 0x2d7440,
+// omit R+0x13e09a4 write, and notify recompia-server so server ability stays in sync.
+int on_native_ability_set(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t actor = c->x[0];
+    const uint8_t ab = static_cast<uint8_t>(c->x[1] & 0xffu);
+    const uint64_t own = base ? players::in_slot(base, 0) : 0;
+    if (own && actor == own && ab <= 60 && guest::ok(own + L::kPlayerAbility, 1)) {
+        guest::wr<uint8_t>(own + L::kPlayerAbility, ab);
+        guest::call(c, base + L::kAbilityPresent, own);
+        input::notify_ability(ab);
+    }
+    return 1;
+}
+
+uint16_t resolve_own_mov_idx(::Ctx* c, State& s) {
+    const uint64_t own = players::in_slot(s.base, 0);
+    if (!own) {
+        s.cached_own_actor = 0;
+        s.cached_own_mov_idx = 0xffffu;
+        return 0xffffu;
+    }
+    if (own != s.cached_own_actor || s.cached_own_mov_idx >= L::kMovementCount) {
+        s.cached_own_actor = own;
+        s.cached_own_mov_idx = anim::movement_index(c, s.base, own);
+    }
+    return s.cached_own_mov_idx;
+}
+
+// Motion-graph local-control query (0x6e25c0(u16 mov_idx)): return 0 for all puppets (non-own mov_idx)
+// so 0x6d1540 / 0x6d0f88 skip local zero-velocity transitions and keep server-streamed motions playing.
+int on_move_is_local_controlled(::Ctx* c, uint64_t, void*) {
+    State& s = st();
+    if (!s.base) return 0;
+    const uint16_t mov_idx = static_cast<uint16_t>(c->x[0] & 0xffffu);
+    const uint16_t own_idx = resolve_own_mov_idx(c, s);
+    if (own_idx >= L::kMovementCount || mov_idx == own_idx) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+// Per-frame motion-graph transition evaluator (0x6d17b8(motion_ctrl)): in offline mode it checks
+// IsOnline (0x257e44) first and bypasses 0x6e25c0, transitioning puppet walk motions back to idle on
+// the very next frame. Skip it for all non-own mov_idx to match native Link Play (L_71006d1814).
+int on_move_graph_eval(::Ctx* c, uint64_t, void*) {
+    State& s = st();
+    if (!s.base) return 0;
+    const uint64_t motion_ctrl = c->x[0];
+    if (!motion_ctrl || !guest::ok(motion_ctrl + 0x08, 8)) return 0;
+    const uint64_t hdr = guest::rd<uint64_t>(motion_ctrl + 0x08);
+    if (!hdr || !guest::ok(hdr + 0x1c, 4)) return 0;
+    const uint16_t mov_idx = static_cast<uint16_t>(guest::rd<uint32_t>(hdr + 0x1c) & 0xffffu);
+    const uint16_t own_idx = resolve_own_mov_idx(c, s);
+    if (own_idx >= L::kMovementCount || mov_idx == own_idx) return 0;
+    return 1;
+}
+
+// Ability hitbox hit on actor (0x428ea0): on residents, play pure-visual hit VFX locally and forward
+// IntentType::ActorHit to the server so native hit-reaction AI & quest credit run authoritatively.
+int on_ability_actor_hit(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    State& s = st();
+    if (!s.base || !s.is_armed) return 0;
+    const uint64_t target = c->x[2];
+    const uint32_t chara = residents::chara_of(s.base, target);
+    if (chara >= L::kCharaCount) return 0;
+    const uint64_t sp = c->x[31];
+    const uint8_t turn_flag = guest::ok(sp + 0x00, 1) ? guest::rd<uint8_t>(sp + 0x00) : 0;
+    const uint64_t rec_ptr = guest::ok(sp + 0x08, 8) ? guest::rd<uint64_t>(sp + 0x08) : 0;
+    const uint8_t skip_vfx = guest::ok(sp + 0x10, 1) ? guest::rd<uint8_t>(sp + 0x10) : 0;
+    const uint8_t w6 = static_cast<uint8_t>(c->x[6] & 0xffu);
+    if (!(skip_vfx & 1u)) {
+        const uint16_t mov_idx = anim::movement_index(c, s.base, target);
+        if (mov_idx < L::kMovementCount) guest::call(c, s.base + L::kAbilityHitVfx, mov_idx, w6);
+    }
+    const uint32_t ab = static_cast<uint32_t>(c->x[4] & 0xffu);
+    const uint32_t key = (chara << 8) | ab;
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto it = s.actor_hit_cd_ms.find(key);
+    if (it != s.actor_hit_cd_ms.end() && (now_ms - it->second) < 150) return 1;
+    s.actor_hit_cd_ms[key] = now_ms;
+    proto::Intent in;
+    in.type = proto::IntentType::ActorHit;
+    in.chara = static_cast<uint16_t>(chara);
+    for (int k = 3; k <= 7; ++k) in.regs[k] = static_cast<uint32_t>(c->x[k]);
+    in.flag = turn_flag;
+    in.upper = skip_vfx;
+    if (rec_ptr && guest::ok(rec_ptr, sizeof in.hit_rec))
+        std::memcpy(in.hit_rec, reinterpret_cast<const void*>(rec_ptr), sizeof in.hit_rec);
+    input::queue_intent(in);
+    return 1;
+}
+
+// Native NPC talk start (0x3180e0): resolve resident chara from *(u16*)x2 and queue IntentType::Talk to server.
+int on_native_talk_start(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t id_ptr = c->x[2];
+    if (base && id_ptr && guest::ok(id_ptr, 2)) {
+        const uint16_t actor_id = guest::rd<uint16_t>(id_ptr);
+        const uint64_t pm = players::manager(base);
+        if (pm && guest::ok(pm + L::kManagerKind2 + L::kManagerKind2Count * 8, 8)) {
+            for (unsigned i = 0; i < L::kManagerKind2Count; ++i) {
+                const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8);
+                if (!a || !guest::ok(a + L::kPlayerActorId, 2)) continue;
+                if (guest::rd<uint16_t>(a + L::kPlayerActorId) != actor_id) continue;
+                const uint32_t chara = residents::chara_of(base, a);
+                if (chara < L::kCharaCount) {
+                    proto::Intent in;
+                    in.type = proto::IntentType::Talk;
+                    in.chara = static_cast<uint16_t>(chara);
+                    in.actor = actor_id;
+                    input::queue_intent(in);
+                    NXLOG_I(kTag, "write-wall: intercepted native TalkStart (actor 0x%x, resident %u) -> queued server Talk", actor_id, chara);
+                }
+                break;
+            }
+        }
+    }
+    c->x[0] = 0;
+    return 1;
+}
+
+int64_t now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+void queue_pickup_drop(uint16_t net) {
+    State& s = st();
+    const int64_t t = now_ms();
+    auto& last = s.pickup_drop_cd_ms[net];
+    if (last != 0 && (t - last) < 250) return;
+    last = t;
+    proto::Intent in;
+    in.type = proto::IntentType::Pickup;
+    in.net = net;
+    input::queue_intent(in);
+}
+
+void queue_pickup_part(const int16_t anchor[3], bool auto_inhale) {
+    State& s = st();
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint16_t>(anchor[0])) << 32) |
+                         (static_cast<uint64_t>(static_cast<uint16_t>(anchor[1])) << 16) |
+                         static_cast<uint64_t>(static_cast<uint16_t>(anchor[2]));
+    const int64_t t = now_ms();
+    auto& last = s.pickup_part_cd_ms[key];
+    if (last != 0 && (t - last) < 250) return;
+    last = t;
+    proto::Intent in;
+    in.type = proto::IntentType::PickUpPart;
+    in.cell[0] = anchor[0];
+    in.cell[1] = anchor[1];
+    in.cell[2] = anchor[2];
+    in.block = auto_inhale ? 1 : 0;
+    input::queue_intent(in);
+}
+
+// Native ground-drop pickup (0x9cdba0): never mutate R locally; route exact net slot to server.
+int on_native_drop_pickup(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const int net = world::client::apply::net_of(c->x[1]);
+    if (net >= 0) queue_pickup_drop(static_cast<uint16_t>(net));
+    else input::queue_button(proto::RawButton::Interact, 0);
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native placed-part manual pickup (0x1a921c): never mutate R locally; route exact anchor cell to server.
+int on_native_part_pickup(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t prec = c->x[0];
+    int16_t anchor[3] = {};
+    if (base && prec && placing::part_anchor(c, base, prec, anchor)) {
+        queue_pickup_part(anchor, false);
+    }
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native AOE inhale / walk-over pickup (0x3fb9e0): read the engine's hit-list off-R and route each
+// nearby ground drop and suckable placed part to recompia-server without mutating R locally.
+int on_native_auto_pickup(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t base = st().base;
+    const uint64_t hits = c->x[1];
+    const uint64_t own = base ? players::in_slot(base, 0) : 0;
+    if (!base || !hits || !own || !guest::ok(own + L::kPlayerPickupStateOff, 1)) return 1;
+    const uint8_t pstate = guest::rd<uint8_t>(own + L::kPlayerPickupStateOff);
+    if (pstate != 0x26 && pstate != 0x28) return 1;
+
+    // 1. Nearby ground drops (hits + 0xa8, count u16 at hits + 0x1a8)
+    if (guest::ok(hits + L::kHitDropsCountOff, 2)) {
+        const uint16_t n_drops = std::min<uint16_t>(guest::rd<uint16_t>(hits + L::kHitDropsCountOff), 32);
+        if (n_drops > 0 && guest::ok(hits + L::kHitDropsOff, static_cast<size_t>(n_drops) * 8)) {
+            for (uint16_t i = 0; i < n_drops; ++i) {
+                const uint64_t entry = guest::rd<uint64_t>(hits + L::kHitDropsOff + static_cast<uint64_t>(i) * 8);
+                if (!entry) continue;
+                const int net = world::client::apply::net_of(entry);
+                if (net >= 0) queue_pickup_drop(static_cast<uint16_t>(net));
+            }
+        }
+    }
+
+    // 2. Nearby placed parts (6-byte {s16 x, y, z} cells at *(hits + 8), count u32 at hits + 16)
+    if (guest::ok(hits + L::kHitCellsPtrOff, 12)) {
+        const uint64_t cells_ptr = guest::rd<uint64_t>(hits + L::kHitCellsPtrOff);
+        const uint32_t n_cells = std::min<uint32_t>(guest::rd<uint32_t>(hits + L::kHitCellsCountOff), 64);
+        if (cells_ptr && n_cells > 0 && guest::ok(cells_ptr, static_cast<size_t>(n_cells) * 6)) {
+            for (uint32_t i = 0; i < n_cells; ++i) {
+                const uint64_t cp = cells_ptr + static_cast<uint64_t>(i) * 6;
+                const int16_t cx = guest::rd<int16_t>(cp + 0);
+                const int16_t cy = guest::rd<int16_t>(cp + 2);
+                const int16_t cz = guest::rd<int16_t>(cp + 4);
+                const uint64_t prec = placing::part_at(base, cx, cy, cz, false);
+                int16_t anchor[3] = {};
+                if (prec && placing::part_anchor(c, base, prec, anchor)) {
+                    queue_pickup_part(anchor, true);
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+// Native block break leaf (0x9c0810): cut local mutation and route exact cell to server.
+int on_native_break_block(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    proto::Intent in;
+    in.type = proto::IntentType::Break;
+    in.regs[1] = static_cast<uint64_t>(static_cast<int16_t>(c->x[1] & 0xffffu));
+    in.regs[2] = static_cast<uint64_t>(c->x[2] & 0xffu);
+    in.regs[3] = static_cast<uint64_t>(static_cast<int16_t>(c->x[3] & 0xffffu));
+    input::queue_intent(in);
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native placed-part break leaf (0x9c1590): cut local mutation and route exact cell to server.
+int on_native_break_part(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    proto::Intent in;
+    in.type = proto::IntentType::BreakPart;
+    in.regs[1] = static_cast<uint64_t>(static_cast<int16_t>(c->x[1] & 0xffffu));
+    in.regs[2] = static_cast<uint64_t>(c->x[2] & 0xffu);
+    in.regs[3] = static_cast<uint64_t>(static_cast<int16_t>(c->x[3] & 0xffffu));
+    input::queue_intent(in);
+    c->x[0] = 0;
+    return 1;
+}
+
+// Native cell writer (0x137e20): outside OwnerScope (e.g. Water Gun, Leafage, Rototiller, block place),
+// cut local cell/R write and forward exact cell + block id + upper state byte to server for authoritative apply.
+int on_native_cell_write(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint16_t block = static_cast<uint16_t>(c->x[4] & 0xffffu);
+    const uint8_t upper = static_cast<uint8_t>(c->x[5] & 0xffu);
+    if (block != 0 || upper != 0) {
+        proto::Intent in;
+        in.type = proto::IntentType::Place;
+        in.cell[0] = static_cast<int16_t>(c->x[1] & 0xffffu);
+        in.cell[1] = static_cast<int16_t>(c->x[2] & 0xffu);
+        in.cell[2] = static_cast<int16_t>(c->x[3] & 0xffffu);
+        in.block = block;
+        in.regs[5] = upper;
+        const uint64_t base = st().base;
+        const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
+        in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
+        input::queue_intent(in);
+        static uint32_t cell_logs = 0;
+        if (++cell_logs <= 20 || cell_logs % 50 == 0)
+            NXLOG_I(kTag, "write-wall: intercepted native cell_write (%d,%d,%d) block=0x%x upper=0x%x slot=%u",
+                    in.cell[0], in.cell[1], in.cell[2], block, upper, in.item);
+    }
+    return 1;
+}
+
+// Native placed-part add (0x211de0): outside OwnerScope (item placement OR Leafage grass/flower growth),
+// cut local write and forward part record to server.
+int on_native_part_add(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    const uint64_t rec = c->x[1];
+    const uint64_t ok_ptr = c->x[2];
+    if (ok_ptr && guest::ok(ok_ptr, 1)) guest::wr<uint8_t>(ok_ptr, 0);
+    if (rec && guest::ok(rec, proto::kPartRec)) {
+        proto::Intent in;
+        in.type = proto::IntentType::AddPart;
+        std::memcpy(in.part_rec, reinterpret_cast<const void*>(rec), proto::kPartRec);
+        const uint64_t desc = c->x[3];
+        if (desc && guest::ok(desc, proto::kPartDesc)) {
+            in.has_desc = true;
+            std::memcpy(in.part_desc, reinterpret_cast<const void*>(desc), proto::kPartDesc);
+        }
+        const uint64_t base = st().base;
+        const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
+        in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
+        input::queue_intent(in);
+        uint16_t part_id = 0;
+        std::memcpy(&part_id, in.part_rec, sizeof part_id);
+        static uint32_t part_logs = 0;
+        if (++part_logs <= 20 || part_logs % 50 == 0)
+            NXLOG_I(kTag, "write-wall: intercepted native part_add part=%u slot=%u", part_id, in.item);
+    }
+    c->x[0] = 0;
+    return 1;
+}
+
 // Native Bag (0x8d) drop intercept (0xe70334 selected-slot drop):
 // Never mutate R locally; route the drop command to recompia-server when on native 0x8d Bag with a valid cursor slot.
 int on_native_bag_drop(::Ctx* c, uint64_t, void*) {
@@ -271,6 +617,28 @@ int on_native_bag_drop(::Ctx* c, uint64_t, void*) {
     input::queue_drop(slot, drop_cnt);
     c->x[0] = 1;
     NXLOG_I(kTag, "write-wall: intercepted native Bag drop (slot %u, count %u) -> queued server Drop command", slot, drop_cnt);
+    return 1;
+}
+
+// Native PC object close (0x7d440c): clear PC interact state (obj+0x4c/0x4e) and release the player's
+// interact lock via 0x74fb80(0x10, 0, ...), omitting only the R+0x6cfddc flag writes and local tutorial event 0xbc5.
+int on_native_pc_close(::Ctx* c, uint64_t, void*) {
+    const uint64_t base = st().base;
+    const uint64_t pc = c->x[0];
+    const uint32_t skip_unlock = static_cast<uint32_t>(c->x[1] & 1u);
+    if (!base || !pc || !guest::ok(pc + 0x50, 1)) return 1;
+    uint32_t slot = 0;
+    if ((guest::rd<uint16_t>(pc + 0x0a) >> 13) & 1u) {
+        if ((guest::call(c, base + L::kPcCloseCheck2p, 0) & 1u) != 0) slot = 1;
+    }
+    guest::wr<uint8_t>(pc + 0x4c, 0);
+    guest::wr<uint16_t>(pc + 0x4e, 0);
+    if (!skip_unlock) {
+        const uint64_t arg2 = guest::deref(base + L::kGotPcInteractLockArg);
+        guest::call(c, base + L::kInteractLockSet, 0x10, 0, arg2, slot, 0);
+    }
+    NXLOG_I(kTag, "write-wall: PC close (0x7d440c) cleared PC state & released interact lock 0x10 (slot=%u skip=%u)",
+            slot, skip_unlock);
     return 1;
 }
 
@@ -491,15 +859,35 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
         s.entries.clear();
 #endif
     }
+    s.pickup_drop_cd_ms.clear();
+    s.pickup_part_cd_ms.clear();
+    s.actor_hit_cd_ms.clear();
+    s.cached_own_actor = 0;
+    s.cached_own_mov_idx = 0xffffu;
+    hooks.add_entry(base + L::kMoveIsLocalControlled, &on_move_is_local_controlled);
+    hooks.add_entry(base + L::kMoveGraphEval, &on_move_graph_eval);
+    hooks.add_entry(base + L::kAbilityActorHit, &on_ability_actor_hit);
+    hooks.add_entry(base + L::kRoomInteriorWrite, &cut_outside_owner);
     hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
     hooks.add_entry(base + L::kPlayerSetPosHook, &on_set_position);
     hooks.add_entry(base + L::kPlayerGetPosHook, &on_get_position);
     hooks.add_entry(base + L::kPlayerSetHeadHook, &on_set_heading);
     hooks.add_entry(base + L::kPlayerGetHeadHook, &on_get_heading);
-    hooks.add_entry(base + L::kAbilitySet, &cut_server_writer);
+    hooks.add_entry(base + L::kAbilitySet, &on_native_ability_set);
     hooks.add_entry(base + L::kDropSpawnNotice, &cut_server_writer);
-    hooks.add_entry(base + L::kBagHotbarSyncA, &cut_server_writer);
-    hooks.add_entry(base + L::kBagHotbarSyncB, &cut_server_writer);
+    hooks.add_entry(base + L::kSetSlot, &on_native_set_slot);
+    hooks.add_entry(base + L::kBagHotbarSyncB, &on_native_hotbar_sync_b);
+    hooks.add_entry(base + L::kTalkStart, &on_native_talk_start);
+    hooks.add_entry(base + L::kDropPickup, &on_native_drop_pickup);
+    hooks.add_entry(base + L::kPartPickUp, &on_native_part_pickup);
+    hooks.add_entry(base + L::kAutoPickup, &on_native_auto_pickup);
+    hooks.add_entry(base + L::kBreakLeaf, &on_native_break_block);
+    hooks.add_entry(base + L::kBreakPartLeaf, &on_native_break_part);
+    hooks.add_entry(base + L::kBreakDrop, &cut_outside_owner);
+    hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
+    hooks.add_entry(base + L::kPartAdd, &on_native_part_add);
+    hooks.add_entry(base + L::kPartRemove, &cut_outside_owner);
+    hooks.add_entry(base + L::kPlacedNotice, &cut_outside_owner);
     hooks.add_entry(base + L::kBagCommit, &on_native_bag_commit);
     hooks.add_entry(base + L::kContainerCommit, &on_native_container_commit);
     hooks.add_entry(base + L::kBagSortR, &cut_server_writer);
@@ -509,7 +897,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kBagDropSelected, &on_native_bag_drop);
     hooks.add_entry(base + L::kShopBuy, &on_native_shop_buy);
     hooks.add_entry(base + L::kChallengeClaim, &on_native_challenge_claim);
-    hooks.add_entry(base + L::kPcObjCloseR, &cut_server_writer);
+    hooks.add_entry(base + L::kPcObjCloseR, &on_native_pc_close);
     hooks.add_entry(base + L::kPcTopLevelR, &cut_server_writer);
     hooks.add_entry(base + L::kPcTopPopupA, &cut_server_writer);
     hooks.add_entry(base + L::kPcTopPopupB, &cut_server_writer);
@@ -541,6 +929,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + kStageSaveLeafB, &cut_server_writer);
     hooks.add_entry(base + kPlayerSaveFlag, &cut_server_writer);
     hooks.add_entry(base + kPlayerSaveTool, &cut_server_writer);
+    hooks.add_entry(base + kAbilityUseSave, &cut_server_writer);
     hooks.add_entry(base + L::kDailySpawnRefresh, &cut_server_writer);
     NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + off-R pos/head 0x2e3e1c..0x2e4420 + 0x2f85f0 + 0x83b40 + R-writer cuts)", mode_name(mode));
 }
@@ -552,6 +941,8 @@ void remove() {
         NXLOG_I(kTag, "write-wall: removed (%llu total violations)", static_cast<unsigned long long>(v));
     tear_down_region();
     s.base = 0;
+    s.cached_own_actor = 0;
+    s.cached_own_mov_idx = 0xffffu;
 }
 
 void game_frame(bool stage_up) {

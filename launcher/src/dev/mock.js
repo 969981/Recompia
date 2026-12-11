@@ -674,7 +674,17 @@ function handle(cmd, args) {
     case 'world_server_status': return mockWorldServer;
     case 'world_server_worlds': return mockWorldFolders;
     case 'world_server_has_starter': return true;
-    case 'world_server_create_new':
+    case 'world_server_create_new': {
+      const name = (args?.name || 'My World').trim();
+      const folder = { name, path: `D:/WorldServers/${name}`, has_save: false };
+      mockWorldFolders.push(folder);
+      return folder;
+    }
+    case 'world_server_init_world': {
+      const w = mockWorldFolders.find((f) => f.path === args?.worldDir);
+      if (w) w.has_save = true;
+      return null;
+    }
     case 'world_server_create_from_save': {
       const name = (args?.name || 'My World').trim();
       const folder = { name, path: `D:/WorldServers/${name}`, has_save: true };

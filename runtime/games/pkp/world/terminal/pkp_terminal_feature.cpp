@@ -22,11 +22,13 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
+#include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_client.h"
 #include "world/terminal/pkp_terminal_frame.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_talk_remote.h"
 #include "world/terminal/pkp_terminal_travel.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
@@ -108,9 +110,11 @@ void install(const FeatureInstall& in) {
     wc::shared::start(in.base);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
     world::terminal::input::start(in.base);
+    world::terminal::travel::install(in.hooks, in.base);
     world::terminal::travel::start(in.base);
     world::terminal::hud::clear();
     world::terminal::talk::clear();
+    world::terminal::talk_remote::install(in.hooks, in.base);
 }
 
 void frame(bool, double, play::GameFrame*) {
@@ -153,6 +157,7 @@ void remove() {
         wc::apply::stop();
         world::terminal::input::stop();
         world::terminal::travel::stop();
+        world::trip::reset();
         world::terminal::hud::clear();
         world::terminal::talk::clear();
         world::terminal::wall::remove();
@@ -163,14 +168,6 @@ void remove() {
     s.base = 0;
 }
 
-bool overlay_active() {
-    return !world::terminal::talk::open() && world::terminal::hud::active();
-}
-
-void overlay_draw(gfx::OverlayCanvas& c) {
-    if (!world::terminal::talk::open() && world::terminal::hud::active()) world::terminal::hud::draw(c);
-}
-
 }  // namespace
 
 const Feature kTerminalClientFeature = {
@@ -179,8 +176,6 @@ const Feature kTerminalClientFeature = {
     .remove = &remove,
     .frame = &frame,
     .game_frame = &game_frame,
-    .overlay_active = &overlay_active,
-    .overlay_draw = &overlay_draw,
 };
 
 #if NXRT_TESTTOOLS

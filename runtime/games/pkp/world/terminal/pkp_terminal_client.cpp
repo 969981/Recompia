@@ -13,7 +13,6 @@
 #include "nxrt/entropy.h"
 #include "nxrt/file_write.h"
 #include "nxrt/log.h"
-#include "nxrt/notices.h"
 #include "nxrt/play.h"
 #include "nxrt/text.h"
 #include "world/client/pkp_world_apply.h"
@@ -35,11 +34,9 @@ namespace wl = nxrt::world_link;
 namespace wc = nxrt::games::pkp::world::client;
 using proto::kTag;
 
-constexpr const char* kNotice = "world";
-constexpr double kNoticeSeconds = 8.0;
 constexpr int kPumpMs = 5;
 constexpr double kWaitLogSeconds = 5.0;
-constexpr double kPositionHz = 20.0;
+constexpr double kPositionHz = 30.0;
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -73,27 +70,33 @@ void save_local_identity(const std::string& uuid, const std::string& name) {
 void identity(std::string* uuid, std::string* name, bool* from_s00) {
     // Check world_identity.ini first: a clean client with no pre-existing S00 creates a fresh S00/SYDAT.BIN
     // during its first boot (with a game-generated UUID), so world_identity.ini must take precedence on reconnects.
+    std::string why;
     if (load_local_identity(uuid, name)) {
         *from_s00 = false;
         NXLOG_I(kTag, "terminal: player UUID %s, name '%s' (from %s)", uuid->c_str(), name->c_str(), kIdentityFile);
-        return;
-    }
-    std::string why;
-    if (save_identity(uuid, name, &why)) {
+    } else if (save_identity(uuid, name, &why)) {
         *from_s00 = true;
         NXLOG_I(kTag, "terminal: player UUID %s, name '%s' (from local S00)", uuid->c_str(), name->c_str());
-        return;
+    } else {
+        *from_s00 = false;
+        uint8_t b[16];
+        entropy::fill(b, sizeof b);
+        char hex[33];
+        for (int i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", b[i]);
+        *uuid = hex;
+        if (name->empty()) *name = "Player";
+        save_local_identity(*uuid, *name);
+        NXLOG_I(kTag, "terminal: no local S00 (%s); generated persistent client UUID %s, name '%s' in %s",
+                why.c_str(), uuid->c_str(), name->c_str(), kIdentityFile);
     }
-    *from_s00 = false;
-    uint8_t b[16];
-    entropy::fill(b, sizeof b);
-    char hex[33];
-    for (int i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", b[i]);
-    *uuid = hex;
-    if (name->empty()) *name = "Player";
-    save_local_identity(*uuid, *name);
-    NXLOG_I(kTag, "terminal: no local S00 (%s); generated persistent client UUID %s, name '%s' in %s",
-            why.c_str(), uuid->c_str(), name->c_str(), kIdentityFile);
+    // Port the in-game character name from the active single-player save's CMNDAT.BIN (m_PlayerName) when available,
+    // since S00/SYDAT.BIN holds the default profile nickname ("Player") rather than the player's character name.
+    std::string char_name, name_why;
+    if (save_character_name(&char_name, &name_why) && !char_name.empty()) {
+        NXLOG_I(kTag, "terminal: ported character name '%s' from single-player CMNDAT (was '%s')",
+                char_name.c_str(), name->c_str());
+        *name = std::move(char_name);
+    }
 }
 
 }  // namespace
@@ -127,13 +130,11 @@ void TerminalClient::connect() {
     state_ = State::Connecting;
     connect_s_ = now_s_;
     NXLOG_I(kTag, "terminal: connecting to %s", target.c_str());
-    notices::post(kNotice, "Connecting to " + target + "...", kNoticeSeconds);
 }
 
 void TerminalClient::end(const std::string& why) {
     if (state_ == State::Ended) return;
     NXLOG_W(kTag, "terminal: session ended (%s); quitting (terminal client has no solo mode)", why.c_str());
-    notices::post(kNotice, "Disconnected: " + why, kNoticeSeconds);
     state_ = State::Ended;
     play::request_quit("recompia-world: session ended");
 }
@@ -251,7 +252,6 @@ void TerminalClient::on_message(const wl::Event& e) {
             proto::Refusal f;
             if (!proto::decode(body, n, &f, &why)) break;
             NXLOG_I(kTag, "terminal: server refused %u (%s): %s", f.seq, proto::intent_name(f.type), f.why.c_str());
-            notices::post(kNotice, std::string("Not done: ") + f.why, kNoticeSeconds);
             return;
         }
         case proto::Kind::Prompt: {
@@ -314,7 +314,6 @@ void TerminalClient::pump(double now_s) {
             NXLOG_I(kTag, "terminal: joined session %08x as slot %u '%s' (known=%u; %u/%u players, server tick %u/s) in %.2f s",
                     welcome_.session, welcome_.slot, resolved.c_str(), (welcome_.flags & proto::kWelcomeKnown) ? 1u : 0u,
                     welcome_.players, welcome_.max_players, welcome_.tick_hz, now_s - connect_s_);
-            notices::post(kNotice, "Joined world server (slot " + std::to_string(welcome_.slot) + ")", kNoticeSeconds);
         } else if (e.kind == wl::Event::Disconnected) {
             const bool refused = e.reason == wl::Reason::Refused;
             NXLOG_I(kTag, "terminal: %s: %s (code 0x%x %s): %s", refused ? "refused" : "disconnected", wl::reason_name(e.reason),

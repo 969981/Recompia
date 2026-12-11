@@ -1328,3 +1328,16 @@ entryhook 0x71006c00dc
 entryhook 0x71006cada0
 entryhook 0x71006cb5d4
 entryhook 0x71006cb78c
+#   World server root-cause fixes (3.0.0 [2.0.1a]):
+#   - 0x7100764f00 [0x71006e25c0] (kMoveIsLocalControlled): returns 0 on terminal client for non-own movement indices so puppets keep streamed motion.
+#   - 0x7100474520 [0x7100428ea0] (kAbilityActorHit): intercepts ability hits on residents on client, forwards IntentType::ActorHit to server.
+#   - 0x7100a0f920 [0x7100948dc0] (kRoomInteriorWrite): visitor cut on terminal client (eliminates R+0xa4fabc write-wall violation on room enter).
+#   - 0x71004c0410 [0x710046eb30] (kBagPickEligible): client hook answering from server eligibility bitmask during remote BagPicker (0x42).
+#   - 0x7100753d38 [0x71006d17b8] (kMoveGraphEval): skips offline per-frame motion-graph transition eval for puppets (matches native Link Play).
+#   - 0x7100328880 [0x71002f9680] (kAbilityUseSave): cuts client R+0x250c58/R+0x6d82ec ability PP/use-count save writer on terminal client.
+entryhook 0x7100764f00
+entryhook 0x7100474520
+entryhook 0x7100a0f920
+entryhook 0x71004c0410
+entryhook 0x7100753d38
+entryhook 0x7100328880

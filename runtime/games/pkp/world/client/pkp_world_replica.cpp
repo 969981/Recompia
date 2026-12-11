@@ -81,6 +81,7 @@ std::array<bool, players::kSlots> g_made{};    // PM slots holding a remote play
 std::array<int, players::kSlots> g_made_key{};
 std::array<std::vector<uint8_t>, players::kSlots> g_made_look{};
 float g_last_pos[players::kSlots][3] = {};       // the position each remote body got last frame (its step)
+std::map<uint16_t, std::array<float, 3>> g_res_last_pos;  // resident chara -> last frame pos (its movement step)
 uint64_t g_player_frames = 0, g_player_moving_frames = 0;
 constexpr float kMaxStep = 100.0f;               // per frame; more is a teleport, not a stride (a run is ~8 units a frame at 60)
 bool g_first_drive = false, g_up = false;
@@ -292,6 +293,7 @@ void apply_despawns(::Ctx* c) {
     for (uint16_t chara : q) {
         g_spawn_try.erase(chara);
         g_by_chara.erase(chara);
+        g_res_last_pos.erase(chara);
         const uint64_t a = residents::actor_of(g_base, chara);
         if (!a) {
             NXLOG_I(kTag, "replica: despawn of resident %u: no actor here (nothing to remove)", chara);
@@ -355,6 +357,7 @@ void start(uint64_t base) {
     g_time_new = g_own_ok = g_held = false;
     g_made.fill(false);
     g_by_chara.clear();
+    g_res_last_pos.clear();
     g_spawn_try.clear();
     g_local_only_since.clear();
 }
@@ -457,6 +460,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
     if (up != g_up) {
         g_up = up;
         g_by_chara.clear();
+        g_res_last_pos.clear();
         g_bind_s = 0;
         g_spawn_try.clear();
         g_local_only_since.clear();
@@ -539,7 +543,18 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             }
         }
         set_resident(c, a, p.pos, p.heading);
-        remote_anim::resident(c, p.key, a, p.anim.action, t);
+        float rstep[3] = {};
+        if (auto pit = g_res_last_pos.find(p.key); pit != g_res_last_pos.end()) {
+            const float dx = p.pos[0] - pit->second[0], dy = p.pos[1] - pit->second[1], dz = p.pos[2] - pit->second[2];
+            if (dx * dx + dy * dy + dz * dz <= kMaxStep * kMaxStep) {
+                rstep[0] = dx;
+                rstep[1] = dy;
+                rstep[2] = dz;
+            }
+        }
+        g_res_last_pos[p.key] = {p.pos[0], p.pos[1], p.pos[2]};
+        players::set_step(c, g_base, a, rstep);
+        remote_anim::resident(c, p.key, a, p.anim, t);
         ++bound;
         ++g_driven;
     }

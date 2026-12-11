@@ -236,10 +236,9 @@ bool save_identity(std::string* uuid_hex, std::string* name, std::string* why) {
     return true;
 }
 
-bool save_look(std::vector<uint8_t>* look, std::string* why) {
-    // m_CharacterCreate[0] in the unpacked CMNDAT of this game version (coop-save/SAVE-FILES-RE.md anchors; re-read 2026-12-07 on the
-    // world rig's save: record 0 = the owner's look). The offset moves between save versions, so the bytes are checked for sense.
-    constexpr size_t kLookAt = 0x21ff84, kLookBytes = 12;
+namespace {
+
+bool read_cmndat_unpacked(Bytes* raw_out, std::string* why, bool log_src) {
     // A world client's save holds only S00; the launcher puts the player's own single-player CMNDAT beside it (#1264,
     // launcher world_server.rs LOOK_SOURCE_DIR), outside account/ so the game never loads it.
     const stdfs::path own = save_files::account_dir() / "G00" / "CMNDAT.BIN";
@@ -248,10 +247,11 @@ bool save_look(std::vector<uint8_t>* look, std::string* why) {
     const stdfs::path p = stdfs::is_regular_file(own, ec) ? own : copy;
     Bytes file;
     if (!read_all(p, &file)) {
-        *why = "no " + u8(own) + " and no " + u8(copy) + " (no single-player save to take the look from)";
+        *why = "no " + u8(own) + " and no " + u8(copy) + " (no single-player save)";
         return false;
     }
-    NXLOG_I(kTag, "look: read from %s (%s)", u8(p).c_str(), p == own ? "this launch's own save" : "the launcher's copy of the single-player save");
+    if (log_src)
+        NXLOG_I(kTag, "look: read from %s (%s)", u8(p).c_str(), p == own ? "this launch's own save" : "the launcher's copy of the single-player save");
     if (file.size() < kCmnHeader || rd32(file, 0) != kCmnMagic) {
         *why = u8(p) + " is not a game common save";
         return false;
@@ -268,21 +268,52 @@ bool save_look(std::vector<uint8_t>* look, std::string* why) {
         return false;
     }
     const uint8_t* raw = static_cast<const uint8_t*>(raw_p);
-    const bool fits = raw_n >= kLookAt + kLookBytes;
-    if (fits) look->assign(raw + kLookAt, raw + kLookAt + kLookBytes);
+    raw_out->assign(raw, raw + raw_n);
     mz_free(raw_p);
-    if (!fits) {
-        *why = u8(p) + " is too short for the look (" + std::to_string(raw_n) + " bytes unpacked)";
+    return true;
+}
+
+}  // namespace
+
+bool save_look(std::vector<uint8_t>* look, std::string* why) {
+    // m_CharacterCreate[0] in the unpacked CMNDAT of this game version (record 0 = the owner's look).
+    constexpr size_t kLookAt = 0x21ff84, kLookBytes = 12;
+    Bytes raw;
+    if (!read_cmndat_unpacked(&raw, why, true)) return false;
+    if (raw.size() < kLookAt + kLookBytes) {
+        *why = "CMNDAT is too short for the look (" + std::to_string(raw.size()) + " bytes unpacked)";
         return false;
     }
+    look->assign(raw.begin() + kLookAt, raw.begin() + kLookAt + kLookBytes);
     bool sane = (*look)[0] <= 1;   // sex 0 / 1; every part and colour index is small
     for (uint8_t v : *look) sane = sane && v < 0x80;
     if (!sane) {
-        *why = u8(p) + " holds no look where this game version keeps it (another save version?)";
+        *why = "CMNDAT holds no look where this game version keeps it (another save version?)";
         look->clear();
         return false;
     }
     return true;
+}
+
+bool save_character_name(std::string* name, std::string* why) {
+    // m_PlayerName in unpacked CMNDAT: 9 language slots x 0x19 bytes NUL-ended UTF-8 at 0x46e0cc.
+    constexpr size_t kNameAt = 0x46e0cc, kNameStride = 0x19, kNameLangs = 9;
+    Bytes raw;
+    if (!read_cmndat_unpacked(&raw, why, false)) return false;
+    if (raw.size() < kNameAt + kNameStride * kNameLangs) {
+        *why = "CMNDAT is too short for m_PlayerName (" + std::to_string(raw.size()) + " bytes unpacked)";
+        return false;
+    }
+    for (size_t i = 0; i < kNameLangs; ++i) {
+        const char* p = reinterpret_cast<const char*>(raw.data() + kNameAt + i * kNameStride);
+        const size_t n = strnlen(p, kNameStride);
+        if (n > 0) {
+            name->assign(p, n);
+            return true;
+        }
+    }
+    *why = "m_PlayerName is empty in all 9 language slots";
+    return false;
 }
 
 namespace {
