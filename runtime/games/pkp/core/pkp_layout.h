@@ -487,6 +487,9 @@ constexpr uint64_t kBuildVtComplete = 0x4b8;        // building vt+: the slot bo
 constexpr uint64_t kQuestStage = 0x11ac38;          // (quest id) -> u8 the quest's stage (its row +0xad)
 // ---- the contents scheduler SC = *(*(main + kGameState) + kContentsScheduler) (RE-Q5-Q11-Q14-scheduler.md 14.1) ----
 constexpr uint64_t kContentsScheduler = 0xd8;
+constexpr uint64_t kContentsSchedulerTick = 0xb50a0;   // (sched, 0, dt)
+constexpr uint64_t kGmStoryGateOff = 0xd0, kGmStoryPumpOff = 0x3b9328;
+constexpr uint64_t kStoryPumpTick = 0xba660;           // (gm + kGmStoryPumpOff, dt)
 constexpr uint64_t kContentsLists = 0x786b8, kContentsListSize = 0x4208;   // SC +: 39 trigger lists; 0..2 the polled ones
 constexpr uint64_t kContentsPolled = kContentsLists;   // SC +: the first polled records' list (trigger mask 0, script ids < 6000)
 constexpr uint64_t kBuildListDone = kContentsLists + 24 * kContentsListSize;   // = 0xdb778: list 24, the one 0x136308 posts kind 23 on

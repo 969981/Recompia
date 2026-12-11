@@ -441,6 +441,40 @@ void run(::Ctx* c, const Queued& q) {
     emit_bag(slot, after, std::string(proto::intent_name(in.type)) + " " + std::to_string(in.seq));
 }
 
+void tick_quests_for_players(::Ctx* c) {
+    static unsigned next_slot = 1;
+    unsigned chosen = 0;
+    for (unsigned step = 0; step < players::kSlots - 1; ++step) {
+        const unsigned cand = 1 + ((next_slot - 1 + step) % (players::kSlots - 1));
+        if (g_bags[cand] && players::in_slot(g_base, cand)) {
+            chosen = cand;
+            next_slot = 1 + (cand % (players::kSlots - 1));
+            break;
+        }
+    }
+    if (!chosen) return;
+    acting::Scope s;
+    std::string why;
+    if (!acting::enter(g_base, chosen, *g_bags[chosen], &s, &why)) return;
+    requests::check_in_scope(c, who(chosen).c_str());
+    const uint64_t gm = guest::deref(g_base + L::kGameState);
+    if (gm && guest::ok(gm + L::kContentsScheduler, 8)) {
+        const uint64_t sp = guest::scratch(c, 0x200);
+        if (const uint64_t sched = guest::rd<uint64_t>(gm + L::kContentsScheduler)) {
+            guest::call_nf<2, 1>(c, g_base + L::kContentsSchedulerTick, {sched, 0}, {0.0f}, nullptr, sp);
+        }
+        if (guest::ok(gm + L::kGmStoryGateOff, 8) && guest::rd<uint64_t>(gm + L::kGmStoryGateOff) != 0) {
+            guest::call_nf<1, 1>(c, g_base + L::kStoryPumpTick, {gm + L::kGmStoryPumpOff}, {0.0f}, nullptr, sp);
+        }
+    }
+    bag::Contents after;
+    acting::leave(g_base, s, &after);
+    if (!(after.money == g_bags[chosen]->money && after.slots == g_bags[chosen]->slots)) {
+        g_bags[chosen] = after;
+        emit_bag(chosen, after, "quest/contents update");
+    }
+}
+
 void run_edit(::Ctx* c, const CellEdit& e) {
     const uint64_t w = cells::world(g_base);
     uint16_t before = 0, after = 0;
@@ -673,6 +707,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     if (g_frames % kItemFrames == 0) poll_items();
     if (g_frames % menu_ops::kResetFrames == 0) menu_ops::reset_check(g_base);
+    if (g_frames % 6 == 0) tick_quests_for_players(c);
 }
 
 bool bag_of(unsigned slot, bag::Contents* out) {
