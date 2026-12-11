@@ -1061,7 +1061,7 @@ constexpr uint64_t kElapsedDays = V300(0x1400b00ull, 0x13d3638ull), kWeatherId =
 // The four live look records (split/IDENTITY-GUEST-RE 2): save root + kLookRecords + i * kLookRecordSize, payload (kLookBytes: sex, hair,
 // hat, bag, upper, lower, shoes, hair / skin / hat / bag / shoes colour) at + kLookPayload. Appearance component A (player + kPlayerLook)
 // + kLookIndex u32: the record it reads; kLookLoad(A, 0) loads that record into A, kLookLoad(A, 1) makes a random look and writes it there.
-constexpr uint64_t kLookRecords = V300(0x25d0d0ull, 0x250bf0ull), kLookRecordSize = 0x18, kLookPayload = 0x08, kLookIndex = 0x0c;
+constexpr uint64_t kLookRecords = V300(0x25d0d0ull, 0x250bf0ull), kLookRecordSize = V300(0x20ull, 0x18ull), kLookPayload = 0x08, kLookIndex = 0x0c;
 constexpr size_t kLookBytes = 12;
 // A player's body (G0.7-RUNTIME): *(player + kPlayerBody); body + kBodyStep vec4 the per-frame displacement the movement controller
 // made (kSetMovementStep(player, &vec4) writes it, the call the movement update 0x714628 makes at 0x714aac), body + kBodyFlags u16
@@ -1183,7 +1183,7 @@ constexpr unsigned kInputActions = 13;
 // The pad listener list: *( *(main + kPadListenersRoot) + kPadListenerList ); kPadListenerAdd(list, node) appends a node unless it
 // is in already (array at list + 0x18, u64 count at + 0x20, capacity + 0x28); 0x104eb40(list, node) removes one. A node: + 8 its
 // owner, + 0x10 u8 its pad (0xff: none); the input manager hands the pad state to the owner.
-constexpr uint64_t kPadListenersRoot = M(0x36e3ca8), kPadListenerList = 0x11f8, kPadListenerAdd = M(0x1171da0);
+constexpr uint64_t kPadListenersRoot = M(0x36e3ca8), kPadListenerList = V300(0x1200ull, 0x11f8ull), kPadListenerAdd = M(0x1171da0);
 constexpr uint64_t kListCount = 0x20;
 // The local pad router: *( GM + kPadRouter ), GM = **GOT kGameManagerGot. One block per local pad (stride kPadRouterStride): + 0x460
 // the player input component above (vtable: + 0x10 init, + 0x18 deinit; + 8 = router + 0x468 the pad's player), its node + 0x470;
@@ -1192,9 +1192,9 @@ constexpr uint64_t kListCount = 0x20;
 // (0x298240(router, player), from kDeletePlayer) deinits them and takes both nodes out of the list; the spawn's 0x2d8508(router,
 // pad, player) sets + 0x468 again but adds the nodes only for pad 1, so a pad-0 player made again gets no buttons (the stick moves it
 // on another path) until they are bound again (P4-NOTES.md P4c).
-constexpr uint64_t kGameManagerGot = M(0x35fa560), kPadRouter = 0xa0, kPadRouterStride = V300(0xc50ull, 0x710ull);
-constexpr uint64_t kRouterA = 0x460, kRouterAPlayer = 0x468, kRouterANode = 0x470, kRouterAPad2 = 0xac8;
-constexpr uint64_t kRouterB = 0x1280, kRouterBNode = 0x1290, kRouterBPad2 = 0x12b8;
+constexpr uint64_t kGameManagerGot = M(0x35fa560), kPadRouter = V300(0xc0ull, 0xa0ull), kPadRouterStride = V300(0x740ull, 0x710ull);
+constexpr uint64_t kRouterA = V300(0x860ull, 0x460ull), kRouterAPlayer = V300(0x868ull, 0x468ull), kRouterANode = V300(0x870ull, 0x470ull), kRouterAPad2 = V300(0xed0ull, 0xac8ull);
+constexpr uint64_t kRouterB = V300(0x16e0ull, 0x1280ull), kRouterBNode = V300(0x16f0ull, 0x1290ull), kRouterBPad2 = V300(0x1718ull, 0x12b8ull);
 constexpr uint64_t kVfInit = 0x10;
 // The component's pad callback 0x667680 (vtable + 0x68; x1 = the pad state) writes the held (+0x230), trigger (+0x30) and release
 // (+0x430) bytes per pad action; it does nothing while GM + kPadGateFlags has bit kPadGateBit set (GM = *(main + kPadGateRoot), the
