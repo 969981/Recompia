@@ -371,6 +371,14 @@ Tester logs are often the only runtime evidence we get, and a log that is too th
 - Rate-limit only lines that would otherwise flood the log (per frame, per packet), and keep a count of what was left out.
 - This never replaces reverse engineering (6.7, section 2). It makes sure the next log answers what RE and reading the code could not.
 
+### 6.9 Never run headless client tests unless the repo owner explicitly says so.
+
+Headless client runs and log-only checks hide crashes, UI bugs, broken animations, and gameplay failures that a real player hits immediately.
+
+- Never launch a test client with `NXRT_BOOT_GFX=null` or any headless/synthetic shortcut unless the repo owner explicitly asks for one.
+- Every fix must be verified the same way a player uses it: with the real rendered client, controlling the character through the world, actually triggering the feature/dialog/ability/menu, and confirming the result visually and functionally before declaring it fixed or deploying it.
+- Always ask: *"Is this how users will use it?"* If the answer is no, don't test or implement it that way.
+
 ---
 
 ## 7. Guard rails: signs you are about to break the structure
