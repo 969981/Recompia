@@ -112,14 +112,15 @@ void on_present(::Ctx* c, uint64_t base, const proto::Present& p) {
                 guest::wr<uint16_t>(own + L::kShowItemSlot, 0xffffu);
             s.mask = p.ui_blob;
             s.mask_active = true;
-            // Build exact 184-byte (0xb8) params struct matching native 0x43ce14 (c_024.cpp:41454-41570).
+            // Build exact 184-byte (0xb8) params struct matching native 0x489028 [2.0.1a 0x43ce14].
             const uint32_t mode = p.ui_p[0];
             const uint64_t params = sp + 0x40;
             std::memset(reinterpret_cast<void*>(params), 0, L::kBagPickParamsBytes);
             const uint64_t empty_base = base + L::kBagPickEmptyFnBase;
-            const uint64_t q0 = guest::rd<uint64_t>(empty_base + 0xe48);
-            const uint64_t q1 = guest::rd<uint64_t>(empty_base + 0xe50);
-            const uint64_t q2 = guest::rd<uint64_t>(empty_base + 0xe58);
+            constexpr uint64_t kEmptyTripleOff = V300(0xe58ull, 0xe48ull);
+            const uint64_t q0 = guest::rd<uint64_t>(empty_base + kEmptyTripleOff + 0x00);
+            const uint64_t q1 = guest::rd<uint64_t>(empty_base + kEmptyTripleOff + 0x08);
+            const uint64_t q2 = guest::rd<uint64_t>(empty_base + kEmptyTripleOff + 0x10);
             const uint64_t p0 = guest::rd<uint64_t>(empty_base + 0x00);
             const uint64_t p1 = guest::rd<uint64_t>(empty_base + 0x08);
             auto write_triple = [](uint64_t dst, uint64_t a, uint64_t b, uint64_t d) {
@@ -130,21 +131,39 @@ void on_present(::Ctx* c, uint64_t base, const proto::Present& p) {
             write_triple(params + 0x10, q0, q1, q2);
             write_triple(params + 0x40, q0, q1, q2);
             write_triple(params + 0x70, q0, q1, q2);
-            if (mode < 7u) {
-                const uint64_t got = base + L::kBagPickCbGotBase;
-                const uint64_t a0 = guest::rd<uint64_t>(got + 0x00);
-                const uint64_t a1 = guest::rd<uint64_t>(got + 0x08);
-                const uint64_t a2 = guest::rd<uint64_t>(got + 0x10);
-                const uint64_t a3 = guest::rd<uint64_t>(got + 0x18);
-                const uint64_t a5 = guest::rd<uint64_t>(got + 0x28);
-                const uint64_t a6 = guest::rd<uint64_t>(got + 0x30);
-                const uint64_t a7 = guest::rd<uint64_t>(got + 0x38);
-                const uint64_t a10 = guest::rd<uint64_t>(got + 0x50);
+            constexpr uint32_t kModeCount = V300(9u, 7u);
+            if (mode < kModeCount) {
                 // Client is always lane 0 (slot 0).
-                const uint64_t t1[7] = {a0, a1, a2, a7, a3, a5, 0ull};
-                const uint64_t t2[7] = {a0, a6, a2, a7, a3, a5, a10};
-                write_triple(params + 0x28, t1[mode], 0ull, 0ull);
-                write_triple(params + 0x58, t2[mode], 0ull, 0ull);
+                const uint64_t got = base + L::kBagPickCbGotBase;
+                if constexpr (kGameBuild == 300) {
+                    const uint64_t g0 = guest::rd<uint64_t>(got + 0x00);
+                    const uint64_t g1 = guest::rd<uint64_t>(got + 0x08);
+                    const uint64_t g2 = guest::rd<uint64_t>(got + 0x10);
+                    const uint64_t g3 = guest::rd<uint64_t>(got + 0x18);
+                    const uint64_t g5 = guest::rd<uint64_t>(got + 0x28);
+                    const uint64_t g7 = guest::rd<uint64_t>(got + 0x38);
+                    const uint64_t g8 = guest::rd<uint64_t>(got + 0x40);
+                    const uint64_t g9 = guest::rd<uint64_t>(got + 0x48);
+                    const uint64_t g10 = guest::rd<uint64_t>(got + 0x50);
+                    const uint64_t g12 = guest::rd<uint64_t>(got + 0x60);
+                    const uint64_t t1[9] = {g0, g1, g2, g8, g3, g5, 0ull, g9, g10};
+                    const uint64_t t2[9] = {g0, g7, g2, g8, g3, g5, g12, g9, g10};
+                    write_triple(params + 0x28, t1[mode], 0ull, 0ull);
+                    write_triple(params + 0x58, t2[mode], 0ull, 0ull);
+                } else {
+                    const uint64_t a0 = guest::rd<uint64_t>(got + 0x00);
+                    const uint64_t a1 = guest::rd<uint64_t>(got + 0x08);
+                    const uint64_t a2 = guest::rd<uint64_t>(got + 0x10);
+                    const uint64_t a3 = guest::rd<uint64_t>(got + 0x18);
+                    const uint64_t a5 = guest::rd<uint64_t>(got + 0x28);
+                    const uint64_t a6 = guest::rd<uint64_t>(got + 0x30);
+                    const uint64_t a7 = guest::rd<uint64_t>(got + 0x38);
+                    const uint64_t a10 = guest::rd<uint64_t>(got + 0x50);
+                    const uint64_t t1[7] = {a0, a1, a2, a7, a3, a5, 0ull};
+                    const uint64_t t2[7] = {a0, a6, a2, a7, a3, a5, a10};
+                    write_triple(params + 0x28, t1[mode], 0ull, 0ull);
+                    write_triple(params + 0x58, t2[mode], 0ull, 0ull);
+                }
             } else {
                 write_triple(params + 0x28, q0, q1, q2);
                 write_triple(params + 0x58, q0, q1, q2);
@@ -153,7 +172,7 @@ void on_present(::Ctx* c, uint64_t base, const proto::Present& p) {
             guest::wr<uint64_t>(params + 0x90, p1);
             guest::wr<uint8_t>(params + 0x9e, 1u);
             uint32_t mode_val = 0xffffffffu;
-            if (mode <= 6u) {
+            if (mode < kModeCount) {
                 const uint64_t mode_fn = guest::rd<uint64_t>(base + L::kBagPickModeFnTable + uint64_t{mode} * 8);
                 if (mode_fn) mode_val = static_cast<uint32_t>(guest::call(c, mode_fn, 0, 0, 0, 0, 0, sp));
             }

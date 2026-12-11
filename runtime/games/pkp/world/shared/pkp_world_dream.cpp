@@ -122,8 +122,8 @@ bool apply_memory(uint64_t base, const State& s, const char* who) {
     write_return_stage(base, s.return_stage);
     // #1270: 0x99a988 gates 0x99ae98 on function flag 0x1d (R + 0x4a26a8 bit 29). Ensure it is set so early-game saves / console
     // dream enters don't stall at loader state 22 waiting on 0x99ae98 to enable chunk meshing.
-    if (const uint64_t r = save_root(base); r && guest::ok(r + 0x4a26a8 + (0x1du >> 3), 1)) {
-        const uint64_t faddr = r + 0x4a26a8 + (0x1du >> 3);
+    if (const uint64_t r = save_root(base); r && guest::ok(r + V300(0x4aebacull, 0x4a26a8ull) + (0x1du >> 3), 1)) {
+        const uint64_t faddr = r + V300(0x4aebacull, 0x4a26a8ull) + (0x1du >> 3);
         const uint8_t cur = guest::rd<uint8_t>(faddr);
         if ((cur & (1u << (0x1du & 7))) == 0) {
             guest::wr<uint8_t>(faddr, static_cast<uint8_t>(cur | (1u << (0x1du & 7))));

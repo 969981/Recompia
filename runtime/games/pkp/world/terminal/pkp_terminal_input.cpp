@@ -23,7 +23,7 @@ using proto::kTag;
 // Input manager ([main + L::kInputMgr]) per-pad button bytes at +1704 + code:
 // 0 left, 1 right, 2 up, 3 down, 4 Y, 5 A, 6 X, 7 B, 8 minus, 9 plus, 10 L, 11 R, 12 ZL, 13 ZR.
 constexpr uint64_t kPadBytesOff = 1704;
-constexpr uint64_t kRenderViewMgr = 0x3561758;
+constexpr uint64_t kRenderViewMgr = M(0x36e3c98);
 constexpr uint64_t kRenderViewBase = 0x49b0;
 constexpr uint64_t kViewEye = 0x10;
 constexpr uint64_t kViewLookAt = 0x20;

@@ -85,7 +85,7 @@ What that means in practice:
 
 ## 3. What the project is
 
-Static recompilation of the cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, program `0400A3A01EE4C000`, v2.0.1a = update 655360) to native Windows x64, also
+Static recompilation of the cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, program `0400A3A01EE4C000`, v3.0.0 is the main version; v2.0.1a = update 655360 is kept with limited support through `PKP_GAME_BUILD=201` and will be dropped) to native Windows x64, also
 played on Linux handhelds through Proton (Steam Deck, Legion Go S). Goal: good to play on every PC and handheld; fix what is broken,
 make it fast, ship releases from the fork (`Dittobyte/Recompia`). The fork is its own line: upstream (`drakolordx7`) gets a PR
 only when the repo owner asks for that exact one. The parent project to follow for updates is `xFractals/pokopia-native` (remote

@@ -39,7 +39,6 @@
 #include "core/pkp_play_time.h"
 #include "core/pkp_job_spin.h"
 #include "render/pkp_quality.h"
-#include "core/pkp_pokemon_cap.h"
 #include "core/pkp_save_uuid.h"
 #include "ui/pkp_save_now.h"
 #include "render/pkp_shoulder_camera.h"
@@ -64,7 +63,7 @@ namespace {
 
 // The main loop (0x7100882c60, called from nnMain's startup) calls 0x7101fdcde4 once per iteration on the main thread: the frame boundary
 // that pumps window events and samples the pad/keyboard for play mode (needs `entryhook 0x7101fdcde4` in recomp/games/pkp/main.sites).
-constexpr uint64_t kFrameUpdate = 0x1fdcde4;
+constexpr uint64_t kFrameUpdate = M(0x2123084);
 
 // ---- the feature registry ----
 // Every feature module, in install order. Their frame, game-frame, settings and status callbacks run in this order too; removal runs in
@@ -134,7 +133,7 @@ constexpr Entry kEntries[] = {
     port(&kShoulderCameraFeature),
     mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
     mod(&kBoxTabsFeature, BoxTabs),   // shares Sort's screen frame; both hooks let the game frame run
-    mod(&kCraftFeature, CraftSearch), mod(&kItemEditFeature, ItemEditor), mod(&kPokemonCapFeature, PokemonCap), mod(&kSaveNowFeature, SaveNow),
+    mod(&kCraftFeature, CraftSearch), mod(&kItemEditFeature, ItemEditor), mod(&kSaveNowFeature, SaveNow),
     port(&key_guide::kKeyGuideFeature),
     port(&kOptionsFeature),
     port(&kPlayTimeFeature),

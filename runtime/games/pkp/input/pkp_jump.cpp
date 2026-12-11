@@ -40,13 +40,13 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kSetStep = 0x2778cc;          // (character, const float step[4]): [character + 0x18a8] + 0x30 = step
-constexpr uint64_t kStepCall = 0x714aac;         // return address of the movement update's call (x19 = the movement component)
-constexpr uint64_t kAirAdd = 0x70bc44;           // controller virtual +0x40 (controller, const float v[3]): controller + 0xf0 += v
+constexpr uint64_t kSetStep = M(0x29e20c);          // (character, const float step[4]): [character + 0x18a8] + 0x30 = step
+constexpr uint64_t kStepCall = M(0x7991ec);         // return address of the movement update's call (x19 = the movement component)
+constexpr uint64_t kAirAdd = M(0x790364);           // controller virtual +0x40 (controller, const float v[3]): controller + 0xf0 += v
 using layout::kPlayerManager;
 using layout::kManagerPlayer;
 using layout::kController;
-constexpr uint64_t kBody = 0x18a8, kBodyFlags = 0xb8;
+constexpr uint64_t kBody = V300(0x19c8ull, 0x18a8ull), kBodyFlags = 0xb8;
 constexpr uint64_t kAirborne = 0x8;              // body flags: set from the take-off frame to the landing
 constexpr int kHistory = 8;                      // ground frames averaged for the take-off speed
 constexpr float kMaxScale = 2.0f;

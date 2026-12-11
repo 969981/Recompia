@@ -229,8 +229,8 @@ void apply_targets(::Ctx* c) {
             uint64_t idle_base = ch;
             if (guest::ok(ch, 8)) {
                 const uint64_t vt = guest::rd<uint64_t>(ch);
-                if (vt && guest::ok(vt + 0x3f0, 8)) {
-                    const uint64_t fn = guest::rd<uint64_t>(vt + 0x3f0);
+                if (vt && guest::ok(vt + V300(0x408ull, 0x3f0ull), 8)) {
+                    const uint64_t fn = guest::rd<uint64_t>(vt + V300(0x408ull, 0x3f0ull));
                     if (fn) {
                         const uint64_t sub = guest::call(c, fn, ch);
                         if (sub && guest::ok(sub + L::kPlayerIdleFlag, 1)) idle_base = sub;
@@ -258,7 +258,7 @@ void apply_targets(::Ctx* c) {
                         const uint64_t gm = guest::deref(g_base + L::kGameState);
                         const uint8_t gm8d = (gm && guest::ok(gm + 0x8d, 1)) ? guest::rd<uint8_t>(gm + 0x8d) : 0;
                         const uint8_t gm90 = (gm && guest::ok(gm + 0x90, 1)) ? guest::rd<uint8_t>(gm + 0x90) : 0;
-                        const uint64_t unlock28 = guest::call(c, g_base + 0x113f10, 0x28, 0xff);
+                        const uint64_t unlock28 = guest::call(c, g_base + M(0x122910), 0x28, 0xff);
                         NXLOG_I(kTag, "bodies: PM slot %u standing-idle -> %u (ch=0x%llx idle_base=0x%llx gm8d=0x%02x gm90=0x%02x u28=%u h=%.2f)",
                                 i, static_cast<unsigned>(want_idle), static_cast<unsigned long long>(ch),
                                 static_cast<unsigned long long>(idle_base), static_cast<unsigned>(gm8d),

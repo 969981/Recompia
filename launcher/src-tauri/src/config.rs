@@ -88,6 +88,9 @@ pub struct Config {
     pub world_servers: Vec<WorldServerEntry>,
     /// Last-used World Server host settings on this PC (world folder, port, password, max players, connection mode).
     pub world_host: WorldHostConfig,
+    /// Shows co-op (Recompia: Co-op and the Link Play page) in a stable release, which hides them (src/games.js applyCoopShown). Only
+    /// written by hand, for testers; other builds always show co-op.
+    pub show_coop: bool,
 }
 
 /// One saved server in the launcher's World Server join list (launcher.json `world_servers`).
@@ -345,6 +348,8 @@ pub fn save_config(app: AppHandle, mut config: Config) -> Result<(), String> {
     config.mod_votes = stored.mod_votes;
     // and Crest's options, set only by crest_set_dump (crest_cmds.rs)
     config.crest = stored.crest;
+    // and the testers' co-op switch, written only by hand in launcher.json
+    config.show_coop = stored.show_coop;
     // an install RecompLauncher keeps has no Install folder of its own (paths.rs game_dir_of): the one the other installs use stays
     if crate::managed::by_recomplauncher() {
         config.game_dir = stored.game_dir;

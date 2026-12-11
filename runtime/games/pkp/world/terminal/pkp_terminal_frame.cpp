@@ -40,10 +40,10 @@ void call_f(::Ctx* c, uint64_t fn_rel, uint64_t x0, float dt) {
 void tick_camera(::Ctx* c, uint64_t gm, float dt) {
     if (!gm || !guest::ok(gm + L::kGmFlagsOff, 1) || !(guest::rd<uint8_t>(gm + L::kGmFlagsOff) & L::kGmActiveBit)) return;
     const uint64_t cm = guest::deref(guest::deref(g_base + L::kGotCameraMgr));
-    if (!cm || !guest::ok(cm + 0xcca, 1) || guest::rd<uint8_t>(cm + 0xcca) == 0) return;
-    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + 0xcc8));
+    if (!cm || !guest::ok(cm + V300(0xd0aull, 0xccaull), 1) || guest::rd<uint8_t>(cm + V300(0xd0aull, 0xccaull)) == 0) return;
+    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08ull, 0xcc8ull)));
     if (idx < 0 || idx >= 16) return;
-    const uint64_t cam = guest::rd<uint64_t>(cm + 0xc58 + static_cast<uint64_t>(idx) * 8);
+    const uint64_t cam = guest::rd<uint64_t>(cm + V300(0xc98ull, 0xc58ull) + static_cast<uint64_t>(idx) * 8);
     if (!cam || !guest::ok(cam, 8)) return;
     const uint64_t vt = guest::rd<uint64_t>(cam);
     if (!vt || !guest::ok(vt + 0x30, 8)) return;
@@ -258,7 +258,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
                     if (!rec || !guest::ok(rec, L::kDropElemPos + 0x10)) continue;
                     const uint32_t item_id = guest::rd<uint32_t>(rec + L::kDropElemItem) & items::kIdMask;
                     const uint8_t cnt = guest::rd<uint8_t>(rec + L::kDropElemCount);
-                    if (item_id < 1 || item_id > 0x11f7 || !cnt) continue;
+                    if (item_id < 1 || item_id > V300(0x176fu, 0x11f7u) || !cnt) continue;
                     const uint64_t vis = slot + L::kDropVisOff;
                     guest::call(c, g_base + L::kDropVisPos, vis, rec + L::kDropElemPos, cam_ref);
                     guest::call_nf<1, 1>(c, g_base + L::kDropVisTick, {vis}, {dt});
@@ -342,15 +342,15 @@ int on_target_scan(::Ctx* c, uint64_t, void*) {
     const uint64_t active_obj = guest::deref(guest::deref(g_base + L::kGotTargetActive));
     if (!active_obj || !guest::ok(active_obj + 0x10, 1) || !(guest::rd<uint8_t>(active_obj + 0x10) & 0x20u)) return 1;
     const uint64_t vt = guest::rd<uint64_t>(player);
-    if (!vt || !guest::ok(vt + 0x218, 8)) return 1;
-    const uint64_t slot_fn = guest::rd<uint64_t>(vt + 0x218);
+    if (!vt || !guest::ok(vt + V300(0x220ull, 0x218ull), 8)) return 1;
+    const uint64_t slot_fn = guest::rd<uint64_t>(vt + V300(0x220ull, 0x218ull));
     const int8_t slot = slot_fn ? static_cast<int8_t>(guest::call(c, slot_fn, player) & 0xffu) : 0;
     bool suppressed = false;
     if (const uint64_t gate = guest::deref(guest::deref(g_base + L::kGotTargetUiGate))) {
         const uint64_t g = gate + static_cast<int64_t>(slot);
-        if (guest::ok(g + 0xcc8, 5)) {
-            const uint8_t s1 = guest::rd<uint8_t>(g + 0xccc);
-            const uint8_t s2 = guest::rd<uint8_t>(g + 0xcc8);
+        if (guest::ok(g + V300(0xd08ull, 0xcc8ull), 5)) {
+            const uint8_t s1 = guest::rd<uint8_t>(g + V300(0xd0cull, 0xcccull));
+            const uint8_t s2 = guest::rd<uint8_t>(g + V300(0xd08ull, 0xcc8ull));
             suppressed = (s1 != 0) || (s2 == 5) || (s2 == 6);
         }
     }

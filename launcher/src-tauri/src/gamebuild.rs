@@ -183,10 +183,12 @@ pub fn plan_is_built(game_dir: &Path, plan: &Path) -> bool {
     points_of(plan).iter().all(|p| built.contains(p))
 }
 
-/// The last check: (done.json path, its mtime and size, pkp.exe's mtime, exe and dll APIs differ, the mods' plan's mtime and size) ->
-/// result. The tools do not change while the launcher runs, and a finished build rewrites done.json, so one python run per finished
-/// build and plan is enough.
-type CheckKey = (PathBuf, Option<std::time::SystemTime>, u64, Option<std::time::SystemTime>, bool, Option<(Option<std::time::SystemTime>, u64)>, Options);
+/// The last check: (done.json path, its mtime and size, pkp.exe's mtime, exe and dll APIs differ, the mods' plan's mtime and size,
+/// pkp.ini's mtime and size) -> result. The tools do not change while the launcher runs, and a finished build rewrites done.json, so
+/// one python run per finished build, plan and choice of game files is enough. pkp.ini: --check compares the build with the dump its
+/// [fs] exefs names (pkp_build.py played_main_build), so picking other game files must look again.
+type FileStamp = Option<(Option<std::time::SystemTime>, u64)>;
+type CheckKey = (PathBuf, Option<std::time::SystemTime>, u64, Option<std::time::SystemTime>, bool, FileStamp, Options, FileStamp);
 static CHECKED: std::sync::Mutex<Option<(CheckKey, Built)>> = std::sync::Mutex::new(None);
 
 /// Whether pkp.exe was built by this release's tools (`pkp_build.py --check`, the stamp's only implementation).
@@ -211,7 +213,8 @@ pub fn built_state(game_dir: &Path, tools_dir: &Path, options: Options) -> Built
     // built for another API than the dll, however current its stamp: the link gives the dll's, so it is at least Stale
     let exe_stale = api == crate::runtime_api::Agreement::ExeStale;
     let plan = fs::metadata(game_dir.join(MOD_PLAN)).ok().map(|m| (m.modified().ok(), m.len()));
-    let key: CheckKey = (done.clone(), dm.modified().ok(), dm.len(), em.modified().ok(), exe_stale, plan, options);
+    let ini = fs::metadata(game_dir.join("pkp.ini")).ok().map(|m| (m.modified().ok(), m.len()));
+    let key: CheckKey = (done.clone(), dm.modified().ok(), dm.len(), em.modified().ok(), exe_stale, plan, options, ini);
     if let Some((k, b)) = CHECKED.lock().unwrap().as_ref() {
         if *k == key {
             return *b;

@@ -212,7 +212,7 @@ uint32_t block_drop_item(::Ctx* c, uint16_t block_id) {
     const uint64_t out_extra = sp + 0x40;
     std::memset(reinterpret_cast<void*>(out_extra), 0, 0x40);
     const uint32_t item = static_cast<uint32_t>(guest::call(c, g_base + L::kBlockDropItem, mgr_root + L::kBlockDropMgrOff, bid, out_extra, 0, 0, sp)) & 0xffffu;
-    return (item >= 1 && item <= 0x11f7) ? item : 0;
+    return (item >= 1 && item <= V300(0x176fu, 0x11f7u)) ? item : 0;
 }
 
 void run(::Ctx* c, const Queued& q) {

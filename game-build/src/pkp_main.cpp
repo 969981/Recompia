@@ -551,6 +551,16 @@ int main(int argc, char** argv) {
         }
         if (!m) die("cannot load %s: %s", path.c_str(), err.c_str());
         if (m->base() != g.nx->base) die("module %s is mapped at a base different from the one the library was lifted for", g.file);
+        // main of another game build than the game layer's (a dump changed after Set up, or a runtime of the other build beside the exe)
+        const nxrt::game::Info& gi = nxrt::game::info();
+        if (g.base == gi.main_base && *gi.main_build && m->build_id().compare(0, std::strlen(gi.main_build), gi.main_build) != 0) {
+            char msg[1024];
+            std::snprintf(msg, sizeof msg,
+                          "These game files are a different game update than the one %s was set up for (%s; main %s). Press Set up in the "
+                          "%s launcher so it builds the game again from these files, then start the game again.",
+                          gi.short_title, gi.main_build_name, m->build_id().substr(0, 16).c_str(), gi.short_title);
+            die("%s", msg);
+        }
         // 2. register the lifted functions and tables (an ABI-version mismatch of a stale library is refused here)
         const nxrt::RegResult r = nxrt::nxmodule_register(m, g.nx, *g.abi);
         if (!r.ok()) die("lifted module %s refused: %s", g.file, r.message.c_str());

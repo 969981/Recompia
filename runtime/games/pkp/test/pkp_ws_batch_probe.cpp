@@ -47,12 +47,13 @@ namespace L = layout;
 namespace wp = world::players;
 namespace wr = world::residents;
 constexpr const char* kTag = "wsbatch";
-constexpr uint64_t kGrowA = 0x1e5c48, kGrowB = 0x1ef1c0, kGrowC = 0x1f7ce0;
-constexpr uint64_t kActionRecord = 0x27e5d8, kLoadJob = 0x5a8748, kTripActFn = 0xbcde0, kTripFile = 0xbd5a0;
-constexpr uint64_t kTripMgr = 0x3561890, kSubmitScene = 0x113b460;
-constexpr uint64_t kMask = 0x8c, kVisited = 0x98, kHome = 0xa4, kQuitReq = 0x78;
-constexpr uint64_t kCommonOff = 0x10, kCommonLen = 0x470ced, kStageOff = 0x7419b0, kStageLen = 0xc920b0, kGrowOff = 0xa3afb8, kGrowLen = 0x8020;
-constexpr uint64_t kActionObj = 0x18b8;
+constexpr uint64_t kGrowA = M(0x1fc528), kGrowB = M(0x205aa0), kGrowC = M(0x20e5e0);
+constexpr uint64_t kActionRecord = M(0x2a54f8), kLoadJob = M(0x610d48), kTripActFn = M(0xc7320), kTripFile = M(0xc7ae0);
+constexpr uint64_t kTripMgr = M(0x36e3de0), kSubmitScene = M(0x1281800);
+constexpr uint64_t kMask = V300(0xacull, 0x8cull), kVisited = 0x98, kHome = 0xa4, kQuitReq = V300(0x98ull, 0x78ull);
+constexpr uint64_t kCommonOff = 0x10, kCommonLen = 0x470ced, kStageOff = V300(0x75fad0ull, 0x7419b0ull),
+                   kStageLen = V300(0xca1460ull, 0xc920b0ull), kGrowOff = V300(0xa5a098ull, 0xa3afb8ull), kGrowLen = 0x8020;
+constexpr uint64_t kActionObj = V300(0x19d8ull, 0x18b8ull);
 
 bool g_on = false;
 uint64_t g_base = 0;
@@ -62,7 +63,7 @@ std::atomic<uint64_t> g_skip{0};
 std::atomic<uint64_t> g_skipped{0};
 
 double now() { return static_cast<double>(qpc::ticks()) / static_cast<double>(qpc::freq()); }
-uint64_t gm() { const uint64_t g = guest::deref(g_base + L::kGameState); return guest::ok(g, 0x3bb700) ? g : 0; }
+uint64_t gm() { const uint64_t g = guest::deref(g_base + L::kGameState); return guest::ok(g, V300(0x43c4e0ull, 0x3bb700ull)) ? g : 0; }
 uint64_t root() { const uint64_t r = guest::deref(g_base + L::kSaveRoot); return guest::ok(r, kStageOff + kStageLen) ? r : 0; }
 bool env_on(const char* n) { const char* v = std::getenv(n); return v && *v && *v != '0'; }
 
@@ -329,7 +330,7 @@ void mask_step(double t) {
         }
         g.mask0 = guest::rd<uint32_t>(gg + kMask);
         diff_reset();
-        NXLOG_I(kTag, "mask phase %s starts: GM+0x8c = 0x%08x, GM+0x90 = 0x%02x", kMaskPhases[ph].name, g.mask0, guest::rd<uint8_t>(gg + 0x90));
+        NXLOG_I(kTag, "mask phase %s starts: GM+0x8c = 0x%08x, GM+0x90 = 0x%02x", kMaskPhases[ph].name, g.mask0, guest::rd<uint8_t>(gg + V300(0xb0ull, 0x90ull)));
     }
     const MaskPhase& p = kMaskPhases[ph];
     if (p.bit < 0) return;
@@ -354,7 +355,7 @@ void areas_step(::Ctx* c, double t, bool up) {
     case 0:
         if (t - g.u0 < 20) return;
         {
-            const uint8_t cur = guest::rd<uint8_t>(gg + 0x18), home = guest::rd<uint8_t>(r + kHome);
+            const uint8_t cur = guest::rd<uint8_t>(gg + V300(0x30ull, 0x18ull)), home = guest::rd<uint8_t>(r + kHome);
             NXLOG_I(kTag, "areas: stage %u (GM+0x18), home %u (R+0xa4), visited bits R+0x98 = %02x %02x %02x %02x:%s", cur, home,
                     guest::rd<uint8_t>(r + kVisited), guest::rd<uint8_t>(r + kVisited + 1), guest::rd<uint8_t>(r + kVisited + 2),
                     guest::rd<uint8_t>(r + kVisited + 3), bits(r).c_str());
@@ -390,12 +391,13 @@ void areas_step(::Ctx* c, double t, bool up) {
         if (g.a_ups == 1) {
             g.a_ups = 2;
             g.a_t = t;
-            NXLOG_I(kTag, "areas: stage up again: GM+0x18 stage %u, +0x24 %u; bits:%s", guest::rd<uint8_t>(gg + 0x18), guest::rd<uint32_t>(gg + 0x24), bits(r).c_str());
+            NXLOG_I(kTag, "areas: stage up again: GM+0x18 stage %u, +0x24 %u; bits:%s", guest::rd<uint8_t>(gg + V300(0x30ull, 0x18ull)), guest::rd<uint32_t>(gg + V300(0x3cull, 0x24ull)), bits(r).c_str());
         }
         if (g.a_ups == 2 && t - g.a_t > 25) {
             shot(g.a_step == 1 ? "area_arrived" : "area_home");
-            NXLOG_I(kTag, "areas: 25 s after arrival: stage %u, m_stageId R+0x%llx = %u, bits:%s", guest::rd<uint8_t>(gg + 0x18),
-                    static_cast<unsigned long long>(kStageOff + 0xc920a0), guest::rd<uint8_t>(r + kStageOff + 0xc920a0), bits(r).c_str());
+            NXLOG_I(kTag, "areas: 25 s after arrival: stage %u, m_stageId R+0x%llx = %u, bits:%s", guest::rd<uint8_t>(gg + V300(0x30ull, 0x18ull)),
+                    static_cast<unsigned long long>(kStageOff + V300(0xca1448ull, 0xc920a0ull)),
+                    guest::rd<uint8_t>(r + kStageOff + V300(0xca1448ull, 0xc920a0ull)), bits(r).c_str());
             if (g.a_step == 1 && env_on("NXRT_WS_BATCH_RETURN")) {
                 g.a_ups = 0;
                 g.a_t = t;

@@ -44,6 +44,7 @@ export const api = {
   pickNsp: () => invoke('pick_nsp'),
   validateDump: (args) => invoke('validate_dump', args),   // { path }
   saveDump: (args) => invoke('save_dump', args),   // { path }
+  savedGameBuild: () => invoke('saved_game_build'),   // the saved dump's build id: '300', '201' or '' (none / unknown)
   importPackage: (args) => invoke('import_package', args),   // { path }
   importDlc: (args) => invoke('import_dlc', args),   // { path }
   cancelUnpack: () => invoke('cancel_unpack'),
