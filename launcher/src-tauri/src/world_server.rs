@@ -96,6 +96,7 @@ struct RunningServer {
     world_dir: PathBuf,
     log_path: PathBuf,
     ready: bool,
+    log_scan_pos: u64,
 }
 
 impl Drop for RunningServer {
@@ -161,6 +162,24 @@ pub fn looks_like_save(dir: &Path) -> bool {
     dir.join("account").is_dir() || dir.join("G00").is_dir()
 }
 
+/// True when `dir` contains an initialized world save (`G00/` directly or under `account/<key>/G00/`).
+/// Unlike `looks_like_save`, an `S00`-only folder (system data without a world save) returns `false`.
+pub fn has_world_save(dir: &Path) -> bool {
+    if dir.join("G00").is_dir() {
+        return true;
+    }
+    let acc = dir.join("account");
+    let Ok(rd) = fs::read_dir(&acc) else {
+        return false;
+    };
+    for entry in rd.flatten() {
+        if entry.path().join("G00").is_dir() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Lists world folders under `worlds_root(game_dir)`.
 pub fn list_worlds(game_dir: &Path) -> Vec<WorldFolder> {
     let root = worlds_root(game_dir);
@@ -176,7 +195,7 @@ pub fn list_worlds(game_dir: &Path) -> Vec<WorldFolder> {
         let name = entry.file_name().to_string_lossy().to_string();
         list.push(WorldFolder {
             name,
-            has_save: looks_like_save(&path),
+            has_save: has_world_save(&path),
             path: path.display().to_string(),
         });
     }
@@ -311,19 +330,87 @@ pub fn has_starter_world(game_dir: &Path) -> bool {
     starter_world_dir(game_dir).is_some()
 }
 
-/// Creates a new world folder under `worlds_root(game_dir)` from the starter world template.
+/// Allocates a unique sanitized world folder path under `worlds_root(game_dir)`.
+fn allocate_world_dir(game_dir: &Path, name: &str) -> (PathBuf, String) {
+    let root = worlds_root(game_dir);
+    let safe = sanitize_world_name(name);
+    let mut dst = root.join(&safe);
+    if dst.exists() {
+        let mut n = 2u32;
+        while root.join(format!("{safe}-{n}")).exists() {
+            n += 1;
+        }
+        dst = root.join(format!("{safe}-{n}"));
+    }
+    let final_name = dst
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or(safe);
+    (dst, final_name)
+}
+
+/// Creates a new world folder under `worlds_root(game_dir)`.
+/// Copies the starter world template when present; otherwise creates a fresh empty world folder with a default
+/// `server.toml` ready for one-time in-game initialization (no existing single-player save required).
 pub fn create_new_world(game_dir: &Path, name: &str) -> Result<WorldFolder, String> {
-    let Some(src) = starter_world_dir(game_dir) else {
-        let hint = paths::local_data_dir()
-            .unwrap_or_else(|| game_dir.to_path_buf())
-            .join("world-starter");
+    if let Some(src) = starter_world_dir(game_dir) {
+        let src_s = src.display().to_string();
+        return create_world_from_save(game_dir, name, Some(&src_s));
+    }
+    let (dst, final_name) = allocate_world_dir(game_dir, name);
+    fs::create_dir_all(&dst).map_err(|e| format!("Cannot create world folder {}: {e}", dst.display()))?;
+    write_server_toml(&dst, 47620, "", 4, "", "")?;
+    Ok(WorldFolder {
+        name: final_name,
+        path: dst.display().to_string(),
+        has_save: false,
+    })
+}
+
+/// Launches the interactive game (`pkp.exe`) pointed at a fresh world folder (`NXRT_FS_SAVE_DIR`) so the player
+/// can complete the one-time intro (language, look, character name) without touching their single-player save.
+pub fn init_new_world(state: &WorldServerState, game_dir: &Path, world_dir: &str) -> Result<(), String> {
+    let trimmed = world_dir.trim();
+    if trimmed.is_empty() {
+        return Err("Select or create a world folder first.".into());
+    }
+    let dir = PathBuf::from(trimmed);
+    if !dir.is_dir() {
+        return Err(format!("World folder does not exist: {}", dir.display()));
+    }
+    if is_running(state) {
+        return Err("Stop the running world server before initializing a fresh world.".into());
+    }
+    let exe = host::game_exe(game_dir);
+    if !exe.is_file() {
         return Err(format!(
-            "No starter world template found at {}. Copy a single-player save instead or place a post-intro save there.",
-            hint.display()
+            "{} was not found in {}. Make sure Set up has finished first.",
+            exe.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "pkp.exe".into()),
+            game_dir.display()
         ));
-    };
-    let src_s = src.display().to_string();
-    create_world_from_save(game_dir, name, Some(&src_s))
+    }
+    let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
+
+    let srv_dir = dir.join("world-server");
+    fs::create_dir_all(&srv_dir).map_err(|e| format!("Cannot create {}: {e}", srv_dir.display()))?;
+    let log_path = srv_dir.join("init.log");
+
+    let mut cmd = host::command(&exe);
+    cmd.current_dir(game_dir)
+        .arg("--log")
+        .arg(&log_path)
+        .env("NXRT_FS_SAVE_DIR", dir.display().to_string())
+        .env("NXRT_ALLOW_MULTIPLE", "1")
+        .env_remove("NXRT_PKP_WORLD_MODE")
+        .env_remove("NXRT_PKP_WORLD_CONNECT")
+        .env_remove("NXRT_PKP_WORLD_RELAY")
+        .env_remove("NXRT_PKP_WORLD_SERVER_ID")
+        .env_remove("NXRT_PKP_WORLD_PASSWORD")
+        .env_remove("NXRT_PKP_WORLD_PORT")
+        .env_remove("NXRT_PKP_WORLD_MAX_PLAYERS");
+    cmd.spawn()
+        .map_err(|e| format!("Could not launch game to initialize fresh world: {e}"))?;
+    Ok(())
 }
 
 /// Creates a new world folder under `worlds_root(game_dir)` by copying `source_dir` (or the player's current
@@ -339,25 +426,12 @@ pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&s
             src.display()
         ));
     }
-    let root = worlds_root(game_dir);
-    let safe = sanitize_world_name(name);
-    let mut dst = root.join(&safe);
-    if dst.exists() {
-        let mut n = 2u32;
-        while root.join(format!("{safe}-{n}")).exists() {
-            n += 1;
-        }
-        dst = root.join(format!("{safe}-{n}"));
-    }
+    let (dst, final_name) = allocate_world_dir(game_dir, name);
     copy_save_into_world(&src, &dst)?;
-    let final_name = dst
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or(safe);
     Ok(WorldFolder {
         name: final_name,
         path: dst.display().to_string(),
-        has_save: looks_like_save(&dst),
+        has_save: has_world_save(&dst),
     })
 }
 
@@ -524,6 +598,29 @@ pub fn log_has_ready_line(lines: &[String]) -> bool {
     lines.iter().any(|l| l.contains(READY_MARKER))
 }
 
+/// Incrementally scans newly written bytes of `path` from `*scan_pos` (with a small overlap so a chunk
+/// boundary never splits `READY_MARKER`). Prevents missing the ready marker when >120 lines or >64 KB
+/// of log output are written between status polls.
+fn scan_log_for_ready(path: &Path, scan_pos: &mut u64) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if len <= *scan_pos {
+        return false;
+    }
+    let start = scan_pos.saturating_sub(READY_MARKER.len() as u64);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return false;
+    }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    *scan_pos = len;
+    String::from_utf8_lossy(&buf).contains(READY_MARKER)
+}
+
 /// Reads at most the last 64 KB of `path` (seeking from EOF) and returns up to `max_lines` lines.
 fn read_tail(path: &Path, max_lines: usize) -> Vec<String> {
     let Ok(mut file) = fs::File::open(path) else {
@@ -562,7 +659,7 @@ fn build_status(inner: &mut Inner, tail_lines: usize) -> ServerStatus {
     let n = if tail_lines == 0 { DEFAULT_TAIL_LINES } else { tail_lines.min(500) };
     if let Some(srv) = inner.running.as_mut() {
         let tail = read_tail(&srv.log_path, n);
-        if !srv.ready && log_has_ready_line(&tail) {
+        if !srv.ready && (scan_log_for_ready(&srv.log_path, &mut srv.log_scan_pos) || log_has_ready_line(&tail)) {
             srv.ready = true;
         }
         ServerStatus {
@@ -761,6 +858,12 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     if opts.world_dir.trim().is_empty() || !world_dir.is_dir() {
         return Err("Choose or create a world folder before starting the server.".into());
     }
+    if !has_world_save(&world_dir) {
+        return Err(
+            "This fresh world has no save yet. Click 'Initialize fresh world' to create it in-game once, then close the game and start the server."
+                .into(),
+        );
+    }
     let exe = server_exe(game_dir)?;
     let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
 
@@ -818,6 +921,7 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         world_dir,
         log_path,
         ready: false,
+        log_scan_pos: 0,
     });
     Ok(build_status(&mut inner, DEFAULT_TAIL_LINES))
 }
@@ -1084,6 +1188,45 @@ mod tests {
         fs::create_dir_all(starter.join("G00")).unwrap();
         assert!(starter_world_dir(&base).is_some());
         assert!(has_starter_world(&base));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn has_world_save_distinguishes_s00_and_g00() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_hws_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        assert!(!has_world_save(&base));
+
+        // S00-only folder (system data, no world save yet) is not a ready world save.
+        fs::create_dir_all(base.join("account/acc1/S00")).unwrap();
+        assert!(looks_like_save(&base));
+        assert!(!has_world_save(&base));
+
+        // Once G00 exists under account/<key>/G00, it is an initialized world save.
+        fs::create_dir_all(base.join("account/acc1/G00")).unwrap();
+        assert!(has_world_save(&base));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scan_log_detects_ready_past_tail_window() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_scan_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let log = base.join("server.log");
+        let mut content = String::from("[1.0 I] world: bodies: stage up (1)\n");
+        // Append >70 KB of trailing log lines so read_tail(64 KB) would miss the marker.
+        for i in 0..1500 {
+            content.push_str(&format!("[2.0 I] world: entity tick line {i:04} padding padding padding padding\n"));
+        }
+        fs::write(&log, &content).unwrap();
+
+        let tail = read_tail(&log, 80);
+        assert!(!log_has_ready_line(&tail));
+        let mut pos = 0u64;
+        assert!(scan_log_for_ready(&log, &mut pos));
+        assert_eq!(pos, content.len() as u64);
         let _ = fs::remove_dir_all(&base);
     }
 }

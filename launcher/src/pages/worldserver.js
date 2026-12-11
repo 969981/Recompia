@@ -29,7 +29,7 @@ export async function render(el, ctx) {
 
   let tab = 'host';
   let host = {
-    world_dir: config.world_host?.world_dir || (worlds[0]?.path ?? ''),
+    world_dir: config.world_host?.world_dir || (status.running && status.worldDir ? status.worldDir : '') || (worlds[0]?.path ?? ''),
     port: config.world_host?.port || DEFAULT_PORT,
     password: config.world_host?.password || '',
     max_players: config.world_host?.max_players || MAX_PLAYERS,
@@ -58,7 +58,22 @@ export async function render(el, ctx) {
   let backingUp = false;
   let joiningId = null;
   let joiningWhenReady = false;
+  let stopRequested = false;
   let destroyed = false;
+
+  function selectedWorldNeedsInit() {
+    if (!host.world_dir) return false;
+    const match = worlds.find((w) => w.path === host.world_dir);
+    return Boolean(match && !match.has_save);
+  }
+
+  function updateLogView(logTail) {
+    const logEl = el.querySelector('#ws-log');
+    if (!logEl) return;
+    const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
+    logEl.textContent = logTail.length ? logTail.join('\n') : t('No log output yet.');
+    if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+  }
 
   async function refreshBackups() {
     if (!host.world_dir) {
@@ -122,13 +137,18 @@ export async function render(el, ctx) {
     const wasReady = status.ready;
     const prevExit = status.exitCode;
     status = next;
-    const logEl = el.querySelector('#ws-log');
-    if (logEl) {
-      const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
-      logEl.textContent = status.logTail.length ? status.logTail.join('\n') : t('No log output yet.');
-      if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+    updateLogView(status.logTail);
+    let worldsChanged = false;
+    if (!status.running && selectedWorldNeedsInit()) {
+      const updated = await api.worldServerWorlds().catch(() => null);
+      if (updated && !destroyed) {
+        const prevSave = worlds.find((w) => w.path === host.world_dir)?.has_save;
+        const nextSave = updated.find((w) => w.path === host.world_dir)?.has_save;
+        worlds = updated;
+        worldsChanged = prevSave !== nextSave;
+      }
     }
-    if (wasRunning !== status.running || wasReady !== status.ready || prevExit !== status.exitCode) {
+    if (wasRunning !== status.running || wasReady !== status.ready || prevExit !== status.exitCode || worldsChanged) {
       if (wasRunning && !status.running) await refreshBackups();
       draw();
     }
@@ -208,13 +228,13 @@ export async function render(el, ctx) {
           </label>
         </div>
         <div class="ws-actions">
-          <button class="btn primary sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${icon('upload')}${esc(t('Copy my single-player save'))}</button>
+          <button class="btn primary sm" data-act="create-new" ${busy ? 'disabled' : ''}>${icon('plus')}${esc(t('New fresh world'))}</button>
+          <button class="btn sm" data-act="create-from-current" ${busy ? 'disabled' : ''}>${icon('upload')}${esc(t('Copy my single-player save'))}</button>
           <button class="btn sm" data-act="create-from-pick" ${busy ? 'disabled' : ''}>${icon('folder-open')}${esc(t('Pick another save folder'))}</button>
-          ${hasStarter
-            ? `<button class="btn sm" data-act="create-new" ${busy ? 'disabled' : ''}>${icon('plus')}${esc(t('New blank world'))}</button>`
-            : `<button class="btn quiet sm" disabled title="${esc(t('No starter world template found'))}">${icon('plus')}${esc(t('New blank world'))} <span class="chip ws-badge-soon">${esc(t('Coming soon'))}</span></button>`}
         </div>
-        <div class="faint">${esc(t('Your original single-player save is only copied into a new world folder and never changed.'))}</div>
+        <div class="faint">${esc(hasStarter
+          ? t('Start a brand-new fresh world with friends (no single-player save needed), or copy an existing save without changing the original.')
+          : t('Start a brand-new fresh world with friends (launches once to create the island — your single-player save is never touched), or copy an existing save.'))}</div>
       </div>` : '';
 
     const newest = backups[0];
@@ -275,11 +295,20 @@ export async function render(el, ctx) {
               <button class="btn primary" data-act="start" ${busy ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Starting...') : t('Start server'))}</button>
               <button class="btn" data-act="start-join" ${busy ? 'disabled' : ''}>${esc(t('Start and join'))}</button>
             ` : `
-              <button class="btn primary" data-act="join-local" ${status.ready && !busy ? '' : 'disabled'}>${icon('play')}${esc(t('Join local server'))}</button>
+              <button class="btn primary" data-act="join-local" ${status.ready && !busy && !joiningWhenReady ? '' : 'disabled'}>${icon(joiningWhenReady ? 'loader-circle' : 'play', joiningWhenReady ? 'spin' : '')}${esc(joiningWhenReady ? t('Joining...') : t('Join local server'))}</button>
               <button class="btn danger" data-act="stop" ${busy ? 'disabled' : ''}>${icon('square')}${esc(busy ? t('Stopping...') : t('Stop server'))}</button>
             `}
           </div>
         </div>
+        ${!status.running && selectedWorldNeedsInit() ? `
+        <div class="banner info">
+          ${icon('info')}
+          <div class="grow">
+            <strong>${esc(t('Fresh world needs one-time setup'))}</strong>
+            <div>${esc(t('Launch the game once to pick your language and create the island (your single-player save is never touched). Close the game once you reach the world, then start the server.'))}</div>
+          </div>
+          <button class="btn primary sm" data-act="init-world" ${busy ? 'disabled' : ''}>${icon('play')}${esc(t('Initialize fresh world'))}</button>
+        </div>` : ''}
         ${joiningWhenReady ? `<div class="banner info">${icon('loader-circle', 'spin')}<div class="grow">${esc(t('Waiting for the world server to finish starting before joining...'))}</div></div>` : ''}
         ${shareCardHtml()}
         ${group(t('World folder'), [`
@@ -456,6 +485,11 @@ export async function render(el, ctx) {
       toast(hostErrorText(err), 'error');
       return;
     }
+    if (selectedWorldNeedsInit()) {
+      toast(t('This fresh world needs one-time setup first. Click Initialize fresh world below.'), 'error');
+      return;
+    }
+    stopRequested = false;
     busy = true;
     draw();
     try {
@@ -477,36 +511,46 @@ export async function render(el, ctx) {
         busy = false;
         draw();
         const deadline = Date.now() + READY_WAIT_MS;
-        while (!destroyed && Date.now() < deadline) {
+        while (!destroyed && !stopRequested && Date.now() < deadline) {
           const st = await api.worldServerStatus({ tailLines: 120 }).catch(() => null);
+          if (destroyed || stopRequested) return;
           if (!st || !st.running) {
             joiningWhenReady = false;
-            toast(t('World server stopped before becoming ready'), 'error');
+            status = st || status;
+            const msg = st?.exitCode && st.exitCode !== 0
+              ? t('World server stopped before becoming ready (code {code})', { code: st.exitCode })
+              : t('World server stopped before becoming ready');
+            toast(msg, 'error');
             draw();
             return;
           }
+          const wasReady = status.ready;
           status = st;
+          updateLogView(status.logTail);
           if (st.ready || isServerReady(st.logTail)) {
-            joiningWhenReady = false;
             await api.worldServerJoin({
               address: '127.0.0.1',
-              port: parsePort(host.port, DEFAULT_PORT) ?? DEFAULT_PORT,
+              port: st.port || parsePort(host.port, DEFAULT_PORT) || DEFAULT_PORT,
               password: host.password,
               relay: null,
               serverId: null,
             });
+            joiningWhenReady = false;
             toast(t('Joining local world server'), 'ok');
             draw();
             return;
           }
+          if (wasReady !== status.ready) draw();
           await new Promise((r) => setTimeout(r, POLL_MS));
         }
         joiningWhenReady = false;
-        if (!destroyed) toast(t('Timed out waiting for the world server to become ready'), 'error');
+        if (!destroyed && !stopRequested) toast(t('Timed out waiting for the world server to become ready'), 'error');
       }
     } catch (e) {
+      joiningWhenReady = false;
       toast(errText(e), 'error');
     } finally {
+      joiningWhenReady = false;
       busy = false;
       if (!destroyed) draw();
     }
@@ -525,7 +569,11 @@ export async function render(el, ctx) {
       createName = '';
       await refreshBackups();
       await persistConfig();
-      toast(t('Created server world {name}', { name: created.name }), 'ok');
+      if (created.has_save) {
+        toast(t('Created server world {name}', { name: created.name }), 'ok');
+      } else {
+        toast(t('Created fresh world {name} — click Initialize fresh world to set it up', { name: created.name }), 'ok');
+      }
     } catch (e) {
       toast(errText(e), 'error');
     } finally {
@@ -659,7 +707,24 @@ export async function render(el, ctx) {
         const act = b.dataset.act;
         if (act === 'start') return doStart(false);
         if (act === 'start-join') return doStart(true);
+        if (act === 'init-world') {
+          if (!host.world_dir) return;
+          busy = true;
+          draw();
+          try {
+            await api.worldServerInitWorld({ worldDir: host.world_dir });
+            toast(t('Game launched to initialize fresh world. Close the game once you reach the island, then start the server.'), 'ok');
+          } catch (e) {
+            toast(errText(e), 'error');
+          } finally {
+            busy = false;
+            if (!destroyed) draw();
+          }
+          return;
+        }
         if (act === 'stop') {
+          stopRequested = true;
+          joiningWhenReady = false;
           busy = true;
           draw();
           try {

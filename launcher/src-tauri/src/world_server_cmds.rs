@@ -33,6 +33,11 @@ pub fn world_server_create_new(app: AppHandle, name: String) -> Result<WorldFold
 }
 
 #[tauri::command]
+pub fn world_server_init_world(app: AppHandle, state: WorldServerArg, world_dir: String) -> Result<(), String> {
+    world_server::init_new_world(&state, &game_dir(&app), &world_dir)
+}
+
+#[tauri::command]
 pub fn world_server_start(app: AppHandle, state: WorldServerArg, opts: StartOptions) -> Result<ServerStatus, String> {
     world_server::start_server(&state, &game_dir(&app), &opts)
 }
