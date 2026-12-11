@@ -46,6 +46,10 @@ the change, do it and write in the PR which rule was overridden, by whom and why
 8. **A bug that can't be settled ships with new log lines (PROJECT.md 6.8).** If a bug can't be fixed yet, needs more
    information, or is fixed with its cause not fully proven, add log lines in the same PR that would settle it from the next
    tester log. Log generously, even if it seems like overkill; rate-limit only lines that would flood.
+9. **Never run headless client tests unless the repo owner explicitly says so (PROJECT.md 6.9).** Every verification test must
+   run the real rendered client the same way a player plays — controlling the character, moving through the world, triggering the
+   actual UI/gameplay path, and inspecting real rendered output. Never substitute headless (`NXRT_BOOT_GFX=null`) client runs or
+   log-only sanity checks for real in-game verification.
 
 If a request goes against one of these rules and the person has not said they are overriding it, name the rule and ask whether
 they want to. If yes, do it and note the override in the PR. Don't quietly look for a workaround that has the same effect.

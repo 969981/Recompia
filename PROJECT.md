@@ -85,7 +85,7 @@ What that means in practice:
 
 ## 3. What the project is
 
-Static recompilation of the cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, program `0400A3A01EE4C000`, v2.0.1a = update 655360) to native Windows x64, also
+Static recompilation of the cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, program `0400A3A01EE4C000`, v3.0.0 is the main version; v2.0.1a = update 655360 is kept with limited support through `PKP_GAME_BUILD=201` and will be dropped) to native Windows x64, also
 played on Linux handhelds through Proton (Steam Deck, Legion Go S). Goal: good to play on every PC and handheld; fix what is broken,
 make it fast, ship releases from the fork (`Dittobyte/Recompia`). The fork is its own line: upstream (`drakolordx7`) gets a PR
 only when the repo owner asks for that exact one. The parent project to follow for updates is `xFractals/pokopia-native` (remote
@@ -370,6 +370,14 @@ Tester logs are often the only runtime evidence we get, and a log that is too th
   state before and after, and every step of a process that matters. Don't hold back on new lines or new processes in the logs.
 - Rate-limit only lines that would otherwise flood the log (per frame, per packet), and keep a count of what was left out.
 - This never replaces reverse engineering (6.7, section 2). It makes sure the next log answers what RE and reading the code could not.
+
+### 6.9 Never run headless client tests unless the repo owner explicitly says so.
+
+Headless client runs and log-only checks hide crashes, UI bugs, broken animations, and gameplay failures that a real player hits immediately.
+
+- Never launch a test client with `NXRT_BOOT_GFX=null` or any headless/synthetic shortcut unless the repo owner explicitly asks for one.
+- Every fix must be verified the same way a player uses it: with the real rendered client, controlling the character through the world, actually triggering the feature/dialog/ability/menu, and confirming the result visually and functionally before declaring it fixed or deploying it.
+- Always ask: *"Is this how users will use it?"* If the answer is no, don't test or implement it that way.
 
 ---
 

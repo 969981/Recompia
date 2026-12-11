@@ -40,8 +40,8 @@ float wrap_angle(float a) {
 }
 
 // The strafe style option the camera reads through 0x27abc8 (player 1 reads its own block, the others the shared one).
-constexpr uint64_t kSaveStrafeP1 = 0x1718b64;   // save data: u8, player 1's strafe style (nonzero = on)
-constexpr uint64_t kSaveStrafe = 0x6cfdd8;      // save data: u8, bit 1 = the shared block's strafe style
+constexpr uint64_t kSaveStrafeP1 = V300(0x16f53e3ull, 0x1718b64ull);  // save data: u8, player 1's strafe style (nonzero = on)
+constexpr uint64_t kSaveStrafe = V300(0x6ed4b8ull, 0x6cfdd8ull);     // save data: u8, bit 1 = the shared block's strafe style
 bool twin_angles(uint8_t player) {
     const uint64_t save = rd<uint64_t>(st().base + kSaveRoot);
     if (!save) return false;
