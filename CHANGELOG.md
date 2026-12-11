@@ -26,6 +26,9 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Fixed
+- Linux and macOS: Set up no longer stops at shader translation ("Failed to create CoreCLR") when the game folder's path has a `:` in it, such as an SD card named `D:`.
+
 ## 0.25.2 (build C: Centaur Hotfix a2)
 
 **Update:** press **Update** in the launcher. If the game stops at start with "These game files are a different game update", press **Set up** once: it builds the game again from your game files. Saves and shaders are kept; no shader is rebuilt.
