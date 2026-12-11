@@ -57,26 +57,7 @@ void area_load() {
 
 void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, double t) {
     if (!g_base) return;
-    const uint16_t have = anim::action(a);
     ResAnim& r = g_res[chara];
-    if (want.action != r.want) {
-        r.want = want.action;
-        r.tries = 0;
-        r.asked_s = 0;
-    }
-    const bool base_want = anim::is_base(want.action) || (want.action == 0 && have == 0);
-    if (!(base_want ? anim::is_base(have) : (want.action == 0 || have == want.action))) {
-        if (r.tries < kActionTries && t - r.asked_s >= kActionRetrySeconds) {
-            ++r.tries;
-            r.asked_s = t;
-            const bool ok = base_want ? anim::start_base(c, g_base, a) : anim::start_action(c, g_base, a, want.action);
-            ++(ok ? g_act_started : g_act_refused);
-            if (++g_act_logged <= 100 || g_act_logged % 500 == 0)
-                NXLOG_I(kTag, "remote anim: resident %u: action %u here, server %u: %s %s (now %u; try %d/%d; %llu started, %llu refused)", chara, have, want.action,
-                        base_want ? "base locomotion" : "StartAction", ok ? "started" : "NOT started", anim::action(a), r.tries, kActionTries,
-                        static_cast<unsigned long long>(g_act_started), static_cast<unsigned long long>(g_act_refused));
-        }
-    }
     if (!want.motion) return;
     if (anim::motion_index(c, g_base, a) == want.motion) {
         r.motion = want.motion;
@@ -99,7 +80,7 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, dou
     ++(ok ? g_res_motion_plays : g_res_motion_refused);
     if (g_res_motion_plays + g_res_motion_refused <= 20 || (g_res_motion_plays + g_res_motion_refused) % 500 == 0)
         NXLOG_I(kTag, "remote anim: resident %u (chara_num %u) action %u motion %u -> %u: %s (now %u)",
-                chara, chara_num, have, have_m, want.motion, ok ? "played" : "refused", anim::motion_index(c, g_base, a));
+                chara, chara_num, anim::action(a), have_m, want.motion, ok ? "played" : "refused", anim::motion_index(c, g_base, a));
 }
 
 void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::Anim& want, double t) {

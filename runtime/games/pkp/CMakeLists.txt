@@ -261,6 +261,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_acting.cpp"
         "${_pkp}/world/server/pkp_world_dirty.cpp"
         "${_pkp}/world/server/pkp_world_talks.cpp"
+        "${_pkp}/world/server/pkp_world_talk_remote.cpp"
         "${_pkp}/world/server/pkp_world_talk_window.cpp"
         "${_pkp}/world/server/pkp_world_talk_lanes.cpp"
         "${_pkp}/world/server/pkp_world_talk_text.cpp"
@@ -297,6 +298,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_hud.cpp"
         "${_pkp}/world/terminal/pkp_terminal_input.cpp"
         "${_pkp}/world/terminal/pkp_terminal_talk.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_talk_remote.cpp"
         "${_pkp}/world/terminal/pkp_terminal_travel.cpp"
         "${_pkp}/world/terminal/pkp_terminal_wall.cpp"
         # kept display/apply modules

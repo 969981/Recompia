@@ -28,6 +28,7 @@
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_talk_remote.h"
 #include "world/terminal/pkp_terminal_travel.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
@@ -113,6 +114,7 @@ void install(const FeatureInstall& in) {
     world::terminal::travel::start(in.base);
     world::terminal::hud::clear();
     world::terminal::talk::clear();
+    world::terminal::talk_remote::install(in.hooks, in.base);
 }
 
 void frame(bool, double, play::GameFrame*) {

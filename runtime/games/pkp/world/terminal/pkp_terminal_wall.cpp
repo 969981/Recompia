@@ -22,6 +22,7 @@
 #include "ui/pkp_screens.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -81,6 +82,7 @@ struct State {
     std::vector<uint64_t> written_scratch;
     std::unordered_map<uint16_t, int64_t> pickup_drop_cd_ms;
     std::unordered_map<uint64_t, int64_t> pickup_part_cd_ms;
+    std::unordered_map<uint32_t, int64_t> actor_hit_cd_ms;
 };
 
 State& st() {
@@ -290,6 +292,56 @@ int on_native_ability_set(::Ctx* c, uint64_t, void*) {
         guest::call(c, base + L::kAbilityPresent, own);
         input::notify_ability(ab);
     }
+    return 1;
+}
+
+// Motion-graph local-control query (0x6e25c0(u16 mov_idx)): return 0 for all puppets (non-own mov_idx)
+// so 0x6d1540 / 0x6d0f88 skip local zero-velocity transitions and keep server-streamed motions playing.
+int on_move_is_local_controlled(::Ctx* c, uint64_t, void*) {
+    const State& s = st();
+    if (!s.base || !s.is_armed) return 0;
+    const uint16_t mov_idx = static_cast<uint16_t>(c->x[0] & 0xffffu);
+    const uint64_t own = players::in_slot(s.base, 0);
+    if (!own) return 0;
+    const uint16_t own_idx = anim::movement_index(c, s.base, own);
+    if (own_idx < L::kMovementCount && mov_idx == own_idx) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+// Ability hitbox hit on actor (0x428ea0): on residents, play pure-visual hit VFX locally and forward
+// IntentType::ActorHit to the server so native hit-reaction AI & quest credit run authoritatively.
+int on_ability_actor_hit(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    State& s = st();
+    if (!s.base || !s.is_armed) return 0;
+    const uint64_t target = c->x[2];
+    const uint32_t chara = residents::chara_of(s.base, target);
+    if (chara >= L::kCharaCount) return 0;
+    const uint64_t sp = c->x[31];
+    const uint8_t turn_flag = guest::ok(sp + 0x00, 1) ? guest::rd<uint8_t>(sp + 0x00) : 0;
+    const uint64_t rec_ptr = guest::ok(sp + 0x08, 8) ? guest::rd<uint64_t>(sp + 0x08) : 0;
+    const uint8_t skip_vfx = guest::ok(sp + 0x10, 1) ? guest::rd<uint8_t>(sp + 0x10) : 0;
+    const uint8_t w6 = static_cast<uint8_t>(c->x[6] & 0xffu);
+    if (!(skip_vfx & 1u)) {
+        const uint16_t mov_idx = anim::movement_index(c, s.base, target);
+        if (mov_idx < L::kMovementCount) guest::call(c, s.base + L::kAbilityHitVfx, mov_idx, w6);
+    }
+    const uint32_t ab = static_cast<uint32_t>(c->x[4] & 0xffu);
+    const uint32_t key = (chara << 8) | ab;
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto it = s.actor_hit_cd_ms.find(key);
+    if (it != s.actor_hit_cd_ms.end() && (now_ms - it->second) < 150) return 1;
+    s.actor_hit_cd_ms[key] = now_ms;
+    proto::Intent in;
+    in.type = proto::IntentType::ActorHit;
+    in.chara = static_cast<uint16_t>(chara);
+    for (int k = 3; k <= 7; ++k) in.regs[k] = static_cast<uint32_t>(c->x[k]);
+    in.flag = turn_flag;
+    in.upper = skip_vfx;
+    if (rec_ptr && guest::ok(rec_ptr, sizeof in.hit_rec))
+        std::memcpy(in.hit_rec, reinterpret_cast<const void*>(rec_ptr), sizeof in.hit_rec);
+    input::queue_intent(in);
     return 1;
 }
 
@@ -777,6 +829,10 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     }
     s.pickup_drop_cd_ms.clear();
     s.pickup_part_cd_ms.clear();
+    s.actor_hit_cd_ms.clear();
+    hooks.add_entry(base + L::kMoveIsLocalControlled, &on_move_is_local_controlled);
+    hooks.add_entry(base + L::kAbilityActorHit, &on_ability_actor_hit);
+    hooks.add_entry(base + L::kRoomInteriorWrite, &cut_outside_owner);
     hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
     hooks.add_entry(base + L::kPlayerSetPosHook, &on_set_position);
     hooks.add_entry(base + L::kPlayerGetPosHook, &on_get_position);

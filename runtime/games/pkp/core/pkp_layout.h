@@ -1823,4 +1823,51 @@ constexpr uint64_t kStampCardWriteA = 0x650400, kStampCardWriteB = 0x650e2c, kSt
 constexpr uint32_t kStampCurrent = 0x73ce4e, kStampCurrentSize = 5;
 constexpr uint16_t kClassStampRally = 0x127;
 
+// Root-cause fixes: puppet motion-graph local-control gate, ability actor-hit handler, room transition tick & visitor cut, follower idle flag, and unified remote talk UIs:
+constexpr uint64_t kMoveIsLocalControlled = 0x6e25c0;  // (u16 mov_idx) -> bit 0: 1 if locally controlled (0 for remote puppets)
+constexpr uint64_t kAbilityActorHit = 0x428ea0;        // (handler, attacker, target, w3..w7, [sp+0..0x10]): ability hitbox hit on actor
+constexpr uint64_t kAbilityHitVfx = 0x71ee90;          // (u16 mov_idx, u8 hit_type): pure-visual hit flash/VFX
+constexpr uint64_t kAbilityHitHandlerOff = 0xc39a98;   // *(GM + kGmAbilityHitboxOff) + 0xc39a98 = handler passed to kAbilityActorHit
+constexpr uint64_t kRoomManagerTick = 0x960260;        // (RoomManager, dt): room enter/exit transition FSM (zero R writes)
+constexpr uint64_t kRoomInteriorWrite = 0x948dc0;      // offline/host room interior R+0xa4f880 writer (skipped by Link Play visitors)
+constexpr uint64_t kDoorVtIsAreaGate = 0x110;          // door vtable slot -> bit 0 = 1 if area gate (0 if indoor/building door)
+constexpr uint64_t kPlayerIdleTimer = 0x5150;          // player + 0x5150 f32 standing-idle seconds
+constexpr uint64_t kPlayerIdleFlag = 0x5154;           // player + 0x5154 u8 is_standing_idle (read by follower AI 0x484c0 -> 0x281a14)
+// Unified remote talk UIs (0x42, 0x43, 0x71, 0xcf, 0x4a, 0x88, 0x05, 0x25/0x39/0xca, 0x8a/0x8b, 0x8c/0x8d/0x8e, 0x9b):
+constexpr uint64_t kBagPickEligible = 0x46eb30;        // (u8 lane, u32 item_id) -> bit 0: item eligible for 0x42 bag picker
+constexpr uint64_t kBagPickOpen = 0xa99e98;            // (u8 slot, const void* params): opens 0x8d bag picker
+constexpr uint64_t kBagPickOpenCheck = 0xa9a37c;       // (u8 slot, u32 mode): returns bit 0 = 1 while 0x8d picker is open
+constexpr uint64_t kBagPickResult = 0xa9a688;          // (u8 slot) -> u16 picked bag slot (<130 or 0xffff)
+constexpr uint64_t kBagPickItemPtr = 0xa9a68c;         // (u8 slot) -> Item* of picked bag slot
+constexpr uint64_t kQtyReqItemId = 0x457320;           // (u8 lane) -> u32 request item id (0x43)
+constexpr uint64_t kQtyStockBag = 0x2e9e00;            // (u8 lane, u32 item_id) -> u32 bag stock
+constexpr uint64_t kQtyStockStorage = 0x2ea02c;        // (u8 lane, u32 item_id) -> u32 storage stock
+constexpr uint64_t kQtyPickOpen = 0xa9b2b0;            // (u32 item_id, u32 min, u32 max, u8 flag): opens 0xae qty picker (0x43)
+constexpr uint64_t kQtyPickCheck = 0xa9b350;           // () -> bit 0 = 1 while 0xae qty picker is open (0x43)
+constexpr uint64_t kQtyPickResult = 0xa9b3f8;          // () -> u32 chosen qty (0x43)
+constexpr uint64_t kQtyItemBuild = 0x9ca7b0;           // (out_item*, u32 item_id)
+constexpr uint64_t kQtyPick2Open = 0xa934f4;           // (item*, u32 min, u32 max, u8 flag, u32 stock): opens 0xae (0x71/0xcf)
+constexpr uint64_t kQtyPick2Check = 0xa93598;          // () -> bit 0 = 1 while open (0x71/0xcf)
+constexpr uint64_t kQtyPick2Result = 0xa93640;         // () -> u32 chosen qty (0x71/0xcf)
+constexpr uint64_t kVariantItemOpen = 0xa9ad84;        // (Item*, u32 mode): opens 0xfd item variant picker (0x4a)
+constexpr uint64_t kVariantCheck = 0xa9aebc;           // () -> bit 0 = 1 while 0xfd is open (0x4a/0x88)
+constexpr uint64_t kVariantResult = 0xa9af80;          // () -> const u32[6]* result (0x4a)
+constexpr uint64_t kTipPopupOpenA = 0xa8a8b0;          // (u8 slot, u32 id, u8 a, u8 b): tutorial popup 0xde (0x05)
+constexpr uint64_t kTipPopupOpenB = 0xa8cc30;          // (u8 slot, u32 id, u32 a, u8 b): tutorial popup 0x8c (0x05)
+constexpr uint64_t kTipPopupCheck = 0xa8aa5c;          // (u8 slot) -> bit 0 = 1 while 0xde/0x8c open
+constexpr uint64_t kTipUnlockCall = 0x5d1620;          // (R + 0x108, u32 id, u8 1): server tutorial unlock
+constexpr uint64_t kTipSeenBase = 0x6d7df5;            // R + 0x6d7df5 + id * 2 bit 2 = seen
+constexpr uint64_t kInfoCardOpenA = 0xa87384;          // (u32 card_id): 0x25
+constexpr uint64_t kInfoCardOpenB = 0xa87424;          // (u32 card_id, u32 sub): 0x39
+constexpr uint64_t kInfoCardOpenC = 0xa874b8;          // (u32 card_id): 0xca
+constexpr uint64_t kInfoCardCheck = 0xa875a8;          // (u8 slot) -> bit 0 = 1 while 0xc3 open
+constexpr uint64_t kMaterialsDropCheck = 0xa94b90;     // (u8 a, u8 b) -> bit 0 = 1 while widget open (0x8b)
+constexpr uint64_t kBannerOpenA = 0xa92a84;            // (u32 id): 0x8c
+constexpr uint64_t kBannerOpenB = 0xa92b28;            // (u32 id): 0x8d
+constexpr uint64_t kBannerCheck = 0xa92bcc;            // () -> bit 0 = 1 while 0xaa banner open (0x8e)
+constexpr uint64_t kRunnerQty43 = 0x1658;              // runner + 0x1658 u32 qty result (0x43)
+constexpr uint64_t kRunnerQty71 = 0x1678;              // runner + 0x1678 u32 qty result (0x71)
+constexpr uint64_t kRunnerQtyCfItem = 0x1610;          // runner + 0x1610 u32 item_id, +0x1614 u32 cap, +0x1618 u32 result (0xcf)
+constexpr uint64_t kRunnerVariantOut = 0x16c4;         // runner + 0x16c4..0x16dc u32s (0x4a)
+
 }  // namespace nxrt::games::pkp::layout

@@ -266,8 +266,9 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
             }
         }
     }
-    // 10. A1: Stage-change FSM (for server-commanded travel)
+    // 10. A1: Stage-change FSM (for server-commanded travel) + RoomManager enter/exit transition FSM (0x960260; zero R writes)
     if (gm) call_f(c, L::kStageChangeFsm, gm + L::kGmStageChangeOff, dt);
+    call_f(c, L::kRoomManagerTick, guest::deref(g_base + L::kRoomManager), dt);
     // 11. A1: Lift black fade curtain ONCE after StageBringUp (0xb93fc) finishes sky/env init (flags bit 0), avoiding white-void exposure.
     // Never re-lift after g_fade_lifted is true so intentional cutscene / gate / home / travel fade-outs are not aborted.
     if (!g_fade_lifted && world::trip::phase(g_base) >= L::kTripRecordReady) {

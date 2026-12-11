@@ -17,6 +17,7 @@
 #include "nxrt/log.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_talk_lanes.h"
+#include "world/server/pkp_world_talk_remote.h"
 #include "world/server/pkp_world_talk_window.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -97,6 +98,8 @@ struct Talk {
     uint64_t camera_ends = 0;                         // lane 1 event-camera moves ended here (end_camera_move)
     double changed_s = 0, stall_logged_s = 0;         // the dispatcher trace last changed (kStallSeconds), the stall line last logged
     uint32_t cur_cmd = 0;                             // the command that trace names
+    talk_remote::WaitState remote_wait;
+    uint32_t remote_seq = 0;
 };
 
 uint64_t g_base = 0;
@@ -387,7 +390,12 @@ int on_dispatch(::Ctx* c, uint64_t, void*) {
     const uint32_t step0 = guest::rd<uint32_t>(track + L::kTrackStep);
     const CmdKind kind = cmd_kind(id);
     uint64_t ret = 0;
-    if (kind == CmdKind::Stub || kind == CmdKind::Remote) {
+    if (kind == CmdKind::Remote && talk_remote::handles(id)) {
+        proto::Present rp;
+        bool emit_rp = false;
+        ret = talk_remote::dispatch(c, g_base, t.id, t.chara, lane, r, cmd, id, &t.remote_seq, &t.remote_wait, now_s(), &rp, &emit_rp);
+        if (emit_rp) present(t, std::move(rp));
+    } else if (kind == CmdKind::Stub || kind == CmdKind::Remote) {
         NXLOG_I(kTag, "talks: talk %u lane %u %s command 0x%x ended immediately with 0", t.id, lane, cmd_kind_name(kind), id);
     } else if (kind == CmdKind::Cue) {
         proto::Present p;
@@ -590,6 +598,12 @@ void progress(unsigned place, double now) {
                 t.id, place, kOrphanSeconds, kIdle, lane_line(lane).c_str());
     }
     if (t.forced && now - t.orphan_s > 2 * kOrphanSeconds) return end(place, "given up (the runner would not stop)");
+    if (t.remote_wait.seq != 0) {
+        if (t.orphan) talk_remote::cancel(&t.remote_wait, "the talk is orphaned", t.id);
+        else if (now - t.remote_wait.started_s > kAnswerSeconds)
+            talk_remote::cancel(&t.remote_wait, "the causer did not answer in time", t.id);
+        return;
+    }
     talk_window::Wait w;
     if (!talk_window::waiting(t.id, &w)) {
         // Nothing waits on the causer: a server-run command that keeps returning 1 is the talk's only hold, which had no deadline but
@@ -645,6 +659,15 @@ void on_answer(unsigned slot, const proto::Answer& a) {
         if (!pl || pl->slot != slot) continue;
         Talk& t = *pl;
         if (a.talk != t.id) break;
+        if (a.type == proto::AnswerType::UiResult) {
+            if (!talk_remote::on_answer(&t.remote_wait, a)) {
+                NXLOG_I(kTag, "talks: ui-result of %s to talk %u seq %u not taken (waiting seq %u)", who(slot).c_str(), a.talk, a.seq,
+                        t.remote_wait.seq);
+                return;
+            }
+            ++t.answered;
+            return;
+        }
         std::string why;
         if (!talk_window::answer(t.id, a, &why)) {
             NXLOG_I(kTag, "talks: answer of %s to talk %u seq %u not taken: %s", who(slot).c_str(), a.talk, a.seq, why.c_str());

@@ -419,6 +419,32 @@ void run(::Ctx* c, const Queued& q) {
         case proto::IntentType::BuildKit:    // H6: building kits (pkp_world_building.h)
             menu_ok = building::run(c, g_base, slot, in, &what, &menu_why);
             break;
+        case proto::IntentType::ActorHit: {
+            const uint64_t gm = guest::deref(g_base + L::kGameState);
+            const uint64_t hit_mgr = (gm && guest::ok(gm + L::kGmAbilityHitboxOff, 8)) ? guest::rd<uint64_t>(gm + L::kGmAbilityHitboxOff) : 0;
+            const uint64_t attacker = players::in_slot(g_base, slot);
+            const uint64_t target = residents::actor_of(g_base, in.chara);
+            if (!hit_mgr || !attacker || !target || !guest::ok(attacker + L::kPlayerActorId + 2, 2) ||
+                !guest::ok(target + L::kPlayerActorId + 2, 2)) {
+                menu_ok = false;
+                menu_why = "actor-hit target or attacker unavailable";
+                break;
+            }
+            const uint64_t handler = hit_mgr + L::kAbilityHitHandlerOff;
+            const uint64_t sp = guest::scratch(c, 0x100);
+            const uint64_t rec_addr = sp + 0x40;
+            std::memcpy(reinterpret_cast<void*>(rec_addr), in.hit_rec, sizeof in.hit_rec);
+            guest::wr<uint16_t>(rec_addr + 0x18, guest::rd<uint16_t>(attacker + L::kPlayerActorId));
+            guest::wr<uint16_t>(rec_addr + 0x1a, guest::rd<uint16_t>(target + L::kPlayerActorId));
+            guest::wr<uint64_t>(sp + 0x00, static_cast<uint64_t>(in.flag));
+            guest::wr<uint64_t>(sp + 0x08, rec_addr);
+            guest::wr<uint64_t>(sp + 0x10, static_cast<uint64_t>(in.upper));
+            guest::call_n<8>(c, g_base + L::kAbilityActorHit,
+                             {handler, attacker, target, in.regs[3], in.regs[4], in.regs[5], in.regs[6], in.regs[7]}, sp);
+            what = "actor-hit chara " + std::to_string(in.chara) + " ability " + std::to_string(in.regs[4]) + " react " +
+                   std::to_string(in.regs[6]);
+            break;
+        }
         default:
             break;
     }

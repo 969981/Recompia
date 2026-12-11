@@ -31,7 +31,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 26;   // 26: M11 legacy protocol removal (no Screen*, DigestCheck/Resync, CraftResult, Outcome, UiDone)
+inline constexpr uint16_t kProtocolVersion = 27;   // 27: ActorHit intent + unified RemoteUi/UiResult talk commands
 inline constexpr const char* kTag = "world";   // log tag of the world server's game layer
 
 // ---- message kinds (pkp_world_proto_kinds.cpp) ----
@@ -265,6 +265,7 @@ enum class IntentType : uint8_t {
                     // gives that resident to the player's body (followers::call), so the party is the server's
     Craft = 17,     // native Craft (0xe3/0xee) execution intercept 0x74df80: menu = {recipe_id, count, consume, 0}
     StampExchange = 18, // native Stamp Rally (0x127) coin exchange intercept 0x645ebc: menu = {0, 0, 0, 0}
+    ActorHit = 19,  // ability hitbox hit on a resident (0x428ea0): chara, regs[3..7], flag (turn), upper (skip_vfx), hit_rec[48]
 };
 // BuildKit's menu[0]: which building kit operation the player asked for.
 enum class BuildAction : uint32_t {
@@ -315,6 +316,7 @@ struct Intent {
     uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs; actor ids differ between processes)
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
+    uint8_t hit_rec[0x30] = {};          // ActorHit: 48-byte hit record from 0x426560 -> 0x428ea0
 };
 inline constexpr size_t kMaxContainerSlots = 4096;
 // CellDelta (server -> client, reliable): u16 rows, each: u32 cell word (x & 0xfff | (y & 0xff) << 12 | z << 20), u8 flags, u8 length,
@@ -380,6 +382,18 @@ enum class PresentType : uint8_t {
                    // (camera, fade): the causer plays it on its own lane 0 and answers nothing
     End = 6,       // the talk is over (`why`); the lane is free
     Queued = 7,    // every talk lane is busy: the talk waits, `value` = its place in the queue
+    RemoteUi = 8,  // unified remote talk UI command (0x42 bag picker, 0x43/0x71/0xcf qty, 0x4a variant, 0x05 tutorial, 0x25/0x39/0xca card, 0x3a/0x8a/0x8b/0x8c/0x8d/0x8e)
+};
+enum class RemoteUiKind : uint8_t {
+    None = 0,
+    BagPicker = 1,      // 0x42: ui_p[0]=mode, ui_blob=17B 130-slot eligibility bitmask -> ui_vals[0]=slot (0..129 or 0xffff)
+    QuantityPicker = 2, // 0x43/0x71/0xcf: ui_p[0]=variant(0=0x43,1=0x71/0xcf), ui_p[1]=item_id, ui_p[2]=max, ui_p[3]=stock -> ui_vals[0]=qty
+    ItemVariant = 3,    // 0x4a: ui_p[0]=bag_slot -> ui_vals[0..5]
+    Tutorial = 4,       // 0x05: ui_p[0]=tip_id, ui_p[1]=style(0=0xde,1=0x8c) -> ack
+    InfoCard = 5,       // 0x25/0x39/0xca: ui_p[0]=which(0=0x25,1=0x39,2=0xca), ui_p[1]=card_id, ui_p[2]=sub -> ack
+    StatusOverlay = 6,  // 0x3a (fire-and-forget seq=0): ui_p[0]=open(1)/close(0), ui_p[1]=chara
+    MaterialsDrop = 7,  // 0x8a/0x8b: seq=0 open/close(ui_p[0]=0 close); seq>0 wait until closed
+    Banner = 8,         // 0x8c/0x8d/0x8e: seq=0 open(ui_p[0]=0/1, ui_p[1]=id); seq>0 wait until closed
 };
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
@@ -414,14 +428,20 @@ struct Present {
     uint32_t ui_argc = 0;                // Ui: the command's argument count (its record + 0x10)
     std::vector<uint8_t> ui_image;       // Ui: the runner, kRunnerImage bytes
     std::vector<uint8_t> ui_args;        // Ui: the argument list, 8 bytes each (at most kUiArgsMax)
+    RemoteUiKind ui_kind = RemoteUiKind::None; // RemoteUi
+    uint32_t ui_p[4] = {};                     // RemoteUi scalar params
+    std::vector<uint8_t> ui_blob;              // RemoteUi optional blob (e.g. 17 B 0x42 eligibility mask)
 };
-enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3 };
+enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3, UiResult = 4 };
 struct Answer {   // client -> server, reliable
     uint32_t talk = 0, seq = 0;
     AnswerType type = AnswerType::Advance;
     uint8_t index = 0;      // Choice: the picked index
     uint16_t text_id = 0;   // Choice: the picked entry's text id (the server checks it)
     std::string text;       // Text: a keyboard's text
+    uint8_t ui_status = 0;  // UiResult: 0 = ok/done, 1 = cancelled
+    uint8_t ui_count = 0;   // UiResult: 0..6
+    uint32_t ui_vals[6] = {};
 };
 std::vector<uint8_t> encode(const Present& p);
 bool decode(const uint8_t* body, size_t n, Present* p, std::string* why);

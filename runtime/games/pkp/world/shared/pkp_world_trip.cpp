@@ -196,7 +196,11 @@ uint8_t gate_stage(::Ctx* c, uint64_t base, uint64_t trigger, uint32_t* index) {
     guest::wr<uint32_t>(sp + 0x10, guest::rd<uint32_t>(trigger + L::kTriggerKey));
     guest::wr<uint16_t>(sp + 0x14, guest::rd<uint16_t>(trigger + L::kTriggerKey + 4));
     const uint64_t door = guest::call(c, base + L::kRoomFind, rm, sp + 0x10, 0, 0, 0, sp);
-    if (!guest::ok(door + L::kDoorGate, 1)) return 0;
+    if (!guest::ok(door, 8) || !guest::ok(door + L::kDoorGate, 1)) return 0;
+    const uint64_t vt = guest::rd<uint64_t>(door);
+    if (!vt || !guest::ok(vt + L::kDoorVtIsAreaGate, 8)) return 0;
+    const uint64_t is_gate_fn = guest::rd<uint64_t>(vt + L::kDoorVtIsAreaGate);
+    if (!is_gate_fn || !(guest::call(c, is_gate_fn, door, 0, 0, 0, 0, sp) & 1u)) return 0;
     const int8_t gate = guest::rd<int8_t>(door + L::kDoorGate);
     if (gate < 0 || gate > static_cast<int8_t>(kMaxStage)) return 0;
     *index = static_cast<uint8_t>(guest::call(c, base + L::kGateIndex, static_cast<uint8_t>(gate), 0, 0, 0, 0, sp));

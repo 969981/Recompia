@@ -54,6 +54,7 @@ const char* intent_name(IntentType t) {
         case IntentType::Follow: return "follow";
         case IntentType::Craft: return "craft";
         case IntentType::StampExchange: return "stamp-exchange";
+        case IntentType::ActorHit: return "actor-hit";
     }
     return "?";
 }
@@ -120,6 +121,11 @@ std::vector<uint8_t> encode(const Intent& i) {
             w.u32(i.menu[0]);
             w.u8(i.bag.size() == kBagSlots ? 1 : 0);
             if (i.bag.size() == kBagSlots) put_bag(w, i.bag);
+            break;
+        case IntentType::ActorHit:
+            w.u16(i.chara);
+            for (int k = 3; k <= 7; ++k) w.u32(static_cast<uint32_t>(i.regs[k]));
+            w.u8(i.flag).u8(i.upper).bytes(i.hit_rec, sizeof i.hit_rec);
             break;
     }
     return std::move(w.b);
@@ -235,6 +241,13 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
                     return false;
                 }
             }
+            break;
+        case IntentType::ActorHit:
+            i->chara = r.u16();
+            for (int k = 3; k <= 7; ++k) i->regs[k] = r.u32();
+            i->flag = r.u8();
+            i->upper = r.u8();
+            r.bytes(i->hit_rec, sizeof i->hit_rec);
             break;
         default:
             *why = "unknown intent type " + std::to_string(t);
