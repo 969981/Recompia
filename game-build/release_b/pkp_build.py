@@ -141,7 +141,8 @@ if os.path.isfile(os.path.join(SDK, 'guest_base.txt')):
 def use_game_build(main_build_id):
     """The module table and site lists of the build of main the dump is (config.py for_build: 3.0.0's main.sites, 2.0.1a's
     main201.sites), placed at the kit's guest base. Called at load for the main build and again by verify() for the dump's."""
-    global GAME, MODULES, SITES, RUNTIME_SUFFIX
+    global GAME, MODULES, SITES, RUNTIME_SUFFIX, GAME_BUILD_ID
+    GAME_BUILD_ID = main_build_id
     GAME = GAME_BASE.for_build(main_build_id)
     # the runtime is built per game build (game-build/CMakeLists.txt PKP_RT_NAME): pkp_rt for 3.0.0, pkp_rt201 for 2.0.1a
     RUNTIME_SUFFIX = '201' if GAME.version == '2.0.1' else ''
@@ -586,12 +587,22 @@ def check(out, asked=None):
         pgo = load_pgo()
         if made.get('optimize') and not out.prepared and pgo.mismatched(out.at('done.json'), pgo.Store(out.game), pgo.key(done)):
             return False, 'the game code changed: the optimized build makes a new profile', False
-    want = tool_stamp()
-    changed = [k for k in want if done['tools'].get(k) != want[k]]
-    plan_hash = modplan.read_hash(os.path.join(out.game, MOD_PLAN))
+    # the stamp of the game build this build was made for (done.json main_build_id: 2.0.1a's main201.sites, its module table), not
+    # the one selected now: --check and --adopt read no dump and start on 3.0.0, so a 2.0.1a build read as "this release changes
+    # sites" (0.25.0: every update of a 2.0.1a install stopped at adopt). The selection is restored for the caller.
+    selected = GAME_BUILD_ID
+    use_game_build(done.get('main_build_id') or selected)
+    try:
+        want = tool_stamp()
+        changed = [k for k in want if done['tools'].get(k) != want[k]]
+        plan_hash = modplan.read_hash(os.path.join(out.game, MOD_PLAN))
+        relink = False
+        if changed:
+            # the kept libraries were archived with a plan's hash: only the current plan's make this a relink
+            relink = libs_current(out.at('lib'), lib_stamp(done, want, compiler_id(), plan_hash))
+    finally:
+        use_game_build(selected)
     if changed:
-        # the kept libraries were archived with a plan's hash: only the current plan's make this a relink
-        relink = libs_current(out.at('lib'), lib_stamp(done, want, compiler_id(), plan_hash))
         return False, 'this release changes ' + ', '.join(changed), relink
     if done.get('mod_hooks', '') != plan_hash:
         return False, "the mods' hook points changed", False

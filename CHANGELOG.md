@@ -26,6 +26,13 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+## 0.25.1 (build C: Cockatrice Hotfix a1)
+
+**Update:** press **Update** in the launcher. If you installed 0.25.0 by hand, press **Set up** once more. Saves and shaders are kept; no shader is rebuilt.
+
+### Fixed
+- Updating with a 2.0.1a dump stopped with "The prepared game code cannot be put in place (this release changes sites)", and after a manual install the launcher kept asking for Set up. Builds are now checked against the game version they were made for.
+
 ## 0.25.0 (build C: Chimera)
 
 **Game version 3.0.0 is now the main version. Support for 2.0.1a is limited and will end.** A 2.0.1a dump still works with this release, but it stays as it is: new features and fixes are made for 3.0.0 only, and a future release will stop supporting 2.0.1a. Dump update 3.0.0 when you can; after the update the launcher asks for your 3.0.0 files.
