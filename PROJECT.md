@@ -68,8 +68,7 @@ What that means in practice:
 
 **Testing and the PC:**
 
-- AI agents do not start the game, and never move the real mouse or type real keys, unless the person running them says so.
-  Verification is a clean build plus careful reading.
+- AI agents do not move the real mouse or keyboard during unrelated work unless asked — **except** when verifying a build before handing it to the repo owner, testers, or users, which **must** follow section 6.10 (real launcher and in-game UI flow, never CLI shortcuts). Section 6.10 outranks this line.
 - The runtime has no unit tests (removed on purpose). Do not add any. The launcher's Rust tests and JS checks are kept and must pass.
   Exception: the co-op test kit (testtools builds only: the game-side bridge in `runtime/games/pkp/test/`, channel impairment,
   `COOP_MUT_IF` twins, `tools/coop-test/`, `tools/coop-flight/` tests). It is run by a person, never by an agent.
@@ -378,6 +377,15 @@ Headless client runs and log-only checks hide crashes, UI bugs, broken animation
 - Never launch a test client with `NXRT_BOOT_GFX=null` or any headless/synthetic shortcut unless the repo owner explicitly asks for one.
 - Every fix must be verified the same way a player uses it: with the real rendered client, controlling the character through the world, actually triggering the feature/dialog/ability/menu, and confirming the result visually and functionally before declaring it fixed or deploying it.
 - Always ask: *"Is this how users will use it?"* If the answer is no, don't test or implement it that way.
+
+### 6.10 ABSOLUTE RULE: Test every build yourself the exact way a non-technical user uses it — never via CLI commands or shortcuts.
+
+Before any build reaches the repo owner, a tester, or players, the agent that built or deployed it must test it first, end-to-end, through the exact same path a user with zero technical knowledge takes.
+
+- Always ask: *"Is this how a user with ZERO technical knowledge would use, play, or test this?"* If the answer is **no**, do not test it that way and do not take shortcuts.
+- Never verify a build, launch flow, or feature by running binaries from a terminal, passing CLI flags, using wrapper scripts, or taking shortcuts that a real player would never use.
+- Test through the real launcher and real rendered game UI — opening the launcher, navigating and clicking buttons with the mouse/gamepad the way a player does, hosting/joining/playing through the UI, and confirming the actual rendered result works before handing the build to the repo owner, testers, or users.
+- A build that has not been verified through the real user path is not ready to hand over.
 
 ---
 
