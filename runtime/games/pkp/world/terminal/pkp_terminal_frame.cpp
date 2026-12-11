@@ -12,6 +12,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_drops.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_puppets.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
@@ -125,7 +126,11 @@ void tick_env_render(::Ctx* c, float dt) {
 }
 
 int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
-    if (!g_base || !stage_ready(g_base)) return 0;
+    if (!g_base || !stage_ready(g_base)) {
+        g_fade_lifted = false;
+        g_fade_wait_logged = false;
+        return 0;
+    }
     const uint64_t gm = c->x[0];
     const float dt = c->v[0].f[0];
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -264,7 +269,8 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     // 10. A1: Stage-change FSM (for server-commanded travel)
     if (gm) call_f(c, L::kStageChangeFsm, gm + L::kGmStageChangeOff, dt);
     // 11. A1: Lift black fade curtain once StageBringUp (0xb93fc) finishes sky/env init (flags bit 0), avoiding white-void exposure.
-    if (n == 1 || !g_fade_lifted || (n % 30) == 0) {
+    // Skip while a coordinated area/home travel transition is actively leaving the stage.
+    if ((n == 1 || !g_fade_lifted || (n % 30) == 0) && world::trip::phase(g_base) >= L::kTripRecordReady) {
         const bool sbu_ready = !sbu || !guest::ok(sbu + L::kSbuFlagsOff + 4, 4) ||
                                ((guest::rd<uint32_t>(sbu + L::kSbuFlagsOff) & 1u) != 0);
         const bool out = guest::call(c, g_base + L::kFadeIsOut, 0) != 0;

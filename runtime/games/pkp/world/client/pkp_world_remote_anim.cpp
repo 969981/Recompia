@@ -94,7 +94,12 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, dou
                 chara_num = static_cast<uint16_t>(guest::call(c, fn, a) & 0xffff);
         }
     }
-    ++(anim::play_motion(c, g_base, a, chara_num, want.motion) ? g_res_motion_plays : g_res_motion_refused);
+    const uint16_t have_m = anim::motion_index(c, g_base, a);
+    const bool ok = anim::play_motion(c, g_base, a, chara_num, want.motion);
+    ++(ok ? g_res_motion_plays : g_res_motion_refused);
+    if (g_res_motion_plays + g_res_motion_refused <= 20 || (g_res_motion_plays + g_res_motion_refused) % 500 == 0)
+        NXLOG_I(kTag, "remote anim: resident %u (chara_num %u) action %u motion %u -> %u: %s (now %u)",
+                chara, chara_num, have, have_m, want.motion, ok ? "played" : "refused", anim::motion_index(c, g_base, a));
 }
 
 void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::Anim& want, double t) {

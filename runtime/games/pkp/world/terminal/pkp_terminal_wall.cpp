@@ -790,7 +790,6 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kDropPickup, &on_native_drop_pickup);
     hooks.add_entry(base + L::kPartPickUp, &on_native_part_pickup);
     hooks.add_entry(base + L::kAutoPickup, &on_native_auto_pickup);
-    hooks.add_entry(base + L::kGateEntry, &cut_outside_owner);
     hooks.add_entry(base + L::kBreakLeaf, &on_native_break_block);
     hooks.add_entry(base + L::kBreakPartLeaf, &on_native_break_part);
     hooks.add_entry(base + L::kBreakDrop, &cut_outside_owner);

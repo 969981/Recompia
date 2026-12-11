@@ -22,6 +22,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
+#include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_client.h"
 #include "world/terminal/pkp_terminal_frame.h"
 #include "world/terminal/pkp_terminal_hud.h"
@@ -108,6 +109,7 @@ void install(const FeatureInstall& in) {
     wc::shared::start(in.base);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
     world::terminal::input::start(in.base);
+    world::terminal::travel::install(in.hooks, in.base);
     world::terminal::travel::start(in.base);
     world::terminal::hud::clear();
     world::terminal::talk::clear();
@@ -153,6 +155,7 @@ void remove() {
         wc::apply::stop();
         world::terminal::input::stop();
         world::terminal::travel::stop();
+        world::trip::reset();
         world::terminal::hud::clear();
         world::terminal::talk::clear();
         world::terminal::wall::remove();
