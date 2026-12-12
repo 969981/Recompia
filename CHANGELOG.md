@@ -26,6 +26,9 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Fixed
+- Mods on game 3.0.0: before, the launcher planned every Modtopia mod's hook points for game 2.0.1, so on 3.0.0 Set up refused them all (setup.log) and a mod made for 3.0.0 started without its hooks, and Browse on the Mods page listed 2.0.1 mods as fitting; now both follow the game files you chose (3.0.0, or 2.0.1a). Still not: installs on one PC share that choice, so after picking another install's game files, Set up builds for those
+
 ## 0.25.3 (build C: Cerberus Hotfix a3)
 
 **Update:** press **Update** in the launcher. Saves and shaders are kept; no shader is rebuilt. If Set up stopped at shader translation, press **Set up** once more after updating.
