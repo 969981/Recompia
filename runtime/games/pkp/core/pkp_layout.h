@@ -596,6 +596,10 @@ constexpr uint64_t kMinigame = M(0x36e3c28), kMinigameHalves = M(0xe2118), kMini
 constexpr uint64_t kRoomMgr = M(0x36fb930), kRoomSeq = 0x4810, kRoomSeqSize = 0x80;
 constexpr uint64_t kRoomSeqState = 0x60, kRoomSeqAnswer = 0x64, kRoomSeqKey = 0x44, kRoomSeqTimer = 0x6c;
 constexpr uint32_t kRoomSeqIdle = 0x14;
+// State 4 of room enter (0xa249c8 in 3.0.0 / 0x95a608 in 2.0.1a; #1297) waits on chunk ready in **(main + kGotChunkMesh) and four
+// load-gate bytes in *(main + kMotionPackMgr) (bytes 0..2 outside 1..32, byte 3 > 4).
+constexpr uint64_t kChunkTableOff = 0x6000030, kChunkReadyOff = 0x600d070, kChunkSlotStride = 0xc040;
+constexpr uint64_t kRoomWaitByte0 = 0x769, kRoomWaitByte1 = 0x76a, kRoomWaitByte2 = 0x76b, kRoomWaitByte3 = 0x76c;
 // The room entry 0x7b25a0(mgr, w1 player, x2 record: +8 u32 room id, +0xc u32, +0x10 u8 kind, +0x12 u8), the room exit
 // 0x7b3ca0(mgr, w1 player, w2 room index + 1, ...); the host's AccessRoom_Request handler 0x54dde4(msg: +0x34 u8 member,
 // +0x38 u32 room, +0x40 u8 kind 0 enter / 1 leave / 2) and a member's AccessRoom_Response apply 0x54e0ac(msg: +0x34 u32 room,
