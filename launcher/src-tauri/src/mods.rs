@@ -674,7 +674,7 @@ mod tests {
         let library = binary.join(if cfg!(windows) { "mod.dll" } else if cfg!(target_os = "macos") { "mod.dylib" } else { "mod.so" });
         fs::write(&library, b"fixture-code-one").unwrap();
         let mut manifest = fs::read_to_string(folder.join("mod.toml")).unwrap();
-        manifest.push_str("\n[[hooks.\"2.0.1\"]]\nname = \"probe\"\ntarget = \"main+0x100\"\nword = 0xd503201f\nkind = \"observe\"\n");
+        manifest.push_str(&format!("\n[[hooks.\"{}\"]]\nname = \"probe\"\ntarget = \"main+0x100\"\nword = 0xd503201f\nkind = \"observe\"\n", ffi::game_version()));
         fs::write(folder.join("mod.toml"), manifest).unwrap();
         set_enabled(&dir, "demo", false, false).unwrap();
         assert!(set_enabled_in(&dir, "demo", true, false, &p(&b), false).is_err());

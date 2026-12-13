@@ -49,5 +49,7 @@ if [ -n "$rid" ]; then
     dotnet publish "$work/src/PokoHex.Extract/PokoHex.Extract.csproj" -c Release -r "$rid" --self-contained \
         -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=none -p:NuGetAudit=false -o "$extractor_dir" $nuget
     cp "$work/src/LICENSE.txt" "$extractor_dir/LICENSE.txt"
+    cp "$launcher/pokohex/browse-textures.cmd" "$extractor_dir/"
+    cp "$launcher/pokohex/browse-textures.ps1" "$extractor_dir/"
     echo "built $extractor_dir (pokohex-extract for $rid)"
 fi

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed (Save Editor)
+- **Before:** 3.0.0 saves had missing secondary-bar items and reaction icons, and the inventory and villager views were harder to use; editor controls were untranslated.
+- **Now:** 3.0.0 save data is supported, inventory slots use the right icons and clearer counts, both bars appear together, villagers and Pokédex entries use scrollable portrait grids with their details inspector, the Map tab is removed, and the editor UI is translated into all nine supported languages. Texture browsing is available from the packaged PokoHex tools.
+- **Still not:** catalog names from game data are not translated by these UI strings; they continue to use the existing game-data localization path.
+
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
@@ -25,6 +30,14 @@
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
+
+## 0.25.4 (build C: Cyclops Hotfix a4)
+
+**Update:** press **Update** in the launcher, then **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
+
+### Fixed
+- Mods on game 3.0.0: before, the launcher planned every Modtopia mod's hook points for game 2.0.1, so on 3.0.0 Set up refused them all (setup.log) and a mod made for 3.0.0 started without its hooks, and Browse on the Mods page listed 2.0.1 mods as fitting; now both follow the game files you chose (3.0.0, or 2.0.1a). Still not: installs on one PC share that choice, so after picking another install's game files, Set up builds for those
+- Diagnostics: sample pegged guest threads and log room-entry state 4 stalls in `pkp.log` to help diagnose rare freeze/hang reports (#1298)
 
 ## 0.25.3 (build C: Cerberus Hotfix a3)
 
