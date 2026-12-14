@@ -256,7 +256,7 @@ const AT_CLOCK_OFFSET = pkp('time', 'clock_offset');
 const AT_CLOCK_SCOPE = pkp('time', 'clock_scope');
 const AT_EVENT_PRESET = pkp('time', 'event_preset');
 const TIMED_EVENTS = [
-  { id: 'copycat', label: t('Copycat Challenge (April 2, 2026)') },
+  { id: 'copycat', label: t('Copycat Challenge (April 1, 2026)') },
   { id: 'hoppip', label: t('Timed event (March 12, 2026)') },
   { id: 'bulbasaur', label: t('Timed event (April 21, 2026)') },
   { id: 'sableye', label: t('Timed event (May 1, 2026)') },

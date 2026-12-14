@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed (Launcher)
+- **Before** The Copycat Challenge timed-event toggle used April 2, 2026, the event's end date, so the challenge did not start.
+- **Now** The toggle uses April 1, 2026, the event's first day, and its label shows that date in every language.
+- **Still not** The other timed-event toggles are unchanged. Update only: no Set up again, shaders are unchanged.
+
 ### High refresh rates and graphics settings
 - **Before** Short frames near 120 FPS could repeat the player position on 2.0.1a. Closing the camera controls could also lower the frame limit in free play.
 - **Now** On 2.0.1a, movement uses elapsed time every frame above 60 FPS and two worker fixes cover object updates and loading messages. Both builds keep normal frame pacing outside scripted events. Desktop players can enter a frame limit and select a graphics cache budget. Compatible Windows systems can use 2x or 3x DLSS Frame Generation with the required Streamline components.

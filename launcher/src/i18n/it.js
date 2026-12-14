@@ -327,7 +327,7 @@ export default {
   'Legion Go S': 'Legion Go S',
   'Laptop': 'Portatile',
   'Desktop PC': 'PC desktop',
-  'Copycat Challenge (April 2, 2026)': 'Sfida Copycat (2 aprile 2026)',
+  'Copycat Challenge (April 1, 2026)': 'Sfida Copycat (1 aprile 2026)',
   'Timed event (March 12, 2026)': 'Evento a tempo limitato (12 marzo 2026)',
   'Timed event (April 21, 2026)': 'Evento a tempo limitato (21 aprile 2026)',
   'Timed event (May 1, 2026)': 'Evento a tempo limitato (1 maggio 2026)',
