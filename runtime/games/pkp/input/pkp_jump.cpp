@@ -34,6 +34,7 @@
 
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
+#include "nxrt/motion_trace.h"
 #include "nxrt/memory.h"
 
 namespace nxrt::games::pkp {
@@ -81,6 +82,12 @@ int hook_set_step(::Ctx* c, uint64_t, void*) {
     g.applied = 1.0f;
     float step[4];
     std::memcpy(step, reinterpret_cast<const void*>(src), sizeof step);
+    if (motion::active()) {
+        float pos[3];
+        if (guest::read(ch + layout::kPosition, pos))
+            motion::record(motion::latest_sim(), "step pos=%.5f,%.5f,%.5f delta=%.5f,%.5f,%.5f air=%d scale=%.5f",
+                           pos[0], pos[1], pos[2], step[0], step[1], step[2], (rd<uint64_t>(body + kBodyFlags) & kAirborne) != 0, applied);
+    }
     const float h = std::hypot(step[0], step[2]);
     if (!std::isfinite(h)) return 0;
     if (!(rd<uint64_t>(body + kBodyFlags) & kAirborne)) {

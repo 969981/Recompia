@@ -40,6 +40,7 @@ constexpr uint64_t kCamStick = M(0x8d6b0);                                     /
 constexpr uint64_t kCamField = M(0x8d650);                                     // mid: x19 camera, the update past its scene check, before the turn gate
 constexpr uint64_t kFollowGate = M(0x266868);                                  // mid: w0 bit 0 = run the follow placement (0x783c0) this frame
 constexpr uint64_t kViewsGlobal = M(0x36e3dc8);                                // object whose byte +562 says two views (split screen)
+constexpr uint64_t kMovementThreshold201 = 0x24999c;  // 2.0.1a only, w8 minimum elapsed time before the comparison
 using layout::kSaveRoot;
 constexpr int kFullLevel = 30;
 constexpr int kTableW = 1920, kTableH = 1080;
@@ -169,6 +170,7 @@ int hook_text_writer_style(::Ctx* c, uint64_t, void*);
 int hook_frame_multiplier(::Ctx* c, uint64_t, void*);
 int hook_tween_step(::Ctx* c, uint64_t, void*);
 int hook_sync_period(::Ctx* c, uint64_t, void*);
+int hook_movement_threshold(::Ctx* c, uint64_t, void*);
 int hook_fixed_step_rate(::Ctx* c, uint64_t, void*);
 int hook_cam_follow_rate(::Ctx* c, uint64_t, void*);
 void hook_cam_air_step(::Ctx* c, uint64_t, void*);
