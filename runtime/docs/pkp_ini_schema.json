@@ -7,7 +7,7 @@
         {"key": "target_fix", "type": "choice", "default": "screen", "choices": ["off", "screen", "all"], "env": "NXRT_PKP_TARGET_FIX", "scope": "pc", "doc": "Render targets made at a literal 1920x1080 follow the render size: screen-relative ones, all, or none. Next start."},
         {"key": "scene_viewport_fix", "type": "bool", "default": "1", "env": "NXRT_PKP_SCENE_VIEWPORT_FIX", "scope": "pc", "doc": "Keep the 3D scene's viewport whole when it renders below its targets' size. Next start."},
         {"key": "frame_time_fix", "type": "bool", "default": "1", "env": "NXRT_PKP_FRAME_TIME_FIX", "scope": "pc", "doc": "Above 60 fps, the game's 60 Hz steps run at the right speed. Next start."},
-        {"key": "event_hold", "type": "bool", "default": "1", "env": "NXRT_PKP_EVENT_HOLD", "scope": "pc", "doc": "With frame_time_fix: hold the game at 60 Hz steps while the camera cannot turn (events, loading). Next start."},
+        {"key": "event_hold", "type": "bool", "default": "1", "env": "NXRT_PKP_EVENT_HOLD", "scope": "pc", "doc": "With frame_time_fix: use 60 Hz steps at startup and during scripted scenes. Next start."},
         {"key": "event_hold_ms", "type": "int", "default": "1500", "min": 0, "max": 10000, "clamped": true, "env": "NXRT_PKP_EVENT_HOLD_MS", "scope": "pc", "doc": "How long the event hold stays after free play resumes, in ms. Next start."},
         {"key": "mouse_camera", "type": "bool", "default": "1", "env": "NXRT_PKP_MOUSE_CAMERA", "scope": "player", "doc": "Turn the follow camera with the raw mouse. Next start."},
         {"key": "game_frame_limit", "type": "bool", "default": "0", "env": "NXRT_PKP_GAME_FRAME_LIMIT", "scope": "pc", "doc": "Keep the game's own 60 Hz frame wait. Next start."},

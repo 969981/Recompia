@@ -327,7 +327,7 @@ export default {
   'Legion Go S': 'Legion Go S',
   'Laptop': '筆記型電腦',
   'Desktop PC': '桌上型電腦',
-  'Copycat Challenge (April 2, 2026)': '百變怪挑戰（2026 年 4 月 2 日）',
+  'Copycat Challenge (April 1, 2026)': '百變怪挑戰（2026 年 4 月 1 日）',
   'Timed event (March 12, 2026)': '限時活動（2026 年 3 月 12 日）',
   'Timed event (April 21, 2026)': '限時活動（2026 年 4 月 21 日）',
   'Timed event (May 1, 2026)': '限時活動（2026 年 5 月 1 日）',

@@ -448,7 +448,7 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `target_fix` | pc | `screen` | `off` `screen` `all` | `NXRT_PKP_TARGET_FIX` | Render targets made at a literal 1920x1080 follow the render size: screen-relative ones, all, or none. Next start. |
 | `pkp` | `scene_viewport_fix` | pc | `1` | `1` `0` | `NXRT_PKP_SCENE_VIEWPORT_FIX` | Keep the 3D scene's viewport whole when it renders below its targets' size. Next start. |
 | `pkp` | `frame_time_fix` | pc | `1` | `1` `0` | `NXRT_PKP_FRAME_TIME_FIX` | Above 60 fps, the game's 60 Hz steps run at the right speed. Next start. |
-| `pkp` | `event_hold` | pc | `1` | `1` `0` | `NXRT_PKP_EVENT_HOLD` | With frame_time_fix: hold the game at 60 Hz steps while the camera cannot turn (events, loading). Next start. |
+| `pkp` | `event_hold` | pc | `1` | `1` `0` | `NXRT_PKP_EVENT_HOLD` | With frame_time_fix: use 60 Hz steps at startup and during scripted scenes. Next start. |
 | `pkp` | `event_hold_ms` | pc | `1500` | `0` to `10000` (clamped into it) | `NXRT_PKP_EVENT_HOLD_MS` | How long the event hold stays after free play resumes, in ms. Next start. |
 | `pkp` | `mouse_camera` | player | `1` | `1` `0` | `NXRT_PKP_MOUSE_CAMERA` | Turn the follow camera with the raw mouse. Next start. |
 | `pkp` | `game_frame_limit` | pc | `0` | `1` `0` | `NXRT_PKP_GAME_FRAME_LIMIT` | Keep the game's own 60 Hz frame wait. Next start. |
@@ -609,7 +609,8 @@ The play-mode settings file `controls.ini` (key `[play] controls`) holds the key
 | `display` | `bloom` | pc | `1` | `1` `0` |  | The game's bloom. |
 | `display` | `chromatic_aberration` | pc | `1` | `1` `0` |  | The game's chromatic aberration. |
 | `display` | `quality_preset` | pc | `switch2` | `switch2` `high` `ultra` `steamdeck` `legion_go_s` `laptop` `desktop` `custom` |  | The set of values last picked on the F1 Graphics page (games with quality hooks); custom after a change by hand. |
-| `display` | `fast_gpu_memory` | pc | `1` | `1` `0` | `[nvn] pool_mirror`, `NXRT_NVN_POOL_MIRROR` | Device-local copies of the memory pools draws read (up to 2 GiB of video memory). Next start. |
+| `display` | `fast_gpu_memory` | pc | `1` | `1` `0` | `[nvn] pool_mirror`, `NXRT_NVN_POOL_MIRROR` | Keep copies of graphics data in video memory. Next start. |
+| `display` | `gpu_cache_mb` | pc | `auto` | `auto`, `0` `512` `1024` `1536` `2048` `2560` `3072` `3584` `4096` `4608` `5120` `5632` `6144` `6656` `7168` `7680` `8192` | `[nvn] pool_mirror_mb`, `NXRT_NVN_POOL_MIRROR_MB` | Faster GPU Memory cache limit in MiB. Auto uses the renderer budget. Applies on restart. |
 | `display` | `fewer_gpu_waits` | pc | `1` | `1` `0` | `[nvn] pass_barriers`, `NXRT_NVN_PASS_BARRIERS` | No full barrier after passes that only wrote their attachments. Next start. |
 | `display` | `shader_prewarm` | pc | `1` | `1` `0` | `[nvn] prewarm`, `NXRT_NVN_PREWARM` | Build the pipelines recorded by earlier runs ahead of the draws. Next start. |
 | `display` | `uniform_snapshot` | pc | `auto` | `auto` `on` `off` | `[nvn] uniform_snapshot`, `NXRT_NVN_UNIFORM_SNAPSHOT` | Shader constants read from video memory: auto (discrete GPUs with under 7 GiB of video memory or without resizable BAR), on or off. Next start. |
@@ -626,6 +627,7 @@ The play-mode settings file `controls.ini` (key `[play] controls`) holds the key
 | `hdr` | `highlight_boost` | pc | `1` | `0` to `2` | `[hdr] highlight_boost`, `NXRT_HDR_HIGHLIGHT_BOOST` | 0 = the game's SDR look up to its own white, 1 = highlights reach the peak. |
 | `upscale` | `mode` | pc | `off` | `off` `fsr1` `fsr3` `dlss` `xess` `nis` `dlaa` `nearest` `sgsr2` | `[upscale] mode`, `NXRT_UPSCALE_MODE` | Upscaler; spatial is read as fsr1, and a mode this build does not have reads as off. |
 | `upscale` | `aa` | pc | `off` | `off` `smaa_low` `smaa_medium` `smaa_high` `smaa_ultra` | `[upscale] aa`, `NXRT_UPSCALE_AA` | Anti-aliasing of the 3D scene: SMAA on the HDR scene before the tone map (the HUD and the menus are not filtered). |
+| `upscale` | `frame_generation` | pc | `off` | `off` `2x` `3x` |  | NVIDIA DLSS Frame Generation with DLSS or DLAA (restart). 3x falls back to 2x on GPUs without multi-frame support. |
 | `upscale` | `quality` | pc | `quality` | `native` `quality` `balanced` `performance` `ultra_performance` `custom` | `[upscale] quality`, `NXRT_UPSCALE_QUALITY` | The temporal modes' render scale preset. |
 | `upscale` | `sharpness` | pc | `0.8` | `0` to `1` | `[upscale] sharpness`, `NXRT_UPSCALE_SHARPNESS` | Sharpening (1 = sharpest). |
 | `upscale` | `scene_scale` | pc | `100` | `25` to `100` | `[upscale] scene_scale`, `NXRT_UPSCALE_SCENE_SCALE` | Percent of the output size the 3D scene is rendered at; HUD and post stay native. |
@@ -650,7 +652,7 @@ The play-mode settings file `controls.ini` (key `[play] controls`) holds the key
 | `quit` | `key` | player | `none` | a keyboard key name (`F2`, `Tab`, `Left Ctrl`) |  | A keyboard key that opens the Close the game prompt; none = off. |
 | `overlay` | `pad` | player | `left_stick+right_stick` | `none` or pad buttons joined by `+` (`back+start`) |  | Pad buttons held together (left_stick+right_stick) that open and close the F1 menu; none = off. One equal to [quit] pad is ignored. |
 
-Retired keys, read and ignored without a warning (the next save leaves them out): `[mouse]` `alt_camera`, `alt_sensitivity`, `alt_yaw`, `alt_pitch`, `menu_touch`; `[tweaks]` `glow_color`, `suit_glow`, `ball_glow`, `gun_glow`, `suit_color`, `gun_color`, `skip_intro`, `skip_boot_logos`, `fast_menus`, `menu_speed`; `[pad]` `alt_orbit`; `[display]` `view_distance`, `pool_residency`; `[upscale]` `xess_dll`, `frame_generation`; `[fps]` `thermal`.
+Retired keys, read and ignored without a warning (the next save leaves them out): `[mouse]` `alt_camera`, `alt_sensitivity`, `alt_yaw`, `alt_pitch`, `menu_touch`; `[tweaks]` `glow_color`, `suit_glow`, `ball_glow`, `gun_glow`, `suit_color`, `gun_color`, `skip_intro`, `skip_boot_logos`, `fast_menus`, `menu_speed`; `[pad]` `alt_orbit`; `[display]` `view_distance`, `pool_residency`; `[upscale]` `xess_dll`; `[fps]` `thermal`.
 
 <!-- end of the generated controls.ini keys -->
 
@@ -740,6 +742,15 @@ These variables are read with `getenv`, outside the key lookup.
 | `NXRT_LOG` | `src/diag/log.cpp` | Log file path. Overrides `[log] path`, `NXRT_LOG_PATH` and the path set in code. |
 | `NXRT_LOG_LEVEL` | `src/diag/log.cpp` | Log level. Overrides `[log] level`. It is also the variable for that key, listed above. |
 | `NXRT_COOP_NO_DNSSD` | `third_party/pokopia-coop/coop_disc.c` | Diagnostic: `1` makes Windows act as if it had no DNS-SD (as on Linux), so `[net] lan_sweep` runs; the sweep then also dials 127.0.0.1 (a host on the same PC). `loopback`: the sweep dials 127.0.0.1 only. Unset or `0`: normal. |
+
+## Recording player and camera movement
+
+With `[diag] hitch_log` enabled, create an empty file beside the runtime log using its name plus `.motion` (normally `pkp.log.motion`) before starting the game.
+The monitor writes for up to five minutes from startup and skips existing nonempty files. To capture again, close the game, rename the previous trace and create a new empty file.
+
+Each row starts with elapsed log seconds, simulation ID (0 if unavailable) and event. Compare the player position at consecutive `step` events against the requested delta and the `tick` frame time.
+In a `movement` row, `ran` is the original camera placement decision before the camera override. The game checks the 120 Hz threshold again on return, so `ran=0` can still coincide with a player position update. The `camera` rows include temporal resets.
+When DLSS Frame Generation is active, `present` includes the counts reported by the driver. These counts do not measure panel scanout.
 
 ## Sample nxrt.ini
 

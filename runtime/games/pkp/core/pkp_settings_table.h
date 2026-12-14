@@ -79,7 +79,7 @@ inline constexpr Spec kSpecs[] = {
     s(TargetFix, "target_fix", "screen", "off screen all", "Render targets made at a literal 1920x1080 follow the render size: screen-relative ones, all, or none."),
     b(SceneViewportFix, "scene_viewport_fix", true, "Keep the 3D scene's viewport whole when it renders below its targets' size."),
     b(FrameTimeFix, "frame_time_fix", true, "Above 60 fps, the game's 60 Hz steps run at the right speed."),
-    b(EventHold, "event_hold", true, "With frame_time_fix: hold the game at 60 Hz steps while the camera cannot turn (events, loading)."),
+    b(EventHold, "event_hold", true, "With frame_time_fix: use 60 Hz steps at startup and during scripted scenes."),
     i(EventHoldMs, "event_hold_ms", 1500, 0, 10000, "How long the event hold stays after free play resumes, in ms."),
     player(b(MouseCamera, "mouse_camera", true, "Turn the follow camera with the raw mouse.")),
     b(GameFrameLimit, "game_frame_limit", false, "Keep the game's own 60 Hz frame wait."),
