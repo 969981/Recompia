@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Looking for a maintainer.** Recompia is still active, but I am splitting my time with other projects, so updates are a little slower for now. If you would like to help maintain it or take it over, please [open an issue](https://github.com/Dittobyte/Recompia/issues).
+
 <h1 align="center">
   <img src="docs/assets/logo.png" alt="Recompia" width="420">
 </h1>

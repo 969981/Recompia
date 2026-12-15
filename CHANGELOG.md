@@ -2,21 +2,6 @@
 
 ## Unreleased
 
-### Fixed (Launcher)
-- **Before** The Copycat Challenge timed-event toggle used April 2, 2026, the event's end date, so the challenge did not start.
-- **Now** The toggle uses April 1, 2026, the event's first day, and its label shows that date in every language.
-- **Still not** The other timed-event toggles are unchanged. Update only: no Set up again, shaders are unchanged.
-
-### High refresh rates and graphics settings
-- **Before** Short frames near 120 FPS could repeat the player position on 2.0.1a. Closing the camera controls could also lower the frame limit in free play.
-- **Now** On 2.0.1a, movement uses elapsed time every frame above 60 FPS and two worker fixes cover object updates and loading messages. Both builds keep normal frame pacing outside scripted events. Desktop players can enter a frame limit and select a graphics cache budget. Compatible Windows systems can use 2x or 3x DLSS Frame Generation with the required Streamline components.
-- **Still not** The movement and worker hooks have no verified 3.0.0 sites. The 2.0.1a hooks require Set up again. Shaders are unchanged.
-
-### Fixed (Save Editor)
-- **Before:** 3.0.0 saves had missing secondary-bar items and reaction icons, and the inventory and villager views were harder to use; editor controls were untranslated.
-- **Now:** 3.0.0 save data is supported, inventory slots use the right icons and clearer counts, both bars appear together, villagers and Pokédex entries use scrollable portrait grids with their details inspector, the Map tab is removed, and the editor UI is translated into all nine supported languages. Texture browsing is available from the packaged PokoHex tools.
-- **Still not:** catalog names from game data are not translated by these UI strings; they continue to use the existing game-data localization path.
-
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
@@ -40,6 +25,25 @@
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
+
+## 0.25.5 (build C: Caladrius Hotfix a5)
+
+**Update:** press **Update** in the launcher. On game 2.0.1a, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
+
+### Fixed (Launcher)
+- **Before** The Copycat Challenge timed-event toggle used April 2, 2026, the event's end date, so the challenge did not start.
+- **Now** The toggle uses April 1, 2026, the event's first day, and its label shows that date in every language.
+- **Still not** The other timed-event toggles are unchanged. Update only: no Set up again, shaders are unchanged.
+
+### High refresh rates and graphics settings
+- **Before** Short frames near 120 FPS could repeat the player position on 2.0.1a. Closing the camera controls could also lower the frame limit in free play.
+- **Now** On 2.0.1a, movement uses elapsed time every frame above 60 FPS and two worker fixes cover object updates and loading messages. Both builds keep normal frame pacing outside scripted events. Desktop players can enter a frame limit and select a graphics cache budget. Compatible Windows systems can use 2x or 3x DLSS Frame Generation with the required Streamline components.
+- **Still not** The movement and worker hooks have no verified 3.0.0 sites. The 2.0.1a hooks require Set up again. Shaders are unchanged.
+
+### Fixed (Save Editor)
+- **Before:** 3.0.0 saves had missing secondary-bar items and reaction icons, and the inventory and villager views were harder to use; editor controls were untranslated.
+- **Now:** 3.0.0 save data is supported, inventory slots use the right icons and clearer counts, both bars appear together, villagers and Pokédex entries use scrollable portrait grids with their details inspector, the Map tab is removed, and the editor UI is translated into all nine supported languages. Texture browsing is available from the packaged PokoHex tools.
+- **Still not:** catalog names from game data are not translated by these UI strings; they continue to use the existing game-data localization path.
 
 ## 0.25.4 (build C: Cyclops Hotfix a4)
 
