@@ -351,7 +351,7 @@ void ModsTab::build() {
         if (l.shape.use == Use::Capture) {
             cur[row] = orig[row] = capture::kMid;
         } else if (l.shape.use == Use::Live) {
-            cur[row] = position(l, mt_setting_get_number(L_, shown_, s));
+            cur[row] = position(l, mods::core_api().setting_get_number(L_, shown_, s));
             orig[row] = position(l, m.num[static_cast<size_t>(s)]);
         }
     }

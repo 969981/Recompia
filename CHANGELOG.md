@@ -26,6 +26,9 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Fixed
+- Mods tab in the in-game Options: before, with the launcher's Modtopia core (`modtopia/versions/`) in use, a mod's sliders and choices showed their leftmost value after every start (a view distance of 20000 showed 8400), and moving one started from there; the mod itself used the saved value. Now the rows show the saved values.
+
 ## 0.25.5 (build C: Caladrius Hotfix a5)
 
 **Update:** press **Update** in the launcher. On game 2.0.1a, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
