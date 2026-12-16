@@ -27,9 +27,8 @@
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
 ### Fixed
-- **Before** Mods tab in the in-game Options: with the launcher's Modtopia core (`modtopia/versions/`) in use, a mod's switches, choices and sliders showed their leftmost value after every start (a view distance of 20000 showed 8400), and moving one started from there; the mod itself used the saved value.
-- **Now** The rows show the saved values.
-- **Still not** On game 3.0.0, the 6th row of a page (for the Minimap mod, Minimap size) still shows its leftmost value: the game handles that row's option id itself (#1300). Update only: no Set up again, shaders are unchanged.
+- **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
+- **Now** The Mods tab shows the saved values.
 
 ## 0.25.5 (build C: Caladrius Hotfix a5)
 
