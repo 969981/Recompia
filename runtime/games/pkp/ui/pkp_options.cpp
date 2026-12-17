@@ -237,7 +237,7 @@ int hook_open(::Ctx* c, uint64_t, void*) {
         for (uint8_t* r : g.rec) r[0x12] = kNoGroup;
         return 0;
     }
-    const bool returning = rd<uint8_t>(child + 0x386) != 0;   // back from Button Assignments: the changes so far stay
+    const bool returning = rd<uint8_t>(child + V300(0x388ull, 0x386ull)) != 0;   // back from Button Assignments: the changes so far stay
     g.child = child;
     g.tab = std::clamp(rd<int>(child + kTabIndex), 0, kTabCount - 1);
     if (g.tab >= kGameTabs) wr<uint8_t>(child + kGroup, kTabs[g.tab].group);   // the game's table only knows its own three tabs
