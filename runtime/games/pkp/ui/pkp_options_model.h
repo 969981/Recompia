@@ -112,6 +112,42 @@ protected:
     std::vector<Row> shown_;   // the rows on this machine, when some are left out
 };
 
+// Two models' rows on one tab, the first's then the second's (game 3.0.0's tab bar has no cell for every tab of ours: pkp_options.cpp).
+// The screen reads and writes this tab's cur / orig; they are copied to the two models before, and back after, every call that reads or
+// changes theirs. Rows past kDirtySlot are not shown.
+class JoinedTab final : public TabModel {
+public:
+    JoinedTab(TabModel& first, TabModel& second) : a_(first), b_(second) {}
+
+    int count() const override { return std::min(a_.count() + b_.count(), kDirtySlot); }
+    Shape shape(int i) const override { return in_a(i) ? a_.shape(i) : b_.shape(i - a_.count()); }
+    const char* label(int i) const override { return in_a(i) ? a_.label(i) : b_.label(i - a_.count()); }
+    const char* desc(int i) const override { return in_a(i) ? a_.desc(i) : b_.desc(i - a_.count()); }
+    bool restart(int i) const override { return in_a(i) ? a_.restart(i) : b_.restart(i - a_.count()); }
+    const char* value_text(int i, int pos, char* out, size_t n) const override {
+        return in_a(i) ? a_.value_text(i, pos, out, n) : b_.value_text(i - a_.count(), pos, out, n);
+    }
+    int def(int i) const override { return in_a(i) ? a_.def(i) : b_.def(i - a_.count()); }
+    CaptureClient* capture(int i) const override { return in_a(i) ? a_.capture(i) : b_.capture(i - a_.count()); }
+
+    void open() override;
+    void commit(Apply& x) override;
+    void accept() override;
+    void revert() override;
+    void preview(int i, int pos) override;
+    void press(int i, int pos) override;
+    void pick(int i, int pos) override;
+    bool hidden_changes() const override { return a_.hidden_changes() || b_.hidden_changes(); }
+
+private:
+    bool in_a(int i) const { return i < a_.count(); }
+    void push();   // this tab's cur / orig into the two models
+    void pull();   // and back
+
+    TabModel& a_;
+    TabModel& b_;
+};
+
 // ---- the tabs that are their own models ----
 TabModel& time_tab();     // pkp_options_time.cpp: the game clock, applied when the screen commits
 TabModel& events_tab();   // pkp_options_time.cpp: one button per event; pressing one moves the clock and the Time tab's rows at once

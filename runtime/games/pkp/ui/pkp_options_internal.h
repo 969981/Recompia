@@ -154,12 +154,12 @@ uint64_t slot_pane(::Ctx* c, uint64_t handler, uint32_t slot);
 
 // ---- pkp_options_icons.cpp ----
 namespace icons {
-constexpr int kTabs = 13;                     // our tabs, each with its own icon (tools/settings_tab_icons.py)
+constexpr int kTabs = 13;                     // our tabs, each with its own icon (tools/settings_tab_icons.py); 3.0.0 shows 12 (no Items tab)
 // Once per build of the extended tab bar, before set_cell: finds the atlas of the game's tab icons and paints our tabs' icons into a part
 // of it nothing uses, unless that texture has them already. False when the atlas is not the one the icons were placed for.
 bool prepare(::Ctx* c, uint64_t base, uint64_t scratch, uint64_t sp);
-// A cell of our tab number `index` (0 = the first tab after the game's three; holder = the cell + 0x30): its two icon panes show that
-// tab's icon, or the Game tab's when prepare said false.
+// A cell of a tab of ours with icon `index` (its place in pkp_options.cpp's kOurTabs; holder = the cell + 0x30): its two icon panes show
+// that tab's icon, or the Game tab's when prepare said false.
 void set_cell(::Ctx* c, uint64_t base, uint64_t holder, int index, bool painted, uint64_t sp);
 // The atlas gets its own texels back (the feature's remove).
 void restore();
