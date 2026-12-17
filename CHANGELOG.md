@@ -29,6 +29,8 @@
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
 - **Now** The Mods tab shows the saved values.
+- **Before** In the in-game Options' Performance tab, the Counter Corner row drew its four corner names over each other.
+- **Now** The row shows one corner at a time, like the other rows with long names.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
