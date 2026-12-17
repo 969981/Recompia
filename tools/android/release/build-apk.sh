@@ -15,6 +15,7 @@
 #
 # The parts, and where the app expects them (game-build/android/app/src/main, all git-ignored):
 #   jniLibs/arm64-v8a  libpkp_rt.so libSDL3.so libc++_shared.so  the runtime, SDL and the NDK's C++ library
+#                      libpkp_rt201.so                            the runtime for a game 2.0.1a dump (PKP_GAME_BUILD=201)
 #                      libadrenotools.so + its four hook libraries  loaded only for a player-installed GPU driver
 #                      libpython_exec.so libllvm_exec.so          the on-device build's Python and clang/lld
 #                      libspirv_harness.so                        the shader translator
@@ -61,12 +62,19 @@ step "on-device toolchain: Python, sysroot"
 bash "$repo/tools/android/ondevice/build-python.sh"
 bash "$repo/tools/android/ondevice/make-sysroot.sh"
 
-step "runtime: libpkp_rt.so, libSDL3.so, driver loader"
+step "runtime: libpkp_rt.so, libpkp_rt201.so, libSDL3.so, driver loader"
 rt=$D/rt
 (cd "$repo/game-build" && cmake --preset android-arm64-rt -B "$rt" "-DPKP_VERSION=$VERSION" \
     ${NXRT_DEPS_DIR:+"-DNXRT_DEPS_DIR=$NXRT_DEPS_DIR"} ${PYTHON:+"-DPython3_EXECUTABLE=$PYTHON"} \
     ${CMAKE_LAUNCHER:+"-DCMAKE_C_COMPILER_LAUNCHER=$CMAKE_LAUNCHER" "-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_LAUNCHER"})
 cmake --build "$rt" --target pkp_rt SDL3-jar -j "$JOBS"
+# the 2.0.1a twin: the same preset with PKP_GAME_BUILD=201 writes libpkp_rt201.so (game-build/CMakeLists.txt PKP_RT_NAME); a 2.0.1a
+# dump's libpkpgame.so is linked against it on the phone and names it, so the game loads that runtime alone (GameActivity)
+rt201=$D/rt201
+(cd "$repo/game-build" && cmake --preset android-arm64-rt -B "$rt201" -DPKP_GAME_BUILD=201 "-DPKP_VERSION=$VERSION" \
+    ${NXRT_DEPS_DIR:+"-DNXRT_DEPS_DIR=$NXRT_DEPS_DIR"} ${PYTHON:+"-DPython3_EXECUTABLE=$PYTHON"} \
+    ${CMAKE_LAUNCHER:+"-DCMAKE_C_COMPILER_LAUNCHER=$CMAKE_LAUNCHER" "-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_LAUNCHER"})
+cmake --build "$rt201" --target pkp_rt -j "$JOBS"
 one() {   # the one file of that name under the runtime build
     local f
     f=$(find "$rt" -name "$1" -type f -not -path '*/CMakeFiles/*' | head -n 1)
@@ -103,6 +111,8 @@ mkdir -p "$main/jniLibs/$abi" "$main/assets/gpu" "$main/assets/shaders"
 for l in libpkp_rt.so libSDL3.so libadrenotools.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so; do
     "$ndkbin/llvm-strip" --strip-unneeded -o "$main/jniLibs/$abi/$l" "$(one "$l")"
 done
+[ -f "$rt201/libpkp_rt201.so" ] || { echo "error: the 2.0.1a runtime build made no libpkp_rt201.so" >&2; exit 1; }
+"$ndkbin/llvm-strip" --strip-unneeded -o "$main/jniLibs/$abi/libpkp_rt201.so" "$rt201/libpkp_rt201.so"
 cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$main/jniLibs/$abi/"
 cp "$D/out/jniLibs/$abi/libpython_exec.so" "$D/out/jniLibs/$abi/libllvm_exec.so" "$D/shaders-out/jniLibs/$abi/libspirv_harness.so" "$main/jniLibs/$abi/"
 cp "$D/out/assets/recompia-toolchain.tar.gz" "$D/out/assets/recompia-toolchain.version" "$main/assets/"
@@ -130,7 +140,7 @@ fi
 (cd "$app" && ANDROID_NDK_HOME=$ANDROID_NDK_HOME ./gradlew "$@")
 apk=$(ls "$app"/app/build/outputs/apk/release/*.apk | head -n 1)
 unzip -Z1 "$apk" | check_no_game_data "the APK"
-for need in lib/$abi/libpkp_rt.so lib/$abi/libSDL3.so lib/$abi/libc++_shared.so lib/$abi/libpython_exec.so lib/$abi/libllvm_exec.so \
+for need in lib/$abi/libpkp_rt.so lib/$abi/libpkp_rt201.so lib/$abi/libSDL3.so lib/$abi/libc++_shared.so lib/$abi/libpython_exec.so lib/$abi/libllvm_exec.so \
             lib/$abi/libspirv_harness.so lib/$abi/libadrenotools.so assets/recompia-toolchain.version assets/gpu/turnip.zip \
             assets/shaders/build_shaders.py assets/prompts/prompt_icons.pak assets/dump_hashes.json; do
     unzip -Z1 "$apk" | grep -qxF "$need" || { echo "error: the APK has no $need" >&2; exit 1; }

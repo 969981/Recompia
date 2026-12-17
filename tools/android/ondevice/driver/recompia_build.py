@@ -38,6 +38,7 @@ NEED_OUT = 300 << 20
 # --optimize on top: the test version's library and archives (about 0.6 GiB) and the session's raw counts (1.07 GiB measured on a
 # Tensor G2 phone, 7 min) stay until the profile is merged
 NEED_PGO = 2 << 30
+RUNTIMES = ('libpkp_rt.so', 'libpkp_rt201.so')   # the 3.0.0 runtime and its 2.0.1a twin (game-build/CMakeLists.txt PKP_RT_NAME)
 TOOLS = {'clang++': 'libllvm_exec.so', 'ld.lld': 'libllvm_exec.so', 'llvm-ar': 'libllvm_exec.so', 'llvm-profdata': 'libllvm_exec.so'}
 
 
@@ -108,7 +109,14 @@ def main():
     os.makedirs(bindir, exist_ok=True)
     for name, lib in TOOLS.items():
         link(os.path.join(nl, lib), os.path.join(bindir, name))
-    link(os.path.join(nl, 'libpkp_rt.so'), os.path.join(kit, 'sdk', 'libpkp_rt.so'))
+    # both runtimes the APK carries (tools/android/release/build-apk.sh): pkp_build picks the one of the dump's game build
+    # (runtime_lib(): libpkp_rt.so for 3.0.0, libpkp_rt201.so for 2.0.1a), and the library it links names that one alone
+    for rt in RUNTIMES:
+        if os.path.exists(os.path.join(nl, rt)):
+            link(os.path.join(nl, rt), os.path.join(kit, 'sdk', rt))
+            emit('@@LOG', 'runtime %s linked into the kit' % rt)
+        else:
+            emit('@@LOG', 'runtime %s is not in the app: a dump of its game build cannot be built' % rt)
 
     env = dict(os.environ)
     env['CCC_OVERRIDE_OPTIONS'] = '# +-resource-dir=%s +--ld-path=%s' % (

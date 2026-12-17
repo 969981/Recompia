@@ -1601,9 +1601,10 @@ def build(a, out, cancel_file, count=None, cache=True):
         raise Fail('The bundled compiler is missing (%s). Extract the release zip again.' % COMPILER[0])
     want = verify(a.exefs)
     rt_path = os.path.join(SDK, runtime_lib())
+    print('runtime: %s, the one for game %s (main build %s)' % (runtime_lib(), GAME.version, want['main_build_id']), flush=True)
     if not os.path.isfile(rt_path):
-        if RUNTIME_SUFFIX and TARGET:
-            raise Fail('This app supports the game\'s update 3.0.0 only: dump update 3.0.0 and choose it, then set up again.')
+        if TARGET:   # the Android app links its own copies into sdk/ (tools/android/ondevice/driver/recompia_build.py)
+            raise Fail('The app is missing %s, which the link needs: install the app again.' % runtime_lib())
         raise Fail('The package is missing %s, which the link needs: extract the release zip again, or copy the runtime '
                    'library into %s.' % (runtime_lib(), os.path.dirname(rt_path)))
     tools = tool_stamp()
