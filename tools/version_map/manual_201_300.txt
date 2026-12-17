@@ -10,3 +10,4 @@
 0x3181cc 0x51d0e0  # talk start 0x3180e0 -> 0x348880 moved req + selector 0x4c3ec8/0x524d88 + event call 0x4bf7c0/0x51fe20 into helper 0x51d054 (one caller): instruction after the event call; req sp+8, slot w19 -> w21, selector w22 -> w19
 0x298b20 0x2bdc38  # resident update (old vt 0x322f7f8 +0x108): new slot +0x108 is `ret`; body 0x2bdc38 (same prologue, x22 = x0 + 0x2606, first bl 0x2c27e8 = mapped 0x2992d4), called by the residents' job callback 0x2bdb9c
 0x99be6c 0xa66934  # Dream Island filer 0x99ae98 -> 0xa65958: return of its second bl kMoveByStage 0xbd5a0/0xc7ae0, then mov x0, x19; bl 0x99fcf0/0xa6a9d0
+0x101334c 0x112cebc  # Options bar icons: after bl 0xeb19a0 / 0xfa94a0 (w1 0x12f, w2 0x130), x21 = bar; 0x112cef0 is 3.0.0's loop test (runs per tab)

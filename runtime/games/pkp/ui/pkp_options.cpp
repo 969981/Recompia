@@ -56,16 +56,16 @@ constexpr uint64_t kRebuildList = M(0x11205a0);  // (screen) row list for the cu
 constexpr uint64_t kRedraw = M(0x11208c0);       // (screen, 1, 1, 0) as the game's tab change calls it
 constexpr uint64_t kCursor = M(0x1121c68);       // (screen, 1) as the game's tab change calls it
 constexpr uint64_t kListCap = M(0x112c500);      // inline at the bl that sizes the tab list (w1 = capacity)
-constexpr uint64_t kBarList = M(0x112ce14);      // inline in the tab bar build: the three tabs are in the list (x0/x22 = list, w24 = mode)
+constexpr uint64_t kBarList = M(0x112ce14);      // inline in the tab bar build: the game's tabs are in the list (x0/x22 = list, x19 = screen)
 constexpr uint64_t kBarState = M(0x112ce3c);     // inline at the bl that picks the bar's layout for its tab count (x21 = bar, x9 = the table, w1 = the entry)
-constexpr uint64_t kBarIcons = M(0x112cef0);     // inline before the bar's icons are set (x21 = bar)
+constexpr uint64_t kBarIcons = M(0x112cebc);     // inline before the bar's icons are set, once per build (x21 = bar)
 constexpr uint64_t kClockText = M(0xfa44f8);     // (hour, minute, out): the time of day as text, in the layout of the game language (out holds 0x1000 bytes)
 constexpr uint64_t kBarTitle = M(0xfa9780);      // (bar, title byte): the title under the bar
 constexpr uint64_t kBarTitleBuild = M(0x112cfc8), kBarTitleChange = M(0x112da34), kBarTitleChangeAlt = M(0x112dae4);   // its return addresses in the Options bar (x19 = the bar's holder)
 using layout::kChildOf;
 using layout::kTables;
 constexpr uint64_t kOptionTable = 0x10 + V300(0x910ull, 0x828ull), kRowId = 0x420, kItemValue = 0x358;
-constexpr uint64_t kScreenState = 0x90;
+constexpr uint64_t kScreenState = 0x90, kScreenMode = 0xa4;   // u32 the screen's mode: 9 builds the two-tab bar
 constexpr uint64_t kVecPtr = 0xa8, kVecCount = 0xb0, kMode = 0x358, kCategory = 0x360, kGroup = 0x361, kTabIndex = 0x364, kDirty = V300(0x385ull, 0x383ull);
 constexpr uint32_t kCustomText = 801;         // past the game's guards (1..800): text id 801 + slot is that slot's description
 constexpr uint32_t kFirstValueSlot = 7;       // text slots of the value names
@@ -334,8 +334,11 @@ int hook_tab_next(::Ctx* c, uint64_t, void*) { return change_tab(c, 1); }
 
 void hook_list_cap(::Ctx* c, uint64_t, void*) { c->x[1] = kTabCount; }
 
+// The kind the game gives each entry of the bar's list, in its low word (3.0.0 `mov w10, #0x34`, 2.0.1a `mov x10, #0x2f`).
+constexpr uint64_t kBarEntryKind = V300(0x34ull, 0x2full);
+
 void hook_bar_list(::Ctx* c, uint64_t, void*) {
-    g.bar_extended = static_cast<uint32_t>(c->x[24]) != 9;
+    g.bar_extended = rd<uint32_t>(c->x[19] + kScreenMode) != 9;   // 2.0.1a holds it in w24 here, 3.0.0 in no register
     wr<int>(c->x[0] + 0x78, g.bar_extended ? kTabCount : kGameTabs);   // the list's columns: L and R only move within a row of the grid
     if (!g.bar_extended) return;
     const uint64_t list = rd<uint64_t>(c->x[0] + 8);
@@ -344,7 +347,7 @@ void hook_bar_list(::Ctx* c, uint64_t, void*) {
         const uint64_t size = rd<uint64_t>(list + 8);
         if (size == rd<uint64_t>(list + 0x10)) break;
         const uint64_t e = rd<uint64_t>(list) + size * 12;
-        wr<uint64_t>(e, i << 32 | 0x2f);
+        wr<uint64_t>(e, i << 32 | kBarEntryKind);
         wr<uint32_t>(e + 8, 0);
         wr<uint64_t>(list + 8, size + 1);
     }
