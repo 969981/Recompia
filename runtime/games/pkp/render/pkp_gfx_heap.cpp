@@ -169,6 +169,9 @@ void gfx_heap_install(uint64_t base, const GfxHeapPlan& plan, HookSet& hooks) {
     }
     hooks.add_mid(base + kPassConfig, &hook_pass_config);
     hooks.add_mid(base + kArenaConfig, &hook_arena_config);
+    // #1289: the arena comes out of the heap the game sets from the told memory; a told memory sized for the console's arena
+    // (phones' app_memory_mb) left the init's last region short and the game quit at boot, so the told memory grows with the arena
+    svc_add_total_memory(plan.extra_general + plan.extra_rt, "the grown graphics arena");
     NXLOG_I(kTag, "graphics pools for %dx%d game targets: general +%llu MiB (%llu MiB), render targets +%llu MiB (%llu MiB), arena 0x%llx (+%llu MiB)",
             plan.w, plan.h, static_cast<unsigned long long>(plan.extra_general / kMiB), static_cast<unsigned long long>(plan.general / kMiB),
             static_cast<unsigned long long>(plan.extra_rt / kMiB), static_cast<unsigned long long>(plan.rt / kMiB),
