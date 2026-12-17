@@ -468,14 +468,16 @@
     <string name="ui_confirm_saves_2_title">Delete your saves for good?</string>
     <string name="ui_confirm_saves_2">Every save in this folder is deleted and cannot be brought back.</string>
     <string name="ui_confirm_saves_2_yes">Delete saves for good</string>
-    <string name="ui_saves_body">Export the save folder as a zip to move it to a PC, or import a zip of a save folder from a PC.</string>
+    <string name="ui_saves_body">Export the save folder as a zip to move it to a PC, or import a save from a PC: a zip of its save folder, or the folder itself.</string>
     <string name="ui_saves_export">Export saves</string>
     <string name="ui_saves_import">Import saves</string>
+    <string name="ui_saves_import_folder">Import a save folder</string>
     <string name="ui_saves_import_yes">Import</string>
     <string name="ui_saves_import_facts">Your current save moves to a backup folder first, and the source is only read. A copied save cannot join its original in Link Play.</string>
     <string name="ui_saves_exported">Exported %1$d files.</string>
     <string name="ui_saves_imported">Save imported. The previous save is in %1$s.</string>
     <string name="ui_saves_bad_zip">That zip does not hold a save folder.</string>
+    <string name="ui_saves_bad_folder">That folder does not hold a save. Pick the save folder, or the folder that holds it.</string>
     <string name="ui_logs_none">No logs yet. They appear after the game or a build runs.</string>
     <string name="ui_logs_empty">This log is empty.</string>
     <string name="ui_logs_flight">A co-op flight recording (binary). Save a copy and attach it to the bug report. It holds co-op message bytes, so a player name can be in it.</string>
