@@ -36,6 +36,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.recompia.pkp.Paths
 import org.recompia.pkp.R
+import org.recompia.pkp.build.FileNode
+import org.recompia.pkp.build.Node
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -177,29 +179,40 @@ private fun exportSaves(ctx: Context, uri: Uri): Int {
 }
 
 /**
- * Unpacks a save zip (from this app or a PC's save folder) into the save folder. The current save first moves to
- * <dataRoot>/save-backup-<time>, so nothing is lost. A leading "save/" folder in the zip is dropped; entries that would land
- * outside the folder are refused. Returns the backup folder.
+ * Puts a save zip (from this app or a PC's save folder) in place of the save folder. It is unpacked into
+ * <dataRoot>/save-import.tmp and checked ([saveRootIn]); then the current save moves to <dataRoot>/save-backup-<time>, so
+ * nothing is lost. Entries that would land outside the folder are refused. Returns the backup folder.
  */
 private fun importSaves(ctx: Context, uri: Uri): String {
     val tmp = File(Paths.dataRoot, "save-import.tmp").apply { deleteRecursively(); mkdirs() }
-    var files = 0
+    try {
+        unzip(ctx, uri, tmp)
+        val content = (saveRootIn(FileNode(tmp)) as FileNode?)?.file ?: error(ctx.getString(R.string.ui_saves_bad_zip))
+        val backup = File(Paths.dataRoot, "save-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date()))
+        if (Paths.saveDir.exists() && !Paths.saveDir.renameTo(backup)) error("cannot move ${Paths.saveDir} to $backup")
+        if (!content.renameTo(Paths.saveDir)) { backup.renameTo(Paths.saveDir); error("cannot move the imported save into place") }
+        return backup.path
+    } finally { tmp.deleteRecursively() }
+}
+
+private fun unzip(ctx: Context, uri: Uri, dst: File) {
     (ctx.contentResolver.openInputStream(uri) ?: error("cannot read $uri")).use { input ->
         ZipInputStream(input.buffered()).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
-                val out = File(tmp, e.name)
-                if (!out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)) error(ctx.getString(R.string.ui_saves_bad_zip))
-                if (e.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().use { zip.copyTo(it) }; files++ }
+                val out = File(dst, e.name)
+                if (!out.canonicalPath.startsWith(dst.canonicalPath + File.separator)) error(ctx.getString(R.string.ui_saves_bad_zip))
+                if (e.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().use { zip.copyTo(it) } }
             }
         }
     }
-    if (files == 0) { tmp.deleteRecursively(); error(ctx.getString(R.string.ui_saves_bad_zip)) }
-    val top = tmp.listFiles().orEmpty()
-    val content = if (top.size == 1 && top[0].isDirectory && top[0].name.equals("save", true)) top[0] else tmp
-    val backup = File(Paths.dataRoot, "save-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date()))
-    if (Paths.saveDir.exists() && !Paths.saveDir.renameTo(backup)) error("cannot move ${Paths.saveDir} to $backup")
-    if (!content.renameTo(Paths.saveDir)) { backup.renameTo(Paths.saveDir); error("cannot move the imported save into place") }
-    tmp.deleteRecursively()
-    return backup.path
+}
+
+/**
+ * The save folder in [n]: its "save" folder or [n] itself, whichever holds a save. The runtime (fs.cpp) keeps each save as a
+ * folder with a <key>.meta file next to it: device.meta at the top, account/<user>.meta one level down. Null when neither does.
+ */
+private fun saveRootIn(n: Node): Node? {
+    fun Node.isMeta() = !isDir && name.endsWith(".meta", ignoreCase = true)
+    return listOfNotNull(n.child("save"), n).firstOrNull { r -> r.isDir && r.children().any { it.isMeta() || it.isDir && it.children().any { c -> c.isMeta() } } }
 }
