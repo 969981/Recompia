@@ -82,10 +82,6 @@ void svc_add_total_memory(uint64_t bytes, const char* why) {
     const uint64_t told = (static_cast<uint64_t>(mb) << 20) + added;
     NXLOG_I("svc", "told memory: [memory] app_memory_mb %lld + %llu MiB for %s = %llu MiB", static_cast<long long>(mb),
             static_cast<unsigned long long>(bytes >> 20), why, static_cast<unsigned long long>(told >> 20));
-    // #1289: a heap the game sizes from the told memory must fit the heap section, or SetHeapSize fails at boot
-    if (mem::heap_reserved() && told > mem::heap_reserved())
-        NXLOG_W("svc", "told memory %llu MiB is more than the %llu MiB heap section: the game's heap may not fit; raise [memory] heap_gb",
-                static_cast<unsigned long long>(told >> 20), static_cast<unsigned long long>(mem::heap_reserved() >> 20));
 }
 uint64_t svc_total_memory() {
     const int64_t mb = config_get_int("memory", "app_memory_mb", 0);

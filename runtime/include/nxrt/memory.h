@@ -90,6 +90,7 @@ bool heap_has_section();                        // false: private memory, no oth
 // elsewhere; an ini or environment value wins. No lock: safe from any thread, also while the heap lock is held.
 bool zero_reclaim_on();
 uint64_t heap_reserved();                       // section size
+uint64_t heap_planned();                        // section size, or before the heap exists the size heap_create(0) makes
 bool heap_commit(uint64_t offset, uint64_t size);     // commit [kHeapBase+offset, +size) (page granularity)
 uint32_t heap_commit_error();                   // GetLastError of the last heap_commit that failed (0: none failed)
 bool heap_decommit(uint64_t offset, uint64_t size);
