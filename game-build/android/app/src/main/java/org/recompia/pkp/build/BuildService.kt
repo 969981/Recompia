@@ -581,8 +581,15 @@ class BuildService : Service() {
             if (_state.value.run != RunState.IDLE) return
             val j = runCatching { JSONObject(ctx.getSharedPreferences(PREFS, MODE_PRIVATE).getString("last", null) ?: return) }.getOrNull() ?: return
             val run = runCatching { RunState.valueOf(j.getString("run")) }.getOrDefault(RunState.IDLE)
+            val kind = runCatching { JobKind.valueOf(j.getString("kind")) }.getOrDefault(JobKind.BUILD)
+            // a finished build of a library this app no longer accepts (an update changed the runtime API or the build kit): its
+            // "Ready to play" would greet "Set up again" with a Close button that leads back home, so it is forgotten instead
+            if (run == RunState.DONE && kind == JobKind.BUILD && libraryStale(ctx)) {
+                ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("last").apply()
+                return
+            }
             _state.value = BuildState(
-                kind = runCatching { JobKind.valueOf(j.getString("kind")) }.getOrDefault(JobKind.BUILD),
+                kind = kind,
                 run = if (run == RunState.RUNNING || run == RunState.CANCELLING) RunState.INTERRUPTED else run,
                 fake = j.optBoolean("fake"), step = j.optString("step"), stepIndex = j.optInt("index"), stepCount = j.optInt("count"),
                 error = j.optString("error"), logFile = j.optString("log"), startedAt = j.optLong("started"),
