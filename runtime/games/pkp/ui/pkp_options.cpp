@@ -251,6 +251,20 @@ bool find_records(::Ctx* c) {
     uint64_t t = mgr ? rd<uint64_t>(mgr + kOptionTable) : 0;
     if (t) t = call(c, rd<uint64_t>(rd<uint64_t>(t) + 0x38), t);
     if (!t) return false;
+    // The game's own rows as its table holds them, before any slot record is written (6.8): the rows per group, and the records of the
+    // slot ids. 3.0.0 has option ids up to 0x2c (main+0xf771d8, 2.0.1a 0x24), so some slot ids may be its rows there.
+    std::array<int, 256> per_group{};
+    for (uint32_t id = 0; id < kFirstId + kSlots; ++id) {   // the game's row list walks ids 0..0x32 (main+0x1120628)
+        const uint64_t entry = call(c, rd<uint64_t>(rd<uint64_t>(t) + 0x30), t, id);
+        const uint64_t rec = entry ? rd<uint64_t>(entry + 8) : 0;
+        if (!rec || !mem::is_mapped(rec, 24) || rd<uint8_t>(rec + 0x15) == 0) continue;
+        ++per_group[rd<uint8_t>(rec + 0x12)];
+        if (id >= kFirstId)
+            NXLOG_I(kTag, "options: id 0x%x is a row of the game's: group %u, category %u, text %u", id, rd<uint8_t>(rec + 0x12),
+                    rd<uint8_t>(rec + 0x13), rd<uint16_t>(rec));
+    }
+    for (int grp = 0; grp < 256; ++grp)
+        if (per_group[grp]) NXLOG_I(kTag, "options: the game's group %d has %d rows", grp, per_group[grp]);
     for (int s = 0; s < kSlots; ++s) {
         const uint64_t entry = call(c, rd<uint64_t>(rd<uint64_t>(t) + 0x30), t, kFirstId + s);
         const uint64_t rec = entry ? rd<uint64_t>(entry + 8) : 0;
