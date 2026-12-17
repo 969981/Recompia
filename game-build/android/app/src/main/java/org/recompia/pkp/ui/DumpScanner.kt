@@ -41,6 +41,8 @@ object DumpScanner {
         val romfsFiles: Long,
         val romfsBytes: Long,
         val exefsBytes: Long,
+        /** The supported build (Build.id) this exefs is, by its main's build id; null when it is none of them. */
+        val build: String?,
         /** romfs files of the supported version that are absent or shorter here (relative paths), when the romfs is incomplete. */
         val romfsMissing: List<String>,
         val ok: Boolean,
@@ -123,7 +125,8 @@ object DumpScanner {
         var missing = emptyList<String>()
         // the build this exefs is, when supported: its romfs is held to that build's size (an unknown build to the main one's)
         val got = if (File(exefs, "main").isFile) mainBuildId(File(exefs, "main")) else null
-        val build = want.builds.firstOrNull { it.mainBuildId == got } ?: want.builds.firstOrNull()
+        val matched = want.builds.firstOrNull { it.mainBuildId == got }
+        val build = matched ?: want.builds.firstOrNull()
         for (f in EXEFS_FILES) checks += Check(CheckKind.FILE, File(exefs, f).isFile, "exefs/$f")
         checks += Check(CheckKind.ROMFS_DIR, romfs.isDirectory)
         if (romfs.isDirectory) {
@@ -156,12 +159,12 @@ object DumpScanner {
             if (short != null && short > 0) checks += Check(CheckKind.TEXT_MODE, false, "exefs/$f ($short)")
         }
         if (want.builds.isNotEmpty() && File(exefs, "main").isFile) {
-            val ok = want.builds.any { it.mainBuildId == got }
+            val ok = matched != null
             checks += Check(CheckKind.VERSION, ok, want.versionsText)
             if (!ok && got?.startsWith(OLDER_MAIN_BUILD) == true) checks += Check(CheckKind.OLDER, false)
         }
         val exefsBytes = EXEFS_FILES.sumOf { File(exefs, it).length() }
-        return Candidate(kind, version, dir.path, exefs.path, romfs.path, romfsBase, nFiles, nBytes, exefsBytes, missing, checks.all { it.ok }, checks)
+        return Candidate(kind, version, dir.path, exefs.path, romfs.path, romfsBase, nFiles, nBytes, exefsBytes, matched?.id, missing, checks.all { it.ok }, checks)
     }
 
     private val versionOrder = Comparator<String> { a, b ->
@@ -224,10 +227,7 @@ object DumpScanner {
             }
             val version = want.builds.firstOrNull()?.versionText?.substringBefore(' ') ?: ""   // the main build is the one to update to
             // the size the candidate's own build needs (its version check passed, so its main is one of the supported builds)
-            fun needOf(c: Candidate): Build? {
-                val id = File(File(c.exefs), "main").takeIf { it.isFile }?.let { mainBuildId(it) }
-                return want.builds.firstOrNull { it.mainBuildId == id } ?: want.builds.firstOrNull()
-            }
+            fun needOf(c: Candidate): Build? = want.builds.firstOrNull { it.id == c.build } ?: want.builds.firstOrNull()
             fun rel(c: Candidate) = c.path.removePrefix(root.path).trimStart('/').ifEmpty { root.name }
             val failedChecks = candidates.flatMap { c -> c.checks.filter { !it.ok && it.kind != CheckKind.VERSION && it.kind != CheckKind.OLDER }.map { k -> "${rel(c)}/${checkLabel(k)}" } }
             val p: Problem = when {

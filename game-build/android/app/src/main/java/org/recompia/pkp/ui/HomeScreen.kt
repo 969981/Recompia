@@ -126,9 +126,9 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
             RcButton(stringResource(R.string.ui_build_page), { nav.navigate(Routes.BUILD) }, icon = Icons.Rounded.Build)
         }
         GameStatus.NEEDS_BUILD -> PlayButton(stringResource(R.string.ui_build_title), Icons.Rounded.Build) { nav.navigate(Routes.BUILD) }
-        GameStatus.NEEDS_REBUILD -> {
+        GameStatus.NEEDS_REBUILD, GameStatus.DUMP_CHANGED -> {
             PlayButton(stringResource(R.string.ui_rebuild_title), Icons.Rounded.Build) { nav.navigate(Routes.BUILD) }
-            Text(stringResource(R.string.ui_rebuild_body), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
+            Text(stringResource(if (ui.status == GameStatus.DUMP_CHANGED) R.string.ui_rebuild_dump_body else R.string.ui_rebuild_body), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
         }
         GameStatus.DUMP_MISSING -> PlayButton(stringResource(R.string.ui_dump_choose_files), Icons.Rounded.FolderOpen) { openSetup(vm, nav, SetupStep.DUMP) }
         GameStatus.NO_PERMISSION -> PlayButton(stringResource(R.string.ui_perm_allow), Icons.Rounded.Lock) { Storage.requestAllFilesAccess(act) }
@@ -190,6 +190,7 @@ private fun statusLine(ctx: Context, s: GameStatus, job: org.recompia.pkp.build.
     GameStatus.READY_FAKE -> Line(ctx.getString(R.string.ui_fake_badge), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
     GameStatus.NEEDS_BUILD -> Line(ctx.getString(R.string.ui_status_needs_build), Rc.info, Rc.tintInfo, Icons.Rounded.Info)
     GameStatus.NEEDS_REBUILD -> Line(ctx.getString(R.string.ui_status_needs_rebuild), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
+    GameStatus.DUMP_CHANGED -> Line(ctx.getString(R.string.ui_status_dump_changed), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
     GameStatus.DUMP_MISSING -> Line(ctx.getString(R.string.ui_status_dump_missing), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
     GameStatus.NO_PERMISSION -> Line(ctx.getString(R.string.ui_perm_missing), Rc.warn, Rc.tintWarn, Icons.Rounded.Lock)
     GameStatus.SHADERS_MISSING -> Line(ctx.getString(R.string.ui_status_no_shaders), Rc.warn, Rc.tintWarn, Icons.Rounded.Palette)

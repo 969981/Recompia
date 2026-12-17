@@ -76,6 +76,14 @@ object LibraryCheck {
         }
     }.getOrNull()
 
+    /** The game build (dump_hashes.json "builds" id) [f] was built from, told by the runtime it names ([runtime]): "201" for
+     *  libpkp_rt201.so, "300" for libpkp_rt.so; null when it names neither or cannot be read. */
+    fun gameBuild(f: File): String? = when (runtime(f)) {
+        "libpkp_rt.so" -> "300"
+        "libpkp_rt201.so" -> "201"
+        else -> null
+    }
+
     fun check(f: File): Result {
         try {
         RandomAccessFile(f, "r").use { r ->
