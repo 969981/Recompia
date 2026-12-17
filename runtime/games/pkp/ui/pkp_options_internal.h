@@ -9,22 +9,28 @@
 //   pkp_options_mods.cpp   the Mods tab: the Modtopia mods of the mods host (nxrt/mods.h)
 //   pkp_options_items.cpp  the Items tab: the item editor's screen (pkp_item_edit.h)
 //   pkp_options_icons.cpp  the icons of our tabs in the tab bar
+//   pkp_options_ids.cpp    the option ids our slots use and their records (where the builds differ)
 #pragma once
 #include <cstddef>
 #include <cstdint>
 
+#include "core/pkp_game_version.h"
 #include "core/pkp_settings.h"
 #include "core/pkp_settings_table.h"
 #include "nxrt/abi.h"
 #include "play_types.h"
 #include "ui/pkp_options_capture.h"
 
+namespace nxrt::games::pkp {
+class HookSet;
+}
+
 namespace nxrt::games::pkp::options_detail {
 
 using S = play::Settings;
 
 constexpr const char* kTag = "pkp";
-constexpr int kSlots = 14;                    // free option ids (0x25..0x32) the tabs share
+constexpr int kSlots = 14;                    // option ids the tabs share (ids::kFirst on)
 constexpr int kDirtySlot = kSlots - 1;        // never shown: its saved value differs from its cur while another tab holds changes (the game's own dirty scan sees only the vector)
 constexpr int kMaxEvents = kDirtySlot;        // a tab has kDirtySlot rows
 
@@ -151,6 +157,19 @@ int hook_clock_text(::Ctx* c, uint64_t, void*);   // [tweaks] clock_format in th
 // The pane behind slot `slot` of a layout handler (a widget's [+0x68], a tab cell's +0x30): the game's own walk (see 0xa7abe0). 0 if
 // there is none.
 uint64_t slot_pane(::Ctx* c, uint64_t handler, uint32_t slot);
+
+// ---- pkp_options_ids.cpp ----
+namespace ids {
+// The first of our kSlots option ids: 2.0.1a's empty ids 0x25..0x32; on 3.0.0, whose rows go up to 0x2c, ids 0x34..0x41 past the
+// screen's walk (which ends at 0x33).
+constexpr uint8_t kFirst = V300<uint8_t>(0x34, 0x25);
+// At every open: the record of each slot (kSlots pointers), or nullptr when the option table is not there. 3.0.0: our records, served
+// through the table's lookup. Also counts the game's rows per group, and logs which ids the slots are.
+uint8_t** records(::Ctx* c, uint64_t base);
+int game_rows(uint8_t group);                 // the game's rows of a group in the table, as counted at the last open
+void install(HookSet& hooks, uint64_t base);  // 3.0.0: the screen's walks and id tests reach our ids
+void restore();                               // the table's own lookup back
+}  // namespace ids
 
 // ---- pkp_options_icons.cpp ----
 namespace icons {
