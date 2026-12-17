@@ -40,15 +40,34 @@ namespace {
 
 constexpr const char* kTag = "nvn.pool";
 
-// The range being moved (one at a time: moves run on the render thread). A fault inside it waits for the move to end.
+// The range being moved (one at a time, under g_move_mu; moves run on several threads). A fault inside it waits for the move to end.
 std::atomic<uint64_t> g_lo{0}, g_hi{0};
+// The last range a move ended on. A write that faulted while that range was read-only can reach the handler only after the move
+// has cleared g_lo/g_hi; the page is writable again by then, so the write is run once more instead of being passed on as a crash.
+std::atomic<uint64_t> g_done_lo{0}, g_done_hi{0};
 std::mutex g_move_mu;
 thread_local bool t_mover = false;   // the thread moving a range: its own faults (a page it cannot read) are not waited for
+thread_local uint64_t t_retried = 0;   // address this thread last ran again after a move had ended: a second fault there is real
 
 LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
     if (t_mover || !ep || !ep->ExceptionRecord || ep->ExceptionRecord->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
     const uint64_t a = static_cast<uint64_t>(ep->ExceptionRecord->ExceptionInformation[1]);
-    if (a < g_lo.load(std::memory_order_acquire) || a >= g_hi.load(std::memory_order_acquire)) return EXCEPTION_CONTINUE_SEARCH;
+    if (a < g_lo.load(std::memory_order_acquire) || a >= g_hi.load(std::memory_order_acquire)) {
+        // ponytail: only the last ended move is remembered; a fault that sleeps past two whole moves still crashes.
+        if (a >= g_done_lo.load(std::memory_order_acquire) && a < g_done_hi.load(std::memory_order_acquire) && t_retried != a) {
+            t_retried = a;
+            static std::atomic<uint32_t> n{0};   // #1314: shows how often a write reached the handler after its move ended
+            const uint32_t k = ++n;
+            if (k <= 8 || (k & (k - 1)) == 0)
+                NXLOG_I(kTag, "pool_ahb: write at 0x%llx faulted during the move of [0x%llx, 0x%llx) and ran again after it (%u so far)",
+                        static_cast<unsigned long long>(a), static_cast<unsigned long long>(g_done_lo.load()),
+                        static_cast<unsigned long long>(g_done_hi.load()), k);
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        t_retried = 0;
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    t_retried = 0;
     while (a >= g_lo.load(std::memory_order_acquire) && a < g_hi.load(std::memory_order_acquire)) std::this_thread::yield();
     return EXCEPTION_CONTINUE_EXECUTION;   // the access runs again, on the new mapping
 }
@@ -105,6 +124,9 @@ bool move(uint64_t lo, uint64_t size, Copy copy, Map map_new) {
         ok = nxrt::fault_guarded(copy) && map_new();   // a page that cannot be read (not committed) ends the move: nothing changes
         if (!ok) mprotect(p, size, PROT_READ | PROT_WRITE);   // the old mapping stays, writable again
     }
+    g_done_hi.store(0, std::memory_order_release);   // the ended range is published whole: never a mix of two moves' bounds
+    g_done_lo.store(lo, std::memory_order_release);
+    g_done_hi.store(lo + size, std::memory_order_release);
     g_hi.store(0, std::memory_order_release);
     g_lo.store(0, std::memory_order_release);
     t_mover = false;
