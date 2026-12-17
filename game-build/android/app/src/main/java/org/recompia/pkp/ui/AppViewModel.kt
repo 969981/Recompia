@@ -169,6 +169,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (libBuild != null && dumpBuild != null && libBuild != dumpBuild) {
             Log.i(Paths.TAG, "game library is for game build $libBuild (${LibraryCheck.runtime(Paths.gameLibrary(ctx))}), the chosen dump " +
                 "${s.report?.chosen?.path} is build $dumpBuild: set up again (library kind ${kind ?: "unknown"})")
+            // a finished job's result (shaders ready, a build done) is for the old files: Set up again opens the build page, not it
+            BuildService.clear(ctx)
             return GameStatus.DUMP_CHANGED
         }
         // only a library this app built carries a stamp; one imported or pushed with adb is taken as it is
