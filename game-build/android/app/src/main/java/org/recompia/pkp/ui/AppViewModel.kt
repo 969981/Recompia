@@ -334,6 +334,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Paths.gameDir(ctx).deleteRecursively()
             BuildService.forgetLibrary(ctx)
         }
+        // a finished build or library import is about the library just deleted: the Build page would still show its result
+        // ("Game library imported.") or offer to continue a build whose files are gone
+        if (job.value.kind == JobKind.BUILD || job.value.kind == JobKind.IMPORT_LIBRARY) BuildService.clear(ctx)
         refresh()
     }
 

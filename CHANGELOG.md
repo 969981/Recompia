@@ -34,6 +34,8 @@
 - **Now** The Mods tab shows the saved values.
 - **Before** In the Android app, Home showed Play, or asked only for shaders, after the game files were swapped for another game version, and Play would have run the game built from the old files.
 - **Now** Home asks to set up again for the new game files, and the Build page builds the game for them.
+- **Before** In the Android app, the Build page still said "Game library imported." after Storage > Delete build files had removed it.
+- **Now** Deleting the build files clears that message.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
