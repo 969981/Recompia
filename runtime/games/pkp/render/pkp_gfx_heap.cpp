@@ -129,6 +129,15 @@ int hook_arena_config(::Ctx* c, uint64_t, void*) {
     if (hp.arena_calls.fetch_add(1) == 0)   // #1289: the game's init fails when the arena does not fit the heap it set from the told memory
         NXLOG_I(kTag, "graphics arena: 0x%llx bytes (game heap %llu MiB, told memory %llu MiB)", static_cast<unsigned long long>(hp.plan.arena),
                 static_cast<unsigned long long>(svc_current_heap_size() >> 20), static_cast<unsigned long long>(svc_total_memory() >> 20));
+    if (hp.arena_calls.load() == 1) {   // the five regions main+0x249600 allocates in turn (size, alignment at +0x18 steps); the first that fails ends init
+        for (uint64_t i = 0; i < 5; ++i) {
+            const uint64_t r = c->x[3] + i * 0x18;
+            if (!mem::is_mapped(r, 16)) break;
+            NXLOG_I(kTag, "graphics arena: region %llu: %llu MiB (0x%llx), alignment 0x%llx", static_cast<unsigned long long>(i),
+                    static_cast<unsigned long long>(rd<uint64_t>(r) >> 20), static_cast<unsigned long long>(rd<uint64_t>(r)),
+                    static_cast<unsigned long long>(rd<uint64_t>(r + 8)));
+        }
+    }
     return 0;
 }
 
