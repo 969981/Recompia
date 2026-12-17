@@ -31,6 +31,6 @@ object Paths {
     /** The optimized build's test version while its play-test session runs (GameLauncher.launchSession). */
     fun sessionLibrary(context: Context): File = File(gameDir(context), "libpkpgame-test.so")
 
-    /** Extracted APK native libs (libSDL3.so, libpkp_rt.so, on-device tools named lib*.so). */
+    /** Extracted APK native libs (libSDL3.so, libpkp_rt.so and its 2.0.1a twin libpkp_rt201.so, on-device tools named lib*.so). */
     fun nativeLibraryDir(context: Context): File = File(context.applicationInfo.nativeLibraryDir)
 }

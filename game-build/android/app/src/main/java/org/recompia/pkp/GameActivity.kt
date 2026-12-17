@@ -12,7 +12,8 @@ import org.libsdl.app.SDLActivity
 import org.recompia.pkp.overlay.TouchOverlay
 
 /**
- * Hosts the game: SDL loads libSDL3.so and libpkp_rt.so from the APK, then dlopens
+ * Hosts the game: SDL loads libSDL3.so and the runtime the game library names (libpkp_rt.so, or libpkp_rt201.so for game
+ * 2.0.1a) from the APK, then dlopens
  * `<filesDir>/game/libpkpgame.so` and calls its `SDL_main`. Runs in its own process (":game")
  * so SDL's static state and the runtime's address-space reservation start fresh on every launch.
  */
@@ -137,7 +138,21 @@ class GameActivity : SDLActivity() {
         super.loadLibraries()
     }
 
-    override fun getLibraries(): Array<String> = arrayOf("SDL3", "pkp_rt")  // libc++_shared.so resolves as NEEDED from the APK lib dir
+    // libc++_shared.so resolves as NEEDED from the APK lib dir
+    override fun getLibraries(): Array<String> = arrayOf("SDL3", runtimeLibrary())
+
+    /** The runtime the library SDL loads was linked against (its DT_NEEDED: pkp_build.py runtime_lib()), so the process loads that
+     *  one alone: a 2.0.1a library loading 3.0.0's libpkp_rt.so too would get two runtimes. None named (no or unreadable library):
+     *  libpkp_rt.so, and SDL then reports the library itself. */
+    private fun runtimeLibrary(): String {
+        val lib = java.io.File(getMainSharedObject())
+        val named = org.recompia.pkp.build.LibraryCheck.runtime(lib)
+        val file = named ?: "libpkp_rt.so"
+        val present = java.io.File(applicationInfo.nativeLibraryDir, file).isFile
+        Log.i(Paths.TAG, "game start: runtime $file " + (if (named != null) "(named by ${lib.name})" else "(${lib.name} names none, the 3.0.0 default)") +
+            (if (present) "" else "; it is not in this app: install the app again"))
+        return file.removePrefix("lib").removeSuffix(".so")
+    }
 
     override fun getMainSharedObject(): String = (if (session != null) Paths.sessionLibrary(this) else Paths.gameLibrary(this)).absolutePath
 

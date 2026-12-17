@@ -617,8 +617,13 @@ class BuildService : Service() {
         fun libraryStale(ctx: Context): Boolean {
             val p = ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
             val built = LibraryCheck.exportU32(Paths.gameLibrary(ctx), "pkp_rt_api") ?: p.getLong("library_api", -1L).takeIf { it >= 0 }
-            val runtime = LibraryCheck.exportU32(File(ctx.applicationInfo.nativeLibraryDir, "libpkp_rt.so"), "pkp_rt_api")
-            if (built != null && runtime != null && built != runtime) return true
+            // the runtime the library loads (libpkp_rt201.so for a 2.0.1a build, GameActivity.runtimeLibrary), not always 3.0.0's
+            val rtName = LibraryCheck.runtime(Paths.gameLibrary(ctx)) ?: "libpkp_rt.so"
+            val runtime = LibraryCheck.exportU32(File(ctx.applicationInfo.nativeLibraryDir, rtName), "pkp_rt_api")
+            if (built != null && runtime != null && built != runtime) {
+                Log.i(Paths.TAG, "game library stale: it was built for runtime API $built, $rtName has $runtime")
+                return true
+            }
             val kit = p.getString("library_kit", null)
             return kit != null && kit != Toolchain.version(ctx)
         }
