@@ -37,6 +37,7 @@
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/svc.h"
 
 namespace nxrt::games::pkp {
 
@@ -125,8 +126,9 @@ int hook_arena_config(::Ctx* c, uint64_t, void*) {
         return 0;
     }
     wr<uint64_t>(a, hp.plan.arena);
-    if (hp.arena_calls.fetch_add(1) == 0)
-        NXLOG_I(kTag, "graphics arena: 0x%llx bytes", static_cast<unsigned long long>(hp.plan.arena));
+    if (hp.arena_calls.fetch_add(1) == 0)   // #1289: the game's init fails when the arena does not fit the heap it set from the told memory
+        NXLOG_I(kTag, "graphics arena: 0x%llx bytes (game heap %llu MiB, told memory %llu MiB)", static_cast<unsigned long long>(hp.plan.arena),
+                static_cast<unsigned long long>(svc_current_heap_size() >> 20), static_cast<unsigned long long>(svc_total_memory() >> 20));
     return 0;
 }
 
