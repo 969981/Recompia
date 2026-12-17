@@ -248,6 +248,7 @@
     <string name="ui_set_size">Size</string>
     <string name="ui_set_haptics">Vibrate on press</string>
     <string name="ui_set_autohide">Hide when a controller is connected</string>
+    <string name="ui_set_autohide_note">This hides the round menu button too. To leave the game with a controller, hold Minus and Plus together.</string>
     <string name="ui_set_layout_reset">Reset touch layout</string>
     <string name="ui_set_layout_reset_done">Touch layout reset</string>
     <string name="ui_set_layout_note">The layout itself is edited in the game: open the overlay menu and choose Edit layout.</string>
