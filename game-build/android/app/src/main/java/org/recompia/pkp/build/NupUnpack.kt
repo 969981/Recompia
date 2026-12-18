@@ -84,7 +84,7 @@ object NupUnpack {
     fun copyStamp(uri: Uri, done: Boolean) = File(Paths.dumpDir, COPY_STAMP).writeText("$uri\n${if (done) DONE else PART}\n")
 
     /** A stopped copy of [uri] is there to continue: its finished files are kept. */
-    fun copyResumes(uri: Uri, want: DumpScanner.Supported) = stamp(want)?.let { it.copy && !it.done && it.id == uri.toString() } == true
+    fun copyResumes(uri: Uri, want: DumpScanner.Supported) = read(File(Paths.dumpDir, COPY_STAMP), true, want)?.let { !it.done && it.id == uri.toString() } == true
 
     /** The stamps a folder copy keeps: its own, and a stopped add-on-only unpack's (its add-ons are kept too). */
     fun copyKeeps() = listOf(File(Paths.dumpDir, COPY_STAMP), File(Paths.dumpDir, ADDONS_STAMP))
@@ -160,7 +160,7 @@ object NupUnpack {
         val total = files.sumOf { it.first.size }
         // a finished unpack picked again is written again (a repair); another package, or another program of it (an app update
         // changed the supported builds), starts over
-        val resume = stamp(want)?.let { !it.copy && !it.done && it.id == id } == true
+        val resume = read(File(Paths.dumpDir, if (id.endsWith(":$ADDONS")) ADDONS_STAMP else STAMP), false, want)?.let { !it.done && it.id == id } == true
         // what [begin] removes, and the files this unpack writes over (a file a resumed unpack keeps counts on both sides)
         val there = Copier.prune(dump, keep(files.map { it.second }, nup, id, uri), dry = true) + files.sumOf { it.second.length() }
         val free = Storage.freeBytes()
