@@ -242,9 +242,10 @@ void worker_main() {
         if (j->compute) {                      // into the compute pipelines; a dispatch finds it by shader content and layout
             bool ok = false;
             const char* why = nullptr;
+            const ShaderInfo* cs = nullptr;
             {
                 NXFT("prewarm.build");
-                const ShaderInfo* cs = shader_cache().is_open() ? shader_cache().load_stub(hex16(j->rec.h[1])) : nullptr;
+                cs = shader_cache().is_open() ? shader_cache().load_stub(hex16(j->rec.h[1])) : nullptr;
                 ok = cs && compute_build_ahead(cs, j->rec.h[2]);
                 if (!ok) why = !shader_cache().is_open() ? "no shader cache is open"
                              : !cs ? "the shader has no usable SPIR-V in the shader cache"
@@ -253,7 +254,9 @@ void worker_main() {
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 j->state = 2;
-                if (ok) ++g_stats.built; else ++g_stats.failed;
+                if (ok) ++g_stats.built;
+                else if (!cs && shader_cache().is_open()) ++g_stats.no_shader;
+                else ++g_stats.failed;
                 if (!ok) log_failure_locked(*j, why);
             }
             g_cv.notify_all();
@@ -261,11 +264,11 @@ void worker_main() {
         }
         VkPipeline p = VK_NULL_HANDLE;
         const char* why = nullptr;
+        int missing = -1;
         {
             NXFT("prewarm.build");
             GraphicsKey k;
             const ProgLayout* pl = nullptr;
-            int missing = -1;
             static const char* const kNoStub[3] = {"the vertex shader has no usable SPIR-V in the shader cache",
                                                    "the fragment shader has no usable SPIR-V in the shader cache",
                                                    "the geometry shader has no usable SPIR-V in the shader cache"};
@@ -279,7 +282,9 @@ void worker_main() {
         {
             std::lock_guard<std::mutex> lk(g_mu);
             j->state = 2;
-            if (p) ++g_stats.built; else ++g_stats.failed;
+            if (p) ++g_stats.built;
+            else if (missing >= 0) ++g_stats.no_shader;
+            else ++g_stats.failed;
             if (!p) log_failure_locked(*j, why);
             if (j->up) {                       // a draw linked it meanwhile: this one replaces the linked one (gpl_take_upgrade)
                 j->up->pipe = p;
@@ -345,14 +350,14 @@ void saver_main() {
         g_cv.wait_for(lk, std::chrono::seconds(2), [] { return g_stop; });
         if (g_stop) break;
         const uint64_t sig = g_stats.recorded + g_stats.queued * 3 + g_stats.built * 5 + g_stats.taken * 7 + g_stats.waited * 11 + g_stats.claimed * 13 +
-                             g_stats.linked_meanwhile * 17 + g_stats.promoted * 19;
+                             g_stats.linked_meanwhile * 17 + g_stats.promoted * 19 + (g_stats.failed + g_stats.no_shader) * 23;
         if (sig != logged) {                       // the process may end without a shutdown: say what the prewarm did while it runs
             logged = sig;
-            NXLOG_I(kTag, "prewarm so far: %llu recorded, %llu loaded, %llu queued (%llu moved ahead), %llu built ahead (%llu failed), %llu taken by draws (%llu waited %.1f ms), "
+            NXLOG_I(kTag, "prewarm so far: %llu recorded, %llu loaded, %llu queued (%llu moved ahead), %llu built ahead (%llu failed, %llu skipped: a shader not in the cache), %llu taken by draws (%llu waited %.1f ms), "
                           "%llu linked from parts while building, %llu built by the draw itself",
                     static_cast<unsigned long long>(g_stats.recorded), static_cast<unsigned long long>(g_stats.loaded), static_cast<unsigned long long>(g_stats.queued),
                     static_cast<unsigned long long>(g_stats.promoted), static_cast<unsigned long long>(g_stats.built), static_cast<unsigned long long>(g_stats.failed),
-                    static_cast<unsigned long long>(g_stats.taken), static_cast<unsigned long long>(g_stats.waited), g_stats.wait_ms,
+                    static_cast<unsigned long long>(g_stats.no_shader), static_cast<unsigned long long>(g_stats.taken), static_cast<unsigned long long>(g_stats.waited), g_stats.wait_ms,
                     static_cast<unsigned long long>(g_stats.linked_meanwhile), static_cast<unsigned long long>(g_stats.claimed));
         }
         gpl_progress_log();
@@ -574,10 +579,11 @@ void prewarm_shutdown() {
         for (auto& j : vec)
             if (j->state == 2 && j->pipe) vkDestroyPipeline(vkdev(), j->pipe, nullptr);     // built and never used
     g_jobs.clear();
-    NXLOG_I(kTag, "prewarm: %llu recorded, %llu loaded, %llu queued, %llu built ahead (%llu failed), %llu taken (%llu waited %.1f ms), %llu linked from parts while building, "
+    NXLOG_I(kTag, "prewarm: %llu recorded, %llu loaded, %llu queued, %llu built ahead (%llu failed, %llu skipped: a shader not in the cache), %llu taken (%llu waited %.1f ms), %llu linked from parts while building, "
                   "%llu taken over by a draw",
             static_cast<unsigned long long>(g_stats.recorded), static_cast<unsigned long long>(g_stats.loaded), static_cast<unsigned long long>(g_stats.queued),
-            static_cast<unsigned long long>(g_stats.built), static_cast<unsigned long long>(g_stats.failed), static_cast<unsigned long long>(g_stats.taken),
+            static_cast<unsigned long long>(g_stats.built), static_cast<unsigned long long>(g_stats.failed),
+            static_cast<unsigned long long>(g_stats.no_shader), static_cast<unsigned long long>(g_stats.taken),
             static_cast<unsigned long long>(g_stats.waited), g_stats.wait_ms, static_cast<unsigned long long>(g_stats.linked_meanwhile),
             static_cast<unsigned long long>(g_stats.claimed));
     g_inited = false;

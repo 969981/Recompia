@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** Every start on game 3.0.0 logged "1967 built ahead (10 failed)" at the pipeline prewarm, without saying which pipelines or why.
+- **Now** Each record that is not built gets one log line with its shaders and the reason. Records whose shader is not in the shader cache (10 on a long-used phone, recorded while another shader cache was in use) are counted as skipped, not failed, so "failed" counts real build failures only.
+- **Still not** The key file keeps such records: they cost a cache lookup each at start.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
