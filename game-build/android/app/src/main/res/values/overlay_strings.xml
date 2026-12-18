@@ -8,6 +8,9 @@
     <string name="overlay_menu_edit">Edit layout</string>
     <string name="overlay_menu_exit">Exit to Recompia</string>
     <string name="overlay_menu_close">Back to the game</string>
+    <string name="overlay_panel_status_wide">Layout: wide screen</string>
+    <string name="overlay_panel_status_square">Layout: square screen</string>
+    <string name="overlay_panel_status_full">Full touch: the game draws its own controls</string>
     <string name="overlay_edit_smaller">Smaller</string>
     <string name="overlay_edit_bigger">Bigger</string>
     <string name="overlay_edit_reset">Reset</string>

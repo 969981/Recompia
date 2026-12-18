@@ -263,7 +263,9 @@ object TouchOverlay {
         val enabled = OverlayPrefs.enabled(p)
         // with full native touch the on-screen pad is out of play: no show / hide or layout entries (showing it would end mode 2)
         // the touch screen setting in every mode: the way back from full native touch
+        // Back to the game leads and is highlighted; the panel's scrim, Back and the pad's B do the same
         val items = buildList<Pair<Int, () -> Unit>> {
+            add(R.string.overlay_menu_close to {})
             add(R.string.overlay_menu_touch_mode to ::showSettingChoice)
             if (!hiddenForTouch) {
                 add((if (enabled && !keptHidden) R.string.overlay_menu_hide else R.string.overlay_menu_show) to {
@@ -274,13 +276,15 @@ object TouchOverlay {
                 add(R.string.overlay_menu_edit to { setEditing(true) })
             }
             add(R.string.overlay_menu_exit to ::exitToApp)
-            add(R.string.overlay_menu_close to {})
         }
         overlay.releaseAll()
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(R.string.overlay_menu_title)
-            .setItems(items.map { activity.getString(it.first, activity.getString(SETTING_LABELS[runtimeSetting])) }.toTypedArray()) { _, which -> items[which].second() }
-            .show()
+        val status = activity.getString(when {
+            hiddenForTouch -> R.string.overlay_panel_status_full
+            overlay.layout == OverlayLayout.Cover -> R.string.overlay_panel_status_wide
+            else -> R.string.overlay_panel_status_square
+        })
+        SidePanel.show(activity, activity.getString(R.string.overlay_menu_title), status,
+            items.map { activity.getString(it.first, activity.getString(SETTING_LABELS[runtimeSetting])) to it.second })
     }
 
     private fun setEditing(on: Boolean) {
