@@ -107,9 +107,15 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
     }.value
     // a copy or unpack stopped part way: Continue it from here too (it leads when there are no game files yet)
     val stopped = ui.unpack?.takeIf { !it.done && !job.active }
-    val (text, color, tint, icon) = if (stopped != null && ui.status == GameStatus.DUMP_MISSING)
-        Line(stringResource(if (stopped.copy) R.string.ui_copy_stopped_title else R.string.ui_nup_stopped_title), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
-    else statusLine(LocalContext.current, ui.status, job)
+    // game files chosen but not usable (moved, deleted, incomplete): the pill names why, as Game files does
+    val problem = ui.report?.takeIf { ui.status == GameStatus.DUMP_MISSING && it.chosen == null && !it.empty }?.problems
+        ?.firstOrNull { it != DumpScanner.Problem.NoneChosen }
+    val (text, color, tint, icon) = when {
+        stopped != null && ui.status == GameStatus.DUMP_MISSING ->
+            Line(stringResource(if (stopped.copy) R.string.ui_copy_stopped_title else R.string.ui_nup_stopped_title), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
+        problem != null -> Line(problemView(problem).title, Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
+        else -> statusLine(LocalContext.current, ui.status, job)
+    }
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill(text, color, tint, icon)
         // the game version of the chosen dump ("3.0.0", "2.0.1"), from the same check the status comes from

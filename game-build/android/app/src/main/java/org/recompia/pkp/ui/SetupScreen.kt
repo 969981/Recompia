@@ -269,8 +269,8 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     // kept across a rotation, which would otherwise take the finished job for a new one
     val lastRun = rememberSaveable { mutableStateOf(job.run) }
     // folders and .nup files on this phone, found in the background (no storage read while the screen draws)
-    val found by androidx.compose.runtime.produceState(emptyList<Pair<File, Boolean>>(), ui.hasPermission) {
-        value = if (ui.hasPermission) withContext(Dispatchers.IO) { findDumps() } else emptyList()
+    val found by androidx.compose.runtime.produceState(emptyList<Pair<File, Boolean>>(), ui.hasPermission, ui.supported) {
+        value = if (ui.hasPermission) withContext(Dispatchers.IO) { findDumps(ui.supported) } else emptyList()
     }
     androidx.compose.runtime.LaunchedEffect(job.run) {
         if (lastRun.value != job.run && job.kind == JobKind.COPY_DUMP && job.run == RunState.DONE) changing = false
@@ -313,7 +313,8 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
             if (job.kind == JobKind.COPY_DUMP && job.error.isNotEmpty()) Banner(job.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error)
             // what is on this phone first; a stopped job's Continue leads (the choosers are second); a stopped unpack whose .nup file
             // was damaged (its stamp forgot it) leads with another .nup file
-            FoundDumps(found.filter { (f, _) -> f.path != ui.dumpPath || report?.chosen == null }) { f, nup ->
+            // Recompia's own folder only while other game files are in use (it is never offered to fix itself)
+            FoundDumps(found.filter { (f, _) -> f.path != ui.dumpPath || (report?.chosen == null && f.path != Paths.dumpDir.path) }) { f, nup ->
                 if (nup) vm.pickedNup(Uri.fromFile(f)) else { changing = false; vm.useDump(f.path, DumpMode.IN_PLACE) }
             }
             val nupFirst = stopped != null && !stopped.copy && stopped.source == null
@@ -374,8 +375,8 @@ private fun FoundDumps(found: List<Pair<File, Boolean>>, onUse: (File, Boolean) 
 // a folder with something in exefs/, base/ or updates/: the app recreates an empty dump/exefs, which must not be listed as found
 private fun looksLikeDump(f: File) = listOf("exefs", "base", "updates").any { File(f, it).list()?.isNotEmpty() == true }
 
-/** Each found folder or .nup (true). */
-private fun findDumps(): List<Pair<File, Boolean>> {
+/** Each found folder or .nup (true). Recompia's own folder only when its game files are usable on their own ([want]). */
+private fun findDumps(want: DumpScanner.Supported): List<Pair<File, Boolean>> {
     val root = File("/storage/emulated/0")
     val out = mutableListOf<File>()
     fun look(dir: File, depth: Int) {
@@ -384,7 +385,7 @@ private fun findDumps(): List<Pair<File, Boolean>> {
             if (looksLikeDump(c)) out += c else if (depth > 0) look(c, depth - 1)
         }
     }
-    if (looksLikeDump(Paths.dumpDir)) out += Paths.dumpDir
+    if (looksLikeDump(Paths.dumpDir) && DumpScanner.scan(Paths.dumpDir.path, want).chosen != null) out += Paths.dumpDir
     look(root, 2)
     // a .nup in Download or at the top of the storage, known by its header whatever its name
     for (dir in listOf(File(root, "Download"), root)) out += dir.listFiles()?.filter { it.isFile && Nup.isNup(it) }.orEmpty()
