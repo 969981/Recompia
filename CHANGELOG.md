@@ -33,6 +33,10 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** On game 3.0.0, 138 items had no name in Recompia's own tools: the crafting menu's Search did not find the 20 recipes that make one of them, and the item lists showed them without a name.
+- **Now** Search finds them by name, and the lists show it. Update only: no Set up again, shaders are unchanged.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

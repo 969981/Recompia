@@ -117,7 +117,7 @@ constexpr DrawSite kDrawSites[] = {
 constexpr uint64_t kTableCount = V300(0x2e50ull, 0x2b70ull);
 constexpr uint64_t kItemTable = V300(0x6f8ull, 0x638ull);
 constexpr uint64_t kItemNameId = 0x22;           // item record: u16 name id (1..kNameIdMax, for kNameOf)
-constexpr uint16_t kNameIdMax = 3000;
+constexpr uint16_t kNameIdMax = V300(uint16_t{3999}, uint16_t{3000});
 
 // ---- the input manager ----
 // Its vector at +0xcd8 (end at +0xce0) maps an action to its button (u32 per action, low byte: 0..3 the d-pad, 4 Y, 5 A, 6 X, 7 B, 8 (-),
