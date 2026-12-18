@@ -72,6 +72,9 @@ object DumpScanner {
         val chosen: Candidate?,
         val aocDir: String,
         val aoc: List<String>,
+        /** No game files are left (the folder is gone, or its exefs/ romfs/ base/ updates/ are missing or empty): a remembered
+         *  folder that was deleted or whose card was removed, which the UI treats as a fresh start rather than as a broken dump. */
+        val empty: Boolean = false,
     )
 
     private fun gb(b: Long) = String.format(java.util.Locale.ROOT, "%.2f", b / 1e9)
@@ -192,7 +195,7 @@ object DumpScanner {
     fun scan(path: String, want: Supported): Report {
         val root = File(path.trim())
         val exists = root.isDirectory
-        fun bad(p: Problem) = Report(root.path, exists, listOf(p), emptyList(), null, "", emptyList())
+        fun bad(p: Problem) = Report(root.path, exists, listOf(p), emptyList(), null, "", emptyList(), p == Problem.NotFound)
         if (path.isBlank()) return bad(Problem.NoneChosen)
         if (!exists) return bad(Problem.NotFound)
         val base = File(root, "base")
@@ -246,6 +249,7 @@ object DumpScanner {
             }
             problems += p
         }
-        return Report(root.path, true, problems, candidates, chosen, if (aoc.isEmpty()) "" else aocRoot.path, aoc)
+        val empty = !File(root, "main").isFile && listOf("exefs", "romfs", "base", "updates").none { hasEntries(File(root, it)) }
+        return Report(root.path, true, problems, candidates, chosen, if (aoc.isEmpty()) "" else aocRoot.path, aoc, empty)
     }
 }

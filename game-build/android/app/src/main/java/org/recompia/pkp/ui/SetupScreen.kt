@@ -271,11 +271,11 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
         if (lastRun.value != job.run && job.kind == JobKind.COPY_DUMP && job.run == RunState.DONE) changing = false
         lastRun.value = job.run
     }
-    // a remembered folder with no game files left in it (deleted, or the card removed; empty exefs/ romfs/ may be recreated) is a fresh start
-    val report = ui.report?.takeUnless { r -> r.chosen == null && listOf("exefs", "romfs", "base", "updates").none { File(r.path, it).list()?.isNotEmpty() == true } }
+    // a remembered folder with no game files left in it (deleted, or the card removed) is a fresh start
+    val report = ui.report?.takeUnless { r -> r.chosen == null && r.empty }
     when {
         job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, if (job.step == "unpack") R.string.ui_unpack_title else R.string.ui_copy_title)
-        ui.pendingCopy != null -> CopyOffer(vm, ui.pendingCopy)
+        ui.pendingCopy != null -> CopyOffer(vm, ui, ui.pendingCopy)
         ui.scanning -> {
             Heading(stringResource(R.string.ui_dump_checking))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -304,8 +304,8 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
             if (job.kind == JobKind.COPY_DUMP && job.error.isNotEmpty()) Banner(job.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error, mono = true)
             RcButton(stringResource(R.string.ui_dump_choose), { picker.launch(null) }, Modifier.fillMaxWidth().initialFocus(), icon = Icons.Rounded.FolderOpen, kind = Kind.PRIMARY, big = true)
             RcButton(stringResource(R.string.ui_dump_choose_nup), { pickNup.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Archive)
-            FoundDumps(ui) { f ->
-                if (f.isFile) vm.startCopy(Uri.fromFile(f)) else { changing = false; vm.useDump(f.path, DumpMode.IN_PLACE) }
+            FoundDumps(ui) { f, nup ->
+                if (nup) vm.startCopy(Uri.fromFile(f)) else { changing = false; vm.useDump(f.path, DumpMode.IN_PLACE) }
             }
             RcButton(stringResource(R.string.ui_help_title), onHelp, icon = Icons.Rounded.Info, kind = Kind.QUIET)
             if (changing) RcButton(stringResource(R.string.ui_cancel), { changing = false }, kind = Kind.QUIET)
@@ -318,19 +318,20 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
 
 /** Folders on this phone that look like a dump, and .nup packages (a quick look in the usual places), so most players need no picker at all. */
 @Composable
-private fun FoundDumps(ui: UiState, onUse: (File) -> Unit) {
+private fun FoundDumps(ui: UiState, onUse: (File, Boolean) -> Unit) {
     if (!ui.hasPermission) return
-    val found by androidx.compose.runtime.produceState(emptyList<File>()) { value = withContext(Dispatchers.IO) { findDumps() } }
+    val found by androidx.compose.runtime.produceState(emptyList<Pair<File, Boolean>>()) { value = withContext(Dispatchers.IO) { findDumps() } }
     if (found.isEmpty()) return
     SectionTitle(stringResource(R.string.ui_dump_found))
-    found.forEach { f ->
-        NavRow(if (f.isFile) Icons.Rounded.Archive else Icons.Rounded.SportsEsports, f.name, { onUse(f) }, detail = shown(f.path))
+    found.forEach { (f, nup) ->
+        NavRow(if (nup) Icons.Rounded.Archive else Icons.Rounded.SportsEsports, f.name, { onUse(f, nup) }, detail = shown(f.path))
     }
 }
 
 private fun looksLikeDump(f: File) = File(f, "exefs").isDirectory || File(f, "base").isDirectory || File(f, "updates").isDirectory
 
-private fun findDumps(): List<File> {
+/** Each found folder or .nup (true). */
+private fun findDumps(): List<Pair<File, Boolean>> {
     val root = File("/storage/emulated/0")
     val out = mutableListOf<File>()
     fun look(dir: File, depth: Int) {
@@ -343,7 +344,7 @@ private fun findDumps(): List<File> {
     look(root, 2)
     // a .nup in Download or at the top of the storage, known by its header whatever its name
     for (dir in listOf(File(root, "Download"), root)) out += dir.listFiles()?.filter { it.isFile && Nup.isNup(it) }.orEmpty()
-    return out.distinctBy { it.path }
+    return out.distinctBy { it.path }.map { it to it.isFile }
 }
 
 @Composable
@@ -359,7 +360,7 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
         }
     }
     val size = c.exefsBytes + c.romfsBytes
-    val free = Storage.freeBytes()
+    val free = ui.sizes.free
     val inPlace = ui.dumpMode == DumpMode.IN_PLACE
     Banner(
         when {
@@ -379,10 +380,10 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
 }
 
 @Composable
-private fun CopyOffer(vm: AppViewModel, uri: Uri) {
+private fun CopyOffer(vm: AppViewModel, ui: UiState, uri: Uri) {
     val ctx = LocalContext.current
     Heading(stringResource(R.string.ui_copy_offer_title))
-    Body(stringResource(R.string.ui_copy_offer_body, shown(Paths.dumpDir.path), ctx.size(Storage.freeBytes())))
+    Body(stringResource(R.string.ui_copy_offer_body, shown(Paths.dumpDir.path), ctx.size(ui.sizes.free)))
     RcButton(stringResource(R.string.ui_copy_start), { vm.startCopy(uri) }, Modifier.fillMaxWidth().initialFocus(), kind = Kind.PRIMARY, big = true)
     RcButton(stringResource(R.string.ui_cancel), vm::cancelCopy, kind = Kind.QUIET)
 }
