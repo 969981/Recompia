@@ -56,9 +56,12 @@ object NupUnpack {
      * program; [need]: the free space it needs (the check here; for add-ons only without the spare, which is small); [addOnly]: the
      * package has add-ons only, unpacked next to the game files already set up; [same]: the game files there came from this same
      * package and program (unpacked again: a repair, or back from other game files).
+     * [inPlace]: the .nup file the game reads the rest from ([stored] bytes, NupInPlace), null when it is unpacked whole; [frees]:
+     * what the unpack removes from the dump (another layout's files, or stored copies the game then reads from the .nup file);
+     * [keep]: files already there with their size are kept, not written again ([resume], or the same package read in place before).
      */
     class Plan(val nup: Nup, val id: String, val files: List<Pair<Nup.Entry, File>>, val total: Long, val need: Long, val resume: Boolean,
-               val same: Boolean = false) {
+               val same: Boolean = false, val inPlace: File? = null, val stored: Long = 0, val frees: Long = 0, val keep: Boolean = resume) {
         val addOnly: Boolean get() = id.endsWith(":$ADDONS")
     }
 
@@ -100,8 +103,11 @@ object NupUnpack {
         else -> ctx.getString(R.string.ui_nup_err_damaged)
     }
 
-    /** Opens [uri], works out the [Plan] and runs [use] with it while the package is open; a [PlayerError] when it cannot be unpacked. */
-    fun <T> open(ctx: Context, uri: Uri, log: (String) -> Unit, use: (Plan) -> T): T {
+    /**
+     * Opens [uri], works out the [Plan] and runs [use] with it while the package is open; a [PlayerError] when it cannot be unpacked.
+     * [whole]: unpacked whole, never read in place.
+     */
+    fun <T> open(ctx: Context, uri: Uri, log: (String) -> Unit, whole: Boolean = false, use: (Plan) -> T): T {
         // a file path with storage access taken away since: that, not a moved file, is what the player has to fix
         if (uri.scheme == "file" && !Storage.hasAllFilesAccess()) throw PlayerError(ctx.getString(R.string.ui_nup_err_no_access))
         // moved or deleted since it was chosen (FileNotFoundException), or the read permission is gone (SecurityException)
@@ -119,11 +125,12 @@ object NupUnpack {
                 log("nup: $uri has no size (${it.statSize}): not a local file")
                 throw PlayerError(ctx.getString(R.string.ui_nup_err_not_local))
             }
-            FileInputStream(it.fileDescriptor).channel.use { ch -> use(plan(ctx, ch, uri, log)) }
+            FileInputStream(it.fileDescriptor).channel.use { ch -> use(plan(ctx, ch, uri, if (whole) null else it, log)) }
         }
     }
 
-    private fun plan(ctx: Context, ch: java.nio.channels.FileChannel, uri: Uri, log: (String) -> Unit): Plan {
+    /** [fd]: the open package, to find its path for reading it in place; null to unpack it whole. */
+    private fun plan(ctx: Context, ch: java.nio.channels.FileChannel, uri: Uri, fd: ParcelFileDescriptor?, log: (String) -> Unit): Plan {
         val started = System.currentTimeMillis()
         log("nup: $uri, ${ch.size()} bytes")
         fun <T> read(f: () -> T): T = try { f() } catch (e: Nup.Damaged) { log("nup: ${e.message}"); throw PlayerError(message(ctx, e)) }
@@ -154,28 +161,46 @@ object NupUnpack {
         nup.addOns.forEach { (id, files) -> log("nup: add-on $id: ${files.size} files (${files.sumOf { it.size }} bytes)") }
 
         val dump = Paths.dumpDir
-        val files = program.exefs.map { it to File(dump, "exefs/${it.path}") } + program.romfs.map { it to File(dump, "romfs/${it.path}") } + addOnFiles(nup)
-        return place(ctx, nup, nup.stamp + ":" + ids[chosen!!], files, uri, want, log)
+        val id = nup.stamp + ":" + ids[chosen!!]
+        // a stopped whole unpack of this package (it left no record of reading in place) goes on whole: reading in place now would
+        // throw away the stored files it already wrote
+        val wholeLeft = read(File(dump, STAMP), false, want)?.let { !it.done && it.id == id } == true && !NupInPlace.recordFile(dump).exists()
+        val inPlace = when {
+            fd == null -> null.also { log("nup: unpacked whole, as asked") }
+            wholeLeft -> null.also { log("nup: unpacked whole, as the stopped unpack was") }
+            else -> NupInPlace.path(uri, fd, ch.size(), nup, program, log)
+        }
+        val files = program.exefs.map { it to File(dump, "exefs/${it.path}") } +
+            NupInPlace.toUnpack(program, inPlace != null).map { it to File(dump, "romfs/${it.path}") } + addOnFiles(nup)
+        val stored = if (inPlace != null) NupInPlace.storedBytes(program) else 0L
+        if (inPlace != null) log("nup: in place: ${files.sumOf { it.first.size }} bytes unpacked, $stored bytes read from the .nup file")
+        // the compressed files of this same package already unpacked to be read in place: verified when written, so they are kept
+        // (picked again, or Unpack everything), never written again
+        val keepDone = NupInPlace.recorded(dump, nup)
+        if (keepDone) log("nup: this .nup file was read in place: its files already unpacked are kept")
+        return place(ctx, nup, id, files, uri, want, log, inPlace, stored, keepDone)
     }
 
     /** The plan of [files] in the dump: whether it resumes, and whether the free space is enough for it. */
-    private fun place(ctx: Context, nup: Nup, id: String, files: List<Pair<Nup.Entry, File>>, uri: Uri, want: DumpScanner.Supported, log: (String) -> Unit): Plan {
+    private fun place(ctx: Context, nup: Nup, id: String, files: List<Pair<Nup.Entry, File>>, uri: Uri, want: DumpScanner.Supported, log: (String) -> Unit,
+                      inPlace: File? = null, stored: Long = 0, keepDone: Boolean = false): Plan {
         val dump = Paths.dumpDir
         val total = files.sumOf { it.first.size }
-        // a finished unpack picked again is written again (a repair); another package, or another program of it (an app update
-        // changed the supported builds), starts over
+        // a finished unpack picked again is written again (a repair), unless [keepDone]; another package, or another program of it (an
+        // app update changed the supported builds), starts over
         val addOnly = id.endsWith(":$ADDONS")
         val prior = read(File(Paths.dumpDir, if (addOnly) ADDONS_STAMP else STAMP), false, want)
         val resume = prior?.let { !it.done && it.id == id } == true
         // what [begin] removes, and the files this unpack writes over (a file a resumed unpack keeps counts on both sides)
-        val there = Copier.prune(dump, keep(files.map { it.second }, nup, id, uri), dry = true) + files.sumOf { it.second.length() }
+        val removed = Copier.prune(dump, keep(files.map { it.second }, nup, id, uri), dry = true)
+        val there = removed + files.sumOf { it.second.length() }
         val free = Storage.freeBytes()
         log("nup: ${files.size} files, $total bytes; ${if (resume) "resuming" else "new unpack"}, $there bytes in the dump, $free bytes free")
         // the space it needs: what it writes and the spare, less what it frees or keeps
         val need = (total + (if (addOnly) 0 else SPARE) - there).coerceAtLeast(0)
         val check = need + if (addOnly) ADDON_SPARE else 0
         if (check > free) throw PlayerError(ctx.getString(R.string.ui_err_no_space, ctx.size(check), ctx.size(free)))
-        return Plan(nup, id, files, total, need, resume, prior?.id == id)
+        return Plan(nup, id, files, total, need, resume, prior?.id == id, inPlace, stored, removed, resume || (keepDone && prior?.id == id))
     }
 
     private fun addOnFiles(nup: Nup) = nup.addOns.flatMap { (id, l) -> l.map { it to File(Paths.dumpDir, "aoc/$id/romfs/${it.path}") } }
@@ -198,21 +223,23 @@ object NupUnpack {
     /**
      * Before the first file: the stamp names the package and the .nup (not done yet, so a stop shows Continue), and what the dump holds
      * that this unpack does not write is removed (another layout's base/ and updates/, another version's files). Every add-on the
-     * package has none for is kept: it may be the only copy of the player's DLC.
+     * package has none for is kept: it may be the only copy of the player's DLC. Read in place, that removes the copies of the stored
+     * files an earlier whole unpack left (the game reads them from the .nup file); the record of reading in place is then written.
      */
     fun begin(plan: Plan, uri: Uri) {
         val dump = Paths.dumpDir.also { it.mkdirs() }
         write(plan, uri, PART)
         Copier.prune(dump, keep(plan.files.map { it.second }, plan.nup, plan.id, uri))
+        if (!plan.addOnly) NupInPlace.record(dump, plan.nup, plan.inPlace)
     }
 
     /**
-     * What [begin] keeps in the dump: the files it writes, the stamps, every add-on the package has none for, and the .nup itself when
-     * it was put in there; for add-ons only, everything but those add-ons' folders.
+     * What [begin] keeps in the dump: the files it writes, the stamps, the record of reading in place ([begin] writes it again), every
+     * add-on the package has none for, and the .nup itself when it was put in there; for add-ons only, everything but those add-ons' folders.
      */
     private fun keep(files: List<File>, nup: Nup, id: String, uri: Uri): List<File> {
         val dump = Paths.dumpDir
-        val game = if (id.endsWith(":$ADDONS")) dump.listFiles().orEmpty().filter { !it.name.equals("aoc", ignoreCase = true) } else listOf(File(dump, STAMP))
+        val game = if (id.endsWith(":$ADDONS")) dump.listFiles().orEmpty().filter { !it.name.equals("aoc", ignoreCase = true) } else listOf(File(dump, STAMP), NupInPlace.recordFile(dump))
         return files + game + File(dump, ADDONS_STAMP) + listOfNotNull(Copier.fileOf(uri)) + Copier.addOnsBut(dump, nup.addOns.map { it.first })
     }
 
