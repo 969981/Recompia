@@ -284,7 +284,7 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
                 Mono(ui.dumpPath)
             }
         }
-        report?.chosen != null && !changing && (stopped == null || report.path != Paths.dumpDir.path) ->
+        report?.chosen != null && !changing && (stopped == null || !AppViewModel.inDumpDir(report.path)) ->
             DumpGood(vm, ui, report, onNext = onNext, onChange = { changing = true }, onDeleteStopped = { askDelete = true })
         else -> {
             Heading(stringResource(when {
@@ -382,15 +382,15 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
         if (inPlace && !c.path.startsWith(Paths.dataRoot.path)) RcButton(stringResource(R.string.ui_dump_copy_instead), vm::copyInPlaceDump, kind = Kind.QUIET)
     }
     // a .nup unpack stopped part way while these files are used: its files take space in Recompia's folder until deleted
-    if (ui.unpack?.done == false && c.path != Paths.dumpDir.path) {
+    if (ui.unpack?.done == false && !AppViewModel.inDumpDir(c.path)) {
         Banner(stringResource(R.string.ui_nup_stopped_left, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
         RcButton(stringResource(R.string.ui_nup_delete), onDeleteStopped, icon = Icons.Rounded.Delete, kind = Kind.QUIET)
     }
     DumpDetails(report)
 }
 
-/** The game files in <dataRoot>/dump are the ones in use, so a new copy or unpack there replaces them. */
-private fun replacesDump(ui: UiState) = ui.dumpPath == Paths.dumpDir.path && ui.report?.chosen != null
+/** The game files in <dataRoot>/dump (or a folder inside it) are the ones in use, so a new copy or unpack there replaces them. */
+private fun replacesDump(ui: UiState) = AppViewModel.inDumpDir(ui.dumpPath) && ui.report?.chosen != null
 
 @Composable
 private fun NupOfferCard(vm: AppViewModel, ui: UiState, o: NupOffer) {

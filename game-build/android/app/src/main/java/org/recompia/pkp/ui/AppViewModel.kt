@@ -94,7 +94,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             setupDone = prefs.getBoolean("setup_done", false),
             step = runCatching { SetupStep.valueOf(prefs.getString("step", null)!!) }.getOrDefault(SetupStep.WELCOME),
             dumpPath = prefs.getString("dump_path", "").orEmpty(),
-            dumpMode = runCatching { DumpMode.valueOf(prefs.getString("dump_mode", null)!!) }.getOrDefault(DumpMode.IN_PLACE),
+            dumpMode = if (inDumpDir(prefs.getString("dump_path", "").orEmpty())) DumpMode.COPIED
+                else runCatching { DumpMode.valueOf(prefs.getString("dump_mode", null)!!) }.getOrDefault(DumpMode.IN_PLACE),
             lastPlayed = prefs.getLong("last_played", 0),
             supported = supported,
         )
@@ -240,9 +241,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun useDump(path: String, given: DumpMode) {
-        // Recompia's own dump folder (listed under Found on this phone, or picked) is a copy whatever the way it was chosen: it is
-        // not "used in place", and Storage offers to delete it
-        val mode = if (path == Paths.dumpDir.path) DumpMode.COPIED else given
+        // Recompia's own dump folder, or a folder inside it (listed under Found on this phone, or picked), is a copy whatever the
+        // way it was chosen: it is not "used in place", the next copy or unpack says it replaces it, and Storage offers to delete it
+        val mode = if (inDumpDir(path)) DumpMode.COPIED else given
         update { it.copy(dumpPath = path, dumpMode = mode, scanning = true, report = null) }
         viewModelScope.launch {
             val report = withContext(Dispatchers.IO) { DumpScanner.scan(path, _ui.value.supported) }
@@ -389,7 +390,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteCopiedDump() = viewModelScope.launch {
         if (job.value.active) return@launch
         withContext(Dispatchers.IO) { Paths.dumpDir.deleteRecursively() }
-        if (_ui.value.dumpPath == Paths.dumpDir.path) {
+        if (inDumpDir(_ui.value.dumpPath)) {
             prefs.edit().remove("dump_path").apply()
             update { it.copy(dumpPath = "", report = null) }
         }
@@ -397,6 +398,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** [path] is Recompia's dump folder or inside it: what a copy or unpack replaces. */
+        fun inDumpDir(path: String): Boolean = path.isNotEmpty() && File(path).path.let { it == Paths.dumpDir.path || it.startsWith(Paths.dumpDir.path + "/") }
+
         fun dirSize(f: File): Long = if (!f.exists()) -1 else f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
         /** A repo file packed into the APK's assets at build time (app/build.gradle.kts uiAssets); "" when missing. */
