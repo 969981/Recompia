@@ -204,7 +204,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         BuildService.start(ctx, JobKind.COPY_DUMP, Uri.fromFile(File(path)))
     }
 
-    fun useDump(path: String, mode: DumpMode) {
+    fun useDump(path: String, given: DumpMode) {
+        // Recompia's own dump folder (listed under Found on this phone, or picked) is a copy whatever the way it was chosen: it is
+        // not "used in place", and Storage offers to delete it
+        val mode = if (path == Paths.dumpDir.path) DumpMode.COPIED else given
         update { it.copy(dumpPath = path, dumpMode = mode, scanning = true, report = null) }
         viewModelScope.launch {
             val report = withContext(Dispatchers.IO) { DumpScanner.scan(path, _ui.value.supported) }
