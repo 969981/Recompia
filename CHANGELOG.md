@@ -44,6 +44,8 @@
 - **Now** The memory the game is told grows with the graphics memory made bigger for the screen, and the game starts. No Set up again.
 - **Still not** A `[memory] heap_gb` set lower than the phone default can still be too small; `pkp.log` then says to raise it.
 
+- **Before** In the in-game Options' Performance tab, the Counter Corner row drew its four corner names over each other.
+- **Now** The row shows one corner at a time, like the other rows with long names.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
