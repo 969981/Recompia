@@ -51,6 +51,10 @@
     <string name="ui_dump_ok_title">Game files ready</string>
     <string name="ui_dump_in_place">Used in place: the files stay where they are, which saves %1$s on this phone.</string>
     <string name="ui_dump_copied">Copied into %1$s.</string>
+    <string name="ui_dump_unpacked">Unpacked from the .nup into %1$s. The .nup can be deleted now to free its space.</string>
+    <string name="ui_nup_stopped_title">Unpacking stopped</string>
+    <string name="ui_nup_stopped_body">The files already unpacked are kept. Continue and it picks up where it stopped.</string>
+    <string name="ui_nup_continue">Continue unpacking</string>
     <string name="ui_dump_sizes">Game files %1$s, %2$s free</string>
     <string name="ui_dump_copy_instead">Copy into Recompia’s folder</string>
     <string name="ui_dump_legal">You need your own copy of the game. None is included.</string>
@@ -104,6 +108,7 @@
     <string name="ui_copy_offer_body">This folder cannot be read where it is, so it is copied into %1$s (about 7 GB; %2$s free). Only the parts the game needs are copied.</string>
     <string name="ui_copy_start">Copy game files</string>
     <string name="ui_copy_title">Copying game files</string>
+    <string name="ui_unpack_title">Unpacking game files</string>
     <string name="ui_copy_done">Game files copied.</string>
     <string name="ui_build_page">Build the game</string>
     <string name="ui_build_page_detail">Build again, import a library or shaders</string>
@@ -175,6 +180,7 @@
     <string name="ui_step_link">Link</string>
     <string name="ui_step_shaders">Shaders</string>
     <string name="ui_step_copy">Copying</string>
+    <string name="ui_step_unpack">Unpacking</string>
     <string name="ui_step_working">Working</string>
     <string name="ui_step_state_done">done</string>
     <string name="ui_step_state_now">in progress</string>

@@ -436,7 +436,7 @@ class BuildService : Service() {
      * that already has its size is kept; another package's files at the same paths are written again.
      */
     private fun unpackNup(uri: Uri, out: PrintWriter) {
-        step("copy", 1, 1)
+        step("unpack", 1, 1)
         val started = System.currentTimeMillis()
         val fd = (if (uri.scheme == "file") ParcelFileDescriptor.open(File(uri.path.orEmpty()), ParcelFileDescriptor.MODE_READ_ONLY)
             else contentResolver.openFileDescriptor(uri, "r")) ?: throw IOException("cannot open $uri")
@@ -458,7 +458,7 @@ class BuildService : Service() {
 
             val dump = Paths.dumpDir.also { it.mkdirs() }
             val stamp = File(dump, NUP_STAMP)
-            val resume = runCatching { stamp.readText().trim() }.getOrNull() == nup.stamp
+            val resume = runCatching { stamp.readLines().firstOrNull()?.trim() }.getOrNull() == nup.stamp
             val files = program.exefs.map { it to File(dump, "exefs/${it.path}") } + program.romfs.map { it to File(dump, "romfs/${it.path}") } +
                 nup.addOns.flatMap { (id, l) -> l.map { it to File(dump, "aoc/$id/romfs/${it.path}") } }
             val total = files.sumOf { it.first.size }
@@ -467,7 +467,7 @@ class BuildService : Service() {
             val free = dump.usableSpace
             out.println("nup: ${files.size} files, $total bytes; ${if (resume) "resuming" else "new unpack"}, $there bytes there, $free bytes free")
             if (total - there + NUP_SPARE > free) throw IOException(getString(R.string.ui_err_no_space, gib(total - there + NUP_SPARE), gib(free)))
-            stamp.writeText(nup.stamp + "\n")
+            stamp.writeText(nup.stamp + "\n" + uri + "\n")   // the source, for Continue after a stop (stoppedNup)
 
             var moved = 0L
             files.forEachIndexed { i, (e, f) ->
@@ -638,6 +638,10 @@ class BuildService : Service() {
         const val SHADER_FREE = 12L shl 30
         /** In <dataRoot>/dump: the stamp (uuid and size) of the .nup package unpacked there, finished or not. */
         private const val NUP_STAMP = ".nup"
+
+        /** The .nup an unpack into <dataRoot>/dump came from (the stamp's second line), whether or not it finished. */
+        fun nupSource(): Uri? = runCatching { File(Paths.dumpDir, NUP_STAMP).readLines().getOrNull(1)?.trim() }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }?.let(Uri::parse)
         /** Free space kept beyond a .nup's unpacked size. */
         private const val NUP_SPARE = 1L shl 30
 
@@ -729,6 +733,7 @@ class BuildService : Service() {
             "link" -> R.string.ui_step_link
             "shaders" -> R.string.ui_step_shaders
             "copy" -> R.string.ui_step_copy
+            "unpack" -> R.string.ui_step_unpack
             "extract" -> R.string.ui_step_extract
             "translate" -> R.string.ui_step_translate
             else -> R.string.ui_step_working

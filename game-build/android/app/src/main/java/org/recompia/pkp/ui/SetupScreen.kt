@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.recompia.pkp.ui
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -72,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.recompia.pkp.Paths
+import org.recompia.pkp.build.BuildService
 import org.recompia.pkp.R
 import org.recompia.pkp.Storage
 import org.recompia.pkp.build.JobKind
@@ -255,10 +257,14 @@ private fun PermissionStep(granted: Boolean, onBack: () -> Unit, onNext: () -> U
 @Composable
 private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: () -> Unit, onHelp: () -> Unit) {
     val job by vm.job.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? -> uri?.let(vm::pickedTree) }
     var changing by rememberSaveable { mutableStateOf(false) }
     // a .nup has no MIME type of its own: any file is offered, and the unpack checks its header
-    val pickNup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? -> uri?.let(vm::startCopy) }
+    val pickNup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        // kept across restarts so Continue unpacking can open the same file again (BuildService.nupSource)
+        uri?.let { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }; vm.startCopy(it) }
+    }
     // a finished copy or unpack shows its result, not the chooser it was started from (which keeps a failed one's error in view)
     val lastRun = remember { mutableStateOf(job.run) }
     androidx.compose.runtime.LaunchedEffect(job.run) {
@@ -267,7 +273,7 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     }
     val report = ui.report
     when {
-        job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, R.string.ui_copy_title)
+        job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, if (job.step == "unpack") R.string.ui_unpack_title else R.string.ui_copy_title)
         ui.pendingCopy != null -> CopyOffer(vm, ui.pendingCopy)
         ui.scanning -> {
             Heading(stringResource(R.string.ui_dump_checking))
@@ -278,8 +284,18 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
         }
         report?.chosen != null && !changing -> DumpGood(vm, ui, report, onNext = onNext, onChange = { changing = true })
         else -> {
-            Heading(stringResource(if (report != null && report.chosen == null) R.string.ui_dump_bad_title else R.string.ui_dump_title))
-            if (report != null && report.chosen == null) {
+            // a .nup unpack that was cancelled or cut off: its files are missing because it stopped, not because the dump is bad
+            val stopped = BuildService.nupSource()?.takeIf { report != null && report.chosen == null && report.path == Paths.dumpDir.path }
+            Heading(stringResource(when {
+                stopped != null -> R.string.ui_nup_stopped_title
+                report != null && report.chosen == null -> R.string.ui_dump_bad_title
+                else -> R.string.ui_dump_title
+            }))
+            if (stopped != null) {
+                Body(stringResource(R.string.ui_nup_stopped_body))
+                RcButton(stringResource(R.string.ui_nup_continue), { vm.startCopy(stopped) }, Modifier.fillMaxWidth().initialFocus(),
+                    icon = Icons.Rounded.Refresh, kind = Kind.PRIMARY, big = true)
+            } else if (report != null && report.chosen == null) {
                 report.problems.forEach { ProblemCard(problemView(it)) }
                 Mono(report.path)
                 RcButton(stringResource(R.string.ui_dump_check_again), { vm.useDump(report.path, ui.dumpMode) }, icon = Icons.Rounded.Refresh)
@@ -345,7 +361,11 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     val free = Storage.freeBytes()
     val inPlace = ui.dumpMode == DumpMode.IN_PLACE
     Banner(
-        if (inPlace) stringResource(R.string.ui_dump_in_place, ctx.size(size)) else stringResource(R.string.ui_dump_copied, shown(Paths.dumpDir.path)),
+        when {
+            inPlace -> stringResource(R.string.ui_dump_in_place, ctx.size(size))
+            BuildService.nupSource() != null -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
+            else -> stringResource(R.string.ui_dump_copied, shown(Paths.dumpDir.path))
+        },
         Rc.info, Rc.tintInfo, Icons.Rounded.FolderOpen,
     )
     Text(stringResource(R.string.ui_dump_sizes, ctx.size(size), ctx.size(free)), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
