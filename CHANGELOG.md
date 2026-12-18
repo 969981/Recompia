@@ -29,6 +29,8 @@
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
 - **Now** The Mods tab shows the saved values.
+- **Before** On game 3.0.0, full touch on Android never found the game's on-screen prompt list, so it lost the camera prompt and the Menu long-press choice.
+- **Now** The touch guide reads 3.0.0's prompt list as it does on 2.0.1a.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
