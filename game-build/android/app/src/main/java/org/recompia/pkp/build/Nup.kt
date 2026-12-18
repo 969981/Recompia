@@ -21,14 +21,27 @@ import java.security.MessageDigest
 class Nup private constructor(private val ch: FileChannel, val stamp: String, val programs: List<Program>, val addOns: List<Pair<String, List<Entry>>>) {
     class Entry(val path: String, val size: Long, val offset: Long, val stored: Long, val zstd: Boolean, val sha: ByteArray)
 
-    /** A base game ([update] false) or an update; [romfs] has the base's files under a non-standalone update's own. */
-    class Program(val update: Boolean, val version: Long, val exefs: List<Entry>, val romfs: List<Entry>)
+    /**
+     * A base game ([update] false) or an update; [romfs] has the base's files under a non-standalone update's own. [needsBase]: a
+     * non-standalone update in a package with no base game, so [romfs] holds only the files the update changes.
+     */
+    class Program(val update: Boolean, val version: Long, val exefs: List<Entry>, val romfs: List<Entry>, val needsBase: Boolean)
 
-    /** The package is not a .nup, or is damaged or incomplete: the message says what was found. */
-    class Damaged(message: String) : IOException(message)
+    /** The package is damaged or incomplete: the message says what was found. */
+    open class Damaged(message: String) : IOException(message)
+
+    /** The file is not a .nup package at all. */
+    class NotNup : Damaged("it is not a .nup package")
+
+    /** The package uses a format or compression newer than this reader: a newer Recompia reads it. */
+    class Newer(message: String) : Damaged(message)
 
     /** The first [n] bytes of a file (fewer when it is shorter), decoded. */
-    fun head(e: Entry, n: Int): ByteArray = open(e).use { readUpTo(it, n) }
+    fun head(e: Entry, n: Int): ByteArray = try {
+        open(e).use { readUpTo(it, n) }
+    } catch (x: ZstdIOException) {
+        throw Damaged("${e.path} cannot be decompressed (${x.message})")
+    }
 
     /**
      * Writes [e] to [dst] through `<dst>.part`, renamed once its size and SHA-256 match the record. A [dst] that already has the
@@ -50,6 +63,9 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
                         if (cancelled()) throw InterruptedException()
                         val got = try { input.read(buf) } catch (x: ZstdIOException) { throw Damaged("${e.path} cannot be decompressed (${x.message})") }
                         if (got < 0) break
+                        // a frame that decodes to more than its record says (a damaged or hostile package) is stopped here, not
+                        // written until the storage is full
+                        if (got > e.size - n) throw Damaged("${e.path} is larger than its record")
                         md.update(buf, 0, got)
                         o.write(buf, 0, got)
                         n += got
@@ -93,6 +109,10 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
         private const val KIND_BASE = 0
         private const val KIND_UPDATE = 1
         private const val KIND_ADDON = 2
+        /** The largest table of contents read: the 3.0.0 game's is under 100 KiB; it is held in memory whole. */
+        private const val MAX_TOC = 64L shl 20
+        /** The largest file a record may name (the game's largest is under 2 GiB): keeps every sum of sizes far from overflowing. */
+        private const val MAX_FILE = 1L shl 40
 
         /** The file starts with the .nup magic (whatever its name). */
         fun isNup(f: File): Boolean = runCatching { f.inputStream().use { readUpTo(it, 4).contentEquals(MAGIC) } }.getOrDefault(false)
@@ -128,9 +148,9 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
 
         private fun parse(ch: FileChannel): Nup {
             val real = ch.size()
-            if (real < 0x80) throw Damaged("the file is too small to be a .nup package")
+            if (real < 0x80) throw NotNup()
             val sb = readAt(ch, 0, 0x80)
-            if (!sb.bytes(0, 4).contentEquals(MAGIC)) throw Damaged("it is not a .nup package (wrong header)")
+            if (!sb.bytes(0, 4).contentEquals(MAGIC)) throw NotNup()
             val headerSize = (sb.getShort(4).toLong() and 0xffff)
             val tocOffset = sb.getLong(0x08)
             val tocSize = sb.getLong(0x10)
@@ -138,9 +158,9 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
             val blobOffset = sb.getLong(0x38)
             val fileSize = sb.getLong(0x40)
             val pkgCount = sb.getInt(0x48)
-            if (sb.getInt(0x4C) != 0) throw Damaged("it was made with a newer .nup format")
+            if (sb.getInt(0x4C) != 0) throw Newer("it was made with a newer .nup format")
             if (fileSize != real) throw Damaged("it is $real bytes, its header says $fileSize (an incomplete download or copy)")
-            if (headerSize < 0x80 || tocOffset != headerSize || blobOffset % 16 != 0L || tocSize < 0 || tocSize > (1 shl 30) ||
+            if (headerSize < 0x80 || tocOffset != headerSize || blobOffset % 16 != 0L || tocSize < 0 || tocSize > MAX_TOC ||
                 tocOffset + tocSize > blobOffset || blobOffset > real) throw Damaged("it does not match its header")
             if (pkgCount !in 1..4096) throw Damaged("its package count is not valid")
             val uuid = sb.bytes(0x50, 16)
@@ -176,27 +196,30 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
                 val n = name(str(at))
                 val size = toc.getLong(at + 8); val off = toc.getLong(at + 0x10); val stored = toc.getLong(at + 0x18)
                 val codec = toc.get(at + 0x40).toInt()
-                if (codec !in 0..1) throw Damaged("$n uses a compression ($codec) Recompia does not know")
-                if (size < 0 || stored < 0 || (stored > 0 && (off < blobOffset || off % 16 != 0L || off + stored > real))) throw Damaged("$n points outside the file")
+                if (codec !in 0..1) throw Newer("$n uses a compression ($codec) Recompia does not know")
+                if (size !in 0..MAX_FILE || stored < 0 || (stored > 0 && (off < blobOffset || off % 16 != 0L || stored > real - off))) throw Damaged("$n points outside the file")
                 if (codec == 0 && stored != size) throw Damaged("$n has the wrong stored size")
                 return Entry(n, size, off, stored, codec == 1, toc.bytes(at + 0x20, 32))
             }
-            fun walk(d: Long, prefix: String, depth: Int, out: MutableList<Entry>) {
+            // a tree names each folder and file once: a listing that reaches more (folders listed under several parents) is refused
+            // before it multiplies into millions of entries
+            fun walk(d: Long, prefix: String, depth: Int, out: MutableList<Entry>, seen: IntArray) {
                 if (depth > 64) throw Damaged("its folder tree is too deep")
                 if (d >= dirCount) throw Damaged("it refers to a folder that does not exist")
                 val at = dirAt + 0x18 * d.toInt()
                 val first = u32(at + 8); val count = u32(at + 0xC)
                 if (first + count > slots) throw Damaged("its folder listing is out of bounds")
                 for (s in first until first + count) {
+                    if (++seen[0] > dirCount + fileCount) throw Damaged("its folder tree is not valid")
                     val id = u32(childAt + 4 * s.toInt())
                     when {
-                        id < dirCount -> walk(id, prefix + name(str(dirAt + 0x18 * id.toInt())) + "/", depth + 1, out)
+                        id < dirCount -> walk(id, prefix + name(str(dirAt + 0x18 * id.toInt())) + "/", depth + 1, out, seen)
                         id - dirCount < fileCount -> file((id - dirCount).toInt()).let { out += Entry(prefix + it.path, it.size, it.offset, it.stored, it.zstd, it.sha) }
                         else -> throw Damaged("it refers to a file that does not exist")
                     }
                 }
             }
-            fun tree(d: Long) = mutableListOf<Entry>().also { if (d != NO_DIR) walk(d, "", 0, it) }
+            fun tree(d: Long) = mutableListOf<Entry>().also { if (d != NO_DIR) walk(d, "", 0, it, IntArray(1)) }
 
             class Pkg(val title: Long, val exefs: Long, val romfs: Long, val version: Long, val kind: Int, val standalone: Boolean)
             val pkgs = (0 until pkgCount).map { i ->
@@ -214,7 +237,7 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
                         val own = romfs.mapTo(HashSet()) { it.path }
                         tree(base.romfs).filterTo(romfs) { it.path !in own }
                     }
-                    Program(p.kind == KIND_UPDATE, p.version, tree(p.exefs), romfs)
+                    Program(p.kind == KIND_UPDATE, p.version, tree(p.exefs), romfs, p.kind == KIND_UPDATE && !p.standalone && base == null)
                 }
             val addOns = pkgs.filter { it.kind == KIND_ADDON && it.romfs != NO_DIR }.map { "%016X".format(it.title) to tree(it.romfs) }
             return Nup(ch, uuid.joinToString("") { "%02x".format(it) } + ":" + real, programs, addOns)
