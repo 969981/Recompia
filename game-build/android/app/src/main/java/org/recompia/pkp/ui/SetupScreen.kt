@@ -286,7 +286,7 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
         report?.chosen != null && !changing -> DumpGood(vm, ui, report, onNext = onNext, onChange = { changing = true })
         else -> {
             // a .nup unpack that was cancelled or cut off: its files are missing because it stopped, not because the dump is bad
-            val stopped = BuildService.nupSource()?.takeIf { report != null && report.chosen == null && report.path == Paths.dumpDir.path }
+            val stopped = org.recompia.pkp.build.NupUnpack.stamp()?.source?.takeIf { report != null && report.chosen == null && report.path == Paths.dumpDir.path }
             Heading(stringResource(when {
                 stopped != null -> R.string.ui_nup_stopped_title
                 report != null && report.chosen == null -> R.string.ui_dump_bad_title
@@ -365,7 +365,7 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     Banner(
         when {
             inPlace -> stringResource(R.string.ui_dump_in_place, ctx.size(size))
-            BuildService.nupSource() != null -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
+            org.recompia.pkp.build.NupUnpack.stamp() != null -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
             else -> stringResource(R.string.ui_dump_copied, shown(Paths.dumpDir.path))
         },
         Rc.info, Rc.tintInfo, Icons.Rounded.FolderOpen,

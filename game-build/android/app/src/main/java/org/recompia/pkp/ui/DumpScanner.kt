@@ -14,7 +14,8 @@ import java.io.RandomAccessFile
 object DumpScanner {
     val EXEFS_FILES = listOf("main", "sdk", "subsdk0", "rtld", "main.npdm")
     private val NSO_FILES = listOf("main", "sdk", "subsdk0", "rtld")
-    private const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
+    /** The start of an older game build's main build id (a .nup is told apart by it too, NupUnpack). */
+    const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
     private val ROMFS_MARKER = listOf("motor_asset_re", "KIDS_PLATFORM_OUNCE")
 
     /** One game build of dump_hashes.json "builds". */

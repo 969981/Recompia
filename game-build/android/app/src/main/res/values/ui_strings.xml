@@ -171,6 +171,11 @@
     <string name="ui_change_files">Change game files</string>
     <string name="ui_err_no_space">Not enough free space: %1$s GB needed, %2$s GB free.</string>
     <string name="ui_nup_err_damaged">This .nup file cannot be used: %1$s. Copy or download it again.</string>
+    <string name="ui_nup_err_not_nup">This file is not a .nup package. Choose the game’s .nup file.</string>
+    <string name="ui_nup_err_newer">This .nup file was made with a newer format than this Recompia reads. Update Recompia, then try again.</string>
+    <string name="ui_nup_err_needs_base">This .nup holds only the game update. Use a .nup that also contains the base game.</string>
+    <string name="ui_nup_err_gone">The .nup file cannot be opened: it was moved or deleted, or Recompia can no longer read it. Choose it again with Choose a .nup file. What is already unpacked is kept.</string>
+    <string name="ui_nup_err_not_local">This .nup file cannot be read where it is (it may be in the cloud). Copy it onto this phone first, for example into Download, then choose it.</string>
     <string name="ui_nup_err_version">This .nup file holds another version of the game. Recompia needs %1$s.</string>
     <string name="ui_nup_err_no_game">This .nup file has no base game or update with game data in it.</string>
     <string name="ui_step_tools">Preparing the build tools</string>
