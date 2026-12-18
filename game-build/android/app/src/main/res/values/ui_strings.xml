@@ -56,8 +56,17 @@
     <string name="ui_nup_stopped_body">The files already unpacked are kept. Continue and it picks up where it stopped.</string>
     <string name="ui_nup_continue">Continue unpacking</string>
     <string name="ui_nup_delete">Delete unpacked files</string>
-    <string name="ui_nup_delete_text">The files unpacked so far in %1$s are deleted to free their space. The .nup file itself is kept.</string>
-    <string name="ui_nup_stopped_left">Unpacking a .nup stopped part way, and its files still take space in %1$s.</string>
+    <string name="ui_nup_delete_text">The files unpacked so far in %1$s are deleted. Add-ons already there are kept. The .nup file is not touched.</string>
+    <string name="ui_nup_stopped_left">Unpacking a .nup file stopped part way; its files still take space in %1$s.</string>
+    <string name="ui_copy_stopped_title">Copying stopped</string>
+    <string name="ui_copy_stopped_body">The files already copied are kept. Continue and it picks up where it stopped.</string>
+    <string name="ui_copy_continue">Continue copying</string>
+    <string name="ui_copy_delete">Delete copied files</string>
+    <string name="ui_copy_delete_text">The files copied so far in %1$s are deleted. Add-ons already there are kept. Your own folder is not touched.</string>
+    <string name="ui_copy_stopped_left">Copying game files stopped part way; its files still take space in %1$s.</string>
+    <string name="ui_dump_leftover">Older game files in %1$s still take %2$s. Delete them to free the space. Add-ons there are kept.</string>
+    <string name="ui_dump_leftover_delete">Delete older game files</string>
+    <string name="ui_dump_leftover_delete_text">The older game files in %1$s are deleted. Add-ons there and any .nup file are kept. The game files in use are not touched.</string>
     <string name="ui_nup_offer_title">Unpack this .nup?</string>
     <string name="ui_nup_offer_checking">Checking the .nup file</string>
     <string name="ui_nup_offer_body">The game is unpacked into %1$s. It takes %2$s there; %3$s is free now. When it is done, the .nup file can be deleted to free its space.</string>
@@ -478,6 +487,7 @@
     <string name="ui_storage_free_label">Free space</string>
     <string name="ui_storage_dump">Game files</string>
     <string name="ui_storage_dump_in_place">Read in place from %1$s (not stored by Recompia)</string>
+    <string name="ui_storage_dump_leftover">Older game files</string>
     <string name="ui_storage_recompia">Recompia’s data</string>
     <string name="ui_storage_build">Game library and build files</string>
     <string name="ui_storage_build_detail">Built again from your game files when needed.</string>
@@ -491,7 +501,7 @@
     <string name="ui_storage_delete_saves">Delete saves</string>
     <string name="ui_confirm_build">The game library and the build work area are deleted. The game must be built or imported again before it can be played. Saves, game files and shaders stay.</string>
     <string name="ui_confirm_shaders">The shader cache is deleted. It must be imported again before the game looks right. Saves and game files stay.</string>
-    <string name="ui_confirm_dump">The copy of your game files in Recompia’s folder is deleted. Your original dump is not touched.</string>
+    <string name="ui_confirm_dump">The game files and add-ons in Recompia’s folder are deleted. Your own folder or .nup file is not touched; keep it to set up again.</string>
     <string name="ui_confirm_saves_1">Saves hold your progress. Export them first if you want to keep them.</string>
     <string name="ui_confirm_saves_2_title">Delete your saves for good?</string>
     <string name="ui_confirm_saves_2">Every save in this folder is deleted and cannot be brought back.</string>

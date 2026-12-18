@@ -42,8 +42,11 @@ enum class SetupStep { WELCOME, PERMISSION, DUMP, BUILD, DRIVER, SHADERS }
 /** How the dump is used: read where it is, or copied into <dataRoot>/dump (a picker tree that has no plain path). */
 enum class DumpMode { IN_PLACE, COPIED }
 
+/** [dump]: the game files in use when they are read in place ([dumpInPlace]), else what Recompia's dump folder holds (a stopped
+ *  copy or unpack too). [leftover]: with game files read in place, the older game files still in Recompia's dump folder (not its
+ *  add-ons nor a .nup file). */
 data class Sizes(
-    val dump: Long = -1, val dumpInPlace: Boolean = true, val build: Long = -1, val library: Long = -1,
+    val dump: Long = -1, val dumpInPlace: Boolean = true, val leftover: Long = 0, val build: Long = -1, val library: Long = -1,
     val shaders: Long = -1, val saves: Long = -1, val logs: Long = -1, val free: Long = -1,
 )
 
@@ -63,7 +66,7 @@ data class UiState(
     val pendingCopy: Uri? = null,
     /** A chosen .nup: checked, then unpacked once the player confirms. */
     val nupOffer: NupOffer? = null,
-    /** The stamp of a .nup unpacked into <dataRoot>/dump, finished or stopped part way; null without one. */
+    /** The stamp of a .nup unpacked or a folder copied into <dataRoot>/dump, finished or stopped part way; null without one. */
     val unpack: NupUnpack.Stamp? = null,
     val status: GameStatus = GameStatus.DUMP_MISSING,
     val lastPlayed: Long = 0,
@@ -121,7 +124,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             if (s.hasPermission) withContext(Dispatchers.IO) { Storage.ensureLayout(); runCatching { ensurePhoneDefaults() } }
             val session = withContext(Dispatchers.IO) { runCatching { GameSession.last(ctx) }.getOrNull() }
-            val unpack = if (s.hasPermission) withContext(Dispatchers.IO) { NupUnpack.stamp(s.supported)?.takeUnless { it.copy } } else null
+            val unpack = if (s.hasPermission) withContext(Dispatchers.IO) { NupUnpack.stamp(s.supported) } else null
             update { it.copy(session = session, unpack = unpack) }
             val report = if (s.hasPermission && s.dumpPath.isNotEmpty()) {
                 update { it.copy(scanning = it.report == null) }
@@ -247,7 +250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { it.copy(dumpPath = path, dumpMode = mode, scanning = true, report = null) }
         viewModelScope.launch {
             val report = withContext(Dispatchers.IO) { scan(path) }
-            val unpack = withContext(Dispatchers.IO) { report.chosen?.let { c -> writePlayPaths(c, report) }; NupUnpack.stamp(_ui.value.supported)?.takeUnless { it.copy } }
+            val unpack = withContext(Dispatchers.IO) { report.chosen?.let { c -> writePlayPaths(c, report) }; NupUnpack.stamp(_ui.value.supported) }
             prefs.edit().putString("dump_path", path).putString("dump_mode", mode.name).apply()
             update { it.copy(report = report, scanning = false, unpack = unpack) }
             update { it.copy(status = statusOf(_ui.value)) }
@@ -362,9 +365,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             val sizes = withContext(Dispatchers.IO) {
                 val c = s.report?.chosen
+                val inPlace = c != null && !inDumpDir(c.path)
+                val dump = Paths.dumpDir
                 Sizes(
-                    dump = c?.let { it.romfsBytes + it.exefsBytes } ?: -1,
-                    dumpInPlace = s.dumpMode == DumpMode.IN_PLACE,
+                    // Recompia's own folder by what a delete frees (Copier.prune keeps a .nup file)
+                    dump = if (inPlace) c!!.romfsBytes + c.exefsBytes else if (dump.exists()) runCatching { Copier.prune(dump, emptyList(), dry = true) }.getOrDefault(-1) else -1,
+                    dumpInPlace = inPlace,
+                    leftover = if (inPlace && dump.exists()) runCatching { Copier.prune(dump, Copier.addOnsBut(dump, emptyList()), dry = true) }.getOrDefault(0) else 0,
                     build = dirSize(Paths.buildDir),
                     library = Paths.gameLibrary(ctx).takeIf { it.isFile }?.length() ?: -1,
                     shaders = dirSize(Paths.shaderCacheDir),
@@ -400,11 +407,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    /** Deletes <dataRoot>/dump: a copied or unpacked dump, or what a stopped unpack left there. A dump read in place is not touched,
-     *  nor a .nup file the player put in there (Copier.prune). */
+    /** Deletes <dataRoot>/dump, add-ons too: a copied or unpacked dump, or what a stopped unpack left there. A dump read in place is
+     *  not touched, nor a .nup file the player put in there (Copier.prune). */
     fun deleteCopiedDump() = viewModelScope.launch {
         if (job.value.active) return@launch
+        update { it.copy(unpack = null) }
         withContext(Dispatchers.IO) { runCatching { Copier.prune(Paths.dumpDir, emptyList()) }.onFailure { Log.w(Paths.TAG, "deleting the dump: $it") } }
+        if (inDumpDir(_ui.value.dumpPath)) {
+            prefs.edit().remove("dump_path").apply()
+            update { it.copy(dumpPath = "", report = null) }
+        }
+        refresh()
+    }
+
+    /**
+     * Deletes the game files in <dataRoot>/dump that are not in use: what a stopped copy or unpack wrote so far, or older game files
+     * left there after other game files were chosen. Add-ons are kept, but those a stopped unpack was writing; a .nup file too.
+     */
+    fun deleteDumpLeftovers() = viewModelScope.launch {
+        if (job.value.active) return@launch
+        val stopped = _ui.value.unpack?.takeIf { !it.done }
+        // Continue goes away at once: it must not start while the files are being deleted
+        update { it.copy(unpack = null) }
+        withContext(Dispatchers.IO) {
+            runCatching { Copier.prune(Paths.dumpDir, Copier.addOnsBut(Paths.dumpDir, stopped?.addOns.orEmpty())) }
+                .onFailure { Log.w(Paths.TAG, "deleting the dump leftovers: $it") }
+        }
         if (inDumpDir(_ui.value.dumpPath)) {
             prefs.edit().remove("dump_path").apply()
             update { it.copy(dumpPath = "", report = null) }

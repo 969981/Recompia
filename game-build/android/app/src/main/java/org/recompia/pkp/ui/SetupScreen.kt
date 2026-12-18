@@ -270,8 +270,8 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     }
     // a remembered folder with no game files left in it (deleted, or the card removed) is a fresh start
     val report = ui.report?.takeUnless { r -> r.chosen == null && r.empty }
-    // a .nup unpack that was cancelled, cut off or failed part way: its files are missing because it stopped, not because the dump
-    // is bad; a good dump chosen elsewhere is still shown as chosen, with the leftover files offered for deletion
+    // a .nup unpack or folder copy that was cancelled, cut off or failed part way: its files are missing because it stopped, not
+    // because the dump is bad; a good dump chosen elsewhere is still shown as chosen, with the stopped job offered there
     val stopped = ui.unpack?.takeIf { !it.done }
     when {
         job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, if (job.step == "unpack") R.string.ui_unpack_title else R.string.ui_copy_title)
@@ -285,20 +285,16 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
             }
         }
         report?.chosen != null && !changing && (stopped == null || !AppViewModel.inDumpDir(report.path)) ->
-            DumpGood(vm, ui, report, onNext = onNext, onChange = { changing = true }, onDeleteStopped = { askDelete = true })
+            DumpGood(vm, ui, report, job.active, onNext = onNext, onChange = { changing = true }, onDeleteStopped = { askDelete = true })
         else -> {
             Heading(stringResource(when {
-                stopped != null -> R.string.ui_nup_stopped_title
+                stopped != null -> if (stopped.copy) R.string.ui_copy_stopped_title else R.string.ui_nup_stopped_title
                 report != null && report.chosen == null -> R.string.ui_dump_bad_title
                 else -> R.string.ui_dump_title
             }))
             if (stopped != null) {
-                Body(stringResource(R.string.ui_nup_stopped_body))
-                stopped.source?.let { src ->
-                    RcButton(stringResource(R.string.ui_nup_continue), { vm.startCopy(src) }, Modifier.fillMaxWidth().initialFocus(),
-                        icon = Icons.Rounded.Refresh, kind = Kind.PRIMARY, big = true)
-                }
-                RcButton(stringResource(R.string.ui_nup_delete), { askDelete = true }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete)
+                if (stopped.source != null) Body(stringResource(if (stopped.copy) R.string.ui_copy_stopped_body else R.string.ui_nup_stopped_body))
+                StoppedActions(vm, stopped, job.active, primary = true) { askDelete = true }
             } else if (report != null && report.chosen == null) {
                 report.problems.forEach { ProblemCard(problemView(it)) }
                 Mono(report.path)
@@ -317,8 +313,30 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
             RcButton(stringResource(R.string.ui_back), onBack, kind = Kind.QUIET)
         }
     }
-    if (askDelete) Confirm(stringResource(R.string.ui_nup_delete), stringResource(R.string.ui_nup_delete_text, shown(Paths.dumpDir.path)),
-        stringResource(R.string.ui_delete), { askDelete = false; vm.deleteCopiedDump() }, { askDelete = false })
+    if (askDelete) DeleteLeftoversConfirm(vm, ui) { askDelete = false }
+}
+
+/** A copy or unpack stopped part way: Continue (when its source is known) and Delete, the same on Game files, Home and Storage. */
+@Composable
+fun StoppedActions(vm: AppViewModel, st: org.recompia.pkp.build.NupUnpack.Stamp, busy: Boolean, primary: Boolean, onDelete: () -> Unit) {
+    st.source?.let { src ->
+        RcButton(stringResource(if (st.copy) R.string.ui_copy_continue else R.string.ui_nup_continue), { vm.startCopy(src) },
+            if (primary) Modifier.fillMaxWidth().initialFocus() else Modifier, icon = Icons.Rounded.Refresh,
+            kind = if (primary) Kind.PRIMARY else Kind.SECONDARY, big = primary, enabled = !busy)
+    }
+    RcButton(stringResource(if (st.copy) R.string.ui_copy_delete else R.string.ui_nup_delete), onDelete,
+        if (primary) Modifier.fillMaxWidth() else Modifier, icon = Icons.Rounded.Delete, kind = if (primary) Kind.SECONDARY else Kind.QUIET, enabled = !busy)
+}
+
+/** The question before [AppViewModel.deleteDumpLeftovers]: what a stopped job wrote so far, or older game files. */
+@Composable
+fun DeleteLeftoversConfirm(vm: AppViewModel, ui: UiState, onDismiss: () -> Unit) {
+    val st = ui.unpack?.takeIf { !it.done }
+    val dir = shown(Paths.dumpDir.path)
+    Confirm(
+        stringResource(when { st == null -> R.string.ui_dump_leftover_delete; st.copy -> R.string.ui_copy_delete; else -> R.string.ui_nup_delete }),
+        stringResource(when { st == null -> R.string.ui_dump_leftover_delete_text; st.copy -> R.string.ui_copy_delete_text; else -> R.string.ui_nup_delete_text }, dir),
+        stringResource(R.string.ui_delete), { vm.deleteDumpLeftovers() }, onDismiss)
 }
 
 /** Folders on this phone that look like a dump, and .nup packages (a quick look in the usual places), so most players need no picker at all. */
@@ -353,7 +371,7 @@ private fun findDumps(): List<Pair<File, Boolean>> {
 }
 
 @Composable
-private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, onNext: () -> Unit, onChange: () -> Unit, onDeleteStopped: () -> Unit) {
+private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, busy: Boolean, onNext: () -> Unit, onChange: () -> Unit, onDeleteStopped: () -> Unit) {
     val ctx = LocalContext.current
     val c = report.chosen!!
     Heading(stringResource(R.string.ui_dump_ok_title))
@@ -370,7 +388,7 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     Banner(
         when {
             inPlace -> stringResource(R.string.ui_dump_in_place, ctx.size(size))
-            ui.unpack != null -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
+            ui.unpack?.copy == false -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
             else -> stringResource(R.string.ui_dump_copied, shown(Paths.dumpDir.path))
         },
         Rc.info, Rc.tintInfo, Icons.Rounded.FolderOpen,
@@ -381,10 +399,17 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
         RcButton(stringResource(R.string.ui_change), onChange, icon = Icons.Rounded.FolderOpen)
         if (inPlace && !c.path.startsWith(Paths.dataRoot.path)) RcButton(stringResource(R.string.ui_dump_copy_instead), vm::copyInPlaceDump, kind = Kind.QUIET)
     }
-    // a .nup unpack stopped part way while these files are used: its files take space in Recompia's folder until deleted
-    if (ui.unpack?.done == false && !AppViewModel.inDumpDir(c.path)) {
-        Banner(stringResource(R.string.ui_nup_stopped_left, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
-        RcButton(stringResource(R.string.ui_nup_delete), onDeleteStopped, icon = Icons.Rounded.Delete, kind = Kind.QUIET)
+    // game files read in place, while Recompia's folder still holds others: a copy or unpack stopped part way (continued or deleted
+    // here), or older game files (after a switch to these) that take space until deleted
+    if (!AppViewModel.inDumpDir(c.path)) {
+        val stopped = ui.unpack?.takeIf { !it.done }
+        if (stopped != null) {
+            Banner(stringResource(if (stopped.copy) R.string.ui_copy_stopped_left else R.string.ui_nup_stopped_left, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { StoppedActions(vm, stopped, busy, primary = false, onDelete = onDeleteStopped) }
+        } else if (ui.sizes.leftover > 0) {
+            Banner(stringResource(R.string.ui_dump_leftover, shown(Paths.dumpDir.path), ctx.size(ui.sizes.leftover)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
+            RcButton(stringResource(R.string.ui_dump_leftover_delete), onDeleteStopped, icon = Icons.Rounded.Delete, kind = Kind.QUIET, enabled = !busy)
+        }
     }
     DumpDetails(report)
 }
