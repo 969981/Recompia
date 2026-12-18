@@ -201,25 +201,30 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
                 if (codec == 0 && stored != size) throw Damaged("$n has the wrong stored size")
                 return Entry(n, size, off, stored, codec == 1, toc.bytes(at + 0x20, 32))
             }
-            // a tree names each folder and file once: a listing that reaches more (folders listed under several parents) is refused
-            // before it multiplies into millions of entries
-            fun walk(d: Long, prefix: String, depth: Int, out: MutableList<Entry>, seen: IntArray) {
+            // a tree names each folder and file once: a listing that reaches more (folders listed under several parents, or many
+            // packages naming the same folders) is refused before it multiplies into millions of entries. One count for the whole
+            // package: a folder is walked once (trees), and the base game under each update counts again, so a few times the
+            // number of folders and files is plenty for a real package
+            val seen = IntArray(1)
+            val limit = 4 * (dirCount + fileCount) + 64
+            fun walk(d: Long, prefix: String, depth: Int, out: MutableList<Entry>) {
                 if (depth > 64) throw Damaged("its folder tree is too deep")
                 if (d >= dirCount) throw Damaged("it refers to a folder that does not exist")
                 val at = dirAt + 0x18 * d.toInt()
                 val first = u32(at + 8); val count = u32(at + 0xC)
                 if (first + count > slots) throw Damaged("its folder listing is out of bounds")
                 for (s in first until first + count) {
-                    if (++seen[0] > dirCount + fileCount) throw Damaged("its folder tree is not valid")
+                    if (++seen[0] > limit) throw Damaged("its folder tree is not valid")
                     val id = u32(childAt + 4 * s.toInt())
                     when {
-                        id < dirCount -> walk(id, prefix + name(str(dirAt + 0x18 * id.toInt())) + "/", depth + 1, out, seen)
+                        id < dirCount -> walk(id, prefix + name(str(dirAt + 0x18 * id.toInt())) + "/", depth + 1, out)
                         id - dirCount < fileCount -> file((id - dirCount).toInt()).let { out += Entry(prefix + it.path, it.size, it.offset, it.stored, it.zstd, it.sha) }
                         else -> throw Damaged("it refers to a file that does not exist")
                     }
                 }
             }
-            fun tree(d: Long) = mutableListOf<Entry>().also { if (d != NO_DIR) walk(d, "", 0, it, IntArray(1)) }
+            val trees = HashMap<Long, List<Entry>>()
+            fun tree(d: Long): List<Entry> = if (d == NO_DIR) emptyList() else trees.getOrPut(d) { mutableListOf<Entry>().also { walk(d, "", 0, it) } }
 
             class Pkg(val title: Long, val exefs: Long, val romfs: Long, val version: Long, val kind: Int, val standalone: Boolean)
             val pkgs = (0 until pkgCount).map { i ->
@@ -231,11 +236,13 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
             val programs = pkgs.filter { (it.kind == KIND_BASE || it.kind == KIND_UPDATE) && it.exefs != NO_DIR }
                 .sortedWith(compareByDescending<Pkg> { it.kind }.thenByDescending { it.version })
                 .map { p ->
-                    val romfs = tree(p.romfs)
+                    val romfs = tree(p.romfs).toMutableList()
                     // a non-standalone update holds only what it changes: the base's files go under it (the update's win)
                     if (p.kind == KIND_UPDATE && !p.standalone && base != null) {
                         val own = romfs.mapTo(HashSet()) { it.path }
                         tree(base.romfs).filterTo(romfs) { it.path !in own }
+                        seen[0] += romfs.size - own.size
+                        if (seen[0] > limit) throw Damaged("its folder tree is not valid")
                     }
                     Program(p.kind == KIND_UPDATE, p.version, tree(p.exefs), romfs, p.kind == KIND_UPDATE && !p.standalone && base == null)
                 }

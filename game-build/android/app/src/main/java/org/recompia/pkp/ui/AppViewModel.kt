@@ -208,7 +208,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun pickedTree(uri: Uri) {
         val file = Copier.pathOf(uri)
         if (file != null && _ui.value.hasPermission) useDump(file.path, DumpMode.IN_PLACE)
-        else update { it.copy(pendingCopy = uri) }
+        else {
+            // kept across restarts so Continue copying can read the same folder again (NupUnpack.Stamp.source)
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            update { it.copy(pendingCopy = uri) }
+        }
+    }
+
+    /**
+     * A copy or unpack of [uri] starts: the read grants kept for earlier sources (a .nup or folder picked before) are given back, as
+     * the system caps how many an app keeps. [uri]'s own stays, it is what Continue opens again, and so does a stopped job's.
+     */
+    private fun startDumpJob(uri: Uri) {
+        val keep = setOfNotNull(uri, _ui.value.unpack?.takeIf { !it.done }?.source)
+        runCatching {
+            ctx.contentResolver.persistedUriPermissions.filter { it.uri !in keep }
+                .forEach { ctx.contentResolver.releasePersistableUriPermission(it.uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        BuildService.start(ctx, JobKind.COPY_DUMP, uri)
     }
 
     fun cancelCopy() = update { it.copy(pendingCopy = null) }
@@ -241,12 +258,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startNup(uri: Uri) {
         update { it.copy(nupOffer = null) }
-        BuildService.start(ctx, JobKind.COPY_DUMP, uri)
+        startDumpJob(uri)
     }
 
     fun startCopy(uri: Uri) {
         update { it.copy(pendingCopy = null) }
-        BuildService.start(ctx, JobKind.COPY_DUMP, uri)
+        startDumpJob(uri)
     }
 
     /** Copies a dump that is readable in place into <dataRoot>/dump anyway (for a card that may be removed). */
