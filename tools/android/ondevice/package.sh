@@ -8,7 +8,8 @@
 # The archive holds python/ (PYTHONHOME), sysroot/, lib/clang/19/, driver/recompia_build.py and the build kit
 # kit/tools/build/{pkp_build.py, guest_layout.py, dump_hashes.json, recomp/, sdk/} laid out as tools/android/build-game/build-game.sh does.
 # sdk/ comes from the Android runtime build (A_OUT/sdk: pkp_stub.cpp, pkp_stub_android.cpp, pkpgame_android.ver,
-# pkp_rt_api.h, guest_base.txt); libpkp_rt.so is NOT packed: the driver links the APK's own copy into sdk/.
+# pkp_rt_api.h, guest_base.txt, the same for both game builds); libpkp_rt.so and libpkp_rt201.so are NOT packed: the driver links
+# the APK's own copies into sdk/.
 #   D=<scratch dir> A_OUT=<runtime build output> ./package.sh
 set -euo pipefail
 : "${D:?set D}"

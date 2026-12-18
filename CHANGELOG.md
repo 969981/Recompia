@@ -36,6 +36,10 @@
 - **Now** Import a save folder picks the save folder itself, or the folder that holds it, and refuses a folder with no save. Your current save moves to a backup folder first, as with a zip.
 - **Before** On Android, the Frame rate limit list did not say why 40 was missing on some phones.
 - **Now** Its note in the app and in the game's Settings says that 40 is listed on a 120 Hz screen while the phone's high refresh rate setting is on.
+### Added
+- **Before** The Android app played only a game 3.0.0 dump: a 2.0.1a dump could not be set up.
+- **Now** The app carries the 2.0.1a runtime next to the 3.0.0 one. Set up builds a 2.0.1a dump against it, and the game loads the runtime its library was built for.
+- **Still not** A 2.0.1a dump needs its own shader cache: translate it on the phone or copy one from a PC install of the same game version.
 
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
@@ -46,6 +50,10 @@
 
 - **Before** In the in-game Options' Performance tab, the Counter Corner row drew its four corner names over each other.
 - **Now** The row shows one corner at a time, like the other rows with long names.
+- **Before** In the Android app, Home showed Play, or asked only for shaders, after the game files were swapped for another game version, and Play would have run the game built from the old files.
+- **Now** Home asks to set up again for the new game files, and the Build page builds the game for them. A 2.0.1a game library that an older app built or imported asks the same: it names the runtime that is 3.0.0's now.
+- **Before** In the Android app, the Build page still said "Game library imported." after Storage > Delete build files had removed it.
+- **Now** Deleting the build files clears that message.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.

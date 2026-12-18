@@ -249,9 +249,12 @@ fun BuildPanel(vm: AppViewModel, inWizard: Boolean, onFinish: () -> Unit, onChan
                 shaderChoices()
                 return
             }
-            val needs = ui.status == GameStatus.NEEDS_REBUILD
-            Heading(stringResource(if (needs) R.string.ui_rebuild_title else R.string.ui_build_title))
-            Body(stringResource(if (needs) R.string.ui_rebuild_body else R.string.ui_build_body))
+            Heading(stringResource(if (ui.status == GameStatus.NEEDS_REBUILD || ui.status == GameStatus.DUMP_CHANGED) R.string.ui_rebuild_title else R.string.ui_build_title))
+            Body(stringResource(when (ui.status) {
+                GameStatus.NEEDS_REBUILD -> R.string.ui_rebuild_body
+                GameStatus.DUMP_CHANGED -> R.string.ui_rebuild_dump_body
+                else -> R.string.ui_build_body
+            }))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Rounded.Info, null, tint = Rc.info, modifier = Modifier.size(20.dp))
                 Text(stringResource(R.string.ui_build_time_note), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)

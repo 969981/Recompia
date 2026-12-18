@@ -109,6 +109,7 @@
     <string name="ui_build_title">Build the game</string>
     <string name="ui_build_body">The game is built on this phone from your files. Finished work is kept: if the build stops, it continues where it left off.</string>
     <string name="ui_rebuild_title">Set up again</string>
+    <string name="ui_rebuild_dump_body">The game was built for another game version than these game files (or by an older app), so it is built again for them.</string>
     <string name="ui_rebuild_body">This app brings a new game runtime interface or new build tools, so the game is built again. Your saves and shaders are kept.</string>
     <string name="ui_build_time_note">About 45 minutes on a Snapdragon 8 Gen 3 phone on a charger, longer on slower or hot phones. The time left is shown once it can be measured.</string>
     <string name="ui_build_no_tools">The on-device build tools are not part of this version of the app yet. Import a game library built on a PC instead.</string>
@@ -194,6 +195,7 @@
     <string name="ui_notify_failed">Recompia: stopped</string>
     <string name="ui_status_ready">Ready to play</string>
     <string name="ui_status_needs_build">Game not built yet</string>
+    <string name="ui_status_dump_changed">Needs setting up again for these game files</string>
     <string name="ui_status_needs_rebuild">Needs setting up again after the app update</string>
     <string name="ui_status_dump_missing">Game files missing</string>
     <string name="ui_status_no_shaders">Shader cache missing</string>
