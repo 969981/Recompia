@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** On game 3.0.0, the gameplay log (for bug reports) had wrong or missing lines: quests 1001 to 1200, trips, talks, gifts, emotes, event starts and the last storage slots.
+- **Now** It reads them where 3.0.0 keeps them. This changes the log only, not the game. Update only: no Set up again, shaders are unchanged.
+- **Still not** Seen in a running game: the talk, gift, event start, emote and last storage slot lines. Their places come from the 3.0.0 game code.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

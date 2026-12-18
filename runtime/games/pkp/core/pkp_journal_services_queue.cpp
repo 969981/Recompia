@@ -29,8 +29,8 @@ constexpr uint16_t kStrictAnswers = 0x23;                                       
 // count at +0x49 (comp +0x1e8), flag bits 14..16 from comp +0x248 bits 16..18 (the give's runner +0x1530 / +0x1534 / +0x1538 set).
 // The host's apply 0x2197a0 runs the gift (the eat step 0x333be0, then 0x46e308) for an item 1..0x11f7 unless flag bit 15 is set
 // (0x21c3e8..0x21c400).
-constexpr uint64_t kEntrySize = 0x50, kEntryFlags = 8, kEntryActor = 0xe, kEntryW18 = 0x18, kEntryW1a = 0x1a;
-constexpr uint64_t kEntryGift = 0x1c, kEntryGiftCount = 0x49;
+constexpr uint64_t kEntrySize = 0x50, kEntryFlags = 8, kEntryActor = 0xe, kEntryW18 = V300(0x16ull, 0x18ull), kEntryW1a = V300(0x18ull, 0x1aull);
+constexpr uint64_t kEntryGift = V300(0x1aull, 0x1cull), kEntryGiftCount = V300(0x47ull, 0x49ull);
 constexpr uint32_t kEntryGiftBits = 0x7u << 14, kEntryGiftSkip = 1u << 15;
 constexpr uint32_t kEntryMax = 4;
 constexpr uint64_t kPlayerChara = layout::kManagerPlayer;   // PM + 0x30: the local player; 0x2159c0 / 0x214974 return without one

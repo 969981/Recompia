@@ -59,7 +59,7 @@ constexpr uint64_t kNodeRec = 8, kNodeChildCount = 0x10, kNodeChildren = 0x18, k
 constexpr uint64_t kRecId = 0, kRec30 = 0x30, kRec68 = 0x68, kRec110 = 0x110, kRecSub1 = V300(0x1ccull, 0x1b4ull),
                    kRecSub2 = V300(0x1d0ull, 0x1b8ull), kRecSubject = 0x660,
                    kRecKind = 0x664, kRecMode = 0x6ec, kRecFlags = 0x704;
-constexpr uint32_t kIdCount = 0x18ff, kKindFree = 0xd1, kMergedId = 0x107c, kNoValue = 0x80000000u;
+constexpr uint32_t kIdCount = 0x18ff, kKindFree = V300(0xe5u, 0xd1u), kMergedId = 0x107c, kNoValue = 0x80000000u;
 constexpr uint32_t kBitNoDup = 1u << 1, kBitOne = 1u << 2, kBitAnyStage = 1u << 4, kBitChain = 1u << 10, kBitPlayer = 1u << 13;
 
 // ---- the runners (ER + slot * kRunnerSize) ----
@@ -255,7 +255,7 @@ void bit2_candidates(uint64_t node, int depth, int& budget, std::vector<uint16_t
         const uint64_t rec = guest::rd<uint64_t>(node + kNodeRec);
         if (rec && guest::ok(rec, kRecSize)) {
             const uint16_t id = guest::rd<uint16_t>(rec + kRecId);
-            const bool valid = static_cast<uint32_t>(id - 1) < kIdCount || guest::rd<uint32_t>(rec + kRecKind) <= 0xd0;
+            const bool valid = static_cast<uint32_t>(id - 1) < kIdCount || guest::rd<uint32_t>(rec + kRecKind) < kKindFree;
             if (valid && (flags_of(rec) & kBitOne)) ids.push_back(id);
         }
     }
@@ -283,8 +283,8 @@ Outcome predict(::Ctx* c, const Offer& o) {
                 break;
             }
         }
-    // 1. 0x45d5c0: an id outside 1..0x18ff needs kind <= 0xd0
-    if (!in_range && o.kind > 0xd0) return refuse(fmt("bad-record (id %u, kind 0x%x > 0xd0)", o.id, o.kind));
+    // 1. 0x45d5c0: an id outside 1..0x18ff needs kind < kKindFree
+    if (!in_range && o.kind >= kKindFree) return refuse(fmt("bad-record (id %u, kind 0x%x >= 0x%x)", o.id, o.kind, kKindFree));
     // 2. 0x45d5ec: no runners
     if (!er) return refuse("no-runner (ER null)");
     if (o.slot < 0 || o.slot >= kSlots || !guest::ok(sb, kSlotSize) || !guest::ok(er, kRunnerSize * kSlots)) {

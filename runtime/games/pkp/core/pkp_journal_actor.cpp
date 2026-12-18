@@ -29,7 +29,7 @@ constexpr uint64_t kCharaTable = V300(0x298ull, 0x270ull), kCharaDefaultGot = M(
 constexpr uint64_t kRowsGetter = M(0xbc5c1c), kRowGetter = M(0xb14534);   // the two table getters this reads (anything else: unread)
 // The talk component (0x618490): resident vt+0x408 + 0x29c0, other vt+0x418 + 0x2800. Three balloon lists (u32 count, up to 4
 // entries of 0x14 B: u16 event, u16 scene, i32 kind +8, u8 shown +0x10), the replication list +0x178 (u32 count, 0x18-B entries).
-constexpr uint64_t kVtTalkResident = V300(0x420ull, 0x408ull), kVtTalkOther = V300(0x430ull, 0x418ull), kTalkCompResident = 0x29c0,
+constexpr uint64_t kVtTalkResident = V300(0x420ull, 0x408ull), kVtTalkOther = V300(0x430ull, 0x418ull), kTalkCompResident = V300(0x2bd0ull, 0x29c0ull),
                    kTalkCompOther = V300(0x2a18ull, 0x2800ull);
 constexpr uint64_t kTalkLists[3] = {0x28, 0x98, 0x108};
 constexpr uint64_t kTalkEntrySize = 0x14, kTalkRep = 0x178;
