@@ -368,7 +368,8 @@ private fun FoundDumps(found: List<Pair<File, Boolean>>, onUse: (File, Boolean) 
     }
 }
 
-private fun looksLikeDump(f: File) = File(f, "exefs").isDirectory || File(f, "base").isDirectory || File(f, "updates").isDirectory
+// a folder with something in exefs/, base/ or updates/: the app recreates an empty dump/exefs, which must not be listed as found
+private fun looksLikeDump(f: File) = listOf("exefs", "base", "updates").any { File(f, it).list()?.isNotEmpty() == true }
 
 /** Each found folder or .nup (true). */
 private fun findDumps(): List<Pair<File, Boolean>> {
