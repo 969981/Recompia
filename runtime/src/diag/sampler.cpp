@@ -3,12 +3,14 @@
 // `[prof] sample_hz` (env NXRT_PROF_SAMPLE_HZ, default 0 = off): a thread suspends every registered thread (or those named in `[prof]
 // sample_threads`, comma-separated) in turn, reads its context, walks
 // its host stack (the same allocation-free walk as the freeze watchdog) and resumes it. A thread whose instruction pointer sits right after a
-// `syscall` instruction is blocked in the kernel (a wait, a sleep, a yield); its sample gets the leaf frame `[wait]`. Every other sample is
+// system call instruction (x86-64 `syscall`, arm64 `svc #0`; on POSIX also right on it) is blocked in the kernel (a wait, a sleep, a
+// yield); its sample gets the leaf frame `[wait]`. Every other sample is
 // the thread running user code. Samples are written as folded stacks, equal stacks added up, to `[prof] sample_out` (default
 // "prof_samples.folded" in the working folder), now and then and at shutdown:
 //   <label>;<thread>;<outermost frame>;...;<leaf frame> <count>
 // The label is the scene a script marked with `@log SCENE start NAME` (empty when none). Frames in the game exe are named from the linker map
-// (lifted game functions are f_<guest address>); frames in other modules show as module!+0x<offset>. `prof_report.py` (local test script) turns the file
+// (lifted game functions are f_<guest address>); frames in other modules show as module!+0x<offset> (rounded down to 4 KiB on Windows; the
+// exact offset on POSIX, where no module has a map, so `nm` or `llvm-symbolizer` on the same library names it). `prof_report.py` (local test script) turns the file
 // into tables. Cost: a few percent of one core per 100 Hz and 10 threads; each sampled thread is stopped for a few microseconds per sample.
 #include <windows.h>
 
@@ -57,6 +59,7 @@ struct State {
     uint64_t total = 0, waiting = 0;
     FILE* f = nullptr;
     std::unordered_map<uint64_t, std::string> cache;
+    bool refreshed = false;              // the image list was refreshed in this flush
 };
 State& st() {
     static State* s = new State;
@@ -70,12 +73,26 @@ uint32_t name_index(State& s, const std::string& n) {
     return static_cast<uint32_t>(s.names.size() - 1);
 }
 
-// True when the two bytes before `ip` are a `syscall` instruction (0F 05): the thread is inside a system call. No C++ objects here (SEH).
+// True when the instruction before `ip` is a system call (x86-64 `syscall` 0F 05, arm64 `svc #0` D4000001): the thread is inside one.
+// On POSIX also when `ip` is on it: a call interrupted by the suspend signal and restarted (SA_RESTART) has its pc moved back onto the
+// instruction. No C++ objects here (SEH).
 bool after_syscall(uint64_t ip) {
-    uint8_t b[2] = {0, 0};
+#if defined(__aarch64__) || defined(_M_ARM64)
+    constexpr size_t kLen = 4;
+    static const uint8_t kOp[kLen] = {0x01, 0x00, 0x00, 0xD4};
+#else
+    constexpr size_t kLen = 2;
+    static const uint8_t kOp[kLen] = {0x0F, 0x05};
+#endif
+    uint8_t b[2 * kLen] = {};
     SIZE_T got = 0;
-    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(ip - 2), b, 2, &got) || got != 2) return false;   // no fault if the page is not mapped
-    return b[0] == 0x0F && b[1] == 0x05;
+    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(ip - kLen), b, sizeof b, &got) || got != sizeof b) return false;   // no fault if the page is not mapped
+    if (std::memcmp(b, kOp, kLen) == 0) return true;
+#if defined(_WIN32)
+    return false;   // a suspended Windows thread is never stopped on its syscall instruction
+#else
+    return std::memcmp(b + kLen, kOp, kLen) == 0;
+#endif
 }
 
 void flush_samples(State& s);
@@ -134,25 +151,36 @@ void loop() {
     }
 }
 
-std::string frame_name(uint64_t addr, std::unordered_map<uint64_t, std::string>& cache) {
-    auto it = cache.find(addr);
-    if (it != cache.end()) return it->second;
-    const SymbolInfo si = symbols_lookup(addr);
+std::string frame_name(State& s, uint64_t addr) {
+    auto it = s.cache.find(addr);
+    if (it != s.cache.end()) return it->second;
+    SymbolInfo si = symbols_lookup(addr);
+#if !defined(_WIN32)
+    if (si.module == "?" && !s.refreshed) {   // a library loaded after the image list was taken (the game library, the GPU driver)
+        s.refreshed = true;
+        symbols_snapshot_images();
+        si = symbols_lookup(addr);
+    }
+    constexpr uint64_t kMask = ~0ull;         // exact offsets: no module has a map on POSIX, `nm` on the library names them
+#else
+    constexpr uint64_t kMask = ~0xfffull;     // 4 KiB buckets: no symbols for other modules
+#endif
     std::string n;
     if (si.from_map && !si.symbol.empty()) n = si.symbol;
     else if (si.module != "?" && !si.module.empty()) {
         char b[32];
-        std::snprintf(b, sizeof b, "!+0x%llx", static_cast<unsigned long long>(si.offset & ~0xfffull));   // 4 KiB buckets: no symbols for other modules
+        std::snprintf(b, sizeof b, "!+0x%llx", static_cast<unsigned long long>(si.offset & kMask));
         n = si.module + b;
     } else n = "unknown";
     for (char& c : n)
         if (c == ';' || c == ' ' || c == '\n') c = '_';
-    cache[addr] = n;
+    s.cache[addr] = n;
     return n;
 }
 
 void flush_samples(State& s) {
     if (s.agg.empty()) return;
+    s.refreshed = false;
     if (!s.f) {
         s.f = std::fopen(s.out.c_str(), "wb");
         if (!s.f) {
@@ -174,7 +202,7 @@ void flush_samples(State& s) {
         line += s.names[x.thread];
         for (int i = static_cast<int>(x.n) - 1; i >= 0; i--) {
             line += ';';
-            line += frame_name(x.frames[i], s.cache);
+            line += frame_name(s, x.frames[i]);
         }
         if (x.waiting) line += ";[wait]";
         std::fprintf(s.f, "%s %u\n", line.c_str(), kv.second);

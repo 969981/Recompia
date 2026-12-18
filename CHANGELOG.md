@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** On Android, the sampling profiler (`[prof] sample_hz`) named every frame in the game library and the runtime "unknown", and never marked a thread waiting in the kernel as `[wait]`; crash reports showed those frames as bare addresses.
+- **Now** Those frames show as `library!+0x<offset>` with the exact offset (on Linux and macOS too), so `nm` or `llvm-symbolizer` on the same library names the function; on arm64 a thread in a system call is marked `[wait]`.
+- **Still not** The names themselves are not in the file: run `nm` or `llvm-symbolizer` on a copy of the same library.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

@@ -19,6 +19,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -339,21 +340,35 @@ size_t symbols_count() { return current_table()->entries.size(); }
 
 #if !defined(_WIN32)
 namespace {
-// The image list at startup. A fixed table, filled once before any thread exists: the crash report reads it while a thread
-// may be inside dyld (holding its lock), so nothing here may call into dyld at report time.
+// The image list. A fixed table that only grows: the crash report reads it while a thread may be inside dyld (holding its
+// lock), so nothing here may call into dyld at report time. An entry is written in full before the count that covers it
+// is published, so a lookup on another thread sees whole entries only. 1024 slots: an Android app process inherits hundreds
+// of system libraries from the zygote, and the app's own libraries come last in the list.
 struct ImgRec {
     uintptr_t lo = 0, hi = 0;
     char name[64] = {};
 };
-ImgRec g_imgs[256];
-int g_img_n = 0;
+ImgRec g_imgs[1024];
+std::atomic<int> g_img_n{0};
+std::mutex g_img_mu;   // writers only: crash_install and the sampler's refresh
+
+void add_image(uintptr_t lo, uintptr_t hi, const char* name) {
+    const int n = g_img_n.load(std::memory_order_relaxed);
+    if (n >= static_cast<int>(sizeof g_imgs / sizeof g_imgs[0])) return;
+    for (int i = 0; i < n; ++i)
+        if (g_imgs[i].lo == lo) return;   // already listed (an image loaded at the same address again keeps its first name)
+    g_imgs[n].lo = lo;
+    g_imgs[n].hi = hi;
+    std::snprintf(g_imgs[n].name, sizeof g_imgs[n].name, "%s", name);
+    g_img_n.store(n + 1, std::memory_order_release);
+}
 }  // namespace
 
 void symbols_snapshot_images() {
+    std::lock_guard<std::mutex> lk(g_img_mu);
 #if defined(__APPLE__)
     const uint32_t n = _dyld_image_count();
-    int k = 0;
-    for (uint32_t i = 0; i < n && k < static_cast<int>(sizeof g_imgs / sizeof g_imgs[0]); ++i) {
+    for (uint32_t i = 0; i < n; ++i) {
         const mach_header* h = _dyld_get_image_header(i);
         if (!h || h->magic != MH_MAGIC_64) continue;
         const intptr_t slide = _dyld_get_image_vmaddr_slide(i);
@@ -378,15 +393,11 @@ void symbols_snapshot_images() {
         }
         const char* path = _dyld_get_image_name(i);
         const char* slash = path ? std::strrchr(path, '/') : nullptr;
-        g_imgs[k].lo = lo;
-        g_imgs[k].hi = hi;
-        std::snprintf(g_imgs[k].name, sizeof g_imgs[k].name, "%s", slash ? slash + 1 : (path ? path : "?"));
-        ++k;
+        add_image(lo, hi, slash ? slash + 1 : (path ? path : "?"));
     }
-    g_img_n = k;
 #elif defined(__linux__)
     // dl_iterate_phdr walks the loaded objects while holding the dynamic loader's lock, which is exactly what the report may
-    // not do (a faulting thread can be inside it). The list is taken once at startup, into the same fixed table.
+    // not do (a faulting thread can be inside it). The list is taken at startup and refreshed by the sampler (not the report).
     // dlpi_name is empty for the executable itself, which lands in slot 0 for symbols_main_base.
     dl_iterate_phdr(
         [](struct dl_phdr_info* info, size_t, void*) -> int {
@@ -399,29 +410,26 @@ void symbols_snapshot_images() {
                 if (v + static_cast<uintptr_t>(ph.p_memsz) > hi) hi = v + static_cast<uintptr_t>(ph.p_memsz);
             }
             if (hi <= lo) return 0;
-            if (g_img_n >= static_cast<int>(sizeof g_imgs / sizeof g_imgs[0])) return 1;
             const char* path = info->dlpi_name;
             const char* slash = (path && *path) ? std::strrchr(path, '/') : nullptr;
             const char* name = slash ? slash + 1 : path;
-            g_imgs[g_img_n].lo = lo;
-            g_imgs[g_img_n].hi = hi;
-            std::snprintf(g_imgs[g_img_n].name, sizeof g_imgs[g_img_n].name, "%s", (name && *name) ? name : "exe");
-            ++g_img_n;
+            add_image(lo, hi, (name && *name) ? name : "exe");
             return 0;
         },
         nullptr);
 #endif
 }
 
-uint64_t symbols_main_base() { return g_img_n > 0 ? static_cast<uint64_t>(g_imgs[0].lo) : 0; }
+uint64_t symbols_main_base() { return g_img_n.load(std::memory_order_acquire) > 0 ? static_cast<uint64_t>(g_imgs[0].lo) : 0; }
 #endif
 
 SymbolInfo symbols_lookup(uint64_t host_addr) {
     SymbolInfo info;
 #if !defined(_WIN32)
-    // A snapshot of the image list taken at startup (symbols_snapshot_images): the report must not call into dyld, whose
-    // lock a faulting thread may hold, and dladdr takes exactly that lock.
-    for (int i = 0; i < g_img_n; ++i) {
+    // The image table (symbols_snapshot_images): the report must not call into dyld, whose lock a faulting thread may hold,
+    // and dladdr takes exactly that lock.
+    const int n = g_img_n.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i) {
         if (host_addr < g_imgs[i].lo || host_addr >= g_imgs[i].hi) continue;
         info.module = g_imgs[i].name;
         info.offset = host_addr - g_imgs[i].lo;
