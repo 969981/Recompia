@@ -48,6 +48,8 @@ enum class DumpMode { IN_PLACE, COPIED }
 data class Sizes(
     val dump: Long = -1, val dumpInPlace: Boolean = true, val leftover: Long = 0, val build: Long = -1, val library: Long = -1,
     val shaders: Long = -1, val saves: Long = -1, val logs: Long = -1, val free: Long = -1,
+    /** The .nup file a finished unpack came from, when it is still on the phone and can be deleted: its path and size. */
+    val nupFile: Pair<String, Long>? = null,
 )
 
 /** A .nup the player chose, before it is unpacked: [checking] while it is read; then what it takes in <dataRoot>/dump and the free
@@ -388,6 +390,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     saves = dirSize(Paths.saveDir),
                     logs = dirSize(Paths.logsDir),
                     free = runCatching { Storage.freeBytes() }.getOrDefault(-1),
+                    nupFile = nupSource(s)?.let { it.path to it.length() },
                 )
             }
             update { it.copy(sizes = sizes) }
@@ -428,6 +431,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             update { it.copy(dumpPath = "", report = null) }
         }
         refresh()
+    }
+
+    /** The .nup file of the finished unpack in use, while it is still there and can be deleted (all-files access). */
+    private fun nupSource(s: UiState): File? = s.unpack?.takeIf { it.done && !it.copy && Storage.hasAllFilesAccess() }?.source
+        ?.let(Copier::fileOf)?.takeIf { it.isFile }
+
+    /** Deletes the .nup file of the finished unpack in use (the player asked, to free its space): the unpacked files stay. */
+    fun deleteNupSource() = viewModelScope.launch {
+        withContext(Dispatchers.IO) { nupSource(_ui.value)?.let { f -> if (!f.delete()) Log.w(Paths.TAG, "cannot delete $f") } }
+        refreshSizes()
     }
 
     /**

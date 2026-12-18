@@ -48,10 +48,14 @@
     <string name="ui_dump_choose_nup">Choose a .nup file</string>
     <string name="ui_dump_choose_files">Choose game files</string>
     <string name="ui_dump_found">Found on this phone</string>
+    <string name="ui_dump_found_own">Game files in Recompia’s folder</string>
     <string name="ui_dump_ok_title">Game files ready</string>
     <string name="ui_dump_in_place">Used in place: the files stay where they are, which saves %1$s on this phone.</string>
     <string name="ui_dump_copied">Copied into %1$s.</string>
     <string name="ui_dump_unpacked">Unpacked from a .nup file into %1$s. The .nup file is no longer needed and can be deleted.</string>
+    <string name="ui_nup_delete_source">Delete the .nup file (frees %1$s)</string>
+    <string name="ui_nup_delete_source_title">Delete the .nup file?</string>
+    <string name="ui_nup_delete_source_text">%1$s is deleted from the phone. The unpacked game files stay; to set them up again later you need the .nup file or your game folder.</string>
     <string name="ui_nup_stopped_title">Unpacking stopped</string>
     <string name="ui_nup_stopped_body">The files already unpacked are kept. Continue and it picks up where it stopped.</string>
     <string name="ui_nup_continue">Continue unpacking</string>
@@ -85,6 +89,7 @@
     <string name="ui_dump_base">Base game</string>
     <string name="ui_dump_update">Update %1$s</string>
     <string name="ui_dump_folder">Game files</string>
+    <string name="ui_dump_version">Version %1$s</string>
     <string name="ui_dump_one_addon">1 add-on</string>
     <string name="ui_dump_addons">%1$d add-ons</string>
     <string name="ui_dump_will_use">Will be used</string>

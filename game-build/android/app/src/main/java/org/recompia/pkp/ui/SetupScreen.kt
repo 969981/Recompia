@@ -261,9 +261,14 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     var changing by rememberSaveable { mutableStateOf(false) }
     // a .nup has no MIME type of its own: any file is offered, and its header is checked before the confirm card
     val pickNup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? -> uri?.let(vm::pickedNup) }
-    var askDelete by remember { mutableStateOf(false) }
-    // a finished copy or unpack shows its result, not the chooser it was started from (which keeps a failed one's error in view)
-    val lastRun = remember { mutableStateOf(job.run) }
+    var askDelete by rememberSaveable { mutableStateOf(false) }
+    // a finished copy or unpack shows its result, not the chooser it was started from (which keeps a failed one's error in view);
+    // kept across a rotation, which would otherwise take the finished job for a new one
+    val lastRun = rememberSaveable { mutableStateOf(job.run) }
+    // folders and .nup files on this phone, found in the background (no storage read while the screen draws)
+    val found by androidx.compose.runtime.produceState(emptyList<Pair<File, Boolean>>(), ui.hasPermission) {
+        value = if (ui.hasPermission) withContext(Dispatchers.IO) { findDumps() } else emptyList()
+    }
     androidx.compose.runtime.LaunchedEffect(job.run) {
         if (lastRun.value != job.run && job.kind == JobKind.COPY_DUMP && job.run == RunState.DONE) changing = false
         lastRun.value = job.run
@@ -301,24 +306,27 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
                 RcButton(stringResource(R.string.ui_dump_check_again), { vm.useDump(report.path, ui.dumpMode) }, icon = Icons.Rounded.Refresh)
             } else Body(stringResource(R.string.ui_dump_body))
             if (job.kind == JobKind.COPY_DUMP && job.error.isNotEmpty()) Banner(job.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error)
-            // a stopped unpack whose .nup file was damaged (its stamp forgot it) leads with another .nup file
+            // what is on this phone first; a stopped job's Continue leads (the choosers are second); a stopped unpack whose .nup file
+            // was damaged (its stamp forgot it) leads with another .nup file
+            FoundDumps(found.filter { (f, _) -> f.path != ui.dumpPath || report?.chosen == null }) { f, nup ->
+                if (nup) vm.pickedNup(Uri.fromFile(f)) else { changing = false; vm.useDump(f.path, DumpMode.IN_PLACE) }
+            }
             val nupFirst = stopped != null && !stopped.copy && stopped.source == null
+            val folderFirst = !nupFirst && stopped?.source == null
             val folder = @Composable {
-                RcButton(stringResource(R.string.ui_dump_choose), { picker.launch(null) }, Modifier.fillMaxWidth().then(if (nupFirst) Modifier else Modifier.initialFocus()),
-                    icon = Icons.Rounded.FolderOpen, kind = if (nupFirst) Kind.SECONDARY else Kind.PRIMARY, big = !nupFirst)
+                RcButton(stringResource(R.string.ui_dump_choose), { picker.launch(null) }, Modifier.fillMaxWidth().then(if (folderFirst) Modifier.initialFocus() else Modifier),
+                    icon = Icons.Rounded.FolderOpen, kind = if (folderFirst) Kind.PRIMARY else Kind.SECONDARY, big = folderFirst)
             }
             if (!nupFirst) folder()
             RcButton(stringResource(R.string.ui_dump_choose_nup), { pickNup.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth().then(if (nupFirst) Modifier.initialFocus() else Modifier),
                 icon = Icons.Rounded.Archive, kind = if (nupFirst) Kind.PRIMARY else Kind.SECONDARY, big = nupFirst)
             if (nupFirst) folder()
-            FoundDumps(ui) { f, nup ->
-                if (nup) vm.pickedNup(Uri.fromFile(f)) else { changing = false; vm.useDump(f.path, DumpMode.IN_PLACE) }
-            }
             RcButton(stringResource(R.string.ui_help_title), onHelp, icon = Icons.Rounded.Info, kind = Kind.QUIET)
             if (changing) RcButton(stringResource(R.string.ui_cancel), { changing = false }, kind = Kind.QUIET)
             DumpDetails(report, ui.dumpMode == DumpMode.IN_PLACE)
             Text(stringResource(R.string.ui_dump_legal), style = MaterialTheme.typography.bodySmall, color = Rc.text3)
-            RcButton(stringResource(R.string.ui_back), onBack, kind = Kind.QUIET)
+            // while changing, Cancel goes back to the game files in use; Back (to storage access) would leave them behind
+            if (!changing) RcButton(stringResource(R.string.ui_back), onBack, kind = Kind.QUIET)
         }
     }
     if (askDelete) DeleteLeftoversConfirm(vm, ui) { askDelete = false }
@@ -349,13 +357,12 @@ fun DeleteLeftoversConfirm(vm: AppViewModel, ui: UiState, onDismiss: () -> Unit)
 
 /** Folders on this phone that look like a dump, and .nup packages (a quick look in the usual places), so most players need no picker at all. */
 @Composable
-private fun FoundDumps(ui: UiState, onUse: (File, Boolean) -> Unit) {
-    if (!ui.hasPermission) return
-    val found by androidx.compose.runtime.produceState(emptyList<Pair<File, Boolean>>()) { value = withContext(Dispatchers.IO) { findDumps() } }
+private fun FoundDumps(found: List<Pair<File, Boolean>>, onUse: (File, Boolean) -> Unit) {
     if (found.isEmpty()) return
     SectionTitle(stringResource(R.string.ui_dump_found))
     found.forEach { (f, nup) ->
-        NavRow(if (nup) Icons.Rounded.Archive else Icons.Rounded.SportsEsports, f.name, { onUse(f, nup) }, detail = shown(f.path))
+        val name = if (f.path == Paths.dumpDir.path) stringResource(R.string.ui_dump_found_own) else f.name
+        NavRow(if (nup) Icons.Rounded.Archive else Icons.Rounded.SportsEsports, name, { onUse(f, nup) }, detail = shown(f.path))
     }
 }
 
@@ -386,7 +393,9 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Icon(Icons.Rounded.CheckCircle, null, tint = Rc.accent, modifier = Modifier.size(28.dp))
         Column {
-            Text(candidateName(c) + aocSuffix(report), style = MaterialTheme.typography.titleMedium, color = Rc.text)
+            // the game version ("Version 3.0.0"), else what the files are ("Update 655360")
+            val version = ui.supported.builds.firstOrNull { it.id == c.build }?.versionText?.substringBefore(' ')
+            Text((version?.let { stringResource(R.string.ui_dump_version, it) } ?: candidateName(c)) + aocSuffix(report), style = MaterialTheme.typography.titleMedium, color = Rc.text)
             Mono(c.path)
         }
     }
@@ -418,6 +427,14 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
             Banner(stringResource(R.string.ui_dump_leftover, shown(Paths.dumpDir.path), ctx.size(ui.sizes.leftover)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
             RcButton(stringResource(R.string.ui_dump_leftover_delete), onDeleteStopped, icon = Icons.Rounded.Delete, kind = Kind.QUIET, enabled = !busy)
         }
+    }
+    // a finished unpack in use: its .nup file is no longer needed, and deleting it frees as much again
+    val src = ui.sizes.nupFile
+    var askNup by rememberSaveable { mutableStateOf(false) }
+    if (src != null && AppViewModel.inDumpDir(c.path)) {
+        RcButton(stringResource(R.string.ui_nup_delete_source, ctx.size(src.second)), { askNup = true }, icon = Icons.Rounded.Delete, kind = Kind.QUIET, enabled = !busy)
+        if (askNup) Confirm(stringResource(R.string.ui_nup_delete_source_title), stringResource(R.string.ui_nup_delete_source_text, shown(src.first)),
+            stringResource(R.string.ui_delete), { vm.deleteNupSource() }, { askNup = false })
     }
     DumpDetails(report, inPlace)
 }
