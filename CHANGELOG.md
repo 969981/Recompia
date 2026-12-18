@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Added
+- **Before** The Android app took only an extracted game folder: a phone with just a .nup file showed "No usable game files" and needed a PC to unpack it.
+- **Now** Game files has "Choose a .nup file", and a .nup in Download or at the top of the storage is listed under Found on this phone. The app checks its version and the free space first, then unpacks it into Recompia/dump with progress and Cancel, and picks up where it stopped if interrupted.
+- **Still not** The unpacked game needs about 8 GB on top of the .nup until the .nup is deleted; the game does not play straight from the .nup on a phone.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
