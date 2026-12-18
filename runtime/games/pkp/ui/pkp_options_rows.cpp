@@ -261,7 +261,7 @@ constexpr Row kDisplay[] = {
     when(choice("VSync", "Wait for the display between frames: no tearing, a little more delay.", kOffOn, 2, ROW_BOOL(display.vsync)), not_phone),
     when(dynamic("Frame Rate Limit", "Choose the maximum rendered FPS in steps of one. With DLSS Frame Generation, 60 rendered FPS gives up to 120 FPS at 2x or 180 FPS at 3x. F1 accepts values up to 1000.",
                  desktop_fps_text, desktop_fps_max, desktop_fps_get, desktop_fps_set), not_phone),
-    when(dynamic("Frame Rate Limit", "The highest frame rate, each a whole number of the screen's refreshes (even frames). Lower keeps a hot phone running evenly.",
+    when(dynamic("Frame Rate Limit", "The highest frame rate, each a whole number of the screen's refreshes (even frames). Lower keeps a hot phone running evenly. 40 is listed on a 120 Hz screen with the phone's high refresh rate on.",
                  fps_text, fps_max, fps_get, fps_set), nxrt::host_is_phone),
     choice("Even Frame Pacing", "With VSync, run at an even divisor of the refresh rate (Steam Deck: 30 instead of 40).", kOffOn, 2,
            [](const S& s) { return static_cast<int>(s.display.fps_snap == "true" || (s.display.fps_snap == "auto" && (nxrt::host_is_steam_deck() || nxrt::host_is_phone()))); },

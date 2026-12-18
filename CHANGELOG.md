@@ -31,6 +31,11 @@
 - The README is now one short page with the total downloads; everything else moved to the [guide](docs/guide.md).
 - **Before** On Android, the round menu button stayed over the game all session, even with a controller connected and the on-screen pad hidden.
 - **Now** "Hide when a controller is connected" hides the menu button too; hold Minus and Plus together on the controller to leave the game.
+### Added
+- **Before** On Android, Saves imported a save only from a zip.
+- **Now** Import a save folder picks the save folder itself, or the folder that holds it, and refuses a folder with no save. Your current save moves to a backup folder first, as with a zip.
+- **Before** On Android, the Frame rate limit list did not say why 40 was missing on some phones.
+- **Now** Its note in the app and in the game's Settings says that 40 is listed on a 120 Hz screen while the phone's high refresh rate setting is on.
 
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
