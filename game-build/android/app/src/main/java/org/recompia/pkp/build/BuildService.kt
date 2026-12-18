@@ -12,7 +12,9 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -30,7 +32,9 @@ import org.recompia.pkp.BuildConfig
 import org.recompia.pkp.GameLauncher
 import org.recompia.pkp.Paths
 import org.recompia.pkp.R
+import org.recompia.pkp.ui.DumpScanner
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.PrintWriter
 import java.text.SimpleDateFormat
@@ -391,10 +395,14 @@ class BuildService : Service() {
 
     private fun isShaderCache(n: Node) = n.isDir && (n.child("spirv.archive") != null || n.child("spirv.preload.pack") != null)
 
-    /** Copies the parts of the dump the game needs (the newest valid update, else the base, plus the base romfs under an update) into <dataRoot>/dump, in the same layout so the scanner reads it as before. */
+    /** Copies the parts of the dump the game needs (the newest valid update, else the base, plus the base romfs under an update) into <dataRoot>/dump, in the same layout so the scanner reads it as before. A single file is a .nup package: [unpackNup]. */
     private fun copyDump(uri: Uri, out: PrintWriter) {
+        val folder = if (uri.scheme == "file") File(uri.path.orEmpty()).isDirectory else DocumentsContract.isTreeUri(uri)
+        if (!folder) return unpackNup(uri, out)
         step("copy", 1, 1)
         val root = Copier.nodeOf(this, uri) ?: throw IOException("cannot read $uri")
+        // files copied over an unpacked .nup are no longer that package's: a later unpack of it must not keep them by size
+        File(Paths.dumpDir, NUP_STAMP).delete()
         val parts = mutableListOf<Pair<Node, File>>()
         val dump = Paths.dumpDir
         val updates = root.child("updates")?.children()?.filter { it.isDir && it.child("exefs") != null }
@@ -417,6 +425,64 @@ class BuildService : Service() {
             out.println("copying ${src.name} to $dst")
             Copier.copy(src, dst, { cancelled }) { moved += it; progress(moved, total, src.name) }
         }
+    }
+
+    /**
+     * A .nup game package unpacked into <dataRoot>/dump as exefs/, romfs/ and aoc/<id>/romfs/, the folder layout the scanner reads,
+     * with the PC launcher's checks (launcher/src-tauri/src/unpack.rs) before anything is written: the newest program whose main is a
+     * supported build (its header read from the package), then the free space. Resumable: while [NUP_STAMP] names this package, a file
+     * that already has its size is kept; another package's files at the same paths are written again.
+     */
+    private fun unpackNup(uri: Uri, out: PrintWriter) {
+        step("copy", 1, 1)
+        val started = System.currentTimeMillis()
+        val fd = (if (uri.scheme == "file") ParcelFileDescriptor.open(File(uri.path.orEmpty()), ParcelFileDescriptor.MODE_READ_ONLY)
+            else contentResolver.openFileDescriptor(uri, "r")) ?: throw IOException("cannot open $uri")
+        fd.use { FileInputStream(it.fileDescriptor).channel.use { ch ->
+            out.println("nup: $uri, ${ch.size()} bytes")
+            val nup = try { Nup.read(ch) } catch (e: Nup.Damaged) { throw IOException(getString(R.string.ui_nup_err_damaged, e.message)) }
+            out.println("nup: package ${nup.stamp}, table of contents read in ${System.currentTimeMillis() - started} ms")
+            val want = org.recompia.pkp.ui.AppViewModel.loadSupported(this)
+            val program = nup.programs.firstOrNull { p ->
+                val main = p.exefs.firstOrNull { it.path == "main" }
+                val id = main?.let { DumpScanner.mainBuildId(nup.head(it, DumpScanner.MAIN_HEADER)) }
+                val ok = id != null && p.romfs.isNotEmpty() && (want.builds.isEmpty() || want.builds.any { it.mainBuildId == id })
+                out.println("nup: ${if (p.update) "update ${p.version}" else "base game"}: exefs ${p.exefs.size} files, romfs ${p.romfs.size} files " +
+                    "(${p.romfs.sumOf { it.size }} bytes), main build ${id ?: "none"}: ${if (ok) "used" else "not used"}")
+                ok
+            } ?: throw IOException(if (nup.programs.none { it.romfs.isNotEmpty() }) getString(R.string.ui_nup_err_no_game)
+                else getString(R.string.ui_nup_err_version, want.versionsText))
+            nup.addOns.forEach { (id, files) -> out.println("nup: add-on $id: ${files.size} files (${files.sumOf { it.size }} bytes)") }
+
+            val dump = Paths.dumpDir.also { it.mkdirs() }
+            val stamp = File(dump, NUP_STAMP)
+            val resume = runCatching { stamp.readText().trim() }.getOrNull() == nup.stamp
+            val files = program.exefs.map { it to File(dump, "exefs/${it.path}") } + program.romfs.map { it to File(dump, "romfs/${it.path}") } +
+                nup.addOns.flatMap { (id, l) -> l.map { it to File(dump, "aoc/$id/romfs/${it.path}") } }
+            val total = files.sumOf { it.first.size }
+            // what is there already: kept (a resumed unpack) or replaced file by file, so it counts as free space either way
+            val there = files.sumOf { (e, f) -> if (f.isFile && (!resume || f.length() == e.size)) f.length() else 0L }
+            val free = dump.usableSpace
+            out.println("nup: ${files.size} files, $total bytes; ${if (resume) "resuming" else "new unpack"}, $there bytes there, $free bytes free")
+            if (total - there + NUP_SPARE > free) throw IOException(getString(R.string.ui_err_no_space, gib(total - there + NUP_SPARE), gib(free)))
+            stamp.writeText(nup.stamp + "\n")
+
+            var moved = 0L
+            files.forEachIndexed { i, (e, f) ->
+                val t = System.currentTimeMillis()
+                val label = "${i + 1} / ${files.size}  ${f.relativeTo(dump).path}"
+                progress(moved, total, label)
+                val wrote = try {
+                    nup.extract(e, f, resume, { cancelled }) { moved += it; progress(moved, total, label) }
+                } catch (x: Nup.Damaged) {
+                    out.println("nup: ${f.relativeTo(dump)}: ${x.message}")
+                    throw IOException(getString(R.string.ui_nup_err_damaged, x.message))
+                }
+                out.println("nup: ${f.relativeTo(dump)}: ${e.size} bytes${if (e.zstd) " (zstd ${e.stored})" else ""}, " +
+                    if (wrote) "written in ${System.currentTimeMillis() - t} ms" else "already there")
+            }
+            out.println("nup: unpacked into $dump in ${(System.currentTimeMillis() - started) / 1000} s")
+        } }
     }
 
     private fun checkFree(need: Long) {
@@ -568,6 +634,10 @@ class BuildService : Service() {
         private val STRAY_TOOLS = listOf(SHADER_TOOL, "libllvm_exec.so", "libpython_exec.so")
         /** Free space build_shaders.py demands at the start (it refuses below that). */
         const val SHADER_FREE = 12L shl 30
+        /** In <dataRoot>/dump: the stamp (uuid and size) of the .nup package unpacked there, finished or not. */
+        private const val NUP_STAMP = ".nup"
+        /** Free space kept beyond a .nup's unpacked size. */
+        private const val NUP_SPARE = 1L shl 30
 
         /** The phone carries the shader translator and its scripts. */
         fun shaderToolPresent(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir, SHADER_TOOL).isFile &&

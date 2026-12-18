@@ -37,6 +37,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
@@ -74,6 +75,8 @@ import org.recompia.pkp.Paths
 import org.recompia.pkp.R
 import org.recompia.pkp.Storage
 import org.recompia.pkp.build.JobKind
+import org.recompia.pkp.build.Nup
+import org.recompia.pkp.build.RunState
 import java.io.File
 
 /** The first-run wizard: welcome, storage access, game files, build. One glass panel that changes as you go (the launcher's setup page). */
@@ -254,6 +257,14 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     val job by vm.job.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? -> uri?.let(vm::pickedTree) }
     var changing by rememberSaveable { mutableStateOf(false) }
+    // a .nup has no MIME type of its own: any file is offered, and the unpack checks its header
+    val pickNup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? -> uri?.let(vm::startCopy) }
+    // a finished copy or unpack shows its result, not the chooser it was started from (which keeps a failed one's error in view)
+    val lastRun = remember { mutableStateOf(job.run) }
+    androidx.compose.runtime.LaunchedEffect(job.run) {
+        if (lastRun.value != job.run && job.kind == JobKind.COPY_DUMP && job.run == RunState.DONE) changing = false
+        lastRun.value = job.run
+    }
     val report = ui.report
     when {
         job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, R.string.ui_copy_title)
@@ -275,7 +286,10 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
             } else Body(stringResource(R.string.ui_dump_body))
             if (job.kind == JobKind.COPY_DUMP && job.error.isNotEmpty()) Banner(job.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error, mono = true)
             RcButton(stringResource(R.string.ui_dump_choose), { picker.launch(null) }, Modifier.fillMaxWidth().initialFocus(), icon = Icons.Rounded.FolderOpen, kind = Kind.PRIMARY, big = true)
-            FoundDumps(ui) { changing = false; vm.useDump(it, DumpMode.IN_PLACE) }
+            RcButton(stringResource(R.string.ui_dump_choose_nup), { pickNup.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Archive)
+            FoundDumps(ui) { f ->
+                if (f.isFile) vm.startCopy(Uri.fromFile(f)) else { changing = false; vm.useDump(f.path, DumpMode.IN_PLACE) }
+            }
             RcButton(stringResource(R.string.ui_help_title), onHelp, icon = Icons.Rounded.Info, kind = Kind.QUIET)
             if (changing) RcButton(stringResource(R.string.ui_cancel), { changing = false }, kind = Kind.QUIET)
             DumpDetails(report)
@@ -285,15 +299,15 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     }
 }
 
-/** Folders on this phone that look like a dump (a quick look in the usual places), so most players need no picker at all. */
+/** Folders on this phone that look like a dump, and .nup packages (a quick look in the usual places), so most players need no picker at all. */
 @Composable
-private fun FoundDumps(ui: UiState, onUse: (String) -> Unit) {
+private fun FoundDumps(ui: UiState, onUse: (File) -> Unit) {
     if (!ui.hasPermission) return
     val found by androidx.compose.runtime.produceState(emptyList<File>()) { value = withContext(Dispatchers.IO) { findDumps() } }
     if (found.isEmpty()) return
     SectionTitle(stringResource(R.string.ui_dump_found))
     found.forEach { f ->
-        NavRow(Icons.Rounded.SportsEsports, f.name, { onUse(f.path) }, detail = shown(f.path))
+        NavRow(if (f.isFile) Icons.Rounded.Archive else Icons.Rounded.SportsEsports, f.name, { onUse(f) }, detail = shown(f.path))
     }
 }
 
@@ -310,6 +324,8 @@ private fun findDumps(): List<File> {
     }
     if (looksLikeDump(Paths.dumpDir)) out += Paths.dumpDir
     look(root, 2)
+    // a .nup in Download or at the top of the storage, known by its header whatever its name
+    for (dir in listOf(File(root, "Download"), root)) out += dir.listFiles()?.filter { it.isFile && Nup.isNup(it) }.orEmpty()
     return out.distinctBy { it.path }
 }
 
