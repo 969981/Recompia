@@ -426,10 +426,11 @@ class BuildService : Service() {
         val stamp = File(dump, COPY_STAMP)
         val resume = runCatching { stamp.readText() }.getOrNull() == uri.toString()
         val aocKept = if (aoc == null) File(dump, "aoc") else null
-        val dirSize = { f: File -> org.recompia.pkp.ui.AppViewModel.dirSize(f).coerceAtLeast(0) }
-        checkFree(total - (dirSize(dump) - (aocKept?.let(dirSize) ?: 0)))
+        val keep = listOfNotNull(stamp, aocKept) + if (resume) parts.map { it.second } else emptyList()
+        // what the copy removes, and what a resumed copy keeps, are room for it
+        checkFree(total - Copier.prune(dump, keep, dry = true) - if (resume) parts.sumOf { org.recompia.pkp.ui.AppViewModel.dirSize(it.second).coerceAtLeast(0) } else 0)
         out.println("copy: ${if (resume) "resuming" else "new copy"} of $uri, $total bytes")
-        Copier.prune(dump, listOfNotNull(stamp, aocKept) + if (resume) parts.map { it.second } else emptyList())
+        Copier.prune(dump, keep)
         dump.mkdirs()
         stamp.writeText(uri.toString())
         var moved = 0L

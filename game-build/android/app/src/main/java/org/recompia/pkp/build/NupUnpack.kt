@@ -100,9 +100,8 @@ object NupUnpack {
             nup.addOns.flatMap { (id, l) -> l.map { it to File(dump, "aoc/$id/romfs/${it.path}") } }
         val total = files.sumOf { it.first.size }
         val resume = stamp()?.id == nup.stamp
-        // everything in the dump is replaced or removed ([begin]) but add-ons the package has none for; a file a resumed unpack
-        // keeps counts on both sides
-        val there = AppViewModel.dirSize(dump).coerceAtLeast(0) - if (nup.addOns.isEmpty()) AppViewModel.dirSize(File(dump, "aoc")).coerceAtLeast(0) else 0
+        // what [begin] removes, and the files this unpack writes over (a file a resumed unpack keeps counts on both sides)
+        val there = Copier.prune(dump, keep(files.map { it.second }, nup, uri), dry = true) + files.sumOf { it.second.length() }
         val free = Storage.freeBytes()
         log("nup: ${files.size} files, $total bytes; ${if (resume) "resuming" else "new unpack"}, $there bytes in the dump, $free bytes free")
         if (total + SPARE > free + there) throw IOException(ctx.getString(R.string.ui_err_no_space, BuildService.gib(total + SPARE - there), BuildService.gib(free)))
@@ -116,9 +115,13 @@ object NupUnpack {
      */
     fun begin(plan: Plan, uri: Uri) {
         val dump = Paths.dumpDir.also { it.mkdirs() }
-        val stamp = File(dump, STAMP).also { it.writeText(plan.nup.stamp + "\n" + uri + "\n") }
-        Copier.prune(dump, plan.files.map { it.second } + stamp + if (plan.nup.addOns.isEmpty()) listOf(File(dump, "aoc")) else emptyList())
+        File(dump, STAMP).writeText(plan.nup.stamp + "\n" + uri + "\n")
+        Copier.prune(dump, keep(plan.files.map { it.second }, plan.nup, uri))
     }
+
+    /** What [begin] keeps in the dump: the files it writes, the stamp, add-ons when the package has none, and the .nup itself when it was put in there. */
+    private fun keep(files: List<File>, nup: Nup, uri: Uri) = files + File(Paths.dumpDir, STAMP) + listOfNotNull(Copier.fileOf(uri)) +
+        if (nup.addOns.isEmpty()) listOf(File(Paths.dumpDir, "aoc")) else emptyList()
 
     /** Every file is written: the stamp says so (a stopped unpack is told from a finished one by this alone). */
     fun finish(plan: Plan, uri: Uri) = File(Paths.dumpDir, STAMP).writeText(plan.nup.stamp + "\n" + uri + "\n" + DONE + "\n")

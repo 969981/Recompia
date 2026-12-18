@@ -386,10 +386,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    /** Deletes <dataRoot>/dump: a copied or unpacked dump, or what a stopped unpack left there. A dump read in place is not touched. */
+    /** Deletes <dataRoot>/dump: a copied or unpacked dump, or what a stopped unpack left there. A dump read in place is not touched,
+     *  nor a .nup file the player put in there (Copier.prune). */
     fun deleteCopiedDump() = viewModelScope.launch {
         if (job.value.active) return@launch
-        withContext(Dispatchers.IO) { Paths.dumpDir.deleteRecursively() }
+        withContext(Dispatchers.IO) { runCatching { Copier.prune(Paths.dumpDir, emptyList()) }.onFailure { Log.w(Paths.TAG, "deleting the dump: $it") } }
         if (inDumpDir(_ui.value.dumpPath)) {
             prefs.edit().remove("dump_path").apply()
             update { it.copy(dumpPath = "", report = null) }
@@ -399,7 +400,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         /** [path] is Recompia's dump folder or inside it: what a copy or unpack replaces. */
-        fun inDumpDir(path: String): Boolean = path.isNotEmpty() && File(path).path.let { it == Paths.dumpDir.path || it.startsWith(Paths.dumpDir.path + "/") }
+        fun inDumpDir(path: String): Boolean = path.isNotEmpty() && File(path).path.lowercase().let { p ->
+            val d = Paths.dumpDir.path.lowercase()
+            p == d || p.startsWith("$d/")
+        }
 
         fun dirSize(f: File): Long = if (!f.exists()) -1 else f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
