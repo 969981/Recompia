@@ -29,6 +29,8 @@
 ### Changed
 - New look: a new Recompia wordmark and app icon (the smiling grass cube) in the launcher, the window and taskbar icon, the Steam shortcut art and the Android app; Zonith's new wordmark and icon in the launcher too. Steam shortcuts that still have the old art get the new pictures.
 - The README is now one short page with the total downloads; everything else moved to the [guide](docs/guide.md).
+- **Before** On Android, the round menu button stayed over the game all session, even with a controller connected and the on-screen pad hidden.
+- **Now** "Hide when a controller is connected" hides the menu button too; hold Minus and Plus together on the controller to leave the game.
 
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.

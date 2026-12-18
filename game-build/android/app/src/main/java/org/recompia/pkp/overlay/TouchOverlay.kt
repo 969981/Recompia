@@ -31,6 +31,7 @@ import org.recompia.pkp.ui.Ini
 /**
  * The touch controls of GameActivity: an [InputOverlay] above SDL's surface feeding [SdlVirtualGamepad], the overlay
  * menu (the touch screen setting, show/hide the on-screen pad, edit layout, exit), the edit bar, and auto-hide while a physical gamepad is connected or used.
+ * Auto-hide takes the menu button away too; the pad then reaches the exit through the runtime's quit combination (Minus + Plus by default).
  *
  * While a physical pad is present (and auto-hide is on) the virtual pad is also removed from SDL, so the runtime's pad
  * list holds only real pads ([pad] controller = 1 then means the real pad); it comes back on the next overlay touch.
@@ -197,7 +198,9 @@ object TouchOverlay {
         val p = OverlayPrefs.of(activity)
         val hiddenForPad = padPresent && OverlayPrefs.autohide(p)
         overlay.controlsVisible = editing || (OverlayPrefs.enabled(p) && !hiddenForPad && !keptHidden && !hiddenForTouch)
-        val why = "on-screen pad ${if (overlay.controlsVisible) "shown" else "hidden"} (setting ${SETTINGS.getOrNull(runtimeSetting)}, " +
+        overlay.menuEnabled = !hiddenForPad
+        val why = "on-screen pad ${if (overlay.controlsVisible) "shown" else "hidden"}, menu button ${if (overlay.menuEnabled) "on" else "off"} " +
+            "(setting ${SETTINGS.getOrNull(runtimeSetting)}, " +
             "runtime mode $runtimeMode, physical pad $padPresent, preference ${OverlayPrefs.enabled(p)}, editing $editing)"
         if (why != lastVisibility) Log.i(TAG, "overlay: $why")
         lastVisibility = why

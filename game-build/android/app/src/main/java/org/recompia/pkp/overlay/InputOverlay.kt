@@ -46,7 +46,7 @@ class InputOverlay(context: Context, private val sink: OverlayInputSink) : View(
     private var controlData: List<OverlayControlData> = emptyList()
     private val safe = Rect()
 
-    /** Draw and handle the game controls; the menu button is always there. */
+    /** Draw and handle the game controls; the menu button follows [menuEnabled] and [ownControls] instead. */
     var controlsVisible = true
         set(value) {
             if (field == value) return
@@ -83,7 +83,19 @@ class InputOverlay(context: Context, private val sink: OverlayInputSink) : View(
             if (value == TouchOverlay.OWN_HIDDEN) menuButton?.setTracked(-1)
             if (resize) refreshControls() else invalidate()
         }
-    private val menuShown: Boolean get() = inEditMode || ownControls != TouchOverlay.OWN_HIDDEN
+
+    /**
+     * Whether the menu button is there at all. TouchOverlay clears it while a physical pad hides the on-screen pad (auto-hide), so
+     * nothing of the overlay covers the game then (#1279); the pad's way out is the runtime's quit combination ([quit] pad).
+     */
+    var menuEnabled = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) menuButton?.setTracked(-1)
+            invalidate()
+        }
+    private val menuShown: Boolean get() = inEditMode || (menuEnabled && ownControls != TouchOverlay.OWN_HIDDEN)
 
     private val cameraDrag = CameraDrag(sink, { resources.displayMetrics.density }) {
         overlayJoysticks.any { it.joystick == OverlayStick.RIGHT && it.trackId != -1 }
