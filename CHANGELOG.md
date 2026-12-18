@@ -61,6 +61,9 @@
 
 - **Before** On game 3.0.0, full touch on Android never found the game's on-screen prompt list, so it lost the camera prompt and the Menu long-press choice.
 - **Now** The touch guide reads 3.0.0's prompt list as it does on 2.0.1a.
+- **Before** On Android phones whose game memory sits in graphics buffers (`[nvn] pool_ahb`, Adreno), entering Photo Mode or long play could end the game with a crash when a write met a memory move (#1314).
+- **Now** That write runs again once the move has finished, and the game goes on.
+
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
