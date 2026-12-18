@@ -107,6 +107,11 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
     val (text, color, tint, icon) = statusLine(LocalContext.current, ui.status, job)
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill(text, color, tint, icon)
+        // the game version of the chosen dump ("3.0.0", "2.0.1"), from the same check the status comes from
+        ui.report?.chosen?.let { c ->
+            val v = ui.supported.builds.firstOrNull { it.id == c.build }?.versionText?.substringBefore(' ') ?: c.version
+            if (v.isNotEmpty()) Pill(stringResource(R.string.ui_dump_version_pill, v), Rc.text2, Rc.surface2, Icons.Rounded.Storage)
+        }
         // the driver the game will start with (Adreno phones choose one in Settings)
         if (adreno) {
             if (driver != null) Pill(stringResource(R.string.ui_gpu_home, driverName(driver)), Rc.text2, Rc.surface2, Icons.Rounded.Memory)
