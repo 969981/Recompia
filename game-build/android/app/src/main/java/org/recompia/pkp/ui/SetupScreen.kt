@@ -445,6 +445,13 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     DumpDetails(report, inPlace)
 }
 
+/** The free space an unpack needs ([need], the check's own) next to what is free; never "needs 0 B". */
+@Composable
+private fun spaceNeeded(need: Long, free: Long): String {
+    val ctx = LocalContext.current
+    return if (need <= 0) stringResource(R.string.ui_nup_offer_space_none, ctx.size(free)) else stringResource(R.string.ui_nup_offer_space, ctx.size(need), ctx.size(free))
+}
+
 /** The game files in <dataRoot>/dump (or a folder inside it) are the ones in use, so a new copy or unpack there replaces them. */
 private fun replacesDump(ui: UiState) = AppViewModel.inDumpDir(ui.dumpPath) && ui.report?.chosen != null
 
@@ -463,14 +470,18 @@ private fun NupOfferCard(vm: AppViewModel, ui: UiState, o: NupOffer, busy: Boole
         }
         else -> {
             // the space figures are the check's own: what it writes and a spare, less what it replaces or keeps
-            Body(stringResource(if (o.addOnly) R.string.ui_nup_offer_addons_body else R.string.ui_nup_offer_body,
-                shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.need), ctx.size(o.free)))
+            if (o.addOnly) Body(stringResource(R.string.ui_nup_offer_addons_body, shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.free)))
+            else {
+                Body(stringResource(R.string.ui_nup_offer_body, shown(Paths.dumpDir.path), ctx.size(o.total)))
+                Body(spaceNeeded(o.need, o.free))
+            }
             Body(when (o.addOns) {
                 0 -> stringResource(R.string.ui_nup_offer_no_addons)
                 1 -> stringResource(R.string.ui_nup_offer_one_addon)
                 else -> stringResource(R.string.ui_nup_offer_addons, o.addOns)
             })
             if (o.resume) Body(stringResource(R.string.ui_nup_offer_resume))
+            else if (o.same && !o.addOnly) Body(stringResource(R.string.ui_nup_offer_same, shown(Paths.dumpDir.path)))
             else if (replacesDump(ui) && !o.addOnly) Banner(stringResource(R.string.ui_offer_replaces, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
             RcButton(stringResource(R.string.ui_nup_offer_start), { vm.startNup(o.uri) }, Modifier.fillMaxWidth().initialFocus(),
                 icon = Icons.Rounded.Archive, kind = Kind.PRIMARY, big = true, enabled = !busy)

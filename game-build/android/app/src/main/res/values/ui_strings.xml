@@ -73,8 +73,11 @@
     <string name="ui_dump_leftover_delete_text">The older game files in %1$s are deleted. Add-ons there and any .nup file are kept. The game files in use are not touched.</string>
     <string name="ui_nup_offer_title">Unpack this .nup file?</string>
     <string name="ui_nup_offer_checking">Checking the .nup file</string>
-    <string name="ui_nup_offer_body">The game is unpacked into %1$s and takes %2$s there. That needs %3$s of free space; %4$s is free now. When it is done, the .nup file can be deleted to free its space.</string>
-    <string name="ui_nup_offer_addons_body">This .nup file holds add-ons only. They are unpacked into %1$s next to your game files, which are not changed, and take %2$s there. That needs %3$s of free space; %4$s is free now.</string>
+    <string name="ui_nup_offer_body">The game is unpacked into %1$s and takes %2$s there. When it is done, the .nup file can be deleted to free its space.</string>
+    <string name="ui_nup_offer_space">That needs %1$s of free space; %2$s is free now.</string>
+    <string name="ui_nup_offer_space_none">No more free space is needed; %1$s is free now.</string>
+    <string name="ui_nup_offer_same">The game files in %1$s are unpacked again from this .nup file.</string>
+    <string name="ui_nup_offer_addons_body">This .nup file holds add-ons only. They take %2$s in %1$s, next to your game files, which are not changed. %3$s is free now.</string>
     <string name="ui_nup_offer_resume">Part of it is already unpacked: it continues from there.</string>
     <string name="ui_nup_offer_start">Unpack</string>
     <string name="ui_nup_offer_one_addon">Includes 1 add-on.</string>

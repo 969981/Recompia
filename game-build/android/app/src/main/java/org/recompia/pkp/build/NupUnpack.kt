@@ -39,8 +39,9 @@ object NupUnpack {
     private const val ADDONS_STAMP = ".addons"
     private const val PART = "part"
     private const val DONE = "done"
-    /** Free space kept beyond a .nup's unpacked size. */
+    /** Free space kept beyond a .nup's unpacked size; for add-ons only (a few files next to the game's), [ADDON_SPARE]. */
     private const val SPARE = 1L shl 30
+    private const val ADDON_SPARE = 64L shl 20
 
     /**
      * A stamp ([copy]: a folder copy's; [addOnly]: an add-on-only unpack's): [source] is what Continue opens again; [done] is false
@@ -52,9 +53,12 @@ object NupUnpack {
 
     /**
      * [files]: every file the unpack writes; [total]: their size; [resume]: the dump holds a stopped unpack of this same package and
-     * program; [need]: the free space it needs (the check here); [addOnly]: the package has add-ons only, unpacked next to the game files already set up.
+     * program; [need]: the free space it needs (the check here; for add-ons only without the spare, which is small); [addOnly]: the
+     * package has add-ons only, unpacked next to the game files already set up; [same]: the game files there came from this same
+     * package and program (unpacked again: a repair, or back from other game files).
      */
-    class Plan(val nup: Nup, val id: String, val files: List<Pair<Nup.Entry, File>>, val total: Long, val need: Long, val resume: Boolean) {
+    class Plan(val nup: Nup, val id: String, val files: List<Pair<Nup.Entry, File>>, val total: Long, val need: Long, val resume: Boolean,
+               val same: Boolean = false) {
         val addOnly: Boolean get() = id.endsWith(":$ADDONS")
     }
 
@@ -160,15 +164,18 @@ object NupUnpack {
         val total = files.sumOf { it.first.size }
         // a finished unpack picked again is written again (a repair); another package, or another program of it (an app update
         // changed the supported builds), starts over
-        val resume = read(File(Paths.dumpDir, if (id.endsWith(":$ADDONS")) ADDONS_STAMP else STAMP), false, want)?.let { !it.done && it.id == id } == true
+        val addOnly = id.endsWith(":$ADDONS")
+        val prior = read(File(Paths.dumpDir, if (addOnly) ADDONS_STAMP else STAMP), false, want)
+        val resume = prior?.let { !it.done && it.id == id } == true
         // what [begin] removes, and the files this unpack writes over (a file a resumed unpack keeps counts on both sides)
         val there = Copier.prune(dump, keep(files.map { it.second }, nup, id, uri), dry = true) + files.sumOf { it.second.length() }
         val free = Storage.freeBytes()
         log("nup: ${files.size} files, $total bytes; ${if (resume) "resuming" else "new unpack"}, $there bytes in the dump, $free bytes free")
         // the space it needs: what it writes and the spare, less what it frees or keeps
-        val need = (total + SPARE - there).coerceAtLeast(0)
-        if (need > free) throw PlayerError(ctx.getString(R.string.ui_err_no_space, ctx.size(need), ctx.size(free)))
-        return Plan(nup, id, files, total, need, resume)
+        val need = (total + (if (addOnly) 0 else SPARE) - there).coerceAtLeast(0)
+        val check = need + if (addOnly) ADDON_SPARE else 0
+        if (check > free) throw PlayerError(ctx.getString(R.string.ui_err_no_space, ctx.size(check), ctx.size(free)))
+        return Plan(nup, id, files, total, need, resume, prior?.id == id)
     }
 
     private fun addOnFiles(nup: Nup) = nup.addOns.flatMap { (id, l) -> l.map { it to File(Paths.dumpDir, "aoc/$id/romfs/${it.path}") } }

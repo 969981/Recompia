@@ -57,7 +57,9 @@ data class Sizes(
 data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val need: Long = 0, val free: Long = 0, val resume: Boolean = false,
     val error: String? = null,
     /** Add-ons only, unpacked next to the game files already set up; [addOns]: how many it holds. */
-    val addOnly: Boolean = false, val addOns: Int = 0)
+    val addOnly: Boolean = false, val addOns: Int = 0,
+    /** The game files in <dataRoot>/dump came from this same package (NupUnpack.Plan.same). */
+    val same: Boolean = false)
 
 data class UiState(
     val hasPermission: Boolean = false,
@@ -242,7 +244,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val offer = withContext(Dispatchers.IO) {
                 try {
                     NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) {
-                        NupOffer(uri, false, it.total, it.need, Storage.freeBytes(), it.resume, addOnly = it.addOnly, addOns = it.nup.addOns.size)
+                        NupOffer(uri, false, it.total, it.need, Storage.freeBytes(), it.resume, addOnly = it.addOnly, addOns = it.nup.addOns.size, same = it.same)
                     }
                 } catch (e: Throwable) {
                     // Throwable: running out of memory on a hostile package must end as a message on the card, not as a crash
