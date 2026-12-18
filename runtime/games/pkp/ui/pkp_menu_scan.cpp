@@ -26,12 +26,10 @@ bool ok(uint64_t a, uint64_t n) {
     if (a < 0x1000000000ull || a + n > 0x8000000000ull || n == 0 || n > 0x10000) return false;
     State& s = st();
     for (uint64_t p = a & ~0xfffull; p < a + n; p += 0x1000) {
-        auto it = s.pages.find(p);
-        bool m;
-        if (it != s.pages.end()) m = it->second;
-        else {
-            m = mem::is_mapped(p, 0x1000);
-            s.pages.emplace(p, m);
+        int m = s.pages.find(p);
+        if (m < 0) {
+            m = mem::is_mapped(p, 0x1000) ? 1 : 0;
+            s.pages.add(p, m != 0);
         }
         if (!m) return false;
     }
@@ -258,18 +256,19 @@ void keep_picture() {
 
 // Every 40 ms (about 25 scans a second, every frame at 24 fps), whether or not the menu pointer scans too. "Drawn lately" is the last
 // 100 ms of play-mode frames (frame_tick), as for the pointer's scans.
-void touch_scan() {
+bool touch_scan() {
     State& s = st();
     constexpr auto kTouchScanMs = std::chrono::milliseconds(40);
     const auto now = std::chrono::steady_clock::now();
 #if NXRT_TESTTOOLS
-    if (s.scan_paused) return;
+    if (s.scan_paused) return false;
 #endif
-    if (!s.keep || !s.installed || now - s.scanned_at < kTouchScanMs) return;
+    if (!s.keep || !s.installed || now - s.scanned_at < kTouchScanMs) return false;
     s.scanned_at = now;
     s.pages.clear();
     scan();
     keep_picture();
+    return true;
 }
 
 // Walks every screen layout the UI manager's pools hold and collects the visible panes.
@@ -277,7 +276,6 @@ void scan() {
     State& s = st();
     s.layouts.clear();
     s.panes.clear();
-    if (s.pages.size() > 20000) s.pages.clear();
     {
         static std::chrono::steady_clock::time_point last{};
         const auto now = std::chrono::steady_clock::now();

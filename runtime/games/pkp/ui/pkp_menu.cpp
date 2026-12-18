@@ -233,7 +233,8 @@ play::Act menu_frame_action(bool menu_up, const play::mm::Geometry& g, play::Men
     play::mm::Pointer& ptr = play::mm::pointer();
     const play::mm::Snapshot snap = ptr.begin_frame(menu_up, g);
     if (touch_mode::now() == touch_mode::Mode::Off && snap.active && ptr.enabled()) menu_picture::keep(true);
-    touch_scan();   // the kept picture's own scan (rate-limited, keep on); the pointer's scan below, when it runs, replaces s.panes
+    // the kept picture's own scan (rate-limited, keep on); when it ran, the pointer below uses its s.panes: same frame, same guest state
+    const bool scanned = touch_scan();
     s.active = false;
     if (s.log_level >= 3) {
         static uint32_t n = 0;
@@ -262,8 +263,10 @@ play::Act menu_frame_action(bool menu_up, const play::mm::Geometry& g, play::Men
         return play::Act::None;
     }
     wheel_touch::mouse_stop();
-    s.pages.clear();
-    scan();
+    if (!scanned) {
+        s.pages.clear();
+        scan();
+    }
     // the UI plane: the game keeps its menus and HUD 16:9 and centred on wider shapes (p5l at 21:9: the whole-picture mapping hit one slot left)
     const float px = (snap.nx + 1.f) * 0.5f * kCanvasW, py = (1.f - snap.ny) * 0.5f * kCanvasH;
     pick(px, py, snap.inside && snap.shown);

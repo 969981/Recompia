@@ -32,6 +32,9 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** With touch or the mouse pointer on, the game thread read the game's on-screen menus and HUD, and emptied and refilled a lookup table before every read: about a fifth of the main thread's own work on a Tensor G2 phone. Outside play (the title) it read them twice a frame, once for touch and once for the pointer.
+- **Now** One read a frame serves both, and the page check uses a flat table that is reset in one step. Taps, scrolls, drags and the pointer pick the same panes as before.
+- **Still not** The read still runs every frame in play (every 40 ms at most), also while no finger is down.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
