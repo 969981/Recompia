@@ -35,8 +35,8 @@
 
 ### Added
 - **Before** The Android app took only an extracted game folder: a phone with just a .nup file showed "No usable game files" and needed a PC to unpack it.
-- **Now** Game files has "Choose a .nup file", and a .nup in Download or at the top of the storage is listed under Found on this phone. The app checks its version and the free space first, then unpacks it into Recompia/dump with progress and Cancel, and picks up where it stopped if interrupted.
-- **Still not** The unpacked game needs about 8 GB on top of the .nup until the .nup is deleted; the game does not play straight from the .nup on a phone.
+- **Now** Game files has "Choose a .nup file", and a .nup in Download or at the top of the storage is listed under Found on this phone. Before anything is written, a card shows what the game takes and the free space, or says why the .nup cannot be used (another version, only the update, not enough space, moved). It then unpacks the game and its add-ons (DLC) into Recompia/dump with progress and Cancel; a stopped unpack can be continued or its files deleted.
+- **Still not** The unpacked game needs 8.25 GB on top of the .nup until the .nup is deleted; the game does not play straight from the .nup on a phone.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
