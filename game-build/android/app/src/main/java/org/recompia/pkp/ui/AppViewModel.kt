@@ -90,6 +90,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
     private val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
     private val iniLock = Any()
+    /** Recompia's dump folder is being deleted: no copy or unpack starts into it meanwhile. */
+    @Volatile private var deleting = false
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
     val job = BuildService.flow
@@ -220,6 +222,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * the system caps how many an app keeps. [uri]'s own stays, it is what Continue opens again, and so does a stopped job's.
      */
     private fun startDumpJob(uri: Uri) {
+        if (deleting) return   // a Continue shown again by a refresh while its files are being deleted
         val keep = setOfNotNull(uri, _ui.value.unpack?.takeIf { !it.done }?.source)
         runCatching {
             ctx.contentResolver.persistedUriPermissions.filter { it.uri !in keep }
@@ -442,7 +445,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteCopiedDump() = viewModelScope.launch {
         if (job.value.active) return@launch
         update { it.copy(unpack = null) }
-        withContext(Dispatchers.IO) { runCatching { Copier.prune(Paths.dumpDir, emptyList()) }.onFailure { Log.w(Paths.TAG, "deleting the dump: $it") } }
+        deleting = true
+        try {
+            withContext(Dispatchers.IO) { runCatching { Copier.prune(Paths.dumpDir, emptyList()) }.onFailure { Log.w(Paths.TAG, "deleting the dump: $it") } }
+        } finally { deleting = false }
         if (inDumpDir(_ui.value.dumpPath)) {
             prefs.edit().remove("dump_path").apply()
             update { it.copy(dumpPath = "", report = null) }
@@ -469,12 +475,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val stopped = _ui.value.unpack?.takeIf { !it.done }
         // Continue goes away at once: it must not start while the files are being deleted
         update { it.copy(unpack = null) }
-        withContext(Dispatchers.IO) {
-            runCatching {
-                if (stopped?.addOnly == true) NupUnpack.deleteAddOnly(stopped)
-                else Copier.prune(Paths.dumpDir, Copier.addOnsBut(Paths.dumpDir, stopped?.addOns.orEmpty()))
-            }.onFailure { Log.w(Paths.TAG, "deleting the dump leftovers: $it") }
-        }
+        deleting = true
+        try {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (stopped?.addOnly == true) NupUnpack.deleteAddOnly(stopped)
+                    else Copier.prune(Paths.dumpDir, Copier.addOnsBut(Paths.dumpDir, stopped?.addOns.orEmpty()))
+                }.onFailure { Log.w(Paths.TAG, "deleting the dump leftovers: $it") }
+            }
+        } finally { deleting = false }
         if (stopped?.addOnly != true && inDumpDir(_ui.value.dumpPath)) {
             prefs.edit().remove("dump_path").apply()
             update { it.copy(dumpPath = "", report = null) }
