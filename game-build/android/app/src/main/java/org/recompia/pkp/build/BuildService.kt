@@ -403,8 +403,6 @@ class BuildService : Service() {
         if (!folder) return unpackNup(uri, out)
         step("copy", 1, 1)
         val root = Copier.nodeOf(this, uri) ?: throw IOException("cannot read $uri")
-        // files copied over an unpacked .nup are no longer that package's: a later unpack of it must not keep them by size
-        File(Paths.dumpDir, NUP_STAMP).delete()
         val parts = mutableListOf<Pair<Node, File>>()
         val dump = Paths.dumpDir
         val updates = root.child("updates")?.children()?.filter { it.isDir && it.child("exefs") != null }
@@ -421,9 +419,22 @@ class BuildService : Service() {
             else -> throw IOException(getString(R.string.ui_dump_err_no_layout))
         }
         // add-ons (DLC) sit in aoc/<id>/romfs next to the game files; DumpScanner finds them in the copy's aoc/ and sets [fs] aoc_dir
-        root.child("aoc")?.let { parts += it to File(dump, "aoc") }
+        val aoc = root.child("aoc")
+        aoc?.let { parts += it to File(dump, "aoc") }
         val total = parts.sumOf { Copier.size(it.first) }
-        checkFree(total)
+        // a stopped copy of this same folder keeps the files it finished (Copier keeps a file that has its size); any other copy
+        // starts from an empty dump, so another layout's folders (an unpacked .nup's exefs/ romfs/, an older copy's base/ or
+        // updates/) are neither read before these nor left taking space, and no same-size file of another version is kept. The
+        // dump's add-ons stay when the copy brings none: they may be the only copy of the player's DLC.
+        val stamp = File(dump, COPY_STAMP)
+        val resume = runCatching { stamp.readText() }.getOrNull() == uri.toString()
+        val aocKept = if (aoc == null) File(dump, "aoc") else null
+        val dirSize = { f: File -> org.recompia.pkp.ui.AppViewModel.dirSize(f).coerceAtLeast(0) }
+        checkFree(total - (dirSize(dump) - (aocKept?.let(dirSize) ?: 0)))
+        out.println("copy: ${if (resume) "resuming" else "new copy"} of $uri, $total bytes")
+        Copier.prune(dump, listOfNotNull(stamp, aocKept) + if (resume) parts.map { it.second } else emptyList())
+        dump.mkdirs()
+        stamp.writeText(uri.toString())
         var moved = 0L
         for ((src, dst) in parts) {
             out.println("copying ${src.name} to $dst")
@@ -635,6 +646,8 @@ class BuildService : Service() {
         const val SHADER_TOOL = "libspirv_harness.so"
         /** The driver's exit when the optimized build's play-test session has to run (recompia_build.py SESSION_EXIT). */
         private const val SESSION_EXIT = 5
+        /** In <dataRoot>/dump: the folder a copy came from, so a stopped copy of it resumes (BuildService.copyDump). */
+        private const val COPY_STAMP = ".copy"
         private val STRAY_TOOLS = listOf(SHADER_TOOL, "libllvm_exec.so", "libpython_exec.so")
         /** Free space build_shaders.py demands at the start (it refuses below that). */
         const val SHADER_FREE = 12L shl 30

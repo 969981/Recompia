@@ -60,6 +60,20 @@ object Copier {
     fun size(n: Node, skip: (Node) -> Boolean = { false }): Long =
         if (skip(n)) 0 else if (n.isDir) n.children().sumOf { size(it, skip) } else n.length
 
+    /** Removes from [dir] every file and folder that is neither in [keep] nor holds one of them: what a copy or unpack into [dir] does not write. */
+    fun prune(dir: File, keep: Collection<File>) {
+        val ways = HashSet<File>()
+        for (k in keep) generateSequence(k.parentFile) { it.parentFile }.takeWhile { it != dir }.forEach { ways += it }
+        fun walk(d: File) {
+            for (c in d.listFiles().orEmpty()) when (c) {
+                in keep -> {}
+                in ways -> walk(c)
+                else -> if (!c.deleteRecursively()) throw IOException("cannot delete $c")
+            }
+        }
+        walk(dir)
+    }
+
     /** Copies [src] into [dst] (a folder is merged into it); files are written as .part and renamed, so a stop never leaves a whole-looking half file. */
     fun copy(src: Node, dst: File, cancelled: () -> Boolean, skip: (Node) -> Boolean = { false }, moved: (Long) -> Unit) {
         if (cancelled()) throw InterruptedException()
