@@ -418,6 +418,8 @@ class BuildService : Service() {
             base != null -> base.children().filter { it.isDir }.forEach { parts += it to File(dump, "base/${it.name}") }
             else -> throw IOException(getString(R.string.ui_dump_err_no_layout))
         }
+        // add-ons (DLC) sit in aoc/<id>/romfs next to the game files; DumpScanner finds them in the copy's aoc/ and sets [fs] aoc_dir
+        root.child("aoc")?.let { parts += it to File(dump, "aoc") }
         val total = parts.sumOf { Copier.size(it.first) }
         checkFree(total)
         var moved = 0L
