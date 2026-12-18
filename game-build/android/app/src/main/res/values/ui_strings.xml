@@ -105,7 +105,7 @@
     <string name="ui_dump_fix_dump_again">Dump the game again.</string>
     <string name="ui_dump_err_nothing_short">No usable game files found.</string>
     <string name="ui_copy_offer_title">Copy these game files?</string>
-    <string name="ui_copy_offer_body">This folder cannot be read where it is, so it is copied into %1$s (about 7 GB; %2$s free). Only the parts the game needs are copied.</string>
+    <string name="ui_copy_offer_body">This folder cannot be read where it is, so it is copied into %1$s (about 8.25 GB; %2$s free). Only the parts the game needs are copied.</string>
     <string name="ui_copy_start">Copy game files</string>
     <string name="ui_copy_title">Copying game files</string>
     <string name="ui_unpack_title">Unpacking game files</string>
@@ -451,13 +451,13 @@
     <string name="ui_help_detail">Copy your own dump to this phone</string>
     <string name="ui_help_intro">Recompia needs your own decrypted copy of the game, the same folder the PC launcher takes: version 3.0.0 (2.0.1a, update 655360, also works), with its exefs and romfs folders, or the same game as one .nup file. Nothing is downloaded.</string>
     <string name="ui_help_1_title">Have your dump on a PC</string>
-    <string name="ui_help_1">A folder with exefs/ and romfs/, or with base/ and updates/655360/ as the PC launcher accepts it. A .nup file holding the game works too. About 7.3 GB.</string>
+    <string name="ui_help_1">A folder with exefs/ and romfs/, or with base/ and updates/655360/ as the PC launcher accepts it. A .nup file holding the game works too. The game files take about 8.25 GB.</string>
     <string name="ui_help_2_title">Make room</string>
-    <string name="ui_help_2">About 7.3 GB for the game files, 2.6 GB while the game is built (0.6 GB stay), and 6.6 GB for the shaders. Building the shaders on the phone needs 12 GB free at the start.</string>
+    <string name="ui_help_2">About 8.25 GB for the game files, 2.6 GB while the game is built (0.6 GB stay), and 6.6 GB for the shaders. Building the shaders on the phone needs 12 GB free at the start.</string>
     <string name="ui_help_3_title">Copy the folder to the phone</string>
     <string name="ui_help_3">Connect the phone to the PC with a USB cable, choose File transfer on the phone, and copy the whole folder into the phone’s Download folder. A microSD card or a USB drive works too. Copy in binary mode: a text-mode FTP copy damages the files.</string>
     <string name="ui_help_4_title">Pick it in Recompia</string>
-    <string name="ui_help_4">In Game files, a folder in Download or at the top of the phone’s storage is listed under Found on this phone. Otherwise press Choose a folder and pick it. The files are read where they are; nothing is copied. A .nup file in Download or at the top of the storage is listed there too, or press Choose a .nup file: it is unpacked into Recompia/dump, which needs about 7.3 GB more free space, and the .nup can be deleted afterwards.</string>
+    <string name="ui_help_4">In Game files, a folder in Download or at the top of the phone’s storage is listed under Found on this phone. Otherwise press Choose a folder and pick it. A folder is read where it is: nothing is copied.\n\nA .nup file in Download or at the top of the storage is listed there too; otherwise press Choose a .nup file. It is unpacked into Recompia/dump, which needs about 8.25 GB more free space. Add-ons (DLC) in it are unpacked too. Once it is done, the .nup can be deleted.</string>
     <string name="ui_help_5_title">Optional: bring the shaders from the PC</string>
     <string name="ui_help_5">A Recompia install on a PC has a shader_cache folder. Copy it to Recompia/shader_cache on the phone (/sdcard/Recompia/shader_cache, without its corpus folder): Recompia finds it there and checks it, which saves the long shader translation on the phone.</string>
     <string name="ui_storage_where">This phone</string>
