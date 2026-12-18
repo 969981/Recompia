@@ -26,6 +26,15 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+## 0.25.7 (build C: Cetus Hotfix a7)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
+
+### Highlights
+- Android: large-screen phones no longer quit at start on game 3.0.0, and a 2.0.1a dump can be set up and played again.
+- A new look: the new Recompia logo and app icon, in the launcher, on Steam and in the Android app.
+- Fixed Set up stopping at about 22 % on PCs with little free memory, and Photo Mode crashes on Adreno phones.
+
 ### Changed
 - New look: a new Recompia wordmark and app icon (the smiling grass cube) in the launcher, the window and taskbar icon, the Steam shortcut art and the Android app; Zonith's new wordmark and icon in the launcher too. Steam shortcuts that still have the old art get the new pictures.
 - The README is now one short page with the total downloads; everything else moved to the [guide](docs/guide.md).
@@ -49,7 +58,6 @@
 - **Before** On phones with a large screen, game 3.0.0 quit by itself about two seconds after start (#1289, #1311, #1290).
 - **Now** The memory the game is told grows with the graphics memory made bigger for the screen, and the game starts. No Set up again.
 - **Still not** A `[memory] heap_gb` set lower than the phone default can still be too small; `pkp.log` then says to raise it.
-
 - **Before** In the in-game Options' Performance tab, the Counter Corner row drew its four corner names over each other.
 - **Now** The row shows one corner at a time, like the other rows with long names.
 - **Before** In the Android app, Home showed Play, or asked only for shaders, after the game files were swapped for another game version, and Play would have run the game built from the old files.
@@ -60,14 +68,13 @@
 - **Now** Translating the game code starts only as many workers as the free memory holds, and if one still ends abruptly it goes on once with half of them.
 - **Before** On Android, Set up again after an app update showed the previous build's "Ready to play" page with only a Close button.
 - **Now** It opens the build page directly.
-
 - **Before** On game 3.0.0, full touch on Android never found the game's on-screen prompt list, so it lost the camera prompt and the Menu long-press choice.
 - **Now** The touch guide reads 3.0.0's prompt list as it does on 2.0.1a.
 - **Before** On Android phones whose game memory sits in graphics buffers (`[nvn] pool_ahb`, Adreno), entering Photo Mode or long play could end the game with a crash when a write met a memory move (#1314).
 - **Now** That write runs again once the move has finished, and the game goes on.
-
 - **Before** On game 3.0.0, the in-game Options mixed the game's new Screen tab up with ours: the Screen tab was empty and a few of the game's own rows were hidden.
 - **Now** Every tab shows its rows. On 3.0.0 the Items rows sit in the Inventory tab, since the tab bar holds 16 tabs.
+
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
@@ -827,7 +834,6 @@
 - When a teammate's connection drops, the others no longer lose the session: the world pauses and waits up to 2:00 for them, with a countdown that names who is awaited ((+) stops waiting), and the teammate who dropped rejoins in place through the normal join, bag and all. Save and Quit always stays possible, and the host closing the session is told apart from a drop
 - A teammate is never left playing alone in a copy of the group's island: when the host ends the session, when a teammate leaves with Save and Quit, or when the connection is lost and the host's session can't be found again, the teammate's game says so and closes. Start co-op again from the launcher to play on. The host's game stays open
 - The record of event campaigns is the group's: teammates get the host's, so a campaign creature can be talked to by a teammate whenever the host could
-
 
 ### Online
 - **Create a new Cloud Island** no longer crashes the game when no Cloud Islands server is set (the launcher's Cloud Islands switch off, or signed out). The game now shows its own communication error and you can carry on playing. The Online events switch still tells the game it is connected, so events that need a connection start as before
