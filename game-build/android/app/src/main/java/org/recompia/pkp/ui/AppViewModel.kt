@@ -22,6 +22,7 @@ import org.recompia.pkp.build.BuildService
 import org.recompia.pkp.build.Copier
 import org.recompia.pkp.build.JobKind
 import org.recompia.pkp.build.LibraryCheck
+import org.recompia.pkp.build.NupUnpack
 import org.recompia.pkp.build.RunState
 import org.recompia.pkp.build.ShaderCache
 import org.recompia.pkp.overlay.OverlayPrefs
@@ -46,6 +47,10 @@ data class Sizes(
     val shaders: Long = -1, val saves: Long = -1, val logs: Long = -1, val free: Long = -1,
 )
 
+/** A .nup the player chose, before it is unpacked: [checking] while it is read; then what it takes in <dataRoot>/dump and the free
+ *  space, or [error], the player's message for why it cannot be used. [resume]: a stopped unpack of this package is continued. */
+data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val free: Long = 0, val resume: Boolean = false, val error: String? = null)
+
 data class UiState(
     val hasPermission: Boolean = false,
     val setupDone: Boolean = false,
@@ -56,6 +61,10 @@ data class UiState(
     val scanning: Boolean = false,
     /** A picked tree that cannot be read in place: it is copied (pending until the player confirms). */
     val pendingCopy: Uri? = null,
+    /** A chosen .nup: checked, then unpacked once the player confirms. */
+    val nupOffer: NupOffer? = null,
+    /** The stamp of a .nup unpacked into <dataRoot>/dump, finished or stopped part way; null without one. */
+    val unpack: NupUnpack.Stamp? = null,
     val status: GameStatus = GameStatus.DUMP_MISSING,
     val lastPlayed: Long = 0,
     val sizes: Sizes = Sizes(),
@@ -111,7 +120,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             if (s.hasPermission) withContext(Dispatchers.IO) { Storage.ensureLayout(); runCatching { ensurePhoneDefaults() } }
             val session = withContext(Dispatchers.IO) { runCatching { GameSession.last(ctx) }.getOrNull() }
-            update { it.copy(session = session) }
+            val unpack = if (s.hasPermission) withContext(Dispatchers.IO) { NupUnpack.stamp() } else null
+            update { it.copy(session = session, unpack = unpack) }
             val report = if (s.hasPermission && s.dumpPath.isNotEmpty()) {
                 update { it.copy(scanning = it.report == null) }
                 withContext(Dispatchers.IO) { DumpScanner.scan(s.dumpPath, s.supported) }
@@ -193,6 +203,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelCopy() = update { it.copy(pendingCopy = null) }
 
+    /** A .nup chosen in the picker or under Found on this phone: read (its version, what it takes, the free space) for the confirm card. */
+    fun pickedNup(uri: Uri) {
+        // kept across restarts so Continue unpacking can open the same file again (NupUnpack.Stamp.source)
+        if (uri.scheme == "content") runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        update { it.copy(nupOffer = NupOffer(uri)) }
+        viewModelScope.launch {
+            val offer = withContext(Dispatchers.IO) {
+                try {
+                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) { NupOffer(uri, false, it.total, Storage.freeBytes(), it.resume && NupUnpack.stamp()?.done == false) }
+                } catch (e: Exception) {
+                    if (e !is java.io.IOException) Log.e(Paths.TAG, "reading the .nup $uri failed", e)
+                    NupOffer(uri, false, error = e.message ?: e.toString())
+                }
+            }
+            update { if (it.nupOffer?.uri == uri) it.copy(nupOffer = offer) else it }
+        }
+    }
+
+    fun cancelNup() = update { it.copy(nupOffer = null) }
+
+    fun startNup(uri: Uri) {
+        update { it.copy(nupOffer = null) }
+        BuildService.start(ctx, JobKind.COPY_DUMP, uri)
+    }
+
     fun startCopy(uri: Uri) {
         update { it.copy(pendingCopy = null) }
         BuildService.start(ctx, JobKind.COPY_DUMP, uri)
@@ -211,9 +246,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { it.copy(dumpPath = path, dumpMode = mode, scanning = true, report = null) }
         viewModelScope.launch {
             val report = withContext(Dispatchers.IO) { DumpScanner.scan(path, _ui.value.supported) }
-            report.chosen?.let { c -> withContext(Dispatchers.IO) { writePlayPaths(c, report) } }
+            val unpack = withContext(Dispatchers.IO) { report.chosen?.let { c -> writePlayPaths(c, report) }; NupUnpack.stamp() }
             prefs.edit().putString("dump_path", path).putString("dump_mode", mode.name).apply()
-            update { it.copy(report = report, scanning = false) }
+            update { it.copy(report = report, scanning = false, unpack = unpack) }
             update { it.copy(status = statusOf(_ui.value)) }
             refreshSizes()
         }
@@ -350,11 +385,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** Deletes <dataRoot>/dump: a copied or unpacked dump, or what a stopped unpack left there. A dump read in place is not touched. */
     fun deleteCopiedDump() = viewModelScope.launch {
-        if (_ui.value.dumpMode != DumpMode.COPIED) return@launch
+        if (job.value.active) return@launch
         withContext(Dispatchers.IO) { Paths.dumpDir.deleteRecursively() }
-        prefs.edit().remove("dump_path").apply()
-        update { it.copy(dumpPath = "", report = null) }
+        if (_ui.value.dumpPath == Paths.dumpDir.path) {
+            prefs.edit().remove("dump_path").apply()
+            update { it.copy(dumpPath = "", report = null) }
+        }
         refresh()
     }
 
