@@ -127,7 +127,9 @@ class BuildService : Service() {
                 RunState.DONE
             } catch (e: InterruptedException) {
                 RunState.CANCELLED
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable: an Error (out of memory on a hostile package, a native library failing to load) must end the job as
+                // ERROR with its message, not kill the service thread and leave the job RUNNING
                 if (cancelled) RunState.CANCELLED else {
                     Log.e(Paths.TAG, "job ${kind.name} failed", e)
                     out.println("ERROR: ${e.message}")
