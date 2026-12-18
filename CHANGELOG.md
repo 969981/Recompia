@@ -56,6 +56,9 @@
 - **Now** Deleting the build files clears that message.
 - **Before** On a PC with little free memory, Set up could stop at about 22 % with "one of its worker processes ended abruptly" (#1190).
 - **Now** Translating the game code starts only as many workers as the free memory holds, and if one still ends abruptly it goes on once with half of them.
+- **Before** On Android, Set up again after an app update showed the previous build's "Ready to play" page with only a Close button.
+- **Now** It opens the build page directly.
+
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
