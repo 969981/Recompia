@@ -309,6 +309,7 @@
     <string name="ui_gpu_group">GPU driver</string>
     <string name="ui_gpu_system">System driver</string>
     <string name="ui_gpu_active">Active: %1$s</string>
+    <string name="ui_dump_version_pill">Game files: %1$s</string>
     <string name="ui_gpu_home">GPU: %1$s</string>
     <string name="ui_gpu_what">A custom Vulkan driver such as Mesa Turnip makes the game render correctly, and often faster, on Adreno GPUs, where the phone’s own driver can show a black picture.</string>
     <string name="ui_gpu_not_adreno">Custom drivers are for Qualcomm Adreno GPUs. This phone has a different GPU, so the game uses the phone’s own driver.</string>
@@ -415,7 +416,7 @@
     <string name="ui_shaders_continue">Continue translating</string>
     <string name="ui_shaders_running">Translating shaders</string>
     <string name="ui_shaders_done">Shaders ready</string>
-    <string name="ui_shaders_or">Or, without a PC</string>
+    <string name="ui_shaders_or">Or, from a PC</string>
     <string name="ui_shaders_translate">Translate on this phone</string>
     <string name="ui_shaders_translate_note">About 1.5 to 2 hours on a Snapdragon 8 Gen 3 phone on a charger. Needs 12 GB free at the start (%1$s free now); 6.6 GB stay used afterwards. It can be paused and continues where it stopped.</string>
     <string name="ui_shaders_err_no_tool">The shader translator is not part of this version of the app. Import the shader cache from a PC install instead.</string>

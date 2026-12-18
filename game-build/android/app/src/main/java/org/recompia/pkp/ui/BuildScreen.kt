@@ -458,15 +458,19 @@ private fun ShaderChoices(vm: AppViewModel, ui: UiState, fakeOk: Boolean, onImpo
     }
     if (ui.shaderChecking) Text(stringResource(R.string.ui_shaders_checking), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
     ui.shaderCheck?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Rc.text2) }
-    RcButton(stringResource(R.string.ui_import_shaders), onImport, if (noSetup) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().initialFocus(),
-        icon = Icons.Rounded.Palette, kind = if (noSetup) Kind.SECONDARY else Kind.PRIMARY, big = !noSetup)
-    Text(stringResource(R.string.ui_import_shaders_detail), style = MaterialTheme.typography.bodySmall, color = Rc.text3)
-    SectionTitle(stringResource(R.string.ui_shaders_or))
-    RcButton(stringResource(R.string.ui_shaders_translate), { onTranslate(false) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Build,
-        enabled = tool && room && ui.report?.chosen != null)
+    // on the phone, end to end, is the main way; a PC import is the power-user way, and the main one only when the phone cannot translate
+    val canTranslate = tool && room && ui.report?.chosen != null
+    val translateMain = canTranslate && !noSetup
+    val importMain = !canTranslate && !noSetup
+    RcButton(stringResource(R.string.ui_shaders_translate), { onTranslate(false) }, if (translateMain) Modifier.fillMaxWidth().initialFocus() else Modifier.fillMaxWidth(),
+        icon = Icons.Rounded.Build, kind = if (translateMain) Kind.PRIMARY else Kind.SECONDARY, big = translateMain, enabled = canTranslate)
     Text(stringResource(R.string.ui_shaders_translate_note, BuildService.gib(free) + " GB"), style = MaterialTheme.typography.bodySmall, color = Rc.text3)
     if (!tool) Banner(stringResource(R.string.ui_shaders_err_no_tool), Rc.info, Rc.tintInfo, Icons.Rounded.Info)
     else if (!room) Banner(stringResource(R.string.ui_shaders_err_space, BuildService.gib(need), BuildService.gib(free)), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
+    SectionTitle(stringResource(R.string.ui_shaders_or))
+    RcButton(stringResource(R.string.ui_import_shaders), onImport, if (importMain) Modifier.fillMaxWidth().initialFocus() else Modifier.fillMaxWidth(),
+        icon = Icons.Rounded.Palette, kind = if (importMain) Kind.PRIMARY else Kind.SECONDARY, big = importMain)
+    Text(stringResource(R.string.ui_import_shaders_detail), style = MaterialTheme.typography.bodySmall, color = Rc.text3)
     if (fakeOk) RcButton(stringResource(R.string.ui_shaders_fake), { onTranslate(true) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.BugReport)
     // DEBUG BUILDS ONLY: the real translator on whatever romfs pkp.ini names (a partial one for a test), without the 12 GB demand
     if (fakeOk && tool) RcButton(stringResource(R.string.ui_shaders_debug_small), { onSmall() }, Modifier.fillMaxWidth(), icon = Icons.Rounded.BugReport)

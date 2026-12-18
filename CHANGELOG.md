@@ -26,6 +26,13 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed
+- **Before** On Android, the shader step led with importing a shader cache from a PC; translating on the phone was the pale second choice.
+- **Now** Translating on the phone leads; "Or, from a PC" and the import follow. The import leads only when the phone cannot translate (no translator, too little space).
+- **Before** The Android home screen did not say which game version the chosen game files are.
+- **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
+- **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
