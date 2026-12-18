@@ -428,7 +428,7 @@ private fun LogLines(job: BuildState) {
 fun JobProgress(vm: AppViewModel, job: BuildState, title: Int) {
     val ctx = LocalContext.current
     Heading(stringResource(title))
-    Meter(job.percent, stringResource(R.string.ui_step_working), job.etaMs?.let { stringResource(R.string.ui_eta_left, ctx.roughly(it)) } ?: "")
+    Meter(job.percent, BuildService.stepLabel(ctx, job), job.etaMs?.let { stringResource(R.string.ui_eta_left, ctx.roughly(it)) } ?: "")
     if (job.total > 0) Text("${ctx.size(job.done)} / ${ctx.size(job.total)}", style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
     if (job.unit.isNotEmpty()) Mono(job.unit)
     RcButton(stringResource(if (job.run == RunState.CANCELLING) R.string.ui_stopping else R.string.ui_cancel), vm::cancelJob,

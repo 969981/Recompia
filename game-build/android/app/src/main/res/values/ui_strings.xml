@@ -133,7 +133,7 @@
     <string name="ui_copy_start">Copy game files</string>
     <string name="ui_copy_title">Copying game files</string>
     <string name="ui_unpack_title">Unpacking game files</string>
-    <string name="ui_copy_done">Game files copied.</string>
+    <string name="ui_copy_done">Game files ready.</string>
     <string name="ui_build_page">Build the game</string>
     <string name="ui_build_page_detail">Build again, import a library or shaders</string>
     <string name="ui_build_title">Build the game</string>
@@ -218,6 +218,7 @@
     <string name="ui_step_shaders">Shaders</string>
     <string name="ui_step_copy">Copying</string>
     <string name="ui_step_unpack">Unpacking</string>
+    <string name="ui_unpack_file">File %1$d of %2$d</string>
     <string name="ui_step_working">Working</string>
     <string name="ui_step_state_done">done</string>
     <string name="ui_step_state_now">in progress</string>

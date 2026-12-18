@@ -459,7 +459,8 @@ class BuildService : Service() {
             var moved = 0L
             plan.files.forEachIndexed { i, (e, f) ->
                 val t = System.currentTimeMillis()
-                val label = "${i + 1} / ${plan.files.size}  ${f.relativeTo(dump).path}"
+                // a count, not the game's own file names (they would show in screenshots)
+                val label = getString(R.string.ui_unpack_file, i + 1, plan.files.size)
                 progress(moved, plan.total, label)
                 val wrote = try {
                     plan.nup.extract(e, f, plan.resume, { cancelled }) { moved += it; progress(moved, plan.total, label) }
@@ -527,7 +528,7 @@ class BuildService : Service() {
             JobKind.BUILD -> R.string.ui_notify_build
             JobKind.IMPORT_LIBRARY -> R.string.ui_notify_import_lib
             JobKind.IMPORT_SHADERS -> R.string.ui_notify_import_shaders
-            JobKind.COPY_DUMP -> R.string.ui_notify_copy_dump
+            JobKind.COPY_DUMP -> if (s.step == "unpack" || s.step == "addons") R.string.ui_unpack_title else R.string.ui_notify_copy_dump
             JobKind.SHADERS -> R.string.ui_notify_shaders
         })
         val step = stepLabel(this, s)
