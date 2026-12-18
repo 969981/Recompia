@@ -65,8 +65,8 @@ constexpr TargetSite kTargetSites[] = {
     {M(0x1237f80), 480, 270, TargetClass::Fraction, "quarter-size lighting input"},
     {M(0x1237fb8), 480, 270, TargetClass::Fraction, "quarter-size depth"},
     {M(0x1241830), 1920, 1080, TargetClass::Fixed, "photo capture"},
-    {M(0x124188c), 1920, 1080, TargetClass::Fixed, "photo capture"},
-    {M(0x1242204), 1920, 1080, TargetClass::Fixed, "capture scratch"},
+    {M(0x1241888), 1920, 1080, TargetClass::Fixed, "photo capture"},
+    {M(0x1241a94), 1920, 1080, TargetClass::Fixed, "capture scratch"},
     {M(0x20f9898), 1400, 1024, TargetClass::Canvas, "dialogue text target"},
 };
 constexpr size_t kTargetSiteCount = sizeof(kTargetSites) / sizeof(kTargetSites[0]);
