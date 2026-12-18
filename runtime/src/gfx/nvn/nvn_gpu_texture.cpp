@@ -12,6 +12,7 @@
 
 #include "nxrt/extras.h"
 #include "nxrt/host_device.h"
+#include "nxrt/platform.h"
 #include "nxrt/platform_facts.h"
 #include "nvn_thread.h"   // BigThread: the texture-arming worker gets a stack of its own (the guest code cannot exhaust it)
 
@@ -411,6 +412,10 @@ static float ui_native_scale_impl(const Texture& t) {
         gfx::Renderer* r = renderer();
         const VkExtent2D e = r ? r->extent() : VkExtent2D{};
         if (e.width == 0) return 0.0f;
+        // Upright (the app's Portrait screen): a wider than tall swapchain is the activity still turning at start (the first one is
+        // often made before the turn). Fixing the scale from it left the 2D at the render scale for the whole run (blurry HUD); until
+        // the upright swapchain comes the textures take the render scale, then the next pass remakes them at this scale.
+        if (nxrt::platform::portrait() && e.width > e.height) return 0.0f;
         const float rs = render_scale_now();
         // A phone: the swapchain's size exactly, above the game's size too (wider than the 1920-wide targets on a foldable's near-square inner screen): the
         // scene upscaler then enlarges the 3D picture in one step to the screen, the 2D is drawn at the screen's resolution and the present
