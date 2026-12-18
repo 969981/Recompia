@@ -271,7 +271,8 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
         if (lastRun.value != job.run && job.kind == JobKind.COPY_DUMP && job.run == RunState.DONE) changing = false
         lastRun.value = job.run
     }
-    val report = ui.report
+    // a remembered folder with no game files left in it (deleted, or the card removed; empty exefs/ romfs/ may be recreated) is a fresh start
+    val report = ui.report?.takeUnless { r -> r.chosen == null && listOf("exefs", "romfs", "base", "updates").none { File(r.path, it).list()?.isNotEmpty() == true } }
     when {
         job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, if (job.step == "unpack") R.string.ui_unpack_title else R.string.ui_copy_title)
         ui.pendingCopy != null -> CopyOffer(vm, ui.pendingCopy)
