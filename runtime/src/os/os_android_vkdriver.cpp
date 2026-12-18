@@ -11,6 +11,7 @@
 #include "os_android_vkdriver.h"
 
 #include <dlfcn.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <vulkan/vulkan.h>
@@ -18,6 +19,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "nxrt/config.h"
 #include "nxrt/log.h"
@@ -66,11 +68,34 @@ bool has_gpu(PFN_vkGetInstanceProcAddr gipa) {
     VkInstance inst = VK_NULL_HANDLE;
     if (!create || create(&ci, nullptr, &inst) != VK_SUCCESS) return false;
     auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(gipa(inst, "vkEnumeratePhysicalDevices"));
+    auto props = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(gipa(inst, "vkGetPhysicalDeviceProperties"));
     auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(gipa(inst, "vkDestroyInstance"));
     uint32_t n = 0;
     if (enumerate) enumerate(inst, &n, nullptr);
+    std::vector<VkPhysicalDevice> devs(n);
+    if (n) enumerate(inst, &n, devs.data());
+    // the game needs a Vulkan 1.3 device (vk_device.cpp): an older driver build (an early PanVK, say) is refused here, not at device creation
+    bool ok = false;
+    for (VkPhysicalDevice d : devs) {
+        VkPhysicalDeviceProperties p{};
+        if (props) props(d, &p);
+        NXLOG_I(kTag, "custom Vulkan driver: lists %s (Vulkan %u.%u.%u, vendor 0x%04x)", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
+                VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion), p.vendorID);
+        ok = ok || p.apiVersion >= VK_API_VERSION_1_3;
+    }
     if (destroy) destroy(inst, nullptr);
-    return n > 0;
+    return ok;
+}
+
+// True when the file at this path is mapped into the process (a loaded library shows its path in /proc/self/maps). The maps
+// show the resolved path (/data/data/..., where the app's files dir says /data/user/0/...), so the path is resolved first.
+bool mapped(const std::string& file) {
+    char buf[PATH_MAX];
+    const std::string path = ::realpath(file.c_str(), buf) ? buf : file;
+    std::ifstream maps("/proc/self/maps");
+    for (std::string line; std::getline(maps, line);)
+        if (line.size() >= path.size() && line.compare(line.size() - path.size(), path.size(), path) == 0) return true;
+    return false;
 }
 
 void* load() {
@@ -113,17 +138,22 @@ void* load() {
                 name.c_str(), hooks.c_str());
         return nullptr;
     }
-    // A driver that loads but finds no GPU (a Turnip on an Adreno it does not know, a package for another GPU family) would end
-    // the game at device creation: probe one instance through it and fall back to the system driver when it lists no device.
+    // A driver that loads but finds no GPU (a Turnip on an Adreno it does not know, a package for another GPU family) or only
+    // a pre-1.3 one would end the game at device creation: probe one instance through it and fall back to the system driver.
     if (!has_gpu(reinterpret_cast<PFN_vkGetInstanceProcAddr>(gipa))) {
-        NXLOG_W(kTag, "custom Vulkan driver: %s%s lists no GPU on this device: using the system driver", dir.c_str(), name.c_str());
+        NXLOG_W(kTag, "custom Vulkan driver: %s%s lists no Vulkan 1.3 GPU on this device: using the system driver", dir.c_str(), name.c_str());
+        return nullptr;
+    }
+    // The hook answers a custom library that fails to load (a missing dependency, a wrong ELF) with the vendor driver, silently:
+    // only a mapping of the custom file proves it runs. Without one, use the real system loader and say so (Home shows the line).
+    if (!mapped(dir + name)) {
+        NXLOG_W(kTag, "custom Vulkan driver: %s%s did not load: using the system driver", dir.c_str(), name.c_str());
         return nullptr;
     }
     // One pipeline cache file per driver: a driver rejects another driver's cache data and then overwrites the file, so sharing
     // [nvn] pipeline_cache would cost the system driver its whole cache every time the player switches (measured on an Adreno 750 phone).
     // An explicit [nvn] pipeline_cache (ini or env) still wins.
     if (!config_has("nvn", "pipeline_cache")) config_set("nvn", "pipeline_cache", ("pipeline_cache." + name + ".bin").c_str());
-    // The hook falls back to the vendor driver when the custom one fails to load: the device line (driver name) says which ran.
     NXLOG_I(kTag, "custom Vulkan driver: %s%s through libadrenotools (private loader copy, hooks in %s)", dir.c_str(), name.c_str(),
             hooks.c_str());
     return gipa;

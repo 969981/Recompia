@@ -32,6 +32,8 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** On Android, a custom GPU driver whose library could not be loaded left the game on the phone's own driver without a word, while the app still named the custom driver. A driver offering less than Vulkan 1.3 ended the game at start.
+- **Now** Both are caught at start: the game uses the phone's own driver and Home says why, so Use the system driver is one tap away.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
