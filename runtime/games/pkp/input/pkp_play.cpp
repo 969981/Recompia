@@ -113,6 +113,7 @@ void install_render(uint64_t base, const play::DisplaySettings& d, int window_w,
             wr<int32_t>(wd.ui_size + 4, gh);
             s.hooks->add_mid(base + kUiCamera, &hook_ui_camera);
         }
+        if (wd.aspect < 1.0) s.hooks->add_mid(base + kLayoutAngle, &hook_layout_angle);   // portrait: the layout camera's own rule (pkp_aspect.cpp)
         if (wd.aspect > kAspect169) {
             s.hooks->add_mid(base + kTextSpacing, &hook_text_spacing);
             s.hooks->add_mid(base + kTextWriterStyle, &hook_text_writer_style);

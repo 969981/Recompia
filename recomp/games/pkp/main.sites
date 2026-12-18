@@ -196,6 +196,7 @@ midhook 0x7101275fd8
 midhook 0x7100986a24
 midhook 0x71020583d0
 midhook 0x7102100e38
+midhook 0x7102098d18
 #   wide text (#176): the text box settings copy 0x7101f77930 storing the character spacing (s0), divided by the widening on wide displays
 midhook 0x71020bdc70
 #   wide text (#176): the text writer style copy 0x7101f8775c after its stores (x19 = the writer; spacing at +0x38ec)
