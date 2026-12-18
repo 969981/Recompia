@@ -54,6 +54,8 @@
 - **Now** Home asks to set up again for the new game files, and the Build page builds the game for them. A 2.0.1a game library that an older app built or imported asks the same: it names the runtime that is 3.0.0's now.
 - **Before** In the Android app, the Build page still said "Game library imported." after Storage > Delete build files had removed it.
 - **Now** Deleting the build files clears that message.
+- **Before** On a PC with little free memory, Set up could stop at about 22 % with "one of its worker processes ended abruptly" (#1190).
+- **Now** Translating the game code starts only as many workers as the free memory holds, and if one still ends abruptly it goes on once with half of them.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
