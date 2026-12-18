@@ -27,7 +27,9 @@
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
 ### Added
-- The Android app plays a game 2.0.1a dump again: it carries the 2.0.1a runtime next to the 3.0.0 one, Set up builds a 2.0.1a dump against it and the game loads the runtime its library was built for. Install the new APK and press Set up.
+- **Before** The Android app played only a game 3.0.0 dump: a 2.0.1a dump could not be set up.
+- **Now** The app carries the 2.0.1a runtime next to the 3.0.0 one. Set up builds a 2.0.1a dump against it, and the game loads the runtime its library was built for.
+- **Still not** A 2.0.1a dump needs its own shader cache: translate it on the phone or copy one from a PC install of the same game version.
 
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
