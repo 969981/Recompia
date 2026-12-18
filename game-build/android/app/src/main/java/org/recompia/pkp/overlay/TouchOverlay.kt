@@ -88,10 +88,12 @@ object TouchOverlay {
         }
         container.addView(overlay, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         editBar = buildEditBar()
-        container.addView(editBar, RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        container.addView(editBar, RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             addRule(RelativeLayout.CENTER_HORIZONTAL)
             addRule(RelativeLayout.ALIGN_PARENT_TOP)
             topMargin = (96 * activity.resources.displayMetrics.density).toInt()   // below the menu button
+            marginStart = (8 * activity.resources.displayMetrics.density).toInt()
+            marginEnd = marginStart
         })
 
         val input = activity.getSystemService(InputManager::class.java)
@@ -303,7 +305,14 @@ object TouchOverlay {
     }
 
     /** The edit bar, in the panel's colours: resize the selected control, the snap toggle, reset (asks first), done. */
-    private fun buildEditBar(): LinearLayout = LinearLayout(activity).apply {
+    private fun buildEditBar(): LinearLayout = object : LinearLayout(activity) {
+        // The screen's width up to 600 dp, shared equally by the buttons, so the bar fits an upright phone too.
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            val max = (600 * resources.displayMetrics.density).toInt()
+            val w = minOf(MeasureSpec.getSize(widthSpec), max)
+            super.onMeasure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), heightSpec)
+        }
+    }.apply {
         val dp = activity.resources.displayMetrics.density
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
@@ -314,7 +323,7 @@ object TouchOverlay {
             it.gravity = Gravity.CENTER
             it.minHeight = (40 * dp).toInt()
             it.minimumHeight = (40 * dp).toInt()
-            addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = (4 * dp).toInt()
                 marginEnd = (4 * dp).toInt()
             })
