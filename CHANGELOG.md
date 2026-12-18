@@ -32,6 +32,9 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** On Android, the touch controls' menu was a plain system list, and edited controls landed wherever the finger let go.
+- **Now** The menu opens as a panel on the right side (tap outside it, Back or B to return to the game), and in Edit layout the controls snap to a faint grid (Snap: on/off in the edit bar); Reset asks first.
+- **Still not** The layout editor has no overall size or opacity slider; those stay in the app's Settings.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
