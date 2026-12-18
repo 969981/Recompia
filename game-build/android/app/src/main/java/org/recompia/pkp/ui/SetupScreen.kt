@@ -292,6 +292,8 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
         report?.chosen != null && !changing && (stopped == null || stopped.addOnly || !AppViewModel.inDumpDir(report.path)) ->
             DumpGood(vm, ui, report, job.active, onNext = onNext, onChange = { changing = true }, onDeleteStopped = { askDelete = true })
         else -> {
+            // a stopped add-on unpack belongs to the game files in use (DumpGood): changing them is a plain choice
+            val stopped = stopped?.takeUnless { it.addOnly && report?.chosen != null }
             Heading(stringResource(when {
                 stopped != null -> if (stopped.copy) R.string.ui_copy_stopped_title else R.string.ui_nup_stopped_title
                 report != null && report.chosen == null -> R.string.ui_dump_bad_title
@@ -405,7 +407,7 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     Banner(
         when {
             inPlace -> stringResource(R.string.ui_dump_in_place, ctx.size(size))
-            ui.unpack?.copy == false -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
+            ui.unpack?.let { !it.copy && !it.addOnly } == true -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
             else -> stringResource(R.string.ui_dump_copied, shown(Paths.dumpDir.path))
         },
         Rc.info, Rc.tintInfo, Icons.Rounded.FolderOpen,
