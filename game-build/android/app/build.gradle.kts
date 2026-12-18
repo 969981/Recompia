@@ -140,6 +140,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-service:2.9.4")
     implementation("androidx.navigation:navigation-compose:2.9.5")
     implementation("androidx.documentfile:documentfile:1.1.0")
+    // .nup game packages hold zstd-compressed files (build/Nup.kt): zstd-jni's decoder (BSD-2-Clause, zstd BSD-3-Clause); 1.5.7-12 is the newest that builds against compileSdk 36 (later ones ask for 37)
+    implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
 
@@ -162,7 +164,7 @@ val uiAssets = tasks.register<Copy>("uiAssets") {
             // libpkp_rt.so's own third-party code, as tools/release/licenses/README.txt lists it for pkp_rt (the launcher's are left out)
             include("LICENSE.Dear-ImGui.MIT.txt", "LICENSE.volk.MIT.txt", "LICENSE.VulkanMemoryAllocator.MIT.txt",
                     "LICENSE.Vulkan-Headers.Apache-2.0.txt", "LICENSE.Vulkan-Headers.MIT.txt", "LICENSE.Vulkan-Headers.md",
-                    "LICENSE.zstd.BSD-3-Clause.txt", "LICENSE.miniz.MIT.txt", "LICENSE.Modtopia.MIT.txt", "LICENSE.SMAA.MIT.txt",
+                    "LICENSE.zstd.BSD-3-Clause.txt", "LICENSE.zstd-jni.BSD-2-Clause.txt", "LICENSE.miniz.MIT.txt", "LICENSE.Modtopia.MIT.txt", "LICENSE.SMAA.MIT.txt",
                     "LICENSE.NVIDIA-Image-Scaling.MIT.txt", "LICENSE.FidelityFX-FSR1.MIT.txt", "LICENSE.FidelityFX-API.MIT.txt",
                     "LICENSE.Streamline-headers.MIT.txt", "LICENSE.nvn-header-h1k421.MIT.txt", "LICENSE.astc-encoder.Apache-2.0.txt",
                     "LICENSE.bc7enc_rdo.MIT-Apache-2.0.txt", "LICENSE.DejaVu-fonts.Bitstream-Vera.txt",

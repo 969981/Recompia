@@ -89,13 +89,16 @@ object DumpScanner {
     }
 
     fun mainBuildId(main: File): String? = runCatching {
-        RandomAccessFile(main, "r").use { f ->
-            val h = ByteArray(0x54)
-            f.readFully(h)
-            if (String(h, 0, 4, Charsets.ISO_8859_1) != "NSO0") null
-            else h.copyOfRange(0x40, 0x54).joinToString("") { "%02x".format(it) }
-        }
-    }.getOrNull()
+        RandomAccessFile(main, "r").use { f -> ByteArray(MAIN_HEADER).also { f.readFully(it) } }
+    }.getOrNull()?.let(::mainBuildId)
+
+    /** The bytes of main's NSO header that hold its build id. */
+    const val MAIN_HEADER = 0x54
+
+    /** The build id from the first [MAIN_HEADER] bytes of main (a .nup's main is read this way before it is unpacked). */
+    fun mainBuildId(h: ByteArray): String? =
+        if (h.size < MAIN_HEADER || String(h, 0, 4, Charsets.ISO_8859_1) != "NSO0") null
+        else h.copyOfRange(0x40, MAIN_HEADER).joinToString("") { "%02x".format(it) }
 
     /** Bytes an NSO lacks against the segments its header lists (0 = complete). A text-mode FTP copy drops one per CR LF. */
     private fun nsoShort(p: File): Long? = runCatching {
