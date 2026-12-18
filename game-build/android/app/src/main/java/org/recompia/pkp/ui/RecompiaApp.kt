@@ -60,8 +60,8 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                     composable(Routes.SETUP) {
                         SetupScreen(vm, onHelp = { nav.navigate(Routes.HELP) }, onDone = {
                             vm.finishSetup()
-                            if (nav.previousBackStackEntry != null) nav.popBackStack()
-                            else nav.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
+                            // Home, whatever led here: popping one entry could land on another wizard page opened earlier
+                            nav.navigate(Routes.HOME) { popUpTo(nav.graph.id) { inclusive = true }; launchSingleTop = true }
                         })
                     }
                     composable(Routes.HOME) { HomeScreen(vm, nav) }
@@ -85,7 +85,7 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
 /** Back into the wizard at a step (Home's "Choose game files", "Allow storage access"). */
 fun openSetup(vm: AppViewModel, nav: NavHostController, step: SetupStep) {
     vm.goTo(step)
-    nav.navigate(Routes.SETUP)
+    nav.navigate(Routes.SETUP) { launchSingleTop = true }
 }
 
 /** Starts the game (GameActivity copies a PC-built library from <dataRoot>/build first, the dev shortcut). */

@@ -110,7 +110,10 @@ fun SetupScreen(vm: AppViewModel, onHelp: () -> Unit = {}, onDone: () -> Unit) {
                     when (s) {
                         SetupStep.WELCOME -> WelcomeStep(showButton = !wide, onNext = { vm.goTo(SetupStep.PERMISSION) })
                         SetupStep.PERMISSION -> PermissionStep(ui.hasPermission, onBack = { vm.goTo(SetupStep.WELCOME) }, onNext = { vm.goTo(SetupStep.DUMP) })
-                        SetupStep.DUMP -> DumpStep(vm, ui, onBack = { vm.goTo(SetupStep.PERMISSION) }, onNext = { vm.goTo(SetupStep.BUILD) }, onHelp = onHelp)
+                        // a library already made for these files: the build page would only say so, so Continue goes past it
+                        SetupStep.DUMP -> DumpStep(vm, ui, onBack = { vm.goTo(SetupStep.PERMISSION) }, onHelp = onHelp, onNext = {
+                            if (ui.status == GameStatus.READY || ui.status == GameStatus.SHADERS_MISSING) advance(SetupStep.BUILD) else vm.goTo(SetupStep.BUILD)
+                        })
                         SetupStep.BUILD -> BuildPanel(vm, inWizard = true, onFinish = { advance(SetupStep.BUILD) },
                             onChangeFiles = { vm.goTo(SetupStep.DUMP) })
                         SetupStep.DRIVER -> DriverStep(onBack = { vm.goTo(SetupStep.BUILD) }, onDone = { advance(SetupStep.DRIVER) })
