@@ -12,9 +12,9 @@ import { gameIds, themed } from './games.js';
 
 const RECOMPIA_ART = { logo: logoUrl, mark: markUrl, 'mark-testing': markTestingUrl };
 
-/** Each game's pictures. Co-op has its own wordmark (with the Co-op badge in it) and Recompia's marks. Zonith has its own of each, from
- *  Zonith's assets/Zonith-Logo.png and assets/Zonith-Icon.png (its Testing mark is its mark: the channel is Recompia's). Crest has its
- *  own: its README's wordmark (docs/assets/logo.png) and the winged C mark. */
+/** Each game's pictures. Co-op has its own wordmark (with the Co-op badge in it) and Recompia's marks. Zonith has its own of each, the
+ *  same pictures as Zonith's README wordmark and icon (its Testing mark is its mark: the channel is Recompia's). Crest has its own: its
+ *  README's wordmark (docs/assets/logo.png) and the winged C mark. */
 const GAME_ART = {
   recompia: RECOMPIA_ART,
   coop: { ...RECOMPIA_ART, logo: logoCoopUrl },
