@@ -22,6 +22,8 @@ object Paths {
     val pkpIni: File get() = File(dataRoot, "pkp.ini")
     val controlsIni: File get() = File(dataRoot, "controls.ini")
     val devGameLibrary: File get() = File(buildDir, GAME_LIBRARY)
+    /** The player's Modtopia mods (game::ModHost mods_dir, relative to the data root, the game's working directory). */
+    val modsDir: File get() = File(dataRoot, "mods")
 
     const val GAME_LIBRARY = "libpkpgame.so"
 
@@ -30,6 +32,9 @@ object Paths {
     fun gameLibrary(context: Context): File = File(gameDir(context), GAME_LIBRARY)
     /** The optimized build's test version while its play-test session runs (GameLauncher.launchSession). */
     fun sessionLibrary(context: Context): File = File(gameDir(context), "libpkpgame-test.so")
+    /** `<filesDir>/modtopia`: the mods core's cache_dir for every start ([mods] cache_dir, GameActivity): unpacked packages, whose code
+     *  libraries Android loads only from app storage, and known-code.toml, the code the player allowed (Mods). */
+    fun modsCacheDir(context: Context): File = File(context.filesDir, "modtopia")
 
     /** Extracted APK native libs (libSDL3.so, libpkp_rt.so and its 2.0.1a twin libpkp_rt201.so, on-device tools named lib*.so). */
     fun nativeLibraryDir(context: Context): File = File(context.applicationInfo.nativeLibraryDir)

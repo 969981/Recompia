@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -252,6 +253,7 @@ private fun Menu(nav: NavHostController, ui: UiState) {
         NavRow(Icons.Rounded.Build, stringResource(R.string.ui_build_page), { nav.navigate(Routes.BUILD) }, detail = stringResource(R.string.ui_build_page_detail))
         NavRow(Icons.Rounded.Storage, stringResource(R.string.ui_storage), { nav.navigate(Routes.STORAGE) },
             detail = stringResource(R.string.ui_storage_free, ctx.size(ui.sizes.free)))
+        NavRow(Icons.Rounded.Extension, stringResource(R.string.ui_mods), { nav.navigate(Routes.MODS) }, detail = stringResource(R.string.ui_mods_detail))
         NavRow(Icons.Rounded.Save, stringResource(R.string.ui_saves), { nav.navigate(Routes.SAVES) }, detail = stringResource(R.string.ui_saves_detail))
         NavRow(Icons.Rounded.Description, stringResource(R.string.ui_logs), { nav.navigate(Routes.LOGS) }, detail = stringResource(R.string.ui_logs_detail))
         NavRow(Icons.Rounded.FolderOpen, stringResource(R.string.ui_help_title), { nav.navigate(Routes.HELP) }, detail = stringResource(R.string.ui_help_detail))

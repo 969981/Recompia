@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** On Android, a Modtopia mod with code could never run (#1324): the game's Mods tab holds code the player has not allowed, the only place to allow it was the PC launcher's Mods page, and Android does not load a mod's code from shared storage.
+- **Now** The Android app has a Mods page (Home, Mods): it lists the mods in `Recompia/mods`, says what each holds, and allows a code mod's code after a clear question, recorded the way the launcher records it; a changed mod is asked about again. The game unpacks mods into the app's own storage, where Android loads their code. Switching mods on and off stays in the game's Mods tab.
+- **Still not** A code mod that needs hook points built into the game does not run on Android yet; data-only mods and code mods without hook points do. A code mod in a plain folder cannot run on Android: use its .pkmod package.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
