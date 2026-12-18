@@ -33,6 +33,13 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** In a world server on game 3.0.0, players had the wrong colours or a random look, and their character's name was not read from their save.
+- **Now** Skin, hair, hat, bag and shoe colours and the looks new in 3.0.0 are sent whole, and the name is read from 3.0.0 saves and from older ones.
+- **Before** In a world server on game 3.0.0, several checks read the wrong place in the game: what an item places, the player's own movement control, the PC's wait, the pause for an empty world, the lowest height a player can stand at, and the state the autosave asks for.
+- **Now** They read the right place on 3.0.0. Nothing changes on game 2.0.1.
+- **Still not** A look that a 3.0.0 server saved before this update is not repaired; the player's own look replaces it at the next join. The server and every player need this same version. Update only: no Set up again, shaders are unchanged.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

@@ -11,7 +11,7 @@
 // Legacy break/pickup/place leaf-intent commands were removed in M7 (malformed-intent fuzz probes remain).
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
-//   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex>] [--center x,y,z]
+//   pkp_world_bot --server 127.0.0.1:47620 --name Bot1 --builds <server log> [--uuid <32 hex>] [--look <24 hex, or 44 on 3.0.0>] [--center x,y,z]
 //                 [--path circle|line] [--radius 200] [--speed 300] [--cmds <file>] [--log <file>] [--no-join]
 //
 // The builds (runtime, main, sites) must be the server's exactly (PLAN 3.1); --builds reads them from the server's log line
@@ -168,6 +168,9 @@ public:
         h.uuid = a_.uuid;
         h.name = a_.name;
         h.look = unhex(a_.look);
+        namespace L = layout;
+        if (h.look.size() == L::kLookBaseParts + L::kLookColours)   // a 2.0.1a look: 3.0.0's added bytes go in as 0
+            h.look.insert(h.look.begin() + L::kLookBaseParts, L::kLookNewParts, uint8_t{0});
         wl::Options o;
         o.log_tag = "wlink";
         o.port = 47620;

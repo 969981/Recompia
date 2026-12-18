@@ -111,7 +111,7 @@ struct Hello {
     std::string uuid;            // the player's UUID, 32 lowercase hex digits (the save's m_UserID)
     std::string name;            // shown in logs and the console
     std::string password;        // empty: none. Sent as given (v1 trusts the network, PLAN 3.5)
-    std::vector<uint8_t> look;   // the player's look (layout::kLookBytes = 12 bytes, m_CharacterCreate[0] of its own save), or empty
+    std::vector<uint8_t> look;   // the player's look (layout::kLookBytes, m_CharacterCreate[0] of its own save), or empty
 };
 inline constexpr uint8_t kWelcomeKnown = 1;   // server already had a record for this UUID before this join
 
@@ -190,8 +190,8 @@ struct EntityState {
     std::vector<EntityRow> rows;
 };
 inline constexpr size_t kRowsPerPart = 36;   // 11 + 36 * 27 = 983 B + the frame head: under world_link's unreliable cap (1100 B)
-// EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the 12 bytes of
-// the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
+// EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the
+// layout::kLookBytes of the look record; residents: the 0x32-byte record of
 // world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
 struct EntitySpawn {
     EntityKind kind = EntityKind::Resident;

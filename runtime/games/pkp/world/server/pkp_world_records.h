@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the players' own records, keyed by UUID (modding-docs world-server/PLAN.md 3.5, 8; P3-NOTES.md). P3 keeps what a
-// rejoin needs: the name, the last position and heading the player sent while placed, and the look (12 bytes: the one its hello
+// rejoin needs: the name, the last position and heading the player sent while placed, and the look (kLookBytes: the one its hello
 // carried, else the look its body got from the game the first time). The records are the server's own file in the world folder,
 // <[fs] save_dir>/world-server/players.txt (text, one line per UUID, format line first; P4 adds the bag and money), loaded at start and written whole (temp file +
 // rename, nxrt/file_write.h): at most every kFlushSeconds while something changed, at once on a leave or drop, on a console save and at
@@ -21,7 +21,7 @@ struct Record {
     bool has_pos = false;
     float pos[3] = {};
     float heading = 0;
-    std::vector<uint8_t> look;   // empty or 12 bytes
+    std::vector<uint8_t> look;   // empty or layout::kLookBytes
     int64_t seen = 0;            // unix seconds of the last change
     // P4: the player's own bag and money (empty until its first join gave it a starter bag)
     bool has_bag = false;

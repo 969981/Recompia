@@ -23,7 +23,7 @@ bool position(uint64_t player, float out[4]);
 unsigned member_index(uint64_t player);
 
 // A player for another process's player in PM slot `pm_slot` (1..3), member index `member`: made (place 0, not local), its init mode
-// cleared (else never drawn), its look built (`look`'s 12 bytes, or a random one when it has none), warped to `at`. 0 when the game
+// cleared (else never drawn), its look built (`look`'s kLookBytes, or a random one when it has none), warped to `at`. 0 when the game
 // made none (logged).
 uint64_t spawn_remote(::Ctx* c, uint64_t base, unsigned pm_slot, unsigned member, const float at[4], const std::vector<uint8_t>& look);
 // A player with no input (a remote body): position and heading written (kPlayerSetPosition + the vtable's SetHeading); it keeps them.
@@ -36,7 +36,7 @@ void set_heading(::Ctx* c, uint64_t player, float heading);
 void set_step(::Ctx* c, uint64_t base, uint64_t player, const float step[3]);
 // In the air (body flags kBodyAirborne). False for a player with no body.
 bool airborne(uint64_t player);
-// Its look: the 12 bytes of the look record its appearance component reads (empty when unreadable), and the same 12 bytes written
+// Its look: the kLookBytes of the look record its appearance component reads (empty when unreadable), and the same bytes written
 // there and loaded and built (kLookLoad(A, 0) + kLookApply). Records index = the component's kLookIndex.
 std::vector<uint8_t> look(uint64_t base, uint64_t player);
 bool set_look(::Ctx* c, uint64_t base, uint64_t player, const std::vector<uint8_t>& look);

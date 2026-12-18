@@ -3,6 +3,7 @@
 // magic 0x31227687, end of the compressed data at +0x10, zlib stream from 0x130. The rewrite is the one work/tools/pkp_uuid.py made
 // (checked in game: a save so changed joins a host made from the same original save).
 #include "core/pkp_save_uuid.h"
+#include "core/pkp_layout.h"
 #include "core/pkp_save_files.h"
 #include "core/pkp_settings.h"
 
@@ -33,6 +34,15 @@ constexpr uint8_t kShared[16] = {0xb9, 0xae, 0x85, 0xed, 0x20, 0xe7, 0x4f, 0x6b,
 constexpr uint32_t kCmnMagic = 0x31227687;
 constexpr size_t kCmnHeader = 0x130;
 constexpr size_t kCmnEndAt = 0x10;
+constexpr size_t kCmnVersionAt = 4;
+
+// Where an unpacked CMNDAT keeps the player's look and name, by the version of the game that wrote it.
+struct CmnLayout {
+    uint32_t since;      // CMNDAT versions from this one on
+    size_t look, look_bytes, name, name_langs;
+    uint8_t look_max;    // the highest byte a real look holds
+};
+constexpr CmnLayout kCmn201 = {0, 0x21ff84, 12, 0x46e0cc, 9, 0x7f}, kCmn300 = {0x02000258, 0x22039e, 22, 0x478a81, 10, 0xb5};
 
 using Bytes = std::vector<uint8_t>;
 
@@ -238,7 +248,7 @@ bool save_identity(std::string* uuid_hex, std::string* name, std::string* why) {
 
 namespace {
 
-bool read_cmndat_unpacked(Bytes* raw_out, std::string* why, bool log_src) {
+bool read_cmndat_unpacked(Bytes* raw_out, const CmnLayout** at, std::string* why, bool log_src) {
     // A world client's save holds only S00; the launcher puts the player's own single-player CMNDAT beside it (#1264,
     // launcher world_server.rs LOOK_SOURCE_DIR), outside account/ so the game never loads it.
     const stdfs::path own = save_files::account_dir() / "G00" / "CMNDAT.BIN";
@@ -256,6 +266,7 @@ bool read_cmndat_unpacked(Bytes* raw_out, std::string* why, bool log_src) {
         *why = u8(p) + " is not a game common save";
         return false;
     }
+    *at = rd32(file, kCmnVersionAt) >= kCmn300.since ? &kCmn300 : &kCmn201;
     const uint32_t end = rd32(file, kCmnEndAt);
     if (end <= kCmnHeader || end > file.size()) {
         *why = u8(p) + " has a bad compressed size";
@@ -276,43 +287,62 @@ bool read_cmndat_unpacked(Bytes* raw_out, std::string* why, bool log_src) {
 }  // namespace
 
 bool save_look(std::vector<uint8_t>* look, std::string* why) {
-    // m_CharacterCreate[0] in the unpacked CMNDAT of this game version (record 0 = the owner's look).
-    constexpr size_t kLookAt = 0x21ff84, kLookBytes = 12;
+    // m_CharacterCreate[0] in the unpacked CMNDAT (record 0 = the owner's look). The file keeps sex and parts, then the old colours, then
+    // the bytes 3.0.0 added; the game's record has those before the colours.
+    namespace L = layout;
+    constexpr size_t kOld = L::kLookBaseParts + L::kLookColours;
+    const CmnLayout* at = nullptr;
     Bytes raw;
-    if (!read_cmndat_unpacked(&raw, why, true)) return false;
-    if (raw.size() < kLookAt + kLookBytes) {
+    if (!read_cmndat_unpacked(&raw, &at, why, true)) return false;
+    if (raw.size() < at->look + at->look_bytes) {
         *why = "CMNDAT is too short for the look (" + std::to_string(raw.size()) + " bytes unpacked)";
         return false;
     }
-    look->assign(raw.begin() + kLookAt, raw.begin() + kLookAt + kLookBytes);
-    bool sane = (*look)[0] <= 1;   // sex 0 / 1; every part and colour index is small
-    for (uint8_t v : *look) sane = sane && v < 0x80;
-    if (!sane) {
+    const uint8_t* f = raw.data() + at->look;
+    bool sane = f[0] <= 1, any = false;   // sex 0 / 1; every part and colour index is small; all zero is no look
+    for (size_t i = 0; i < at->look_bytes; ++i) sane = sane && f[i] <= at->look_max, any = any || f[i] != 0;
+    if (!sane || !any) {
         *why = "CMNDAT holds no look where this game version keeps it (another save version?)";
         look->clear();
         return false;
+    }
+    look->assign(L::kLookBytes, 0);
+    uint8_t* out = look->data();
+    std::copy_n(f, L::kLookBaseParts, out);
+    std::copy_n(f + L::kLookBaseParts, L::kLookColours, out + L::kLookBaseParts + L::kLookNewParts);
+    if constexpr (L::kLookNewParts > 0) {
+        uint8_t &hat = out[2], &fresh = out[L::kLookBaseParts];
+        if (at->look_bytes == kOld + L::kLookNewParts) {
+            std::copy_n(f + kOld, L::kLookNewParts, &fresh);
+        } else if (hat == 7) {   // an older save: two hats became a part of their own, moved as the game does when it loads one
+            hat = 0;
+            fresh = 1;
+        } else if (hat == 0x20) {
+            fresh = 2;
+        }
     }
     return true;
 }
 
 bool save_character_name(std::string* name, std::string* why) {
-    // m_PlayerName in unpacked CMNDAT: 9 language slots x 0x19 bytes NUL-ended UTF-8 at 0x46e0cc.
-    constexpr size_t kNameAt = 0x46e0cc, kNameStride = 0x19, kNameLangs = 9;
+    // m_PlayerName in unpacked CMNDAT: a slot of 0x19 bytes NUL-ended UTF-8 per language.
+    constexpr size_t kNameStride = 0x19;
+    const CmnLayout* at = nullptr;
     Bytes raw;
-    if (!read_cmndat_unpacked(&raw, why, false)) return false;
-    if (raw.size() < kNameAt + kNameStride * kNameLangs) {
+    if (!read_cmndat_unpacked(&raw, &at, why, false)) return false;
+    if (raw.size() < at->name + kNameStride * at->name_langs) {
         *why = "CMNDAT is too short for m_PlayerName (" + std::to_string(raw.size()) + " bytes unpacked)";
         return false;
     }
-    for (size_t i = 0; i < kNameLangs; ++i) {
-        const char* p = reinterpret_cast<const char*>(raw.data() + kNameAt + i * kNameStride);
+    for (size_t i = 0; i < at->name_langs; ++i) {
+        const char* p = reinterpret_cast<const char*>(raw.data() + at->name + i * kNameStride);
         const size_t n = strnlen(p, kNameStride);
         if (n > 0) {
             name->assign(p, n);
             return true;
         }
     }
-    *why = "m_PlayerName is empty in all 9 language slots";
+    *why = "m_PlayerName is empty in every language slot";
     return false;
 }
 

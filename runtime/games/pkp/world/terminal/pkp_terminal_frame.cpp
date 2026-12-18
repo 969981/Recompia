@@ -152,7 +152,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     call_f(c, L::kWindAndShader, guest::deref(guest::deref(g_base + L::kGotWind)), dt);
     // 2a. A1: World render dirty-flag reset & 3 s temp list decay (0xb9e80; zero R writes)
     call_f(c, L::kWorldDirtyReset, world, dt);
-    // 2b. A2: Slot-0 own-player input component (*(pctrl + 0x18) -> 0x3128a0) + locomotion controller (*(pctrl + 0x238)) ONLY
+    // 2b. A2: Slot-0 own-player input component + locomotion controller ONLY
     // (replaces 0x300080: omits 0x300360 AI manager and resident CreatureAI 0x31bc10 loop at slots 4..67)
     if (gm && guest::ok(gm + L::kGmPlayerCtrlOff, 8)) {
         const uint64_t pctrl = guest::rd<uint64_t>(gm + L::kGmPlayerCtrlOff);
