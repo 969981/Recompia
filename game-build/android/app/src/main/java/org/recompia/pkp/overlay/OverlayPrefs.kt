@@ -24,6 +24,7 @@ object OverlayPrefs {
     const val CAMERA_SENSITIVITY = "overlay_camera_sensitivity"    // int 10..300 (percent), default 200 (players found 100 too slow)
     const val CAMERA_INVERT_Y = "overlay_camera_invert_y"          // boolean, default false
     const val CAMERA_INVERT_X = "overlay_camera_invert_x"          // boolean, default false
+    const val SNAP = "overlay_snap"                                // boolean, default true: edited controls snap to a grid
     const val LAYOUT_FILE = "overlay_layout"
     const val LAYOUT_COVER = "overlay_layout_cover"
     const val LAYOUT_INNER = "overlay_layout_inner"
@@ -43,6 +44,7 @@ object OverlayPrefs {
     const val CAMERA_SENSITIVITY_MAX = 300
     fun cameraSensitivity(p: SharedPreferences) = p.getInt(CAMERA_SENSITIVITY, 200).coerceIn(10, CAMERA_SENSITIVITY_MAX)
     fun cameraInvertY(p: SharedPreferences) = p.getBoolean(CAMERA_INVERT_Y, false)
+    fun snap(p: SharedPreferences) = p.getBoolean(SNAP, true)
     fun cameraInvertX(p: SharedPreferences) = p.getBoolean(CAMERA_INVERT_X, false)
 
     /**
