@@ -116,19 +116,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 update { it.copy(scanning = it.report == null) }
                 withContext(Dispatchers.IO) { DumpScanner.scan(s.dumpPath, s.supported) }
             } else null
-            // a dump swapped in place (another game version, another layout) moves the chosen exefs and romfs: pkp.ini follows, as
-            // useDump writes it, so the next build and the game read the files the status was worked out for
-            report?.chosen?.let { c ->
-                withContext(Dispatchers.IO) {
-                    val ini = Ini.load(Paths.pkpIni)
-                    val was = listOf("exefs", "romfs", "romfs_base").map { ini.get("fs", it).orEmpty() }
-                    if (was != listOf(c.exefs, c.romfs, c.romfsBase)) {
-                        Log.i(Paths.TAG, "dump paths changed: pkp.ini [fs] had $was, the chosen dump (build ${c.build}) has " +
-                            "${listOf(c.exefs, c.romfs, c.romfsBase)}: written")
-                        writePlayPaths(c, report)
-                    }
-                }
-            }
+            // a dump swapped in place (another game version, another layout, add-ons added) moves the chosen files: pkp.ini follows,
+            // as useDump writes it, so the next build and the game read the files the status was worked out for
+            report?.chosen?.let { c -> withContext(Dispatchers.IO) { writePlayPaths(c, report) } }
             update { it.copy(report = report, scanning = false) }
             update { it.copy(status = statusOf(_ui.value)) }
             if (_ui.value.status == GameStatus.READY) withContext(Dispatchers.IO) { topUpShaders() }
@@ -235,10 +225,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Log.w(Paths.TAG, "pkp.ini could not be read: the dump paths are not written")
             return@synchronized
         }
-        ini.set("fs", "exefs", c.exefs)
-        ini.set("fs", "romfs", c.romfs)
-        ini.set("fs", "romfs_base", c.romfsBase)
-        if (r.aocDir.isNotEmpty() && ini.get("fs", "aoc_dir") == null) ini.set("fs", "aoc_dir", r.aocDir)
+        val want = mutableMapOf("exefs" to c.exefs, "romfs" to c.romfs, "romfs_base" to c.romfsBase)
+        // the dump's add-ons follow the dump: a value that is empty, names no folder or names an aoc/ folder (a dump's, as written
+        // here: an older dump's, or this one's before it was moved) is set to this dump's; a folder of another name is the player's own
+        val aoc = ini.get("fs", "aoc_dir").orEmpty().trim()
+        if (r.aocDir.isNotEmpty() && (aoc.isEmpty() || !File(aoc).isDirectory || File(aoc).name == "aoc")) want["aoc_dir"] = r.aocDir
+        val was = want.mapValues { (k, _) -> ini.get("fs", k).orEmpty() }
+        if (was == want) return@synchronized
+        Log.i(Paths.TAG, "dump paths: pkp.ini [fs] had $was, the chosen dump (build ${c.build}) has $want: written")
+        want.forEach { (k, v) -> ini.set("fs", k, v) }
         ini.save(Paths.pkpIni)
         ensurePhoneDefaults()
     }
