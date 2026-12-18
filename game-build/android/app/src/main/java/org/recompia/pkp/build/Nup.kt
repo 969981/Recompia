@@ -240,7 +240,9 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
                     Program(p.kind == KIND_UPDATE, p.version, tree(p.exefs), romfs, p.kind == KIND_UPDATE && !p.standalone && base == null)
                 }
             val addOns = pkgs.filter { it.kind == KIND_ADDON && it.romfs != NO_DIR }.map { "%016X".format(it.title) to tree(it.romfs) }
-            return Nup(ch, uuid.joinToString("") { "%02x".format(it) } + ":" + real, programs, addOns)
+            // the package's identity: its uuid, its size and its table of contents (a rebuilt package can keep the uuid and size)
+            fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+            return Nup(ch, hex(uuid) + ":" + real + ":" + hex(tocHash), programs, addOns)
         }
     }
 }

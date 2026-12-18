@@ -121,7 +121,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             if (s.hasPermission) withContext(Dispatchers.IO) { Storage.ensureLayout(); runCatching { ensurePhoneDefaults() } }
             val session = withContext(Dispatchers.IO) { runCatching { GameSession.last(ctx) }.getOrNull() }
-            val unpack = if (s.hasPermission) withContext(Dispatchers.IO) { NupUnpack.stamp() } else null
+            val unpack = if (s.hasPermission) withContext(Dispatchers.IO) { NupUnpack.stamp(s.supported)?.takeUnless { it.copy } } else null
             update { it.copy(session = session, unpack = unpack) }
             val report = if (s.hasPermission && s.dumpPath.isNotEmpty()) {
                 update { it.copy(scanning = it.report == null) }
@@ -212,7 +212,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val offer = withContext(Dispatchers.IO) {
                 try {
-                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) { NupOffer(uri, false, it.total, Storage.freeBytes(), it.resume && NupUnpack.stamp()?.done == false) }
+                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) { NupOffer(uri, false, it.total, Storage.freeBytes(), it.resume) }
                 } catch (e: Exception) {
                     if (e !is java.io.IOException) Log.e(Paths.TAG, "reading the .nup $uri failed", e)
                     NupOffer(uri, false, error = e.message ?: e.toString())
@@ -247,7 +247,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { it.copy(dumpPath = path, dumpMode = mode, scanning = true, report = null) }
         viewModelScope.launch {
             val report = withContext(Dispatchers.IO) { scan(path) }
-            val unpack = withContext(Dispatchers.IO) { report.chosen?.let { c -> writePlayPaths(c, report) }; NupUnpack.stamp() }
+            val unpack = withContext(Dispatchers.IO) { report.chosen?.let { c -> writePlayPaths(c, report) }; NupUnpack.stamp(_ui.value.supported)?.takeUnless { it.copy } }
             prefs.edit().putString("dump_path", path).putString("dump_mode", mode.name).apply()
             update { it.copy(report = report, scanning = false, unpack = unpack) }
             update { it.copy(status = statusOf(_ui.value)) }

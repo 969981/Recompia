@@ -22,21 +22,52 @@ import java.io.IOException
  * update that only holds what it changes only with its base game, then the free space.
  */
 object NupUnpack {
-    /** In <dataRoot>/dump: the package's stamp (uuid and size), the .nup it came from, and [DONE] once every file is written. */
+    /**
+     * The stamps in <dataRoot>/dump, one at a time (a copy or unpack removes the other's), each read by [stamp]:
+     * - `.nup`, a .nup unpack: line 1 the package's id, `<uuid hex>:<file size>:<SHA-256 hex of its table of contents>:<main build
+     *   id hex of the program unpacked>`; line 2 the .nup's uri (what Continue opens again; empty when it is damaged); line 3
+     *   [PART] from the first file on, [DONE] once every file is written; line 4 the add-on ids it writes, comma separated.
+     * - `.copy`, a folder copy: line 1 the folder's uri; line 2 [PART] or [DONE].
+     * A stamp from an earlier build has no state line (`.nup`: one or two lines, `.copy`: one): it is finished when the dump holds
+     * usable game files, else stopped; it is then written again with its state.
+     */
     private const val STAMP = ".nup"
+    private const val COPY_STAMP = ".copy"
+    private const val PART = "part"
     private const val DONE = "done"
     /** Free space kept beyond a .nup's unpacked size. */
     private const val SPARE = 1L shl 30
 
-    /** The stamp in <dataRoot>/dump: [source] is what Continue opens again; [done] is false while an unpack is stopped part way. */
-    class Stamp(val id: String, val source: Uri?, val done: Boolean)
+    /** A stamp ([copy]: a folder copy's): [source] is what Continue opens again; [done] is false while it is stopped part way; [addOns]: the add-on ids an unpack writes. */
+    class Stamp(val copy: Boolean, val id: String, val source: Uri?, val done: Boolean, val addOns: List<String>)
 
-    /** [files]: every file the unpack writes; [total]: their size; [resume]: the dump holds a stopped unpack of this same package. */
-    class Plan(val nup: Nup, val files: List<Pair<Nup.Entry, File>>, val total: Long, val resume: Boolean)
+    /** [files]: every file the unpack writes; [total]: their size; [resume]: the dump holds a stopped unpack of this same package and program. */
+    class Plan(val nup: Nup, val id: String, val files: List<Pair<Nup.Entry, File>>, val total: Long, val resume: Boolean)
 
-    fun stamp(): Stamp? = runCatching { File(Paths.dumpDir, STAMP).readLines() }.getOrNull()?.let { l ->
-        Stamp(l.getOrNull(0)?.trim().orEmpty(), l.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let(Uri::parse), l.getOrNull(2)?.trim() == DONE)
+    fun stamp(want: DumpScanner.Supported): Stamp? {
+        val copy = !File(Paths.dumpDir, STAMP).isFile
+        val f = File(Paths.dumpDir, if (copy) COPY_STAMP else STAMP)
+        val l = runCatching { f.readLines().map { it.trim() } }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        val at = if (copy) 1 else 2
+        val done = when (l.getOrNull(at)) {
+            DONE -> true
+            PART -> false
+            else -> (DumpScanner.scan(Paths.dumpDir.path, want).chosen != null).also { ok ->
+                runCatching { f.writeText((List(at) { l.getOrElse(it) { "" } } + (if (ok) DONE else PART) + l.drop(at)).joinToString("\n") + "\n") }
+            }
+        }
+        val src = l.getOrNull(if (copy) 0 else 1)?.takeIf { it.isNotEmpty() }?.let(Uri::parse)
+        return Stamp(copy, l[0], src, done, if (copy) emptyList() else l.getOrNull(3).orEmpty().split(',').filter { it.isNotEmpty() })
     }
+
+    /** A folder copy from [uri] starts ([done] false) or has every file. */
+    fun copyStamp(uri: Uri, done: Boolean) = File(Paths.dumpDir, COPY_STAMP).writeText("$uri\n${if (done) DONE else PART}\n")
+
+    /** A stopped copy of [uri] is there to continue: its finished files are kept. */
+    fun copyResumes(uri: Uri, want: DumpScanner.Supported) = stamp(want)?.let { it.copy && !it.done && it.id == uri.toString() } == true
+
+    /** The stamp file of a folder copy, kept by its prune. */
+    fun copyStampFile() = File(Paths.dumpDir, COPY_STAMP)
 
     /** The player's sentence for a package that cannot be read. */
     fun message(ctx: Context, e: Nup.Damaged): String = when (e) {
@@ -99,13 +130,16 @@ object NupUnpack {
         val files = program.exefs.map { it to File(dump, "exefs/${it.path}") } + program.romfs.map { it to File(dump, "romfs/${it.path}") } +
             nup.addOns.flatMap { (id, l) -> l.map { it to File(dump, "aoc/$id/romfs/${it.path}") } }
         val total = files.sumOf { it.first.size }
-        val resume = stamp()?.id == nup.stamp
+        val id = nup.stamp + ":" + ids[chosen!!]
+        // a finished unpack picked again is written again (a repair); another package, or another program of it (an app update
+        // changed the supported builds), starts over
+        val resume = stamp(want)?.let { !it.copy && !it.done && it.id == id } == true
         // what [begin] removes, and the files this unpack writes over (a file a resumed unpack keeps counts on both sides)
         val there = Copier.prune(dump, keep(files.map { it.second }, nup, uri), dry = true) + files.sumOf { it.second.length() }
         val free = Storage.freeBytes()
         log("nup: ${files.size} files, $total bytes; ${if (resume) "resuming" else "new unpack"}, $there bytes in the dump, $free bytes free")
         if (total + SPARE > free + there) throw IOException(ctx.getString(R.string.ui_err_no_space, BuildService.gib(total + SPARE - there), BuildService.gib(free)))
-        return Plan(nup, files, total, resume)
+        return Plan(nup, id, files, total, resume)
     }
 
     /**
@@ -115,7 +149,7 @@ object NupUnpack {
      */
     fun begin(plan: Plan, uri: Uri) {
         val dump = Paths.dumpDir.also { it.mkdirs() }
-        File(dump, STAMP).writeText(plan.nup.stamp + "\n" + uri + "\n")
+        write(plan, uri, PART)
         Copier.prune(dump, keep(plan.files.map { it.second }, plan.nup, uri))
     }
 
@@ -124,5 +158,8 @@ object NupUnpack {
         Copier.addOnsBut(Paths.dumpDir, nup.addOns.map { it.first })
 
     /** Every file is written: the stamp says so (a stopped unpack is told from a finished one by this alone). */
-    fun finish(plan: Plan, uri: Uri) = File(Paths.dumpDir, STAMP).writeText(plan.nup.stamp + "\n" + uri + "\n" + DONE + "\n")
+    fun finish(plan: Plan, uri: Uri) = write(plan, uri, DONE)
+
+    private fun write(plan: Plan, uri: Uri, state: String) =
+        File(Paths.dumpDir, STAMP).writeText(listOf(plan.id, uri.toString(), state, plan.nup.addOns.joinToString(",") { it.first }).joinToString("\n") + "\n")
 }

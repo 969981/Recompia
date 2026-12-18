@@ -423,20 +423,21 @@ class BuildService : Service() {
         // starts from an empty dump, so another layout's folders (an unpacked .nup's exefs/ romfs/, an older copy's base/ or
         // updates/) are neither read before these nor left taking space, and no same-size file of another version is kept. Every
         // add-on the copy brings none for stays: it may be the only copy of the player's DLC.
-        val stamp = File(dump, COPY_STAMP)
-        val resume = runCatching { stamp.readText() }.getOrNull() == uri.toString()
+        val stamp = NupUnpack.copyStampFile()
+        val resume = NupUnpack.copyResumes(uri, org.recompia.pkp.ui.AppViewModel.loadSupported(this))
         val keep = listOf(stamp) + Copier.addOnsBut(dump, aoc?.children()?.map { it.name }.orEmpty()) + if (resume) parts.map { it.second } else emptyList()
         // what the copy removes, and what a resumed copy keeps, are room for it
         checkFree(total - Copier.prune(dump, keep, dry = true) - if (resume) parts.sumOf { org.recompia.pkp.ui.AppViewModel.dirSize(it.second).coerceAtLeast(0) } else 0)
         out.println("copy: ${if (resume) "resuming" else "new copy"} of $uri, $total bytes")
         Copier.prune(dump, keep)
         dump.mkdirs()
-        stamp.writeText(uri.toString())
+        NupUnpack.copyStamp(uri, done = false)
         var moved = 0L
         for ((src, dst) in parts) {
             out.println("copying ${src.name} to $dst")
             Copier.copy(src, dst, { cancelled }) { moved += it; progress(moved, total, src.name) }
         }
+        NupUnpack.copyStamp(uri, done = true)
     }
 
     /** A .nup game package unpacked into <dataRoot>/dump ([NupUnpack]). Resumable: while the stamp names this package, a file that already has its size is kept. */
@@ -611,8 +612,6 @@ class BuildService : Service() {
         const val SHADER_TOOL = "libspirv_harness.so"
         /** The driver's exit when the optimized build's play-test session has to run (recompia_build.py SESSION_EXIT). */
         private const val SESSION_EXIT = 5
-        /** In <dataRoot>/dump: the folder a copy came from, so a stopped copy of it resumes (BuildService.copyDump). */
-        private const val COPY_STAMP = ".copy"
         private val STRAY_TOOLS = listOf(SHADER_TOOL, "libllvm_exec.so", "libpython_exec.so")
         /** Free space build_shaders.py demands at the start (it refuses below that). */
         const val SHADER_FREE = 12L shl 30
