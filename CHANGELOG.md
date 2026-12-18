@@ -32,6 +32,9 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** On Android, Settings > GPU driver offered a driver zip only on phones with a Qualcomm Adreno GPU (#965).
+- **Now** Phones with other GPUs (Mali, Xclipse, PowerVR) can install a driver zip too, such as a Mesa PanVK build for Mali, marked Experimental: the phone's own driver stays the safe choice, and Use the system driver undoes the choice.
+- **Still not** No driver is included or recommended for these GPUs, and the setup wizard has no driver step on them.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

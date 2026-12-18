@@ -112,11 +112,9 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
             val v = ui.supported.builds.firstOrNull { it.id == c.build }?.versionText?.substringBefore(' ') ?: c.version
             if (v.isNotEmpty()) Pill(stringResource(R.string.ui_dump_version_pill, v), Rc.text2, Rc.surface2, Icons.Rounded.Storage)
         }
-        // the driver the game will start with (Adreno phones choose one in Settings)
-        if (adreno) {
-            if (driver != null) Pill(stringResource(R.string.ui_gpu_home, driverName(driver)), Rc.text2, Rc.surface2, Icons.Rounded.Memory)
-            else if (driverRead) Pill(stringResource(R.string.ui_gpu_none_pill), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
-        }
+        // the driver the game will start with (chosen in Settings; "missing" only on Adreno, where the system driver shows black)
+        if (driver != null) Pill(stringResource(R.string.ui_gpu_home, driverName(driver)), Rc.text2, Rc.surface2, Icons.Rounded.Memory)
+        else if (adreno && driverRead) Pill(stringResource(R.string.ui_gpu_none_pill), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
     }
     // Adreno without a custom driver: the stock driver shows a black picture in this game (Mesa Turnip is the supported path)
     if (adreno && driverRead && driver == null) {

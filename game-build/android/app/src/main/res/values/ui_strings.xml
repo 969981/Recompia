@@ -312,7 +312,7 @@
     <string name="ui_dump_version_pill">Game files: %1$s</string>
     <string name="ui_gpu_home">GPU: %1$s</string>
     <string name="ui_gpu_what">A custom Vulkan driver such as Mesa Turnip makes the game render correctly, and often faster, on Adreno GPUs, where the phone’s own driver can show a black picture.</string>
-    <string name="ui_gpu_not_adreno">Custom drivers are for Qualcomm Adreno GPUs. This phone has a different GPU, so the game uses the phone’s own driver.</string>
+    <string name="ui_gpu_not_adreno">Experimental on this GPU. This phone has no Qualcomm Adreno GPU, so no driver is included and the phone’s own driver is the safe choice. A driver zip built for this GPU (such as Mesa PanVK for Mali) can be installed below. If it does not load, the game starts with the phone’s own driver and Home says so. If the game no longer starts or looks wrong, choose Use the system driver.</string>
     <string name="ui_gpu_recommend">Needed on this phone: the game shows a black picture with the phone’s own driver. Mesa Turnip is the supported driver.</string>
     <string name="ui_gpu_use_included">Use the included Turnip driver</string>
     <string name="ui_gpu_install">Install a driver from a zip file</string>
