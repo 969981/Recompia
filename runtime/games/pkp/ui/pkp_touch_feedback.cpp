@@ -87,7 +87,7 @@ struct GlyphIcon {
 };
 
 // The meaning's icon of a prompt with key guide label `label` and part layout `lay`; None when its label has no single meaning.
-touch_icons::Icon icon_of(uint8_t label, uint64_t lay, uint64_t quit) {
+touch_icons::Icon icon_of(uint16_t label, uint64_t lay, uint64_t quit) {
     using touch_icons::Icon;
     const auto in = [label](const auto& set) { return std::find(std::begin(set), std::end(set), label) != std::end(set); };
     if ((quit && lay == quit) || in(layout::kGuideCloseLabels)) return Icon::Close;
@@ -213,7 +213,7 @@ void frame(const screens::Top& t) {
     if (touch_mode::visuals()) {
         constexpr size_t kScan = 12;
         float c[kScan][3];
-        uint8_t labels[kScan];
+        uint16_t labels[kScan];
         uint64_t lays[kScan];
         const size_t n = touch_map::label_glyphs(c, labels, lays, kScan);
         const uint64_t quit = title_quit_layout();

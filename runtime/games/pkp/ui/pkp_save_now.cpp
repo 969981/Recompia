@@ -132,10 +132,9 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
         for (uint64_t i = 0; i < e.count; ++i) {
             const uint16_t id = e.id(i);
             if (id == kSaveGuide) continue;
-            const uint64_t row = key_guide::guide_row(c, id);
-            const uint64_t rec = row ? rd<uint64_t>(row + 8) : 0;
-            if (!rec) continue;
-            const int b = button_of(rd<uint16_t>(rec));
+            key_guide::Record rec;
+            if (!key_guide::record(key_guide::guide_row(c, id), &rec)) continue;
+            const int b = button_of(rec.action);
             if (b >= 0) used[b] = true;
         }
     }

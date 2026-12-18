@@ -21,7 +21,7 @@ constexpr uint64_t kLayoutGuides = M(0xfc0880);     // entry: (widget): places o
 constexpr uint64_t kPartFilled = M(0xfc1d94);       // inline: a part has its icon and text (x19 part, x21 row, w20 text slot, [x29 + 0x38] widget)
 constexpr uint64_t kSetIcon = M(0xb60b54);          // (part + 0x30, slot, action, 0, 0): a part's button icon
 constexpr uint64_t kSetTable = V300(0x1218ull, 0x1048ull);          // data table: key guide sets, up to six key guide ids (u16) per row (record at [row + 8])
-constexpr uint64_t kGuideTable = V300(0x1220ull, 0x1050ull);        // data table: key guides, {u16 action, ff, 00, u8 text, 7f, ..} per row
+constexpr uint64_t kGuideTable = V300(0x1220ull, 0x1050ull);        // data table: key guides (a row's record: record())
 constexpr uint64_t kWidgetState = 0x90;          // i32: 1 or 2 while shown, 4 while it hides, 0 hidden
 constexpr uint64_t kWidgetEntries = 0xb0, kWidgetCount = 0xb8, kEntrySize = 0x360;
 constexpr uint32_t kIconSlot = 3;
@@ -153,6 +153,14 @@ bool click(uint64_t layout, play::Act* act, const char** note) {
 }
 
 uint64_t guide_row(::Ctx* c, uint32_t guide) { return tables::row(c, g.base, kGuideTable, guide); }
+
+bool record(uint64_t row, Record* out) {
+    const uint64_t rec = row && ok(row + 8, 8) ? rd<uint64_t>(row + 8) : 0;
+    if (!rec || !ok(rec, 8)) return false;
+    out->action = rd<uint16_t>(rec + layout::kGuideAction);
+    out->label = layout::kGuideLabelWide ? rd<uint16_t>(rec + layout::kGuideLabel) : rd<uint8_t>(rec + layout::kGuideLabel);
+    return true;
+}
 
 uint64_t set_ids(::Ctx* c, uint32_t set) {
     const uint64_t srow = tables::row(c, g.base, kSetTable, set);

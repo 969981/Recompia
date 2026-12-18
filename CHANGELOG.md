@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** On game 3.0.0, a tap on a button prompt pressed the wrong button or nothing: Bag opened the main menu, the encyclopedia's Back opened the filter, the bag's Back moved an item to the next page, Put Away did nothing.
+- **Now** A tap on a prompt presses the button it shows. Full touch's own prompt rules (hold to drop, the hold rings, the prompt icons) work on 3.0.0 again too.
+- **Still not** Full touch draws no icon of its own on prompts that only 3.0.0 has. Update only: no Set up again, shaders are unchanged.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

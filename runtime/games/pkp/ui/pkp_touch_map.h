@@ -123,7 +123,7 @@ bool prompt_glyph(uint16_t action, float c[3]);
 size_t hold_glyphs(uint16_t also, float (*c)[3], size_t n);
 // Main thread: the glyph circles (as prompt_glyph) of every fresh prompt in the current picture, with its key guide label and its part
 // layout, at most n, in one scan; how many.
-size_t label_glyphs(float (*c)[3], uint8_t* labels, uint64_t* layouts, size_t n);
+size_t label_glyphs(float (*c)[3], uint16_t* labels, uint64_t* layouts, size_t n);
 #if NXRT_TESTTOOLS
 void set_test_no_handy(bool on);   // test probe: the bag reads as having no handy bag row (its ranges -1, as an early save's bag)
 void set_test_tables(size_t guides, size_t widgets);   // test probe: the prompt record and widget tables cut to these sizes, emptied
