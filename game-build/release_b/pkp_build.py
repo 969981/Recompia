@@ -197,6 +197,11 @@ try:
     LOCALS = reg_locals_mode(GAME, os.environ.get('PKP_LOCALS'))
 except ValueError as e:
     sys.exit('PKP_LOCALS: %s' % e)
+# the lift's memory (#1190): what it keeps besides its workers, and per worker. Measured lifting 3.0.0's main with 2 workers
+# (Linux, Python 3.14, forkserver: fresh workers as on Windows): the lifter's own process peaks at 1.5 GiB, a worker at 0.43 GiB,
+# and one task of the flags pass holds one worker at 1.15 GiB for about a minute.
+LIFT_MEM_KEPT = 2560 << 20
+LIFT_MEM_PER_JOB = 512 << 20
 CACHE_MB = 3072                         # default size cap of <game>/build/objcache
 # The object cache's key formula (ObjCache.key, IncludeView). Every player's cache is keyed with it: a change to what goes into
 # a key, or to how it is hashed, compiles all of the game again on every PC, once (0.11.1 did, for sources that had not changed
@@ -869,14 +874,21 @@ def mod_sites(plan, exefs, gen):
 
 
 def lift(runner, exefs, gen, jobs, extra_sites, skip=()):
-    """One lifter process per module (the lifter itself runs `jobs` worker processes). extra_sites: {module: site list} to lift
-    with besides the game's own (mod_sites()). skip: modules whose kept library is current (module_stamp()): not lifted.
+    """One lifter process per module (the lifter itself runs `jobs` worker processes; on a PC at most what the free memory
+    holds, LIFT_MEM_KEPT and LIFT_MEM_PER_JOB). extra_sites: {module: site list} to lift with besides the game's own
+    (mod_sites()). skip: modules whose kept library is current (module_stamp()): not lifted.
+
+    A lifter worker that ends abruptly breaks the lifter's whole pool (BrokenProcessPool, #1190: a 0.23.1 PC stopped at 22%).
+    The module is lifted again once with half the jobs, and so are the modules after it; a second break fails as before.
 
     The launcher's bar: a module's share of the lift is its shard count (the shards are balanced by instruction count, so a
     module with ten times the shards is about ten times the work), and within a module the lifter reports its own passes
     (`@lift <done> <total> <text>`, --progress). Without that, the bar sat at one number for the whole of main, which is
     most of the lift, and Set up looked frozen."""
     todo = [m for m in MODULES if m[0] not in skip]
+    if not TARGET:                           # Android: the on-device driver chose --jobs from the phone's own budget
+        jobs = memory_jobs('Translating', jobs, LIFT_MEM_PER_JOB, LIFT_MEM_KEPT)
+    halved = False
     total = sum(m[4] for m in todo) or 1
     at = 0
     for k, (name, nso, base, index, shards) in enumerate(todo):
@@ -887,16 +899,12 @@ def lift(runner, exefs, gen, jobs, extra_sites, skip=()):
             continue
         said = 'Translating the game code: %s (%d of %d)' % (name, k + 1, len(todo))
         progress('lift', at * 1000, total * 1000, said)
-        if os.path.isdir(out):
-            shutil.rmtree(out)
-        os.makedirs(out)
         args = ['lift', os.path.join(exefs, nso), out, '--name', name, '--base', hex(base), '--shards', str(shards),
-                '--jobs', str(jobs), '--game', 'pkp', '--index', str(index), '--locals', LOCALS, '--progress']
+                '--game', 'pkp', '--index', str(index), '--locals', LOCALS, '--progress']
         if name in SITES:
             args += ['--sites', game_sites(name, gen)]
         if name in extra_sites:
             args += ['--sites', extra_sites[name]]
-        cmd = [sys.executable, '-I', os.path.abspath(__file__), '--lift-one', json.dumps(args)]
 
         def on_line(line, at=at, shards=shards, said=said):
             if line.startswith('stall: '):   # the lifter's pass waits on a task (driver._results): into setup.log
@@ -908,15 +916,28 @@ def lift(runner, exefs, gen, jobs, extra_sites, skip=()):
             if done.isdigit() and whole.isdigit() and int(whole) > 0:
                 progress('lift', int((at + shards * int(done) / int(whole)) * 1000), total * 1000, said + ', ' + text)
 
-        rc, tail = runner.run(cmd, cwd=RECOMP, on_line=on_line)
+        while True:
+            if os.path.isdir(out):
+                shutil.rmtree(out)
+            os.makedirs(out)
+            cmd = [sys.executable, '-I', os.path.abspath(__file__), '--lift-one', json.dumps(args + ['--jobs', str(jobs)])]
+            rc, tail = runner.run(cmd, cwd=RECOMP, on_line=on_line)
+            if rc == 0 or 'BrokenProcessPool' not in tail or halved or jobs < 2:
+                break
+            halved = True
+            avail = free_memory()
+            print('Translating %s: a worker process ended abruptly with %d jobs (%s MiB free now); translating %s and the '
+                  'modules after it again with %d jobs' % (name, jobs, avail >> 20 if avail else 'unknown', name,
+                                                           max(1, jobs // 2)), flush=True)
+            jobs = max(1, jobs // 2)
         if rc != 0 and 'LiftStalled' in tail:
             raise Fail('Translating %s stopped: part of it did not finish for 20 minutes, so it was ended. Try again: it '
                        'continues where it stopped. If it stops again, send setup.log (its "stall:" lines say where).\n%s'
                        % (name, tail))
         if rc != 0 and 'BrokenProcessPool' in tail:
-            raise Fail('Translating %s stopped: one of its worker processes ended abruptly (out of memory, or a crash of an '
-                       'unstable CPU: Intel 13th/14th generation CPUs need the BIOS with Intel\'s microcode fix). Try again: '
-                       'it continues where it stopped.\n%s' % (name, tail))
+            raise Fail('Translating %s stopped: one of its worker processes ended abruptly with %d jobs (out of memory, or a '
+                       'crash of an unstable CPU: Intel 13th/14th generation CPUs need the BIOS with Intel\'s microcode fix). '
+                       'Try again: it continues where it stopped.\n%s' % (name, jobs, tail))
         if rc != 0:
             raise Fail('Translating %s failed (exit %d):\n%s' % (name, rc, tail))
         if TARGET:                           # Android: vector registers in locals, FCMP readers from operands (recomp/native)
@@ -952,6 +973,19 @@ def free_memory():
         return m.avail if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else None
     except (AttributeError, OSError):
         return None
+
+
+def memory_jobs(what, jobs, mem_per_job, reserve=0):
+    """jobs, lowered so that each has mem_per_job bytes of the free memory less reserve (at least 1). The numbers go to
+    setup.log."""
+    avail = free_memory()
+    if not avail:
+        print('%s: %d jobs (free memory unknown)' % (what, jobs), flush=True)
+        return jobs
+    capped = max(1, min(jobs, (avail - reserve) // mem_per_job))
+    print('%s: %d jobs (%d asked, %d MiB free, %d MiB kept, %d MiB per job)'
+          % (what, capped, jobs, avail >> 20, reserve >> 20, mem_per_job >> 20), flush=True)
+    return capped
 
 
 class IncludeView:
@@ -1207,9 +1241,7 @@ def compile_all(runner, gen, obj, jobs, env, cache=None, skip=(), mem_per_job=1 
     # C++ exception, std::bad_alloc). Measured, peak working set of the compiler for main's largest unit (3.9 MB of source):
     # 320 MiB with -g0 (556 MiB with debug info). 1 GiB per job leaves three times that; the cap used to be 2 GiB, a guess,
     # which gave a PC with 4 GB free two jobs however many cores it had. A unit that still fails is compiled again below.
-    avail = free_memory()
-    if avail:
-        jobs = max(1, min(jobs, avail // mem_per_job))   # mem_per_job (--mem-per-job-mb): a phone sets its own
+    jobs = memory_jobs('Compiling', jobs, mem_per_job)   # mem_per_job (--mem-per-job-mb): a phone sets its own
     failed = []
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         pending = {ex.submit(one, t): t for t in todo}
@@ -1601,9 +1633,10 @@ def build(a, out, cancel_file, count=None, cache=True):
         raise Fail('The bundled compiler is missing (%s). Extract the release zip again.' % COMPILER[0])
     want = verify(a.exefs)
     rt_path = os.path.join(SDK, runtime_lib())
+    print('runtime: %s, the one for game %s (main build %s)' % (runtime_lib(), GAME.version, want['main_build_id']), flush=True)
     if not os.path.isfile(rt_path):
-        if RUNTIME_SUFFIX and TARGET:
-            raise Fail('This app supports the game\'s update 3.0.0 only: dump update 3.0.0 and choose it, then set up again.')
+        if TARGET:   # the Android app links its own copies into sdk/ (tools/android/ondevice/driver/recompia_build.py)
+            raise Fail('The app is missing %s, which the link needs: install the app again.' % runtime_lib())
         raise Fail('The package is missing %s, which the link needs: extract the release zip again, or copy the runtime '
                    'library into %s.' % (runtime_lib(), os.path.dirname(rt_path)))
     tools = tool_stamp()

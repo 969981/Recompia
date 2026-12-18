@@ -155,7 +155,9 @@ private fun TouchCard() {
         SliderRow(stringResource(R.string.ui_set_opacity), opacity, 0, 100, enabled) { opacity = it; p.edit().putInt(OverlayPrefs.OPACITY, it).apply() }
         SliderRow(stringResource(R.string.ui_set_size), scale, 50, 150, enabled) { scale = it; p.edit().putInt(OverlayPrefs.SCALE, it).apply() }
         SwitchRow(stringResource(R.string.ui_set_haptics), haptics, { haptics = it; p.edit().putBoolean(OverlayPrefs.HAPTICS, it).apply() }, enabled = enabled)
-        SwitchRow(stringResource(R.string.ui_set_autohide), autohide, { autohide = it; p.edit().putBoolean(OverlayPrefs.AUTOHIDE, it).apply() }, enabled = enabled)
+        // not tied to the Touch controls switch: it also hides the menu button, which shows with the on-screen pad off too
+        SwitchRow(stringResource(R.string.ui_set_autohide), autohide, { autohide = it; p.edit().putBoolean(OverlayPrefs.AUTOHIDE, it).apply() })
+        Text(stringResource(R.string.ui_set_autohide_note), style = MaterialTheme.typography.bodySmall, color = Rc.text3, modifier = Modifier.padding(horizontal = 12.dp))
         RcButton(stringResource(if (reset) R.string.ui_set_layout_reset_done else R.string.ui_set_layout_reset), {
             OverlayPrefs.layouts(ctx).edit().clear().apply() // the edited layouts live in their own file
             reset = true

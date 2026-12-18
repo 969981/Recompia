@@ -21,15 +21,18 @@ import org.recompia.pkp.Storage
 import org.recompia.pkp.build.BuildService
 import org.recompia.pkp.build.Copier
 import org.recompia.pkp.build.JobKind
+import org.recompia.pkp.build.LibraryCheck
 import org.recompia.pkp.build.RunState
 import org.recompia.pkp.build.ShaderCache
 import org.recompia.pkp.overlay.OverlayPrefs
 import java.io.File
 
 /** Where the game stands, for Home's Play button. */
+/** DUMP_CHANGED: the library was built from another game version than the chosen dump's (the dump was swapped since): it is built
+ *  again for this dump before it runs, whoever made it. */
 /** PAUSED: a build or shader translation stopped half way (paused, or the app was closed), or an optimized build waits for its
  *  play-test: Home leads with continuing it, not with the library that is still the old one. */
-enum class GameStatus { NO_PERMISSION, DUMP_MISSING, NEEDS_BUILD, NEEDS_REBUILD, SHADERS_MISSING, BUSY, PAUSED, READY, READY_FAKE }
+enum class GameStatus { NO_PERMISSION, DUMP_MISSING, NEEDS_BUILD, NEEDS_REBUILD, DUMP_CHANGED, SHADERS_MISSING, BUSY, PAUSED, READY, READY_FAKE }
 
 /** The wizard's pages, in order. DRIVER is optional and only shown on Adreno GPUs ([GpuDriver.isAdreno]); SHADERS comes last
  *  and can be left for later (Home then shows "Shader cache missing"), so a missing cache never blocks the library or driver steps. */
@@ -113,6 +116,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 update { it.copy(scanning = it.report == null) }
                 withContext(Dispatchers.IO) { DumpScanner.scan(s.dumpPath, s.supported) }
             } else null
+            // a dump swapped in place (another game version, another layout) moves the chosen exefs and romfs: pkp.ini follows, as
+            // useDump writes it, so the next build and the game read the files the status was worked out for
+            report?.chosen?.let { c ->
+                withContext(Dispatchers.IO) {
+                    val ini = Ini.load(Paths.pkpIni)
+                    val was = listOf("exefs", "romfs", "romfs_base").map { ini.get("fs", it).orEmpty() }
+                    if (was != listOf(c.exefs, c.romfs, c.romfsBase)) {
+                        Log.i(Paths.TAG, "dump paths changed: pkp.ini [fs] had $was, the chosen dump (build ${c.build}) has " +
+                            "${listOf(c.exefs, c.romfs, c.romfsBase)}: written")
+                        writePlayPaths(c, report)
+                    }
+                }
+            }
             update { it.copy(report = report, scanning = false) }
             update { it.copy(status = statusOf(_ui.value)) }
             if (_ui.value.status == GameStatus.READY) withContext(Dispatchers.IO) { topUpShaders() }
@@ -146,6 +162,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val kind = BuildService.libraryKind(ctx)
         if (kind == "fake") return GameStatus.READY_FAKE
         if (!GameLauncher.hasGameLibrary(ctx)) return GameStatus.NEEDS_BUILD
+        // the library's game build is the runtime it names (LibraryCheck.gameBuild); a dump of another build would run that code
+        // over this data, so it is checked for every library, built or imported
+        val libBuild = LibraryCheck.gameBuild(Paths.gameLibrary(ctx))
+        val dumpBuild = s.report?.chosen?.build
+        if (libBuild != null && dumpBuild != null && libBuild != dumpBuild) {
+            Log.i(Paths.TAG, "game library is for game build $libBuild (${LibraryCheck.runtime(Paths.gameLibrary(ctx))}), the chosen dump " +
+                "${s.report?.chosen?.path} is build $dumpBuild: set up again (library kind ${kind ?: "unknown"})")
+            // a finished job's result (shaders ready, a build done) is for the old files: Set up again opens the build page, not it
+            BuildService.clear(ctx)
+            return GameStatus.DUMP_CHANGED
+        }
         // only a library this app built carries a stamp; one imported or pushed with adb is taken as it is
         if (kind == "built" && BuildService.libraryStale(ctx)) return GameStatus.NEEDS_REBUILD
         if (!BuildService.shaderCachePresent()) return GameStatus.SHADERS_MISSING
@@ -309,6 +336,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Paths.gameDir(ctx).deleteRecursively()
             BuildService.forgetLibrary(ctx)
         }
+        // a finished build or library import is about the library just deleted: the Build page would still show its result
+        // ("Game library imported.") or offer to continue a build whose files are gone
+        if (job.value.kind == JobKind.BUILD || job.value.kind == JobKind.IMPORT_LIBRARY) BuildService.clear(ctx)
         refresh()
     }
 

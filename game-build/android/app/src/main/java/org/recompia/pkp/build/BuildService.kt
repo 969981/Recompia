@@ -581,8 +581,15 @@ class BuildService : Service() {
             if (_state.value.run != RunState.IDLE) return
             val j = runCatching { JSONObject(ctx.getSharedPreferences(PREFS, MODE_PRIVATE).getString("last", null) ?: return) }.getOrNull() ?: return
             val run = runCatching { RunState.valueOf(j.getString("run")) }.getOrDefault(RunState.IDLE)
+            val kind = runCatching { JobKind.valueOf(j.getString("kind")) }.getOrDefault(JobKind.BUILD)
+            // a finished build of a library this app no longer accepts (an update changed the runtime API or the build kit): its
+            // "Ready to play" would greet "Set up again" with a Close button that leads back home, so it is forgotten instead
+            if (run == RunState.DONE && kind == JobKind.BUILD && libraryStale(ctx)) {
+                ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("last").apply()
+                return
+            }
             _state.value = BuildState(
-                kind = runCatching { JobKind.valueOf(j.getString("kind")) }.getOrDefault(JobKind.BUILD),
+                kind = kind,
                 run = if (run == RunState.RUNNING || run == RunState.CANCELLING) RunState.INTERRUPTED else run,
                 fake = j.optBoolean("fake"), step = j.optString("step"), stepIndex = j.optInt("index"), stepCount = j.optInt("count"),
                 error = j.optString("error"), logFile = j.optString("log"), startedAt = j.optLong("started"),
@@ -617,8 +624,13 @@ class BuildService : Service() {
         fun libraryStale(ctx: Context): Boolean {
             val p = ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
             val built = LibraryCheck.exportU32(Paths.gameLibrary(ctx), "pkp_rt_api") ?: p.getLong("library_api", -1L).takeIf { it >= 0 }
-            val runtime = LibraryCheck.exportU32(File(ctx.applicationInfo.nativeLibraryDir, "libpkp_rt.so"), "pkp_rt_api")
-            if (built != null && runtime != null && built != runtime) return true
+            // the runtime the library loads (libpkp_rt201.so for a 2.0.1a build, GameActivity.runtimeLibrary), not always 3.0.0's
+            val rtName = LibraryCheck.runtime(Paths.gameLibrary(ctx)) ?: "libpkp_rt.so"
+            val runtime = LibraryCheck.exportU32(File(ctx.applicationInfo.nativeLibraryDir, rtName), "pkp_rt_api")
+            if (built != null && runtime != null && built != runtime) {
+                Log.i(Paths.TAG, "game library stale: it was built for runtime API $built, $rtName has $runtime")
+                return true
+            }
             val kit = p.getString("library_kit", null)
             return kit != null && kit != Toolchain.version(ctx)
         }

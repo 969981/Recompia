@@ -882,7 +882,7 @@ constexpr uint32_t kLaySkillIcon = 4022056759u;
 // (it asks the widget's vtable slot 0x30 first; plays the in-animation +0x20, or with none jumps to 2). kWidgetPlayer(widget +
 // kWidgetPlayerArg) -> the player index the update passes to kHudAllows (true while class 0x8c's widget is up and active).
 constexpr uint16_t kClassPromptList = 0x73;
-constexpr uint64_t kPromptListVtable = M(0x34ae370), kPromptListTimer = 0xa4;
+constexpr uint64_t kPromptListVtable = M(0x34ae910), kPromptListTimer = 0xa4;
 // u8 widget + kPromptListCamera: set while the right stick click changes the camera distance here (its chooser main+0xf6290c lists
 // the camera distance prompt and hides the run prompt while it is set; the feeder, vtable slot 5 main+0xf62e0c, writes it from the
 // player's zone test main+0x4af08)

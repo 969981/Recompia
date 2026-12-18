@@ -37,6 +37,7 @@
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/svc.h"
 
 namespace nxrt::games::pkp {
 
@@ -50,6 +51,8 @@ constexpr uint64_t kGeneralOff = 0x40, kRtOff = 0xa0;   // from sp at kPassConfi
 constexpr uint64_t kArenaOff = 0x48;                    // from x3 at kArenaConfig
 
 constexpr uint64_t kMiB = 1ull << 20;
+// The game sets its heap to the told memory less this (3.0.0, every SetHeapSize log line on a phone; 2.0.1a: the same line shows it)
+constexpr uint64_t kGameHeapKept = 144 * kMiB;
 // 3.0.0 grew the render-target pool to 3700 MiB (`mov w9, #0xe7400000` at 0x1275400) and the arena by the same 200 MiB
 // (0x144407008 at 0x1275fb4..0x1275fcc); the general pool is unchanged.
 constexpr uint64_t kGeneralPool = 0x14c00000ull, kRtPool = V300(0xe7400000ull, 0xdac00000ull), kArena = V300(0x144407008ull, 0x137c07008ull);
@@ -125,8 +128,18 @@ int hook_arena_config(::Ctx* c, uint64_t, void*) {
         return 0;
     }
     wr<uint64_t>(a, hp.plan.arena);
-    if (hp.arena_calls.fetch_add(1) == 0)
-        NXLOG_I(kTag, "graphics arena: 0x%llx bytes", static_cast<unsigned long long>(hp.plan.arena));
+    if (hp.arena_calls.fetch_add(1) == 0)   // #1289: the game's init fails when the arena does not fit the heap it set from the told memory
+        NXLOG_I(kTag, "graphics arena: 0x%llx bytes (game heap %llu MiB, told memory %llu MiB)", static_cast<unsigned long long>(hp.plan.arena),
+                static_cast<unsigned long long>(svc_current_heap_size() >> 20), static_cast<unsigned long long>(svc_total_memory() >> 20));
+    if (hp.arena_calls.load() == 1) {   // the five regions main+0x249600 allocates in turn (size, alignment at +0x18 steps); the first that fails ends init
+        for (uint64_t i = 0; i < 5; ++i) {
+            const uint64_t r = c->x[3] + i * 0x18;
+            if (!mem::is_mapped(r, 16)) break;
+            NXLOG_I(kTag, "graphics arena: region %llu: %llu MiB (0x%llx), alignment 0x%llx", static_cast<unsigned long long>(i),
+                    static_cast<unsigned long long>(rd<uint64_t>(r) >> 20), static_cast<unsigned long long>(rd<uint64_t>(r)),
+                    static_cast<unsigned long long>(rd<uint64_t>(r + 8)));
+        }
+    }
     return 0;
 }
 
@@ -158,6 +171,17 @@ void gfx_heap_install(uint64_t base, const GfxHeapPlan& plan, HookSet& hooks) {
     }
     hooks.add_mid(base + kPassConfig, &hook_pass_config);
     hooks.add_mid(base + kArenaConfig, &hook_arena_config);
+    // #1289: the arena comes out of the heap the game sets from the told memory; a told memory sized for the console's arena
+    // (phones' app_memory_mb) left the init's last region short and the game quit at boot, so the told memory grows with the arena.
+    // The game sets its heap to the told memory less kGameHeapKept, and SetHeapSize fails past the heap section: the growth stops there
+    // (an app_memory_mb raised by hand, the #1289 workaround, keeps booting as before).
+    const uint64_t told = svc_total_memory(), section = mem::heap_planned(), grow = plan.extra_general + plan.extra_rt;
+    const uint64_t room = !section ? grow : section + kGameHeapKept > told ? section + kGameHeapKept - told : 0;
+    if (grow > room)
+        NXLOG_W(kTag, "told memory: +%llu MiB of the +%llu MiB the arena needs fit the %llu MiB heap section; raise [memory] heap_gb",
+                static_cast<unsigned long long>(room / kMiB), static_cast<unsigned long long>(grow / kMiB),
+                static_cast<unsigned long long>(section / kMiB));
+    svc_add_total_memory(std::min(grow, room), "the grown graphics arena");
     NXLOG_I(kTag, "graphics pools for %dx%d game targets: general +%llu MiB (%llu MiB), render targets +%llu MiB (%llu MiB), arena 0x%llx (+%llu MiB)",
             plan.w, plan.h, static_cast<unsigned long long>(plan.extra_general / kMiB), static_cast<unsigned long long>(plan.general / kMiB),
             static_cast<unsigned long long>(plan.extra_rt / kMiB), static_cast<unsigned long long>(plan.rt / kMiB),

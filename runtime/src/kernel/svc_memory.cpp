@@ -232,6 +232,10 @@ void set_heap_size(::Ctx* c) {
     if (size > old) mem::vm_set(mem::kHeapBase + old, size - old, mem::kMemHeap, kPermRW);
     if (size < old) mem::vm_set(mem::kHeapBase + size, old - size, mem::kMemFree, 0);
     g_heap_cur = size;
+    // #1289: a game sizes its heap from the physical memory it is told (GetInfo TotalMemorySize); a boot that ends at its own init
+    // is read from these lines (few calls per run, so every one is logged)
+    NXLOG_I(kTag, "SetHeapSize: %llu MiB (was %llu MiB); told memory %llu MiB", static_cast<unsigned long long>(size >> 20),
+            static_cast<unsigned long long>(old >> 20), static_cast<unsigned long long>(svc_total_memory() >> 20));
     reg(c, 1) = mem::kHeapBase;
     NXLOG_D(kTag, "SetHeapSize(%llx) -> %llx (was %llx)", U(size), U(mem::kHeapBase), U(old));
     svc_ret(c, kernel::kOk);

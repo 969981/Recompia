@@ -5,6 +5,8 @@
 // AArch64 columns per Switchbrew: inputs in x1.., result in w0, outputs in x1.
 #include <windows.h>
 
+#include <atomic>
+
 #include "nxrt/game.h"
 #include "nxrt/abi.h"
 #include "nxrt/clock.h"
@@ -66,10 +68,24 @@ uint64_t entropy_seed() {
     return seed;
 }
 
+std::atomic<uint64_t> g_added_memory{0};   // svc_add_total_memory: on top of a configured app_memory_mb only
+
 }  // namespace
+void svc_add_total_memory(uint64_t bytes, const char* why) {
+    const uint64_t added = g_added_memory.fetch_add(bytes) + bytes;
+    const int64_t mb = config_get_int("memory", "app_memory_mb", 0);
+    if (mb <= 0) {   // the platform default already leaves the room (10.5 GiB on Switch 2)
+        NXLOG_I("svc", "told memory: +%llu MiB for %s not added: no [memory] app_memory_mb, the platform default is used",
+                static_cast<unsigned long long>(bytes >> 20), why);
+        return;
+    }
+    const uint64_t told = (static_cast<uint64_t>(mb) << 20) + added;
+    NXLOG_I("svc", "told memory: [memory] app_memory_mb %lld + %llu MiB for %s = %llu MiB", static_cast<long long>(mb),
+            static_cast<unsigned long long>(bytes >> 20), why, static_cast<unsigned long long>(told >> 20));
+}
 uint64_t svc_total_memory() {
     const int64_t mb = config_get_int("memory", "app_memory_mb", 0);
-    if (mb > 0) return static_cast<uint64_t>(mb) << 20;
+    if (mb > 0) return (static_cast<uint64_t>(mb) << 20) + g_added_memory.load();
     // Switch 2 applications get far more memory (12 GiB console): 10.5 GiB, inside nxrt's 12 GiB heap region.
     return game::info().platform == game::Platform::Switch2 ? kTotalMemorySwitch2 : kTotalMemoryAvailable;
 }

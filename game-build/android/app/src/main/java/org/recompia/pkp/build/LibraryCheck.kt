@@ -49,6 +49,41 @@ object LibraryCheck {
         }
     }.getOrNull()
 
+    /** The runtime [f] names in its DT_NEEDED entries (libpkp_rt.so for game 3.0.0, libpkp_rt201.so for 2.0.1a: pkp_build.py
+     *  runtime_lib()), or null when it names none or cannot be read. The game process loads this one runtime and no other. */
+    fun runtime(f: File): String? = runCatching {
+        RandomAccessFile(f, "r").use { r ->
+            fun read(off: Long, n: Int): ByteBuffer = ByteBuffer.wrap(ByteArray(n).also { r.seek(off); r.readFully(it) }).order(ByteOrder.LITTLE_ENDIAN)
+            val h = read(0, 64)
+            if (h.getInt(0) != 0x464c457f || h.get(4).toInt() != 2) return@use null
+            val shoff = h.getLong(40); val shent = h.getShort(58).toInt() and 0xffff; val shnum = h.getShort(60).toInt() and 0xffff
+            val sh = read(shoff, shnum * shent)
+            for (i in 0 until shnum) {
+                val b = i * shent
+                if (sh.getInt(b + 4) != 6) continue                          // SHT_DYNAMIC
+                val dyn = read(sh.getLong(b + 24), sh.getLong(b + 32).toInt()); val link = sh.getInt(b + 40)
+                val strs = read(sh.getLong(link * shent + 24), sh.getLong(link * shent + 32).toInt()).array()
+                for (e in 0 until dyn.capacity() / 16) {
+                    val tag = dyn.getLong(e * 16); if (tag == 0L) break         // DT_NULL
+                    if (tag != 1L) continue                                    // DT_NEEDED
+                    val n = dyn.getLong(e * 16 + 8).toInt(); if (n <= 0 || n >= strs.size) continue
+                    var end = n; while (end < strs.size && strs[end] != 0.toByte()) end++
+                    val name = String(strs, n, end - n, Charsets.US_ASCII)
+                    if (name.startsWith("libpkp_rt") && name.endsWith(".so")) return@use name
+                }
+            }
+            null
+        }
+    }.getOrNull()
+
+    /** The game build (dump_hashes.json "builds" id) [f] was built from, told by the runtime it names ([runtime]): "201" for
+     *  libpkp_rt201.so, "300" for libpkp_rt.so; null when it names neither or cannot be read. */
+    fun gameBuild(f: File): String? = when (runtime(f)) {
+        "libpkp_rt.so" -> "300"
+        "libpkp_rt201.so" -> "201"
+        else -> null
+    }
+
     fun check(f: File): Result {
         try {
         RandomAccessFile(f, "r").use { r ->

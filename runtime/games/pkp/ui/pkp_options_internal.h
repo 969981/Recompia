@@ -9,22 +9,28 @@
 //   pkp_options_mods.cpp   the Mods tab: the Modtopia mods of the mods host (nxrt/mods.h)
 //   pkp_options_items.cpp  the Items tab: the item editor's screen (pkp_item_edit.h)
 //   pkp_options_icons.cpp  the icons of our tabs in the tab bar
+//   pkp_options_ids.cpp    the option ids our slots use and their records (where the builds differ)
 #pragma once
 #include <cstddef>
 #include <cstdint>
 
+#include "core/pkp_game_version.h"
 #include "core/pkp_settings.h"
 #include "core/pkp_settings_table.h"
 #include "nxrt/abi.h"
 #include "play_types.h"
 #include "ui/pkp_options_capture.h"
 
+namespace nxrt::games::pkp {
+class HookSet;
+}
+
 namespace nxrt::games::pkp::options_detail {
 
 using S = play::Settings;
 
 constexpr const char* kTag = "pkp";
-constexpr int kSlots = 14;                    // free option ids (0x25..0x32) the tabs share
+constexpr int kSlots = 14;                    // option ids the tabs share (ids::kFirst on)
 constexpr int kDirtySlot = kSlots - 1;        // never shown: its saved value differs from its cur while another tab holds changes (the game's own dirty scan sees only the vector)
 constexpr int kMaxEvents = kDirtySlot;        // a tab has kDirtySlot rows
 
@@ -152,14 +158,27 @@ int hook_clock_text(::Ctx* c, uint64_t, void*);   // [tweaks] clock_format in th
 // there is none.
 uint64_t slot_pane(::Ctx* c, uint64_t handler, uint32_t slot);
 
+// ---- pkp_options_ids.cpp ----
+namespace ids {
+// The first of our kSlots option ids: 2.0.1a's empty ids 0x25..0x32; on 3.0.0, whose rows go up to 0x2c, ids 0x34..0x41 past the
+// screen's walk (which ends at 0x33).
+constexpr uint8_t kFirst = V300<uint8_t>(0x34, 0x25);
+// At every open: the record of each slot (kSlots pointers), or nullptr when the option table is not there. 3.0.0: our records, served
+// through the table's lookup. Also counts the game's rows per group, and logs which ids the slots are.
+uint8_t** records(::Ctx* c, uint64_t base);
+int game_rows(uint8_t group);                 // the game's rows of a group in the table, as counted at the last open
+void install(HookSet& hooks, uint64_t base);  // 3.0.0: the screen's walks and id tests reach our ids
+void restore();                               // the table's own lookup back
+}  // namespace ids
+
 // ---- pkp_options_icons.cpp ----
 namespace icons {
-constexpr int kTabs = 13;                     // our tabs, each with its own icon (tools/settings_tab_icons.py)
+constexpr int kTabs = 13;                     // our tabs, each with its own icon (tools/settings_tab_icons.py); 3.0.0 shows 12 (no Items tab)
 // Once per build of the extended tab bar, before set_cell: finds the atlas of the game's tab icons and paints our tabs' icons into a part
 // of it nothing uses, unless that texture has them already. False when the atlas is not the one the icons were placed for.
 bool prepare(::Ctx* c, uint64_t base, uint64_t scratch, uint64_t sp);
-// A cell of our tab number `index` (0 = the first tab after the game's three; holder = the cell + 0x30): its two icon panes show that
-// tab's icon, or the Game tab's when prepare said false.
+// A cell of a tab of ours with icon `index` (its place in pkp_options.cpp's kOurTabs; holder = the cell + 0x30): its two icon panes show
+// that tab's icon, or the Game tab's when prepare said false.
 void set_cell(::Ctx* c, uint64_t base, uint64_t holder, int index, bool painted, uint64_t sp);
 // The atlas gets its own texels back (the feature's remove).
 void restore();

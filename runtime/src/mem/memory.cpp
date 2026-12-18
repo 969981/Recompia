@@ -627,6 +627,11 @@ uint64_t heap_reserved() {
     return g_heap_size;
 }
 
+uint64_t heap_planned() {
+    std::lock_guard lk(g_heap_mu);
+    return g_heap_size ? g_heap_size : g_default_heap.load();
+}
+
 bool heap_commit(uint64_t offset, uint64_t size) {
     std::lock_guard lk(g_heap_mu);
     if (!g_heap_size) {

@@ -634,7 +634,13 @@ entryhook 0x7100fb5100
 inline 0x710112c500
 inline 0x710112ce14
 inline 0x710112ce3c
-inline 0x710112cef0
+inline 0x710112cebc
+# Options slot ids past the game's on 3.0.0 (pkp_options_ids.cpp): the value vector's and the row list's id walks, the redraw's and the
+# row widget's id tests
+inline 0x7101120240
+inline 0x7101120620
+inline 0x7101120b38
+inline 0x7101125a08
 entryhook 0x7100fa9780
 #   Title screen (pkp_title.cpp, [pkp] title_quit) and inventory sort (pkp_sort.cpp, [pkp] inventory_sort), one hook each on the same two
 #   sites (the runtime runs both; each returns 0 and acts only on its own set / key guide row): the key guide widget takes a set (x0 widget,

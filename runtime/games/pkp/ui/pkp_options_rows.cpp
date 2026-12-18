@@ -151,6 +151,7 @@ constexpr int kAspectCount = static_cast<int>(std::size(kAspectValues));
 constexpr const char* kAspectNames[kAspectCount + 1] = {"Auto", "16:9", "16:10", "21:9", "32:9", "Custom"};
 constexpr int kAniso[] = {0, 2, 4, 8, 16};
 constexpr const char* kAnisoNames[] = {"Game Default", "2x", "4x", "8x", "16x"};
+constexpr const char* kCornerNames[] = {"Top Left", "Top Right", "Bottom Left", "Bottom Right"};   // one shown at a time: four side by side overlap
 // In play::PromptStyle order (the row stores the enum's number).
 constexpr const char* kPromptNames[] = {"Switch",      "Xbox",        "PlayStation", "Steam Controller", "Steam Deck", "Nintendo Switch", "Switch 2",
                                         "Wii U",       "Steam Frame", "Valve Index", "Touch",            "Keyboard",   "Automatic"};
@@ -261,7 +262,7 @@ constexpr Row kDisplay[] = {
     when(choice("VSync", "Wait for the display between frames: no tearing, a little more delay.", kOffOn, 2, ROW_BOOL(display.vsync)), not_phone),
     when(dynamic("Frame Rate Limit", "Choose the maximum rendered FPS in steps of one. With DLSS Frame Generation, 60 rendered FPS gives up to 120 FPS at 2x or 180 FPS at 3x. F1 accepts values up to 1000.",
                  desktop_fps_text, desktop_fps_max, desktop_fps_get, desktop_fps_set), not_phone),
-    when(dynamic("Frame Rate Limit", "The highest frame rate, each a whole number of the screen's refreshes (even frames). Lower keeps a hot phone running evenly.",
+    when(dynamic("Frame Rate Limit", "The highest frame rate, each a whole number of the screen's refreshes (even frames). Lower keeps a hot phone running evenly. 40 is listed on a 120 Hz screen with the phone's high refresh rate on.",
                  fps_text, fps_max, fps_get, fps_set), nxrt::host_is_phone),
     choice("Even Frame Pacing", "With VSync, run at an even divisor of the refresh rate (Steam Deck: 30 instead of 40).", kOffOn, 2,
            [](const S& s) { return static_cast<int>(s.display.fps_snap == "true" || (s.display.fps_snap == "auto" && (nxrt::host_is_steam_deck() || nxrt::host_is_phone()))); },
@@ -299,7 +300,7 @@ constexpr Row kPerformance[] = {
     names("Frames Ahead", "How many frames may wait for the screen. Fewer is more responsive.", kAheadNames, 5,
           [](const S& s) { return s.extras.latency.frames_ahead + 1; }, [](S& s, int v) { s.extras.latency.frames_ahead = v - 1; }, true),
     choice("Frame Rate Counter", "Show the frame rate on screen.", kOffOn, 2, ROW_BOOL(fps.show)),
-    choice("Counter Corner", "Where the frame rate counter sits.", {"Top Left", "Top Right", "Bottom Left", "Bottom Right"}, 4, ROW_ENUM(fps.corner, play::Corner)),
+    names("Counter Corner", "Where the frame rate counter sits.", kCornerNames, 4, ROW_ENUM(fps.corner, play::Corner)),
     when(choice("Counter Detail", "What the frame rate counter shows.", {"FPS", "FPS and Time", "Full"}, 3, ROW_INT(fps.detail)), not_phone),
     when(choice("Counter Detail", "What the frame rate counter shows. Full adds the 1% low, the worst frame, how hot the phone is and how busy the GPU and CPU are against the clock limits the heat sets.",
                 {"FPS", "FPS and Time", "Full"}, 3, ROW_INT(fps.detail)), nxrt::host_is_phone),
