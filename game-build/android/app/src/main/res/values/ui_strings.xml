@@ -70,6 +70,7 @@
     <string name="ui_nup_offer_title">Unpack this .nup?</string>
     <string name="ui_nup_offer_checking">Checking the .nup file</string>
     <string name="ui_nup_offer_body">The game is unpacked into %1$s. It takes %2$s there; %3$s is free now. When it is done, the .nup file can be deleted to free its space.</string>
+    <string name="ui_nup_offer_addons_body">This .nup file holds add-ons only. They are unpacked into %1$s next to your game files, which are not changed. They take %2$s there; %3$s is free now.</string>
     <string name="ui_nup_offer_resume">Part of it is already unpacked: it continues from there.</string>
     <string name="ui_nup_offer_start">Unpack</string>
     <string name="ui_offer_replaces">This replaces the game files now in %1$s.</string>
@@ -196,6 +197,8 @@
     <string name="ui_nup_err_not_local">This .nup file cannot be read where it is (it may be in the cloud). Copy it onto this phone first, for example into Download, then choose it.</string>
     <string name="ui_nup_err_version">This .nup file holds another version of the game. Recompia needs %1$s.</string>
     <string name="ui_nup_err_no_game">This .nup file has no base game or update with game data in it.</string>
+    <string name="ui_nup_err_addons_only">This .nup file holds add-ons only. Set up the game files first, then choose this file again to add them.</string>
+    <string name="ui_nup_err_addons_elsewhere">The add-ons in use are in %1$s, in your own folder, which Recompia does not change. Press Copy into Recompia’s folder on Game files first, then choose this .nup file again.</string>
     <string name="ui_step_tools">Preparing the build tools</string>
     <string name="ui_step_check">Check game files</string>
     <string name="ui_step_lift">Lift</string>

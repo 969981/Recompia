@@ -274,7 +274,7 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     // because the dump is bad; a good dump chosen elsewhere is still shown as chosen, with the stopped job offered there
     val stopped = ui.unpack?.takeIf { !it.done }
     when {
-        job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, if (job.step == "unpack") R.string.ui_unpack_title else R.string.ui_copy_title)
+        job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, if (job.step == "unpack" || job.step == "addons") R.string.ui_unpack_title else R.string.ui_copy_title)
         ui.nupOffer != null -> NupOfferCard(vm, ui, ui.nupOffer)
         ui.pendingCopy != null -> CopyOffer(vm, ui, ui.pendingCopy)
         ui.scanning -> {
@@ -284,7 +284,7 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
                 Mono(ui.dumpPath)
             }
         }
-        report?.chosen != null && !changing && (stopped == null || !AppViewModel.inDumpDir(report.path)) ->
+        report?.chosen != null && !changing && (stopped == null || stopped.addOnly || !AppViewModel.inDumpDir(report.path)) ->
             DumpGood(vm, ui, report, job.active, onNext = onNext, onChange = { changing = true }, onDeleteStopped = { askDelete = true })
         else -> {
             Heading(stringResource(when {
@@ -401,8 +401,8 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     }
     // game files read in place, while Recompia's folder still holds others: a copy or unpack stopped part way (continued or deleted
     // here), or older game files (after a switch to these) that take space until deleted
-    if (!AppViewModel.inDumpDir(c.path)) {
-        val stopped = ui.unpack?.takeIf { !it.done }
+    val stopped = ui.unpack?.takeIf { !it.done }
+    if (!AppViewModel.inDumpDir(c.path) || stopped?.addOnly == true) {
         if (stopped != null) {
             Banner(stringResource(if (stopped.copy) R.string.ui_copy_stopped_left else R.string.ui_nup_stopped_left, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { StoppedActions(vm, stopped, busy, primary = false, onDelete = onDeleteStopped) }
@@ -428,9 +428,9 @@ private fun NupOfferCard(vm: AppViewModel, ui: UiState, o: NupOffer) {
         }
         o.error != null -> Banner(o.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error)
         else -> {
-            Body(stringResource(R.string.ui_nup_offer_body, shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.free)))
+            Body(stringResource(if (o.addOnly) R.string.ui_nup_offer_addons_body else R.string.ui_nup_offer_body, shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.free)))
             if (o.resume) Body(stringResource(R.string.ui_nup_offer_resume))
-            else if (replacesDump(ui)) Banner(stringResource(R.string.ui_offer_replaces, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
+            else if (replacesDump(ui) && !o.addOnly) Banner(stringResource(R.string.ui_offer_replaces, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
             RcButton(stringResource(R.string.ui_nup_offer_start), { vm.startNup(o.uri) }, Modifier.fillMaxWidth().initialFocus(),
                 icon = Icons.Rounded.Archive, kind = Kind.PRIMARY, big = true)
         }

@@ -52,7 +52,9 @@ data class Sizes(
 
 /** A .nup the player chose, before it is unpacked: [checking] while it is read; then what it takes in <dataRoot>/dump and the free
  *  space, or [error], the player's message for why it cannot be used. [resume]: a stopped unpack of this package is continued. */
-data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val free: Long = 0, val resume: Boolean = false, val error: String? = null)
+data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val free: Long = 0, val resume: Boolean = false, val error: String? = null,
+    /** Add-ons only, unpacked next to the game files already set up. */
+    val addOnly: Boolean = false)
 
 data class UiState(
     val hasPermission: Boolean = false,
@@ -107,7 +109,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var was = job.value.run
             job.collect { s ->
                 if (was != s.run && !s.active) {
-                    if (s.kind == JobKind.COPY_DUMP && s.run == RunState.DONE) useDump(Paths.dumpDir.path, DumpMode.COPIED)
+                    // a copy or unpack chose Recompia/dump; add-ons alone joined the game files already chosen
+                    if (s.kind == JobKind.COPY_DUMP && s.run == RunState.DONE && s.step != "addons") useDump(Paths.dumpDir.path, DumpMode.COPIED)
                     refresh()
                 } else if (was != s.run) update { it.copy(status = statusOf(it)) }   // a job Home started itself shows as busy
                 was = s.run
@@ -215,7 +218,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val offer = withContext(Dispatchers.IO) {
                 try {
-                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) { NupOffer(uri, false, it.total, Storage.freeBytes(), it.resume) }
+                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) { NupOffer(uri, false, it.total, Storage.freeBytes(), it.resume, addOnly = it.addOnly) }
                 } catch (e: Exception) {
                     if (e !is java.io.IOException) Log.e(Paths.TAG, "reading the .nup $uri failed", e)
                     NupOffer(uri, false, error = e.message ?: e.toString())
@@ -430,10 +433,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Continue goes away at once: it must not start while the files are being deleted
         update { it.copy(unpack = null) }
         withContext(Dispatchers.IO) {
-            runCatching { Copier.prune(Paths.dumpDir, Copier.addOnsBut(Paths.dumpDir, stopped?.addOns.orEmpty())) }
-                .onFailure { Log.w(Paths.TAG, "deleting the dump leftovers: $it") }
+            runCatching {
+                if (stopped?.addOnly == true) NupUnpack.deleteAddOnly(stopped)
+                else Copier.prune(Paths.dumpDir, Copier.addOnsBut(Paths.dumpDir, stopped?.addOns.orEmpty()))
+            }.onFailure { Log.w(Paths.TAG, "deleting the dump leftovers: $it") }
         }
-        if (inDumpDir(_ui.value.dumpPath)) {
+        if (stopped?.addOnly != true && inDumpDir(_ui.value.dumpPath)) {
             prefs.edit().remove("dump_path").apply()
             update { it.copy(dumpPath = "", report = null) }
         }

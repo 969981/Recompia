@@ -423,9 +423,8 @@ class BuildService : Service() {
         // starts from an empty dump, so another layout's folders (an unpacked .nup's exefs/ romfs/, an older copy's base/ or
         // updates/) are neither read before these nor left taking space, and no same-size file of another version is kept. Every
         // add-on the copy brings none for stays: it may be the only copy of the player's DLC.
-        val stamp = NupUnpack.copyStampFile()
         val resume = NupUnpack.copyResumes(uri, org.recompia.pkp.ui.AppViewModel.loadSupported(this))
-        val keep = listOf(stamp) + Copier.addOnsBut(dump, aoc?.children()?.map { it.name }.orEmpty()) + if (resume) parts.map { it.second } else emptyList()
+        val keep = NupUnpack.copyKeeps() + Copier.addOnsBut(dump, aoc?.children()?.map { it.name }.orEmpty()) + if (resume) parts.map { it.second } else emptyList()
         // what the copy removes, and what a resumed copy keeps, are room for it
         checkFree(total - Copier.prune(dump, keep, dry = true) - if (resume) parts.sumOf { org.recompia.pkp.ui.AppViewModel.dirSize(it.second).coerceAtLeast(0) } else 0)
         out.println("copy: ${if (resume) "resuming" else "new copy"} of $uri, $total bytes")
@@ -445,6 +444,7 @@ class BuildService : Service() {
         step("unpack", 1, 1)
         val started = System.currentTimeMillis()
         NupUnpack.open(this, uri, out::println) { plan ->
+            if (plan.addOnly) step("addons", 1, 1)   // the game files stay: the end of the job does not choose Recompia/dump
             NupUnpack.begin(plan, uri)
             val dump = Paths.dumpDir
             var moved = 0L
@@ -704,7 +704,7 @@ class BuildService : Service() {
             "link" -> R.string.ui_step_link
             "shaders" -> R.string.ui_step_shaders
             "copy" -> R.string.ui_step_copy
-            "unpack" -> R.string.ui_step_unpack
+            "unpack", "addons" -> R.string.ui_step_unpack
             "extract" -> R.string.ui_step_extract
             "translate" -> R.string.ui_step_translate
             else -> R.string.ui_step_working

@@ -28,25 +28,44 @@ object NupUnpack {
      *   id hex of the program unpacked>`; line 2 the .nup's uri (what Continue opens again; empty when it is damaged); line 3
      *   [PART] from the first file on, [DONE] once every file is written; line 4 the add-on ids it writes, comma separated.
      * - `.copy`, a folder copy: line 1 the folder's uri; line 2 [PART] or [DONE].
+     * - `.addons`, an add-on-only .nup unpacked next to game files already there: as `.nup`, with `addons` in place of the main
+     *   build id; there only while it is stopped part way (removed once every file is written), so the game's own stamp stays.
      * A stamp from an earlier build has no state line (`.nup`: one or two lines, `.copy`: one): it is finished when the dump holds
      * usable game files, else stopped; it is then written again with its state.
      */
     private const val STAMP = ".nup"
     private const val COPY_STAMP = ".copy"
+    private const val ADDONS_STAMP = ".addons"
     private const val PART = "part"
     private const val DONE = "done"
     /** Free space kept beyond a .nup's unpacked size. */
     private const val SPARE = 1L shl 30
 
-    /** A stamp ([copy]: a folder copy's): [source] is what Continue opens again; [done] is false while it is stopped part way; [addOns]: the add-on ids an unpack writes. */
-    class Stamp(val copy: Boolean, val id: String, val source: Uri?, val done: Boolean, val addOns: List<String>)
+    /**
+     * A stamp ([copy]: a folder copy's; [addOnly]: an add-on-only unpack's): [source] is what Continue opens again; [done] is false
+     * while it is stopped part way; [addOns]: the add-on ids an unpack writes.
+     */
+    class Stamp(val copy: Boolean, val id: String, val source: Uri?, val done: Boolean, val addOns: List<String>) {
+        val addOnly: Boolean get() = id.endsWith(":$ADDONS")
+    }
 
-    /** [files]: every file the unpack writes; [total]: their size; [resume]: the dump holds a stopped unpack of this same package and program. */
-    class Plan(val nup: Nup, val id: String, val files: List<Pair<Nup.Entry, File>>, val total: Long, val resume: Boolean)
+    /**
+     * [files]: every file the unpack writes; [total]: their size; [resume]: the dump holds a stopped unpack of this same package and
+     * program; [addOnly]: the package has add-ons only, unpacked next to the game files already set up.
+     */
+    class Plan(val nup: Nup, val id: String, val files: List<Pair<Nup.Entry, File>>, val total: Long, val resume: Boolean) {
+        val addOnly: Boolean get() = id.endsWith(":$ADDONS")
+    }
 
-    fun stamp(want: DumpScanner.Supported): Stamp? {
-        val copy = !File(Paths.dumpDir, STAMP).isFile
-        val f = File(Paths.dumpDir, if (copy) COPY_STAMP else STAMP)
+    private const val ADDONS = "addons"
+
+    /** The stopped add-on-only unpack, else the game's stamp (an unpack's or a copy's). */
+    fun stamp(want: DumpScanner.Supported): Stamp? =
+        read(File(Paths.dumpDir, ADDONS_STAMP), false, want)?.takeIf { !it.done } ?: read(File(Paths.dumpDir, STAMP), false, want)
+            ?: read(File(Paths.dumpDir, COPY_STAMP), true, want)
+
+    private fun read(f: File, copy: Boolean, want: DumpScanner.Supported): Stamp? {
+        if (!f.isFile) return null
         val l = runCatching { f.readLines().map { it.trim() } }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         val at = if (copy) 1 else 2
         val done = when (l.getOrNull(at)) {
@@ -66,8 +85,8 @@ object NupUnpack {
     /** A stopped copy of [uri] is there to continue: its finished files are kept. */
     fun copyResumes(uri: Uri, want: DumpScanner.Supported) = stamp(want)?.let { it.copy && !it.done && it.id == uri.toString() } == true
 
-    /** The stamp file of a folder copy, kept by its prune. */
-    fun copyStampFile() = File(Paths.dumpDir, COPY_STAMP)
+    /** The stamps a folder copy keeps: its own, and a stopped add-on-only unpack's (its add-ons are kept too). */
+    fun copyKeeps() = listOf(File(Paths.dumpDir, COPY_STAMP), File(Paths.dumpDir, ADDONS_STAMP))
 
     /** The player's sentence for a package that cannot be read. */
     fun message(ctx: Context, e: Nup.Damaged): String = when (e) {
@@ -114,6 +133,8 @@ object NupUnpack {
                 if (i == chosen) "used" else "not used")
         }
         val version = want.builds.firstOrNull()?.versionText?.substringBefore(' ').orEmpty()   // the main build is the one to update to
+        // add-ons alone (DLC packed on its own): unpacked into the dump's aoc/ next to the game files already set up
+        if (chosen == null && nup.programs.none { it.romfs.isNotEmpty() } && nup.addOns.isNotEmpty()) return addOnly(ctx, nup, uri, want, log)
         val program = nup.programs.getOrNull(chosen ?: -1) ?: throw IOException(when {
             nup.programs.none { it.romfs.isNotEmpty() } -> ctx.getString(R.string.ui_nup_err_no_game)
             ids.any { it?.startsWith(DumpScanner.OLDER_MAIN_BUILD) == true } ->
@@ -127,19 +148,40 @@ object NupUnpack {
         nup.addOns.forEach { (id, files) -> log("nup: add-on $id: ${files.size} files (${files.sumOf { it.size }} bytes)") }
 
         val dump = Paths.dumpDir
-        val files = program.exefs.map { it to File(dump, "exefs/${it.path}") } + program.romfs.map { it to File(dump, "romfs/${it.path}") } +
-            nup.addOns.flatMap { (id, l) -> l.map { it to File(dump, "aoc/$id/romfs/${it.path}") } }
+        val files = program.exefs.map { it to File(dump, "exefs/${it.path}") } + program.romfs.map { it to File(dump, "romfs/${it.path}") } + addOnFiles(nup)
+        return place(ctx, nup, nup.stamp + ":" + ids[chosen!!], files, uri, want, log)
+    }
+
+    /** The plan of [files] in the dump: whether it resumes, and whether the free space is enough for it. */
+    private fun place(ctx: Context, nup: Nup, id: String, files: List<Pair<Nup.Entry, File>>, uri: Uri, want: DumpScanner.Supported, log: (String) -> Unit): Plan {
+        val dump = Paths.dumpDir
         val total = files.sumOf { it.first.size }
-        val id = nup.stamp + ":" + ids[chosen!!]
         // a finished unpack picked again is written again (a repair); another package, or another program of it (an app update
         // changed the supported builds), starts over
         val resume = stamp(want)?.let { !it.copy && !it.done && it.id == id } == true
         // what [begin] removes, and the files this unpack writes over (a file a resumed unpack keeps counts on both sides)
-        val there = Copier.prune(dump, keep(files.map { it.second }, nup, uri), dry = true) + files.sumOf { it.second.length() }
+        val there = Copier.prune(dump, keep(files.map { it.second }, nup, id, uri), dry = true) + files.sumOf { it.second.length() }
         val free = Storage.freeBytes()
         log("nup: ${files.size} files, $total bytes; ${if (resume) "resuming" else "new unpack"}, $there bytes in the dump, $free bytes free")
         if (total + SPARE > free + there) throw IOException(ctx.getString(R.string.ui_err_no_space, BuildService.gib(total + SPARE - there), BuildService.gib(free)))
         return Plan(nup, id, files, total, resume)
+    }
+
+    private fun addOnFiles(nup: Nup) = nup.addOns.flatMap { (id, l) -> l.map { it to File(Paths.dumpDir, "aoc/$id/romfs/${it.path}") } }
+
+    /**
+     * An add-on-only package: it needs game files set up (pkp.ini names their exefs), and the add-ons in use in Recompia's dump/aoc or
+     * nowhere, as the game reads one add-on folder: one elsewhere (in the player's own game folder) is never written to.
+     */
+    private fun addOnly(ctx: Context, nup: Nup, uri: Uri, want: DumpScanner.Supported, log: (String) -> Unit): Plan {
+        if (BuildService.exefsForBuild() == null) throw IOException(ctx.getString(R.string.ui_nup_err_addons_only))
+        val inUse = org.recompia.pkp.ui.Ini.load(Paths.pkpIni).get("fs", "aoc_dir").orEmpty().trim()
+        if (inUse.isNotEmpty() && !AppViewModel.inDumpDir(inUse) && DumpScanner.addOns(File(inUse)).isNotEmpty()) {
+            log("nup: add-ons only, but the add-ons in use are in $inUse")
+            throw IOException(ctx.getString(R.string.ui_nup_err_addons_elsewhere, org.recompia.pkp.ui.shown(inUse)))
+        }
+        log("nup: add-ons only, unpacked next to the game files set up")
+        return place(ctx, nup, nup.stamp + ":" + ADDONS, addOnFiles(nup), uri, want, log)
     }
 
     /**
@@ -150,16 +192,30 @@ object NupUnpack {
     fun begin(plan: Plan, uri: Uri) {
         val dump = Paths.dumpDir.also { it.mkdirs() }
         write(plan, uri, PART)
-        Copier.prune(dump, keep(plan.files.map { it.second }, plan.nup, uri))
+        Copier.prune(dump, keep(plan.files.map { it.second }, plan.nup, plan.id, uri))
     }
 
-    /** What [begin] keeps in the dump: the files it writes, the stamp, every add-on the package has none for, and the .nup itself when it was put in there. */
-    private fun keep(files: List<File>, nup: Nup, uri: Uri) = files + File(Paths.dumpDir, STAMP) + listOfNotNull(Copier.fileOf(uri)) +
-        Copier.addOnsBut(Paths.dumpDir, nup.addOns.map { it.first })
+    /**
+     * What [begin] keeps in the dump: the files it writes, the stamps, every add-on the package has none for, and the .nup itself when
+     * it was put in there; for add-ons only, everything but those add-ons' folders.
+     */
+    private fun keep(files: List<File>, nup: Nup, id: String, uri: Uri): List<File> {
+        val dump = Paths.dumpDir
+        val game = if (id.endsWith(":$ADDONS")) dump.listFiles().orEmpty().filter { !it.name.equals("aoc", ignoreCase = true) } else listOf(File(dump, STAMP))
+        return files + game + File(dump, ADDONS_STAMP) + listOfNotNull(Copier.fileOf(uri)) + Copier.addOnsBut(dump, nup.addOns.map { it.first })
+    }
 
-    /** Every file is written: the stamp says so (a stopped unpack is told from a finished one by this alone). */
-    fun finish(plan: Plan, uri: Uri) = write(plan, uri, DONE)
+    /** Every file is written: the stamp says so (a stopped unpack is told from a finished one by this alone); an add-on-only unpack's goes. */
+    fun finish(plan: Plan, uri: Uri) {
+        if (plan.addOnly) File(Paths.dumpDir, ADDONS_STAMP).delete() else write(plan, uri, DONE)
+    }
 
-    private fun write(plan: Plan, uri: Uri, state: String) =
-        File(Paths.dumpDir, STAMP).writeText(listOf(plan.id, uri.toString(), state, plan.nup.addOns.joinToString(",") { it.first }).joinToString("\n") + "\n")
+    private fun write(plan: Plan, uri: Uri, state: String) = File(Paths.dumpDir, if (plan.addOnly) ADDONS_STAMP else STAMP)
+        .writeText(listOf(plan.id, uri.toString(), state, plan.nup.addOns.joinToString(",") { it.first }).joinToString("\n") + "\n")
+
+    /** Deletes what a stopped add-on-only unpack wrote ([st]: its stamp): its add-on folders and the stamp; the game files stay. */
+    fun deleteAddOnly(st: Stamp) {
+        st.addOns.forEach { File(Paths.dumpDir, "aoc/$it").deleteRecursively() }
+        File(Paths.dumpDir, ADDONS_STAMP).delete()
+    }
 }
