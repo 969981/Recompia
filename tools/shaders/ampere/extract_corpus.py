@@ -27,6 +27,8 @@ Deterministic: files and entries are visited in sorted order; "first occurrence"
 Usage: python -I extract_corpus.py --romfs <romfs> [--romfs-base <base romfs>] [--main <main.elf>] --out <dir> [--jobs 4]
                                    [--layout packs|files]
   --romfs-base: the base game's romfs under an update's (the update's files win), for an update dumped without the base game's files
+  --romfs and --romfs-base may name a .nup package (github.com/a55uka/nup SPEC.md format 1): its stored files are read in place, its
+    compressed ones must be in the other layer, unpacked (pkp's [fs] romfs_base over a .nup, runtime/docs/CONFIG.md)
   --linkdata-only: the romfs root's link data alone (seconds instead of minutes): what a shader cache finished before the setup read it
     lacks (launcher shaders.rs add_linkdata, tools/android/shaders/build_shaders.py)
 """
@@ -45,19 +47,144 @@ def low_priority():
         ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL
 
 
-def entries(d):
-    o, n = 0, len(d)
+def entries(d, lo, n):
+    """The IDRK entries of the file at d[lo:n] (d: the mmap of the file, or of the .nup that holds it). Yields the entry offset in
+    the file, then the absolute start and end of its data in d."""
+    o = lo
     while o + 0x30 <= n:
         if d[o:o + 8] != IDRK:
-            o = d.find(IDRK, o)
+            o = d.find(IDRK, o, n)
             if o < 0:
                 return
         esz, csz, usz = struct.unpack_from('<QQQ', d, o + 8)
         _, fk, tk, fl = struct.unpack_from('<4I', d, o + 0x20)
         if esz < 0x30 or o + esz > n:
             return
-        yield o, o + esz - csz, o + esz, usz, fk, tk, fl
+        yield o - lo, o + esz - csz, o + esz, usz, fk, tk, fl
         o += esz
+
+
+class Packed:
+    """A file compressed in a .nup (one zstd frame per file): it cannot be read in place, a layer above must hold its unpacked copy."""
+    def __init__(self, size):
+        self.size = size
+
+
+def nup_romfs(path):
+    """A .nup's RomFS (the highest update's, else the base game's; add-ons are not programs): {path in the romfs: source}, a stored
+    file as (package, offset, size), a compressed one as Packed(size). Every record is bounds checked: the package is the player's."""
+    def bad(why):
+        raise SystemExit(f'{path} cannot be read: {why}')
+    real = os.path.getsize(path)
+    with open(path, 'rb') as f:
+        sb = f.read(0x80)
+        if len(sb) < 0x80 or sb[:4] != b'NUP\x01':
+            bad('not a .nup package')
+        toc_off, toc_size = struct.unpack_from('<QQ', sb, 8)
+        if struct.unpack_from('<I', sb, 0x4c)[0] != 0:
+            bad('made with a newer .nup format')
+        if toc_size < 0x30 or toc_size > 1 << 30 or toc_off > real or toc_size > real - toc_off:
+            bad('its table of contents is out of bounds')
+        f.seek(toc_off)
+        t = f.read(toc_size)
+    if t[:4] != b'TOC\x01':
+        bad('its table of contents is invalid')
+    pkgs, = struct.unpack_from('<I', t, 4)
+    dirs, files, pool, pool_n = struct.unpack_from('<QQQQ', t, 8)
+    dir_at = 0x30 + 0x40 * pkgs
+    file_at = dir_at + 0x18 * dirs
+    child_at = file_at + 0x50 * files
+    if child_at > pool or (pool - child_at) % 4 or pool > len(t) or pool_n > len(t) - pool:
+        bad('its table of contents is inconsistent')
+    children = (pool - child_at) // 4
+
+    def name(r):
+        o, n = struct.unpack_from('<II', t, r)
+        if n == 0 or o > pool_n or n > pool_n - o:
+            bad('a name is out of bounds')
+        v = t[pool + o:pool + o + n].decode('utf-8', 'replace')
+        if v in ('.', '..') or any(c in v for c in '/\\:\0'):
+            bad(f'a name cannot be used: {v!r}')
+        return v
+
+    best, rom = -1, None
+    for i in range(pkgs):
+        r = 0x30 + 0x40 * i
+        d, ver = struct.unpack_from('<II', t, r + 0x10)
+        rank = {0: 0, 1: 1 + ver}.get(t[r + 0x18], -1)
+        if d != 0xFFFFFFFF and rank > best:
+            best, rom = rank, d
+    out = {}
+
+    def walk(d, prefix, depth):
+        if depth > 64 or d >= dirs:
+            bad('its folder tree is invalid')
+        first, count = struct.unpack_from('<II', t, dir_at + 0x18 * d + 8)
+        if first > children or count > children - first:
+            bad('its folder listing is out of bounds')
+        for s in range(first, first + count):
+            i, = struct.unpack_from('<I', t, child_at + 4 * s)
+            if i < dirs:
+                walk(i, prefix + name(dir_at + 0x18 * i) + '/', depth + 1)
+                continue
+            if i - dirs >= files:
+                bad('it refers to a file that does not exist')
+            r = file_at + 0x50 * (i - dirs)
+            size, off, stored = struct.unpack_from('<QQQ', t, r + 8)
+            packed = size > 0 and t[r + 0x40] != 0
+            if size > 0 and ((not packed and stored != size) or off > real or stored > real - off):
+                bad(f'{prefix}{name(r)} points outside the file')
+            out[prefix + name(r)] = Packed(size) if packed else (path, off, size)
+    if rom is not None:
+        walk(rom, '', 0)
+    return out
+
+
+def layer(top):
+    """One romfs layer, a folder or a .nup: ({path below motor_asset_re: source}, {name in the romfs root: source}). A folder is read
+    as it always was (its motor_asset_re by that name, the root's files); a .nup's paths are compared without case, as a folder's are
+    on the file systems that ignore it."""
+    if os.path.isfile(top):
+        files = nup_romfs(top)
+        motor = {k.split('/', 1)[1]: v for k, v in files.items() if '/' in k and k.split('/', 1)[0].lower() == 'motor_asset_re'}
+        return motor, {k: v for k, v in files.items() if '/' not in k}
+    motor, root = {}, os.path.join(top, 'motor_asset_re')
+    for r, _, fs in os.walk(root):
+        for f in fs:
+            p = os.path.join(r, f)
+            motor[os.path.relpath(p, root).replace(os.sep, '/')] = p
+    return motor, {f: os.path.join(top, f) for f in sorted(os.listdir(top)) if os.path.isfile(os.path.join(top, f))}
+
+
+def over(upper, lower, what):
+    """The source of a file served from [upper] (or [lower] when upper has none): a compressed .nup file needs an unpacked copy above
+    it, of its size (pkp's [fs] romfs over a .nup as romfs_base checks the same)."""
+    if upper is None:
+        return lower
+    if isinstance(lower, Packed) and not isinstance(upper, Packed) and src_size(upper) != lower.size:
+        raise SystemExit(f'{what} is {src_size(upper)} bytes, but its copy in the .nup is {lower.size} bytes: unpack it again')
+    return upper
+
+
+def src_size(src):
+    return src.size if isinstance(src, Packed) else src[2] if isinstance(src, tuple) else os.path.getsize(src)
+
+
+class mapped:
+    """with mapped(src) as (d, lo, hi): the file's bytes are d[lo:hi], d the mmap of the file or of the .nup holding it."""
+    def __init__(self, src):
+        self.src = src
+
+    def __enter__(self):
+        path = self.src[0] if isinstance(self.src, tuple) else self.src
+        self.f = open(path, 'rb')
+        self.d = mmap.mmap(self.f.fileno(), 0, access=mmap.ACCESS_READ)
+        lo = self.src[1] if isinstance(self.src, tuple) else 0
+        return self.d, lo, (lo + self.src[2]) if isinstance(self.src, tuple) else len(self.d)
+
+    def __exit__(self, *_):
+        self.d.close()
+        self.f.close()
 
 
 def inflate(d, a, b, flags, head=None):
@@ -212,16 +339,16 @@ def slim(occs, out):
     return rows
 
 
-def scan_file(path, out, nn, layout):
+def scan_file(rel, src, out, nn, layout):
     global OUT
     OUT = out
     low_priority()
     rows = []
-    name = os.path.basename(path)
+    name = rel.rsplit('/', 1)[-1]
     s = sink(out, nn, layout)
     try:
-        with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
-            for o, a, b, usz, fk, tk, fl in entries(d):
+        with mapped(src) as (d, lo, hi):
+            for o, a, b, usz, fk, tk, fl in entries(d, lo, hi):
                 tag = inflate(d, a, b, fl, 8)
                 if tag[:4] not in (b'_S2G', b'_DOK'):
                     continue
@@ -310,25 +437,25 @@ def check_linkdata():
     print('linkdata self-check: ok')
 
 
-def scan_linkdata(path, out, nn, layout):
+def scan_linkdata(name, src, out, nn, layout):
     """LD_<x>.BIN through its LI_<x>.IDX: the GLSLC outputs in its entries (the shaders the game builds its title, menus and
-    character pictures from: 479 blocks for 2.0.1, 239 of them in no RDB file, #964)."""
+    character pictures from: 479 blocks for 2.0.1, 239 of them in no RDB file, #964). src: (LD source, LI source)."""
     global OUT
     OUT = out
     low_priority()
-    name = os.path.basename(path)
-    with open(os.path.join(os.path.dirname(path), 'LI' + name[2:-4] + '.IDX'), 'rb') as f:
-        idx = f.read()
+    with mapped(src[1]) as (d, lo, hi):
+        idx = bytes(d[lo:hi])
     s = sink(out, nn, layout)
     try:
-        with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
-            return slim([(name, eo, 0, 0, 'link', go, si, stage_of(ctrl), ctrl, code, gb)
-                         for eo, data in linkdata(idx, d) for go, gb, secs in glslc_outputs(data) for si, ctrl, code in secs], s)
+        with mapped(src[0]) as (m, lo, hi):
+            with memoryview(m)[lo:hi] as d:
+                return slim([(name, eo, 0, 0, 'link', go, si, stage_of(ctrl), ctrl, code, gb)
+                             for eo, data in linkdata(idx, d) for go, gb, secs in glslc_outputs(data) for si, ctrl, code in secs], s)
     finally:
         s.close()
 
 
-def scan_main(path, out, nn, layout):
+def scan_main(_, path, out, nn, layout):
     global OUT
     OUT = out
     low_priority()
@@ -354,23 +481,31 @@ def main():
     ap.add_argument('--linkdata-only', action='store_true', help="scan only the romfs root's link data (LD_<x>.BIN)")
     ap.add_argument('--progress', action='store_true', help='print "done: <file>", "scan: <done> <total>" and, while a file takes long, "running: <file> ..." lines')
     a = ap.parse_args()
-    by_rel = {}   # path below motor_asset_re -> host path; the update's (--romfs) files win over the base game's
-    for top in [a.romfs] + ([a.romfs_base] if a.romfs_base else []):
-        root = os.path.join(top, 'motor_asset_re')
-        for r, _, fs in os.walk(root):
-            for f in fs:
-                if f.endswith(('.fdata', '.file')):
-                    p = os.path.join(r, f)
-                    by_rel.setdefault(os.path.relpath(p, root).replace(os.sep, '/'), p)
-    # (name for the progress lines, host path, function): the results are read in this order (it decides the outputs), but the
+    # the romfs as served, layer by layer: the update's (--romfs) files win over the base game's
+    layers = [layer(top) for top in [a.romfs] + ([a.romfs_base] if a.romfs_base else [])]
+    by_rel, rooted = {}, {}
+    for motor, root in layers:
+        for k, v in motor.items():
+            if k.endswith(('.fdata', '.file')):
+                by_rel[k] = over(by_rel.get(k), v, 'motor_asset_re/' + k)
+        for k, v in root.items():
+            rooted[k] = over(rooted.get(k), v, k)
+    # (name for the progress lines, source, function): the results are read in this order (it decides the outputs), but the
     # largest files are submitted first, so the scan doesn't end on a 2.4 GB file started late
-    # the romfs root's link data: the update's LD_<x>.BIN when it has the pair, else the base game's (last, so the pack numbers of
-    # the files above stay as they were)
+    # the romfs root's link data, LD_<x>.BIN with its LI_<x>.IDX (last, so the pack numbers of the files above stay as they were):
+    # the first layer that has the pair; with a .nup the pair may be split between the layers (its LI compressed, its LD stored)
+    nup = any(os.path.isfile(top) for top in [a.romfs, a.romfs_base] if top)
     links = {}
-    for top in [a.romfs] + ([a.romfs_base] if a.romfs_base else []):
-        for f in sorted(os.listdir(top)):
-            if f.startswith('LD_') and f.endswith('.BIN') and os.path.isfile(os.path.join(top, 'LI' + f[2:-4] + '.IDX')):
-                links.setdefault(f, os.path.join(top, f))
+    for _, root in layers:
+        for k in sorted(root):
+            li = 'LI' + k[2:-4] + '.IDX'
+            if k.startswith('LD_') and k.endswith('.BIN') and k not in links and (li in root or (nup and li in rooted)):
+                links[k] = (rooted[k] if nup else root[k], rooted[li] if nup else root[li])
+    packed = sorted(['motor_asset_re/' + k for k, v in by_rel.items() if isinstance(v, Packed)] +
+                    [k for k, pair in links.items() if any(isinstance(x, Packed) for x in pair)])
+    if packed:
+        raise SystemExit(f'{packed[0]}{f" and {len(packed) - 1} more files are" if len(packed) > 1 else " is"} compressed in the .nup and '
+                         'no unpacked copy is in the layer above it (--romfs over the .nup as --romfs-base): unpack them first')
     tasks = [] if a.linkdata_only else [(k, by_rel[k], scan_file) for k in sorted(by_rel)] + ([('main', a.main, scan_main)] if a.main else [])
     tasks += [(k, links[k], scan_linkdata) for k in sorted(links)]
     for sub in ('pack',) if a.layout == 'packs' else ('code', 'ctrl', 'glslc'):
@@ -381,8 +516,8 @@ def main():
     rows = []
     with ProcessPoolExecutor(a.jobs) as ex:
         futs = [None] * len(tasks)
-        for i in sorted(range(len(tasks)), key=lambda i: -os.path.getsize(tasks[i][1])):
-            futs[i] = ex.submit(tasks[i][2], tasks[i][1], a.out, i, a.layout)
+        for i in sorted(range(len(tasks)), key=lambda i: -src_size(tasks[i][1][0] if tasks[i][2] is scan_linkdata else tasks[i][1])):
+            futs[i] = ex.submit(tasks[i][2], tasks[i][0], tasks[i][1], a.out, i, a.layout)
         # Progress comes from this process only: on Windows the workers' stdout doesn't reach the launcher's pipe.
         # Per finished file "done: <file>" (or "failed: <file>") and "scan: <done> <total>" (the launcher's setup reads it);
         # after a minute without one, "running: <file> ..." names the files being scanned (plus at most one queued next).
