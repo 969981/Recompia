@@ -20,6 +20,7 @@ object OverlayPrefs {
     const val SCALE = "overlay_scale"            // int 50..150 (percent), default 100
     const val HAPTICS = "overlay_haptics"        // boolean, default true
     const val AUTOHIDE = "overlay_autohide"      // boolean, default true: hide while a physical gamepad is connected
+    const val PORTRAIT = "game_portrait"         // boolean, default false: the game screen held upright (GameActivity, Settings)
     const val CAMERA_DRAG = "overlay_camera_drag"                  // boolean, default true: drag on free screen space turns the camera
     const val CAMERA_SENSITIVITY = "overlay_camera_sensitivity"    // int 10..300 (percent), default 200 (players found 100 too slow)
     const val CAMERA_INVERT_Y = "overlay_camera_invert_y"          // boolean, default false
@@ -27,6 +28,7 @@ object OverlayPrefs {
     const val LAYOUT_FILE = "overlay_layout"
     const val LAYOUT_COVER = "overlay_layout_cover"
     const val LAYOUT_INNER = "overlay_layout_inner"
+    const val LAYOUT_PORTRAIT = "overlay_layout_portrait"
 
     // MODE_MULTI_PROCESS is deprecated but still reloads the file when another process changed it (all we need here).
     @Suppress("DEPRECATION")
@@ -39,6 +41,7 @@ object OverlayPrefs {
     fun scale(p: SharedPreferences) = p.getInt(SCALE, 100).coerceIn(50, 150)
     fun haptics(p: SharedPreferences) = p.getBoolean(HAPTICS, true)
     fun autohide(p: SharedPreferences) = p.getBoolean(AUTOHIDE, true)
+    fun portrait(p: SharedPreferences) = p.getBoolean(PORTRAIT, false)
     fun cameraDrag(p: SharedPreferences) = p.getBoolean(CAMERA_DRAG, true)
     const val CAMERA_SENSITIVITY_MAX = 300
     fun cameraSensitivity(p: SharedPreferences) = p.getInt(CAMERA_SENSITIVITY, 200).coerceIn(10, CAMERA_SENSITIVITY_MAX)

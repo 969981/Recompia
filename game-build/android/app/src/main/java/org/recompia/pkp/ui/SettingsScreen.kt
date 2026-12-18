@@ -58,6 +58,7 @@ fun SettingsScreen(onBack: () -> Unit, onUpdate: () -> Unit) {
         side = {
             if (!readable) Banner(stringResource(R.string.ui_set_unreadable), Rc.warn, Rc.tintWarn, Icons.Rounded.RestartAlt)
             groups.take(2).forEach { GroupCard(it, values, set) }
+            ScreenCard()
             TouchCard()
             CameraCard()
             LinkPlayCard()   // Link Play is the game's own play together, shown in every build (SHOW_COOP hides only co-op)
@@ -118,6 +119,19 @@ private fun ChoiceSlider(label: String, row: SettingsModel.Choice, selected: Str
             colors = SliderDefaults.colors(thumbColor = Rc.accent, activeTrackColor = Rc.accent, inactiveTrackColor = Rc.surface3),
             modifier = Modifier.fillMaxWidth().focusRing().semantics { contentDescription = label },
         )
+    }
+}
+
+/** Settings > Portrait screen (#1294): the game held upright, its 16:9 picture across the width (GameActivity, the runtime's aspect). */
+@Composable
+private fun ScreenCard() {
+    val ctx = LocalContext.current
+    val p = remember { OverlayPrefs.of(ctx) }
+    var portrait by remember { mutableStateOf(OverlayPrefs.portrait(p)) }
+    GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
+        SectionTitle(stringResource(R.string.ui_set_screen_group))
+        SwitchRow(stringResource(R.string.ui_set_portrait), portrait, { portrait = it; p.edit().putBoolean(OverlayPrefs.PORTRAIT, it).apply() })
+        Text(stringResource(R.string.ui_set_portrait_note), style = MaterialTheme.typography.bodySmall, color = Rc.warn, modifier = Modifier.padding(horizontal = 12.dp))
     }
 }
 

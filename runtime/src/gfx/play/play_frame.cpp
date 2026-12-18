@@ -42,7 +42,7 @@ mm::Geometry frame_geometry() {
     geo.render_w = dl.render_w;
     geo.render_h = dl.render_h;
     geo.display_aspect = dl.aspect > 0 ? dl.aspect : 0;
-    geo.keep_aspect = st.settings.display.keep_aspect;
+    geo.keep_aspect = st.settings.display.keep_aspect || platform::portrait();   // upright: never stretched (platform.h)
     return geo;
 }
 

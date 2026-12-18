@@ -652,8 +652,9 @@ bool init(const InitOptions& opt) {
 #endif
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, background_pads ? "1" : "0");
     // Phones and tablets (SDL's Android and iOS back ends read it; desktop ignores it): the game is landscape only, either way
-    // up. Without it SDL picks the orientation from the window's requested size and can lock the activity to portrait.
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    // up, unless the Android app's Portrait screen setting is on (NXRT_ANDROID_PORTRAIT, set by GameActivity): then portrait, either
+    // way up. Without it SDL picks the orientation from the window's requested size.
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, landscape_only() ? "LandscapeLeft LandscapeRight" : "Portrait PortraitUpsideDown");
 #ifdef _WIN32
     // With libusb-1.0.dll beside the exe (#522) SDL_Init opens libusb and reads the descriptors of every USB device; on some PCs one
     // never answers and the game hung before its window (frame count 0). On Windows SDL needs libusb only for Nintendo's own
@@ -754,9 +755,19 @@ int window_modes() {
 #endif
 }
 
+bool portrait() {
+#if defined(__ANDROID__)
+    static const bool on = [] { const char* v = getenv("NXRT_ANDROID_PORTRAIT"); return v && v[0] == '1'; }();
+    return on;
+#else
+    return false;
+#endif
+}
+
 bool landscape_only() {
 #if defined(__ANDROID__)
-    return true;              // init() sets SDL_HINT_ORIENTATIONS to the two landscape orientations; SDL's Android back end honours it
+    // init() sets SDL_HINT_ORIENTATIONS to the two landscape orientations, or the portrait ones (the app's Portrait screen setting)
+    return !portrait();
 #else
     return false;
 #endif
