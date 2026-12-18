@@ -100,6 +100,13 @@ object Copier {
         return bytes
     }
 
+    /**
+     * The add-on folders in [dump]'s aoc/ (and anything else in there) but those named in [ids], the add-ons a copy or unpack
+     * writes: kept, as they may be the only copy of the player's DLC (an add-on from an earlier .nup or folder).
+     */
+    fun addOnsBut(dump: File, ids: Collection<String>): List<File> =
+        File(dump, "aoc").listFiles()?.filter { f -> ids.none { it.equals(f.name, ignoreCase = true) } }.orEmpty()
+
     /** A .nup file: by its name, or ([top], a file right in the dump) by its header whatever its name. Not the dump's own stamp. */
     private fun isNup(f: File, top: Boolean) = f.isFile && f.name != ".nup" &&
         (f.name.endsWith(".nup", ignoreCase = true) || (top && !f.name.startsWith(".") && Nup.isNup(f)))

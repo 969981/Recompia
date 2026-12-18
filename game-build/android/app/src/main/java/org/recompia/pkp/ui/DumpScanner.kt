@@ -193,6 +193,11 @@ object DumpScanner {
         else -> k.arg
     }
 
+    /** The add-on ids in an add-on folder (aoc/<16 hex digits>/romfs), upper case, sorted. */
+    fun addOns(aocRoot: File): List<String> = aocRoot.listFiles()?.map { it.name }
+        ?.filter { n -> n.length == 16 && n.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } && File(File(aocRoot, n), "romfs").isDirectory }
+        ?.map { it.uppercase() }?.sorted().orEmpty()
+
     fun scan(path: String, want: Supported): Report {
         val root = File(path.trim())
         val exists = root.isDirectory
@@ -221,9 +226,7 @@ object DumpScanner {
         val chosen = candidates.firstOrNull { it.ok }
 
         val aocRoot = File(root, "aoc")
-        val aoc = aocRoot.listFiles()?.map { it.name }
-            ?.filter { n -> n.length == 16 && n.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } && File(File(aocRoot, n), "romfs").isDirectory }
-            ?.map { it.uppercase() }?.sorted().orEmpty()
+        val aoc = addOns(aocRoot)
 
         val problems = mutableListOf<Problem>()
         if (chosen == null) {

@@ -417,16 +417,15 @@ class BuildService : Service() {
         }
         // add-ons (DLC) sit in aoc/<id>/romfs next to the game files; DumpScanner finds them in the copy's aoc/ and sets [fs] aoc_dir
         val aoc = root.child("aoc")
-        aoc?.let { parts += it to File(dump, "aoc") }
+        aoc?.children()?.forEach { parts += it to File(dump, "aoc/${it.name}") }
         val total = parts.sumOf { Copier.size(it.first) }
         // a stopped copy of this same folder keeps the files it finished (Copier keeps a file that has its size); any other copy
         // starts from an empty dump, so another layout's folders (an unpacked .nup's exefs/ romfs/, an older copy's base/ or
-        // updates/) are neither read before these nor left taking space, and no same-size file of another version is kept. The
-        // dump's add-ons stay when the copy brings none: they may be the only copy of the player's DLC.
+        // updates/) are neither read before these nor left taking space, and no same-size file of another version is kept. Every
+        // add-on the copy brings none for stays: it may be the only copy of the player's DLC.
         val stamp = File(dump, COPY_STAMP)
         val resume = runCatching { stamp.readText() }.getOrNull() == uri.toString()
-        val aocKept = if (aoc == null) File(dump, "aoc") else null
-        val keep = listOfNotNull(stamp, aocKept) + if (resume) parts.map { it.second } else emptyList()
+        val keep = listOf(stamp) + Copier.addOnsBut(dump, aoc?.children()?.map { it.name }.orEmpty()) + if (resume) parts.map { it.second } else emptyList()
         // what the copy removes, and what a resumed copy keeps, are room for it
         checkFree(total - Copier.prune(dump, keep, dry = true) - if (resume) parts.sumOf { org.recompia.pkp.ui.AppViewModel.dirSize(it.second).coerceAtLeast(0) } else 0)
         out.println("copy: ${if (resume) "resuming" else "new copy"} of $uri, $total bytes")

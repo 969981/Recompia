@@ -125,7 +125,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             update { it.copy(session = session, unpack = unpack) }
             val report = if (s.hasPermission && s.dumpPath.isNotEmpty()) {
                 update { it.copy(scanning = it.report == null) }
-                withContext(Dispatchers.IO) { DumpScanner.scan(s.dumpPath, s.supported) }
+                withContext(Dispatchers.IO) { scan(s.dumpPath) }
             } else null
             // a dump swapped in place (another game version, another layout, add-ons added) moves the chosen files: pkp.ini follows,
             // as useDump writes it, so the next build and the game read the files the status was worked out for
@@ -246,13 +246,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val mode = if (inDumpDir(path)) DumpMode.COPIED else given
         update { it.copy(dumpPath = path, dumpMode = mode, scanning = true, report = null) }
         viewModelScope.launch {
-            val report = withContext(Dispatchers.IO) { DumpScanner.scan(path, _ui.value.supported) }
+            val report = withContext(Dispatchers.IO) { scan(path) }
             val unpack = withContext(Dispatchers.IO) { report.chosen?.let { c -> writePlayPaths(c, report) }; NupUnpack.stamp() }
             prefs.edit().putString("dump_path", path).putString("dump_mode", mode.name).apply()
             update { it.copy(report = report, scanning = false, unpack = unpack) }
             update { it.copy(status = statusOf(_ui.value)) }
             refreshSizes()
         }
+    }
+
+    /**
+     * [DumpScanner.scan], and for usable game files with no aoc/ of their own the add-ons the game loads anyway: pkp.ini's aoc_dir
+     * (kept by [writePlayPaths]), else Recompia's dump/aoc (an add-on .nup or an earlier unpack). So the add-ons are kept in use
+     * when the game files change, and the screens name the add-ons the game really loads.
+     */
+    private fun scan(path: String): DumpScanner.Report {
+        val r = DumpScanner.scan(path, _ui.value.supported)
+        if (r.chosen == null || r.aoc.isNotEmpty()) return r
+        val set = Ini.load(Paths.pkpIni).get("fs", "aoc_dir").orEmpty().trim().ifEmpty { null }?.let(::File)
+        return listOfNotNull(set, File(Paths.dumpDir, "aoc")).firstNotNullOfOrNull { d ->
+            DumpScanner.addOns(d).takeIf { it.isNotEmpty() }?.let { r.copy(aocDir = d.path, aoc = it) }
+        } ?: r
     }
 
     /**

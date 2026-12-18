@@ -110,8 +110,8 @@ object NupUnpack {
 
     /**
      * Before the first file: the stamp names the package and the .nup (not done yet, so a stop shows Continue), and what the dump holds
-     * that this unpack does not write is removed (another layout's base/ and updates/, another version's files). Add-ons are kept when
-     * the package has none: they may be the only copy of the player's DLC.
+     * that this unpack does not write is removed (another layout's base/ and updates/, another version's files). Every add-on the
+     * package has none for is kept: it may be the only copy of the player's DLC.
      */
     fun begin(plan: Plan, uri: Uri) {
         val dump = Paths.dumpDir.also { it.mkdirs() }
@@ -119,9 +119,9 @@ object NupUnpack {
         Copier.prune(dump, keep(plan.files.map { it.second }, plan.nup, uri))
     }
 
-    /** What [begin] keeps in the dump: the files it writes, the stamp, add-ons when the package has none, and the .nup itself when it was put in there. */
+    /** What [begin] keeps in the dump: the files it writes, the stamp, every add-on the package has none for, and the .nup itself when it was put in there. */
     private fun keep(files: List<File>, nup: Nup, uri: Uri) = files + File(Paths.dumpDir, STAMP) + listOfNotNull(Copier.fileOf(uri)) +
-        if (nup.addOns.isEmpty()) listOf(File(Paths.dumpDir, "aoc")) else emptyList()
+        Copier.addOnsBut(Paths.dumpDir, nup.addOns.map { it.first })
 
     /** Every file is written: the stamp says so (a stopped unpack is told from a finished one by this alone). */
     fun finish(plan: Plan, uri: Uri) = File(Paths.dumpDir, STAMP).writeText(plan.nup.stamp + "\n" + uri + "\n" + DONE + "\n")
