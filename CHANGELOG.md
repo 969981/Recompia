@@ -35,7 +35,7 @@
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
 - **Now** The Mods tab shows the saved values.
 - **Before** In the Android app, Home showed Play, or asked only for shaders, after the game files were swapped for another game version, and Play would have run the game built from the old files.
-- **Now** Home asks to set up again for the new game files, and the Build page builds the game for them.
+- **Now** Home asks to set up again for the new game files, and the Build page builds the game for them. A 2.0.1a game library that an older app built or imported asks the same: it names the runtime that is 3.0.0's now.
 - **Before** In the Android app, the Build page still said "Game library imported." after Storage > Delete build files had removed it.
 - **Now** Deleting the build files clears that message.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
