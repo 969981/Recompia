@@ -64,6 +64,8 @@
 - **Before** On Android phones whose game memory sits in graphics buffers (`[nvn] pool_ahb`, Adreno), entering Photo Mode or long play could end the game with a crash when a write met a memory move (#1314).
 - **Now** That write runs again once the move has finished, and the game goes on.
 
+- **Before** On game 3.0.0, the in-game Options mixed the game's new Screen tab up with ours: the Screen tab was empty and a few of the game's own rows were hidden.
+- **Now** Every tab shows its rows. On 3.0.0 the Items rows sit in the Inventory tab, since the tab bar holds 16 tabs.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.

@@ -134,4 +134,66 @@ void StaticTab::preview(int, int) {
     extras::set_upscale_sharpness_live(static_cast<float>(s.extras.upscale.sharpness));   // a phone's Sharpness row: SGSR 2's sharpening follows at once
 }
 
+// ---- JoinedTab ----
+
+void JoinedTab::push() {
+    const int na = std::min(a_.count(), kDirtySlot), n = count();
+    for (int i = 0; i < na; ++i) a_.cur[i] = cur[i], a_.orig[i] = orig[i];
+    for (int i = na; i < n; ++i) b_.cur[i - na] = cur[i], b_.orig[i - na] = orig[i];
+}
+
+void JoinedTab::pull() {
+    const int na = std::min(a_.count(), kDirtySlot), n = count();
+    for (int i = 0; i < na; ++i) cur[i] = a_.cur[i], orig[i] = a_.orig[i];
+    for (int i = na; i < n; ++i) cur[i] = b_.cur[i - na], orig[i] = b_.orig[i - na];
+}
+
+void JoinedTab::open() {
+    a_.open();
+    b_.open();
+    pull();
+}
+
+void JoinedTab::commit(Apply& x) {
+    push();
+    a_.commit(x);
+    b_.commit(x);
+    pull();
+}
+
+void JoinedTab::accept() {
+    push();
+    a_.accept();
+    b_.accept();
+    pull();
+}
+
+void JoinedTab::revert() {
+    push();
+    a_.revert();
+    b_.revert();
+    pull();
+}
+
+void JoinedTab::preview(int i, int pos) {
+    push();
+    if (in_a(i)) a_.preview(i, pos);
+    else b_.preview(i - a_.count(), pos);
+    pull();
+}
+
+void JoinedTab::press(int i, int pos) {
+    push();
+    if (in_a(i)) a_.press(i, pos);
+    else b_.press(i - a_.count(), pos);
+    pull();
+}
+
+void JoinedTab::pick(int i, int pos) {
+    push();
+    if (in_a(i)) a_.pick(i, pos);
+    else b_.pick(i - a_.count(), pos);
+    pull();
+}
+
 }  // namespace nxrt::games::pkp::options_detail
