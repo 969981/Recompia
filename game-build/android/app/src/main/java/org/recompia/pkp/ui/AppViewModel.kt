@@ -52,9 +52,10 @@ data class Sizes(
 
 /** A .nup the player chose, before it is unpacked: [checking] while it is read; then what it takes in <dataRoot>/dump and the free
  *  space, or [error], the player's message for why it cannot be used. [resume]: a stopped unpack of this package is continued. */
-data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val free: Long = 0, val resume: Boolean = false, val error: String? = null,
-    /** Add-ons only, unpacked next to the game files already set up. */
-    val addOnly: Boolean = false)
+data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val need: Long = 0, val free: Long = 0, val resume: Boolean = false,
+    val error: String? = null,
+    /** Add-ons only, unpacked next to the game files already set up; [addOns]: how many it holds. */
+    val addOnly: Boolean = false, val addOns: Int = 0)
 
 data class UiState(
     val hasPermission: Boolean = false,
@@ -218,10 +219,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val offer = withContext(Dispatchers.IO) {
                 try {
-                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) { NupOffer(uri, false, it.total, Storage.freeBytes(), it.resume, addOnly = it.addOnly) }
-                } catch (e: Exception) {
-                    if (e !is java.io.IOException) Log.e(Paths.TAG, "reading the .nup $uri failed", e)
-                    NupOffer(uri, false, error = e.message ?: e.toString())
+                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) {
+                        NupOffer(uri, false, it.total, it.need, Storage.freeBytes(), it.resume, addOnly = it.addOnly, addOns = it.nup.addOns.size)
+                    }
+                } catch (e: Throwable) {
+                    // Throwable: running out of memory on a hostile package must end as a message on the card, not as a crash
+                    if (e is org.recompia.pkp.build.PlayerError) NupOffer(uri, false, error = e.message)
+                    else {
+                        Log.e(Paths.TAG, "reading the .nup $uri failed", e)
+                        NupOffer(uri, false, error = ctx.getString(R.string.ui_nup_err_read))
+                    }
                 }
             }
             update { if (it.nupOffer?.uri == uri) it.copy(nupOffer = offer) else it }

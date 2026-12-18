@@ -275,7 +275,7 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
     val stopped = ui.unpack?.takeIf { !it.done }
     when {
         job.kind == JobKind.COPY_DUMP && job.active -> JobProgress(vm, job, if (job.step == "unpack" || job.step == "addons") R.string.ui_unpack_title else R.string.ui_copy_title)
-        ui.nupOffer != null -> NupOfferCard(vm, ui, ui.nupOffer)
+        ui.nupOffer != null -> NupOfferCard(vm, ui, ui.nupOffer, job.active) { pickNup.launch(arrayOf("*/*")) }
         ui.pendingCopy != null -> CopyOffer(vm, ui, ui.pendingCopy)
         ui.scanning -> {
             Heading(stringResource(R.string.ui_dump_checking))
@@ -300,15 +300,23 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
                 Mono(report.path)
                 RcButton(stringResource(R.string.ui_dump_check_again), { vm.useDump(report.path, ui.dumpMode) }, icon = Icons.Rounded.Refresh)
             } else Body(stringResource(R.string.ui_dump_body))
-            if (job.kind == JobKind.COPY_DUMP && job.error.isNotEmpty()) Banner(job.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error, mono = true)
-            RcButton(stringResource(R.string.ui_dump_choose), { picker.launch(null) }, Modifier.fillMaxWidth().initialFocus(), icon = Icons.Rounded.FolderOpen, kind = Kind.PRIMARY, big = true)
-            RcButton(stringResource(R.string.ui_dump_choose_nup), { pickNup.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Archive)
+            if (job.kind == JobKind.COPY_DUMP && job.error.isNotEmpty()) Banner(job.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error)
+            // a stopped unpack whose .nup file was damaged (its stamp forgot it) leads with another .nup file
+            val nupFirst = stopped != null && !stopped.copy && stopped.source == null
+            val folder = @Composable {
+                RcButton(stringResource(R.string.ui_dump_choose), { picker.launch(null) }, Modifier.fillMaxWidth().then(if (nupFirst) Modifier else Modifier.initialFocus()),
+                    icon = Icons.Rounded.FolderOpen, kind = if (nupFirst) Kind.SECONDARY else Kind.PRIMARY, big = !nupFirst)
+            }
+            if (!nupFirst) folder()
+            RcButton(stringResource(R.string.ui_dump_choose_nup), { pickNup.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth().then(if (nupFirst) Modifier.initialFocus() else Modifier),
+                icon = Icons.Rounded.Archive, kind = if (nupFirst) Kind.PRIMARY else Kind.SECONDARY, big = nupFirst)
+            if (nupFirst) folder()
             FoundDumps(ui) { f, nup ->
                 if (nup) vm.pickedNup(Uri.fromFile(f)) else { changing = false; vm.useDump(f.path, DumpMode.IN_PLACE) }
             }
             RcButton(stringResource(R.string.ui_help_title), onHelp, icon = Icons.Rounded.Info, kind = Kind.QUIET)
             if (changing) RcButton(stringResource(R.string.ui_cancel), { changing = false }, kind = Kind.QUIET)
-            DumpDetails(report)
+            DumpDetails(report, ui.dumpMode == DumpMode.IN_PLACE)
             Text(stringResource(R.string.ui_dump_legal), style = MaterialTheme.typography.bodySmall, color = Rc.text3)
             RcButton(stringResource(R.string.ui_back), onBack, kind = Kind.QUIET)
         }
@@ -411,45 +419,57 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
             RcButton(stringResource(R.string.ui_dump_leftover_delete), onDeleteStopped, icon = Icons.Rounded.Delete, kind = Kind.QUIET, enabled = !busy)
         }
     }
-    DumpDetails(report)
+    DumpDetails(report, inPlace)
 }
 
 /** The game files in <dataRoot>/dump (or a folder inside it) are the ones in use, so a new copy or unpack there replaces them. */
 private fun replacesDump(ui: UiState) = AppViewModel.inDumpDir(ui.dumpPath) && ui.report?.chosen != null
 
 @Composable
-private fun NupOfferCard(vm: AppViewModel, ui: UiState, o: NupOffer) {
+private fun NupOfferCard(vm: AppViewModel, ui: UiState, o: NupOffer, busy: Boolean, pickNup: () -> Unit) {
     val ctx = LocalContext.current
-    Heading(stringResource(R.string.ui_nup_offer_title))
+    Heading(stringResource(if (o.error != null) R.string.ui_nup_offer_bad_title else R.string.ui_nup_offer_title))
     when {
         o.checking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             CircularProgressIndicator(Modifier.size(24.dp), color = Rc.accent, strokeWidth = 3.dp)
             Body(stringResource(R.string.ui_nup_offer_checking))
         }
-        o.error != null -> Banner(o.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error)
+        o.error != null -> {
+            Banner(o.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error)
+            RcButton(stringResource(R.string.ui_nup_choose_other), pickNup, Modifier.fillMaxWidth().initialFocus(), icon = Icons.Rounded.Archive, kind = Kind.PRIMARY, big = true)
+        }
         else -> {
-            Body(stringResource(if (o.addOnly) R.string.ui_nup_offer_addons_body else R.string.ui_nup_offer_body, shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.free)))
+            // the space figures are the check's own: what it writes and a spare, less what it replaces or keeps
+            Body(stringResource(if (o.addOnly) R.string.ui_nup_offer_addons_body else R.string.ui_nup_offer_body,
+                shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.need), ctx.size(o.free)))
+            Body(when (o.addOns) {
+                0 -> stringResource(R.string.ui_nup_offer_no_addons)
+                1 -> stringResource(R.string.ui_nup_offer_one_addon)
+                else -> stringResource(R.string.ui_nup_offer_addons, o.addOns)
+            })
             if (o.resume) Body(stringResource(R.string.ui_nup_offer_resume))
             else if (replacesDump(ui) && !o.addOnly) Banner(stringResource(R.string.ui_offer_replaces, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
             RcButton(stringResource(R.string.ui_nup_offer_start), { vm.startNup(o.uri) }, Modifier.fillMaxWidth().initialFocus(),
-                icon = Icons.Rounded.Archive, kind = Kind.PRIMARY, big = true)
+                icon = Icons.Rounded.Archive, kind = Kind.PRIMARY, big = true, enabled = !busy)
         }
     }
-    RcButton(stringResource(R.string.ui_cancel), vm::cancelNup, kind = Kind.QUIET)
+    RcButton(stringResource(if (o.error != null) R.string.ui_back else R.string.ui_cancel), vm::cancelNup, kind = Kind.QUIET)
 }
 
 @Composable
 private fun CopyOffer(vm: AppViewModel, ui: UiState, uri: Uri) {
     val ctx = LocalContext.current
     Heading(stringResource(R.string.ui_copy_offer_title))
-    Body(stringResource(R.string.ui_copy_offer_body, shown(Paths.dumpDir.path), ctx.size(ui.sizes.free)))
+    // about the size of the game files this release needs (the add-ons come on top)
+    Body(stringResource(R.string.ui_copy_offer_body, shown(Paths.dumpDir.path), ctx.size(ui.sizes.free), ctx.size(ui.supported.builds.firstOrNull()?.romfsBytes ?: -1)))
     if (replacesDump(ui)) Banner(stringResource(R.string.ui_offer_replaces, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
-    RcButton(stringResource(R.string.ui_copy_start), { vm.startCopy(uri) }, Modifier.fillMaxWidth().initialFocus(), kind = Kind.PRIMARY, big = true)
+    RcButton(stringResource(R.string.ui_copy_start), { vm.startCopy(uri) }, Modifier.fillMaxWidth().initialFocus(), kind = Kind.PRIMARY, big = true,
+        enabled = !vm.job.collectAsStateWithLifecycle().value.active)
     RcButton(stringResource(R.string.ui_cancel), vm::cancelCopy, kind = Kind.QUIET)
 }
 
 @Composable
-private fun DumpDetails(report: DumpScanner.Report?) {
+private fun DumpDetails(report: DumpScanner.Report?, inPlace: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
     RcButton(stringResource(if (open) R.string.ui_hide_details else R.string.ui_show_details), { open = !open }, kind = Kind.QUIET)
     if (!open) return
@@ -485,7 +505,7 @@ private fun DumpDetails(report: DumpScanner.Report?) {
         Text(LAYOUT, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = Rc.text3,
             softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState()))
         Text(stringResource(R.string.ui_dump_detail_decrypted), style = MaterialTheme.typography.bodySmall, color = Rc.text2)
-        Text(stringResource(R.string.ui_dump_detail_readonly), style = MaterialTheme.typography.bodySmall, color = Rc.text2)
+        if (inPlace) Text(stringResource(R.string.ui_dump_detail_readonly), style = MaterialTheme.typography.bodySmall, color = Rc.text2)
     }
 }
 

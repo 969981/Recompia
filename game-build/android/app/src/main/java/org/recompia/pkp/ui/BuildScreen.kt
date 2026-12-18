@@ -264,7 +264,7 @@ fun BuildPanel(vm: AppViewModel, inWizard: Boolean, onFinish: () -> Unit, onChan
             // the build driver needs 2.6 GiB in the work area for a fresh build (less when resuming: what is there counts)
             val buildNeed = BUILD_FREE - maxOf(0L, ui.sizes.build)
             val buildRoom = ui.sizes.free < 0 || ui.sizes.free >= buildNeed
-            if (tools && !buildRoom) Banner(stringResource(R.string.ui_err_no_space, BuildService.gib(buildNeed), BuildService.gib(ui.sizes.free)),
+            if (tools && !buildRoom) Banner(stringResource(R.string.ui_err_no_space, LocalContext.current.size(buildNeed), LocalContext.current.size(ui.sizes.free)),
                 Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
             if (ui.report?.chosen == null) Banner(stringResource(R.string.ui_build_needs_files), Rc.info, Rc.tintInfo, Icons.Rounded.Info)
             var optimize by remember { mutableStateOf(org.recompia.pkp.build.BuildOptions.optimize(ctx)) }

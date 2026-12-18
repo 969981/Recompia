@@ -31,6 +31,7 @@ import org.recompia.pkp.BuildConfig
 import org.recompia.pkp.GameLauncher
 import org.recompia.pkp.Paths
 import org.recompia.pkp.R
+import org.recompia.pkp.ui.size
 import java.io.File
 import java.io.IOException
 import java.io.PrintWriter
@@ -38,6 +39,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+/** A job's failure in the player's words (shown as it is); any other error of a game files job is logged and shown as a plain sentence. */
+class PlayerError(message: String) : IOException(message)
 
 enum class JobKind { BUILD, IMPORT_LIBRARY, IMPORT_SHADERS, COPY_DUMP, SHADERS }
 
@@ -129,8 +133,10 @@ class BuildService : Service() {
                 // ERROR with its message, not kill the service thread and leave the job RUNNING
                 if (cancelled) RunState.CANCELLED else {
                     Log.e(Paths.TAG, "job ${kind.name} failed", e)
-                    out.println("ERROR: ${e.message}")
-                    state.update { it.copy(error = it.error.ifEmpty { e.message ?: e.javaClass.simpleName }) }
+                    out.println("ERROR: $e")
+                    // a copy or unpack shows the player's sentence, never the English of a file system error
+                    val msg = if (kind == JobKind.COPY_DUMP && e !is PlayerError) getString(R.string.ui_dump_err_job) else e.message ?: e.javaClass.simpleName
+                    state.update { it.copy(error = it.error.ifEmpty { msg }) }
                     RunState.ERROR
                 }
             }
@@ -399,7 +405,10 @@ class BuildService : Service() {
         val folder = if (uri.scheme == "file") File(uri.path.orEmpty()).isDirectory else DocumentsContract.isTreeUri(uri)
         if (!folder) return unpackNup(uri, out)
         step("copy", 1, 1)
-        val root = Copier.nodeOf(this, uri) ?: throw IOException("cannot read $uri")
+        val root = runCatching { Copier.nodeOf(this, uri) }.getOrNull() ?: run {
+            out.println("copy: $uri cannot be read")
+            throw PlayerError(getString(R.string.ui_copy_err_gone))
+        }
         val parts = mutableListOf<Pair<Node, File>>()
         val dump = Paths.dumpDir
         val updates = root.child("updates")?.children()?.filter { it.isDir && it.child("exefs") != null }
@@ -413,7 +422,7 @@ class BuildService : Service() {
                 base?.child("romfs")?.let { parts += it to File(dump, "base/romfs") }
             }
             base != null -> base.children().filter { it.isDir }.forEach { parts += it to File(dump, "base/${it.name}") }
-            else -> throw IOException(getString(R.string.ui_dump_err_no_layout))
+            else -> throw PlayerError(getString(R.string.ui_dump_err_no_layout))
         }
         // add-ons (DLC) sit in aoc/<id>/romfs next to the game files; DumpScanner finds them in the copy's aoc/ and sets [fs] aoc_dir
         val aoc = root.child("aoc")
@@ -456,7 +465,8 @@ class BuildService : Service() {
                     plan.nup.extract(e, f, plan.resume, { cancelled }) { moved += it; progress(moved, plan.total, label) }
                 } catch (x: Nup.Damaged) {
                     out.println("nup: ${f.relativeTo(dump)}: ${x.message}")
-                    throw IOException(NupUnpack.message(this, x))
+                    NupUnpack.damaged(plan)
+                    throw PlayerError(NupUnpack.message(this, x))
                 }
                 out.println("nup: ${f.relativeTo(dump)}: ${e.size} bytes${if (e.zstd) " (zstd ${e.stored})" else ""}, " +
                     if (wrote) "written in ${System.currentTimeMillis() - t} ms" else "already there")
@@ -468,7 +478,7 @@ class BuildService : Service() {
 
     private fun checkFree(need: Long) {
         val free = Paths.dataRoot.also { it.mkdirs() }.usableSpace
-        if (need > free) throw IOException(getString(R.string.ui_err_no_space, gib(need), gib(free)))
+        if (need > free) throw PlayerError(getString(R.string.ui_err_no_space, size(need), size(free)))
     }
 
     // ---- state and notification ----------------------------------------------------------------------------------------------
