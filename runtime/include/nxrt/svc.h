@@ -55,6 +55,9 @@ uint64_t svc_current_heap_size();
 // mapped module images and a fixed overhead (the kernel's resource limit). Default 0xCD500000 (a console application's pool);
 // [memory] app_memory_mb overrides.
 uint64_t svc_total_memory();
+// Memory a game layer adds on top of a configured [memory] app_memory_mb because it grew a guest allocation that value was sized for
+// (the told memory sets the game's heap, and the grown allocation comes out of that heap). Call before the game first asks; logged.
+void svc_add_total_memory(uint64_t bytes, const char* why);
 
 // Helper for handlers.
 inline void svc_ret(::Ctx* c, uint32_t rc) { c->x[0] = rc; }

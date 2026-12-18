@@ -33,6 +33,10 @@
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
 - **Now** The Mods tab shows the saved values.
+- **Before** On phones with a large screen, game 3.0.0 quit by itself about two seconds after start (#1289, #1311, #1290).
+- **Now** The memory the game is told grows with the graphics memory made bigger for the screen, and the game starts. No Set up again.
+- **Still not** A `[memory] heap_gb` set lower than the phone default can still be too small; `pkp.log` then says to raise it.
+
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
