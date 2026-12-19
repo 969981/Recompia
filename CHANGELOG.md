@@ -112,6 +112,9 @@
 - **Still not** Seen in a running game: the talk, gift, event start, emote and last storage slot lines. Their places come from the 3.0.0 game code.
 - **Before** On Android, a custom GPU driver whose library could not be loaded left the game on the phone's own driver without a word, while the app still named the custom driver. A driver offering less than Vulkan 1.3 ended the game at start.
 - **Now** Both are caught at start: the game uses the phone's own driver and Home says why, so Use the system driver is one tap away.
+- **Before** On Android, Settings > GPU driver offered a driver zip only on phones with a Qualcomm Adreno GPU (#965).
+- **Now** Phones with other GPUs (Mali, Xclipse, PowerVR) can install a driver zip too, such as a Mesa PanVK build for Mali, marked Experimental: the phone's own driver stays the safe choice, and Use the system driver undoes the choice.
+- **Still not** No driver is included or recommended for these GPUs, and the setup wizard has no driver step on them.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
