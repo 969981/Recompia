@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The mods the launcher carries itself: a package built into the launcher (`launcher/src-tauri/carried/`) that stands in for the mod
-//! hub's copy of the same mod until the hub has a newer version. Today: Community Achievements 0.4.3 (each player's achievements are
-//! their own, the progress so far copied to the first player, on top of 0.4.1's visited-place fix and achievements.json), while the
-//! hub still has 0.4.0. Its source is the Modtopia
-//! repository's `catalog/community-achievements`.
+//! hub's copy of the same mod until the hub has a newer version. Community Achievements comes from
+//! `catalog/community-achievements` in Dittobyte/modtopia.
 //!
 //! - Installing (`mods_install::install_best`): the carried package when the hub has no newer version (or cannot be reached), else the
 //!   hub's. A tie goes to the carried one: the hub's copy of the same version may not hold the fix.
@@ -30,9 +28,9 @@ pub struct Carried {
 
 const CARRIED: &[Carried] = &[Carried {
     id: crate::achievements::MOD_ID,
-    version: "0.4.3",
-    file: "community_achievements-0.4.3.pkmod",
-    bytes: include_bytes!("../carried/community_achievements-0.4.3.pkmod"),
+    version: "0.4.5",
+    file: "community_achievements-0.4.5.pkmod",
+    bytes: include_bytes!("../carried/community_achievements-0.4.5.pkmod"),
 }];
 
 pub fn find(id: &str) -> Option<&'static Carried> {
@@ -106,7 +104,7 @@ mod tests {
     fn the_hub_wins_only_with_a_newer_version() {
         let c = find(crate::achievements::MOD_ID).unwrap();
         assert!(c.wins_over(None) && c.wins_over(Some("0.4.0")) && c.wins_over(Some("0.4.2")) && c.wins_over(Some(c.version)));
-        assert!(!c.wins_over(Some("0.4.4")) && !c.wins_over(Some("1.0.0")));
+        assert!(!c.wins_over(Some("0.4.6")) && !c.wins_over(Some("1.0.0")));
     }
 
     #[test]
@@ -114,7 +112,7 @@ mod tests {
         let c = find(crate::achievements::MOD_ID).unwrap();
         let dir = temp_game_dir("carried-refresh");
         let mods_dir = mods::ensure_mods_dir(&dir).unwrap();
-        fs::write(mods_dir.join("hub-copy.pkmod"), pkmod(c.id, "0.4.0", false)).unwrap();
+        fs::write(mods_dir.join("hub-copy.pkmod"), pkmod(c.id, "0.4.3", false)).unwrap();
         assert_eq!(refresh(&dir).unwrap(), [c.id]);
         assert_eq!(mods::installed(&dir, c.id), Some((c.version.to_string(), c.file.to_string())));
         assert!(!mods_dir.join("hub-copy.pkmod").exists(), "the older file goes");

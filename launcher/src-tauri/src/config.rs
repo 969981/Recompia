@@ -61,7 +61,7 @@ pub struct Config {
     /// until they pick one, and Experimental never offers an update either way. Written by the page, before the install it starts; it
     /// counts only while it names the running version (update_cmds.rs follows_latest), so an install that never finished leaves Latest.
     pub picked_version: String,
-    /// Once per launcher start, update the installed mods from the mod hub (mods_update.rs). Off unless the player switches it on.
+    /// Also update non-bundled mods from the hub at startup. Built-ins always check for updates.
     pub mods_auto_update: bool,
     /// The player unlocked the Community Achievements mod (mods_lock.rs): it may be switched off or removed, and the launcher no longer
     /// installs or switches it on by itself. Locked unless the player unlocks it.

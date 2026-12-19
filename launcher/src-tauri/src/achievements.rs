@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The Achievements page: a mirror of the Modtopia community tracker. The list is the launcher's own copy of the mod's
+//! The Achievements page: a mirror of the Modtopia community tracker. The mod writes its list after launch. Until then we use the bundled list
 //! (`carried/achievements.json`, the version of the package the launcher carries, mods_carried.rs), everyone's counts come from the
 //! Community Achievements service, the active player's own from the mod's `earned.tsv`, and the pictures from the mod's folder of the
 //! Modtopia repository. The launcher only ever GETs: the mod is the one that reports (to the service, under a random number), so
@@ -32,6 +32,8 @@ fn stats_url() -> String {
 /// One achievement of the mod's list (names and sentences are the mod's, in English).
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Achievement {
+    #[serde(default)]
+    available_300: bool,
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -340,14 +342,53 @@ pub struct Kept {
     pub pictures: PathBuf,
 }
 
+/// The mod rewrites list.tsv on startup. A game switch can leave the other build's list on disk.
+fn mod_list(text: &str, game: &str) -> Option<Vec<Achievement>> {
+    let mut lines = text.lines();
+    if lines.next()?.strip_prefix("# game\t")? != game {
+        return None;
+    }
+    let mut items = Vec::new();
+    for line in lines.filter(|line| !line.starts_with('#')) {
+        let mut fields = line.split('\t');
+        let (id, name, desc) = (fields.next()?, fields.next()?, fields.next()?);
+        let goal = fields.next()?.parse::<u64>().ok()?;
+        if goal == 0 {
+            continue; // planned achievements have no target yet
+        }
+        if items.len() >= 512 || id.is_empty() || id.len() > 80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || items.iter().any(|a: &Achievement| a.id == id)
+        {
+            return None;
+        }
+        let cat = LIST.iter().find(|a| a.id == id).map(|a| a.cat.clone()).unwrap_or_default();
+        items.push(Achievement { id: id.into(), name: name.into(), desc: desc.into(), cat, goal, available_300: game == "3.0.0" });
+    }
+    (!items.is_empty()).then_some(items)
+}
+
+fn visible_list(game_dir: &Path, game: &str, earned: &HashMap<String, i64>) -> Vec<Achievement> {
+    let mut text = String::new();
+    let current = std::fs::File::open(data_dir(game_dir).join("list.tsv")).ok()
+        .and_then(|file| file.take(256 * 1024).read_to_string(&mut text).ok())
+        .and_then(|_| mod_list(&text, game));
+    let mut list = current.unwrap_or_else(|| LIST.iter().filter(|a| game != "3.0.0" || a.available_300).cloned().collect());
+    for a in LIST.iter().filter(|a| earned.contains_key(&a.id)) {
+        if !list.iter().any(|item| item.id == a.id) {
+            list.push(a.clone());
+        }
+    }
+    list
+}
+
 /// Builds the page. `refresh` reads the counts again; otherwise this session's copy is used.
 pub fn view(game_dir: &Path, stats: &StatsStore, kept: &Kept, refresh: bool) -> Result<AchievementsView, String> {
     let earned = read_earned(game_dir);
     let counts = load_stats(stats, &stats_url(), &kept.stats, refresh);
-    let pics = pictures(&kept.pictures, &LIST.iter().map(Achievement::picture).collect::<Vec<_>>(), true);
-    let list = LIST
-        .iter()
-        .cloned()
+    let game = crate::modtopia_ffi::game_version();
+    let visible = visible_list(game_dir, game, &earned);
+    let pics = pictures(&kept.pictures, &visible.iter().map(Achievement::picture).collect::<Vec<_>>(), true);
+    let list = visible.into_iter()
         .zip(pics)
         .map(|(a, picture)| ItemView {
             players: counts.as_ref().map(|(s, _)| s.earned.get(&a.id).copied().unwrap_or(0)),
@@ -392,6 +433,7 @@ mod tests {
         assert_eq!(l.mod_version, crate::mods_carried::find(MOD_ID).unwrap().version, "the list follows the package the launcher carries");
         assert_eq!(LIST.len(), l.list.len());
         assert!(LIST.len() > 40);
+        assert_eq!(LIST.iter().filter(|a| a.available_300).count(), 10);
         for a in LIST.iter() {
             assert!(picture_ok(&a.picture()).is_some(), "{} has a picture address the launcher takes", a.id);
             assert!(!a.name.is_empty() && !a.cat.is_empty() && a.goal > 0, "{}", a.id);
@@ -400,6 +442,21 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), LIST.len(), "ids are unique");
+    }
+
+    #[test]
+    fn a_new_mod_can_extend_the_list_without_a_launcher_update() {
+        let dir = temp_game("mod-list");
+        let earned = parse_earned("fresh_start\t123\n");
+        assert_eq!(visible_list(&dir, "3.0.0", &earned).len(), 11);
+        let text = "# game\t3.0.0\nnew_goal\tNew\tDescription\t5\t1\nplanned\tSoon\tLater\t0\t\n";
+        std::fs::create_dir_all(data_dir(&dir)).unwrap();
+        std::fs::write(data_dir(&dir).join("list.tsv"), text).unwrap();
+        let items = visible_list(&dir, "3.0.0", &earned);
+        assert_eq!(items.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["new_goal", "fresh_start"]);
+        assert_eq!(visible_list(&dir, "2.0.1", &earned).len(), LIST.len());
+        assert!(mod_list(&text.replace("new_goal", "../bad"), "3.0.0").is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -163,6 +163,10 @@ pub fn parse(body: &[u8]) -> Result<Catalog, String> {
         let Ok(e) = serde_json::from_value::<Entry>(m.clone()) else { continue };
         // a record with no release carries a placeholder id, which names no mod
         let id = if e.status == OK { e.id.as_str() } else { "" };
+        // Built-in ids receive automatic code updates only from the Modtopia project.
+        if crate::mods_carried::find(id).is_some() && !e.repo.eq_ignore_ascii_case("Dittobyte/modtopia") {
+            continue;
+        }
         if !readable(&e) || crate::mods_hidden::hidden(&e.repo, id) {
             continue;
         }
