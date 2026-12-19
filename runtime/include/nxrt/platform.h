@@ -49,8 +49,12 @@ bool minimized();
 enum WindowModeBits : int { kModeWindowed = 1, kModeBorderless = 2, kModeExclusive = 4 };
 int window_modes();
 // The window is landscape whatever its size says now: the app is locked to landscape (Android: SDL_HINT_ORIENTATIONS), so a taller
-// than wide size is a moment of the activity turning (at start), not the shape to render for. Desktop: false (a tall window is real).
+// than wide size is a moment of the activity turning (at start), not the shape to render for. Desktop, and Android with the app's
+// Portrait screen setting: false (a tall window is real).
 bool landscape_only();
+// Android with the app's Portrait screen setting (NXRT_ANDROID_PORTRAIT): the game is upright and its 16:9 picture always letterboxed
+// ([display] keep_aspect off would stretch it about four times as tall). Desktop: false.
+bool portrait();
 bool focused();
 bool visible();
 

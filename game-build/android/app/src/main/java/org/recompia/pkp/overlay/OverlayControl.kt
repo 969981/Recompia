@@ -7,15 +7,20 @@
 
 package org.recompia.pkp.overlay
 
-/** The two screens of a foldable in landscape, each with its own saved layout: the narrow cover screen (very wide) and the inner one (nearly square). */
+/** The screen shapes that each keep their own saved layout: a foldable's narrow cover screen (very wide, a phone in landscape), its
+ *  nearly square inner screen, and a phone held upright (the app's Portrait screen setting), so editing one never moves the others. */
 enum class OverlayLayout(val prefKey: String) {
     Cover(OverlayPrefs.LAYOUT_COVER),
-    Inner(OverlayPrefs.LAYOUT_INNER);
+    Inner(OverlayPrefs.LAYOUT_INNER),
+    Portrait(OverlayPrefs.LAYOUT_PORTRAIT);
 
     companion object {
-        /** Wider than 1.6:1 counts as the cover screen (a phone in landscape); the inner screen is about 1.16:1. */
-        fun forSize(width: Int, height: Int): OverlayLayout =
-            if (height > 0 && width.toFloat() / height >= 1.6f) Cover else Inner
+        /** Wider than 1.6:1 counts as the cover screen; taller than wide is portrait; between them (the inner screen, about 1.16:1) is Inner. */
+        fun forSize(width: Int, height: Int): OverlayLayout = when {
+            height > 0 && width.toFloat() / height >= 1.6f -> Cover
+            width > 0 && width < height -> Portrait
+            else -> Inner
+        }
     }
 }
 

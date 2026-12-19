@@ -80,6 +80,14 @@ class GameActivity : SDLActivity() {
         Log.i(Paths.TAG, "game start: " + (if (problem == null) "library ready" else "no game library, SDL shows the reason") +
             (if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)
                 "; the lock screen is showing: a release build waits behind it until the phone is unlocked" else ""))
+        // Settings > Portrait screen: set before SDL makes its surface, so the game's window (and the picture's shape, fixed at the
+        // runtime's start) is upright from the first frame; the runtime then asks SDL for portrait too
+        portrait = org.recompia.pkp.overlay.OverlayPrefs.portrait(org.recompia.pkp.overlay.OverlayPrefs.of(this))
+        if (portrait) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            runCatching { android.system.Os.setenv("NXRT_ANDROID_PORTRAIT", "1", true) }   // the runtime's SDL orientation hint (platform.cpp)
+        }
+        Log.i(Paths.TAG, "game screen: " + if (portrait) "portrait (Settings), the picture 16:9 across the width" else "landscape")
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply {
@@ -95,6 +103,7 @@ class GameActivity : SDLActivity() {
     }
 
     private var loading: LoadingScreen? = null
+    private var portrait = false
 
     /** The runtime's poll for the app's messages (os_android_app_message.cpp, by name over JNI): see TouchOverlay.takeMessage. */
     @Suppress("unused")

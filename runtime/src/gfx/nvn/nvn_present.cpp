@@ -130,6 +130,16 @@ void present_on_render_thread(Window* w, int index, bool again) {
         tu.present_out_w.store(static_cast<int>(fi.extent.width), std::memory_order_relaxed);
         tu.present_out_h.store(static_cast<int>(fi.extent.height), std::memory_order_relaxed);
     }
+    {   // once per change of shape (at most 8): what the present draws where, so a stretched or letterboxed picture shows in the log
+        static uint32_t last[6] = {}, told = 0;
+        const uint32_t now[6] = {e.width, e.height, static_cast<uint32_t>(crop[2]), static_cast<uint32_t>(crop[3]), fi.extent.width, fi.extent.height};
+        if (told < 8 && !std::equal(std::begin(now), std::end(now), std::begin(last))) {
+            ++told;
+            std::copy(std::begin(now), std::end(now), std::begin(last));
+            NXLOG_I("nvn.gpu", "present: picture %ux%u (crop %dx%d at %d,%d) on a %ux%u screen, %s", e.width, e.height, crop[2], crop[3], crop[0], crop[1],
+                    fi.extent.width, fi.extent.height, keep_aspect() ? "letterboxed to its shape" : "stretched to the screen ([display] keep_aspect off)");
+        }
+    }
     pp->set_flip_y(window_origin_mode() == NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT);   // the game runs with the lower-left origin (mode 0)
     // HDR scene / HDR swapchain / FSR 1 or NIS / picture controls / a colour matrix go through the output pass (S14); everything else is the
     // plain present pass of the SDR path

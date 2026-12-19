@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Added
+- **Before** On Android the game always ran in landscape, also on a phone held upright with a controller around it (#1294).
+- **Now** Settings > Screen > Portrait screen (Experimental) holds the game upright. The 3D view fills the whole tall screen without stretching, and its horizontal angle narrows a little on very tall screens (70 % at 9:20) so the edges do not bulge. The title and the loading screens span the screen's width (the game's own layout camera shrank them to about 40 % upright), the HUD stays sharp on the low-memory profile, and the touch controls keep a layout of their own for portrait. Landscape and the near-square inner screen of a foldable are unchanged. On game 3.0.0 and 2.0.1a press **Set up again** once (one new hook site).
+- **Still not** The HUD stays in a 16:9 band in the middle of the screen instead of moving to the corners, and the speech bubbles over characters in the world draw their line of text one line low, cut by the bubble's lower edge.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
