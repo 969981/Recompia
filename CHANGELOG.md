@@ -128,6 +128,9 @@
 - **Before** Some English texts in the Android app were wrong: the space needed to translate shaders ("more"), what brings a deleted shader cache back, and where the upscaler and the item count are in the game's Settings.
 - **Now** They are right, in English and in the nine new languages.
 
+### Thanks
+A huge thank you to @Copexit, who wrote 28 of the 29 pull requests in this release: the Android .nup setup, the Mods page, Portrait screen, the phone speed-ups, the nine new languages and many 3.0.0 fixes. Thanks also to @Frank-jpeg for the Simplified Chinese translation of the Android app.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
