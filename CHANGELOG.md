@@ -97,6 +97,11 @@
 - **Now** They read the right place on 3.0.0. Nothing changes on game 2.0.1.
 - **Still not** A look that a 3.0.0 server saved before this update is not repaired; the player's own look replaces it at the next join. The server and every player need this same version. Update only: no Set up again, shaders are unchanged.
 
+### Added
+- **Before** The Android app was English only, even on a Simplified Chinese system.
+- **Now** The Android app follows the system language and displays the full interface (launcher and touch overlay) in Simplified Chinese on Simplified Chinese systems.
+- **Still not** Other system languages stay in English, and there is no manual language switch in the app.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
