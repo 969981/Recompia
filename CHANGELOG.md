@@ -32,6 +32,9 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** On phones, the game woke all of its helper threads for every batch of small jobs, even for one or two jobs, while the thread that waited for them slept.
+- **Now** The waiting thread takes jobs too and only the helpers that are needed wake up: about 7 % more frames per second on a Snapdragon 8 Gen 3 at a low resolution (game 3.0.0). Game 3.0.0 on every platform, and game 2.0.1a on Android, is asked for **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
+- **Still not** Where the graphics chip is the limit, expect little or no gain, and a Tensor G2 showed none. Computers run as before.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
