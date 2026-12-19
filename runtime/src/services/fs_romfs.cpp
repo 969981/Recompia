@@ -132,6 +132,7 @@ struct Node {
     uint64_t data = 0;           // files: offset of the data from the partition start
     int layer = kLayerGame;      // the layer it is served from: kLayerGame, kLayerBase, or the index of its mod folder (make_layout's mod_dirs)
     bool over_game = false;      // a mod's file: a file of the update or base game stands under it (it replaces one)
+    bool packed = false;         // compressed in a .nup: cannot be served, a layer above must hold its unpacked copy
 };
 
 std::string shown(const Node& n) { return n.path.empty() ? std::string("/") : n.path; }
@@ -160,6 +161,13 @@ bool scan(Node& dir, std::string& msg) {
         if (name.empty() || name.size() > kMaxName) {
             msg = "name cannot be stored in a RomFS (1 to 255 bytes of UTF-8): " + shown(dir) + "/" + name;
             return false;
+        }
+        // a file an unpack or a copy was writing when it stopped (Android's Copier and .nup unpack write <name>.part, then rename
+        // it): never part of the game, and serving it would count it as game data
+        if (name.size() > 5 && name.compare(name.size() - 5, 5, ".part") == 0) {
+            NXLOG_W("fs", "romfs: %s/%s skipped: an unfinished copy (.part)", shown(dir).c_str(), name.c_str());
+            it.increment(ec);
+            continue;
         }
         Node k;
         k.name = name;
@@ -206,10 +214,11 @@ void sort_tree(Node& d) {
         if (k.is_dir) sort_tree(k);
 }
 
-// Fills root from the RomFS of a .nup package: every file is a range of the package file.
+// Fills root from the RomFS of a .nup package: every stored file is a range of the package file. A compressed file is listed as
+// `packed`: make_layout refuses it unless a layer above holds its unpacked copy.
 bool scan_nup(const std::string& nup_path, Node& root, std::string& msg) {
     nup::Content c;
-    if (!nup::open(nup_path, c, &msg)) return false;
+    if (!nup::open(nup_path, c, &msg, true)) return false;
     if (c.romfs.empty()) {
         msg = nup_path + " has no RomFS";
         return false;
@@ -236,6 +245,7 @@ bool scan_nup(const std::string& nup_path, Node& root, std::string& msg) {
         k.host = root.host;
         k.size = f.size;
         k.src = f.offset;
+        k.packed = f.packed;
         if (k.name.size() > kMaxName || k.path.size() > kMaxPath) {
             msg = "name or path too long for a RomFS: " + k.path;
             return false;
@@ -298,7 +308,7 @@ bool scan_root(const std::string& host_dir, Node& root, std::string* err) {
     std::error_code ec;
     const std::filesystem::path abs = std::filesystem::absolute(dir, ec);
     if (ec || (!packaged && !std::filesystem::is_directory(abs, ec))) {
-        if (err) *err = "not a folder: " + host_dir;
+        if (err) *err = std::filesystem::exists(abs, ec) ? "not a folder: " + host_dir : "the folder " + host_dir + " was not found (moved or deleted?)";
         return false;
     }
     root.is_dir = true;
@@ -317,7 +327,7 @@ void mark_layer(Node& n, int layer) {
 
 // Puts every entry of `base` that `top` lacks under `top` (the files of `top` win; a folder in both is merged). False with msg set when one
 // layer has a file where the other has a folder: such a pair cannot be layered. A file of `top` over a game file (or over a mod's file that
-// replaces one) is marked over_game.
+// replaces one) is marked over_game. A game file over a compressed file of a .nup is its unpacked copy, so the sizes must agree.
 bool overlay(Node& top, Node&& base, std::string& msg) {
     for (Node& b : base.kids) {
         auto it = std::find_if(top.kids.begin(), top.kids.end(), [&](const Node& k) { return k.name == b.name; });
@@ -328,6 +338,10 @@ bool overlay(Node& top, Node&& base, std::string& msg) {
             return false;
         } else if (it->is_dir) {
             if (!overlay(*it, std::move(b), msg)) return false;
+        } else if (b.packed && it->layer == kLayerGame && it->size != b.size) {
+            msg = b.path + " is " + std::to_string(it->size) + " bytes, which does not match the size of the .nup file's copy (" +
+                  std::to_string(b.size) + " bytes): choose the game files again so it is unpacked again";
+            return false;
         } else {
             it->over_game = it->over_game || b.layer < 0 || b.over_game;   // a file of `top` stands where `base` has one
         }
@@ -373,6 +387,20 @@ bool make_layout(const std::string& host_dir, const std::string& base_dir, const
 
     std::vector<Node*> dirs{&root}, files;
     flatten(root, dirs, files);
+    uint32_t packed = 0;
+    std::string first_packed;
+    for (const Node* f : files) {
+        if (!f->packed) continue;
+        if (packed++ == 0) first_packed = f->path;
+        NXLOG_E("fs", "romfs: %s is compressed in the .nup ([fs] romfs_base) and has no unpacked copy in [fs] romfs", f->path.c_str());
+    }
+    if (packed > 0) {
+        if (err)
+            *err = "some game files are missing: " + first_packed +
+                   (packed > 1 ? " and " + std::to_string(packed - 1) + " more files were" : std::string(" was")) +
+                   " not unpacked from the .nup file, which cannot be read in place for them. Choose the game files again so they are unpacked";
+        return false;
+    }
     auto by_path = [](const Node* a, const Node* b) { return a->path < b->path; };
     std::sort(dirs.begin(), dirs.end(), by_path);
     std::sort(files.begin(), files.end(), by_path);

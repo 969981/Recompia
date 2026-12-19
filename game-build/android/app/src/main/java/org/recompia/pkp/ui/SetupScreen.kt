@@ -307,7 +307,8 @@ private fun DumpStep(vm: AppViewModel, ui: UiState, onBack: () -> Unit, onNext: 
                 StoppedActions(vm, stopped, job.active, primary = true) { askDelete = true }
             } else if (report != null && report.chosen == null) {
                 report.problems.forEach { ProblemCard(problemView(it)) }
-                Mono(report.path)
+                // the place the player has to put something back: a .nup file read in place is that file, else the folder
+                Mono(report.problems.filterIsInstance<DumpScanner.Problem.NupGone>().firstOrNull()?.path ?: report.path)
                 RcButton(stringResource(R.string.ui_dump_check_again), { vm.useDump(report.path, ui.dumpMode) }, icon = Icons.Rounded.Refresh)
             } else Body(stringResource(R.string.ui_dump_body))
             if (job.kind == JobKind.COPY_DUMP && job.error.isNotEmpty()) Banner(job.error, Rc.danger, Rc.tintDanger, Icons.Rounded.Error)
@@ -409,20 +410,26 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     val size = c.exefsBytes + c.romfsBytes
     val free = ui.sizes.free
     val inPlace = ui.dumpMode == DumpMode.IN_PLACE
+    val nup = report.nup.isNotEmpty()
     Banner(
         when {
             inPlace -> stringResource(R.string.ui_dump_in_place, ctx.size(size))
+            nup -> stringResource(R.string.ui_dump_nup_in_place, shown(report.nup))
             ui.unpack?.let { !it.copy && !it.addOnly } == true -> stringResource(R.string.ui_dump_unpacked, shown(Paths.dumpDir.path))
             else -> stringResource(R.string.ui_dump_copied, shown(Paths.dumpDir.path))
         },
         Rc.info, Rc.tintInfo, Icons.Rounded.FolderOpen,
     )
-    Text(stringResource(R.string.ui_dump_sizes, ctx.size(size), ctx.size(free)), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
+    if (nup) Banner(stringResource(R.string.ui_dump_nup_keep), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
+    Text(if (nup) stringResource(R.string.ui_dump_sizes_nup, ctx.size(size - report.nupBytes), ctx.size(report.nupBytes), ctx.size(free))
+        else stringResource(R.string.ui_dump_sizes, ctx.size(size), ctx.size(free)), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
     RcButton(stringResource(R.string.ui_continue), onNext, Modifier.fillMaxWidth().initialFocus(), kind = Kind.PRIMARY, big = true)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         RcButton(stringResource(R.string.ui_change), onChange, icon = Icons.Rounded.FolderOpen)
         if (inPlace && !c.path.startsWith(Paths.dataRoot.path)) RcButton(stringResource(R.string.ui_dump_copy_instead), vm::copyInPlaceDump, kind = Kind.QUIET, enabled = !busy)
+        if (nup) RcButton(stringResource(R.string.ui_dump_nup_unpack_all), vm::unpackNupWhole, kind = Kind.QUIET, enabled = !busy)
     }
+    if (nup) Text(stringResource(R.string.ui_dump_nup_unpack_all_hint, ctx.size(report.nupBytes)), style = MaterialTheme.typography.bodySmall, color = Rc.text3)
     // game files read in place, while Recompia's folder still holds others: a copy or unpack stopped part way (continued or deleted
     // here), or older game files (after a switch to these) that take space until deleted
     val stopped = ui.unpack?.takeIf { !it.done }
@@ -471,7 +478,12 @@ private fun NupOfferCard(vm: AppViewModel, ui: UiState, o: NupOffer, busy: Boole
         }
         else -> {
             // the space figures are the check's own: what it writes and a spare, less what it replaces or keeps
-            if (o.addOnly) Body(stringResource(R.string.ui_nup_offer_addons_body, shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.free)))
+            if (o.inPlace.isNotEmpty()) {
+                Body(stringResource(R.string.ui_nup_offer_body_in_place, shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.stored)))
+                Body(spaceNeeded(o.need, o.free))
+                if (o.frees > 0) Body(stringResource(R.string.ui_nup_offer_frees, ctx.size(o.frees)))
+                Banner(stringResource(R.string.ui_dump_nup_keep), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
+            } else if (o.addOnly) Body(stringResource(R.string.ui_nup_offer_addons_body, shown(Paths.dumpDir.path), ctx.size(o.total), ctx.size(o.free)))
             else {
                 Body(stringResource(R.string.ui_nup_offer_body, shown(Paths.dumpDir.path), ctx.size(o.total)))
                 Body(spaceNeeded(o.need, o.free))
@@ -484,7 +496,7 @@ private fun NupOfferCard(vm: AppViewModel, ui: UiState, o: NupOffer, busy: Boole
             if (o.resume) Body(stringResource(R.string.ui_nup_offer_resume))
             else if (o.same && !o.addOnly) Body(stringResource(R.string.ui_nup_offer_same, shown(Paths.dumpDir.path)))
             else if (replacesDump(ui) && !o.addOnly) Banner(stringResource(R.string.ui_offer_replaces, shown(Paths.dumpDir.path)), Rc.warn, Rc.tintWarn, Icons.Rounded.Info)
-            RcButton(stringResource(R.string.ui_nup_offer_start), { vm.startNup(o.uri) }, Modifier.fillMaxWidth().initialFocus(),
+            RcButton(stringResource(R.string.ui_nup_offer_start), { vm.startNup(o) }, Modifier.fillMaxWidth().initialFocus(),
                 icon = Icons.Rounded.Archive, kind = Kind.PRIMARY, big = true, enabled = !busy)
         }
     }
@@ -616,5 +628,11 @@ fun problemView(p: DumpScanner.Problem): ProblemView = when (p) {
     is DumpScanner.Problem.BaseOnly -> ProblemView(stringResource(R.string.ui_dump_err_base_only_short), listOf(stringResource(R.string.ui_dump_fix_update, p.version)), emptyList(), "")
     is DumpScanner.Problem.Different -> ProblemView(stringResource(R.string.ui_dump_err_different_short), listOf(stringResource(R.string.ui_dump_fix_needs, p.versionText)), emptyList(), "")
     is DumpScanner.Problem.RomfsBad -> ProblemView(stringResource(R.string.ui_dump_err_romfs_short), listOf(stringResource(R.string.ui_dump_fix_dump_again), stringResource(R.string.ui_dump_fix_binary)), p.missing, "")
+    is DumpScanner.Problem.NupGone -> ProblemView(
+        stringResource(if (p.changed) R.string.ui_dump_err_nup_changed else R.string.ui_dump_err_nup_gone),
+        listOf(stringResource(R.string.ui_dump_fix_nup_back), stringResource(R.string.ui_dump_fix_nup_choose)),
+        emptyList(),   // its path is shown under the card
+        stringResource(R.string.ui_dump_err_nup_detail),
+    )
     is DumpScanner.Problem.NothingUsable -> ProblemView(stringResource(R.string.ui_dump_err_nothing_short), listOf(stringResource(R.string.ui_dump_fix_layout)), p.missing, stringResource(R.string.ui_dump_err_nothing))
 }

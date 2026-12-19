@@ -53,13 +53,16 @@ data class Sizes(
 )
 
 /** A .nup the player chose, before it is unpacked: [checking] while it is read; then what it takes in <dataRoot>/dump and the free
- *  space, or [error], the player's message for why it cannot be used. [resume]: a stopped unpack of this package is continued. */
+ *  space, or [error], the player's message for why it cannot be used. [resume]: a stopped unpack of this package is continued.
+ *  [inPlace]: the game reads [stored] bytes straight from the .nup file (NupInPlace), "" when it is unpacked whole; [whole]: the
+ *  player asked for the whole of it (Unpack everything). */
 data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val need: Long = 0, val free: Long = 0, val resume: Boolean = false,
     val error: String? = null,
     /** Add-ons only, unpacked next to the game files already set up; [addOns]: how many it holds. */
     val addOnly: Boolean = false, val addOns: Int = 0,
     /** The game files in <dataRoot>/dump came from this same package (NupUnpack.Plan.same). */
-    val same: Boolean = false)
+    val same: Boolean = false,
+    val inPlace: String = "", val stored: Long = 0, val whole: Boolean = false, val frees: Long = 0)
 
 data class UiState(
     val hasPermission: Boolean = false,
@@ -223,35 +226,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * A copy or unpack of [uri] starts: the read grants kept for earlier sources (a .nup or folder picked before) are given back, as
      * the system caps how many an app keeps. [uri]'s own stays, it is what Continue opens again, and so does a stopped job's.
      */
-    private fun startDumpJob(uri: Uri) {
+    private fun startDumpJob(uri: Uri, whole: Boolean = false) {
         if (deleting) return   // a Continue shown again by a refresh while its files are being deleted
         val keep = setOfNotNull(uri, _ui.value.unpack?.takeIf { !it.done }?.source)
         runCatching {
             ctx.contentResolver.persistedUriPermissions.filter { it.uri !in keep }
                 .forEach { ctx.contentResolver.releasePersistableUriPermission(it.uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
-        BuildService.start(ctx, JobKind.COPY_DUMP, uri)
+        BuildService.start(ctx, JobKind.COPY_DUMP, uri, whole = whole)
     }
 
     fun cancelCopy() = update { it.copy(pendingCopy = null) }
 
-    /** A .nup chosen in the picker or under Found on this phone: read (its version, what it takes, the free space) for the confirm card. */
-    fun pickedNup(uri: Uri) {
+    /** A .nup chosen in the picker or under Found on this phone: read (its version, what it takes, the free space) for the confirm card.
+     *  [whole]: unpacked whole even when the game could read it in place. */
+    fun pickedNup(uri: Uri, whole: Boolean = false) {
         // kept across restarts so Continue unpacking can open the same file again (NupUnpack.Stamp.source)
         if (uri.scheme == "content") runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        update { it.copy(nupOffer = NupOffer(uri)) }
+        update { it.copy(nupOffer = NupOffer(uri, whole = whole)) }
         viewModelScope.launch {
             val offer = withContext(Dispatchers.IO) {
                 try {
-                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }) {
-                        NupOffer(uri, false, it.total, it.need, Storage.freeBytes(), it.resume, addOnly = it.addOnly, addOns = it.nup.addOns.size, same = it.same)
+                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }, whole) {
+                        NupOffer(uri, false, it.total, it.need, Storage.freeBytes(), it.resume, addOnly = it.addOnly, addOns = it.nup.addOns.size,
+                            same = it.same, inPlace = it.inPlace?.path.orEmpty(), stored = it.stored, whole = whole, frees = it.frees)
                     }
                 } catch (e: Throwable) {
                     // Throwable: running out of memory on a hostile package must end as a message on the card, not as a crash
-                    if (e is org.recompia.pkp.build.PlayerError) NupOffer(uri, false, error = e.message)
+                    if (e is org.recompia.pkp.build.PlayerError) NupOffer(uri, false, error = e.message, whole = whole)
                     else {
                         Log.e(Paths.TAG, "reading the .nup $uri failed", e)
-                        NupOffer(uri, false, error = ctx.getString(R.string.ui_nup_err_read))
+                        NupOffer(uri, false, error = ctx.getString(R.string.ui_nup_err_read), whole = whole)
                     }
                 }
             }
@@ -261,9 +266,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelNup() = update { it.copy(nupOffer = null) }
 
-    fun startNup(uri: Uri) {
+    fun startNup(o: NupOffer) {
         update { it.copy(nupOffer = null) }
-        startDumpJob(uri)
+        startDumpJob(o.uri, o.whole)
+    }
+
+    /** The .nup file the game reads in place, unpacked whole (what is already unpacked is kept), so the .nup file can be deleted. */
+    fun unpackNupWhole() {
+        val nup = _ui.value.report?.nup?.takeIf { it.isNotEmpty() } ?: return
+        pickedNup(Uri.fromFile(File(nup)), whole = true)
     }
 
     fun startCopy(uri: Uri) {
@@ -460,7 +471,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The .nup file of the finished unpack in use, while it is still there and can be deleted (all-files access). */
     private fun nupSource(s: UiState): File? = s.unpack?.takeIf { it.done && !it.copy && Storage.hasAllFilesAccess() }?.source
-        ?.let(Copier::fileOf)?.takeIf { it.isFile }
+        // never one the game reads in place (NupInPlace): it is still needed
+        ?.let(Copier::fileOf)?.takeIf { it.isFile && !org.recompia.pkp.build.NupInPlace.recordFile(Paths.dumpDir).exists() }
 
     /** Deletes the .nup file of the finished unpack in use (the player asked, to free its space): the unpacked files stay. */
     fun deleteNupSource() = viewModelScope.launch {

@@ -23,9 +23,10 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
 
     /**
      * A base game ([update] false) or an update; [romfs] has the base's files under a non-standalone update's own. [needsBase]: a
-     * non-standalone update in a package with no base game, so [romfs] holds only the files the update changes.
+     * non-standalone update in a package with no base game, so [romfs] holds only the files the update changes. [merged]: the base's
+     * files were put under the update's.
      */
-    class Program(val update: Boolean, val version: Long, val exefs: List<Entry>, val romfs: List<Entry>, val needsBase: Boolean)
+    class Program(val update: Boolean, val version: Long, val exefs: List<Entry>, val romfs: List<Entry>, val needsBase: Boolean, val merged: Boolean = false)
 
     /** The package is damaged or incomplete: the message says what was found. */
     open class Damaged(message: String) : IOException(message)
@@ -244,7 +245,8 @@ class Nup private constructor(private val ch: FileChannel, val stamp: String, va
                         seen[0] += romfs.size - own.size
                         if (seen[0] > limit) throw Damaged("its folder tree is not valid")
                     }
-                    Program(p.kind == KIND_UPDATE, p.version, tree(p.exefs), romfs, p.kind == KIND_UPDATE && !p.standalone && base == null)
+                    Program(p.kind == KIND_UPDATE, p.version, tree(p.exefs), romfs, p.kind == KIND_UPDATE && !p.standalone && base == null,
+                        p.kind == KIND_UPDATE && !p.standalone && base != null)
                 }
             val addOns = pkgs.filter { it.kind == KIND_ADDON && it.romfs != NO_DIR }.map { "%016X".format(it.title) to tree(it.romfs) }
             // the package's identity: its uuid, its size and its table of contents (a rebuilt package can keep the uuid and size)

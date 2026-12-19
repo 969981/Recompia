@@ -86,6 +86,8 @@ class BuildService : Service() {
     @Volatile private var cancelled = false
     /** Debug test of the real translator on a partial romfs: no 12 GiB demand. */
     private var small = false
+    /** A .nup is unpacked whole even when the game could read it in place ([NupInPlace]). */
+    private var whole = false
     private var wake: PowerManager.WakeLock? = null
     private var lastNotify = 0L
     private val eta = Eta()
@@ -104,6 +106,7 @@ class BuildService : Service() {
         }
         val fake = intent.getBooleanExtra(EXTRA_FAKE, false)
         small = intent.getBooleanExtra(EXTRA_SMALL, false)
+        whole = intent.getBooleanExtra(EXTRA_WHOLE, false)
         cancelled = false
         eta.reset()
         val log = openLog(kind)
@@ -452,7 +455,7 @@ class BuildService : Service() {
     private fun unpackNup(uri: Uri, out: PrintWriter) {
         step("unpack", 1, 1)
         val started = System.currentTimeMillis()
-        NupUnpack.open(this, uri, out::println) { plan ->
+        NupUnpack.open(this, uri, out::println, whole) { plan ->
             if (plan.addOnly) step("addons", 1, 1)   // the game files stay: the end of the job does not choose Recompia/dump
             NupUnpack.begin(plan, uri)
             val dump = Paths.dumpDir
@@ -463,7 +466,7 @@ class BuildService : Service() {
                 val label = getString(R.string.ui_unpack_file, i + 1, plan.files.size)
                 progress(moved, plan.total, label)
                 val wrote = try {
-                    plan.nup.extract(e, f, plan.resume, { cancelled }) { moved += it; progress(moved, plan.total, label) }
+                    plan.nup.extract(e, f, plan.keep, { cancelled }) { moved += it; progress(moved, plan.total, label) }
                 } catch (x: Nup.Damaged) {
                     out.println("nup: ${f.relativeTo(dump)}: ${x.message}")
                     NupUnpack.damaged(plan)
@@ -473,7 +476,8 @@ class BuildService : Service() {
                     if (wrote) "written in ${System.currentTimeMillis() - t} ms" else "already there")
             }
             NupUnpack.finish(plan, uri)
-            out.println("nup: unpacked into $dump in ${(System.currentTimeMillis() - started) / 1000} s")
+            out.println("nup: unpacked into $dump in ${(System.currentTimeMillis() - started) / 1000} s" +
+                (plan.inPlace?.let { ", the rest is read from $it" } ?: ""))
         }
     }
 
@@ -576,6 +580,7 @@ class BuildService : Service() {
         private const val EXTRA_KIND = "kind"
         private const val EXTRA_FAKE = "fake"
         private const val EXTRA_SMALL = "small"
+        private const val EXTRA_WHOLE = "whole"
         private const val EXTRA_URI = "uri"
         private const val MAX_LINES = 200
         private const val PREFS = "build"
@@ -584,8 +589,10 @@ class BuildService : Service() {
         private val state get() = _state
         val flow: StateFlow<BuildState> get() = _state
 
-        fun start(ctx: Context, kind: JobKind, uri: Uri? = null, fake: Boolean = false, small: Boolean = false) {
+        /** [whole]: a .nup is unpacked whole, never read in place (COPY_DUMP). */
+        fun start(ctx: Context, kind: JobKind, uri: Uri? = null, fake: Boolean = false, small: Boolean = false, whole: Boolean = false) {
             val i = Intent(ctx, BuildService::class.java).putExtra(EXTRA_KIND, kind.name).putExtra(EXTRA_FAKE, fake).putExtra(EXTRA_SMALL, small)
+                .putExtra(EXTRA_WHOLE, whole)
             uri?.let { i.putExtra(EXTRA_URI, it.toString()) }
             ContextCompat.startForegroundService(ctx, i)
         }

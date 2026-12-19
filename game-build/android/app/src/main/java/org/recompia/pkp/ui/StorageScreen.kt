@@ -89,7 +89,11 @@ fun StorageScreen(vm: AppViewModel, onBack: () -> Unit) {
             // folder still holds is its own row
             val stopped = ui.unpack?.takeIf { !it.done }
             SizeRow(stringResource(R.string.ui_storage_dump), ctx.size(s.dump),
-                if (s.dumpInPlace) stringResource(R.string.ui_storage_dump_in_place, shown(ui.report?.chosen?.path ?: "-")) else shown(Paths.dumpDir.path)) {
+                when {
+                    s.dumpInPlace -> stringResource(R.string.ui_storage_dump_in_place, shown(ui.report?.chosen?.path ?: "-"))
+                    !ui.report?.nup.isNullOrEmpty() -> stringResource(R.string.ui_storage_dump_nup, shown(Paths.dumpDir.path), shown(ui.report!!.nup))
+                    else -> shown(Paths.dumpDir.path)
+                }) {
                 if (!s.dumpInPlace) {
                     if (stopped != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { StoppedActions(vm, stopped, job.active, primary = false) { ask = "leftover" } }
                     else if (s.dump > 0) RcButton(stringResource(R.string.ui_storage_delete_dump), { ask = "dump" }, icon = Icons.Rounded.Delete, enabled = !job.active)
