@@ -50,7 +50,7 @@ constexpr uint64_t kViewBytes = 0x40;
 constexpr uint64_t kSphereTest = M(0x83ba0);        // (float* sphere, u32 flags) -> bool: the sphere overlaps solid block geometry
 constexpr uint32_t kSphereFlags = 0x1180;        // the follow placement's flags
 constexpr uint64_t kTuning = M(0x3852568);          // qword: the tuning root; [[root] + 0x40] + kCameraRadius = the camera's sphere radius (int)
-constexpr uint64_t kCameraRadius = 0x698;
+constexpr uint64_t kCameraRadius = V300(0x6a8ull, 0x698ull);
 constexpr float kFallbackRadius = 20.f;          // world units, when the tuning block is not mapped
 constexpr float kBlock = 100.f;                  // world units in a block
 constexpr double kEaseSeconds = 0.25;            // a share from 0 to 1

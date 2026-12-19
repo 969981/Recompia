@@ -69,6 +69,11 @@
 - **Now** It keeps its own name and button. Save is written only on the pause menu's prompt.
 - **Still not** Nothing else changes in the pause menu. Update only: no Set up again, shaders are unchanged.
 
+### Fixed
+- **Before** On game 3.0.0, the over-the-shoulder camera offset was often cut or dropped near the ground or a wall: the wall check was 24 times too big.
+- **Now** The check has the game's own camera size again, so the offset stays unless something is really in the way. Update only: no Set up again, shaders are unchanged.
+- **Still not** The offset does not shrink when the game pulls the camera in close, so near a building the character can be partly cut by the picture's edge. At some corners the game's own camera loses the character, with the offset at 0 too.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
