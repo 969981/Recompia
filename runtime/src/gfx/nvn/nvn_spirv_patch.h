@@ -211,4 +211,9 @@ int spirv_limit_count(const std::vector<uint32_t>& in, const SpvCountLimit& limi
 bool spirv_retile(const std::vector<uint32_t>& in, uint32_t tx, uint32_t ty, std::vector<uint32_t>& out, uint32_t* fx, uint32_t* fy);
 bool spirv_vote_all_false(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
+// Two nested dispatch loops taken out (nvn_spirv_unloop.cpp): a vertex module whose two loops only pick one of three paths through three
+// local bool flags becomes plain selections, with the same values and side effects. False (out untouched) for another stage or a module
+// where any part of that is not proven.
+bool spirv_unloop_two_stage(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
 }  // namespace nxrt::nvn::be::gpu
