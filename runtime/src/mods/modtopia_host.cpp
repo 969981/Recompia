@@ -176,6 +176,7 @@ MtLoader* open_loader(const MtBackend& be, bool no_code) {
     MtOptions o{};
     o.mods_dir = h.mods_dir.c_str();
     o.mappings_dir = h.mappings_dir.c_str();
+    if (!h.cache_dir.empty()) o.cache_dir = h.cache_dir.c_str();
     o.no_code = no_code ? 1 : 0;
     MtLoader* L = api.loader_new(&o, &be);
     if (!L) {
@@ -293,6 +294,9 @@ void start(const StartOptions& opt) {
         return;
     }
     h.mods_dir = utf8_of(mods_dir);
+    // [mods] cache_dir: where the core unpacks packages and keeps known-code.toml (empty: its default, <mods>/.modtopia). A host app whose
+    // mods folder is on storage it cannot load code from (Android's shared storage is mounted noexec) points it at its private storage.
+    h.cache_dir = config_get_str("mods", "cache_dir", "");
     const stdfs::path mappings_path = stdfs::absolute(stdfs::u8path(gi.mods->mappings_dir), ec);
     h.mappings_dir = utf8_of(mappings_path);
     h.host_name = std::string(gi.mods->host) + (opt.host_version && *opt.host_version ? std::string(" ") + opt.host_version : std::string());

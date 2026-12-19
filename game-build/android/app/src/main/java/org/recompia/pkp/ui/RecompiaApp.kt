@@ -36,6 +36,7 @@ object Routes {
     const val HELP = "help"
     const val COOP = "coop"
     const val UPDATE = "update"
+    const val MODS = "mods"
 }
 
 @Composable
@@ -72,6 +73,7 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                     composable(Routes.LOGS) { LogsScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.ABOUT) { AboutScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.UPDATE) { UpdatePage(onBack = { nav.popBackStack() }) }
+                    composable(Routes.MODS) { ModsScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.HELP) { HelpScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.COOP) {
                         CoopScreen(ui.status == GameStatus.READY || ui.status == GameStatus.SHADERS_MISSING, onBack = { nav.popBackStack() })

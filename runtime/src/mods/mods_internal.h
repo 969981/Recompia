@@ -32,7 +32,7 @@ struct Host {
     // [mods] locked / locked_settings: the mods (ids) and settings (`id:key`) the launcher keeps on; a mod list shows them locked.
     std::vector<std::string> locked, locked_settings;
     // Strings the core keeps pointers to (MtOptions, MtBackend): they live as long as the process.
-    std::string mods_dir, mappings_dir, host_name, game_version, build_id, save_dir;
+    std::string mods_dir, mappings_dir, cache_dir, host_name, game_version, build_id, save_dir;
     std::unordered_map<uint64_t, Built> built;   // guest address -> the point built there
     // Save data commits the fs service reported since the last frame (its listener runs on the committing thread): mt_loader_frame and
     // mt_loader_save_written are called by one thread at a time (modtopia_host.h), so frame() posts SaveWritten for each on the game's
