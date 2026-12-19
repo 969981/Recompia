@@ -859,15 +859,17 @@ Texture* csr_image(const ProgLayout& pl) {
     return n == 1 ? image : nullptr;
 }
 
-void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
+bool bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp, bool uniforms_only) {
+    bool all = true;
     if (!bind_coalesce_on()) {
         for (uint32_t set = 0; set < 4; ++set) {
-            if (!pl.has_set[set]) continue;
+            if (!pl.has_set[set] || (uniforms_only && !pl.uniform_set[set])) continue;
             VkDescriptorSet ds = build_set(pl, set);
             RpScope rp_(kRpSetBind);
             if (ds) vkCmdBindDescriptorSets(F->cb, bp, pl.layout, set, 1, &ds, 0, nullptr);
+            else all = false;
         }
-        return;
+        return all;
     }
     // one call per run of consecutive sets
     VkDescriptorSet run[4];
@@ -880,13 +882,14 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
         n = 0;
     };
     for (uint32_t set = 0; set < 4; ++set) {
-        if (!pl.has_set[set]) { flush(); continue; }
+        if (!pl.has_set[set] || (uniforms_only && !pl.uniform_set[set])) { flush(); continue; }
         VkDescriptorSet ds = build_set(pl, set);
-        if (!ds) { flush(); continue; }
+        if (!ds) { all = false; flush(); continue; }
         if (!n) first = set;
         run[n++] = ds;
     }
     flush();
+    return all;
 }
 
 }  // namespace replay
