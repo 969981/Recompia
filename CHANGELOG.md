@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Fixed
+- **Before** In the in-game Settings, a row that shows its change at once kept it after **No** at "save your changes?": a phone's **Resolution**, and **Color Preset** on the Picture tab. Resolution also stayed at the last other value when you moved it back to where it started.
+- **Now** **No** brings back what you had, checked on a phone with Resolution, Color Preset and Saturation, and the picture follows the Resolution slider back.
+- **Still not** A Resolution entry marked "next start" still needs a restart. Sharpness, a mod's settings and the PC were not checked.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

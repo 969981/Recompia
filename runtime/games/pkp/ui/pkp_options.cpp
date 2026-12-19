@@ -91,7 +91,7 @@ struct Tab {
     int8_t icon = -1;       // ours: the icon tools/settings_tab_icons.py baked for it (its place in kOurTabs)
 };
 
-StaticTab g_sound{kSoundRows, &refresh_audio_devices}, g_display{kDisplayRows}, g_performance{kPerformanceRows}, g_graphics{kGraphicsRows},
+StaticTab g_sound{kSoundRows, &refresh_audio_devices}, g_display{kDisplayRows, &keep_open_resolution}, g_performance{kPerformanceRows}, g_graphics{kGraphicsRows},
     g_picture{kPictureRows}, g_mouse{kMouseRows}, g_controller{kControllerRows}, g_gameplay{kGameplayRows},
     g_inventory{kInventoryRows};
 JoinedTab g_inventory_items{g_inventory, items_tab()};
@@ -302,7 +302,7 @@ int hook_commit(::Ctx* c, uint64_t, void*) {
         if (a.changed) play::apply_settings(a.s);   // main thread, next frame; also writes controls.ini
         for (const Tab& t : kTabs)
             if (t.model) t.model->accept();
-    } else if (rd<int>(g.child + 0x354) != 0) {      // "discard" (the game's other call with 0 only redraws)
+    } else if (rd<uint8_t>(g.child + 0x37a) != 0 || rd<int>(g.child + 0x354) != 0) {   // "No": the game puts its own rows back too; with both 0 it only redraws
         for (const Tab& t : kTabs)
             if (t.model) t.model->revert();
     }
