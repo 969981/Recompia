@@ -842,21 +842,21 @@ void support_for_draw(const ProgLayout& pl, bool compute) {
     g_sets.draw_support = u;
 }
 
-// gfx::Tuning::csr_*: the scale of the image a game's screen-space reduction samples, when this dispatch is one and the image is scaled (1 otherwise).
-float csr_scale_for(const ProgLayout& pl) {
+// gfx::Tuning::csr_*: the one image a game's screen-space reduction samples, when this dispatch is one (null otherwise).
+Texture* csr_image(const ProgLayout& pl) {
     const uint64_t want = gfx::tuning().csr_hash.load(std::memory_order_relaxed);
     const ShaderInfo* cs = S.stage[kCompute];
-    if (!want || !cs || std::strtoull(cs->hash.c_str(), nullptr, 16) != want) return 1.0f;
-    float sc = 1.0f;
+    if (!want || !cs || std::strtoull(cs->hash.c_str(), nullptr, 16) != want) return nullptr;
+    Texture* image = nullptr;
     int n = 0;
     for (const BindingDesc& d : pl.bindings) {
         if (d.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
         TexResolved r = resolve_texture(d);
         if (!r.tex) continue;
-        sc = tex_scale(r.tex);
+        image = r.tex;
         ++n;
     }
-    return n == 1 && sc > 0.0f && sc < 1.0f ? sc : 1.0f;   // one sampled image, made smaller than its NVN size
+    return n == 1 ? image : nullptr;
 }
 
 void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {

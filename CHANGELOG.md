@@ -124,6 +124,8 @@
 - **Now** They read whole rows: up to 8 % more fps on a Snapdragon 8 Gen 3 where the GPU is the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
 - **Before** On Adreno phones, some vertex shaders ran two loops only to choose between three paths.
 - **Now** They choose directly: about 4 % more fps in a test on a Snapdragon 8 Gen 3 where the GPU was the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
+- **Before** On phones with the resolution below 100 %, the automatic exposure still went over the whole full-size image, mostly the part nothing is drawn in.
+- **Now** It only goes over the part with the picture: about 2 % more fps on a Snapdragon 8 Gen 3 at 50 %, with the same brightness. On the low-memory profile, parts without a picture no longer count, so the brightness can change slightly there.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

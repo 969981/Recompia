@@ -34,8 +34,9 @@ struct Tuning {
     // scene image the back end renders smaller ([gfx] render_scale). The back end dispatches it over the scaled image instead: groups x/y
     // times the image's scale (rounded up), the floats of mask in the uniform block (the size the shader bounds-checks with) times the scale,
     // and texel fetches unscaled. Same result for a shader that bins every pixel of the image and whose consumer uses the bins' shares.
+    // Over an image at its full size, the groups wholly outside those floats are left out (the shader skips their texels anyway).
     std::atomic<uint64_t> csr_hash{0};     // the compute shader's hash (its 16 hex digits as a number); 0 = off
-    std::atomic<int> csr_block{-1};        // the uniform block (NVN index, the N of cp_cN)
+    std::atomic<int> csr_block{-1};        // the uniform block (NVN index: the N of cp_cN minus 3, the first bank the game binds)
     std::atomic<uint32_t> csr_mask{0};     // bit i: the float at byte offset 4 * i of the block
     // A phone: the GPU time of the last frame whose submissions all finished (the union of their timestamp pairs), in microseconds, and
     // how many such frames there were; the game's dynamic resolution reads it. 0 = no timestamps (or not a phone).

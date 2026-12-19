@@ -407,10 +407,9 @@ void install(const FeatureInstall& in) {
         // A phone (facts::kPhone), [pkp] exposure_scaled (default on there): the exposure histogram (cs 62619a57, 8x8 threads x 4 texels, bins every pixel of the
         // HDR scene with shared then global atomics; its resolve, cs 7dbc445a, takes percentiles of the bins, c5[3].x/.y = 0.2/0.8) runs
         // over the scaled scene, not over the full layout's texel fetches of a smaller image. c5[2].z/.w hold the
-        // size the histogram bounds-checks with. At render_scale 1 the scaled scene is the full one and nothing changes; the key stays as an
-        // escape hatch.
+        // size the histogram bounds-checks with. At render_scale 1 the groups outside that size are left out instead; the key stays as an escape hatch.
         if (facts::kPhone && settings::get_bool(settings::Key::ExposureScaled)) {
-            t.csr_block.store(5);
+            t.csr_block.store(2);   // the shader's c5: NVN's uniform blocks start at c3
             t.csr_mask.store((1u << 10) | (1u << 11));
             t.csr_hash.store(0x62619a57fc0feb43ull);
             NXLOG_I(kTag, "quality: exposure histogram dispatched over the scaled scene ([pkp] exposure_scaled)");
