@@ -24,11 +24,10 @@ using guest::rd;
 // Key guide client (guest thread): the part's row holds its action; the action's button is what the prompt stands for. It runs before
 // the clients that edit a part (title, sort, craft, save now: later in the registry), so it records the game's own button.
 void part_filled(::Ctx* c, const key_guide::Part& p) {
-    const uint64_t rec = p.row && ok(p.row + 8, 8) ? rd<uint64_t>(p.row + 8) : 0;
+    key_guide::Record rec;
     const uint64_t im = guest::deref(g.base + layout::kInputMgr);
-    if (!ok(rec, 8) || !im || !ok(im + layout::kActionButtons, 16)) return;
-    const uint16_t action = rd<uint16_t>(rec);
-    const uint8_t label = rd<uint8_t>(rec + layout::kGuideLabel);
+    if (!key_guide::record(p.row, &rec) || !im || !ok(im + layout::kActionButtons, 16)) return;
+    const uint16_t action = rec.action, label = rec.label;
     const bool hold = std::find(std::begin(layout::kGuideHoldLabels), std::end(layout::kGuideHoldLabels), label) != std::end(layout::kGuideHoldLabels);
     const uint64_t b = rd<uint64_t>(im + layout::kActionButtons), e = rd<uint64_t>(im + layout::kActionButtons + 8);
     const int button = b && e >= b && action < (e - b) / 4 && ok(b + action * 4ull, 4) ? rd<uint8_t>(b + action * 4ull) : -1;
@@ -524,7 +523,7 @@ namespace {
 // The glyph circles (prompt_glyph's) of the fresh prompts in the current picture whose record passes `want`, at most n; how many.
 // labels, lays (optional): each one's key guide label and part layout.
 template <class F>
-size_t glyphs(F want, float (*out)[3], size_t n, uint8_t* labels = nullptr, uint64_t* lays = nullptr) {
+size_t glyphs(F want, float (*out)[3], size_t n, uint16_t* labels = nullptr, uint64_t* lays = nullptr) {
     const int age = menu_picture::age_ms();
     if (age < 0 || age > kPictureMaxMs) return 0;
     const Guides guides;
@@ -565,7 +564,7 @@ size_t hold_glyphs(uint16_t also, float (*c)[3], size_t n) {
     return glyphs([also](const Guide& gd) { return gd.hold || gd.action == also; }, c, n);
 }
 
-size_t label_glyphs(float (*c)[3], uint8_t* labels, uint64_t* layouts, size_t n) {
+size_t label_glyphs(float (*c)[3], uint16_t* labels, uint64_t* layouts, size_t n) {
     return glyphs([](const Guide&) { return true; }, c, n, labels, layouts);
 }
 

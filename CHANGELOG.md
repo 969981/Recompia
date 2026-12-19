@@ -61,6 +61,11 @@
 - **Now** Each record that is not built gets one log line with its shaders and the reason. Records whose shader is not in the shader cache (10 on a long-used phone, recorded while another shader cache was in use) are counted as skipped, not failed, so "failed" counts real build failures only.
 - **Still not** The key file keeps such records: they cost a cache lookup each at start.
 
+### Fixed
+- **Before** On game 3.0.0, a tap on a button prompt pressed the wrong button or nothing: Bag opened the main menu, the encyclopedia's Back opened the filter, the bag's Back moved an item to the next page, Put Away did nothing.
+- **Now** A tap on a prompt presses the button it shows. Full touch's own prompt rules (hold to drop, the hold rings, the prompt icons) work on 3.0.0 again too.
+- **Still not** Full touch draws no icon of its own on prompts that only 3.0.0 has. Update only: no Set up again, shaders are unchanged.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

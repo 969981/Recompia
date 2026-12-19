@@ -794,17 +794,20 @@ constexpr uint16_t kActionPutAway = 26;
 // box's prompt sets have none (a phone shot). The touch modes give it no grown or finger margin; mode 2 presses it only
 // after a hold (ui/pkp_menu_touch.cpp).
 constexpr uint16_t kActionDrop = 136;
-// A key guide row (data table 1523, 8 bytes: u16 input action, u8 second key, u8, u8 label, u8, u16 flags) asks for a hold when its
-// label is one of these (static reading of the table): Y's pull and retrieve (20, 30), the bag's sort (120), D-up's part ways (123), A's
-// visualize (177), ZL's focus (234). The action alone cannot tell them: the sort shares X's a130 with the swap, pull a153 with pick up.
-constexpr uint32_t kGuideLabel = 4;   // the label byte's offset in the row
-constexpr uint8_t kGuideHoldLabels[] = {20, 30, 120, 123, 177, 234};
+// A key guide row holds an input action and a label id (key_guide::record reads them). Game 3.0.0 moved both fields and widened the
+// label to 16 bits; the rows 2.0.1a has kept their labels and actions. A row asks for a hold when its label is one of
+// kGuideHoldLabels: Y's pull and retrieve (20, 30), the bag's sort (120), D-up's part ways (123), A's visualize (177), ZL's focus
+// (234). The action alone cannot tell them: the sort shares X's a130 with the swap, pull a153 with pick up.
+// The offsets of the action and the label in the row's record, and whether the label is a u16 (else a byte):
+constexpr uint32_t kGuideAction = V300(2u, 0u), kGuideLabel = V300(0u, 4u);   // the action's and the label's offset in the record
+constexpr bool kGuideLabelWide = V300(true, false);                           // the label is a u16 (else a byte)
+constexpr uint16_t kGuideHoldLabels[] = {20, 30, 120, 123, 177, 234};
 // Key guide labels by meaning (static reading of the label table LD 4655; several labels share a word), for mode 2's prompt icons
 // (ui/pkp_touch_feedback.cpp): close, back or quit; confirm; info or details; favourite; sort; settings.
-constexpr uint8_t kGuideCloseLabels[] = {2, 3, 5, 58, 59, 67, 178};
-constexpr uint8_t kGuideConfirmLabels[] = {4, 6, 63, 93, 205, 227};
-constexpr uint8_t kGuideInfoLabels[] = {64, 76, 82, 111, 167, 212, 237};
-constexpr uint8_t kGuideFavoriteLabel = 75, kGuideSortLabel = 89, kGuideSettingsLabel = 216;
+constexpr uint16_t kGuideCloseLabels[] = {2, 3, 5, 58, 59, 67, 178};
+constexpr uint16_t kGuideConfirmLabels[] = {4, 6, 63, 93, 205, 227};
+constexpr uint16_t kGuideInfoLabels[] = {64, 76, 82, 111, 167, 212, 237};
+constexpr uint16_t kGuideFavoriteLabel = 75, kGuideSortLabel = 89, kGuideSettingsLabel = 216;
 // The world's interaction cross (the A / Y / X bubble beside a resident, Leave at the house exit; key guide cross 0x83): layout 291948134,
 // kNameFrame its body (the large key and the three faint ones), kHeadCrossBackdrop + <set> its backdrop under the key and
 // the text. Only the shown set's panes are drawn (a probe run). Also found by the pane scan beside the house exit

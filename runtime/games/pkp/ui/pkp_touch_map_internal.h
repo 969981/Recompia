@@ -64,7 +64,7 @@ struct Guide {
     uint16_t action = 0;
     int button = -1;
     bool hold = false;
-    uint8_t label = 0;   // the row's label (layout::kGuideLabel)
+    uint16_t label = 0;   // the row's label (key_guide::Record)
     std::chrono::steady_clock::time_point at{};
     // when its current run of fills began, and the touch map tick of its last fill: a fill more than kRunTicks ticks after the last
     // starts a new run. The world's prompt widgets (the handy row, the prompt list) refill every frame while shown, so their run began
