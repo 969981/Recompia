@@ -26,6 +26,15 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+## 0.25.8 (build C: Chupacabra Hotfix a8)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, and on game 2.0.1a on Android, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is translated again). On Adreno phones the first session after the update prepares some shaders again in the background and can stutter a little.
+
+### Highlights
+- Android: set up straight from a .nup file (about 7 GB less storage), a Mods page to allow a mod's code, a Portrait screen (Experimental), and the app in ten more languages.
+- Phones run faster: up to about 8 % more fps on Adreno, less CPU work per frame, and helper threads that wake only when needed.
+- Fixed on game 3.0.0: taps on button prompts, the shoulder camera offset, a rare black loading screen, and crafting Search finding every item.
+
 ### Changed
 - **Before** On Android, the shader step led with importing a shader cache from a PC; translating on the phone was the pale second choice.
 - **Now** Translating on the phone leads; "Or, from a PC" and the import follow. The import leads only when the phone cannot translate (no translator, too little space).
@@ -110,16 +119,26 @@
 - **Before** On game 3.0.0, the gameplay log (for bug reports) had wrong or missing lines: quests 1001 to 1200, trips, talks, gifts, emotes, event starts and the last storage slots.
 - **Now** It reads them where 3.0.0 keeps them. This changes the log only, not the game. Update only: no Set up again, shaders are unchanged.
 - **Still not** Seen in a running game: the talk, gift, event start, emote and last storage slot lines. Their places come from the 3.0.0 game code.
+
+### Fixed
 - **Before** On Android, a custom GPU driver whose library could not be loaded left the game on the phone's own driver without a word, while the app still named the custom driver. A driver offering less than Vulkan 1.3 ended the game at start.
 - **Now** Both are caught at start: the game uses the phone's own driver and Home says why, so Use the system driver is one tap away.
+
+### Added
 - **Before** On Android, Settings > GPU driver offered a driver zip only on phones with a Qualcomm Adreno GPU (#965).
 - **Now** Phones with other GPUs (Mali, Xclipse, PowerVR) can install a driver zip too, such as a Mesa PanVK build for Mali, marked Experimental: the phone's own driver stays the safe choice, and Use the system driver undoes the choice.
 - **Still not** No driver is included or recommended for these GPUs, and the setup wizard has no driver step on them.
+
+### Changed
 - **Before** With touch or the mouse pointer on, the game thread read the game's on-screen menus and HUD, and emptied and refilled a lookup table before every read: about a fifth of the main thread's own work on a Tensor G2 phone. Outside play (the title) it read them twice a frame, once for touch and once for the pointer.
 - **Now** One read a frame serves both, and the page check uses a flat table that is reset in one step. Taps, scrolls, drags and the pointer pick the same panes as before.
 - **Still not** The read still runs every frame in play (every 40 ms at most), also while no finger is down.
+
+### Fixed
 - **Before** On Android, a message over the picture that was posted while the game started (low storage, a mod whose code is not allowed, a mod's own start message) ran out behind the app's loading screen and was not seen.
 - **Now** Such messages wait for the game's first picture, and their time runs from there.
+
+### Changed
 - **Before** On Adreno phones, shaders that look up matrix tables read them one number at a time, with extra work to pick each one.
 - **Now** They read whole rows: up to 8 % more fps on a Snapdragon 8 Gen 3 where the GPU is the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
 - **Before** On Adreno phones, some vertex shaders ran two loops only to choose between three paths.
