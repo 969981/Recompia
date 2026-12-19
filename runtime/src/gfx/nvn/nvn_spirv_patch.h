@@ -211,4 +211,9 @@ int spirv_limit_count(const std::vector<uint32_t>& in, const SpvCountLimit& limi
 bool spirv_retile(const std::vector<uint32_t>& in, uint32_t tx, uint32_t ty, std::vector<uint32_t>& out, uint32_t* fx, uint32_t* fy);
 bool spirv_vote_all_false(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
+// Uniform block reads at a computed offset (nvn_spirv_ubo_vec4.cpp). A vertex module's data[b >> 4][(b >> 2) & 3] gets its component as a
+// constant where the arithmetic proves it, and the words of one vec4 read in one block become one vec4 load: same values, fewer loads and no
+// selection at run time. `reads` gets the reads changed. False (out untouched) for another stage or a module without such a read.
+bool spirv_ubo_whole_vec4(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, int* reads = nullptr);
+
 }  // namespace nxrt::nvn::be::gpu

@@ -120,6 +120,8 @@
 - **Still not** The read still runs every frame in play (every 40 ms at most), also while no finger is down.
 - **Before** On Android, a message over the picture that was posted while the game started (low storage, a mod whose code is not allowed, a mod's own start message) ran out behind the app's loading screen and was not seen.
 - **Now** Such messages wait for the game's first picture, and their time runs from there.
+- **Before** On Adreno phones, shaders that look up matrix tables read them one number at a time, with extra work to pick each one.
+- **Now** They read whole rows: up to 8 % more fps on a Snapdragon 8 Gen 3 where the GPU is the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
