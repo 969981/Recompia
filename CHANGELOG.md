@@ -110,6 +110,8 @@
 - **Before** On game 3.0.0, the gameplay log (for bug reports) had wrong or missing lines: quests 1001 to 1200, trips, talks, gifts, emotes, event starts and the last storage slots.
 - **Now** It reads them where 3.0.0 keeps them. This changes the log only, not the game. Update only: no Set up again, shaders are unchanged.
 - **Still not** Seen in a running game: the talk, gift, event start, emote and last storage slot lines. Their places come from the 3.0.0 game code.
+- **Before** On Android, a custom GPU driver whose library could not be loaded left the game on the phone's own driver without a word, while the app still named the custom driver. A driver offering less than Vulkan 1.3 ended the game at start.
+- **Now** Both are caught at start: the game uses the phone's own driver and Home says why, so Use the system driver is one tap away.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
