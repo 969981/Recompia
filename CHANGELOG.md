@@ -115,6 +115,9 @@
 - **Before** On Android, Settings > GPU driver offered a driver zip only on phones with a Qualcomm Adreno GPU (#965).
 - **Now** Phones with other GPUs (Mali, Xclipse, PowerVR) can install a driver zip too, such as a Mesa PanVK build for Mali, marked Experimental: the phone's own driver stays the safe choice, and Use the system driver undoes the choice.
 - **Still not** No driver is included or recommended for these GPUs, and the setup wizard has no driver step on them.
+- **Before** With touch or the mouse pointer on, the game thread read the game's on-screen menus and HUD, and emptied and refilled a lookup table before every read: about a fifth of the main thread's own work on a Tensor G2 phone. Outside play (the title) it read them twice a frame, once for touch and once for the pointer.
+- **Now** One read a frame serves both, and the page check uses a flat table that is reset in one step. Taps, scrolls, drags and the pointer pick the same panes as before.
+- **Still not** The read still runs every frame in play (every 40 ms at most), also while no finger is down.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

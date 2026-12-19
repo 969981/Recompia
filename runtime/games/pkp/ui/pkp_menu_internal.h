@@ -56,6 +56,56 @@ using menu_picture::kCanvasW;
 constexpr size_t kMaxLayouts = 256, kMaxPanes = 4096;
 
 using menu_picture::Layout;
+
+// Which guest pages a scan found readable (ok()), one mem::is_mapped per page and scan. A flat table that a scan clears by bumping its
+// generation: the node-based map it replaces freed every node before each scan (two scans a frame in play), and its probes and inserts
+// were most of a scan's cost on a phone. A full table starts over (only a cache: a page is then queried again).
+class PageCache {
+public:
+    // The page's cached readability: 1 readable, 0 not, -1 not cached.
+    int find(uint64_t page) const {
+        if (page == last_page_) return last_mapped_;
+        for (size_t i = slot(page);; i = (i + 1) & (kSlots - 1)) {
+            if (gen_[i] != gen_now_) return -1;
+            if (key_[i] == page) {
+                last_page_ = page;
+                last_mapped_ = mapped_[i];
+                return mapped_[i];
+            }
+        }
+    }
+    void add(uint64_t page, bool mapped) {
+        if (used_ >= kMaxUsed) clear();
+        size_t i = slot(page);
+        while (gen_[i] == gen_now_) i = (i + 1) & (kSlots - 1);
+        gen_[i] = gen_now_;
+        key_[i] = page;
+        mapped_[i] = mapped ? 1 : 0;
+        ++used_;
+        last_page_ = page;
+        last_mapped_ = mapped_[i];
+    }
+    void clear() {
+        if (++gen_now_ == 0) {   // the generation wrapped: every slot's stamp could look current again
+            std::memset(gen_, 0, sizeof gen_);
+            gen_now_ = 1;
+        }
+        used_ = 0;
+        last_page_ = ~0ull;
+    }
+
+private:
+    static constexpr size_t kSlots = 8192;                  // a power of two
+    static constexpr size_t kMaxUsed = kSlots * 3 / 4;     // 24 MiB of distinct guest pages in one scan
+    static size_t slot(uint64_t page) { return static_cast<size_t>(((page >> 12) * 0x9E3779B97F4A7C15ull) >> 51); }   // 13 bits
+    uint32_t gen_[kSlots] = {};
+    uint64_t key_[kSlots] = {};
+    uint8_t mapped_[kSlots] = {};
+    uint32_t gen_now_ = 1;
+    size_t used_ = 0;
+    mutable uint64_t last_page_ = ~0ull;
+    mutable int last_mapped_ = 0;
+};
 using menu_picture::Pane;
 using menu_picture::same_list;
 
@@ -107,7 +157,7 @@ struct State {
     std::atomic<uint32_t> n_layouts{0}, n_panes{0}, n_items{0}, n_clicks{0};
     char hover_name[48] = {}, focus_name[48] = {};
     // page readability cache (one VirtualQuery per page and scan)
-    std::unordered_map<uint64_t, bool> pages;
+    PageCache pages;
     // The kept picture (pkp_menu_picture.h; keep_picture, after each touch_scan). screen_epoch counts screen_changed calls (any
     // thread); kept_epoch is the epoch the kept picture was taken in.
     bool keep = false;
@@ -140,7 +190,7 @@ bool rect_from(const float* m, float m14, uint32_t size, uint8_t anchor, Pane* o
 bool log_ok(bool force = false);
 extern bool g_trace_pick;
 void scan();
-void touch_scan();   // main thread, once per play-mode frame (menu_frame), with keep on: a scan every 40 ms, then keep_picture
+bool touch_scan();   // main thread, once per play-mode frame (menu_frame), with keep on: a scan every 40 ms, then keep_picture; true when it scanned
 void log_layouts();
 
 // ---- the layouts the game draws (pkp_menu_draw.cpp) ----
