@@ -32,6 +32,9 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** On phones, the game's threads also ran on the small, slow CPU cores.
+- **Now** On Android 13 or newer, on a phone with at least six faster cores, they stay on those: about 4 % less CPU work per frame on a Snapdragon 8 Gen 3.
+- **Still not** Phones with fewer faster cores, such as those with a Tensor G2, still use all cores, and where the graphics chip is the limit the frame rate stays about the same.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

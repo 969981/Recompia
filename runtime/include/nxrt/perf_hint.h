@@ -3,7 +3,8 @@
 // no-op there), so the game's busy threads float over all cores and the scheduler, seeing each of them at 20-40 % load, keeps them on the
 // little cores and the clocks low while the frame waits on them. [sched] phone_hint (default on) gives them an Android performance hint
 // session (ADPF, API 33+), told the frame target and each frame's real interval, so the platform raises their clocks and core class only
-// as far as the frame needs. Off Android this does nothing.
+// as far as the frame needs, and keeps the threads off the little cores where the phone has at least six faster ones. Off Android this does
+// nothing.
 #pragma once
 
 #include <cstdint>
