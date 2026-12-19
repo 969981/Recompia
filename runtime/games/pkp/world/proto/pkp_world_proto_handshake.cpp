@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server protocol: hello, welcome, the exact-build check and the refusal codes (pkp_world_proto.h).
 // Hello  = u16 protocol, then (this protocol only) str runtime build, str main build, str sites, str uuid, str name, str password,
-//          str look (raw bytes; empty or the 12 look bytes).
+//          str look (raw bytes; empty or the layout::kLookBytes look bytes).
 // Welcome = u8 slot, u8 max players, u8 players, u32 session, u16 tick Hz, str name, u8 flags.
 // local_hello() (this process's builds) is in pkp_world_proto_local.cpp, so a tool that speaks the protocol (the bot client,
 // world/bot/) links this file without the game's module table.
