@@ -7,6 +7,8 @@
 
 #if defined(__ANDROID__)
 #include <SDL3/SDL_system.h>
+
+#include "nxrt/notices.h"
 #endif
 
 namespace nxrt::os::app {
@@ -20,6 +22,7 @@ enum Phase : int {
 inline void phase(Phase p) {
 #if defined(__ANDROID__)
     SDL_SendAndroidMessage(0x8001, p);   // SDLActivity.COMMAND_USER + 1, handled by GameActivity.onUnhandledMessage
+    if (p == kPicture) notices::picture_shown();   // messages posted while the game started: their time runs from here
 #else
     (void)p;
 #endif

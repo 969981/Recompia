@@ -118,6 +118,8 @@
 - **Before** With touch or the mouse pointer on, the game thread read the game's on-screen menus and HUD, and emptied and refilled a lookup table before every read: about a fifth of the main thread's own work on a Tensor G2 phone. Outside play (the title) it read them twice a frame, once for touch and once for the pointer.
 - **Now** One read a frame serves both, and the page check uses a flat table that is reset in one step. Taps, scrolls, drags and the pointer pick the same panes as before.
 - **Still not** The read still runs every frame in play (every 40 ms at most), also while no finger is down.
+- **Before** On Android, a message over the picture that was posted while the game started (low storage, a mod whose code is not allowed, a mod's own start message) ran out behind the app's loading screen and was not seen.
+- **Now** Such messages wait for the game's first picture, and their time runs from there.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

@@ -28,4 +28,8 @@ struct Notice {
 std::vector<Notice> shown(double now_s);
 bool any();   // a message is up or waiting to be shown (cheap: the overlay asks every frame)
 
+// Android: the app's loading screen covers the first frames (os_app_phase.h), so until it goes any() says no and no message's time runs.
+// Called with the game's first picture; without one the messages go on after the loading screen's own limit. Elsewhere nothing waits.
+void picture_shown();
+
 }  // namespace nxrt::notices

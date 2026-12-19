@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 
@@ -26,6 +27,20 @@ List& list() {
     static List l;
     return l;
 }
+
+#if defined(__ANDROID__)
+std::atomic<bool> g_covered{true};
+const auto g_start = std::chrono::steady_clock::now();
+constexpr std::chrono::seconds kCoverMax{120};   // LoadingScreen.kt CAP_MS: the loading screen goes by then, picture or not
+bool covered() {
+    if (!g_covered.load(std::memory_order_relaxed)) return false;
+    if (std::chrono::steady_clock::now() - g_start < kCoverMax) return true;
+    g_covered.store(false, std::memory_order_relaxed);
+    return false;
+}
+#else
+constexpr bool covered() { return false; }
+#endif
 
 constexpr size_t kMaxShown = 6;   // more sources at once: the oldest go first
 
@@ -84,6 +99,12 @@ std::vector<Notice> shown(double now_s) {
     return out;
 }
 
-bool any() { return list().any.load(std::memory_order_relaxed); }
+bool any() { return list().any.load(std::memory_order_relaxed) && !covered(); }
+
+void picture_shown() {
+#if defined(__ANDROID__)
+    g_covered.store(false, std::memory_order_relaxed);
+#endif
+}
 
 }  // namespace nxrt::notices
