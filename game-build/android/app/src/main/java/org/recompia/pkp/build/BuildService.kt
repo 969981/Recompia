@@ -190,6 +190,8 @@ class BuildService : Service() {
             val tc = tools(out)
             val dump = dumpForBuild() ?: throw IOException(getString(R.string.ui_build_err_no_dump))
             work.mkdirs()
+            // the mods' hook points as they are now, where pkp_build.py (--game <work>) looks for them
+            org.recompia.pkp.Mods.writePlan(this, File(work, "mods/.modtopia/hooks.tsv"), out::println)
             cmd = listOf(
                 Toolchain.python(this).path, "-I", "-u", Toolchain.driver(this).path,
                 "--dump", dump, "--work", work.path, "--out", lib.path, "--jobs", "0",
@@ -212,6 +214,7 @@ class BuildService : Service() {
             // the optimized build's test version, once its play-test is no longer needed (hundreds of MB of app storage)
             if (Paths.sessionLibrary(this).delete()) out.println("removed the play-test's test version")
             if (File(done).path != lib.path) File(done).copyTo(lib, overwrite = true)
+            org.recompia.pkp.Mods.keepBuiltRecord(this, File(work, "build/${Paths.MOD_HOOKS_BUILT}"))
         }
         record(this, if (fake) "fake" else "built")
         shaderStep(out)

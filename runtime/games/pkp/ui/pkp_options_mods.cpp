@@ -284,7 +284,7 @@ void ModsTab::build() {
         l.shape = Shape{2, 0, 1, Use::ReadOnly};
         l.label = "No mods";
         l.desc = mods::started_without() ? "This start runs without mods. They are back at the next start."
-                                         : "No mods. Add them in the launcher's Mods page.";
+                                         : "No mods. Add them in Recompia's Mods page.";
         l.names = {"None", "None"};
         lines_.push_back(std::move(l));
         return;
@@ -312,7 +312,7 @@ void ModsTab::build() {
     } else if (m.held) {
         sw.shape = Shape{2, 0, 1, Use::ReadOnly};
         sw.names = {m.on_orig ? "On" : "Off", m.on_orig ? "On" : "Off"};
-        sw.desc = "This mod has new or changed code that you have not allowed, so it does not run. Allow it in the launcher's Mods page; "
+        sw.desc = "This mod has new or changed code that you have not allowed, so it does not run. Allow it in Recompia's Mods page; "
                   "this switch cannot turn it on.";
     } else {
         sw.shape = Shape{2, 0, 1, Use::Value};

@@ -223,7 +223,12 @@
     <string name="ui_mods_code_changed">This mod changed since its code was allowed: the game holds it until it is allowed again.</string>
     <string name="ui_mods_code_allowed">Its code is allowed. It runs while it is switched on in the game.</string>
     <string name="ui_mods_code_folder">A code mod in a folder cannot run on Android: use its .pkmod package.</string>
-    <string name="ui_mods_code_no_android">This mod has no code for Android phones (android-arm64), so the game cannot run it.</string>
+    <string name="ui_mods_code_no_android">This mod has no Android version: it only holds code for PCs (no bin/android-arm64), so it cannot run on this phone. Its author would have to add one.</string>
+    <string name="ui_mods_code_off">Its code is allowed, but the game does not run it now: %1$s.</string>
+    <string name="ui_mods_hooks_needed">Its code is allowed, but this mod needs hook points built into the game. It does not run until you Set up again.</string>
+    <string name="ui_mods_hooks_unfit">Set up could not build this mod\'s hook points into the game: they do not fit these game files, so it does not run. The log of the last build says why; an update of the mod may fix it.</string>
+    <string name="ui_mods_setup_again">A mod needs the game built again with its hook points: Set up again. Only the game code is built, on this phone; saves and shaders are kept. The game can be played without the mod until then.</string>
+    <string name="ui_mods_hooks_failed">The mods\' hook points could not be checked, so this page cannot say whether a mod needs Set up again.</string>
     <string name="ui_mods_allow">Allow its code</string>
     <string name="ui_mods_allow_title">Allow the code of %1$s?</string>
     <string name="ui_mods_allow_body">This mod runs its own code on your phone, with the same access as Recompia: your files in shared storage and the network. Recompia cannot check what it does. Only allow mods from people you trust. If the mod file changes, it is asked about again.</string>

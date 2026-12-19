@@ -19,6 +19,7 @@
 #                      libadrenotools.so + its four hook libraries  loaded only for a player-installed GPU driver
 #                      libpython_exec.so libllvm_exec.so          the on-device build's Python and clang/lld
 #                      libspirv_harness.so                        the shader translator
+#                      libmodplan_exec.so                         the mods' hook plan for Set up (game-build/src/mod_plan_android.cpp)
 #   assets             recompia-toolchain.tar.gz + .version       the on-device build kit
 #                      gpu/turnip.zip + gpu/NOTICE.txt            Mesa Turnip
 #                      shaders/build_shaders.py extract_corpus.py the on-device shader setup
@@ -108,7 +109,7 @@ DOTNET=$DOTNET RYUBING=$RYUBING bash "$repo/tools/android/shaders/package.sh" "$
 step "app inputs"
 rm -rf "$main/jniLibs" "$main/assets/gpu" "$main/assets/shaders" "$main"/assets/recompia-toolchain*
 mkdir -p "$main/jniLibs/$abi" "$main/assets/gpu" "$main/assets/shaders"
-for l in libpkp_rt.so libSDL3.so libadrenotools.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so; do
+for l in libpkp_rt.so libmodplan_exec.so libSDL3.so libadrenotools.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so; do
     "$ndkbin/llvm-strip" --strip-unneeded -o "$main/jniLibs/$abi/$l" "$(one "$l")"
 done
 [ -f "$rt201/libpkp_rt201.so" ] || { echo "error: the 2.0.1a runtime build made no libpkp_rt201.so" >&2; exit 1; }
@@ -141,7 +142,7 @@ fi
 apk=$(ls "$app"/app/build/outputs/apk/release/*.apk | head -n 1)
 unzip -Z1 "$apk" | check_no_game_data "the APK"
 for need in lib/$abi/libpkp_rt.so lib/$abi/libpkp_rt201.so lib/$abi/libSDL3.so lib/$abi/libc++_shared.so lib/$abi/libpython_exec.so lib/$abi/libllvm_exec.so \
-            lib/$abi/libspirv_harness.so lib/$abi/libadrenotools.so assets/recompia-toolchain.version assets/gpu/turnip.zip \
+            lib/$abi/libspirv_harness.so lib/$abi/libmodplan_exec.so lib/$abi/libadrenotools.so assets/recompia-toolchain.version assets/gpu/turnip.zip \
             assets/shaders/build_shaders.py assets/prompts/prompt_icons.pak assets/dump_hashes.json; do
     unzip -Z1 "$apk" | grep -qxF "$need" || { echo "error: the APK has no $need" >&2; exit 1; }
 done
