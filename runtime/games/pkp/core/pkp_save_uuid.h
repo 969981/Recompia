@@ -21,11 +21,11 @@ void save_uuid_repair();
 // 0x13b: modding-docs coop-save/IDENTITY-RE.md) as 32 lowercase hex digits, and m_UserName (0x21 bytes at file 0x40, NUL-ended).
 // False with *why when there is no SYDAT, it is too short, or the UUID is all zero.
 bool save_identity(std::string* uuid_hex, std::string* name, std::string* why);
-// The player's look from G00/CMNDAT.BIN (or look-source/CMNDAT.BIN) on disk: m_CharacterCreate[0] (12 bytes: sex, hair, hat, bag,
-// upper, lower, shoes, then the hair, skin, hat, bag and shoes colours). False with *why when there is no CMNDAT or no look.
+// The player's look from G00/CMNDAT.BIN (or look-source/CMNDAT.BIN) on disk: m_CharacterCreate[0], as this game
+// version's look record (layout::kLookBytes). Reads saves of 2.0.1a and 3.0.0. False with *why when there is no CMNDAT or no look.
 bool save_look(std::vector<uint8_t>* look, std::string* why);
-// The player's in-game character name from G00/CMNDAT.BIN (or look-source/CMNDAT.BIN): m_PlayerName (9 x 0x19 B UTF-8 at 0x46e0cc).
-// False with *why when there is no CMNDAT or all 9 language slots are empty.
+// The player's in-game character name from G00/CMNDAT.BIN (or look-source/CMNDAT.BIN): m_PlayerName (0x19 B UTF-8 per language).
+// False with *why when there is no CMNDAT or every language slot is empty.
 bool save_character_name(std::string* name, std::string* why);
 // The registry's first feature: its install runs the repair, before the game is loaded (so before it reads its save).
 extern const Feature kSaveUuidFeature;

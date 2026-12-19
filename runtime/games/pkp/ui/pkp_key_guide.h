@@ -51,6 +51,11 @@ bool click(uint64_t layout, play::Act* act, const char** note);
 
 // ---- for the callbacks (guest thread, on the hooked call's context) ----
 uint64_t guide_row(::Ctx* c, uint32_t guide);    // a key guide's table row (Part::row is one), 0 if none
+// What a key guide's table row (guide_row, Part::row) holds: its input action and its label id. False if not readable.
+struct Record {
+    uint16_t action = 0, label = 0;
+};
+bool record(uint64_t row, Record* out);
 uint64_t set_ids(::Ctx* c, uint32_t set);        // where a set's kSetSlots u16 key guide ids are, 0 if not readable
 int32_t state(uint64_t widget);                  // the widget's state (1 or 2 while on screen), -1 if not readable
 bool shown(uint64_t widget);                     // the widget is on screen (state 1 or 2)

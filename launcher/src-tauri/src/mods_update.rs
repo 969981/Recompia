@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! "Update mods by themselves" (launcher.json `mods_auto_update`, off unless the player switches it on): once per launcher session the
-//! installed mods that the mod hub's list has a newer version of are replaced by it, with no question. The hub's list is the session copy
+//! Once per session, built-ins and (with `mods_auto_update`) other installed mods
+//! that the mod hub's list has a newer version of are replaced by it, with no question. The hub's list is the session copy
 //! Browse uses (mods_catalog.rs `load`, the kept copy offline); a download is taken only as a release file of the entry's own repo, with
 //! the size and SHA-256 the list gives (mods_install.rs `put_in_place`, the same path as the page's Install). The player's earlier yes carries over: only a mod
 //! whose installed file is allowed (or has no code) is updated, and its new file is allowed after the checks only when the old file had
@@ -58,10 +58,18 @@ pub fn plan_for<'a>(catalog: &'a Catalog, offline: bool, installed: &'a [Install
     out
 }
 
-/// Updates what `plan` names, then writes the hook plan once (a new version may need other points). Returns what was updated.
-pub fn run(game_dir: &Path, store: &CatalogStore, cache: &Path) -> Result<Vec<Updated>, String> {
+fn update_candidate(m: &Installed, update_all: bool) -> bool {
+    m.allowed && (update_all || crate::mods_carried::find(&m.id).is_some())
+}
+
+/// Updates what `plan` names, then writes the hook plan once (a new version may need other points).
+pub fn run(game_dir: &Path, store: &CatalogStore, cache: &Path, update_all: bool) -> Result<Vec<Updated>, String> {
+    if !mods::installed_all(game_dir).iter().any(|m| update_candidate(m, update_all)) {
+        return Ok(Vec::new());
+    }
     let (catalog, offline) = mods_catalog::load(store, cache, false)?;
-    let installed = mods::installed_all(game_dir);
+    // Re-read after the network wait in case the player removed or changed a file.
+    let installed: Vec<_> = mods::installed_all(game_dir).into_iter().filter(|m| update_candidate(m, update_all)).collect();
     let mut done = Vec::new();
     for (entry, have) in plan(&catalog, offline, &installed) {
         match mods_install::put_in_place(game_dir, entry, have.code) {
@@ -102,9 +110,9 @@ mod tests {
 
     #[test]
     fn a_hub_record_never_downgrades_a_newer_installed_copy() {
-        // the launcher carries Community Achievements 0.4.3; the old server still lists 0.4.2
+        // an installed Community Achievements is 0.4.3; the old server still lists 0.4.2
         let id = "community_achievements";
-        let old = entry(id, "0.4.2", r#""legacy": true,"#).replace("https://github.com/someone/community_achievements/releases/download/v0.4.2/", "https://downloads.pokopia-native.workers.dev/mods/community_achievements/0.4.2/");
+        let old = hub_entry("Dittobyte/modtopia", id, "0.4.2", r#""legacy": true,"#).replace("https://github.com/Dittobyte/modtopia/releases/download/v0.4.2/", "https://downloads.pokopia-native.workers.dev/mods/community_achievements/0.4.2/");
         let c = list(&[old]);
         assert!(mods_catalog::download_ok(&c.mods[0]), "the legacy record itself is fine");
         assert!(ids(&c, false, &[have(id, "0.4.3", true)]).is_empty(), "an older version is never put over a newer one");
@@ -136,6 +144,19 @@ mod tests {
         assert_eq!(c.mods.len(), 5);
         let installed: Vec<Installed> = ["a", "b", "c", "d", "e"].iter().map(|id| have(id, "1.0.0", true)).collect();
         assert!(ids(&c, false, &installed).is_empty());
+    }
+
+    #[test]
+    fn built_ins_update_only_from_the_project_even_with_general_updates_off() {
+        let id = crate::achievements::MOD_ID;
+        let c = list(&[entry(id, "9.0.0", ""), hub_entry("Dittobyte/modtopia", id, "0.5.0", "")]);
+        let built_in = have(id, "0.4.5", true);
+        assert!(update_candidate(&built_in, false));
+        assert!(!update_candidate(&have(id, "0.4.5", false), false));
+        assert!(!update_candidate(&have("other", "1.0.0", true), false));
+        assert!(update_candidate(&have("other", "1.0.0", true), true));
+        let installed = [built_in];
+        assert_eq!(plan_for(&c, false, &installed, "2.0.1")[0].0.version, "0.5.0");
     }
 
     #[test]

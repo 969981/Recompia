@@ -96,12 +96,14 @@ bool not_phone() { return !nxrt::host_is_phone(); }
 bool touch_screen_row() { return touch_mode::touch_known(); }
 
 // A phone's Resolution row: [pkp] resolution (render/pkp_phone_res.h), percent of the screen per side in 5 % steps from kPhoneResMin up to
-// the screen (or its presented share); a value between the steps (worked out from the keys before it) is an entry of its own. Each entry
-// shows the 3D picture's size in pixels. Up to the targets of this start (the whole screen, or on the low-memory profile the start
-// percent) it changes at once; above them it applies at the next start.
+// the screen (or its presented share); a value between the steps (worked out from the keys before it) is an entry of its own, the one the
+// screen opened with: the entries stay the same while the row moves, so it can go back to it. Each entry shows the 3D picture's size in
+// pixels. Up to the targets of this start (the whole screen, or on the low-memory profile the start percent) it changes at once; above
+// them it applies at the next start.
+int g_res_open = 0;   // the setting when the screen opened; 0 before the first open
 std::vector<int> res_values() {
     std::vector<int> v;
-    const int top = phone_res_max(), cur = phone_res_setting();
+    const int top = phone_res_max(), cur = g_res_open ? g_res_open : phone_res_setting();
     for (int p = kPhoneResMin; p < top; p += 5) v.push_back(p);
     v.push_back(top);
     if (std::find(v.begin(), v.end(), cur) == v.end()) v.insert(std::upper_bound(v.begin(), v.end(), cur), cur);
@@ -122,7 +124,9 @@ int res_get(const S&) {
 }
 void res_set(S&, int pos) {   // the game ini at once: the scene follows from the next frame (pkp_render_size.cpp phone_scene_pct)
     const std::vector<int> v = res_values();
-    settings::set_int(settings::Key::Resolution, v[static_cast<size_t>(std::clamp(pos, 0, static_cast<int>(v.size()) - 1))]);
+    const int pct = v[static_cast<size_t>(std::clamp(pos, 0, static_cast<int>(v.size()) - 1))];
+    if (pct == phone_res_setting()) return;   // set again by another row's preview: no write to the ini
+    settings::set_int(settings::Key::Resolution, pct);
     // the frame rate counter's line too, at once: it is otherwise published by the per-frame copy of the game's size parameters,
     // which may not run while the game's menu is open (a step back up to 50 % on a Tensor G2 phone showed 45 % there)
     gfx::tuning().res_pct.store(phone_res_value(), std::memory_order_relaxed);
@@ -507,6 +511,8 @@ constinit const RowList kSoundRows = rows_of(kSound), kDisplayRows{kDisplay, sta
                         kGraphicsRows = rows_of(kGraphics), kPictureRows = rows_of(kPicture), kMouseRows = rows_of(kMouse),
                         kControllerRows = rows_of(kController), kGameplayRows = rows_of(kGameplay),
                         kInventoryRows = rows_of(kInventory);
+
+void keep_open_resolution() { if (nxrt::host_is_phone()) g_res_open = phone_res_setting(); }
 
 void refresh_audio_devices() {
     g_devices.clear();

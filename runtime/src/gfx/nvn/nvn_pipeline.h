@@ -130,6 +130,7 @@ struct PrewarmStats {
     uint64_t recorded = 0, loaded = 0, queued = 0, built = 0, taken = 0, waited = 0, claimed = 0;
     uint64_t failed = 0, promoted = 0, linked_meanwhile = 0;   // builds that failed; jobs moved ahead by a program set; draws linked while the whole build ran
     uint64_t no_wait = 0;                                      // [nvn] async_whole: draws that went without a pipeline instead of waiting for this build
+    uint64_t no_shader = 0;                                    // records skipped: a shader of theirs is not in the open shader cache (not counted in failed)
     double wait_ms = 0;
 };
 PrewarmStats prewarm_stats();

@@ -203,7 +203,7 @@ int pass_stats_level();
 void pass_stats_discard(bool depth);
 extern Pass P;   // owner: nvn_replay_pass.cpp (ensure_pass, end_pass)
 extern float g_csr_scale;                                           // gfx::Tuning::csr_*: the reduction dispatch being set up (nvn_replay_bind.cpp)
-float csr_scale_for(const ProgLayout& pl);
+Texture* csr_image(const ProgLayout& pl);
 bool shadow_half_clip_clear(VkClearRect* r);   // [gfx] shadow_half (nvn_replay_draw.cpp)
 uint64_t camera_block_hash();                 // [gfx] shadow_half: the camera block a G-buffer draw binds, hashed (nvn_replay_upscale.cpp)
 // [nvn] pass_barriers = tracked (S38). A pass whose draws can only have written its attachments (no storage buffers or images, no stream-out)

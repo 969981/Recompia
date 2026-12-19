@@ -5,25 +5,18 @@
 #include "nxrt/mods.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <sstream>
-#include <string_view>
 #include <vector>
 
-#include "modtopia_mappings.gen.h"
+#include "modtopia_files.h"
 #include "mods_internal.h"
 #include "nxrt/config.h"
-#include "nxrt/file_write.h"
 #include "nxrt/game.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
 #include "nxrt/notices.h"
 #include "nxrt/services.h"
 #include "nxrt/services_api.h"
-#include "nxrt/text.h"
 
 namespace stdfs = std::filesystem;
 
@@ -49,67 +42,29 @@ std::string utf8_of(const stdfs::path& p) {
     return std::string(s.begin(), s.end());
 }
 
-// The embedded mappings (third_party/modtopia/mappings) into dir, each file written when it is missing or its bytes differ (the launcher
-// writes the same files from its own copy). When `.managed` names a Modtopia version at least as new as the built-in core, newer
-// downloaded mappings are preserved and only missing files are filled in from the embedded fallback.
-void write_mappings(const std::string& dir) {
-    const stdfs::path base = stdfs::u8path(dir);
-    const stdfs::path managed = base / ".managed";
-    bool preserve_existing = false;
-    if (std::ifstream min(managed, std::ios::binary); min) {
-        const std::string ver = text::trim(std::string(std::istreambuf_iterator<char>(min), {}));
-        if (!ver.empty() && mt_version_compare(ver.c_str(), MT_CORE_VERSION) >= 0) {
-            preserve_existing = true;
-        } else {
-            min.close();
-            std::error_code ec;
-            stdfs::remove(managed, ec);
-        }
-    }
-    for (const ModtopiaMapping& m : kModtopiaMappings) {
-        const stdfs::path p = base / m.name;
-        const std::string_view want(reinterpret_cast<const char*>(m.data), m.size);
-        if (preserve_existing && stdfs::is_regular_file(p)) continue;
-        std::ifstream in(p, std::ios::binary);
-        const std::string have = in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string();
-        in.close();
-        if (have == want) continue;
-        std::string err;
-        if (!write_file_atomic(utf8_of(p), want, &err)) NXLOG_W(kTag, "mods: cannot write the mappings %s: %s", utf8_of(p).c_str(), err.c_str());
-    }
-}
-
-// The hook points the game build has ("modtopia hooks 1", one `module offset kind word site` line a point; the site column names the
-// lifter site that serves the plan's kind, which is the kind the runtime hook must be registered as). Missing file: none.
+// The hook points the game build has, at their guest addresses (read_built_points, modtopia_files.h). The site column names the lifter
+// site that serves the plan's kind, which is the kind the runtime hook must be registered as. Missing file: none.
 size_t read_built(const std::string& path, const MtBackend& be) {
-    std::ifstream in(stdfs::u8path(path), std::ios::binary);
-    if (!in) return 0;
     size_t n = 0;
-    for (std::string line; std::getline(in, line);) {
-        const std::string t = text::trim(line);
-        if (t.empty() || t[0] == '#') continue;
-        std::istringstream f(t);
-        std::string module, offset, kind, word, site;
-        if (!(f >> module >> offset >> kind >> word >> site)) {
-            NXLOG_W(kTag, "mods: %s: a line without its site column is left out: %s", path.c_str(), t.c_str());
-            continue;
-        }
+    std::vector<std::string> refused;
+    for (const detail::BuiltPoint& p : detail::read_built_points(path, nullptr, &refused)) {
         Built b;
-        b.plan_kind = kind == "observe" ? MT_HOOK_OBSERVE : kind == "take_over" ? MT_HOOK_TAKE_OVER : kind == "replace" ? MT_HOOK_REPLACE : 0;
+        b.plan_kind = p.kind;
         bool site_ok = true;
-        if (site == "inline") b.site = HookKind::Inline;
-        else if (site == "midhook") b.site = HookKind::Mid;
-        else if (site == "entryhook") b.site = HookKind::Entry;
+        if (p.site == "inline") b.site = HookKind::Inline;
+        else if (p.site == "midhook") b.site = HookKind::Mid;
+        else if (p.site == "entryhook") b.site = HookKind::Entry;
         else site_ok = false;
-        const uint64_t base = be.module_base(be.user, module.c_str());
-        const uint64_t off = std::strtoull(offset.c_str(), nullptr, 0);
-        if (!b.plan_kind || !site_ok || !base) {
-            NXLOG_W(kTag, "mods: %s: a line this host cannot use is left out: %s", path.c_str(), t.c_str());
+        const uint64_t base = be.module_base(be.user, p.module.c_str());
+        if (!site_ok || !base) {
+            NXLOG_W(kTag, "mods: %s: a point this host cannot use is left out: %s+%#llx %s", path.c_str(), p.module.c_str(),
+                    static_cast<unsigned long long>(p.offset), p.site.c_str());
             continue;
         }
-        host().built[base + off] = b;
+        host().built[base + p.offset] = b;
         ++n;
     }
+    for (const std::string& t : refused) NXLOG_W(kTag, "mods: %s: a line this host cannot use is left out: %s", path.c_str(), t.c_str());
     return n;
 }
 
@@ -176,6 +131,7 @@ MtLoader* open_loader(const MtBackend& be, bool no_code) {
     MtOptions o{};
     o.mods_dir = h.mods_dir.c_str();
     o.mappings_dir = h.mappings_dir.c_str();
+    if (!h.cache_dir.empty()) o.cache_dir = h.cache_dir.c_str();
     o.no_code = no_code ? 1 : 0;
     MtLoader* L = api.loader_new(&o, &be);
     if (!L) {
@@ -208,13 +164,39 @@ void report_held(MtLoader* L, const std::vector<std::string>& waiting) {
     const auto& api = core_api();
     for (const std::string& id : host().new_code) {
         const MtModInfo* m = api.loader_info(L, api.loader_find(L, id.c_str()));
-        NXLOG_W(kTag, "mods: %s %s has new or changed code: allow it in the launcher's Mods page", id.c_str(), m ? m->version : "?");
-        api.loader_note(L, id.c_str(), "new or changed code: allow it in the launcher's Mods page");
+        NXLOG_W(kTag, "mods: %s %s has new or changed code: allow it in Recompia's Mods page", id.c_str(), m ? m->version : "?");
+        api.loader_note(L, id.c_str(), "new or changed code: allow it in Recompia's Mods page");
         notices::post("mods:" + id, std::string("Mod ") + (m && m->name && *m->name ? m->name : id.c_str()) +
-                      " has new or changed code and did not run: allow it in the launcher's Mods page", 12);
+                      " has new or changed code and did not run: allow it in Recompia's Mods page", 12);
     }
     for (const std::string& id : waiting)
-        api.loader_note(L, id.c_str(), "waits until the new code of another mod is allowed in the launcher's Mods page");
+        api.loader_note(L, id.c_str(), "waits until the new code of another mod is allowed in Recompia's Mods page");
+}
+
+// The mods that are on and use a hook point the game build does not have: the core switches them off at start.
+std::vector<std::string> mods_not_built(MtLoader* L, const MtBackend& be) {
+    const auto& api = core_api();
+    std::vector<std::string> out;
+    for (int i = 0, n = api.loader_point_count(L); i < n; ++i) {
+        uint64_t addr = 0;
+        int kind = 0;
+        const char *mod = nullptr, *name = nullptr;
+        if (api.loader_point(L, i, &addr, &kind, &mod, &name) != MT_OK || !addr || be.hook_built_in(be.user, addr, kind)) continue;
+        if (std::find(out.begin(), out.end(), mod) == out.end()) out.emplace_back(mod);
+    }
+    return out;
+}
+
+// ... and what the player can do about it, over the picture: a start that did not go through the launcher (or the Android app, which does
+// not hold Play for it) would otherwise leave the mod off without a word. One the core found broken for another reason has its own message.
+void report_not_built(MtLoader* L, const std::vector<std::string>& ids) {
+    const auto& api = core_api();
+    for (const std::string& id : ids) {
+        const MtModInfo* m = api.loader_info(L, api.loader_find(L, id.c_str()));
+        if (!m || m->state != MT_STATE_OFF) continue;
+        notices::post("mods:" + id, std::string("Mod ") + (m->name && *m->name ? m->name : id.c_str()) +
+                      " did not run: its hook points are not built into the game yet. Set up again in Recompia builds them", 12);
+    }
 }
 
 // For bug reports, once the mods are started, patched and checked: one line a mod (its state this run, id, version, what it holds, and the
@@ -293,6 +275,9 @@ void start(const StartOptions& opt) {
         return;
     }
     h.mods_dir = utf8_of(mods_dir);
+    // [mods] cache_dir: where the core unpacks packages and keeps known-code.toml (empty: its default, <mods>/.modtopia). A host app whose
+    // mods folder is on storage it cannot load code from (Android's shared storage is mounted noexec) points it at its private storage.
+    h.cache_dir = config_get_str("mods", "cache_dir", "");
     const stdfs::path mappings_path = stdfs::absolute(stdfs::u8path(gi.mods->mappings_dir), ec);
     h.mappings_dir = utf8_of(mappings_path);
     h.host_name = std::string(gi.mods->host) + (opt.host_version && *opt.host_version ? std::string(" ") + opt.host_version : std::string());
@@ -301,7 +286,7 @@ void start(const StartOptions& opt) {
     h.build_id = main ? main->build_id() : std::string();
     h.save_dir = services::save_dir();
     detail::load_dynamic(utf8_of(mappings_path.parent_path()));
-    write_mappings(h.mappings_dir);
+    for (const std::string& err : detail::write_mappings(h.mappings_dir)) NXLOG_W(kTag, "mods: cannot write the mappings: %s", err.c_str());
 
     // HOST.md section 3, before the game's first instruction: find and resolve the mods, lay the data over the RomFS, start the code. The
     // game's files are read from its folders, so the patches and the data check run now too (step 4), before the game opens its RomFS.
@@ -321,13 +306,17 @@ void start(const StartOptions& opt) {
         if (!(L = open_loader(be, true))) return;
     }
     h.L = L;
-    const size_t built = read_built(gi.mods->hooks_built, be);
+    // [mods] hooks_built: the record of the points the game library has, for a host app that keeps it in its private storage (Android)
+    const std::string record = config_get_str("mods", "hooks_built", "");
+    const size_t built = read_built(record.empty() ? gi.mods->hooks_built : record, be);
     if (!h.code_held) register_hooks(L);   // held: no code runs, so no handler could be at any point
     lay_overlay(L);
     const std::vector<std::string> waiting = h.code_held ? code_mods(L, false) : std::vector<std::string>();
+    const std::vector<std::string> unbuilt = h.code_held ? std::vector<std::string>() : mods_not_built(L, be);
     const int code = api.loader_start(L);
     if (code > 0) detail::install_input();   // the pads mods read and hold, only once a code mod runs
     if (h.code_held) report_held(L, waiting);
+    report_not_built(L, unbuilt);
     if (api.loader_apply_patches(L) > 0) lay_overlay(L);
     api.loader_check_data(L);
     log_mods(L);

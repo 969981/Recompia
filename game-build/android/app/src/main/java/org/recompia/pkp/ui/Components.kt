@@ -308,7 +308,7 @@ fun NavRow(icon: ImageVector, title: String, onClick: () -> Unit, modifier: Modi
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = Rc.text)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Rc.text3, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Rc.text3, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelLarge, color = Rc.text2)
     }

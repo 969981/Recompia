@@ -4,7 +4,7 @@
 // (talks run there in the causer's acting scope, pkp_world_talks.h), and their records sit in the shared save regions, so every change
 // reaches the clients as field deltas (pkp_world_regions.h). This module only watches and answers:
 //   - every kWatchFrames game frames it compares the general request entries (one per chara), the unique request records (ids 1..200)
-//     and the story quest words (ids 1..1000) with the last look and logs each change (who talked last is in the talks' log);
+//     and the story quest words (ids 1..kQuestWordCount) with the last look and logs each change (who talked last is in the talks' log);
 //   - the console's `requests` lists what is open now: general entries with a request today (active) and a state, unique records in
 //     2..4 with the resident they are bound to, quests whose state is neither 0 nor done.
 //   - P6c: the general requests' "met" checker (layout::kGeneralChecker, 3 <-> 4 from the bag count of the game's own player) runs only

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -104,7 +106,17 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { GpuDriver.current() }.getOrNull() }
         driverRead = true
     }.value
-    val (text, color, tint, icon) = statusLine(LocalContext.current, ui.status, job)
+    // a copy or unpack stopped part way: Continue it from here too (it leads when there are no game files yet)
+    val stopped = ui.unpack?.takeIf { !it.done && !job.active }
+    // game files chosen but not usable (moved, deleted, incomplete): the pill names why, as Game files does
+    val problem = ui.report?.takeIf { ui.status == GameStatus.DUMP_MISSING && it.chosen == null && !it.empty }?.problems
+        ?.firstOrNull { it != DumpScanner.Problem.NoneChosen }
+    val (text, color, tint, icon) = when {
+        stopped != null && ui.status == GameStatus.DUMP_MISSING ->
+            Line(stringResource(if (stopped.copy) R.string.ui_copy_stopped_title else R.string.ui_nup_stopped_title), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
+        problem != null -> Line(problemView(problem).title, Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
+        else -> statusLine(LocalContext.current, ui.status, job)
+    }
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill(text, color, tint, icon)
         // the game version of the chosen dump ("3.0.0", "2.0.1"), from the same check the status comes from
@@ -112,11 +124,9 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
             val v = ui.supported.builds.firstOrNull { it.id == c.build }?.versionText?.substringBefore(' ') ?: c.version
             if (v.isNotEmpty()) Pill(stringResource(R.string.ui_dump_version_pill, v), Rc.text2, Rc.surface2, Icons.Rounded.Storage)
         }
-        // the driver the game will start with (Adreno phones choose one in Settings)
-        if (adreno) {
-            if (driver != null) Pill(stringResource(R.string.ui_gpu_home, driverName(driver)), Rc.text2, Rc.surface2, Icons.Rounded.Memory)
-            else if (driverRead) Pill(stringResource(R.string.ui_gpu_none_pill), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
-        }
+        // the driver the game will start with (chosen in Settings; "missing" only on Adreno, where the system driver shows black)
+        if (driver != null) Pill(stringResource(R.string.ui_gpu_home, driverName(driver)), Rc.text2, Rc.surface2, Icons.Rounded.Memory)
+        else if (adreno && driverRead) Pill(stringResource(R.string.ui_gpu_none_pill), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
     }
     // Adreno without a custom driver: the stock driver shows a black picture in this game (Mesa Turnip is the supported path)
     if (adreno && driverRead && driver == null) {
@@ -135,7 +145,13 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
             PlayButton(stringResource(R.string.ui_rebuild_title), Icons.Rounded.Build) { nav.navigate(Routes.BUILD) }
             Text(stringResource(if (ui.status == GameStatus.DUMP_CHANGED) R.string.ui_rebuild_dump_body else R.string.ui_rebuild_body), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
         }
-        GameStatus.DUMP_MISSING -> PlayButton(stringResource(R.string.ui_dump_choose_files), Icons.Rounded.FolderOpen) { openSetup(vm, nav, SetupStep.DUMP) }
+        GameStatus.DUMP_MISSING -> {
+            val src = stopped?.source
+            if (src != null) {
+                PlayButton(stringResource(if (stopped.copy) R.string.ui_copy_continue else R.string.ui_nup_continue), Icons.Rounded.Refresh) { vm.startCopy(src) }
+                RcButton(stringResource(R.string.ui_dump_choose_files), { openSetup(vm, nav, SetupStep.DUMP) }, icon = Icons.Rounded.FolderOpen, kind = Kind.QUIET)
+            } else PlayButton(stringResource(R.string.ui_dump_choose_files), Icons.Rounded.FolderOpen) { openSetup(vm, nav, SetupStep.DUMP) }
+        }
         GameStatus.NO_PERMISSION -> PlayButton(stringResource(R.string.ui_perm_allow), Icons.Rounded.Lock) { Storage.requestAllFilesAccess(act) }
         GameStatus.SHADERS_MISSING -> {
             PlayButton(stringResource(R.string.ui_shaders_title), Icons.Rounded.Palette) { nav.navigate(Routes.BUILD) }
@@ -155,6 +171,9 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
                 RcButton(stringResource(R.string.ui_play_anyway), { play(act, vm) }, icon = Icons.Rounded.PlayArrow, kind = Kind.QUIET)
         }
     }
+    // with game files in use, a stopped job (an add-on unpack, or new game files) is still one press away
+    if (stopped?.source != null && ui.status != GameStatus.DUMP_MISSING && ui.status != GameStatus.BUSY)
+        RcButton(stringResource(if (stopped.copy) R.string.ui_copy_continue else R.string.ui_nup_continue), { vm.startCopy(stopped.source) }, icon = Icons.Rounded.Refresh, kind = Kind.QUIET)
     // a co-op save is played from its own button, under Play and never in its place (Play stays the singleplayer game)
     if (BuildConfig.SHOW_COOP && coop.isNotEmpty() && (ui.status == GameStatus.READY || ui.status == GameStatus.SHADERS_MISSING))
         PlayCoopButton(coop, onOpen = { nav.navigate(Routes.COOP) }, modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp))
@@ -252,6 +271,7 @@ private fun Menu(nav: NavHostController, ui: UiState) {
         NavRow(Icons.Rounded.Build, stringResource(R.string.ui_build_page), { nav.navigate(Routes.BUILD) }, detail = stringResource(R.string.ui_build_page_detail))
         NavRow(Icons.Rounded.Storage, stringResource(R.string.ui_storage), { nav.navigate(Routes.STORAGE) },
             detail = stringResource(R.string.ui_storage_free, ctx.size(ui.sizes.free)))
+        NavRow(Icons.Rounded.Extension, stringResource(R.string.ui_mods), { nav.navigate(Routes.MODS) }, detail = stringResource(R.string.ui_mods_detail))
         NavRow(Icons.Rounded.Save, stringResource(R.string.ui_saves), { nav.navigate(Routes.SAVES) }, detail = stringResource(R.string.ui_saves_detail))
         NavRow(Icons.Rounded.Description, stringResource(R.string.ui_logs), { nav.navigate(Routes.LOGS) }, detail = stringResource(R.string.ui_logs_detail))
         NavRow(Icons.Rounded.FolderOpen, stringResource(R.string.ui_help_title), { nav.navigate(Routes.HELP) }, detail = stringResource(R.string.ui_help_detail))

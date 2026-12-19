@@ -177,7 +177,7 @@ export const store = {
     }
   },
 
-  /** Mods by themselves (launcher preference, off by default; once per session in Rust): says once which were updated. Silent otherwise. */
+  /** Mods by themselves (built-ins always, others by preference, once per session in Rust): says once which were updated. Silent otherwise. */
   async updateMods() {
     try {
       const done = await api.modsAutoUpdate();

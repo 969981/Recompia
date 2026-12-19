@@ -34,10 +34,12 @@ constexpr uint32_t kIdle = 0xffffffffu;
 constexpr uint32_t kRecordReady = layout::kStageRecordReady;               // a filer files only from phase 5 up (below it the filers refuse silently)
 constexpr uint64_t kFrameState = V300(0x84870ull, 0x84828ull);         // GM: u32, the game frame's state: 1..0x10 boot steps, 0x11 the simulation (P0-RE 889)
 constexpr uint64_t kSessionBackup = 0x10;          // GM: u8 low byte of the u16 the stage entry sets (0xbe5f0 tests & 0x81)
-constexpr uint64_t kTripRequest = 0x48;            // GM: the trip request 0xbcde0 fills and 0x113b460 submits (0x48 bytes up to GM+0x90)
+constexpr uint64_t kTripRequest = V300(0x64ull, 0x48ull);            // GM: the trip request 0xbcde0 fills and 0x113b460 submits (0x48 bytes)
 constexpr size_t kTripRequestBytes = 0x48;
 constexpr uint64_t kTravelObject = M(0x36e8020);      // *(main+..): the map's travel object: +0x45 target stage, +0x97 player (TRAVEL-RE 2)
 constexpr uint8_t kMaxStage = 31;
+constexpr uint64_t kPollStage = V300(0x174cull, 0x1734ull);   // the map poll's ctx: u32 stage
+constexpr uint64_t kStoryFlags = V300(0xacull, 0x8cull);      // GM: u8, bit 0 the story flag
 
 struct Poll {
     bool seen = false;
@@ -571,10 +573,10 @@ void post_poll(::Ctx* c) {
     const uint64_t ctx = c->x[1];
     Rec rec(kArea, "map poll result (cb 0x7c) 0x4a3f60");
     rec.in("req=0x%llx ctx=0x%llx", static_cast<unsigned long long>(c->x[0]), static_cast<unsigned long long>(ctx));
-    if (guest::ok(ctx + 0x1734, 4) && guest::ok(ctx + 0x1f6d, 5) && guest::ok(ctx + 0x2000, 1)) {
+    if (guest::ok(ctx + kPollStage, 4) && guest::ok(ctx + 0x1f6d, 5) && guest::ok(ctx + 0x2000, 1)) {
         uint8_t b[5];
         guest::read(ctx + 0x1f6d, b, sizeof b);
-        const uint32_t stage = guest::rd<uint32_t>(ctx + 0x1734);
+        const uint32_t stage = guest::rd<uint32_t>(ctx + kPollStage);
         rec.in("stage=%u player=%u block 0x1f6d..71=%02x %02x %02x %02x %02x", stage, guest::rd<uint8_t>(ctx + 0x2000), b[0], b[1], b[2], b[3], b[4]);
         const uint8_t yes = b[1], part = b[2];
         if (b[4] == 0) rec.out("no poll ran (result block empty): the game queues 0x106f / 0x1094");
@@ -627,7 +629,7 @@ void gate_rank_test(::Ctx* c) {
     static Dedupe d;
     const uint64_t g = gm();
     const uint32_t w0 = static_cast<uint32_t>(c->x[0]) & 0xff;
-    const uint32_t story = g ? guest::rd<uint8_t>(g + 0x8c) & 1u : 0xffu;
+    const uint32_t story = g ? guest::rd<uint8_t>(g + kStoryFlags) & 1u : 0xffu;
     const uint32_t trainer = save_byte(layout::kSaveTrainerLevel);
     const uint64_t key = static_cast<uint64_t>(w0) << 32 | static_cast<uint64_t>(story) << 16 | trainer;
     const double t = now();

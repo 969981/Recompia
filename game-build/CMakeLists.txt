@@ -188,6 +188,14 @@ if(PKP_RT_DLL)
         target_include_directories(pkpgame PRIVATE "${PKP_GEN_INCLUDE}")
         target_link_libraries(pkpgame PRIVATE ${PKP_MODULE_LIBS} pkp_rt)
         target_link_options(pkpgame PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/pkpgame_android.ver" "-Wl,--strip-debug")
+        # The mods' hook plan for the app (src/mod_plan_android.cpp): the Modtopia core as a small program in the APK's library folder.
+        # Built with the runtime, whose mods host shares its files and its core.
+        add_executable(modplan src/mod_plan_android.cpp "${PKP_RUNTIME_DIR}/src/mods/modtopia_files.cpp" "${PKP_RUNTIME_DIR}/src/core/file_write.cpp")
+        set_target_properties(modplan PROPERTIES OUTPUT_NAME modplan_exec PREFIX lib SUFFIX .so)
+        target_include_directories(modplan PRIVATE "${PKP_RUNTIME_DIR}/src/mods" "${PKP_RUNTIME_DIR}/include")
+        target_link_libraries(modplan PRIVATE nxrt_modtopia nxrt_modtopia_mappings)
+        target_link_options(modplan PRIVATE -static-libstdc++)   # started on its own: no LD_LIBRARY_PATH to libc++_shared.so
+        add_dependencies(pkp_rt modplan)
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # The same pair on Linux: src/pkp_stub.cpp and the lifted modules, linked against libpkp_rt.so, which the executable finds
         # next to itself ($ORIGIN). No __GUEST segment: the guest ranges are reserved by the runtime (mmap MAP_FIXED_NOREPLACE), and

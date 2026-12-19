@@ -22,6 +22,7 @@ import org.recompia.pkp.build.BuildService
 import org.recompia.pkp.build.Copier
 import org.recompia.pkp.build.JobKind
 import org.recompia.pkp.build.LibraryCheck
+import org.recompia.pkp.build.NupUnpack
 import org.recompia.pkp.build.RunState
 import org.recompia.pkp.build.ShaderCache
 import org.recompia.pkp.overlay.OverlayPrefs
@@ -41,10 +42,27 @@ enum class SetupStep { WELCOME, PERMISSION, DUMP, BUILD, DRIVER, SHADERS }
 /** How the dump is used: read where it is, or copied into <dataRoot>/dump (a picker tree that has no plain path). */
 enum class DumpMode { IN_PLACE, COPIED }
 
+/** [dump]: the game files in use when they are read in place ([dumpInPlace]), else what Recompia's dump folder holds (a stopped
+ *  copy or unpack too). [leftover]: with game files read in place, the older game files still in Recompia's dump folder (not its
+ *  add-ons nor a .nup file). */
 data class Sizes(
-    val dump: Long = -1, val dumpInPlace: Boolean = true, val build: Long = -1, val library: Long = -1,
+    val dump: Long = -1, val dumpInPlace: Boolean = true, val leftover: Long = 0, val build: Long = -1, val library: Long = -1,
     val shaders: Long = -1, val saves: Long = -1, val logs: Long = -1, val free: Long = -1,
+    /** The .nup file a finished unpack came from, when it is still on the phone and can be deleted: its path and size. */
+    val nupFile: Pair<String, Long>? = null,
 )
+
+/** A .nup the player chose, before it is unpacked: [checking] while it is read; then what it takes in <dataRoot>/dump and the free
+ *  space, or [error], the player's message for why it cannot be used. [resume]: a stopped unpack of this package is continued.
+ *  [inPlace]: the game reads [stored] bytes straight from the .nup file (NupInPlace), "" when it is unpacked whole; [whole]: the
+ *  player asked for the whole of it (Unpack everything). */
+data class NupOffer(val uri: Uri, val checking: Boolean = true, val total: Long = 0, val need: Long = 0, val free: Long = 0, val resume: Boolean = false,
+    val error: String? = null,
+    /** Add-ons only, unpacked next to the game files already set up; [addOns]: how many it holds. */
+    val addOnly: Boolean = false, val addOns: Int = 0,
+    /** The game files in <dataRoot>/dump came from this same package (NupUnpack.Plan.same). */
+    val same: Boolean = false,
+    val inPlace: String = "", val stored: Long = 0, val whole: Boolean = false, val frees: Long = 0)
 
 data class UiState(
     val hasPermission: Boolean = false,
@@ -56,6 +74,10 @@ data class UiState(
     val scanning: Boolean = false,
     /** A picked tree that cannot be read in place: it is copied (pending until the player confirms). */
     val pendingCopy: Uri? = null,
+    /** A chosen .nup: checked, then unpacked once the player confirms. */
+    val nupOffer: NupOffer? = null,
+    /** The stamp of a .nup unpacked or a folder copied into <dataRoot>/dump, finished or stopped part way; null without one. */
+    val unpack: NupUnpack.Stamp? = null,
     val status: GameStatus = GameStatus.DUMP_MISSING,
     val lastPlayed: Long = 0,
     val sizes: Sizes = Sizes(),
@@ -73,6 +95,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
     private val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
     private val iniLock = Any()
+    /** Recompia's dump folder is being deleted: no copy or unpack starts into it meanwhile. */
+    @Volatile private var deleting = false
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
     val job = BuildService.flow
@@ -85,7 +109,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             setupDone = prefs.getBoolean("setup_done", false),
             step = runCatching { SetupStep.valueOf(prefs.getString("step", null)!!) }.getOrDefault(SetupStep.WELCOME),
             dumpPath = prefs.getString("dump_path", "").orEmpty(),
-            dumpMode = runCatching { DumpMode.valueOf(prefs.getString("dump_mode", null)!!) }.getOrDefault(DumpMode.IN_PLACE),
+            dumpMode = if (inDumpDir(prefs.getString("dump_path", "").orEmpty())) DumpMode.COPIED
+                else runCatching { DumpMode.valueOf(prefs.getString("dump_mode", null)!!) }.getOrDefault(DumpMode.IN_PLACE),
             lastPlayed = prefs.getLong("last_played", 0),
             supported = supported,
         )
@@ -94,7 +119,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var was = job.value.run
             job.collect { s ->
                 if (was != s.run && !s.active) {
-                    if (s.kind == JobKind.COPY_DUMP && s.run == RunState.DONE) useDump(Paths.dumpDir.path, DumpMode.COPIED)
+                    // a copy or unpack chose Recompia/dump; add-ons alone joined the game files already chosen
+                    if (s.kind == JobKind.COPY_DUMP && s.run == RunState.DONE && s.step != "addons") useDump(Paths.dumpDir.path, DumpMode.COPIED)
                     refresh()
                 } else if (was != s.run) update { it.copy(status = statusOf(it)) }   // a job Home started itself shows as busy
                 was = s.run
@@ -111,24 +137,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             if (s.hasPermission) withContext(Dispatchers.IO) { Storage.ensureLayout(); runCatching { ensurePhoneDefaults() } }
             val session = withContext(Dispatchers.IO) { runCatching { GameSession.last(ctx) }.getOrNull() }
-            update { it.copy(session = session) }
+            val unpack = if (s.hasPermission) withContext(Dispatchers.IO) { NupUnpack.stamp(s.supported) } else null
+            update { it.copy(session = session, unpack = unpack) }
             val report = if (s.hasPermission && s.dumpPath.isNotEmpty()) {
                 update { it.copy(scanning = it.report == null) }
-                withContext(Dispatchers.IO) { DumpScanner.scan(s.dumpPath, s.supported) }
+                withContext(Dispatchers.IO) { scan(s.dumpPath) }
             } else null
-            // a dump swapped in place (another game version, another layout) moves the chosen exefs and romfs: pkp.ini follows, as
-            // useDump writes it, so the next build and the game read the files the status was worked out for
-            report?.chosen?.let { c ->
-                withContext(Dispatchers.IO) {
-                    val ini = Ini.load(Paths.pkpIni)
-                    val was = listOf("exefs", "romfs", "romfs_base").map { ini.get("fs", it).orEmpty() }
-                    if (was != listOf(c.exefs, c.romfs, c.romfsBase)) {
-                        Log.i(Paths.TAG, "dump paths changed: pkp.ini [fs] had $was, the chosen dump (build ${c.build}) has " +
-                            "${listOf(c.exefs, c.romfs, c.romfsBase)}: written")
-                        writePlayPaths(c, report)
-                    }
-                }
-            }
+            // a dump swapped in place (another game version, another layout, add-ons added) moves the chosen files: pkp.ini follows,
+            // as useDump writes it, so the next build and the game read the files the status was worked out for
+            report?.chosen?.let { c -> withContext(Dispatchers.IO) { writePlayPaths(c, report) } }
             update { it.copy(report = report, scanning = false) }
             update { it.copy(status = statusOf(_ui.value)) }
             if (_ui.value.status == GameStatus.READY) withContext(Dispatchers.IO) { topUpShaders() }
@@ -198,14 +215,71 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun pickedTree(uri: Uri) {
         val file = Copier.pathOf(uri)
         if (file != null && _ui.value.hasPermission) useDump(file.path, DumpMode.IN_PLACE)
-        else update { it.copy(pendingCopy = uri) }
+        else {
+            // kept across restarts so Continue copying can read the same folder again (NupUnpack.Stamp.source)
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            update { it.copy(pendingCopy = uri) }
+        }
+    }
+
+    /**
+     * A copy or unpack of [uri] starts: the read grants kept for earlier sources (a .nup or folder picked before) are given back, as
+     * the system caps how many an app keeps. [uri]'s own stays, it is what Continue opens again, and so does a stopped job's.
+     */
+    private fun startDumpJob(uri: Uri, whole: Boolean = false) {
+        if (deleting) return   // a Continue shown again by a refresh while its files are being deleted
+        val keep = setOfNotNull(uri, _ui.value.unpack?.takeIf { !it.done }?.source)
+        runCatching {
+            ctx.contentResolver.persistedUriPermissions.filter { it.uri !in keep }
+                .forEach { ctx.contentResolver.releasePersistableUriPermission(it.uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        BuildService.start(ctx, JobKind.COPY_DUMP, uri, whole = whole)
     }
 
     fun cancelCopy() = update { it.copy(pendingCopy = null) }
 
+    /** A .nup chosen in the picker or under Found on this phone: read (its version, what it takes, the free space) for the confirm card.
+     *  [whole]: unpacked whole even when the game could read it in place. */
+    fun pickedNup(uri: Uri, whole: Boolean = false) {
+        // kept across restarts so Continue unpacking can open the same file again (NupUnpack.Stamp.source)
+        if (uri.scheme == "content") runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        update { it.copy(nupOffer = NupOffer(uri, whole = whole)) }
+        viewModelScope.launch {
+            val offer = withContext(Dispatchers.IO) {
+                try {
+                    NupUnpack.open(ctx, uri, { Log.i(Paths.TAG, it) }, whole) {
+                        NupOffer(uri, false, it.total, it.need, Storage.freeBytes(), it.resume, addOnly = it.addOnly, addOns = it.nup.addOns.size,
+                            same = it.same, inPlace = it.inPlace?.path.orEmpty(), stored = it.stored, whole = whole, frees = it.frees)
+                    }
+                } catch (e: Throwable) {
+                    // Throwable: running out of memory on a hostile package must end as a message on the card, not as a crash
+                    if (e is org.recompia.pkp.build.PlayerError) NupOffer(uri, false, error = e.message, whole = whole)
+                    else {
+                        Log.e(Paths.TAG, "reading the .nup $uri failed", e)
+                        NupOffer(uri, false, error = ctx.getString(R.string.ui_nup_err_read), whole = whole)
+                    }
+                }
+            }
+            update { if (it.nupOffer?.uri == uri) it.copy(nupOffer = offer) else it }
+        }
+    }
+
+    fun cancelNup() = update { it.copy(nupOffer = null) }
+
+    fun startNup(o: NupOffer) {
+        update { it.copy(nupOffer = null) }
+        startDumpJob(o.uri, o.whole)
+    }
+
+    /** The .nup file the game reads in place, unpacked whole (what is already unpacked is kept), so the .nup file can be deleted. */
+    fun unpackNupWhole() {
+        val nup = _ui.value.report?.nup?.takeIf { it.isNotEmpty() } ?: return
+        pickedNup(Uri.fromFile(File(nup)), whole = true)
+    }
+
     fun startCopy(uri: Uri) {
         update { it.copy(pendingCopy = null) }
-        BuildService.start(ctx, JobKind.COPY_DUMP, uri)
+        startDumpJob(uri)
     }
 
     /** Copies a dump that is readable in place into <dataRoot>/dump anyway (for a card that may be removed). */
@@ -214,16 +288,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         BuildService.start(ctx, JobKind.COPY_DUMP, Uri.fromFile(File(path)))
     }
 
-    fun useDump(path: String, mode: DumpMode) {
+    fun useDump(path: String, given: DumpMode) {
+        // Recompia's own dump folder, or a folder inside it (listed under Found on this phone, or picked), is a copy whatever the
+        // way it was chosen: it is not "used in place", the next copy or unpack says it replaces it, and Storage offers to delete it
+        val mode = if (inDumpDir(path)) DumpMode.COPIED else given
         update { it.copy(dumpPath = path, dumpMode = mode, scanning = true, report = null) }
         viewModelScope.launch {
-            val report = withContext(Dispatchers.IO) { DumpScanner.scan(path, _ui.value.supported) }
-            report.chosen?.let { c -> withContext(Dispatchers.IO) { writePlayPaths(c, report) } }
+            val report = withContext(Dispatchers.IO) { scan(path) }
+            val unpack = withContext(Dispatchers.IO) { report.chosen?.let { c -> writePlayPaths(c, report) }; NupUnpack.stamp(_ui.value.supported) }
             prefs.edit().putString("dump_path", path).putString("dump_mode", mode.name).apply()
-            update { it.copy(report = report, scanning = false) }
+            update { it.copy(report = report, scanning = false, unpack = unpack) }
             update { it.copy(status = statusOf(_ui.value)) }
             refreshSizes()
         }
+    }
+
+    /**
+     * [DumpScanner.scan], and for usable game files with no aoc/ of their own the add-ons the game loads anyway: pkp.ini's aoc_dir
+     * (kept by [writePlayPaths]), else Recompia's dump/aoc (an add-on .nup or an earlier unpack). So the add-ons are kept in use
+     * when the game files change, and the screens name the add-ons the game really loads.
+     */
+    private fun scan(path: String): DumpScanner.Report {
+        val r = DumpScanner.scan(path, _ui.value.supported)
+        if (r.chosen == null || r.aoc.isNotEmpty()) return r
+        val set = Ini.load(Paths.pkpIni).get("fs", "aoc_dir").orEmpty().trim().ifEmpty { null }?.let(::File)
+        return listOfNotNull(set, File(Paths.dumpDir, "aoc")).firstNotNullOfOrNull { d ->
+            DumpScanner.addOns(d).takeIf { it.isNotEmpty() }?.let { r.copy(aocDir = d.path, aoc = it) }
+        } ?: r
     }
 
     /**
@@ -235,10 +326,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Log.w(Paths.TAG, "pkp.ini could not be read: the dump paths are not written")
             return@synchronized
         }
-        ini.set("fs", "exefs", c.exefs)
-        ini.set("fs", "romfs", c.romfs)
-        ini.set("fs", "romfs_base", c.romfsBase)
-        if (r.aocDir.isNotEmpty() && ini.get("fs", "aoc_dir") == null) ini.set("fs", "aoc_dir", r.aocDir)
+        val want = mutableMapOf("exefs" to c.exefs, "romfs" to c.romfs, "romfs_base" to c.romfsBase)
+        // the dump's add-ons follow the dump: a value that is empty, names no folder or names an aoc/ folder (a dump's, as written
+        // here: an older dump's, or this one's before it was moved) is set to this dump's; a folder of another name is the player's own
+        val aoc = ini.get("fs", "aoc_dir").orEmpty().trim()
+        if (r.aocDir.isNotEmpty() && (aoc.isEmpty() || !File(aoc).isDirectory || File(aoc).name == "aoc")) want["aoc_dir"] = r.aocDir
+        val was = want.mapValues { (k, _) -> ini.get("fs", k).orEmpty() }
+        if (was == want) return@synchronized
+        Log.i(Paths.TAG, "dump paths: pkp.ini [fs] had $was, the chosen dump (build ${c.build}) has $want: written")
+        want.forEach { (k, v) -> ini.set("fs", k, v) }
         ini.save(Paths.pkpIni)
         ensurePhoneDefaults()
     }
@@ -314,15 +410,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             val sizes = withContext(Dispatchers.IO) {
                 val c = s.report?.chosen
+                val inPlace = c != null && !inDumpDir(c.path)
+                val dump = Paths.dumpDir
                 Sizes(
-                    dump = c?.let { it.romfsBytes + it.exefsBytes } ?: -1,
-                    dumpInPlace = s.dumpMode == DumpMode.IN_PLACE,
+                    // Recompia's own folder by what a delete frees (Copier.prune keeps a .nup file)
+                    dump = if (inPlace) c!!.romfsBytes + c.exefsBytes else if (dump.exists()) runCatching { Copier.prune(dump, emptyList(), dry = true) }.getOrDefault(-1) else -1,
+                    dumpInPlace = inPlace,
+                    leftover = if (inPlace && dump.exists()) runCatching { Copier.prune(dump, Copier.addOnsBut(dump, emptyList()), dry = true) }.getOrDefault(0) else 0,
                     build = dirSize(Paths.buildDir),
                     library = Paths.gameLibrary(ctx).takeIf { it.isFile }?.length() ?: -1,
                     shaders = dirSize(Paths.shaderCacheDir),
                     saves = dirSize(Paths.saveDir),
                     logs = dirSize(Paths.logsDir),
                     free = runCatching { Storage.freeBytes() }.getOrDefault(-1),
+                    nupFile = nupSource(s)?.let { it.path to it.length() },
                 )
             }
             update { it.copy(sizes = sizes) }
@@ -352,15 +453,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** Deletes <dataRoot>/dump, add-ons too: a copied or unpacked dump, or what a stopped unpack left there. A dump read in place is
+     *  not touched, nor a .nup file the player put in there (Copier.prune). */
     fun deleteCopiedDump() = viewModelScope.launch {
-        if (_ui.value.dumpMode != DumpMode.COPIED) return@launch
-        withContext(Dispatchers.IO) { Paths.dumpDir.deleteRecursively() }
-        prefs.edit().remove("dump_path").apply()
-        update { it.copy(dumpPath = "", report = null) }
+        if (job.value.active) return@launch
+        update { it.copy(unpack = null) }
+        deleting = true
+        try {
+            withContext(Dispatchers.IO) { runCatching { Copier.prune(Paths.dumpDir, emptyList()) }.onFailure { Log.w(Paths.TAG, "deleting the dump: $it") } }
+        } finally { deleting = false }
+        if (inDumpDir(_ui.value.dumpPath)) {
+            prefs.edit().remove("dump_path").apply()
+            update { it.copy(dumpPath = "", report = null) }
+        }
+        refresh()
+    }
+
+    /** The .nup file of the finished unpack in use, while it is still there and can be deleted (all-files access). */
+    private fun nupSource(s: UiState): File? = s.unpack?.takeIf { it.done && !it.copy && Storage.hasAllFilesAccess() }?.source
+        // never one the game reads in place (NupInPlace): it is still needed
+        ?.let(Copier::fileOf)?.takeIf { it.isFile && !org.recompia.pkp.build.NupInPlace.recordFile(Paths.dumpDir).exists() }
+
+    /** Deletes the .nup file of the finished unpack in use (the player asked, to free its space): the unpacked files stay. */
+    fun deleteNupSource() = viewModelScope.launch {
+        withContext(Dispatchers.IO) { nupSource(_ui.value)?.let { f -> if (!f.delete()) Log.w(Paths.TAG, "cannot delete $f") } }
+        refreshSizes()
+    }
+
+    /**
+     * Deletes the game files in <dataRoot>/dump that are not in use: what a stopped copy or unpack wrote so far, or older game files
+     * left there after other game files were chosen. Add-ons are kept, but those a stopped unpack was writing; a .nup file too.
+     */
+    fun deleteDumpLeftovers() = viewModelScope.launch {
+        if (job.value.active) return@launch
+        val stopped = _ui.value.unpack?.takeIf { !it.done }
+        // Continue goes away at once: it must not start while the files are being deleted
+        update { it.copy(unpack = null) }
+        deleting = true
+        try {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (stopped?.addOnly == true) NupUnpack.deleteAddOnly(stopped)
+                    else Copier.prune(Paths.dumpDir, Copier.addOnsBut(Paths.dumpDir, stopped?.addOns.orEmpty()))
+                }.onFailure { Log.w(Paths.TAG, "deleting the dump leftovers: $it") }
+            }
+        } finally { deleting = false }
+        if (stopped?.addOnly != true && inDumpDir(_ui.value.dumpPath)) {
+            prefs.edit().remove("dump_path").apply()
+            update { it.copy(dumpPath = "", report = null) }
+        }
         refresh()
     }
 
     companion object {
+        /** [path] is Recompia's dump folder or inside it: what a copy or unpack replaces. */
+        fun inDumpDir(path: String): Boolean = path.isNotEmpty() && File(path).path.lowercase().let { p ->
+            val d = Paths.dumpDir.path.lowercase()
+            p == d || p.startsWith("$d/")
+        }
+
         fun dirSize(f: File): Long = if (!f.exists()) -1 else f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
         /** A repo file packed into the APK's assets at build time (app/build.gradle.kts uiAssets); "" when missing. */

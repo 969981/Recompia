@@ -18,3 +18,6 @@
 0x1007160 0x1120620  # Options row list 0x11205a0: the id walk's step add x21, x21, #1; add x26, x26, x22 (then cmp x21, #0x33)
 0x10075f8 0x1120b38  # Options redraw 0x11208c0: mov w9, #0x32 before ccmp w8, w9 (w8 = id - 1, w26 = id)
 0x100c168 0x1125a08  # Options row widget for an id 0x1125880: cmp w8, #0x32 (w8 = id - 1)
+0x8ac39c 0x966d9c  # effect part start: first 24 instructions identical, the only match in main
+0x25d7e60 0x271dfe0  # its base class start: the target of the bl at +0x1c in both
+0x3280b78 0x33f13c8  # its only data reference: vtable slot +0x20 of the class in both (teardown 0x8aca1c / 0x96741c at +0x40)

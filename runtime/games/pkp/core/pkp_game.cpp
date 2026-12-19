@@ -37,6 +37,7 @@
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
 #include "core/pkp_play_time.h"
+#include "core/pkp_job_pool.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_worker_inputs.h"
 #include "render/pkp_quality.h"
@@ -45,6 +46,7 @@
 #include "render/pkp_shoulder_camera.h"
 #include "ui/pkp_sort.h"
 #include "ui/pkp_box_tabs.h"
+#include "render/pkp_effect_targets.h"
 #include "render/pkp_taa.h"
 #include "ui/pkp_title.h"
 
@@ -120,8 +122,8 @@ constexpr Entry kEntries[] = {
 #if NXRT_TESTTOOLS
     port(&kMovieTestFeature),
 #endif
-    port(&prompt_scale::kPromptScaleFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature),
-    port(&kWorkerInputsFeature),
+    port(&prompt_scale::kPromptScaleFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature), port(&kJobPoolFeature),
+    port(&kWorkerInputsFeature), port(&kEffectTargetsFeature),
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
     port(&kTaaProbeFeature), port(&kTouchProbeFeature), port(&kWsProbeFeature),   // ws_probe: world-server Gate 0, env NXRT_WS_PROBE

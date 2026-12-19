@@ -30,7 +30,7 @@ constexpr uint64_t kEventRunners = M(0x36e7ff8), kRunnerBusy = V300(0x4062ull, 0
 constexpr uint64_t kTripRecord = V300(0x43c3e0ull, 0x3bb600ull);                                              // GM +: the stage-change request record {u32 phase, u32 kind}
 constexpr uint64_t kStateVisitorFlag = 0x11;                                             // GM +: u8, bit 0 set -> the talk end does not forward
 constexpr uint64_t kRecItems = 0x1c60, kRecItemList = 0x1c64, kRecSlot = 0x2000;         // event record
-constexpr uint64_t kRecStartCount = 0x1658, kRecStartRow = 0x1650;                       // 0x4984a0's own reads: u32, u16
+constexpr uint64_t kRecStartCount = V300(0x1670ull, 0x1658ull), kRecStartRow = V300(0x1668ull, 0x1650ull);                       // 0x4984a0's own reads: u32, u16
 constexpr uint64_t kCloudCopy = V300(0xad2d28ull, 0xab3db8ull);                                               // save root +: Cloud Island's records
 constexpr uint32_t kJobMax = layout::kCharaCount;                                        // 0x41a records
 constexpr uint64_t kCompChara = 0xc, kCompHandle = 8;                                    // job component: u32 chara, u16 actor handle

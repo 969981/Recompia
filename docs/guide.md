@@ -91,7 +91,7 @@ On NixOS (x86_64-linux), install and run Recompia through the Nix flake (nix run
 ### Android
 
 **What you need:**
-- An arm64 phone or tablet with Android 11 or later and Vulkan 1.3. It was tested on a Snapdragon 8 Gen 3 (Adreno 750). The included Mesa Turnip driver lists Adreno 6xx, 7xx and 8xx GPUs (Snapdragon 8 Gen 1 to 8 Gen 3 and 8 Elite). 12 GB of RAM is recommended; phones with less get a [low memory profile](#common-problems). Phones with other GPUs (Exynos, Mali and others) use the phone's own driver and cautious defaults, and are far less tested.
+- An arm64 phone or tablet with Android 11 or later and Vulkan 1.3. It was tested on a Snapdragon 8 Gen 3 (Adreno 750). The included Mesa Turnip driver lists Adreno 6xx, 7xx and 8xx GPUs (Snapdragon 8 Gen 1 to 8 Gen 3 and 8 Elite). 12 GB of RAM is recommended; phones with less get a [low memory profile](#common-problems). Phones with other GPUs (Exynos, Mali and others) use the phone's own driver and cautious defaults, and are far less tested. On them, **Settings**, **GPU driver** can install a driver zip built for that GPU (such as Mesa PanVK for Mali); this is Experimental, and **Use the system driver** there undoes it.
 - Your own decrypted dump of the game, as folders: the same folder the PC launcher takes (`base` and `updates`, or `exefs` and `romfs`). About 7.3 GB. The app never downloads game data and includes no game files.
 - Free space: about 7.3 GB for the game files, 2.6 GB while the game is built (0.6 GB stay) and 6.6 GB for the shaders. Translating the shaders on the phone needs 12 GB free when it starts.
 
@@ -146,6 +146,24 @@ MyMod/                       <- choose this folder in Settings > Game > Mods
 ```
 
 If a download has an outer folder (for example `2.0.1/romfs/...`), choose the inner `romfs` folder, the one that contains `LD_C0_R.BIN`, not the outer one. If the folder level is wrong, `pkp.log` says that none of the mod's files replaces a game file. Mods that replace files containing shaders are not supported.
+
+### Modtopia mods on Android
+
+Put the `.pkmod` file in `Recompia/mods` on the phone. The app's **Mods** page (Home) lists it. A mod with only files works at once. For a mod with code, choose **Allow its code**; if the page then says that the mod needs the game built again, choose **Set up again** there. This builds the game code on the phone and keeps saves and shaders. Switch mods on and off in the game: Settings, Mods tab.
+
+A mod with code needs an Android version inside its package (`bin/android-arm64/mod.so`). Code for Windows, Linux or macOS cannot run on a phone, and the Mods page says when a mod has no Android version: ask its author for one.
+
+**For mod authors:** the same C source builds for Android with the Android NDK (r27 or newer). From a folder made with the Modtopia template:
+
+```sh
+cmake -S . -B build/android-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30
+cmake --build build/android-arm64
+mv build/android-arm64/stage/bin/linux-arm64 build/android-arm64/stage/bin/android-arm64
+python tools/pack.py build/windows-x64/stage build/linux-x64/stage build/android-arm64/stage --out dist
+```
+
+The `mv` is needed because the template names every ARM Linux build `linux-arm64`. If `mod.toml` has a `platforms` list, add `"android-arm64"` to it. Hook points in `mod.toml` need no change: they are the same on every system.
 
 ### Mods e traduções (Português do Brasil)
 

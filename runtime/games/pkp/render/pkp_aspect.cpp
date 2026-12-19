@@ -3,6 +3,8 @@
 // of pkp_play.cpp).
 #include "input/pkp_play_internal.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -50,6 +52,10 @@ void remember_cam(uint64_t cam) {
     }
 }
 
+// Below 1:1 (a phone upright) the share of the game's horizontal angle that is kept: 70 % at 9:20, never below 65 %; 1:1 and wider keep
+// all of it. Keeping all of it at 9:20 made the vertical angle about 113 degrees, a fish-eye look.
+double taller_k(double aspect) { return std::clamp(0.7 + 0.3 * (aspect - 0.45) / (1.0 - 0.45), 0.65, 1.0); }
+
 // Widens (or heightens) one camera's projection and view-projection from 16:9 to the display's aspect. Idempotent: a camera already at the
 // display's shape, or at any shape other than 16:9, is left alone.
 void fix_camera(uint64_t cam) {
@@ -61,15 +67,22 @@ void fix_camera(uint64_t cam) {
     if (close_to(own, w.aspect) || !close_to(own, kAspect169)) return;
     const bool wider = w.aspect > kAspect169;
     const int lane = wider ? 0 : 1;
+    const double k = taller_k(w.aspect);   // below 1:1 the horizontal angle narrows too (taller_k)
     if (wider) P[0] = std::copysign(static_cast<float>(std::fabs(p11) / w.aspect), p00);
-    else P[5] = std::copysign(static_cast<float>(std::fabs(p00) * w.aspect), p11);
+    else {
+        if (k < 1.0) P[0] = std::copysign(static_cast<float>(1.0 / std::tan(std::atan(1.0 / std::fabs(p00)) * k)), p00);
+        P[5] = std::copysign(static_cast<float>(std::fabs(P[0]) * w.aspect), p11);
+    }
     const float* V = reinterpret_cast<const float*>(cam + kCamView);
     float* VP = reinterpret_cast<float*>(cam + kCamViewProj);
-    for (int i = 0; i < 4; ++i) {
-        float sum = 0;
-        for (int k = 0; k < 4; ++k) sum += P[4 * k + lane] * V[4 * i + k];
-        VP[4 * i + lane] = sum;
-    }
+    const bool both = !wider && k < 1.0;   // P[0] changed as well
+    for (int i = 0; i < 4; ++i)
+        for (int ln = 0; ln < 2; ++ln) {
+            if (ln != lane && !both) continue;
+            float sum = 0;
+            for (int j = 0; j < 4; ++j) sum += P[4 * j + ln] * V[4 * i + j];
+            VP[4 * i + ln] = sum;
+        }
     if (wider && close_to(rd<float>(cam + kCamAspect), kAspect169)) wr<float>(cam + kCamAspect, static_cast<float>(w.aspect));
     w.cam_fixes.fetch_add(1, std::memory_order_relaxed);
     if (!w.fov_logged.exchange(true)) {
@@ -101,7 +114,7 @@ int cam_index(uint64_t cam) {
 
 // [pkp] taller_fov, narrower than 16:9 (16:10): the camera itself gets the taller shape before the builder computes P, so every later use of
 // its projection agrees (the matrix-only fix_camera path patches P at the render-view hand-over, after the game may already have used the
-// 16:9 one: objects then sat at the wrong height, #73). The horizontal reach stays the game's: tan(fov' / 2) = tan(fov / 2) * (16 / 9) /
+// 16:9 one: objects then sat at the wrong height, #73). The horizontal reach stays the game's (narrower below 1:1, see k): tan(fov' / 2) = tan(fov / 2) * (16 / 9) /
 // aspect, +332 = aspect, so P[0][0] = cot(fov' / 2) / aspect is the 16:9 one and P[1][1] grows. fov_put[] remembers what was written: a
 // FOV that differs is a new game value (zoom, cutscene) and is converted again; ours is never converted twice.
 void taller_fields(uint64_t cam) {
@@ -114,7 +127,9 @@ void taller_fields(uint64_t cam) {
     if (close_to(a, w.aspect) && fb == w.fov_put[i].load(std::memory_order_relaxed)) return;   // already ours
     if (!close_to(a, kAspect169) && !close_to(a, w.aspect)) return;                             // some other shape: leave it
     if (!(f > 0.05f && f < 3.0f)) return;
-    const float nf = static_cast<float>(2.0 * std::atan(std::tan(f * 0.5) * kAspect169 / w.aspect));
+    const double k = taller_k(w.aspect);
+    const double h = 2.0 * std::atan(std::tan(f * 0.5) * kAspect169) * k;
+    const float nf = static_cast<float>(2.0 * std::atan(std::tan(h * 0.5) / w.aspect));
     wr<float>(cam + kCamFov, nf);
     wr<float>(cam + kCamAspect, static_cast<float>(w.aspect));
     std::memcpy(&fb, &nf, 4);
@@ -145,6 +160,19 @@ int hook_ui_camera(::Ctx* c, uint64_t, void*) {
     if (rd<int32_t>(sz) != kTableW || rd<int32_t>(sz + 4) != kTableH) return 0;
     c->x[2] = w.ui_size;
     w.ui_fixes.fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+
+// The layout camera's perspective mode (0x2098b70 mode 0, 2.0.1a 0x1f528d0): the eye sits at (h / 2) / tan(half angle) with a half angle
+// of pi / 8, and below 1:1 the game takes aspect * pi / 8 instead, which shrank every 2D layout (title, loading screens) by about the
+// screen's width / height on a portrait screen. Kept at pi / 8, the canvas shows h units tall and w wide and the 16:9 layouts span the width.
+int hook_layout_angle(::Ctx* c, uint64_t, void*) {
+    constexpr float kEighthPi = 0.39269908f;
+    float& a = c->v[0].f32[0];
+    if (!(a < kEighthPi - 1e-6f) || !(a > 0.f)) return 0;
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true)) NXLOG_I(kTag, "layout camera: half angle %.4f (portrait rule) kept at pi/8, so the 2D layouts span the width", static_cast<double>(a));
+    a = kEighthPi;
     return 0;
 }
 

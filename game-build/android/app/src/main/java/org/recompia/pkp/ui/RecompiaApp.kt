@@ -22,6 +22,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import org.recompia.pkp.GameLauncher
+import org.recompia.pkp.build.RunState
 import org.recompia.pkp.update.Updater
 
 object Routes {
@@ -36,6 +37,7 @@ object Routes {
     const val HELP = "help"
     const val COOP = "coop"
     const val UPDATE = "update"
+    const val MODS = "mods"
 }
 
 @Composable
@@ -60,8 +62,8 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                     composable(Routes.SETUP) {
                         SetupScreen(vm, onHelp = { nav.navigate(Routes.HELP) }, onDone = {
                             vm.finishSetup()
-                            if (nav.previousBackStackEntry != null) nav.popBackStack()
-                            else nav.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
+                            // Home, whatever led here: popping one entry could land on another wizard page opened earlier
+                            nav.navigate(Routes.HOME) { popUpTo(nav.graph.id) { inclusive = true }; launchSingleTop = true }
                         })
                     }
                     composable(Routes.HOME) { HomeScreen(vm, nav) }
@@ -72,6 +74,11 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                     composable(Routes.LOGS) { LogsScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.ABOUT) { AboutScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.UPDATE) { UpdatePage(onBack = { nav.popBackStack() }) }
+                    composable(Routes.MODS) { ModsScreen(onBack = { nav.popBackStack() }, onSetUp = {
+                            // a finished job's result would stand in front of the build page; a paused build stays, to be continued there
+                            if (vm.job.value.run == RunState.DONE && vm.job.value.session.isEmpty()) vm.dismissJob()
+                            nav.navigate(Routes.BUILD)
+                        }) }
                     composable(Routes.HELP) { HelpScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.COOP) {
                         CoopScreen(ui.status == GameStatus.READY || ui.status == GameStatus.SHADERS_MISSING, onBack = { nav.popBackStack() })
@@ -85,7 +92,7 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
 /** Back into the wizard at a step (Home's "Choose game files", "Allow storage access"). */
 fun openSetup(vm: AppViewModel, nav: NavHostController, step: SetupStep) {
     vm.goTo(step)
-    nav.navigate(Routes.SETUP)
+    nav.navigate(Routes.SETUP) { launchSingleTop = true }
 }
 
 /** Starts the game (GameActivity copies a PC-built library from <dataRoot>/build first, the dev shortcut). */

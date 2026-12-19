@@ -16,13 +16,15 @@ namespace nxrt::play {
 constexpr double kHudAspect = 16.0 / 9.0;           // what the GUIF frames and the retail cameras are authored for
 constexpr int kMinRenderDim = 320, kMaxRenderDim = 16384;
 constexpr double kMinAspect = 1.0, kMaxAspect = 5.0;
+constexpr double kMinPortraitAspect = 0.4;               // a window taller than wide (a phone upright, about 9:20 to 9:22)
 
 // The internal (render) size. A fixed size (render_width and render_height both > 0) wins; otherwise the window's client size times
 // render_scale percent. The result is rounded to even numbers and clamped to kMinRenderDim..kMaxRenderDim per side and to at most
 // 8192 x 8192 x 2 pixels in area (the clamp keeps the aspect).
 void internal_size(const DisplaySettings& d, int window_w, int window_h, int* out_w, int* out_h);
 
-// The aspect the 3D view and the HUD use: the forced ratio when `aspect` > 0 (clamped to kMinAspect..kMaxAspect), else w / h.
+// The aspect the 3D view and the HUD use: the forced ratio when `aspect` > 0 (clamped to kMinAspect..kMaxAspect), else w / h
+// (a window taller than wide: its own shape, at least kMinPortraitAspect).
 double display_aspect(const DisplaySettings& d, int w, int h);
 
 // A GUI orthographic camera's extents (left, right, bottom, top as the game stores them: either order of each pair; the retail ball HUD has

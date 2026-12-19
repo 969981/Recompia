@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,7 +61,10 @@ object GpuDriver {
 
     private fun slot(ctx: Context) = File(ctx.filesDir, "gpu_driver")
 
-    /** Custom drivers exist for Qualcomm Adreno GPUs only (Turnip, Qualcomm's own packages). */
+    /**
+     * Qualcomm Adreno: the included Turnip and the wizard's driver step are for these GPUs. Other GPUs (Mali, Xclipse, PowerVR) may
+     * still import a driver zip in Settings, marked Experimental: the loader swap in os_android_vkdriver.cpp is not tied to a vendor.
+     */
     fun isAdreno(): Boolean {
         val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MANUFACTURER else ""
         return soc.equals("QTI", true) || soc.contains("qualcomm", true) || Build.HARDWARE.contains("qcom", true)
@@ -145,7 +149,7 @@ fun driverName(m: GpuDriver.Meta?): String =
 
 /**
  * Install, switch and explain the GPU driver. Used by Settings and by the wizard's optional driver step ([wizard] shows the
- * recommendation and hides the long note). On a phone without an Adreno GPU it explains why there is nothing to choose.
+ * recommendation and hides the long note). On a phone without an Adreno GPU it offers only the zip import, marked Experimental.
  */
 @Composable
 fun GpuDriverPanel(wizard: Boolean = false, onChanged: (GpuDriver.Meta?) -> Unit = {}) {
@@ -179,10 +183,8 @@ fun GpuDriverPanel(wizard: Boolean = false, onChanged: (GpuDriver.Meta?) -> Unit
         if (uri != null) run { GpuDriver.install(ctx, uri) }
     }
     Text(stringResource(R.string.ui_gpu_what), style = MaterialTheme.typography.bodyMedium, color = Rc.text2, modifier = Modifier.padding(horizontal = 12.dp))
-    if (!adreno) {
-        Banner(stringResource(R.string.ui_gpu_not_adreno), Rc.info, Rc.tintInfo, Icons.Rounded.Memory)
-        return
-    }
+    // other GPUs: no included driver and nothing recommended, the player's own driver zip only (Experimental)
+    if (!adreno) Banner(stringResource(R.string.ui_gpu_not_adreno), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         androidx.compose.material3.Icon(if (cur == null) Icons.Rounded.Memory else Icons.Rounded.CheckCircle, null, tint = Rc.accent)
         Text(stringResource(R.string.ui_gpu_active, driverName(cur)), style = MaterialTheme.typography.titleMedium, color = Rc.text)
@@ -193,10 +195,10 @@ fun GpuDriverPanel(wizard: Boolean = false, onChanged: (GpuDriver.Meta?) -> Unit
     }
     if (auto && cur != null) Text(stringResource(R.string.ui_gpu_auto_done), style = MaterialTheme.typography.bodyMedium, color = Rc.accent,
         modifier = Modifier.padding(horizontal = 12.dp))
-    if (cur == null) Text(stringResource(R.string.ui_gpu_recommend), style = MaterialTheme.typography.bodyMedium, color = Rc.text2,
+    if (adreno && cur == null) Text(stringResource(R.string.ui_gpu_recommend), style = MaterialTheme.typography.bodyMedium, color = Rc.text2,
         modifier = Modifier.padding(horizontal = 12.dp))
     // the project's own Turnip is the recommended choice: the primary action, focused first in the wizard
-    if (included) RcButton(stringResource(R.string.ui_gpu_use_included), { run { GpuDriver.installIncluded(ctx) } },
+    if (adreno && included) RcButton(stringResource(R.string.ui_gpu_use_included), { run { GpuDriver.installIncluded(ctx) } },
         Modifier.fillMaxWidth().padding(horizontal = 12.dp).let { if (wizard && cur == null) it.initialFocus() else it },
         icon = Icons.Rounded.Memory, kind = if (cur == null) Kind.PRIMARY else Kind.SECONDARY, enabled = !busy)
     // driver zips copied to <dataRoot>/drivers: offered by name before the picker
@@ -206,7 +208,7 @@ fun GpuDriverPanel(wizard: Boolean = false, onChanged: (GpuDriver.Meta?) -> Unit
             Modifier.fillMaxWidth().padding(horizontal = 12.dp), icon = Icons.Rounded.Memory, enabled = !busy)
     }
     RcButton(stringResource(R.string.ui_gpu_install), { pick.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp), icon = Icons.Rounded.FolderOpen, kind = if (included || cur != null) Kind.SECONDARY else Kind.PRIMARY, enabled = !busy)
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp), icon = Icons.Rounded.FolderOpen, kind = if ((adreno && included) || cur != null) Kind.SECONDARY else Kind.PRIMARY, enabled = !busy)
     if (cur != null) RcButton(stringResource(R.string.ui_gpu_use_system), {
         run { GpuDriver.useSystem(ctx); null }
     }, Modifier.padding(horizontal = 12.dp), icon = Icons.Rounded.RestartAlt, enabled = !busy)

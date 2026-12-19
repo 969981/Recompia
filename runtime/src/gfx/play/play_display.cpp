@@ -64,6 +64,9 @@ void internal_size(const DisplaySettings& d, int window_w, int window_h, int* ou
 double display_aspect(const DisplaySettings& d, int w, int h) {
     if (d.aspect > 0) return std::clamp(d.aspect, kMinAspect, kMaxAspect);
     if (w <= 0 || h <= 0) return kHudAspect;
+    // a portrait window (a phone held upright): its own shape down to kMinPortraitAspect, so the view keeps the 16:9 width and grows
+    // taller (as on a 16:10 screen) and the HUD is drawn at the screen's size; clamped to 1:1 it was stretched about twice as tall
+    if (w < h) return std::max(static_cast<double>(w) / h, kMinPortraitAspect);
     return std::clamp(static_cast<double>(w) / h, kMinAspect, kMaxAspect);
 }
 

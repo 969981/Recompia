@@ -111,11 +111,27 @@ class InputOverlay(context: Context, private val sink: OverlayInputSink) : View(
     private var hasMoved = false
     private val moveThreshold = 20f
 
-    private val selectionPaint = Paint().apply {
-        color = Color.argb(200, 255, 200, 0)
-        strokeWidth = 4f
+    private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PanelColors.ACCENT
+        strokeWidth = 4.5f
         style = Paint.Style.STROKE
     }
+    private val selectionGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PanelColors.GLOW
+        strokeWidth = 9f
+        style = Paint.Style.STROKE
+    }
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PanelColors.GRID
+        strokeWidth = 1.5f
+    }
+
+    /** Edit mode: a dropped (and a dragged) control's centre snaps to a [GRID] step of the safe area. */
+    var snap = true
+        set(value) {
+            field = value
+            invalidate()
+        }
     private val safePaint = Paint().apply {
         color = Color.argb(60, 255, 255, 255)
         strokeWidth = 2f
@@ -139,14 +155,58 @@ class InputOverlay(context: Context, private val sink: OverlayInputSink) : View(
 
     override fun draw(canvas: Canvas) {
         super.draw(canvas)
-        if (inEditMode) canvas.drawRect(safe, safePaint)
-        if (controlsVisible || inEditMode) {
-            for (button in overlayButtons) button.draw(canvas)
-            for (dpad in overlayDpads) dpad.draw(canvas)
-            for (joystick in overlayJoysticks) joystick.draw(canvas)
+        if (inEditMode) {
+            if (snap) drawGrid(canvas)
+            canvas.drawRect(safe, safePaint)
         }
-        if (menuShown) menuButton?.draw(canvas)
-        if (inEditMode) selectedBounds()?.let { canvas.drawRect(RectF(it).apply { inset(-6f, -6f) }, selectionPaint) }
+        if (controlsVisible || inEditMode) {
+            for (button in overlayButtons) shifted(canvas, button) { button.draw(canvas) }
+            for (dpad in overlayDpads) shifted(canvas, dpad) { dpad.draw(canvas) }
+            for (joystick in overlayJoysticks) shifted(canvas, joystick) { joystick.draw(canvas) }
+        }
+        if (menuShown) menuButton?.let { m -> shifted(canvas, m) { m.draw(canvas) } }
+        if (inEditMode) selectedBounds()?.let { b ->
+            val (dx, dy) = snapShift(dragging?.takeIf { dataOf(it) === selected })
+            val r = RectF(b).apply { inset(-6f, -6f); offset(dx, dy) }
+            canvas.drawRect(r, selectionGlowPaint)
+            canvas.drawRect(r, selectionPaint)
+        }
+    }
+
+    private fun drawGrid(canvas: Canvas) {
+        var i = 1
+        while (i * GRID < 1.0) {
+            val x = safe.left + (i * GRID * safe.width()).toFloat()
+            val y = safe.top + (i * GRID * safe.height()).toFloat()
+            canvas.drawLine(x, safe.top.toFloat(), x, safe.bottom.toFloat(), gridPaint)
+            canvas.drawLine(safe.left.toFloat(), y, safe.right.toFloat(), y, gridPaint)
+            i++
+        }
+    }
+
+    /** A centre as a fraction of the safe area, on the grid while [snap] is on. */
+    private fun fractionX(px: Float) = snapped(((px - safe.left) / max(1, safe.width())).toDouble())
+    private fun fractionY(px: Float) = snapped(((px - safe.top) / max(1, safe.height())).toDouble())
+    private fun snapped(v: Double) = (if (snap) Math.round(v / GRID) * GRID else v).coerceIn(0.0, 1.0)
+
+    /**
+     * How far the control being dragged is drawn from where the finger put it: onto the grid point it will drop on. Only the
+     * drawing moves; the control's own drag state stays under the finger, so it never sticks to a grid point.
+     */
+    private fun snapShift(d: Any?): Pair<Float, Float> {
+        if (d == null || d !== dragging || !snap || !hasMoved) return 0f to 0f
+        val b = boundsOf(d)
+        return (safe.left + fractionX(b.exactCenterX()) * safe.width() - b.exactCenterX()).toFloat() to
+            (safe.top + fractionY(b.exactCenterY()) * safe.height() - b.exactCenterY()).toFloat()
+    }
+
+    private inline fun shifted(canvas: Canvas, d: Any, draw: () -> Unit) {
+        val (dx, dy) = snapShift(d)
+        if (dx == 0f && dy == 0f) return draw()
+        canvas.save()
+        canvas.translate(dx, dy)
+        draw()
+        canvas.restore()
     }
 
     private fun selectedBounds(): Rect? {
@@ -350,8 +410,8 @@ class InputOverlay(context: Context, private val sink: OverlayInputSink) : View(
                 if (d != null && hasMoved) {
                     val b = boundsOf(d)
                     dataOf(d)?.let {
-                        it.x = ((b.exactCenterX() - safe.left) / max(1, safe.width())).toDouble().coerceIn(0.0, 1.0)
-                        it.y = ((b.exactCenterY() - safe.top) / max(1, safe.height())).toDouble().coerceIn(0.0, 1.0)
+                        it.x = fractionX(b.exactCenterX())
+                        it.y = fractionY(b.exactCenterY())
                         OverlayPrefs.saveControl(layoutPrefs, layout, it)
                     }
                     refreshControls()
@@ -428,6 +488,7 @@ class InputOverlay(context: Context, private val sink: OverlayInputSink) : View(
             it.defaultData(safe.width(), safe.height(), unit, touchMode != TouchOverlay.MODE_OFF && layout == OverlayLayout.Cover)
         }
         selected = controlData.firstOrNull { it.control == selId }
+        snap = OverlayPrefs.snap(prefs)
         cameraDrag.enabled = OverlayPrefs.cameraDrag(prefs)
         cameraDrag.sensitivity = OverlayPrefs.cameraSensitivity(prefs) / 100f
         cameraDrag.invertY = OverlayPrefs.cameraInvertY(prefs)
@@ -513,6 +574,8 @@ class InputOverlay(context: Context, private val sink: OverlayInputSink) : View(
     companion object {
         /** With full native touch's controls the menu (house) button is never smaller than this, in physical mm (about 4 mm on phones). */
         private const val MENU_MIN_MM = 7f
+        /** Edit mode's snap step, a fraction of the safe area's width and height. */
+        private const val GRID = 0.02
         private val FACE = setOf(OverlayButton.A, OverlayButton.B, OverlayButton.X, OverlayButton.Y)
 
         private val BUTTON_ART: Map<OverlayControl, Triple<Int, Int, OverlayButton?>> = mapOf(

@@ -106,7 +106,10 @@ void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
         if (v == kSaveGuide) at = i;
         if (v == 0 && free_slot < 0) free_slot = i;
     }
-    if (!pause) return;
+    if (!pause) {   // another screen's set on the same widget: guide 158 is that screen's own Search there
+        if (w == g.widget.load(std::memory_order_acquire)) g.widget.store(0, std::memory_order_release);
+        return;
+    }
     if (!g.row) g.row = key_guide::guide_row(c, kSaveGuide);
     g.set.store(set, std::memory_order_release);
     g.widget.store(w, std::memory_order_release);
@@ -132,10 +135,9 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
         for (uint64_t i = 0; i < e.count; ++i) {
             const uint16_t id = e.id(i);
             if (id == kSaveGuide) continue;
-            const uint64_t row = key_guide::guide_row(c, id);
-            const uint64_t rec = row ? rd<uint64_t>(row + 8) : 0;
-            if (!rec) continue;
-            const int b = button_of(rd<uint16_t>(rec));
+            key_guide::Record rec;
+            if (!key_guide::record(key_guide::guide_row(c, id), &rec)) continue;
+            const int b = button_of(rec.action);
             if (b >= 0) used[b] = true;
         }
     }

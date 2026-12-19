@@ -50,9 +50,10 @@ constexpr uint64_t kViewBytes = 0x40;
 constexpr uint64_t kSphereTest = M(0x83ba0);        // (float* sphere, u32 flags) -> bool: the sphere overlaps solid block geometry
 constexpr uint32_t kSphereFlags = 0x1180;        // the follow placement's flags
 constexpr uint64_t kTuning = M(0x3852568);          // qword: the tuning root; [[root] + 0x40] + kCameraRadius = the camera's sphere radius (int)
-constexpr uint64_t kCameraRadius = 0x698;
+constexpr uint64_t kCameraRadius = V300(0x6a8ull, 0x698ull);
 constexpr float kFallbackRadius = 20.f;          // world units, when the tuning block is not mapped
 constexpr float kBlock = 100.f;                  // world units in a block
+constexpr float kFullDistance = 570.f;           // world units from eye to look-at (575 outdoors at the normal camera height): closer, the side offset shrinks with it
 constexpr double kEaseSeconds = 0.25;            // a share from 0 to 1
 constexpr double kMaxStep = 0.1;                 // a frame gap past this (a pause, a load) is eased as this
 constexpr float kShares[] = {1.f, 0.75f, 0.5f, 0.25f};   // tried in this order; none clear = 0
@@ -137,8 +138,11 @@ int hook_view(::Ctx* c, uint64_t, void*) {
             return 0;
         }
 
+    // the game pulls its camera in near walls: the same side offset would then push the character out of the picture
+    const float fx = s.base[4] - s.base[0], fy = s.base[5] - s.base[1], fz = s.base[6] - s.base[2];
+    const float dist = std::sqrt(fx * fx + fy * fy + fz * fz);
     float off[3];
-    offset_vector(s, s.base[4] - s.base[0], s.base[6] - s.base[2], side, height, off);
+    offset_vector(s, fx, fz, dist < kFullDistance ? side * dist / kFullDistance : side, height, off);
 
     // the wall limit: the largest share whose sphere is clear (the placement needs the world; without it there is nothing to test against)
     float target = 1.f;
@@ -169,9 +173,9 @@ int hook_view(::Ctx* c, uint64_t, void*) {
     if (target < 1.f) g.limited.fetch_add(1, std::memory_order_relaxed);
     if (!g.logged) {
         g.logged = true;
-        NXLOG_I(kTag, "shoulder camera: first offset for player %d: side %.2f, height %.2f blocks -> (%.1f, %.1f, %.1f), share %.2f (wall target %.2f)",
+        NXLOG_I(kTag, "shoulder camera: first offset for player %d: side %.2f, height %.2f blocks -> (%.1f, %.1f, %.1f), share %.2f (wall target %.2f), eye to look-at %.0f",
                 player, static_cast<double>(side / kBlock), static_cast<double>(height / kBlock), static_cast<double>(ox), static_cast<double>(oy),
-                static_cast<double>(oz), static_cast<double>(s.share), static_cast<double>(target));
+                static_cast<double>(oz), static_cast<double>(s.share), static_cast<double>(target), static_cast<double>(dist));
     }
     return 0;
 }

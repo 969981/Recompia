@@ -256,8 +256,9 @@ void apply_targets(::Ctx* c) {
                     if (want_idle != s.idle_flag) {
                         s.idle_flag = want_idle;
                         const uint64_t gm = guest::deref(g_base + L::kGameState);
-                        const uint8_t gm8d = (gm && guest::ok(gm + 0x8d, 1)) ? guest::rd<uint8_t>(gm + 0x8d) : 0;
-                        const uint8_t gm90 = (gm && guest::ok(gm + 0x90, 1)) ? guest::rd<uint8_t>(gm + 0x90) : 0;
+                        constexpr uint64_t kGm8d = V300(0xadull, 0x8dull);
+                        const uint8_t gm8d = (gm && guest::ok(gm + kGm8d, 1)) ? guest::rd<uint8_t>(gm + kGm8d) : 0;
+                        const uint8_t gm90 = (gm && guest::ok(gm + L::kStateSession, 1)) ? guest::rd<uint8_t>(gm + L::kStateSession) : 0;
                         const uint64_t unlock28 = guest::call(c, g_base + M(0x122910), 0x28, 0xff);
                         NXLOG_I(kTag, "bodies: PM slot %u standing-idle -> %u (ch=0x%llx idle_base=0x%llx gm8d=0x%02x gm90=0x%02x u28=%u h=%.2f)",
                                 i, static_cast<unsigned>(want_idle), static_cast<unsigned long long>(ch),

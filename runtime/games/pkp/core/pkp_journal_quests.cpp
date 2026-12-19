@@ -54,7 +54,12 @@ namespace {
 constexpr Area kQ = Area::Quest;
 
 constexpr uint32_t kQuestMax = layout::kQuestWordCount, kBaseCount = layout::kQuestBaseCount;
-constexpr uint64_t kStoryBaseRun = V300(0x1064ull, 0x1060ull), kStoryDlcRun = V300(0x1864ull, 0x1860ull);  // m_story + : 0x5d865c's two runs (id * 2, (id - 800) * 2)
+// m_story + : the setter 0x5d865c's runs, the last one (ids above kQuestDlcLast) on 3.0.0 only.
+constexpr uint64_t kStoryBaseRun = V300(0x1064ull, 0x1060ull), kStoryDlcRun = V300(0x1864ull, 0x1860ull), kStoryNewRun = V300(0x1a64ull, 0x19f0ull);
+constexpr uint64_t story_word(uint32_t id) {
+    if (id <= kBaseCount) return kStoryBaseRun + id * 2;
+    return id <= layout::kQuestDlcLast ? kStoryDlcRun + (id - kBaseCount) * 2 : kStoryNewRun + (id - layout::kQuestDlcLast) * 2;
+}
 constexpr uint16_t kFlagBit = 0x100;                                  // the word's flag (byte +1 bit 0, 0x5d8774)
 constexpr uint8_t kStateMax = 4;                                      // the setter writes states 1..4 only (0x5d8680..0x5d8688)
 
@@ -456,7 +461,7 @@ void on_state(::Ctx* c) {
             .refused("id outside 1..%u: the setter writes nothing", kQuestMax);
         return;
     }
-    const uint64_t game = story + (id <= kBaseCount ? kStoryBaseRun + id * 2ull : kStoryDlcRun + (id - kBaseCount) * 2ull);
+    const uint64_t game = story + story_word(id);
     const uint64_t root = save_root();
     const uint64_t ours = root ? root + layout::quest_word(id) : 0;
     const uint16_t word = guest::ok(game, 2) ? guest::rd<uint16_t>(game) : 0;
@@ -499,7 +504,7 @@ void on_flag(::Ctx* c) {
         return;
     }
     const uint32_t i = id - 1;
-    const uint64_t game = story + (id <= kBaseCount ? kStoryBaseRun + id * 2ull : kStoryDlcRun + (id - kBaseCount) * 2ull);
+    const uint64_t game = story + story_word(id);
     const uint16_t word = guest::ok(game, 2) ? guest::rd<uint16_t>(game) : 0;
     (value ? s.set_from[i] : s.clear_from[i]) = from + 1;
     FlagSeen& f = s.flag[i];

@@ -43,7 +43,12 @@ pub struct InstalledRecord {
 static UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn component_root(spec: &ComponentSpec) -> Option<PathBuf> {
-    crate::paths::local_data_dir().map(|d| d.join("components").join(spec.id))
+    // Tests must never load a player's downloaded native library or sync their mappings into fixtures.
+    #[cfg(test)]
+    let root = Some(std::env::temp_dir().join(format!("recompia-components-{}", std::process::id())));
+    #[cfg(not(test))]
+    let root = crate::paths::local_data_dir();
+    root.map(|d| d.join("components").join(spec.id))
 }
 
 pub fn read_current(root: &Path) -> Option<InstalledRecord> {

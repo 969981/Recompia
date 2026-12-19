@@ -143,6 +143,7 @@ int hook_create_target(::Ctx* c, uint64_t, void*);
 constexpr uint64_t kCamSubmit = M(0x986a24);   // mid: x20 = the camera whose view-projection goes to the render view
 constexpr uint64_t kProjBuild = M(0x20583d0);  // mid: x0 = the camera, the projection builder after its prologue
 constexpr uint64_t kUiCamera = M(0x2100e38);   // mid: x2 = int[2] screen size of the layout camera
+constexpr uint64_t kLayoutAngle = M(0x2098d18); // mid: s0 = the layout camera's half angle, before tanf (aspect * pi / 8 below 1:1)
 constexpr double kAspect169 = 16.0 / 9.0;
 
 struct Wide {
@@ -160,6 +161,7 @@ bool wide_on();
 int hook_cam_submit(::Ctx* c, uint64_t, void*);
 int hook_proj_build(::Ctx* c, uint64_t, void*);
 int hook_ui_camera(::Ctx* c, uint64_t, void*);
+int hook_layout_angle(::Ctx* c, uint64_t, void*);
 
 // ---- wide text spacing (pkp_wide_text.cpp) ----
 constexpr uint64_t kTextSpacing = M(0x20bdc70), kTextWriterStyle = M(0x20cda50);

@@ -3,7 +3,7 @@
 // Cuts the importing player's personal singletons out of the world save into their own player record (world-server/players.txt) and
 // player data (world-server/player-data.txt):
 //   - bag (R+0x13d5150, 130 slots) and money (R+0x7416ac) -> player record; world singleton cleared so other joiners get an empty bag
-//   - look (m_CharacterCreate[0], R+kLookRecords+kLookPayload, 12 bytes) and player name (R+0x13d3a68) -> player record
+//   - the save owner's look and name -> player record
 //   - friendship per-player fields (R+kFriendOwn + chara*kFriendSize) for every creature with non-zero fields or matching parent UUID (+8)
 // Runs automatically once when a fresh world folder (no world-server/players.txt yet) finishes loading its stage, or on demand via the
 // console `import [uuid]` command.

@@ -115,13 +115,11 @@ pub async fn mods_install(app: AppHandle, id: String) -> Result<ModsView, String
     .await
 }
 
-/// The update by itself: when the player's preference is on, once per launcher session, installed mods get the hub's newer versions.
+/// The update by itself: once per session for built-ins and, when requested, other installed mods.
 /// Returns what was updated (the page says it once). Quietly nothing while the game, Set up or an update runs.
 #[tauri::command]
 pub async fn mods_auto_update(app: AppHandle) -> Result<Vec<Updated>, String> {
-    if !load_config(&app).mods_auto_update {
-        return Ok(Vec::new());
-    }
+    let update_all = load_config(&app).mods_auto_update;
     let dir = match idle_game_dir(&app) {
         Ok(dir) => dir,
         Err(why) => {
@@ -132,7 +130,7 @@ pub async fn mods_auto_update(app: AppHandle) -> Result<Vec<Updated>, String> {
     if !app.mods_update().claim() {
         return Ok(Vec::new());
     }
-    off_thread(move || mods_update::run(&dir, &app.mod_catalog(), &catalog_cache(&app))).await
+    off_thread(move || mods_update::run(&dir, &app.mod_catalog(), &catalog_cache(&app), update_all)).await
 }
 
 /// Once at launcher start: the locks into pkp.ini, installed copies older than the launcher's own replaced (mods_carried.rs `refresh`,

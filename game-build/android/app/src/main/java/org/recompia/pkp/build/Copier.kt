@@ -45,11 +45,26 @@ object Copier {
     fun pathOf(uri: Uri): File? {
         if (uri.authority != "com.android.externalstorage.documents") return null
         val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return null
-        val vol = id.substringBefore(':')
-        val rel = id.substringAfter(':', "")
-        val base = if (vol.equals("primary", ignoreCase = true)) File("/storage/emulated/0") else File("/storage/$vol")
-        return File(base, rel).takeIf { it.isDirectory && it.canRead() }
+        return volumePath(id).takeIf { it.isDirectory && it.canRead() }
     }
+
+    /** A document id of the phone's storage provider as a plain path: `primary:Download/x` -> /storage/emulated/0/Download/x. */
+    private fun volumePath(id: String): File {
+        val vol = id.substringBefore(':')
+        val base = if (vol.equals("primary", ignoreCase = true)) File("/storage/emulated/0") else File("/storage/$vol")
+        return File(base, id.substringAfter(':', ""))
+    }
+
+    /** The file a picked document names on this phone's storage, when that can be told (a file:// uri, the storage or the Downloads provider); else null. */
+    fun fileOf(uri: Uri): File? = runCatching {
+        when {
+            uri.scheme == "file" -> uri.path?.let(::File)
+            uri.authority == "com.android.externalstorage.documents" -> volumePath(DocumentsContract.getDocumentId(uri))
+            uri.authority == "com.android.providers.downloads.documents" ->
+                DocumentsContract.getDocumentId(uri).takeIf { it.startsWith("raw:") }?.let { File(it.removePrefix("raw:")) }
+            else -> null
+        }
+    }.getOrNull()
 
     fun nodeOf(ctx: Context, uri: Uri): Node? {
         if (uri.scheme == "file") return uri.path?.let { File(it) }?.takeIf { it.isDirectory }?.let { FileNode(it) }
@@ -59,6 +74,42 @@ object Copier {
 
     fun size(n: Node, skip: (Node) -> Boolean = { false }): Long =
         if (skip(n)) 0 else if (n.isDir) n.children().sumOf { size(it, skip) } else n.length
+
+    /**
+     * Removes from [dir] every file and folder that is neither in [keep] nor holds one of them: what a copy or unpack into [dir] does
+     * not write. Returns the bytes removed; [dry] only counts them. Names are compared ignoring case (shared storage is: ExeFS and
+     * exefs are one folder). A .nup file is never removed, wherever it is: it may be the player's only copy of the game.
+     */
+    fun prune(dir: File, keep: Collection<File>, dry: Boolean = false): Long {
+        fun key(f: File) = f.path.lowercase()
+        val kept = keep.mapTo(HashSet(), ::key)
+        val ways = HashSet<String>()
+        for (k in keep) generateSequence(k.parentFile) { it.parentFile }.takeWhile { key(it) != key(dir) && it.parentFile != null }.forEach { ways += key(it) }
+        var bytes = 0L
+        fun walk(d: File) {
+            for (c in d.listFiles().orEmpty()) when {
+                key(c) in kept || isNup(c, d == dir) -> {}
+                key(c) in ways || (c.isDirectory && c.walkTopDown().any { isNup(it, false) }) -> walk(c)
+                else -> {
+                    bytes += c.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    if (!dry && !c.deleteRecursively()) throw IOException("cannot delete $c")
+                }
+            }
+        }
+        walk(dir)
+        return bytes
+    }
+
+    /**
+     * The add-on folders in [dump]'s aoc/ (and anything else in there) but those named in [ids], the add-ons a copy or unpack
+     * writes: kept, as they may be the only copy of the player's DLC (an add-on from an earlier .nup or folder).
+     */
+    fun addOnsBut(dump: File, ids: Collection<String>): List<File> =
+        File(dump, "aoc").listFiles()?.filter { f -> ids.none { it.equals(f.name, ignoreCase = true) } }.orEmpty()
+
+    /** A .nup file: by its name, or ([top], a file right in the dump) by its header whatever its name. Not the dump's own stamp. */
+    private fun isNup(f: File, top: Boolean) = f.isFile && f.name != ".nup" &&
+        (f.name.endsWith(".nup", ignoreCase = true) || (top && !f.name.startsWith(".") && Nup.isNup(f)))
 
     /** Copies [src] into [dst] (a folder is merged into it); files are written as .part and renamed, so a stop never leaves a whole-looking half file. */
     fun copy(src: Node, dst: File, cancelled: () -> Boolean, skip: (Node) -> Boolean = { false }, moved: (Long) -> Unit) {

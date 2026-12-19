@@ -128,14 +128,19 @@ bool rec_of(const GraphicsKey& key, Rec* r) {
 }
 
 // The key of a record with stand-in shaders from the shader cache, and its layout (the shared one of the same descriptors, so the same
-// VkPipelineLayout the game's program gets). Any thread; takes no lock of this file.
-bool stub_key(const Rec& r, GraphicsKey& k, const ProgLayout*& pl) {
+// VkPipelineLayout the game's program gets). Any thread; takes no lock of this file. `missing` (optional): the stage (0 vertex, 1 fragment,
+// 2 geometry) whose shader has no usable stand-in in the cache, when that is why it failed (else -1).
+bool stub_key(const Rec& r, GraphicsKey& k, const ProgLayout*& pl, int* missing = nullptr) {
+    if (missing) *missing = -1;
     if (!shader_cache().is_open()) return false;
     std::memset(&k, 0, sizeof k);
     for (int i = 0; i < 3; ++i) {
         if (!r.h[i]) continue;
         k.stage[i] = shader_cache().load_stub(hex16(r.h[i]));
-        if (!k.stage[i]) return false;
+        if (!k.stage[i]) {
+            if (missing) *missing = i;
+            return false;
+        }
     }
     std::memcpy(reinterpret_cast<uint8_t*>(&k) + kStageBytes, r.rest, kRestBytes);
     const ShaderInfo* st6[6] = {k.stage[0], k.stage[1], k.stage[2], nullptr, nullptr, nullptr};
@@ -202,6 +207,24 @@ void append_record(const Rec& r) {
     f.write(reinterpret_cast<const char*>(&r), sizeof r);
 }
 
+// One line per record that could not be built ahead, with its shaders and the reason; the first kMaxFailLines only (a key file from
+// another shader cache could fail by the hundred). g_mu held.
+constexpr int kMaxFailLines = 64;
+int g_fail_lines = 0;
+void log_failure_locked(const Job& j, const char* why) {
+    if (g_fail_lines > kMaxFailLines) return;
+    if (++g_fail_lines > kMaxFailLines) {
+        NXLOG_W(kTag, "prewarm: more records failed; they are counted in the summary, not logged");
+        return;
+    }
+    if (j.compute)
+        NXLOG_W(kTag, "prewarm: compute record (shader %016llx, layout %016llx) not built: %s", static_cast<unsigned long long>(j.rec.h[1]),
+                static_cast<unsigned long long>(j.rec.h[2]), why);
+    else
+        NXLOG_W(kTag, "prewarm: record %016llx (vertex %016llx, fragment %016llx, geometry %016llx) not built: %s", static_cast<unsigned long long>(j.digest),
+                static_cast<unsigned long long>(j.rec.h[0]), static_cast<unsigned long long>(j.rec.h[1]), static_cast<unsigned long long>(j.rec.h[2]), why);
+}
+
 void worker_main() {
     log_set_thread_name("nvn-prewarm");
     set_compile_thread_priority();
@@ -218,30 +241,51 @@ void worker_main() {
         }
         if (j->compute) {                      // into the compute pipelines; a dispatch finds it by shader content and layout
             bool ok = false;
+            const char* why = nullptr;
+            const ShaderInfo* cs = nullptr;
             {
                 NXFT("prewarm.build");
-                const ShaderInfo* cs = shader_cache().is_open() ? shader_cache().load_stub(hex16(j->rec.h[1])) : nullptr;
+                cs = shader_cache().is_open() ? shader_cache().load_stub(hex16(j->rec.h[1])) : nullptr;
                 ok = cs && compute_build_ahead(cs, j->rec.h[2]);
+                if (!ok) why = !shader_cache().is_open() ? "no shader cache is open"
+                             : !cs ? "the shader has no usable SPIR-V in the shader cache"
+                                   : "its descriptors no longer match the recorded layout (or the layout failed, logged above)";
             }
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 j->state = 2;
-                if (ok) ++g_stats.built; else ++g_stats.failed;
+                if (ok) ++g_stats.built;
+                else if (!cs && shader_cache().is_open()) ++g_stats.no_shader;
+                else ++g_stats.failed;
+                if (!ok) log_failure_locked(*j, why);
             }
             g_cv.notify_all();
             continue;
         }
         VkPipeline p = VK_NULL_HANDLE;
+        const char* why = nullptr;
+        int missing = -1;
         {
             NXFT("prewarm.build");
             GraphicsKey k;
             const ProgLayout* pl = nullptr;
-            if (stub_key(j->rec, k, pl)) p = build_graphics_pipeline(k, *pl);
+            static const char* const kNoStub[3] = {"the vertex shader has no usable SPIR-V in the shader cache",
+                                                   "the fragment shader has no usable SPIR-V in the shader cache",
+                                                   "the geometry shader has no usable SPIR-V in the shader cache"};
+            if (stub_key(j->rec, k, pl, &missing)) {
+                p = build_graphics_pipeline(k, *pl);
+                if (!p) why = "the build failed: a shader module could not be made, or vkCreateGraphicsPipelines failed (its VkResult is logged above)";
+            } else {
+                why = missing >= 0 ? kNoStub[missing] : !shader_cache().is_open() ? "no shader cache is open" : "no pipeline layout (logged above)";
+            }
         }
         {
             std::lock_guard<std::mutex> lk(g_mu);
             j->state = 2;
-            if (p) ++g_stats.built; else ++g_stats.failed;
+            if (p) ++g_stats.built;
+            else if (missing >= 0) ++g_stats.no_shader;
+            else ++g_stats.failed;
+            if (!p) log_failure_locked(*j, why);
             if (j->up) {                       // a draw linked it meanwhile: this one replaces the linked one (gpl_take_upgrade)
                 j->up->pipe = p;
                 j->up->state.store(1, std::memory_order_release);
@@ -306,14 +350,14 @@ void saver_main() {
         g_cv.wait_for(lk, std::chrono::seconds(2), [] { return g_stop; });
         if (g_stop) break;
         const uint64_t sig = g_stats.recorded + g_stats.queued * 3 + g_stats.built * 5 + g_stats.taken * 7 + g_stats.waited * 11 + g_stats.claimed * 13 +
-                             g_stats.linked_meanwhile * 17 + g_stats.promoted * 19;
+                             g_stats.linked_meanwhile * 17 + g_stats.promoted * 19 + (g_stats.failed + g_stats.no_shader) * 23;
         if (sig != logged) {                       // the process may end without a shutdown: say what the prewarm did while it runs
             logged = sig;
-            NXLOG_I(kTag, "prewarm so far: %llu recorded, %llu loaded, %llu queued (%llu moved ahead), %llu built ahead (%llu failed), %llu taken by draws (%llu waited %.1f ms), "
+            NXLOG_I(kTag, "prewarm so far: %llu recorded, %llu loaded, %llu queued (%llu moved ahead), %llu built ahead (%llu failed, %llu skipped: a shader not in the cache), %llu taken by draws (%llu waited %.1f ms), "
                           "%llu linked from parts while building, %llu built by the draw itself",
                     static_cast<unsigned long long>(g_stats.recorded), static_cast<unsigned long long>(g_stats.loaded), static_cast<unsigned long long>(g_stats.queued),
                     static_cast<unsigned long long>(g_stats.promoted), static_cast<unsigned long long>(g_stats.built), static_cast<unsigned long long>(g_stats.failed),
-                    static_cast<unsigned long long>(g_stats.taken), static_cast<unsigned long long>(g_stats.waited), g_stats.wait_ms,
+                    static_cast<unsigned long long>(g_stats.no_shader), static_cast<unsigned long long>(g_stats.taken), static_cast<unsigned long long>(g_stats.waited), g_stats.wait_ms,
                     static_cast<unsigned long long>(g_stats.linked_meanwhile), static_cast<unsigned long long>(g_stats.claimed));
         }
         gpl_progress_log();
@@ -535,14 +579,16 @@ void prewarm_shutdown() {
         for (auto& j : vec)
             if (j->state == 2 && j->pipe) vkDestroyPipeline(vkdev(), j->pipe, nullptr);     // built and never used
     g_jobs.clear();
-    NXLOG_I(kTag, "prewarm: %llu recorded, %llu loaded, %llu queued, %llu built ahead (%llu failed), %llu taken (%llu waited %.1f ms), %llu linked from parts while building, "
+    NXLOG_I(kTag, "prewarm: %llu recorded, %llu loaded, %llu queued, %llu built ahead (%llu failed, %llu skipped: a shader not in the cache), %llu taken (%llu waited %.1f ms), %llu linked from parts while building, "
                   "%llu taken over by a draw",
             static_cast<unsigned long long>(g_stats.recorded), static_cast<unsigned long long>(g_stats.loaded), static_cast<unsigned long long>(g_stats.queued),
-            static_cast<unsigned long long>(g_stats.built), static_cast<unsigned long long>(g_stats.failed), static_cast<unsigned long long>(g_stats.taken),
+            static_cast<unsigned long long>(g_stats.built), static_cast<unsigned long long>(g_stats.failed),
+            static_cast<unsigned long long>(g_stats.no_shader), static_cast<unsigned long long>(g_stats.taken),
             static_cast<unsigned long long>(g_stats.waited), g_stats.wait_ms, static_cast<unsigned long long>(g_stats.linked_meanwhile),
             static_cast<unsigned long long>(g_stats.claimed));
     g_inited = false;
     g_stats = PrewarmStats{};
+    g_fail_lines = 0;
     g_recs.clear();
     g_cs_recs.clear();
     g_rec_jobs.clear();

@@ -170,7 +170,7 @@ DisplayConfig display() {
     d.window_mode = st.settings.display.window_mode;
     d.vsync = st.settings.display.vsync;
     d.fps_cap = st.settings.display.fps_cap;
-    d.keep_aspect = st.settings.display.keep_aspect;
+    d.keep_aspect = st.settings.display.keep_aspect || platform::portrait();   // upright: never stretched (platform.h)
     d.present_mode = present_mode_for(st.settings.display);
     d.takes_focus = split::window() <= 1;
     return d;

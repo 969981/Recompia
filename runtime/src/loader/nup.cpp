@@ -47,7 +47,7 @@ bool name_of(const Toc& t, uint64_t rec, std::string& out) {
 }
 
 // Lists the files under dir (paths relative to it).
-bool walk(const Toc& t, uint32_t dir, const std::string& prefix, int depth, std::vector<File>& out, std::string* err) {
+bool walk(const Toc& t, uint32_t dir, const std::string& prefix, int depth, bool allow_packed, std::vector<File>& out, std::string* err) {
     if (depth > kMaxDepth || dir >= t.dirs) return fail(err, "the .nup folder tree is invalid");
     const uint64_t rec = t.dir_at + 0x18ull * dir;
     const uint64_t first = u32(t.b, rec + 8), count = u32(t.b, rec + 12);
@@ -57,7 +57,7 @@ bool walk(const Toc& t, uint32_t dir, const std::string& prefix, int depth, std:
         std::string name;
         if (id < t.dirs) {
             if (!name_of(t, t.dir_at + 0x18ull * id, name)) return fail(err, "the .nup holds an invalid folder name");
-            if (!walk(t, id, prefix + name + "/", depth + 1, out, err)) return false;
+            if (!walk(t, id, prefix + name + "/", depth + 1, allow_packed, out, err)) return false;
             continue;
         }
         if (id - t.dirs >= t.files) return fail(err, "the .nup refers to a file that does not exist");
@@ -69,10 +69,12 @@ bool walk(const Toc& t, uint32_t dir, const std::string& prefix, int depth, std:
         f.offset = u64(t.b, fr + 0x10);
         const uint64_t stored = u64(t.b, fr + 0x18);
         const uint8_t codec = t.b[fr + 0x40];
-        if (f.size > 0 && codec != 0)
-            return fail(err, f.path + " is compressed in the .nup; the game reads packages directly and needs stored files. Repack without "
-                             "compression (nup pack with the zstandard module unavailable writes stored files)");
-        if (f.size > 0 && (stored != f.size || f.offset > t.file_size || f.size > t.file_size - f.offset))
+        f.packed = f.size > 0 && codec != 0;
+        if (f.packed && !allow_packed)
+            return fail(err, f.path + " is compressed in the .nup; the game reads packages directly and needs stored files. Unpack the "
+                             "package, or repack it without compression (nup pack with the zstandard module unavailable writes stored files)");
+        const uint64_t extent = f.packed ? stored : f.size;
+        if (f.size > 0 && ((!f.packed && stored != f.size) || f.offset > t.file_size || extent > t.file_size - f.offset))
             return fail(err, f.path + " points outside the .nup file");
         out.push_back(std::move(f));
     }
@@ -87,7 +89,7 @@ bool is_nup(const std::string& path) {
     return f.read(m, 4) && std::memcmp(m, "NUP\x01", 4) == 0;
 }
 
-bool open(const std::string& path, Content& out, std::string* err) {
+bool open(const std::string& path, Content& out, std::string* err, bool allow_packed) {
     out = Content{};
     std::ifstream f(fs_path(path), std::ios::binary | std::ios::ate);
     if (!f) return fail(err, "cannot open " + path);
@@ -131,12 +133,13 @@ bool open(const std::string& path, Content& out, std::string* err) {
         if (u32(t.b, r + 0x10) != kNoDir && rank > best_rom) best_rom = rank, rom_dir = u32(t.b, r + 0x10), out.version = u32(t.b, r + 0x14);
     }
     if (exe_dir == kNoDir && rom_dir == kNoDir) return fail(err, path + " holds no base game or update");
-    if (exe_dir != kNoDir && !walk(t, exe_dir, "", 0, out.exefs, err)) return false;
-    if (rom_dir != kNoDir && !walk(t, rom_dir, "", 0, out.romfs, err)) return false;
+    if (exe_dir != kNoDir && !walk(t, exe_dir, "", 0, allow_packed, out.exefs, err)) return false;
+    if (rom_dir != kNoDir && !walk(t, rom_dir, "", 0, allow_packed, out.romfs, err)) return false;
     return true;
 }
 
 bool read_file(const std::string& path, const File& file, std::vector<uint8_t>& out, std::string* err) {
+    if (file.packed) return fail(err, file.path + " is compressed in " + path + " and cannot be read from it");
     std::ifstream f(fs_path(path), std::ios::binary);
     out.resize(static_cast<size_t>(file.size));
     f.seekg(static_cast<std::streamoff>(file.offset));

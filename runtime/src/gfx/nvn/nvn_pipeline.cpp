@@ -447,6 +447,21 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
     // indirect and multi-draw indirect draws alike (spirv_base_instance_from_c0; the replay's c[0] bank holds only a direct draw's).
     std::vector<uint32_t> base_inst;
     if (spirv_base_instance_from_c0(*code, base_inst)) code = &base_inst;
+    // Uniform block reads at a computed offset as whole vec4 loads (spirv_ubo_whole_vec4), on Adreno only (Qualcomm, 0x5143):
+    // Mesa's compiler for it selects the component at run time otherwise. Every other GPU keeps its words, and with them its driver cache.
+    std::vector<uint32_t> whole_vec4;
+    int vec4_reads = 0;
+    if (device().properties().vendorID == 0x5143 && spirv_ubo_whole_vec4(*code, whole_vec4, &vec4_reads)) {
+        code = &whole_vec4;
+        NXLOG_D(kTag, "ubo_whole_vec4: shader %s: %d uniform reads", what ? what : "?", vec4_reads);
+    }
+    // Vertex shaders whose loops only pick a path, without the loops (spirv_unloop_two_stage), on Adreno only (Qualcomm, 0x5143), where the
+    // loops cost GPU time. Every other GPU keeps its words, and with them its driver cache.
+    std::vector<uint32_t> unlooped;
+    if (device().properties().vendorID == 0x5143 && spirv_unloop_two_stage(*code, unlooped)) {
+        code = &unlooped;
+        NXLOG_D(kTag, "unloop_two_stage: shader %s", what ? what : "?");
+    }
     // [nvn] ballot_fix: NVN's warp-aggregated atomic counters made per lane (spirv_ballot_per_lane). After some lanes have returned,
     // their ballot(true) can stop NVIDIA GPUs for good (device lost; the parent project #12, #21, #22 on RTX 50, D-1 on an RTX 3050 Laptop).
     // auto (default): NVIDIA (vendor 0x10de) only, as the parent project; the rewrite assumes 32-lane subgroups. on: any GPU. off: never.

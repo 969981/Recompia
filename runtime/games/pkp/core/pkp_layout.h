@@ -117,7 +117,7 @@ constexpr DrawSite kDrawSites[] = {
 constexpr uint64_t kTableCount = V300(0x2e50ull, 0x2b70ull);
 constexpr uint64_t kItemTable = V300(0x6f8ull, 0x638ull);
 constexpr uint64_t kItemNameId = 0x22;           // item record: u16 name id (1..kNameIdMax, for kNameOf)
-constexpr uint16_t kNameIdMax = 3000;
+constexpr uint16_t kNameIdMax = V300(uint16_t{3999}, uint16_t{3000});
 
 // ---- the input manager ----
 // Its vector at +0xcd8 (end at +0xce0) maps an action to its button (u32 per action, low byte: 0..3 the d-pad, 4 Y, 5 A, 6 X, 7 B, 8 (-),
@@ -243,7 +243,7 @@ constexpr uint64_t kSceneState = 0x10820, kSceneHold = 0x10f48, kSaveSystem = M(
 // *(main + kLocalPlayerStates) is the mode stack (ctor 0x42ff7c, made at every stage load by 0xae10c): per slot a 0xa0 record (u32
 // count +0, entries +4.., default + kModeStackDefault); push 0x4308f8, pop 0x430c80; its tick 0x4307c0 writes the first entry (or the
 // default when empty) into the mode word + kLocalPlayerState + 4 * slot. Made fresh, that word is 0 until the tick runs.
-constexpr uint64_t kLocalPlayerStates = M(0x36e7fe8), kLocalPlayerState = 0x140, kModeStackDefault = 0x90;
+constexpr uint64_t kLocalPlayerStates = M(0x36e7fe8), kLocalPlayerState = V300(0x160ull, 0x140ull), kModeStackDefault = V300(0xa0ull, 0x90ull);
 constexpr uint64_t kWorldBusy = M(0x127630), kIslandRoot = M(0x35fa5d0), kIslandPhase = V300(0x342fc4ull, 0x327d44ull), kMaskBit30 = M(0xbccdc), kMaskBit28 = M(0xc5cec);
 constexpr uint64_t kSaveMgrJob = 0xb8, kSaveJobResult = 0x608;   // manager + : the last job; job + : u32 its result, 0 written
                                                   // (the autosave's step 2 / 3, 0x5add04 / 0x5add68: null job or 0 = written)
@@ -292,15 +292,18 @@ constexpr uint64_t kIsHost = M(0xaca5c);          // () -> GM+0x90 bit 1: the Li
 // ---- story and characters (read by co-op and its test probe) ----
 constexpr uint64_t kQuestWords = V300(0x4afc06ull, 0x4a3702ull);     // save root: u16 per quest id 1..1000 (index id - 1; 0x4a3700 + id * 2), low byte the state,
                                                  // 0x100 the flag (a flag set on quest 2 in state 3 turned 0x4a3704 0x3 -> 0x103 -> 0x4)
-constexpr uint32_t kQuestWordCount = 1000;
+constexpr uint32_t kQuestWordCount = V300(1200u, 1000u);
 // Ids 801..1000 (the DLC quests) are not in that run: the state reader 0x5d85c0 and setter 0x5d865c send them through 0x11e884
 // (id - 0x20, low byte: id - 800) to m_story + 0x1860 + (id - 800) * 2, save root 0x4a3f00 + (id - 800) * 2.
-constexpr uint32_t kQuestBaseCount = 800;
+constexpr uint32_t kQuestBaseCount = 800, kQuestDlcLast = 1000;
 constexpr uint64_t kQuestDlcWords = V300(0x4b0406ull, 0x4a3f02ull);    // save root: u16 per quest id 801..1000 (index id - 801)
-constexpr uint64_t kQuestWordsEnd = kQuestDlcWords + (kQuestWordCount - kQuestBaseCount) * 2;
-// Save root + this: the state word of quest id 1..1000, where the game keeps it.
+// 3.0.0's ids 1001..1200 have a run of their own (index id - 1001); on 2.0.1a this is the end of the run before it.
+constexpr uint64_t kQuestNewWords = V300(0x4b0606ull, 0x4a4092ull);
+constexpr uint64_t kQuestWordsEnd = kQuestNewWords + (kQuestWordCount - kQuestDlcLast) * 2;
+// Where the save keeps a quest's state word (ids 1..kQuestWordCount).
 constexpr uint64_t quest_word(uint32_t id) {
-    return id <= kQuestBaseCount ? kQuestWords + (id - 1) * 2 : kQuestDlcWords + (id - kQuestBaseCount - 1) * 2;
+    if (id <= kQuestBaseCount) return kQuestWords + (id - 1) * 2;
+    return id <= kQuestDlcLast ? kQuestDlcWords + (id - kQuestBaseCount - 1) * 2 : kQuestNewWords + (id - kQuestDlcLast - 1) * 2;
 }
 constexpr uint64_t kSaveAbilities = V300(0x4aebacull, 0x4a26a8ull);    // save root: the ability bits, id 1..0xf9 at byte id >> 3, bit id & 7
 constexpr size_t kAbilityBytes = 0x20;
@@ -322,8 +325,8 @@ constexpr uint32_t kRecipeMax = 0x5db;          // the learn 0x2e7240 takes id <
 // (0x2e51d8), bit 4 tested with bit 0 (`& 0x11`) by the known tests 0x2f6580 / 0x2f5da0. A learned hairstyle is bit 0 of its hidden
 // hair item (item kind 20, items kHairItemFirst..+kHairItemCount-1), a learned look (outfit) of its look item (kind 19).
 constexpr uint64_t kSaveItemHistory = V300(0x6f3859ull, 0x6d6179ull);
-constexpr uint32_t kHairItemFirst = 2460, kHairItemCount = 13;
-constexpr uint32_t kLookItemFirst = 2400, kLookItemCount = 25;
+constexpr uint32_t kHairItemFirst = 2460, kHairItemCount = V300(17u, 13u);
+constexpr uint32_t kLookItemFirst = 2400, kLookItemCount = V300(30u, 25u);
 // ---- area gates (modding-docs coop-v2/AREA-GATE-RE.md) ----
 // Save root + id: m_gateHistory, bit 0 per gate id 0..kGateCount-1 (opened; the door's second press enters). Setter 0x5c059c refuses
 // whenever a Link Play session is open; getter 0x5c0504 reads kSaveGateMirror + id on a visitor (0x376c4), which no game code fills.
@@ -794,17 +797,20 @@ constexpr uint16_t kActionPutAway = 26;
 // box's prompt sets have none (a phone shot). The touch modes give it no grown or finger margin; mode 2 presses it only
 // after a hold (ui/pkp_menu_touch.cpp).
 constexpr uint16_t kActionDrop = 136;
-// A key guide row (data table 1523, 8 bytes: u16 input action, u8 second key, u8, u8 label, u8, u16 flags) asks for a hold when its
-// label is one of these (static reading of the table): Y's pull and retrieve (20, 30), the bag's sort (120), D-up's part ways (123), A's
-// visualize (177), ZL's focus (234). The action alone cannot tell them: the sort shares X's a130 with the swap, pull a153 with pick up.
-constexpr uint32_t kGuideLabel = 4;   // the label byte's offset in the row
-constexpr uint8_t kGuideHoldLabels[] = {20, 30, 120, 123, 177, 234};
+// A key guide row holds an input action and a label id (key_guide::record reads them). Game 3.0.0 moved both fields and widened the
+// label to 16 bits; the rows 2.0.1a has kept their labels and actions. A row asks for a hold when its label is one of
+// kGuideHoldLabels: Y's pull and retrieve (20, 30), the bag's sort (120), D-up's part ways (123), A's visualize (177), ZL's focus
+// (234). The action alone cannot tell them: the sort shares X's a130 with the swap, pull a153 with pick up.
+// The offsets of the action and the label in the row's record, and whether the label is a u16 (else a byte):
+constexpr uint32_t kGuideAction = V300(2u, 0u), kGuideLabel = V300(0u, 4u);   // the action's and the label's offset in the record
+constexpr bool kGuideLabelWide = V300(true, false);                           // the label is a u16 (else a byte)
+constexpr uint16_t kGuideHoldLabels[] = {20, 30, 120, 123, 177, 234};
 // Key guide labels by meaning (static reading of the label table LD 4655; several labels share a word), for mode 2's prompt icons
 // (ui/pkp_touch_feedback.cpp): close, back or quit; confirm; info or details; favourite; sort; settings.
-constexpr uint8_t kGuideCloseLabels[] = {2, 3, 5, 58, 59, 67, 178};
-constexpr uint8_t kGuideConfirmLabels[] = {4, 6, 63, 93, 205, 227};
-constexpr uint8_t kGuideInfoLabels[] = {64, 76, 82, 111, 167, 212, 237};
-constexpr uint8_t kGuideFavoriteLabel = 75, kGuideSortLabel = 89, kGuideSettingsLabel = 216;
+constexpr uint16_t kGuideCloseLabels[] = {2, 3, 5, 58, 59, 67, 178};
+constexpr uint16_t kGuideConfirmLabels[] = {4, 6, 63, 93, 205, 227};
+constexpr uint16_t kGuideInfoLabels[] = {64, 76, 82, 111, 167, 212, 237};
+constexpr uint16_t kGuideFavoriteLabel = 75, kGuideSortLabel = 89, kGuideSettingsLabel = 216;
 // The world's interaction cross (the A / Y / X bubble beside a resident, Leave at the house exit; key guide cross 0x83): layout 291948134,
 // kNameFrame its body (the large key and the three faint ones), kHeadCrossBackdrop + <set> its backdrop under the key and
 // the text. Only the shown set's panes are drawn (a probe run). Also found by the pane scan beside the house exit
@@ -1066,7 +1072,9 @@ constexpr uint64_t kElapsedDays = V300(0x1400b00ull, 0x13d3638ull), kWeatherId =
 // hat, bag, upper, lower, shoes, hair / skin / hat / bag / shoes colour) at + kLookPayload. Appearance component A (player + kPlayerLook)
 // + kLookIndex u32: the record it reads; kLookLoad(A, 0) loads that record into A, kLookLoad(A, 1) makes a random look and writes it there.
 constexpr uint64_t kLookRecords = V300(0x25d0d0ull, 0x250bf0ull), kLookRecordSize = V300(0x20ull, 0x18ull), kLookPayload = 0x08, kLookIndex = 0x0c;
-constexpr size_t kLookBytes = 12;
+// 3.0.0 put kLookNewParts new part and colour bytes between the shoes and the old colours, which stay last.
+constexpr size_t kLookBytes = V300(size_t{22}, size_t{12});
+constexpr size_t kLookBaseParts = 7, kLookColours = 5, kLookNewParts = kLookBytes - kLookBaseParts - kLookColours;
 // A player's body (G0.7-RUNTIME): *(player + kPlayerBody); body + kBodyStep vec4 the per-frame displacement the movement controller
 // made (kSetMovementStep(player, &vec4) writes it, the call the movement update 0x714628 makes at 0x714aac), body + kBodyFlags u16
 // (0x2 on the ground, bit kBodyAirborne set in the air).
@@ -1145,7 +1153,7 @@ constexpr uint64_t kCellMark = M(0x224f80), kCellSerialize = M(0x225c40);
 constexpr uint64_t kWriterInit = M(0x18d0398), kWriterSet = M(0x18d0400), kWriterUsed = M(0x18d04b8);
 constexpr uint64_t kWriterBytes = 0x40;   // a stream object, with room
 // Items: record + kItemKindByte u8 (1 a block, 2 a placed part, 7 food, ...), + kItemBlockId u16 the block a kind-1 item places.
-constexpr uint64_t kItemKindByte = 0x3a, kItemBlockId = 0xc;
+constexpr uint64_t kItemKindByte = V300(0x2eull, 0x3aull), kItemBlockId = 0xc;
 constexpr uint8_t kItemKindBlock = 1, kItemKindPart = 2;
 // The natural-block table (byte per block id, [GOT kNaturalTable]): nonzero = a natural block (the placement may store a variant of the
 // item's block, 0x14a0c0).
@@ -1315,7 +1323,7 @@ constexpr uint64_t kPlayerLocks = V300(0xb83aull, 0xa9eaull);
 constexpr unsigned kPlayerLockBytes = 3;
 // The event-script handler table (0x34c1230, 209 entries, extract/script_commands.tsv): what a client calls for a Ui wait.
 constexpr uint64_t kScriptHandlers = M(0x3641330);
-constexpr unsigned kScriptCommands = 0xd1;
+constexpr unsigned kScriptCommands = V300(0xe5u, 0xd1u);
 // The lane-image swap (gate0/EVENT-LANES-RUNTIME.md 5): what a lane-1 talk owns besides runner 1 and queue lane 1.
 constexpr uint64_t kLaneImageByte = V300(0x4061ull, 0x4021ull);                     // ER + 0x4021
 constexpr uint64_t kEventModeWord = M(0x36e7fe8), kEventModeLane1 = 0x144;   // *(main + 0x36e7fe8) + 0x144
@@ -1392,7 +1400,7 @@ constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
 constexpr uint64_t kCraftScreenFrame = M(0xfe84e0), kCraftScreenVtable = M(0x34b3800), kCraftScreenState = 0xa8;
 // CM (kCharacterManagerFrame's x0) + kComfortPassBusy: u8 set while a comfort tally pass 0x2c17c0 runs (the pass's cursor u16 at
 // CM + 0x800a4); the PC's per-frame open 0x7d41f4 reads it as *(GOT kCharaManagerRoot) + 0x800b8 and opens nothing while it is set.
-constexpr uint64_t kComfortPassBusy = 0x800a8;
+constexpr uint64_t kComfortPassBusy = V300(0xff2c8ull, 0x800a8ull);
 // The player's call of a world object's interaction handler (midhook kObjectPressCall: x0 the object, w1 kind 4 = press; the handler
 // is vtable + kObjectPressSlot). The PC object (kPcClass, kPcPending, kPcMenuOpen above) + kPcTimer: f32 the open delay.
 constexpr uint64_t kObjectPressCall = M(0x343eb0), kObjectPressSlot = 0x28;
@@ -1557,7 +1565,7 @@ constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 // When 1 offline, stage arrival 0xb3480 calls 0x4e7c40(home_mgr, 0, 1) reading save root + kHomeRecord (u16 room +0,
 // u32 flag +4), and loader 0x24316c queues event 0xeb2 ("Your home could not be found...") when no home exists.
 // When 0, 0xb3480 uses normal area entrance / 0x6ffb90 safe arrival and 0x24316c skips event 0xeb2.
-constexpr uint64_t kStateArriveHome = 0x38;
+constexpr uint64_t kStateArriveHome = V300(0x52ull, 0x38ull);
 constexpr uint64_t kHomeRecord = V300(0xa54360ull, 0xa316a0ull);
 // ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
 // kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
@@ -1706,7 +1714,7 @@ constexpr uint64_t kVisCfgPtrOff = 0x08;
 constexpr uint64_t kActorVisFadeMsOff = V300(0x6c4ull, 0x6b8ull);   // 3.0.0: 0x28fcc8 in the tail of 0x28f9a4 [0x26944c]
 constexpr uint64_t kGotMoveRef = M(0x35fa778);             // GOT -> float default/reference speed for 0x26b0f0 move-target sync
 constexpr uint64_t kPauseGateQuery = M(0x8fca4);         // (obj) -> bit 0 paused/cutscene gate
-constexpr uint64_t kPlayerCtrlSlot0Off = 0x238;          // pctrl + 0x238: own-player controller (slot 0); +0x18..+0x230 are resident CreatureAIs
+constexpr uint64_t kPlayerCtrlSlot0Off = V300(0x438ull, 0x238ull);   // pctrl +: own-player controller (slot 0); the slots from +0x18 up to it are resident CreatureAIs
 constexpr uint64_t kPlayerCtrlActiveOff = 0x179;         // ctrl + 0x179: active byte
 constexpr uint64_t kPlayerCtrlVtTick = 0x28;             // ctrl->vt[+0x28](ctrl, dt)
 constexpr uint64_t kActorVtGetPos = 0x10;
@@ -1823,7 +1831,7 @@ constexpr uint64_t kPlayerSetPosHook = M(0x312760), kPlayerGetPosHook = M(0x3129
 constexpr uint64_t kPlayerSetHeadHook = M(0x312c58), kPlayerGetHeadHook = M(0x312d64);
 constexpr uint64_t kBodyPos0 = 0x70, kBodyPos1 = 0x80;
 constexpr uint64_t kSetPosGuardRoot = M(0x36e8018);
-constexpr uint64_t kSetPosGuardMode = 0x58, kSetPosGuardActive = 0x85, kSetPosLimitOff = 0x24c;
+constexpr uint64_t kSetPosGuardMode = 0x58, kSetPosGuardActive = 0x85, kSetPosLimitOff = V300(0x250ull, 0x24cull);
 constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = M(0x9f50c0), kOutlineAdd = M(0x9f4c40), kOutlineGroundClear = M(0x9f5508);
 constexpr uint64_t kTargetAbilityShape = M(0x44cb64), kTargetPlaceGhost = M(0x44cd00), kTargetFollowPrompt = M(0x44eb88);
 constexpr uint64_t kGotTargetActive = M(0x35fa560), kGotTargetUiGate = M(0x35fa820), kGotTargetOutlineRoot = M(0x35fa5d0);

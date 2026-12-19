@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::journal {
 
 namespace {
 
-constexpr uint64_t kMask = 0x8c;          // game state: u32 mask, beside the session byte (layout::kStateSession = 0x90)
+constexpr uint64_t kMask = V300(0xacull, 0x8cull);          // game state: u32 mask, beside the session byte (layout::kStateSession = 0x90)
 constexpr uint8_t kSessionBit3 = 0x08;    // read by 0xb62e4, meaning not known
 constexpr double kRepeatGap = 30.0;       // a deduped key writes its repeat count at most this often
 

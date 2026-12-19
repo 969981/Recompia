@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.recompia.pkp.ui
 
+import org.recompia.pkp.build.NupInPlace
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -14,7 +15,8 @@ import java.io.RandomAccessFile
 object DumpScanner {
     val EXEFS_FILES = listOf("main", "sdk", "subsdk0", "rtld", "main.npdm")
     private val NSO_FILES = listOf("main", "sdk", "subsdk0", "rtld")
-    private const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
+    /** The start of an older game build's main build id (a .nup is told apart by it too, NupUnpack). */
+    const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
     private val ROMFS_MARKER = listOf("motor_asset_re", "KIDS_PLATFORM_OUNCE")
 
     /** One game build of dump_hashes.json "builds". */
@@ -62,6 +64,9 @@ object DumpScanner {
         /** [missing]: the failed checks, "<folder>: <check>". */
         data class RomfsBad(val missing: List<String>) : Problem
         data class NothingUsable(val missing: List<String>) : Problem
+        /** The .nup the game reads its stored files from (a .nup read in place) is gone from [path], or ([changed]) another or a
+         *  damaged file is there. */
+        data class NupGone(val path: String, val changed: Boolean) : Problem
     }
 
     data class Report(
@@ -72,7 +77,18 @@ object DumpScanner {
         val chosen: Candidate?,
         val aocDir: String,
         val aoc: List<String>,
+        /** No game files are left (the folder is gone, or its exefs/ romfs/ base/ updates/ are missing or empty): a remembered
+         *  folder that was deleted or whose card was removed, which the UI treats as a fresh start rather than as a broken dump. */
+        val empty: Boolean = false,
+        /** The .nup the game reads the stored romfs files from (a .nup read in place, NupInPlace), and their bytes; "" and 0 without one. */
+        val nup: String = "",
+        val nupBytes: Long = 0,
     )
+
+    /** A layer under a romfs that completes it: a base game's romfs folder, or a .nup's stored files. [files]: path -> size. */
+    private class Base(val path: String, val files: () -> Map<String, Long>)
+
+    private fun folderBase(f: File?) = f?.takeIf { it.isDirectory }?.let { Base(it.path) { romfsFiles(it) } }
 
     private fun gb(b: Long) = String.format(java.util.Locale.ROOT, "%.2f", b / 1e9)
 
@@ -89,13 +105,16 @@ object DumpScanner {
     }
 
     fun mainBuildId(main: File): String? = runCatching {
-        RandomAccessFile(main, "r").use { f ->
-            val h = ByteArray(0x54)
-            f.readFully(h)
-            if (String(h, 0, 4, Charsets.ISO_8859_1) != "NSO0") null
-            else h.copyOfRange(0x40, 0x54).joinToString("") { "%02x".format(it) }
-        }
-    }.getOrNull()
+        RandomAccessFile(main, "r").use { f -> ByteArray(MAIN_HEADER).also { f.readFully(it) } }
+    }.getOrNull()?.let(::mainBuildId)
+
+    /** The bytes of main's NSO header that hold its build id. */
+    const val MAIN_HEADER = 0x54
+
+    /** The build id from the first [MAIN_HEADER] bytes of main (a .nup's main is read this way before it is unpacked). */
+    fun mainBuildId(h: ByteArray): String? =
+        if (h.size < MAIN_HEADER || String(h, 0, 4, Charsets.ISO_8859_1) != "NSO0") null
+        else h.copyOfRange(0x40, MAIN_HEADER).joinToString("") { "%02x".format(it) }
 
     /** Bytes an NSO lacks against the segments its header lists (0 = complete). A text-mode FTP copy drops one per CR LF. */
     private fun nsoShort(p: File): Long? = runCatching {
@@ -115,7 +134,7 @@ object DumpScanner {
 
     private fun hasEntries(p: File) = (p.list()?.isNotEmpty()) == true
 
-    private fun checkCandidate(kind: String, version: String, dir: File, want: Supported, baseRomfs: File?): Candidate {
+    private fun checkCandidate(kind: String, version: String, dir: File, want: Supported, base: Base?): Candidate {
         val exefs = File(dir, "exefs")
         val romfs = File(dir, "romfs")
         val checks = mutableListOf<Check>()
@@ -138,14 +157,14 @@ object DumpScanner {
             if (build != null) {
                 val complete = { f: Long, b: Long -> f >= build.romfsFiles && b >= build.romfsBytes }
                 var ok = complete(nFiles, nBytes)
-                if (!ok && baseRomfs != null && baseRomfs.isDirectory) {
-                    for ((rel, size) in romfsFiles(baseRomfs)) files.putIfAbsent(rel, size)
+                if (!ok && base != null) {
+                    for ((rel, size) in base.files()) files.putIfAbsent(rel, size)
                     val f = files.size.toLong(); val b = files.values.sum()
                     if (complete(f, b)) {
                         ok = true
-                        romfsBase = baseRomfs.path
+                        romfsBase = base.path
                         nFiles = f; nBytes = b
-                        checks += Check(CheckKind.ROMFS_COMPLETED_FROM, true, baseRomfs.path)
+                        checks += Check(CheckKind.ROMFS_COMPLETED_FROM, true, base.path)
                     }
                 }
                 // only the totals of dump_hashes.json are known; what can be named is the player's own empty files (a copy that stopped)
@@ -186,10 +205,15 @@ object DumpScanner {
         else -> k.arg
     }
 
+    /** The add-on ids in an add-on folder (aoc/<16 hex digits>/romfs), upper case, sorted. */
+    fun addOns(aocRoot: File): List<String> = aocRoot.listFiles()?.map { it.name }
+        ?.filter { n -> n.length == 16 && n.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } && File(File(aocRoot, n), "romfs").isDirectory }
+        ?.map { it.uppercase() }?.sorted().orEmpty()
+
     fun scan(path: String, want: Supported): Report {
         val root = File(path.trim())
         val exists = root.isDirectory
-        fun bad(p: Problem) = Report(root.path, exists, listOf(p), emptyList(), null, "", emptyList())
+        fun bad(p: Problem) = Report(root.path, exists, listOf(p), emptyList(), null, "", emptyList(), p == Problem.NotFound)
         if (path.isBlank()) return bad(Problem.NoneChosen)
         if (!exists) return bad(Problem.NotFound)
         val base = File(root, "base")
@@ -201,25 +225,31 @@ object DumpScanner {
         }
         if (!base.isDirectory && !updates.isDirectory && direct == null) return bad(Problem.NoLayout)
 
+        // a .nup read in place into this folder: the package must still be there and be the same one
+        val read = NupInPlace.readBack(root)
+        val stored = read?.files
+        val nupBase = if (read != null && stored != null) Base(read.path) { stored } else null
+
         val candidates = mutableListOf<Candidate>()
         if (direct != null) {
             val up = direct.parentFile?.takeIf { it.name.equals("updates", ignoreCase = true) }
-            candidates += checkCandidate("folder", "", direct, want, up?.parentFile?.let { File(File(it, "base"), "romfs") })
+            candidates += checkCandidate("folder", "", direct, want,
+                if (direct == root && nupBase != null) nupBase else folderBase(up?.parentFile?.let { File(File(it, "base"), "romfs") }))
         }
         if (updates.isDirectory) {
             val versions = updates.listFiles()?.filter { it.isDirectory }?.map { it.name }?.sortedWith(versionOrder).orEmpty()
-            for (v in versions) candidates += checkCandidate("update", v, File(updates, v), want, File(base, "romfs"))
+            for (v in versions) candidates += checkCandidate("update", v, File(updates, v), want, folderBase(File(base, "romfs")))
         }
         if (base.isDirectory) candidates += checkCandidate("base", "", base, want, null)
         val chosen = candidates.firstOrNull { it.ok }
 
         val aocRoot = File(root, "aoc")
-        val aoc = aocRoot.listFiles()?.map { it.name }
-            ?.filter { n -> n.length == 16 && n.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } && File(File(aocRoot, n), "romfs").isDirectory }
-            ?.map { it.uppercase() }?.sorted().orEmpty()
+        val aoc = addOns(aocRoot)
 
         val problems = mutableListOf<Problem>()
-        if (chosen == null) {
+        // without its package the folder holds only the compressed files: that, not their count, is what the player has to fix
+        if (chosen == null && read != null && stored == null) problems += Problem.NupGone(read.path, read.changed)
+        if (chosen == null && problems.isEmpty()) {
             fun failed(k: CheckKind) = candidates.any { c -> c.checks.any { it.kind == k && !it.ok } }
             fun bad(c: Candidate, k: CheckKind) = c.checks.any { it.kind == k && !it.ok }
             val incomplete = candidates.firstOrNull {
@@ -243,6 +273,9 @@ object DumpScanner {
             }
             problems += p
         }
-        return Report(root.path, true, problems, candidates, chosen, if (aoc.isEmpty()) "" else aocRoot.path, aoc)
+        val empty = !File(root, "main").isFile && listOf("exefs", "romfs", "base", "updates").none { hasEntries(File(root, it)) }
+        val readsNup = chosen != null && nupBase != null && chosen.romfsBase == nupBase.path
+        return Report(root.path, true, problems, candidates, chosen, if (aoc.isEmpty()) "" else aocRoot.path, aoc, empty,
+            if (readsNup) nupBase!!.path else "", if (readsNup) stored!!.values.sum() else 0)
     }
 }

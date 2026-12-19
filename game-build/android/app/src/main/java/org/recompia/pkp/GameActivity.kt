@@ -72,6 +72,12 @@ class GameActivity : SDLActivity() {
         // the translator the shader setup uses (BuildService.SHADER_TOOL in the native library folder, where the game may run it)
         java.io.File(applicationInfo.nativeLibraryDir, org.recompia.pkp.build.BuildService.SHADER_TOOL).takeIf { it.isFile }
             ?.let { env["NXRT_NVN_TRANSLATOR"] = it.path }
+        // Modtopia mods: the core unpacks packages and reads the code the player allowed (Mods, the app's Mods screen) in app storage, the
+        // only place Android loads a code mod's library from (shared storage is mounted noexec)
+        env["NXRT_MODS_CACHE_DIR"] = Paths.modsCacheDir(this).path
+        // ... and the hook points the library that starts has: the play-test's test version carries its own record beside it
+        env["NXRT_MODS_HOOKS_BUILT"] = (session?.let { java.io.File(it.getString("library")).resolveSibling(Paths.MOD_HOOKS_BUILT) }
+            ?: Mods.builtRecord(this)).path
         // the optimized build's play-test (GameLauncher.launchSession): the session script, its output and the save copy; the
         // test version is the library SDL loads (getMainSharedObject)
         session?.let { j -> j.keys().forEach { k -> if (k != "library") env[k] = j.getString(k) } }
@@ -80,6 +86,14 @@ class GameActivity : SDLActivity() {
         Log.i(Paths.TAG, "game start: " + (if (problem == null) "library ready" else "no game library, SDL shows the reason") +
             (if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)
                 "; the lock screen is showing: a release build waits behind it until the phone is unlocked" else ""))
+        // Settings > Portrait screen: set before SDL makes its surface, so the game's window (and the picture's shape, fixed at the
+        // runtime's start) is upright from the first frame; the runtime then asks SDL for portrait too
+        portrait = org.recompia.pkp.overlay.OverlayPrefs.portrait(org.recompia.pkp.overlay.OverlayPrefs.of(this))
+        if (portrait) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            runCatching { android.system.Os.setenv("NXRT_ANDROID_PORTRAIT", "1", true) }   // the runtime's SDL orientation hint (platform.cpp)
+        }
+        Log.i(Paths.TAG, "game screen: " + if (portrait) "portrait (Settings), the picture 16:9 across the width" else "landscape")
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply {
@@ -95,6 +109,7 @@ class GameActivity : SDLActivity() {
     }
 
     private var loading: LoadingScreen? = null
+    private var portrait = false
 
     /** The runtime's poll for the app's messages (os_android_app_message.cpp, by name over JNI): see TouchOverlay.takeMessage. */
     @Suppress("unused")
