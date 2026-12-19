@@ -134,7 +134,7 @@ fun BuildPanel(vm: AppViewModel, inWizard: Boolean, onFinish: () -> Unit, onChan
             if (job.logFile.isNotEmpty()) Mono(stringResource(R.string.ui_log_at, job.logFile))
             if (build) RcButton(stringResource(R.string.ui_try_again), { startKind(job.kind, job.fake) }, Modifier.fillMaxWidth().initialFocus(job.run), icon = Icons.Rounded.Refresh, kind = Kind.PRIMARY, big = true)
             LogLines(job)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RcButton(stringResource(R.string.ui_change_files), onChangeFiles, icon = Icons.Rounded.FolderOpen)
                 RcButton(stringResource(R.string.ui_dismiss), vm::dismissJob, kind = Kind.QUIET)
             }

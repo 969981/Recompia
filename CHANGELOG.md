@@ -136,6 +136,15 @@
 - **Now** The waiting thread takes jobs too and only the helpers that are needed wake up: about 7 % more frames per second on a Snapdragon 8 Gen 3 at a low resolution (game 3.0.0). Game 3.0.0 on every platform, and game 2.0.1a on Android, is asked for **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
 - **Still not** Where the graphics chip is the limit, expect little or no gain, and a Tensor G2 showed none. Computers run as before.
 
+### Added
+- **Before** The Android app was in English on every phone.
+- **Now** It follows the phone's language in German, Spanish, French, Indonesian, Italian, Japanese, Korean, Brazilian Portuguese and Traditional Chinese: setup, settings, messages and the touch controls.
+- **Still not** There is no language switch in the app. Recompia's own tabs in the game's Settings stay in English.
+
+### Fixed
+- **Before** Some English texts in the Android app were wrong: the space needed to translate shaders ("more"), what brings a deleted shader cache back, and where the upscaler and the item count are in the game's Settings.
+- **Now** They are right, in English and in the nine new languages.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
