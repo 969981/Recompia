@@ -7,3 +7,5 @@
 -dontwarn org.libsdl.app.**
 # The runtime polls the app's messages by method name (JNI, runtime/src/os/os_android_app_message.cpp): no Kotlin caller.
 -keepclassmembers class org.recompia.pkp.GameActivity { long takeAppMessage(); }
+# zstd-jni's native code reads its Java classes' fields and methods by name (build/Nup.kt decodes .nup files with it).
+-keep class com.github.luben.zstd.** { *; }

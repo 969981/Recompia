@@ -264,7 +264,7 @@ fun BuildPanel(vm: AppViewModel, inWizard: Boolean, onFinish: () -> Unit, onChan
             // the build driver needs 2.6 GiB in the work area for a fresh build (less when resuming: what is there counts)
             val buildNeed = BUILD_FREE - maxOf(0L, ui.sizes.build)
             val buildRoom = ui.sizes.free < 0 || ui.sizes.free >= buildNeed
-            if (tools && !buildRoom) Banner(stringResource(R.string.ui_err_no_space, BuildService.gib(buildNeed), BuildService.gib(ui.sizes.free)),
+            if (tools && !buildRoom) Banner(stringResource(R.string.ui_err_no_space, LocalContext.current.size(buildNeed), LocalContext.current.size(ui.sizes.free)),
                 Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
             if (ui.report?.chosen == null) Banner(stringResource(R.string.ui_build_needs_files), Rc.info, Rc.tintInfo, Icons.Rounded.Info)
             var optimize by remember { mutableStateOf(org.recompia.pkp.build.BuildOptions.optimize(ctx)) }
@@ -275,7 +275,10 @@ fun BuildPanel(vm: AppViewModel, inWizard: Boolean, onFinish: () -> Unit, onChan
             HouseNote()
             RcButton(stringResource(R.string.ui_build_start), { start(false) }, Modifier.fillMaxWidth().initialFocus(job.run),
                 icon = Icons.Rounded.Build, kind = Kind.PRIMARY, big = true, enabled = tools && buildRoom && ui.report?.chosen != null && !waitShaders)
-            if (ui.report?.chosen == null) RcButton(stringResource(R.string.ui_change_files), onChangeFiles, icon = Icons.Rounded.FolderOpen)
+            // always reachable: once the game is ready this is the only way back to Game files (switch to another folder or .nup file,
+            // add an add-on .nup file, delete the unpacked .nup file); quiet then, so Start building stays the one main action
+            RcButton(stringResource(R.string.ui_change_files), onChangeFiles, icon = Icons.Rounded.FolderOpen,
+                kind = if (ui.report?.chosen == null) Kind.SECONDARY else Kind.QUIET)
             if (fakeOk) RcButton(stringResource(R.string.ui_build_fake), { start(true) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.BugReport)
             if (fakeOk && BuildService.shaderToolPresent(ctx) && !BuildService.shaderCachePresent())
                 RcButton(stringResource(R.string.ui_shaders_debug_small), { vm.startShaders(false, small = true) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.BugReport)
@@ -428,7 +431,7 @@ private fun LogLines(job: BuildState) {
 fun JobProgress(vm: AppViewModel, job: BuildState, title: Int) {
     val ctx = LocalContext.current
     Heading(stringResource(title))
-    Meter(job.percent, stringResource(R.string.ui_step_working), job.etaMs?.let { stringResource(R.string.ui_eta_left, ctx.roughly(it)) } ?: "")
+    Meter(job.percent, BuildService.stepLabel(ctx, job), job.etaMs?.let { stringResource(R.string.ui_eta_left, ctx.roughly(it)) } ?: "")
     if (job.total > 0) Text("${ctx.size(job.done)} / ${ctx.size(job.total)}", style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
     if (job.unit.isNotEmpty()) Mono(job.unit)
     RcButton(stringResource(if (job.run == RunState.CANCELLING) R.string.ui_stopping else R.string.ui_cancel), vm::cancelJob,

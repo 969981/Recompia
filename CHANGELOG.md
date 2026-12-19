@@ -41,6 +41,11 @@
 - **Now** Settings > Screen > Portrait screen (Experimental) holds the game upright. The 3D view fills the whole tall screen without stretching, and its horizontal angle narrows a little on very tall screens (70 % at 9:20) so the edges do not bulge. The title and the loading screens span the screen's width (the game's own layout camera shrank them to about 40 % upright), the HUD stays sharp on the low-memory profile, and the touch controls keep a layout of their own for portrait. Landscape and the near-square inner screen of a foldable are unchanged. On game 3.0.0 and 2.0.1a press **Set up again** once (one new hook site).
 - **Still not** The HUD stays in a 16:9 band in the middle of the screen instead of moving to the corners, and the speech bubbles over characters in the world draw their line of text one line low, cut by the bubble's lower edge.
 
+### Added
+- **Before** The Android app took only an extracted game folder: a phone with just a .nup file showed "No usable game files" and needed a PC to unpack it.
+- **Now** Game files has "Choose a .nup file", and a .nup file in Download or at the top of the storage is listed under Found on this phone. Before anything is written, a card shows what the game takes, the free space it needs and has, and how many add-ons the file holds, or says in plain words why the file cannot be used. It then unpacks the game and its add-ons (DLC) into Recompia/dump with "File N of M" progress and Cancel. A .nup file with add-ons only adds them to the game files already set up. Add-ons already there, your own folders and any .nup file are never deleted. A stopped unpack or copy can be continued or its files deleted on Game files, Home and Storage, and older game files left in Recompia/dump can be deleted to free their space. After an unpack, Game files offers to delete the .nup file.
+- **Still not** The unpacked game needs about 8.25 GB on top of the .nup file until the .nup file is deleted; the game does not play straight from the .nup file on a phone.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

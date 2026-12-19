@@ -14,7 +14,8 @@ import java.io.RandomAccessFile
 object DumpScanner {
     val EXEFS_FILES = listOf("main", "sdk", "subsdk0", "rtld", "main.npdm")
     private val NSO_FILES = listOf("main", "sdk", "subsdk0", "rtld")
-    private const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
+    /** The start of an older game build's main build id (a .nup is told apart by it too, NupUnpack). */
+    const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
     private val ROMFS_MARKER = listOf("motor_asset_re", "KIDS_PLATFORM_OUNCE")
 
     /** One game build of dump_hashes.json "builds". */
@@ -72,6 +73,9 @@ object DumpScanner {
         val chosen: Candidate?,
         val aocDir: String,
         val aoc: List<String>,
+        /** No game files are left (the folder is gone, or its exefs/ romfs/ base/ updates/ are missing or empty): a remembered
+         *  folder that was deleted or whose card was removed, which the UI treats as a fresh start rather than as a broken dump. */
+        val empty: Boolean = false,
     )
 
     private fun gb(b: Long) = String.format(java.util.Locale.ROOT, "%.2f", b / 1e9)
@@ -89,13 +93,16 @@ object DumpScanner {
     }
 
     fun mainBuildId(main: File): String? = runCatching {
-        RandomAccessFile(main, "r").use { f ->
-            val h = ByteArray(0x54)
-            f.readFully(h)
-            if (String(h, 0, 4, Charsets.ISO_8859_1) != "NSO0") null
-            else h.copyOfRange(0x40, 0x54).joinToString("") { "%02x".format(it) }
-        }
-    }.getOrNull()
+        RandomAccessFile(main, "r").use { f -> ByteArray(MAIN_HEADER).also { f.readFully(it) } }
+    }.getOrNull()?.let(::mainBuildId)
+
+    /** The bytes of main's NSO header that hold its build id. */
+    const val MAIN_HEADER = 0x54
+
+    /** The build id from the first [MAIN_HEADER] bytes of main (a .nup's main is read this way before it is unpacked). */
+    fun mainBuildId(h: ByteArray): String? =
+        if (h.size < MAIN_HEADER || String(h, 0, 4, Charsets.ISO_8859_1) != "NSO0") null
+        else h.copyOfRange(0x40, MAIN_HEADER).joinToString("") { "%02x".format(it) }
 
     /** Bytes an NSO lacks against the segments its header lists (0 = complete). A text-mode FTP copy drops one per CR LF. */
     private fun nsoShort(p: File): Long? = runCatching {
@@ -186,10 +193,15 @@ object DumpScanner {
         else -> k.arg
     }
 
+    /** The add-on ids in an add-on folder (aoc/<16 hex digits>/romfs), upper case, sorted. */
+    fun addOns(aocRoot: File): List<String> = aocRoot.listFiles()?.map { it.name }
+        ?.filter { n -> n.length == 16 && n.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } && File(File(aocRoot, n), "romfs").isDirectory }
+        ?.map { it.uppercase() }?.sorted().orEmpty()
+
     fun scan(path: String, want: Supported): Report {
         val root = File(path.trim())
         val exists = root.isDirectory
-        fun bad(p: Problem) = Report(root.path, exists, listOf(p), emptyList(), null, "", emptyList())
+        fun bad(p: Problem) = Report(root.path, exists, listOf(p), emptyList(), null, "", emptyList(), p == Problem.NotFound)
         if (path.isBlank()) return bad(Problem.NoneChosen)
         if (!exists) return bad(Problem.NotFound)
         val base = File(root, "base")
@@ -214,9 +226,7 @@ object DumpScanner {
         val chosen = candidates.firstOrNull { it.ok }
 
         val aocRoot = File(root, "aoc")
-        val aoc = aocRoot.listFiles()?.map { it.name }
-            ?.filter { n -> n.length == 16 && n.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } && File(File(aocRoot, n), "romfs").isDirectory }
-            ?.map { it.uppercase() }?.sorted().orEmpty()
+        val aoc = addOns(aocRoot)
 
         val problems = mutableListOf<Problem>()
         if (chosen == null) {
@@ -243,6 +253,7 @@ object DumpScanner {
             }
             problems += p
         }
-        return Report(root.path, true, problems, candidates, chosen, if (aoc.isEmpty()) "" else aocRoot.path, aoc)
+        val empty = !File(root, "main").isFile && listOf("exefs", "romfs", "base", "updates").none { hasEntries(File(root, it)) }
+        return Report(root.path, true, problems, candidates, chosen, if (aoc.isEmpty()) "" else aocRoot.path, aoc, empty)
     }
 }

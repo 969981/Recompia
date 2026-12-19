@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -30,6 +31,7 @@ import org.recompia.pkp.BuildConfig
 import org.recompia.pkp.GameLauncher
 import org.recompia.pkp.Paths
 import org.recompia.pkp.R
+import org.recompia.pkp.ui.size
 import java.io.File
 import java.io.IOException
 import java.io.PrintWriter
@@ -37,6 +39,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+/** A job's failure in the player's words (shown as it is); any other error of a game files job is logged and shown as a plain sentence. */
+class PlayerError(message: String) : IOException(message)
 
 enum class JobKind { BUILD, IMPORT_LIBRARY, IMPORT_SHADERS, COPY_DUMP, SHADERS }
 
@@ -123,11 +128,15 @@ class BuildService : Service() {
                 RunState.DONE
             } catch (e: InterruptedException) {
                 RunState.CANCELLED
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable: an Error (out of memory on a hostile package, a native library failing to load) must end the job as
+                // ERROR with its message, not kill the service thread and leave the job RUNNING
                 if (cancelled) RunState.CANCELLED else {
                     Log.e(Paths.TAG, "job ${kind.name} failed", e)
-                    out.println("ERROR: ${e.message}")
-                    state.update { it.copy(error = it.error.ifEmpty { e.message ?: e.javaClass.simpleName }) }
+                    out.println("ERROR: $e")
+                    // a copy or unpack shows the player's sentence, never the English of a file system error
+                    val msg = if (kind == JobKind.COPY_DUMP && e !is PlayerError) getString(R.string.ui_dump_err_job) else e.message ?: e.javaClass.simpleName
+                    state.update { it.copy(error = it.error.ifEmpty { msg }) }
                     RunState.ERROR
                 }
             }
@@ -391,10 +400,15 @@ class BuildService : Service() {
 
     private fun isShaderCache(n: Node) = n.isDir && (n.child("spirv.archive") != null || n.child("spirv.preload.pack") != null)
 
-    /** Copies the parts of the dump the game needs (the newest valid update, else the base, plus the base romfs under an update) into <dataRoot>/dump, in the same layout so the scanner reads it as before. */
+    /** Copies the parts of the dump the game needs (the newest valid update, else the base, plus the base romfs under an update) into <dataRoot>/dump, in the same layout so the scanner reads it as before. A single file is a .nup package: [unpackNup]. */
     private fun copyDump(uri: Uri, out: PrintWriter) {
+        val folder = if (uri.scheme == "file") File(uri.path.orEmpty()).isDirectory else DocumentsContract.isTreeUri(uri)
+        if (!folder) return unpackNup(uri, out)
         step("copy", 1, 1)
-        val root = Copier.nodeOf(this, uri) ?: throw IOException("cannot read $uri")
+        val root = runCatching { Copier.nodeOf(this, uri) }.getOrNull() ?: run {
+            out.println("copy: $uri cannot be read")
+            throw PlayerError(getString(R.string.ui_copy_err_gone))
+        }
         val parts = mutableListOf<Pair<Node, File>>()
         val dump = Paths.dumpDir
         val updates = root.child("updates")?.children()?.filter { it.isDir && it.child("exefs") != null }
@@ -408,20 +422,64 @@ class BuildService : Service() {
                 base?.child("romfs")?.let { parts += it to File(dump, "base/romfs") }
             }
             base != null -> base.children().filter { it.isDir }.forEach { parts += it to File(dump, "base/${it.name}") }
-            else -> throw IOException(getString(R.string.ui_dump_err_no_layout))
+            else -> throw PlayerError(getString(R.string.ui_dump_err_no_layout))
         }
+        // add-ons (DLC) sit in aoc/<id>/romfs next to the game files; DumpScanner finds them in the copy's aoc/ and sets [fs] aoc_dir
+        val aoc = root.child("aoc")
+        aoc?.children()?.forEach { parts += it to File(dump, "aoc/${it.name}") }
         val total = parts.sumOf { Copier.size(it.first) }
-        checkFree(total)
+        // a stopped copy of this same folder keeps the files it finished (Copier keeps a file that has its size); any other copy
+        // starts from an empty dump, so another layout's folders (an unpacked .nup's exefs/ romfs/, an older copy's base/ or
+        // updates/) are neither read before these nor left taking space, and no same-size file of another version is kept. Every
+        // add-on the copy brings none for stays: it may be the only copy of the player's DLC.
+        val resume = NupUnpack.copyResumes(uri, org.recompia.pkp.ui.AppViewModel.loadSupported(this))
+        val keep = NupUnpack.copyKeeps() + Copier.addOnsBut(dump, aoc?.children()?.map { it.name }.orEmpty()) + if (resume) parts.map { it.second } else emptyList()
+        // what the copy removes, and what a resumed copy keeps, are room for it
+        checkFree(total - Copier.prune(dump, keep, dry = true) - if (resume) parts.sumOf { org.recompia.pkp.ui.AppViewModel.dirSize(it.second).coerceAtLeast(0) } else 0)
+        out.println("copy: ${if (resume) "resuming" else "new copy"} of $uri, $total bytes")
+        Copier.prune(dump, keep)
+        dump.mkdirs()
+        NupUnpack.copyStamp(uri, done = false)
         var moved = 0L
         for ((src, dst) in parts) {
             out.println("copying ${src.name} to $dst")
             Copier.copy(src, dst, { cancelled }) { moved += it; progress(moved, total, src.name) }
         }
+        NupUnpack.copyStamp(uri, done = true)
+    }
+
+    /** A .nup game package unpacked into <dataRoot>/dump ([NupUnpack]). Resumable: while the stamp names this package, a file that already has its size is kept. */
+    private fun unpackNup(uri: Uri, out: PrintWriter) {
+        step("unpack", 1, 1)
+        val started = System.currentTimeMillis()
+        NupUnpack.open(this, uri, out::println) { plan ->
+            if (plan.addOnly) step("addons", 1, 1)   // the game files stay: the end of the job does not choose Recompia/dump
+            NupUnpack.begin(plan, uri)
+            val dump = Paths.dumpDir
+            var moved = 0L
+            plan.files.forEachIndexed { i, (e, f) ->
+                val t = System.currentTimeMillis()
+                // a count, not the game's own file names (they would show in screenshots)
+                val label = getString(R.string.ui_unpack_file, i + 1, plan.files.size)
+                progress(moved, plan.total, label)
+                val wrote = try {
+                    plan.nup.extract(e, f, plan.resume, { cancelled }) { moved += it; progress(moved, plan.total, label) }
+                } catch (x: Nup.Damaged) {
+                    out.println("nup: ${f.relativeTo(dump)}: ${x.message}")
+                    NupUnpack.damaged(plan)
+                    throw PlayerError(NupUnpack.message(this, x))
+                }
+                out.println("nup: ${f.relativeTo(dump)}: ${e.size} bytes${if (e.zstd) " (zstd ${e.stored})" else ""}, " +
+                    if (wrote) "written in ${System.currentTimeMillis() - t} ms" else "already there")
+            }
+            NupUnpack.finish(plan, uri)
+            out.println("nup: unpacked into $dump in ${(System.currentTimeMillis() - started) / 1000} s")
+        }
     }
 
     private fun checkFree(need: Long) {
         val free = Paths.dataRoot.also { it.mkdirs() }.usableSpace
-        if (need > free) throw IOException(getString(R.string.ui_err_no_space, gib(need), gib(free)))
+        if (need > free) throw PlayerError(getString(R.string.ui_err_no_space, size(need), size(free)))
     }
 
     // ---- state and notification ----------------------------------------------------------------------------------------------
@@ -470,7 +528,7 @@ class BuildService : Service() {
             JobKind.BUILD -> R.string.ui_notify_build
             JobKind.IMPORT_LIBRARY -> R.string.ui_notify_import_lib
             JobKind.IMPORT_SHADERS -> R.string.ui_notify_import_shaders
-            JobKind.COPY_DUMP -> R.string.ui_notify_copy_dump
+            JobKind.COPY_DUMP -> if (s.step == "unpack" || s.step == "addons") R.string.ui_unpack_title else R.string.ui_notify_copy_dump
             JobKind.SHADERS -> R.string.ui_notify_shaders
         })
         val step = stepLabel(this, s)
@@ -657,6 +715,7 @@ class BuildService : Service() {
             "link" -> R.string.ui_step_link
             "shaders" -> R.string.ui_step_shaders
             "copy" -> R.string.ui_step_copy
+            "unpack", "addons" -> R.string.ui_step_unpack
             "extract" -> R.string.ui_step_extract
             "translate" -> R.string.ui_step_translate
             else -> R.string.ui_step_working

@@ -77,16 +77,30 @@ private fun SizeRow(label: String, size: String, detail: String? = null, action:
 fun StorageScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
+    val job by vm.job.collectAsStateWithLifecycle()
     val s = ui.sizes
-    var ask by remember { mutableStateOf<String?>(null) }
+    var ask by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { vm.refreshSizes() }
     Page(stringResource(R.string.ui_storage), onBack, side = {
         GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
             SectionTitle(stringResource(R.string.ui_storage_where))
             SizeRow(stringResource(R.string.ui_storage_free_label), ctx.size(s.free), shown(Paths.dataRoot.path))
+            // a copy or unpack stopped part way is continued or deleted here too; with game files read in place, what Recompia's
+            // folder still holds is its own row
+            val stopped = ui.unpack?.takeIf { !it.done }
             SizeRow(stringResource(R.string.ui_storage_dump), ctx.size(s.dump),
                 if (s.dumpInPlace) stringResource(R.string.ui_storage_dump_in_place, shown(ui.report?.chosen?.path ?: "-")) else shown(Paths.dumpDir.path)) {
-                if (!s.dumpInPlace && s.dump > 0) RcButton(stringResource(R.string.ui_storage_delete_dump), { ask = "dump" }, icon = Icons.Rounded.Delete)
+                if (!s.dumpInPlace) {
+                    if (stopped != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { StoppedActions(vm, stopped, job.active, primary = false) { ask = "leftover" } }
+                    else if (s.dump > 0) RcButton(stringResource(R.string.ui_storage_delete_dump), { ask = "dump" }, icon = Icons.Rounded.Delete, enabled = !job.active)
+                }
+            }
+            if (s.dumpInPlace && (stopped != null || s.leftover > 0)) {
+                SizeRow(stringResource(when { stopped == null -> R.string.ui_storage_dump_leftover; stopped.copy -> R.string.ui_copy_stopped_title; else -> R.string.ui_nup_stopped_title }),
+                    ctx.size(s.leftover), shown(Paths.dumpDir.path)) {
+                    if (stopped != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { StoppedActions(vm, stopped, job.active, primary = false) { ask = "leftover" } }
+                    else RcButton(stringResource(R.string.ui_dump_leftover_delete), { ask = "leftover" }, icon = Icons.Rounded.Delete, enabled = !job.active)
+                }
             }
         }
     }) {
@@ -109,6 +123,7 @@ fun StorageScreen(vm: AppViewModel, onBack: () -> Unit) {
             { vm.deleteBuild() }, { ask = null })
         "shaders" -> Confirm(stringResource(R.string.ui_storage_delete_shaders), stringResource(R.string.ui_confirm_shaders), stringResource(R.string.ui_delete),
             { vm.deleteShaders() }, { ask = null })
+        "leftover" -> DeleteLeftoversConfirm(vm, ui) { ask = null }
         "dump" -> Confirm(stringResource(R.string.ui_storage_delete_dump), stringResource(R.string.ui_confirm_dump), stringResource(R.string.ui_delete),
             { vm.deleteCopiedDump() }, { ask = null })
         // saves: two separate questions, the second one names what is lost
