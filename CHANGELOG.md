@@ -35,6 +35,23 @@
 - Phones run faster: up to about 8 % more fps on Adreno, less CPU work per frame, and helper threads that wake only when needed.
 - Fixed on game 3.0.0: taps on button prompts, the shoulder camera offset, a rare black loading screen, and crafting Search finding every item.
 
+### Added
+- **Before** On Android the game always ran in landscape, also on a phone held upright with a controller around it (#1294).
+- **Now** Settings > Screen > Portrait screen (Experimental) holds the game upright. The 3D view fills the whole tall screen without stretching, and its horizontal angle narrows a little on very tall screens (70 % at 9:20) so the edges do not bulge. The title and the loading screens span the screen's width (the game's own layout camera shrank them to about 40 % upright), the HUD stays sharp on the low-memory profile, and the touch controls keep a layout of their own for portrait. Landscape and the near-square inner screen of a foldable are unchanged. On game 3.0.0 and 2.0.1a press **Set up again** once (one new hook site).
+- **Still not** The HUD stays in a 16:9 band in the middle of the screen instead of moving to the corners, and the speech bubbles over characters in the world draw their line of text one line low, cut by the bubble's lower edge.
+- **Before** The Android app took only an extracted game folder: a phone with just a .nup file showed "No usable game files" and needed a PC to unpack it.
+- **Now** Game files has "Choose a .nup file", and a .nup file in Download or at the top of the storage is listed under Found on this phone. Before anything is written, a card shows what the game takes, the free space it needs and has, and how many add-ons the file holds, or says in plain words why the file cannot be used. It then unpacks the game and its add-ons (DLC) into Recompia/dump with "File N of M" progress and Cancel. A .nup file with add-ons only adds them to the game files already set up. Add-ons already there, your own folders and any .nup file are never deleted. A stopped unpack or copy can be continued or its files deleted on Game files, Home and Storage, and older game files left in Recompia/dump can be deleted to free their space. After a whole unpack, Game files offers to delete the .nup file. With storage access allowed, a .nup file on the phone's own storage is read in place: only its compressed part is unpacked, the game and the shader setup read the rest straight from the .nup file, and Game files says to keep it, says plainly when it was moved or deleted, and offers Unpack everything for a player who wants to delete the .nup file.
+- **Still not** A .nup file with no plain path on the phone (a cloud folder), or picked without storage access, is still unpacked whole, which needs about 8.25 GB on top of the .nup file until the .nup file is deleted.
+- **Before** The Android app was English only, even on a Simplified Chinese system.
+- **Now** The Android app follows the system language and displays the full interface (launcher and touch overlay) in Simplified Chinese on Simplified Chinese systems.
+- **Still not** Other system languages stay in English, and there is no manual language switch in the app.
+- **Before** On Android, Settings > GPU driver offered a driver zip only on phones with a Qualcomm Adreno GPU (#965).
+- **Now** Phones with other GPUs (Mali, Xclipse, PowerVR) can install a driver zip too, such as a Mesa PanVK build for Mali, marked Experimental: the phone's own driver stays the safe choice, and Use the system driver undoes the choice.
+- **Still not** No driver is included or recommended for these GPUs, and the setup wizard has no driver step on them.
+- **Before** The Android app was in English on every phone.
+- **Now** It follows the phone's language in German, Spanish, French, Indonesian, Italian, Japanese, Korean, Brazilian Portuguese and Traditional Chinese: setup, settings, messages and the touch controls.
+- **Still not** There is no language switch in the app. Recompia's own tabs in the game's Settings stay in English.
+
 ### Changed
 - **Before** On Android, the shader step led with importing a shader cache from a PC; translating on the phone was the pale second choice.
 - **Now** Translating on the phone leads; "Or, from a PC" and the import follow. The import leads only when the phone cannot translate (no translator, too little space).
@@ -44,101 +61,9 @@
 - **Before** On Android, the touch controls' menu was a plain system list, and edited controls landed wherever the finger let go.
 - **Now** The menu opens as a panel on the right side (tap outside it, Back or B to return to the game), and in Edit layout the controls snap to a faint grid (Snap: on/off in the edit bar); Reset asks first.
 - **Still not** The layout editor has no overall size or opacity slider; those stay in the app's Settings.
-
-### Added
-- **Before** On Android the game always ran in landscape, also on a phone held upright with a controller around it (#1294).
-- **Now** Settings > Screen > Portrait screen (Experimental) holds the game upright. The 3D view fills the whole tall screen without stretching, and its horizontal angle narrows a little on very tall screens (70 % at 9:20) so the edges do not bulge. The title and the loading screens span the screen's width (the game's own layout camera shrank them to about 40 % upright), the HUD stays sharp on the low-memory profile, and the touch controls keep a layout of their own for portrait. Landscape and the near-square inner screen of a foldable are unchanged. On game 3.0.0 and 2.0.1a press **Set up again** once (one new hook site).
-- **Still not** The HUD stays in a 16:9 band in the middle of the screen instead of moving to the corners, and the speech bubbles over characters in the world draw their line of text one line low, cut by the bubble's lower edge.
-
-### Added
-- **Before** The Android app took only an extracted game folder: a phone with just a .nup file showed "No usable game files" and needed a PC to unpack it.
-- **Now** Game files has "Choose a .nup file", and a .nup file in Download or at the top of the storage is listed under Found on this phone. Before anything is written, a card shows what the game takes, the free space it needs and has, and how many add-ons the file holds, or says in plain words why the file cannot be used. It then unpacks the game and its add-ons (DLC) into Recompia/dump with "File N of M" progress and Cancel. A .nup file with add-ons only adds them to the game files already set up. Add-ons already there, your own folders and any .nup file are never deleted. A stopped unpack or copy can be continued or its files deleted on Game files, Home and Storage, and older game files left in Recompia/dump can be deleted to free their space. After a whole unpack, Game files offers to delete the .nup file. With storage access allowed, a .nup file on the phone's own storage is read in place: only its compressed part is unpacked, the game and the shader setup read the rest straight from the .nup file, and Game files says to keep it, says plainly when it was moved or deleted, and offers Unpack everything for a player who wants to delete the .nup file.
-- **Still not** A .nup file with no plain path on the phone (a cloud folder), or picked without storage access, is still unpacked whole, which needs about 8.25 GB on top of the .nup file until the .nup file is deleted.
-
-### Fixed
-- **Before** On Android, a Modtopia mod with code could never run (#1324): the game's Mods tab holds code the player has not allowed, the only place to allow it was the PC launcher's Mods page, and Android does not load a mod's code from shared storage.
-- **Now** The Android app has a Mods page (Home, Mods): it lists the mods in `Recompia/mods`, says what each holds, and allows a code mod's code after a clear question, recorded the way the launcher records it; a changed mod is asked about again. The game unpacks mods into the app's own storage, where Android loads their code. Switching mods on and off stays in the game's Mods tab.
-- **Still not** A code mod in a plain folder cannot run on Android: use its .pkmod package.
-- **Before** On Android, a code mod that needs hook points built into the game was switched off at every start (#1324): nothing on the phone made the mods' hook plan, and Set up again did not know of it.
-- **Now** The Mods page says which allowed mod needs **Set up again** and opens it; the build on the phone puts the mods' hook points in, for the game version of your game files, and the mod then runs. A mod whose points do not fit, or that the game does not run for another reason, says why. A start with a mod whose points are not built in says so over the picture (on Android the app's loading screen can still hide that message). Without such a mod nothing changes: no extra Set up.
-- **Before** For a mod with only PC code, the Mods page said it has no code for android-arm64.
-- **Now** It says plainly that the mod has no Android version; the guide tells mod authors how to add one.
-- **Still not** A mod with code needs an Android version (android-arm64) from its author. The public mod index lists no Android version for any mod at the moment.
-
-### Fixed
-- **Before** On Android, the sampling profiler (`[prof] sample_hz`) named every frame in the game library and the runtime "unknown", and never marked a thread waiting in the kernel as `[wait]`; crash reports showed those frames as bare addresses.
-- **Now** Those frames show as `library!+0x<offset>` with the exact offset (on Linux and macOS too), so `nm` or `llvm-symbolizer` on the same library names the function; on arm64 a thread in a system call is marked `[wait]`.
-- **Still not** The names themselves are not in the file: run `nm` or `llvm-symbolizer` on a copy of the same library.
-
-### Fixed
-- **Before** Every start on game 3.0.0 logged "1967 built ahead (10 failed)" at the pipeline prewarm, without saying which pipelines or why.
-- **Now** Each record that is not built gets one log line with its shaders and the reason. Records whose shader is not in the shader cache (10 on a long-used phone, recorded while another shader cache was in use) are counted as skipped, not failed, so "failed" counts real build failures only.
-- **Still not** The key file keeps such records: they cost a cache lookup each at start.
-
-### Fixed
-- **Before** On game 3.0.0, a tap on a button prompt pressed the wrong button or nothing: Bag opened the main menu, the encyclopedia's Back opened the filter, the bag's Back moved an item to the next page, Put Away did nothing.
-- **Now** A tap on a prompt presses the button it shows. Full touch's own prompt rules (hold to drop, the hold rings, the prompt icons) work on 3.0.0 again too.
-- **Still not** Full touch draws no icon of its own on prompts that only 3.0.0 has. Update only: no Set up again, shaders are unchanged.
-- **Before** Once the pause menu had been open, the encyclopedia's Search prompt read "Save" and showed another button.
-- **Now** It keeps its own name and button. Save is written only on the pause menu's prompt.
-- **Still not** Nothing else changes in the pause menu. Update only: no Set up again, shaders are unchanged.
-
-### Fixed
-- **Before** On game 3.0.0, the over-the-shoulder camera offset was often cut or dropped near the ground or a wall: the wall check was 24 times too big.
-- **Now** The check has the game's own camera size again, so the offset stays unless something is really in the way. Update only: no Set up again, shaders are unchanged.
-- **Now** When the game pulls the camera in close, near a wall or when looking up, the offset shrinks with the distance, so the character stays nearer the middle.
-- **Still not** At some corners the game's own camera loses the character, with the offset at 0 too.
-
-### Fixed
-- **Before** In a few starts the game could stay on a black loading screen for good: an effect was sometimes started many times over, and each time it took more graphics memory and never gave it back. Seen on a phone, where about 1 start in 25 lost memory this way.
-- **Now** The effect keeps the memory it already has, so the space stays free for the world. No need to press Set up again for this.
-- **Still not** At 4K, where the world alone can fill that memory, the loading screen can still hang (#1305).
-
-### Fixed
-- **Before** In the in-game Settings, a row that shows its change at once kept it after **No** at "save your changes?": a phone's **Resolution**, and **Color Preset** on the Picture tab. Resolution also stayed at the last other value when you moved it back to where it started.
-- **Now** **No** brings back what you had, checked on a phone with Resolution, Color Preset, Saturation and Sharpness, and the picture follows the Resolution slider back.
-- **Still not** A Resolution entry marked "next start" still needs a restart. A mod's settings and the PC were not checked.
-
-### Fixed
-- **Before** In a world server on game 3.0.0, players had the wrong colours or a random look, and their character's name was not read from their save.
-- **Now** Skin, hair, hat, bag and shoe colours and the looks new in 3.0.0 are sent whole, and the name is read from 3.0.0 saves and from older ones.
-- **Before** In a world server on game 3.0.0, several checks read the wrong place in the game: what an item places, the player's own movement control, the PC's wait, the pause for an empty world, the lowest height a player can stand at, and the state the autosave asks for.
-- **Now** They read the right place on 3.0.0. Nothing changes on game 2.0.1.
-- **Still not** A look that a 3.0.0 server saved before this update is not repaired; the player's own look replaces it at the next join. The server and every player need this same version. Update only: no Set up again, shaders are unchanged.
-
-### Added
-- **Before** The Android app was English only, even on a Simplified Chinese system.
-- **Now** The Android app follows the system language and displays the full interface (launcher and touch overlay) in Simplified Chinese on Simplified Chinese systems.
-- **Still not** Other system languages stay in English, and there is no manual language switch in the app.
-
-### Fixed
-- **Before** On game 3.0.0, 138 items had no name in Recompia's own tools: the crafting menu's Search did not find the 20 recipes that make one of them, and the item lists showed them without a name.
-- **Now** Search finds them by name, and the lists show it. Update only: no Set up again, shaders are unchanged.
-
-### Fixed
-- **Before** On game 3.0.0, the gameplay log (for bug reports) had wrong or missing lines: quests 1001 to 1200, trips, talks, gifts, emotes, event starts and the last storage slots.
-- **Now** It reads them where 3.0.0 keeps them. This changes the log only, not the game. Update only: no Set up again, shaders are unchanged.
-- **Still not** Seen in a running game: the talk, gift, event start, emote and last storage slot lines. Their places come from the 3.0.0 game code.
-
-### Fixed
-- **Before** On Android, a custom GPU driver whose library could not be loaded left the game on the phone's own driver without a word, while the app still named the custom driver. A driver offering less than Vulkan 1.3 ended the game at start.
-- **Now** Both are caught at start: the game uses the phone's own driver and Home says why, so Use the system driver is one tap away.
-
-### Added
-- **Before** On Android, Settings > GPU driver offered a driver zip only on phones with a Qualcomm Adreno GPU (#965).
-- **Now** Phones with other GPUs (Mali, Xclipse, PowerVR) can install a driver zip too, such as a Mesa PanVK build for Mali, marked Experimental: the phone's own driver stays the safe choice, and Use the system driver undoes the choice.
-- **Still not** No driver is included or recommended for these GPUs, and the setup wizard has no driver step on them.
-
-### Changed
 - **Before** With touch or the mouse pointer on, the game thread read the game's on-screen menus and HUD, and emptied and refilled a lookup table before every read: about a fifth of the main thread's own work on a Tensor G2 phone. Outside play (the title) it read them twice a frame, once for touch and once for the pointer.
 - **Now** One read a frame serves both, and the page check uses a flat table that is reset in one step. Taps, scrolls, drags and the pointer pick the same panes as before.
 - **Still not** The read still runs every frame in play (every 40 ms at most), also while no finger is down.
-
-### Fixed
-- **Before** On Android, a message over the picture that was posted while the game started (low storage, a mod whose code is not allowed, a mod's own start message) ran out behind the app's loading screen and was not seen.
-- **Now** Such messages wait for the game's first picture, and their time runs from there.
-
-### Changed
 - **Before** On Adreno phones, shaders that look up matrix tables read them one number at a time, with extra work to pick each one.
 - **Now** They read whole rows: up to 8 % more fps on a Snapdragon 8 Gen 3 where the GPU is the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
 - **Before** On Adreno phones, some vertex shaders ran two loops only to choose between three paths.
@@ -155,12 +80,51 @@
 - **Now** The waiting thread takes jobs too and only the helpers that are needed wake up: about 7 % more frames per second on a Snapdragon 8 Gen 3 at a low resolution (game 3.0.0). Game 3.0.0 on every platform, and game 2.0.1a on Android, is asked for **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
 - **Still not** Where the graphics chip is the limit, expect little or no gain, and a Tensor G2 showed none. Computers run as before.
 
-### Added
-- **Before** The Android app was in English on every phone.
-- **Now** It follows the phone's language in German, Spanish, French, Indonesian, Italian, Japanese, Korean, Brazilian Portuguese and Traditional Chinese: setup, settings, messages and the touch controls.
-- **Still not** There is no language switch in the app. Recompia's own tabs in the game's Settings stay in English.
-
 ### Fixed
+- **Before** On Android, a Modtopia mod with code could never run (#1324): the game's Mods tab holds code the player has not allowed, the only place to allow it was the PC launcher's Mods page, and Android does not load a mod's code from shared storage.
+- **Now** The Android app has a Mods page (Home, Mods): it lists the mods in `Recompia/mods`, says what each holds, and allows a code mod's code after a clear question, recorded the way the launcher records it; a changed mod is asked about again. The game unpacks mods into the app's own storage, where Android loads their code. Switching mods on and off stays in the game's Mods tab.
+- **Still not** A code mod in a plain folder cannot run on Android: use its .pkmod package.
+- **Before** On Android, a code mod that needs hook points built into the game was switched off at every start (#1324): nothing on the phone made the mods' hook plan, and Set up again did not know of it.
+- **Now** The Mods page says which allowed mod needs **Set up again** and opens it; the build on the phone puts the mods' hook points in, for the game version of your game files, and the mod then runs. A mod whose points do not fit, or that the game does not run for another reason, says why. A start with a mod whose points are not built in says so over the picture (on Android the app's loading screen can still hide that message). Without such a mod nothing changes: no extra Set up.
+- **Before** For a mod with only PC code, the Mods page said it has no code for android-arm64.
+- **Now** It says plainly that the mod has no Android version; the guide tells mod authors how to add one.
+- **Still not** A mod with code needs an Android version (android-arm64) from its author. The public mod index lists no Android version for any mod at the moment.
+- **Before** On Android, the sampling profiler (`[prof] sample_hz`) named every frame in the game library and the runtime "unknown", and never marked a thread waiting in the kernel as `[wait]`; crash reports showed those frames as bare addresses.
+- **Now** Those frames show as `library!+0x<offset>` with the exact offset (on Linux and macOS too), so `nm` or `llvm-symbolizer` on the same library names the function; on arm64 a thread in a system call is marked `[wait]`.
+- **Still not** The names themselves are not in the file: run `nm` or `llvm-symbolizer` on a copy of the same library.
+- **Before** Every start on game 3.0.0 logged "1967 built ahead (10 failed)" at the pipeline prewarm, without saying which pipelines or why.
+- **Now** Each record that is not built gets one log line with its shaders and the reason. Records whose shader is not in the shader cache (10 on a long-used phone, recorded while another shader cache was in use) are counted as skipped, not failed, so "failed" counts real build failures only.
+- **Still not** The key file keeps such records: they cost a cache lookup each at start.
+- **Before** On game 3.0.0, a tap on a button prompt pressed the wrong button or nothing: Bag opened the main menu, the encyclopedia's Back opened the filter, the bag's Back moved an item to the next page, Put Away did nothing.
+- **Now** A tap on a prompt presses the button it shows. Full touch's own prompt rules (hold to drop, the hold rings, the prompt icons) work on 3.0.0 again too.
+- **Still not** Full touch draws no icon of its own on prompts that only 3.0.0 has. Update only: no Set up again, shaders are unchanged.
+- **Before** Once the pause menu had been open, the encyclopedia's Search prompt read "Save" and showed another button.
+- **Now** It keeps its own name and button. Save is written only on the pause menu's prompt.
+- **Still not** Nothing else changes in the pause menu. Update only: no Set up again, shaders are unchanged.
+- **Before** On game 3.0.0, the over-the-shoulder camera offset was often cut or dropped near the ground or a wall: the wall check was 24 times too big.
+- **Now** The check has the game's own camera size again, so the offset stays unless something is really in the way. Update only: no Set up again, shaders are unchanged.
+- **Now** When the game pulls the camera in close, near a wall or when looking up, the offset shrinks with the distance, so the character stays nearer the middle.
+- **Still not** At some corners the game's own camera loses the character, with the offset at 0 too.
+- **Before** In a few starts the game could stay on a black loading screen for good: an effect was sometimes started many times over, and each time it took more graphics memory and never gave it back. Seen on a phone, where about 1 start in 25 lost memory this way.
+- **Now** The effect keeps the memory it already has, so the space stays free for the world. No need to press Set up again for this.
+- **Still not** At 4K, where the world alone can fill that memory, the loading screen can still hang (#1305).
+- **Before** In the in-game Settings, a row that shows its change at once kept it after **No** at "save your changes?": a phone's **Resolution**, and **Color Preset** on the Picture tab. Resolution also stayed at the last other value when you moved it back to where it started.
+- **Now** **No** brings back what you had, checked on a phone with Resolution, Color Preset, Saturation and Sharpness, and the picture follows the Resolution slider back.
+- **Still not** A Resolution entry marked "next start" still needs a restart. A mod's settings and the PC were not checked.
+- **Before** In a world server on game 3.0.0, players had the wrong colours or a random look, and their character's name was not read from their save.
+- **Now** Skin, hair, hat, bag and shoe colours and the looks new in 3.0.0 are sent whole, and the name is read from 3.0.0 saves and from older ones.
+- **Before** In a world server on game 3.0.0, several checks read the wrong place in the game: what an item places, the player's own movement control, the PC's wait, the pause for an empty world, the lowest height a player can stand at, and the state the autosave asks for.
+- **Now** They read the right place on 3.0.0. Nothing changes on game 2.0.1.
+- **Still not** A look that a 3.0.0 server saved before this update is not repaired; the player's own look replaces it at the next join. The server and every player need this same version. Update only: no Set up again, shaders are unchanged.
+- **Before** On game 3.0.0, 138 items had no name in Recompia's own tools: the crafting menu's Search did not find the 20 recipes that make one of them, and the item lists showed them without a name.
+- **Now** Search finds them by name, and the lists show it. Update only: no Set up again, shaders are unchanged.
+- **Before** On game 3.0.0, the gameplay log (for bug reports) had wrong or missing lines: quests 1001 to 1200, trips, talks, gifts, emotes, event starts and the last storage slots.
+- **Now** It reads them where 3.0.0 keeps them. This changes the log only, not the game. Update only: no Set up again, shaders are unchanged.
+- **Still not** Seen in a running game: the talk, gift, event start, emote and last storage slot lines. Their places come from the 3.0.0 game code.
+- **Before** On Android, a custom GPU driver whose library could not be loaded left the game on the phone's own driver without a word, while the app still named the custom driver. A driver offering less than Vulkan 1.3 ended the game at start.
+- **Now** Both are caught at start: the game uses the phone's own driver and Home says why, so Use the system driver is one tap away.
+- **Before** On Android, a message over the picture that was posted while the game started (low storage, a mod whose code is not allowed, a mod's own start message) ran out behind the app's loading screen and was not seen.
+- **Now** Such messages wait for the game's first picture, and their time runs from there.
 - **Before** Some English texts in the Android app were wrong: the space needed to translate shaders ("more"), what brings a deleted shader cache back, and where the upscaler and the item count are in the game's Settings.
 - **Now** They are right, in English and in the nine new languages.
 
