@@ -126,6 +126,9 @@
 - **Now** They choose directly: about 4 % more fps in a test on a Snapdragon 8 Gen 3 where the GPU was the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
 - **Before** On phones with the resolution below 100 %, the automatic exposure still went over the whole full-size image, mostly the part nothing is drawn in.
 - **Now** It only goes over the part with the picture: about 2 % more fps on a Snapdragon 8 Gen 3 at 50 %, with the same brightness. On the low-memory profile, parts without a picture no longer count, so the brightness can change slightly there.
+- **Before** On phones, a game thread that had to wait kept a CPU core busy for up to 50 microseconds before it slept, whether or not that ever paid off.
+- **Now** It is 15 microseconds at most, and a thread whose waits keep outlasting that soon stops doing it: up to about 8 % less CPU work per frame on a Snapdragon 8 Gen 3.
+- **Still not** Where the graphics chip is the limit, the frame rate stays about the same.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

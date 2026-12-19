@@ -51,15 +51,19 @@ std::vector<KThread*> g_addr_waiters;    // WaitForAddress
 // sync_spin_us (200 at most; address only): before a thread blocks it watches its park word for that long in a pause loop. On a machine whose
 // processors are all busy the spin takes time from a thread that has work, and on SMT from the sibling thread of its core.
 // Defaults: Linux and Android wait on an address (the futex; the shim's condition variable woke a thread through a second sleep on the kernel
-// lock), phones also spin 50 us first (a worker thread that sleeps and wakes often is mostly woken within tens of microseconds, and a
-// phone has idle little cores). Snapdragon 8 Gen 3, Res 15, live A/B, 12 pairs: +14.5 % fps, process CPU -4.5 % per
-// frame; desktop Linux (address alone): +3.3 % fps. Windows (and so Proton) keeps cv.
+// lock), phones also spin 15 us first (some threads sleep and wake so often that the next wake is already near). Snapdragon 8 Gen 3,
+// live A/B: the address and a 50 us spin +14.5 % fps, process CPU -4.5 % per frame (12 pairs); 15 us instead of 50 us: process CPU -8 to
+// -9 % per frame at the same fps (two scenes, 8 pairs each); desktop Linux (address alone): +3.3 % fps. Windows (and so Proton) keeps cv.
+// The span is the most a thread spins. Each thread adapts its own (sleep_locked): a wait without a wake during the spin halves the next
+// spin, and one already under kSpinFloorNs goes to zero (block at once); a wake during the spin doubles it, up to the span. After every 16
+// waits in a row without such a wake, the next one spins the full span again.
 #if defined(__linux__)
 constexpr const char* kSyncWaitDefault = "address";
 #else
 constexpr const char* kSyncWaitDefault = "cv";
 #endif
-constexpr int64_t kSyncSpinUsDefault = facts::kPhone ? 50 : 0;
+constexpr int64_t kSyncSpinUsDefault = facts::kPhone ? 15 : 0;
+constexpr int64_t kSpinFloorNs = 2000;
 struct SyncCfg {
     bool address = false;
     int64_t spin_ns = 0;
@@ -74,7 +78,7 @@ const SyncCfg& sync_cfg() {
         if (c.address) c.spin_ns = std::clamp<int64_t>(config_get_int("kernel", "sync_spin_us", kSyncSpinUsDefault), 0, 200) * 1000;
         c.stats = config_get_bool("diag", "sync_stats", false);
         if (c.address)
-            NXLOG_I("kernel", "guest waits: on an address ([kernel] sync_wait = address): woken after the kernel lock is released, a woken thread returns without the lock; spin before blocking %lld us ([kernel] sync_spin_us)",
+            NXLOG_I("kernel", "guest waits: on an address ([kernel] sync_wait = address): woken after the kernel lock is released, a woken thread returns without the lock; spin before blocking up to %lld us ([kernel] sync_spin_us)",
                     static_cast<long long>(c.spin_ns / 1000));
         else
             NXLOG_I("kernel", "guest waits: on a condition variable with the kernel lock ([kernel] sync_wait = %s%s)", m.c_str(),
@@ -314,16 +318,23 @@ void sleep_locked(KLock& k, KThread& t, DWORD ms) {
     const uint32_t seen = t.park.load();
     k.unlock();
     if (c.spin_ns) {
-        const uint64_t until = qpc::now_ns() + static_cast<uint64_t>(ms == INFINITE ? c.spin_ns : std::min<int64_t>(c.spin_ns, static_cast<int64_t>(ms) * 1000000));
-        do {
-            for (int i = 0; i < 16; i++) {
-                if (t.park.load(std::memory_order_relaxed) != seen) {
-                    if (c.stats) stats_count(g_stats.spin_hits);
-                    return;
+        static thread_local int64_t tl_spin_ns = c.spin_ns;
+        static thread_local uint32_t tl_misses = 0;   // waits in a row without a wake during the spin
+        if (const int64_t span = ms == INFINITE ? tl_spin_ns : std::min<int64_t>(tl_spin_ns, static_cast<int64_t>(ms) * 1000000)) {
+            const uint64_t until = qpc::now_ns() + static_cast<uint64_t>(span);
+            do {
+                for (int i = 0; i < 16; i++) {
+                    if (t.park.load(std::memory_order_relaxed) != seen) {
+                        if (c.stats) stats_count(g_stats.spin_hits);
+                        tl_misses = 0;
+                        tl_spin_ns = std::min(c.spin_ns, tl_spin_ns * 2);
+                        return;
+                    }
+                    YieldProcessor();
                 }
-                YieldProcessor();
-            }
-        } while (qpc::now_ns() < until);
+            } while (qpc::now_ns() < until);
+        }
+        tl_spin_ns = ++tl_misses % 16 == 0 ? c.spin_ns : tl_spin_ns >= kSpinFloorNs ? tl_spin_ns / 2 : 0;
     }
     if (!address_wait_word(&t.park, seen, ms == INFINITE ? -1 : static_cast<int64_t>(ms) * 1000000) && fn) fn();
 }
