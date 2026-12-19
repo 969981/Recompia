@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -334,7 +335,7 @@ private fun DumpGood(vm: AppViewModel, ui: UiState, report: DumpScanner.Report, 
     )
     Text(stringResource(R.string.ui_dump_sizes, ctx.size(size), ctx.size(free)), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
     RcButton(stringResource(R.string.ui_continue), onNext, Modifier.fillMaxWidth().initialFocus(), kind = Kind.PRIMARY, big = true)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         RcButton(stringResource(R.string.ui_change), onChange, icon = Icons.Rounded.FolderOpen)
         if (inPlace && !c.path.startsWith(Paths.dataRoot.path)) RcButton(stringResource(R.string.ui_dump_copy_instead), vm::copyInPlaceDump, kind = Kind.QUIET)
     }

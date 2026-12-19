@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -149,7 +150,7 @@ fun UpdateSettingsCard(onOpen: () -> Unit) {
             else -> stringResource(R.string.ui_upd_up_to_date, BuildConfig.VERSION_NAME, checkedAgo(s.checkedAt))
         }
         Text(status, style = MaterialTheme.typography.bodyMedium, color = if (s.release != null) Rc.accent else Rc.text2, modifier = Modifier.padding(horizontal = 12.dp))
-        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             RcButton(stringResource(R.string.ui_upd_check_now), { Updater.check(ctx) }, icon = Icons.Rounded.Refresh, enabled = !s.checking && !s.busy)
             if (s.release != null) RcButton(stringResource(R.string.ui_upd_whats_new), onOpen, icon = Icons.Rounded.NewReleases, kind = Kind.PRIMARY)
         }

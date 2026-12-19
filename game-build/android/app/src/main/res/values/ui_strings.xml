@@ -128,8 +128,8 @@
     <string name="ui_pgo_session_passed">The play-test finished. Continue the build: it makes the optimized game from what the play-test learned.</string>
     <string name="ui_pgo_session_again">Run the play-test again</string>
     <string name="ui_pgo_needs_shaders">The optimized build plays the game for a few minutes to learn how it runs, so it needs the shader cache first: set it up below (or switch Optimized build off for now).</string>
-    <string name="ui_pgo_no_house">Optimized build: play until you have your first house, then build again. The normal game is built for now.</string>
-    <string name="ui_pgo_not_finished">Optimized build: the play-test could not finish; the normal game is built. Save outdoors and try building again.</string>
+    <string name="ui_pgo_no_house">Optimized build: play until you have your first house, then build again. The normal game was built this time.</string>
+    <string name="ui_pgo_not_finished">Optimized build: the play-test could not finish; the normal game was built. Save outdoors and try building again.</string>
     <string name="ui_pgo_session_failed">The last play-test did not finish (%1$s). Start it again, or switch Optimized build off and build again.</string>
     <string name="ui_build_faster">Faster: bring it from a PC</string>
     <string name="ui_build_faster_body">A Recompia install on a PC already has these. Copying them over makes the first start far faster.</string>
@@ -215,7 +215,7 @@
     <string name="ui_about">About</string>
     <string name="ui_about_detail">Version, licences, credits</string>
     <string name="ui_set_display">Display</string>
-    <string name="ui_set_display_note">In the game (pause menu, Settings, Display) the resolution and the upscaler change at once; on a phone with less than 12 GB of memory a higher resolution than the one the game started with waits for the next start. The other rows take effect the next time the game starts.</string>
+    <string name="ui_set_display_note">In the game (pause menu, Settings) the resolution (Display tab) and the upscaler (Performance tab) change at once; on a phone with less than 12 GB of memory a higher resolution than the one the game started with waits for the next start. The other rows take effect the next time the game starts.</string>
     <string name="ui_set_render_scale">Resolution</string>
     <string name="ui_set_dynres">Dynamic resolution</string>
     <string name="ui_set_dynres_note">Lowers the resolution while the phone cannot keep the frame rate, and raises it back up to the one above.</string>
@@ -267,7 +267,7 @@
     <string name="ui_mod_save_now">Save button in the pause menu</string>
     <string name="ui_mod_item_editor">Item editor (experimental)</string>
     <string name="ui_mod_camera_aim_note">Abilities and tools aim where the camera looks instead of where your character faces, and your character turns to the target when the ability starts.</string>
-    <string name="ui_mod_item_editor_note">Adds an Items tab to the game’s Settings screen where you change how many of an item in your bag you hold. Off during Link Play. Back up your save first.</string>
+    <string name="ui_mod_item_editor_note">Adds rows to the game’s Settings screen (Inventory tab, on 2.0.1 an Items tab) where you change how many of an item in your bag you hold. Off during Link Play. Back up your save first.</string>
     <string name="ui_mod_big_box_tabs_note">Each tab has 3 pages (60 slots) and uses one of the island’s 256 big box spots. At 6 tabs (360 slots), about the first 42 big boxes placed get every tab. Later boxes get fewer or none. At 1, only the box itself is enabled. Tabs with items stay available if you lower the limit. Extra tabs are off during Link Play. Items stay saved.</string>
     <string name="ui_step_name_shaders">Shaders</string>
     <string name="ui_do_later">Do this later</string>
@@ -410,7 +410,7 @@
     <string name="ui_gpu_home_fix">Set up the GPU driver</string>
     <string name="ui_gpu_none_pill">GPU driver missing</string>
     <string name="ui_supported">Guidance, not a guarantee: tested on Snapdragon 8 Gen 3 (Adreno 750). The included Turnip driver supports Snapdragon 8 Gen 1 to 8 Elite. 12 GB of RAM recommended. Other GPUs (Exynos, Mali) use the phone\'s own driver and are less tested.</string>
-    <string name="ui_shaders_debug_small">Translate with the real tool, test size (debug app only, uses the romfs pkp.ini names)</string>
+    <string name="ui_shaders_debug_small">Translate with the real tool, test size (debug app only, uses the romfs that pkp.ini names)</string>
     <string name="ui_shaders_title">Set up shaders</string>
     <string name="ui_shaders_paused">Shader translation paused</string>
     <string name="ui_shaders_continue">Continue translating</string>
@@ -420,7 +420,7 @@
     <string name="ui_shaders_translate">Translate on this phone</string>
     <string name="ui_shaders_translate_note">About 1.5 to 2 hours on a Snapdragon 8 Gen 3 phone on a charger. Needs 12 GB free at the start (%1$s free now); 6.6 GB stay used afterwards. It can be paused and continues where it stopped.</string>
     <string name="ui_shaders_err_no_tool">The shader translator is not part of this version of the app. Import the shader cache from a PC install instead.</string>
-    <string name="ui_shaders_err_space">Not enough free space to translate shaders: %1$s GB more are needed at the start, %2$s GB are free. Free up space or import the cache from a PC.</string>
+    <string name="ui_shaders_err_space">Not enough free space to translate shaders: %1$s GB of free space are needed at the start, %2$s GB are free. Free up space or import the cache from a PC.</string>
     <string name="ui_shaders_fake">Test shader translation (debug app only, does nothing)</string>
     <string name="ui_shaders_units">Shader %1$d of %2$d</string>
     <string name="ui_step_extract">Find shaders</string>
@@ -443,7 +443,7 @@
     <string name="ui_help_1_title">Have your dump on a PC</string>
     <string name="ui_help_1">A folder with exefs/ and romfs/, or with base/ and updates/655360/ as the PC launcher accepts it. About 7.3 GB.</string>
     <string name="ui_help_2_title">Make room</string>
-    <string name="ui_help_2">About 7.3 GB for the game files, 2.6 GB while the game is built (0.6 GB stay), and 6.6 GB for the shaders. Building the shaders on the phone needs 12 GB free at the start.</string>
+    <string name="ui_help_2">About 7.3 GB for the game files, 2.6 GB while the game is built (0.6 GB stay), and 6.6 GB for the shaders. Translating the shaders on the phone needs 12 GB free at the start.</string>
     <string name="ui_help_3_title">Copy the folder to the phone</string>
     <string name="ui_help_3">Connect the phone to the PC with a USB cable, choose File transfer on the phone, and copy the whole folder into the phone’s Download folder. A microSD card or a USB drive works too. Copy in binary mode: a text-mode FTP copy damages the files.</string>
     <string name="ui_help_4_title">Pick it in Recompia</string>
@@ -466,7 +466,7 @@
     <string name="ui_storage_delete_dump">Delete copied game files</string>
     <string name="ui_storage_delete_saves">Delete saves</string>
     <string name="ui_confirm_build">The game library and the build work area are deleted. The game must be built or imported again before it can be played. Saves, game files and shaders stay.</string>
-    <string name="ui_confirm_shaders">The shader cache is deleted. It must be imported again before the game looks right. Saves and game files stay.</string>
+    <string name="ui_confirm_shaders">The shader cache is deleted. It must be translated on this phone or imported again before the game looks right. Saves and game files stay.</string>
     <string name="ui_confirm_dump">The copy of your game files in Recompia’s folder is deleted. Your original dump is not touched.</string>
     <string name="ui_confirm_saves_1">Saves hold your progress. Export them first if you want to keep them.</string>
     <string name="ui_confirm_saves_2_title">Delete your saves for good?</string>
