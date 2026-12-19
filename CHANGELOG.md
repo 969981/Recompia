@@ -132,6 +132,9 @@
 - **Before** On phones, the game's threads also ran on the small, slow CPU cores.
 - **Now** On Android 13 or newer, on a phone with at least six faster cores, they stay on those: about 4 % less CPU work per frame on a Snapdragon 8 Gen 3.
 - **Still not** Phones with fewer faster cores, such as those with a Tensor G2, still use all cores, and where the graphics chip is the limit the frame rate stays about the same.
+- **Before** On phones, the game woke all of its helper threads for every batch of small jobs, even for one or two jobs, while the thread that waited for them slept.
+- **Now** The waiting thread takes jobs too and only the helpers that are needed wake up: about 7 % more frames per second on a Snapdragon 8 Gen 3 at a low resolution (game 3.0.0). Game 3.0.0 on every platform, and game 2.0.1a on Android, is asked for **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
+- **Still not** Where the graphics chip is the limit, expect little or no gain, and a Tensor G2 showed none. Computers run as before.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

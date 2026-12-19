@@ -237,6 +237,9 @@ midhook 0x7102135bb4
 midhook 0x7102135cc0
 #   the same governor: the waiting-job bitmap's pass, which loops back to itself while its class bit is set again
 midhook 0x7102135dec
+#   the parallel job pool (core/pkp_job_pool.cpp, phones): the wait for its workers and the start of its jobs, x0 = the pool
+entryhook 0x7101284d40
+entryhook 0x7101284de0
 #   menu mouse: every screen-layout pane class's draw (vtable slot +0x2b0) at its flag store `str wN, [x0, #0x104]` (pane in x0; x21 in
 #   0x7101f77fe0), the layouts drawn this frame (pkp_menu.cpp kDrawSites)
 midhook 0x71020a0f0c

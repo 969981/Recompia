@@ -37,6 +37,7 @@
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
 #include "core/pkp_play_time.h"
+#include "core/pkp_job_pool.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_worker_inputs.h"
 #include "render/pkp_quality.h"
@@ -121,7 +122,7 @@ constexpr Entry kEntries[] = {
 #if NXRT_TESTTOOLS
     port(&kMovieTestFeature),
 #endif
-    port(&prompt_scale::kPromptScaleFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature),
+    port(&prompt_scale::kPromptScaleFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature), port(&kJobPoolFeature),
     port(&kWorkerInputsFeature), port(&kEffectTargetsFeature),
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
