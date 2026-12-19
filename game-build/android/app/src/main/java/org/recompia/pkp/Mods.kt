@@ -2,7 +2,11 @@
 package org.recompia.pkp
 
 import android.content.Context
+import org.recompia.pkp.ui.AppViewModel
+import org.recompia.pkp.ui.DumpScanner
+import org.recompia.pkp.ui.Ini
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -17,6 +21,9 @@ import java.util.zip.ZipFile
  *    [Paths.modsCacheDir] for every start (GameActivity, [mods] cache_dir).
  * Anything read differently from the core fails safe: the core finds no matching checksum and holds the mod again. A code mod in a plain
  * folder is never allowed here: its library would load from shared storage, which Android refuses.
+ *
+ * Hook points ([hooks], [writePlan]) are the core's own work: a small program in the APK (game-build/src/mod_plan_android.cpp) scans the
+ * mods as the launcher does and writes the plan Set up builds from.
  */
 object Mods {
     class Mod(
@@ -117,6 +124,69 @@ object Mods {
             if (!tmp.renameTo(File(dir, KNOWN))) error("rename failed")
             true
         }.getOrDefault(false)
+    }
+
+    // ---- hook points: what the launcher's refresh_plan and readiness do on a PC ------------------------------------------------------
+
+    /** Where an allowed code mod's hook points stand. [runs]: the core would start it (switched on, made for this game version, ...);
+     *  [message]: the core's reason or note. [missing]: points the game library does not have. */
+    class Check(val runs: Boolean, val missing: Int, val message: String)
+
+    /** [unfit]: the library was built from this very plan, so building again would leave the missing points out again. */
+    class Hooks(val unfit: Boolean, val mods: Map<String, Check>)
+
+    private const val PLAN_TOOL = "libmodplan_exec.so"   // game-build/src/mod_plan_android.cpp
+
+    private fun anyAllowed(mods: List<Mod>) = mods.any { it.trust == Trust.ALLOWED && it.androidCode }
+
+    /** Asks the core (the plan tool) about [mods]' hook points, by file name; null when no mod's code is allowed. Throws when it cannot. */
+    fun hooks(context: Context, mods: List<Mod>): Hooks? {
+        if (!anyAllowed(mods)) return null
+        val lines = runTool(context, null) {}
+        val plan = lines.first { it[0] == "plan" }
+        return Hooks(plan[1].isNotEmpty() && plan[1] == plan[2],
+            lines.filter { it[0] == "mod" }.associate { it[1] to Check(it[2] == "1", it[3].toInt(), it[4]) })
+    }
+
+    /**
+     * Writes the hook plan Set up builds from to [plan], or removes it when no allowed mod needs a point: then Set up is what it always
+     * was. When the plan cannot be made the build stops with the reason, rather than making a library without the mods' points.
+     */
+    fun writePlan(context: Context, plan: File, log: (String) -> Unit) {
+        if (!anyAllowed(list(context))) { plan.delete(); return }
+        val hash = runTool(context, plan, log).first { it[0] == "plan" }[1]
+        log("mods: hook plan ${hash.ifEmpty { "empty, no mod needs a hook point" }}")
+    }
+
+    /** Runs the plan tool and returns its report, one line split at its tabs; the other lines go to [log]. */
+    private fun runTool(context: Context, plan: File?, log: (String) -> Unit): List<List<String>> {
+        val ini = Ini.load(Paths.pkpIni)
+        val exefs = File(ini.get("fs", "exefs").orEmpty()).let { if (it.isAbsolute) it else File(Paths.dataRoot, it.path) }
+        // the version of the game files that are played and built, never a fixed one: each has its own hook points (dump_hashes.json)
+        val id = DumpScanner.mainBuildId(File(exefs, "main"))
+        val version = AppViewModel.loadSupported(context).builds.firstOrNull { it.mainBuildId == id }?.versionText?.substringBefore(' ')
+            ?: throw IOException("mods: the game files' version is not known")
+        val cmd = listOfNotNull(File(context.applicationInfo.nativeLibraryDir, PLAN_TOOL).path, Paths.modsDir.path, Paths.modsCacheDir(context).path,
+            Paths.mappingsDir.path, version, ini.get("account", "uid").orEmpty(), builtRecord(context).path, plan?.path)
+        val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val (report, other) = p.inputStream.bufferedReader().readLines().partition { it.startsWith("plan\t") || it.startsWith("mod\t") }
+        other.forEach(log)
+        val code = p.waitFor()
+        if (code != 0) throw IOException("mods: the hook points could not be read (exit $code) ${other.lastOrNull().orEmpty()}")
+        return report.map { it.split('\t') }
+    }
+
+    /** The record of the hook points the installed library has. One older than the library is a replaced library's: it is dropped. */
+    fun builtRecord(context: Context): File = Paths.modHooksBuilt(context).also {
+        if (it.isFile && it.lastModified() < Paths.gameLibrary(context).lastModified()) it.delete()
+    }
+
+    /** After a build: keeps its record of the points built in ([from], in the shared work folder) in app storage, beside the library. */
+    fun keepBuiltRecord(context: Context, from: File) {
+        val to = Paths.modHooksBuilt(context)
+        val tmp = File(to.path + ".tmp")
+        from.copyTo(tmp, overwrite = true)
+        if (!tmp.renameTo(to)) throw IOException("cannot write $to")
     }
 
     private fun sha256(f: File): String {

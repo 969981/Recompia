@@ -22,6 +22,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import org.recompia.pkp.GameLauncher
+import org.recompia.pkp.build.RunState
 import org.recompia.pkp.update.Updater
 
 object Routes {
@@ -73,7 +74,11 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                     composable(Routes.LOGS) { LogsScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.ABOUT) { AboutScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.UPDATE) { UpdatePage(onBack = { nav.popBackStack() }) }
-                    composable(Routes.MODS) { ModsScreen(onBack = { nav.popBackStack() }) }
+                    composable(Routes.MODS) { ModsScreen(onBack = { nav.popBackStack() }, onSetUp = {
+                            // a finished job's result would stand in front of the build page; a paused build stays, to be continued there
+                            if (vm.job.value.run == RunState.DONE && vm.job.value.session.isEmpty()) vm.dismissJob()
+                            nav.navigate(Routes.BUILD)
+                        }) }
                     composable(Routes.HELP) { HelpScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.COOP) {
                         CoopScreen(ui.status == GameStatus.READY || ui.status == GameStatus.SHADERS_MISSING, onBack = { nav.popBackStack() })

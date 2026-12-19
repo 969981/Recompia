@@ -24,6 +24,8 @@ object Paths {
     val devGameLibrary: File get() = File(buildDir, GAME_LIBRARY)
     /** The player's Modtopia mods (game::ModHost mods_dir, relative to the data root, the game's working directory). */
     val modsDir: File get() = File(dataRoot, "mods")
+    /** The names mods use for places in the game (ModHost mappings_dir): written by the runtime and the plan tool from their own copy. */
+    val mappingsDir: File get() = File(dataRoot, "modtopia/mappings")
 
     const val GAME_LIBRARY = "libpkpgame.so"
 
@@ -35,6 +37,9 @@ object Paths {
     /** `<filesDir>/modtopia`: the mods core's cache_dir for every start ([mods] cache_dir, GameActivity): unpacked packages, whose code
      *  libraries Android loads only from app storage, and known-code.toml, the code the player allowed (Mods). */
     fun modsCacheDir(context: Context): File = File(context.filesDir, "modtopia")
+    /** The mods' hook points the installed game library has (pkp_build.py's record), beside it: [Mods.builtRecord]. */
+    fun modHooksBuilt(context: Context): File = File(gameDir(context), MOD_HOOKS_BUILT)
+    const val MOD_HOOKS_BUILT = "mod-hooks-built.tsv"
 
     /** Extracted APK native libs (libSDL3.so, libpkp_rt.so and its 2.0.1a twin libpkp_rt201.so, on-device tools named lib*.so). */
     fun nativeLibraryDir(context: Context): File = File(context.applicationInfo.nativeLibraryDir)

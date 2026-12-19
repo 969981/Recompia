@@ -49,7 +49,12 @@
 ### Fixed
 - **Before** On Android, a Modtopia mod with code could never run (#1324): the game's Mods tab holds code the player has not allowed, the only place to allow it was the PC launcher's Mods page, and Android does not load a mod's code from shared storage.
 - **Now** The Android app has a Mods page (Home, Mods): it lists the mods in `Recompia/mods`, says what each holds, and allows a code mod's code after a clear question, recorded the way the launcher records it; a changed mod is asked about again. The game unpacks mods into the app's own storage, where Android loads their code. Switching mods on and off stays in the game's Mods tab.
-- **Still not** A code mod that needs hook points built into the game does not run on Android yet; data-only mods and code mods without hook points do. A code mod in a plain folder cannot run on Android: use its .pkmod package.
+- **Still not** A code mod in a plain folder cannot run on Android: use its .pkmod package.
+- **Before** On Android, a code mod that needs hook points built into the game was switched off at every start (#1324): nothing on the phone made the mods' hook plan, and Set up again did not know of it.
+- **Now** The Mods page says which allowed mod needs **Set up again** and opens it; the build on the phone puts the mods' hook points in, for the game version of your game files, and the mod then runs. A mod whose points do not fit, or that the game does not run for another reason, says why. A start with a mod whose points are not built in says so over the picture (on Android the app's loading screen can still hide that message). Without such a mod nothing changes: no extra Set up.
+- **Before** For a mod with only PC code, the Mods page said it has no code for android-arm64.
+- **Now** It says plainly that the mod has no Android version; the guide tells mod authors how to add one.
+- **Still not** A mod with code needs an Android version (android-arm64) from its author. The public mod index lists no Android version for any mod at the moment.
 
 ### Fixed
 - **Before** On Android, the sampling profiler (`[prof] sample_hz`) named every frame in the game library and the runtime "unknown", and never marked a thread waiting in the kernel as `[wait]`; crash reports showed those frames as bare addresses.

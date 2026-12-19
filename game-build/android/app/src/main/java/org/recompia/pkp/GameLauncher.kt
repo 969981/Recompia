@@ -95,6 +95,7 @@ object GameLauncher {
                 tmp.setReadOnly()
                 dst.delete()
                 if (!tmp.renameTo(dst)) throw java.io.IOException("rename $tmp -> $dst failed")
+                Paths.modHooksBuilt(context).delete()   // the record was the replaced library's: this one counts as having no mod hook points
             }
         } catch (e: Exception) {
             Log.e(Paths.TAG, "dev shortcut failed", e)

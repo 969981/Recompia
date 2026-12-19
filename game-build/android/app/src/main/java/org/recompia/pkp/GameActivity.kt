@@ -75,6 +75,9 @@ class GameActivity : SDLActivity() {
         // Modtopia mods: the core unpacks packages and reads the code the player allowed (Mods, the app's Mods screen) in app storage, the
         // only place Android loads a code mod's library from (shared storage is mounted noexec)
         env["NXRT_MODS_CACHE_DIR"] = Paths.modsCacheDir(this).path
+        // ... and the hook points the library that starts has: the play-test's test version carries its own record beside it
+        env["NXRT_MODS_HOOKS_BUILT"] = (session?.let { java.io.File(it.getString("library")).resolveSibling(Paths.MOD_HOOKS_BUILT) }
+            ?: Mods.builtRecord(this)).path
         // the optimized build's play-test (GameLauncher.launchSession): the session script, its output and the save copy; the
         // test version is the library SDL loads (getMainSharedObject)
         session?.let { j -> j.keys().forEach { k -> if (k != "library") env[k] = j.getString(k) } }

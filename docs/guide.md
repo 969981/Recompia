@@ -147,6 +147,24 @@ MyMod/                       <- choose this folder in Settings > Game > Mods
 
 If a download has an outer folder (for example `2.0.1/romfs/...`), choose the inner `romfs` folder, the one that contains `LD_C0_R.BIN`, not the outer one. If the folder level is wrong, `pkp.log` says that none of the mod's files replaces a game file. Mods that replace files containing shaders are not supported.
 
+### Modtopia mods on Android
+
+Put the `.pkmod` file in `Recompia/mods` on the phone. The app's **Mods** page (Home) lists it. A mod with only files works at once. For a mod with code, choose **Allow its code**; if the page then says that the mod needs the game built again, choose **Set up again** there. This builds the game code on the phone and keeps saves and shaders. Switch mods on and off in the game: Settings, Mods tab.
+
+A mod with code needs an Android version inside its package (`bin/android-arm64/mod.so`). Code for Windows, Linux or macOS cannot run on a phone, and the Mods page says when a mod has no Android version: ask its author for one.
+
+**For mod authors:** the same C source builds for Android with the Android NDK (r27 or newer). From a folder made with the Modtopia template:
+
+```sh
+cmake -S . -B build/android-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30
+cmake --build build/android-arm64
+mv build/android-arm64/stage/bin/linux-arm64 build/android-arm64/stage/bin/android-arm64
+python tools/pack.py build/windows-x64/stage build/linux-x64/stage build/android-arm64/stage --out dist
+```
+
+The `mv` is needed because the template names every ARM Linux build `linux-arm64`. If `mod.toml` has a `platforms` list, add `"android-arm64"` to it. Hook points in `mod.toml` need no change: they are the same on every system.
+
 ### Mods e traduções (Português do Brasil)
 
 Você pode colocar uma pasta de arquivos de substituição (um mod de texto ou de texturas, uma tradução) por cima do jogo sem mexer no dump: **Settings > Game > Mods**, ou `romfs_mod` em `[fs]` no `pkp.ini`. Este projeto não inclui nenhum mod; peça ao autor do mod.
