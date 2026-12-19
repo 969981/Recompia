@@ -32,6 +32,8 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** On Android, a message over the picture that was posted while the game started (low storage, a mod whose code is not allowed, a mod's own start message) ran out behind the app's loading screen and was not seen.
+- **Now** Such messages wait for the game's first picture, and their time runs from there.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
