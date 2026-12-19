@@ -46,6 +46,14 @@ uint64_t g_lazy_saved = 0, g_lazy_done = 0;
 void copy_band(Texture* t, const Target& tg, uint32_t vw, uint32_t vh, uint32_t W, uint32_t H) {
     tex_transition(t, *F, VK_IMAGE_LAYOUT_GENERAL);
     const VkImageSubresourceLayers sub{VK_IMAGE_ASPECT_COLOR_BIT, tg.level, tg.layer, tg.layers};
+    if (tex_can_blit_self(t)) {           // two stretched regions instead of one copy per column and row
+        const int32_t w = static_cast<int32_t>(vw), h = static_cast<int32_t>(vh);
+        const int32_t x1 = static_cast<int32_t>(std::min(vw + kBand, W)), y1 = static_cast<int32_t>(std::min(vh + kBand, H));
+        const VkImageBlit b[2] = {{sub, {{w - 1, 0, 0}, {w, h, 1}}, sub, {{w, 0, 0}, {x1, h, 1}}},
+                                  {sub, {{0, h - 1, 0}, {w, h, 1}}, sub, {{0, h, 0}, {w, y1, 1}}}};
+        vkCmdBlitImage(F->cb, tex_image(t), VK_IMAGE_LAYOUT_GENERAL, tex_image(t), VK_IMAGE_LAYOUT_GENERAL, 2, b, VK_FILTER_NEAREST);
+        return;
+    }
     VkImageCopy r[2 * kBand];
     uint32_t n = 0;
     for (uint32_t k = 0; k < kBand && vw + k < W; ++k)   // the last column into the columns right of the part

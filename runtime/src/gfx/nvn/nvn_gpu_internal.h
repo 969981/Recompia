@@ -376,6 +376,10 @@ bool tex_copy_buffer_converted(Texture* t, Frame& f, VkBuffer buffer, const VkBu
 // A phone's scene upscale (nvn_gpu_texture_blit.cpp): src (GENERAL layout, format src_fmt, at least ext) blitted 1:1 into level 0 / layer 0
 // of t. False, nothing recorded: t cannot take it (no transfer usage, depth, or a format without blit support).
 bool tex_blit_from(Texture* t, Frame& f, VkImage src, VkFormat src_fmt, VkExtent2D ext);
+// Whether a nearest blit from t into t repeats its texels bit for bit and costs less than copies (nvn_replay_edge.cpp): on an Adreno, a
+// single-sampled 2D colour image with transfer usage, in a format with blit support that a blit does not convert (not sRGB, not SNORM: its two
+// patterns for -1 become one).
+bool tex_can_blit_self(Texture* t);
 // vkCmdResolveImage of s into d when their formats differ (d HDR-promoted): resolved into a transient image of s's format, blitted into
 // d. s in TRANSFER_SRC_OPTIMAL, d in TRANSFER_DST_OPTIMAL. False with *why set: nothing recorded.
 bool tex_resolve_converted(Texture* s, Texture* d, Frame& f, const VkImageResolve& r, const char** why);
