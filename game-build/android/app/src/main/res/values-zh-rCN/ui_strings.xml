@@ -114,13 +114,13 @@
     <string name="ui_build_time_note">在充电的 Snapdragon 8 Gen 3 手机上约 45 分钟，在较慢或发热的手机上更久。可测量后会显示剩余时间。</string>
     <string name="ui_build_no_tools">设备端构建工具尚不属于此版本应用的一部分。请改为导入在电脑上构建的游戏库。</string>
     <string name="ui_build_start">开始构建</string>
-    <string name="ui_build_fake">测试构建（仅限调试应用，不构建任何内容）</string>
+    <string name="ui_build_fake">测试构建（仅限调试版应用，不构建任何内容）</string>
     <string name="ui_fake_badge">测试构建：未构建任何真实内容</string>
     <string name="ui_fake_cannot_play">测试构建未生成游戏库。请进行真实构建，或导入在电脑上构建的游戏库。</string>
     <string name="ui_build_optimize">优化构建（实验性）</string>
-    <string name="ui_build_optimize_sub">每帧的 CPU 工作量减少约百分之 10。首次构建耗时约为 2.5 倍：会先构建测试版本，并自动游玩一小段来了解游戏的运行方式。</string>
+    <string name="ui_build_optimize_sub" formatted="false">每帧的 CPU 工作量减少约 10%。首次构建耗时约为 2.5 倍：会先构建测试版本，并自动游玩一小段来了解游戏的运行方式。</string>
     <string name="ui_build_tune">针对此 CPU 调优</string>
-    <string name="ui_build_tune_sub">帧率提高约百分之 3 到 5。游戏之后只能在这台手机上运行。不增加构建时间。</string>
+    <string name="ui_build_tune_sub" formatted="false">帧率提高约 3% 到 5%。游戏之后只能在这台手机上运行。不增加构建时间。</string>
     <string name="ui_pgo_session_title">优化构建：测试游玩</string>
     <string name="ui_pgo_session_body">测试版本已构建。接下来游戏会启动并在你的存档副本上自行游玩约 10 到 20 分钟，以了解游戏的运行方式。请保持手机充电并不要操作：游戏会自行关闭。然后回到此处继续构建。</string>
     <string name="ui_pgo_session_start">开始测试游玩</string>
@@ -205,11 +205,11 @@
     <string name="ui_controls_label">控制</string>
     <string name="ui_no_controller">未连接手柄</string>
     <string name="ui_settings">设置</string>
-    <string name="ui_settings_detail">显示、触摸控制、游戏玩法</string>
+    <string name="ui_settings_detail">显示、触控控件、游戏玩法</string>
     <string name="ui_storage">存储</string>
     <string name="ui_storage_free">%1$s 可用</string>
     <string name="ui_saves">存档</string>
-    <string name="ui_saves_detail">在电脑和这部手机之间移动存档</string>
+    <string name="ui_saves_detail">在电脑和这台手机之间移动存档</string>
     <string name="ui_logs">日志</string>
     <string name="ui_logs_detail">查看并分享最新日志</string>
     <string name="ui_about">关于</string>
@@ -237,8 +237,8 @@
     <string name="ui_set_automatic">自动</string>
     <string name="ui_set_gameplay">游戏玩法</string>
     <string name="ui_set_gameplay_note">新的玩法：可在此处逐项开启或关闭。它们在下次启动游戏时生效，并且需要用此版本构建的游戏（更新后请重新设置一次）。</string>
-    <string name="ui_set_touch_group">触摸控制</string>
-    <string name="ui_set_touch">触摸控制</string>
+    <string name="ui_set_touch_group">触控控件</string>
+    <string name="ui_set_touch">触控控件</string>
     <string name="ui_set_touch_mode">触摸屏</string>
     <string name="ui_set_touch_mode_auto">自动</string>
     <string name="ui_set_touch_mode_hybrid">混合</string>
@@ -273,14 +273,14 @@
     <string name="ui_do_later">以后再做</string>
     <string name="ui_build_done_library">游戏库已构建</string>
     <string name="ui_library_ready">游戏库已就绪。</string>
-    <string name="ui_shaders_no_setup">这部手机上的着色器缓存缺少 setup.json。请从电脑安装中重新导入，或在此检查：其中的每个着色器都会与其列表比对，确认无缺失后缓存会被标记为就绪。</string>
+    <string name="ui_shaders_no_setup">这台手机上的着色器缓存缺少 setup.json。请从电脑安装中重新导入，或在此检查：其中的每个着色器都会与其列表比对，确认无缺失后缓存会被标记为就绪。</string>
     <string name="ui_shaders_check">检查并使用 Recompia/shader_cache 中的缓存</string>
     <string name="ui_shaders_checking">正在检查着色器缓存，需要一分钟…</string>
     <string name="ui_shaders_check_ok">着色器缓存检查完成：%1$d 个着色器，%2$d 个已列出的块。缓存已就绪。</string>
     <string name="ui_shaders_check_unreadable">无法读取着色器列表（spirv/results.tsv）：%1$s</string>
     <string name="ui_shaders_check_bad_segment">着色器归档文件 %1$s 已损坏。请从电脑安装中重新导入缓存。</string>
     <string name="ui_shaders_check_orphans">归档中有 %1$d 个着色器不在其列表（spirv/results.tsv）中。请从电脑安装中重新导入缓存。</string>
-    <string name="ui_shaders_check_short">着色器列表包含游戏 %2$d 个着色器块中的 %1$d 个：缓存不完整。请从电脑安装中重新导入，或在这部手机上转换。</string>
+    <string name="ui_shaders_check_short">着色器列表包含游戏 %2$d 个着色器块中的 %1$d 个：缓存不完整。请从电脑安装中重新导入，或在这台手机上转换。</string>
     <string name="ui_lib_found_title">Recompia/build 中有一个等待使用的游戏库</string>
     <string name="ui_lib_found_use">使用此游戏库</string>
     <string name="ui_lib_found_detail">Recompia/build/libpkpgame.so，%1$s，日期为 %2$s。使用前会先检查。</string>
@@ -296,12 +296,12 @@
     <string name="ui_set_shadow_low">低</string>
     <string name="ui_set_shadow_note">较低设置更快；阴影边缘会更块状，可能闪烁。下次启动游戏时生效。</string>
     <string name="ui_set_fps_limit_note">较低的上限运行更凉爽、更稳定。仅列出此屏幕可均匀显示的上限；屏幕会切换到适合该上限的刷新率。手机的流畅显示（高刷新率）设置开启时，120 Hz 屏幕上会列出 40。</string>
-    <string name="ui_heap_file_short">这部手机使用约 %1$d GB 可用存储作为游戏的额外内存，而现在可用空间更少。游戏将不使用它启动，稳定性可能较差：请释放一些空间以获得最佳效果。</string>
+    <string name="ui_heap_file_short">这台手机使用约 %1$d GB 可用存储作为游戏的额外内存，而现在可用空间更少。游戏将不使用它启动，稳定性可能较差：请释放一些空间以获得最佳效果。</string>
     <string name="ui_loading_starting">正在启动游戏…</string>
     <string name="ui_loading_shaders">正在加载着色器…</string>
     <string name="ui_loading_world">正在准备世界…</string>
     <string name="ui_heap_file_short_toast">可用存储较少：游戏不使用内存文件运行，稳定性可能较差。</string>
-    <string name="ui_defaults_cautious">这部手机的默认值较保守；如果运行良好，可在设置中提高分辨率。</string>
+    <string name="ui_defaults_cautious">这台手机的默认值较保守；如果运行良好，可在设置中提高分辨率。</string>
     <string name="ui_gpu_untested">此 GPU（%1$s）不在内置 Turnip 驱动的列表中：未经测试。</string>
     <string name="ui_step_name_driver">图形驱动</string>
     <string name="ui_less">较少：%1$s</string>
@@ -312,8 +312,8 @@
     <string name="ui_dump_version_pill">游戏文件：%1$s</string>
     <string name="ui_gpu_home">GPU：%1$s</string>
     <string name="ui_gpu_what">Mesa Turnip 等自定义 Vulkan 驱动可使游戏在 Adreno GPU 上正确渲染，通常也更快；手机自带驱动在这些 GPU 上可能显示黑屏。</string>
-    <string name="ui_gpu_not_adreno">自定义驱动适用于 Qualcomm Adreno GPU。这部手机的 GPU 不同，因此游戏使用手机自带驱动。</string>
-    <string name="ui_gpu_recommend">这部手机需要此驱动：使用手机自带驱动时游戏显示黑屏。Mesa Turnip 是受支持的驱动。</string>
+    <string name="ui_gpu_not_adreno">自定义驱动适用于 Qualcomm Adreno GPU。这台手机的 GPU 不同，因此游戏使用手机自带驱动。</string>
+    <string name="ui_gpu_recommend">这台手机需要此驱动：使用手机自带驱动时游戏显示黑屏。Mesa Turnip 是受支持的驱动。</string>
     <string name="ui_gpu_use_included">使用内置 Turnip 驱动</string>
     <string name="ui_gpu_install">从 zip 文件安装驱动</string>
     <string name="ui_gpu_use_system">使用系统驱动</string>
@@ -324,7 +324,7 @@
     <string name="ui_gpu_err_not_zip">此文件不是 zip。</string>
     <string name="ui_gpu_err_no_meta">此 zip 不是驱动包：其中没有指明驱动库的 meta.json。</string>
     <string name="ui_gpu_err_missing_lib">此驱动包缺少其 meta.json 指明的库（%1$s）。</string>
-    <string name="ui_gpu_err_arch">%1$s 不是为这部手机构建的（需要 64 位 Arm）。</string>
+    <string name="ui_gpu_err_arch">%1$s 不是为这台手机构建的（需要 64 位 Arm）。</string>
     <string name="ui_gpu_err_too_large">%1$s 大于 256 MB。</string>
     <string name="ui_set_render_note">屏幕每边的百分比：越高画面越清晰，帧率代价越大。菜单和文字始终保持清晰。</string>
     <string name="ui_coop_group">Recompia: 合作</string>
@@ -358,10 +358,10 @@
     <string name="ui_coop_copy">复制代码</string>
     <string name="ui_coop_share_code">分享</string>
     <string name="ui_coop_copy_long">复制长邀请码</string>
-    <string name="ui_coop_remove">从这部手机移除</string>
-    <string name="ui_coop_remove_title">从这部手机移除 %1$s？</string>
-    <string name="ui_coop_remove_text">这部手机上的世界副本将被永久删除。其他玩家（%1$s）保留各自的副本。</string>
-    <string name="ui_coop_remove_text_alone">这部手机上的世界副本将被永久删除。</string>
+    <string name="ui_coop_remove">从这台手机移除</string>
+    <string name="ui_coop_remove_title">从这台手机移除 %1$s？</string>
+    <string name="ui_coop_remove_text">这台手机上的世界副本将被永久删除。其他玩家（%1$s）保留各自的副本。</string>
+    <string name="ui_coop_remove_text_alone">这台手机上的世界副本将被永久删除。</string>
     <string name="ui_coop_join_title">加入朋友</string>
     <string name="ui_coop_join_detail">粘贴朋友发给你的邀请码。</string>
     <string name="ui_coop_invite">邀请码：短码（如 K7Q-M2X）或长码（PKCOOP1.）</string>
@@ -373,7 +373,7 @@
     <string name="ui_coop_new_detail">由你主持。然后添加朋友的名字，并把邀请码发给他们。</string>
     <string name="ui_coop_new_note">这会创建一个从头开始的新存档。你当前的存档不会被使用或更改。</string>
     <string name="ui_coop_new_name">合作存档名称</string>
-    <string name="ui_coop_my_name">你的名字（你先主持）</string>
+    <string name="ui_coop_my_name">你的名字（先由你主持）</string>
     <string name="ui_coop_create">创建</string>
     <string name="ui_coop_how">合作如何进行</string>
     <string name="ui_coop_step1_title">创建合作存档</string>
@@ -385,13 +385,13 @@
     <string name="ui_set_linkplay_group">Link Play</string>
     <string name="ui_set_colours_group">外观</string>
     <string name="ui_set_colours">配色</string>
-    <string name="ui_set_colours_note">自动模式随一天中的时间变化：4:00 起为日出，10:00 起为草甸，18:00 起为黄昏。</string>
+    <string name="ui_set_colours_note">自动模式随一天中的时间变化：4:00 起为 Sunrise，10:00 起为 Meadow，18:00 起为 Dusk。</string>
     <string name="ui_set_linkplay">一起游玩</string>
     <string name="ui_set_linkplay_lan">同一网络</string>
     <string name="ui_set_linkplay_internet">互联网</string>
-    <string name="ui_set_linkplay_host">主持人地址（用于访问）</string>
+    <string name="ui_set_linkplay_host">主机地址（用于访问）</string>
     <string name="ui_set_linkplay_relay">中继地址</string>
-    <string name="ui_set_linkplay_lan_note">主持时地址留空。访问时输入主持人的地址（例如 192.168.1.20）：手机不会自行在网络上查找主持人。</string>
+    <string name="ui_set_linkplay_lan_note">主持时地址留空。访问时输入主机的地址（例如 192.168.1.20）：手机不会自行在网络上查找主机。</string>
     <string name="ui_set_linkplay_internet_note">中继上的房间会显示在“拜访好友”中。保留公共中继，或输入你自己的中继（IPv4 和端口）。</string>
     <string name="ui_set_linkplay_applies">下次启动游戏时生效。游戏内：Link Play，本地连接。</string>
     <string name="ui_set_prompt_size">按键提示大小</string>
@@ -405,11 +405,11 @@
     <string name="ui_set_overlay_applies">返回游戏时更改生效。</string>
     <string name="ui_gpu_skip">不使用驱动继续</string>
     <string name="ui_gpu_skip_title">不使用驱动继续？</string>
-    <string name="ui_gpu_skip_text">在这台手机上，使用手机自带驱动时游戏画面为黑色。之后可在“设置 &gt; GPU 驱动”中安装驱动。</string>
-    <string name="ui_gpu_home_missing">未安装自定义 GPU 驱动：使用这台手机的自带驱动时，游戏画面为黑色。</string>
+    <string name="ui_gpu_skip_text">在这台手机上，使用手机自带驱动时游戏会显示黑屏。之后可在“设置 &gt; GPU 驱动”中安装驱动。</string>
+    <string name="ui_gpu_home_missing">未安装自定义 GPU 驱动：使用这台手机的自带驱动时，游戏会显示黑屏。</string>
     <string name="ui_gpu_home_fix">设置 GPU 驱动</string>
     <string name="ui_gpu_none_pill">缺少 GPU 驱动</string>
-    <string name="ui_supported">仅供参考，不作保证：已在 Snapdragon 8 Gen 3（Adreno 750）上测试。随附的 Turnip 驱动支持 Snapdragon 8 Gen 1 至 8 Elite。建议 12 GB 内存。其他 GPU（Exynos、Mali）使用手机自带驱动，测试较少。</string>
+    <string name="ui_supported">仅供参考，不作保证：已在 Snapdragon 8 Gen 3（Adreno 750）上测试。内置的 Turnip 驱动支持 Snapdragon 8 Gen 1 至 8 Elite。建议 12 GB 内存。其他 GPU（Exynos、Mali）使用手机自带驱动，测试较少。</string>
     <string name="ui_shaders_debug_small">使用真实工具转换，测试大小（仅限调试版应用，使用 romfs 中的 pkp.ini 名称）</string>
     <string name="ui_shaders_title">设置着色器</string>
     <string name="ui_shaders_paused">着色器转换已暂停</string>
@@ -434,7 +434,7 @@
     <string name="ui_gpu_loop_title">游戏未能启动</string>
     <string name="ui_gpu_loop_text">使用 %1$s 的最近两次启动都在游戏显示画面之前结束了。</string>
     <string name="ui_gpu_install_other">安装其他驱动</string>
-    <string name="ui_gpu_auto_done">随附的 Mesa Turnip 驱动已安装。使用系统驱动可撤销此操作。</string>
+    <string name="ui_gpu_auto_done">内置的 Mesa Turnip 驱动已安装。使用系统驱动可撤销此操作。</string>
     <string name="ui_build_debug_exefs">仅从 exefs 构建（仅限调试版应用，跳过转储检查）</string>
     <string name="ui_build_needs_files">请先选择游戏文件：游戏由这些文件构建。</string>
     <string name="ui_help_title">如何将游戏文件传到手机上</string>
@@ -542,7 +542,7 @@
     <string name="ui_set_hdr_auto_peak">自动（%1$d 尼特）</string>
     <string name="ui_set_hdr_fallback_peak">自动（%1$d 尼特，备用值）</string>
     <string name="ui_set_hdr_peak">峰值亮度</string>
-    <string name="ui_set_hdr_white">纸白</string>
+    <string name="ui_set_hdr_white">纸白亮度</string>
     <string name="ui_set_hdr_boost">高光增强</string>
     <string name="ui_set_hdr_note">更改将在下次启动游戏时生效。原生模式使用游戏声明的 HDR 级别。</string>
 </resources>

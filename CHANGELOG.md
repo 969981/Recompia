@@ -34,7 +34,9 @@
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
 ### Added
-- **Simplified Chinese on Android**: the Android app now follows the system language, with the whole interface translated into Simplified Chinese (the desktop launcher already had it). Other system languages keep English.
+- **Before** The Android app was English only, even on a Simplified Chinese system.
+- **Now** The Android app follows the system language and displays the full interface (launcher and touch overlay) in Simplified Chinese on Simplified Chinese systems.
+- **Still not** Other system languages stay in English, and there is no manual language switch in the app.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
