@@ -56,6 +56,11 @@
 - **Now** Those frames show as `library!+0x<offset>` with the exact offset (on Linux and macOS too), so `nm` or `llvm-symbolizer` on the same library names the function; on arm64 a thread in a system call is marked `[wait]`.
 - **Still not** The names themselves are not in the file: run `nm` or `llvm-symbolizer` on a copy of the same library.
 
+### Fixed
+- **Before** Every start on game 3.0.0 logged "1967 built ahead (10 failed)" at the pipeline prewarm, without saying which pipelines or why.
+- **Now** Each record that is not built gets one log line with its shaders and the reason. Records whose shader is not in the shader cache (10 on a long-used phone, recorded while another shader cache was in use) are counted as skipped, not failed, so "failed" counts real build failures only.
+- **Still not** The key file keeps such records: they cost a cache lookup each at start.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
