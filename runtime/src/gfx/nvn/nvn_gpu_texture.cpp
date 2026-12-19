@@ -321,9 +321,9 @@ TexGpu* create_texture_gpu(Texture* t, float want_scale) {
 // The resolution scale: the game's play settings ([display] render_scale, turned into a factor by the game module and handed over in
 // gfx::tuning) or, for tests, [gfx] render_scale (a number, NXRT_GFX_RENDER_SCALE), which wins. Fixed once known: images keep their size.
 // Stays 1 (not fixed) until one of them is there.
-static float g_render_scale = 0.0f;
+static std::atomic<float> g_render_scale{0.0f};   // the pipeline threads ask too; each computes the same value
 static float render_scale_now() {
-    if (g_render_scale > 0.0f) return g_render_scale;
+    if (const float known = g_render_scale.load(std::memory_order_relaxed); known > 0.0f) return known;
     const std::string v = nxrt::config_get_str("gfx", "render_scale", "");
     float sc = 1.0f;
     if (!v.empty()) {
@@ -336,7 +336,7 @@ static float render_scale_now() {
     sc = std::clamp(sc, 0.25f, 4.0f);
     sc = std::round(sc * 1080.0f) / 1080.0f;   // a whole number of lines at 1080 (1.333 -> 4/3: 1440, not 1439)
     if (std::fabs(sc - 1.0f) < 0.01f) sc = 1.0f;
-    g_render_scale = sc;
+    g_render_scale.store(sc, std::memory_order_relaxed);
     NXLOG_I(kTag, "render scale %.3f (%s)", sc, v.empty() ? "play settings" : "[gfx] render_scale");
     return sc;
 }

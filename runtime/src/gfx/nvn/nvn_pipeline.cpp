@@ -45,6 +45,7 @@
 #include "nxrt/game.h"
 #include "nxrt/game_render.h"
 #include "nxrt/gauge.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/host_device.h"
 #include "nxrt/log.h"
 #include "nvn_format_guard.h"
@@ -85,6 +86,7 @@ std::map<std::pair<const ShaderInfo*, std::vector<uint32_t>>, VkShaderModule> g_
 std::unordered_map<const ShaderInfo*, VkShaderModule> g_dual_src;
 std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_no_out;   // (module, owned by this map)      // fragment shaders with private outputs (passes without colour attachments)
 std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_hdr_frag;   // (module, owned by this map): HDR tone-map variants (hdr_fragment_module)
+std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_unscaled;   // (module, owned by this map): GraphicsKey::unscaled
 std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, uint32_t>> g_xfb_mod;   // vertex shaders with the captured outputs, their stride       // fragment shaders with the second blend source at Location 0, Index 1
 // One pipeline per key. `up`: a linked pipeline (nvn_gpl.cpp) that a background thread is replacing with an optimised one; the lookup swaps it in.
 struct GfxEntry {
@@ -667,6 +669,28 @@ static VkShaderModule no_output_module(const ShaderInfo* fs) {
     return e.first;
 }
 
+bool texture_scales_are_one() { return render_scale() == 1.0f && gfx::tuning().shadow_scale.load(std::memory_order_relaxed) == 1.0f; }
+
+bool unscaled_shaders() {
+    static const bool adreno = device().properties().vendorID == 0x5143;
+    return adreno && texture_scales_are_one();
+}
+
+bool unscaled_fragment(bool has_fragment, bool no_out, bool dual_src) {
+    return has_fragment && !no_out && !dual_src && unscaled_shaders();
+}
+
+static VkShaderModule unscaled_module(const ShaderInfo* fs) {
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (const auto it = g_unscaled.find(fs); it != g_unscaled.end()) return it->second.first;
+    std::vector<uint32_t> patched;
+    const SpirvWords w = fs->refl.uses_support_buffer ? shader_words(fs) : SpirvWords{};
+    const bool variant = w && spirv_unscaled_fetch(*w, patched);
+    const VkShaderModule m = variant ? create_module(patched, fs->hash.c_str()) : shader_module(fs);
+    g_unscaled[fs] = {m, variant};
+    return m;
+}
+
 // The tone-map fragment shader runs as its HDR variant while the HDR scene is active (extras/hdr_nvn.h); every other fragment shader is the translated one.
 static VkShaderModule hdr_fragment_module(const ShaderInfo* fs) {
     if (!extras::hdr_scene_active() || fs->spirv_words > 65536) return shader_module(fs);   // The game's composite tone map is about 24.5k words
@@ -679,6 +703,11 @@ static VkShaderModule hdr_fragment_module(const ShaderInfo* fs) {
     VkShaderModule m = variant ? create_module(patched, fs->hash.c_str()) : shader_module(fs);
     g_hdr_frag[fs] = {m, variant};
     return m;
+}
+
+static VkShaderModule fragment_module(const ShaderInfo* fs, bool unscaled) {
+    const VkShaderModule m = hdr_fragment_module(fs);
+    return unscaled && m == shader_module(fs) ? unscaled_module(fs) : m;   // the HDR tone map keeps its own variant
 }
 
 static VkShaderModule dual_source_module(const ShaderInfo* fs) {
@@ -903,7 +932,7 @@ bool resolve_stage_modules(const GraphicsKey& key, StageModules* out) {
                            : (i == 0 && !int_slots.empty()) ? producer_module(key.stage[i], nullptr, int_slots)
                            : (i == 1 && key.no_out)      ? no_output_module(key.stage[i])
                            : (i == 1 && key.dual_src)    ? dual_source_module(key.stage[i])
-                           : (i == 1)                    ? hdr_fragment_module(key.stage[i])
+                           : (i == 1)                    ? fragment_module(key.stage[i], key.unscaled != 0)
                                                          : shader_module(key.stage[i]);
         if (!m) return false;
         out->m[i] = m;
@@ -1420,6 +1449,8 @@ void module_cache_clear() {
     g_no_out.clear();
     for (auto& [k, e] : g_hdr_frag) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
     g_hdr_frag.clear();                 // its other entries are g_modules' (destroyed above): none may outlive this
+    for (auto& [k, e] : g_unscaled) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
+    g_unscaled.clear();
     for (auto& [k, v] : g_xfb_mod) if (v.first) vkDestroyShaderModule(d, v.first, nullptr);
     g_xfb_mod.clear();
     std::lock_guard<std::mutex> lk2(g_module_id_mu);
@@ -1525,6 +1556,10 @@ struct PipelineGauges {
             std::lock_guard<std::recursive_mutex> lk(g_module_mu);
             return static_cast<int64_t>(g_no_out.size());
         });
+        nxrt::gauge_register("nvn.shader_modules.unscaled", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_unscaled.size());
+        });
         nxrt::gauge_register("nvn.shader_modules.xfb", [] {
             std::lock_guard<std::recursive_mutex> lk(g_module_mu);
             return static_cast<int64_t>(g_xfb_mod.size());
@@ -1532,7 +1567,7 @@ struct PipelineGauges {
     }
     ~PipelineGauges() {
         for (const char* n : {"nvn.pipeline_layouts", "nvn.shared_layouts", "nvn.shader_modules", "nvn.shader_modules.variants",
-                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.xfb"})
+                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.unscaled", "nvn.shader_modules.xfb"})
             nxrt::gauge_unregister(n);
     }
 };

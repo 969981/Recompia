@@ -221,4 +221,8 @@ bool spirv_ubo_whole_vec4(const std::vector<uint32_t>& in, std::vector<uint32_t>
 // where any part of that is not proven.
 bool spirv_unloop_two_stage(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
+// The translator's texelFetch and textureSize helpers without the render scale (nvn_spirv_unscaled.cpp), for draws whose texture scales are all 1:
+// the same results, and the driver drops the scale's load and the scaled paths. False (out untouched) when the module has no such helper.
+bool spirv_unscaled_fetch(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
 }  // namespace nxrt::nvn::be::gpu
