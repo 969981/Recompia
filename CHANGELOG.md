@@ -26,6 +26,11 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed
+- **Before** On phones, the upscaled scene was written into an image of its own and then copied into the game's.
+- **Now** With HDR on and an Adreno 7xx or newer, the upscaler writes into the game's image directly, with the same picture.
+- **Still not** Without HDR, and on other GPUs, the copy stays.
+
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
 **Update** in the desktop launcher. This launcher update keeps your saves and shaders. If a mod changes its hooks, the launcher will tell you when to use **Set up again**.
