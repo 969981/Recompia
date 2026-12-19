@@ -32,6 +32,8 @@
 - **Before** The Android home screen did not say which game version the chosen game files are.
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
+- **Before** On phones with the resolution below 100 %, the automatic exposure still went over the whole full-size image, mostly the part nothing is drawn in.
+- **Now** It only goes over the part with the picture: about 2 % more fps on a Snapdragon 8 Gen 3 at 50 %, with the same brightness. On the low-memory profile, parts without a picture no longer count, so the brightness can change slightly there.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

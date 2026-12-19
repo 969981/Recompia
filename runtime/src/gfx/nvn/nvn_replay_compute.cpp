@@ -419,6 +419,35 @@ static VkPipeline variant_pipeline(const ShaderInfo* cs, const ProgLayout& pl, u
     return on ? compute_variant_pipeline(cs, pl, it->second, tx, ty, fx, fy) : VK_NULL_HANDLE;
 }
 
+// The same reduction (gfx::Tuning::csr_*) over an image at its full size that holds the scene in its corner only (a phone's live resolution):
+// the shader skips every texel outside its bounds, the two csr_mask floats, so the groups wholly outside them do nothing and are left out.
+static void csr_clip_groups(const Texture& image, uint32_t* x, uint32_t* y) {
+    const gfx::Tuning& t = gfx::tuning();
+    const int block = t.csr_block.load(std::memory_order_relaxed);
+    if (block < 0 || block >= static_cast<int>(std::size(S.ubo[kCompute]))) return;
+    const auto& bind = S.ubo[kCompute][block];
+    constexpr uint64_t kBytes = 128;                                                  // what csr_mask can name
+    if (!bind.addr || (bind.size && bind.size < kBytes)) return;
+    if (!gw_settled_fast(bind.addr, kBytes) || out_overlaps(bind.addr, kBytes)) return;   // the GPU may still write it: all groups
+    const BufRef ref = resolve_read(bind.addr, kBytes, kReadUniform);
+    if (!ref.ok || ref.avail < kBytes) return;
+    const uint32_t mask = t.csr_mask.load(std::memory_order_relaxed);
+    float bound[2] = {};
+    int n = 0;
+    for (uint32_t i = 0; i < 32 && n < 2; ++i)
+        if (mask & (1u << i)) std::memcpy(&bound[n++], host_ptr(bind.addr) + i * 4, 4);
+    const float w = static_cast<float>(image.b.width), h = static_cast<float>(image.b.height);
+    if (n != 2 || !(bound[0] >= 1.0f && bound[0] <= w && bound[1] >= 1.0f && bound[1] <= h)) return;
+    const uint32_t gx = *x, gy = *y;
+    *x = std::min(gx, static_cast<uint32_t>(std::ceil(bound[0] * static_cast<float>(gx) / w)) + 1);   // + 1: the game may round its groups down
+    *y = std::min(gy, static_cast<uint32_t>(std::ceil(bound[1] * static_cast<float>(gy) / h)) + 1);
+    static bool told = false;
+    if (!told && (*x < gx || *y < gy)) {
+        told = true;
+        NXLOG_I(kTag, "compute: %s dispatched over the drawn part of its image: %ux%u of %ux%u groups", S.stage[kCompute]->hash.c_str(), *x, *y, gx, gy);
+    }
+}
+
 void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     RpScope rp_all(kRpDispatch);
     const ShaderInfo* cs = S.stage[kCompute];
@@ -455,7 +484,10 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     }
     vkCmdBindPipeline(F->cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     g_cmd.bound_pipeline = VK_NULL_HANDLE;
-    g_csr_scale = indirect ? 1.0f : csr_scale_for(*pl);   // a game's screen-space reduction over a scaled image (gfx::Tuning::csr_*)
+    Texture* csr = indirect ? nullptr : csr_image(*pl);   // a game's screen-space reduction (gfx::Tuning::csr_*): over a scaled image, or clipped
+    const float csr_scale = csr ? tex_scale(csr) : 1.0f;
+    g_csr_scale = csr_scale > 0.0f && csr_scale < 1.0f ? csr_scale : 1.0f;   // smaller than its NVN size
+    if (csr && g_csr_scale == 1.0f) csr_clip_groups(*csr, &x, &y);
     support_for_draw(*pl, true);
     const BufRef ind = indirect ? held_or_pool(indirect, 12, kOutIndirect, true) : BufRef{};   // arguments a dispatch wrote: from the copy
     g_shadowing = compute_shadows_on();
