@@ -16,7 +16,7 @@ namespace {
 constexpr const char* kTag = "bot";
 namespace L = layout;
 constexpr uint32_t kCommonStore = V300(0x1402e40u, 0x13d5970u), kCommonStoreEnd = V300(0x1408c90u, 0x13db7c0u),
-                   kStageStore = V300(0x1417e78u, 0x13ea9a8u), kStageStoreEnd = V300(0x148f908u, 0x1462438u);
+                   kStageStore = V300(0x1417e78u, 0x13ea9a8u), kStageStoreEnd = V300(0x1492d08u, 0x1462438u);
 
 // One thing the bot can name in the save: a general entry (chara), a unique record (id) or a quest word (id).
 struct Key {
@@ -31,7 +31,8 @@ void keys_of(uint32_t at, std::set<Key>* out) {
     if (at >= g0 && at < g1) out->insert({'g', (at - g0) / static_cast<uint32_t>(L::kGeneralRequestSize)});
     else if (at >= u0 && at < u1) out->insert({'u', (at - u0) / 4 + 1});
     else if (at >= L::kQuestWords && at < L::kQuestWords + L::kQuestBaseCount * 2) out->insert({'q', (at - static_cast<uint32_t>(L::kQuestWords)) / 2 + 1});
-    else if (at >= L::kQuestDlcWords && at < L::kQuestWordsEnd) out->insert({'q', (at - static_cast<uint32_t>(L::kQuestDlcWords)) / 2 + L::kQuestBaseCount + 1});
+    else if (at >= L::kQuestDlcWords && at < L::quest_word(L::kQuestDlcLast) + 2) out->insert({'q', (at - static_cast<uint32_t>(L::kQuestDlcWords)) / 2 + L::kQuestBaseCount + 1});
+    else if (at >= L::kQuestNewWords && at < L::kQuestWordsEnd) out->insert({'q', (at - static_cast<uint32_t>(L::kQuestNewWords)) / 2 + L::kQuestDlcLast + 1});
 }
 
 }  // namespace

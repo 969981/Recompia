@@ -292,15 +292,18 @@ constexpr uint64_t kIsHost = M(0xaca5c);          // () -> GM+0x90 bit 1: the Li
 // ---- story and characters (read by co-op and its test probe) ----
 constexpr uint64_t kQuestWords = V300(0x4afc06ull, 0x4a3702ull);     // save root: u16 per quest id 1..1000 (index id - 1; 0x4a3700 + id * 2), low byte the state,
                                                  // 0x100 the flag (a flag set on quest 2 in state 3 turned 0x4a3704 0x3 -> 0x103 -> 0x4)
-constexpr uint32_t kQuestWordCount = 1000;
+constexpr uint32_t kQuestWordCount = V300(1200u, 1000u);
 // Ids 801..1000 (the DLC quests) are not in that run: the state reader 0x5d85c0 and setter 0x5d865c send them through 0x11e884
 // (id - 0x20, low byte: id - 800) to m_story + 0x1860 + (id - 800) * 2, save root 0x4a3f00 + (id - 800) * 2.
-constexpr uint32_t kQuestBaseCount = 800;
+constexpr uint32_t kQuestBaseCount = 800, kQuestDlcLast = 1000;
 constexpr uint64_t kQuestDlcWords = V300(0x4b0406ull, 0x4a3f02ull);    // save root: u16 per quest id 801..1000 (index id - 801)
-constexpr uint64_t kQuestWordsEnd = kQuestDlcWords + (kQuestWordCount - kQuestBaseCount) * 2;
-// Save root + this: the state word of quest id 1..1000, where the game keeps it.
+// 3.0.0's ids 1001..1200 have a run of their own (index id - 1001); on 2.0.1a this is the end of the run before it.
+constexpr uint64_t kQuestNewWords = V300(0x4b0606ull, 0x4a4092ull);
+constexpr uint64_t kQuestWordsEnd = kQuestNewWords + (kQuestWordCount - kQuestDlcLast) * 2;
+// Where the save keeps a quest's state word (ids 1..kQuestWordCount).
 constexpr uint64_t quest_word(uint32_t id) {
-    return id <= kQuestBaseCount ? kQuestWords + (id - 1) * 2 : kQuestDlcWords + (id - kQuestBaseCount - 1) * 2;
+    if (id <= kQuestBaseCount) return kQuestWords + (id - 1) * 2;
+    return id <= kQuestDlcLast ? kQuestDlcWords + (id - kQuestBaseCount - 1) * 2 : kQuestNewWords + (id - kQuestDlcLast - 1) * 2;
 }
 constexpr uint64_t kSaveAbilities = V300(0x4aebacull, 0x4a26a8ull);    // save root: the ability bits, id 1..0xf9 at byte id >> 3, bit id & 7
 constexpr size_t kAbilityBytes = 0x20;
@@ -322,8 +325,8 @@ constexpr uint32_t kRecipeMax = 0x5db;          // the learn 0x2e7240 takes id <
 // (0x2e51d8), bit 4 tested with bit 0 (`& 0x11`) by the known tests 0x2f6580 / 0x2f5da0. A learned hairstyle is bit 0 of its hidden
 // hair item (item kind 20, items kHairItemFirst..+kHairItemCount-1), a learned look (outfit) of its look item (kind 19).
 constexpr uint64_t kSaveItemHistory = V300(0x6f3859ull, 0x6d6179ull);
-constexpr uint32_t kHairItemFirst = 2460, kHairItemCount = 13;
-constexpr uint32_t kLookItemFirst = 2400, kLookItemCount = 25;
+constexpr uint32_t kHairItemFirst = 2460, kHairItemCount = V300(17u, 13u);
+constexpr uint32_t kLookItemFirst = 2400, kLookItemCount = V300(30u, 25u);
 // ---- area gates (modding-docs coop-v2/AREA-GATE-RE.md) ----
 // Save root + id: m_gateHistory, bit 0 per gate id 0..kGateCount-1 (opened; the door's second press enters). Setter 0x5c059c refuses
 // whenever a Link Play session is open; getter 0x5c0504 reads kSaveGateMirror + id on a visitor (0x376c4), which no game code fills.
@@ -1320,7 +1323,7 @@ constexpr uint64_t kPlayerLocks = V300(0xb83aull, 0xa9eaull);
 constexpr unsigned kPlayerLockBytes = 3;
 // The event-script handler table (0x34c1230, 209 entries, extract/script_commands.tsv): what a client calls for a Ui wait.
 constexpr uint64_t kScriptHandlers = M(0x3641330);
-constexpr unsigned kScriptCommands = 0xd1;
+constexpr unsigned kScriptCommands = V300(0xe5u, 0xd1u);
 // The lane-image swap (gate0/EVENT-LANES-RUNTIME.md 5): what a lane-1 talk owns besides runner 1 and queue lane 1.
 constexpr uint64_t kLaneImageByte = V300(0x4061ull, 0x4021ull);                     // ER + 0x4021
 constexpr uint64_t kEventModeWord = M(0x36e7fe8), kEventModeLane1 = 0x144;   // *(main + 0x36e7fe8) + 0x144
@@ -1562,7 +1565,7 @@ constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 // When 1 offline, stage arrival 0xb3480 calls 0x4e7c40(home_mgr, 0, 1) reading save root + kHomeRecord (u16 room +0,
 // u32 flag +4), and loader 0x24316c queues event 0xeb2 ("Your home could not be found...") when no home exists.
 // When 0, 0xb3480 uses normal area entrance / 0x6ffb90 safe arrival and 0x24316c skips event 0xeb2.
-constexpr uint64_t kStateArriveHome = 0x38;
+constexpr uint64_t kStateArriveHome = V300(0x52ull, 0x38ull);
 constexpr uint64_t kHomeRecord = V300(0xa54360ull, 0xa316a0ull);
 // ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
 // kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates

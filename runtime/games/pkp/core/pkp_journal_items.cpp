@@ -309,7 +309,7 @@ constexpr double kCloseGap = 0.3;   // as box tabs' reopen gap
 constexpr uint64_t kStoreKinds = M(0x294ff00), kStoreKindStride = 12;
 constexpr uint32_t kNoStore = 0xffffffffu;
 constexpr uint64_t kCommonStore = layout::kSaveCommon + 0x1050;   // R+0x13d5970
-constexpr uint32_t kCommonSlots = 1509, kStageSlots = 30633;
+constexpr uint32_t kCommonSlots = 1509, kStageSlots = V300(31465u, 30633u);
 constexpr uint8_t kMaxType = 30, kBagKind4 = 4, kPodTown = 27, kPodCloud = 28;
 
 constexpr double kPollEvery = 2.0;

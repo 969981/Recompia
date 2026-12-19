@@ -41,7 +41,7 @@ namespace {
 
 constexpr const char* kTag = "wsmove";
 constexpr uint64_t kSetPos = M(0x29cee4), kWarp = M(0x29bf80);
-constexpr uint64_t kVtStartAction = 0x338;
+constexpr uint64_t kVtStartAction = layout::kActorStartAction;
 constexpr uint64_t kBody = V300(0x19c8ull, 0x18a8ull), kActionComp = V300(0x19d8ull, 0x18b8ull), kActionId = 0x984,
                    kModeCur = V300(0x1ff1ull, 0x1ec1ull);
 constexpr uint64_t kBodyStep = 0x30, kBodyVel = 0x40, kBodyFlags = 0xb8;
