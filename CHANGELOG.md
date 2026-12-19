@@ -102,6 +102,10 @@
 - **Now** The Android app follows the system language and displays the full interface (launcher and touch overlay) in Simplified Chinese on Simplified Chinese systems.
 - **Still not** Other system languages stay in English, and there is no manual language switch in the app.
 
+### Fixed
+- **Before** On game 3.0.0, 138 items had no name in Recompia's own tools: the crafting menu's Search did not find the 20 recipes that make one of them, and the item lists showed them without a name.
+- **Now** Search finds them by name, and the lists show it. Update only: no Set up again, shaders are unchanged.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
