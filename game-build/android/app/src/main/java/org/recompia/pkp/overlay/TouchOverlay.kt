@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Application
 import android.content.Intent
-import android.graphics.Color
 import android.hardware.input.InputManager
 import android.os.Bundle
 import android.os.Handler
@@ -89,10 +88,12 @@ object TouchOverlay {
         }
         container.addView(overlay, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         editBar = buildEditBar()
-        container.addView(editBar, RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        container.addView(editBar, RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             addRule(RelativeLayout.CENTER_HORIZONTAL)
             addRule(RelativeLayout.ALIGN_PARENT_TOP)
             topMargin = (96 * activity.resources.displayMetrics.density).toInt()   // below the menu button
+            marginStart = (8 * activity.resources.displayMetrics.density).toInt()
+            marginEnd = marginStart
         })
 
         val input = activity.getSystemService(InputManager::class.java)
@@ -263,7 +264,9 @@ object TouchOverlay {
         val enabled = OverlayPrefs.enabled(p)
         // with full native touch the on-screen pad is out of play: no show / hide or layout entries (showing it would end mode 2)
         // the touch screen setting in every mode: the way back from full native touch
+        // Back to the game leads and is highlighted; the panel's scrim, Back and the pad's B do the same
         val items = buildList<Pair<Int, () -> Unit>> {
+            add(R.string.overlay_menu_close to {})
             add(R.string.overlay_menu_touch_mode to ::showSettingChoice)
             if (!hiddenForTouch) {
                 add((if (enabled && !keptHidden) R.string.overlay_menu_hide else R.string.overlay_menu_show) to {
@@ -274,19 +277,22 @@ object TouchOverlay {
                 add(R.string.overlay_menu_edit to { setEditing(true) })
             }
             add(R.string.overlay_menu_exit to ::exitToApp)
-            add(R.string.overlay_menu_close to {})
         }
         overlay.releaseAll()
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(R.string.overlay_menu_title)
-            .setItems(items.map { activity.getString(it.first, activity.getString(SETTING_LABELS[runtimeSetting])) }.toTypedArray()) { _, which -> items[which].second() }
-            .show()
+        val status = activity.getString(when {
+            hiddenForTouch -> R.string.overlay_panel_status_full
+            overlay.layout == OverlayLayout.Cover -> R.string.overlay_panel_status_wide
+            else -> R.string.overlay_panel_status_square
+        })
+        SidePanel.show(activity, activity.getString(R.string.overlay_menu_title), status,
+            items.map { activity.getString(it.first, activity.getString(SETTING_LABELS[runtimeSetting])) to it.second })
     }
 
     private fun setEditing(on: Boolean) {
         editing = on
         editBar.visibility = if (on) View.VISIBLE else View.GONE
         overlay.setEditMode(on)
+        snapLabelRefresh()
         updateVisibility()
         if (on) Toast.makeText(activity, R.string.overlay_edit_hint, Toast.LENGTH_LONG).show()
     }
@@ -298,19 +304,53 @@ object TouchOverlay {
         activity.finish()
     }
 
-    private fun buildEditBar(): LinearLayout = LinearLayout(activity).apply {
+    /** The edit bar, in the panel's colours: resize the selected control, the snap toggle, reset (asks first), done. */
+    private fun buildEditBar(): LinearLayout = object : LinearLayout(activity) {
+        // The screen's width up to 600 dp, shared equally by the buttons, so the bar fits an upright phone too.
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            val max = (600 * resources.displayMetrics.density).toInt()
+            val w = minOf(MeasureSpec.getSize(widthSpec), max)
+            super.onMeasure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), heightSpec)
+        }
+    }.apply {
+        val dp = activity.resources.displayMetrics.density
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
-        setBackgroundColor(Color.argb(170, 0, 0, 0))
+        background = panelBackground(activity)
+        setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
         visibility = View.GONE
-        fun add(text: Int, action: () -> Unit) = addView(Button(activity).apply {
-            setText(text)
-            isAllCaps = false
-            setOnClickListener { action() }
-        })
-        add(R.string.overlay_edit_smaller) { TouchOverlay.overlay.scaleSelected(1f / 1.1f) }
-        add(R.string.overlay_edit_bigger) { TouchOverlay.overlay.scaleSelected(1.1f) }
-        add(R.string.overlay_edit_reset) { TouchOverlay.overlay.resetLayout() }
-        add(R.string.overlay_edit_done) { setEditing(false) }
+        fun add(label: String, accent: Boolean = false, action: () -> Unit) = panelButton(activity, label, accent, action).also {
+            it.gravity = Gravity.CENTER
+            it.minHeight = (40 * dp).toInt()
+            it.minimumHeight = (40 * dp).toInt()
+            addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (4 * dp).toInt()
+                marginEnd = (4 * dp).toInt()
+            })
+        }
+        add(activity.getString(R.string.overlay_edit_smaller)) { TouchOverlay.overlay.scaleSelected(1f / 1.1f) }
+        add(activity.getString(R.string.overlay_edit_bigger)) { TouchOverlay.overlay.scaleSelected(1.1f) }
+        val snapLabel = { activity.getString(R.string.overlay_edit_snap,
+            activity.getString(if (TouchOverlay.overlay.snap) R.string.overlay_edit_on else R.string.overlay_edit_off)) }
+        lateinit var snapButton: Button
+        snapButton = add(snapLabel()) {
+            val on = !TouchOverlay.overlay.snap
+            OverlayPrefs.of(activity).edit().putBoolean(OverlayPrefs.SNAP, on).apply()
+            TouchOverlay.overlay.snap = on
+            snapButton.text = snapLabel()
+        }
+        snapLabelRefresh = { snapButton.text = snapLabel() }
+        add(activity.getString(R.string.overlay_edit_reset)) {
+            AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(R.string.overlay_edit_reset_title)
+                .setMessage(R.string.overlay_edit_reset_body)
+                .setPositiveButton(R.string.overlay_edit_reset) { _, _ -> TouchOverlay.overlay.resetLayout() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        add(activity.getString(R.string.overlay_edit_done), accent = true) { setEditing(false) }
     }
+
+    /** Puts the snap button's label in step with the preference when edit mode starts. */
+    private var snapLabelRefresh: () -> Unit = {}
 }
