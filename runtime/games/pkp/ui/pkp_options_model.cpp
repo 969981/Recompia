@@ -110,8 +110,12 @@ void StaticTab::commit(Apply& a) {
     }
 }
 
-// The live rows are the picture's (Row::live): a discard puts the picture in force back.
+// The live rows are the picture's (Row::live): a discard puts the picture in force back. A changed row whose set writes the setting itself
+// (a phone's Resolution) is set to its start value for that; what the others write to `unused` is dropped.
 void StaticTab::revert() {
+    S unused = play::current_settings();
+    for (int i = 0; i < count_; ++i)
+        if (rows_[i].live && cur[i] != orig[i] && !is_key_row(rows_[i])) rows_[i].set(unused, orig[i]);
     TabModel::revert();
     if (std::any_of(rows_, rows_ + count_, [](const Row& r) { return r.live; })) {
         const S s = play::current_settings();
@@ -123,11 +127,13 @@ void StaticTab::revert() {
 }
 
 // A live row moved: the picture with this tab's live changes so far, at once (nothing is saved). Only the live rows: another row's
-// set may write the game ini directly (a phone's Upscaler row), which would then apply before the save and survive a discard.
+// set may write the game ini directly (a phone's Upscaler row), which would then apply before the save and survive a discard. A live row
+// back at its start value is set too, for one that writes the setting itself (a phone's Resolution), but into `unused`: s has the saved
+// value as it is, which may lie between the row's steps.
 void StaticTab::preview(int, int) {
-    S s = play::current_settings();
+    S s = play::current_settings(), unused = s;
     for (int i = 0; i < count_; ++i)
-        if (rows_[i].live && cur[i] != orig[i] && !is_key_row(rows_[i])) rows_[i].set(s, cur[i]);
+        if (rows_[i].live && !is_key_row(rows_[i])) rows_[i].set(cur[i] != orig[i] ? s : unused, cur[i]);
     extras::set_picture_live(s.extras.picture);
     extras::hdr_preview_levels(s.extras.hdr);
     extras::set_scene_scale_live(s.extras.upscale.scene_scale);   // a phone's Resolution row: the scene size follows at once

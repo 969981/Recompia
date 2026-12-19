@@ -80,6 +80,11 @@
 - **Now** The effect keeps the memory it already has, so the space stays free for the world. No need to press Set up again for this.
 - **Still not** At 4K, where the world alone can fill that memory, the loading screen can still hang (#1305).
 
+### Fixed
+- **Before** In the in-game Settings, a row that shows its change at once kept it after **No** at "save your changes?": a phone's **Resolution**, and **Color Preset** on the Picture tab. Resolution also stayed at the last other value when you moved it back to where it started.
+- **Now** **No** brings back what you had, checked on a phone with Resolution, Color Preset, Saturation and Sharpness, and the picture follows the Resolution slider back.
+- **Still not** A Resolution entry marked "next start" still needs a restart. A mod's settings and the PC were not checked.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
