@@ -122,6 +122,8 @@
 - **Now** Such messages wait for the game's first picture, and their time runs from there.
 - **Before** On Adreno phones, shaders that look up matrix tables read them one number at a time, with extra work to pick each one.
 - **Now** They read whole rows: up to 8 % more fps on a Snapdragon 8 Gen 3 where the GPU is the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
+- **Before** On Adreno phones, some vertex shaders ran two loops only to choose between three paths.
+- **Now** They choose directly: about 4 % more fps in a test on a Snapdragon 8 Gen 3 where the GPU was the limit, with the same picture. The first session after the update prepares these shaders again in the background and can stutter a little; no shader is translated again.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
