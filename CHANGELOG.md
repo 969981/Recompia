@@ -51,6 +51,11 @@
 - **Now** The Android app has a Mods page (Home, Mods): it lists the mods in `Recompia/mods`, says what each holds, and allows a code mod's code after a clear question, recorded the way the launcher records it; a changed mod is asked about again. The game unpacks mods into the app's own storage, where Android loads their code. Switching mods on and off stays in the game's Mods tab.
 - **Still not** A code mod that needs hook points built into the game does not run on Android yet; data-only mods and code mods without hook points do. A code mod in a plain folder cannot run on Android: use its .pkmod package.
 
+### Fixed
+- **Before** On Android, the sampling profiler (`[prof] sample_hz`) named every frame in the game library and the runtime "unknown", and never marked a thread waiting in the kernel as `[wait]`; crash reports showed those frames as bare addresses.
+- **Now** Those frames show as `library!+0x<offset>` with the exact offset (on Linux and macOS too), so `nm` or `llvm-symbolizer` on the same library names the function; on arm64 a thread in a system call is marked `[wait]`.
+- **Still not** The names themselves are not in the file: run `nm` or `llvm-symbolizer` on a copy of the same library.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).

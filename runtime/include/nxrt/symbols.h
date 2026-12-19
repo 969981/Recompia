@@ -27,8 +27,10 @@ std::string symbols_map_path();   // the file the last symbols_load_map read (""
 size_t symbols_load_map_text(const std::string& text);
 size_t symbols_count();
 #if !defined(_WIN32)
-// Fills the image table the POSIX lookup uses: call once, before any thread starts (crash_install does). POSIX has no linker
-// map, so the table is the whole symbolizer there, and it must be readable without dyld's lock (a faulting thread may hold it).
+// Fills the image table the POSIX lookup uses: crash_install calls it at startup, the sampler again when it meets a frame in no
+// listed image (a library loaded later). It only adds images, so a lookup on another thread stays safe. Not from a crash
+// report: it takes dyld's lock. POSIX has no linker map, so the table is the whole symbolizer there, and it must be readable
+// without dyld's lock (a faulting thread may hold it).
 void symbols_snapshot_images();
 uint64_t symbols_main_base();   // the main executable's load address (0 when the snapshot has not run)
 #endif
