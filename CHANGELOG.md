@@ -74,6 +74,11 @@
 - **Now** The check has the game's own camera size again, so the offset stays unless something is really in the way. Update only: no Set up again, shaders are unchanged.
 - **Still not** The offset does not shrink when the game pulls the camera in close, so near a building the character can be partly cut by the picture's edge. At some corners the game's own camera loses the character, with the offset at 0 too.
 
+### Fixed
+- **Before** In a few starts the game could stay on a black loading screen for good: an effect was sometimes started many times over, and each time it took more graphics memory and never gave it back. Seen on a phone, where about 1 start in 25 lost memory this way.
+- **Now** The effect keeps the memory it already has, so the space stays free for the world. No need to press Set up again for this.
+- **Still not** At 4K, where the world alone can fill that memory, the loading screen can still hang (#1305).
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
