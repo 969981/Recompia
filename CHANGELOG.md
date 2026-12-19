@@ -129,6 +129,9 @@
 - **Before** On phones, a game thread that had to wait kept a CPU core busy for up to 50 microseconds before it slept, whether or not that ever paid off.
 - **Now** It is 15 microseconds at most, and a thread whose waits keep outlasting that soon stops doing it: up to about 8 % less CPU work per frame on a Snapdragon 8 Gen 3.
 - **Still not** Where the graphics chip is the limit, the frame rate stays about the same.
+- **Before** On phones, the game's threads also ran on the small, slow CPU cores.
+- **Now** On Android 13 or newer, on a phone with at least six faster cores, they stay on those: about 4 % less CPU work per frame on a Snapdragon 8 Gen 3.
+- **Still not** Phones with fewer faster cores, such as those with a Tensor G2, still use all cores, and where the graphics chip is the limit the frame rate stays about the same.
 
 ## 0.25.7 (build C: Cetus Hotfix a7)
 

@@ -4,20 +4,24 @@
 // in that second is busy. Busy threads join the hint session (APerformanceHint_setThreads, API 34; on API 33 the session is made again
 // when the set changes). The presenting thread reports each frame's interval against
 // the target (1 / the phone's 30 fps limit): the platform's controller raises the session's clocks and core class until frames meet the target
-// and lowers them when they beat it. Every APerformanceHint_* call is looked up at run time because the app's floor is API 30.
+// and lowers them when they beat it. The monitor also keeps every thread off the little cores of a phone with enough faster ones (big_cores).
+// Every APerformanceHint_* call is looked up at run time because the app's floor is API 30.
 #if defined(__ANDROID__)
 #include "nxrt/perf_hint.h"
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <sched.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -77,6 +81,37 @@ std::unordered_map<int32_t, long> thread_times() {
     return out;
 }
 
+// The cores that are not little ones (under 70 % of the fastest core's capacity). False, and the threads are left alone, when the kernel does
+// not say, when no core is little, or when fewer than six would be left for the game's, the driver's and the system's threads.
+bool big_cores(cpu_set_t& out) {
+    const long n = std::min<long>(sysconf(_SC_NPROCESSORS_CONF), CPU_SETSIZE);
+    for (const char* leaf : {"cpu_capacity", "cpufreq/cpuinfo_max_freq"}) {
+        std::vector<long> cap;
+        for (long i = 0; i < n; ++i) {
+            char p[96];
+            snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%ld/%s", i, leaf);
+            FILE* f = fopen(p, "r");
+            if (!f) break;
+            long v = 0;
+            if (fscanf(f, "%ld", &v) == 1 && v > 0) cap.push_back(v);
+            fclose(f);
+        }
+        if (cap.empty() || cap.size() != static_cast<size_t>(n)) continue;
+        const long top = *std::max_element(cap.begin(), cap.end());
+        std::string text;
+        CPU_ZERO(&out);
+        for (long i = 0; i < n; ++i) {
+            if (cap[i] * 10 >= top * 7) CPU_SET(i, &out);
+            text += " " + std::to_string(cap[i]);
+        }
+        const bool use = CPU_COUNT(&out) >= 6 && CPU_COUNT(&out) < n;
+        NXLOG_I(kTag, "cores by %s:%s; %d of %ld are not little: %s", leaf, text.c_str(), CPU_COUNT(&out), n, use ? "the threads stay on those" : "every core is used");
+        return use;
+    }
+    NXLOG_I(kTag, "cores: the kernel gives no capacities, every core is used");
+    return false;
+}
+
 void monitor() {
     if (!config_get_bool("sched", "phone_hint", true)) {
         NXLOG_I(kTag, "hint session off ([sched] phone_hint = false)");
@@ -88,12 +123,20 @@ void monitor() {
     const long hz = sysconf(_SC_CLK_TCK);
     std::unordered_map<int32_t, long> last = thread_times();
     std::vector<int32_t> in_session;
+    cpu_set_t big;
+    const bool place = big_cores(big);
+    bool place_failed = false;
     for (;;) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
         std::unordered_map<int32_t, long> now = thread_times();
         std::vector<int32_t> busy;
         for (const auto& [tid, t] : now) {
             const auto it = last.find(tid);
+            // every second: Android resets the mask when the app goes to the background or comes back, and a new thread may have an old one
+            if (place && sched_setaffinity(tid, sizeof big, &big) != 0 && errno != ESRCH && !place_failed) {
+                place_failed = true;
+                NXLOG_W(kTag, "a thread could not be kept off the little cores (errno %d; logged once)", errno);
+            }
             if (it != last.end() && static_cast<double>(t - it->second) >= kBusyShare * static_cast<double>(hz)) busy.push_back(tid);
         }
         last = std::move(now);
