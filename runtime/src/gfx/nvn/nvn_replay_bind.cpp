@@ -762,15 +762,14 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
         if (last[set & 3] == key) rp_count(kRpSame0 + static_cast<int>(set & 3));
         last[set & 3] = key;
     }
-    auto it = g_sets.cache.find(key);
-    if (it != g_sets.cache.end()) return it->second;
+    if (VkDescriptorSet hit = g_sets.cache.find(key)) return hit;
     RpScope rpw_(kRpSetWrite);
     rp_count(kRpMiss0 + static_cast<int>(set & 3));
     VkDescriptorSet ds = F->alloc_set(pl.sets[set]);
     if (!ds) return VK_NULL_HANDLE;
     for (auto& w : writes) w.dstSet = ds;
     vkUpdateDescriptorSets(vkdev(), static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
-    g_sets.cache[key] = ds;
+    g_sets.cache.insert(key, ds);
     return ds;
 }
 

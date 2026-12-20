@@ -26,6 +26,11 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed
+- **Before** For every draw, the groups of textures and buffers already prepared in a frame were looked up in a slow kind of list, and stencil settings were sent to the graphics driver even while stencil was off.
+- **Now** The lookup goes through one compact table, and settings that have no effect are not sent. That takes less CPU work per frame, with the same picture.
+- **Still not** Frame rates limited by the graphics chip stay about the same.
+
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
 **Update** in the desktop launcher. This launcher update keeps your saves and shaders. If a mod changes its hooks, the launcher will tell you when to use **Set up again**.
