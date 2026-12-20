@@ -159,8 +159,10 @@ export async function render(el, ctx) {
     </section>`;
   }
 
+  const report = () => linkButton('https://github.com/Dittobyte/modtopia/issues/new', t('Report a problem'));
+
   function installedHtml() {
-    const folder = `<div class="cluster"><button class="btn sm" data-act="folder">${icon('folder-open')}${esc(t('Open mods folder'))}</button></div>`;
+    const folder = `<div class="cluster"><button class="btn sm" data-act="folder">${icon('folder-open')}${esc(t('Open mods folder'))}</button>${report()}</div>`;
     if (listError) return `<div class="banner danger">${icon('circle-x')}<div class="grow selectable">${esc(listError)}</div><button class="btn sm" data-act="reload">${esc(t('Try again'))}</button></div>${folder}`;
     if (!view) return `<div class="empty">${icon('loader-circle', 'spin')}</div>`;
     if (!view.mods.length) {
@@ -206,7 +208,7 @@ export async function render(el, ctx) {
   function browseHtml() {
     if (catalogError) return `<div class="banner danger">${icon('circle-x')}<div class="grow">${esc(catalogError)}</div><button class="btn sm" data-act="refresh">${esc(t('Try again'))}</button></div>`;
     if (!catalog) return `<div class="empty">${icon('loader-circle', 'spin')}</div>`;
-    const links = `<div class="cluster mods-links">${linkButton(catalog.hub, t('Mod hub'))}${linkButton(catalog.hub, t('Submit a mod'))}
+    const links = `<div class="cluster mods-links">${linkButton(catalog.hub, t('Mod hub'))}${linkButton(catalog.hub, t('Submit a mod'))}${report()}
         <button class="btn quiet sm" data-act="refresh" ${busy ? 'disabled' : ''}>${icon('refresh-cw')}${esc(t('Refresh'))}</button></div>`;
     const offline = catalog.offline ? `<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(t('The mod hub cannot be reached: this is the last list the launcher saw. Installing needs the hub.'))}</div></div>` : '';
     const notice = `<div class="banner info">${icon('info')}<div class="grow">${esc(reviewNotice())}</div></div>`;

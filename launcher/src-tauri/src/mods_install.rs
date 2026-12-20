@@ -31,7 +31,7 @@ pub fn put_in_place(game_dir: &Path, entry: &Entry, trust: bool) -> Result<(), S
         format!("{} cannot be installed: the release changed since the mod list was made. Try again later.", entry.name)
     };
     eprintln!("mods: downloading {} {} from {}", entry.id, entry.version, dl.url);
-    download::fetch_worded(&mods_catalog::download_agent(entry), &pin, &dir, &AtomicBool::new(false), &mut |_| {}, &changed)?;
+    download::fetch_worded(&download::agent(true), &pin, &dir, &AtomicBool::new(false), &mut |_| {}, &changed)?;
     drop_older(game_dir, before, &dl.file)?;
     if trust {
         mods::trust_file(game_dir, &entry.id)?;
@@ -64,7 +64,7 @@ pub fn hub_entry<'a>(catalog: &'a Catalog, offline: bool, id: &str) -> Option<&'
         return None;
     }
     let game = crate::modtopia_ffi::game_version();
-    catalog.mods.iter().find(|e| e.id == id && mods_catalog::fits(e, game) && e.download.is_some())
+    catalog.mods.iter().find(|e| e.id == id && mods_catalog::fits(e, game) && mods_catalog::download_ok(e))
 }
 
 pub fn install(game_dir: &Path, store: &CatalogStore, cache: &Path, id: &str) -> Result<ModsView, String> {
