@@ -310,7 +310,6 @@ const WRITE = {
 
 // ---- the page ---------------------------------------------------------------------------------------------------------------------
 
-const REPO_URL = 'https://github.com/featureJosh/pokopia-recomp';
 const SOURCE_URL = 'https://github.com/Dittobyte/Recompia';
 const DISCORD_URL = 'https://discord.gg/VyRcUUQNKH';
 const PRIVACY_URL = 'https://github.com/Dittobyte/Recompia/blob/main/PRIVACY.md';
@@ -842,7 +841,7 @@ export const SECTIONS = [
             id: 'testing_help', games: SINGLEPLAYER, label: t('Experimental help'), type: 'info', when: (v, env) => env.channel === 'experimental',
             value: t('What to test is listed with each Experimental build in What\'s New.'),
             actions: () => [
-              { act: 'open-url', arg: `${REPO_URL}/issues/new?template=bug_report.yml`, label: t('Report a problem'), icon: 'external-link' },
+              { act: 'open-url', arg: `${SOURCE_URL}/issues/new?template=bug_report.yml`, label: t('Report a problem'), icon: 'external-link' },
               { act: 'open-log', label: t('Show pkp.log'), icon: 'file-text' },
             ],
           },
@@ -925,7 +924,7 @@ export const SECTIONS = [
           { id: 'privacy', label: t('Privacy'), type: 'info', actions: [open(PRIVACY_URL, 'GitHub')] },
           { id: 'community', games: RECOMPIA, label: t('Community'), type: 'info', value: t('Recompia Discord: help, testing and chat'), actions: [open(DISCORD_URL, t('Join Discord'))] },
           ...lookCredits(),
-          { id: 'bug', games: RECOMPIA, label: t('Report a bug'), type: 'info', actions: [open(`${REPO_URL}/issues/new/choose`)] },
+          { id: 'bug', games: RECOMPIA, label: t('Report a bug'), type: 'info', actions: [open(`${SOURCE_URL}/issues/new/choose`)] },
         ],
       },
       {

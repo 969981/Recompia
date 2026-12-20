@@ -14,7 +14,8 @@ use std::sync::Mutex;
 use crate::download;
 use crate::modtopia_ffi as ffi;
 
-pub const LIST_URL: &str = "https://raw.githubusercontent.com/Dittobyte/modtopia/main/hub/resolved.json";
+pub const OFFICIAL_REPO: &str = "Dittobyte/modtopia";
+pub const LIST_URL: &str = "https://raw.githubusercontent.com/Dittobyte/modtopia/refs/heads/main/hub/resolved.json";
 /// The hub's site: its mods page and the way to submit a mod.
 pub const HUB_SITE: &str = "https://dittobyte.github.io/modtopia/";
 const SCHEMA: u64 = 2;
@@ -105,10 +106,6 @@ pub struct Entry {
     pub page: String,
     #[serde(default, deserialize_with = "lenient")]
     pub download: Option<Download>,
-    /// One of the project's own mods still downloaded from the old hub's server (`LEGACY_HOST`), until they move to GitHub releases.
-    /// Only such a record may download from there.
-    #[serde(default, deserialize_with = "lenient")]
-    pub legacy: bool,
 }
 
 pub const OK: &str = "ok";
@@ -164,7 +161,7 @@ pub fn parse(body: &[u8]) -> Result<Catalog, String> {
         // a record with no release carries a placeholder id, which names no mod
         let id = if e.status == OK { e.id.as_str() } else { "" };
         // Built-in ids receive automatic code updates only from the Modtopia project.
-        if crate::mods_carried::find(id).is_some() && !e.repo.eq_ignore_ascii_case("Dittobyte/modtopia") {
+        if crate::mods_carried::find(id).is_some() && !e.repo.eq_ignore_ascii_case(OFFICIAL_REPO) {
             continue;
         }
         if !readable(&e) || crate::mods_hidden::hidden(&e.repo, id) {
@@ -186,26 +183,16 @@ pub fn fits(e: &Entry, game: &str) -> bool {
         && (e.platforms.is_empty() || e.platforms.iter().any(|p| p == ffi::platform_tag()))
 }
 
-/// The old hub's download server, kept for the records the hub flags `legacy` (the project's own mods, for now).
-pub const LEGACY_HOST: &str = "https://downloads.pokopia-native.workers.dev/mods/";
-
 /// A download the launcher takes: a release file of the entry's own repo
 /// (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`, the repo compared without case), a plain `.pkmod` file name, a
 /// size and a SHA-256. GitHub answers with a redirect to its file host; the size and SHA-256 are what make the file the one listed.
-/// A `legacy` record may instead name a file under `LEGACY_HOST` (`.../mods/<path>/<file>`), fetched with no redirect.
 pub fn download_ok(e: &Entry) -> bool {
     let Some(d) = e.download.as_ref() else { return false };
     let name_ok = !d.file.is_empty() && d.file.ends_with(".pkmod") && !d.file.starts_with('.') && !d.file.contains(['/', '\\', ':', '\0']);
     let hex_ok = d.sha256.len() == 64 && d.sha256.chars().all(|c| c.is_ascii_hexdigit());
     let plain = d.url.is_ascii() && !d.url.contains("..") && !d.url.chars().any(|c| c.is_ascii_control() || matches!(c, '%' | '?' | '#' | '@' | '\\' | ' ' | '"' | '&'));
     let release = release_path(&d.url, &e.repo).is_some_and(|rest| rest.split_once('/').is_some_and(|(tag, file)| !tag.is_empty() && file == d.file));
-    let legacy = e.legacy && d.url.strip_prefix(LEGACY_HOST).is_some_and(|rest| !rest.split('/').any(str::is_empty) && rest.rsplit('/').next() == Some(d.file.as_str()));
-    name_ok && hex_ok && d.size > 0 && plain && repo_ok(&e.repo) && (release || legacy)
-}
-
-/// The HTTP agent for a download `download_ok` took: GitHub's release address redirects to its file host; the old server does not.
-pub fn download_agent(e: &Entry) -> ureq::Agent {
-    crate::download::agent(!e.legacy)
+    name_ok && hex_ok && d.size > 0 && plain && repo_ok(&e.repo) && release
 }
 
 /// What follows `https://github.com/<repo>/releases/download/` in `url`, None when it is not a release file address of `repo`.
@@ -535,7 +522,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_a_legacy_record_may_download_from_the_old_server() {
+    fn legacy_records_cannot_download_from_the_old_server() {
         let old = "https://downloads.pokopia-native.workers.dev/mods/auto_run/1.0.0/auto_run-1.0.0.pkmod";
         let at = |legacy: bool, url: &str| {
             let flag = if legacy { r#""legacy": true,"# } else { "" };
@@ -543,7 +530,7 @@ pub(crate) mod tests {
             e.download.as_mut().unwrap().url = url.to_string();
             e
         };
-        assert!(download_ok(&at(true, old)), "a flagged record");
+        assert!(!download_ok(&at(true, old)), "a flagged record");
         assert!(!download_ok(&at(false, old)), "an unflagged one keeps the GitHub release rule");
         assert!(download_ok(&at(true, "https://github.com/Dittobyte/modtopia/releases/download/v1.0.0/auto_run-1.0.0.pkmod")), "a flagged record may still use its release");
         for bad in [
@@ -557,7 +544,6 @@ pub(crate) mod tests {
         ] {
             assert!(!download_ok(&at(true, bad)), "{bad}");
         }
-        assert!(!at(false, old).legacy && list(&[entry("a/b", "b", "1.0.0", r#""legacy": "yes","#)]).mods[0].download.is_some(), "a flag that does not read is no flag");
     }
 
     #[test]

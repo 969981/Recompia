@@ -58,20 +58,23 @@ pub fn plan_for<'a>(catalog: &'a Catalog, offline: bool, installed: &'a [Install
     out
 }
 
-fn update_candidate(m: &Installed, update_all: bool) -> bool {
-    m.allowed && (update_all || crate::mods_carried::find(&m.id).is_some())
+fn update_candidate(entry: &Entry, update_all: bool) -> bool {
+    update_all || entry.repo.eq_ignore_ascii_case(mods_catalog::OFFICIAL_REPO)
 }
 
 /// Updates what `plan` names, then writes the hook plan once (a new version may need other points).
 pub fn run(game_dir: &Path, store: &CatalogStore, cache: &Path, update_all: bool) -> Result<Vec<Updated>, String> {
-    if !mods::installed_all(game_dir).iter().any(|m| update_candidate(m, update_all)) {
+    if !mods::installed_all(game_dir).iter().any(|m| m.allowed) {
         return Ok(Vec::new());
     }
     let (catalog, offline) = mods_catalog::load(store, cache, false)?;
     // Re-read after the network wait in case the player removed or changed a file.
-    let installed: Vec<_> = mods::installed_all(game_dir).into_iter().filter(|m| update_candidate(m, update_all)).collect();
+    let installed = mods::installed_all(game_dir);
     let mut done = Vec::new();
     for (entry, have) in plan(&catalog, offline, &installed) {
+        if !update_candidate(entry, update_all) {
+            continue;
+        }
         match mods_install::put_in_place(game_dir, entry, have.code) {
             Ok(()) => done.push(Updated { name: have.name.clone(), from: have.version.clone(), to: entry.version.clone() }),
             Err(e) => eprintln!("mods: update of {} to {} failed: {e}", entry.id, entry.version),
@@ -110,11 +113,9 @@ mod tests {
 
     #[test]
     fn a_hub_record_never_downgrades_a_newer_installed_copy() {
-        // an installed Community Achievements is 0.4.3; the old server still lists 0.4.2
         let id = "community_achievements";
-        let old = hub_entry("Dittobyte/modtopia", id, "0.4.2", r#""legacy": true,"#).replace("https://github.com/Dittobyte/modtopia/releases/download/v0.4.2/", "https://downloads.pokopia-native.workers.dev/mods/community_achievements/0.4.2/");
-        let c = list(&[old]);
-        assert!(mods_catalog::download_ok(&c.mods[0]), "the legacy record itself is fine");
+        let c = list(&[hub_entry("Dittobyte/modtopia", id, "0.4.2", "")]);
+        assert!(mods_catalog::download_ok(&c.mods[0]));
         assert!(ids(&c, false, &[have(id, "0.4.3", true)]).is_empty(), "an older version is never put over a newer one");
         let card = &mods_catalog::view_for(&c, false, &[(id.to_string(), "0.4.3".to_string())], "2.0.1").mods[0];
         assert!(!card.newer && card.installed == "0.4.3", "nor offered as an update");
@@ -151,10 +152,12 @@ mod tests {
         let id = crate::achievements::MOD_ID;
         let c = list(&[entry(id, "9.0.0", ""), hub_entry("Dittobyte/modtopia", id, "0.5.0", "")]);
         let built_in = have(id, "0.4.5", true);
-        assert!(update_candidate(&built_in, false));
-        assert!(!update_candidate(&have(id, "0.4.5", false), false));
-        assert!(!update_candidate(&have("other", "1.0.0", true), false));
-        assert!(update_candidate(&have("other", "1.0.0", true), true));
+        assert!(update_candidate(&c.mods[0], false));
+        let other = list(&[entry("other", "1.0.0", ""), hub_entry("Dittobyte/modtopia", "auto_run", "1.0.1", "")]);
+        assert!(!update_candidate(&other.mods[0], false));
+        assert!(update_candidate(&other.mods[0], true));
+        assert!(update_candidate(&other.mods[1], false));
+        assert!(ids(&c, false, &[have(id, "0.4.5", false)]).is_empty());
         let installed = [built_in];
         assert_eq!(plan_for(&c, false, &installed, "2.0.1")[0].0.version, "0.5.0");
     }

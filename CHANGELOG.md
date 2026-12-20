@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Mods
-- Built-in mods automatically check for compatible Modtopia releases. Community Achievements now tracks ten achievements on game 3.0.0 and keeps progress separate for each player. Previously earned achievements remain visible.
+- Installed official mods update from the shared Modtopia GitHub release. The Mods page links to Modtopia issues. Community Achievements now tracks ten achievements on game 3.0.0 and keeps progress separate for each player. Previously earned achievements remain visible.
 - **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.
 - **Now** They draw over the game's picture and under the F1 menu. Places and sizes follow the 1920 by 1080 space and scale with the window.
 - **Still not** The text uses the F1 menu's font, which lacks some symbols.

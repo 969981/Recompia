@@ -7,7 +7,7 @@
 
 import { date } from './i18n.js';
 
-const ISSUES = 'https://github.com/featureJosh/pokopia-recomp/issues/';
+const ISSUES = 'https://github.com/Dittobyte/Recompia/issues/';
 
 // What open_link accepts, tested on escaped text: an escaped & " ' < > starts with "&", so it never gets through.
 const SAFE_URL = /^https:\/\/github\.com\/[^\s&\\\u0001\u0002]*$/;
