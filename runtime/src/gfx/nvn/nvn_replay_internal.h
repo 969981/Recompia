@@ -161,6 +161,7 @@ struct Pass {
     VkFormat depth_fmt = VK_FORMAT_UNDEFINED;
     bool has_stencil = false;
     bool depth_ro = false;      // the depth attachment is in DEPTH_STENCIL_READ_ONLY_OPTIMAL (it is also sampled by the draws of this pass)
+    bool depth_twin = false;    // phones: a window pass on the 3D scene's depth target, which is attached as its enlarged copy (tex_depth_twin)
     uint32_t samples = 1;
     uint32_t layers = 1;        // VkRenderingInfo::layerCount
     // Crash report only (pass_report): copied at the pass's start, so the report never follows a texture pointer that may be gone by then.
@@ -557,7 +558,7 @@ inline void barrier_op(uint32_t bits) {
     vkCmdPipelineBarrier2(F->cb, &di);                           // scoped: the work kinds stay as they were (not a full barrier)
 }
 void prepare_texel_buffers(const ProgLayout& pl);   // draws: GPU copies of uniform texel buffers at offsets the GPU cannot view (nvn_replay_bind.cpp)
-float attach_targets(bool fix);
+float attach_targets(bool fix, bool* depth_twin = nullptr);
 bool ensure_pass(bool depth_ro = false, uint8_t fbl = 0);
 VkRect2D scissor_rect(const int32_t* r);
 

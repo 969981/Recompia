@@ -204,7 +204,7 @@ static bool targets_match() {
 // The current render targets get their images (scaled when they qualify, tex_gpu_attachment). With `fix` (no pass open), as Ryujinx does
 // when it binds render targets: a target whose image was made unscaled (first used another way) is scaled now, and the targets of one
 // pass are brought to one scale (the lowest when one of them cannot be scaled). Returns the scale of the targets.
-float attach_targets(bool fix) {
+float attach_targets(bool fix, bool* depth_twin) {
     Texture* ts[9];
     uint32_t n = 0;
     for (uint32_t i = 0; i < S.ncolor && i < 8; ++i) if (S.color_tex[i]) ts[n++] = S.color_tex[i].get();
@@ -212,9 +212,13 @@ float attach_targets(bool fix) {
     float lo = 0.0f, hi = 0.0f;
     // [gfx] ui_native: a pass on a window texture brings its other attachments (the 2D's depth buffer) to the window texture's scale
     float ui = 0.0f;
+    bool twin = false;   // fix only: draw prep (fix false) rescales nothing and ignores the scale
     if constexpr (facts::kPhone) {
         for (uint32_t i = 0; i < n && ui == 0.0f; ++i) ui = ui_native_scale(*ts[i]);
-        if (ui > 0.0f && fix && S.depth_tex) ui_native_note_depth(*S.depth_tex, true);
+        // a pass with colour notes its depth target; a window pass on the 3D passes' depth target takes an enlarged copy of it (a target
+        // already at the window's scale is attached as it is; a foldable's inner screen has a window scale above 1 even at render scale 1)
+        if (fix && S.depth_tex && n > 1 && ui_native_note_depth(*S.depth_tex, ui > 0.0f))
+            twin = tex_scale(S.depth_tex.get()) != ui && tex_depth_twin_ok(S.depth_tex.get());
     } else {
         // Desktop: the window texture is a colour target. A pass with only a depth target keeps the scale that depth target has (a 2D
         // depth clear); a pass with colour notes its depth target on the side of its colour, and a depth target found on both sides turns
@@ -230,6 +234,8 @@ float attach_targets(bool fix) {
             }
         }
     }
+    if (depth_twin) *depth_twin = twin;
+    if (twin) --n;   // the depth target keeps its scale (always last in ts)
     for (uint32_t i = 0; i < n; ++i) {
         if (!tex_gpu_attachment(ts[i])) continue;
         if (fix) {
@@ -565,9 +571,11 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
         }
     }
     if (gpass_on()) gpass_stamp(*F, "gap", 0);      // copies, dispatches, barriers and layout changes since the previous pass
-    const float pass_scale = attach_targets(true);
+    bool twin = false;
+    const float pass_scale = attach_targets(true, &twin);
     P = Pass();
     P.depth_ro = depth_ro;
+    P.depth_twin = twin;
     P.scale = pass_scale;
     P.fbl = fbl;
     P.targets_gen = S.targets_gen;
@@ -609,11 +617,21 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
     P.note[8] = note_of(dt);
     bool have_depth = false;
     if (dt && tex_gpu(dt)) {
-        const bool fresh = tex_layout(dt) == VK_IMAGE_LAYOUT_UNDEFINED;
+        const bool fresh = !twin && tex_layout(dt) == VK_IMAGE_LAYOUT_UNDEFINED;
         const VkImageLayout dlayout = depth_ro ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-        tex_transition(dt, *F, dlayout);
-        if (!depth_ro) tex_mark_gpu_written(dt);
-        VkImageView v = tex_attachment_view(dt, P.depth.level, P.depth.layer, P.depth.layers, P.depth.view_format);
+        VkImageView v = VK_NULL_HANDLE;
+        VkExtent3D e = {};
+        if (twin) {
+            VkExtent2D te = {};
+            v = tex_depth_twin(dt, *F, pass_scale, dlayout, &te);
+            e = {te.width, te.height, 1};
+            if (depth_ro) tex_transition(dt, *F, dlayout);   // the draws sample the target itself
+        } else {
+            tex_transition(dt, *F, dlayout);
+            if (!depth_ro) tex_mark_gpu_written(dt);
+            v = tex_attachment_view(dt, P.depth.level, P.depth.layer, P.depth.layers, P.depth.view_format);
+            e = tex_image_extent(dt, P.depth.level);
+        }
         if (v) {
             depth.imageView = stencil.imageView = v;
             depth.imageLayout = stencil.imageLayout = dlayout;
@@ -627,7 +645,6 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
             stencil.clearValue.depthStencil = {1.0f, 0};
             P.depth_fmt = tex_vk_format(dt);
             P.has_stencil = (tex_aspect(dt) & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
-            const VkExtent3D e = tex_image_extent(dt, P.depth.level);
             extent.width = std::min(extent.width, e.width);
             extent.height = std::min(extent.height, e.height);
             have_depth = true;

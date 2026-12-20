@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Phones
+- **Before** Below a render scale of 100%, the 3D world went to the screen's full size for the rest of the session after some scenes (under water, a building site), about twice the GPU work per frame.
+- **Now** The 3D world keeps the render scale and the menus and text stay at the screen's resolution. On a Tensor G2 at 50%, a building site under water went from 8-14 fps to its 20 fps cap.
+- **Still not** A phone whose GPU cannot copy that depth format still draws the 3D at full size there, as before (the log says so).
+
 ### Mods
 - **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.
 - **Now** They draw over the game's picture and under the F1 menu. Places and sizes follow the 1920 by 1080 space and scale with the window.

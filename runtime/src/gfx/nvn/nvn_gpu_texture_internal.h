@@ -112,6 +112,12 @@ struct TexGpu {
     float scale = 1.0f;                                 // resolution scale: base is the NVN size times this ([gfx] render_scale, render targets only)
     uint32_t level_skip = 0;                            // [gfx] texture_cap: guest levels dropped from the top (image level i = guest level i + level_skip)
     bool scale_blocked = false;                         // was scaled, brought back to 1 (bound as a storage image, or paired with an unscaled target)
+    // tex_depth_twin: this depth image enlarged for a pass on a window texture (phones), its view, and the write generation it holds
+    gfx::Image twin;
+    VkImageView twin_view = VK_NULL_HANDLE;
+    VkExtent2D twin_ext = {0, 0};
+    uint64_t twin_gen = UINT64_MAX;                     // UINT64_MAX: not copied yet
+    VkImageLayout twin_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     std::map<std::array<uint32_t, 12>, VkImageView> views;
     int refs = 1;                                       // texture objects over the same storage share one image (render thread)
     struct SparseState* sparse = nullptr;               // a sparse-residency image (a big texture of a virtual pool), else null
@@ -344,6 +350,7 @@ inline TexGpu* tex_or_null(Texture* t, float want_scale = 1.0f) {
     return g->failed ? nullptr : g;
 }
 void move_layout(Frame& f, TexGpu& g, VkImageLayout to, int write_level = -1);
+uint32_t scaled_side(uint32_t side, float scale);   // a side of an image made at a resolution scale (whole pixels, rounded down)
 void copy_regions_to_image(Frame& f, TexGpu& g, VkBuffer buf, const std::vector<VkBufferImageCopy>& regions);
 void sparse_update(Texture* t, TexGpu& g, Frame& f);
 
