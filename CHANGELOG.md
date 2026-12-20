@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Mods
+- **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.
+- **Now** They draw over the game's picture and under the F1 menu. Places and sizes follow the 1920 by 1080 space and scale with the window.
+- **Still not** The text uses the F1 menu's font, which lacks some symbols.
+
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:

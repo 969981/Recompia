@@ -13,6 +13,7 @@
 #include "nxrt/config.h"
 #include "nxrt/game.h"
 #include "nxrt/log.h"
+#include "nxrt/mod_draw.h"
 #include "nxrt/module.h"
 #include "nxrt/notices.h"
 #include "nxrt/services.h"
@@ -336,6 +337,7 @@ void frame() {
         const auto& api = core_api();
         // The saves committed since the last frame, on this thread, before this frame's FrameStart: the fs listener only queues them.
         for (uint32_t n = h.saves_pending.exchange(0, std::memory_order_acq_rel); n; --n) api.loader_save_written(L);
+        mod_draw::next_frame();   // what the mods drew since the last frame goes on the picture
         api.loader_frame(L);
     }
 }

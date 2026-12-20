@@ -2,6 +2,7 @@
 // Play mode: loading the settings, start and stop, the process exit and the public API (play.h).
 #include "play_state.h"
 #include "nxrt/key_state.h"
+#include "nxrt/mod_draw.h"
 #include "nxrt/perf_report.h"
 #include "nxrt/screenshot.h"
 #include "nxrt/split.h"
@@ -293,7 +294,9 @@ bool start(const StartOptions& opt) {
             } else {
                 st.overlay->add_panel("Settings", [] { draw_settings_page(ui_host()); });
                 st.overlay->install_on_renderer();
-                if (const GamePlay* gp = game_play()) st.overlay->set_game_layer(gp->overlay_layer);   // its place: play_frame.cpp (picture rect)
+                // the mods' shapes and the game's own layer; their place: play_frame.cpp (picture rect)
+                const GamePlay* gp = game_play();
+                st.overlay->set_game_layer(mod_draw::layer(gp ? gp->overlay_layer : gfx::GameLayer{}));
                 apply_fps_counter(st.settings.fps);
             }
         }

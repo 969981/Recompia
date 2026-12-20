@@ -43,6 +43,12 @@ public:
     float px_per_mm() const override { return px_mm_; }
     void text(float x, float y, uint32_t rgba, const char* s) override { dl_->AddText(ImVec2(x_ + x, y_ + y), im_color(rgba), s); }
     float text_width(const char* s) const override { return ImGui::CalcTextSize(s).x; }
+    void line_px(float x0, float y0, float x1, float y1, uint32_t rgba, float width) override {
+        dl_->AddLine(ImVec2(x_ + x0, y_ + y0), ImVec2(x_ + x1, y_ + y1), im_color(rgba), width);
+    }
+    void text_sized(float x, float y, float size, uint32_t rgba, const char* s) override {
+        dl_->AddText(ImGui::GetFont(), size, ImVec2(x_ + x, y_ + y), im_color(rgba), s);
+    }
 
 private:
     TexFn tex_;
