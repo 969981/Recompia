@@ -26,6 +26,11 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed
+- **Before** When the game put a texture in its list of textures, the list was locked twice, and the old texture was cleaned up while it was still locked.
+- **Now** It is locked once, and the cleanup comes after. That takes a little less CPU work per frame, with the same picture.
+- **Still not** Frame rates limited by the graphics chip stay about the same.
+
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
 **Update** in the desktop launcher. This launcher update keeps your saves and shaders. If a mod changes its hooks, the launcher will tell you when to use **Set up again**.
