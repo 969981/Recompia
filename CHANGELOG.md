@@ -26,6 +26,11 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Fixed
+- **Before** Once the file of shaders prepared for your graphics chip was over 64 MB, new shaders were almost never added to it. They were built again at every start, and could be late in play. A big file from an older graphics driver was not replaced either, so every start began from nothing.
+- **Now** New shaders are saved at any file size, and a file from an older graphics driver is replaced.
+- **Still not** A shader no earlier session has used is still built during play, in the background.
+
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
 **Update** in the desktop launcher. This launcher update keeps your saves and shaders. If a mod changes its hooks, the launcher will tell you when to use **Set up again**.

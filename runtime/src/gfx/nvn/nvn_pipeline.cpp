@@ -79,7 +79,10 @@ std::unordered_map<VkShaderModule, uint64_t> g_module_ids;   // every module cre
 std::atomic<uint64_t> g_built_at_draw{0};                    // whole pipelines built by the render thread at a draw
 std::atomic<bool> g_cache_dirty{false};
 std::atomic<uint32_t> g_new_since_save{0};      // pipelines and parts created since the cache file was last written
-bool g_cache_big = false;                       // the file loaded at start was large (a shader preparation made it): rewritten rarely, see pipeline_cache_dirty
+constexpr size_t kCacheBig = 64u << 20;         // from here on a write of the cache file is worth spacing out, see save_spacing_passed
+std::atomic<size_t> g_cache_bytes{0};           // size of the cache file last loaded or written (0: none, or not usable)
+std::atomic<int64_t> g_last_save_ms{-1};        // steady clock at the last write (or the load of a big file), -1: none in this session
+int64_t steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // Producer modules with extra outputs (nvn_spirv_patch.h): (shader, slots as location * 4 + scalar type).
 std::map<std::pair<const ShaderInfo*, std::vector<uint32_t>>, VkShaderModule> g_variants;
 std::unordered_map<const ShaderInfo*, VkShaderModule> g_dual_src;
@@ -254,6 +257,17 @@ VkShaderStageFlagBits stage_bit(ShaderStage s) {
 std::mutex g_cache_mu;
 std::atomic<bool> g_cache_ready{false};
 
+// Whether the cache data's header (VkPipelineCacheHeaderVersionOne) names this GPU and driver. Data of another one is not an error for
+// vkCreatePipelineCache: it makes an empty cache and reports success.
+bool cache_data_matches(const std::vector<char>& data) {
+    VkPipelineCacheHeaderVersionOne h;
+    if (data.size() < sizeof h) return false;
+    std::memcpy(&h, data.data(), sizeof h);
+    const VkPhysicalDeviceProperties& p = device().properties();
+    return h.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE && h.vendorID == p.vendorID && h.deviceID == p.deviceID &&
+           std::memcmp(h.pipelineCacheUUID, p.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+}
+
 void ensure_cache() {
     if (g_cache_ready.load(std::memory_order_acquire)) return;
     std::lock_guard<std::mutex> lk(g_cache_mu);       // the prewarm workers and the render thread may get here together
@@ -277,28 +291,44 @@ void ensure_cache() {
     // costs a Metal compile of every pipeline at start (tens of seconds on a cold cache, seen as a black window).
     g_cache_path = config_get_str("nvn", "pipeline_cache", kDefaultPipelineCache);
     std::vector<char> data;
+    bool keep_file = false;                                              // a file that may be good but could not be used now: not written this session
     if (!g_cache_path.empty()) {
+        std::error_code ec;
+        keep_file = std::filesystem::exists(g_cache_path, ec);           // until it is read
         if (FILE* f = std::fopen(g_cache_path.c_str(), "rb")) {          // one read: the file can be hundreds of MB after a shader preparation
             std::fseek(f, 0, SEEK_END);
             const long len = std::ftell(f);
             std::fseek(f, 0, SEEK_SET);
-            if (len > 0) {
+            if (len >= 0) {
                 data.resize(static_cast<size_t>(len));
-                if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+                keep_file = std::fread(data.data(), 1, data.size(), f) != data.size();
+                if (keep_file) data.clear();
             }
             std::fclose(f);
         }
     }
-    g_cache_big = data.size() >= (64u << 20);
+    if (!data.empty() && !cache_data_matches(data)) {
+        NXLOG_I(kTag, "pipeline cache: %s (%zu bytes) is from another GPU or driver version: started empty, the next write replaces it",
+                g_cache_path.c_str(), data.size());
+        data.clear();
+    }
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     ci.initialDataSize = data.size();
     ci.pInitialData = data.empty() ? nullptr : data.data();
-    if (vkCreatePipelineCache(vkdev(), &ci, nullptr, &g_cache) != VK_SUCCESS) {
+    if (const VkResult r = vkCreatePipelineCache(vkdev(), &ci, nullptr, &g_cache); r != VK_SUCCESS) {
+        keep_file |= r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        NXLOG_W(kTag, "pipeline cache: the driver did not take %zu bytes from %s (%d): started empty", data.size(), g_cache_path.c_str(), static_cast<int>(r));
         ci.initialDataSize = 0;
         ci.pInitialData = nullptr;
         vkCreatePipelineCache(vkdev(), &ci, nullptr, &g_cache);
     } else if (!data.empty()) {
+        g_cache_bytes.store(data.size(), std::memory_order_relaxed);
+        if (data.size() >= kCacheBig) g_last_save_ms.store(steady_ms(), std::memory_order_relaxed);   // no write right after the start for a few new ones
         NXLOG_I(kTag, "pipeline cache loaded: %zu bytes from %s", data.size(), g_cache_path.c_str());
+    }
+    if (keep_file) {
+        NXLOG_W(kTag, "pipeline cache: %s could not be used now; it is kept and nothing is saved this session", g_cache_path.c_str());
+        g_cache_path.clear();
     }
     g_cache_ready.store(true, std::memory_order_release);
 }
@@ -324,8 +354,8 @@ bool cache_save_on() {
 // A write reads the whole cache out of the driver and rewrites the whole file, whatever was added, and any pipeline created in play made
 // one within 2 s. The first write of a session is not held back, and the write at exit (pipeline_cache_flush) is not either, so a
 // session that ends without a shutdown loses at most this many seconds of new pipelines from the file. 0: no least time.
-std::atomic<int64_t> g_last_save_ms{-1};        // steady clock at the last write, -1: none in this session
-int64_t steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// Not so from kCacheBig on (a shader preparation's file has hundreds of MB and takes longer to write): the time then counts once per full
+// 64 MB, the first write of a session waits that long too, and the write at exit needs 300 new pipelines (pipeline_cache_flush).
 bool save_spacing_passed() {
     static const int64_t gap_ms = [] {
         const int64_t s = std::clamp<int64_t>(config_get_int("nvn", "pipeline_cache_save_s", 30), 0, 3600);
@@ -333,48 +363,62 @@ bool save_spacing_passed() {
         return s * 1000;
     }();
     const int64_t last = g_last_save_ms.load(std::memory_order_relaxed);
-    return !gap_ms || last < 0 || steady_ms() - last >= gap_ms;
+    const int64_t times = std::max<int64_t>(1, static_cast<int64_t>(g_cache_bytes.load(std::memory_order_relaxed) / kCacheBig));
+    return !gap_ms || last < 0 || steady_ms() - last >= gap_ms * times;
 }
 
-void save_cache() {
-    if (!g_cache || g_cache_path.empty() || !cache_save_on()) return;
-    NXFT("pipe.cache.save");
-    g_last_save_ms.store(steady_ms(), std::memory_order_relaxed);
-    g_cache_dirty.store(false);
-    g_new_since_save.store(0);
+// Reads the cache out of the driver and replaces the file. Null when done, else what failed (the file is left as it was).
+const char* write_cache() {
     size_t n = 0;
-    if (vkGetPipelineCacheData(vkdev(), g_cache, &n, nullptr) != VK_SUCCESS || !n) return;
+    if (vkGetPipelineCacheData(vkdev(), g_cache, &n, nullptr) != VK_SUCCESS || !n) return "the driver gave no size";
+    const size_t before = g_cache_bytes.load(std::memory_order_relaxed);
+    if (n == before) return nullptr;                 // nothing added: the pipelines made since came out of the cache
+    n += n / 16;                                     // room for what other threads add meanwhile
     std::vector<char> data(n);
-    if (vkGetPipelineCacheData(vkdev(), g_cache, &n, data.data()) != VK_SUCCESS) return;
+    if (vkGetPipelineCacheData(vkdev(), g_cache, &n, data.data()) != VK_SUCCESS) return "the driver did not give all of it";
     // written to a temporary file and renamed, so a process that ends in the middle of it leaves the old cache intact
     const std::string tmp = g_cache_path + ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return;
         f.write(data.data(), static_cast<std::streamsize>(n));
-        if (!f) return;
+        f.close();
+        if (!f) return "the temporary file could not be written";
     }
     std::error_code ec;
     std::filesystem::rename(tmp, g_cache_path, ec);
-    if (ec) {
-        std::filesystem::remove(g_cache_path, ec);
-        std::filesystem::rename(tmp, g_cache_path, ec);
+    if (ec) return "the new file could not replace the old one";
+    if (n >= kCacheBig) NXLOG_I(kTag, "pipeline cache saved: %zu bytes (%zu before)", n, before);
+    g_cache_bytes.store(n, std::memory_order_relaxed);
+    return nullptr;
+}
+
+void save_cache() {
+    if (!g_cache || g_cache_path.empty() || !cache_save_on()) return;
+    static std::mutex mu;                            // the saver thread and the write at exit
+    std::lock_guard<std::mutex> lk(mu);
+    NXFT("pipe.cache.save");
+    g_last_save_ms.store(steady_ms(), std::memory_order_relaxed);
+    g_cache_dirty.store(false);
+    const uint32_t added = g_new_since_save.load();   // taken off after the write: an exit during it sees them and waits for the lock
+    if (const char* why = write_cache()) {           // still to be saved: tried again after the usual time, or at exit
+        g_cache_dirty.store(true);
+        NXLOG_W(kTag, "pipeline cache not saved to %s: %s", g_cache_path.c_str(), why);
+    } else {
+        g_new_since_save.fetch_sub(added);
     }
 }
 
 }  // namespace
 
-// A cache of hundreds of MB (the shader preparation's) is rewritten only after thousands of new pipelines: the new ones are few next to it and
-// the write takes seconds. The ordinary small cache is written whenever something new appeared, as before.
+// Something new to write, and the last write is long enough ago for a file of this size (save_spacing_passed).
 bool pipeline_cache_dirty() {
     if (!g_cache_dirty.load(std::memory_order_relaxed) || !cache_save_on()) return false;
-    if (g_cache_big && g_new_since_save.load(std::memory_order_relaxed) < 3000) return false;
     return save_spacing_passed();
 }
 void pipeline_cache_save() { save_cache(); }
-// The write at the end of a session: skipped when the cache is the big one of a preparation and little was added.
+// The write at the end of a session: skipped when the cache is big and little was added since the last background write.
 void pipeline_cache_flush() {
-    if (!g_cache_big || g_new_since_save.load(std::memory_order_relaxed) >= 300) save_cache();
+    if (g_cache_bytes.load(std::memory_order_relaxed) < kCacheBig || g_new_since_save.load(std::memory_order_relaxed) >= 300) save_cache();
 }
 
 bool GraphicsKey::operator==(const GraphicsKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
@@ -1455,7 +1499,7 @@ void pipeline_shutdown() {
     prewarm_shutdown();
     aw_stop();
     gpl_stop();
-    if (!g_cache_big || g_new_since_save.load() >= 300) save_cache();
+    pipeline_cache_flush();
     for (auto& [h, bucket] : g_gfx)
         for (auto& e : bucket) {
             if (e.second) vkDestroyPipeline(d, e.second, nullptr);
@@ -1493,6 +1537,7 @@ void pipeline_shutdown() {
     g_cache_ready.store(false);
     g_cache_dirty.store(false);
     g_last_save_ms.store(-1);
+    g_cache_bytes.store(0);
     g_pipeline_count.sub(g_pipeline_count.get());
 }
 
