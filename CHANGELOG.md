@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-### Mods
-- Built-in mods automatically check for compatible Modtopia releases. Community Achievements now tracks ten achievements on game 3.0.0 and keeps progress separate for each player. Previously earned achievements remain visible.
-
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
@@ -28,6 +25,18 @@
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
+
+## 0.25.9 (build C: Curupira Hotfix a9)
+
+**Update** in the desktop launcher. This launcher update keeps your saves and shaders. If a mod changes its hooks, the launcher will tell you when to use **Set up again**.
+
+### Fixed
+- Community Achievements 0.4.5 tracks ten achievements on game 3.0.0 across habitats, recipes, town levels, story scenes and memory pieces. Progress now follows the selected player. Previously earned achievements stay visible.
+
+### Changed
+- The launcher checks for compatible updates to installed official mods at startup. Third-party mods still follow your automatic update setting. Disabled mods stay disabled.
+- All 20 official mods now share one [Modtopia release](https://github.com/Dittobyte/modtopia/releases/tag/mods-v2026.12.19.1). Each mod keeps its own download, settings and ratings.
+- Use **Report a problem** on the Mods page for [Modtopia issues](https://github.com/Dittobyte/modtopia/issues/new). For general Recompia bugs, use **Settings > About**.
 
 ## 0.25.8 (build C: Chupacabra Hotfix a8)
 
