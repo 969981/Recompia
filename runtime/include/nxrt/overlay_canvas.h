@@ -36,6 +36,9 @@ public:
     virtual float px_per_mm() const = 0;
     virtual void text(float x, float y, uint32_t rgba, const char* s) = 0;   // x, y = the top left of the first line; '\n' starts a line
     virtual float text_width(const char* s) const = 0;
+    // for shapes that scale with the picture (the mods', nxrt/mod_draw.h): a line `width` pixels wide, text `size` pixels high
+    virtual void line_px(float x0, float y0, float x1, float y1, uint32_t rgba, float width) = 0;
+    virtual void text_sized(float x, float y, float size, uint32_t rgba, const char* s) = 0;
 };
 
 // The game's layer: active() says whether there is anything to draw this frame (false or null: the overlay does no work for it).

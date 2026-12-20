@@ -23,6 +23,7 @@
 #include "nxrt/key_state.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/mod_draw.h"
 #include "nxrt/module.h"
 #include "nxrt/notices.h"
 #include "nxrt/screenshot.h"
@@ -209,6 +210,20 @@ int be_audio_clear(void*, int voice) {
     return MT_OK;
 }
 
+// What a mod draws over the picture (nxrt/mod_draw.h). The core has checked the values and holds each mod to MT_DRAW_MAX shapes a frame.
+int be_draw_line(void*, float x0, float y0, float x1, float y1, float width, uint32_t rgba) {
+    mod_draw::line(x0, y0, x1, y1, width, rgba);
+    return MT_OK;
+}
+int be_draw_rect(void*, float x, float y, float w, float h, uint32_t rgba) {
+    mod_draw::rect(x, y, w, h, rgba);
+    return MT_OK;
+}
+int be_draw_text(void*, float x, float y, float size, uint32_t rgba, const char* text) {
+    mod_draw::text(x, y, size, rgba, text);
+    return MT_OK;
+}
+
 // A mod's message over the picture (nxrt/notices.h); its newer one replaces its earlier one.
 int be_notify(void*, const char* mod_id, const char* text, double seconds) {
     if (!mod_id || !text) return MT_ERR_UNKNOWN;
@@ -309,6 +324,9 @@ MtBackend make_backend() {
     be.screenshot = &be_screenshot;
     be.key_down = &be_key_down;
     be.color_matrix = &be_color_matrix;
+    be.draw_line = &be_draw_line;
+    be.draw_rect = &be_draw_rect;
+    be.draw_text = &be_draw_text;
     if (ui_layer::supported()) be.ui_visible = &be_ui_visible;
     be.net_request = &be_net_request;
     be.pad_read = &be_pad_read;
