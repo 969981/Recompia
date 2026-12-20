@@ -26,6 +26,11 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed (Android)
+- **Before** On phones, every graphics command the game recorded went through the general path for functions the port provides, which notes the name of each call for freeze reports.
+- **Now** The short recording commands are called directly, like the game's own functions. The game thread that records them has less work per frame, with the same picture.
+- **Still not** Frame rates limited by the graphics chip stay about the same.
+
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
 **Update** in the desktop launcher. This launcher update keeps your saves and shaders. If a mod changes its hooks, the launcher will tell you when to use **Set up again**.

@@ -9,6 +9,15 @@
 namespace nxrt::nvn::abi {
 namespace {
 std::atomic<unsigned> g_mismatches{0};
+
+// Command recording and the small state objects it reads: called thousands of times a frame. They wait for nothing but short locks and never
+// ask for their name; the game's command-memory callback, which the thunk may run after one, runs without it.
+bool records_commands(const char* name) {
+    for (const char* prefix : {"nvnCommandBuffer", "nvnTexturePoolRegister", "nvnBufferGet", "nvnTextureView", "nvnSampler", "nvnVertex",
+                               "nvnBlend", "nvnDepthStencil", "nvnPolygon", "nvnColor", "nvnChannelMask", "nvnMultisample"})
+        if (!std::strncmp(name, prefix, std::strlen(prefix))) return true;
+    return false;
+}
 }
 
 bool register_checked(const char* name, HleFn fn, char ret, const char* args) {
@@ -36,7 +45,9 @@ bool register_checked(const char* name, HleFn fn, char ret, const char* args) {
             return false;
         }
     }
-    return register_impl(name, fn);
+    if (!register_impl(name, fn)) return false;
+    if (records_commands(name)) hle_mark_direct(name);
+    return true;
 }
 
 unsigned mismatches() { return g_mismatches.load(); }

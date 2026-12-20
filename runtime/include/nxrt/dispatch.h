@@ -37,6 +37,10 @@ HleFn hle_lookup(const char* name);                       // the registered hand
 // A leaf handler (no guest calls, no faults it must report as the import's, called often: strlen, memcpy) that an import call runs
 // directly, skipping the per-thunk call count, [hle] trace and the in_import bookkeeping. The name must be registered first.
 void hle_mark_leaf(const char* name);
+// A short handler the guest calls by address thousands of times a frame (NVN command recording). Phones call it like a lifted function, from
+// the context's function cache, without the name bookkeeping: hle_current_name() and Ctx::in_import do not say it is running. Not for a
+// handler that waits for another thread's work (a freeze report names it from in_import) or that asks for its own name. The name must be registered first.
+void hle_mark_direct(const char* name);
 HleFn hle_leaf_fn(uint64_t addr);                         // the handler of a leaf thunk at addr, else nullptr
 bool hle_is_thunk(uint64_t addr);
 const char* hle_name_at(uint64_t addr);                   // name behind a thunk address or nullptr

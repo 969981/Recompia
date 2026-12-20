@@ -15,6 +15,7 @@
 // The same signature is used the other way round by the tests: abi::Caller<R(A...)> marshals a C++ call into guest
 // registers and runs the thunk the way the generated code's call_indirect does, so a test calls NVN exactly like a game.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <tuple>
@@ -127,7 +128,10 @@ inline void write_result(::Ctx* c, R v) {
 // ---- the thunk ---------------------------------------------------------------------------------------------------------
 // Set when a recording ran out of the command or control memory the game added (api_cmdbuf.cpp): the thunk calls the game's
 // memory callback after the NVN function returns, with no lock held, on the recording thread.
+// The count of threads with one queued is looked at first: it is nearly always 0, and a thread_local in the dlopened Android library is a
+// call of the TLSDESC resolver, here once per NVN call. A thread always sees its own increment.
 inline thread_local bool t_cmdmem_pending = false;
+inline std::atomic<uint32_t> g_cmdmem_pending{0};
 void cmdmem_run_pending(::Ctx* c);
 
 template <auto Fn>
@@ -147,7 +151,7 @@ struct Thunk<Fn> {
             write_result<R>(c, r);
         }
         if (t0) api_stats::note_call(ft::tsc() - t0);          // before the game's memory callback: that is game code
-        if (t_cmdmem_pending) cmdmem_run_pending(c);
+        if (g_cmdmem_pending.load(std::memory_order_relaxed) != 0 && t_cmdmem_pending) [[unlikely]] cmdmem_run_pending(c);
     }
 };
 
