@@ -621,13 +621,28 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
     return m;
 }
 
+// A fragment shader's words for Adreno (Qualcomm, 0x5143), whose compiler makes slow code of the translated lighting loops and uniform
+// reads (spirv_frag_passes). Every other GPU keeps its words, and with them its driver cache. False: `out` is not used.
+static bool adreno_fragment_words(const ShaderInfo& s, const std::vector<uint32_t>& words, std::vector<uint32_t>& out) {
+    if (s.stage != ShaderStage::Fragment || device().properties().vendorID != 0x5143) return false;
+    if (!spirv_frag_passes(words, out)) return false;
+    NXLOG_D(kTag, "frag_passes: shader %s: %zu -> %zu words", s.hash.c_str(), words.size(), out.size());
+    return true;
+}
+
 VkShaderModule shader_module(const ShaderInfo* s) {
     if (!s) return VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        auto it = g_modules.find(s);
+        if (it != g_modules.end()) return it->second;
+    }
+    const SpirvWords w = shader_words(s);      // read and rewritten outside the lock: a large shader takes milliseconds, and draws look up modules
+    std::vector<uint32_t> cheaper;
+    const bool rewritten = w && adreno_fragment_words(*s, *w, cheaper);
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_modules.find(s);
-    if (it != g_modules.end()) return it->second;
-    const SpirvWords w = shader_words(s);
-    VkShaderModule m = w ? create_module(*w, s->hash.c_str()) : VK_NULL_HANDLE;
+    if (auto it = g_modules.find(s); it != g_modules.end()) return it->second;      // another thread was faster
+    VkShaderModule m = w ? create_module(rewritten ? cheaper : *w, s->hash.c_str()) : VK_NULL_HANDLE;
     g_modules[s] = m;
     return m;
 }

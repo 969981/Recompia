@@ -26,6 +26,11 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed
+- **Before** On Adreno phones, the shaders that light the world ran loops and repeated reads that the driver's compiler could not simplify.
+- **Now** Those shaders are simplified before the driver gets them, with the same picture. The graphics chip has less to do per frame.
+- **Still not** Other graphics chips keep their shaders as they were. On Adreno, the driver builds the changed shaders once more, so the first session can stutter a little.
+
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
 **Update** in the desktop launcher. This launcher update keeps your saves and shaders. If a mod changes its hooks, the launcher will tell you when to use **Set up again**.
