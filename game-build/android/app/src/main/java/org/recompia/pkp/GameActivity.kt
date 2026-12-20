@@ -24,6 +24,8 @@ class GameActivity : SDLActivity() {
     private var session: org.json.JSONObject? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Ensure pkp.ini reflects the active player profile before the runtime reads it.
+        runCatching { Profiles.applyActive(this) }
         session = intent?.getStringExtra(GameLauncher.EXTRA_SESSION)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
         problem = when {
             session == null -> checkGame()

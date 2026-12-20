@@ -544,4 +544,28 @@
     <string name="ui_set_hdr_white">ペーパーホワイト</string>
     <string name="ui_set_hdr_boost">ハイライト強調</string>
     <string name="ui_set_hdr_note">変更は、次回のゲーム起動時に有効になります。「ネイティブ」では、ゲームが指定するHDRレベルを使います。</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">プレイヤー</string>
+    <string name="ui_profiles_home_one">%1$s · 1 人のプレイヤー</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d 人のプレイヤー</string>
+    <string name="ui_profiles_active_pill">プレイヤー: %1$s</string>
+    <string name="ui_profiles_body">各プレイヤーはこの端末上に専用のセーブデータ、ゲーム設定、操作設定を持ちます。</string>
+    <string name="ui_profiles_active">使用中</string>
+    <string name="ui_profiles_switch">切り替え</string>
+    <string name="ui_profiles_rename">名前変更</string>
+    <string name="ui_profiles_remove">削除</string>
+    <string name="ui_profiles_add">プレイヤーを追加</string>
+    <string name="ui_profiles_name_label">プレイヤー名</string>
+    <string name="ui_profiles_create">作成</string>
+    <string name="ui_profiles_save">保存</string>
+    <string name="ui_profiles_no_save">セーブデータなし</string>
+    <string name="ui_profiles_save_size">セーブデータ: %1$s</string>
+    <string name="ui_profiles_running">プレイヤーを切り替えたり編集したりする前に、ゲームを終了してください。</string>
+    <string name="ui_profiles_rename_title">プレイヤー名を変更</string>
+    <string name="ui_profiles_remove_title">%1$s を削除しますか？</string>
+    <string name="ui_profiles_remove_body">%1$s をプレイヤー一覧から削除します。セーブデータと設定フォルダは端末に残ります。</string>
+    <string name="ui_profiles_err_empty">プレイヤー名を入力してください。</string>
+    <string name="ui_profiles_err_too_long">名前は %1$d 文字以内にしてください。</string>
+    <string name="ui_profiles_err_control">名前に使用できない文字が含まれています。</string>
+    <string name="ui_profiles_err_duplicate">同じ名前のプレイヤーが既に存在します。</string>
 </resources>

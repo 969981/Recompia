@@ -71,9 +71,62 @@ class Ini private constructor(private val lines: MutableList<String>, private va
         }
     }
 
-    /** Removes the key's line (the last one, as [get] reads it); nothing else changes. */
-    fun remove(section: String, key: String) {
-        find(section, key)?.let { lines.removeAt(it) }
+    /** Removes every line setting the key in [section]; returns whether any line was removed. */
+    fun remove(section: String, key: String): Boolean {
+        var removed = false
+        while (true) {
+            val idx = find(section, key) ?: break
+            lines.removeAt(idx)
+            removed = true
+        }
+        return removed
+    }
+
+    /** Keeps only sections/keys where [keep] returns true (key is null for a section header check, lowercase otherwise).
+     *  Section headers, comments and blank lines inside a section stay only when the section itself or at least one key in it is kept. */
+    fun filtered(keep: (section: String, key: String?) -> Boolean): Ini {
+        val out = mutableListOf<String>()
+        var cur = ""
+        var whole = keep("", null)
+        var any = false
+        val block = mutableListOf<String>()
+        fun flush() {
+            if (whole || any) out.addAll(block)
+            block.clear()
+        }
+        for (line in lines) {
+            val name = sectionName(line)
+            if (name != null) {
+                flush()
+                cur = name
+                whole = keep(cur, null)
+                any = false
+                block.add(line)
+                continue
+            }
+            val eq = keyEq(line)
+            if (eq != null) {
+                val key = line.substring(0, eq).trim().lowercase()
+                if (keep(cur, key)) {
+                    block.add(line)
+                    any = true
+                }
+            } else {
+                block.add(line)
+            }
+        }
+        flush()
+        return Ini(out, eol, finalEol || lines.isEmpty())
+    }
+
+    /** Appends [other]'s lines after this ini (with a separating blank line when needed); does not mutate either ini. */
+    fun joined(other: Ini): Ini {
+        val out = lines.toMutableList()
+        if (other.lines.isNotEmpty()) {
+            if (out.isNotEmpty() && out.last().isNotEmpty()) out.add("")
+            out.addAll(other.lines)
+        }
+        return Ini(out, eol, finalEol || out.isEmpty())
     }
 
     fun text(): String = lines.joinToString(eol) + if (finalEol && lines.isNotEmpty()) eol else ""
@@ -101,6 +154,8 @@ class Ini private constructor(private val lines: MutableList<String>, private va
     }
 
     companion object {
+        fun empty(): Ini = Ini(mutableListOf(), "\n", true)
+
         /** Throws if the editor loses a line it must keep. The debug fake builder runs it before every fake build. */
         fun selfCheck() {
             val i = parse("; c\r\n[Display]\r\nVsync = 1 ; keep\r\nunknown=x\r\n")

@@ -114,6 +114,10 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     lint {
         abortOnError = false
     }
@@ -143,6 +147,9 @@ dependencies {
     // .nup game packages hold zstd-compressed files (build/Nup.kt): zstd-jni's decoder (BSD-2-Clause, zstd BSD-3-Clause); 1.5.7-12 is the newest that builds against compileSdk 36 (later ones ask for 37)
     implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
 
 // The settings schemas, the supported dump's hashes and the credits/legal text, straight from the repo (the UI reads them).

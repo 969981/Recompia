@@ -21,6 +21,8 @@ object Paths {
     val buildDir: File get() = File(dataRoot, "build")
     val pkpIni: File get() = File(dataRoot, "pkp.ini")
     val controlsIni: File get() = File(dataRoot, "controls.ini")
+    val profilesFile: File get() = File(dataRoot, Profiles.FILE)
+    val profilesDir: File get() = File(dataRoot, Profiles.DIR)
     val devGameLibrary: File get() = File(buildDir, GAME_LIBRARY)
     /** The player's Modtopia mods (game::ModHost mods_dir, relative to the data root, the game's working directory). */
     val modsDir: File get() = File(dataRoot, "mods")

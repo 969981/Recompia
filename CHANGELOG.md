@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added (Android)
+- **Before** The Android app had no player profile management: everyone on the same phone or tablet shared one save slot and one set of settings, even though the desktop launcher already supports multiple players via `profiles.json`.
+- **Now** Home has a **Players** screen to add, switch, rename, and remove players, and shows the active player pill when more than one player exists. Profiles use the desktop launcher's `profiles.json` v2 layout (`profiles/<id>/{profile.json, player.ini, controls.ini}` and `save/account/<accountKey>`), so saves and profiles match across PC and Android. Per-player settings are routed to each player's `player.ini` / `controls.ini` according to the runtime schemas while machine-level settings remain shared in `pkp.ini`. Removing a player keeps their save and profile folder on disk. Translated into all 11 supported languages.
+- **Still not** Touch overlay layouts stay shared across players, and there is no in-app save export/import UI per player yet. Update only: no Set up again, shaders are unchanged.
+
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:

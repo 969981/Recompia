@@ -545,4 +545,28 @@
     <string name="ui_set_hdr_white">纸白亮度</string>
     <string name="ui_set_hdr_boost">高光增强</string>
     <string name="ui_set_hdr_note">更改将在下次启动游戏时生效。原生模式使用游戏声明的 HDR 级别。</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">玩家档案</string>
+    <string name="ui_profiles_home_one">%1$s · 1 位玩家</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d 位玩家</string>
+    <string name="ui_profiles_active_pill">玩家：%1$s</string>
+    <string name="ui_profiles_body">每位玩家在这台设备上都有自己独立的存档、游戏设置和操作配置。</string>
+    <string name="ui_profiles_active">当前</string>
+    <string name="ui_profiles_switch">切换</string>
+    <string name="ui_profiles_rename">重命名</string>
+    <string name="ui_profiles_remove">移除</string>
+    <string name="ui_profiles_add">添加玩家</string>
+    <string name="ui_profiles_name_label">玩家名称</string>
+    <string name="ui_profiles_create">创建</string>
+    <string name="ui_profiles_save">保存</string>
+    <string name="ui_profiles_no_save">暂无存档</string>
+    <string name="ui_profiles_save_size">存档：%1$s</string>
+    <string name="ui_profiles_running">请先关闭游戏，再切换或编辑玩家档案。</string>
+    <string name="ui_profiles_rename_title">重命名玩家</string>
+    <string name="ui_profiles_remove_title">移除“%1$s”？</string>
+    <string name="ui_profiles_remove_body">仅将“%1$s”从玩家列表中移除。其存档文件和设置文件夹仍会保留在设备上。</string>
+    <string name="ui_profiles_err_empty">请输入玩家名称。</string>
+    <string name="ui_profiles_err_too_long">名称不能超过 %1$d 个字符。</string>
+    <string name="ui_profiles_err_control">名称包含无效字符。</string>
+    <string name="ui_profiles_err_duplicate">已存在同名玩家。</string>
 </resources>

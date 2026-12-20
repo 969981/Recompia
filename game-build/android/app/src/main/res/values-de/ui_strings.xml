@@ -544,4 +544,28 @@
     <string name="ui_set_hdr_white">Papierweiß</string>
     <string name="ui_set_hdr_boost">Glanzlichter verstärken</string>
     <string name="ui_set_hdr_note">Änderungen gelten ab dem nächsten Spielstart. Nativ verwendet die vom Spiel angegebenen HDR-Werte.</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">Spieler</string>
+    <string name="ui_profiles_home_one">%1$s · 1 Spieler</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d Spieler</string>
+    <string name="ui_profiles_active_pill">Spieler: %1$s</string>
+    <string name="ui_profiles_body">Jeder Spieler hat auf diesem Gerät eigene Spielstände, Spieleinstellungen und Steuerung.</string>
+    <string name="ui_profiles_active">Aktiv</string>
+    <string name="ui_profiles_switch">Wechseln</string>
+    <string name="ui_profiles_rename">Umbenennen</string>
+    <string name="ui_profiles_remove">Entfernen</string>
+    <string name="ui_profiles_add">Spieler hinzufügen</string>
+    <string name="ui_profiles_name_label">Spielername</string>
+    <string name="ui_profiles_create">Erstellen</string>
+    <string name="ui_profiles_save">Speichern</string>
+    <string name="ui_profiles_no_save">Noch kein Spielstand</string>
+    <string name="ui_profiles_save_size">Spielstand: %1$s</string>
+    <string name="ui_profiles_running">Schließe das Spiel, bevor du Spieler wechselst oder bearbeitest.</string>
+    <string name="ui_profiles_rename_title">Spieler umbenennen</string>
+    <string name="ui_profiles_remove_title">%1$s entfernen?</string>
+    <string name="ui_profiles_remove_body">Entfernt %1$s aus der Spielerliste. Spielstände und Einstellungsordner bleiben auf dem Gerät.</string>
+    <string name="ui_profiles_err_empty">Gib einen Spielernamen ein.</string>
+    <string name="ui_profiles_err_too_long">Der Name darf höchstens %1$d Zeichen lang sein.</string>
+    <string name="ui_profiles_err_control">Der Name enthält ungültige Zeichen.</string>
+    <string name="ui_profiles_err_duplicate">Ein Spieler mit diesem Namen existiert bereits.</string>
 </resources>
