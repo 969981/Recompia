@@ -52,6 +52,8 @@
 - **Now** The short recording commands are called directly, like the game's own functions. The game thread that records them has less work per frame, with the same picture.
 - **Before** For every draw, the groups of textures and buffers already prepared in a frame were looked up in a slow kind of list, and stencil settings were sent to the graphics driver even while stencil was off.
 - **Now** The lookup goes through one compact table, and settings that have no effect are not sent. That takes less CPU work per frame, with the same picture.
+- **Before** When the game put a texture in its list of textures, the list was locked twice, and the old texture was cleaned up while it was still locked.
+- **Now** It is locked once, and the cleanup comes after. That takes a little less CPU work per frame, with the same picture.
 - **Still not** Frame rates limited by the graphics chip stay about the same.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)

@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 #include "nvn_cmd.h"
 #include "nvn_core.h"
@@ -365,10 +366,10 @@ uint64_t nvnBufferGetDebugID(const NVNbuffer* buffer) {
 
 // ---- texture pools ---------------------------------------------------------------------------------------------------------
 // [nvn] pool_reg_skip_same (default true): a texture or sampler registration that finds the same entry already in its slot (the same
-// texture object and view, or a bit-identical sampler) is not written again. Nothing a handle resolves to changes, so it takes no
-// exclusive lock (which waits for the replay's readers) and does not bump g_bind_gen and g_tex_scan_epoch: the replay's descriptor
-// set memos ([nvn] set_reuse) and textures_note_bound's per-thread memo stay valid. The same Texture* is the same object: the entry holds a
-// reference, so a new texture cannot be made at that address while the old one is in the slot. false: every registration is written.
+// texture object and view, or a bit-identical sampler) is not written again. Nothing a handle resolves to changes, so it does not bump
+// g_bind_gen and g_tex_scan_epoch: the replay's descriptor set memos ([nvn] set_reuse) and textures_note_bound's per-thread memo stay valid.
+// The same Texture* is the same object: the entry holds a reference, so a new texture cannot be made at that address while the old one is in
+// the slot. false: every registration is written.
 bool pool_reg_skip_same() {
     static const bool on = [] {
         const bool v = config_get_bool("nvn", "pool_reg_skip_same", true);
@@ -424,23 +425,19 @@ void texture_pool_register(const NVNtexturePool* pool, int id, const NVNtexture*
     const bool has_view = view != nullptr;
     TexturePool::Entry& e = tp->entries[static_cast<size_t>(id)];   // entries is sized once, by Initialize
     api_stats::count(api_stats::kTexReg);
-    if (pool_reg_skip_same() || api_stats::on()) {
-        bool same;
-        {
-            std::shared_lock<std::shared_mutex> sl(tp->lock);   // never waits for the replay's readers, only for a writer
-            same = e.used && e.tex.get() == t && e.has_view == has_view && e.view == info;
-        }
-        if (same) {
-            api_stats::count(api_stats::kTexRegSame);
-            if (pool_reg_skip_same()) {
-                if (t && gpu::active()) gpu::texture_registered(t);   // the background preparation hint, as below
-                return;
-            }
-        }
-    }
+    // One lock for the look and the write. The texture that leaves the slot is let go after it (old is declared first): its destructor takes other locks.
+    Ref<Texture> old;
     std::unique_lock<std::shared_mutex> lk(tp->lock, std::defer_lock);
     { NXFT("tex.pool_register.lock"); lk.lock(); }      // the wait for readers of the pool's entries (a draw resolving texture ids)
-    e.tex = Ref<Texture>::share(t);
+    if (e.used && e.tex.get() == t && e.has_view == has_view && e.view == info) {
+        api_stats::count(api_stats::kTexRegSame);
+        if (pool_reg_skip_same()) {
+            lk.unlock();
+            if (t && gpu::active()) gpu::texture_registered(t);   // the background preparation hint, as below
+            return;
+        }
+    }
+    old = std::exchange(e.tex, Ref<Texture>::share(t));
     e.view = info;
     e.has_view = has_view;
     if (!e.used) g_texture_handles.add(1);
@@ -448,6 +445,7 @@ void texture_pool_register(const NVNtexturePool* pool, int id, const NVNtexture*
     be::tx_mark(be::TxMark::Reg, t);
     be::g_tex_scan_epoch.fetch_add(1, std::memory_order_relaxed);   // a new texture sits behind this id now
     be::g_bind_gen.fetch_add(1, std::memory_order_relaxed);
+    lk.unlock();
     if (t && gpu::active()) gpu::texture_registered(t);   // registered: it is going to be sampled (background preparation, nvn_texprep.h)
 }
 
