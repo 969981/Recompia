@@ -26,6 +26,9 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed
+- SGSR 2 is sharper: its sharpening works in a perceptual space, so dark, mid and bright HDR edges are sharpened as much as SDR ones. It is also cheaper: its input pass is folded into its first pass and the sharpening reads values prepared by the upscale. Each part can be switched off with an `[upscale] sgsr2_*` key (runtime/docs/CONFIG.md). An exact still-camera test is available as an option (`sgsr2_still`, off by default: it calms a still picture but can leave a trail behind things that move while the camera stands still).
+
 ## 0.25.10 (build C: Cyclops Hotfix a10)
 
 **Update** in the desktop launcher or install the new Android APK over your current version. Saves and translated shaders are kept. No **Set up again** is needed. On Adreno, you may see brief stutters during the first session while the graphics driver compiles changed shaders.
