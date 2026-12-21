@@ -27,8 +27,11 @@ public:
 
     VkImageView upscale(VkCommandBuffer cb, VkImageView src, VkExtent2D in_view, VkExtent2D in_tex, VkExtent2D out, bool linear_hdr, float prescale,
                         float sharpness, VkExtent2D out_tex = {}) override;
+    // The same pass written into `dst`, a storage view of an R16G16B16A16_SFLOAT image of at least `out` in GENERAL layout, instead of the
+    // image of its own. The caller synchronizes dst on both sides.
+    void upscale_into(VkCommandBuffer cb, VkImageView src, VkImageView dst, VkExtent2D in_view, VkExtent2D in_tex, VkExtent2D out, bool linear_hdr);
     uint32_t frames() const { return frames_; }
-    VkImage image() const { return img_.image; }   // the last result (R16G16B16A16_SFLOAT, GENERAL layout)
+    VkImage image() const { return img_.image; }   // the last result of upscale() (R16G16B16A16_SFLOAT, GENERAL layout)
 
     static constexpr uint32_t kSetRing = 16;
 

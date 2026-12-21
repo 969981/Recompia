@@ -123,12 +123,8 @@ void SgsrSpatial::shutdown() {
     dev_ = nullptr;
 }
 
-VkImageView SgsrSpatial::upscale(VkCommandBuffer cb, VkImageView src, VkExtent2D in_view, VkExtent2D in_tex, VkExtent2D out, bool linear_hdr, float prescale,
-                                float sharpness, VkExtent2D out_tex) {
-    (void)prescale;
-    (void)sharpness;   // SGSR sharpens by its own constant (EdgeSharpness 2); Catmull-Rom has none
-    if (!dev_ || !src || !in_view.width || !in_view.height || !out.width || !out.height) return VK_NULL_HANDLE;
-    const VkExtent2D res{std::max(out.width, out_tex.width), std::max(out.height, out_tex.height)};   // the image; the pass writes the out part only
+void SgsrSpatial::upscale_into(VkCommandBuffer cb, VkImageView src, VkImageView dst_view, VkExtent2D in_view, VkExtent2D in_tex, VkExtent2D out,
+                               bool linear_hdr) {
     // the input part (from texel 0, 0) fills the output: uv over out maps to that part of the whole input image
     const float push[12] = {1.0f / static_cast<float>(in_tex.width), 1.0f / static_cast<float>(in_tex.height), static_cast<float>(in_tex.width),
                            static_cast<float>(in_tex.height), static_cast<float>(out.width), static_cast<float>(out.height),
@@ -138,6 +134,36 @@ VkImageView SgsrSpatial::upscale(VkCommandBuffer cb, VkImageView src, VkExtent2D
                             // part a scene of larger targets holds stale pixels (the game's dynamic resolution)
                             std::max(0.5f, static_cast<float>(in_view.width) - 2.0f) / static_cast<float>(in_tex.width),
                             std::max(0.5f, static_cast<float>(in_view.height) - 2.0f) / static_cast<float>(in_tex.height), linear_hdr ? 1.0f : 0.0f, 0.0f};
+    VkDescriptorSet set = sets_[next_];
+    next_ = (next_ + 1) % kSetRing;
+    const VkDescriptorImageInfo smp = {linear_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorImageInfo in = {VK_NULL_HANDLE, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo dst = {VK_NULL_HANDLE, dst_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorType types[3] = {VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    const VkDescriptorImageInfo* infos[3] = {&smp, &in, &dst};
+    VkWriteDescriptorSet w[3] = {};
+    for (uint32_t i = 0; i < 3; ++i) {
+        w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[i].dstSet = set;
+        w[i].dstBinding = i;
+        w[i].descriptorCount = 1;
+        w[i].descriptorType = types[i];
+        w[i].pImageInfo = infos[i];
+    }
+    vkUpdateDescriptorSets(dev_->device(), 3, w, 0, nullptr);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
+    vkCmdPushConstants(cb, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, kPushBytes, push);
+    vkCmdDispatch(cb, (out.width + kBlock - 1) / kBlock, (out.height + kBlock - 1) / kBlock, 1);
+    ++frames_;
+}
+
+VkImageView SgsrSpatial::upscale(VkCommandBuffer cb, VkImageView src, VkExtent2D in_view, VkExtent2D in_tex, VkExtent2D out, bool linear_hdr, float prescale,
+                                float sharpness, VkExtent2D out_tex) {
+    (void)prescale;
+    (void)sharpness;   // SGSR sharpens by its own constant (EdgeSharpness 2); Catmull-Rom has none
+    if (!dev_ || !src || !in_view.width || !in_view.height || !out.width || !out.height) return VK_NULL_HANDLE;
+    const VkExtent2D res{std::max(out.width, out_tex.width), std::max(out.height, out_tex.height)};   // the image; the pass writes the out part only
     if (!img_ || extent_.width != res.width || extent_.height != res.height) {
         if (img_) {
             dev_->wait_idle();
@@ -173,30 +199,9 @@ VkImageView SgsrSpatial::upscale(VkCommandBuffer cb, VkImageView src, VkExtent2D
                    VK_ACCESS_2_SHADER_WRITE_BIT);
     }
 
-    VkDescriptorSet set = sets_[next_];
-    next_ = (next_ + 1) % kSetRing;
-    const VkDescriptorImageInfo smp = {linear_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-    const VkDescriptorImageInfo in = {VK_NULL_HANDLE, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    const VkDescriptorImageInfo dst = {VK_NULL_HANDLE, img_.view, VK_IMAGE_LAYOUT_GENERAL};
-    const VkDescriptorType types[3] = {VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-    const VkDescriptorImageInfo* infos[3] = {&smp, &in, &dst};
-    VkWriteDescriptorSet w[3] = {};
-    for (uint32_t i = 0; i < 3; ++i) {
-        w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        w[i].dstSet = set;
-        w[i].dstBinding = i;
-        w[i].descriptorCount = 1;
-        w[i].descriptorType = types[i];
-        w[i].pImageInfo = infos[i];
-    }
-    vkUpdateDescriptorSets(dev_->device(), 3, w, 0, nullptr);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
-    vkCmdPushConstants(cb, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, kPushBytes, push);
-    vkCmdDispatch(cb, (out.width + kBlock - 1) / kBlock, (out.height + kBlock - 1) / kBlock, 1);
+    upscale_into(cb, src, img_.view, in_view, in_tex, out, linear_hdr);
     to_general(cb, img_.image, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-    ++frames_;
     return img_.view;
 }
 

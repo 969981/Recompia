@@ -35,6 +35,9 @@
 - **Before** On phones with an Adreno GPU, many shaders looked up each texture's resolution scale before reading it, also when no texture was scaled.
 - **Now** At the default resolution scales those shaders run without the lookup, with the same picture.
 - **Still not** Changing the shadow quality while playing compiles some shaders again, and phones with other GPUs run as before.
+- **Before** On phones, the upscaled scene was written into an image of its own and then copied into the game's.
+- **Now** With HDR on and an Adreno 7xx or newer, the upscaler writes into the game's image directly, with the same picture.
+- **Still not** Without HDR, and on other GPUs, the copy stays.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
