@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Android
+- **Before** The check for "no texture is scaled" looked only at the shadow quality's scale, not at the phone app's shadow map scale it is multiplied with. With a quality and a map scale whose product is 1 (High with half-size maps), every draw still filled the per-texture scale data and Adreno phones did not use their faster shaders without texture scales. At render scale 1 with a product below 1 (Normal with half-size maps), the scale data was skipped although the shadow maps were smaller, so shaders that fetch texels or ask the size of those maps used the full size.
+- **Now** The check uses the scale the shadow maps are really made at. Shadows with a smaller map can change, as they are now read at their real size. On Adreno, these settings compile the changed shaders once while playing, so the first session can stutter a little.
+
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
