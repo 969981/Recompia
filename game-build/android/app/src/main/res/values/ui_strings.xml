@@ -642,4 +642,28 @@
     <string name="ui_set_hdr_white">Paper white</string>
     <string name="ui_set_hdr_boost">Highlight boost</string>
     <string name="ui_set_hdr_note">Changes apply the next time you start the game. Native uses the HDR levels declared by the game.</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">Players</string>
+    <string name="ui_profiles_home_one">%1$s · 1 player</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d players</string>
+    <string name="ui_profiles_active_pill">Player: %1$s</string>
+    <string name="ui_profiles_body">Each player has their own save, game settings and controls on this device.</string>
+    <string name="ui_profiles_active">Active</string>
+    <string name="ui_profiles_switch">Switch</string>
+    <string name="ui_profiles_rename">Rename</string>
+    <string name="ui_profiles_remove">Remove</string>
+    <string name="ui_profiles_add">Add player</string>
+    <string name="ui_profiles_name_label">Player name</string>
+    <string name="ui_profiles_create">Create</string>
+    <string name="ui_profiles_save">Save</string>
+    <string name="ui_profiles_no_save">No save yet</string>
+    <string name="ui_profiles_save_size">Save: %1$s</string>
+    <string name="ui_profiles_running">Close the game before switching or editing players.</string>
+    <string name="ui_profiles_rename_title">Rename player</string>
+    <string name="ui_profiles_remove_title">Remove %1$s?</string>
+    <string name="ui_profiles_remove_body">Removes %1$s from the player list. Their save files and settings folder stay on the device.</string>
+    <string name="ui_profiles_err_empty">Enter a player name.</string>
+    <string name="ui_profiles_err_too_long">Name must be at most %1$d characters.</string>
+    <string name="ui_profiles_err_control">Name contains invalid characters.</string>
+    <string name="ui_profiles_err_duplicate">A player with that name already exists.</string>
 </resources>

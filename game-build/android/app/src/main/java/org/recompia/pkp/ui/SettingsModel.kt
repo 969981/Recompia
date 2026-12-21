@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 import org.json.JSONObject
 import org.recompia.pkp.Paths
+import org.recompia.pkp.Profiles
 import org.recompia.pkp.R
 import org.recompia.pkp.hdrDisplayCapabilities
 import org.recompia.pkp.reportedHdrPeak
@@ -182,7 +183,7 @@ object SettingsModel {
         val display = ctx.getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
         val arr = DeviceFacts.adaptiveRefresh(display)
         val even = evenFrameLimits(DeviceFacts.refreshRates(ctx, display).ifEmpty { listOfNotNull(display?.refreshRate) }, arr)
-        val saved = Ini.load(fileOf(File.CONTROLS)).get("display", "fps_limit")?.trim()?.toIntOrNull()?.takeIf { it > 0 && it !in even }
+        val saved = Profiles.playerSettings(ctx).effectiveControls(Paths.dataRoot).get("display", "fps_limit")?.trim()?.toIntOrNull()?.takeIf { it > 0 && it !in even }
         val limits = (even + listOfNotNull(saved)).sorted().map {   // nothing is uneven on an adaptive refresh display
             if (it == saved && !arr) Option("$it", text = ctx.getString(R.string.ui_set_fps_uneven, it)) else Option("$it", text = "$it")
         }
@@ -211,9 +212,13 @@ object SettingsModel {
     const val PHONE_UPSCALER = "phone_upscaler"
     const val RESOLUTION = "resolution"
 
-    /** Current values by row id: the file's value, else the schema default. */
-    fun read(groups: List<Group>): Map<String, String> {
-        val inis = File.entries.associateWith { Ini.load(fileOf(it)) }
+    /** Current values by row id: the active player's layered file value, else the schema default. */
+    fun read(ctx: Context, groups: List<Group>): Map<String, String> {
+        val ps = Profiles.playerSettings(ctx)
+        val inis = mapOf(
+            File.PKP to ps.effectivePkp(Paths.dataRoot),
+            File.CONTROLS to ps.effectiveControls(Paths.dataRoot),
+        )
         return groups.flatMap { it.rows }.associate { readOne(it, inis) }
     }
 
@@ -227,26 +232,22 @@ object SettingsModel {
                 }
             }
 
-    fun write(row: Row, value: String) {
+    fun write(ctx: Context, row: Row, value: String) {
+        val ps = Profiles.playerSettings(ctx)
         if (row.id == PHONE_UPSCALER) {   // SGSR 2 is the temporal mode in controls.ini; SGSR / Off are the game ini's key
-            val controls = Ini.load(fileOf(File.CONTROLS))
+            val controls = ps.effectiveControls(Paths.dataRoot)
             val sgsr2 = controls.get("upscale", "mode")?.trim()?.lowercase() == "sgsr2"
             if (value == "2" || sgsr2) {
-                controls.set("upscale", "mode", if (value == "2") "sgsr2" else "off")
-                controls.save(fileOf(File.CONTROLS))
+                ps.writeKey(Paths.dataRoot, "controls", "upscale", "mode", if (value == "2") "sgsr2" else "off")
             }
-            val pkp = Ini.load(fileOf(File.PKP))
-            pkp.set("pkp", "scene_upscaler", if (value == "1") "1" else "0")
-            pkp.save(fileOf(File.PKP))
+            ps.writeKey(Paths.dataRoot, "pkp", "pkp", "scene_upscaler", if (value == "1") "1" else "0")
             return
         }
         val (file, section, key) = when (row) {
             is Toggle -> Triple(row.file, row.section, row.key)
             is Choice -> Triple(row.file, row.section, row.key)
         }
-        val ini = Ini.load(fileOf(file))
-        ini.set(section, key, value)
-        ini.save(fileOf(file))
+        ps.writeKey(Paths.dataRoot, if (file == File.PKP) "pkp" else "controls", section, key, value)
     }
 
 }

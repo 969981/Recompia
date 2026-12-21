@@ -544,4 +544,28 @@
     <string name="ui_set_hdr_white">Branco do papel</string>
     <string name="ui_set_hdr_boost">Realce de altas luzes</string>
     <string name="ui_set_hdr_note">As mudanças valem a partir da próxima vez que você iniciar o jogo. Nativo usa os níveis de HDR declarados pelo jogo.</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">Jogadores</string>
+    <string name="ui_profiles_home_one">%1$s · 1 jogador</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d jogadores</string>
+    <string name="ui_profiles_active_pill">Jogador: %1$s</string>
+    <string name="ui_profiles_body">Cada jogador tem seu próprio progresso salvo, configurações do jogo e controles neste dispositivo.</string>
+    <string name="ui_profiles_active">Ativo</string>
+    <string name="ui_profiles_switch">Trocar</string>
+    <string name="ui_profiles_rename">Renomear</string>
+    <string name="ui_profiles_remove">Remover</string>
+    <string name="ui_profiles_add">Adicionar jogador</string>
+    <string name="ui_profiles_name_label">Nome do jogador</string>
+    <string name="ui_profiles_create">Criar</string>
+    <string name="ui_profiles_save">Salvar</string>
+    <string name="ui_profiles_no_save">Ainda sem progresso salvo</string>
+    <string name="ui_profiles_save_size">Salvo: %1$s</string>
+    <string name="ui_profiles_running">Feche o jogo antes de trocar ou editar jogadores.</string>
+    <string name="ui_profiles_rename_title">Renomear jogador</string>
+    <string name="ui_profiles_remove_title">Remover %1$s?</string>
+    <string name="ui_profiles_remove_body">Remove %1$s da lista de jogadores. Os arquivos salvos e a pasta de configurações permanecem no dispositivo.</string>
+    <string name="ui_profiles_err_empty">Digite um nome de jogador.</string>
+    <string name="ui_profiles_err_too_long">O nome deve ter no máximo %1$d caracteres.</string>
+    <string name="ui_profiles_err_control">O nome contém caracteres inválidos.</string>
+    <string name="ui_profiles_err_duplicate">Já existe um jogador com esse nome.</string>
 </resources>

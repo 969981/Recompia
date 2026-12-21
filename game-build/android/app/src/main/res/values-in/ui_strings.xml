@@ -544,4 +544,28 @@
     <string name="ui_set_hdr_white">Putih kertas</string>
     <string name="ui_set_hdr_boost">Penguat area terang</string>
     <string name="ui_set_hdr_note">Perubahan berlaku saat Anda menjalankan game berikutnya. Asli memakai tingkat HDR yang dinyatakan oleh game.</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">Pemain</string>
+    <string name="ui_profiles_home_one">%1$s · 1 pemain</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d pemain</string>
+    <string name="ui_profiles_active_pill">Pemain: %1$s</string>
+    <string name="ui_profiles_body">Setiap pemain memiliki data simpanan, pengaturan game, dan kontrol sendiri di perangkat ini.</string>
+    <string name="ui_profiles_active">Aktif</string>
+    <string name="ui_profiles_switch">Ganti</string>
+    <string name="ui_profiles_rename">Ubah nama</string>
+    <string name="ui_profiles_remove">Hapus</string>
+    <string name="ui_profiles_add">Tambah pemain</string>
+    <string name="ui_profiles_name_label">Nama pemain</string>
+    <string name="ui_profiles_create">Buat</string>
+    <string name="ui_profiles_save">Simpan</string>
+    <string name="ui_profiles_no_save">Belum ada simpanan</string>
+    <string name="ui_profiles_save_size">Simpanan: %1$s</string>
+    <string name="ui_profiles_running">Tutup game sebelum mengganti atau mengedit pemain.</string>
+    <string name="ui_profiles_rename_title">Ubah nama pemain</string>
+    <string name="ui_profiles_remove_title">Hapus %1$s?</string>
+    <string name="ui_profiles_remove_body">Menghapus %1$s dari daftar pemain. File simpanan dan folder pengaturannya tetap ada di perangkat.</string>
+    <string name="ui_profiles_err_empty">Masukkan nama pemain.</string>
+    <string name="ui_profiles_err_too_long">Nama maksimal %1$d karakter.</string>
+    <string name="ui_profiles_err_control">Nama mengandung karakter tidak valid.</string>
+    <string name="ui_profiles_err_duplicate">Pemain dengan nama tersebut sudah ada.</string>
 </resources>
