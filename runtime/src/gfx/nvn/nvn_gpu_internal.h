@@ -91,7 +91,9 @@ struct Frame {
     // inline uniform data). align is a power of two.
     UploadAlloc upload(VkDeviceSize size, VkDeviceSize align);
     // Like upload, from the slot's own upload memory only: empty when it is full (no staging buffer is made).
-    UploadAlloc upload_ring(VkDeviceSize size, VkDeviceSize align);
+    // reserve: bytes kept free at the tail of the ring for later per-draw uploads of the same submission.
+    // as_tex: requires host-coherent ring memory and excludes texture bytes from the draw-ring histogram.
+    UploadAlloc upload_ring(VkDeviceSize size, VkDeviceSize align, VkDeviceSize reserve = 0, bool as_tex = false);
     // Device-local, host-visible memory valid until the submission has completed: upload_ring when the slot's upload memory is in video
     // memory, else a small ring of the slot's own in video memory made on first use. Empty when full or when no video memory was left for
     // it. Only callers that read nothing from it otherwise (uniform snapshots) take it: it is made only for them.

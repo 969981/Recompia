@@ -94,8 +94,10 @@ struct Slot {
     size_t dpool_cur = 0;
     gfx::Buffer upload;
     VkDeviceSize upload_off = 0;
+    VkDeviceSize upload_tex_bytes = 0;    // texture-upload bytes in `upload` (excluded from upload_ring_note histogram)
     VkDeviceSize upload_size = 0;         // bytes of `upload` ([nvn] upload_slot_kb when it was made)
     bool upload_dl = false;               // `upload` is in device-local memory (Frame::vram_ring uses it then)
+    bool upload_coherent = false;         // `upload` is host-coherent (required for suballocated texture copies without flush)
     // Frame::vram_ring when `upload` is in system memory: made on first use (kVramRingBytes); vram_state 0 not tried, 1 in video memory,
     // 2 none (the allocation failed or landed in system memory: no second try)
     gfx::Buffer vram;
@@ -376,6 +378,7 @@ bool create_slot(Slot& s) {
     if (d.create_buffer(s.upload_size, upload_ring_usage(), gfx::MemoryUse::Upload, &s.upload, "nvn upload") != VK_SUCCESS) return false;
     const VkMemoryPropertyFlags mp = d.memory_flags(s.upload);
     s.upload_dl = (mp & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+    s.upload_coherent = (mp & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
     return true;
 }
 
@@ -674,8 +677,9 @@ Slot* acquire_slot() {
     vk_gauge_descriptor_sets().sub(static_cast<int64_t>(s.sets_live));   // the reset freed them
     s.sets_live = 0;
     s.dpool_cur = 0;
-    upload_ring_note(s.upload_off);
+    upload_ring_note(s.upload_off > s.upload_tex_bytes ? s.upload_off - s.upload_tex_bytes : 0);
     s.upload_off = 0;
+    s.upload_tex_bytes = 0;
     s.vram_off = 0;
     for (auto& b : s.extra) g->dev->destroy_buffer(b);
     s.extra.clear();
@@ -709,12 +713,16 @@ VkCommandBuffer Frame::prologue() {
     return s.pre;
 }
 
-UploadAlloc Frame::upload_ring(VkDeviceSize size, VkDeviceSize align) {
+UploadAlloc Frame::upload_ring(VkDeviceSize size, VkDeviceSize align, VkDeviceSize reserve, bool as_tex) {
     Slot& s = *static_cast<Slot*>(slot);
     if (align == 0) align = 16;
-    VkDeviceSize off = (s.upload_off + align - 1) & ~(align - 1);
-    if (off + size > s.upload_size || !s.upload.buffer) return {};
+    if (as_tex && !s.upload_coherent) return {};
+    const VkDeviceSize cap = reserve < s.upload_size ? s.upload_size - reserve : 0;
+    const VkDeviceSize off = (s.upload_off + align - 1) & ~(align - 1);
+    if (off > cap || size > cap - off || !s.upload.buffer || !s.upload.mapped) return {};
+    const VkDeviceSize prev = s.upload_off;
     s.upload_off = off + size;
+    if (as_tex) s.upload_tex_bytes += s.upload_off - prev;
     UploadAlloc a;
     a.buffer = s.upload.buffer;
     a.offset = off;

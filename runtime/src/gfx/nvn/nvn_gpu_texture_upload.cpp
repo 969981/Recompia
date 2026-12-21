@@ -257,6 +257,57 @@ static bool upload_promoted(Texture* t, TexGpu& g, Frame& f) {
     counters().texture_uploads.fetch_add(1);
     return true;
 }
+
+// Unstaged texture uploads smaller than kTexRingMax (1 MiB, matching [nvn] tex_prep_stage_kb default 1024)
+// suballocate from the submission slot's pre-allocated coherent upload ring, keeping a reserve for per-draw uploads
+// and falling back to Frame::staging() when full (no stall, no wait). The reserve (6 MiB, at most 3/4 of the ring) covers
+// the per-draw uploads of one submission, phones' copies of texel buffers at offsets the GPU cannot view included (up to ~5 MiB).
+constexpr VkDeviceSize kTexRingMax = 1ull << 20;
+constexpr VkDeviceSize kTexRingReserve = 6ull << 20;
+
+static VkDeviceSize tex_ring_align() {
+    const VkPhysicalDeviceLimits& lim = device().properties().limits;
+    const VkDeviceSize want = std::max<VkDeviceSize>(16, lim.optimalBufferCopyOffsetAlignment);
+    VkDeviceSize p = 16;
+    while (p < want && p < kTexRingMax) p <<= 1;
+    return p;
+}
+
+struct TexUploadPathStats {
+    uint32_t frame = UINT32_MAX;
+    uint32_t f_ring_n = 0, f_full_n = 0, f_staging_n = 0, f_adopted_n = 0;
+    uint64_t f_ring_b = 0, f_full_b = 0, f_staging_b = 0, f_adopted_b = 0;
+    uint32_t s_ring_n = 0, s_full_n = 0, s_staging_n = 0, s_adopted_n = 0;
+    uint64_t s_ring_b = 0, s_full_b = 0, s_staging_b = 0, s_adopted_b = 0;
+    uint64_t last_summary_ns = 0;
+    void flush_if_new(uint32_t cur) {
+        if (cur == frame) return;
+        const uint32_t total = f_ring_n + f_full_n + f_staging_n + f_adopted_n;
+        if (total) {
+            if (total >= 16) {
+                NXLOG_I(kTag, "tex upload burst (frame %u): ring %u (%llu KiB), ring_full %u (%llu KiB), staging %u (%llu KiB), adopted %u (%llu KiB)",
+                        frame, f_ring_n, static_cast<unsigned long long>(f_ring_b >> 10), f_full_n, static_cast<unsigned long long>(f_full_b >> 10),
+                        f_staging_n, static_cast<unsigned long long>(f_staging_b >> 10), f_adopted_n, static_cast<unsigned long long>(f_adopted_b >> 10));
+            }
+            s_ring_n += f_ring_n; s_full_n += f_full_n; s_staging_n += f_staging_n; s_adopted_n += f_adopted_n;
+            s_ring_b += f_ring_b; s_full_b += f_full_b; s_staging_b += f_staging_b; s_adopted_b += f_adopted_b;
+            const uint64_t t = ft::now_ns();
+            if (!last_summary_ns) last_summary_ns = t;
+            else if (t - last_summary_ns >= 10000000000ull) {
+                last_summary_ns = t;
+                NXLOG_I(kTag, "tex upload paths (10s): ring %u (%llu KiB), ring_full %u (%llu KiB), staging %u (%llu KiB), adopted %u (%llu KiB)",
+                        s_ring_n, static_cast<unsigned long long>(s_ring_b >> 10), s_full_n, static_cast<unsigned long long>(s_full_b >> 10),
+                        s_staging_n, static_cast<unsigned long long>(s_staging_b >> 10), s_adopted_n, static_cast<unsigned long long>(s_adopted_b >> 10));
+                s_ring_n = s_full_n = s_staging_n = s_adopted_n = 0;
+                s_ring_b = s_full_b = s_staging_b = s_adopted_b = 0;
+            }
+        }
+        frame = cur;
+        f_ring_n = f_full_n = f_staging_n = f_adopted_n = 0;
+        f_ring_b = f_full_b = f_staging_b = f_adopted_b = 0;
+    }
+};
+static TexUploadPathStats g_tex_up_stats;
 }  // namespace tex
 
 void tex_ensure_current(Texture* t, Frame& f) {
@@ -406,12 +457,41 @@ void tex_ensure_current(Texture* t, Frame& f) {
         tev(t, "upload", w0, dirty ? 1 : 0);
     }
     const uint64_t bytes = staged ? staged.size : prep.data.size();
-    UploadAlloc st = staged ? f.adopt_staging(staged) : f.staging(bytes);
+    UploadAlloc st;
+    enum class UpPath { Adopted, Ring, RingFull, Staging };
+    UpPath path = UpPath::Staging;
+    if (staged) {
+        st = f.adopt_staging(staged);
+        path = UpPath::Adopted;
+    } else {
+        const VkDeviceSize align = tex_ring_align();
+        const bool pow2_blk = prep.block_bytes > 0 && (prep.block_bytes & (prep.block_bytes - 1)) == 0 && prep.block_bytes <= align;
+        if (bytes > 0 && bytes < kTexRingMax && pow2_blk) {
+            const VkDeviceSize reserve = std::min<VkDeviceSize>(kTexRingReserve, upload_ring_bytes() * 3 / 4);
+            st = f.upload_ring(bytes, align, reserve, true);
+            if (st) {
+                path = UpPath::Ring;
+            } else {
+                st = f.staging(bytes);
+                path = UpPath::RingFull;
+            }
+        } else {
+            st = f.staging(bytes);
+            path = UpPath::Staging;
+        }
+    }
     if (!st) {
         t->cpu_dirty.store(true);                // try again next time
         return;
     }
-    if (!staged) std::memcpy(st.ptr, prep.data.data(), static_cast<size_t>(bytes));
+    g_tex_up_stats.flush_if_new(now);
+    switch (path) {
+        case UpPath::Adopted:  ++g_tex_up_stats.f_adopted_n; g_tex_up_stats.f_adopted_b += bytes; break;
+        case UpPath::Ring:     ++g_tex_up_stats.f_ring_n;    g_tex_up_stats.f_ring_b    += bytes; break;
+        case UpPath::RingFull: ++g_tex_up_stats.f_full_n;    g_tex_up_stats.f_full_b    += bytes; break;
+        case UpPath::Staging:  ++g_tex_up_stats.f_staging_n; g_tex_up_stats.f_staging_b += bytes; break;
+    }
+    if (!staged && bytes) std::memcpy(st.ptr, prep.data.data(), static_cast<size_t>(bytes));
     std::vector<VkBufferImageCopy> regions;
     regions.reserve(prep.level.size());
     for (uint32_t i = g->level_skip; i < prep.level.size(); ++i) {   // [gfx] texture_cap: the dropped top levels are not uploaded
