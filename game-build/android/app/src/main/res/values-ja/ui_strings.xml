@@ -477,7 +477,7 @@
     <string name="ui_saves_import">セーブをインポート</string>
     <string name="ui_saves_import_folder">セーブフォルダーをインポート</string>
     <string name="ui_saves_import_yes">インポート</string>
-    <string name="ui_saves_import_facts">現在のセーブはまずバックアップフォルダーに移動され、元のデータは読み取りのみです。コピーしたセーブは、Link Playで元のセーブと一緒に参加できません。</string>
+    <string name="ui_saves_import_facts">この端末にある全プレイヤーのセーブはまずバックアップフォルダーに移動され、元のデータは読み取りのみです。コピーしたセーブは、Link Playで元のセーブと一緒に参加できません。</string>
     <string name="ui_saves_exported">%1$d個のファイルをエクスポートしました。</string>
     <string name="ui_saves_imported">セーブをインポートしました。以前のセーブは %1$s にあります。</string>
     <string name="ui_saves_bad_zip">そのzipにはセーブフォルダーがありません。</string>

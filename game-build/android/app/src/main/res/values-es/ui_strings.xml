@@ -477,7 +477,7 @@
     <string name="ui_saves_import">Importar partidas</string>
     <string name="ui_saves_import_folder">Importar una carpeta de partidas</string>
     <string name="ui_saves_import_yes">Importar</string>
-    <string name="ui_saves_import_facts">Tu partida actual se mueve primero a una carpeta de copia de seguridad, y el origen solo se lee. Una partida copiada no puede unirse a su original en Link Play.</string>
+    <string name="ui_saves_import_facts">Las partidas de todos los jugadores de este teléfono se mueven primero a una carpeta de copia de seguridad, y el origen solo se lee. Una partida copiada no puede unirse a su original en Link Play.</string>
     <string name="ui_saves_exported">Se exportaron %1$d archivos.</string>
     <string name="ui_saves_imported">Partida importada. La partida anterior está en %1$s.</string>
     <string name="ui_saves_bad_zip">Ese zip no contiene una carpeta de partidas.</string>

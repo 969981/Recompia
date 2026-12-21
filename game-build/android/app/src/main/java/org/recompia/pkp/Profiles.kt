@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.recompia.pkp.ui.AppViewModel
 import org.recompia.pkp.ui.Ini
+import org.recompia.pkp.ui.PhoneDefaults
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -210,10 +211,16 @@ object Profiles {
             }
         }
 
-        /** Seeds a new player `toId`: empty `player.ini` (so gameplay extras start at defaults) and `fromId`'s controls (or shared controls.ini). */
+        /** Seeds a new player `toId`: `player.ini` with only the phone's own player keys (so gameplay extras start at defaults, a Low
+         *  memory phone keeps its `menu_in_game = 0`) and `fromId`'s controls (or shared controls.ini). */
         fun seedNewPlayer(dir: File, fromId: String, toId: String) {
             val playerIni = File(dir, rel(toId, PLAYER_INI))
-            if (!playerIni.exists()) Ini.empty().save(playerIni)
+            if (!playerIni.exists()) {
+                val pkpFile = File(dir, PKP_INI)
+                val shared = if (pkpFile.isFile) Ini.load(pkpFile) else Ini.empty()
+                shared.filtered { s, k -> s.equals(GAME_SECTION, true) && k != null && k.lowercase(Locale.ROOT) in PhoneDefaults.PLAYER_KEYS }
+                    .save(playerIni)
+            }
             val destControls = File(dir, rel(toId, CONTROLS))
             if (destControls.exists()) return
             val fromControls = File(dir, rel(fromId, CONTROLS))
@@ -688,8 +695,11 @@ object Profiles {
         if (current.profiles.any { it.id != id && asciiEqIgnoreCase(it.name, name) }) {
             throw ProfileException(ErrorCode.DUPLICATE_NAME, "A player named \"$name\" already exists.")
         }
+        // As the PC launcher (profiles.rs rename): the nickname follows the name unless the player set their own
         val updated = current.profiles.map { p ->
-            if (p.id == id) p.copy(name = name, nickname = nicknameOf(name)) else p
+            if (p.id != id) p
+            else if (p.nickname.isEmpty() || p.nickname == nicknameOf(p.name)) p.copy(name = name, nickname = nicknameOf(name))
+            else p.copy(name = name)
         }
         val saved = save(dir, Store(active = current.active, profiles = updated))
         applyActive(dir, ps)

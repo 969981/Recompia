@@ -574,7 +574,7 @@
     <string name="ui_saves_import">Import saves</string>
     <string name="ui_saves_import_folder">Import a save folder</string>
     <string name="ui_saves_import_yes">Import</string>
-    <string name="ui_saves_import_facts">Your current save moves to a backup folder first, and the source is only read. A copied save cannot join its original in Link Play.</string>
+    <string name="ui_saves_import_facts">The saves of every player on this phone move to a backup folder first, and the source is only read. A copied save cannot join its original in Link Play.</string>
     <string name="ui_saves_exported">Exported %1$d files.</string>
     <string name="ui_saves_imported">Save imported. The previous save is in %1$s.</string>
     <string name="ui_saves_bad_zip">That zip does not hold a save folder.</string>

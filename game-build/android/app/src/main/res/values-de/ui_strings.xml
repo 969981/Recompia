@@ -477,7 +477,7 @@
     <string name="ui_saves_import">Spielstände importieren</string>
     <string name="ui_saves_import_folder">Spielstandordner importieren</string>
     <string name="ui_saves_import_yes">Importieren</string>
-    <string name="ui_saves_import_facts">Dein aktueller Spielstand wird zuerst in einen Sicherungsordner verschoben, und die Quelle wird nur gelesen. Ein kopierter Spielstand kann in Link Play nicht mit seinem Original zusammen beitreten.</string>
+    <string name="ui_saves_import_facts">Die Spielstände aller Spieler auf diesem Handy werden zuerst in einen Sicherungsordner verschoben, und die Quelle wird nur gelesen. Ein kopierter Spielstand kann in Link Play nicht mit seinem Original zusammen beitreten.</string>
     <string name="ui_saves_exported">%1$d Dateien exportiert.</string>
     <string name="ui_saves_imported">Spielstand importiert. Der vorherige Spielstand liegt in %1$s.</string>
     <string name="ui_saves_bad_zip">Diese ZIP enthält keinen Spielstandordner.</string>
