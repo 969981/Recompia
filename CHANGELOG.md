@@ -43,6 +43,9 @@
 - **Still not** Phones with other GPUs keep the small copies.
 - **Before** Every object the game draws had its textures looked up, checked and bound again, also when only its position and colours differed from the object before.
 - **Now** Such an object keeps the textures that are already in place, and a shader program's layout is looked up once instead of at every state change. That takes less CPU work per frame, with the same picture.
+### Changed (Android)
+- **Before** On phones, every graphics command the game recorded went through the general path for functions the port provides, which notes the name of each call for freeze reports.
+- **Now** The short recording commands are called directly, like the game's own functions. The game thread that records them has less work per frame, with the same picture.
 - **Still not** Frame rates limited by the graphics chip stay about the same.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)

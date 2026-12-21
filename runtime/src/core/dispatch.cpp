@@ -125,6 +125,7 @@ struct Thunk {
     std::atomic<uint64_t> calls{0};  // calls while it was a logging stub (the only calls anything reports; handlers are not counted)
     std::atomic<int> ft_zone{-1};   // frame trace zone ("hle:<name>"), registered on the first slow call
     std::atomic<bool> leaf{false};  // hle_mark_leaf: an import call runs fn directly (no count, trace or import bookkeeping)
+    std::atomic<bool> direct{false};   // hle_mark_direct: phones run fn straight from the context's function cache
 };
 std::mutex g_hle_lock;
 std::vector<std::unique_ptr<Thunk>> g_thunks;        // index = (addr - kHleBase) / 16
@@ -261,7 +262,10 @@ uint64_t hle_register(const char* name, HleFn fn) {
         g_thunk_by_name.emplace(name, i);
         g_thunk_count.store(g_thunks.size(), std::memory_order_release);
     }
-    g_thunks[i]->fn = fn;
+    Thunk& t = *g_thunks[i];
+    const bool cached = t.fn != fn && t.direct.load(std::memory_order_relaxed);
+    t.fn = fn;
+    if (cached) g_fn_epoch.fetch_add(1, std::memory_order_release);   // the per-context caches may hold the old handler
     return mem::kHleBase + i * 16;
 }
 
@@ -284,6 +288,12 @@ void hle_mark_leaf(const char* name) {
     std::lock_guard<std::mutex> lk(g_hle_lock); ImportEpochBump<> bump;   // after the change, under the lock
     auto it = g_thunk_by_name.find(name);
     if (it != g_thunk_by_name.end() && g_thunks[it->second]->fn) g_thunks[it->second]->leaf.store(true, std::memory_order_release);
+}
+
+void hle_mark_direct(const char* name) {
+    std::lock_guard<std::mutex> lk(g_hle_lock);
+    auto it = g_thunk_by_name.find(name);
+    if (it != g_thunk_by_name.end() && g_thunks[it->second]->fn) g_thunks[it->second]->direct.store(true, std::memory_order_release);
 }
 
 HleFn hle_leaf_fn(uint64_t addr) {
@@ -313,6 +323,7 @@ std::vector<HleInfo> hle_list() {
 void hle_clear() {
     std::lock_guard<std::mutex> lk(g_hle_lock); ImportEpochBump<> bump;   // after the change, under the lock
     g_thunk_count.store(0);
+    g_fn_epoch.fetch_add(1, std::memory_order_release);
     g_thunks.clear();
     g_thunk_by_name.clear();
 }
@@ -400,26 +411,8 @@ void call_thunk(::Ctx* c, Thunk& t) {
 }  // namespace
 
 namespace {
-// Phones: a miss in the context's cache (out of line, so that a hit needs no stack frame and ends in a tail call).
-template <bool kOn = facts::kPhone>
-[[gnu::noinline]] void dispatch_miss(::Ctx* c, uint64_t addr, CtxCache* cc) {
-    const uint32_t ep = g_fn_epoch.load(std::memory_order_acquire);
-    if (cc->epoch != ep) {
-        std::memset(cc->e, 0, sizeof cc->e);
-        cc->epoch = ep;
-    }
-    FnCacheEntry& e = cc->e[((addr >> 2) ^ (addr >> 12)) & (kFnCache - 1)];
-    if (GuestFn fn = fn_lookup(addr)) {
-        e.addr = addr;
-        e.fn = fn;
-        return fn(c);
-    }
-    trap("indirect call to an address that is not a known function", addr);
-}
-}  // namespace
-
-namespace {
-// The whole lookup: desktop builds run it inline in dispatch_call, phones out of line (dispatch_slow) behind the context cache.
+// The whole lookup: desktop builds run it inline in dispatch_call, phones out of line (dispatch_slow) behind the context cache. HLE thunks
+// live in their own address range, away from every lifted function: no hash lookup for them.
 [[gnu::always_inline]] inline void dispatch_body(::Ctx* c, uint64_t addr) {
     const bool in_hle_range = addr - mem::kHleBase < mem::kHleSize;
     if (!in_hle_range) {
@@ -452,20 +445,44 @@ namespace {
     trap("indirect call to an address that is not a known function", addr);
 }
 [[gnu::noinline, maybe_unused]] void dispatch_slow(::Ctx* c, uint64_t addr) { dispatch_body(c, addr); }
+
+// The handler of a thunk marked direct. nullptr for every thunk while a diagnostic wants to see each call: the census, [hle] trace or [prof]
+// trace (init turns them on, before any guest code runs, so no context has cached a handler by then).
+[[maybe_unused]] HleFn hle_direct_fn(uint64_t addr) {
+    if (!hle_is_thunk(addr) || diag::census::on() || ft::on() || !hle_trace().prefix.empty()) return nullptr;
+    const Thunk& t = *g_thunks[thunk_index(addr)];
+    return t.direct.load(std::memory_order_acquire) ? t.fn : nullptr;
+}
+
+// Phones: a miss in the context's cache (out of line, so that a hit needs no stack frame and ends in a tail call). The cache holds lifted
+// functions and the direct thunks; any other thunk takes the full path every time.
+template <bool kOn = facts::kPhone>
+[[gnu::noinline]] void dispatch_miss(::Ctx* c, uint64_t addr, CtxCache* cc) {
+    const uint32_t ep = g_fn_epoch.load(std::memory_order_acquire);
+    if (cc->epoch != ep) {
+        std::memset(cc->e, 0, sizeof cc->e);
+        cc->epoch = ep;
+    }
+    FnCacheEntry& e = cc->e[((addr >> 2) ^ (addr >> 12)) & (kFnCache - 1)];
+    if (GuestFn fn = addr - mem::kHleBase < mem::kHleSize ? hle_direct_fn(addr) : fn_lookup(addr)) {
+        e.addr = addr;
+        e.fn = fn;
+        return fn(c);
+    }
+    return dispatch_slow(c, addr);
+}
 }  // namespace
 
 void dispatch_call(::Ctx* c, uint64_t addr) {
-    // HLE thunks live in their own address range, away from every lifted function: no hash lookup for them
     if constexpr (facts::kPhone) {
-        if (addr - mem::kHleBase >= mem::kHleSize)
-            if (CtxCache* cc = ctx_cache(c)) {
-                const FnCacheEntry& e = cc->e[((addr >> 2) ^ (addr >> 12)) & (kFnCache - 1)];
-                // An empty entry is {0, nullptr}: without the fn test a guest call to address 0 would "hit" it and jump to host address 0.
-                if (cc->epoch == g_fn_epoch.load(std::memory_order_acquire) && e.fn && e.addr == addr) [[likely]] return e.fn(c);
-                return dispatch_miss(c, addr, cc);
-            }
+        if (CtxCache* cc = ctx_cache(c)) {
+            const FnCacheEntry& e = cc->e[((addr >> 2) ^ (addr >> 12)) & (kFnCache - 1)];
+            // An empty entry is {0, nullptr}: without the fn test a guest call to address 0 would "hit" it and jump to host address 0.
+            if (cc->epoch == g_fn_epoch.load(std::memory_order_acquire) && e.fn && e.addr == addr) [[likely]] return e.fn(c);
+            return dispatch_miss(c, addr, cc);
+        }
+        return dispatch_slow(c, addr);   // out of line, so the hit above needs no stack frame (a tail call)
     }
-    if constexpr (facts::kPhone) return dispatch_slow(c, addr);   // out of line, so the hit above needs no stack frame (a tail call)
     dispatch_body(c, addr);
 }
 

@@ -101,6 +101,7 @@ void request(CommandBuffer* cb, int event, uint64_t min_size) {
     t_pending.cb = cb;
     if (event == kEventCommand) { if (!t_pending.cmd) t_pending.cmd_min = min_size; t_pending.cmd = true; }
     else { if (!t_pending.ctl) t_pending.ctl_min = min_size; t_pending.ctl = true; }
+    if (!abi::t_cmdmem_pending) abi::g_cmdmem_pending.fetch_add(1, std::memory_order_relaxed);
     abi::t_cmdmem_pending = true;
 }
 
@@ -304,6 +305,7 @@ void be::cmdmem_charge(CommandBuffer* cb, Op op, uint32_t blob_size) {
 // Runs the callback this thread queued (from the thunk, after the NVN call, no lock held).
 void abi::cmdmem_run_pending(::Ctx* c) {
     abi::t_cmdmem_pending = false;
+    abi::g_cmdmem_pending.fetch_sub(1, std::memory_order_relaxed);
     const Pending p = t_pending;
     t_pending = Pending{};
     if (!p.cb) return;
