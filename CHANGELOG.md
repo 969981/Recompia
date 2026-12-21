@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Native Linux, Android and macOS builds
+- **Before** Every guarded memory copy (the runtime copies guest memory this way while the game streams textures and buffers) made two system calls first: one to check the thread's signal stack and one to save the signal mask.
+- **Now** The signal stack is checked once per thread, and on Linux and Android the mask is read once per thread and put back only after a caught fault. On a Tensor G2 / Mali-G710 phone that is about 11 Mcycles/s less CPU at a busy spot.
+- **Still not** macOS still saves the mask on every call (its jump back needs it to leave the signal stack). Windows, and the Windows build under Proton, are unchanged.
+
 ### Mods
 - **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.
 - **Now** They draw over the game's picture and under the F1 menu. Places and sizes follow the 1920 by 1080 space and scale with the window.
