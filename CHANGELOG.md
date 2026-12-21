@@ -58,6 +58,10 @@
 - **Before** On Adreno phones, the shaders that light the world ran loops and repeated reads that the driver's compiler could not simplify.
 - **Now** Those shaders are simplified before the driver gets them, with the same picture. The graphics chip has less to do per frame.
 - **Still not** Other graphics chips keep their shaders as they were. On Adreno, the driver builds the changed shaders once more, so the first session can stutter a little.
+### Fixed
+- **Before** Once the file of shaders prepared for your graphics chip was over 64 MB, new shaders were almost never added to it. They were built again at every start, and could be late in play. A big file from an older graphics driver was not replaced either, so every start began from nothing.
+- **Now** New shaders are saved at any file size, and a file from an older graphics driver is replaced.
+- **Still not** A shader no earlier session has used is still built during play, in the background.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
