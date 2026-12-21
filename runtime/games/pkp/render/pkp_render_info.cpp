@@ -91,6 +91,10 @@ constexpr const char* kSquareQuadFs = "eaa545bbb9251212";
 constexpr const char* kMarkerVs = V300<const char*>("c783b84097a6e161", "8ef279a6af886a66");
 constexpr const char* kMarkerFs = "bd95575680cf77b1";
 
+// The post pass before the scene stretch (game::Render::pre_aa_fs): FXAA 3.11 (subpixel 0.75) while its uniform block (fragment slot 2)
+// has float 27 (vec4 6, w) above 0.
+constexpr const char* kPreAaFs = "a239c927116356be";
+
 // Compute variants (game::ComputeVariant). 3a718dcc49952e74: 32x32 groups over a 512x512 grid of 5-word storage cells, each cell from
 // WorkgroupId * 32 + LocalInvocationId only, no shared memory or subgroup operation. 62619a57fc0feb43, the exposure histogram: 8x8 lanes,
 // lane (x, y) owns bin 8y+x of the shared histogram after the last barrier and adds it to the storage histogram at 4 * bin past a uniform
@@ -108,7 +112,7 @@ constexpr game::ShadowHalves kShadowHalves = {true};
 constexpr game::Render kRender = {&kReadbackDefer, &kCamera, kToneMaps, sizeof kToneMaps / sizeof kToneMaps[0],
                                   kLoopGuards, sizeof kLoopGuards / sizeof kLoopGuards[0], true, kSceneStretch, sizeof kSceneStretch / sizeof kSceneStretch[0], kSceneScaleMin,
                                   kSquareQuadFs, kMarkerVs, kMarkerFs, kComputeVariants, sizeof kComputeVariants / sizeof kComputeVariants[0],
-                                  &kShadowHalves};
+                                  &kShadowHalves, kPreAaFs, 2, 27};
 
 }  // namespace
 

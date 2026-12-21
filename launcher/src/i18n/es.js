@@ -401,6 +401,8 @@ export default {
   'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': 'Para tarjetas gráficas sin Resizable BAR que no llegan a 60 fps. Automático lo activa solo tras unos minutos de juego, desde el siguiente inicio, y lo vuelve a desactivar si no ayuda. Se aplica en el siguiente inicio.',
   'Ultra performance': 'Rendimiento máximo',
   'DLSS file': 'Archivo DLSS',
+  'Sharper picture (skip game FXAA)': 'Imagen más nítida (sin FXAA del juego)',
+  'The game\'s own FXAA is skipped before the temporal upscaler, which smooths edges itself: finer detail. Off keeps the game\'s look.': 'Se omite el FXAA del juego antes del escalador temporal, que ya suaviza los bordes: más detalle fino. Desactivado mantiene el aspecto del juego.',
   'Downloaded': 'Descargado',
   'Missing': 'Falta',
   'Download again': 'Descargar de nuevo',

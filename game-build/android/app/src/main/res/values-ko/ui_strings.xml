@@ -232,6 +232,8 @@
     <string name="ui_set_upscale_off">끔</string>
     <string name="ui_set_upscale_fsr3">FSR 3 (고성능 휴대폰용)</string>
     <string name="ui_set_upscale_note">SGSR은 확대된 3D 화면을 선명하게 합니다. 메뉴와 글자는 항상 선명합니다.</string>
+    <string name="ui_set_skip_fxaa">더 선명한 화면 (게임 FXAA 건너뛰기)</string>
+    <string name="ui_set_skip_fxaa_note">SGSR 2나 FSR 3 앞에서 게임 자체 FXAA를 건너뜁니다. 가장자리는 업스케일러가 다듬으므로 세부가 더 섬세해집니다.</string>
     <string name="ui_set_game">게임</string>
     <string name="ui_set_language">언어</string>
     <string name="ui_set_vibration">진동</string>

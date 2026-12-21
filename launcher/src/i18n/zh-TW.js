@@ -401,6 +401,8 @@ export default {
   'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': '適用於沒有 Resizable BAR、達不到 60 fps 的顯示卡。自動模式會在遊玩幾分鐘後從下次啟動起自行開啟，若沒有幫助則再次關閉。下次啟動時生效。',
   'Ultra performance': '極致效能',
   'DLSS file': 'DLSS 檔案',
+  'Sharper picture (skip game FXAA)': '更清晰的畫面（略過遊戲 FXAA）',
+  'The game\'s own FXAA is skipped before the temporal upscaler, which smooths edges itself: finer detail. Off keeps the game\'s look.': '在時間性放大器之前略過遊戲內建的 FXAA，邊緣由放大器自行平滑：細節更清晰。關閉則保留遊戲原本的畫面。',
   'Downloaded': '已下載',
   'Missing': '遺失',
   'Download again': '重新下載',

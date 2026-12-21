@@ -401,6 +401,8 @@ export default {
   'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': 'Resizable BAR가 없어 60fps에 못 미치는 그래픽 카드용입니다. 자동은 몇 분 플레이한 뒤 다음 실행부터 스스로 켜고, 도움이 되지 않으면 다시 끕니다. 다음 실행부터 적용됩니다.',
   'Ultra performance': '울트라 성능',
   'DLSS file': 'DLSS 파일',
+  'Sharper picture (skip game FXAA)': '더 선명한 화면 (게임 FXAA 건너뛰기)',
+  'The game\'s own FXAA is skipped before the temporal upscaler, which smooths edges itself: finer detail. Off keeps the game\'s look.': '템포럴 업스케일러 앞에서 게임 자체 FXAA를 건너뜁니다. 가장자리는 업스케일러가 다듬으므로 세부가 더 섬세해집니다. 끄면 게임 본래의 모습을 유지합니다.',
   'Downloaded': '다운로드됨',
   'Missing': '없음',
   'Download again': '다시 다운로드',

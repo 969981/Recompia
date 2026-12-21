@@ -232,6 +232,8 @@
     <string name="ui_set_upscale_off">Disattivato</string>
     <string name="ui_set_upscale_fsr3">FSR 3 (telefoni potenti)</string>
     <string name="ui_set_upscale_note">SGSR rende più nitida l\'immagine 3D ingrandita; menu e testo restano nitidi.</string>
+    <string name="ui_set_skip_fxaa">Immagine più nitida (senza FXAA del gioco)</string>
+    <string name="ui_set_skip_fxaa_note">L\'FXAA del gioco viene saltato prima di SGSR 2 o FSR 3, che smussano già i bordi: dettagli più fini.</string>
     <string name="ui_set_game">Gioco</string>
     <string name="ui_set_language">Lingua</string>
     <string name="ui_set_vibration">Vibrazione</string>

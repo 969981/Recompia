@@ -58,6 +58,7 @@ extras::Settings merge_env(const extras::Settings& from_file) {
     if (config_has("upscale", "mode")) r.upscale.mode = env.upscale.mode;
     if (config_has("upscale", "aa")) r.upscale.aa = env.upscale.aa;
     if (config_has("upscale", "sharpness")) r.upscale.sharpness = env.upscale.sharpness;
+    if (config_has("upscale", "skip_game_fxaa")) r.upscale.skip_game_fxaa = env.upscale.skip_game_fxaa;
     if (config_has("upscale", "quality")) r.upscale.quality = env.upscale.quality;
     if (config_has("upscale", "scene_scale")) r.upscale.scene_scale = env.upscale.scene_scale;
     if (config_has("upscale", "fsr_dll")) r.upscale.fsr_dll = env.upscale.fsr_dll;
