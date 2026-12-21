@@ -213,6 +213,7 @@ void game_frame(::Ctx*) {
 void remove() {   // the registry has removed the pane draw hooks
     st().installed = false;
     st().ig_up = false;
+    scan_reset();
 }
 
 void status_text(char* buf, size_t n) {

@@ -11,14 +11,27 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
-#include "nxrt/text.h"
 
 namespace nxrt::games::pkp::menu_detail {
+
+// scan_drawn_fast's index (main thread): per drawn layout, where the last full scan found it. pool 1 = pool A (entry, instance ii of
+// entry ei), 2 = pool B (entry ei), 0 = in neither pool (valid for generation gen while drawn: seen = the last frame it was).
+// was_free: found only as a free instance so far (an in-use instance of the same layout replaces it).
+struct LayEnt { uint64_t plc, entry; uint32_t gen, seen; uint16_t ei, ii; uint8_t pool, was_free; };
+struct FastRes { uint64_t plc; uint32_t id, sub; uint16_t ei, ii; uint8_t pool; };
+struct {
+    std::unordered_map<uint64_t, LayEnt> cache;
+    std::vector<uint64_t> drawn;
+    std::vector<FastRes> res;
+    uint64_t sig = 0;      // the pools' entry lists and the screen epoch at the last scan: a change starts a new generation
+    uint32_t gen = 1;
+    std::chrono::steady_clock::time_point walked;   // the last full walk: an index older than 1 s is walked again (bounds what it can miss)
+} g_fs;
 
 // The range lies in guest memory that can be read (cached per 4 KiB page for one scan).
 bool ok(uint64_t a, uint64_t n) {
@@ -58,17 +71,20 @@ void read_str(uint64_t p, size_t len_hint, char* out, size_t n) {
 bool has(const std::string& s, const char* k) { return s.find(k) != std::string::npos; }
 
 void classify(Pane& p, const char* tag) {
-    std::string n = p.name;
-    n += '|';
-    n += tag;
-    n = nxrt::text::lower(std::move(n));
-    p.cursor = has(n, "cursor") && !has(n, "mouse");
-    p.slider = has(n, "slider") || has(n, "slide_bar");
     static const char* const kItem[] = {"btn", "button", "item", "cell", "choice", "list", "tab", "slot", "chip", "select", "menu"};
     static const char* const kNot[] = {"cursor", "txt", "text", "icon", "shadow", "_bg", "bg_", "frame", "base", "line", "effect", "eff_"};
+    // "name|tag" in ASCII lower case on the stack (name and tag are at most 47 characters each)
+    char buf[128];
+    size_t j = 0;
+    for (const char* q = p.name; *q && j + 2 < sizeof buf; ++q) buf[j++] = (*q >= 'A' && *q <= 'Z') ? static_cast<char>(*q - 'A' + 'a') : *q;
+    buf[j++] = '|';
+    for (const char* q = tag; *q && j + 1 < sizeof buf; ++q) buf[j++] = (*q >= 'A' && *q <= 'Z') ? static_cast<char>(*q - 'A' + 'a') : *q;
+    buf[j] = 0;
+    p.cursor = std::strstr(buf, "cursor") && !std::strstr(buf, "mouse");
+    p.slider = std::strstr(buf, "slider") || std::strstr(buf, "slide_bar");
     bool item = false;
-    for (const char* k : kItem) item = item || has(n, k);
-    for (const char* k : kNot) item = item && !has(n, k);
+    for (const char* k : kItem) if (std::strstr(buf, k)) { item = true; break; }
+    if (item) for (const char* k : kNot) if (std::strstr(buf, k)) { item = false; break; }
     p.item = item;
 }
 
@@ -130,7 +146,7 @@ void add_layout(uint64_t plc, uint32_t id, uint32_t sub, int trace_n) {
     State& s = st();
     const uint64_t obj = rptr(plc + kPlaceableObj);
     const uint64_t lay = rptr(obj + kObjLayout);
-    if (!lay || !ok(lay, kLaySentinel + 8)) {
+    if (!lay || !ok(lay, kLayPaneCount + 2)) {
         if (trace_n < 4) TRACE("    placeable 0x%llx -> obj 0x%llx -> layout 0x%llx: stop (layout not readable)", (unsigned long long)plc,
                                (unsigned long long)obj, (unsigned long long)lay);
         return;
@@ -158,6 +174,8 @@ void add_layout(uint64_t plc, uint32_t id, uint32_t sub, int trace_n) {
         node = rd<uint64_t>(node + 8);
         ++L.panes;
         Pane p;
+        // fully transparent, or neither flag 0x100 nor 0x4000: pane_shown drops it below, so no matrix read
+        if (ok(pane, kPaneAlpha + 1) && (!rd<uint8_t>(pane + kPaneAlpha) || !(rd<uint32_t>(pane + kPaneFlags) & 0x4100))) { ++alpha0; continue; }
         if (!pane_rect(pane, &p)) { ++unreadable; continue; }
         if (p.alpha == 0 || !pane_shown(pane, p.flags)) { ++alpha0; continue; }
         if (!live && !(p.flags & 0x20)) { ++alpha0; continue; }     // no hooks (not re-lifted): never went through a draw
@@ -228,6 +246,83 @@ bool pool_entries(uint64_t mgr, uint64_t pool, const char* name, uint64_t* data,
     return true;
 }
 
+void scan_reset() { g_fs.cache.clear(); g_fs.sig = 0; g_fs.gen = 1; }
+
+// The full scan with reindex on: remembers where it found placeable plc's layout (in-use instances win over free ones).
+
+void cache_plc(uint64_t plc, uint64_t e, uint64_t ei, uint64_t ii, uint8_t pool, uint8_t is_free) {
+    const uint64_t obj = plc ? rptr(plc + kPlaceableObj) : 0;
+    const uint64_t l = obj ? rptr(obj + kObjLayout) : 0;
+    if (!l) return;
+    const auto [it, ins] = g_fs.cache.try_emplace(l, LayEnt{plc, e, 0, 0, static_cast<uint16_t>(ei), static_cast<uint16_t>(ii), pool, is_free});
+    if (!ins && it->second.was_free && !is_free)
+        it->second = LayEnt{plc, e, 0, 0, static_cast<uint16_t>(ei), static_cast<uint16_t>(ii), pool, 0};
+}
+
+// want among the n pointers at d, the hint *h first; *h = its index.
+bool find_ptr(uint64_t d, uint64_t n, uint64_t want, uint16_t* h) {
+    if (*h < n && rd<uint64_t>(d + 8 * *h) == want) return true;
+    for (uint64_t i = 0; i < n; ++i) if (rd<uint64_t>(d + 8 * i) == want) { *h = static_cast<uint16_t>(i); return true; }
+    return false;
+}
+
+// The scan from the drawn set: only the layouts drawn lately, each checked in place against the pools at the index the last full scan
+// found it (still that entry, still that instance, still that layout, the free ring read again), in the full scan's order. false (and
+// an empty index) when a drawn layout is not in the index or no longer where it was: scan() then walks the pools and indexes again.
+bool scan_drawn_fast(State& s, uint32_t now_f) {
+    collect_drawn_recent(g_fs.drawn);   // first: a full walk after the timeout indexes this frame's drawn set
+    if (std::chrono::steady_clock::now() - g_fs.walked > std::chrono::seconds(1)) { g_fs.cache.clear(); return false; }
+    if (g_fs.drawn.empty()) return true;
+    const uint64_t mgr = rptr(s.base + kUiMgr);
+    if (!mgr) return true;
+    uint64_t ad = 0, ac = 0, bd = 0, bc = 0;
+    const bool ha = pool_entries(mgr, kPoolA, "A", &ad, &ac), hb = pool_entries(mgr, kPoolB, "B", &bd, &bc);
+    if (!ha && !hb) return true;
+    const uint64_t sig = mgr ^ (ad * 0x9e3779b97f4a7c15ull) ^ (ac * 0xbf58476d1ce4e5b9ull) ^ (bd * 0x94d049bb133111ebull) ^
+                         (bc * 0x517cc1b727220a95ull) ^ (static_cast<uint64_t>(s.screen_epoch.load(std::memory_order_acquire)) << 32);
+    if (sig != g_fs.sig) { g_fs.sig = sig; if (++g_fs.gen == 0) { g_fs.cache.clear(); g_fs.gen = 1; } }
+    const auto fail = [&] { g_fs.cache.clear(); return false; };
+    g_fs.res.clear();
+    for (const uint64_t lay : g_fs.drawn) {
+        const auto it = g_fs.cache.find(lay);
+        if (it == g_fs.cache.end()) return fail();
+        LayEnt& m = it->second;
+        if (m.pool == 0) {
+            if (m.gen != g_fs.gen || now_f - m.seen > g_drawn_frames) return fail();
+            m.seen = now_f;
+            continue;
+        }
+        if (m.pool == 1) {
+            if (!ha || !find_ptr(ad, ac, m.entry, &m.ei) || !ok(m.entry, 48)) return fail();
+            const uint64_t vec = rd<uint64_t>(m.entry + kEntInstances), ring = rd<uint64_t>(m.entry + kEntFree);
+            uint64_t v[2], r[5];
+            if (!ok(vec, 16)) return fail();
+            std::memcpy(v, reinterpret_cast<const void*>(vec), sizeof v);
+            if (!v[0] || !v[1] || v[1] > kMaxInstances || !ok(v[0], v[1] * 8) || !find_ptr(v[0], v[1], m.plc, &m.ii)) return fail();
+            const uint64_t obj = rptr(m.plc + kPlaceableObj);
+            if (!obj || rptr(obj + kObjLayout) != lay) return fail();
+            bool is_free = false;
+            if (ok(ring, 40)) {
+                std::memcpy(r, reinterpret_cast<const void*>(ring), sizeof r);
+                if (r[0] && r[1] && r[2] && r[4] <= kMaxInstances && r[1] <= 4096 && ok(r[0], r[1] * 8))
+                    for (uint64_t k = 0; k < r[4] && !is_free; ++k) is_free = rd<uint64_t>(r[0] + 8 * std::min((r[3] + k) % r[2], r[1] - 1)) == m.plc;
+            }
+            if (is_free && !m.was_free) return fail();     // its placeable went back to the free ring: walk again
+            if (!is_free) g_fs.res.push_back({m.plc, rd<uint32_t>(m.entry + 8), rd<uint32_t>(m.entry + 12), m.ei, m.ii, 1});
+        } else {
+            if (!hb || !find_ptr(bd, bc, m.entry, &m.ei) || !ok(m.entry, 16) || rd<uint64_t>(m.entry) != m.plc) return fail();
+            const uint64_t obj = rptr(m.plc + kPlaceableObj);
+            if (!obj || rptr(obj + kObjLayout) != lay) return fail();
+            g_fs.res.push_back({m.plc, rd<uint32_t>(m.entry + 8), rd<uint32_t>(m.entry + 12), m.ei, 0, 2});
+        }
+    }
+    std::sort(g_fs.res.begin(), g_fs.res.end(), [](const FastRes& a, const FastRes& b) {
+        return a.pool != b.pool ? a.pool < b.pool : a.ei != b.ei ? a.ei < b.ei : a.ii < b.ii;
+    });
+    for (const FastRes& r : g_fs.res) add_layout(r.plc, r.id, r.sub, 6);
+    return true;
+}
+
 // touch_scan's scan becomes the kept picture when it is complete (pkp_menu_picture.h). The menu pointer's own scans do not count.
 void keep_picture() {
     State& s = st();
@@ -286,8 +381,15 @@ void scan() {
     s.n_not_drawn = 0;
     s.rec_panes = s.rec_with = s.rec_fallback_layouts = 0;
     s.rec_ages.clear();
-    TRACE("drawn set: hooks %s, %llu pane draws so far, frame %u", draw_hooks_live() ? "live" : "silent (not re-lifted? panes need flag 0x20 instead)",
-          (unsigned long long)g_draw_calls.load(), g_frame.load());
+    // With the draw hooks live only drawn layouts count, so the drawn set alone decides (the traced scan always walks the pools)
+    const uint32_t now_f = g_frame.load(std::memory_order_relaxed);
+    bool reindex = false;
+    if (draw_hooks_live() && !g_trace) {
+        if (scan_drawn_fast(s, now_f)) return;
+        reindex = true;
+        g_fs.walked = std::chrono::steady_clock::now();
+    }
+    TRACE("drawn set: hooks %s, frame %u", draw_hooks_live() ? "live" : "silent (not re-lifted? panes need flag 0x20 instead)", g_frame.load());
     const uint64_t gaddr = s.base + kUiMgr;
     const uint64_t mgr = rptr(gaddr);
     TRACE("global 0x%llx (main+0x%llx) readable %d -> UI manager 0x%llx", (unsigned long long)gaddr, (unsigned long long)kUiMgr, ok(gaddr, 8) ? 1 : 0,
@@ -323,7 +425,9 @@ void scan() {
             if (!vdata || vcount == 0 || vcount > kMaxInstances || !ok(vdata, vcount * 8)) continue;
             for (uint64_t k = 0; k < vcount; ++k) {
                 const uint64_t plc = rd<uint64_t>(vdata + 8 * k);
-                if (!plc || std::find(free_ptrs, free_ptrs + nfree, plc) != free_ptrs + nfree) continue;     // free: not on screen
+                const bool is_free = !plc || std::find(free_ptrs, free_ptrs + nfree, plc) != free_ptrs + nfree;
+                if (reindex && plc) cache_plc(plc, e, i, k, 1, is_free ? 1 : 0);
+                if (is_free) continue;     // free: not on screen
                 add_layout(plc, id, sub, traced);
                 if (!s.layouts.empty() && s.layouts.back().ptr && s.layouts.back().visible > 0) ++traced;
             }
@@ -334,9 +438,11 @@ void scan() {
         for (uint64_t i = 0; i < count; ++i) {
             const uint64_t e = rd<uint64_t>(data + 8 * i);
             if (!ok(e, 16)) continue;
+            if (reindex) cache_plc(rd<uint64_t>(e), e, i, 0, 2, 0);
             add_layout(rd<uint64_t>(e), rd<uint32_t>(e + 8), rd<uint32_t>(e + 12), static_cast<int>(i));
         }
     }
+    if (reindex) for (const uint64_t lay : g_fs.drawn) g_fs.cache.try_emplace(lay, LayEnt{0, 0, g_fs.gen, now_f, 0, 0, 0, 0});
     TRACE("result: %zu layouts drawn (%d pooled ones not drawn skipped), %zu visible panes", s.layouts.size(), s.n_not_drawn, s.panes.size());
     if (g_trace) {
         std::vector<uint32_t> a = s.rec_ages;
