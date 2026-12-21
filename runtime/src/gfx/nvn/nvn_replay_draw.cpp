@@ -34,6 +34,7 @@ static void bind_index_buffer(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off
     vkCmdBindIndexBuffer(cb, buf, off, type);
 }
 static bool g_pipe_fbl = false;        // g_cmd.pipe was made for a pass with a feedback loop attachment (GraphicsKey::fb_loop)
+static bool g_pipe_unit = false;       // unscaled_shaders() when g_cmd.pipe was chosen (a settings change picks again)
 static uint32_t g_key_attr_count = 0;
 static uint8_t g_key_binding[16] = {};
 
@@ -578,12 +579,14 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
     if (!g_drew_2d) note_first_2d();   // the first picture (note_frame_for_loading)
     if (g_cmd.prog_writes || g_xfb.active) { g_bar.pass_unsafe = true; gfx::work_mark(gfx::kWorkStorage); }
     const VkPrimitiveTopology topo = vk_topology(mode);
-    if ((g_cmd.dirty & kPipe) || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0)) {
+    if ((g_cmd.dirty & kPipe) || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0) || g_pipe_unit != unscaled_shaders()) {
         RpScope rp_(kRpPipe);
         GraphicsKey key;
         build_key(key, topo);
         key.fb_loop = P.fbl != 0 ? 1 : 0;   // the pass has an attachment in the feedback loop layout
         g_pipe_fbl = key.fb_loop != 0;
+        if (g_pipe_unit != unscaled_shaders()) { g_pipe_unit = !g_pipe_unit; g_cmd.dirty |= kDesc; }   // the scales changed: so does the support buffer
+        key.unscaled = g_pipe_unit && unscaled_fragment(S.stage[kFragment] != nullptr, key.no_out, key.dual_src) ? 1 : 0;
         g_cmd.pipe = graphics_pipeline(key, *pl);
         g_pipe_xfb = key.xfb != 0;
         g_cmd.pipe_topo = topo;

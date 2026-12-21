@@ -77,7 +77,8 @@ struct GraphicsKey {
     uint8_t no_out = 0;                         // the pass has no colour attachment: the fragment shader's outputs become private variables
     uint8_t fb_loop = 0;                        // a colour attachment is in ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT (the draw samples it): built whole with
                                                 // COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT, never linked from parts (was the pad byte: the key file layout is the same)
-    uint8_t pad_[7] = {};                       // explicit, always zero: the compiler's padding before `tess` (same offsets, so the key file layout is unchanged);
+    uint8_t unscaled = 0;                       // the fragment shader runs without the texture scales (unscaled_fragment; was a pad byte)
+    uint8_t pad_[6] = {};                       // explicit, always zero: the compiler's padding before `tess` (same offsets, so the key file layout is unchanged);
                                                 // with it the struct has no padding bytes and hash() / operator== (word / memcmp) see only defined values
     // Tessellation control and evaluation stages (null: none). Last, so that the prewarm key file keeps its record layout (it records the bytes
     // before these and never a tessellated key). A key with them has topology PATCH_LIST and patch_control_points = the NVN patch size.
@@ -85,6 +86,14 @@ struct GraphicsKey {
     bool operator==(const GraphicsKey& o) const;
     uint64_t hash() const;
 };
+
+// True where every draw's texture scales are 1 (support_for_draw then binds the defaults).
+bool texture_scales_are_one();
+// Whether fragment shaders run without the texture scales now: all are 1, and the GPU is an Adreno (there the scale's load and the scaled paths cost
+// GPU time; other GPUs keep their modules and driver caches).
+bool unscaled_shaders();
+// GraphicsKey::unscaled for a key with this fragment stage.
+bool unscaled_fragment(bool has_fragment, bool no_out, bool dual_src);
 
 // The pipeline for a key, created on first use (logged; counters). Null on failure (the draw is skipped).
 VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout);
