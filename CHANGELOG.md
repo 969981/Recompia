@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Phones
+- **Before** On phones with the texture saver (Mali GPUs and phones with little memory), the game still unpacked (and, on GPUs without BC textures, decoded) the full-size top levels of every large texture that the saver then threw away. Textures arrived late while walking around, and the game waited for them.
+- **Now** Only the levels the phone keeps are prepared, about a sixteenth of the work for those textures. On a Tensor G2 / Mali-G710 phone at a busy spot, the game waited for a texture 55 times instead of 166 to 194, and moved 0.11 GB of texture data instead of 1.8 GB. The picture is the same.
+- **Still not** The frame rate while standing still is the same: the gain is while new textures stream in.
+
 ### Mods
 - **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.
 - **Now** They draw over the game's picture and under the F1 menu. Places and sizes follow the 1920 by 1080 space and scale with the window.

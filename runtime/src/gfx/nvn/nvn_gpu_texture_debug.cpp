@@ -180,6 +180,7 @@ void trace_dump_prepared(Texture* t, const std::string& dir) {
     caps.bc = device().features().bc;
     caps.astc = device().features().astc_ldr;
     caps.bc7_transcode = true;
+    caps.all_levels = true;
     PreparedTexture prep;
     const bool ok = prepare_texture(*t, caps, prep);
     std::error_code ec;

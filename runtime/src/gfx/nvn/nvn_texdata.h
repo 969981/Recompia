@@ -36,6 +36,7 @@ struct TexCaps {
     int encode_threads = 0;      // threads of an ASTC -> BC7 transcode (0: all hardware threads; background jobs use 1)
     bool provisional = false;    // render thread, texture needed now: a BC7 transcode without a cache entry uses the quickest preset (0), is not cached and
                                  // comes out with PreparedTexture::provisional set; a background job makes the real one, which replaces it (nvn_texprep.h)
+    bool all_levels = false;     // every level even when [gfx] texture_cap drops the top ones from the image (texture dumps)
 };
 
 struct PreparedLevel {
@@ -60,6 +61,11 @@ struct PreparedTexture {
 // Prepares the data of t for the GPU described by caps. Returns false with out.error set on failure (no storage, bad layout,
 // no Vulkan format, a codec error, ...). Never crashes on a bad texture.
 bool prepare_texture(const Texture& t, const TexCaps& caps, PreparedTexture& out);
+
+// [gfx] texture_cap: how many top levels the image of t leaves out (0: none). The image (nvn_gpu_texture.cpp) and prepare_texture both ask
+// this, so the levels the image has are the levels that are untiled and decoded: a passed-through or decoded texture comes out with
+// that many empty levels first (size 0, no data).
+uint32_t texture_cap_levels(const Texture& t);
 
 // The image format a BCn texture is decoded into on a GPU without textureCompressionBC (TexCaps::bc false; Mali, for one): BC1/2/3/7 to
 // R8G8B8A8 (UNORM or SRGB as the block format), BC4 to R8, BC5 to R8G8 (UNORM or SNORM as the block format), BC6H to R16G16B16A16_SFLOAT.
