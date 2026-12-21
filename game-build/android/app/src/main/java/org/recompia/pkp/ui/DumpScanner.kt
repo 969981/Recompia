@@ -17,7 +17,7 @@ object DumpScanner {
     private val NSO_FILES = listOf("main", "sdk", "subsdk0", "rtld")
     /** The start of an older game build's main build id (a .nup is told apart by it too, NupUnpack). */
     const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
-    private val ROMFS_MARKER = listOf("motor_asset_re", "KIDS_PLATFORM_OUNCE")
+    private const val ROMFS_MARKER = "motor_asset_re/KIDS_PLATFORM_OUNCE/"
 
     /** One game build of dump_hashes.json "builds". */
     data class Build(val id: String, val mainBuildId: String, val versionText: String, val romfsFiles: Long, val romfsBytes: Long)
@@ -86,7 +86,7 @@ object DumpScanner {
     )
 
     /** A layer under a romfs that completes it: a base game's romfs folder, or a .nup's stored files. [files]: path -> size. */
-    private class Base(val path: String, val files: () -> Map<String, Long>)
+    private class Base(val path: String, val inPlace: Boolean = false, val files: () -> Map<String, Long>)
 
     private fun folderBase(f: File?) = f?.takeIf { it.isDirectory }?.let { Base(it.path) { romfsFiles(it) } }
 
@@ -149,14 +149,12 @@ object DumpScanner {
         for (f in EXEFS_FILES) checks += Check(CheckKind.FILE, File(exefs, f).isFile, "exefs/$f")
         checks += Check(CheckKind.ROMFS_DIR, romfs.isDirectory)
         if (romfs.isDirectory) {
-            val filled = hasEntries(romfs)
-            checks += Check(CheckKind.ROMFS_NOT_EMPTY, filled)
-            if (filled) checks += Check(CheckKind.ROMFS_GAME_DATA, hasEntries(ROMFS_MARKER.fold(romfs) { a, b -> File(a, b) }))
             val files = romfsFiles(romfs)
             nFiles = files.size.toLong(); nBytes = files.values.sum()
+            var ok = false
             if (build != null) {
                 val complete = { f: Long, b: Long -> f >= build.romfsFiles && b >= build.romfsBytes }
-                var ok = complete(nFiles, nBytes)
+                ok = complete(nFiles, nBytes)
                 if (!ok && base != null) {
                     for ((rel, size) in base.files()) files.putIfAbsent(rel, size)
                     val f = files.size.toLong(); val b = files.values.sum()
@@ -164,9 +162,21 @@ object DumpScanner {
                         ok = true
                         romfsBase = base.path
                         nFiles = f; nBytes = b
-                        checks += Check(CheckKind.ROMFS_COMPLETED_FROM, true, base.path)
                     }
                 }
+            }
+            // An in-place .nup can store every file, including the game marker (#1400).
+            // A folder update must still have its own game data even when a base completes it.
+            val fromNup = romfsBase.isNotEmpty() && base?.inPlace == true
+            val filled = if (fromNup) files.isNotEmpty() else hasEntries(romfs)
+            checks += Check(CheckKind.ROMFS_NOT_EMPTY, filled)
+            if (filled) {
+                val gameData = if (fromNup) files.keys.any { it.startsWith(ROMFS_MARKER) }
+                    else hasEntries(File(romfs, ROMFS_MARKER))
+                checks += Check(CheckKind.ROMFS_GAME_DATA, gameData)
+            }
+            if (build != null) {
+                if (romfsBase.isNotEmpty()) checks += Check(CheckKind.ROMFS_COMPLETED_FROM, true, romfsBase)
                 // only the totals of dump_hashes.json are known; what can be named is the player's own empty files (a copy that stopped)
                 if (!ok) missing = files.filterValues { it == 0L }.keys.sorted()
                 checks += Check(CheckKind.ROMFS_COMPLETE, ok,
@@ -200,7 +210,7 @@ object DumpScanner {
     private fun checkLabel(k: Check) = when (k.kind) {
         CheckKind.FILE -> k.arg
         CheckKind.ROMFS_DIR, CheckKind.ROMFS_NOT_EMPTY -> "romfs/"
-        CheckKind.ROMFS_GAME_DATA -> "romfs/" + ROMFS_MARKER.joinToString("/") + "/"
+        CheckKind.ROMFS_GAME_DATA -> "romfs/$ROMFS_MARKER"
         CheckKind.ROMFS_COMPLETE -> "romfs/ (${k.arg})"
         else -> k.arg
     }
@@ -228,7 +238,7 @@ object DumpScanner {
         // a .nup read in place into this folder: the package must still be there and be the same one
         val read = NupInPlace.readBack(root)
         val stored = read?.files
-        val nupBase = if (read != null && stored != null) Base(read.path) { stored } else null
+        val nupBase = if (read != null && stored != null) Base(read.path, inPlace = true) { stored } else null
 
         val candidates = mutableListOf<Candidate>()
         if (direct != null) {

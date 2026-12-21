@@ -230,7 +230,11 @@ object NupUnpack {
         val dump = Paths.dumpDir.also { it.mkdirs() }
         write(plan, uri, PART)
         Copier.prune(dump, keep(plan.files.map { it.second }, plan.nup, plan.id, uri))
-        if (!plan.addOnly) NupInPlace.record(dump, plan.nup, plan.inPlace)
+        if (!plan.addOnly) {
+            // With no compressed files, no file write creates the local RomFS directory (#1400).
+            if (plan.inPlace != null) File(dump, "romfs").mkdirs()
+            NupInPlace.record(dump, plan.nup, plan.inPlace)
+        }
     }
 
     /**
