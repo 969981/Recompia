@@ -20,8 +20,6 @@ void CmdState::begin_submit() {
     shadow_invalidate();
     want_depth_ro = false;
     key_dummy_binding = 0;
-    fs_tonemap = -1;
-    fs_stretch = -1;
     fs_square = -1;
     square_clip = false;
 }
@@ -527,21 +525,30 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
                 }
         }
     }
-    // The layout depends on the stages only: they change with BindProgram (kPipe) and the generated control shader (kPipe above);
-    // begin_submit and the full resets set kPipe too. kDesc alone (a new binding) keeps the same layout.
+    // The layout depends on the stages only: they change with BindProgram (kPipe) and the generated control shader (kPipe above).
+    // Most kPipe draws change other state or bind the same program again, so the stages are compared before the lookup (a lock and a map).
     if (g_cmd.dirty & kPipe) {
         const ShaderInfo* stages[6] = {vs, S.stage[kFragment], S.stage[kGeometry], tcs_now(), S.stage[kTessEval], nullptr};
-        g_cmd.pl = prog_layout(stages);
-        g_cmd.fs_tonemap = -1;
-        g_cmd.fs_stretch = -1;
-        g_cmd.fs_square = -1;
+        if (!g_cmd.pl || !std::equal(std::begin(stages), std::end(stages), g_cmd.pl_stages)) {
+            g_cmd.pl = prog_layout(stages);
+            std::copy(std::begin(stages), std::end(stages), g_cmd.pl_stages);
+            g_cmd.fs_square = -1;
+        }
     }
     if (g_trace_hooks) trace_note_fs();
     const ProgLayout* pl = g_cmd.pl;
     if (!pl) return false;
-    if (pl->c0_graphics && g_sets.draw_base_instance != g_sets.bank_base_instance) g_cmd.dirty |= kDesc;   // c[0] + 0x644 changed: new sets
+    if (pl->c0_graphics && g_sets.draw_base_instance != g_sets.bank_base_instance) g_cmd.dirty |= kUniform;   // c[0] + 0x644 changed: new sets
     if (extras::temporal_wanted()) temporal_gbuffer_note();
-    if (g_cmd.dirty & (kDesc | kPipe)) {
+    // Most draws of a pass bind new uniform buffers and nothing else (the next object of the same material). Their textures, targets and
+    // pools are those of the draw before, so nothing has to be prepared or resolved again. Whatever else can change what a binding
+    // resolves to moves the epoch (passes, targets, copies, GPU writes, submissions) or g_bind_gen (pool entries, images). Texture data
+    // another thread delivers in between (cpu_dirty) is uploaded at the next full preparation, at the latest in the next submission.
+    if ((g_cmd.dirty & kUniform) && pl->handles_in_uniforms) g_cmd.dirty |= kDesc;
+    const uint64_t epoch = g_sets.epoch, gen = be::g_bind_gen.load(std::memory_order_acquire);
+    const bool same_textures = !(g_cmd.dirty & kDesc) && !g_trace && g_cmd.sets_pl == pl && g_cmd.sets_epoch == epoch && g_cmd.sets_gen == gen;
+    const bool prepare = !same_textures && (g_cmd.dirty & (kDesc | kUniform | kPipe));
+    if (prepare) {
         RpScope rp_(kRpPrep);
         g_cmd.prog_writes = false;
         for (const BindingDesc& d : pl->bindings) g_cmd.prog_writes |= d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
@@ -551,20 +558,20 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
         prepare_texel_buffers(*pl);
         if (g_trace) trace_dump_raw(*pl);
         // tonemap_for_draw acts only on a tone-map draw into a colour target, scene_stretch_for_draw only on the game's scene stretch
-        // shader; every other draw clears the override. Whether the fragment shader is one of them is asked once per bound program
+        // shader; every other draw clears the override. Whether the fragment shader is one of them is asked once per program
         // (hdr_is_tonemap: a mutex and a map of hash strings), at its first draw into a colour target.
         const ShaderInfo* fs = S.stage[kFragment];
         const bool colour = fs && S.ncolor > 0 && S.color_tex[0];
-        if (colour && g_cmd.fs_tonemap < 0) g_cmd.fs_tonemap = extras::hdr_is_tonemap(fs->hash, [fs] { return shader_words(fs); }) ? 1 : 0;
-        if (colour && g_cmd.fs_stretch < 0) g_cmd.fs_stretch = extras::is_scene_stretch(fs->hash) ? 1 : 0;
-        if (colour && g_cmd.fs_tonemap > 0) tonemap_for_draw(*pl);
-        else if (colour && g_cmd.fs_stretch == 2) scene_sharpen_for_draw(*pl);
-        else if (colour && g_cmd.fs_stretch > 0) scene_stretch_for_draw(*pl);
+        if (colour && pl->fs_tonemap < 0) pl->fs_tonemap = extras::hdr_is_tonemap(fs->hash, [fs] { return shader_words(fs); }) ? 1 : 0;
+        if (colour && pl->fs_stretch < 0) pl->fs_stretch = extras::is_scene_stretch(fs->hash) ? 1 : 0;
+        if (colour && pl->fs_tonemap > 0) tonemap_for_draw(*pl);
+        else if (colour && pl->fs_stretch == 2) scene_sharpen_for_draw(*pl);
+        else if (colour && pl->fs_stretch > 0) scene_stretch_for_draw(*pl);
         else g_su.clear();
         if constexpr (facts::kPhone)
             if (g_su.skip_draw) { g_su.skip_draw = false; return false; }   // the scene upscale wrote this draw's target
     }
-    if (g_copies.fb_seen || (g_cmd.dirty & (kDesc | kPipe))) feedback_prepare(*pl);
+    if (g_copies.fb_seen || prepare) feedback_prepare(*pl);
     capture_before_ui(vs);
     bool pass_ok;
     // [nvn] depth_ro_keep: a draw that writes neither depth nor stencil runs in an open pass whose depth is read-only instead of ending
@@ -630,10 +637,16 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
         }
     }
     { RpScope rp_(kRpDyn); set_dynamic_state(g_cmd.dirty, topo, indexed, index_type); }
-    if (g_cmd.dirty & kDesc) {
+    if (g_cmd.dirty & (kDesc | kUniform)) {
         RpScope rp_(kRpSets);
-        support_for_draw(*pl, false);
-        bind_sets(*pl, VK_PIPELINE_BIND_POINT_GRAPHICS);
+        // the epoch again: a pass that ended or began since moved it
+        const bool uniforms_only = same_textures && g_sets.epoch == epoch;
+        if (!uniforms_only) support_for_draw(*pl, false);
+        const bool bound = bind_sets(*pl, VK_PIPELINE_BIND_POINT_GRAPHICS, uniforms_only);
+        // the tone-map and scene stretch draws choose their texture at every draw (g_su)
+        g_cmd.sets_pl = bound && pl->fs_tonemap <= 0 && pl->fs_stretch <= 0 ? pl : nullptr;
+        g_cmd.sets_epoch = epoch;
+        g_cmd.sets_gen = gen;
         g_sets.bank_base_instance = g_sets.draw_base_instance;
     }
     if (pl->push_bytes && g_gen_tcs) {

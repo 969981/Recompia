@@ -41,6 +41,9 @@
 - **Before** Below 100 % Resolution on phones, the edge of the scene was repeated past itself in up to 16 small copies per image.
 - **Now** On phones with an Adreno GPU, two larger ones do the same, with the same picture.
 - **Still not** Phones with other GPUs keep the small copies.
+- **Before** Every object the game draws had its textures looked up, checked and bound again, also when only its position and colours differed from the object before.
+- **Now** Such an object keeps the textures that are already in place, and a shader program's layout is looked up once instead of at every state change. That takes less CPU work per frame, with the same picture.
+- **Still not** Frame rates limited by the graphics chip stay about the same.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
