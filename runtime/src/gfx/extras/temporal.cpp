@@ -624,6 +624,7 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
     f.near_z = static_cast<float>(dist_at(z_near_ndc));
     f.far_z = static_cast<float>(std::min(dist_at(z_far_ndc), 1e9));
     f.fov_y = static_cast<float>(2.0 * std::atan(1.0 / std::fabs(cur.proj_u.at(1, 1))));
+    f.meters_per_unit = static_cast<float>(temporal_camera_block()->meters_per_unit);   // non-null: a camera was kept
     f.aspect = static_cast<float>(std::fabs(cur.proj_u.at(1, 1) / cur.proj_u.at(0, 0)));
     f.sharpness = upscale_sharpness();
     to_float(cur.proj_u, f.view_to_clip);

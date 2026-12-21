@@ -26,6 +26,9 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Fixed
+- FSR 3 gets two of its inputs right: the world's scale in metres (it was told a world unit is a metre; it is a centimetre), which sets how much history it keeps near the camera and when it treats a pixel as uncovered, and no automatic exposure on an SDR picture (on the 0..1 picture that is upscaled after the tone map, it fixed the exposure at about 0.1, which weakened the sharpening's limit on bright edges).
+
 ## 0.25.10 (build C: Cyclops Hotfix a10)
 
 **Update** in the desktop launcher or install the new Android APK over your current version. Saves and translated shaders are kept. No **Set up again** is needed. On Adreno, you may see brief stutters during the first session while the graphics driver compiles changed shaders.

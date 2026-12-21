@@ -40,6 +40,7 @@ struct TemporalFrame {
     bool hdr = true;                 // scene-referred colour (before the tone map); false: display-referred, 0..1
     float frame_ms = 16.7f;
     float near_z = 0.1f, far_z = 1000.0f, fov_y = 1.0f, aspect = 1.0f;
+    float meters_per_unit = 1.0f;    // metres in one view-space unit (game::CameraBlock::meters_per_unit)
     float sharpness = 0.0f;          // 0..1, FSR's RCAS
     // camera (column-vector convention, stored column-major: the memory layout of a row-major matrix in row-vector convention, as Streamline wants)
     float view_to_clip[16] = {}, clip_to_view[16] = {}, clip_to_prev_clip[16] = {}, prev_clip_to_clip[16] = {};

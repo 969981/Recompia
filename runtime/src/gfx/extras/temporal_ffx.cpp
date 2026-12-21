@@ -6,6 +6,7 @@
 
 #include "extras/temporal.h"
 #include "extras/temporal_ffx_api.h"
+#include "nxrt/extras.h"
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
 
@@ -85,7 +86,7 @@ public:
         d.cameraNear = f.near_z;   // FSR orders near / far itself from the inverted-depth flag
         d.cameraFar = f.far_z;
         d.cameraFovAngleVertical = f.fov_y;
-        d.viewSpaceToMetersFactor = 1.0f;
+        d.viewSpaceToMetersFactor = f.meters_per_unit;
         const ffxReturnCode_t r = api_.dispatch(&ctx_, &d.header);
         if (r != FFX_API_RETURN_OK) {
             NXLOG_E(kTag, "ffxDispatch failed (%u): FSR 3 off", r);
@@ -110,7 +111,11 @@ private:
         ffxCreateContextDescUpscale cd = {};
         cd.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
         cd.header.pNext = &be.header;
-        cd.flags = (hdr ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE : 0) | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE |
+        // No auto exposure on a 0..1 picture (display-referred, SDR output): its average is of max(log(luma), 0), so it always gets
+        // exposure 0.104 (the value for an average luma of 1), which skews RCAS's ringing limits; without it the exposure is 1. Colour that
+        // can pass 1 keeps it: the HDR scene, and the display-referred picture of an HDR output, whose highlights it keeps in RCAS's range.
+        const bool auto_exposure = hdr || hdr_scene_active();
+        cd.flags = (hdr ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE : 0) | (auto_exposure ? FFX_UPSCALE_ENABLE_AUTO_EXPOSURE : 0) |
                    (depth_inverted ? FFX_UPSCALE_ENABLE_DEPTH_INVERTED : 0);
         cd.maxRenderSize = {render.width, render.height};
         cd.maxUpscaleSize = {out.width, out.height};
@@ -138,8 +143,8 @@ private:
         ffxQueryGetProviderVersion pv = {};
         pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
         if (api_.query(&ctx_, &pv.header) == FFX_API_RETURN_OK && pv.versionName) version_ = std::string("FSR ") + pv.versionName;
-        NXLOG_I(kTag, "context made: %s, %ux%u -> %ux%u, %s, %s depth, auto exposure", name(), render.width, render.height, out.width, out.height,
-                hdr ? "HDR" : "display-referred", depth_inverted ? "inverted" : "forward");
+        NXLOG_I(kTag, "context made: %s, %ux%u -> %ux%u, %s, %s, %s depth", name(), render.width, render.height, out.width, out.height,
+                hdr ? "HDR" : "display-referred", auto_exposure ? "auto exposure" : "exposure 1", depth_inverted ? "inverted" : "forward");
         return true;
     }
 
