@@ -9,6 +9,10 @@
 - **Before** On phones with the texture saver (Mali GPUs and phones with little memory), the game still unpacked (and, on GPUs without BC textures, decoded) the full-size top levels of every large texture that the saver then threw away. Textures arrived late while walking around, and the game waited for them.
 - **Now** Only the levels the phone keeps are prepared, about a sixteenth of the work for those textures. On a Tensor G2 / Mali-G710 phone at a busy spot, the game waited for a texture 55 times instead of 166 to 194, and moved 0.11 GB of texture data instead of 1.8 GB. The picture is the same.
 - **Still not** The frame rate while standing still is the same: the gain is while new textures stream in.
+### Native Linux, Android and macOS builds
+- **Before** Every guarded memory copy (the runtime copies guest memory this way while the game streams textures and buffers) made two system calls first: one to check the thread's signal stack and one to save the signal mask.
+- **Now** The signal stack is checked once per thread, and on Linux and Android the mask is read once per thread and put back only after a caught fault. On a Tensor G2 / Mali-G710 phone that is about 11 Mcycles/s less CPU at a busy spot.
+- **Still not** macOS still saves the mask on every call (its jump back needs it to leave the signal stack). Windows, and the Windows build under Proton, are unchanged.
 
 ### Mods
 - **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.

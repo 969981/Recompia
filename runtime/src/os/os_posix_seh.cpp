@@ -354,12 +354,14 @@ void RaiseException(DWORD code, DWORD flags, DWORD nargs, const ULONG_PTR* args)
 }
 
 void nxos_install_altstack(void) {
+    static thread_local bool done = false;   // nxos_guarded_call asks on every guarded copy: one check per thread, not a syscall each time
+    if (done) return;
     stack_t cur{};
 #if defined(__ANDROID__)
     // bionic gives every thread a 16 KiB one of its own, too small for the handler (VEH chain, crash report): replaced below.
-    if (sigaltstack(nullptr, &cur) == 0 && (cur.ss_flags & SS_DISABLE) == 0 && cur.ss_size >= 64 * 1024) return;
+    if (sigaltstack(nullptr, &cur) == 0 && (cur.ss_flags & SS_DISABLE) == 0 && cur.ss_size >= 64 * 1024) { done = true; return; }
 #else
-    if (sigaltstack(nullptr, &cur) == 0 && (cur.ss_flags & SS_DISABLE) == 0) return;   // already installed
+    if (sigaltstack(nullptr, &cur) == 0 && (cur.ss_flags & SS_DISABLE) == 0) { done = true; return; }   // already installed
 #endif
     // A separate mapping, NOT a thread_local buffer: macOS puts the TLS block at the bottom of the thread's stack, so a static
     // altstack sat exactly where a stack overflow lands and the handler then overwrote the thread's deepest live frames (the
@@ -378,6 +380,8 @@ void nxos_install_altstack(void) {
     ss.ss_flags = 0;
     if (sigaltstack(&ss, nullptr) != 0)
         std::fprintf(stderr, "nxrt: sigaltstack failed: %s\n", std::strerror(errno));
+    else
+        done = true;
 }
 
 void nxos_set_thread_name(const char* name) { t_thread_name = name; }
@@ -386,15 +390,29 @@ int nxos_guarded_call(void (*fn)(void*), void* arg) {
     if (!fn) return 1;
     install_signals();
     nxos_install_altstack();   // a guarded copy can fault on a thread that has not installed one yet
+#if defined(__APPLE__)
+    constexpr int kSaveMask = 1;   // Darwin's siglongjmp without the mask also skips leaving the altstack
+#else
+    // No rt_sigprocmask per call: the thread's mask is read once (the runtime never changes a thread's mask) and put back only after a
+    // caught fault. The handler (SA_NODEFER, empty sa_mask) leaves the mask alone, but the faulting code may not: bionic's abort()
+    // blocks every signal but SIGABRT before it raises, and a thread left like that dies on its next fault with no report.
+    constexpr int kSaveMask = 0;
+    static thread_local bool mask_read = false;
+    static thread_local sigset_t mask;
+    if (!mask_read) mask_read = pthread_sigmask(SIG_SETMASK, nullptr, &mask) == 0;
+#endif
     GuardFrame frame;
     frame.prev = t_guard;
     t_guard = &frame;
-    if (sigsetjmp(frame.env, 1) == 0) {
+    if (sigsetjmp(frame.env, kSaveMask) == 0) {
         fn(arg);
         t_guard = frame.prev;
         return 1;
     }
     t_guard = frame.prev;   // the signal handler's siglongjmp lands here
+#if !defined(__APPLE__)
+    if (mask_read) pthread_sigmask(SIG_SETMASK, &mask, nullptr);
+#endif
     return 0;
 }
 
