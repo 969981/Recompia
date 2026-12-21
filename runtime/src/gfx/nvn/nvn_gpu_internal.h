@@ -115,6 +115,7 @@ struct Frame {
 void defer_destroy(std::function<void()> fn);
 uint64_t completed_serial();      // cached timeline value; call poll_completed() for a fresh read
 uint64_t poll_completed();
+uint64_t poll_completed_nowait();
 uint64_t current_serial();        // the serial of the submission being recorded (or the last one)
 bool wait_serial_run(uint64_t serial);   // nvn_gpu.cpp: blocks until the GPU has run serial and its writes landed (render thread too)
 
@@ -654,6 +655,7 @@ void pcopy_note_write(uint64_t gpu_address, uint64_t size, VkBuffer hint = VK_NU
 // index buffer of an indirect draw): the rest of the range is copied too. No-op when copy mode is off.
 void pool_copy_touch(uint64_t gpu_address, uint64_t size);
 uint64_t pcopy_land(uint64_t reached);                // any thread: lands every recorded write of a serial <= reached (read_completed)
+uint64_t pcopy_land_min();                            // lock-free oldest unlanded serial (~0ull when none)
 void pcopy_ring_flush(VkCommandBuffer cb, uint64_t serial);   // phones, [nvn] pool_ring: end of a recording: GPU copies of its writes into the readback ring
 void pcopy_shutdown();                                // pool_shutdown: stops the landing thread, drops records
 void pcopy_log_summary(uint32_t presents);            // every 1200 presents (lazy_drop_idle)

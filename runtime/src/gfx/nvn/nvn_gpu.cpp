@@ -184,15 +184,16 @@ struct Gpu {
     // FIFO worker (nvn_submit_worker.h) instead of the render thread. null = off: everything inline, as before.
     //
     // What depends on a submission having been made, and how each is kept right with the worker:
-    // - CPU waits on the timeline: wait_serial_blocking (render thread: slot reuse in acquire_slot, run_frame_sync readbacks, finish,
-    //   tear_down) and wait_serial (game threads: nvnSyncWait, the low-latency GPU wait, compute out_fetch) first wait until the worker
-    //   has submitted the serial (sw->wait_submitted, zone submit.wait_submitted), then on the timeline. A serial completed on the CPU
-    //   (device lost, failed submit) counts as submitted.
+    // - CPU waits on the timeline: wait_serial_gpu (render thread: slot reuse in acquire_slot, no landing), wait_serial_blocking (render
+    //   thread: run_frame_sync readbacks, finish, tear_down) and wait_serial (game threads: nvnSyncWait, the low-latency GPU wait, compute
+    //   out_fetch) first wait until the worker has submitted the serial (sw->wait_submitted, zone submit.wait_submitted), then on the
+    //   timeline. A serial completed on the CPU (device lost, failed submit) counts as submitted.
     // - Polls (serial_done, poll_completed, nvnSyncWait with timeout 0) read the timeline value only: a value cannot be reached before it
     //   was submitted, so a poll never answers early; it answers "not yet" a little longer at most. want_flush is unchanged: `flushed`
     //   now means "handed to the worker", which will submit it without being asked again.
     // - Slot reuse (command pool / descriptor pool / upload ring / staging buffers reset in acquire_slot): only after the slot's serial
-    //   completed on the GPU, which needs it submitted first (above). Frame trace / GPU pass query results are read there too.
+    //   completed on the GPU (wait_serial_gpu: pool_copy landing is not needed for it), which needs it submitted first (above). Frame
+    //   trace / GPU pass query results are read there too.
     // - defer_destroy / Frame::defer: run in retire() when the timeline reached their serial: after the worker submitted it.
     // - Submit failure: the worker signals the timeline on the CPU (vkSignalSemaphore) and publishes, as flush_batch / present_batch_done
     //   did inline. Device lost: the worker submits nothing, completes the serial on the CPU and publishes, so no waiter hangs.
@@ -252,6 +253,20 @@ uint64_t read_completed() {
     return g->completed.load();
 }
 
+uint64_t read_completed_nowait() {
+    if (!g) return 0;
+    if (g->dev->device_lost()) return g->completed.load(std::memory_order_acquire);
+    uint64_t v = 0;
+    if (g->timeline) vkGetSemaphoreCounterValue(g->dev->device(), g->timeline, &v);
+    for (uint64_t r = g->gpu_reached.load(std::memory_order_relaxed); r < v && !g->gpu_reached.compare_exchange_weak(r, v);) {}
+    if (pool_copy_any()) {
+        const uint64_t lm = pcopy_land_min();
+        if (lm <= v) v = lm ? lm - 1 : 0;
+    }
+    complete_serial(v);
+    return g->completed.load(std::memory_order_acquire);
+}
+
 }  // namespace
 
 // [nvn] pool_copy's landing thread: blocks until the timeline reaches serial (or timeout_ns). Any thread.
@@ -283,8 +298,16 @@ void drain_pending_destroy() {
 
 void retire() {
     drain_pending_destroy();
-    const uint64_t done = read_completed();
-    while (!g->deferred.empty() && g->deferred.front().serial <= done) {
+    if (g->deferred.empty()) return;
+    uint64_t done = g->completed.load(std::memory_order_acquire);
+    bool polled = false;
+    while (!g->deferred.empty()) {
+        if (g->deferred.front().serial > done) {
+            if (polled) break;
+            polled = true;
+            done = read_completed_nowait();
+            if (g->deferred.front().serial > done) break;
+        }
         auto fn = std::move(g->deferred.front().fn);
         g->deferred.pop_front();
         g_gauge_deferred.sub(1);
@@ -630,7 +653,7 @@ void poll_flush_request(uint64_t serial, PollKind kind) {
 }
 
 bool wait_serial_blocking(uint64_t serial) {
-    if (!serial || read_completed() >= serial) return true;
+    if (!serial || g->completed.load(std::memory_order_acquire) >= serial || read_completed() >= serial) return true;
     if (g->dev->device_lost()) {
         complete_serial(serial);
         return false;
@@ -655,13 +678,45 @@ bool wait_serial_blocking(uint64_t serial) {
     return r == VK_SUCCESS;
 }
 
+// Waits for the GPU timeline to reach serial without running pcopy_land() (for slot reuse: pool/descriptor/staging resets need GPU
+// completion only, never CPU shadow landing).
+bool wait_serial_gpu(uint64_t serial) {
+    if (!serial || g->gpu_reached.load(std::memory_order_acquire) >= serial || g->completed.load(std::memory_order_acquire) >= serial)
+        return true;
+    if (g->dev->device_lost()) {
+        complete_serial(serial);
+        return false;
+    }
+    read_completed_nowait();
+    if (g->gpu_reached.load(std::memory_order_acquire) >= serial || g->completed.load(std::memory_order_acquire) >= serial)
+        return true;
+    if (serial > g->flushed && on_render_thread()) flush_batch();
+    wait_submitted(serial);
+    if (g->dev->device_lost()) {
+        complete_serial(serial);
+        return false;
+    }
+    NXFT("gpu.wait");
+    ft::SplitScope sp_gw(on_render_thread() ? ft::kSplGpuWait : ft::kSplBuckets);
+    VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wi.semaphoreCount = 1;
+    wi.pSemaphores = &g->timeline;
+    wi.pValues = &serial;
+    VkResult r = vkWaitSemaphores(g->dev->device(), &wi, UINT64_MAX);
+    g->dev->note_result(r, "vkWaitSemaphores (NVN)");
+    if (r != VK_SUCCESS && !g->dev->device_lost()) NXLOG_E(kTag, "vkWaitSemaphores failed (%d)", static_cast<int>(r));
+    if (g->dev->device_lost()) complete_serial(serial);
+    else read_completed_nowait();
+    return r == VK_SUCCESS;
+}
+
 Slot* acquire_slot() {
     NXFT_MIN("slot.acquire", 20000);
     Slot& s = g->slots[g->next_slot];
     g->next_slot = (g->next_slot + 1) % kSlots;
     {
         nxrt::HitchTimer ht(nxrt::kHpRenderGpuWait);
-        if (!wait_serial_blocking(s.serial)) return nullptr;
+        if (!wait_serial_gpu(s.serial)) return nullptr;
     }
     const uint64_t queued = s.queued_ns.exchange(0);
     timing::collect(static_cast<uint32_t>(&s - g->slots), s.serial, queued);
@@ -832,6 +887,7 @@ Counters& counters() { return g->ctr; }
 Counters* counters_if() { return g ? &g->ctr : nullptr; }
 uint64_t completed_serial() { return g ? g->completed.load() : 0; }
 uint64_t poll_completed() { return g ? read_completed() : 0; }
+uint64_t poll_completed_nowait() { return g ? read_completed_nowait() : 0; }
 uint64_t current_serial() { return g ? (g->recording ? g->recording : g->submitted) : 0; }
 
 void note_unsupported(const char* what) {
