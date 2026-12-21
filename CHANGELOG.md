@@ -6,6 +6,9 @@
 - **Before** Below a render scale of 100%, the 3D world went to the screen's full size for the rest of the session after some scenes (under water, a building site), about twice the GPU work per frame.
 - **Now** The 3D world keeps the render scale and the menus and text stay at the screen's resolution. On a Tensor G2 at 50%, a building site under water went from 8-14 fps to its 20 fps cap.
 - **Still not** A phone whose GPU cannot copy that depth format still draws the 3D at full size there, as before (the log says so).
+- **Before** On phones with the texture saver (Mali GPUs and phones with little memory), the game still unpacked (and, on GPUs without BC textures, decoded) the full-size top levels of every large texture that the saver then threw away. Textures arrived late while walking around, and the game waited for them.
+- **Now** Only the levels the phone keeps are prepared, about a sixteenth of the work for those textures. On a Tensor G2 / Mali-G710 phone at a busy spot, the game waited for a texture 55 times instead of 166 to 194, and moved 0.11 GB of texture data instead of 1.8 GB. The picture is the same.
+- **Still not** The frame rate while standing still is the same: the gain is while new textures stream in.
 
 ### Mods
 - **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.

@@ -286,16 +286,12 @@ TexGpu* create_texture_gpu(Texture* t, float want_scale) {
                         s.base.height, static_cast<unsigned>(t->b.flags), s.levels, s.layers, s.samples, w, h, want_scale);
         }
     }
-    // [gfx] texture_cap = N (default 0): block-compressed, sampled-only textures with a mip chain and a side of at least
-    // [gfx] texture_cap_min_px (default 1024) get an image without their top N levels (half the size per level: about 75 % less memory
-    // per level dropped). Views map guest levels down (tex_sampled_view), uploads skip the dropped levels; derivative LOD picks the same
-    // texel density, an explicit LOD 0 reads the first kept level. Not for render targets, sparse, 3D or multisampled textures.
-    static const uint32_t cap = static_cast<uint32_t>(std::clamp<int64_t>(config_get_int("gfx", "texture_cap", 0), 0, 4));
-    static const uint32_t cap_min = static_cast<uint32_t>(std::max<int64_t>(1, config_get_int("gfx", "texture_cap_min_px", 1024)));
-    // The guest format is block-compressed, so the game can never render or store into it, whatever usage the host image got (a decoded
-    // RGBA8 image on a GPU without BC carries attachment usage).
-    if (cap && g->fmt->bc && !t->vpool && is.type == VK_IMAGE_TYPE_2D && is.samples == 1 && g->scale == 1.0f &&
-        std::max(is.base.width, is.base.height) >= cap_min && is.levels > cap) {
+    // [gfx] texture_cap (texture_cap_levels, nvn_texdata.cpp): an image without the top levels (half the size per level: about 75 % less
+    // memory per level dropped). Views map guest levels down (tex_sampled_view), uploads skip the dropped levels and prepare_texture leaves
+    // them out; derivative LOD picks the same texel density, an explicit LOD 0 reads the first kept level. The guest format is
+    // block-compressed, so the game can never render or store into it, whatever usage the host image got (a decoded RGBA8 image on a GPU
+    // without BC carries attachment usage), and it is never scaled.
+    if (const uint32_t cap = texture_cap_levels(*t); cap && is.levels > cap) {
         is.base.width = std::max(1u, is.base.width >> cap);
         is.base.height = std::max(1u, is.base.height >> cap);
         is.levels -= cap;
