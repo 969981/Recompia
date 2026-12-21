@@ -38,6 +38,9 @@
 - **Before** On phones, the upscaled scene was written into an image of its own and then copied into the game's.
 - **Now** With HDR on and an Adreno 7xx or newer, the upscaler writes into the game's image directly, with the same picture.
 - **Still not** Without HDR, and on other GPUs, the copy stays.
+- **Before** Below 100 % Resolution on phones, the edge of the scene was repeated past itself in up to 16 small copies per image.
+- **Now** On phones with an Adreno GPU, two larger ones do the same, with the same picture.
+- **Still not** Phones with other GPUs keep the small copies.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)
 

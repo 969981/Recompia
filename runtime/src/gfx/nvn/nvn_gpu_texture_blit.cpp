@@ -38,4 +38,20 @@ bool tex_blit_from(Texture* t, Frame& f, VkImage src, VkFormat src_fmt, VkExtent
     return true;
 }
 
+bool tex_can_blit_self(Texture* t) {
+    TexGpu* g = tex_or_null(t);
+    constexpr VkImageUsageFlags kBoth = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (!g || g->depth || g->type != VK_IMAGE_TYPE_2D || t->b.samples > 1 || (g->usage & kBoth) != kBoth || is_srgb(g->format) || !g->fmt || g->fmt->is_snorm ||
+        device().properties().vendorID != 0x5143) return false;
+    static std::unordered_map<VkFormat, bool> known;   // render thread
+    const auto [it, fresh] = known.emplace(g->format, false);
+    if (fresh) {
+        constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+        VkFormatProperties p{};
+        vkGetPhysicalDeviceFormatProperties(device().physical(), g->format, &p);
+        it->second = (p.optimalTilingFeatures & kNeed) == kNeed;
+    }
+    return it->second;
+}
+
 }  // namespace nxrt::nvn::be::gpu
