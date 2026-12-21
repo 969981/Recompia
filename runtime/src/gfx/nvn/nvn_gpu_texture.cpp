@@ -724,8 +724,7 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why) {
     }
     gfx::Image old = g->img;
     std::vector<VkImageView> views;
-    for (auto& kv : g->views) views.push_back(kv.second);
-    g->views.clear();
+    g->views.clear_with([&](VkImageView v) { views.push_back(v); });
     g_bind_gen.fetch_add(1, std::memory_order_relaxed);   // the views of the old image go
     defer_destroy([old, views]() mutable {
         for (VkImageView v : views) { vkDestroyImageView(vkdev(), v, nullptr); vk_gauge_image_views().sub(1); }
@@ -848,8 +847,7 @@ static bool remake_with_usage(Texture* t, TexGpu* g, Frame& f, VkImageUsageFlags
     }
     gfx::Image old = g->img;
     std::vector<VkImageView> views;
-    for (auto& kv : g->views) views.push_back(kv.second);
-    g->views.clear();
+    g->views.clear_with([&](VkImageView v) { views.push_back(v); });
     g_bind_gen.fetch_add(1, std::memory_order_relaxed);   // the views of the old image go (set_reuse memos must not outlive them)
     defer_destroy([old, views]() mutable {
         for (VkImageView v : views) { vkDestroyImageView(vkdev(), v, nullptr); vk_gauge_image_views().sub(1); }
@@ -1095,8 +1093,7 @@ void tex_destroy(TexGpu* g) {
         if (!g_live_set.erase(g)) return;   // already destroyed by tex_shutdown
     }
     g_gauge_textures_live.sub(1);
-    for (auto& kv : g->views) { vkDestroyImageView(vkdev(), kv.second, nullptr); vk_gauge_image_views().sub(1); }
-    g->views.clear();
+    g->views.clear_with([](VkImageView v) { vkDestroyImageView(vkdev(), v, nullptr); vk_gauge_image_views().sub(1); });
     if (g->twin_view) vkDestroyImageView(vkdev(), g->twin_view, nullptr);
     if (g->twin) device().destroy_image(g->twin);
     if (g->img) g_live_images.fetch_sub(1);
