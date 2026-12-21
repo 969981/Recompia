@@ -2,27 +2,6 @@
 
 ## Unreleased
 
-### Phones
-- **Before** Below a render scale of 100%, the 3D world went to the screen's full size for the rest of the session after some scenes (under water, a building site), about twice the GPU work per frame.
-- **Now** The 3D world keeps the render scale and the menus and text stay at the screen's resolution. On a Tensor G2 at 50%, a building site under water went from 8-14 fps to its 20 fps cap.
-- **Still not** A phone whose GPU cannot copy that depth format still draws the 3D at full size there, as before (the log says so).
-- **Before** On phones with the texture saver (Mali GPUs and phones with little memory), the game still unpacked (and, on GPUs without BC textures, decoded) the full-size top levels of every large texture that the saver then threw away. Textures arrived late while walking around, and the game waited for them.
-- **Now** Only the levels the phone keeps are prepared, about a sixteenth of the work for those textures. On a Tensor G2 / Mali-G710 phone at a busy spot, the game waited for a texture 55 times instead of 166 to 194, and moved 0.11 GB of texture data instead of 1.8 GB. The picture is the same.
-- **Still not** The frame rate while standing still is the same: the gain is while new textures stream in.
-### Native Linux, Android and macOS builds
-- **Before** Every guarded memory copy (the runtime copies guest memory this way while the game streams textures and buffers) made two system calls first: one to check the thread's signal stack and one to save the signal mask.
-- **Now** The signal stack is checked once per thread, and on Linux and Android the mask is read once per thread and put back only after a caught fault. On a Tensor G2 / Mali-G710 phone that is about 11 Mcycles/s less CPU at a busy spot.
-- **Still not** macOS still saves the mask on every call (its jump back needs it to leave the signal stack). Windows, and the Windows build under Proton, are unchanged.
-
-### Mods
-- **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.
-- **Now** They draw over the game's picture and under the F1 menu. Places and sizes follow the 1920 by 1080 space and scale with the window.
-- **Still not** The text uses the F1 menu's font, which lacks some symbols.
-### Added (Android)
-- **Before** The Android app had no player profile management: everyone on the same phone or tablet shared one save slot and one set of settings, even though the desktop launcher already supports multiple players via `profiles.json`.
-- **Now** Home has a **Players** screen to add, switch, rename, and remove players, and shows the active player pill when more than one player exists. Profiles use the desktop launcher's `profiles.json` v2 layout (`profiles/<id>/{profile.json, player.ini, controls.ini}` and `save/account/<accountKey>`), so saves and profiles match across PC and Android. Per-player settings are routed to each player's `player.ini` / `controls.ini` according to the runtime schemas while machine-level settings remain shared in `pkp.ini`. Removing a player keeps their save and profile folder on disk. Translated into all 11 supported languages.
-- **Still not** Touch overlay layouts stay shared across players, and there is no in-app save export/import UI per player yet. Update only: no Set up again, shaders are unchanged.
-
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
@@ -47,33 +26,29 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
-### Changed
-- **Before** On phones with an Adreno GPU, many shaders looked up each texture's resolution scale before reading it, also when no texture was scaled.
-- **Now** At the default resolution scales those shaders run without the lookup, with the same picture.
-- **Still not** Changing the shadow quality while playing compiles some shaders again, and phones with other GPUs run as before.
-- **Before** On phones, the upscaled scene was written into an image of its own and then copied into the game's.
-- **Now** With HDR on and an Adreno 7xx or newer, the upscaler writes into the game's image directly, with the same picture.
-- **Still not** Without HDR, and on other GPUs, the copy stays.
-- **Before** Below 100 % Resolution on phones, the edge of the scene was repeated past itself in up to 16 small copies per image.
-- **Now** On phones with an Adreno GPU, two larger ones do the same, with the same picture.
-- **Still not** Phones with other GPUs keep the small copies.
-- **Before** Every object the game draws had its textures looked up, checked and bound again, also when only its position and colours differed from the object before.
-- **Now** Such an object keeps the textures that are already in place, and a shader program's layout is looked up once instead of at every state change. That takes less CPU work per frame, with the same picture.
-### Changed (Android)
-- **Before** On phones, every graphics command the game recorded went through the general path for functions the port provides, which notes the name of each call for freeze reports.
-- **Now** The short recording commands are called directly, like the game's own functions. The game thread that records them has less work per frame, with the same picture.
-- **Before** For every draw, the groups of textures and buffers already prepared in a frame were looked up in a slow kind of list, and stencil settings were sent to the graphics driver even while stencil was off.
-- **Now** The lookup goes through one compact table, and settings that have no effect are not sent. That takes less CPU work per frame, with the same picture.
-- **Before** When the game put a texture in its list of textures, the list was locked twice, and the old texture was cleaned up while it was still locked.
-- **Now** It is locked once, and the cleanup comes after. That takes a little less CPU work per frame, with the same picture.
-- **Still not** Frame rates limited by the graphics chip stay about the same.
-- **Before** On Adreno phones, the shaders that light the world ran loops and repeated reads that the driver's compiler could not simplify.
-- **Now** Those shaders are simplified before the driver gets them, with the same picture. The graphics chip has less to do per frame.
-- **Still not** Other graphics chips keep their shaders as they were. On Adreno, the driver builds the changed shaders once more, so the first session can stutter a little.
-### Fixed
-- **Before** Once the file of shaders prepared for your graphics chip was over 64 MB, new shaders were almost never added to it. They were built again at every start, and could be late in play. A big file from an older graphics driver was not replaced either, so every start began from nothing.
-- **Now** New shaders are saved at any file size, and a file from an older graphics driver is replaced.
-- **Still not** A shader no earlier session has used is still built during play, in the background.
+## 0.25.10 (build C: Cyclops Hotfix a10)
+
+**Update** in the desktop launcher or install the new Android APK over your current version. Saves and translated shaders are kept. No **Set up again** is needed. On Adreno, you may see brief stutters during the first session while the graphics driver compiles changed shaders.
+
+### Highlights
+- Added a **Players** screen on Android so people sharing a phone or tablet can keep separate saves and settings.
+- Fixed some underwater and building scenes forcing the 3D world back to full resolution for the rest of the session on supported phones.
+- Reduced texture loading delays while exploring on phones that use the texture saver.
+
+### Android
+- Added player switching, renaming and removal from Home. Removing a player keeps their files on the device. Touch layouts remain shared.
+- Changed the texture saver to unpack only the texture sizes the phone uses.
+- Reduced the work Adreno GPUs do for lighting, texture reads and the edges of upscaled scenes.
+- Removed an extra image copy when upscaling with HDR on Adreno 7xx and newer GPUs.
+- Reduced CPU work when recording graphics commands on phones.
+
+### Graphics and performance
+- Fixed the graphics driver cache missing new pipelines when the file size stayed the same or the driver changed.
+- Reduced CPU work when drawing objects that share textures, looking up graphics settings and registering textures.
+- Reduced system calls when copying data on Android, native Linux and macOS.
+
+### Mods
+- Added support for mods to draw lines, rectangles and text over the game. Some symbols are missing from the overlay font.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
