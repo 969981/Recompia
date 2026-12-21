@@ -132,7 +132,7 @@ static bool read_only_layout(VkImageLayout l) {
 // NVN rectangle times the scale, so a side rounded up has a last row or column whose pixel centres lie outside it, and no draw reaches
 // them. An 80x45 target at 0.5 was 40x23 with 22.5 rows drawn; the 23rd row kept what the memory held, and the passes that sample the
 // target by UV spread it over the bottom of the frame as a band. The 0.001 keeps a product that is whole but for the float's error.
-static uint32_t scaled_side(uint32_t side, float scale) { return static_cast<uint32_t>(std::floor(static_cast<float>(side) * scale + 0.001f)); }
+uint32_t scaled_side(uint32_t side, float scale) { return static_cast<uint32_t>(std::floor(static_cast<float>(side) * scale + 0.001f)); }
 
 // The image at `scale` still holds every level of the texture. A 960x540 bloom chain of 10 levels is 480x270 at 0.5, which holds 9: the
 // image was refused and the texture had no image at all (#720, render scale 75% in a 1280x720 window). Such a texture keeps the NVN size.
@@ -586,23 +586,33 @@ static void arm_worker() {
 float ui_native_scale(const Texture& t) { return tex::ui_native_scale_impl(t); }
 // A depth target used with a window texture keeps the window texture's scale in its other passes too (without this the 2D's depth buffer was
 // remade at both scales every frame, once per pass kind).
-void ui_native_note_depth(const Texture& t, bool window_pass) {
-    if (!t.fmt || t.fmt->aspect == kAspectColor) return;
+// A phone keeps the 2D at the screen's resolution for good: a window pass on a depth target of the 3D passes (the game draws a marker over
+// the final picture, tested against the scene's depth, under water) takes an enlarged copy of it instead (true: tex_depth_twin). At the
+// window's scale (going to 1 is for good on a phone) that target would bring every 3D pass to the window's scale for the rest of the run:
+// 2400x1080 instead of 1200x540, 116-139 ms of GPU per frame instead of 50-54 on a Tensor G2.
+bool ui_native_note_depth(const Texture& t, bool window_pass) {
+    if (!t.fmt || t.fmt->aspect == kAspectColor) return false;
     if constexpr (!facts::kPhone) {
-        if (tex::g_ui_conflict) return;
+        if (tex::g_ui_conflict) return false;
         if (!window_pass) {
             tex::g_3d_depth.insert(t.id);
-            if (!tex::g_ui_depth.count(t.id)) return;
+            if (!tex::g_ui_depth.count(t.id)) return false;
         } else if (!tex::g_3d_depth.count(t.id)) {
             tex::g_ui_depth.insert(t.id);
-            return;
+            return false;
         }
         tex::g_ui_conflict = true;
         NXLOG_W(kTag, "ui_native: depth texture %u (%dx%d) is used by a window-texture pass and by 3D passes: the 2D at the screen's resolution is "
                       "off for this run ([gfx] ui_native), everything at the render scale", t.id, t.b.width, t.b.height);
-        return;
+        return false;
     }
-    if (window_pass) tex::g_ui_depth.insert(t.id);
+    if (!window_pass) {
+        tex::g_3d_depth.insert(t.id);
+        return false;
+    }
+    if (tex::g_3d_depth.count(t.id)) return true;
+    tex::g_ui_depth.insert(t.id);
+    return false;
 }
 
 std::mutex& tex_arm_import_mutex() { return g_arm_import_mu; }
@@ -1091,6 +1101,8 @@ void tex_destroy(TexGpu* g) {
     g_gauge_textures_live.sub(1);
     for (auto& kv : g->views) { vkDestroyImageView(vkdev(), kv.second, nullptr); vk_gauge_image_views().sub(1); }
     g->views.clear();
+    if (g->twin_view) vkDestroyImageView(vkdev(), g->twin_view, nullptr);
+    if (g->twin) device().destroy_image(g->twin);
     if (g->img) g_live_images.fetch_sub(1);
     device().destroy_image(g->img);
     if (g->rb) device().destroy_buffer(g->rb);   // download_texture's buffer: tex_destroy runs once the GPU is done with the image
