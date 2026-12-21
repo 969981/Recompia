@@ -43,6 +43,7 @@
 #include "extras/temporal.h"
 #include "nvn_key_check.h"
 #include "nvn_pipeline.h"
+#include "nvn_set_table.h"
 #include "nvn_shaders.h"
 
 // [prof] render_split: the Vulkan commands of the replay are counted by kind (binds, draws, dynamic state, passes) with one branch when off.
@@ -222,7 +223,7 @@ extern Frame* F;
 // Descriptor sets and what they bind besides the game's resources (nvn_replay_bind.cpp). Most of it lasts one submission (begin_submit):
 // the sets and upload allocations die with the submission's descriptor pools and upload ring.
 struct SetState {   // owner: nvn_replay_bind.cpp
-    std::unordered_map<uint64_t, VkDescriptorSet> cache;           // this submission's sets, by content
+    SetTable cache;                                                // this submission's sets, by content
     UploadAlloc support;                                           // this submission's support buffer (render scales 1.0)
     UploadAlloc draw_support;                                      // the one the next sets bind: support, or one with render scales (support_for_draw)
     std::unordered_map<uint64_t, UploadAlloc> support_scaled;      // this submission's support buffers with render scales, by content

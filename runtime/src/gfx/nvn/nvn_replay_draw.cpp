@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Draws of the replay: pipeline keys, dynamic state and its shadow, begin_draw, primitive conversion, direct, indirect and feedback draws.
 #include "nvn_replay_internal.h"
+
+#include <bit>
+
 #include "nxrt/game.h"
 #include "nxrt/game_render.h"
 #include "nxrt/host_device.h"
@@ -119,16 +122,17 @@ static void set_viewports_and_scissors() {
             if (i == 0) edge_guard_note(x, y, w, h, sc[0]);   // nvn_replay_edge.cpp
     }
     if (bind_coalesce_on()) {
-        // compare the whole arrays (the unused tail is zero) and the count
-        std::array<VkViewport, 16> av = {};
-        std::array<VkRect2D, 16> as = {};
-        std::memcpy(av.data(), vp, sizeof(VkViewport) * nvp);
-        std::memcpy(as.data(), sc, sizeof(VkRect2D) * nvp);
-        const bool cv = g_cmd.dsh.vp.changed(av) || g_cmd.dsh.nvp != nvp;
-        const bool cs = g_cmd.dsh.sc.changed(as) || g_cmd.dsh.nsc != nvp;
-        g_cmd.dsh.nvp = g_cmd.dsh.nsc = nvp;
-        if (cv) vkCmdSetViewportWithCount(cb, nvp, vp); else ft::split_count(ft::kCntSkipped);
-        if (cs) vkCmdSetScissorWithCount(cb, nvp, sc); else ft::split_count(ft::kCntSkipped);
+        // compare the count and the entries in use: nearly always one of the 16
+        auto changed = [nvp](auto& sh, uint32_t& n, const auto* now) {
+            const size_t bytes = sizeof(*now) * nvp;
+            if (sh.ok && n == nvp && std::memcmp(sh.v.data(), now, bytes) == 0) return false;
+            std::memcpy(sh.v.data(), now, bytes);
+            sh.ok = true;
+            n = nvp;
+            return true;
+        };
+        if (changed(g_cmd.dsh.vp, g_cmd.dsh.nvp, vp)) vkCmdSetViewportWithCount(cb, nvp, vp); else ft::split_count(ft::kCntSkipped);
+        if (changed(g_cmd.dsh.sc, g_cmd.dsh.nsc, sc)) vkCmdSetScissorWithCount(cb, nvp, sc); else ft::split_count(ft::kCntSkipped);
         return;
     }
     vkCmdSetViewportWithCount(cb, nvp, vp);
@@ -299,7 +303,8 @@ static void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool ind
     if (dirty & kDynStencil) {
         const bool ste = P.has_stencil && S.ds.stencil_test;
         if (ch(g_cmd.dsh.stencil_test, static_cast<uint32_t>(ste))) vkCmdSetStencilTestEnable(cb, ste);
-        for (int f = 0; f < 2; ++f) {
+        // with the test off the rest is not read; the draw that turns it on comes through here too and sends what differs then
+        if (ste) for (int f = 0; f < 2; ++f) {
             const VkStencilFaceFlags face = f == 0 ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT;
             const std::array<uint32_t, 5> op = {static_cast<uint32_t>(face), static_cast<uint32_t>(vk_stencil_op(S.ds.stencil_fail[f])), static_cast<uint32_t>(vk_stencil_op(S.ds.depth_pass[f])),
                                                 static_cast<uint32_t>(vk_stencil_op(S.ds.depth_fail[f])), static_cast<uint32_t>(vk_compare_op(S.ds.stencil_func[f] ? S.ds.stencil_func[f] : NVN_STENCIL_FUNC_ALWAYS))};
@@ -695,16 +700,10 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
             g_cmd.vb_bound_in_cb = true;
         };
         // bindings in ascending order so that neighbours merge
-        uint32_t order[16], norder = 0;
-        for (uint32_t i = 0; i < g_key_attr_count; ++i) {
-            const uint32_t binding = g_key_binding[i];
-            bool done = false;
-            for (uint32_t j = 0; j < norder; ++j) if (order[j] == binding) done = true;
-            if (!done && norder < 16) order[norder++] = binding;
-        }
-        if (co) std::sort(order, order + norder);
-        for (uint32_t k = 0; k < norder; ++k) {
-            const uint32_t binding = order[k];
+        uint32_t used = 0;
+        for (uint32_t i = 0; i < g_key_attr_count; ++i) used |= 1u << g_key_binding[i];
+        for (; used; used &= used - 1) {
+            const uint32_t binding = static_cast<uint32_t>(std::countr_zero(used));
             if (g_cmd.key_dummy_binding && binding == static_cast<uint32_t>(g_cmd.key_dummy_binding - 1)) {
                 add(binding, dummy_buffer(), kDummyAttrFloatOffset, 32, 0);
                 continue;
