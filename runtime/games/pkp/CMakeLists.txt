@@ -95,6 +95,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_journal_services_requests.cpp"
         "${_pkp}/core/pkp_journal_services_shop.cpp"
         "${_pkp}/core/pkp_journal_services_discovery.cpp"
+        "${_pkp}/core/pkp_dev_teleport.cpp"
         "${_pkp}/core/pkp_game.cpp"
         "${_pkp}/core/pkp_link_digspots.cpp"
         "${_pkp}/core/pkp_link_trips.cpp"

@@ -512,6 +512,7 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `world_server_id` | pc |  | text | `NXRT_PKP_WORLD_SERVER_ID` | With world_relay: server id on the relay (1..32 ASCII letters, digits, '-' or '_'). Next start. |
 | `pkp` | `world_import_uuid` | pc |  | text | `NXRT_PKP_WORLD_IMPORT_UUID` | With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag, money and friendships on first boot (empty: read from the save). Next start. |
 | `pkp` | `world_pause_when_empty` | pc | `0` | `1` `0` | `NXRT_PKP_WORLD_PAUSE_WHEN_EMPTY` | With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused. Next start. |
+| `pkp` | `dev_teleport` | pc | `0` | `1` `0` | `NXRT_PKP_DEV_TELEPORT` | Developer option: log the player's position every 2 s and move the player to the place written in warp.txt in the game folder when that file changes. Next start. |
 
 Retired keys, read and ignored without a warning (the next save leaves them out): `[pkp]` `link_story_coop`, `coop`, `coop_role`, `coop_group`, `coop_member`, `coop_members`, `native_touch`, `pokemon_cap_50`, `pokemon_cap_limit`.
 
@@ -552,6 +553,7 @@ The longer description of a key and the source files that read it, where the one
 - `online_presence` (`launcher/src-tauri/src/online.rs`, `games/pkp/ui/pkp_options_online.cpp`): not read by the runtime, which has no network code. The launcher reads it every few seconds while the game runs: switched on, it says hello to the Recompia presence API and sends a heartbeat every 30 s with the online name (the launcher's `launcher.json` `online_name`, empty: anonymous), the launcher version, `windows` or `linux` and the creatures-at-home count of the save (`home_count.rs`); switched off, it says leave. The game's Settings screen has it on its own Online tab; the launcher has it on Home and in Settings > Game. The token is a hash of the profile uid and a per-install salt (`launcher.json` `online_salt`), never the uid itself. Its env override is not seen by the launcher. Off by default.
 - `online_events` (`games/pkp/core/pkp_game.cpp`, `games/pkp/ui/pkp_options_online.cpp`, `src/services/network_common.cpp`): The game: hands `game::Info::report_online` to the network services, which then answer as `[net] online_test = on` does: nifm says an internet connection is available and the network clock task (ntc) succeeds. Some events (Apples to Applin, 2026-11-16 to 2026-12-01) need an internet connection the first time they are played, and stay hidden on a console that has none. Nothing reaches the network: sockets still fail and the delivery (BCAT) cache stays empty. A connection request the game submits (Create a new Cloud Island, for one) is still refused without a Cloud Islands server (`[net] cloud_server`): the game shows its communication error (2006) and stays offline. On by default; turn it off if the game shows connection errors (it tries online services that cannot answer). The switch is on the Settings screen's Online tab and in the launcher's Settings > Game > Online. Read at start.
 - `menu_in_game_ignore` (`games/pkp/ui/pkp_menu.cpp`): The game: layouts (`id/sub id/sub ...`, as the `in-game menu up` log line names them) never treated as a menu.
+- `dev_teleport` (`games/pkp/core/pkp_dev_teleport.cpp`): A developer option, off by default: the player's position in the log every 2 s and a move to the place in `warp.txt` when that file changes. Off, the per-frame check returns at once and no file is looked at. How to use it: [Teleport for tests](#teleport-for-tests-pkp-dev_teleport).
 
 ## `controls.ini` keys
 
@@ -753,6 +755,31 @@ The monitor writes for up to five minutes from startup and skips existing nonemp
 Each row starts with elapsed log seconds, simulation ID (0 if unavailable) and event. Compare the player position at consecutive `step` events against the requested delta and the `tick` frame time.
 In a `movement` row, `ran` is the original camera placement decision before the camera override. The game checks the 120 Hz threshold again on return, so `ran=0` can still coincide with a player position update. The `camera` rows include temporal resets.
 When DLSS Frame Generation is active, `present` includes the counts reported by the driver. These counts do not measure panel scanout.
+
+## Teleport for tests (`[pkp] dev_teleport`)
+
+For tests and benchmarks that must start at the same spot, on every build (PC and Android, release packages included). Off by default.
+
+1. Turn it on: the game's Settings screen, Performance tab, **Developer: teleport**, or `dev_teleport = 1` under `[pkp]` in `pkp.ini`
+   (on a PC also `NXRT_PKP_DEV_TELEPORT=1`). Read at start: it applies after a restart.
+2. Read your position: while you are in the game, the log (`pkp.log`; on Android `logs/pkp.log` in the data folder) gets a line every
+   2 s, tag `testpos`: `session bits 0x00, stage 3 at 12.50 4.00 -31.25 heading 1.571`. The Link Play session bits and the stage, then the
+   world position x y z (Y up) and the heading in radians.
+3. Teleport: write the four numbers `x y z heading` (separated by blanks, as the `testpos` line gives them) to `warp.txt` in the game
+   folder (the working directory: next to `pkp.ini` on a PC, `/sdcard/Recompia` on Android). The next 2 s check sees the file's new write
+   time, moves the player there through the game's own warp and turns the character to the heading. The first check after a start also
+   moves the player when the file is there, so delete it to start where the save left you.
+4. Confirm: the log says `testpos: WARPED to 12.50 4.00 -31.25 heading 1.571`. A file without four finite numbers is logged as such and skipped
+   until it changes. The place is not checked: the numbers of a `testpos` line are a place the player stood.
+
+A seated character goes back to its seat after a warp, so stand up first. `warp.txt` carries no stage: its numbers are a place in the stage the player is in (the `testpos` line names it). In Link Play it moves only your own character, also as a visitor.
+
+On Android, with adb:
+
+```
+adb shell "echo '12.50 4.00 -31.25 1.571' > /sdcard/Recompia/warp.txt"
+adb shell "grep -a -E 'testpos' /sdcard/Recompia/logs/pkp.log | tail -2"
+```
 
 ## Sample nxrt.ini
 
