@@ -334,7 +334,9 @@ int slot_of_handle(uint32_t h) {
 }
 
 // Forwards a stored value to the vibration sink: the handle's npad slot and its position (0 left or the only device, 1 right). Handles
-// whose npad is invalid or whose position is past 1 are not forwarded. Called without st().mu held.
+// whose npad is invalid or whose position is past 1 are not forwarded. Called with st().mu held, so values reach the sink in the order
+// they were stored (and last_vib_batch matches what the sink has). Lock order st().mu, then g_vib_mu: the slot lookup takes no lock,
+// vibration_dispatch and set_vibration_sink take only g_vib_mu, and the sink stores atomics.
 void forward_vibration(uint32_t h, const VibValue& v) {
     const int slot = slot_of_handle(h);
     const uint32_t hand = decode_handle(h).position;
@@ -345,6 +347,41 @@ void forward_vibration(uint32_t h, const VibValue& v) {
     out.amp_high = v.amp_high;
     out.freq_high = v.freq_high;
     vibration_dispatch(static_cast<uint32_t>(slot), static_cast<int>(hand), out);
+}
+
+// SendVibrationValues (206) and SendVibrationValues2 (214): two buffers, an array of handles (u32) and an array of VibrationValue (16
+// bytes each), at most 16 entries. Stored and forwarded unless the batch equals the last one and the sink is the same (HidState::
+// last_vib_batch): the game repeats an unchanged batch on every rumble update.
+void send_vibration_values(ipc::Request& req, bool log_214) {
+    static_assert(sizeof(VibValue) == 16);
+    const ipc::Buffer hb = req.in_buf(0), vb = req.in_buf(1);
+    const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(hb.size / 4, vb.size / 16), 16));
+    uint32_t handles[16];
+    VibValue values[16];
+    if (n) {
+        buf_read(hb, handles, n * 4ull);
+        buf_read(vb, values, n * 16ull);
+    }
+    const uint64_t sink = vibration_sink_gen();
+    {
+        HidState& s = st();
+        std::lock_guard<std::mutex> lk(s.mu);
+        if (log_214 && !s.vib214_logged && n) {
+            s.vib214_logged = true;
+            NXLOG_I("hid", "SendVibrationValues2 (214): %u values, first handle %x, routed to the pad rumble", n, handles[0]);
+        }
+        VibBatch& last = s.last_vib_batch;
+        if (last.valid && last.sink_gen == sink && last.n == n && std::memcmp(last.handles, handles, n * 4ull) == 0 &&
+            std::memcmp(last.values, values, n * 16ull) == 0)
+            return;
+        for (uint32_t i = 0; i < n; ++i) s.vibration[handles[i]] = values[i];
+        last.valid = true;
+        last.n = n;
+        last.sink_gen = sink;
+        std::memcpy(last.handles, handles, n * 4ull);
+        std::memcpy(last.values, values, n * 16ull);
+        for (uint32_t i = 0; i < n; ++i) forward_vibration(handles[i], values[i]);
+    }
 }
 
 // ---- commands ---------------------------------------------------------------------------------------------------------------------------
@@ -628,8 +665,9 @@ void setup_hid(ipc::Service& svc) {
         {
             std::lock_guard<std::mutex> lk(st().mu);
             st().vibration[h] = v;
+            st().last_vib_batch.valid = false;   // a later batch equal to the last one must still reach the pad
+            forward_vibration(h, v);
         }
-        forward_vibration(h, v);
         return 0;
     });
     svc.add_cmd(202, "GetActualVibrationValue", [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {
@@ -658,27 +696,7 @@ void setup_hid(ipc::Service& svc) {
         return 0;
     });
     svc.add_cmd(206, "SendVibrationValues", [](ipc::Request& req, ipc::Response&) -> uint32_t {
-        // Two buffers: an array of handles (u32) and an array of VibrationValue (16 bytes each), same entry count.
-        const ipc::Buffer hb = req.in_buf(0), vb = req.in_buf(1);
-        const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(hb.size / 4, vb.size / 16), 16));
-        std::vector<uint32_t> handles(n);
-        std::vector<float> vals(n * 4ull);
-        if (n) {
-            buf_read(hb, handles.data(), n * 4ull);
-            buf_read(vb, vals.data(), n * 16ull);
-        }
-        std::vector<VibValue> values(n);
-        for (uint32_t i = 0; i < n; ++i) {
-            values[i].amp_low = vals[i * 4 + 0];
-            values[i].freq_low = vals[i * 4 + 1];
-            values[i].amp_high = vals[i * 4 + 2];
-            values[i].freq_high = vals[i * 4 + 3];
-        }
-        {
-            std::lock_guard<std::mutex> lk(st().mu);
-            for (uint32_t i = 0; i < n; ++i) st().vibration[handles[i]] = values[i];
-        }
-        for (uint32_t i = 0; i < n; ++i) forward_vibration(handles[i], values[i]);
+        send_vibration_values(req, false);
         return 0;
     });
     ignore_cmd(svc, 207, "SendVibrationGcErmCommand");
@@ -695,23 +713,7 @@ void setup_hid(ipc::Service& svc) {
     svc.add_cmd(214, "SendVibrationValues2", [](ipc::Request& req, ipc::Response&) -> uint32_t {
         // Switch 2: nn::hid::detail::SendVibrationValues (sdk 0x750064d360) sends this instead of 206 unless the Switch 1 compatible
         // mode is set, with the same two buffers (handles, VibrationValues) and an extra u16 (2). Forwarded like 206.
-        const ipc::Buffer hb = req.in_buf(0), vb = req.in_buf(1);
-        const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(hb.size / 4, vb.size / 16), 16));
-        std::vector<uint32_t> handles(n);
-        std::vector<VibValue> values(n);
-        if (n) {
-            buf_read(hb, handles.data(), n * 4ull);
-            buf_read(vb, values.data(), n * 16ull);
-        }
-        {
-            std::lock_guard<std::mutex> lk(st().mu);
-            for (uint32_t i = 0; i < n; ++i) st().vibration[handles[i]] = values[i];
-            if (!st().vib214_logged && n) {
-                st().vib214_logged = true;
-                NXLOG_I("hid", "SendVibrationValues2 (214): %u values, first handle %x, routed to the pad rumble", n, handles[0]);
-            }
-        }
-        for (uint32_t i = 0; i < n; ++i) forward_vibration(handles[i], values[i]);
+        send_vibration_values(req, true);
         return 0;
     });
 
@@ -886,6 +888,7 @@ void hid_reset() {
     std::memset(s.last_tag, 0, sizeof s.last_tag);
     std::memset(s.connected, 0, sizeof s.connected);
     s.vibration.clear();
+    s.last_vib_batch = {};
     s.nm_addr = s.nm_size = s.jcms_addr = s.jcms_size = 0;
     s.nm_w = 1920;
     s.nm_h = 1080;
