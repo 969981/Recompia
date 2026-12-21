@@ -55,6 +55,9 @@
 - **Before** When the game put a texture in its list of textures, the list was locked twice, and the old texture was cleaned up while it was still locked.
 - **Now** It is locked once, and the cleanup comes after. That takes a little less CPU work per frame, with the same picture.
 - **Still not** Frame rates limited by the graphics chip stay about the same.
+- **Before** On Adreno phones, the shaders that light the world ran loops and repeated reads that the driver's compiler could not simplify.
+- **Now** Those shaders are simplified before the driver gets them, with the same picture. The graphics chip has less to do per frame.
+- **Still not** Other graphics chips keep their shaders as they were. On Adreno, the driver builds the changed shaders once more, so the first session can stutter a little.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)
 
