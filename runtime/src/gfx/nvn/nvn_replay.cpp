@@ -151,7 +151,11 @@ static void apply_bind_program(const P_BindProgram& p) {
 static void mark_dirty(const RecordReader& r) {
     switch (r.op()) {
         case Op::BindProgram: g_cmd.dirty |= kPipe | kDesc | kVb; break;
-        case Op::BindBuffers: g_cmd.dirty |= r.payload<P_BindBuffers>().kind == kBufVertex ? kVb : kDesc; break;
+        case Op::BindBuffers: {
+            const auto kind = r.payload<P_BindBuffers>().kind;
+            g_cmd.dirty |= kind == kBufVertex ? kVb : kind == kBufUniform ? kUniform : kDesc;
+            break;
+        }
         case Op::BindTextures: case Op::BindImages: case Op::SetTexturePool: case Op::SetSamplerPool: g_cmd.dirty |= kDesc; break;
         case Op::BindVertexAttribs: case Op::BindVertexStreams: g_cmd.dirty |= kPipe | kVb; break;
         case Op::BindBlend: case Op::BindColor: case Op::BindChannelMask: case Op::BindMultisample: case Op::SetDepthClamp: g_cmd.dirty |= kPipe; break;

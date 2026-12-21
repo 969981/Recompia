@@ -2,11 +2,6 @@
 
 ## Unreleased
 
-### Mods
-- **Before** Mods could not draw over the game: Modtopia's `draw_line`, `draw_rect` and `draw_text` answered that this host does not support them.
-- **Now** They draw over the game's picture and under the F1 menu. Places and sizes follow the 1920 by 1080 space and scale with the window.
-- **Still not** The text uses the F1 menu's font, which lacks some symbols.
-
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
@@ -30,6 +25,30 @@
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
+
+## 0.25.10 (build C: Cyclops Hotfix a10)
+
+**Update** in the desktop launcher or install the new Android APK over your current version. Saves and translated shaders are kept. No **Set up again** is needed. On Adreno, you may see brief stutters during the first session while the graphics driver compiles changed shaders.
+
+### Highlights
+- Added a **Players** screen on Android so people sharing a phone or tablet can keep separate saves and settings.
+- Fixed some underwater and building scenes forcing the 3D world back to full resolution for the rest of the session on supported phones.
+- Reduced texture loading delays while exploring on phones that use the texture saver.
+
+### Android
+- Added player switching, renaming and removal from Home. Removing a player keeps their files on the device. Touch layouts remain shared.
+- Changed the texture saver to unpack only the texture sizes the phone uses.
+- Reduced the work Adreno GPUs do for lighting, texture reads and the edges of upscaled scenes.
+- Removed an extra image copy when upscaling with HDR on Adreno 7xx and newer GPUs.
+- Reduced CPU work when recording graphics commands on phones.
+
+### Graphics and performance
+- Fixed the graphics driver cache missing new pipelines when the file size stayed the same or the driver changed.
+- Reduced CPU work when drawing objects that share textures, looking up graphics settings and registering textures.
+- Reduced system calls when copying data on Android, native Linux and macOS.
+
+### Mods
+- Added support for mods to draw lines, rectangles and text over the game. Some symbols are missing from the overlay font.
 
 ## 0.25.9 (build C: Curupira Hotfix a9)
 

@@ -762,15 +762,14 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
         if (last[set & 3] == key) rp_count(kRpSame0 + static_cast<int>(set & 3));
         last[set & 3] = key;
     }
-    auto it = g_sets.cache.find(key);
-    if (it != g_sets.cache.end()) return it->second;
+    if (VkDescriptorSet hit = g_sets.cache.find(key)) return hit;
     RpScope rpw_(kRpSetWrite);
     rp_count(kRpMiss0 + static_cast<int>(set & 3));
     VkDescriptorSet ds = F->alloc_set(pl.sets[set]);
     if (!ds) return VK_NULL_HANDLE;
     for (auto& w : writes) w.dstSet = ds;
     vkUpdateDescriptorSets(vkdev(), static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
-    g_sets.cache[key] = ds;
+    g_sets.cache.insert(key, ds);
     return ds;
 }
 
@@ -781,7 +780,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
 // read their scales after the fragment shader's (frag_scale_count). Storage images are never scaled (tex_rescale), so images read 1.
 void support_for_draw(const ProgLayout& pl, bool compute) {
     g_sets.draw_support = UploadAlloc();
-    if (render_scale() == 1.0f && gfx::tuning().shadow_scale.load(std::memory_order_relaxed) == 1.0f) return;
+    if (texture_scales_are_one()) return;
     if (compute && g_csr_scale != 1.0f) return;   // a scaled reduction fetches the scaled image's own texels
     float sc[73];
     for (float& v : sc) v = 1.0f;
@@ -859,15 +858,17 @@ Texture* csr_image(const ProgLayout& pl) {
     return n == 1 ? image : nullptr;
 }
 
-void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
+bool bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp, bool uniforms_only) {
+    bool all = true;
     if (!bind_coalesce_on()) {
         for (uint32_t set = 0; set < 4; ++set) {
-            if (!pl.has_set[set]) continue;
+            if (!pl.has_set[set] || (uniforms_only && !pl.uniform_set[set])) continue;
             VkDescriptorSet ds = build_set(pl, set);
             RpScope rp_(kRpSetBind);
             if (ds) vkCmdBindDescriptorSets(F->cb, bp, pl.layout, set, 1, &ds, 0, nullptr);
+            else all = false;
         }
-        return;
+        return all;
     }
     // one call per run of consecutive sets
     VkDescriptorSet run[4];
@@ -880,13 +881,14 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
         n = 0;
     };
     for (uint32_t set = 0; set < 4; ++set) {
-        if (!pl.has_set[set]) { flush(); continue; }
+        if (!pl.has_set[set] || (uniforms_only && !pl.uniform_set[set])) { flush(); continue; }
         VkDescriptorSet ds = build_set(pl, set);
-        if (!ds) { flush(); continue; }
+        if (!ds) { all = false; flush(); continue; }
         if (!n) first = set;
         run[n++] = ds;
     }
     flush();
+    return all;
 }
 
 }  // namespace replay

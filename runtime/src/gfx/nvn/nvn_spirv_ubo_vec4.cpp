@@ -9,6 +9,7 @@
 // What is proven, per 32-bit value: bits known to be 0 or 1 (Known), and the value as (base + add) >> shift, where base has its low 4
 // bits clear and add is a multiple of 4 (Origin). Both follow SSA values through a module, and a local variable only inside one block,
 // where the last store is the value. 32-bit wrap-around does not matter: base gives no carry from the low 4 bits.
+#include "nvn_spirv_graph.h"
 #include "nvn_spirv_patch.h"
 
 #include <algorithm>
@@ -45,16 +46,10 @@ bool decode(const std::vector<uint32_t>& w, std::vector<Inst>& insts) {
     return true;
 }
 
-struct Known { uint32_t zero = 0, one = 0; };                     // bits known to be 0, bits known to be 1
+using spv::Known;
+using spv::add_constant;
 struct Origin { uint32_t base = 0, add = 0, shift = 0; };         // (base + add) >> shift; base 0: nothing known
 struct Value { Known bits; Origin from; };
-
-// x + c: a bit is known where x's bit is and where the smallest and the largest x carry the same into it.
-Known add_constant(Known x, uint32_t c) {
-    const uint32_t lo = x.one + c, hi = ~x.zero + c;
-    const uint32_t known = (x.zero | x.one) & ~((lo ^ x.one) ^ (hi ^ ~x.zero));
-    return {known & ~lo, known & lo};
-}
 
 // One access chain with a computed component that is proven constant.
 struct Read {

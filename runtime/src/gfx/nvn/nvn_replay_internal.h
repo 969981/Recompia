@@ -43,6 +43,7 @@
 #include "extras/temporal.h"
 #include "nvn_key_check.h"
 #include "nvn_pipeline.h"
+#include "nvn_set_table.h"
 #include "nvn_shaders.h"
 
 // [prof] render_split: the Vulkan commands of the replay are counted by kind (binds, draws, dynamic state, passes) with one branch when off.
@@ -161,6 +162,7 @@ struct Pass {
     VkFormat depth_fmt = VK_FORMAT_UNDEFINED;
     bool has_stencil = false;
     bool depth_ro = false;      // the depth attachment is in DEPTH_STENCIL_READ_ONLY_OPTIMAL (it is also sampled by the draws of this pass)
+    bool depth_twin = false;    // phones: a window pass on the 3D scene's depth target, which is attached as its enlarged copy (tex_depth_twin)
     uint32_t samples = 1;
     uint32_t layers = 1;        // VkRenderingInfo::layerCount
     // Crash report only (pass_report): copied at the pass's start, so the report never follows a texture pointer that may be gone by then.
@@ -222,7 +224,7 @@ extern Frame* F;
 // Descriptor sets and what they bind besides the game's resources (nvn_replay_bind.cpp). Most of it lasts one submission (begin_submit):
 // the sets and upload allocations die with the submission's descriptor pools and upload ring.
 struct SetState {   // owner: nvn_replay_bind.cpp
-    std::unordered_map<uint64_t, VkDescriptorSet> cache;           // this submission's sets, by content
+    SetTable cache;                                                // this submission's sets, by content
     UploadAlloc support;                                           // this submission's support buffer (render scales 1.0)
     UploadAlloc draw_support;                                      // the one the next sets bind: support, or one with render scales (support_for_draw)
     std::unordered_map<uint64_t, UploadAlloc> support_scaled;      // this submission's support buffers with render scales, by content
@@ -271,7 +273,9 @@ inline void rp_count(int ph) { if (ft::on()) ++g_rp.n[ph]; }   // a count withou
 // new pass and anything that binds other pipelines sets them all (a new command buffer has no dynamic state, a new pass has other
 // formats and extents).
 enum : uint32_t {
-    kPipe = 1, kDesc = 2, kVb = 4, kDynVp = 8, kDynRaster = 16, kDynDepth = 32, kDynStencil = 64, kDynBias = 128, kDynBlend = 256, kAllDirty = 0x1ff
+    kPipe = 1, kDesc = 2, kVb = 4, kDynVp = 8, kDynRaster = 16, kDynDepth = 32, kDynStencil = 64, kDynBias = 128, kDynBlend = 256,
+    kUniform = 512,   // only uniform buffers or the base instance changed; kDesc (any binding may have changed) covers it
+    kAllDirty = 0x3ff
 };
 
 // [nvn] bind_coalesce: fewer Vulkan calls per draw. Vertex buffers, descriptor sets and the index buffer are bound in ranges / only when they
@@ -318,7 +322,8 @@ struct CmdState {   // owner: nvn_replay_draw.cpp (begin_draw); the other ops se
     uint32_t dirty = kAllDirty;
     bool mirror_stale = false;   // a GPU write made pages of a pool copy stale while a draw was being set up: bind again at the next draw
     VkPipeline bound_pipeline = VK_NULL_HANDLE;
-    const ProgLayout* pl = nullptr;   // the bound program's layout (looked up on kPipe)
+    const ProgLayout* pl = nullptr;   // the bound program's layout, of the shaders in pl_stages
+    const ShaderInfo* pl_stages[6] = {};
     VkPipeline pipe = VK_NULL_HANDLE;   // the graphics pipeline of the last draw set up
     VkPrimitiveTopology topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM, pipe_topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     bool restart = false, restart_valid = false;
@@ -326,8 +331,10 @@ struct CmdState {   // owner: nvn_replay_draw.cpp (begin_draw); the other ops se
     bool want_depth_ro = false;      // some texture this draw samples is the current depth attachment
     bool vb_bound_in_cb = false;     // vkCmdBindVertexBuffers2 was called in this command buffer (dynamic strides need one)
     bool prog_writes = false;        // the bound program has storage buffer or storage image bindings
-    int8_t fs_tonemap = -1;          // the bound fragment shader is the tone-map shader (extras::hdr_is_tonemap); -1: not asked since kPipe
-    int8_t fs_stretch = -1;          // extras::is_scene_stretch of the bound fragment shader (1 scene stretch, 2 into the window texture); -1: not asked
+    // The state the last complete graphics sets were made under, read before that draw's textures were prepared (null: none to keep).
+    // While it stands and only uniform buffers were bound since, a draw's textures are ready and its other sets are still bound.
+    const ProgLayout* sets_pl = nullptr;
+    uint64_t sets_epoch = 0, sets_gen = 0;   // g_sets.epoch, be::g_bind_gen
     int8_t fs_square = -1;           // the bound fragment shader is the game's square quad shader (game::Render::square_quad_fs); -1: not asked
     bool square_clip = false;        // a stencil clip mask drawn with that shader is open (nvn_replay_square.cpp): its content follows it
     float square_clip_c[2] = {};     // the mask's centre in canvas units
@@ -557,7 +564,7 @@ inline void barrier_op(uint32_t bits) {
     vkCmdPipelineBarrier2(F->cb, &di);                           // scoped: the work kinds stay as they were (not a full barrier)
 }
 void prepare_texel_buffers(const ProgLayout& pl);   // draws: GPU copies of uniform texel buffers at offsets the GPU cannot view (nvn_replay_bind.cpp)
-float attach_targets(bool fix);
+float attach_targets(bool fix, bool* depth_twin = nullptr);
 bool ensure_pass(bool depth_ro = false, uint8_t fbl = 0);
 VkRect2D scissor_rect(const int32_t* r);
 
@@ -821,7 +828,8 @@ bool marker_jitter(float* vp);
 bool tsr_other_wanted(int stage, int slot, uint64_t addr, uint64_t size);
 void tsr_other_patch(uint8_t* words, size_t bytes);
 void support_for_draw(const ProgLayout& pl, bool compute);
-void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp);
+// uniforms_only: the sets without uniform buffers are still bound and stay. False when a set could not be made.
+bool bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp, bool uniforms_only = false);
 void temporal_gbuffer_note();
 void tonemap_for_draw(const ProgLayout& pl);
 void scene_stretch_for_draw(const ProgLayout& pl);

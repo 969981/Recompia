@@ -22,6 +22,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import org.recompia.pkp.GameLauncher
+import org.recompia.pkp.Profiles
 import org.recompia.pkp.build.RunState
 import org.recompia.pkp.update.Updater
 
@@ -38,6 +39,7 @@ object Routes {
     const val COOP = "coop"
     const val UPDATE = "update"
     const val MODS = "mods"
+    const val PROFILES = "profiles"
 }
 
 @Composable
@@ -83,6 +85,7 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                     composable(Routes.COOP) {
                         CoopScreen(ui.status == GameStatus.READY || ui.status == GameStatus.SHADERS_MISSING, onBack = { nav.popBackStack() })
                     }
+                    composable(Routes.PROFILES) { ProfilesScreen(onBack = { nav.popBackStack() }) }
                 }
             }
         }
@@ -97,6 +100,7 @@ fun openSetup(vm: AppViewModel, nav: NavHostController, step: SetupStep) {
 
 /** Starts the game (GameActivity copies a PC-built library from <dataRoot>/build first, the dev shortcut). */
 fun play(activity: Activity, vm: AppViewModel) {
+    runCatching { Profiles.applyActive(activity) }
     vm.played()
     GameLauncher.launch(activity)
 }

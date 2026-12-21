@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Draws of the replay: pipeline keys, dynamic state and its shadow, begin_draw, primitive conversion, direct, indirect and feedback draws.
 #include "nvn_replay_internal.h"
+
+#include <bit>
+
 #include "nxrt/game.h"
 #include "nxrt/game_render.h"
 #include "nxrt/host_device.h"
@@ -20,8 +23,6 @@ void CmdState::begin_submit() {
     shadow_invalidate();
     want_depth_ro = false;
     key_dummy_binding = 0;
-    fs_tonemap = -1;
-    fs_stretch = -1;
     fs_square = -1;
     square_clip = false;
 }
@@ -34,6 +35,7 @@ static void bind_index_buffer(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off
     vkCmdBindIndexBuffer(cb, buf, off, type);
 }
 static bool g_pipe_fbl = false;        // g_cmd.pipe was made for a pass with a feedback loop attachment (GraphicsKey::fb_loop)
+static bool g_pipe_unit = false;       // unscaled_shaders() when g_cmd.pipe was chosen (a settings change picks again)
 static uint32_t g_key_attr_count = 0;
 static uint8_t g_key_binding[16] = {};
 
@@ -120,16 +122,17 @@ static void set_viewports_and_scissors() {
             if (i == 0) edge_guard_note(x, y, w, h, sc[0]);   // nvn_replay_edge.cpp
     }
     if (bind_coalesce_on()) {
-        // compare the whole arrays (the unused tail is zero) and the count
-        std::array<VkViewport, 16> av = {};
-        std::array<VkRect2D, 16> as = {};
-        std::memcpy(av.data(), vp, sizeof(VkViewport) * nvp);
-        std::memcpy(as.data(), sc, sizeof(VkRect2D) * nvp);
-        const bool cv = g_cmd.dsh.vp.changed(av) || g_cmd.dsh.nvp != nvp;
-        const bool cs = g_cmd.dsh.sc.changed(as) || g_cmd.dsh.nsc != nvp;
-        g_cmd.dsh.nvp = g_cmd.dsh.nsc = nvp;
-        if (cv) vkCmdSetViewportWithCount(cb, nvp, vp); else ft::split_count(ft::kCntSkipped);
-        if (cs) vkCmdSetScissorWithCount(cb, nvp, sc); else ft::split_count(ft::kCntSkipped);
+        // compare the count and the entries in use: nearly always one of the 16
+        auto changed = [nvp](auto& sh, uint32_t& n, const auto* now) {
+            const size_t bytes = sizeof(*now) * nvp;
+            if (sh.ok && n == nvp && std::memcmp(sh.v.data(), now, bytes) == 0) return false;
+            std::memcpy(sh.v.data(), now, bytes);
+            sh.ok = true;
+            n = nvp;
+            return true;
+        };
+        if (changed(g_cmd.dsh.vp, g_cmd.dsh.nvp, vp)) vkCmdSetViewportWithCount(cb, nvp, vp); else ft::split_count(ft::kCntSkipped);
+        if (changed(g_cmd.dsh.sc, g_cmd.dsh.nsc, sc)) vkCmdSetScissorWithCount(cb, nvp, sc); else ft::split_count(ft::kCntSkipped);
         return;
     }
     vkCmdSetViewportWithCount(cb, nvp, vp);
@@ -300,7 +303,8 @@ static void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool ind
     if (dirty & kDynStencil) {
         const bool ste = P.has_stencil && S.ds.stencil_test;
         if (ch(g_cmd.dsh.stencil_test, static_cast<uint32_t>(ste))) vkCmdSetStencilTestEnable(cb, ste);
-        for (int f = 0; f < 2; ++f) {
+        // with the test off the rest is not read; the draw that turns it on comes through here too and sends what differs then
+        if (ste) for (int f = 0; f < 2; ++f) {
             const VkStencilFaceFlags face = f == 0 ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT;
             const std::array<uint32_t, 5> op = {static_cast<uint32_t>(face), static_cast<uint32_t>(vk_stencil_op(S.ds.stencil_fail[f])), static_cast<uint32_t>(vk_stencil_op(S.ds.depth_pass[f])),
                                                 static_cast<uint32_t>(vk_stencil_op(S.ds.depth_fail[f])), static_cast<uint32_t>(vk_compare_op(S.ds.stencil_func[f] ? S.ds.stencil_func[f] : NVN_STENCIL_FUNC_ALWAYS))};
@@ -526,21 +530,30 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
                 }
         }
     }
-    // The layout depends on the stages only: they change with BindProgram (kPipe) and the generated control shader (kPipe above);
-    // begin_submit and the full resets set kPipe too. kDesc alone (a new binding) keeps the same layout.
+    // The layout depends on the stages only: they change with BindProgram (kPipe) and the generated control shader (kPipe above).
+    // Most kPipe draws change other state or bind the same program again, so the stages are compared before the lookup (a lock and a map).
     if (g_cmd.dirty & kPipe) {
         const ShaderInfo* stages[6] = {vs, S.stage[kFragment], S.stage[kGeometry], tcs_now(), S.stage[kTessEval], nullptr};
-        g_cmd.pl = prog_layout(stages);
-        g_cmd.fs_tonemap = -1;
-        g_cmd.fs_stretch = -1;
-        g_cmd.fs_square = -1;
+        if (!g_cmd.pl || !std::equal(std::begin(stages), std::end(stages), g_cmd.pl_stages)) {
+            g_cmd.pl = prog_layout(stages);
+            std::copy(std::begin(stages), std::end(stages), g_cmd.pl_stages);
+            g_cmd.fs_square = -1;
+        }
     }
     if (g_trace_hooks) trace_note_fs();
     const ProgLayout* pl = g_cmd.pl;
     if (!pl) return false;
-    if (pl->c0_graphics && g_sets.draw_base_instance != g_sets.bank_base_instance) g_cmd.dirty |= kDesc;   // c[0] + 0x644 changed: new sets
+    if (pl->c0_graphics && g_sets.draw_base_instance != g_sets.bank_base_instance) g_cmd.dirty |= kUniform;   // c[0] + 0x644 changed: new sets
     if (extras::temporal_wanted()) temporal_gbuffer_note();
-    if (g_cmd.dirty & (kDesc | kPipe)) {
+    // Most draws of a pass bind new uniform buffers and nothing else (the next object of the same material). Their textures, targets and
+    // pools are those of the draw before, so nothing has to be prepared or resolved again. Whatever else can change what a binding
+    // resolves to moves the epoch (passes, targets, copies, GPU writes, submissions) or g_bind_gen (pool entries, images). Texture data
+    // another thread delivers in between (cpu_dirty) is uploaded at the next full preparation, at the latest in the next submission.
+    if ((g_cmd.dirty & kUniform) && pl->handles_in_uniforms) g_cmd.dirty |= kDesc;
+    const uint64_t epoch = g_sets.epoch, gen = be::g_bind_gen.load(std::memory_order_acquire);
+    const bool same_textures = !(g_cmd.dirty & kDesc) && !g_trace && g_cmd.sets_pl == pl && g_cmd.sets_epoch == epoch && g_cmd.sets_gen == gen;
+    const bool prepare = !same_textures && (g_cmd.dirty & (kDesc | kUniform | kPipe));
+    if (prepare) {
         RpScope rp_(kRpPrep);
         g_cmd.prog_writes = false;
         for (const BindingDesc& d : pl->bindings) g_cmd.prog_writes |= d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
@@ -550,20 +563,20 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
         prepare_texel_buffers(*pl);
         if (g_trace) trace_dump_raw(*pl);
         // tonemap_for_draw acts only on a tone-map draw into a colour target, scene_stretch_for_draw only on the game's scene stretch
-        // shader; every other draw clears the override. Whether the fragment shader is one of them is asked once per bound program
+        // shader; every other draw clears the override. Whether the fragment shader is one of them is asked once per program
         // (hdr_is_tonemap: a mutex and a map of hash strings), at its first draw into a colour target.
         const ShaderInfo* fs = S.stage[kFragment];
         const bool colour = fs && S.ncolor > 0 && S.color_tex[0];
-        if (colour && g_cmd.fs_tonemap < 0) g_cmd.fs_tonemap = extras::hdr_is_tonemap(fs->hash, [fs] { return shader_words(fs); }) ? 1 : 0;
-        if (colour && g_cmd.fs_stretch < 0) g_cmd.fs_stretch = extras::is_scene_stretch(fs->hash) ? 1 : 0;
-        if (colour && g_cmd.fs_tonemap > 0) tonemap_for_draw(*pl);
-        else if (colour && g_cmd.fs_stretch == 2) scene_sharpen_for_draw(*pl);
-        else if (colour && g_cmd.fs_stretch > 0) scene_stretch_for_draw(*pl);
+        if (colour && pl->fs_tonemap < 0) pl->fs_tonemap = extras::hdr_is_tonemap(fs->hash, [fs] { return shader_words(fs); }) ? 1 : 0;
+        if (colour && pl->fs_stretch < 0) pl->fs_stretch = extras::is_scene_stretch(fs->hash) ? 1 : 0;
+        if (colour && pl->fs_tonemap > 0) tonemap_for_draw(*pl);
+        else if (colour && pl->fs_stretch == 2) scene_sharpen_for_draw(*pl);
+        else if (colour && pl->fs_stretch > 0) scene_stretch_for_draw(*pl);
         else g_su.clear();
         if constexpr (facts::kPhone)
             if (g_su.skip_draw) { g_su.skip_draw = false; return false; }   // the scene upscale wrote this draw's target
     }
-    if (g_copies.fb_seen || (g_cmd.dirty & (kDesc | kPipe))) feedback_prepare(*pl);
+    if (g_copies.fb_seen || prepare) feedback_prepare(*pl);
     capture_before_ui(vs);
     bool pass_ok;
     // [nvn] depth_ro_keep: a draw that writes neither depth nor stencil runs in an open pass whose depth is read-only instead of ending
@@ -578,12 +591,14 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
     if (!g_drew_2d) note_first_2d();   // the first picture (note_frame_for_loading)
     if (g_cmd.prog_writes || g_xfb.active) { g_bar.pass_unsafe = true; gfx::work_mark(gfx::kWorkStorage); }
     const VkPrimitiveTopology topo = vk_topology(mode);
-    if ((g_cmd.dirty & kPipe) || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0)) {
+    if ((g_cmd.dirty & kPipe) || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0) || g_pipe_unit != unscaled_shaders()) {
         RpScope rp_(kRpPipe);
         GraphicsKey key;
         build_key(key, topo);
         key.fb_loop = P.fbl != 0 ? 1 : 0;   // the pass has an attachment in the feedback loop layout
         g_pipe_fbl = key.fb_loop != 0;
+        if (g_pipe_unit != unscaled_shaders()) { g_pipe_unit = !g_pipe_unit; g_cmd.dirty |= kDesc; }   // the scales changed: so does the support buffer
+        key.unscaled = g_pipe_unit && unscaled_fragment(S.stage[kFragment] != nullptr, key.no_out, key.dual_src) ? 1 : 0;
         g_cmd.pipe = graphics_pipeline(key, *pl);
         g_pipe_xfb = key.xfb != 0;
         g_cmd.pipe_topo = topo;
@@ -627,10 +642,16 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
         }
     }
     { RpScope rp_(kRpDyn); set_dynamic_state(g_cmd.dirty, topo, indexed, index_type); }
-    if (g_cmd.dirty & kDesc) {
+    if (g_cmd.dirty & (kDesc | kUniform)) {
         RpScope rp_(kRpSets);
-        support_for_draw(*pl, false);
-        bind_sets(*pl, VK_PIPELINE_BIND_POINT_GRAPHICS);
+        // the epoch again: a pass that ended or began since moved it
+        const bool uniforms_only = same_textures && g_sets.epoch == epoch;
+        if (!uniforms_only) support_for_draw(*pl, false);
+        const bool bound = bind_sets(*pl, VK_PIPELINE_BIND_POINT_GRAPHICS, uniforms_only);
+        // the tone-map and scene stretch draws choose their texture at every draw (g_su)
+        g_cmd.sets_pl = bound && pl->fs_tonemap <= 0 && pl->fs_stretch <= 0 ? pl : nullptr;
+        g_cmd.sets_epoch = epoch;
+        g_cmd.sets_gen = gen;
         g_sets.bank_base_instance = g_sets.draw_base_instance;
     }
     if (pl->push_bytes && g_gen_tcs) {
@@ -679,16 +700,10 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
             g_cmd.vb_bound_in_cb = true;
         };
         // bindings in ascending order so that neighbours merge
-        uint32_t order[16], norder = 0;
-        for (uint32_t i = 0; i < g_key_attr_count; ++i) {
-            const uint32_t binding = g_key_binding[i];
-            bool done = false;
-            for (uint32_t j = 0; j < norder; ++j) if (order[j] == binding) done = true;
-            if (!done && norder < 16) order[norder++] = binding;
-        }
-        if (co) std::sort(order, order + norder);
-        for (uint32_t k = 0; k < norder; ++k) {
-            const uint32_t binding = order[k];
+        uint32_t used = 0;
+        for (uint32_t i = 0; i < g_key_attr_count; ++i) used |= 1u << g_key_binding[i];
+        for (; used; used &= used - 1) {
+            const uint32_t binding = static_cast<uint32_t>(std::countr_zero(used));
             if (g_cmd.key_dummy_binding && binding == static_cast<uint32_t>(g_cmd.key_dummy_binding - 1)) {
                 add(binding, dummy_buffer(), kDummyAttrFloatOffset, 32, 0);
                 continue;

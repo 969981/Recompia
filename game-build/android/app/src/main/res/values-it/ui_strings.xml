@@ -544,4 +544,28 @@
     <string name="ui_set_hdr_white">Bianco carta</string>
     <string name="ui_set_hdr_boost">Aumento alte luci</string>
     <string name="ui_set_hdr_note">Le modifiche hanno effetto al prossimo avvio del gioco. Nativo usa i livelli HDR dichiarati dal gioco.</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">Giocatori</string>
+    <string name="ui_profiles_home_one">%1$s · 1 giocatore</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d giocatori</string>
+    <string name="ui_profiles_active_pill">Giocatore: %1$s</string>
+    <string name="ui_profiles_body">Ogni giocatore ha il proprio salvataggio, le impostazioni di gioco e i comandi su questo dispositivo.</string>
+    <string name="ui_profiles_active">Attivo</string>
+    <string name="ui_profiles_switch">Cambia</string>
+    <string name="ui_profiles_rename">Rinomina</string>
+    <string name="ui_profiles_remove">Rimuovi</string>
+    <string name="ui_profiles_add">Aggiungi giocatore</string>
+    <string name="ui_profiles_name_label">Nome giocatore</string>
+    <string name="ui_profiles_create">Crea</string>
+    <string name="ui_profiles_save">Salva</string>
+    <string name="ui_profiles_no_save">Nessun salvataggio</string>
+    <string name="ui_profiles_save_size">Salvataggio: %1$s</string>
+    <string name="ui_profiles_running">Chiudi il gioco prima di cambiare o modificare i giocatori.</string>
+    <string name="ui_profiles_rename_title">Rinomina giocatore</string>
+    <string name="ui_profiles_remove_title">Rimuovere %1$s?</string>
+    <string name="ui_profiles_remove_body">Rimuove %1$s dall\'elenco dei giocatori. I salvataggi e la cartella delle impostazioni restano sul dispositivo.</string>
+    <string name="ui_profiles_err_empty">Inserisci un nome giocatore.</string>
+    <string name="ui_profiles_err_too_long">Il nome può contenere al massimo %1$d caratteri.</string>
+    <string name="ui_profiles_err_control">Il nome contiene caratteri non validi.</string>
+    <string name="ui_profiles_err_duplicate">Esiste già un giocatore con questo nome.</string>
 </resources>

@@ -327,7 +327,8 @@ extern void (*g_tex_touch_hook)(Frame& f, TexGpu* g);
 TexGpu* tex_gpu_attachment(Texture* t);
 TexGpu* tex_gpu_scaled(Texture* t, float scale);
 float ui_native_scale(const Texture& t);                // [gfx] ui_native: the window textures' scale, 0 = off
-void ui_native_note_depth(const Texture& t, bool window_pass);   // [gfx] ui_native: a pass's depth target (window_pass: on a window texture)
+bool ui_native_note_depth(const Texture& t, bool window_pass);   // [gfx] ui_native: a pass's depth target (window_pass: on a window texture);
+                                                                 // true on a phone when a window pass uses a 3D pass's depth target (tex_depth_twin)
 float render_scale();                                   // [gfx] render_scale (1 until known)
 float tex_scale(Texture* t);                            // the image size over the NVN size (1 for most textures)
 VkExtent3D tex_image_extent(Texture* t, uint32_t level = 0);   // the image's own size (tex_extent times tex_scale)
@@ -376,6 +377,14 @@ bool tex_copy_buffer_converted(Texture* t, Frame& f, VkBuffer buffer, const VkBu
 // A phone's scene upscale (nvn_gpu_texture_blit.cpp): src (GENERAL layout, format src_fmt, at least ext) blitted 1:1 into level 0 / layer 0
 // of t. False, nothing recorded: t cannot take it (no transfer usage, depth, or a format without blit support).
 bool tex_blit_from(Texture* t, Frame& f, VkImage src, VkFormat src_fmt, VkExtent2D ext);
+// Whether a nearest blit from t into t repeats its texels bit for bit and costs less than copies (nvn_replay_edge.cpp): on an Adreno, a
+// single-sampled 2D colour image with transfer usage, in a format with blit support that a blit does not convert (not sRGB, not SNORM: its two
+// patterns for -1 become one).
+bool tex_can_blit_self(Texture* t);
+// Phones, [gfx] ui_native: a pass on a window texture that uses the 3D scene's depth target gets this enlarged copy of it at `scale`
+// (blitted again when the target was written since), so the target keeps the render scale. ok: the format can be blitted.
+bool tex_depth_twin_ok(Texture* t);
+VkImageView tex_depth_twin(Texture* t, Frame& f, float scale, VkImageLayout layout, VkExtent2D* ext);
 // vkCmdResolveImage of s into d when their formats differ (d HDR-promoted): resolved into a transient image of s's format, blitted into
 // d. s in TRANSFER_SRC_OPTIMAL, d in TRANSFER_DST_OPTIMAL. False with *why set: nothing recorded.
 bool tex_resolve_converted(Texture* s, Texture* d, Frame& f, const VkImageResolve& r, const char** why);

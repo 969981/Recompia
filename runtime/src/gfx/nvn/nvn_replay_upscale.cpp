@@ -374,6 +374,39 @@ static void publish_res(VkExtent2D scene, VkExtent2D out, int upscaler) {
     tu.res_upscaler.store(upscaler, std::memory_order_relaxed);
 }
 
+// Adreno 7xx and later keep an image's compression when it gets storage usage; older ones and Mali lose it, which the passes that draw into the
+// image afterwards would pay for.
+static bool storage_keeps_compression() {
+    static const bool keeps = [] {
+        const VkPhysicalDeviceProperties& p = device().properties();
+        const char* n = p.vendorID == 0x5143 ? std::strstr(p.deviceName, "(TM) ") : nullptr;
+        return n && std::atoi(n + 5) >= 700;
+    }();
+    return keeps;
+}
+
+// The scene upscale writes the stretch's target itself, without an image in between and the blit out of it. Only into an RGBA16F target, the
+// upscaler's output format; false (nothing recorded that the blit path minds) otherwise. No pass is open and every earlier pass is
+// synchronized (end_pass).
+static bool upscale_into_target(extras::SgsrSpatial& up, Texture* target, VkImageView src, VkExtent2D part, VkExtent2D in, VkExtent2D out, bool hdr) {
+    constexpr VkFormat kOut = VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!storage_keeps_compression() || tex_vk_format(target) != kOut || target->b.target != NVN_TEXTURE_TARGET_2D || !tex_enable_storage(target, *F)) return false;
+    const VkImageView dst = tex_sampled_view(target, ViewRequest{.level_count = 1, .layer_count = 1, .format = kOut});
+    if (!dst) return false;
+    tex_transition(target, *F, VK_IMAGE_LAYOUT_GENERAL);
+    up.upscale_into(F->cb, src, dst, part, in, out, hdr);
+    shadow_invalidate();
+    memory_barrier(F->cb);
+    tex_mark_gpu_written(target, 0);
+    static bool told = false;
+    if (!told) {
+        told = true;
+        NXLOG_I(kTag, "scene upscale: %s, %ux%u -> %ux%u, straight into the scene stretch's target (the draw is skipped)", extras::scene_upscale_name(), part.width, part.height,
+                out.width, out.height);
+    }
+    return true;
+}
+
 // The game's scene stretch (game::SceneStretch, #571): the first such draw after the tone map that enlarges, its one 2D colour input no
 // larger than its target. Copies of the same shader that shrink (the game's own reductions) and later copies are left alone.
 // Nearest (#232): the input is sampled with the nearest sampler (clamp to edge), so the stretch shows the scene's own pixels.
@@ -498,6 +531,10 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
             // its input at uv x fraction, so handing it the result needed an image of out / fraction (at 15 %: an RGBA16F image 6.7 times the screen per side, 1.4 GB,
             // made when the Resolution was lowered: a phone was killed for memory); this needs one of the target's size.
             if (cheap && (part.width < se.width || part.height < se.height)) {
+                if (!shares_image(r.tex, target) && upscale_into_target(*cheap, target, src, part, VkExtent2D{se.width, se.height}, out, extended_input)) {
+                    g_su.skip_draw = true;
+                    return;
+                }
                 VkImageView up = cheap->upscale(F->cb, src, part, VkExtent2D{se.width, se.height}, out, extended_input, 1.0f, 0.0f, out);
                 shadow_invalidate();
                 memory_barrier(F->cb);

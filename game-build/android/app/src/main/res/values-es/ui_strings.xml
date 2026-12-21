@@ -544,4 +544,28 @@
     <string name="ui_set_hdr_white">Blanco papel</string>
     <string name="ui_set_hdr_boost">Realce de luces altas</string>
     <string name="ui_set_hdr_note">Los cambios se aplican la próxima vez que inicies el juego. Nativo usa los niveles HDR declarados por el juego.</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">Jugadores</string>
+    <string name="ui_profiles_home_one">%1$s · 1 jugador</string>
+    <string name="ui_profiles_home_many">%1$s · %2$d jugadores</string>
+    <string name="ui_profiles_active_pill">Jugador: %1$s</string>
+    <string name="ui_profiles_body">Cada jugador tiene su propia partida guardada, ajustes del juego y controles en este dispositivo.</string>
+    <string name="ui_profiles_active">Activo</string>
+    <string name="ui_profiles_switch">Cambiar</string>
+    <string name="ui_profiles_rename">Renombrar</string>
+    <string name="ui_profiles_remove">Quitar</string>
+    <string name="ui_profiles_add">Añadir jugador</string>
+    <string name="ui_profiles_name_label">Nombre del jugador</string>
+    <string name="ui_profiles_create">Crear</string>
+    <string name="ui_profiles_save">Guardar</string>
+    <string name="ui_profiles_no_save">Sin partida todavía</string>
+    <string name="ui_profiles_save_size">Partida: %1$s</string>
+    <string name="ui_profiles_running">Cierra el juego antes de cambiar o editar jugadores.</string>
+    <string name="ui_profiles_rename_title">Renombrar jugador</string>
+    <string name="ui_profiles_remove_title">¿Quitar a %1$s?</string>
+    <string name="ui_profiles_remove_body">Quita a %1$s de la lista de jugadores. Sus archivos de guardado y su carpeta de ajustes se mantienen en el dispositivo.</string>
+    <string name="ui_profiles_err_empty">Introduce un nombre de jugador.</string>
+    <string name="ui_profiles_err_too_long">El nombre debe tener como máximo %1$d caracteres.</string>
+    <string name="ui_profiles_err_control">El nombre contiene caracteres no válidos.</string>
+    <string name="ui_profiles_err_duplicate">Ya existe un jugador con ese nombre.</string>
 </resources>

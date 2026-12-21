@@ -132,7 +132,7 @@ static bool read_only_layout(VkImageLayout l) {
 // NVN rectangle times the scale, so a side rounded up has a last row or column whose pixel centres lie outside it, and no draw reaches
 // them. An 80x45 target at 0.5 was 40x23 with 22.5 rows drawn; the 23rd row kept what the memory held, and the passes that sample the
 // target by UV spread it over the bottom of the frame as a band. The 0.001 keeps a product that is whole but for the float's error.
-static uint32_t scaled_side(uint32_t side, float scale) { return static_cast<uint32_t>(std::floor(static_cast<float>(side) * scale + 0.001f)); }
+uint32_t scaled_side(uint32_t side, float scale) { return static_cast<uint32_t>(std::floor(static_cast<float>(side) * scale + 0.001f)); }
 
 // The image at `scale` still holds every level of the texture. A 960x540 bloom chain of 10 levels is 480x270 at 0.5, which holds 9: the
 // image was refused and the texture had no image at all (#720, render scale 75% in a 1280x720 window). Such a texture keeps the NVN size.
@@ -286,16 +286,12 @@ TexGpu* create_texture_gpu(Texture* t, float want_scale) {
                         s.base.height, static_cast<unsigned>(t->b.flags), s.levels, s.layers, s.samples, w, h, want_scale);
         }
     }
-    // [gfx] texture_cap = N (default 0): block-compressed, sampled-only textures with a mip chain and a side of at least
-    // [gfx] texture_cap_min_px (default 1024) get an image without their top N levels (half the size per level: about 75 % less memory
-    // per level dropped). Views map guest levels down (tex_sampled_view), uploads skip the dropped levels; derivative LOD picks the same
-    // texel density, an explicit LOD 0 reads the first kept level. Not for render targets, sparse, 3D or multisampled textures.
-    static const uint32_t cap = static_cast<uint32_t>(std::clamp<int64_t>(config_get_int("gfx", "texture_cap", 0), 0, 4));
-    static const uint32_t cap_min = static_cast<uint32_t>(std::max<int64_t>(1, config_get_int("gfx", "texture_cap_min_px", 1024)));
-    // The guest format is block-compressed, so the game can never render or store into it, whatever usage the host image got (a decoded
-    // RGBA8 image on a GPU without BC carries attachment usage).
-    if (cap && g->fmt->bc && !t->vpool && is.type == VK_IMAGE_TYPE_2D && is.samples == 1 && g->scale == 1.0f &&
-        std::max(is.base.width, is.base.height) >= cap_min && is.levels > cap) {
+    // [gfx] texture_cap (texture_cap_levels, nvn_texdata.cpp): an image without the top levels (half the size per level: about 75 % less
+    // memory per level dropped). Views map guest levels down (tex_sampled_view), uploads skip the dropped levels and prepare_texture leaves
+    // them out; derivative LOD picks the same texel density, an explicit LOD 0 reads the first kept level. The guest format is
+    // block-compressed, so the game can never render or store into it, whatever usage the host image got (a decoded RGBA8 image on a GPU
+    // without BC carries attachment usage), and it is never scaled.
+    if (const uint32_t cap = texture_cap_levels(*t); cap && is.levels > cap) {
         is.base.width = std::max(1u, is.base.width >> cap);
         is.base.height = std::max(1u, is.base.height >> cap);
         is.levels -= cap;
@@ -321,9 +317,9 @@ TexGpu* create_texture_gpu(Texture* t, float want_scale) {
 // The resolution scale: the game's play settings ([display] render_scale, turned into a factor by the game module and handed over in
 // gfx::tuning) or, for tests, [gfx] render_scale (a number, NXRT_GFX_RENDER_SCALE), which wins. Fixed once known: images keep their size.
 // Stays 1 (not fixed) until one of them is there.
-static float g_render_scale = 0.0f;
+static std::atomic<float> g_render_scale{0.0f};   // the pipeline threads ask too; each computes the same value
 static float render_scale_now() {
-    if (g_render_scale > 0.0f) return g_render_scale;
+    if (const float known = g_render_scale.load(std::memory_order_relaxed); known > 0.0f) return known;
     const std::string v = nxrt::config_get_str("gfx", "render_scale", "");
     float sc = 1.0f;
     if (!v.empty()) {
@@ -336,7 +332,7 @@ static float render_scale_now() {
     sc = std::clamp(sc, 0.25f, 4.0f);
     sc = std::round(sc * 1080.0f) / 1080.0f;   // a whole number of lines at 1080 (1.333 -> 4/3: 1440, not 1439)
     if (std::fabs(sc - 1.0f) < 0.01f) sc = 1.0f;
-    g_render_scale = sc;
+    g_render_scale.store(sc, std::memory_order_relaxed);
     NXLOG_I(kTag, "render scale %.3f (%s)", sc, v.empty() ? "play settings" : "[gfx] render_scale");
     return sc;
 }
@@ -586,23 +582,33 @@ static void arm_worker() {
 float ui_native_scale(const Texture& t) { return tex::ui_native_scale_impl(t); }
 // A depth target used with a window texture keeps the window texture's scale in its other passes too (without this the 2D's depth buffer was
 // remade at both scales every frame, once per pass kind).
-void ui_native_note_depth(const Texture& t, bool window_pass) {
-    if (!t.fmt || t.fmt->aspect == kAspectColor) return;
+// A phone keeps the 2D at the screen's resolution for good: a window pass on a depth target of the 3D passes (the game draws a marker over
+// the final picture, tested against the scene's depth, under water) takes an enlarged copy of it instead (true: tex_depth_twin). At the
+// window's scale (going to 1 is for good on a phone) that target would bring every 3D pass to the window's scale for the rest of the run:
+// 2400x1080 instead of 1200x540, 116-139 ms of GPU per frame instead of 50-54 on a Tensor G2.
+bool ui_native_note_depth(const Texture& t, bool window_pass) {
+    if (!t.fmt || t.fmt->aspect == kAspectColor) return false;
     if constexpr (!facts::kPhone) {
-        if (tex::g_ui_conflict) return;
+        if (tex::g_ui_conflict) return false;
         if (!window_pass) {
             tex::g_3d_depth.insert(t.id);
-            if (!tex::g_ui_depth.count(t.id)) return;
+            if (!tex::g_ui_depth.count(t.id)) return false;
         } else if (!tex::g_3d_depth.count(t.id)) {
             tex::g_ui_depth.insert(t.id);
-            return;
+            return false;
         }
         tex::g_ui_conflict = true;
         NXLOG_W(kTag, "ui_native: depth texture %u (%dx%d) is used by a window-texture pass and by 3D passes: the 2D at the screen's resolution is "
                       "off for this run ([gfx] ui_native), everything at the render scale", t.id, t.b.width, t.b.height);
-        return;
+        return false;
     }
-    if (window_pass) tex::g_ui_depth.insert(t.id);
+    if (!window_pass) {
+        tex::g_3d_depth.insert(t.id);
+        return false;
+    }
+    if (tex::g_3d_depth.count(t.id)) return true;
+    tex::g_ui_depth.insert(t.id);
+    return false;
 }
 
 std::mutex& tex_arm_import_mutex() { return g_arm_import_mu; }
@@ -1091,6 +1097,8 @@ void tex_destroy(TexGpu* g) {
     g_gauge_textures_live.sub(1);
     for (auto& kv : g->views) { vkDestroyImageView(vkdev(), kv.second, nullptr); vk_gauge_image_views().sub(1); }
     g->views.clear();
+    if (g->twin_view) vkDestroyImageView(vkdev(), g->twin_view, nullptr);
+    if (g->twin) device().destroy_image(g->twin);
     if (g->img) g_live_images.fetch_sub(1);
     device().destroy_image(g->img);
     if (g->rb) device().destroy_buffer(g->rb);   // download_texture's buffer: tex_destroy runs once the GPU is done with the image

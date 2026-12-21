@@ -37,9 +37,14 @@ struct ProgLayout {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::vector<BindingDesc> bindings;          // every used descriptor of every stage, sorted by (set, binding)
     bool has_set[4] = {};
+    bool uniform_set[4] = {};                   // the set holds uniform buffers
+    bool handles_in_uniforms = false;           // a texture handle is read from a uniform block: new uniforms can mean new textures
     VkShaderStageFlags push_stages = 0;         // push constant range [0, push_bytes) of generated stages (ShaderInfo::push_bytes); 0 = none
     uint32_t push_bytes = 0;
     bool c0_graphics = false;                   // a graphics stage reads c[0]: its bank holds the draw's base instance (nvn_driver_bank.h)
+    // Asked once per program by the render thread, at its first draw into a colour target (-1: not asked).
+    mutable int8_t fs_tonemap = -1;             // the fragment shader is the tone-map shader (extras::hdr_is_tonemap)
+    mutable int8_t fs_stretch = -1;             // the fragment shader is a scene stretch shader of the game (extras::is_scene_stretch)
 };
 
 // Stages by NVN stage index (0 vertex, 1 fragment, 2 geometry, 5 compute); null = absent.
@@ -77,7 +82,8 @@ struct GraphicsKey {
     uint8_t no_out = 0;                         // the pass has no colour attachment: the fragment shader's outputs become private variables
     uint8_t fb_loop = 0;                        // a colour attachment is in ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT (the draw samples it): built whole with
                                                 // COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT, never linked from parts (was the pad byte: the key file layout is the same)
-    uint8_t pad_[7] = {};                       // explicit, always zero: the compiler's padding before `tess` (same offsets, so the key file layout is unchanged);
+    uint8_t unscaled = 0;                       // the fragment shader runs without the texture scales (unscaled_fragment; was a pad byte)
+    uint8_t pad_[6] = {};                       // explicit, always zero: the compiler's padding before `tess` (same offsets, so the key file layout is unchanged);
                                                 // with it the struct has no padding bytes and hash() / operator== (word / memcmp) see only defined values
     // Tessellation control and evaluation stages (null: none). Last, so that the prewarm key file keeps its record layout (it records the bytes
     // before these and never a tessellated key). A key with them has topology PATCH_LIST and patch_control_points = the NVN patch size.
@@ -85,6 +91,14 @@ struct GraphicsKey {
     bool operator==(const GraphicsKey& o) const;
     uint64_t hash() const;
 };
+
+// True where every draw's texture scales are 1 (support_for_draw then binds the defaults).
+bool texture_scales_are_one();
+// Whether fragment shaders run without the texture scales now: all are 1, and the GPU is an Adreno (there the scale's load and the scaled paths cost
+// GPU time; other GPUs keep their modules and driver caches).
+bool unscaled_shaders();
+// GraphicsKey::unscaled for a key with this fragment stage.
+bool unscaled_fragment(bool has_fragment, bool no_out, bool dual_src);
 
 // The pipeline for a key, created on first use (logged; counters). Null on failure (the draw is skipped).
 VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout);

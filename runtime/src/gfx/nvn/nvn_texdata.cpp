@@ -334,10 +334,23 @@ void snorm10_to_snorm16(const uint8_t* src, uint8_t* dst, uint64_t texels) {
 namespace {
 
 // The source image as a tight linear buffer: untiled (block-linear) or copied row by row (pitch-linear).
+// geo may start below the top level (texture_cap: its lin_off rebased to the first level it has): only those levels are untiled.
 bool make_linear(const TexLayout& L, const std::vector<LevelGeom>& geo, const FormatInfo& fmt, const uint8_t* src_mem, std::vector<uint8_t>& lin) {
     const LevelGeom& last = geo.back();
     lin.assign(static_cast<size_t>(last.lin_off + last.slice * L.layers), 0);
-    if (L.block_linear) return tegra::untile(L.desc, L.layout, src_mem, lin.data());
+    if (L.block_linear && geo.size() == L.layout.levels.size()) return tegra::untile(L.desc, L.layout, src_mem, lin.data());
+    if (L.block_linear) {
+        if (!L.layout.valid || geo.size() > L.layout.levels.size()) return false;
+        const size_t first = L.layout.levels.size() - geo.size();
+        const uint64_t base = L.layout.levels[first].linear_offset;
+        for (size_t i = first; i < L.layout.levels.size(); ++i) {
+            const tegra::LevelLayout& lv = L.layout.levels[i];
+            for (uint32_t layer = 0; layer < L.layers; ++layer)
+                tegra::untile_level(L.desc, lv, src_mem + layer * L.layout.tiled_layer_stride + lv.tiled_offset,
+                                    lin.data() + (lv.linear_offset - base) + layer * lv.linear_slice_size);
+        }
+        return true;
+    }
     const LevelGeom& g = geo[0];
     const uint64_t row = static_cast<uint64_t>(g.bx) * fmt.bytes;
     for (uint32_t layer = 0; layer < L.layers; ++layer)
@@ -642,6 +655,20 @@ VkFormat cache_entry_format(const Texture& t) {
     return VK_FORMAT_UNDEFINED;
 }
 
+// [gfx] texture_cap = N (default 0): block-compressed, sampled-only textures with a mip chain and a side of at least [gfx] texture_cap_min_px
+// (default 1024) get an image without their top N levels. Not for 3D, sparse (virtual pool) or multisampled textures. 2D shape: a 1D
+// target counts as one row.
+uint32_t texture_cap_levels(const Texture& t) {
+    static const uint32_t cap = static_cast<uint32_t>(std::clamp<int64_t>(config_get_int("gfx", "texture_cap", 0), 0, 4));
+    static const uint32_t cap_min = static_cast<uint32_t>(std::max<int64_t>(1, config_get_int("gfx", "texture_cap_min_px", 1024)));
+    if (!cap || !t.fmt || !t.fmt->bc || t.vpool || t.b.target == NVN_TEXTURE_TARGET_3D || t.b.samples > 1 ||
+        t.b.target == NVN_TEXTURE_TARGET_2D_MULTISAMPLE || t.b.target == NVN_TEXTURE_TARGET_2D_MULTISAMPLE_ARRAY)
+        return 0;
+    const bool is1d = t.b.target == NVN_TEXTURE_TARGET_1D || t.b.target == NVN_TEXTURE_TARGET_1D_ARRAY;
+    const uint32_t w = static_cast<uint32_t>(std::max(1, t.b.width)), h = is1d ? 1u : static_cast<uint32_t>(std::max(1, t.b.height));
+    return std::max(w, h) >= cap_min && std::max<uint32_t>(1, t.levels) > cap ? cap : 0;
+}
+
 bool prepare_texture(const Texture& t, const TexCaps& caps, PreparedTexture& out) {
     out = PreparedTexture();
     const auto fail = [&out, &t](std::string msg) {
@@ -665,7 +692,7 @@ bool prepare_texture(const Texture& t, const TexCaps& caps, PreparedTexture& out
     if (t.storage_size < L.storage_size) return fail("storage_size is smaller than the layout needs");
     const FormatInfo& fmt = *L.fmt;
 
-    const std::vector<LevelGeom> geo = level_geometry(t.b, L);
+    std::vector<LevelGeom> geo = level_geometry(t.b, L);
     if (geo.size() != L.levels) return fail("internal: level count mismatch");
 
     // ---- what the GPU gets ------------------------------------------------------------------------------------------------
@@ -777,8 +804,26 @@ bool prepare_texture(const Texture& t, const TexCaps& caps, PreparedTexture& out
     out.levels = L.levels;
     out.layers = L.layers;
 
+    // [gfx] texture_cap: the top levels the image leaves out are neither untiled nor decoded (one level is 3/4 of the bytes; on a GPU
+    // without BC every byte goes through the decoder). Not for the transcodes: their disk cache entries hold every level.
+    const uint32_t skip = !caps.all_levels && L.block_linear && (mode == Mode::Passthrough || mode == Mode::BcDecode) ? texture_cap_levels(t) : 0;
+    std::vector<LevelGeom> top;   // the left-out levels: empty entries of the level table
+    if (skip > 0 && skip < geo.size()) {
+        top.assign(geo.begin(), geo.begin() + skip);
+        geo.erase(geo.begin(), geo.begin() + skip);
+        const uint64_t base = geo[0].lin_off;
+        for (LevelGeom& g : geo) g.lin_off -= base;
+    }
+
     // ---- output level table ---------------------------------------------------------------------------------------------
     build_level_table(mode, geo, L.layers, out);
+    for (size_t i = top.size(); i-- > 0;) {
+        PreparedLevel pl{};
+        pl.width = top[i].w;
+        pl.height = top[i].h;
+        pl.depth = top[i].d;
+        out.level.insert(out.level.begin(), pl);
+    }
     const uint64_t out_total = out.level.back().offset + out.level.back().size;
 
     // Debug: [nvn] dump_astc = DIR writes level 0 of every ASTC texture of width [nvn] dump_astc_w (default any) as tight ASTC blocks to
@@ -867,7 +912,7 @@ bool prepare_texture(const Texture& t, const TexCaps& caps, PreparedTexture& out
             for (uint32_t layer = 0; layer < L.layers; ++layer)
                 for (uint32_t z = 0; z < g.d; ++z)
                     bc_decode_slice(fmt.vk, lin.data() + g.lin_off + static_cast<uint64_t>(layer) * g.slice + z * in_slice, g.bx, g.by, g.w, g.h,
-                                    out.data.data() + out.level[i].offset + (static_cast<uint64_t>(layer) * g.d + z) * out_slice);
+                                    out.data.data() + out.level[i + top.size()].offset + (static_cast<uint64_t>(layer) * g.d + z) * out_slice);
         }
         return true;
     }

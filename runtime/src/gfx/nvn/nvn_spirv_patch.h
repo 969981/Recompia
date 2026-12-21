@@ -221,4 +221,22 @@ bool spirv_ubo_whole_vec4(const std::vector<uint32_t>& in, std::vector<uint32_t>
 // where any part of that is not proven.
 bool spirv_unloop_two_stage(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
+// The translator's texelFetch and textureSize helpers without the render scale (nvn_spirv_unscaled.cpp), for draws whose texture scales are all 1:
+// the same results, and the driver drops the scale's load and the scaled paths. False (out untouched) when the module has no such helper.
+bool spirv_unscaled_fetch(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
+// The lighting and forward fragment shaders made cheaper for a mobile compiler, with the same values for every pixel (dropping a repeated
+// minimum may change the sign of a zero or the result for a NaN, which SPIR-V leaves open anyway). Each takes a fragment module and returns false (out untouched)
+// for another stage or a module where its pattern is not there or not proven.
+//   spirv_frag_unloop (nvn_spirv_frag_unloop.cpp): loops that only steer which path runs next become plain selections.
+//   spirv_frag_fetch_sink (nvn_spirv_frag_fetch.cpp): a texture read whose value is used on one path only moves to that path.
+//   spirv_frag_shadow_loops (nvn_spirv_frag_shadow.cpp): a repeated minimum goes, and unrolled shadow map taps become one loop again.
+//   spirv_frag_ubo_groups (nvn_spirv_frag_ubo.cpp): the words of one vec4 of a uniform block are read with one load.
+bool spirv_frag_unloop(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+bool spirv_frag_fetch_sink(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+bool spirv_frag_shadow_loops(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+bool spirv_frag_ubo_groups(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+// All of them in order (nvn_spirv_frag_passes.cpp). They depend on the words only, so the key file's stand-in shaders get the same module.
+bool spirv_frag_passes(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
 }  // namespace nxrt::nvn::be::gpu

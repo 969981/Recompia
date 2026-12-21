@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import org.recompia.pkp.BuildConfig
+import org.recompia.pkp.Profiles
 import org.recompia.pkp.R
 import org.recompia.pkp.Storage
 
@@ -66,11 +68,13 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     val job by vm.job.collectAsStateWithLifecycle()
     val wide = isWide()
     val coop = remember { coopSaves() }   // read again each time Home comes back from Co-op
+    val profiles = remember { loadProfiles() }   // read again each time Home comes back from Players
     ArtBackground(sharp = true) {
-        val hero: @Composable ColumnScope.() -> Unit = { Hero(vm, ui, job, nav, coop) }
+        val hero: @Composable ColumnScope.() -> Unit = { Hero(vm, ui, job, nav, coop, profiles) }
         val more: @Composable ColumnScope.() -> Unit = {
             UpdateCard { nav.navigate(Routes.UPDATE) }
             HeapNotice(ui)
+            ProfilesEntry(profiles) { nav.navigate(Routes.PROFILES) }
             if (BuildConfig.SHOW_COOP) CoopEntry(coop) { nav.navigate(Routes.COOP) }
             ControllerCard()
             Menu(nav, ui)
@@ -96,7 +100,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
 }
 
 @Composable
-private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.BuildState, nav: NavHostController, coop: List<org.recompia.pkp.Coop.Profile>) {
+private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.BuildState, nav: NavHostController, coop: List<org.recompia.pkp.Coop.Profile>, profiles: Profiles.Store) {
     val act = activity()
     val pickShaders = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::importShaders) }
     Image(painterResource(R.drawable.ui_logo), stringResource(R.string.ui_app_name), Modifier.widthIn(max = 380.dp).fillMaxWidth())
@@ -119,6 +123,9 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
     }
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill(text, color, tint, icon)
+        if (profiles.profiles.size > 1) {
+            Pill(stringResource(R.string.ui_profiles_active_pill, profiles.activeProfile().name), Rc.accent, Rc.tintAccent, Icons.Rounded.Person)
+        }
         // the game version of the chosen dump ("3.0.0", "2.0.1"), from the same check the status comes from
         ui.report?.chosen?.let { c ->
             val v = ui.supported.builds.firstOrNull { it.id == c.build }?.versionText?.substringBefore(' ') ?: c.version

@@ -544,4 +544,28 @@
     <string name="ui_set_hdr_white">페이퍼 화이트</string>
     <string name="ui_set_hdr_boost">하이라이트 강화</string>
     <string name="ui_set_hdr_note">변경 사항은 다음에 게임을 시작할 때 적용됩니다. 네이티브는 게임이 지정한 HDR 레벨을 사용합니다.</string>
+    <!-- Player profiles -->
+    <string name="ui_profiles">플레이어</string>
+    <string name="ui_profiles_home_one">%1$s · 플레이어 1명</string>
+    <string name="ui_profiles_home_many">%1$s · 플레이어 %2$d명</string>
+    <string name="ui_profiles_active_pill">플레이어: %1$s</string>
+    <string name="ui_profiles_body">각 플레이어는 이 기기에서 자신만의 저장 데이터, 게임 설정 및 조작 설정을 갖습니다.</string>
+    <string name="ui_profiles_active">사용 중</string>
+    <string name="ui_profiles_switch">전환</string>
+    <string name="ui_profiles_rename">이름 변경</string>
+    <string name="ui_profiles_remove">제거</string>
+    <string name="ui_profiles_add">플레이어 추가</string>
+    <string name="ui_profiles_name_label">플레이어 이름</string>
+    <string name="ui_profiles_create">만들기</string>
+    <string name="ui_profiles_save">저장</string>
+    <string name="ui_profiles_no_save">저장 데이터 없음</string>
+    <string name="ui_profiles_save_size">저장 데이터: %1$s</string>
+    <string name="ui_profiles_running">플레이어를 전환하거나 편집하기 전에 게임을 종료하세요.</string>
+    <string name="ui_profiles_rename_title">플레이어 이름 변경</string>
+    <string name="ui_profiles_remove_title">%1$s을(를) 제거할까요?</string>
+    <string name="ui_profiles_remove_body">플레이어 목록에서 %1$s을(를) 제거합니다. 저장 파일과 설정 폴더는 기기에 그대로 남습니다.</string>
+    <string name="ui_profiles_err_empty">플레이어 이름을 입력하세요.</string>
+    <string name="ui_profiles_err_too_long">이름은 최대 %1$d자까지 입력할 수 있습니다.</string>
+    <string name="ui_profiles_err_control">이름에 사용할 수 없는 문자가 포함되어 있습니다.</string>
+    <string name="ui_profiles_err_duplicate">같은 이름의 플레이어가 이미 있습니다.</string>
 </resources>
