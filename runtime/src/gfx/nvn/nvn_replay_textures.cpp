@@ -20,7 +20,7 @@ static TexResolved resolve_handle(uint64_t handle) {
     ft::split_count(ft::kCntResolve);
     const uint32_t tid = handle_texture_id(handle), sid = handle_sampler_id(handle);
     if (S.tpool && static_cast<int>(tid) < S.tpool->count) {
-        std::shared_lock<std::shared_mutex> lk(S.tpool->lock);
+        std::shared_lock lk(S.tpool->lock);
         const TexturePool::Entry& e = S.tpool->entries[tid];
         if (e.used && e.tex) {
             r.tex = e.tex.get();
@@ -29,7 +29,7 @@ static TexResolved resolve_handle(uint64_t handle) {
         }
     }
     if (S.spool && static_cast<int>(sid) < S.spool->count) {
-        std::shared_lock<std::shared_mutex> lk(S.spool->lock);
+        std::shared_lock lk(S.spool->lock);
         if (S.spool->used[sid]) {
             r.smp = S.spool->entries[sid];
             r.has_sampler = true;
@@ -112,7 +112,7 @@ TexResolved resolve_image(const BindingDesc& d) {
     }
     const uint32_t tid = handle_texture_id(handle);
     if (S.tpool && static_cast<int>(tid) < S.tpool->count) {
-        std::shared_lock<std::shared_mutex> lk(S.tpool->lock);
+        std::shared_lock lk(S.tpool->lock);
         const TexturePool::Entry& e = S.tpool->entries[tid];
         if (e.used && e.tex) {
             r.tex = e.tex.get();
