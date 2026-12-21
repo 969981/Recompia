@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">전체: 발열과 부하도 표시</string>
     <string name="ui_set_upscale">업스케일러</string>
     <string name="ui_set_upscale_off">끔</string>
+    <string name="ui_set_upscale_fsr3">FSR 3 (고성능 휴대폰용)</string>
     <string name="ui_set_upscale_note">SGSR은 확대된 3D 화면을 선명하게 합니다. 메뉴와 글자는 항상 선명합니다.</string>
     <string name="ui_set_game">게임</string>
     <string name="ui_set_language">언어</string>

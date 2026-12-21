@@ -41,11 +41,12 @@ HdrState g_state;
 
 // The modes this build has (upscale_mode_enabled), and on a low-memory phone no SGSR 2: there it showed its first frame and then fell
 // back to no upscaling every frame, a known fault not yet found; the game layer turns SGSR on in its place (pkp_render_size.cpp).
+// FSR 3, heavier in both memory and GPU time, is not offered there either.
 UpscaleMode upscale_mode_here(UpscaleMode m) {
     m = upscale_mode_enabled(m);
-    if (m != UpscaleMode::Sgsr2 || !low_memory_phone()) return m;
+    if ((m != UpscaleMode::Sgsr2 && m != UpscaleMode::Fsr3) || !low_memory_phone()) return m;
     static std::atomic<bool> told{false};
-    if (!told.exchange(true)) NXLOG_I("extras", "upscale: SGSR 2 is not offered on the low-memory phone profile, so it runs as Off here (SGSR in its place)");
+    if (!told.exchange(true)) NXLOG_I("extras", "upscale: SGSR 2 and FSR 3 are not offered on the low-memory phone profile, so they run as Off here (SGSR in their place)");
     return UpscaleMode::Off;
 }
 
@@ -211,7 +212,8 @@ AaMode aa_mode() {
 int upscale_scene_scale() {
     upscale_mode();      // reads the settings once
     if (upscale_mode() == UpscaleMode::Dlaa) return 100;
-    if (upscale_temporal() && upscale_mode() != UpscaleMode::Sgsr2) {   // SGSR 2 renders at the player's scene size (the phones' Resolution row)
+    // SGSR 2, and FSR 3 on a phone, render at the player's scene size (the phones' Resolution row)
+    if (upscale_temporal() && upscale_mode() != UpscaleMode::Sgsr2 && !(upscale_mode() == UpscaleMode::Fsr3 && host_is_phone())) {
         const int pct = quality_percent(upscale_quality());
         if (pct > 0) return pct;
     }

@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">Voll: auch Wärme und Last</string>
     <string name="ui_set_upscale">Upscaler</string>
     <string name="ui_set_upscale_off">Aus</string>
+    <string name="ui_set_upscale_fsr3">FSR 3 (starke Handys)</string>
     <string name="ui_set_upscale_note">SGSR schärft das vergrößerte 3D-Bild; Menüs und Text bleiben scharf.</string>
     <string name="ui_set_game">Spiel</string>
     <string name="ui_set_language">Sprache</string>

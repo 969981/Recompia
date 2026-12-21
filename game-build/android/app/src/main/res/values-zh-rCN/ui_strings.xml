@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">完整：还包括温度和负载</string>
     <string name="ui_set_upscale">放大器</string>
     <string name="ui_set_upscale_off">关</string>
+    <string name="ui_set_upscale_fsr3">FSR 3（高性能手机）</string>
     <string name="ui_set_upscale_note">SGSR 会锐化放大后的 3D 画面；菜单和文字保持清晰。</string>
     <string name="ui_set_game">游戏</string>
     <string name="ui_set_language">语言</string>

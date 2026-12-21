@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">Complet : aussi chaleur et charge</string>
     <string name="ui_set_upscale">Mise à l\'échelle</string>
     <string name="ui_set_upscale_off">Désactivée</string>
+    <string name="ui_set_upscale_fsr3">FSR 3 (téléphones puissants)</string>
     <string name="ui_set_upscale_note">SGSR rend plus nette l\'image 3D agrandie ; les menus et le texte restent nets.</string>
     <string name="ui_set_game">Jeu</string>
     <string name="ui_set_language">Langue</string>

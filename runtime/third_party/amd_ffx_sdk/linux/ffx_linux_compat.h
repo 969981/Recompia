@@ -16,7 +16,6 @@ template <size_t N> inline int wcscpy_s(wchar_t (&dst)[N], const wchar_t* src) {
 inline int wcscpy_s(wchar_t* dst, size_t n, const wchar_t* src) { wcsncpy(dst, src, n - 1); dst[n - 1] = 0; return 0; }
 template <size_t N> inline int strcpy_s(char (&dst)[N], const char* src) { strncpy(dst, src, N - 1); dst[N - 1] = 0; return 0; }
 inline int strcpy_s(char* dst, size_t n, const char* src) { strncpy(dst, src, n - 1); dst[n - 1] = 0; return 0; }
-constexpr unsigned long long operator""ui64(unsigned long long v) { return v; }   // MSVC's 64-bit literal suffix
 #else
 #include <wchar.h>
 #include <string.h>
