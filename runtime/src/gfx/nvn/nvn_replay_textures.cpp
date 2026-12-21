@@ -422,6 +422,7 @@ void prepare_textures(const ProgLayout& pl) {
     const bool batch = plain && barrier_batch_begin(F->cb);
     end_pass(true);     // layout changes and uploads follow: each carries the dependency for its own image
     counters().pass_breaks.fetch_add(1, std::memory_order_relaxed);
+    if constexpr (facts::kPhone) edge_touch_batch(need);   // [gfx] edge_lazy: the waiting guards of the sampled textures, one barrier each side
     for (Texture* t : need) {
         tex_ensure_current(t, *F);
         tex_transition(t, *F, tex_sampled_layout(t));

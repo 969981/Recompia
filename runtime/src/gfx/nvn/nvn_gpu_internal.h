@@ -320,8 +320,9 @@ struct ViewRequest {
 // the dummy). Does not upload.
 TexGpu* tex_gpu(Texture* t);
 // [nvn] clear_carry (nvn_replay_pass.cpp): called before an image with a carried clear changes layout or is remade, so the clear is recorded
-// first. Null while nothing is carried (one pointer test per layout change).
-extern void (*g_tex_touch_hook)(Frame& f, TexGpu* g);
+// first. Null while nothing is carried (one pointer test per layout change). `to`: the layout the caller moves the image to (UNDEFINED
+// from a remake); true: the hook left the image in `to` with the barrier that use needs (an edge guard).
+extern bool (*g_tex_touch_hook)(Frame& f, TexGpu* g, VkImageLayout to);
 // tex_gpu for a texture about to be a render target: an image made now gets the resolution scale when the texture qualifies ([gfx]
 // render_scale). tex_gpu_scaled makes the image at a given scale (a copy of a scaled target). Both return the existing image if there is one.
 TexGpu* tex_gpu_attachment(Texture* t);
@@ -381,6 +382,10 @@ bool tex_blit_from(Texture* t, Frame& f, VkImage src, VkFormat src_fmt, VkExtent
 // single-sampled 2D colour image with transfer usage, in a format with blit support that a blit does not convert (not sRGB, not SNORM: its two
 // patterns for -1 become one).
 bool tex_can_blit_self(Texture* t);
+// [gfx] edge_lazy (nvn_replay_edge.cpp): the barriers around an edge guard's copies, on its images only. enter: each image from the
+// layout of its last use to GENERAL, after that use's writes and reads, before the copies (and its write generations advance, as a
+// layout change to GENERAL would). Else: from the copies to `to` for the use that comes next (UNDEFINED: GENERAL, for any use).
+void tex_edge_barrier(Frame& f, Texture* const* ts, size_t n, VkImageLayout to, bool enter);
 // Phones, [gfx] ui_native: a pass on a window texture that uses the 3D scene's depth target gets this enlarged copy of it at `scale`
 // (blitted again when the target was written since), so the target keeps the render scale. ok: the format can be blitted.
 bool tex_depth_twin_ok(Texture* t);

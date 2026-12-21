@@ -29,7 +29,7 @@ Texture::~Texture() {
 }
 
 namespace gpu {
-void (*g_tex_touch_hook)(Frame& f, TexGpu* g) = nullptr;
+bool (*g_tex_touch_hook)(Frame& f, TexGpu* g, VkImageLayout to) = nullptr;
 
 namespace tex {
 std::atomic<uint64_t> g_live_images{0};
@@ -458,8 +458,9 @@ static float attachment_scale(const Texture& t) {
 // ---- barriers and copies ----------------------------------------------------------------------------------------------------
 void move_layout(Frame& f, TexGpu& g, VkImageLayout to, int write_level) {
     if (g.layout == to) return;
-    if (g_tex_touch_hook) g_tex_touch_hook(f, &g);
+    const bool moved = g_tex_touch_hook && g_tex_touch_hook(f, &g, to);   // true: an edge guard left the image in `to`
     if (!read_only_layout(to)) bump_gen(g, write_level);
+    if (moved) return;
     // A 3D image created with 2D_ARRAY_COMPATIBLE: without maintenance9 the layer range of a barrier means all depth slices.
     const uint32_t layer_count = g.type == VK_IMAGE_TYPE_3D ? VK_REMAINING_ARRAY_LAYERS : g.layers;
     image_barrier(f.cb, g.img.image, g.layout, to, g.aspect, 0, g.levels, 0, layer_count);
@@ -682,7 +683,7 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why) {
         g->scale_blocked = true;
         return false;
     }
-    if (g_tex_touch_hook) g_tex_touch_hook(f, g);   // [nvn] clear_carry: a carried clear of the image goes first
+    if (g_tex_touch_hook) g_tex_touch_hook(f, g, VK_IMAGE_LAYOUT_UNDEFINED);   // [nvn] clear_carry: a carried clear of the image goes first
     if (to != 1.0f) {
         s.base.width = scaled_side(s.base.width, to);
         s.base.height = scaled_side(s.base.height, to);
@@ -804,6 +805,95 @@ void tex_transition_attach(Texture* t, Frame& f, VkImageLayout layout, uint32_t 
     if (g) move_layout(f, *g, layout, static_cast<int>(level));
 }
 
+// An edge guard's barriers: the stages and accesses follow the layouts as image_barrier's narrow masks do (layout_scope, nvn_gpu.cpp), with the
+// feedback loop layout named too (its draws write it as an attachment and sample it in their shaders) and the copy stages on the
+// guard's side. A layout these do not name keeps all commands and all memory.
+void tex_edge_barrier(Frame& f, Texture* const* ts, size_t n, VkImageLayout to, bool enter) {
+    constexpr VkPipelineStageFlags2 kCopy = VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_BLIT_BIT;
+    constexpr VkPipelineStageFlags2 kShaders = VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    constexpr VkPipelineStageFlags2 kLoop = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT |
+                                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    VkImageMemoryBarrier2 bs[16];
+    uint32_t nb = 0;
+    const auto flush = [&] {
+        if (!nb) return;
+        VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = nb;
+        di.pImageMemoryBarriers = bs;
+        ft::split_count(ft::kCntCmdBarrier);
+        vkCmdPipelineBarrier2(f.cb, &di);
+        nb = 0;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        TexGpu* g = tex_or_null(ts[i]);
+        if (!g) continue;
+        if (nb == 16) flush();
+        VkImageMemoryBarrier2& b = bs[nb++];
+        b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.oldLayout = g->layout;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = g->img.image;
+        b.subresourceRange = {g->aspect, 0, g->levels, 0, g->type == VK_IMAGE_TYPE_3D ? VK_REMAINING_ARRAY_LAYERS : g->layers};
+        if (enter) {   // after every earlier use of the image: its writes made available, its reads done
+            b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            b.dstStageMask = kCopy;
+            b.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            switch (g->layout) {
+                case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+                    b.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                    b.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                    break;
+                case VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT:
+                    b.srcStageMask = kLoop;
+                    b.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                    break;
+                case VK_IMAGE_LAYOUT_UNDEFINED:
+                    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                    b.srcAccessMask = VK_ACCESS_2_NONE;
+                    break;
+                default:
+                    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+                    break;
+            }
+            bump_gen(*g, -1);   // the copies write the image: as move_layout's change to GENERAL did before them
+        } else {       // after the copies, before the next use
+            b.newLayout = to == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_GENERAL : to;
+            b.srcStageMask = kCopy;
+            b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            switch (b.newLayout) {
+                case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                    b.dstStageMask = kShaders;
+                    b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                    break;
+                case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+                    b.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                    b.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                    break;
+                case VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT:
+                    b.dstStageMask = kLoop;
+                    b.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                    break;
+                case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+                    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+                    b.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+                    break;
+                case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+                    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+                    b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                    break;
+                default:
+                    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                    break;
+            }
+        }
+        g->layout = b.newLayout;
+    }
+    flush();
+}
+
 bool tex_current_on_gpu(Texture* t) {
     const TexGpu* g = (t && t->gpu && !t->gpu->failed) ? t->gpu : nullptr;
     return g && !t->cpu_dirty.load() && !g->streamed && (g->gpu_written || g->uploaded);
@@ -820,7 +910,7 @@ static bool remake_with_usage(Texture* t, TexGpu* g, Frame& f, VkImageUsageFlags
     Shape s = shape_of(*t);
     s.base = g->base;
     s.levels = g->levels;
-    if (g_tex_touch_hook) g_tex_touch_hook(f, g);   // [nvn] clear_carry: a carried clear of the image goes first
+    if (g_tex_touch_hook) g_tex_touch_hook(f, g, VK_IMAGE_LAYOUT_UNDEFINED);   // [nvn] clear_carry: a carried clear of the image goes first
     gfx::Image ni;
     std::string err;
     if (!device().image_supported(make_desc(s, g->format, nu, nf), &err) || device().create_image(make_desc(s, g->format, nu, nf), &ni, &err) != VK_SUCCESS) {
