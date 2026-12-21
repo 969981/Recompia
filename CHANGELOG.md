@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Android
+- **Before** On Mali GPUs, the edge guard (Resolution below 100 %) filled the band past the scene part with one image copy per column and row, 16 small copies per guarded target, while Adreno GPUs used two blits.
+- **Now** Mali GPUs use the same two blits (`[gfx] edge_blit_mali`, on by default). Same picture, about 4 % less GPU time a frame on a Tensor G2 / Mali-G710 at Resolution 45 %.
+
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:

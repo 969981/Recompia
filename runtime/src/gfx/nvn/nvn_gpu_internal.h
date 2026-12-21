@@ -377,9 +377,9 @@ bool tex_copy_buffer_converted(Texture* t, Frame& f, VkBuffer buffer, const VkBu
 // A phone's scene upscale (nvn_gpu_texture_blit.cpp): src (GENERAL layout, format src_fmt, at least ext) blitted 1:1 into level 0 / layer 0
 // of t. False, nothing recorded: t cannot take it (no transfer usage, depth, or a format without blit support).
 bool tex_blit_from(Texture* t, Frame& f, VkImage src, VkFormat src_fmt, VkExtent2D ext);
-// Whether a nearest blit from t into t repeats its texels bit for bit and costs less than copies (nvn_replay_edge.cpp): on an Adreno, a
-// single-sampled 2D colour image with transfer usage, in a format with blit support that a blit does not convert (not sRGB, not SNORM: its two
-// patterns for -1 become one).
+// Whether a nearest blit from t into t repeats its texels bit for bit and costs less than copies (nvn_replay_edge.cpp): on an Adreno or a
+// Mali ([gfx] edge_blit_mali), a single-sampled 2D colour image with transfer usage, in a format with blit support that a blit does not
+// convert (not sRGB, not SNORM: its two patterns for -1 become one).
 bool tex_can_blit_self(Texture* t);
 // Phones, [gfx] ui_native: a pass on a window texture that uses the 3D scene's depth target gets this enlarged copy of it at `scale`
 // (blitted again when the target was written since), so the target keeps the render scale. ok: the format can be blitted.
