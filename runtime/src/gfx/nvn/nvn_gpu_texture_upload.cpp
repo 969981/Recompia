@@ -343,6 +343,7 @@ void tex_ensure_current(Texture* t, Frame& f) {
         be::tx_mark(be::TxMark::Use, t);
         g->uploaded = true;
         g->gpu_written = false;
+        texprep::drop_bypassed(t);
         texprep::note_uploaded(t);
         counters().texture_uploads.fetch_add(1);
         return;

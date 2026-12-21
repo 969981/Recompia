@@ -43,6 +43,8 @@ void on_bound(Texture* t);
 void on_registered(Texture* t);   // registered in a texture pool: only the big textures are prepared this early
 // Render thread: the texture has been uploaded (it is not a first use any more).
 void note_uploaded(Texture* t);
+// Render thread: texture was uploaded via gpu_untile (bypassed take()); release any finished staging entry off-lock.
+void drop_bypassed(Texture* t);
 // Render thread, while its image is made: the format of the cache entry a background job found for t (VK_FORMAT_UNDEFINED: none, or BC7), or
 // nullopt when no job exists. Saves hashing the storage a second time on the render thread.
 bool peek_entry_format(Texture* t, VkFormat& entry);
