@@ -467,8 +467,11 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
             // A phone: the result at the target's size, blitted 1:1 into the target with the game's draw skipped (as the spatial path below):
             // the draw reads its input at uv x fraction, which needed an image of out / fraction (at 15 % on a near-square phone screen: 1.4 GB)
             const bool blit = facts::kPhone && (out_tex.width > out.width || out_tex.height > out.height);
-            VkImageView up = temporal_run(r.tex, src, part, out, blit ? out : out_tex, false);
-            if constexpr (facts::kPhone) publish_res(part, out, up ? 3 : 0);
+            // FSR 3: an HDR scene here (values past 1: a phone's HDR output, or desktop HDR below 100 % Scene Resolution) needs its HDR input mode (tone
+            // map + RCAS limits); SGSR 2 keeps its display-referred path
+            const bool fsr3 = extras::upscale_mode() == extras::UpscaleMode::Fsr3;
+            VkImageView up = temporal_run(r.tex, src, part, out, blit ? out : out_tex, fsr3 && extras::hdr_scene_active());
+            if constexpr (facts::kPhone) publish_res(part, out, up ? (fsr3 ? 4 : 3) : 0);
             if (blit) {
                 if (up) {
                     memory_barrier(F->cb);

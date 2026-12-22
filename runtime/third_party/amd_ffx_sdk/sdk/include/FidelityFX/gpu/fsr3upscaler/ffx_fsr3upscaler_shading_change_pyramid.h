@@ -128,7 +128,7 @@ SampleSet GetCurrentLumaBilinearSamples(FfxFloat32x2 fUv)
     for (FfxInt32 iSampleIndex = 0; iSampleIndex < SHADING_CHANGE_SET_SIZE; iSampleIndex++) {
         const FfxInt32x2 iSamplePos = ClampLoad(iBasePos, iSampleOffsets[iSampleIndex], RenderSize());
         fSet.fSamples[iSampleIndex] = LoadCurrentLuma(iSamplePos) * Exposure();
-        fSet.fSamples[iSampleIndex] = ffxPow(fSet.fSamples[iSampleIndex], fShadingChangeSamplePow);
+        // Recompia: ffxPow(x, fShadingChangeSamplePow) dropped: the exponent is 1 (ffx_fsr3upscaler_common.h) and glslang kept the pow
         fSet.fSamples[iSampleIndex] = ffxMax(fSet.fSamples[iSampleIndex], FSR3UPSCALER_EPSILON);
     }
 
@@ -158,7 +158,7 @@ PreviousLumaBilinearSamplesData GetPreviousLumaBilinearSamples(FfxFloat32x2 fUv,
 
             const FfxInt32x2 iSamplePos = ClampLoad(iBasePos, iSampleOffsets[iSampleIndex], PreviousFrameRenderSize());
             data.fSet.fSamples[iSampleIndex] = LoadPreviousLuma(iSamplePos) * DeltaPreExposure() * Exposure();
-            data.fSet.fSamples[iSampleIndex] = ffxPow(data.fSet.fSamples[iSampleIndex], fShadingChangeSamplePow);
+            // Recompia: ffxPow(x, fShadingChangeSamplePow) dropped: the exponent is 1 (ffx_fsr3upscaler_common.h) and glslang kept the pow
             data.fSet.fSamples[iSampleIndex] = ffxMax(data.fSet.fSamples[iSampleIndex], FSR3UPSCALER_EPSILON);
         }
     }

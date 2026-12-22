@@ -139,6 +139,8 @@ def emit(path, name, key_name, blobs, table):
 
 def main():
     glslang, sdk, out = sys.argv[1:4]
+    # RECOMPIA_NO_MASKS: extras/temporal_ffx.cpp gives no reactive or transparency mask (the SDK binds a zero texture for each), so
+    # prepare reactivity skips their ten reads per pixel (ffx_fsr3upscaler_prepare_reactivity.h)
     shaders = os.path.join(sdk, 'sdk/src/backends/vk/shaders/fsr3upscaler')
     gpu = os.path.join(sdk, 'sdk/include/FidelityFX/gpu')
     inc = [gpu, os.path.join(gpu, 'fsr3upscaler')]
@@ -152,7 +154,7 @@ def main():
                 jobs.append((p, half, k))
     with ThreadPoolExecutor(os.cpu_count() or 4) as ex:
         res = list(ex.map(lambda j: compile_one(glslang, os.path.join(shaders, j[0] + '.glsl'), inc,
-                                                [f'-DFFX_HALF={j[1]}'] + [f'-D{o}={v}' for o, v in zip(OPTIONS, j[2])]), jobs))
+                                                [f'-DFFX_HALF={j[1]}', '-DRECOMPIA_NO_MASKS=1'] + [f'-D{o}={v}' for o, v in zip(OPTIONS, j[2])]), jobs))
     spv = dict(zip(jobs, res))
     for p in passes:
         for half in (0, 1):

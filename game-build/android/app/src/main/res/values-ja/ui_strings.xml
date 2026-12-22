@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">すべて: 温度と負荷も表示</string>
     <string name="ui_set_upscale">アップスケーラー</string>
     <string name="ui_set_upscale_off">オフ</string>
+    <string name="ui_set_upscale_fsr3">FSR 3（高性能スマホ向け）</string>
     <string name="ui_set_upscale_note">SGSRは拡大した3D映像をくっきりさせます。メニューと文字は常に鮮明です。</string>
     <string name="ui_set_game">ゲーム</string>
     <string name="ui_set_language">言語</string>

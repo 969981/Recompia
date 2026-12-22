@@ -185,6 +185,11 @@ val uiAssets = tasks.register<Copy>("uiAssets") {
             include("LICENSE*")
             rename { "LICENSE.Snapdragon-GSR.BSD-3-Clause.txt" }
         }
+        // AMD FidelityFX SDK v1.1.4 (MIT): the FSR 3 upscaler built into the runtime (cmake/ffx_sdk.cmake)
+        from(rootProject.file("../../runtime/third_party/amd_ffx_sdk")) {
+            include("LICENSE.txt")
+            rename { "LICENSE.FidelityFX-SDK.MIT.txt" }
+        }
         from(rootProject.file("../../runtime/assets/prompts")) { include("LICENSE-Kenney-InputPrompts.txt") }
     }
     // bcdec keeps its licence at the end of its header (MIT or public domain); plain File values for the configuration cache

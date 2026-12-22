@@ -91,6 +91,9 @@ FfxFloat32 ComputeMotionDivergence(FfxFloat32x2 fUv, FfxFloat32x2 fMotionVector,
 
 FfxFloat32 DilateReactiveMasks(FfxInt32x2 iPxPos, FfxFloat32x2 fUv)
 {
+#if defined(RECOMPIA_NO_MASKS)   // Recompia: no reactive mask is given, the SDK binds its 1x1 zero texture (gen_ffx_fsr3_shaders.py)
+    return 0.0f;
+#endif
     FfxFloat32 fDilatedReactiveMasks = 0.0f;
     
     FFX_UNROLL
@@ -109,6 +112,9 @@ FfxFloat32 DilateReactiveMasks(FfxInt32x2 iPxPos, FfxFloat32x2 fUv)
 
 FfxFloat32 DilateTransparencyAndCompositionMasks(FfxInt32x2 iPxPos, FfxFloat32x2 fUv)
 {
+#if defined(RECOMPIA_NO_MASKS)   // Recompia: no transparency and composition mask is given either
+    return 0.0f;
+#endif
     const FfxFloat32x2 fUvTransparencyAndCompositionMask = ClampUv(fUv, RenderSize(), GetTransparencyAndCompositionMaskResourceDimensions());
     return SampleTransparencyAndCompositionMask(fUvTransparencyAndCompositionMask);
 }

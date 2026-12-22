@@ -401,17 +401,21 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequiremen
     VkPhysicalDeviceMemoryProperties memProperties;
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memProperties);
 
-    uint32_t bestCandidate = UINT32_MAX;
+    uint32_t bestCandidate = UINT32_MAX, visibleFallback = UINT32_MAX;
 
     for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-        if ((memRequirements.memoryTypeBits & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags & requestedProperties)) {
+        if ((memRequirements.memoryTypeBits & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags & requestedProperties) == requestedProperties) {   // Recompia: every requested flag, not any
             // Recompia: the device-coherent (uncached) AMD types need VK_AMD_device_coherent_memory enabled, which the host device does not do
             if (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD)
                 continue;
 
             // if just device-local memory is requested, make sure this is the invisible heap to prevent over-subscribing the local heap
-            if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+            // Recompia: a phone's GPU (unified memory: Mali, Adreno) has no device-local type that is not host-visible; the first
+            // host-visible one is kept for when none is found
+            if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+                if (visibleFallback == UINT32_MAX) visibleFallback = i;
                 continue;
+            }
 
             bestCandidate = i;
             outProperties = memProperties.memoryTypes[i].propertyFlags;
@@ -422,6 +426,10 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequiremen
         }
     }
 
+    if (bestCandidate == UINT32_MAX && visibleFallback != UINT32_MAX) {
+        bestCandidate = visibleFallback;
+        outProperties = memProperties.memoryTypes[visibleFallback].propertyFlags;
+    }
     return bestCandidate;
 }
 
@@ -2087,6 +2095,26 @@ FfxErrorCode GetDeviceCapabilitiesVK(FfxInterface* backendInterface, FfxDeviceCa
             vkGetPhysicalDeviceFeatures2(context->physicalDevice, &physicalDeviceFeatures2);
 
             deviceCapabilities->shaderStorageBufferArrayNonUniformIndexing = (bool)descriptorIndexingFeatures.shaderStorageBufferArrayNonUniformIndexing;
+        }
+    }
+
+    // Recompia: the host device is Vulkan 1.3, where subgroup size control, 16-bit floats and synchronization2 are core and a driver need
+    // not list their extensions (the loop above then left wave 32..32 and no fp16): read them from the core structures
+    {
+        VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+        VkPhysicalDeviceProperties2 pp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &p13};
+        vkGetPhysicalDeviceProperties2(context->physicalDevice, &pp);
+        if (pp.properties.apiVersion >= VK_API_VERSION_1_3) {
+            VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &f12};
+            VkPhysicalDeviceFeatures2 ff = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f13};
+            vkGetPhysicalDeviceFeatures2(context->physicalDevice, &ff);
+            if (f13.subgroupSizeControl) {
+                deviceCapabilities->waveLaneCountMin = p13.minSubgroupSize;
+                deviceCapabilities->waveLaneCountMax = p13.maxSubgroupSize;
+            }
+            deviceCapabilities->fp16Supported = deviceCapabilities->fp16Supported || f12.shaderFloat16;
+            deviceCapabilities->extendedSynchronizationSupported = deviceCapabilities->extendedSynchronizationSupported || f13.synchronization2;
         }
     }
 

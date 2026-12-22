@@ -98,10 +98,11 @@ object SettingsModel {
             Choice("fps_detail", c, "fps", "detail", R.string.ui_set_fps_detail, controls.def("fps", "detail").ifEmpty { "1" }, listOf(
                 Option("0", R.string.ui_set_fps_detail_0), Option("1", R.string.ui_set_fps_detail_1), Option("2", R.string.ui_set_fps_detail_2))),
             // the phone's one Upscaler row (runtime pkp_options_rows phone_upscaler_get/set): Off / SGSR = pkp.ini [pkp] scene_upscaler 0/1,
-            // SGSR 2 = controls.ini [upscale] mode sgsr2 (readOne / write keep the two keys exclusive, as the in-game row does)
-            // SGSR 2 is not offered on the low-memory profile (lowMemoryProfile; the runtime runs a stored sgsr2 as SGSR there)
+            // SGSR 2 / FSR 3 = controls.ini [upscale] mode sgsr2 / fsr3 (readOne / write keep the two keys exclusive, as the in-game row does)
+            // SGSR 2 and FSR 3 are not offered on the low-memory profile (lowMemoryProfile; the runtime runs a stored one as SGSR there)
             Choice(PHONE_UPSCALER, File.PKP, "pkp", "scene_upscaler", R.string.ui_set_upscale, "1", listOf(
-                Option("0", R.string.ui_set_upscale_off), Option("1", text = "SGSR")) + if (lowMemoryProfile()) emptyList() else listOf(Option("2", text = "SGSR 2")),
+                Option("0", R.string.ui_set_upscale_off), Option("1", text = "SGSR")) + if (lowMemoryProfile()) emptyList()
+                    else listOf(Option("2", text = "SGSR 2"), Option("3", R.string.ui_set_upscale_fsr3)),
                 note = R.string.ui_set_upscale_note),
         ), note = R.string.ui_set_display_note)
         val hdr = hdrDisplayCapabilities(ctx.display)?.let { caps ->
@@ -222,9 +223,14 @@ object SettingsModel {
         return groups.flatMap { it.rows }.associate { readOne(it, inis) }
     }
 
+    /** The Upscaler row's value of each temporal [upscale] mode; any other mode leaves the row to [pkp] scene_upscaler. */
+    private val TEMPORAL_UPSCALERS = mapOf("sgsr2" to "2", "fsr3" to "3")
+
+    private fun temporalUpscaler(controls: Ini) = TEMPORAL_UPSCALERS[controls.get("upscale", "mode")?.trim()?.lowercase()]
+
     private fun readOne(r: Row, inis: Map<File, Ini>): Pair<String, String> =
-            if (r.id == PHONE_UPSCALER && !lowMemoryProfile(inis[File.PKP]!!) && inis[File.CONTROLS]!!.get("upscale", "mode")?.trim()?.lowercase() == "sgsr2") r.id to "2"
-            else when (r) {
+            (if (r.id == PHONE_UPSCALER && !lowMemoryProfile(inis[File.PKP]!!)) temporalUpscaler(inis[File.CONTROLS]!!) else null)?.let { r.id to it }
+            ?: when (r) {
                 is Toggle -> r.id to (inis[r.file]!!.get(r.section, r.key)?.let { if (truthy(it)) "1" else "0" } ?: if (r.def) "1" else "0")
                 is Choice -> {
                     val value = inis[r.file]!!.get(r.section, r.key)?.ifBlank { null } ?: r.def
@@ -234,11 +240,10 @@ object SettingsModel {
 
     fun write(ctx: Context, row: Row, value: String) {
         val ps = Profiles.playerSettings(ctx)
-        if (row.id == PHONE_UPSCALER) {   // SGSR 2 is the temporal mode in controls.ini; SGSR / Off are the game ini's key
-            val controls = ps.effectiveControls(Paths.dataRoot)
-            val sgsr2 = controls.get("upscale", "mode")?.trim()?.lowercase() == "sgsr2"
-            if (value == "2" || sgsr2) {
-                ps.writeKey(Paths.dataRoot, "controls", "upscale", "mode", if (value == "2") "sgsr2" else "off")
+        if (row.id == PHONE_UPSCALER) {   // SGSR 2 / FSR 3 are the temporal mode in controls.ini; SGSR / Off are the game ini's key
+            val mode = TEMPORAL_UPSCALERS.entries.firstOrNull { it.value == value }?.key
+            if (mode != null || temporalUpscaler(ps.effectiveControls(Paths.dataRoot)) != null) {
+                ps.writeKey(Paths.dataRoot, "controls", "upscale", "mode", mode ?: "off")
             }
             ps.writeKey(Paths.dataRoot, "pkp", "pkp", "scene_upscaler", if (value == "1") "1" else "0")
             return

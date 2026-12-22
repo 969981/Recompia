@@ -19,7 +19,7 @@ Notices
 Components of the runtime (pkp_rt, libpkp_rt) and the game layer
   SDL3 (zlib), Dear ImGui (MIT), volk (MIT), VulkanMemoryAllocator (MIT), Vulkan-Headers (Apache-2.0 OR MIT), zstd (BSD-3-Clause),
   miniz (MIT), Modtopia (MIT), SMAA (MIT), NVIDIA Image Scaling (MIT), AMD FidelityFX FSR 1 and FidelityFX API headers (MIT),
-  NVIDIA Streamline headers (MIT), the NVN header (MIT), libvpx and its x86inc macros (BSD-3-Clause, ISC; Windows builds),
+  AMD FidelityFX SDK (MIT: the FSR 3 upscaler, Linux and Android), NVIDIA Streamline headers (MIT), the NVN header (MIT), libvpx and its x86inc macros (BSD-3-Clause, ISC; Windows builds),
   astc-encoder (Apache-2.0), bc7enc_rdo (MIT or public domain, bc7e under Apache-2.0), ISPC (BSD-3-Clause), DejaVu fonts
   (Bitstream Vera licence), Font Awesome Free icons (CC BY 4.0: the icons of the in-game Settings tabs), Tabler Icons (MIT: the
   icons of the touch controls).
