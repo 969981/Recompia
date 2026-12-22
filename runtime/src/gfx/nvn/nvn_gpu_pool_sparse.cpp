@@ -52,29 +52,35 @@ std::atomic<uint64_t> g_sp_bind_ns{0}, g_sp_bind_max_ns{0}, g_sp_bound_n{0}, g_s
 // ---- sparse copies (the Mirror comment) ----------------------------------------------------------------------------------------------
 uint32_t gran_of(uint64_t page) { return static_cast<uint32_t>(page / kGranPages); }
 
-// The sparse buffer of m's pool, made unbound. False (m keeps chunks): the device refuses it or the granules cannot use one memory type.
+// The sparse buffers of m's pool, made unbound: one, or several for a pool larger than the device's largest buffer. Each of those holds whole
+// imports of the pool, so a copy from one import goes to one buffer. False (m keeps chunks): the device refuses them or the granules cannot use
+// one memory type.
 bool sparse_create(Mirror& m) {
     const VkDeviceSize size = (m.pg->size + kMirrorGranule - 1) / kMirrorGranule * kMirrorGranule;
     const char* why = nullptr;
     const VkDeviceSize space_max = device().properties().limits.sparseAddressSpaceSize;
     const uint64_t max_buffer = device().limits_ext().max_buffer_size;
-    VkBuffer buf = VK_NULL_HANDLE;
+    const uint64_t unit = std::max<uint64_t>(m.pg->stride, kMirrorGranule);
+    const uint64_t part = !max_buffer || size <= max_buffer ? size : max_buffer / unit * unit;
+    std::vector<VkBuffer> bufs;
     VkMemoryRequirements mr{};
     if (g_sp.space + size > space_max) why = "sparse address space used up";
-    else if (max_buffer && size > max_buffer) why = "larger than the largest buffer";
-    else {
+    else if (!part || (part < size && unit % kMirrorGranule)) why = "larger than the largest buffer";
+    for (uint64_t at = 0; !why && at < size; at += part) {
         VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.flags = VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT;
-        bi.size = size;
+        bi.size = std::min<uint64_t>(part, size - at);
         bi.usage = kMirrorUsage;
         bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (vkCreateBuffer(vkdev(), &bi, nullptr, &buf) != VK_SUCCESS) { buf = VK_NULL_HANDLE; why = "vkCreateBuffer failed"; }
-    }
-    if (buf) {
+        VkBuffer buf = VK_NULL_HANDLE;
+        if (vkCreateBuffer(vkdev(), &bi, nullptr, &buf) != VK_SUCCESS) { why = "vkCreateBuffer failed"; break; }
+        bufs.push_back(buf);
+        const uint32_t types = mr.memoryTypeBits;
         vkGetBufferMemoryRequirements(vkdev(), buf, &mr);
         if (!mr.alignment || kMirrorGranule % mr.alignment) why = "sparse block size does not divide 2 MiB";
+        else if (at && mr.memoryTypeBits != types) why = "its buffers need different memory types";
     }
-    if (buf && !why && g_sp.mem_type == UINT32_MAX) {   // device-local, preferably not host-visible (the resizable-BAR window is small)
+    if (!why && g_sp.mem_type == UINT32_MAX) {   // device-local, preferably not host-visible (the resizable-BAR window is small)
         VkPhysicalDeviceMemoryProperties mp{};
         vkGetPhysicalDeviceMemoryProperties(device().physical(), &mp);
         for (int pass = 0; pass < 2 && g_sp.mem_type == UINT32_MAX; ++pass)
@@ -87,21 +93,22 @@ bool sparse_create(Mirror& m) {
             }
         if (g_sp.mem_type == UINT32_MAX) why = "no device-local memory type";
     }
-    if (buf && !why && !(mr.memoryTypeBits & (1u << g_sp.mem_type))) why = "another memory type than the first sparse copy";
-    if (buf && !why && !g_sp.fence) {
+    if (!why && !(mr.memoryTypeBits & (1u << g_sp.mem_type))) why = "another memory type than the first sparse copy";
+    if (!why && !g_sp.fence) {
         VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         if (vkCreateFence(vkdev(), &fi, nullptr, &g_sp.fence) != VK_SUCCESS) { g_sp.fence = VK_NULL_HANDLE; why = "vkCreateFence failed"; }
     }
     if (why) {
-        if (buf) vkDestroyBuffer(vkdev(), buf, nullptr);
+        for (VkBuffer b : bufs) vkDestroyBuffer(vkdev(), b, nullptr);
         NXLOG_W(kTag, "pool %p (%llu KiB): no sparse copy (%s), chunks of %llu MiB instead", static_cast<void*>(m.pg->base),
                 static_cast<unsigned long long>(m.pg->size >> 10), why, static_cast<unsigned long long>(chunk_bytes() >> 20));
         return false;
     }
     const size_t n = static_cast<size_t>(size / kMirrorGranule);
     m.sparse = true;
-    m.sbuf = buf;
+    m.sbufs = std::move(bufs);
     m.sbuf_size = size;
+    m.sbuf_part = part;
     m.gstate.assign(n, kGranUnbound);
     m.gmem.assign(n, SparsePiece{});
     m.chunk_used_at.assign(n, 0);
@@ -238,7 +245,12 @@ void sparse_submit() {
     sparse_poll(false);
     if (g_sp.in_flight || (g_sp.wanted.empty() && g_sp.to_unbind.empty())) return;
     const uint64_t cap = mirror_cap_bytes();
-    std::vector<std::pair<Mirror*, VkSparseMemoryBind>> ops;
+    std::vector<std::pair<VkBuffer, VkSparseMemoryBind>> ops;
+    const auto op = [&ops](const SparseOp& o, const SparsePiece& pc) {
+        uint64_t at = 0;
+        const VkBuffer buf = sparse_at(*o.m, o.g * kMirrorGranule, &at);
+        ops.push_back({buf, VkSparseMemoryBind{at, kMirrorGranule, pc.mem, pc.off, 0}});
+    };
     bool starved = false, released = false;
     size_t left = g_sp.wanted.size();
     for (const SparseOp& o : g_sp.wanted) {
@@ -261,7 +273,7 @@ void sparse_submit() {
         o.m->gstate[o.g] = kGranBinding;
         o.m->gmem[o.g] = pc;
         g_sp.binding.push_back(o);
-        ops.push_back({o.m, VkSparseMemoryBind{o.g * kMirrorGranule, kMirrorGranule, pc.mem, pc.off, 0}});
+        op(o, pc);
     }
     g_sp.wanted.clear();
     if (starved && !g_sp.starved) {
@@ -274,7 +286,7 @@ void sparse_submit() {
     }
     g_sp.starved = starved;
     for (const SparseOp& o : g_sp.to_unbind) {
-        ops.push_back({o.m, VkSparseMemoryBind{o.g * kMirrorGranule, kMirrorGranule, VK_NULL_HANDLE, 0, 0}});
+        op(o, SparsePiece{});
         g_sp.unbound_mem.push_back(o.m->gmem[o.g]);
         o.m->gmem[o.g] = SparsePiece{};
         g_sp.unbinding.push_back(o);
@@ -283,12 +295,12 @@ void sparse_submit() {
     g_st_live_bytes.store(static_cast<int64_t>(g_mirror_bytes), std::memory_order_relaxed);
     if (ops.empty()) return;
     // one VkSparseBufferMemoryBindInfo per buffer
-    std::stable_sort(ops.begin(), ops.end(), [](const auto& a, const auto& b) { return std::less<Mirror*>()(a.first, b.first); });
+    std::stable_sort(ops.begin(), ops.end(), [](const auto& a, const auto& b) { return std::less<VkBuffer>()(a.first, b.first); });
     std::vector<VkSparseMemoryBind> binds(ops.size());
     std::vector<VkSparseBufferMemoryBindInfo> infos;
     for (size_t i = 0; i < ops.size(); ++i) {
         binds[i] = ops[i].second;
-        if (!i || ops[i].first != ops[i - 1].first) infos.push_back({ops[i].first->sbuf, 0, binds.data() + i});
+        if (!i || ops[i].first != ops[i - 1].first) infos.push_back({ops[i].first, 0, binds.data() + i});
         ++infos.back().bindCount;
     }
     VkBindSparseInfo bi = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
@@ -339,9 +351,11 @@ void sparse_destroy(Mirror& m) {
         if (m.gmem[g].mem) g_sp.free.push_back(m.gmem[g]);   // bound, reserved, or released and not yet unbound (counted off already)
         if (m.gstate[g] == kGranBound || (m.gstate[g] == kGranWanted && m.gmem[g].mem)) g_mirror_bytes -= std::min<uint64_t>(g_mirror_bytes, kMirrorGranule);
     }
-    forget_buffer_views(m.sbuf);     // compute texel buffers bound to the copy
-    vkDestroyBuffer(vkdev(), m.sbuf, nullptr);
-    m.sbuf = VK_NULL_HANDLE;
+    for (VkBuffer b : m.sbufs) {
+        forget_buffer_views(b);      // compute texel buffers bound to the copy
+        vkDestroyBuffer(vkdev(), b, nullptr);
+    }
+    m.sbufs.clear();
     g_sp.space -= std::min(g_sp.space, static_cast<uint64_t>(m.sbuf_size));
     if (--g_sp.live > 0) return;
     for (VkDeviceMemory mem : g_sp.blocks) vkFreeMemory(vkdev(), mem, nullptr);

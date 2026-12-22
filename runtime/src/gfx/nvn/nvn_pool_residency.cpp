@@ -382,7 +382,9 @@ bool copy_run(Mirror& m, uint64_t p, uint64_t q, int use) {
             count_host(use, kWhyNoImport);
             return false;
         }
-        g_r.pending.push_back(Pending{s, m.sbuf, VkBufferCopy{a * kPageBytes - base, a * kPageBytes, (b - a) * kPageBytes}});
+        uint64_t at = 0;
+        const VkBuffer dst = sparse_at(m, a * kPageBytes, &at);         // one import lies in one buffer (sparse_create)
+        g_r.pending.push_back(Pending{s, dst, VkBufferCopy{a * kPageBytes - base, at, (b - a) * kPageBytes}});
         a = b;
     }
     g_r.st.runs += 1;
@@ -436,8 +438,9 @@ void set_used(Mirror& m, uint64_t first, uint64_t last) {
 }
 
 void fill_out(const Mirror& m, uint64_t poff, uint64_t last, BufRef* out) {
-    out->buffer = m.sbuf;
-    out->offset = poff;
+    uint64_t at = 0;
+    out->buffer = sparse_at(m, poff, &at);
+    out->offset = at;
     out->avail = std::min<uint64_t>(m.pool_bytes, (gran_of(last) + 1ull) * kMirrorGranule) - poff;
 }
 
@@ -449,6 +452,7 @@ bool resolve(PoolGpu* pg, MemoryPool* mp, uint64_t poff, uint64_t size, int use,
     const uint64_t first = poff / kPageBytes, last = (poff + size - 1) / kPageBytes;
     if (!m || last >= m->npages) { count_host(use, kWhyNoCopy); return false; }
     if (!m->sparse) { count_host(use, kWhyNotSparse); return false; }
+    if (!sparse_one_part(*m, poff, size)) { count_host(use, kWhyNoCopy); return false; }
     // the memo: this range was made current earlier in this submission, no GPU write was recorded and no write fault happened since
     const uint64_t faults = mem::ww::faults();
     for (const Memo& e : g_r.memo)

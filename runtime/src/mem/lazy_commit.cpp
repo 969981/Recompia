@@ -37,7 +37,7 @@ std::atomic<uint64_t> g_faults{0}, g_touched{0}, g_logged_gib{0};
 PVOID g_veh = nullptr;
 #endif
 
-GaugeHook gauge_pending("mem.heap_lazy_pending", [] { return static_cast<int64_t>(g_pending.load(std::memory_order_relaxed) * kPage); });
+GaugeHook gauge_pending("mem.heap_lazy_pending", [] { return static_cast<int64_t>(pending()); });
 GaugeHook gauge_faults("mem.heap_lazy_faults", [] { return static_cast<int64_t>(g_faults.load(std::memory_order_relaxed)); });
 
 uint64_t bit(uint64_t p) { return uint64_t{1} << (p & 63); }
@@ -146,6 +146,8 @@ void stop() {
 
 bool on() { return g_on.load(std::memory_order_acquire); }
 
+uint64_t pending() { return on() ? g_pending.load(std::memory_order_relaxed) * kPage : 0; }
+
 void mark(uint64_t p0, uint64_t p1) {
     std::lock_guard lk(g_mu);
     uint64_t n = 0;
@@ -174,6 +176,21 @@ uint64_t forget(uint64_t p0, uint64_t p1) {
     }
     g_pending.fetch_sub(n, std::memory_order_relaxed);
     return n;
+}
+
+uint64_t untouched(const void* p, uint64_t n) {
+    if (!on()) return 0;
+    const uint64_t a = reinterpret_cast<uint64_t>(p);
+    if (a < g_base || a >= g_base + g_pages * kPage) return 0;
+    const uint64_t p0 = (a - g_base) / kPage;
+    if (!test(g_lazy, p0)) return 0;
+    // under the lock: commit_run clears a page's bit only after the page is committed, and in between another thread can already have
+    // written to it without a fault
+    std::lock_guard lk(g_mu);
+    const uint64_t p1 = std::min(g_pages, p0 + n / kPage);
+    uint64_t q = p0;
+    while (q < p1 && test(g_lazy, q)) ++q;
+    return (q - p0) * kPage;
 }
 
 bool materialize_pages(uint64_t p0, uint64_t p1) {

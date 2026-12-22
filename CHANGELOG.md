@@ -29,6 +29,9 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Graphics and performance
+- **Less memory on AMD graphics cards with 8 GB or more (Windows).** **Before** the game's graphics data was copied to video memory in large blocks that were mostly unused, and large parts of the game's memory were held in RAM for the graphics card. **Now** only the parts that are used take video memory, and smaller parts are held in RAM: on an RX 9060 XT 16 GB the game uses about 1.4 GB less video memory and its total memory use falls by as much, with the same picture and frame rate. **Still not** Other cards with 8 GB or more, and AMD cards on Linux, work as before, because this has not been measured there. `[nvn] mirror_sparse = on` in `pkp.ini` switches it on for them.
+
 ## 0.25.11 (build C: Cerberus Hotfix a11)
 
 **Update** in the desktop launcher or install the new Android APK over your current version. Your saves and translated shaders are kept. No **Set up again** is needed. On Adreno, the first session may stutter briefly while the driver compiles shaders for the corrected shadow scales.

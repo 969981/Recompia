@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Memory guard: a background thread polls the process's private commit (PrivateUsage); past the limit it calls the
 // on_exceed callback (default: write the report file, flush, TerminateProcess(3)). The footprint is logged every 30 s; one warning at 75% of the limit.
+// The footprint leaves out the video memory (memguard_set_discount) and the guest heap (a section, which private commit does not count), so
+// the 30 s line also gives those two, their sum with the footprint (what the process costs the system commit) and the working set.
 // The report goes to crash_report_path() (the crash report's file name): reason "memory limit", the footprint, every gauge, the last 30 s of frame times.
 // Config: [memory] limit_gb (default 8) / env NXRT_MEMORY_LIMIT_GB; [memory] poll_ms (250).
 #pragma once

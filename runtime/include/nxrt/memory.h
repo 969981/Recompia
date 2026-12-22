@@ -95,6 +95,7 @@ bool heap_commit(uint64_t offset, uint64_t size);     // commit [kHeapBase+offse
 uint32_t heap_commit_error();                   // GetLastError of the last heap_commit that failed (0: none failed)
 bool heap_decommit(uint64_t offset, uint64_t size);
 uint64_t heap_committed();                      // bytes committed through heap_commit minus heap_decommit
+uint64_t heap_charged();                        // of those, what the host has charged: all of them, or with [memory] lazy_commit the touched ones
 // Another view of section pages [offset, offset+size). offset and size must be multiples of kAllocGranularity.
 // `at` == 0 picks a free range in the alias region. Returns the guest(=host) address or 0. The pages must be committed
 // (in the section) before they are touched through any view.
@@ -108,6 +109,9 @@ bool heap_private_view_unmap(void* view);
 // [memory] lazy_commit: heap pages the guest committed are charged to the host on first touch. A caller that hands primary-view pages to
 // something that cannot take a fault (a driver import) commits them first with this. No-op without lazy commit or outside the heap.
 void heap_materialize(uint64_t addr, uint64_t size);
+// The bytes from p (page aligned), at most size, in heap pages that are not charged yet: they are zero, and even a read would charge them.
+// 0 for a page that is, without lazy commit and outside the heap.
+uint64_t heap_untouched(const void* p, uint64_t size);
 // (section offset, size) of every alias view made by heap_alias (the write tracker bans those pages, nxrt/write_watch.h).
 void heap_alias_ranges(std::vector<std::pair<uint64_t, uint64_t>>& out);
 

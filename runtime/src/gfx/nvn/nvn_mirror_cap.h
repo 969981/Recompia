@@ -29,7 +29,7 @@ constexpr uint64_t kMirrorChunkSmall = 16ull << 20;
 // vram_bytes: the largest device-local heap (0 when unknown). explicit_mb >= 0: [nvn] pool_mirror_mb was set in the ini or the
 // environment, and that value wins; -1: not set, the cap follows the card: min(2048 MiB, a quarter of the heap), none below 3.5 GiB.
 // shared_memory: an integrated GPU or APU, whose "video memory" is system RAM; the copies would only cost RAM there, so none by default.
-// The chunk is kMirrorChunkLarge from a cap of kMirrorLargeCap up (cards of 8 GB and more keep what they had), kMirrorChunkSmall below.
+// The chunk (where the copies are not sparse) is kMirrorChunkLarge from a cap of kMirrorLargeCap up, kMirrorChunkSmall below.
 inline MirrorCap mirror_cap(uint64_t vram_bytes, int64_t explicit_mb, bool shared_memory = false) {
     MirrorCap c;
     if (explicit_mb >= 0) c = {static_cast<uint64_t>(explicit_mb) << 20, "[nvn] pool_mirror_mb"};
@@ -40,16 +40,17 @@ inline MirrorCap mirror_cap(uint64_t vram_bytes, int64_t explicit_mb, bool share
     return c;
 }
 
-// [nvn] mirror_sparse = auto (default) | off. Under kMirrorLargeCap a chunk was made for a few wanted pages and held mostly invalid ones: a
-// GTX 1650 (983 MiB cap, 16 MiB chunks) used the cap up with 30-70 MiB of valid pages, and 6.0M vertex binds a period found no chunk. A
-// sparse buffer the size of the pool is bound in granules of this many bytes instead, each the first time a draw wants one of its pages.
+// [nvn] mirror_sparse = auto (default) | on | off. A chunk is made for a few wanted pages and holds mostly invalid ones: a GTX 1650 (983 MiB
+// cap, 16 MiB chunks) used the cap up with 30-70 MiB of valid pages, and 6.0M vertex binds a period found no chunk. A sparse buffer the
+// size of the pool is bound in granules of this many bytes instead, each the first time a draw wants one of its pages.
 constexpr uint64_t kMirrorGranule = 2ull << 20;
 
-// The copies are sparse only where chunks fall short: a cap under kMirrorLargeCap (cards under about 8 GB; a large cap keeps its 64 MiB
-// chunks), a discrete GPU (an integrated one has no copies by default), a device and queue that can bind sparse buffers, and `allowed`
-// ([nvn] mirror_sparse not off). Every other case keeps the chunks.
-inline bool mirror_sparse(const MirrorCap& c, bool discrete, bool supported, bool allowed) {
-    return allowed && supported && discrete && c.bytes != 0 && c.bytes < kMirrorLargeCap;
+// The copies are sparse only on a discrete GPU (an integrated one has no copies by default) whose device and queue can bind sparse buffers,
+// when `allowed` ([nvn] mirror_sparse not off): with a cap under kMirrorLargeCap (cards under about 8 GB) on every brand, with a larger
+// one only where `large` is set (an AMD card on Windows, or [nvn] mirror_sparse = on: a large cap has not been measured on other brands or
+// on Linux). Every other case, and a pool whose sparse buffer cannot be made, keeps the chunks.
+inline bool mirror_sparse(const MirrorCap& c, bool discrete, bool supported, bool allowed, bool large) {
+    return allowed && supported && discrete && c.bytes != 0 && (large || c.bytes < kMirrorLargeCap);
 }
 
 }  // namespace nxrt::nvn
