@@ -45,7 +45,8 @@ void h_memmove(::Ctx* c) { std::memmove(p(c, 0), p(c, 1), static_cast<size_t>(c-
 // them (about 1 GiB at boot, in clears of up to 200 MiB at the start of the heap) whose pages were never touched: a read of such a page
 // costs no memory on Linux (the kernel's shared zero page), a write makes it resident; many of them are never written later (0.18 GiB
 // less resident in the world, Linux PC). A page that is zero already keeps its bytes either way, so the result is the same; a buffer
-// cleared again while still zero is read instead of written, and a page the write tracker armed is left unwritten.
+// cleared again while still zero is read instead of written, and a page the write tracker armed is left unwritten. With [memory]
+// lazy_commit even the read would charge the page, so pages nothing has touched yet are skipped without one.
 constexpr size_t kPage = 4096;
 constexpr size_t kZeroSkipMin = 64 * 1024;   // below this a plain memset
 
@@ -101,12 +102,16 @@ void zero_fill(uint8_t* d, size_t n) {
     }
     std::memset(d, 0, static_cast<size_t>(a - d));
     for (uint8_t* q = a; q < e;) {
+        if (const uint64_t skip = mem::heap_untouched(q, static_cast<uint64_t>(e - q))) {
+            q += skip;
+            continue;
+        }
         if (page_is_zero(q)) {
             q += kPage;
             continue;
         }
         uint8_t* r = q + kPage;   // a run of pages to clear: one memset
-        while (r < e && !page_is_zero(r)) r += kPage;
+        while (r < e && !mem::heap_untouched(r, kPage) && !page_is_zero(r)) r += kPage;
         std::memset(q, 0, static_cast<size_t>(r - q));
         q = r;
     }

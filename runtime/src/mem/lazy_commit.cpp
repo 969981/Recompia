@@ -178,6 +178,21 @@ uint64_t forget(uint64_t p0, uint64_t p1) {
     return n;
 }
 
+uint64_t untouched(const void* p, uint64_t n) {
+    if (!on()) return 0;
+    const uint64_t a = reinterpret_cast<uint64_t>(p);
+    if (a < g_base || a >= g_base + g_pages * kPage) return 0;
+    const uint64_t p0 = (a - g_base) / kPage;
+    if (!test(g_lazy, p0)) return 0;
+    // under the lock: commit_run clears a page's bit only after the page is committed, and in between another thread can already have
+    // written to it without a fault
+    std::lock_guard lk(g_mu);
+    const uint64_t p1 = std::min(g_pages, p0 + n / kPage);
+    uint64_t q = p0;
+    while (q < p1 && test(g_lazy, q)) ++q;
+    return (q - p0) * kPage;
+}
+
 bool materialize_pages(uint64_t p0, uint64_t p1) {
     if (!on()) return true;
     std::lock_guard lk(g_mu);

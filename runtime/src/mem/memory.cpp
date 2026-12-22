@@ -831,6 +831,8 @@ void* heap_private_view(uint64_t offset, uint64_t size) {
 
 bool heap_private_view_unmap(void* view) { return view && UnmapViewOfFile(view) != 0; }
 
+uint64_t heap_untouched(const void* p, uint64_t size) { return lazy::untouched(p, size); }
+
 void heap_materialize(uint64_t addr, uint64_t size) { lazy::materialize(reinterpret_cast<const void*>(addr), size); }
 
 bool heap_alias_unmap(uint64_t view_addr) {

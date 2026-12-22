@@ -109,6 +109,9 @@ bool heap_private_view_unmap(void* view);
 // [memory] lazy_commit: heap pages the guest committed are charged to the host on first touch. A caller that hands primary-view pages to
 // something that cannot take a fault (a driver import) commits them first with this. No-op without lazy commit or outside the heap.
 void heap_materialize(uint64_t addr, uint64_t size);
+// The bytes from p (page aligned), at most size, in heap pages that are not charged yet: they are zero, and even a read would charge them.
+// 0 for a page that is, without lazy commit and outside the heap.
+uint64_t heap_untouched(const void* p, uint64_t size);
 // (section offset, size) of every alias view made by heap_alias (the write tracker bans those pages, nxrt/write_watch.h).
 void heap_alias_ranges(std::vector<std::pair<uint64_t, uint64_t>>& out);
 
