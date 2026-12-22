@@ -55,6 +55,7 @@ namespace {
 constexpr const char* kTag = "nvn.pool";
 // The mirror's largest chunk (chunk_bytes() below; the small one divides it): import strides are a multiple of it, so a chunk lies in one import
 constexpr uint64_t kMirrorChunkBytes = kMirrorChunkLarge;
+bool small_imports();
 
 VkBuffer g_dummy = VK_NULL_HANDLE;
 gfx::Buffer g_dummy_buf;
@@ -65,15 +66,17 @@ std::mutex g_live_mu;
 std::unordered_set<PoolGpu*> g_live;
 nxrt::GaugeCounter g_gauge_pools_live("nvn.pools_live");   // pools imported and not yet destroyed (g_live)
 
-// [nvn] pool_import_chunk_mb (default 64, rounded up to a multiple of 64; 0 = import every pool whole). A pool larger than one chunk is imported
+// [nvn] pool_import_chunk_mb (default 64, or 16 with small_imports(); rounded up to a multiple of 64, there of 16; 0 = import every pool whole). A pool larger than one chunk is imported
 // in chunks of that many MiB plus a quarter of it overlapping the next chunk, each on the render thread the first time a draw, copy or texture
 // touches it. vkAllocateMemory of an import pins every page of it (about a quarter of a millisecond per MiB) and a vkQueueSubmit2 running beside
 // it waits: the game's 3500 MiB graphics heap took ~0.9 s as one import, while draws read only a few MiB of it.
 uint64_t import_stride() {
     static const uint64_t s = [] {
-        const int64_t mb = std::max<int64_t>(0, config_get_int("nvn", "pool_import_chunk_mb", 64));
+        int64_t mb = std::max<int64_t>(0, config_get_int("nvn", "pool_import_chunk_mb", 64));
+        if (!config_has("nvn", "pool_import_chunk_mb") && small_imports()) mb = kMirrorChunkSmall >> 20;
         const uint64_t b = static_cast<uint64_t>(mb) << 20;
-        return b ? (b + kMirrorChunkBytes - 1) / kMirrorChunkBytes * kMirrorChunkBytes : uint64_t{0};
+        const uint64_t unit = small_imports() ? kMirrorChunkSmall : kMirrorChunkBytes;
+        return b ? (b + unit - 1) / unit * unit : uint64_t{0};
     }();
     return s;
 }
@@ -1218,11 +1221,14 @@ MirrorMode mirror_mode() {
     return m;
 }
 
-// The cap of the copies ([nvn] pool_mirror_mb, or from the card's video memory when it is not set) and their chunk size (nvn_mirror_cap.h),
-// logged once.
-MirrorCap mirror_budget() {
-    uint64_t vram = 0;
-    bool shared = false, discrete = false, amd_win = false;
+// The cap of the copies ([nvn] pool_mirror_mb, or from the card's video memory when it is not set), their chunk size and whether they are
+// sparse (nvn_mirror_cap.h). From the card and the settings alone, so any thread may ask; the pool residency comes on top (mirror_budget).
+struct MirrorPlan { MirrorCap c; uint64_t vram = 0; bool discrete = false, allowed = false, supported = false; };
+MirrorPlan mirror_plan() {
+    MirrorPlan p;
+    uint64_t& vram = p.vram;
+    bool& discrete = p.discrete;
+    bool shared = false, amd_win = false;
     if (VkPhysicalDevice pd = device().physical()) {
         VkPhysicalDeviceProperties pp{};
         vkGetPhysicalDeviceProperties(pd, &pp);
@@ -1235,20 +1241,30 @@ MirrorCap mirror_budget() {
             if (mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) vram = std::max<uint64_t>(vram, mp.memoryHeaps[h].size);
     }
     const int64_t set_mb = config_has("nvn", "pool_mirror_mb") ? std::max<int64_t>(0, config_get_int("nvn", "pool_mirror_mb", 0)) : -1;
-    MirrorCap c = mirror_cap(vram, set_mb, shared);
+    p.c = mirror_cap(vram, set_mb, shared);
     // [nvn] mirror_sparse = auto (default: nvn_mirror_cap.h mirror_sparse) | on (a large cap on every brand and on Linux too) | off
     const std::string sv = config_get_str("nvn", "mirror_sparse", "auto");
-    const bool allowed = !(sv == "off" || sv == "0" || sv == "false");
+    p.allowed = !(sv == "off" || sv == "0" || sv == "false");
     const bool large = amd_win || sv == "on" || sv == "1" || sv == "true";
     const gfx::DeviceFeatures& ft = device().features();
-    const bool supported = ft.sparse_binding && ft.sparse_residency_buffer && ft.sparse_queue;
-    c.sparse = mirror_sparse(c, discrete, supported, allowed, large);
+    p.supported = ft.sparse_binding && ft.sparse_residency_buffer && ft.sparse_queue;
+    p.c.sparse = mirror_sparse(p.c, discrete, p.supported, p.allowed, large);
+    return p;
+}
+
+// The plan with the pool residency applied, logged once. Render thread.
+MirrorCap mirror_budget() {
+    const MirrorPlan p = mirror_plan();
+    MirrorCap c = p.c;
+    const uint64_t vram = p.vram;
+    const bool discrete = p.discrete, allowed = p.allowed, supported = p.supported;
     // [nvn] pool_residency: sparse copies on any card it runs on (it checked discrete, supported and allowed), whatever the fixed cap says
     if (residency_wants_sparse()) {
         c.sparse = true;
         if (!c.bytes) c.chunk_bytes = kMirrorChunkSmall;
         NXLOG_I(kTag, "pool copies: the pool residency replaces this cap with the driver's memory budget (nvn_pool_residency.cpp)");
     }
+    if (c.sparse) c.chunk_bytes = kMirrorChunkSmall;     // a pool whose sparse buffers cannot be made: its chunks must lie in one import (import_stride)
     const char* not_sparse = "";      // copies made of chunks: why
     if (!c.sparse && c.bytes)
         not_sparse = !allowed ? " ([nvn] mirror_sparse = off)" : !discrete ? " (not a discrete GPU)"
@@ -1277,6 +1293,12 @@ uint64_t chunk_bytes() { return mirror_cfg().chunk_bytes; }
 
 namespace {
 bool sparse_on() { return mirror_cfg().sparse; }
+// An import pins every page of its range in RAM, also those neither the game nor the GPU ever used. Only where a large cap is sparse
+// (nvn_mirror_cap.h mirror_sparse): the cards smaller imports were measured on. Any thread (pools are imported in the background too).
+bool small_imports() {
+    static const bool on = [] { const MirrorCap c = mirror_plan().c; return c.sparse && c.bytes >= kMirrorLargeCap; }();
+    return on;
+}
 
 bool bit_get(const std::vector<uint64_t>& v, uint64_t i) { return (v[static_cast<size_t>(i >> 6)] >> (i & 63)) & 1; }
 }  // namespace
