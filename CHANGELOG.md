@@ -37,6 +37,8 @@
 ### Android
 
 - Renaming a player on the **Players** screen keeps a nickname the player set, as on PC. A new player on a phone with little memory keeps that phone's in-game menu setting. The Saves screen says that an import moves every player's saves to the backup.
+### Fixed
+- With SGSR 2 or FSR 3 on game 3.0.0, the target marker on the ground is drawn with the same jitter as the ground again (it flickered every other frame).
 
 ## 0.25.10 (build C: Cyclops Hotfix a10)
 
