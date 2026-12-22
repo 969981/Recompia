@@ -96,6 +96,16 @@ extern std::atomic<uint64_t> g_jc2_space; // jc2_mouse_set_pointer_space: w << 3
 uint64_t now_ns();
 bool jc2_feed_live();
 
+// The last batch SendVibrationValues (206) or SendVibrationValues2 (214) stored and forwarded, and the sink it went to. The game sends
+// the same batch again and again while the rumble does not change; an equal batch to the same sink is skipped.
+struct VibBatch {
+    bool valid = false;                     // false: the next batch is forwarded whatever it holds
+    uint32_t n = 0;
+    uint64_t sink_gen = 0;                  // vibration_sink_gen() when it was forwarded
+    uint32_t handles[16] = {};
+    VibValue values[16] = {};
+};
+
 struct HidState {
     std::mutex mu;
     std::optional<ServiceSharedMemory> shm;
@@ -115,6 +125,7 @@ struct HidState {
     uint8_t* npads_seeded = nullptr;        // the shared memory view in which every npad lifo has had one entry: a seed that
                                             // raced a remap (map_shared_memory moves host) is redone in the new view
     std::map<uint32_t, VibValue> vibration; // last value sent per VibrationDeviceHandle
+    VibBatch last_vib_batch;                // dropped by anything else that changes `vibration` (201, hid_reset)
     // Joy-Con 2 mouse
     uint64_t nm_addr = 0, nm_size = 0;      // Nmouse transfer memory (guest address = host pointer), 0 when not set up
     int32_t nm_w = 1920, nm_h = 1080;       // pointer range from InitializeNmouse
