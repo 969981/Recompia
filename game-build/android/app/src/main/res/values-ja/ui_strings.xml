@@ -232,6 +232,8 @@
     <string name="ui_set_upscale_off">オフ</string>
     <string name="ui_set_upscale_fsr3">FSR 3（高性能スマホ向け）</string>
     <string name="ui_set_upscale_note">SGSRは拡大した3D映像をくっきりさせます。メニューと文字は常に鮮明です。</string>
+    <string name="ui_set_skip_fxaa">よりシャープな映像（ゲームのFXAAを省略）</string>
+    <string name="ui_set_skip_fxaa_note">ゲーム自身のFXAAを省き、細部をより細かくします。SGSR 2とFSR 3は輪郭を自ら滑らかにしますが、SGSRやオフでは輪郭がギザギザに見えます。</string>
     <string name="ui_set_game">ゲーム</string>
     <string name="ui_set_language">言語</string>
     <string name="ui_set_vibration">振動</string>

@@ -374,6 +374,8 @@ const SettingDef kTable[] = {
      .nxrt_key = "upscale.quality", .doc = "The temporal modes' render scale preset."},
     {ROW("upscale", "sharpness", Real), REAL(extras.upscale.sharpness), .lo = 0.0, .hi = 1.0, .ranged = true, .exact = true,
      .nxrt_key = "upscale.sharpness", .doc = "Sharpening (1 = sharpest)."},
+    {ROW("upscale", "skip_game_fxaa", Bool), FLAG(extras.upscale.skip_game_fxaa), .nxrt_key = "upscale.skip_game_fxaa",
+     .doc = "1: with a temporal upscaler, the game's own FXAA before the upscale is switched off (a sharper picture)."},
     {ROW("upscale", "scene_scale", Int), WHOLE(extras.upscale.scene_scale), .lo = 25, .hi = 100, .nxrt_key = "upscale.scene_scale",
      .doc = "Percent of the output size the 3D scene is rendered at; HUD and post stay native."},
     {ROW("upscale", "fsr_dll", Text), TEXT(extras.upscale.fsr_dll), .nxrt_key = "upscale.fsr_dll",

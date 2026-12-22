@@ -11,6 +11,7 @@
 //   square_quad_fs   none: no quad is made square
 //   cs_variants      none: no compute program runs as a variant ([nvn] cs_vote, [nvn] cs_retile have nothing to do)
 //   shadow_halves    none: no shadow map keeps a cascade from the previous frame ([gfx] shadow_half has nothing to do)
+//   pre_aa_fs        none: the game's own edge anti-aliasing always runs ([upscale] skip_game_fxaa has nothing to do)
 // Header-only and free of Vulkan, so game.h users that do not link the graphics back end can include it.
 #pragma once
 #include <cstdint>
@@ -126,6 +127,12 @@ struct Render {
     const ComputeVariant* cs_variants = nullptr;
     uint32_t cs_variant_count = 0;
     const ShadowHalves* shadow_halves = nullptr;
+    // [upscale] skip_game_fxaa (src/gfx/nvn/nvn_replay_bind.cpp): the game's own edge anti-aliasing of its scene before the stretch, a
+    // fragment shader (cache hash) whose uniform block at fragment slot pre_aa_slot switches it on with float pre_aa_float above 0. Under a
+    // temporal upscaler it only blurs the jittered input; with the key set (any upscaler mode) that block is bound from a copy holding 0 there.
+    const char* pre_aa_fs = nullptr;
+    int pre_aa_slot = -1;
+    int pre_aa_float = -1;
 };
 
 }  // namespace nxrt::game

@@ -22,6 +22,9 @@
 - **Authoritative break, pickup, and place**: world edits and ground-item drops/pickups run directly in the server's acting scope from raw client input + camera ray, syncing back via cell deltas, ground-item spawns/despawns, and bag records.
 - **Pure puppet rendering**: remote players and NPCs run as pure server-driven puppets with replicated animations, lighting, and weather visuals, without running local AI or simulation on the client.
 
+### Added
+- Added a **Sharper picture (skip game FXAA)** option under every Upscaler choice, in the launcher's Settings and in the in-game Performance tab. It skips the game's own edge smoothing before the upscale, so fine detail stays sharper. The temporal upscalers (SGSR 2 and FSR 3 on phones; FSR 3, DLSS, DLAA and SGSR 2 on PC) smooth edges themselves; with SGSR or Off, edges look more jagged. Off by default.
+
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.

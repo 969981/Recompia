@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Descriptor sets of the replay: the set memo, driver banks, set building per binding kind, render-scale support buffers, set binding.
 #include "nvn_replay_internal.h"
+#include "nxrt/extras.h"
+#include "nxrt/game.h"
+#include "nxrt/game_render.h"
 #include "nxrt/perf_report.h"
 #include "nxrt/platform_facts.h"
 
@@ -511,6 +514,22 @@ void prepare_texel_buffers(const ProgLayout& pl) {
     if (barrier) memory_barrier(F->cb);     // the copies before the shaders that read them
 }
 
+// [upscale] skip_game_fxaa (any upscaler mode): this fragment uniform block is the game's pre-stretch anti-aliasing switch
+// (game::Render::pre_aa_fs), bound from a copy with the switch at 0. Returns the switch's float index, else -1.
+static int pre_aa_off(int nvn_stage, int idx, uint64_t size) {
+    if (nvn_stage != kFragment || !extras::upscale_skip_game_fxaa() || !S.stage[kFragment]) return -1;
+    const game::Render* gr = game::info().render;
+    if (!gr || !gr->pre_aa_fs || idx != gr->pre_aa_slot || (size ? size : 65536) < static_cast<uint64_t>(gr->pre_aa_float + 1) * 4 ||
+        S.stage[kFragment]->hash != gr->pre_aa_fs)
+        return -1;
+    static bool told = false;
+    if (!told) {
+        told = true;
+        NXLOG_I(kTag, "upscale: the game's pre-stretch anti-aliasing switched off ([upscale] skip_game_fxaa)");
+    }
+    return gr->pre_aa_float;
+}
+
 // The set resolved from the current state: a set of this submission with the same contents (g_sets.cache), or a new one.
 static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
     RpScope rp_(kRpSetBuild);
@@ -584,9 +603,10 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                             const BufRef bo = resolve_read(bind.addr, bind.size, kReadUniform);
                             tsr_other = bo.ok && tsr_other_wanted(d.nvn_stage, idx, bind.addr, std::min<uint64_t>(bind.size ? bind.size : 65536, bo.avail));
                         }
-                        if (ufs == 1.0f && !tsr && !tsr_other && !marker && uniform_snapshot(bind.addr, bind.size, align, &bi)) break;   // from video memory
+                        const int aa_off = pre_aa_off(d.nvn_stage, idx, bind.size);
+                        if (ufs == 1.0f && !tsr && !tsr_other && !marker && aa_off < 0 && uniform_snapshot(bind.addr, bind.size, align, &bi)) break;   // from video memory
                         BufRef br = resolve_read(bind.addr, bind.size, kReadUniform);
-                        if (br.ok && (ufs != 1.0f || tsr || tsr_other || marker)) {
+                        if (br.ok && (ufs != 1.0f || tsr || tsr_other || marker || aa_off >= 0)) {
                             // the game's scale on some floats of this block (nxrt/gfx_tuning.h): bound from a patched copy in the upload ring
                             const VkDeviceSize n = std::min<VkDeviceSize>({bind.size ? bind.size : 65536, br.avail, 65536});
                             UploadAlloc u = F->upload(n, std::max<VkDeviceSize>(align, 256));
@@ -595,6 +615,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                                 if (tsr && n >= g_tsr.bytes) std::memcpy(u.ptr, tsr_words, g_tsr.bytes);   // temporal upscaling: the jittered camera
                                 if (marker && n >= 64) std::memcpy(u.ptr, marker_vp, sizeof marker_vp);   // ... and the marker's projection
                                 if (tsr_other) tsr_other_patch(static_cast<uint8_t*>(u.ptr), static_cast<size_t>(n));   // ... and its copies elsewhere
+                                if (aa_off >= 0 && static_cast<VkDeviceSize>(aa_off + 1) * 4 <= n) std::memset(static_cast<uint8_t*>(u.ptr) + aa_off * 4, 0, 4);
                                 const uint32_t mask = ufs == 1.0f ? 0u : d.nvn_stage == kCompute ? nxrt::gfx::tuning().csr_mask.load(std::memory_order_relaxed)
                                                                                  : nxrt::gfx::tuning().ufs_mask.load(std::memory_order_relaxed);
                                 for (uint32_t i = 0; i < 32; ++i) {

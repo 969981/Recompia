@@ -104,6 +104,9 @@ object SettingsModel {
                 Option("0", R.string.ui_set_upscale_off), Option("1", text = "SGSR")) + if (lowMemoryProfile()) emptyList()
                     else listOf(Option("2", text = "SGSR 2"), Option("3", R.string.ui_set_upscale_fsr3)),
                 note = R.string.ui_set_upscale_note),
+            // [upscale] skip_game_fxaa: a free switch under every Upscaler choice, as in the in-game row
+            Toggle("skip_game_fxaa", c, "upscale", "skip_game_fxaa", R.string.ui_set_skip_fxaa, false,
+                note = R.string.ui_set_skip_fxaa_note),
         ), note = R.string.ui_set_display_note)
         val hdr = hdrDisplayCapabilities(ctx.display)?.let { caps ->
             val reportedPeak = reportedHdrPeak(caps)
