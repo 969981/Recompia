@@ -135,6 +135,7 @@ struct Gpu {
     bool frame_batch = false;
     std::atomic<uint64_t> flushed_pub{0};          // `flushed`, readable from any thread
     std::atomic<bool> flush_wanted{false};         // a thread waits for (or polls) a serial still in the batch
+    std::atomic<uint64_t> flush_wanted_serial{0};  // the highest serial want_flush was asked for
     // [nvn] poll_flush (only with frame_batch): 0 = now (a poll flushes at once), -1 = defer (the batch goes with the present), N > 0 = defer for at
     // most N ms. Read once at start.
     int poll_flush_ms = 0;
@@ -548,6 +549,15 @@ void stamp_queued(const std::vector<Slot*>& slots) {
     }
 }
 
+// After a flush up to `flushed`: flush_wanted is cleared unless a serial past it was asked for. want_flush raises flush_wanted_serial and
+// then sets flush_wanted, and does not wake the render thread when flush_wanted was already set; clearing it after that exchange would
+// lose the request until the next present. Both sides are seq_cst (store false, then read the serial; raise the serial, then exchange),
+// so either this load sees the newer serial and sets flush_wanted again, or want_flush's exchange comes after the clear and wakes.
+void clear_flush_wanted_if_covered(uint64_t flushed) {
+    g->flush_wanted.store(false, std::memory_order_seq_cst);
+    if (flushed < g->flush_wanted_serial.load(std::memory_order_seq_cst)) g->flush_wanted.store(true, std::memory_order_seq_cst);
+}
+
 // piece ([nvn] gpu_split, split_piece): also the slot's command buffer being recorded, after the batch's, in the same vkQueueSubmit2; it signals
 // what the batch signals (nothing when the batch is empty). direct: sent at once, never parked for the present ([nvn] one_submit), and what is
 // parked goes first with its own jobs: the point of a piece, and of the last piece of a split submission, is to reach the GPU now.
@@ -563,8 +573,8 @@ void flush_batch(Slot* piece, bool direct) {
         complete_serial(serial);
         if (g->sw) g->sw->publish(serial);
         g->flushed = serial;
-        g->flushed_pub.store(serial);
-        g->flush_wanted.store(false);
+        g->flushed_pub.store(serial, std::memory_order_seq_cst);
+        clear_flush_wanted_if_covered(serial);
         g->batch.clear();
         return;
     }
@@ -605,8 +615,8 @@ void flush_batch(Slot* piece, bool direct) {
     }
     if (serial) {
         g->flushed = serial;
-        g->flushed_pub.store(serial);
-        g->flush_wanted.store(false);
+        g->flushed_pub.store(serial, std::memory_order_seq_cst);
+        clear_flush_wanted_if_covered(serial);
     }
     g->batch.clear();
     g->ctr.submits.fetch_add(1);
@@ -628,9 +638,11 @@ bool wait_submitted(uint64_t serial, uint64_t timeout_ns = UINT64_MAX) {
 // it at once instead of with the next present (which that thread may be the one to queue).
 // by_wait: a blocking wait asks (a poll may be deferred, see poll_flush_request; a wait never is).
 void want_flush(uint64_t serial, bool by_wait = true) {
-    if (!g->frame_batch || serial <= g->flushed_pub.load()) return;
-    if (by_wait) g->flush_by_wait.store(true);
-    if (g->flush_wanted.exchange(true)) return;
+    if (!g->frame_batch || serial <= g->flushed_pub.load(std::memory_order_seq_cst)) return;
+    if (by_wait) g->flush_by_wait.store(true, std::memory_order_relaxed);
+    for (uint64_t cur = g->flush_wanted_serial.load(std::memory_order_relaxed);
+         cur < serial && !g->flush_wanted_serial.compare_exchange_weak(cur, serial, std::memory_order_seq_cst, std::memory_order_relaxed);) {}
+    if (g->flush_wanted.exchange(true, std::memory_order_seq_cst)) return;
     std::lock_guard<std::mutex> lk(g->qmu);
     g->qcv.notify_one();
 }
@@ -1301,8 +1313,8 @@ void present_batch_done(const gfx::Renderer::SubmitPrefix& p) {
     }
     if (g->sw && !p.queued) g->sw->publish(p.value);
     g->flushed = std::max(g->flushed, p.value);     // ([nvn] one_submit: a present of parked flushes only carries serials already flushed)
-    g->flushed_pub.store(g->flushed);
-    g->flush_wanted.store(false);
+    g->flushed_pub.store(g->flushed, std::memory_order_seq_cst);
+    clear_flush_wanted_if_covered(g->flushed);
     g->batch.clear();
     g->ctr.submits.fetch_add(1);
 }
