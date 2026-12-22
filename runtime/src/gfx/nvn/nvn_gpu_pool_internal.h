@@ -21,9 +21,10 @@ struct Mirror {
     std::vector<gfx::Buffer> chunks;    // the copy, chunk_bytes() each (the last one may be shorter); empty until a draw wants a page in it
     std::vector<uint32_t> chunk_used_at;      // per chunk (sparse: per granule): present count of the last bind, fill or copy that named it (release_idle_chunks)
     std::vector<uint64_t> chunk_used_serial;  // per chunk (sparse: per granule): the submission being recorded then
-    bool sparse = false;                // one sparse buffer (sbuf) instead of chunks (chunks stays empty)
-    VkBuffer sbuf = VK_NULL_HANDLE;     // sparse: the copy, pool offset = buffer offset, size sbuf_size (the pool rounded up to granules)
-    VkDeviceSize sbuf_size = 0;
+    bool sparse = false;                // sparse buffers (sbufs) instead of chunks (chunks stays empty)
+    std::vector<VkBuffer> sbufs;        // sparse: the copy, sbuf_size bytes in all (the pool rounded up to granules). One buffer, or several of
+                                        // sbuf_part bytes (the last one shorter) for a pool larger than the device's largest buffer (sparse_at)
+    VkDeviceSize sbuf_size = 0, sbuf_part = 0;
     std::vector<uint8_t> gstate;        // sparse: per granule, a GranState
     std::vector<SparsePiece> gmem;      // sparse: per granule, the memory bound (or being bound) to it
     PoolGpu* pg = nullptr;              // the pool (the copies read its chunk imports, mirror_src)
@@ -95,6 +96,12 @@ bool arm_timed(mem::ww::Region* r, uint64_t first, uint64_t count);
 // nvn_gpu_pool_sparse.cpp (the Mirror comment in nvn_gpu_pool.cpp). Render thread.
 uint32_t gran_of(uint64_t page);
 bool sparse_create(Mirror& m);
+// The buffer of m that holds pool offset `off` and, in *in, the offset there. Bytes [off, off + size) lie in one buffer: sparse_one_part.
+inline VkBuffer sparse_at(const Mirror& m, uint64_t off, uint64_t* in) {
+    *in = off % m.sbuf_part;
+    return m.sbufs[static_cast<size_t>(off / m.sbuf_part)];
+}
+inline bool sparse_one_part(const Mirror& m, uint64_t off, uint64_t size) { return off / m.sbuf_part == (off + size - 1) / m.sbuf_part; }
 bool sparse_ready(Mirror& m, uint64_t first, uint64_t last);
 bool sparse_bound(const Mirror& m, uint64_t first, uint64_t last);
 uint64_t sparse_run_end(const Mirror& m, uint64_t p);

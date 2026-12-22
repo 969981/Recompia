@@ -1117,7 +1117,8 @@ void pool_gpu_destroy(PoolGpu* p) {
 // its pages, so a pool of gigabytes (the game's 3.5 GiB graphics heap) costs video memory only for the parts draws read. A bind that spans
 // two chunks reads the pool. When the cap is used up, chunks no draw used for a while are released for new ones (release_idle_chunks).
 //
-// Sparse copies ([nvn] mirror_sparse, nvn_mirror_cap.h: a cap under kMirrorLargeCap on a discrete GPU that can bind sparse buffers): the
+// Sparse copies ([nvn] mirror_sparse, nvn_mirror_cap.h: a discrete GPU that can bind sparse buffers; with a cap of
+// kMirrorLargeCap and more only an AMD one on Windows by default): the
 // copy is one sparse buffer the size of the pool instead of chunks, bound to device-local memory in granules of kMirrorGranule, each the
 // first time a draw wants one of its pages, so the cap holds the granules draws read rather than whole chunks around them, and no bind is
 // across two chunks. Idea from pokopia-native (MIT), windows/src/nxrt/vk/vk_mem.c: one sparse device-local buffer per pool with 2 MB
@@ -1221,12 +1222,13 @@ MirrorMode mirror_mode() {
 // logged once.
 MirrorCap mirror_budget() {
     uint64_t vram = 0;
-    bool shared = false, discrete = false;
+    bool shared = false, discrete = false, amd_win = false;
     if (VkPhysicalDevice pd = device().physical()) {
         VkPhysicalDeviceProperties pp{};
         vkGetPhysicalDeviceProperties(pd, &pp);
         shared = pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
         discrete = pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+        amd_win = pp.vendorID == 0x1002 && !host_is_linux();
         VkPhysicalDeviceMemoryProperties mp{};
         vkGetPhysicalDeviceMemoryProperties(pd, &mp);
         for (uint32_t h = 0; h < mp.memoryHeapCount; ++h)
@@ -1234,21 +1236,23 @@ MirrorCap mirror_budget() {
     }
     const int64_t set_mb = config_has("nvn", "pool_mirror_mb") ? std::max<int64_t>(0, config_get_int("nvn", "pool_mirror_mb", 0)) : -1;
     MirrorCap c = mirror_cap(vram, set_mb, shared);
-    // [nvn] mirror_sparse = auto (default: nvn_mirror_cap.h mirror_sparse) | off
+    // [nvn] mirror_sparse = auto (default: nvn_mirror_cap.h mirror_sparse) | on (a large cap on every brand and on Linux too) | off
     const std::string sv = config_get_str("nvn", "mirror_sparse", "auto");
     const bool allowed = !(sv == "off" || sv == "0" || sv == "false");
+    const bool large = amd_win || sv == "on" || sv == "1" || sv == "true";
     const gfx::DeviceFeatures& ft = device().features();
     const bool supported = ft.sparse_binding && ft.sparse_residency_buffer && ft.sparse_queue;
-    c.sparse = mirror_sparse(c, discrete, supported, allowed);
+    c.sparse = mirror_sparse(c, discrete, supported, allowed, large);
     // [nvn] pool_residency: sparse copies on any card it runs on (it checked discrete, supported and allowed), whatever the fixed cap says
     if (residency_wants_sparse()) {
         c.sparse = true;
         if (!c.bytes) c.chunk_bytes = kMirrorChunkSmall;
         NXLOG_I(kTag, "pool copies: the pool residency replaces this cap with the driver's memory budget (nvn_pool_residency.cpp)");
     }
-    const char* not_sparse = "";      // a small cap that keeps its chunks: why (a large cap or no copies say nothing, as before)
-    if (!c.sparse && c.bytes && c.bytes < kMirrorLargeCap)
-        not_sparse = !allowed ? " ([nvn] mirror_sparse = off)" : !discrete ? " (not a discrete GPU)" : " (no sparse buffer binding on this device)";
+    const char* not_sparse = "";      // copies made of chunks: why
+    if (!c.sparse && c.bytes)
+        not_sparse = !allowed ? " ([nvn] mirror_sparse = off)" : !discrete ? " (not a discrete GPU)"
+                     : !supported ? " (no sparse buffer binding on this device)" : " ([nvn] mirror_sparse = on makes them sparse)";
     if (c.sparse)
         NXLOG_I(kTag, "pool copies: cap %llu MiB (%s; largest device-local heap %llu MiB), granules of %llu MiB (sparse)", static_cast<unsigned long long>(c.bytes >> 20),
                 c.why, static_cast<unsigned long long>(vram >> 20), static_cast<unsigned long long>(kMirrorGranule >> 20));
@@ -1338,8 +1342,8 @@ Mirror* mirror_for(PoolGpu* pg, MemoryPool* mp) {
     for (size_t i = 0; i < words; ++i) { m->gpu_new[i].store(0, std::memory_order_relaxed); m->cpu_read[i].store(0, std::memory_order_relaxed); }
     out_register(m.get());
     if (m->sparse)
-        NXLOG_I(kTag, "pool %p: device-local copy (%llu KiB in %zu granules of %llu MiB bound on demand (sparse), pool flags 0x%x, %s)", static_cast<void*>(pg->base),
-                static_cast<unsigned long long>(pg->size >> 10), m->gstate.size(), static_cast<unsigned long long>(kMirrorGranule >> 20),
+        NXLOG_I(kTag, "pool %p: device-local copy (%llu KiB in %zu granules of %llu MiB bound on demand (sparse, %zu buffers), pool flags 0x%x, %s)", static_cast<void*>(pg->base),
+                static_cast<unsigned long long>(pg->size >> 10), m->gstate.size(), static_cast<unsigned long long>(kMirrorGranule >> 20), m->sbufs.size(),
                 static_cast<unsigned>(mp->flags), "writes tracked");
     else
         NXLOG_I(kTag, "pool %p: device-local copy (%llu KiB in %zu chunks made on demand, pool flags 0x%x, %s)", static_cast<void*>(pg->base),
@@ -1492,7 +1496,10 @@ bool chunk_idle(const Mirror& m, size_t ci, uint32_t now, uint64_t done, uint64_
     const uint64_t cpages = unit / kPageBytes, first = ci * cpages, end = std::min(m.npages, first + cpages);
     for (uint64_t p = first; p < end; ++p)
         if (new_get(m, p)) return false;
-    return m.sparse ? !out_holds(m.sbuf, ci * unit, (ci + 1) * unit) : !out_holds(m.chunks[ci].buffer, 0, UINT64_MAX);
+    if (!m.sparse) return !out_holds(m.chunks[ci].buffer, 0, UINT64_MAX);
+    uint64_t at = 0;
+    const VkBuffer buf = sparse_at(m, ci * unit, &at);
+    return !out_holds(buf, at, at + unit);
 }
 
 }  // namespace pool_detail
@@ -1591,13 +1598,13 @@ static int mirror_window(PoolGpu* pg, MemoryPool* mp, uint64_t poff, uint64_t si
     if (last - first + 1 > kMaxBindPages) return 1;
     Mirror* m = mirror_for(pg, mp);
     if (!m || last >= m->npages) return 2;
-    if (m->sparse) {     // one buffer: never across chunks, offset = pool offset
+    if (m->sparse) {     // across chunks only where a pool larger than the largest buffer goes from one buffer to the next
+        if (!sparse_one_part(*m, poff, size)) return 3;
         w->m = m;
         w->first = first;
         w->last = last;
         if (!sparse_ready(*m, first, last)) return sparse_starved() ? 4 : kWinBinding;
-        w->chunk = m->sbuf;
-        w->offset = poff;
+        w->chunk = sparse_at(*m, poff, &w->offset);
         w->avail = std::min<uint64_t>(m->pool_bytes, (gran_of(last) + 1ull) * kMirrorGranule) - poff;   // to the end of the last granule
         return 0;
     }
@@ -1705,7 +1712,8 @@ bool mirror_fill(VkCommandBuffer cb, uint64_t gpu_address, uint64_t size, uint64
     if (m.sparse) {                    // one source import (mirror_src), granules bound
         if (last >= m.npages || last - first + 1 > kMaxBindPages || first * kPageBytes / m.pg->stride != last * kPageBytes / m.pg->stride) return false;
         if (!sparse_ready(m, first, last)) return false;
-        chunk = m.sbuf;
+        chunk = sparse_at(m, first * kPageBytes, &base);     // one import lies in one buffer (sparse_create)
+        base = first * kPageBytes - base;
     } else {
         if (last >= m.npages || last - first + 1 > kMaxBindPages || first / chunk_pages != last / chunk_pages) return false;
         chunk = mirror_chunk(m, first);
@@ -1820,7 +1828,7 @@ void mirror_begin_submit(Frame& f, bool on) {
                 bit_put(m.used, i, false);
             }
             if (armed) {
-                const uint64_t base = m.sparse ? 0 : (p / chunk_pages) * chunk_bytes();
+                const uint64_t base = m.sparse ? p * kPageBytes / m.sbuf_part * m.sbuf_part : (p / chunk_pages) * chunk_bytes();
                 g_copy_tmp.push_back(VkBufferCopy{p * kPageBytes, p * kPageBytes - base, (q - p) * kPageBytes});
                 budget -= (q - p) * kPageBytes;
                 m.st_copied += static_cast<int64_t>(q - p);
@@ -1835,7 +1843,7 @@ void mirror_begin_submit(Frame& f, bool on) {
         }
         // the source is the pool's own buffer: the copy reads what the CPU and earlier GPU work left in the pages. The runs are in pool
         // order and never span two chunks: one copy command per chunk. Sparse: never two imports of the pool (sparse_run_end): one copy
-        // command per import into the one buffer.
+        // command per import (it lies in one buffer, sparse_create).
         const uint64_t unit = m.sparse ? m.pg->stride : chunk_bytes();
         for (size_t i = 0; i < g_copy_tmp.size();) {
             const size_t ci = static_cast<size_t>(g_copy_tmp[i].srcOffset / unit);
@@ -1843,8 +1851,10 @@ void mirror_begin_submit(Frame& f, bool on) {
             while (j < g_copy_tmp.size() && g_copy_tmp[j].srcOffset / unit == ci) ++j;
             uint64_t src_base = 0;
             const VkBuffer src = mirror_src(m, g_copy_tmp[i].srcOffset / kPageBytes, &src_base);   // imported when the run was made
+            uint64_t at = 0;
+            const VkBuffer dst = m.sparse ? sparse_at(m, g_copy_tmp[i].srcOffset, &at) : m.chunks[ci].buffer;
             for (size_t k = i; k < j; ++k) g_copy_tmp[k].srcOffset -= src_base;
-            if (src) vkCmdCopyBuffer(f.cb, src, m.sparse ? m.sbuf : m.chunks[ci].buffer, static_cast<uint32_t>(j - i), g_copy_tmp.data() + i);
+            if (src) vkCmdCopyBuffer(f.cb, src, dst, static_cast<uint32_t>(j - i), g_copy_tmp.data() + i);
             i = j;
         }
     }
@@ -2118,7 +2128,7 @@ bool out_servable(uint64_t addr, uint64_t size) {
     const uint64_t first = poff / kPageBytes, last = (poff + size - 1) / kPageBytes;
     const uint64_t chunk_pages = chunk_bytes() / kPageBytes;
     if (m.sparse) {
-        if (last >= m.npages || last - first + 1 > kMaxBindPages || !sparse_bound(m, first, last)) return false;
+        if (last >= m.npages || last - first + 1 > kMaxBindPages || !sparse_one_part(m, poff, size) || !sparse_bound(m, first, last)) return false;
     } else {
         if (last >= m.npages || last - first + 1 > kMaxBindPages || first / chunk_pages != last / chunk_pages) return false;
         if (!m.chunks[static_cast<size_t>(first / chunk_pages)].buffer) return false;
