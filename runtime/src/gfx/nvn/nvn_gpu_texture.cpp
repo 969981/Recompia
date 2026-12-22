@@ -429,10 +429,7 @@ static float ui_native_scale_impl(const Texture& t) {
 static float attachment_scale(const Texture& t) {
     if (const float u = ui_native_scale_impl(t); u > 0.0f) return u;
     if (is_shadow_map(t)) {
-        // [gfx] shadow_map_scale (0.25..1, default 1; the phone app's "Shadow quality" row writes it): shadow maps rendered smaller than
-        // the guest made them (0.5: half the size per side). Multiplies the shadow quality's scale.
-        static const float trim = static_cast<float>(std::clamp(nxrt::config_get_double("gfx", "shadow_map_scale", 1.0), 0.25, 1.0));
-        const float ss = gfx::tuning().shadow_scale.load(std::memory_order_relaxed) * trim;   // live: tex_scale_wanted differs from the image's scale, the next pass remakes it
+        const float ss = shadow_map_scale_now();   // live: tex_scale_wanted differs from the image's scale, the next pass remakes it
         gfx::tuning().shadow_map_scale.store(ss, std::memory_order_relaxed);   // the performance report's settings line
         static int logged = 0;
         if (logged++ < 8) NXLOG_I(kTag, "shadow map candidate: texture %u %s %ux%u (shadow scale %.2f: rendered at %ux%u)", t.id, t.fmt->name, t.b.width, t.b.height, ss,
@@ -652,6 +649,13 @@ TexGpu* tex_gpu_attachment(Texture* t) {
 TexGpu* tex_gpu_scaled(Texture* t, float scale) { return tex_or_null(t, scale); }
 
 float render_scale() { return render_scale_now(); }
+
+// [gfx] shadow_map_scale (0.25..1, default 1; the phone app's "Shadow quality" row writes it): shadow maps rendered smaller than the guest
+// made them (0.5: half the size per side). Multiplies the shadow quality's scale.
+float shadow_map_scale_now() {
+    static const float trim = static_cast<float>(std::clamp(nxrt::config_get_double("gfx", "shadow_map_scale", 1.0), 0.25, 1.0));
+    return gfx::tuning().shadow_scale.load(std::memory_order_relaxed) * trim;
+}
 
 float tex_scale(Texture* t) {
     return (t && t->gpu && !t->gpu->failed) ? t->gpu->scale : 1.0f;

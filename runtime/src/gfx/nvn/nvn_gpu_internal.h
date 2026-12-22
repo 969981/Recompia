@@ -333,6 +333,7 @@ float ui_native_scale(const Texture& t);                // [gfx] ui_native: the 
 bool ui_native_note_depth(const Texture& t, bool window_pass);   // [gfx] ui_native: a pass's depth target (window_pass: on a window texture);
                                                                  // true on a phone when a window pass uses a 3D pass's depth target (tex_depth_twin)
 float render_scale();                                   // [gfx] render_scale (1 until known)
+float shadow_map_scale_now();                           // the shadow quality's scale x [gfx] shadow_map_scale: what shadow maps are made at
 float tex_scale(Texture* t);                            // the image size over the NVN size (1 for most textures)
 VkExtent3D tex_image_extent(Texture* t, uint32_t level = 0);   // the image's own size (tex_extent times tex_scale)
 // The scale a render target should have: its own when it was brought back to 1 for good, else the render scale when it qualifies.
