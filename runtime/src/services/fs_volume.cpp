@@ -90,6 +90,10 @@ public:
         *got = 0;
         if (offset < 0) return rc::kOutOfRange;
         if (!(mode_ & kModeRead)) return rc::kReadNotPermitted;
+        // Only what the file still holds: the game reads a save of a few MiB into a 200 MiB buffer, and preparing all of it would charge every
+        // page of it ([memory] lazy_commit).
+        LARGE_INTEGER end{};
+        if (GetFileSizeEx(h_, &end)) size = std::min<uint64_t>(size, end.QuadPart > offset ? static_cast<uint64_t>(end.QuadPart - offset) : 0);
         uint8_t* d = static_cast<uint8_t*>(dst);
         const mem::ww::OsWriteScope ws(d, size);   // ReadFile fails on a page the write tracker made read-only
         while (size) {
