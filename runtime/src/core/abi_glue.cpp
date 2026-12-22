@@ -104,15 +104,23 @@ extern "C" {
 
 void call_indirect(Ctx* c, uint64_t addr) { nxrt::dispatch_call(c, addr); }
 
-// The lifted code's per-import caches (Android: recomp/native/nx_native_call.h): an import's leaf handler (strlen and friends) with
-// the low 16 bits of import_epoch it was read at in the top 16 bits; 0 in the low 48 bits = not a leaf (the call takes host_import).
+// The lifted code's per-import caches (Android: recomp/native/nx_native_call.h): what a stub may call directly, with the low 16 bits
+// of import_epoch it was read at in the top 16 bits: an import's leaf handler (strlen and friends), or the lifted function another
+// module defines (about 1 M imports a second outdoors, so no host_import bookkeeping per call: the watchdog report then names no import
+// for it); 0 in the low 48 bits = anything else, such as an HLE thunk that is not a leaf (the call takes host_import). fn_register bumps import_epoch when it
+// replaces a function, so a stub never keeps a replaced one.
 // [diag] hle_census counts leaf calls in host_import, so with it on nothing is a leaf here.
 extern const uint32_t* const nx_import_epoch_word;   // a const object has internal linkage unless declared extern
 const uint32_t* const nx_import_epoch_word = reinterpret_cast<const uint32_t*>(&nxrt::import_epoch<true>());
 uint64_t nx_import_leaf(uint32_t import_id) {
     const uint32_t ep = nxrt::import_epoch<true>().load(std::memory_order_acquire);
     const uint64_t target = nxrt::import_resolve(import_id);
-    const nxrt::HleFn leaf = target && !nxrt::diag::census::on() ? nxrt::hle_leaf_fn(target) : nullptr;
+    nxrt::HleFn leaf = nullptr;
+    if (target && !nxrt::diag::census::on()) {
+        leaf = nxrt::hle_leaf_fn(target);
+        if (!leaf && !nxrt::hle_is_thunk(target)) leaf = nxrt::fn_lookup(target);   // a lifted function: called straight from the stub
+    }
+    if (nxrt::import_epoch<true>().load(std::memory_order_acquire) != ep) return 0;   // changed meanwhile: the stub asks again next call
     return uint64_t{ep & 0xffffu} << 48 | (reinterpret_cast<uint64_t>(leaf) & 0xffffffffffffull);
 }
 

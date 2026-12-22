@@ -84,6 +84,18 @@ CtxCache* ctx_cache(const ::Ctx* c) {
 }
 std::vector<std::unique_ptr<Table>> g_all_tables;   // owns current + retired tables
 std::atomic<size_t> g_fn_count{0};
+// Phones: one shared 2-way cache in front of the context cache for lifted functions, so a hit needs no context slot and no epoch
+// check. An entry is one 64-bit word: a 31-bit tag of the guest address (bit 31 set, so 0 is empty) over the host function as a 32-bit
+// offset from g_fast_fn_base (bit 0 clear) or from dispatch_call (bit 0 set: functions the runtime registers, such as game hooks).
+// g_fast_fn_base is the first function registered in the main module's range, moved off the runtime library when a hook came first.
+// A replaced function, fn_clear and a base move clear the whole cache; a miss that raced one clears it again (Dekker on g_fn_epoch).
+constexpr size_t kFastIcSets = 2048;
+struct alignas(16) FastIcSet { std::atomic<uint64_t> w[2]; };
+[[maybe_unused]] FastIcSet g_fast_ic[kFastIcSets];   // 32 KiB
+[[maybe_unused]] std::atomic<intptr_t> g_fast_fn_base{0};
+// The leading fence pairs with the miss path's fence (store entry, fence, load epoch): with a fence on
+// both sides, either the miss path sees the new epoch or this clear lands after its store.
+[[maybe_unused]] void fast_ic_clear() { std::atomic_thread_fence(std::memory_order_seq_cst); for (auto& s : g_fast_ic) { s.w[0].store(0, std::memory_order_relaxed); s.w[1].store(0, std::memory_order_relaxed); } }
 
 inline size_t hash_addr(uint64_t a) { return static_cast<size_t>(((a >> 2) * 0x9E3779B97F4A7C15ull) >> 24); }
 
@@ -143,6 +155,14 @@ struct HleTrace {
 };
 HleTrace g_hle_trace;   // written once by hle_trace_init() before any guest code runs, read-only after
 HleTrace& hle_trace() { return g_hle_trace; }
+// Phones: the handler of each thunk marked direct (hle_mark_direct), by thunk index, so dispatch_call reaches one with a single load
+// (the NVN command recording thunks, about 26,000 calls a frame). nullptr while the census or [hle] trace wants to see every call.
+constexpr size_t kFastDirect = 4096;
+[[maybe_unused]] std::atomic<HleFn> g_direct_fn[kFastDirect];
+[[maybe_unused]] void direct_sync(size_t i, const Thunk& t) {
+    const bool ok = t.direct.load(std::memory_order_relaxed) && t.fn && g_hle_trace.prefix.empty() && !diag::census::on();
+    if (i < kFastDirect) g_direct_fn[i].store(ok ? t.fn : nullptr, std::memory_order_release);
+}
 
 constexpr size_t kMaxThunks = mem::kHleSize / 16;
 
@@ -159,7 +179,9 @@ void fn_register(uint64_t guest_addr, GuestFn fn) {
         uint64_t a = t->slots[h].addr.load(std::memory_order_relaxed);
         if (a == guest_addr) {
             t->slots[h].fn.store(fn, std::memory_order_release);
-            g_fn_epoch.fetch_add(1, std::memory_order_release);      // a replaced function: the per-thread caches may hold the old one
+            g_fn_epoch.fetch_add(1, std::memory_order_seq_cst);      // a replaced function: the per-thread caches may hold the old one
+            // and so may g_fast_ic and the import stubs (nx_import_leaf hands them lifted functions)
+            if constexpr (facts::kPhone) { import_epoch<true>().fetch_add(1, std::memory_order_release); fast_ic_clear(); }
             return;
         }
         if (!a) break;
@@ -168,6 +190,20 @@ void fn_register(uint64_t guest_addr, GuestFn fn) {
     t->slots[h].fn.store(fn, std::memory_order_relaxed);
     t->slots[h].addr.store(guest_addr, std::memory_order_release);
     t->used++;
+    if constexpr (facts::kPhone) {
+        // The encoding base moves only while the main module registers, before game threads run:
+        // a reader decodes entries without a lock and must never see a base change under it.
+        if (guest_addr - mem::kMainBase < 0x20000000ull) {
+            const intptr_t cur = g_fast_fn_base.load(std::memory_order_relaxed);
+            const uintptr_t rt = reinterpret_cast<uintptr_t>(&dispatch_call), fp = reinterpret_cast<uintptr_t>(fn);
+            const bool cur_near_rt = cur && (static_cast<uintptr_t>(cur) - rt + 0x04000000ull) < 0x08000000ull;
+            const bool fp_near_rt = (fp - rt + 0x04000000ull) < 0x08000000ull;
+            if (!cur || (cur_near_rt && !fp_near_rt)) {
+                g_fast_fn_base.store(reinterpret_cast<intptr_t>(fn), std::memory_order_release);
+                if (cur) { g_fn_epoch.fetch_add(1, std::memory_order_seq_cst); fast_ic_clear(); }
+            }
+        }
+    }
     g_fn_count.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -210,7 +246,8 @@ void fn_clear() {
     std::lock_guard<std::mutex> lk(g_write);
     __atomic_store_n(&nx_fn_slots, static_cast<const void*>(nullptr), __ATOMIC_RELEASE);
     g_table.store(nullptr);
-    g_fn_epoch.fetch_add(1, std::memory_order_release);
+    g_fn_epoch.fetch_add(1, std::memory_order_seq_cst);
+    if constexpr (facts::kPhone) { import_epoch<true>().fetch_add(1, std::memory_order_release); g_fast_fn_base.store(0, std::memory_order_relaxed); fast_ic_clear(); }
     g_all_tables.clear();
     g_fn_count = 0;
     std::lock_guard<std::mutex> l2(g_byhost_lock);
@@ -265,6 +302,7 @@ uint64_t hle_register(const char* name, HleFn fn) {
     Thunk& t = *g_thunks[i];
     const bool cached = t.fn != fn && t.direct.load(std::memory_order_relaxed);
     t.fn = fn;
+    if constexpr (facts::kPhone) direct_sync(i, t);
     if (cached) g_fn_epoch.fetch_add(1, std::memory_order_release);   // the per-context caches may hold the old handler
     return mem::kHleBase + i * 16;
 }
@@ -293,7 +331,10 @@ void hle_mark_leaf(const char* name) {
 void hle_mark_direct(const char* name) {
     std::lock_guard<std::mutex> lk(g_hle_lock);
     auto it = g_thunk_by_name.find(name);
-    if (it != g_thunk_by_name.end() && g_thunks[it->second]->fn) g_thunks[it->second]->direct.store(true, std::memory_order_release);
+    if (it != g_thunk_by_name.end() && g_thunks[it->second]->fn) {
+        g_thunks[it->second]->direct.store(true, std::memory_order_release);
+        if constexpr (facts::kPhone) direct_sync(it->second, *g_thunks[it->second]);
+    }
 }
 
 HleFn hle_leaf_fn(uint64_t addr) {
@@ -324,13 +365,16 @@ void hle_clear() {
     std::lock_guard<std::mutex> lk(g_hle_lock); ImportEpochBump<> bump;   // after the change, under the lock
     g_thunk_count.store(0);
     g_fn_epoch.fetch_add(1, std::memory_order_release);
+    if constexpr (facts::kPhone) for (auto& p : g_direct_fn) p.store(nullptr, std::memory_order_release);
     g_thunks.clear();
     g_thunk_by_name.clear();
 }
 
 void hle_trace_init() {
+    std::lock_guard<std::mutex> lk(g_hle_lock);
     g_hle_trace.prefix = config_get_str("hle", "trace", "");
     g_hle_trace.limit = config_get_int("hle", "trace_limit", 20000);
+    if constexpr (facts::kPhone) if (!g_hle_trace.prefix.empty()) for (auto& p : g_direct_fn) p.store(nullptr, std::memory_order_release);
 }
 
 const char* hle_current_name() { return t_hle_name; }
@@ -471,10 +515,72 @@ template <bool kOn = facts::kPhone>
     }
     return dispatch_slow(c, addr);
 }
+// Phones: a thunk with no entry in g_direct_fn (not direct, or a diagnostic is on), out of line so the direct hit is a tail call.
+template <bool kOn = facts::kPhone>
+[[gnu::noinline]] void dispatch_hle_slow(::Ctx* c, uint64_t addr) {
+    if (hle_is_thunk(addr)) {
+        const size_t i = thunk_index(addr);
+        if (diag::census::on()) [[unlikely]] { diag::census::Scope sc(diag::census::key(diag::census::kHle, static_cast<uint32_t>(i))); return call_thunk(c, *g_thunks[i]); }
+        return call_thunk(c, *g_thunks[i]);
+    }
+    trap("indirect call to an address that is not a known function", addr);
+}
+// Phones: a miss in g_fast_ic. Fills an empty way, else the way picked by a cheap hash. A function too far from both bases for a 32-bit
+// offset is not cached (it takes this path every call). The entry is written only if the epoch and the base it was encoded against still
+// hold; the fence and the epoch read after the store catch a fn_register that cleared the cache in between.
+template <bool kOn = facts::kPhone>
+[[gnu::noinline]] void dispatch_fast_miss(::Ctx* c, uint64_t addr, size_t idx, uint32_t tag, intptr_t base) {
+    const uint32_t ep = g_fn_epoch.load(std::memory_order_acquire);
+    if (GuestFn fn = fn_lookup(addr)) {
+        const intptr_t fp = reinterpret_cast<intptr_t>(fn), rt = reinterpret_cast<intptr_t>(&dispatch_call);
+        intptr_t d = fp - base;
+        uint32_t sel = 0;
+        if ((d & 3) != 0 || d != static_cast<int32_t>(d)) { d = fp - rt; sel = 1; }
+        if ((d & 3) == 0 && d == static_cast<int32_t>(d) && g_fn_epoch.load(std::memory_order_acquire) == ep &&
+            g_fast_fn_base.load(std::memory_order_relaxed) == base) {
+            const uint64_t ent = (static_cast<uint64_t>(tag) << 32) | (static_cast<uint32_t>(static_cast<int32_t>(d)) | sel);
+            auto& s = g_fast_ic[idx];
+            const uint64_t c0 = s.w[0].load(std::memory_order_relaxed);
+            if (!c0) s.w[0].store(ent, std::memory_order_relaxed);
+            else if (c0 != ent) {
+                const uint64_t c1 = s.w[1].load(std::memory_order_relaxed);
+                if (!c1) s.w[1].store(ent, std::memory_order_relaxed);
+                else if (c1 != ent) s.w[((reinterpret_cast<uintptr_t>(c) >> 6) ^ (addr >> 2) ^ (c0 >> 3)) & 1u].store(ent, std::memory_order_relaxed);
+            }
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            if (g_fn_epoch.load(std::memory_order_seq_cst) != ep) fast_ic_clear();
+        }
+        return fn(c);
+    }
+    trap("indirect call to an address that is not a known function", addr);
+}
 }  // namespace
 
 void dispatch_call(::Ctx* c, uint64_t addr) {
     if constexpr (facts::kPhone) {
+        const uint64_t off = addr - mem::kHleBase;
+        if (off < mem::kHleSize) {
+            const size_t i = static_cast<size_t>(off >> 4);
+            if ((off & 15u) == 0 && i < kFastDirect && !ft::on()) [[likely]]
+                if (HleFn fn = g_direct_fn[i].load(std::memory_order_relaxed)) [[likely]] return fn(c);
+            return dispatch_hle_slow(c, addr);
+        }
+        const uint64_t rel = addr - mem::kGuestBase;
+        const intptr_t base = g_fast_fn_base.load(std::memory_order_relaxed);
+        if (base && rel < 0x800000000ull && (rel & 0xe0000003ull) == 0) [[likely]] {
+            const uint32_t tag = 0x80000000u | (static_cast<uint32_t>(rel >> 32) << 27) | static_cast<uint32_t>((rel >> 2) & 0x07ffffffu);
+            const size_t idx = ((rel >> 2) ^ (rel >> 13)) & (kFastIcSets - 1);
+            const auto& s = g_fast_ic[idx];
+            auto run = [&](uint64_t v) {
+                const intptr_t b = (v & 1u) ? reinterpret_cast<intptr_t>(&dispatch_call) : base;
+                return reinterpret_cast<GuestFn>(b + static_cast<int32_t>(static_cast<uint32_t>(v) & ~3u))(c);
+            };
+            const uint64_t e0 = s.w[0].load(std::memory_order_relaxed);
+            if (static_cast<uint32_t>(e0 >> 32) == tag) [[likely]] return run(e0);
+            const uint64_t e1 = s.w[1].load(std::memory_order_relaxed);
+            if (static_cast<uint32_t>(e1 >> 32) == tag) [[likely]] return run(e1);
+            return dispatch_fast_miss(c, addr, idx, tag, base);
+        }
         if (CtxCache* cc = ctx_cache(c)) {
             const FnCacheEntry& e = cc->e[((addr >> 2) ^ (addr >> 12)) & (kFnCache - 1)];
             // An empty entry is {0, nullptr}: without the fn test a guest call to address 0 would "hit" it and jump to host address 0.
