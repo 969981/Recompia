@@ -11,6 +11,11 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <unistd.h>
+#elif defined(__linux__)
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
 #endif
 
 #include <atomic>
@@ -424,11 +429,20 @@ DWORD WINAPI reporter_main(LPVOID) {
     nxos_set_thread_name("crash-reporter");   // the fault note reads this name without a libc call
 #endif
     for (;;) {
-        if (g_rep_state.load(std::memory_order_acquire) == 1) {
+        const int st = g_rep_state.load(std::memory_order_acquire);
+        if (st == 1) {
             emit(build_report(&g_rep_rec, &g_rep_cx, g_rep_tid));
             g_rep_state.store(2, std::memory_order_release);
+            continue;
         }
+#if defined(__linux__)
+        // Sleeps on the state word until report_via_helper wakes it (250 ms at most), not a 1 ms poll for the whole run.
+        static_assert(sizeof(std::atomic<int>) == sizeof(int) && alignof(std::atomic<int>) == alignof(int));
+        const struct timespec ts{0, 250000000L};
+        ::syscall(SYS_futex, reinterpret_cast<int*>(&g_rep_state), FUTEX_WAIT_PRIVATE, st, &ts, nullptr, 0);
+#else
         Sleep(1);
+#endif
     }
 }
 
@@ -442,6 +456,9 @@ void report_via_helper(const EXCEPTION_RECORD* rec, const CONTEXT* cx, DWORD tid
     g_rep_cx = *cx;
     g_rep_tid = tid;
     g_rep_state.store(1, std::memory_order_release);
+#if defined(__linux__)
+    ::syscall(SYS_futex, reinterpret_cast<int*>(&g_rep_state), FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+#endif
     for (int i = 0; i < 8000 && g_rep_state.load(std::memory_order_acquire) != 2; ++i) Sleep(1);
 }
 

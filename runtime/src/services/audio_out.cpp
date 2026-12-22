@@ -247,6 +247,7 @@ private:
     uint64_t submitted_frames_ = 0;    // frames of every buffer submitted since the stream was made (the host-clock timeline)
     bool logged_first_ = false;
     float volume_ = 1.0f;
+    std::vector<int16_t> pcm_;         // play(): the buffer copied for the sink, kept between buffers (pace thread only)
     std::thread th_;
     ServiceEvent ev_;                  // readable while released_ is not empty
 };
@@ -409,9 +410,11 @@ HostMark Stream::play(const Entry& e) {
         if (readable) std::memset(reinterpret_cast<void*>(static_cast<uintptr_t>(e.samples)), 0, static_cast<size_t>(n));
         return {};
     }
-    std::vector<int16_t> pcm(static_cast<size_t>(e.frames) * channels_, 0);   // silence when the samples cannot be read
-    if (readable) std::memcpy(pcm.data(), reinterpret_cast<const void*>(static_cast<uintptr_t>(e.samples)), static_cast<size_t>(n));
-    return play_host(rate_, channels_, pcm.data(), e.frames);
+    const size_t samples = static_cast<size_t>(e.frames) * channels_;
+    if (pcm_.size() < samples) pcm_.resize(samples);
+    if (readable) std::memcpy(pcm_.data(), reinterpret_cast<const void*>(static_cast<uintptr_t>(e.samples)), static_cast<size_t>(n));
+    else std::memset(pcm_.data(), 0, static_cast<size_t>(n));   // silence when the samples cannot be read
+    return play_host(rate_, channels_, pcm_.data(), e.frames);
 }
 
 // The stream thread. Each pass submits every buffer appended since the last pass, then releases the buffers at the front that have
@@ -486,10 +489,18 @@ void Stream::pace() {
         if (clock_pos > static_cast<double>(submitted_frames_)) clock_pos = static_cast<double>(submitted_frames_);
 
         // Release the played buffers at the front.
+        // The next look is when the front buffer is due (1 to 4.5 ms; 1 to 3 ms for a staggered release), not every millisecond.
+        uint64_t wait_us = 1000u;
         while (!queue_.empty() && queue_.front().submitted) {
             if (stagger && last_release != Clock::time_point{}) {
                 const uint64_t half_us = static_cast<uint64_t>(queue_.front().frames) * 500000u / rate_;
-                if (Clock::now() - last_release < std::chrono::microseconds(std::min<uint64_t>(3000u, half_us))) break;
+                const uint64_t gap_us = std::min<uint64_t>(3000u, half_us);
+                const int64_t elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - last_release).count();
+                if (elapsed_us < static_cast<int64_t>(gap_us)) {
+                    const uint64_t rem = gap_us - static_cast<uint64_t>(std::max<int64_t>(0, elapsed_us));
+                    wait_us = std::clamp<uint64_t>(rem, 1000u, 3000u);
+                    break;
+                }
             }
             const Entry& head = queue_.front();
             bool done = false;
@@ -509,13 +520,24 @@ void Stream::pace() {
                     if (pos + margin >= end) {
                         done = true;
                     } else if (now - dev_moved < kStall) {
+                        if (rate_ != 0) {
+                            const uint64_t rem_us = ((end - (pos + margin)) * 1000000ull) / rate_;
+                            wait_us = std::clamp<uint64_t>(rem_us, 1000u, 4500u);
+                        }
                         break;   // the device is playing toward it
                     }
                 }
                 // Not ok (the sink was replaced or reopened) or a stalled device: the host clock decides.
             }
             const Entry& h2 = queue_.front();
-            if (!done && clock_pos + 0.5 < static_cast<double>(h2.stream_end)) break;
+            if (!done && clock_pos + 0.5 < static_cast<double>(h2.stream_end)) {
+                if (rate_ != 0) {
+                    const double rem_frames = static_cast<double>(h2.stream_end) - clock_pos;
+                    const uint64_t rem_us = rem_frames > 0.0 ? static_cast<uint64_t>((rem_frames * 1000000.0) / rate_) : 1000u;
+                    wait_us = std::clamp<uint64_t>(rem_us, 1000u, 4500u);
+                }
+                break;
+            }
             played_ += h2.frames;
             released_.push_back(h2.tag);
             queue_.pop_front();
@@ -526,8 +548,8 @@ void Stream::pace() {
         }
         if (!started_ || epoch_ != epoch) continue;
 
-        // Poll at 1 ms (the timer runs at 1 ms while a stream plays); an append or a stop wakes the thread at once.
-        cv_.wait_for(lk, std::chrono::milliseconds(1), [this, epoch] {
+        // An append or a stop wakes the thread at once.
+        cv_.wait_for(lk, std::chrono::microseconds(wait_us), [this, epoch] {
             if (!started_ || epoch_ != epoch) return true;
             for (const Entry& e : queue_)
                 if (!e.submitted) return true;
