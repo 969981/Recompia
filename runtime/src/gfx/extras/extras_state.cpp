@@ -28,7 +28,7 @@ bool g_settings_set = false;
 std::atomic<int> g_upscale_mode{-1};          // -1: not read yet
 std::atomic<float> g_upscale_sharp{0.8f};
 std::atomic<int> g_aa_mode{0};
-std::atomic<bool> g_skip_fxaa{false};
+std::atomic<int> g_skip_fxaa{static_cast<int>(FxaaSkip::Auto)};
 std::atomic<int> g_scene_scale{100};
 std::atomic<float> g_scene_fx{1.0f}, g_scene_fy{1.0f};   // scene_fraction
 std::atomic<int> g_upscale_quality{static_cast<int>(UpscaleQuality::Quality)};
@@ -96,7 +96,9 @@ Settings settings_from_config() {
     constexpr double kSharpness = 0.8;
 #endif
     s.upscale.sharpness = std::clamp(config_get_double("upscale", "sharpness", kSharpness), 0.0, 1.0);
-    s.upscale.skip_game_fxaa = config_get_bool("upscale", "skip_game_fxaa", false);
+    const std::string fx = lower(config_get_str("upscale", "skip_game_fxaa", "auto"));
+    s.upscale.skip_game_fxaa = fx == "off" || fx == "0" || fx == "false" || fx == "no" ? FxaaSkip::Off
+                              : fx == "on" || fx == "1" || fx == "true" || fx == "yes" ? FxaaSkip::On : FxaaSkip::Auto;
     s.upscale.scene_scale = static_cast<int>(std::clamp<int64_t>(config_get_int("upscale", "scene_scale", 100), 25, 100));
     s.upscale.fsr_dll = config_get_str("upscale", "fsr_dll", "");
     s.upscale.dlss_dll = config_get_str("upscale", "dlss_dll", "");
@@ -126,7 +128,7 @@ Settings settings() {
         g_upscale_mode.store(static_cast<int>(g_settings.upscale.mode));
         g_upscale_sharp.store(static_cast<float>(g_settings.upscale.sharpness));
         g_aa_mode.store(static_cast<int>(g_settings.upscale.aa));
-        g_skip_fxaa.store(g_settings.upscale.skip_game_fxaa);
+        g_skip_fxaa.store(static_cast<int>(g_settings.upscale.skip_game_fxaa));
         g_scene_scale.store(g_settings.upscale.scene_scale);
         g_upscale_quality.store(static_cast<int>(g_settings.upscale.quality));
         set_picture_live(g_settings.picture);
@@ -146,7 +148,7 @@ void set_settings(const Settings& in) {
     g_upscale_mode.store(static_cast<int>(s.upscale.mode));
     g_upscale_sharp.store(static_cast<float>(s.upscale.sharpness));
     g_aa_mode.store(static_cast<int>(s.upscale.aa));
-    g_skip_fxaa.store(s.upscale.skip_game_fxaa);
+    g_skip_fxaa.store(static_cast<int>(s.upscale.skip_game_fxaa));
     g_scene_scale.store(s.upscale.scene_scale);
     g_upscale_quality.store(static_cast<int>(s.upscale.quality));
     set_picture_live(s.picture);
@@ -208,9 +210,9 @@ bool upscale_mode_available(UpscaleMode m) {
 
 float upscale_sharpness() { return g_upscale_sharp.load(std::memory_order_relaxed); }
 
-bool upscale_skip_game_fxaa() {
+FxaaSkip upscale_skip_game_fxaa() {
     upscale_mode();      // reads the settings once
-    return g_skip_fxaa.load(std::memory_order_relaxed);
+    return static_cast<FxaaSkip>(g_skip_fxaa.load(std::memory_order_relaxed));
 }
 
 AaMode aa_mode() {

@@ -402,7 +402,7 @@ export default {
   'Ultra performance': '울트라 성능',
   'DLSS file': 'DLSS 파일',
   'Sharper picture (skip game FXAA)': '더 선명한 화면 (게임 FXAA 건너뛰기)',
-  'The game\'s own FXAA is skipped: finer detail. A temporal upscaler smooths edges itself; without one, edges look more jagged. Off keeps the game\'s look.': '게임 자체 FXAA를 건너뛰어 세부가 더 섬세해집니다. 템포럴 업스케일러는 가장자리를 스스로 다듬지만, 없으면 계단 현상이 더 두드러집니다. 끄면 게임 본래의 모습을 유지합니다.',
+  'Automatic skips the game\'s own FXAA only under a temporal upscaler (FSR 3, DLSS, DLAA, SGSR 2), which smooths edges itself. On skips it in every mode: finer detail, but without a temporal upscaler edges look more jagged. Off keeps the game\'s look.': '자동은 가장자리를 스스로 다듬는 템포럴 업스케일러(FSR 3, DLSS, DLAA, SGSR 2)에서만 게임 자체 FXAA를 건너뜁니다. 켜짐은 모든 모드에서 건너뛰어 세부가 더 섬세해지지만, 템포럴 업스케일러가 없으면 계단 현상이 더 두드러집니다. 끔은 게임 본래의 모습을 유지합니다.',
   'Downloaded': '다운로드됨',
   'Missing': '없음',
   'Download again': '다시 다운로드',

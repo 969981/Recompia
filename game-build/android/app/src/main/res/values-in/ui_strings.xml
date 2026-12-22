@@ -233,7 +233,7 @@
     <string name="ui_set_upscale_fsr3">FSR 3 (ponsel bertenaga)</string>
     <string name="ui_set_upscale_note">SGSR mempertajam gambar 3D yang diperbesar; menu dan teks tetap tajam.</string>
     <string name="ui_set_skip_fxaa">Gambar lebih tajam (lewati FXAA game)</string>
-    <string name="ui_set_skip_fxaa_note">FXAA bawaan game dilewati: detail lebih halus. SGSR 2 dan FSR 3 menghaluskan tepi sendiri; dengan SGSR atau Mati, tepi tampak lebih bergerigi.</string>
+    <string name="ui_set_skip_fxaa_note">Otomatis melewati FXAA bawaan game hanya dengan SGSR 2 dan FSR 3, yang menghaluskan tepi sendiri. Aktif melewatinya dengan upscaler apa pun: detail lebih halus, tetapi dengan SGSR atau Mati, tepi tampak lebih bergerigi. Mati mempertahankan tampilan asli game.</string>
     <string name="ui_set_game">Game</string>
     <string name="ui_set_language">Bahasa</string>
     <string name="ui_set_vibration">Getaran</string>
