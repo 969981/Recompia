@@ -7,6 +7,8 @@
 - **Now** Idle imports are released at most 8 MiB per frame, a joined range counts as just used, the release sweeps and the wait for a free frame slot no longer copy pending GPU writes back into game memory themselves (the background thread does that), and write-watched memory cools down in small steps spread over frames instead of all at once.
 - **Before** The check for "no texture is scaled" looked only at the shadow quality's scale, not at the phone app's shadow map scale it is multiplied with. With a quality and a map scale whose product is 1 (High with half-size maps), every draw still filled the per-texture scale data and Adreno phones did not use their faster shaders without texture scales. At render scale 1 with a product below 1 (Normal with half-size maps), the scale data was skipped although the shadow maps were smaller, so shaders that fetch texels or ask the size of those maps used the full size.
 - **Now** The check uses the scale the shadow maps are really made at. Shadows with a smaller map can change, as they are now read at their real size. On Adreno, these settings compile the changed shaders once while playing, so the first session can stutter a little.
+### Fixed (Android)
+- Android now recognizes complete dumps when the game reads all RomFS files directly from a `.nup` package (#1400).
 
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
