@@ -54,3 +54,4 @@ First build, from the repository root:
 
 - Shaders: [tools/shaders/README.md](tools/shaders/README.md). Launcher: `npm install`, `npm run tauri build` in `launcher\`.
 - Linux & NixOS: [docs/linux-port.md](docs/linux-port.md) and [docs/nixos.md](docs/nixos.md).
+- Android performance A/B runs and soak tests on a phone: [tools/android/bench/README.md](tools/android/bench/README.md).
