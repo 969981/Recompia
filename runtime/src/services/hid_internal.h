@@ -112,6 +112,8 @@ struct HidState {
     int64_t npad_communication = 0;
     uint32_t last_tag[kNpadCount] = {};     // style tag each entry had at the last sample
     bool connected[kNpadCount] = {};
+    uint8_t* npads_seeded = nullptr;        // the shared memory view in which every npad lifo has had one entry: a seed that
+                                            // raced a remap (map_shared_memory moves host) is redone in the new view
     std::map<uint32_t, VibValue> vibration; // last value sent per VibrationDeviceHandle
     // Joy-Con 2 mouse
     uint64_t nm_addr = 0, nm_size = 0;      // Nmouse transfer memory (guest address = host pointer), 0 when not set up
@@ -150,19 +152,21 @@ inline void set_sampling(JcmsState& v, uint64_t n) { v.sampling = n; }
 // count grows up to kRingMaxCount (Ryujinx RingLifo.Write). The entry's own number (AtomicStorage) is a sequence lock: odd while the
 // state is being written, then twice the state's number. The SDK 20 reader (nn::hid::detail::GetNpadStates, sdk+0x5087a0) retries
 // while it is odd and while it changed across the copy, and checks that neighbouring states' numbers differ by 1; older readers only
-// compare it before and after the copy (libnx _hidGetStates), so the doubled value suits both.
+// compare it before and after the copy (libnx _hidGetStates), so the doubled value suits both. The SDK reader loads count before index
+// (both acquire), so count is stored with release after index: a reader that sees the new count also sees the entry it covers.
 template <class T>
-void ring_push(Ring<T>* r, T value) {
-    const uint64_t n = r->entries[r->index].sampling / 2 + 1;
-    set_sampling(value, n);
-    const uint64_t next = (r->index + 1) % kRingEntries;
+void ring_push(Ring<T>* r, const T& value) {
+    const uint64_t cur = r->index, count = r->count;
+    const uint64_t n = r->entries[cur].sampling / 2 + 1;
+    const uint64_t next = (cur + 1 < kRingEntries) ? (cur + 1) : 0;
     std::atomic_ref<uint64_t> seq(r->entries[next].sampling);
     seq.store(2 * n - 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     r->entries[next].state = value;
+    set_sampling(r->entries[next].state, n);
     seq.store(2 * n, std::memory_order_release);
     std::atomic_ref<uint64_t>(r->index).store(next, std::memory_order_release);
-    if (r->count < kRingMaxCount) r->count++;
+    if (count < kRingMaxCount) [[unlikely]] std::atomic_ref<uint64_t>(r->count).store(count + 1, std::memory_order_release);
 }
 
 template <class T>
