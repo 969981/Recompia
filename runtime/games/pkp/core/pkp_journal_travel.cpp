@@ -495,12 +495,27 @@ void error_3103(::Ctx* c) {
     rec.warn().step();
 }
 
+// Runs every frame while the title shows: deduped by (x0, x1, caller, stage, session), like drop_check.
 void past_title(::Ctx* c) {
+    static Dedupe d;
+    const uint64_t g = gm();
+    const uint64_t key = (c->x[0] * 0x9e3779b97f4a7c15ull) ^ (c->x[1] * 0xc2b2ae3d27d4eb4full) ^ (lr(c) << 16) ^
+                         (g ? static_cast<uint64_t>(guest::rd<uint8_t>(g + layout::kStateStage)) << 8 | guest::rd<uint8_t>(g + layout::kStateSession) : 0xffffu);
+    const double t = now();
+    if (d.have && key == d.key) {
+        ++d.n;
+        if (t - d.last < kRepeatEvery) return;
+    }
     Rec rec(kArea, "past the title 0xa88214");
     rec.in("x0=0x%llx x1=0x%llx; %s; from=0x%llx", static_cast<unsigned long long>(c->x[0]), static_cast<unsigned long long>(c->x[1]), env_text().c_str(),
            static_cast<unsigned long long>(lr(c)));
     rec.note("args not mapped");
+    if (d.have) rec.note("%u calls since the last line (%s key)", d.n, key == d.key ? "same" : "previous");
     rec.step();
+    d.key = key;
+    d.have = true;
+    d.n = 0;
+    d.last = t;
 }
 
 // The save writers: a write in the middle of a trip matters. 0x241324(MGR, req*, mode, flag): req = {u32 type, u8 stage, u8 home,
