@@ -477,7 +477,7 @@
     <string name="ui_saves_import">匯入存檔</string>
     <string name="ui_saves_import_folder">匯入存檔資料夾</string>
     <string name="ui_saves_import_yes">匯入</string>
-    <string name="ui_saves_import_facts">你目前的存檔會先移到備份資料夾，來源僅被讀取。複製的存檔無法在 Link Play 中與其原始存檔一同加入。</string>
+    <string name="ui_saves_import_facts">此手機上所有玩家的存檔會先移到備份資料夾，來源僅被讀取。複製的存檔無法在 Link Play 中與其原始存檔一同加入。</string>
     <string name="ui_saves_exported">已匯出 %1$d 個檔案。</string>
     <string name="ui_saves_imported">存檔已匯入。先前的存檔位於 %1$s。</string>
     <string name="ui_saves_bad_zip">該 zip 中沒有存檔資料夾。</string>

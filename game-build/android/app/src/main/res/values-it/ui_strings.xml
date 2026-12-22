@@ -477,7 +477,7 @@
     <string name="ui_saves_import">Importa salvataggi</string>
     <string name="ui_saves_import_folder">Importa una cartella di salvataggi</string>
     <string name="ui_saves_import_yes">Importa</string>
-    <string name="ui_saves_import_facts">Il tuo salvataggio attuale viene prima spostato in una cartella di backup, e l\'origine viene solo letta. Un salvataggio copiato non può unirsi al suo originale in Link Play.</string>
+    <string name="ui_saves_import_facts">I salvataggi di tutti i giocatori su questo telefono vengono prima spostati in una cartella di backup, e l\'origine viene solo letta. Un salvataggio copiato non può unirsi al suo originale in Link Play.</string>
     <string name="ui_saves_exported">%1$d file esportati.</string>
     <string name="ui_saves_imported">Salvataggio importato. Il salvataggio precedente è in %1$s.</string>
     <string name="ui_saves_bad_zip">Questo zip non contiene una cartella di salvataggi.</string>

@@ -223,4 +223,41 @@ class ProfilesTest {
             assertEquals(Profiles.ErrorCode.CANNOT_REMOVE_DEFAULT, e.code)
         }
     }
+
+    @Test
+    fun renameKeepsACustomNicknameAndFollowsTheDefaultOne() {
+        val dir = tmp.newFolder("rename")
+        File(dir, "pkp.ini").writeText("[account]\nnickname = Ash\n")
+        val ps = repoSchemas()
+        val (_, misty) = Profiles.add(dir, ps, "Misty")
+        // a nickname the player set (as the PC launcher writes it into profile.json)
+        val rec = Profiles.recordPath(dir, misty.id)
+        rec.writeText(JSONObject(rec.readText()).put("nickname", "Koi").toString())
+        val s1 = Profiles.rename(dir, ps, misty.id, "Misty Two")
+        assertEquals("Misty Two", s1.get(misty.id)!!.name)
+        assertEquals("Koi", s1.get(misty.id)!!.nickname)
+        // the nickname that only followed the name follows the new one
+        val s2 = Profiles.rename(dir, ps, Profiles.DEFAULT_ID, "Ashley")
+        assertEquals("Ashley", s2.get(Profiles.DEFAULT_ID)!!.nickname)
+        assertEquals("Ashley", Ini.load(File(dir, "pkp.ini")).get("account", "nickname"))
+    }
+
+    @Test
+    fun newPlayerKeepsThePhonesMenuInGameAndNothingElse() {
+        val dir = tmp.newFolder("lowmem")
+        File(dir, "pkp.ini").writeText("[pkp]\nmenu_in_game = 0\nkbm_icons = 0\nresolution = 50\n")
+        val ps = repoSchemas()
+        val (_, bob) = Profiles.add(dir, ps, "Bob")
+        val bobIni = Ini.load(File(dir, Profiles.rel(bob.id, Profiles.PLAYER_INI)))
+        assertEquals("0", bobIni.get("pkp", "menu_in_game"))
+        assertNull(bobIni.get("pkp", "kbm_icons"))   // the first player's own choice stays theirs
+        assertNull(bobIni.get("pkp", "resolution"))
+        Profiles.select(dir, ps, bob.id)
+        assertEquals("0", ps.effectivePkp(dir).get("pkp", "menu_in_game"))
+        // a phone that never set it: the new player gets no value (the runtime default)
+        val plain = tmp.newFolder("plain")
+        File(plain, "pkp.ini").writeText("[pkp]\nkbm_icons = 0\n")
+        val (_, eve) = Profiles.add(plain, ps, "Eve")
+        assertNull(Ini.load(File(plain, Profiles.rel(eve.id, Profiles.PLAYER_INI))).get("pkp", "menu_in_game"))
+    }
 }

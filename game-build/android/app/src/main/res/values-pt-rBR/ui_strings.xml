@@ -477,7 +477,7 @@
     <string name="ui_saves_import">Importar saves</string>
     <string name="ui_saves_import_folder">Importar uma pasta de saves</string>
     <string name="ui_saves_import_yes">Importar</string>
-    <string name="ui_saves_import_facts">Seu save atual é movido antes para uma pasta de backup, e a origem só é lida. Um save copiado não pode se juntar ao original no Link Play.</string>
+    <string name="ui_saves_import_facts">Os saves de todos os jogadores deste celular são movidos antes para uma pasta de backup, e a origem só é lida. Um save copiado não pode se juntar ao original no Link Play.</string>
     <string name="ui_saves_exported">%1$d arquivos exportados.</string>
     <string name="ui_saves_imported">Save importado. O save anterior está em %1$s.</string>
     <string name="ui_saves_bad_zip">Esse zip não contém uma pasta de saves.</string>

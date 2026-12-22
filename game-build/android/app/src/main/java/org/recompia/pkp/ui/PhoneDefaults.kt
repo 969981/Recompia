@@ -32,6 +32,8 @@ object PhoneDefaults {
     fun mali(f: Facts) = f.gpu.startsWith("Mali")
     /** Adreno 740 and newer that the bundled Turnip (Mesa 26.3.1) knows: its device table has FD740, FD740v3, FD750, Adreno 753 and the
      *  Adreno 8xx parts 810, 829, 830, 840. Update this set with the Turnip build. */
+    /** The player-scoped [pkp] keys [apply] may set for this phone: a new player starts with the phone's values (Profiles). */
+    val PLAYER_KEYS = listOf("menu_in_game")
     val TURNIP_740_PLUS = setOf(740, 750, 753, 810, 829, 830, 840)
     /** The top class: Adreno 740 or newer (Snapdragon 8 Gen 2 and later; measured on a Snapdragon 8 Gen 3 foldable with an Adreno 750, and a newer
      *  GPU should not get less) on Turnip, and only where the bundled Turnip knows the GPU (the game runs on Turnip). */

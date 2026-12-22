@@ -477,7 +477,7 @@
     <string name="ui_saves_import">Impor save</string>
     <string name="ui_saves_import_folder">Impor folder save</string>
     <string name="ui_saves_import_yes">Impor</string>
-    <string name="ui_saves_import_facts">Save Anda saat ini dipindahkan ke folder cadangan terlebih dahulu, dan sumbernya hanya dibaca. Save hasil salinan tidak dapat bergabung dengan save aslinya di Link Play.</string>
+    <string name="ui_saves_import_facts">Save semua pemain di ponsel ini dipindahkan ke folder cadangan terlebih dahulu, dan sumbernya hanya dibaca. Save hasil salinan tidak dapat bergabung dengan save aslinya di Link Play.</string>
     <string name="ui_saves_exported">%1$d file diekspor.</string>
     <string name="ui_saves_imported">Save diimpor. Save sebelumnya ada di %1$s.</string>
     <string name="ui_saves_bad_zip">Zip itu tidak berisi folder save.</string>
