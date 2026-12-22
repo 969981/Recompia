@@ -191,18 +191,19 @@ bool log_ok(bool force = false);
 extern bool g_trace_pick;
 void scan();
 bool touch_scan();   // main thread, once per play-mode frame (menu_frame), with keep on: a scan every 40 ms, then keep_picture; true when it scanned
+void scan_reset();   // the hooks are gone (remove): scan_drawn_fast forgets its layout index
 void log_layouts();
 
 // ---- the layouts the game draws (pkp_menu_draw.cpp) ----
 using layout::DrawSite;
 using layout::kDrawSites;
 extern std::atomic<uint32_t> g_frame;
-extern std::atomic<uint64_t> g_draw_calls;
 extern std::atomic<uint64_t> g_pane_table_full;
 constexpr uint32_t kDrawnFrames = 3;   // the floor of g_drawn_frames
 extern uint32_t g_drawn_frames;   // drawn_recent / pane_record: drawn within this many play-mode frames (the last 100 ms, frame_tick)
 void frame_tick();                // once per play-mode frame (menu_in_game): g_frame + 1, g_drawn_frames from the measured loop rate
 bool drawn_recent(uint64_t lay);
+void collect_drawn_recent(std::vector<uint64_t>& out);   // every layout drawn_recent accepts
 bool draw_hooks_live();
 enum { kNoRecord = 0, kStale = 1, kFresh = 2 };
 int pane_record(uint64_t pane, Pane* out, uint32_t* age);
