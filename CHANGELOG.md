@@ -41,6 +41,8 @@
 - Renaming a player on the **Players** screen keeps a nickname the player set, as on PC. A new player on a phone with little memory keeps that phone's in-game menu setting. The Saves screen says that an import moves every player's saves to the backup.
 ### Fixed
 - With SGSR 2 or FSR 3 on game 3.0.0, the target marker on the ground is drawn with the same jitter as the ground again (it flickered every other frame).
+### Changed
+- SGSR 2 is sharper: its sharpening works in a perceptual space, so dark, mid and bright HDR edges are sharpened as much as SDR ones. It is also cheaper: its input pass is folded into its first pass and the sharpening reads values prepared by the upscale. Each part can be switched off with an `[upscale] sgsr2_*` key (runtime/docs/CONFIG.md). An exact still-camera test is available as an option (`sgsr2_still`, off by default: it calms a still picture but can leave a trail behind things that move while the camera stands still).
 
 ## 0.25.10 (build C: Cyclops Hotfix a10)
 
