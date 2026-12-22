@@ -38,8 +38,17 @@ struct Sgsr2Params {
     uint32_t same_camera;
     uint32_t reset;
     uint32_t depth_inverted;
+    uint32_t flags;                // 1 still camera: zero motion, 2 fused convert, 4 the output in SGSR2_RCAS_PRE's space
+    float reproj[16];              // fused: the input pass's reprojection, jitter (NDC) and depth map
+    float jit_ndc[2];
+    float zmap[2];
+    float depth_scale[2];
+    float rcas_inv_peak;           // flags 4: 1 / the RCAS peak
 };
-static_assert(offsetof(Sgsr2Params, clip_to_prev_clip) == 48 && offsetof(Sgsr2Params, pre_exposure) == 112 && offsetof(Sgsr2Params, depth_inverted) == 136,
+static_assert(offsetof(Sgsr2Params, clip_to_prev_clip) == 48 && offsetof(Sgsr2Params, pre_exposure) == 112 && offsetof(Sgsr2Params, depth_inverted) == 136 &&
+              offsetof(Sgsr2Params, reproj) == 144 && offsetof(Sgsr2Params, jit_ndc) == 208 &&
+              offsetof(Sgsr2Params, zmap) == 216 && offsetof(Sgsr2Params, depth_scale) == 224 && offsetof(Sgsr2Params, rcas_inv_peak) == 232 &&
+              sizeof(Sgsr2Params) == 236,
               "std140 layout of the SGSR 2 block");
 
 constexpr uint32_t kRing = 8;          // frames that may be in flight with their own parameter slot and descriptor sets
@@ -89,12 +98,31 @@ public:
         pli.setLayoutCount = 1;
         pli.pSetLayouts = &set_layout_;
         if (vkCreatePipelineLayout(d, &pli, nullptr, &layout_) != VK_SUCCESS) return false;
-        if (!pipeline(kSgsr2ConvertComp, sizeof kSgsr2ConvertComp, &convert_) || !pipeline(kSgsr2UpscaleComp, sizeof kSgsr2UpscaleComp, &upscale_)) return false;
-        const VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * kRing}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kRing},
-                                            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4 * kRing}};
+        if (!pipeline(kSgsr2ConvertComp, sizeof kSgsr2ConvertComp, &convert_) || !pipeline(kSgsr2UpscaleComp, sizeof kSgsr2UpscaleComp, &upscale_) ||
+            !pipeline(kSgsr2ConvertFusedComp, sizeof kSgsr2ConvertFusedComp, &convert_fused_))
+            return false;
+        {   // the RCAS pass (temporal.h TemporalFrame::sharp_out): its own layout
+            const VkDescriptorSetLayoutBinding rb[2] = {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                                                        {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+            VkDescriptorSetLayoutCreateInfo rli = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            rli.bindingCount = 2;
+            rli.pBindings = rb;
+            if (vkCreateDescriptorSetLayout(d, &rli, nullptr, &rcas_set_layout_) != VK_SUCCESS) return false;
+            const VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+            VkPipelineLayoutCreateInfo rpl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            rpl.setLayoutCount = 1;
+            rpl.pSetLayouts = &rcas_set_layout_;
+            rpl.pushConstantRangeCount = 1;
+            rpl.pPushConstantRanges = &pcr;
+            if (vkCreatePipelineLayout(d, &rpl, nullptr, &rcas_layout_) != VK_SUCCESS) return false;
+            if (!pipeline(kSgsr2RcasComp, sizeof kSgsr2RcasComp, &rcas_, rcas_layout_)) return false;
+            if (!pipeline(kSgsr2RcasPreComp, sizeof kSgsr2RcasPreComp, &rcas_pre_, rcas_layout_)) return false;
+        }
+        const VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * kRing}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kRing},
+                                            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5 * kRing}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kRing}};
         VkDescriptorPoolCreateInfo pci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pci.maxSets = 2 * kRing;
-        pci.poolSizeCount = 3;
+        pci.maxSets = 3 * kRing;
+        pci.poolSizeCount = 4;
         pci.pPoolSizes = ps;
         if (vkCreateDescriptorPool(d, &pci, nullptr, &pool_) != VK_SUCCESS) return false;
         VkDescriptorSetLayout ls[2 * kRing];
@@ -104,6 +132,11 @@ public:
         ai.descriptorSetCount = 2 * kRing;
         ai.pSetLayouts = ls;
         if (vkAllocateDescriptorSets(d, &ai, sets_) != VK_SUCCESS) return false;
+        VkDescriptorSetLayout rls[kRing];
+        std::fill(std::begin(rls), std::end(rls), rcas_set_layout_);
+        ai.descriptorSetCount = kRing;
+        ai.pSetLayouts = rls;
+        if (vkAllocateDescriptorSets(d, &ai, rcas_sets_) != VK_SUCCESS) return false;
         if (dev.create_buffer(kSlot * kRing, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, gfx::MemoryUse::Upload, &params_, "sgsr2 params") != VK_SUCCESS ||
             !params_.mapped)
             return false;
@@ -130,7 +163,7 @@ public:
             if (stamped_[slot] && vkGetQueryPoolResults(dev_->device(), qpool_, slot * 2, 2, sizeof ts, ts, sizeof ts[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
                 gpu_ms_ += static_cast<double>(ts[1] - ts[0]) * dev_->properties().limits.timestampPeriod * 1e-6;
                 if (++gpu_n_ == 300) {
-                    NXLOG_I(kTag, "GPU time of the two passes: %.3f ms per frame (mean of 300, %ux%u -> %ux%u)", gpu_ms_ / gpu_n_, f.render.width, f.render.height,
+                    NXLOG_I(kTag, "GPU time of its passes: %.3f ms per frame (mean of 300, %ux%u -> %ux%u)", gpu_ms_ / gpu_n_, f.render.width, f.render.height,
                             f.out.width, f.out.height);
                     gpu_ms_ = 0;
                     gpu_n_ = 0;
@@ -169,6 +202,23 @@ public:
         p.min_lerp = still ? 0.3f : 0.0f;   // ponytail: the vendor sample's value for a still camera; tune on device if the still picture swims
         p.reset = f.reset ? 1u : 0u;
         p.depth_inverted = f.depth_inverted ? 1u : 0u;
+        const bool pre = f.sharp_out.view && f.rcas_pre;   // only while SGSR 2's own RCAS reads the output
+        p.flags = (f.still_zero_mv ? 1u : 0u) | (f.fused ? 2u : 0u) | (pre ? 4u : 0u);
+        p.rcas_inv_peak = 1.0f / std::max(f.rcas_peak, 1e-3f);
+        if (f.fused) {
+            std::memcpy(p.reproj, f.reproj, sizeof p.reproj);
+            std::memcpy(p.jit_ndc, f.jit_ndc, sizeof p.jit_ndc);
+            std::memcpy(p.zmap, f.zmap, sizeof p.zmap);
+            p.depth_scale[0] = static_cast<float>(f.render.width) / static_cast<float>(std::max(1u, f.depth_size.width));
+            p.depth_scale[1] = static_cast<float>(f.render.height) / static_cast<float>(std::max(1u, f.depth_size.height));
+        }
+        if (still != last_still_) {
+            last_still_ = still;
+            if (still_log_ < 20) {
+                ++still_log_;
+                NXLOG_I(kTag, "camera %s (frame %llu, matrix difference %.3g)", still ? "still" : "moving", static_cast<unsigned long long>(frame_), static_cast<double>(diff));
+            }
+        }
         std::memcpy(static_cast<uint8_t*>(params_.mapped) + slot * kSlot, &p, sizeof p);
         dev_->flush_buffer(params_);
 
@@ -189,8 +239,12 @@ public:
         };
         const VkImageLayout g = VK_IMAGE_LAYOUT_GENERAL;
         VkDescriptorSet sc = sets_[slot * 2], su = sets_[slot * 2 + 1];
-        write(sc, {{nearest_, f.color.view, g}, {nearest_, f.depth.view, g}, {nearest_, f.motion.view, g}, {VK_NULL_HANDLE, mda_.img.view, g},
-                   {VK_NULL_HANDLE, ycocg_.img.view, g}});
+        if (f.fused)   // the game's colour (sampled layout) and depth (its layout); binding 3 is not read by the fused shader
+            write(sc, {{nearest_, f.raw_color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {nearest_, f.raw_depth, f.raw_depth_layout},
+                       {nearest_, f.raw_color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {VK_NULL_HANDLE, mda_.img.view, g}, {VK_NULL_HANDLE, ycocg_.img.view, g}});
+        else
+            write(sc, {{nearest_, f.color.view, g}, {nearest_, f.depth.view, g}, {nearest_, f.motion.view, g}, {VK_NULL_HANDLE, mda_.img.view, g},
+                       {VK_NULL_HANDLE, ycocg_.img.view, g}});
         write(su, {{linear_, hist_[prev].img.view, g}, {nearest_, mda_.img.view, g}, {nearest_, ycocg_.img.view, g}, {VK_NULL_HANDLE, f.output.view, g},
                    {VK_NULL_HANDLE, hist_[cur].img.view, g}});
 
@@ -206,13 +260,35 @@ public:
                 t->ready = true;
             }
         }
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, convert_);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, f.fused ? convert_fused_ : convert_);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &sc, 0, nullptr);
         vkCmdDispatch(cb, (f.render.width + 7) / 8, (f.render.height + 7) / 8, 1);
         for (Target* t : {&mda_, &ycocg_}) barrier(cb, t->img.image, g, cs, VK_ACCESS_2_SHADER_WRITE_BIT, cs, VK_ACCESS_2_SHADER_READ_BIT);
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, upscale_);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &su, 0, nullptr);
         vkCmdDispatch(cb, (f.out.width + 7) / 8, (f.out.height + 7) / 8, 1);
+        if (f.sharp_out.view) {   // RCAS: the output (written just now) into sharp_out
+            barrier(cb, f.output.image, g, cs, VK_ACCESS_2_SHADER_WRITE_BIT, cs, VK_ACCESS_2_SHADER_READ_BIT);
+            VkDescriptorSet rs = rcas_sets_[slot];
+            const VkDescriptorImageInfo si = {VK_NULL_HANDLE, f.output.view, g}, di = {VK_NULL_HANDLE, f.sharp_out.view, g};
+            VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+            w[0].dstSet = w[1].dstSet = rs;
+            w[0].dstBinding = 0;
+            w[1].dstBinding = 1;
+            w[0].descriptorCount = w[1].descriptorCount = 1;
+            w[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            w[0].pImageInfo = &si;
+            w[1].pImageInfo = &di;
+            vkUpdateDescriptorSets(dev_->device(), 2, w, 0, nullptr);
+            // the RCAS constant: sharpness 0..1 is 2..0 stops (as Fsr1Spatial), exp2(-stops)
+            const float pc[4] = {std::exp2(-(1.0f - std::clamp(f.sharpness, 0.0f, 1.0f)) * 2.0f), std::max(f.rcas_peak, 1e-3f), static_cast<float>(f.out.width),
+                                 static_cast<float>(f.out.height)};
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pre ? rcas_pre_ : rcas_);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, rcas_layout_, 0, 1, &rs, 0, nullptr);
+            vkCmdPushConstants(cb, rcas_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+            vkCmdDispatch(cb, (f.out.width + 7) / 8, (f.out.height + 7) / 8, 1);
+        }
         if (qpool_) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, qpool_, slot * 2 + 1);
         if (frame_ == 1)
             NXLOG_I(kTag, "first frame: %ux%u -> %ux%u, jitter %+.3f %+.3f px, %s depth, horizontal fov term %.3f", f.render.width, f.render.height, f.out.width,
@@ -227,7 +303,7 @@ private:
         bool ready = false;
     };
 
-    bool pipeline(const uint32_t* code, size_t bytes, VkPipeline* out) {
+    bool pipeline(const uint32_t* code, size_t bytes, VkPipeline* out, VkPipelineLayout layout = VK_NULL_HANDLE) {
         VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         mi.codeSize = bytes;
         mi.pCode = code;
@@ -235,7 +311,7 @@ private:
         if (vkCreateShaderModule(dev_->device(), &mi, nullptr, &m) != VK_SUCCESS) return false;
         VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
-        ci.layout = layout_;
+        ci.layout = layout ? layout : layout_;
         const VkResult r = vkCreateComputePipelines(dev_->device(), VK_NULL_HANDLE, 1, &ci, nullptr, out);
         vkDestroyShaderModule(dev_->device(), m, nullptr);
         return r == VK_SUCCESS;
@@ -268,9 +344,13 @@ private:
     VkSampler nearest_ = VK_NULL_HANDLE, linear_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline convert_ = VK_NULL_HANDLE, upscale_ = VK_NULL_HANDLE;
+    VkPipeline convert_ = VK_NULL_HANDLE, upscale_ = VK_NULL_HANDLE, convert_fused_ = VK_NULL_HANDLE, rcas_ = VK_NULL_HANDLE, rcas_pre_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout rcas_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout rcas_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
-    VkDescriptorSet sets_[2 * kRing] = {};
+    VkDescriptorSet sets_[2 * kRing] = {}, rcas_sets_[kRing] = {};
+    bool last_still_ = false;
+    int still_log_ = 0;
     gfx::Buffer params_;
     uint32_t next_ = 0;
     uint64_t frame_ = 0;

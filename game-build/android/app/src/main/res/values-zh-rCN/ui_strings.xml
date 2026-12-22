@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">完整：还包括温度和负载</string>
     <string name="ui_set_upscale">放大器</string>
     <string name="ui_set_upscale_off">关</string>
+    <string name="ui_set_upscale_fsr3">FSR 3（高性能手机）</string>
     <string name="ui_set_upscale_note">SGSR 会锐化放大后的 3D 画面；菜单和文字保持清晰。</string>
     <string name="ui_set_game">游戏</string>
     <string name="ui_set_language">语言</string>
@@ -477,7 +478,7 @@
     <string name="ui_saves_import">导入存档</string>
     <string name="ui_saves_import_folder">导入存档文件夹</string>
     <string name="ui_saves_import_yes">导入</string>
-    <string name="ui_saves_import_facts">你当前的存档会先移到备份文件夹，来源仅被读取。复制的存档无法在 Link Play 中与其原始存档一同加入。</string>
+    <string name="ui_saves_import_facts">此手机上所有玩家的存档会先移到备份文件夹，来源仅被读取。复制的存档无法在 Link Play 中与其原始存档一同加入。</string>
     <string name="ui_saves_exported">已导出 %1$d 个文件。</string>
     <string name="ui_saves_imported">存档已导入。之前的存档位于 %1$s。</string>
     <string name="ui_saves_bad_zip">该 zip 中没有存档文件夹。</string>

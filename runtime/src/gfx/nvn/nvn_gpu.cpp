@@ -94,8 +94,10 @@ struct Slot {
     size_t dpool_cur = 0;
     gfx::Buffer upload;
     VkDeviceSize upload_off = 0;
+    VkDeviceSize upload_tex_bytes = 0;    // texture-upload bytes in `upload` (excluded from upload_ring_note histogram)
     VkDeviceSize upload_size = 0;         // bytes of `upload` ([nvn] upload_slot_kb when it was made)
     bool upload_dl = false;               // `upload` is in device-local memory (Frame::vram_ring uses it then)
+    bool upload_coherent = false;         // `upload` is host-coherent (required for suballocated texture copies without flush)
     // Frame::vram_ring when `upload` is in system memory: made on first use (kVramRingBytes); vram_state 0 not tried, 1 in video memory,
     // 2 none (the allocation failed or landed in system memory: no second try)
     gfx::Buffer vram;
@@ -133,6 +135,7 @@ struct Gpu {
     bool frame_batch = false;
     std::atomic<uint64_t> flushed_pub{0};          // `flushed`, readable from any thread
     std::atomic<bool> flush_wanted{false};         // a thread waits for (or polls) a serial still in the batch
+    std::atomic<uint64_t> flush_wanted_serial{0};  // the highest serial want_flush was asked for
     // [nvn] poll_flush (only with frame_batch): 0 = now (a poll flushes at once), -1 = defer (the batch goes with the present), N > 0 = defer for at
     // most N ms. Read once at start.
     int poll_flush_ms = 0;
@@ -184,15 +187,16 @@ struct Gpu {
     // FIFO worker (nvn_submit_worker.h) instead of the render thread. null = off: everything inline, as before.
     //
     // What depends on a submission having been made, and how each is kept right with the worker:
-    // - CPU waits on the timeline: wait_serial_blocking (render thread: slot reuse in acquire_slot, run_frame_sync readbacks, finish,
-    //   tear_down) and wait_serial (game threads: nvnSyncWait, the low-latency GPU wait, compute out_fetch) first wait until the worker
-    //   has submitted the serial (sw->wait_submitted, zone submit.wait_submitted), then on the timeline. A serial completed on the CPU
-    //   (device lost, failed submit) counts as submitted.
+    // - CPU waits on the timeline: wait_serial_gpu (render thread: slot reuse in acquire_slot, no landing), wait_serial_blocking (render
+    //   thread: run_frame_sync readbacks, finish, tear_down) and wait_serial (game threads: nvnSyncWait, the low-latency GPU wait, compute
+    //   out_fetch) first wait until the worker has submitted the serial (sw->wait_submitted, zone submit.wait_submitted), then on the
+    //   timeline. A serial completed on the CPU (device lost, failed submit) counts as submitted.
     // - Polls (serial_done, poll_completed, nvnSyncWait with timeout 0) read the timeline value only: a value cannot be reached before it
     //   was submitted, so a poll never answers early; it answers "not yet" a little longer at most. want_flush is unchanged: `flushed`
     //   now means "handed to the worker", which will submit it without being asked again.
     // - Slot reuse (command pool / descriptor pool / upload ring / staging buffers reset in acquire_slot): only after the slot's serial
-    //   completed on the GPU, which needs it submitted first (above). Frame trace / GPU pass query results are read there too.
+    //   completed on the GPU (wait_serial_gpu: pool_copy landing is not needed for it), which needs it submitted first (above). Frame
+    //   trace / GPU pass query results are read there too.
     // - defer_destroy / Frame::defer: run in retire() when the timeline reached their serial: after the worker submitted it.
     // - Submit failure: the worker signals the timeline on the CPU (vkSignalSemaphore) and publishes, as flush_batch / present_batch_done
     //   did inline. Device lost: the worker submits nothing, completes the serial on the CPU and publishes, so no waiter hangs.
@@ -252,6 +256,20 @@ uint64_t read_completed() {
     return g->completed.load();
 }
 
+uint64_t read_completed_nowait() {
+    if (!g) return 0;
+    if (g->dev->device_lost()) return g->completed.load(std::memory_order_acquire);
+    uint64_t v = 0;
+    if (g->timeline) vkGetSemaphoreCounterValue(g->dev->device(), g->timeline, &v);
+    for (uint64_t r = g->gpu_reached.load(std::memory_order_relaxed); r < v && !g->gpu_reached.compare_exchange_weak(r, v);) {}
+    if (pool_copy_any()) {
+        const uint64_t lm = pcopy_land_min();
+        if (lm <= v) v = lm ? lm - 1 : 0;
+    }
+    complete_serial(v);
+    return g->completed.load(std::memory_order_acquire);
+}
+
 }  // namespace
 
 // [nvn] pool_copy's landing thread: blocks until the timeline reaches serial (or timeout_ns). Any thread.
@@ -283,8 +301,16 @@ void drain_pending_destroy() {
 
 void retire() {
     drain_pending_destroy();
-    const uint64_t done = read_completed();
-    while (!g->deferred.empty() && g->deferred.front().serial <= done) {
+    if (g->deferred.empty()) return;
+    uint64_t done = g->completed.load(std::memory_order_acquire);
+    bool polled = false;
+    while (!g->deferred.empty()) {
+        if (g->deferred.front().serial > done) {
+            if (polled) break;
+            polled = true;
+            done = read_completed_nowait();
+            if (g->deferred.front().serial > done) break;
+        }
         auto fn = std::move(g->deferred.front().fn);
         g->deferred.pop_front();
         g_gauge_deferred.sub(1);
@@ -376,6 +402,7 @@ bool create_slot(Slot& s) {
     if (d.create_buffer(s.upload_size, upload_ring_usage(), gfx::MemoryUse::Upload, &s.upload, "nvn upload") != VK_SUCCESS) return false;
     const VkMemoryPropertyFlags mp = d.memory_flags(s.upload);
     s.upload_dl = (mp & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+    s.upload_coherent = (mp & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
     return true;
 }
 
@@ -522,6 +549,15 @@ void stamp_queued(const std::vector<Slot*>& slots) {
     }
 }
 
+// After a flush up to `flushed`: flush_wanted is cleared unless a serial past it was asked for. want_flush raises flush_wanted_serial and
+// then sets flush_wanted, and does not wake the render thread when flush_wanted was already set; clearing it after that exchange would
+// lose the request until the next present. Both sides are seq_cst (store false, then read the serial; raise the serial, then exchange),
+// so either this load sees the newer serial and sets flush_wanted again, or want_flush's exchange comes after the clear and wakes.
+void clear_flush_wanted_if_covered(uint64_t flushed) {
+    g->flush_wanted.store(false, std::memory_order_seq_cst);
+    if (flushed < g->flush_wanted_serial.load(std::memory_order_seq_cst)) g->flush_wanted.store(true, std::memory_order_seq_cst);
+}
+
 // piece ([nvn] gpu_split, split_piece): also the slot's command buffer being recorded, after the batch's, in the same vkQueueSubmit2; it signals
 // what the batch signals (nothing when the batch is empty). direct: sent at once, never parked for the present ([nvn] one_submit), and what is
 // parked goes first with its own jobs: the point of a piece, and of the last piece of a split submission, is to reach the GPU now.
@@ -537,8 +573,8 @@ void flush_batch(Slot* piece, bool direct) {
         complete_serial(serial);
         if (g->sw) g->sw->publish(serial);
         g->flushed = serial;
-        g->flushed_pub.store(serial);
-        g->flush_wanted.store(false);
+        g->flushed_pub.store(serial, std::memory_order_seq_cst);
+        clear_flush_wanted_if_covered(serial);
         g->batch.clear();
         return;
     }
@@ -579,8 +615,8 @@ void flush_batch(Slot* piece, bool direct) {
     }
     if (serial) {
         g->flushed = serial;
-        g->flushed_pub.store(serial);
-        g->flush_wanted.store(false);
+        g->flushed_pub.store(serial, std::memory_order_seq_cst);
+        clear_flush_wanted_if_covered(serial);
     }
     g->batch.clear();
     g->ctr.submits.fetch_add(1);
@@ -602,9 +638,11 @@ bool wait_submitted(uint64_t serial, uint64_t timeout_ns = UINT64_MAX) {
 // it at once instead of with the next present (which that thread may be the one to queue).
 // by_wait: a blocking wait asks (a poll may be deferred, see poll_flush_request; a wait never is).
 void want_flush(uint64_t serial, bool by_wait = true) {
-    if (!g->frame_batch || serial <= g->flushed_pub.load()) return;
-    if (by_wait) g->flush_by_wait.store(true);
-    if (g->flush_wanted.exchange(true)) return;
+    if (!g->frame_batch || serial <= g->flushed_pub.load(std::memory_order_seq_cst)) return;
+    if (by_wait) g->flush_by_wait.store(true, std::memory_order_relaxed);
+    for (uint64_t cur = g->flush_wanted_serial.load(std::memory_order_relaxed);
+         cur < serial && !g->flush_wanted_serial.compare_exchange_weak(cur, serial, std::memory_order_seq_cst, std::memory_order_relaxed);) {}
+    if (g->flush_wanted.exchange(true, std::memory_order_seq_cst)) return;
     std::lock_guard<std::mutex> lk(g->qmu);
     g->qcv.notify_one();
 }
@@ -630,7 +668,7 @@ void poll_flush_request(uint64_t serial, PollKind kind) {
 }
 
 bool wait_serial_blocking(uint64_t serial) {
-    if (!serial || read_completed() >= serial) return true;
+    if (!serial || g->completed.load(std::memory_order_acquire) >= serial || read_completed() >= serial) return true;
     if (g->dev->device_lost()) {
         complete_serial(serial);
         return false;
@@ -655,13 +693,45 @@ bool wait_serial_blocking(uint64_t serial) {
     return r == VK_SUCCESS;
 }
 
+// Waits for the GPU timeline to reach serial without running pcopy_land() (for slot reuse: pool/descriptor/staging resets need GPU
+// completion only, never CPU shadow landing).
+bool wait_serial_gpu(uint64_t serial) {
+    if (!serial || g->gpu_reached.load(std::memory_order_acquire) >= serial || g->completed.load(std::memory_order_acquire) >= serial)
+        return true;
+    if (g->dev->device_lost()) {
+        complete_serial(serial);
+        return false;
+    }
+    read_completed_nowait();
+    if (g->gpu_reached.load(std::memory_order_acquire) >= serial || g->completed.load(std::memory_order_acquire) >= serial)
+        return true;
+    if (serial > g->flushed && on_render_thread()) flush_batch();
+    wait_submitted(serial);
+    if (g->dev->device_lost()) {
+        complete_serial(serial);
+        return false;
+    }
+    NXFT("gpu.wait");
+    ft::SplitScope sp_gw(on_render_thread() ? ft::kSplGpuWait : ft::kSplBuckets);
+    VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wi.semaphoreCount = 1;
+    wi.pSemaphores = &g->timeline;
+    wi.pValues = &serial;
+    VkResult r = vkWaitSemaphores(g->dev->device(), &wi, UINT64_MAX);
+    g->dev->note_result(r, "vkWaitSemaphores (NVN)");
+    if (r != VK_SUCCESS && !g->dev->device_lost()) NXLOG_E(kTag, "vkWaitSemaphores failed (%d)", static_cast<int>(r));
+    if (g->dev->device_lost()) complete_serial(serial);
+    else read_completed_nowait();
+    return r == VK_SUCCESS;
+}
+
 Slot* acquire_slot() {
     NXFT_MIN("slot.acquire", 20000);
     Slot& s = g->slots[g->next_slot];
     g->next_slot = (g->next_slot + 1) % kSlots;
     {
         nxrt::HitchTimer ht(nxrt::kHpRenderGpuWait);
-        if (!wait_serial_blocking(s.serial)) return nullptr;
+        if (!wait_serial_gpu(s.serial)) return nullptr;
     }
     const uint64_t queued = s.queued_ns.exchange(0);
     timing::collect(static_cast<uint32_t>(&s - g->slots), s.serial, queued);
@@ -674,8 +744,9 @@ Slot* acquire_slot() {
     vk_gauge_descriptor_sets().sub(static_cast<int64_t>(s.sets_live));   // the reset freed them
     s.sets_live = 0;
     s.dpool_cur = 0;
-    upload_ring_note(s.upload_off);
+    upload_ring_note(s.upload_off > s.upload_tex_bytes ? s.upload_off - s.upload_tex_bytes : 0);
     s.upload_off = 0;
+    s.upload_tex_bytes = 0;
     s.vram_off = 0;
     for (auto& b : s.extra) g->dev->destroy_buffer(b);
     s.extra.clear();
@@ -709,12 +780,16 @@ VkCommandBuffer Frame::prologue() {
     return s.pre;
 }
 
-UploadAlloc Frame::upload_ring(VkDeviceSize size, VkDeviceSize align) {
+UploadAlloc Frame::upload_ring(VkDeviceSize size, VkDeviceSize align, VkDeviceSize reserve, bool as_tex) {
     Slot& s = *static_cast<Slot*>(slot);
     if (align == 0) align = 16;
-    VkDeviceSize off = (s.upload_off + align - 1) & ~(align - 1);
-    if (off + size > s.upload_size || !s.upload.buffer) return {};
+    if (as_tex && !s.upload_coherent) return {};
+    const VkDeviceSize cap = reserve < s.upload_size ? s.upload_size - reserve : 0;
+    const VkDeviceSize off = (s.upload_off + align - 1) & ~(align - 1);
+    if (off > cap || size > cap - off || !s.upload.buffer || !s.upload.mapped) return {};
+    const VkDeviceSize prev = s.upload_off;
     s.upload_off = off + size;
+    if (as_tex) s.upload_tex_bytes += s.upload_off - prev;
     UploadAlloc a;
     a.buffer = s.upload.buffer;
     a.offset = off;
@@ -832,6 +907,7 @@ Counters& counters() { return g->ctr; }
 Counters* counters_if() { return g ? &g->ctr : nullptr; }
 uint64_t completed_serial() { return g ? g->completed.load() : 0; }
 uint64_t poll_completed() { return g ? read_completed() : 0; }
+uint64_t poll_completed_nowait() { return g ? read_completed_nowait() : 0; }
 uint64_t current_serial() { return g ? (g->recording ? g->recording : g->submitted) : 0; }
 
 void note_unsupported(const char* what) {
@@ -1237,8 +1313,8 @@ void present_batch_done(const gfx::Renderer::SubmitPrefix& p) {
     }
     if (g->sw && !p.queued) g->sw->publish(p.value);
     g->flushed = std::max(g->flushed, p.value);     // ([nvn] one_submit: a present of parked flushes only carries serials already flushed)
-    g->flushed_pub.store(g->flushed);
-    g->flush_wanted.store(false);
+    g->flushed_pub.store(g->flushed, std::memory_order_seq_cst);
+    clear_flush_wanted_if_covered(g->flushed);
     g->batch.clear();
     g->ctr.submits.fetch_add(1);
 }

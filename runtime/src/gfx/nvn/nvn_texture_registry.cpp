@@ -298,7 +298,7 @@ void textures_note_bound(TexturePool* tp, const uint64_t* handles, int count) {
         std::memset(t_seen, 0, sizeof t_seen);
         t_epoch = ep;
     }
-    std::shared_lock<std::shared_mutex> lk(tp->lock, std::defer_lock);
+    std::shared_lock lk(tp->lock, std::defer_lock);
     for (int i = 0; i < count; ++i) {
         const uint64_t key = handles[i] * 0x9E3779B97F4A7C15ull ^ reinterpret_cast<uint64_t>(tp);
         uint64_t& slot = t_seen[(key >> 56) & 255];

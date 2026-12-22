@@ -25,8 +25,11 @@ uint32_t g_drawn_frames = kDrawnFrames;      // what "lately" means for every sc
 constexpr size_t kDrawnSlots = 4096;
 std::atomic<uint64_t> g_drawn_key[kDrawnSlots];
 std::atomic<uint32_t> g_drawn_frame[kDrawnSlots];
+// The slots in the order they were first taken (slot + 1; slots are never given back), so collect_drawn_recent visits only those.
+std::atomic<uint16_t> g_drawn_used[kDrawnSlots];
+std::atomic<uint32_t> g_drawn_used_n{0};
 std::atomic<uint32_t> g_frame{1};             // play mode frames (menu_in_game runs once per frame)
-std::atomic<uint64_t> g_draw_calls{0};
+std::atomic<bool> g_draws_seen{false};        // a pane draw went through the hooks (set once: no shared counter on the drawing threads)
 
 // "Drawn lately" is the play-mode frames of the last 100 ms (two game frames at 24 fps), not a fixed count: play mode runs a frame per
 // pass of its loop, not per game frame (60 to 760 a second on a headless desktop against 24 to 60 game frames), and the bag draws parts
@@ -58,8 +61,32 @@ void drawn_mark(uint64_t lay, uint32_t frame) {
     size_t h = drawn_slot(lay);
     for (int k = 0; k < 32; ++k, h = (h + 1) & (kDrawnSlots - 1)) {
         uint64_t key = g_drawn_key[h].load(std::memory_order_relaxed);
-        if (key == 0 && g_drawn_key[h].compare_exchange_strong(key, lay, std::memory_order_relaxed)) key = lay;
-        if (key == lay) { g_drawn_frame[h].store(frame, std::memory_order_relaxed); return; }
+        if (key == 0 && g_drawn_key[h].compare_exchange_strong(key, lay, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+            g_drawn_frame[h].store(frame, std::memory_order_relaxed);
+            const uint32_t idx = g_drawn_used_n.fetch_add(1, std::memory_order_relaxed);
+            if (idx < kDrawnSlots) g_drawn_used[idx].store(static_cast<uint16_t>(h + 1), std::memory_order_release);
+            return;
+        }
+        if (key == lay) {
+            if (g_drawn_frame[h].load(std::memory_order_relaxed) != frame)
+                g_drawn_frame[h].store(frame, std::memory_order_relaxed);
+            return;
+        }
+    }
+}
+
+// Every layout drawn_recent would accept, from the taken slots only (the scan's drawn set, without a walk over the pools).
+void collect_drawn_recent(std::vector<uint64_t>& out) {
+    out.clear();
+    const uint32_t now = g_frame.load(std::memory_order_relaxed), sf = st().screen_frame.load(std::memory_order_acquire);
+    const uint32_t n = std::min<uint32_t>(g_drawn_used_n.load(std::memory_order_relaxed), static_cast<uint32_t>(kDrawnSlots));
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint16_t s1 = g_drawn_used[i].load(std::memory_order_acquire);
+        if (!s1) continue;
+        const size_t h = s1 - 1u;
+        const uint32_t f = g_drawn_frame[h].load(std::memory_order_relaxed);
+        if (f && now - f <= g_drawn_frames && static_cast<int32_t>(f - sf) > 0)
+            if (const uint64_t lay = g_drawn_key[h].load(std::memory_order_relaxed)) out.push_back(lay);
     }
 }
 
@@ -77,7 +104,7 @@ bool drawn_recent(uint64_t lay) {
     return false;
 }
 
-bool draw_hooks_live() { return g_draw_calls.load(std::memory_order_relaxed) != 0; }
+bool draw_hooks_live() { return g_draws_seen.load(std::memory_order_relaxed); }
 
 // Each pane that went through a draw: the frame, and the world matrix, size and anchor as the draw read them (the rect is the drawn one,
 // whatever parent or animation moved it). Written by the drawing thread (the data, then the frame), read by the scan.
@@ -148,15 +175,14 @@ void mark_with_ancestors(uint64_t pane, uint32_t frame) {
 int hook_pane_draw(::Ctx* c, uint64_t, void* user) {
     const uint64_t pane = c->x[reinterpret_cast<uintptr_t>(user)];
     const uint32_t frame = g_frame.load(std::memory_order_relaxed);
-    thread_local uint64_t last_pane_lay = 0;
-    thread_local uint32_t last_frame = 0;
     if (!pane) return 0;
     const uint64_t lay = *reinterpret_cast<const uint64_t*>(pane + kPaneLayout);    // the draw itself reads it next
-    g_draw_calls.fetch_add(1, std::memory_order_relaxed);
+    // Several job threads draw panes at once: plain loads first, a store only on a change (no atomic add, no thread_local access).
+    if (!g_draws_seen.load(std::memory_order_relaxed)) g_draws_seen.store(true, std::memory_order_relaxed);
     if (menu_picture::pane_drawn_shown(pane)) mark_with_ancestors(pane, frame);
-    if (!lay || (lay == last_pane_lay && frame == last_frame)) return 0;
-    last_pane_lay = lay;
-    last_frame = frame;
+    if (!lay) return 0;
+    const size_t h0 = drawn_slot(lay);
+    if (g_drawn_key[h0].load(std::memory_order_relaxed) == lay && g_drawn_frame[h0].load(std::memory_order_relaxed) == frame) return 0;
     drawn_mark(lay, frame);
     return 0;
 }

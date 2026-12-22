@@ -455,7 +455,7 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     if (!cs) return;
     if (g_trace_hooks && trace_skip_dispatch(cs->hash)) return;
     const ShaderInfo* stages[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, cs};
-    const ProgLayout* pl = prog_layout(stages);
+    const ProgLayout* pl = prog_layout_rt(stages);
     if (!pl) return;
     prepare_textures(*pl);
     end_pass();

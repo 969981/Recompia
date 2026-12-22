@@ -298,8 +298,8 @@ std::atomic<void (*)()> g_blocked_fn{nullptr};
 // One sleep of t (k held), for ms at most, ended by kick(t). cv: on t's condition variable, back with k held. address: on t's park word,
 // read under k so that a kick after the release ends the wait at once; back with k released. On the thread set_blocked_hook names it
 // sleeps 10 ms at most and, when that runs out, calls the hook with k released. Every caller loops and re-checks its condition, so a
-// wake that comes while the hook runs is not lost.
-void sleep_locked(KLock& k, KThread& t, DWORD ms) {
+// wake that comes while the hook runs is not lost. allow_spin false: no [kernel] sync spin before the sleep.
+void sleep_locked(KLock& k, KThread& t, DWORD ms, bool allow_spin = true) {
     const SyncCfg& c = sync_cfg();
     if (c.stats) stats_count(g_stats.sleeps);
     void (*fn)() = g_blocked_fn.load(std::memory_order_acquire);
@@ -317,9 +317,10 @@ void sleep_locked(KLock& k, KThread& t, DWORD ms) {
     if (fn) ms = std::min<DWORD>(ms, 10);
     const uint32_t seen = t.park.load();
     k.unlock();
-    if (c.spin_ns) {
+    if (c.spin_ns && allow_spin) {
         static thread_local int64_t tl_spin_ns = c.spin_ns;
         static thread_local uint32_t tl_misses = 0;   // waits in a row without a wake during the spin
+        static thread_local uint32_t tl_probe = 16;   // misses before the full spin is tried again: doubles up to 256 while it keeps missing
         if (const int64_t span = ms == INFINITE ? tl_spin_ns : std::min<int64_t>(tl_spin_ns, static_cast<int64_t>(ms) * 1000000)) {
             const uint64_t until = qpc::now_ns() + static_cast<uint64_t>(span);
             do {
@@ -327,14 +328,22 @@ void sleep_locked(KLock& k, KThread& t, DWORD ms) {
                     if (t.park.load(std::memory_order_relaxed) != seen) {
                         if (c.stats) stats_count(g_stats.spin_hits);
                         tl_misses = 0;
-                        tl_spin_ns = std::min(c.spin_ns, tl_spin_ns * 2);
+                        tl_probe = 16;
+                        tl_spin_ns = std::min(c.spin_ns, std::max<int64_t>(kSpinFloorNs, tl_spin_ns * 2));
                         return;
                     }
                     YieldProcessor();
                 }
             } while (qpc::now_ns() < until);
         }
-        tl_spin_ns = ++tl_misses % 16 == 0 ? c.spin_ns : tl_spin_ns >= kSpinFloorNs ? tl_spin_ns / 2 : 0;
+        if (ms > 0) {   // a zero timeout is a poll: not a miss
+            tl_spin_ns = tl_spin_ns >= kSpinFloorNs ? tl_spin_ns / 2 : 0;
+            if (++tl_misses >= tl_probe) {
+                tl_misses = 0;
+                tl_spin_ns = c.spin_ns;
+                tl_probe = std::min<uint32_t>(tl_probe * 2, 256u);
+            }
+        }
     }
     if (!address_wait_word(&t.park, seen, ms == INFINITE ? -1 : static_cast<int64_t>(ms) * 1000000) && fn) fn();
 }
@@ -344,10 +353,10 @@ void sleep_locked(KLock& k, KThread& t, DWORD ms) {
 // [sched] precise_waits: whole ms rounded down while more than 2.5 ms remain, then the last stretch on the thread's waitable timer with the
 // lateness correction (precise_wait.cpp), ended early by kick(). From pokopia-native (MIT), windows/src/nxrt/host/hle_thread.c block @7c3655d
 // (their last stretch cannot be woken; here an event is). Not under the deterministic clock (now_ns is then virtual time).
-void sleep_rem_locked(KLock& k, KThread& t, int64_t rem_ns) {
-    if (rem_ns < 0) return sleep_locked(k, t, INFINITE);
+void sleep_rem_locked(KLock& k, KThread& t, int64_t rem_ns, bool allow_spin = true) {
+    if (rem_ns < 0) return sleep_locked(k, t, INFINITE, allow_spin);
     if (precise_waits_enabled() && !clock::is_virtual()) {
-        if (rem_ns > 2500000) return sleep_locked(k, t, static_cast<DWORD>(std::min<int64_t>((rem_ns - 1500000) / 1000000, 0x7FFFFFFE)));
+        if (rem_ns > 2500000) return sleep_locked(k, t, static_cast<DWORD>(std::min<int64_t>((rem_ns - 1500000) / 1000000, 0x7FFFFFFE)), allow_spin);
         struct Event {
             HANDLE h = CreateEventW(nullptr, FALSE, FALSE, nullptr);
             ~Event() { if (h) CloseHandle(h); }
@@ -364,7 +373,7 @@ void sleep_rem_locked(KLock& k, KThread& t, int64_t rem_ns) {
         }
     }
     const int64_t m = (rem_ns + 999999) / 1000000;
-    sleep_locked(k, t, static_cast<DWORD>(m > 0x7FFFFFFE ? 0x7FFFFFFE : m));
+    sleep_locked(k, t, static_cast<DWORD>(m > 0x7FFFFFFE ? 0x7FFFFFFE : m), allow_spin);
 }
 
 // Waits (k held) until t.wake or the timeout. False on timeout, with k held: the caller takes t out of its queue. True when woken, with
@@ -577,27 +586,36 @@ uint32_t signal_to_address(uint64_t addr, uint32_t type, int32_t value, int32_t 
 
 uint32_t wait_synchronization(const uint32_t* handles, int32_t count, int64_t timeout_ns, int32_t* index_out) {
     if (count < 0 || count > 0x40) return kOutOfRange;
-    std::vector<std::shared_ptr<KObject>> objs;
+    std::shared_ptr<KObject> small_objs[8];   // up to 8 handles (nearly every wait) without a heap allocation
+    std::vector<std::shared_ptr<KObject>> heap_objs;
+    std::shared_ptr<KObject>* objs = small_objs;
+    if (count > 8) {
+        heap_objs.resize(static_cast<size_t>(count));
+        objs = heap_objs.data();
+    }
     for (int i = 0; i < count; i++) {
         auto o = handle_get(handles[i]);
         if (!o) {
             if (index_out) *index_out = -1;
             return kInvalidHandle;
         }
-        objs.push_back(std::move(o));
+        objs[i] = std::move(o);
     }
     auto ready = [&]() -> int {
         for (int i = 0; i < count; i++)
             if (objs[i]->signaled()) return i;
         return -1;
     };
+    const EventState* single_ev = (count == 1 && objs[0]->type() == ObjType::Event)
+        ? static_cast<const KEvent*>(objs[0].get())->state.get() : nullptr;
     const int64_t until = timeout_ns <= 0 ? 0 : now_ns() + timeout_ns;
     KLock k;
     KThread& me = self();
+    me.wait_event = single_ev;
     g_sync_waiters.push_back(&me);
     struct Leave {
         KThread* t;
-        ~Leave() { remove_from(g_sync_waiters, t); }
+        ~Leave() { t->wait_event = nullptr; remove_from(g_sync_waiters, t); }
     } leave{&me};
     for (;;) {
         if (me.cancel_sync) {
@@ -626,7 +644,7 @@ uint32_t wait_synchronization(const uint32_t* handles, int32_t count, int64_t ti
                 n += std::snprintf(b + n, sizeof b - static_cast<size_t>(n), " 0x%x", handles[k]);
             NXLOG_D("svc", "%s (timeout %lld ns)", b, static_cast<long long>(timeout_ns));
         }
-        sleep_rem_locked(k, me, rem);
+        sleep_rem_locked(k, me, rem, false);   // no spin: these are event waits of milliseconds (vsync, audio), far longer than the spin
         if (!k.held()) k.lock();
     }
 }
@@ -652,9 +670,13 @@ uint32_t cancel_synchronization(uint32_t thread_handle) {
     return kOk;
 }
 
-void notify_waitable_changed() {
+// An event that was already signalled wakes nobody (its waiters saw it under the kernel lock); a waiter on one other event
+// (KThread::wait_event) is not woken for this one. Waiters on several handles are always woken.
+void signal_event_state(EventState& st) {
+    if (st.signaled.exchange(true, std::memory_order_seq_cst)) return;
     KLock k;
-    for (KThread* t : g_sync_waiters) kick(*t);
+    for (KThread* t : g_sync_waiters)
+        if (!t->wait_event || t->wait_event == &st) kick(*t);
 }
 
 // ---- gauges (include/nxrt/gauge.h): wait-queue lengths ----

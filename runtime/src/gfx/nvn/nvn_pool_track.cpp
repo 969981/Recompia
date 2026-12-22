@@ -108,14 +108,20 @@ void ptrack_before_copy(PoolTrack* t, uint64_t first, uint64_t count, uint32_t f
             }
         }
     };
+    // Stagger hot-page expiry by 32-page (128 KiB) block so contiguous runs stay coalesced, and cap per frame (render thread only).
+    constexpr uint32_t kCoolPagesPerFrame = 32;
+    static uint32_t cool_frame = 0, cooled_now = 0;
+    if (cool_frame != frame) { cool_frame = frame; cooled_now = 0; }
     for (uint64_t i = 0; i < count; ++i) {
         const uint64_t p = first + i;
         if (t->hot[p]) {
-            if (frame - t->mark[p] <= hot_presents(t->level[p])) {
+            const uint32_t stagger = (static_cast<uint32_t>(p >> 5) * 2654435761u) & 511u;
+            if (frame - t->mark[p] <= hot_presents(t->level[p]) + stagger || cooled_now >= kCoolPagesPerFrame) {
                 gens[i] = 0;
                 arm_run(i);
                 continue;
             }
+            ++cooled_now;
             t->hot[p] = 0;
             g_hot_now.fetch_sub(1, std::memory_order_relaxed);
         } else if (t->gen[p] && mem::ww::page_valid(t->region, p)) {

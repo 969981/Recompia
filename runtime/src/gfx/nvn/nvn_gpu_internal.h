@@ -91,7 +91,9 @@ struct Frame {
     // inline uniform data). align is a power of two.
     UploadAlloc upload(VkDeviceSize size, VkDeviceSize align);
     // Like upload, from the slot's own upload memory only: empty when it is full (no staging buffer is made).
-    UploadAlloc upload_ring(VkDeviceSize size, VkDeviceSize align);
+    // reserve: bytes kept free at the tail of the ring for later per-draw uploads of the same submission.
+    // as_tex: requires host-coherent ring memory and excludes texture bytes from the draw-ring histogram.
+    UploadAlloc upload_ring(VkDeviceSize size, VkDeviceSize align, VkDeviceSize reserve = 0, bool as_tex = false);
     // Device-local, host-visible memory valid until the submission has completed: upload_ring when the slot's upload memory is in video
     // memory, else a small ring of the slot's own in video memory made on first use. Empty when full or when no video memory was left for
     // it. Only callers that read nothing from it otherwise (uniform snapshots) take it: it is made only for them.
@@ -115,6 +117,7 @@ struct Frame {
 void defer_destroy(std::function<void()> fn);
 uint64_t completed_serial();      // cached timeline value; call poll_completed() for a fresh read
 uint64_t poll_completed();
+uint64_t poll_completed_nowait();
 uint64_t current_serial();        // the serial of the submission being recorded (or the last one)
 bool wait_serial_run(uint64_t serial);   // nvn_gpu.cpp: blocks until the GPU has run serial and its writes landed (render thread too)
 
@@ -320,8 +323,9 @@ struct ViewRequest {
 // the dummy). Does not upload.
 TexGpu* tex_gpu(Texture* t);
 // [nvn] clear_carry (nvn_replay_pass.cpp): called before an image with a carried clear changes layout or is remade, so the clear is recorded
-// first. Null while nothing is carried (one pointer test per layout change).
-extern void (*g_tex_touch_hook)(Frame& f, TexGpu* g);
+// first. Null while nothing is carried (one pointer test per layout change). `to`: the layout the caller moves the image to (UNDEFINED
+// from a remake); true: the hook left the image in `to` with the barrier that use needs (an edge guard).
+extern bool (*g_tex_touch_hook)(Frame& f, TexGpu* g, VkImageLayout to);
 // tex_gpu for a texture about to be a render target: an image made now gets the resolution scale when the texture qualifies ([gfx]
 // render_scale). tex_gpu_scaled makes the image at a given scale (a copy of a scaled target). Both return the existing image if there is one.
 TexGpu* tex_gpu_attachment(Texture* t);
@@ -330,6 +334,7 @@ float ui_native_scale(const Texture& t);                // [gfx] ui_native: the 
 bool ui_native_note_depth(const Texture& t, bool window_pass);   // [gfx] ui_native: a pass's depth target (window_pass: on a window texture);
                                                                  // true on a phone when a window pass uses a 3D pass's depth target (tex_depth_twin)
 float render_scale();                                   // [gfx] render_scale (1 until known)
+float shadow_map_scale_now();                           // the shadow quality's scale x [gfx] shadow_map_scale: what shadow maps are made at
 float tex_scale(Texture* t);                            // the image size over the NVN size (1 for most textures)
 VkExtent3D tex_image_extent(Texture* t, uint32_t level = 0);   // the image's own size (tex_extent times tex_scale)
 // The scale a render target should have: its own when it was brought back to 1 for good, else the render scale when it qualifies.
@@ -377,10 +382,14 @@ bool tex_copy_buffer_converted(Texture* t, Frame& f, VkBuffer buffer, const VkBu
 // A phone's scene upscale (nvn_gpu_texture_blit.cpp): src (GENERAL layout, format src_fmt, at least ext) blitted 1:1 into level 0 / layer 0
 // of t. False, nothing recorded: t cannot take it (no transfer usage, depth, or a format without blit support).
 bool tex_blit_from(Texture* t, Frame& f, VkImage src, VkFormat src_fmt, VkExtent2D ext);
-// Whether a nearest blit from t into t repeats its texels bit for bit and costs less than copies (nvn_replay_edge.cpp): on an Adreno, a
-// single-sampled 2D colour image with transfer usage, in a format with blit support that a blit does not convert (not sRGB, not SNORM: its two
-// patterns for -1 become one).
+// Whether a nearest blit from t into t repeats its texels bit for bit and costs less than copies (nvn_replay_edge.cpp): on an Adreno or a
+// Mali ([gfx] edge_blit_mali), a single-sampled 2D colour image with transfer usage, in a format with blit support that a blit does not
+// convert (not sRGB, not SNORM: its two patterns for -1 become one).
 bool tex_can_blit_self(Texture* t);
+// [gfx] edge_lazy (nvn_replay_edge.cpp): the barriers around an edge guard's copies, on its images only. enter: each image from the
+// layout of its last use to GENERAL, after that use's writes and reads, before the copies (and its write generations advance, as a
+// layout change to GENERAL would). Else: from the copies to `to` for the use that comes next (UNDEFINED: GENERAL, for any use).
+void tex_edge_barrier(Frame& f, Texture* const* ts, size_t n, VkImageLayout to, bool enter);
 // Phones, [gfx] ui_native: a pass on a window texture that uses the 3D scene's depth target gets this enlarged copy of it at `scale`
 // (blitted again when the target was written since), so the target keeps the render scale. ok: the format can be blitted.
 bool tex_depth_twin_ok(Texture* t);
@@ -654,6 +663,7 @@ void pcopy_note_write(uint64_t gpu_address, uint64_t size, VkBuffer hint = VK_NU
 // index buffer of an indirect draw): the rest of the range is copied too. No-op when copy mode is off.
 void pool_copy_touch(uint64_t gpu_address, uint64_t size);
 uint64_t pcopy_land(uint64_t reached);                // any thread: lands every recorded write of a serial <= reached (read_completed)
+uint64_t pcopy_land_min();                            // lock-free oldest unlanded serial (~0ull when none)
 void pcopy_ring_flush(VkCommandBuffer cb, uint64_t serial);   // phones, [nvn] pool_ring: end of a recording: GPU copies of its writes into the readback ring
 void pcopy_shutdown();                                // pool_shutdown: stops the landing thread, drops records
 void pcopy_log_summary(uint32_t presents);            // every 1200 presents (lazy_drop_idle)

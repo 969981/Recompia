@@ -30,5 +30,6 @@ bool early_wake_enabled();
 uint32_t early_wake_token();            // any thread: the wake generation
 void early_wake_arm(uint32_t token);    // a guest thread, after a poll that answered "not yet"; no-op when off or on a host thread
 void early_wake_fire();                 // any thread; cheap when no thread sleeps (one atomic add and one load)
+bool early_wake_has_sleepers();         // any thread; true while at least one thread is blocked in address_wait_ns on g_gen
 
 }  // namespace nxrt::kernel

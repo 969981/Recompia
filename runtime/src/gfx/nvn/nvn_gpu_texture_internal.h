@@ -90,18 +90,55 @@ struct DeferredReadback {
     }
 };
 
-struct TexGpu {
-    bool promoted = false;                              // HDR scene pipeline: an 8-bit sRGB render target kept as RGBA16F (src/gfx/extras/hdr_nvn.h)
-    gfx::Image img;                                     // the image; created without a view (views are cached below)
+struct alignas(64) TexGpu {
+    // A view's fields in 128 bits, exact for every view view_for is asked for: a = format | (type, aspect, base level, level count and
+    // swizzle in 3 / 3 / 6 / 6 / 4x3 bits) << 32 (view types and swizzles are below 8, aspects color / depth / stencil, an image has
+    // fewer than 64 levels (a Vulkan image has at most 32)), b = base layer | layer count << 32.
+    struct ViewKey {
+        uint64_t a = 0, b = 0;
+        bool operator==(const ViewKey& o) const { return ((a ^ o.a) | (b ^ o.b)) == 0; }
+    };
+    struct ViewEntry {
+        ViewKey k;
+        VkImageView v = VK_NULL_HANDLE;
+    };
+    struct ViewCache {
+        ViewEntry fast[2];                              // most textures have one or two views: found without leaving the TexGpu
+        std::vector<ViewEntry> extra;                   // the third and later views (render targets with a view per level)
+        VkImageView find(ViewKey k) {
+            if (fast[0].v && fast[0].k == k) return fast[0].v;
+            if (fast[1].v && fast[1].k == k) return fast[1].v;
+            for (ViewEntry& e : extra) {
+                if (e.k == k) {
+                    std::swap(fast[1], e);              // the view asked for moves into the second inline slot
+                    return fast[1].v;
+                }
+            }
+            return VK_NULL_HANDLE;
+        }
+        void add(ViewKey k, VkImageView v) {
+            if (!v) return;
+            if (!fast[0].v) { fast[0] = {k, v}; return; }
+            if (!fast[1].v) { fast[1] = {k, v}; return; }
+            extra.push_back({k, v});
+        }
+        template <class Fn>
+        void clear_with(Fn&& fn) {
+            for (ViewEntry& e : fast)
+                if (e.v) { fn(e.v); e = {}; }
+            for (const ViewEntry& e : extra) fn(e.v);
+            extra.clear();
+        }
+    };
+    // The fields a binding reads (format, levels, aspect, layout, usage, scale) fill the first 64 bytes, the inline views start the next 64.
     const FormatInfo* fmt = nullptr;
     VkFormat format = VK_FORMAT_UNDEFINED;              // the image format: the NVN one, its fallback, or BC7 for ASTC
     VkImageType type = VK_IMAGE_TYPE_2D;
     VkExtent3D base = {1, 1, 1};                        // level 0 extent (depth for 3D images)
     uint32_t levels = 1, layers = 1;
-    VkImageUsageFlags usage = 0;
-    VkImageCreateFlags cflags = 0;                      // the create flags the image was made with
+    uint32_t level_skip = 0;                            // [gfx] texture_cap: guest levels dropped from the top (image level i = guest level i + level_skip)
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;   // tracked layout (the same for every level and layer)
+    bool promoted = false;                              // HDR scene pipeline: an 8-bit sRGB render target kept as RGBA16F (src/gfx/extras/hdr_nvn.h)
     bool failed = false;                                // no image: the texture is not usable on the GPU (logged once)
     bool transcoded = false;                            // ASTC stored as BC7
     bool mutable_fmt = false;                           // sRGB and UNORM views of the image are allowed
@@ -109,8 +146,12 @@ struct TexGpu {
     bool depth = false;                                 // depth and/or stencil aspect
     bool uploaded = false;                              // the image holds the storage's content (or the black fallback)
     bool gpu_written = false;                           // rendered by the GPU since the CPU last wrote the storage
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;   // tracked layout (the same for every level and layer)
+    VkImageUsageFlags usage = 0;
     float scale = 1.0f;                                 // resolution scale: base is the NVN size times this ([gfx] render_scale, render targets only)
-    uint32_t level_skip = 0;                            // [gfx] texture_cap: guest levels dropped from the top (image level i = guest level i + level_skip)
+    ViewCache views;
+    gfx::Image img;                                     // the image; created without a view (views are cached above)
+    VkImageCreateFlags cflags = 0;                      // the create flags the image was made with
     bool scale_blocked = false;                         // was scaled, brought back to 1 (bound as a storage image, or paired with an unscaled target)
     // tex_depth_twin: this depth image enlarged for a pass on a window texture (phones), its view, and the write generation it holds
     gfx::Image twin;
@@ -118,7 +159,6 @@ struct TexGpu {
     VkExtent2D twin_ext = {0, 0};
     uint64_t twin_gen = UINT64_MAX;                     // UINT64_MAX: not copied yet
     VkImageLayout twin_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    std::map<std::array<uint32_t, 12>, VkImageView> views;
     int refs = 1;                                       // texture objects over the same storage share one image (render thread)
     struct SparseState* sparse = nullptr;               // a sparse-residency image (a big texture of a virtual pool), else null
     // CPU-streamed textures (tex_ensure_current): uploads for CPU writes that came at most kStreamGap presents apart, in a row

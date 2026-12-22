@@ -535,7 +535,7 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
     if (g_cmd.dirty & kPipe) {
         const ShaderInfo* stages[6] = {vs, S.stage[kFragment], S.stage[kGeometry], tcs_now(), S.stage[kTessEval], nullptr};
         if (!g_cmd.pl || !std::equal(std::begin(stages), std::end(stages), g_cmd.pl_stages)) {
-            g_cmd.pl = prog_layout(stages);
+            g_cmd.pl = prog_layout_rt(stages);
             std::copy(std::begin(stages), std::end(stages), g_cmd.pl_stages);
             g_cmd.fs_square = -1;
         }

@@ -128,8 +128,8 @@ And on the **Performance** tab:
 
 | Setting | What it does |
 |---|---|
-| **Upscaler** | **SGSR** (Snapdragon Game Super Resolution, the default and the recommended choice: cheaper and steadier) sharpens the enlarged 3D picture. **SGSR 2** builds more detail over several frames, but costs more and can shimmer slightly while moving; it is not offered on phones with the low memory profile. **Off** stretches the picture. Menus stay sharp either way. Applies when the settings are saved. |
-| **Sharpness** | How much SGSR 2 sharpens its picture (SGSR does not use it). Changes at once. |
+| **Upscaler** | **SGSR** (Snapdragon Game Super Resolution, the default and the recommended choice: cheaper and steadier) sharpens the enlarged 3D picture. **SGSR 2** builds more detail over several frames, but costs more and can shimmer slightly while moving. **FSR 3** (AMD FidelityFX Super Resolution 3.1) gives the steadiest, most detailed picture and costs the most GPU time: for powerful phones. SGSR 2 and FSR 3 are not offered on phones with the low memory profile. **Off** stretches the picture. Menus stay sharp either way. Applies when the settings are saved. |
+| **Sharpness** | How much SGSR 2 or FSR 3 sharpens its picture (SGSR does not use it). Changes at once. |
 
 ## Mods and translations
 

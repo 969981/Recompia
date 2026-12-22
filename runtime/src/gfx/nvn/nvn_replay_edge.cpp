@@ -43,8 +43,9 @@ std::vector<Guard> g_lazy;       // [gfx] edge_lazy: guards not recorded yet, on
 uint64_t g_lazy_saved = 0, g_lazy_done = 0;
 
 // The last column and row of the part (vw x vh) of target tg into the next kBand columns and rows (outside a pass, after a barrier).
-void copy_band(Texture* t, const Target& tg, uint32_t vw, uint32_t vh, uint32_t W, uint32_t H) {
-    tex_transition(t, *F, VK_IMAGE_LAYOUT_GENERAL);
+// in_general: the image is in GENERAL already (tex_edge_barrier).
+void copy_band(Texture* t, const Target& tg, uint32_t vw, uint32_t vh, uint32_t W, uint32_t H, bool in_general = false) {
+    if (!in_general) tex_transition(t, *F, VK_IMAGE_LAYOUT_GENERAL);
     const VkImageSubresourceLayers sub{VK_IMAGE_ASPECT_COLOR_BIT, tg.level, tg.layer, tg.layers};
     if (tex_can_blit_self(t)) {           // two stretched regions instead of one copy per column and row
         const int32_t w = static_cast<int32_t>(vw), h = static_cast<int32_t>(vh);
@@ -154,32 +155,79 @@ void edge_guard_after_pass() {
 // band comes after the guard.
 bool edge_lazy_pending() { return !g_lazy.empty(); }
 
-static void run_guards(std::vector<Guard>& list) {
-    if (list.empty()) return;
+// A waiting guard's copies get barriers on their own images only (tex_edge_barrier), from the stages of their last use to the copies and
+// from the copies to the stages of their next use, instead of two full barriers. Same copies and same final layouts; the hazards the full
+// barriers covered:
+// - the copies after the image's earlier writes and reads (the passes into it, a carried clear, any other use): the enter barrier waits for
+//   the stages of the layout the image was last used in (attachment output, or all commands for any other layout), as a layout change of
+//   the image would; a carried clear of the image is recorded before it, as a layout change of the image records it (touch hook);
+// - every later use after the copies: the image is in `to` with the barrier for that use's stages (as image_barrier's narrow masks), or in
+//   GENERAL after all commands; any other use changes its layout first, and that barrier waits for the stages of `to`;
+// - other images and buffers are not touched by the copies: their pass writes stay in g_bar.pending and the GPU work record keeps its kinds
+//   (only the transfer kind these copies added is taken back), so the next barrier they need still comes as before.
+// Returns true when every image of the list is in `to` now (never for UNDEFINED, which leaves them in GENERAL).
+static bool run_guards(std::vector<Guard>& list, VkImageLayout to) {
+    if (list.empty()) return false;
     std::vector<Guard> run;
     run.swap(list);                       // before the transitions below: their touch hook must not see these again
     touch_hook_sync();
     const BarrierBatchPause pause(F->cb);   // from a layout change inside a barrier batch: the copies after its barriers, not before
-    memory_barrier(F->cb);
-    g_bar.pending.clear();
+    std::vector<Texture*> ts;
     for (const Guard& gd : run)
-        if (tex_gpu(gd.tex.get()) == gd.g) copy_band(gd.tex.get(), gd.tg, gd.vw, gd.vh, gd.W, gd.H);
-    memory_barrier(F->cb);
+        if (tex_gpu(gd.tex.get()) == gd.g) {
+            pending_clears_take(gd.g);    // [nvn] clear_carry: a carried clear of the image first, in its attachment layout
+            ts.push_back(gd.tex.get());
+        }
     g_lazy_done += run.size();
+    if (ts.empty()) return false;
+    const uint32_t kinds_before = gfx::work_kinds().load(std::memory_order_acquire);
+    tex_edge_barrier(*F, ts.data(), ts.size(), VK_IMAGE_LAYOUT_GENERAL, true);
+    for (const Guard& gd : run)
+        if (tex_gpu(gd.tex.get()) == gd.g) copy_band(gd.tex.get(), gd.tg, gd.vw, gd.vh, gd.W, gd.H, true);
+    tex_edge_barrier(*F, ts.data(), ts.size(), to, false);
+    // The copies' transfer work is complete before every later use of their images (the barrier above): no full barrier is owed for it.
+    // Kept while a one-shot submission is in flight (its copies mark the record too), as work_reset does.
+    if (!(kinds_before & gfx::kWorkTransfer) && gfx::work_inflight().load(std::memory_order_acquire) == 0) {
+        gfx::work_kinds().fetch_and(~gfx::kWorkTransfer, std::memory_order_acq_rel);
+        if (gfx::work_inflight().load(std::memory_order_acquire) > 0) gfx::work_mark(gfx::kWorkAll);
+    }
+    // The guarded images' pass writes are covered by the enter barrier; an entry whose image changed layout since was covered by that change.
+    std::erase_if(g_bar.pending, [&](const PendingWrite& w) {
+        Texture* pt = w.tex.get();
+        TexGpu* p = (pt && pt->gpu) ? tex_gpu(pt) : nullptr;   // only an image that exists: never create one here
+        return !p || tex_layout(pt) != w.layout || std::any_of(run.begin(), run.end(), [&](const Guard& gd) { return gd.g == p; });
+    });
+    return to != VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
-void edge_touch(TexGpu* g) {
+bool edge_touch(TexGpu* g, VkImageLayout to) {
     std::vector<Guard> due;
     for (size_t k = 0; k < g_lazy.size();) {
         if (g_lazy[k].g == g) { due.push_back(g_lazy[k]); g_lazy.erase(g_lazy.begin() + static_cast<std::ptrdiff_t>(k)); }
         else ++k;
     }
-    run_guards(due);
+    return run_guards(due, to);
 }
 
-void edge_flush_all() { run_guards(g_lazy); }
+// After the pass of a draw ended (prepare_textures): the waiting guards of the colour textures it samples, current on the GPU (an upload
+// would replace the image's contents first: those keep the guard at their own layout change), all in one run that leaves them sampled.
+void edge_touch_batch(const std::vector<Texture*>& need) {
+    if (g_lazy.empty()) return;
+    std::vector<Guard> due;
+    for (Texture* t : need) {
+        if (!t || t->cpu_dirty.load() || !tex_current_on_gpu(t) || tex_is_depth(t) || tex_sampled_layout(t) != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) continue;
+        TexGpu* g = tex_gpu(t);
+        for (size_t k = 0; k < g_lazy.size();) {
+            if (g_lazy[k].g == g) { due.push_back(g_lazy[k]); g_lazy.erase(g_lazy.begin() + static_cast<std::ptrdiff_t>(k)); }
+            else ++k;
+        }
+    }
+    run_guards(due, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
 
-bool edge_before_begin(Texture* t, const VkRect2D& area, bool known, VkRect2D* keep, bool clears) {
+void edge_flush_all() { run_guards(g_lazy, VK_IMAGE_LAYOUT_UNDEFINED); }
+
+bool edge_before_begin(Texture* t, const VkRect2D& area, bool known, VkRect2D* keep, bool clears, VkImageLayout to) {
     if (g_lazy.empty() || !t) return false;
     TexGpu* g = tex_gpu(t);
     for (size_t k = 0; k < g_lazy.size(); ++k) {
@@ -196,7 +244,7 @@ bool edge_before_begin(Texture* t, const VkRect2D& area, bool known, VkRect2D* k
             else *keep = {{0, 0}, {std::min(keep->extent.width, gd.vw), std::min(keep->extent.height, gd.vh)}};
             return false;
         }
-        edge_touch(g);
+        edge_touch(g, to);
         return true;
     }
     return false;

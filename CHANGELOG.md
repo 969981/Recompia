@@ -26,6 +26,31 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+## 0.25.11 (build C: Cerberus Hotfix a11)
+
+**Update** in the desktop launcher or install the new Android APK over your current version. Your saves and translated shaders are kept. No **Set up again** is needed. On Adreno, the first session may stutter briefly while the driver compiles shaders for the corrected shadow scales.
+
+### Android
+- Powerful phones can now select **FSR 3** under Upscaler.
+- Android recognizes complete game dumps that read all RomFS files directly from a `.nup` package. This fixes #1400.
+- Renaming a player keeps their custom nickname. New players inherit the phone's menu setting.
+- Reduced frame hitches by spreading idle memory cleanup across frames. Small texture uploads reuse memory, and temporary texture buffers are released sooner.
+- Corrected shadows when shadow quality and map scale interact. Reduced the work Mali GPUs do at lower resolutions.
+- Reduced CPU work for audio processing, game code dispatch and texture lookups on supported phones.
+
+### Graphics and performance
+- SGSR 2 sharpens dark and bright edges more evenly and uses fewer passes. The optional `sgsr2_still` setting steadies a stationary view but can leave trails behind moving objects.
+- FSR 3 now uses the correct world scale and avoids automatic exposure on SDR images. On game 3.0.0, the ground marker moves with the ground when using temporal upscaling.
+- Fixed a timing issue when presenting frames and a case where a graphics flush request could be lost.
+- Reduced idle CPU use, repeated controller vibration commands and work spent checking inactive menus.
+
+### Developer tools
+- Added a developer teleport option and Android tools for performance comparisons and extended runs.
+
+### Contributors
+- Thanks to @Copexit for 24 PRs covering graphics, performance, audio, input, player profiles and developer tools (#1386, #1387, #1388, #1389, #1390, #1391, #1392, #1393, #1394, #1395, #1396, #1397, #1398, #1402, #1403, #1406, #1407, #1408, #1409, #1410, #1411, #1412, #1413, #1414).
+- Thanks to @chrisdanbg for fixing Android validation of game files read directly from .nup packages (#1405).
+
 ## 0.25.10 (build C: Cyclops Hotfix a10)
 
 **Update** in the desktop launcher or install the new Android APK over your current version. Saves and translated shaders are kept. No **Set up again** is needed. On Adreno, you may see brief stutters during the first session while the graphics driver compiles changed shaders.

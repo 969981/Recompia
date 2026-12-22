@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">すべて: 温度と負荷も表示</string>
     <string name="ui_set_upscale">アップスケーラー</string>
     <string name="ui_set_upscale_off">オフ</string>
+    <string name="ui_set_upscale_fsr3">FSR 3（高性能スマホ向け）</string>
     <string name="ui_set_upscale_note">SGSRは拡大した3D映像をくっきりさせます。メニューと文字は常に鮮明です。</string>
     <string name="ui_set_game">ゲーム</string>
     <string name="ui_set_language">言語</string>
@@ -477,7 +478,7 @@
     <string name="ui_saves_import">セーブをインポート</string>
     <string name="ui_saves_import_folder">セーブフォルダーをインポート</string>
     <string name="ui_saves_import_yes">インポート</string>
-    <string name="ui_saves_import_facts">現在のセーブはまずバックアップフォルダーに移動され、元のデータは読み取りのみです。コピーしたセーブは、Link Playで元のセーブと一緒に参加できません。</string>
+    <string name="ui_saves_import_facts">この端末にある全プレイヤーのセーブはまずバックアップフォルダーに移動され、元のデータは読み取りのみです。コピーしたセーブは、Link Playで元のセーブと一緒に参加できません。</string>
     <string name="ui_saves_exported">%1$d個のファイルをエクスポートしました。</string>
     <string name="ui_saves_imported">セーブをインポートしました。以前のセーブは %1$s にあります。</string>
     <string name="ui_saves_bad_zip">そのzipにはセーブフォルダーがありません。</string>

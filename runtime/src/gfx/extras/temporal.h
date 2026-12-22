@@ -40,7 +40,21 @@ struct TemporalFrame {
     bool hdr = true;                 // scene-referred colour (before the tone map); false: display-referred, 0..1
     float frame_ms = 16.7f;
     float near_z = 0.1f, far_z = 1000.0f, fov_y = 1.0f, aspect = 1.0f;
+    float meters_per_unit = 1.0f;    // metres in one view-space unit (game::CameraBlock::meters_per_unit)
     float sharpness = 0.0f;          // 0..1, FSR's RCAS
+    // SGSR 2 only ([upscale] sgsr2_*, sgsr2_keys):
+    bool still_zero_mv = false;      // a still camera (bit-equal unjittered view-projections) gets exactly zero motion
+    // fused: no input pass ran; SGSR 2's convert reads the game's colour (raw_color, texelFetch) and depth (raw_depth, depth_size large)
+    // itself and makes the motion from reproj / jit_ndc / zmap (the input pass's push constants). color / depth / motion then carry only the size.
+    bool fused = false;
+    VkImageView raw_color = VK_NULL_HANDLE, raw_depth = VK_NULL_HANDLE;
+    VkImageLayout raw_depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkExtent2D depth_size = {};
+    float reproj[16] = {}, jit_ndc[2] = {}, zmap[2] = {};
+    // SGSR 2's own RCAS (peak-normalised sqrt space) into sharp_out (out large); no view: no sharpening in the backend.
+    TemporalImage sharp_out;
+    float rcas_peak = 1.0f;
+    bool rcas_pre = false;   // the upscale stores the RCAS's sqrt space, SGSR2_RCAS_PRE reads it as is
     // camera (column-vector convention, stored column-major: the memory layout of a row-major matrix in row-vector convention, as Streamline wants)
     float view_to_clip[16] = {}, clip_to_view[16] = {}, clip_to_prev_clip[16] = {}, prev_clip_to_clip[16] = {};
     float cam_pos[3] = {}, cam_up[3] = {}, cam_right[3] = {}, cam_fwd[3] = {};
@@ -60,7 +74,7 @@ bool temporal_wanted();   // a temporal mode is selected and the game names a ca
 const game::CameraBlock* temporal_camera_block();
 uint32_t temporal_camera_bytes();
 // A G-buffer draw: `words` is the camera block's binding (bytes / 4 words). Keeps the first block that holds a valid camera this frame.
-void temporal_note_gbuffer(const uint32_t* words, size_t n_words);
+void temporal_note_gbuffer(const uint32_t* words, size_t n_words, const uint32_t* unjittered = nullptr);
 bool temporal_camera_ready();   // a camera was kept since the last evaluation
 // The scene camera's jitter. A game's own TAA jitter may never reach the camera block, so the
 // runtime jitters every binding of the camera block that holds a valid, unjittered camera: adds a Halton(2, 3) offset of the frame (8
@@ -82,8 +96,19 @@ bool temporal_jitter_matrix(float* f, uint32_t width, uint32_t height, uint64_t 
 // hdr: the colour is the scene before the tone map (else display-referred).
 // The image temporal_evaluate last returned a view of (R16G16B16A16_SFLOAT, GENERAL layout); null before the first result.
 VkImage temporal_output_image();
+// direct: a view (GENERAL layout, RGBA16F, out large from texel 0, 0) SGSR 2's sharpened result may be written into instead of an image of its
+// own; the return value is then `direct`. depth_size: the depth image's size (0: the render size).
 VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView color, VkImageView depth, VkImageLayout depth_layout, VkExtent2D render,
-                              VkExtent2D out, bool depth_neg_one, VkExtent2D out_tex = {}, bool hdr = true);
+                              VkExtent2D out, bool depth_neg_one, VkExtent2D out_tex = {}, bool hdr = true, VkImageView direct = VK_NULL_HANDLE,
+                              VkExtent2D depth_size = {});
+// SGSR 2's parts (read once). On unless their [upscale] key is false: rcas (its own RCAS in sqrt space; off: the shared FSR 1 RCAS),
+// rcas_pre (the upscale stores that space), fuse (the input pass folded into its convert). Off unless true: still (the exact still-camera
+// test, zero motion when still; with camera-only motion its still blend can leave a trail behind objects that move while the camera stands
+// still), direct (that RCAS writes the scene stretch's target where the caller allows it).
+struct Sgsr2Keys {
+    bool still, rcas, rcas_pre, fuse, direct;
+};
+const Sgsr2Keys& sgsr2_keys();
 // Forgets the camera kept this frame (the draw that was to use it never came), so the next frame's G-buffer gives its own.
 void temporal_drop_camera();
 

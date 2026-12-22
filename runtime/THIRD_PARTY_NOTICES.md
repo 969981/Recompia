@@ -403,7 +403,7 @@ Files: `third_party/amd_ffx_api/` (`api/include/ffx_api.h`, `ffx_api_types.h`, `
 Files: `third_party/amd_ffx_sdk/` (the FidelityFX API, the FSR 3 upscaler component, its GLSL shaders and the Vulkan backend; the file list
 and the few changes are in `third_party/amd_ffx_sdk/README.txt`). Copyright (c) Advanced Micro Devices, Inc. Licence text:
 `third_party/amd_ffx_sdk/LICENSE.txt`. Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, release v1.1.4. Built into the
-Linux runtime (`cmake/ffx_sdk.cmake`, `src/gfx/extras/temporal_ffx_linked.cpp`); `third_party/amd_ffx_sdk/linux/` is Recompia's, under the same MIT licence.
+Linux and Android runtimes (`cmake/ffx_sdk.cmake`, `src/gfx/extras/temporal_ffx_linked.cpp`); `third_party/amd_ffx_sdk/linux/` is Recompia's, under the same MIT licence.
 
 ## AMD FidelityFX FSR 3.1 runtime (MIT)
 

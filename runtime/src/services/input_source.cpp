@@ -17,6 +17,7 @@ std::shared_ptr<InputSource> g_src;
 std::mutex g_vib_mu;
 VibrationSink g_vib_fn = nullptr;
 void* g_vib_user = nullptr;
+std::atomic<uint64_t> g_vib_gen{0};
 std::atomic<uint64_t> g_sampled{0};
 // The input filter, called with g_filter_mu held (as the vibration sink).
 std::mutex g_filter_mu;
@@ -47,6 +48,7 @@ void set_vibration_sink(VibrationSink fn, void* user) {
     std::lock_guard<std::mutex> lk(g_vib_mu);
     g_vib_fn = fn;
     g_vib_user = user;
+    g_vib_gen.fetch_add(1, std::memory_order_release);
 }
 
 }  // namespace nxrt::hid
@@ -64,5 +66,7 @@ void vibration_dispatch(uint32_t npad_slot, int hand, const nxrt::hid::Vibration
     std::lock_guard<std::mutex> lk(nxrt::hid::g_vib_mu);
     if (nxrt::hid::g_vib_fn) nxrt::hid::g_vib_fn(npad_slot, hand, v, nxrt::hid::g_vib_user);
 }
+
+uint64_t vibration_sink_gen() { return nxrt::hid::g_vib_gen.load(std::memory_order_acquire); }
 
 }  // namespace nxrt::services

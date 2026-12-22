@@ -74,6 +74,8 @@ void to_float(const M4& a, float* out) { for (int i = 0; i < 16; ++i) out[i] = s
 // The camera of one frame, from the game's camera block in the G-buffer pass (game::CameraBlock, see temporal.h).
 struct Camera {
     M4 vpj, vpu, view, proj_u;
+    M4 vpx;                      // the view-projection as the game wrote it, before the runtime's jitter (has_x): exact, no float32 round trip
+    bool has_x = false;
     double jit[2] = {};          // the projection's jitter in NDC (ndc_jittered = ndc + jit)
     double zsgn = -1;            // sign of the view-space z in front of the camera (-1: right-handed, looking down -z)
     double p22 = 0, p23 = 0, p32 = -1;
@@ -159,7 +161,7 @@ struct State {
     static constexpr uint32_t kRing = 8;
     VkDescriptorSet sets[kRing] = {};
     uint32_t next = 0;
-    Target color, depth, motion, output;
+    Target color, depth, motion, output, sharp;
 };
 State& st() {
     static State s;
@@ -379,7 +381,7 @@ bool temporal_jitter_block(uint32_t* words, size_t n_words, uint32_t width, uint
     return true;
 }
 
-void temporal_note_gbuffer(const uint32_t* words, size_t n_words) {
+void temporal_note_gbuffer(const uint32_t* words, size_t n_words, const uint32_t* unjittered) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     if (s.have_cam) return;
@@ -389,6 +391,12 @@ void temporal_note_gbuffer(const uint32_t* words, size_t n_words) {
     if (!cb || !words || !parse_camera(*cb, words, n_words, c)) {
         ++s.rejected_blocks;
         return;
+    }
+    // The unjittered view-projection rebuilt from the jittered float32 one differs from the game's by float rounding (1 ULP of ~9000 at
+    // camera positions far from the origin), so a still camera never compared still (SGSR 2's still mode). The game's own copy is exact.
+    if (Camera u; unjittered && parse_camera(*cb, unjittered, n_words, u) && std::fabs(u.jit[0]) < 1e-7 && std::fabs(u.jit[1]) < 1e-7) {
+        c.vpx = u.vpj;
+        c.has_x = true;
     }
     s.cam = c;
     s.have_cam = true;
@@ -433,6 +441,13 @@ bool temporal_camera_ready() {
     return s.have_cam;
 }
 
+const Sgsr2Keys& sgsr2_keys() {
+    static const Sgsr2Keys k = {config_get_bool("upscale", "sgsr2_still", false), config_get_bool("upscale", "sgsr2_rcas", true),
+                                config_get_bool("upscale", "sgsr2_rcas_pre", true), config_get_bool("upscale", "sgsr2_fuse", true),
+                                config_get_bool("upscale", "sgsr2_direct", false)};
+    return k;
+}
+
 namespace {
 VkImage g_result_image = VK_NULL_HANDLE;                    // the image temporal_evaluate's last view belongs to (its output, or the sharpened copy)
 std::atomic<float> g_lod_ratio{0.0f};                        // log2(render / output width) of the last evaluation (0: native)
@@ -457,7 +472,7 @@ VkImage temporal_output_image() {
 }
 
 VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView color, VkImageView depth, VkImageLayout depth_layout, VkExtent2D render,
-                              VkExtent2D out, bool depth_neg_one, VkExtent2D out_tex, bool hdr) {
+                              VkExtent2D out, bool depth_neg_one, VkExtent2D out_tex, bool hdr, VkImageView direct, VkExtent2D depth_size) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     const UpscaleMode mode = upscale_mode();
@@ -489,9 +504,13 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
     // The render-size images are made at the largest render size so far and used as a sub-rect (the backends take the render size), so a
     // lower render size (dynamic resolution, a Resolution step) neither waits for the GPU nor loses the history.
     const VkExtent2D in_ext{std::max(render.width, s.max_render.width), std::max(render.height, s.max_render.height)};
-    if (!ensure(s, s.color, in_ext, VK_FORMAT_R16G16B16A16_SFLOAT, "temporal colour") || !ensure(s, s.depth, in_ext, VK_FORMAT_R32_SFLOAT, "temporal depth") ||
-        !ensure(s, s.motion, in_ext, VK_FORMAT_R16G16_SFLOAT, "temporal motion") || !ensure(s, s.output, VkExtent2D{std::max(out.width, out_tex.width), std::max(out.height, out_tex.height)}, VK_FORMAT_R16G16B16A16_SFLOAT,
-                "temporal output"))
+    const bool sgsr2 = mode == UpscaleMode::Sgsr2;
+    const Sgsr2Keys& keys = sgsr2_keys();
+    const bool fused = sgsr2 && keys.fuse;   // the input pass folded into SGSR 2's convert: no colour / depth / motion images of ours
+    if (!fused && (!ensure(s, s.color, in_ext, VK_FORMAT_R16G16B16A16_SFLOAT, "temporal colour") || !ensure(s, s.depth, in_ext, VK_FORMAT_R32_SFLOAT, "temporal depth") ||
+                   !ensure(s, s.motion, in_ext, VK_FORMAT_R16G16_SFLOAT, "temporal motion")))
+        return VK_NULL_HANDLE;
+    if (!ensure(s, s.output, VkExtent2D{std::max(out.width, out_tex.width), std::max(out.height, out_tex.height)}, VK_FORMAT_R16G16B16A16_SFLOAT, "temporal output"))
         return VK_NULL_HANDLE;
 
     // jitter: the projection's offset in NDC -> pixels (FSR convention, picture +y down; NDC +y is the top row)
@@ -541,36 +560,18 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
         if (camera_dot < 0.9 || distance_sq > cut_limit * cut_limit) reset = true;
     }
     const Camera& prev = reset ? cur : s.prev;
+    // SGSR 2: the game's exact unjittered view-projections (Camera::vpx) for the motion and the still test
+    const bool sfix = sgsr2 && keys.still && cur.has_x && prev.has_x;
+    const M4& cur_u = sfix ? cur.vpx : cur.vpu;
+    const M4& prev_u = sfix ? prev.vpx : prev.vpu;
     M4 inv_cur_j, inv_cur_u, inv_prev_u, inv_proj;
-    if (!inverse(cur.vpj, inv_cur_j) || !inverse(cur.vpu, inv_cur_u) || !inverse(prev.vpu, inv_prev_u) || !inverse(cur.proj_u, inv_proj)) return VK_NULL_HANDLE;
-    const M4 reproj = mul(prev.vpu, inv_cur_j);
+    if (!inverse(cur.vpj, inv_cur_j) || !inverse(cur_u, inv_cur_u) || !inverse(prev_u, inv_prev_u) || !inverse(cur.proj_u, inv_proj)) return VK_NULL_HANDLE;
+    const M4 reproj = mul(prev_u, inv_cur_j);
 
     // input pass
     VkDevice d = dev.device();
     const VkPipelineStageFlags2 any = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     const VkAccessFlags2 rw = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    for (Target* t : {&s.color, &s.depth, &s.motion}) {
-        barrier(cb, t->img.image, t->ready ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED, any, rw, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT);
-        t->ready = true;
-    }
-    VkDescriptorSet set = s.sets[s.next];
-    s.next = (s.next + 1) % State::kRing;
-    VkDescriptorImageInfo ii[5] = {{s.nearest, depth, depth_layout},
-                                   {s.nearest, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                   {VK_NULL_HANDLE, s.motion.img.view, VK_IMAGE_LAYOUT_GENERAL},
-                                   {VK_NULL_HANDLE, s.depth.img.view, VK_IMAGE_LAYOUT_GENERAL},
-                                   {VK_NULL_HANDLE, s.color.img.view, VK_IMAGE_LAYOUT_GENERAL}};
-    VkWriteDescriptorSet w[5];
-    for (uint32_t i = 0; i < 5; ++i) {
-        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        w[i].dstSet = set;
-        w[i].dstBinding = i;
-        w[i].descriptorCount = 1;
-        w[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        w[i].pImageInfo = &ii[i];
-    }
-    vkUpdateDescriptorSets(d, 5, w, 0, nullptr);
     Push pc = {};
     to_float(reproj, pc.reproj);
     pc.jitter[0] = static_cast<float>(jx);
@@ -579,12 +580,36 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
     pc.size[1] = static_cast<float>(render.height);
     pc.zmap[0] = depth_neg_one ? 2.0f : 1.0f;
     pc.zmap[1] = depth_neg_one ? -1.0f : 0.0f;
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipe);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0, 1, &set, 0, nullptr);
-    vkCmdPushConstants(cb, s.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-    vkCmdDispatch(cb, (render.width + 7) / 8, (render.height + 7) / 8, 1);
-    for (Target* t : {&s.color, &s.depth, &s.motion})
-        barrier(cb, t->img.image, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, any, rw);
+    if (!fused) {
+        for (Target* t : {&s.color, &s.depth, &s.motion}) {
+            barrier(cb, t->img.image, t->ready ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED, any, rw, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_WRITE_BIT);
+            t->ready = true;
+        }
+        VkDescriptorSet set = s.sets[s.next];
+        s.next = (s.next + 1) % State::kRing;
+        VkDescriptorImageInfo ii[5] = {{s.nearest, depth, depth_layout},
+                                       {s.nearest, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                       {VK_NULL_HANDLE, s.motion.img.view, VK_IMAGE_LAYOUT_GENERAL},
+                                       {VK_NULL_HANDLE, s.depth.img.view, VK_IMAGE_LAYOUT_GENERAL},
+                                       {VK_NULL_HANDLE, s.color.img.view, VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet w[5];
+        for (uint32_t i = 0; i < 5; ++i) {
+            w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w[i].dstSet = set;
+            w[i].dstBinding = i;
+            w[i].descriptorCount = 1;
+            w[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            w[i].pImageInfo = &ii[i];
+        }
+        vkUpdateDescriptorSets(d, 5, w, 0, nullptr);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipe);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cb, s.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdDispatch(cb, (render.width + 7) / 8, (render.height + 7) / 8, 1);
+        for (Target* t : {&s.color, &s.depth, &s.motion})
+            barrier(cb, t->img.image, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, any, rw);
+    }
     const bool fresh_out = !s.output.ready;
     barrier(cb, s.output.img.image, s.output.ready ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED, any, rw, any, rw);
     s.output.ready = true;
@@ -597,9 +622,22 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
 
     // the backend
     TemporalFrame f;
-    f.color = as_input(s.color);
-    f.depth = as_input(s.depth);
-    f.motion = as_input(s.motion);
+    if (fused) {   // the sizes only (SGSR 2 sizes its own render-size images by them)
+        f.color.width = f.depth.width = f.motion.width = in_ext.width;
+        f.color.height = f.depth.height = f.motion.height = in_ext.height;
+        f.fused = true;
+        f.raw_color = color;
+        f.raw_depth = depth;
+        f.raw_depth_layout = depth_layout;
+        f.depth_size = depth_size.width ? depth_size : render;
+        std::memcpy(f.reproj, pc.reproj, sizeof f.reproj);
+        std::memcpy(f.jit_ndc, pc.jitter, sizeof f.jit_ndc);
+        std::memcpy(f.zmap, pc.zmap, sizeof f.zmap);
+    } else {
+        f.color = as_input(s.color);
+        f.depth = as_input(s.depth);
+        f.motion = as_input(s.motion);
+    }
     f.output = as_input(s.output);
     f.render = render;
     f.out = out;
@@ -624,11 +662,38 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
     f.near_z = static_cast<float>(dist_at(z_near_ndc));
     f.far_z = static_cast<float>(std::min(dist_at(z_far_ndc), 1e9));
     f.fov_y = static_cast<float>(2.0 * std::atan(1.0 / std::fabs(cur.proj_u.at(1, 1))));
+    f.meters_per_unit = static_cast<float>(temporal_camera_block()->meters_per_unit);   // non-null: a camera was kept
     f.aspect = static_cast<float>(std::fabs(cur.proj_u.at(1, 1) / cur.proj_u.at(0, 0)));
     f.sharpness = upscale_sharpness();
+    f.still_zero_mv = sfix && !reset && std::memcmp(cur.vpx.m, prev.vpx.m, sizeof cur.vpx.m) == 0;
+    // SGSR 2's own RCAS (sgsr2_rcas off: the shared FSR 1 RCAS below), into `direct` when the caller gave it or an image of ours
+    const bool own_rcas = sgsr2 && f.sharpness > 0.0f && keys.rcas;
+    const bool to_direct = own_rcas && direct;
+    if (own_rcas) {
+        const VkExtent2D res{std::max(out.width, out_tex.width), std::max(out.height, out_tex.height)};
+        if (to_direct) {
+            f.sharp_out.view = direct;
+            f.sharp_out.width = out.width;
+            f.sharp_out.height = out.height;
+        } else if (ensure(s, s.sharp, res, VK_FORMAT_R16G16B16A16_SFLOAT, "sgsr2 rcas")) {
+            const bool fresh = !s.sharp.ready;
+            barrier(cb, s.sharp.img.image, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, any, rw, any, rw);
+            s.sharp.ready = true;
+            if (fresh && (res.width > out.width || res.height > out.height)) {   // as the output: the texel past out may be read
+                const VkClearColorValue zero{};
+                const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vkCmdClearColorImage(cb, s.sharp.img.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
+                barrier(cb, s.sharp.img.image, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, any, rw);
+            }
+            f.sharp_out = as_input(s.sharp);
+        }
+        // peak-normalised sqrt space: SDR (and the linear decode of an sRGB scene) in 0..1; a phone HDR scene up to the tone curve's asymptote
+        f.rcas_peak = hdr_scene_active() ? std::max(hdr_state().peak_ratio, 4.0f) : 1.0f;
+        f.rcas_pre = keys.rcas_pre;
+    }
     to_float(cur.proj_u, f.view_to_clip);
     to_float(inv_proj, f.clip_to_view);
-    const M4 c2p = mul(prev.vpu, inv_cur_u);
+    const M4 c2p = mul(prev_u, inv_cur_u);
     M4 p2c;
     if (!inverse(c2p, p2c)) p2c = c2p;
     to_float(c2p, f.clip_to_prev_clip);
@@ -656,6 +721,9 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
     if (!evaluated) return VK_NULL_HANDLE;
     barrier(cb, s.output.img.image, VK_IMAGE_LAYOUT_GENERAL, any, VK_ACCESS_2_MEMORY_WRITE_BIT,
             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+    if (f.sharp_out.view && !to_direct)
+        barrier(cb, s.sharp.img.image, VK_IMAGE_LAYOUT_GENERAL, any, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
 
     s.resets += reset ? 1 : 0;
     ++s.evaluations;
@@ -678,8 +746,19 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
                       std::memory_order_relaxed);
     g_lod_eval_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count(), std::memory_order_relaxed);
     g_result_image = s.output.img.image;
+    if (f.sharp_out.view) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            NXLOG_I(kTag, "SGSR 2: its own RCAS (sqrt space, peak %.2f, sharpness %.2f)%s", static_cast<double>(f.rcas_peak), static_cast<double>(f.sharpness),
+                    to_direct ? ", straight into the scene stretch's target" : "");
+        }
+        if (to_direct) return direct;
+        g_result_image = s.sharp.img.image;
+        return s.sharp.img.view;
+    }
     // SGSR 2 has no sharpening of its own (SGSR 1 sharpens its edges, FSR 3 has RCAS built in): RCAS on its result, [upscale] sharpness
-    if (mode == UpscaleMode::Sgsr2 && f.sharpness > 0.0f) {
+    if (sgsr2 && f.sharpness > 0.0f) {
         static Fsr1Spatial* const sharp = new Fsr1Spatial();   // lives as long as the device (not destroyed at exit)
         if (!sharp->initialised()) sharp->init(dev);
         if (sharp->initialised()) {

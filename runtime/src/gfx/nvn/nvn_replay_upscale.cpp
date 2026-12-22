@@ -16,6 +16,7 @@ namespace replay {
 SceneOverride g_su;
 TsrBlock g_tsr;
 static Ref<Texture> g_tsr_depth;                   // temporal upscaling: the depth target of the G-buffer draw that gave this frame's camera
+static bool g_tsr_from_prepass = false;            // ... the camera came from a depth-only draw (temporal_gbuffer_note)
 static uint64_t g_tsr_frame = 0;                    // temporal upscaling: tone-map draws so far (the jitter phase of the frame being drawn)
 // Temporal upscaling at the frame's scene enlargement (temporal_deferred). g_tsr_stretch_frame: the frame (g_tsr_frame) whose scene
 // stretch last enlarged the scene; g_tsr_deferred: this frame's tone map left the temporal pass to that draw.
@@ -49,11 +50,14 @@ static bool g_tsr_live = false;
 // bound, from a projection block of its own (slot 0 of the vertex stage, a view-projection in floats 0..15). Left unjittered while the
 // ground is drawn jittered, the ground won the depth test at some jitter phases and the decal flickered under a temporal upscaler; that
 // projection now gets the same frame jitter.
+// Only a fallback since the camera is taken from the depth prepass (temporal_gbuffer_note): with the frame's camera known, the decal's
+// projection is one of its copies (tsr_other_wanted). Only into the G-buffer: the same shaders also draw a small pass later in the frame.
 bool marker_draw(int stage, int slot, uint64_t size) {
     if (stage != kVertex || slot != 0 || size < 64 || !g_tsr_live || !S.stage[kVertex] || !S.stage[kFragment]) return false;
+    if (S.ncolor < g_tsr.colors || !S.depth_tex || S.depth_tex->b.width < 256 || S.depth_tex->b.height < 256) return false;
     const game::Render* gr = game::info().render;
     return gr && gr->jitter_decal_vs && gr->jitter_decal_fs && S.stage[kVertex]->hash == gr->jitter_decal_vs &&
-           S.stage[kFragment]->hash == gr->jitter_decal_fs;
+           S.stage[kFragment]->hash == gr->jitter_decal_fs && !extras::temporal_camera_ready();
 }
 
 bool marker_jitter(float* vp) {
@@ -142,18 +146,51 @@ void tsr_other_patch(uint8_t* words, size_t bytes) {
 // Temporal upscaling (FSR 3 / DLSS / DLAA, src/gfx/extras/temporal.h): a G-buffer draw (the game's count of colour targets and a depth target)
 // offers its binding of the game's camera block; the first valid one of the frame is kept with its depth target. Called only while
 // extras::temporal_wanted(), so the game names a block and g_tsr holds it.
+// The depth prepass before the G-buffer (no colour target, depth written into a depth-stencil target) binds the same block: taken from
+// there, the camera is known before the first draw that binds a valid camera block. Draws before it use copies of the view-projection
+// in blocks of their own (decals on the ground, whatever their shaders: game::Render::jitter_decal_vs names one pair only); left
+// unjittered they lost the depth test to the jittered prepass at some jitter phases and flickered under a temporal upscaler. Shadow
+// maps (depth only) and stencil masks (no depth write) are not taken. A later G-buffer draw into another depth target replaces a camera
+// taken from a prepass; a frame with no G-buffer draw at all drops it (temporal_run).
 void temporal_gbuffer_note() {
-    if (S.ncolor < g_tsr.colors || !S.depth_tex || !S.stage[g_tsr.stage] || extras::temporal_camera_ready()) return;
+    if (!S.depth_tex || !S.stage[g_tsr.stage]) return;
+    const bool gbuf = S.ncolor >= g_tsr.colors;
+    const bool prepass = !gbuf && S.ncolor == 0 && S.ds.depth_write && S.depth_tex->fmt && S.depth_tex->fmt->aspect == kAspectDepthStencil &&
+                         S.depth_tex->b.width >= 256 && S.depth_tex->b.height >= 256;
+    if (!gbuf && (!prepass || g_tsr_from_prepass)) return;              // (the rest of the prepass once its camera is kept)
+    bool replace = false;
+    if (extras::temporal_camera_ready()) {
+        if (!g_tsr_from_prepass || !gbuf) return;
+        if (S.depth_tex.get() == g_tsr_depth.get()) {                    // the G-buffer draws into the prepass's depth: its camera stays
+            g_tsr_from_prepass = false;
+            return;
+        }
+        replace = true;
+    }
+    if (g_tsr_live && !tex_gpu(S.depth_tex.get())) return;               // not attached yet (this draw does it): tsr_jitter would not jitter
     const GState::Bind& u = S.ubo[g_tsr.stage][g_tsr.slot];
     if (!u.addr || u.size < g_tsr.bytes) return;
     // guest memory holds the block only when no GPU write is in flight over it (the draw then binds the GPU's copy, unjittered)
     if (!gw_settled_fast(u.addr, g_tsr.bytes) || out_overlaps(u.addr, g_tsr.bytes)) return;
-    uint32_t w[kTsrMaxWords];
+    if (replace) {
+        extras::temporal_drop_camera();
+        g_tsr_from_prepass = false;
+    }
+    uint32_t w[kTsrMaxWords], raw[kTsrMaxWords];
     const size_t n = static_cast<size_t>(g_tsr.bytes / 4);
     std::memcpy(w, host_ptr(u.addr), n * 4);
+    std::memcpy(raw, w, n * 4);                                           // the game's own, unjittered (exact still-camera test)
     if (g_tsr_live) tsr_jitter(w, n);                                     // the camera as the draw sees it (tsr_cam_copy jitters the bound copy alike)
-    extras::temporal_note_gbuffer(w, n);
-    if (extras::temporal_camera_ready()) g_tsr_depth = S.depth_tex;
+    extras::temporal_note_gbuffer(w, n, raw);
+    if (!extras::temporal_camera_ready()) return;
+    g_tsr_depth = S.depth_tex;
+    g_tsr_from_prepass = prepass;
+    static bool told = false;
+    if (prepass && !told) {
+        told = true;
+        NXLOG_I(kTag, "temporal: the camera taken from the depth prepass (%dx%d depth target), before the G-buffer", S.depth_tex->b.width,
+                S.depth_tex->b.height);
+    }
 }
 
 // [gfx] shadow_half: a hash of the game's camera block as a G-buffer draw binds it (0 when this draw is not one or the block is not
@@ -202,9 +239,11 @@ static bool scene_part(VkExtent2D scene, VkExtent2D out, VkExtent2D* part, VkExt
 // The temporal pass (extras::temporal_evaluate) on a scene image: `src` (a view of `tex` in its sampled layout) holds the scene in its
 // top-left `render` texels; the result is `out` large (in an out_tex image when that is larger). hdr: the image is the scene before the
 // tone map (the tone-map draw), else display-referred colour (a scene enlargement after it). Null: nothing recorded.
-static VkImageView temporal_run(Texture* tex, VkImageView src, VkExtent2D render, VkExtent2D out, VkExtent2D out_tex, bool hdr) {
+static VkImageView temporal_run(Texture* tex, VkImageView src, VkExtent2D render, VkExtent2D out, VkExtent2D out_tex, bool hdr, VkImageView direct = VK_NULL_HANDLE) {
     g_tsr_deferred = false;
     g_tsr_live = false;
+    if (g_tsr_from_prepass) extras::temporal_drop_camera();   // no G-buffer draw confirmed the prepass camera: no temporal pass
+    g_tsr_from_prepass = false;
     Texture* depth = g_tsr_depth.get();
     static bool told_depth = false;
     if (!extras::temporal_camera_ready()) {                              // counts the frames without a camera (warns after 120)
@@ -227,7 +266,7 @@ static VkImageView temporal_run(Texture* tex, VkImageView src, VkExtent2D render
     VkImageView dv = tex_sampled_view(depth, dr);
     if (!dv) return VK_NULL_HANDLE;
     VkImageView v = extras::temporal_evaluate(&device(), F->cb, src, dv, tex_sampled_layout(depth), render, out, S.depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W,
-                                              out_tex, hdr);
+                                              out_tex, hdr, direct, VkExtent2D{de.width, de.height});
     g_tsr_live = v != VK_NULL_HANDLE;
     g_cmd.dirty = kAllDirty;                                                  // the passes bind their own compute state
     shadow_invalidate();
@@ -349,6 +388,7 @@ void tonemap_for_draw(const ProgLayout& pl) {
         if (g_tsr_deferred) {                                             // last frame's stretch never came: its camera is stale
             extras::temporal_drop_camera();
             g_tsr_live = false;
+            g_tsr_from_prepass = false;
         }
         if (temporal_deferred()) {
             g_tsr_deferred = true;                                        // the scene stretch runs it
@@ -467,8 +507,34 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
             // A phone: the result at the target's size, blitted 1:1 into the target with the game's draw skipped (as the spatial path below):
             // the draw reads its input at uv x fraction, which needed an image of out / fraction (at 15 % on a near-square phone screen: 1.4 GB)
             const bool blit = facts::kPhone && (out_tex.width > out.width || out_tex.height > out.height);
-            VkImageView up = temporal_run(r.tex, src, part, out, blit ? out : out_tex, false);
-            if constexpr (facts::kPhone) publish_res(part, out, up ? 3 : 0);
+            // FSR 3: an HDR scene here (values past 1: a phone's HDR output, or desktop HDR below 100 % Scene Resolution) needs its HDR input mode (tone
+            // map + RCAS limits); SGSR 2 keeps its display-referred path
+            const bool fsr3 = extras::upscale_mode() == extras::UpscaleMode::Fsr3;
+            // SGSR 2's own RCAS writes the target itself ([upscale] sgsr2_direct, as upscale_into_target for SGSR 1): no image in
+            // between and no blit out of it. Same conditions as SGSR 1's (an Adreno 7xx RGBA16F 2D target, storage keeps its compression).
+            VkImageView direct = VK_NULL_HANDLE;
+            constexpr VkFormat kOut = VK_FORMAT_R16G16B16A16_SFLOAT;
+            if (blit && extras::upscale_mode() == extras::UpscaleMode::Sgsr2 && extras::upscale_sharpness() > 0.0f && storage_keeps_compression() &&
+                extras::sgsr2_keys().rcas && extras::sgsr2_keys().direct && !shares_image(r.tex, target) &&
+                tex_vk_format(target) == kOut && target->b.target == NVN_TEXTURE_TARGET_2D && tex_enable_storage(target, *F)) {
+                direct = tex_sampled_view(target, ViewRequest{.level_count = 1, .layer_count = 1, .format = kOut});
+                if (direct) tex_transition(target, *F, VK_IMAGE_LAYOUT_GENERAL);
+            }
+            VkImageView up = temporal_run(r.tex, src, part, out, blit ? out : out_tex, fsr3 && extras::hdr_scene_active(), direct);
+            if constexpr (facts::kPhone) publish_res(part, out, up ? (fsr3 ? 4 : 3) : 0);
+            if (up && direct && up == direct) {
+                shadow_invalidate();
+                memory_barrier(F->cb);
+                tex_mark_gpu_written(target, 0);
+                g_su.skip_draw = true;
+                static bool told_direct = false;
+                if (!told_direct) {
+                    told_direct = true;
+                    NXLOG_I(kTag, "temporal: %ux%u -> %ux%u, SGSR 2's RCAS straight into the scene stretch's target (the draw is skipped)", part.width, part.height,
+                            out.width, out.height);
+                }
+                return;
+            }
             if (blit) {
                 if (up) {
                     memory_barrier(F->cb);

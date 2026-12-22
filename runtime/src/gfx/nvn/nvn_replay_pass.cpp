@@ -304,9 +304,12 @@ void pass_flush() {
     if constexpr (facts::kPhone) {   // [gfx] edge_lazy: a waiting guard of an attachment goes first unless the pass keeps to the part
         if (edge_lazy_pending())
             for (uint32_t i = 0; i < P.ncolor && i < 8; ++i)
-                if (P.att_c[i].imageView && edge_before_begin(P.color[i].tex, P.area, P.area_known, &P.keep,
-                                                                P.att_c[i].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR))
-                    tex_transition_attach(P.color[i].tex, *F, color_layout(P.fbl, i), P.color[i].level);
+                if (P.att_c[i].imageView) {
+                    const VkImageLayout cl = color_layout(P.fbl, i);
+                    if (edge_before_begin(P.color[i].tex, P.area, P.area_known, &P.keep, P.att_c[i].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR, cl) &&
+                        tex_layout(P.color[i].tex) != cl)   // the guard's own barrier may have moved it there already
+                        tex_transition_attach(P.color[i].tex, *F, cl, P.color[i].level);
+                }
     }
     P.deferred = false;
     VkRenderingInfo ri = P.ri;
@@ -358,7 +361,7 @@ struct PendingClear {
 };
 static std::vector<PendingClear> g_pc;
 static uint64_t g_pc_taken = 0, g_pc_recorded = 0, g_pc_carried = 0;   // [prof] pass_stats: carried clears taken by a pass's begin / recorded alone
-static void touch_hook(Frame& f, TexGpu* g);
+static bool touch_hook(Frame& f, TexGpu* g, VkImageLayout to = VK_IMAGE_LAYOUT_UNDEFINED);
 static void pc_sync_hook() {
     bool lazy = false;
     if constexpr (facts::kPhone) lazy = edge_lazy_pending();
@@ -391,18 +394,30 @@ static void record_clear(VkCommandBuffer cb, const PendingClear& c) {
     vkCmdEndRendering(cb);
     memory_barrier(cb);
 }
-static void touch_hook(Frame& f, TexGpu* g) {
-    const BarrierBatchPause pause(f.cb);   // its guard copies and clear passes come after the barriers collected so far
-    if constexpr (facts::kPhone) edge_touch(g);   // [gfx] edge_lazy: the guard before anything else uses the image
+// The carried clears of g as passes of their own (an edge guard of g records them before its copies, as its old layout change did here).
+static bool take_clears(VkCommandBuffer cb, TexGpu* g) {
+    bool cleared = false;
     for (size_t i = 0; i < g_pc.size();) {
         if (g_pc[i].g == g) {
-            record_clear(f.cb, g_pc[i]);
+            record_clear(cb, g_pc[i]);
             g_pc.erase(g_pc.begin() + static_cast<std::ptrdiff_t>(i));
+            cleared = true;
         } else {
             ++i;
         }
     }
+    return cleared;
+}
+void pending_clears_take(TexGpu* g) {
+    if (take_clears(F->cb, g)) pc_sync_hook();
+}
+static bool touch_hook(Frame& f, TexGpu* g, VkImageLayout to) {
+    const BarrierBatchPause pause(f.cb);   // its guard copies and clear passes come after the barriers collected so far
+    bool moved = false;
+    if constexpr (facts::kPhone) moved = edge_touch(g, &f == F ? to : VK_IMAGE_LAYOUT_UNDEFINED);   // [gfx] edge_lazy (a nested frame, debug dumps only, keeps the caller's own barrier): the guard before anything else uses the image
+    const bool cleared = take_clears(f.cb, g);
     pc_sync_hook();
+    return moved && !cleared;
 }
 void pending_clears_flush_all() {
     if (pass_stats_level() > 0) {   // [prof] pass_stats: the carry's work per frame

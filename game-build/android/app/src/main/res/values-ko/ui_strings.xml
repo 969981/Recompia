@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">전체: 발열과 부하도 표시</string>
     <string name="ui_set_upscale">업스케일러</string>
     <string name="ui_set_upscale_off">끔</string>
+    <string name="ui_set_upscale_fsr3">FSR 3 (고성능 휴대폰용)</string>
     <string name="ui_set_upscale_note">SGSR은 확대된 3D 화면을 선명하게 합니다. 메뉴와 글자는 항상 선명합니다.</string>
     <string name="ui_set_game">게임</string>
     <string name="ui_set_language">언어</string>
@@ -477,7 +478,7 @@
     <string name="ui_saves_import">세이브 가져오기</string>
     <string name="ui_saves_import_folder">세이브 폴더 가져오기</string>
     <string name="ui_saves_import_yes">가져오기</string>
-    <string name="ui_saves_import_facts">현재 세이브가 먼저 백업 폴더로 이동하며, 원본은 읽기만 합니다. 복사한 세이브는 Link Play에서 원본 세이브와 함께 참여할 수 없습니다.</string>
+    <string name="ui_saves_import_facts">이 휴대폰에 있는 모든 플레이어의 세이브가 먼저 백업 폴더로 이동하며, 원본은 읽기만 합니다. 복사한 세이브는 Link Play에서 원본 세이브와 함께 참여할 수 없습니다.</string>
     <string name="ui_saves_exported">파일 %1$d개를 내보냈습니다.</string>
     <string name="ui_saves_imported">세이브를 가져왔습니다. 이전 세이브는 %1$s에 있습니다.</string>
     <string name="ui_saves_bad_zip">해당 zip에는 세이브 폴더가 없습니다.</string>

@@ -230,6 +230,7 @@
     <string name="ui_set_fps_detail_2">Complet : aussi chaleur et charge</string>
     <string name="ui_set_upscale">Mise à l\'échelle</string>
     <string name="ui_set_upscale_off">Désactivée</string>
+    <string name="ui_set_upscale_fsr3">FSR 3 (téléphones puissants)</string>
     <string name="ui_set_upscale_note">SGSR rend plus nette l\'image 3D agrandie ; les menus et le texte restent nets.</string>
     <string name="ui_set_game">Jeu</string>
     <string name="ui_set_language">Langue</string>
@@ -477,7 +478,7 @@
     <string name="ui_saves_import">Importer des sauvegardes</string>
     <string name="ui_saves_import_folder">Importer un dossier de sauvegardes</string>
     <string name="ui_saves_import_yes">Importer</string>
-    <string name="ui_saves_import_facts">Votre sauvegarde actuelle est d\'abord déplacée dans un dossier de copie, et la source est seulement lue. Une sauvegarde copiée ne peut pas rejoindre son original dans Link Play.</string>
+    <string name="ui_saves_import_facts">Les sauvegardes de tous les joueurs de ce téléphone sont d\'abord déplacées dans un dossier de copie, et la source est seulement lue. Une sauvegarde copiée ne peut pas rejoindre son original dans Link Play.</string>
     <string name="ui_saves_exported">%1$d fichiers exportés.</string>
     <string name="ui_saves_imported">Sauvegarde importée. La sauvegarde précédente est dans %1$s.</string>
     <string name="ui_saves_bad_zip">Ce zip ne contient pas de dossier de sauvegardes.</string>

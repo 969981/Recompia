@@ -646,6 +646,7 @@ PoolChunk* ahb_merge(PoolGpu* g, size_t c0, size_t c1) {   // with g_live_mu hel
     const bool ok = lazy_import_cells(g, x, uo, us);
     for (size_t k = u0; k <= u1; ++k) g->cell_ext[k] = idx;
     if (ok) {
+        x.used_at = presents_now();
         g_ahb_merged.fetch_add(1, std::memory_order_relaxed);
         NXLOG_I(kTag, "pool %p: cells %zu..%zu (%llu KiB at 0x%llx) are now one AHardwareBuffer import, so a range across them needs no shadow",
                 static_cast<void*>(g->base), u0, u1, static_cast<unsigned long long>(us >> 10), static_cast<unsigned long long>(uo));
@@ -972,7 +973,7 @@ void oom_drop_idle(uint32_t now) {
     static uint64_t n_acc = 0, bytes_acc = 0;
     if (now - last < kRetryFirst || !g_oom_sweep.exchange(false, std::memory_order_relaxed)) return;
     last = now;
-    const uint64_t done = poll_completed();
+    const uint64_t done = poll_completed_nowait();
     const uint64_t cur = current_serial();
     const auto idle_now = [&](const PoolChunk& c) {
         return c.buffer && !c.failed && !c.is_shadow && now - c.used_at > kOomIdle && c.used_serial <= done && c.used_serial < cur;
@@ -1019,11 +1020,20 @@ void lazy_drop_idle() {
     const bool copy = pool_copy_on();
     if (!lazy_on() && !copy) return;
     static uint32_t last = 0, last_log = 0;
+    // Cap costly import/AHB drops to <=8 MiB per present (at least 1 so large merged chunks still drain); cheap shadows stay uncapped.
+    // A sweep stopped by the cap (more) runs again at the next present instead of waiting up to 64.
+    constexpr uint64_t kImportBytesPerPresent = 8ull << 20;
+    static uint32_t drop_present = 0;
+    static uint64_t import_bytes_now = 0;
+    static bool more = false;
+    if (drop_present != now) { drop_present = now; import_bytes_now = 0; }
     const uint32_t idle = copy ? pool_copy_idle() : lazy_idle();
-    if (now - last < (idle ? std::min<uint32_t>(64, idle) : 64)) return;
+    if (!more && now - last < (idle ? std::min<uint32_t>(64, idle) : 64)) return;
+    if (more && import_bytes_now > 0) return;
     last = now;
+    more = false;
     if (idle) {
-        const uint64_t done = poll_completed();
+        const uint64_t done = poll_completed_nowait();
         const uint64_t cur = current_serial();
         // A cell on an AHardwareBuffer waits longer ([nvn] pool_ahb_idle): dropping it frees no memory (its bytes move back onto private
         // pages, still resident) and the next bind pays the move again (1922: 254 idle drops in 9 min, a move each ~13 ms).
@@ -1042,11 +1052,15 @@ void lazy_drop_idle() {
             for (size_t i = 0; i < g->ext.size(); ++i) {
                 PoolChunk& c = g->ext[i];
                 if (!idle_now(c)) continue;
+                if (!c.is_shadow && import_bytes_now > 0 && import_bytes_now + c.size > kImportBytesPerPresent) { more = true; continue; }
+                if (!c.is_shadow) import_bytes_now += c.size;
                 log_drop(g, c, "cells");
                 pool_drop_ext(g, i);
             }
             for (auto it = g->spans.begin(); it != g->spans.end();) {
                 if (!idle_now(*it)) { ++it; continue; }
+                if (!it->is_shadow && import_bytes_now > 0 && import_bytes_now + it->size > kImportBytesPerPresent) { more = true; ++it; continue; }
+                if (!it->is_shadow) import_bytes_now += it->size;
                 log_drop(g, *it, "span");
                 pool_drop_span(g, *it);
                 if (g->copy) ++it;                 // the empty slot stays (pcopy_span reuses it)

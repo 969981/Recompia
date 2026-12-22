@@ -94,6 +94,7 @@ enum class Key : uint8_t {
     WorldServerId,
     WorldImportUuid,
     WorldPauseWhenEmpty,
+    DevTeleport,
     Count
 };
 

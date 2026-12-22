@@ -75,6 +75,9 @@ bool shm_ready(HidState& s) {
         return false;
     }
     init_shm(reinterpret_cast<uint8_t*>(s.shm->host()));
+    s.npads_seeded = nullptr;
+    std::memset(s.last_tag, 0, sizeof s.last_tag);
+    std::memset(s.connected, 0, sizeof s.connected);
     return true;
 }
 
@@ -125,6 +128,19 @@ bool six_lifo_of_tag(uint32_t tag, uint64_t off) {
         case kTagJoyLeft: return off == kJoyLeftSixAxisLifo;
         case kTagJoyRight: return off == kJoyRightSixAxisLifo;
         default: return false;
+    }
+}
+void push_six_lifos(uint8_t* e, uint32_t tag, const SixAxisState& st) {
+    switch (tag) {
+        case kTagFullKey: ring_push(ring_at<SixAxisState>(e, kFullKeySixAxisLifo), st); break;
+        case kTagHandheld: ring_push(ring_at<SixAxisState>(e, kHandheldSixAxisLifo), st); break;
+        case kTagJoyDual:
+            ring_push(ring_at<SixAxisState>(e, kJoyDualLeftSixAxisLifo), st);
+            ring_push(ring_at<SixAxisState>(e, kJoyDualRightSixAxisLifo), st);
+            break;
+        case kTagJoyLeft: ring_push(ring_at<SixAxisState>(e, kJoyLeftSixAxisLifo), st); break;
+        case kTagJoyRight: ring_push(ring_at<SixAxisState>(e, kJoyRightSixAxisLifo), st); break;
+        default: break;
     }
 }
 uint32_t attributes_of_tag(uint32_t tag) {
@@ -193,14 +209,16 @@ void apply_style(uint8_t* e, uint32_t tag, const NpadInput& in) {
 
 // The stick values are the source's; the direction bits are added where the source left them clear.
 void sample_npad(HidState& s, uint8_t* host, uint32_t idx, const InputSnapshot& snap, bool docked) {
-    uint8_t* e = host + kNpads + idx * kNpadEntrySize;
     const NpadInput& in = snap.npad[slot_of_index(idx)];
     const uint32_t wanted = tag_of_style(in.style);
     // The handheld entry is only live in handheld mode (Ryujinx Remap); a style must be in the supported set and the id supported.
     const bool on = in.connected && wanted != 0 && (s.supported_styles & wanted) && ((s.supported_index_mask >> idx) & 1) &&
                     !(idx == 8 && docked);
     const uint32_t tag = on ? wanted : 0;
-    if (tag != s.last_tag[idx]) {
+    const uint32_t prev_tag = s.last_tag[idx];
+    if (!on && prev_tag == 0 && s.npads_seeded == host) return;
+    uint8_t* e = host + kNpads + idx * kNpadEntrySize;
+    if (tag != prev_tag) {
         apply_style(e, tag, in);
         s.last_tag[idx] = tag;
         s.style_event[idx].signal();
@@ -225,15 +243,32 @@ void sample_npad(HidState& s, uint8_t* host, uint32_t idx, const InputSnapshot& 
         }
         for (int k = 0; k < 9; ++k) six.direction[k] = in.six_axis.direction[k];
     }
-    // The pad's own style lifo gets the state and SystemExt mirrors it; every other common lifo gets an empty entry, so all of them keep
-    // counting (Ryujinx NpadDevices.UpdateInput). A disconnected pad writes empty entries everywhere (attributes cleared).
-    for (uint64_t off : kCommonLifos) {
-        const bool pick = on && (off == common_lifo_of_tag(tag) || off == kSystemExtLifo);
-        ring_push(ring_at<NpadCommonState>(e, off), pick ? real : NpadCommonState{});
+    // The first sample after the shared memory is set up writes every common and six-axis lifo of every entry: the pad's own style lifo
+    // gets the state, SystemExt mirrors it, the rest get an empty entry, so each lifo has count >= 1 for the SDK readers (Ryujinx
+    // NpadDevices.UpdateInput). After that an entry with no pad is left alone; a connected pad pushes only its own lifos, and the lifos
+    // it leaves on a style change or disconnect get one empty entry (attributes cleared) so their newest state reads as disconnected.
+    static constexpr NpadCommonState kEmptyCommon{};
+    static constexpr SixAxisState kEmptySix{};
+    if (s.npads_seeded != host) {
+        for (uint64_t off : kCommonLifos) {
+            const bool pick = on && (off == common_lifo_of_tag(tag) || off == kSystemExtLifo);
+            ring_push(ring_at<NpadCommonState>(e, off), pick ? real : kEmptyCommon);
+        }
+        for (uint64_t off : kSixAxisLifos) {
+            const bool pick = on && six_lifo_of_tag(tag, off);
+            ring_push(ring_at<SixAxisState>(e, off), pick ? six : kEmptySix);
+        }
+        return;
     }
-    for (uint64_t off : kSixAxisLifos) {
-        const bool pick = on && six_lifo_of_tag(tag, off);
-        ring_push(ring_at<SixAxisState>(e, off), pick ? six : SixAxisState{});
+    if (prev_tag != 0 && prev_tag != tag) {
+        if (uint64_t old_off = common_lifo_of_tag(prev_tag)) ring_push(ring_at<NpadCommonState>(e, old_off), kEmptyCommon);
+        if (tag == 0) ring_push(ring_at<NpadCommonState>(e, kSystemExtLifo), kEmptyCommon);
+        push_six_lifos(e, prev_tag, kEmptySix);
+    }
+    if (on) {
+        if (uint64_t cur_off = common_lifo_of_tag(tag)) ring_push(ring_at<NpadCommonState>(e, cur_off), real);
+        ring_push(ring_at<NpadCommonState>(e, kSystemExtLifo), real);
+        push_six_lifos(e, tag, six);
     }
 }
 
@@ -300,8 +335,7 @@ void sampler_main(HidState* s) {
     log_set_thread_name("hid-sampler");
     while (!s->stop.load()) {
         if (s->background.load() && s->resources.load() > 0) hid_sample_once();
-        // Phones (facts::kPhone) sample every 8 ms: a sample writes every npad's rings (about 75 us on a Tensor G2 (Mali-G710), 0.6 % of all the
-        // game's CPU at 5 ms), and the latest one is read once per frame, which on a phone is 40 ms or more.
+        // Phones (facts::kPhone) sample every 8 ms: the latest sample is read once per frame, which on a phone is 40 ms or more.
         std::this_thread::sleep_for(std::chrono::milliseconds(facts::kPhone ? 8 : 5));
     }
 }
@@ -334,7 +368,9 @@ int slot_of_handle(uint32_t h) {
 }
 
 // Forwards a stored value to the vibration sink: the handle's npad slot and its position (0 left or the only device, 1 right). Handles
-// whose npad is invalid or whose position is past 1 are not forwarded. Called without st().mu held.
+// whose npad is invalid or whose position is past 1 are not forwarded. Called with st().mu held, so values reach the sink in the order
+// they were stored (and last_vib_batch matches what the sink has). Lock order st().mu, then g_vib_mu: the slot lookup takes no lock,
+// vibration_dispatch and set_vibration_sink take only g_vib_mu, and the sink stores atomics.
 void forward_vibration(uint32_t h, const VibValue& v) {
     const int slot = slot_of_handle(h);
     const uint32_t hand = decode_handle(h).position;
@@ -345,6 +381,41 @@ void forward_vibration(uint32_t h, const VibValue& v) {
     out.amp_high = v.amp_high;
     out.freq_high = v.freq_high;
     vibration_dispatch(static_cast<uint32_t>(slot), static_cast<int>(hand), out);
+}
+
+// SendVibrationValues (206) and SendVibrationValues2 (214): two buffers, an array of handles (u32) and an array of VibrationValue (16
+// bytes each), at most 16 entries. Stored and forwarded unless the batch equals the last one and the sink is the same (HidState::
+// last_vib_batch): the game repeats an unchanged batch on every rumble update.
+void send_vibration_values(ipc::Request& req, bool log_214) {
+    static_assert(sizeof(VibValue) == 16);
+    const ipc::Buffer hb = req.in_buf(0), vb = req.in_buf(1);
+    const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(hb.size / 4, vb.size / 16), 16));
+    uint32_t handles[16];
+    VibValue values[16];
+    if (n) {
+        buf_read(hb, handles, n * 4ull);
+        buf_read(vb, values, n * 16ull);
+    }
+    const uint64_t sink = vibration_sink_gen();
+    {
+        HidState& s = st();
+        std::lock_guard<std::mutex> lk(s.mu);
+        if (log_214 && !s.vib214_logged && n) {
+            s.vib214_logged = true;
+            NXLOG_I("hid", "SendVibrationValues2 (214): %u values, first handle %x, routed to the pad rumble", n, handles[0]);
+        }
+        VibBatch& last = s.last_vib_batch;
+        if (last.valid && last.sink_gen == sink && last.n == n && std::memcmp(last.handles, handles, n * 4ull) == 0 &&
+            std::memcmp(last.values, values, n * 16ull) == 0)
+            return;
+        for (uint32_t i = 0; i < n; ++i) s.vibration[handles[i]] = values[i];
+        last.valid = true;
+        last.n = n;
+        last.sink_gen = sink;
+        std::memcpy(last.handles, handles, n * 4ull);
+        std::memcpy(last.values, values, n * 16ull);
+        for (uint32_t i = 0; i < n; ++i) forward_vibration(handles[i], values[i]);
+    }
 }
 
 // ---- commands ---------------------------------------------------------------------------------------------------------------------------
@@ -628,8 +699,9 @@ void setup_hid(ipc::Service& svc) {
         {
             std::lock_guard<std::mutex> lk(st().mu);
             st().vibration[h] = v;
+            st().last_vib_batch.valid = false;   // a later batch equal to the last one must still reach the pad
+            forward_vibration(h, v);
         }
-        forward_vibration(h, v);
         return 0;
     });
     svc.add_cmd(202, "GetActualVibrationValue", [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {
@@ -658,27 +730,7 @@ void setup_hid(ipc::Service& svc) {
         return 0;
     });
     svc.add_cmd(206, "SendVibrationValues", [](ipc::Request& req, ipc::Response&) -> uint32_t {
-        // Two buffers: an array of handles (u32) and an array of VibrationValue (16 bytes each), same entry count.
-        const ipc::Buffer hb = req.in_buf(0), vb = req.in_buf(1);
-        const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(hb.size / 4, vb.size / 16), 16));
-        std::vector<uint32_t> handles(n);
-        std::vector<float> vals(n * 4ull);
-        if (n) {
-            buf_read(hb, handles.data(), n * 4ull);
-            buf_read(vb, vals.data(), n * 16ull);
-        }
-        std::vector<VibValue> values(n);
-        for (uint32_t i = 0; i < n; ++i) {
-            values[i].amp_low = vals[i * 4 + 0];
-            values[i].freq_low = vals[i * 4 + 1];
-            values[i].amp_high = vals[i * 4 + 2];
-            values[i].freq_high = vals[i * 4 + 3];
-        }
-        {
-            std::lock_guard<std::mutex> lk(st().mu);
-            for (uint32_t i = 0; i < n; ++i) st().vibration[handles[i]] = values[i];
-        }
-        for (uint32_t i = 0; i < n; ++i) forward_vibration(handles[i], values[i]);
+        send_vibration_values(req, false);
         return 0;
     });
     ignore_cmd(svc, 207, "SendVibrationGcErmCommand");
@@ -695,23 +747,7 @@ void setup_hid(ipc::Service& svc) {
     svc.add_cmd(214, "SendVibrationValues2", [](ipc::Request& req, ipc::Response&) -> uint32_t {
         // Switch 2: nn::hid::detail::SendVibrationValues (sdk 0x750064d360) sends this instead of 206 unless the Switch 1 compatible
         // mode is set, with the same two buffers (handles, VibrationValues) and an extra u16 (2). Forwarded like 206.
-        const ipc::Buffer hb = req.in_buf(0), vb = req.in_buf(1);
-        const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(hb.size / 4, vb.size / 16), 16));
-        std::vector<uint32_t> handles(n);
-        std::vector<VibValue> values(n);
-        if (n) {
-            buf_read(hb, handles.data(), n * 4ull);
-            buf_read(vb, values.data(), n * 16ull);
-        }
-        {
-            std::lock_guard<std::mutex> lk(st().mu);
-            for (uint32_t i = 0; i < n; ++i) st().vibration[handles[i]] = values[i];
-            if (!st().vib214_logged && n) {
-                st().vib214_logged = true;
-                NXLOG_I("hid", "SendVibrationValues2 (214): %u values, first handle %x, routed to the pad rumble", n, handles[0]);
-            }
-        }
-        for (uint32_t i = 0; i < n; ++i) forward_vibration(handles[i], values[i]);
+        send_vibration_values(req, true);
         return 0;
     });
 
@@ -885,7 +921,9 @@ void hid_reset() {
     s.npad_communication = 0;
     std::memset(s.last_tag, 0, sizeof s.last_tag);
     std::memset(s.connected, 0, sizeof s.connected);
+    s.npads_seeded = nullptr;
     s.vibration.clear();
+    s.last_vib_batch = {};
     s.nm_addr = s.nm_size = s.jcms_addr = s.jcms_size = 0;
     s.nm_w = 1920;
     s.nm_h = 1080;
@@ -915,6 +953,7 @@ void hid_sample_once() {
     if (!host) return;
     if (s.npad_active) {
         for (uint32_t i = 0; i < kNpadCount; ++i) sample_npad(s, host, i, snap, docked);
+        s.npads_seeded = host;
     }
     if (s.debug_pad_active) ring_push(ring_at<DebugPadState>(host, kDebugPad), DebugPadState{});
     if (s.touch_active) sample_touch(host, snap.touch);

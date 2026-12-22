@@ -458,6 +458,26 @@ void note_uploaded(Texture* t) {
     if (t) t->prep_flags.fetch_or(kUploaded, std::memory_order_acq_rel);
 }
 
+void drop_bypassed(Texture* t) {
+    if (!enabled() || !t || !t->prep_sched.load(std::memory_order_relaxed)) return;
+    State& s = S();
+    gfx::Buffer stage;
+    std::unique_ptr<PreparedTexture> res;
+    Ref<Texture> keep;
+    {
+        std::lock_guard<std::mutex> lk(s.mu);
+        auto it = s.map.find(t);
+        if (it == s.map.end() || it->second.st != Entry::Done) return;
+        Entry& e = it->second;
+        s.held_bytes -= std::min(s.held_bytes, e.held);
+        stage = e.stage;
+        res = std::move(e.res);
+        keep = std::move(e.keep);
+        s.map.erase(it);
+    }
+    if (stage) gpu::device().destroy_buffer(stage);
+}
+
 bool peek_entry_format(Texture* t, VkFormat& entry) {
     if (!enabled() || !t) return false;
     State& s = S();

@@ -49,10 +49,10 @@ option(NXRT_UPSCALER_NIS "NVIDIA Image Scaling (extras/nis_spatial.cpp)" ON)
 if(NOT NXRT_WINDOWS)
     # The vendor SDKs ship Windows binaries only, and the DXGI/GDI HDR query is Win32: the stubs are used and the non-Windows HDR
     # query (extras/win_display_posix.cpp) takes its place. macOS gets MetalFX as a temporal backend later (docs/macos-port.md M2).
-    # FSR 3 is the exception on Linux: the FidelityFX SDK is open source and its Vulkan backend is built in (cmake/ffx_sdk.cmake).
+    # FSR 3 is the exception on Linux and Android: the FidelityFX SDK is open source and its Vulkan backend is built in (cmake/ffx_sdk.cmake).
     set(NXRT_UPSCALER_DLSS OFF)
     set(NXRT_UPSCALER_NIS OFF)
-    if(NXRT_UPSCALER_FSR3 AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(NXRT_UPSCALER_FSR3 AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
         include(cmake/ffx_sdk.cmake)
     endif()
     if(NOT TARGET nxrt_ffx_sdk)

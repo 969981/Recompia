@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -24,6 +25,7 @@
 #include <thread>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "nvn_thread.h"
@@ -728,7 +730,7 @@ static VkShaderModule no_output_module(const ShaderInfo* fs) {
     return e.first;
 }
 
-bool texture_scales_are_one() { return render_scale() == 1.0f && gfx::tuning().shadow_scale.load(std::memory_order_relaxed) == 1.0f; }
+bool texture_scales_are_one() { return render_scale() == 1.0f && shadow_map_scale_now() == 1.0f; }
 
 bool unscaled_shaders() {
     static const bool adreno = device().properties().vendorID == 0x5143;
@@ -1176,6 +1178,46 @@ struct LastGfx {
     uint32_t gen = 0;
 };
 
+// Render thread only: 256 sets of 2 (least recently used goes) in front of prog_layout, without its lock and map walk. g_layouts is
+// node based and only cleared by pipeline_shutdown, which moves g_gfx_gen on (never to 0, the empty slots' gen).
+struct alignas(64) RtLayoutSlot {
+    const ShaderInfo* s[6];
+    const ProgLayout* pl;
+    uint32_t gen;
+};
+static_assert(sizeof(RtLayoutSlot) == 64, "RtLayoutSlot must occupy one cache line");
+static RtLayoutSlot g_rt_layouts[256][2];
+
+const ProgLayout* prog_layout_rt(const ShaderInfo* const stages[6]) {
+    const uint64_t s0 = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stages[0]));
+    const uint64_t s1 = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stages[1]));
+    const uint64_t s2 = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stages[2]));
+    const uint64_t s3 = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stages[3]));
+    const uint64_t s4 = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stages[4]));
+    const uint64_t s5 = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stages[5]));
+    const uint64_t k = s0 ^ std::rotr(s1, 11) ^ std::rotr(s2, 23) ^ std::rotr(s3, 31) ^ std::rotr(s4, 37) ^ std::rotr(s5, 43);
+    const uint64_t h = (k ^ (k >> 32)) * 0x9e3779b97f4a7c15ull;
+    RtLayoutSlot* set = g_rt_layouts[h >> 56];
+    const uint32_t gen = g_gfx_gen;
+    auto eq = [gen, stages](const RtLayoutSlot& sl) {
+        return sl.gen == gen && sl.s[0] == stages[0] && sl.s[1] == stages[1] && sl.s[2] == stages[2] &&
+               sl.s[3] == stages[3] && sl.s[4] == stages[4] && sl.s[5] == stages[5];
+    };
+    if (eq(set[0])) return set[0].pl;
+    if (eq(set[1])) {
+        std::swap(set[0], set[1]);
+        return set[0].pl;
+    }
+    const ProgLayout* pl = prog_layout(stages);
+    if (pl) {
+        if (set[0].gen == gen) set[1] = set[0];
+        for (int i = 0; i < 6; ++i) set[0].s[i] = stages[i];
+        set[0].pl = pl;
+        set[0].gen = gen;
+    }
+    return pl;
+}
+
 static VkPipeline take_entry(GfxEntry& e) {
     counters().pipeline_cache_hits.fetch_add(1, std::memory_order_relaxed);
     if (e.up && e.up->state.load(std::memory_order_acquire) != 0) gpl_take_upgrade(e.second, e.alt, e.up);
@@ -1557,7 +1599,7 @@ void pipeline_shutdown() {
             if (e.up && e.up->state.load() == 1 && e.up->pipe) vkDestroyPipeline(d, e.up->pipe, nullptr);     // built and never taken
         }
     g_gfx.clear();
-    ++g_gfx_gen;
+    if (++g_gfx_gen == 0) g_gfx_gen = 1;
     g_gfx_keys.sub(g_gfx_keys.get());
     gpl_shutdown();                              // the parts the pipelines were linked from
     {

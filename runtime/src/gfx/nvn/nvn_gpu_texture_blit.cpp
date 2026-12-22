@@ -54,11 +54,21 @@ static bool supports_blit(const TexGpu* g) {
     return it->second;
 }
 
+// Adreno (0x5143), and Mali (0x13b5) unless [gfx] edge_blit_mali = false: a Mali-G710 lists blit source and destination for every render
+// target format, and its two blits cost less GPU time than the copies.
+static bool blit_self_vendor() {
+    static const bool on = [] {
+        const uint32_t v = device().properties().vendorID;
+        return v == 0x5143 || (v == 0x13b5 && config_get_bool("gfx", "edge_blit_mali", true));
+    }();
+    return on;
+}
+
 bool tex_can_blit_self(Texture* t) {
     TexGpu* g = tex_or_null(t);
     constexpr VkImageUsageFlags kBoth = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (!g || g->depth || g->type != VK_IMAGE_TYPE_2D || t->b.samples > 1 || (g->usage & kBoth) != kBoth || is_srgb(g->format) || !g->fmt || g->fmt->is_snorm ||
-        device().properties().vendorID != 0x5143) return false;
+        !blit_self_vendor()) return false;
     return supports_blit(g);
 }
 

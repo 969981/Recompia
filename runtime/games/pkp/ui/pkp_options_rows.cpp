@@ -133,16 +133,23 @@ void res_set(S&, int pos) {   // the game ini at once: the scene follows from th
 }
 constexpr Row live_row(Row r) { r.live = true; return r; }
 constexpr Row restart_row(Row r) { r.restart = true; return r; }
-// A phone's one Upscaler row: Off, SGSR ([pkp] scene_upscaler) or SGSR 2 ([upscale] mode sgsr2, temporal): the 3D picture alone, enlarged
-// in one step to the screen; menus native. Each choice clears the other key (and FSR 1 of older builds). Applies on save.
+// A phone's one Upscaler row: Off, SGSR ([pkp] scene_upscaler), SGSR 2 or FSR 3 ([upscale] mode sgsr2 / fsr3, temporal): the 3D picture
+// alone, enlarged in one step to the screen; menus native. Each choice clears the other key (and FSR 1 of older builds). Applies on save.
 int phone_upscaler_get(const S& s) {
-    if (s.extras.upscale.mode == extras::UpscaleMode::Sgsr2 && !extras::low_memory_phone()) return 2;
+    if (!extras::low_memory_phone()) {
+        if (s.extras.upscale.mode == extras::UpscaleMode::Sgsr2) return 2;
+        if (s.extras.upscale.mode == extras::UpscaleMode::Fsr3 && extras::upscale_mode_available(extras::UpscaleMode::Fsr3)) return 3;
+    }
     return settings::get_int(settings::Key::SceneUpscaler) != 0 ? 1 : 0;
 }
-// Off and SGSR only on the low-memory profile (SGSR 2 is not offered there, extras low_memory_phone).
-uint8_t phone_upscaler_choices() { return extras::low_memory_phone() ? 2 : 3; }
+// Off and SGSR only on the low-memory profile (SGSR 2 and FSR 3 are not offered there, extras low_memory_phone); FSR 3 only in a build with
+// the FidelityFX SDK.
+uint8_t phone_upscaler_choices() {
+    if (extras::low_memory_phone()) return 2;
+    return extras::upscale_mode_available(extras::UpscaleMode::Fsr3) ? 4 : 3;
+}
 void phone_upscaler_set(S& s, int v) {
-    s.extras.upscale.mode = v == 2 ? extras::UpscaleMode::Sgsr2 : extras::UpscaleMode::Off;
+    s.extras.upscale.mode = v == 2 ? extras::UpscaleMode::Sgsr2 : v == 3 ? extras::UpscaleMode::Fsr3 : extras::UpscaleMode::Off;
     settings::set_int(settings::Key::SceneUpscaler, v == 1 ? 1 : 0);   // the game ini, like a key row
 }
 
@@ -292,9 +299,10 @@ constexpr Row kPerformance[] = {
     when(number("Sharpness", "How much FSR 1, FSR 3 or SGSR 2 sharpens the picture.", 0, 20, "%.2f", 0, 0.05, ROW_STEP(extras.upscale.sharpness, 0.0, 0.05)), not_phone),
     // a phone's Upscaler and its Sharpness sit here too, at the same place as the desktop's (the Display tab keeps Resolution)
     when(with_choices(choice("Upscaler", "Sharpens the enlarged 3D picture. SGSR is recommended: cheaper and steadier. SGSR 2 builds more detail over several "
-                "frames, but costs more and can shimmer slightly while moving.", {"Off", "SGSR", "SGSR 2"}, 3, phone_upscaler_get, phone_upscaler_set),
+                "frames, but costs more and can shimmer slightly while moving. FSR 3 is the steadiest and costs the most: for powerful phones.",
+                {"Off", "SGSR", "SGSR 2", "FSR 3"}, 4, phone_upscaler_get, phone_upscaler_set),
                      phone_upscaler_choices), nxrt::host_is_phone),
-    when(live_row(number("Sharpness", "How much SGSR 2 sharpens its picture; SGSR does not use it. Higher is crisper, and fine detail can shimmer more.", 0,
+    when(live_row(number("Sharpness", "How much SGSR 2 or FSR 3 sharpens its picture; SGSR does not use it. Higher is crisper, and fine detail can shimmer more.", 0,
                          20, "%.2f", 0, 0.05, ROW_STEP(extras.upscale.sharpness, 0.0, 0.05))), nxrt::host_is_phone),
     when(number("Scene Resolution", "Renders the 3D scene smaller and keeps the menus sharp. 100% turns it off.", 25, 100, "%.0f%%", 0, 1, ROW_INT(extras.upscale.scene_scale)), not_phone),
     names("Anti-Aliasing", "Smooths jagged edges of the 3D scene. The menus are not filtered.", kAaNames, 5,
@@ -309,6 +317,7 @@ constexpr Row kPerformance[] = {
     when(choice("Counter Detail", "What the frame rate counter shows. Full adds the 1% low, the worst frame, how hot the phone is and how busy the GPU and CPU are against the clock limits the heat sets.",
                 {"FPS", "FPS and Time", "Full"}, 3, ROW_INT(fps.detail)), nxrt::host_is_phone),
     key_row("Camera aim: show the ray", "Draws camera aim's ray over the picture: the blocks it tested, the block it hit and the block it selected, with the reason in a panel at the top left. For finding aiming bugs.", settings::Key::CameraAimDebug),
+    key_row("Developer: teleport", "Logs your position every 2 seconds and moves you to the place written in warp.txt in the game folder when that file changes. For tests.", settings::Key::DevTeleport),
 };
 
 const Row kGraphics[] = {
