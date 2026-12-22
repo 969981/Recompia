@@ -21,8 +21,10 @@ constexpr game::ReadbackShape kReadbackDefer = {VK_FORMAT_R8G8B8A8_SRGB, 30, 16,
 // written into a view object's projection at +0xc0, pkp_taa.cpp) never reaches this block (its view-projection stays unjittered with the
 // enable forced), so the runtime adds its own. Camera cut: the player's step is about 350 world units a second walking and 450 to 550
 // running (pkp_jump.cpp), so the camera that follows it moves at least that fast; a cut is a jump beyond 3000 units a second (and at
-// least 20 units). Measure the real camera speed before tightening it.
-constexpr game::CameraBlock kCamera = {0, 0, 4, 0, 52, 20.0, 3.0};
+// least 20 units). Measure the real camera speed before tightening it. A world unit is a centimetre: the block grid's cell is 100 units
+// (pkp_touch_world.cpp), the near and far planes 10 and 18000, the follow camera about 575 units behind the player, the walking step
+// 350 units a second.
+constexpr game::CameraBlock kCamera = {0, 0, 4, 0, 52, 20.0, 3.0, 0.01};
 
 // The tone map. The composite pass is a LUT tone map (KTGL's cbComposite): coordinate = 0.0735 * log2(5.5556 * x + 0.048) + 0.386 into a
 // 32^3 grading volume; its shader is about 24.5k SPIR-V words, so that entry has no size limit. The curve tone map (two 3D grading

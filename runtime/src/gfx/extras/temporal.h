@@ -40,6 +40,7 @@ struct TemporalFrame {
     bool hdr = true;                 // scene-referred colour (before the tone map); false: display-referred, 0..1
     float frame_ms = 16.7f;
     float near_z = 0.1f, far_z = 1000.0f, fov_y = 1.0f, aspect = 1.0f;
+    float meters_per_unit = 1.0f;    // metres in one view-space unit (game::CameraBlock::meters_per_unit)
     float sharpness = 0.0f;          // 0..1, FSR's RCAS
     // SGSR 2 only ([upscale] sgsr2_*, sgsr2_keys):
     bool still_zero_mv = false;      // a still camera (bit-equal unjittered view-projections) gets exactly zero motion

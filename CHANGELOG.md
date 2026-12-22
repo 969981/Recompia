@@ -43,6 +43,8 @@
 - With SGSR 2 or FSR 3 on game 3.0.0, the target marker on the ground is drawn with the same jitter as the ground again (it flickered every other frame).
 ### Changed
 - SGSR 2 is sharper: its sharpening works in a perceptual space, so dark, mid and bright HDR edges are sharpened as much as SDR ones. It is also cheaper: its input pass is folded into its first pass and the sharpening reads values prepared by the upscale. Each part can be switched off with an `[upscale] sgsr2_*` key (runtime/docs/CONFIG.md). An exact still-camera test is available as an option (`sgsr2_still`, off by default: it calms a still picture but can leave a trail behind things that move while the camera stands still).
+### Fixed
+- FSR 3 gets two of its inputs right: the world's scale in metres (it was told a world unit is a metre; it is a centimetre), which sets how much history it keeps near the camera and when it treats a pixel as uncovered, and no automatic exposure on an SDR picture (on the 0..1 picture that is upscaled after the tone map, it fixed the exposure at about 0.1, which weakened the sharpening's limit on bright edges).
 
 ## 0.25.10 (build C: Cyclops Hotfix a10)
 
