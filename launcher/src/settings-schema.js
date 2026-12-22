@@ -507,6 +507,14 @@ export const SECTIONS = [
             ],
           },
           {
+            // [upscale] skip_game_fxaa: a free switch in every upscaler mode
+            id: 'skip_game_fxaa', label: t('Sharper picture (skip game FXAA)'), type: 'toggle', ...fromSchema(controls('upscale', 'skip_game_fxaa')),
+          },
+          {
+            id: 'skip_game_fxaa_note', type: 'note',
+            note: () => ({ text: t('The game\'s own FXAA is skipped: finer detail. A temporal upscaler smooths edges itself; without one, edges look more jagged. Off keeps the game\'s look.') }),
+          },
+          {
             id: 'dlss_file', label: t('DLSS file'), type: 'info', value: (env) => (env.dlssPresent ? t('Downloaded') : t('Missing')),
             when: (v, env) => ['dlss', 'dlaa'].includes(v.upscale_mode) && env.dlssCanFetch,
             actions: (env) => [{ act: 'dlss-get', label: env.dlssPresent ? t('Download again') : t('Download'), icon: 'download', disabled: env.dlssBusy }],

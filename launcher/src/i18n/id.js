@@ -404,6 +404,8 @@ export default {
   'For graphics cards without resizable BAR that are too slow for 60 fps. Automatic turns it on by itself after a few minutes of play, from the next start, and back off if it does not help. Applies at the next start.': 'Untuk kartu grafis tanpa Resizable BAR yang terlalu lambat untuk 60 fps. Otomatis menyalakannya sendiri setelah beberapa menit bermain, mulai dari start berikutnya, dan mematikannya lagi jika tidak membantu. Berlaku pada start berikutnya.',
   'Ultra performance': 'Performa ultra',
   'DLSS file': 'File DLSS',
+  'Sharper picture (skip game FXAA)': 'Gambar lebih tajam (lewati FXAA game)',
+  'The game\'s own FXAA is skipped: finer detail. A temporal upscaler smooths edges itself; without one, edges look more jagged. Off keeps the game\'s look.': 'FXAA bawaan game dilewati: detail lebih halus. Upscaler temporal menghaluskan tepi sendiri; tanpanya, tepi tampak lebih bergerigi. Mati mempertahankan tampilan asli game.',
   'Downloaded': 'Terunduh',
   'Missing': 'Hilang',
   'Download again': 'Unduh lagi',
