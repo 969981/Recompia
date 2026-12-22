@@ -9,6 +9,8 @@
 - **Now** The check uses the scale the shadow maps are really made at. Shadows with a smaller map can change, as they are now read at their real size. On Adreno, these settings compile the changed shaders once while playing, so the first session can stutter a little.
 ### Fixed (Android)
 - Android now recognizes complete dumps when the game reads all RomFS files directly from a `.nup` package (#1400).
+- **Before** On Mali GPUs, the edge guard (Resolution below 100 %) filled the band past the scene part with one image copy per column and row, 16 small copies per guarded target, while Adreno GPUs used two blits.
+- **Now** Mali GPUs use the same two blits (`[gfx] edge_blit_mali`, on by default). Same picture, about 4 % less GPU time a frame on a Tensor G2 / Mali-G710 at Resolution 45 %.
 
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
