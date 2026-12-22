@@ -27,8 +27,11 @@ int nearest_min(int f) {
 
 FormatFeatureBits FormatGuard::features(VkFormat f) {
     if (f == VK_FORMAT_UNDEFINED) return {};
+    const uint32_t idx = static_cast<uint32_t>(f);   // negative values wrap past the table
+    if (idx < 256u && fast_[idx].ok.load(std::memory_order_acquire)) return fast_[idx].b;
     {
         std::lock_guard<std::mutex> lk(mu_);
+        if (idx < 256u && fast_[idx].ok.load(std::memory_order_relaxed)) return fast_[idx].b;
         const auto it = cache_.find(static_cast<int>(f));
         if (it != cache_.end()) return it->second;
     }
@@ -39,6 +42,14 @@ FormatFeatureBits FormatGuard::features(VkFormat f) {
         return all;
     }
     std::lock_guard<std::mutex> lk(mu_);
+    if (idx < 256u) {
+        Fast& e = fast_[idx];
+        if (!e.ok.load(std::memory_order_relaxed)) {
+            e.b = *b;
+            e.ok.store(1u, std::memory_order_release);
+        }
+        return e.b;
+    }
     return cache_.emplace(static_cast<int>(f), *b).first->second;
 }
 

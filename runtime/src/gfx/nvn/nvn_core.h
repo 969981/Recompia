@@ -18,14 +18,79 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <nvn/nvn.h>
 
 #include "nvn_decoded.h"
 #include "nvn_format.h"
+#include "nxrt/platform_facts.h"
 
 namespace nxrt::nvn::be {
+// The texture and sampler pools' lock is taken for every texture id a draw resolves (render thread) and every pool write (game
+// threads). libc++'s std::shared_mutex is a mutex plus two condition variables: each shared lock and unlock is a pthread mutex round
+// trip through the PLT, 12 Mcyc/s at a busy scene on a Tensor G2 (Mali-G710). Phones (facts::kPhone) use this inline lock instead:
+// the uncontended path is one compare-and-swap, the wait is std::atomic wait / notify (a futex), as CbFastLock in nvn_cmd.h.
+// State: bits 0-30 the reader count, or kWriter while a writer holds it; bit 31 set while a thread sleeps on it. Readers are not held
+// back by a waiting writer (the pools' writers are rare; readers hold it for a few loads). Desktop builds keep std::shared_mutex.
+struct alignas(64) PoolFastRwLock {
+    static constexpr uint32_t kMask = 0x7fffffffu, kWriter = 0x7fffffffu, kWaiter = 0x80000000u;
+    std::atomic<uint32_t> s_{0};
+    bool try_lock() noexcept {
+        uint32_t v = 0;
+        return s_.compare_exchange_strong(v, kWriter, std::memory_order_acquire, std::memory_order_relaxed);
+    }
+    bool try_lock_shared() noexcept {
+        uint32_t v = s_.load(std::memory_order_relaxed);
+        for (;;) {
+            if ((v & kMask) >= kWriter - 1u) return false;
+            if (s_.compare_exchange_weak(v, v + 1u, std::memory_order_acquire, std::memory_order_relaxed)) return true;
+        }
+    }
+    void lock() noexcept { if (!try_lock()) lock_slow(); }
+    void unlock() noexcept { if (s_.exchange(0u, std::memory_order_release) & kWaiter) s_.notify_all(); }
+    void lock_shared() noexcept { if (!try_lock_shared()) lock_shared_slow(); }
+    void unlock_shared() noexcept {
+        uint32_t v = s_.load(std::memory_order_relaxed);
+        for (;;) {
+            const uint32_t n = (v & kMask) == 1u ? 0u : v - 1u;
+            if (s_.compare_exchange_weak(v, n, std::memory_order_release, std::memory_order_relaxed)) {
+                if (n == 0u && (v & kWaiter)) s_.notify_all();
+                return;
+            }
+        }
+    }
+private:
+    static void relax() noexcept {
+#if defined(__aarch64__)
+        __asm__ __volatile__("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#endif
+    }
+    [[gnu::noinline]] void lock_slow() noexcept {
+        for (int n = 0; n < 32; ++n) { if (try_lock()) return; relax(); }
+        for (;;) {
+            uint32_t v = 0;
+            if (s_.compare_exchange_strong(v, kWriter, std::memory_order_acquire, std::memory_order_relaxed)) return;
+            if ((v & kMask) == 0u) continue;
+            if (!(v & kWaiter) && !s_.compare_exchange_strong(v, v | kWaiter, std::memory_order_relaxed)) continue;
+            s_.wait(v | kWaiter, std::memory_order_relaxed);
+        }
+    }
+    [[gnu::noinline]] void lock_shared_slow() noexcept {
+        for (int n = 0; n < 32; ++n) { if (try_lock_shared()) return; relax(); }
+        for (;;) {
+            if (try_lock_shared()) return;
+            uint32_t v = s_.load(std::memory_order_relaxed);
+            if ((v & kMask) != kWriter) continue;
+            if (!(v & kWaiter) && !s_.compare_exchange_strong(v, v | kWaiter, std::memory_order_relaxed)) continue;
+            s_.wait(v | kWaiter, std::memory_order_relaxed);
+        }
+    }
+};
+using PoolRwLock = std::conditional_t<facts::kPhone, PoolFastRwLock, std::shared_mutex>;
 
 // ---- reference counted host objects -----------------------------------------------------------------------------------
 enum class Kind : uint32_t {
@@ -196,7 +261,7 @@ struct TexturePool : Obj {
     int64_t offset = 0;
     int count = 0;
     std::vector<Entry> entries;             // index = texture id
-    std::shared_mutex lock;
+    PoolRwLock lock;
 };
 
 struct SamplerPool : Obj {
@@ -207,7 +272,7 @@ struct SamplerPool : Obj {
     int count = 0;
     std::vector<SamplerInfo> entries;
     std::vector<uint8_t> used;
-    std::shared_mutex lock;
+    PoolRwLock lock;
 };
 
 // Every initialized texture is in a registry keyed by its storage range, so a flush of pool memory can mark the textures

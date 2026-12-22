@@ -427,7 +427,7 @@ void texture_pool_register(const NVNtexturePool* pool, int id, const NVNtexture*
     api_stats::count(api_stats::kTexReg);
     // One lock for the look and the write. The texture that leaves the slot is let go after it (old is declared first): its destructor takes other locks.
     Ref<Texture> old;
-    std::unique_lock<std::shared_mutex> lk(tp->lock, std::defer_lock);
+    std::unique_lock lk(tp->lock, std::defer_lock);
     { NXFT("tex.pool_register.lock"); lk.lock(); }      // the wait for readers of the pool's entries (a draw resolving texture ids)
     if (e.used && e.tex.get() == t && e.has_view == has_view && e.view == info) {
         api_stats::count(api_stats::kTexRegSame);
@@ -519,7 +519,7 @@ void sampler_pool_store(const NVNsamplerPool* pool, int id, const SamplerInfo& i
     if (pool_reg_skip_same() || api_stats::on()) {
         bool same;
         {
-            std::shared_lock<std::shared_mutex> sl(sp->lock);
+            std::shared_lock sl(sp->lock);
             same = sp->used[static_cast<size_t>(id)] && sp->entries[static_cast<size_t>(id)] == info;   // bit-exact (SamplerInfo::operator==)
         }
         if (same) {
@@ -527,7 +527,7 @@ void sampler_pool_store(const NVNsamplerPool* pool, int id, const SamplerInfo& i
             if (pool_reg_skip_same()) return;
         }
     }
-    std::unique_lock<std::shared_mutex> lk(sp->lock);
+    std::unique_lock lk(sp->lock);
     sp->entries[static_cast<size_t>(id)] = info;
     be::g_bind_gen.fetch_add(1, std::memory_order_relaxed);
     if (!sp->used[static_cast<size_t>(id)]) g_sampler_handles.add(1);

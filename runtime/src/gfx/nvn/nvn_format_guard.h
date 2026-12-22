@@ -7,6 +7,7 @@
 // Design from pokopia-native (MIT), windows/src/nxrt/vk/vk_replay.c (blend, filter and vertex checks) @7c3655d.
 // Each guard logs ONE line per (guard, format) the first time it changes something; on a device with the features nothing is logged.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -52,6 +53,13 @@ public:
 private:
     void note(int kind, VkFormat f, const char* what);
 
+    // features() of the core formats (VkFormat < 256) without the lock: the render thread asks on every sampled texture bind
+    // (sampler_for -> limit_sampler). b is written once under mu_ and published by ok (release); a probe that failed is not kept.
+    struct Fast {
+        std::atomic<uint8_t> ok{0};
+        FormatFeatureBits b{};
+    };
+    Fast fast_[256]{};
     Probe probe_;
     mutable std::mutex mu_;
     std::unordered_map<int, FormatFeatureBits> cache_;
