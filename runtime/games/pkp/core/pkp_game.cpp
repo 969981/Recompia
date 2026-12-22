@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game layer: the whole game module as one nxrt::game::Info (pkp_game.h). Play-mode hooks come here as they are found.
 #include "core/pkp_game.h"
+#include "core/pkp_dev_teleport.h"
 #include "core/pkp_journal_feature.h"
 #include "input/pkp_aim.h"
 #include "input/pkp_aim_debug.h"
@@ -142,6 +143,7 @@ constexpr Entry kEntries[] = {
     port(&key_guide::kKeyGuideFeature),
     port(&kOptionsFeature),
     port(&kPlayTimeFeature),
+    port(&kDevTeleportFeature),   // [pkp] dev_teleport: off by default, a developer option
 };
 constexpr size_t kFeatureCount = std::size(kEntries);
 

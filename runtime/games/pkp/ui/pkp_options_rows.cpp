@@ -309,6 +309,7 @@ constexpr Row kPerformance[] = {
     when(choice("Counter Detail", "What the frame rate counter shows. Full adds the 1% low, the worst frame, how hot the phone is and how busy the GPU and CPU are against the clock limits the heat sets.",
                 {"FPS", "FPS and Time", "Full"}, 3, ROW_INT(fps.detail)), nxrt::host_is_phone),
     key_row("Camera aim: show the ray", "Draws camera aim's ray over the picture: the blocks it tested, the block it hit and the block it selected, with the reason in a panel at the top left. For finding aiming bugs.", settings::Key::CameraAimDebug),
+    key_row("Developer: teleport", "Logs your position every 2 seconds and moves you to the place written in warp.txt in the game folder when that file changes. For tests.", settings::Key::DevTeleport),
 };
 
 const Row kGraphics[] = {
