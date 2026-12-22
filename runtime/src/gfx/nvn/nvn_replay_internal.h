@@ -841,11 +841,15 @@ void edge_guard_after_pass();
 // [gfx] edge_lazy: a guard waits for the target's next other use; touch_hook_sync() (nvn_replay_pass.cpp) keeps g_tex_touch_hook set
 // while clear_carry or edge_lazy hold anything. edge_before_begin: before a pass begins on t, whose first draw can write `area` (known:
 // the pass was begun by a draw): a waiting guard of t is left waiting when the area is inside t's part (keep narrows to the part), else
-// recorded now (true: t is in GENERAL then); clears: the pass begins t with LOAD_OP_CLEAR, which makes the guard moot.
+// recorded now (true: t is in `to` then, GENERAL for UNDEFINED); clears: the pass begins t with LOAD_OP_CLEAR, which makes
+// the guard moot. edge_touch: true when the guard left the image in `to`. edge_touch_batch: the waiting guards of the textures
+// a draw samples, recorded together after its pass ended (they end in SHADER_READ_ONLY_OPTIMAL).
 bool edge_lazy_pending();
-void edge_touch(TexGpu* g);
+bool edge_touch(TexGpu* g, VkImageLayout to = VK_IMAGE_LAYOUT_UNDEFINED);
+void edge_touch_batch(const std::vector<Texture*>& need);
 void edge_flush_all();
-bool edge_before_begin(Texture* t, const VkRect2D& area, bool known, VkRect2D* keep, bool clears);
+bool edge_before_begin(Texture* t, const VkRect2D& area, bool known, VkRect2D* keep, bool clears, VkImageLayout to = VK_IMAGE_LAYOUT_UNDEFINED);
+void pending_clears_take(TexGpu* g);   // [nvn] clear_carry: the carried clears of g recorded now (nvn_replay_pass.cpp)
 void edge_lazy_stats(uint64_t* saved, uint64_t* done);
 void touch_hook_sync();
 // A phone: the scene part (image pixels) of colour target t (w x h) as the frame being replayed drew it (the last pass into it); false:
