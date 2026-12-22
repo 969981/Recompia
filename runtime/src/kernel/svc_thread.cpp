@@ -250,24 +250,22 @@ void svc_get_current_processor_number(::Ctx* c) { X(c, 0) = static_cast<uint32_t
 void svc_signal_event(::Ctx* c) {              // w0 event handle (writable)
     auto e = handle_as<KEvent>(static_cast<uint32_t>(X(c, 0)));
     if (!e) return svc_ret(c, kInvalidHandle);
-    e->state->signaled = true;
     NXLOG_D("svc", "SignalEvent(0x%x)", static_cast<uint32_t>(X(c, 0)));
-    notify_waitable_changed();
+    signal_event_state(*e->state);
     svc_ret(c, kOk);
 }
 
 void svc_clear_event(::Ctx* c) {               // w0 event handle
     auto e = handle_as<KEvent>(static_cast<uint32_t>(X(c, 0)));
     if (!e) return svc_ret(c, kInvalidHandle);
-    e->state->signaled = false;
+    e->state->signaled.store(false, std::memory_order_seq_cst);
     svc_ret(c, kOk);
 }
 
 void svc_reset_signal(::Ctx* c) {              // w0 readable event handle: InvalidState when it was not signaled
     auto e = handle_as<KEvent>(static_cast<uint32_t>(X(c, 0)));
     if (!e) return svc_ret(c, kInvalidHandle);
-    if (!e->state->signaled) return svc_ret(c, kInvalidState);
-    e->state->signaled = false;
+    if (!e->state->signaled.exchange(false, std::memory_order_seq_cst)) return svc_ret(c, kInvalidState);
     svc_ret(c, kOk);
 }
 

@@ -230,8 +230,13 @@ void sleep_once(int64_t ns) {
         const int64_t t0 = qpc_ns();
         int64_t end = 0;   // the wait's last clock reading (Wait mode)
         bool early = false;
+        // An armed short sleep (the GPU-fence poll, 100 us a round) waits up to 1 ms: the fire it waits for ends it, so the thread does not
+        // wake and read the clock every 100 us in between. The arm lasts 0.5 ms after a missed poll, so a sleep in that window that is not
+        // the fence wait can be late by up to 1 ms. Its length is the fire's, not the timer's: not noted as a short sleep.
+        const bool stretched = armed && cfg.mode == detail::ShortSleep::Wait && ns <= cfg.max_ns;
+        const int64_t wait_ns = stretched ? std::max<int64_t>(ns, 1000000ll) : ns;   // never shorter than asked (short_sleep_max_us can be set above 1 ms)
         if (cfg.mode == detail::ShortSleep::Wait) {
-            early = wait_sleep(t0, ns, armed ? &token : nullptr, nullptr, &end);
+            early = wait_sleep(t0, wait_ns, armed ? &token : nullptr, nullptr, &end);
         } else if (cfg.mode == detail::ShortSleep::Delay) {
             LARGE_INTEGER span;
             span.QuadPart = -((ns + 99) / 100);             // relative, in 100 ns units
@@ -251,7 +256,7 @@ void sleep_once(int64_t ns) {
             } while (n.QuadPart - s.QuadPart < ticks);
         }
         if (armed) detail::early_wake_note(early);
-        if (!early) short_sleep_note(ns, (end ? end : qpc_ns()) - t0);
+        if (!early && !stretched) short_sleep_note(ns, (end ? end : qpc_ns()) - t0);
         return;
     }
     // [sched] precise_sleep: the timer is asked for less by its learned lateness (precise_wait.cpp). The game's main thread waits out each

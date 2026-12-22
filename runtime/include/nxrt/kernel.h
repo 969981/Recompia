@@ -56,13 +56,13 @@ struct KObject {
 };
 
 struct EventState {
-    bool signaled = false;
+    std::atomic<bool> signaled{false};
 };
 struct KEvent : KObject {                                  // readable and writable handles share `state`
     std::shared_ptr<EventState> state = std::make_shared<EventState>();
     bool writable = false;
     ObjType type() const override { return ObjType::Event; }
-    bool signaled() const override { return state->signaled; }
+    bool signaled() const override { return state->signaled.load(std::memory_order_seq_cst); }
 };
 
 struct KSharedMemory : KObject {
@@ -141,6 +141,7 @@ struct KThread : KObject {
     uint32_t wait_result = 0;           // written before wake is set
     uint64_t wake_at_ns = 0;            // [diag] sync_stats: when wake was set (qpc), written before it
     uint64_t wait_mutex = 0, wait_key = 0, wait_addr = 0;
+    const EventState* wait_event = nullptr;   // wait_synchronization on one event: that event's state (signal_event_state), else null
     uint32_t wait_tag = 0;
     void* cv_storage[1] = {nullptr};    // CONDITION_VARIABLE is pointer sized: this thread's own wake-up (kernel_sync.cpp)
     std::atomic<uint32_t> park{0};      // [kernel] sync_wait = address: the word the thread sleeps on; every wake-up adds one under the kernel lock
@@ -245,7 +246,7 @@ uint32_t wait_for_address(uint64_t addr, uint32_t arb_type, int32_t value, int64
 uint32_t signal_to_address(uint64_t addr, uint32_t signal_type, int32_t value, int32_t count);     // 0 signal, 1 +1 if equal, 2 modify by waiting
 uint32_t wait_synchronization(const uint32_t* handles, int32_t count, int64_t timeout_ns, int32_t* index_out);
 uint32_t cancel_synchronization(uint32_t thread_handle);
-void notify_waitable_changed();          // wake threads blocked in wait_synchronization (call after changing an object's signaled state)
+void signal_event_state(EventState& st); // sets st.signaled; on the change from clear, wakes the waiters that wait for it (or for several)
 // A host function that one host thread runs while it is blocked in a kernel wait (WaitSynchronization, mutex, condition variable and address
 // waits, and SleepThread longer than 10 ms): its wait is cut into 10 ms slices and fn runs between them, without the kernel lock. The play layer gives the window's thread one,
 // so the window keeps working while the game waits on something the player must do (the software keyboard applet). fn null: off.

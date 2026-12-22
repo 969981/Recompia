@@ -193,6 +193,8 @@ void early_wake_fire() {
     if (g_sleepers.load() > 0) wake_word(&g_gen);   // sleepers exist only with the address wait resolved
 }
 
+bool early_wake_has_sleepers() { return g_sleepers.load(std::memory_order_seq_cst) > 0; }
+
 bool detail::early_wake_take(uint32_t* token) {
     if (!t_arm.set) return false;
     t_arm.set = false;

@@ -86,7 +86,9 @@ std::vector<std::string> registered_names() {
 
 // ---- ServiceEvent --------------------------------------------------------------------------------------------------------------
 
-ServiceEvent::ServiceEvent(bool signaled) : st_(std::make_shared<kernel::EventState>()) { st_->signaled = signaled; }
+ServiceEvent::ServiceEvent(bool signaled) : st_(std::make_shared<kernel::EventState>()) {
+    st_->signaled.store(signaled, std::memory_order_relaxed);
+}
 
 uint32_t ServiceEvent::new_handle() const {
     auto e = std::make_shared<kernel::KEvent>();
@@ -95,14 +97,11 @@ uint32_t ServiceEvent::new_handle() const {
     return kernel::handle_add(std::move(e));
 }
 
-void ServiceEvent::signal() {
-    st_->signaled = true;
-    kernel::notify_waitable_changed();
-}
+void ServiceEvent::signal() { kernel::signal_event_state(*st_); }
 
-void ServiceEvent::clear() { st_->signaled = false; }
+void ServiceEvent::clear() { st_->signaled.store(false, std::memory_order_seq_cst); }
 
-bool ServiceEvent::signaled() const { return st_->signaled; }
+bool ServiceEvent::signaled() const { return st_->signaled.load(std::memory_order_seq_cst); }
 
 // ---- ServiceSharedMemory ---------------------------------------------------------------------------------------------------------
 
