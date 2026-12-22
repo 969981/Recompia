@@ -2,16 +2,6 @@
 
 ## Unreleased
 
-### Android
-- **Before** On phones that import game memory on demand, the sweep that releases imports unused for a while could release many at once (68 to 108 MiB in one frame), which showed as 67 to 109 ms hitches on a Snapdragon 8 Gen 3. A memory range that had just been joined into one import could be released again at once.
-- **Now** Idle imports are released at most 8 MiB per frame, a joined range counts as just used, the release sweeps and the wait for a free frame slot no longer copy pending GPU writes back into game memory themselves (the background thread does that), and write-watched memory cools down in small steps spread over frames instead of all at once.
-- **Before** The check for "no texture is scaled" looked only at the shadow quality's scale, not at the phone app's shadow map scale it is multiplied with. With a quality and a map scale whose product is 1 (High with half-size maps), every draw still filled the per-texture scale data and Adreno phones did not use their faster shaders without texture scales. At render scale 1 with a product below 1 (Normal with half-size maps), the scale data was skipped although the shadow maps were smaller, so shaders that fetch texels or ask the size of those maps used the full size.
-- **Now** The check uses the scale the shadow maps are really made at. Shadows with a smaller map can change, as they are now read at their real size. On Adreno, these settings compile the changed shaders once while playing, so the first session can stutter a little.
-### Fixed (Android)
-- Android now recognizes complete dumps when the game reads all RomFS files directly from a `.nup` package (#1400).
-- **Before** On Mali GPUs, the edge guard (Resolution below 100 %) filled the band past the scene part with one image copy per column and row, 16 small copies per guarded target, while Adreno GPUs used two blits.
-- **Now** Mali GPUs use the same two blits (`[gfx] edge_blit_mali`, on by default). Same picture, about 4 % less GPU time a frame on a Tensor G2 / Mali-G710 at Resolution 45 %.
-
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
@@ -36,15 +26,30 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
-### Android
+## 0.25.11 (build C: Cerberus Hotfix a11)
 
-- Renaming a player on the **Players** screen keeps a nickname the player set, as on PC. A new player on a phone with little memory keeps that phone's in-game menu setting. The Saves screen says that an import moves every player's saves to the backup.
-### Fixed
-- With SGSR 2 or FSR 3 on game 3.0.0, the target marker on the ground is drawn with the same jitter as the ground again (it flickered every other frame).
-### Changed
-- SGSR 2 is sharper: its sharpening works in a perceptual space, so dark, mid and bright HDR edges are sharpened as much as SDR ones. It is also cheaper: its input pass is folded into its first pass and the sharpening reads values prepared by the upscale. Each part can be switched off with an `[upscale] sgsr2_*` key (runtime/docs/CONFIG.md). An exact still-camera test is available as an option (`sgsr2_still`, off by default: it calms a still picture but can leave a trail behind things that move while the camera stands still).
-### Fixed
-- FSR 3 gets two of its inputs right: the world's scale in metres (it was told a world unit is a metre; it is a centimetre), which sets how much history it keeps near the camera and when it treats a pixel as uncovered, and no automatic exposure on an SDR picture (on the 0..1 picture that is upscaled after the tone map, it fixed the exposure at about 0.1, which weakened the sharpening's limit on bright edges).
+**Update** in the desktop launcher or install the new Android APK over your current version. Your saves and translated shaders are kept. No **Set up again** is needed. On Adreno, the first session may stutter briefly while the driver compiles shaders for the corrected shadow scales.
+
+### Android
+- Powerful phones can now select **FSR 3** under Upscaler.
+- Android recognizes complete game dumps that read all RomFS files directly from a `.nup` package. This fixes #1400.
+- Renaming a player keeps their custom nickname. New players inherit the phone's menu setting.
+- Reduced frame hitches by spreading idle memory cleanup across frames. Small texture uploads reuse memory, and temporary texture buffers are released sooner.
+- Corrected shadows when shadow quality and map scale interact. Reduced the work Mali GPUs do at lower resolutions.
+- Reduced CPU work for audio processing, game code dispatch and texture lookups on supported phones.
+
+### Graphics and performance
+- SGSR 2 sharpens dark and bright edges more evenly and uses fewer passes. The optional `sgsr2_still` setting steadies a stationary view but can leave trails behind moving objects.
+- FSR 3 now uses the correct world scale and avoids automatic exposure on SDR images. On game 3.0.0, the ground marker moves with the ground when using temporal upscaling.
+- Fixed a timing issue when presenting frames and a case where a graphics flush request could be lost.
+- Reduced idle CPU use, repeated controller vibration commands and work spent checking inactive menus.
+
+### Developer tools
+- Added a developer teleport option and Android tools for performance comparisons and extended runs.
+
+### Contributors
+- Thanks to @Copexit for 24 PRs covering graphics, performance, audio, input, player profiles and developer tools (#1386, #1387, #1388, #1389, #1390, #1391, #1392, #1393, #1394, #1395, #1396, #1397, #1398, #1402, #1403, #1406, #1407, #1408, #1409, #1410, #1411, #1412, #1413, #1414).
+- Thanks to @chrisdanbg for fixing Android validation of game files read directly from .nup packages (#1405).
 
 ## 0.25.10 (build C: Cyclops Hotfix a10)
 
