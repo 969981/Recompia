@@ -20,6 +20,7 @@ namespace nxrt::mem::lazy {
 bool start(uint64_t base, uint64_t pages);
 void stop();   // memory shutdown: off, bitmaps freed (the handler stays registered and ignores everything)
 bool on();     // any thread, cheap
+uint64_t pending();   // bytes the guest committed and nothing touched yet: not charged (0 when off)
 
 // heap_commit, page indices [p0, p1): `mark` makes pages that were never committed lazy (committed for the guest, nothing charged);
 // `host` says whether page p was ever committed for real (then heap_commit commits it as before, which also makes it read-write).

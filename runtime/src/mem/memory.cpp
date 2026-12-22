@@ -753,6 +753,11 @@ uint64_t heap_committed() {
     return g_committed;
 }
 
+uint64_t heap_charged() {
+    const uint64_t committed = heap_committed(), pending = lazy::pending();
+    return pending < committed ? committed - pending : 0;
+}
+
 uint64_t heap_alias(uint64_t offset, uint64_t size, uint64_t at, Prot p) {
     std::lock_guard lk(g_heap_mu);
     if (!g_heap_size || !g_section) {

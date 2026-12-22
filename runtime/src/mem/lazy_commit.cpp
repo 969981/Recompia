@@ -37,7 +37,7 @@ std::atomic<uint64_t> g_faults{0}, g_touched{0}, g_logged_gib{0};
 PVOID g_veh = nullptr;
 #endif
 
-GaugeHook gauge_pending("mem.heap_lazy_pending", [] { return static_cast<int64_t>(g_pending.load(std::memory_order_relaxed) * kPage); });
+GaugeHook gauge_pending("mem.heap_lazy_pending", [] { return static_cast<int64_t>(pending()); });
 GaugeHook gauge_faults("mem.heap_lazy_faults", [] { return static_cast<int64_t>(g_faults.load(std::memory_order_relaxed)); });
 
 uint64_t bit(uint64_t p) { return uint64_t{1} << (p & 63); }
@@ -145,6 +145,8 @@ void stop() {
 }
 
 bool on() { return g_on.load(std::memory_order_acquire); }
+
+uint64_t pending() { return on() ? g_pending.load(std::memory_order_relaxed) * kPage : 0; }
 
 void mark(uint64_t p0, uint64_t p1) {
     std::lock_guard lk(g_mu);

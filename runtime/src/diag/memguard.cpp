@@ -7,6 +7,7 @@
 #include "nxrt/diag.h"
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
+#include "nxrt/memory.h"
 
 #include <windows.h>
 #include <psapi.h>
@@ -136,6 +137,26 @@ void write_limit_report(uint64_t footprint, uint64_t limit) {
     std::fflush(stderr);
 }
 
+// The 30 s line: the footprint the guard compares with the limit, then everything the process is charged for. The guest heap is
+// already in the footprint where it is private memory ([memory] heap_section = 0) or where the host reports resident memory instead of
+// private commit (not Windows): it is not added again there.
+void log_footprint(uint64_t footprint, double limit_gb) {
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof pmc;
+    GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof pmc);
+    const uint64_t priv = std::max<uint64_t>(pmc.PrivateUsage, footprint);
+#if defined(_WIN32)
+    const bool apart = mem::heap_has_section();
+#else
+    const bool apart = false;
+#endif
+    const uint64_t heap = mem::heap_charged();
+    auto gb = [](uint64_t b) { return static_cast<double>(b) / kBytesPerGb; };
+    NXLOG_I("memory", "footprint %.2f GB (peak %.2f GB, limit %.1f GB); video memory %.2f GB, guest heap %.2f GB of %.2f GB%s, all together %.2f GB; "
+            "working set %.2f GB", gb(footprint), gb(g_peak.load()), limit_gb, gb(priv - footprint), gb(heap), gb(mem::heap_committed()),
+            apart ? "" : " (in the footprint)", gb(priv + (apart ? heap : 0)), gb(pmc.WorkingSetSize));
+}
+
 void guard_loop(Settings s) {
     log_set_thread_name("memguard");
     const double limit_gb = static_cast<double>(s.limit) / kBytesPerGb;
@@ -154,8 +175,7 @@ void guard_loop(Settings s) {
 
         if (Clock::now() >= next_log) {
             next_log = Clock::now() + std::chrono::seconds(30);
-            NXLOG_I("memory", "footprint %.2f GB (peak %.2f GB, limit %.1f GB)", gb,
-                    static_cast<double>(g_peak.load()) / kBytesPerGb, limit_gb);
+            log_footprint(f, limit_gb);
         }
 
         if (!warned && f > s.limit / 4 * 3) {
