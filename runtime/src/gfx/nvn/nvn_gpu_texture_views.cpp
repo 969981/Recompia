@@ -10,13 +10,19 @@ namespace gpu {
 namespace tex {
 // ---- views ----------------------------------------------------------------------------------------------------------------
 // The view with these fields, created once and cached on the image.
-static VkImageView view_for(TexGpu& g, VkImageViewType type, uint32_t base_level, uint32_t level_count, uint32_t base_layer, uint32_t layer_count,
-                     VkFormat fmt, VkImageAspectFlags aspect, const VkComponentMapping& swz) {
-    const std::array<uint32_t, 12> key = {static_cast<uint32_t>(type), base_level, level_count, base_layer, layer_count,
-                                          static_cast<uint32_t>(fmt), static_cast<uint32_t>(aspect), static_cast<uint32_t>(swz.r),
-                                          static_cast<uint32_t>(swz.g), static_cast<uint32_t>(swz.b), static_cast<uint32_t>(swz.a), 0u};
-    auto it = g.views.find(key);
-    if (it != g.views.end()) return it->second;
+static inline TexGpu::ViewKey make_view_key(VkImageViewType type, uint32_t base_level, uint32_t level_count, uint32_t base_layer,
+                                            uint32_t layer_count, VkFormat fmt, VkImageAspectFlags aspect, const VkComponentMapping& swz) {
+    const uint64_t hi = (static_cast<uint64_t>(type) & 7u) | ((static_cast<uint64_t>(aspect) & 7u) << 3) |
+                        ((static_cast<uint64_t>(base_level) & 63u) << 6) | ((static_cast<uint64_t>(level_count) & 63u) << 12) |
+                        ((static_cast<uint64_t>(swz.r) & 7u) << 18) | ((static_cast<uint64_t>(swz.g) & 7u) << 21) |
+                        ((static_cast<uint64_t>(swz.b) & 7u) << 24) | ((static_cast<uint64_t>(swz.a) & 7u) << 27);
+    return {static_cast<uint64_t>(static_cast<uint32_t>(fmt)) | (hi << 32),
+            static_cast<uint64_t>(base_layer) | (static_cast<uint64_t>(layer_count) << 32)};
+}
+
+[[gnu::noinline]] static VkImageView view_create(TexGpu& g, TexGpu::ViewKey key, VkImageViewType type, uint32_t base_level, uint32_t level_count,
+                                                 uint32_t base_layer, uint32_t layer_count, VkFormat fmt, VkImageAspectFlags aspect,
+                                                 const VkComponentMapping& swz) {
     VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = g.img.image;
     vi.viewType = type;
@@ -48,9 +54,16 @@ static VkImageView view_for(TexGpu& g, VkImageViewType type, uint32_t base_level
         NXLOG_W(kTag, "vkCreateImageView failed for a view of format %d", static_cast<int>(fmt));
         return VK_NULL_HANDLE;
     }
-    g.views.emplace(key, view);
+    g.views.add(key, view);
     vk_gauge_image_views().add(1);
     return view;
+}
+
+static inline VkImageView view_for(TexGpu& g, VkImageViewType type, uint32_t base_level, uint32_t level_count, uint32_t base_layer,
+                                   uint32_t layer_count, VkFormat fmt, VkImageAspectFlags aspect, const VkComponentMapping& swz) {
+    const TexGpu::ViewKey key = make_view_key(type, base_level, level_count, base_layer, layer_count, fmt, aspect, swz);
+    if (VkImageView v = g.views.find(key)) return v;
+    return view_create(g, key, type, base_level, level_count, base_layer, layer_count, fmt, aspect, swz);
 }
 
 static VkImageView bad_view(const Texture& t, const char* what) {

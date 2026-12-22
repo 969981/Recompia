@@ -49,6 +49,8 @@ struct ProgLayout {
 
 // Stages by NVN stage index (0 vertex, 1 fragment, 2 geometry, 5 compute); null = absent.
 const ProgLayout* prog_layout(const ShaderInfo* const stages[6]);
+// prog_layout for the render thread's draws and dispatches: a small cache in front of it (pipeline_shutdown empties it with g_layouts).
+const ProgLayout* prog_layout_rt(const ShaderInfo* const stages[6]);
 
 // Vertex input for the key.
 struct KeyAttr {
