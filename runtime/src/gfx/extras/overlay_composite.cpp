@@ -213,7 +213,7 @@ void OverlayComposite::begin_overlay(VkCommandBuffer cb) {
 }
 
 void OverlayComposite::composite(VkCommandBuffer cb, VkImageView dst_view, VkFormat dst_format, VkExtent2D dst_extent, OutputKind kind, float paper_white_nits,
-                                 float peak_nits) {
+                                 float peak_nits, const VkRect2D* area) {
     if (!dev_ || !target_ || kind == OutputKind::Sdr8 || !dst_extent.width || !dst_extent.height) return;
     VkPipeline pipe = pipeline(dst_format);
     if (!pipe) return;
@@ -245,7 +245,9 @@ void OverlayComposite::composite(VkCommandBuffer cb, VkImageView dst_view, VkFor
     att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
-    ri.renderArea = {{0, 0}, dst_extent};
+    // area: the part where the overlay drew (outside it the target is transparent and the "over" leaves the destination as it is); the
+    // viewport stays the whole image, so each pixel samples the same target texel as before
+    ri.renderArea = area ? *area : VkRect2D{{0, 0}, dst_extent};
     ri.layerCount = 1;
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &att;
@@ -253,7 +255,7 @@ void OverlayComposite::composite(VkCommandBuffer cb, VkImageView dst_view, VkFor
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
     const VkViewport vpt = {0, 0, static_cast<float>(dst_extent.width), static_cast<float>(dst_extent.height), 0, 1};
-    const VkRect2D scissor = {{0, 0}, dst_extent};
+    const VkRect2D scissor = ri.renderArea;
     vkCmdSetViewport(cb, 0, 1, &vpt);
     vkCmdSetScissor(cb, 0, 1, &scissor);
     vkCmdPushConstants(cb, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);

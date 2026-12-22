@@ -2,6 +2,7 @@
 // Dear ImGui overlay (declarations in include/nxrt/overlay.h). ImGui and its Vulkan backend are pinned in cmake/gfx_deps.cmake.
 #include "overlay_impl.h"
 
+#include "nxrt/ab_switch.h"
 #include "nxrt/notices.h"
 #include "nxrt/platform_facts.h"
 
@@ -362,7 +363,7 @@ void Overlay::draw(const FrameInfo& f) {
     ImGui::Render();
 
     // one dynamic-rendering pass that draws the ImGui draw data into view
-    auto render_into = [&](VkImageView view, VkAttachmentLoadOp load) {
+    auto render_into = [&](VkImageView view, VkAttachmentLoadOp load, VkRect2D area) {
         VkRenderingAttachmentInfo att = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         att.imageView = view;
         att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -370,7 +371,7 @@ void Overlay::draw(const FrameInfo& f) {
         att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         att.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
-        ri.renderArea = {{0, 0}, f.extent};
+        ri.renderArea = area;
         ri.layerCount = 1;
         ri.colorAttachmentCount = 1;
         ri.pColorAttachments = &att;
@@ -378,14 +379,41 @@ void Overlay::draw(const FrameInfo& f) {
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), f.cmd);
         vkCmdEndRendering(f.cmd);
     };
-    if (hdr_frame) {
-        // HDR: the overlay goes into the cleared RGBA8 target, then the composite maps it onto the swapchain image (UI white = paper white)
+    const VkRect2D whole = {{0, 0}, f.extent};
+    const ImDrawData* dd = ImGui::GetDrawData();
+    const bool drawn = dd && dd->TotalVtxCount > 0;
+    if (hdr_frame && (drawn || !facts::kPhone)) {   // a phone, nothing drawn: no passes (the composite of a cleared target changes nothing)
+        // HDR: the overlay goes into the cleared RGBA8 target, then the composite maps it onto the swapchain image (UI white = paper white).
+        // [diag] ab ovl_bbox (default on): both passes only over the box around every ImGui vertex in 16 px blocks, one block of margin for
+        // the composite and two for the clear, so every texel the composite samples is cleared or drawn this frame as on the whole screen;
+        // outside the box the target would be transparent and the premultiplied "over" (dst x 1 + 0) leaves the swapchain pixel unchanged.
+        VkRect2D clear = whole, comp = whole;
+        if (drawn && diag::ab("ovl_bbox", true)) {
+            float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+            for (int n = 0; n < dd->CmdListsCount; ++n)
+                for (const ImDrawVert& v : dd->CmdLists[n]->VtxBuffer) {
+                    x0 = std::min(x0, v.pos.x); y0 = std::min(y0, v.pos.y); x1 = std::max(x1, v.pos.x); y1 = std::max(y1, v.pos.y);
+                }
+            const ImVec2 o = dd->DisplayPos, k = dd->FramebufferScale;
+            auto box = [&](int margin) {   // in framebuffer pixels, out to 16 px blocks plus margin blocks, inside the image
+                const auto lo = [&](float v, float o0, float s, uint32_t e) {
+                    return std::max(0, (static_cast<int>(std::floor(std::min(static_cast<float>(e), std::max(0.f, (v - o0) * s)))) & ~15) - 16 * margin);
+                };
+                const auto hi = [&](float v, float o0, float s, uint32_t e) {
+                    return static_cast<int>(std::min<float>(static_cast<float>(e), static_cast<float>(((static_cast<int>(std::ceil(std::min(static_cast<float>(e), std::max(0.f, (v - o0) * s)))) + 15) & ~15) + 16 * margin)));
+                };
+                const int bx0 = lo(x0, o.x, k.x, f.extent.width), by0 = lo(y0, o.y, k.y, f.extent.height), bx1 = hi(x1, o.x, k.x, f.extent.width), by1 = hi(y1, o.y, k.y, f.extent.height);
+                return bx1 > bx0 && by1 > by0 ? VkRect2D{{bx0, by0}, {static_cast<uint32_t>(bx1 - bx0), static_cast<uint32_t>(by1 - by0)}} : whole;
+            };
+            comp = box(1);
+            clear = box(2);
+        }
         const extras::HdrState hs = extras::hdr_state();
         s.composite.begin_overlay(f.cmd);
-        render_into(s.composite.target_view(), VK_ATTACHMENT_LOAD_OP_CLEAR);
-        s.composite.composite(f.cmd, f.view, f.format, f.extent, s.ctx.renderer->output_kind(), hs.paper_white_nits, hs.peak_nits);
-    } else if (const ImDrawData* dd = ImGui::GetDrawData(); !facts::kPhone || (dd && dd->TotalVtxCount > 0)) {
-        render_into(f.view, VK_ATTACHMENT_LOAD_OP_LOAD);   // a phone, nothing drawn: no pass (a LOAD/STORE pass without draws changes nothing)
+        render_into(s.composite.target_view(), VK_ATTACHMENT_LOAD_OP_CLEAR, clear);
+        s.composite.composite(f.cmd, f.view, f.format, f.extent, s.ctx.renderer->output_kind(), hs.paper_white_nits, hs.peak_nits, &comp);
+    } else if (!hdr_frame && (!facts::kPhone || drawn)) {
+        render_into(f.view, VK_ATTACHMENT_LOAD_OP_LOAD, whole);   // a phone, nothing drawn: no pass (a LOAD/STORE pass without draws changes nothing)
     }
     s.drawn++;
     ImGui::SetCurrentContext(prev);

@@ -32,10 +32,10 @@ public:
 
     // Records the transition of the target to COLOR_ATTACHMENT_OPTIMAL. The caller then renders the ImGui overlay into target_view().
     void begin_overlay(VkCommandBuffer cb);
-    // Records the transition of the target to SHADER_READ_ONLY_OPTIMAL and one full-screen triangle into dst_view (the swapchain image,
+    // Records the transition of the target to SHADER_READ_ONLY_OPTIMAL and one full-screen triangle (written only inside area when given) into dst_view (the swapchain image,
     // in COLOR_ATTACHMENT_OPTIMAL), blended over it. kind must be Hdr10 or ScRgb; paper white and peak are in nits.
     void composite(VkCommandBuffer cb, VkImageView dst_view, VkFormat dst_format, VkExtent2D dst_extent, OutputKind kind, float paper_white_nits,
-                   float peak_nits);
+                   float peak_nits, const VkRect2D* area = nullptr);   // area: only that part of dst (null: all of it)
 
     static constexpr uint32_t kSetRing = 8;
 
