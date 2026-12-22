@@ -642,7 +642,7 @@ void pcopy_shutdown() {
 void pcopy_evict_for(uint64_t bytes) {
     NXFT("pool.copy.evict");
     const uint64_t cap = cfg().cap;
-    const uint64_t done = poll_completed(), cur = current_serial();
+    const uint64_t done = poll_completed_nowait(), cur = current_serial();
     const uint32_t now = static_cast<uint32_t>(counters().presents.load(std::memory_order_relaxed));
     std::vector<PoolChunk*> cand;
     {

@@ -353,6 +353,8 @@ bool pcopy_busy(const PoolChunk& c) {
     return c.land_refs != 0;
 }
 
+uint64_t pcopy_land_min() { return g_land_min.load(std::memory_order_acquire); }
+
 uint64_t pcopy_land(uint64_t reached) {
     if (t_landing || g_land_min.load(std::memory_order_acquire) > reached) return reached;
     t_landing = true;

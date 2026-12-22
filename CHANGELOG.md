@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Android
+- **Before** On phones that import game memory on demand, the sweep that releases imports unused for a while could release many at once (68 to 108 MiB in one frame), which showed as 67 to 109 ms hitches on a Snapdragon 8 Gen 3. A memory range that had just been joined into one import could be released again at once.
+- **Now** Idle imports are released at most 8 MiB per frame, a joined range counts as just used, the release sweeps and the wait for a free frame slot no longer copy pending GPU writes back into game memory themselves (the background thread does that), and write-watched memory cools down in small steps spread over frames instead of all at once.
+
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
