@@ -402,7 +402,7 @@ export default {
   'Ultra performance': '極致效能',
   'DLSS file': 'DLSS 檔案',
   'Sharper picture (skip game FXAA)': '更清晰的畫面（略過遊戲 FXAA）',
-  'The game\'s own FXAA is skipped before the temporal upscaler, which smooths edges itself: finer detail. Off keeps the game\'s look.': '在時間性放大器之前略過遊戲內建的 FXAA，邊緣由放大器自行平滑：細節更清晰。關閉則保留遊戲原本的畫面。',
+  'The game\'s own FXAA is skipped: finer detail. A temporal upscaler smooths edges itself; without one, edges look more jagged. Off keeps the game\'s look.': '略過遊戲內建的 FXAA：細節更清晰。時間性放大器會自行平滑邊緣；不使用時，鋸齒會更明顯。關閉則保留遊戲原本的畫面。',
   'Downloaded': '已下載',
   'Missing': '遺失',
   'Download again': '重新下載',

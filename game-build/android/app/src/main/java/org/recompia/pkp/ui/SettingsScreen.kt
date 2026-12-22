@@ -84,7 +84,7 @@ private fun GroupCard(g: SettingsModel.Group, values: Map<String, String>, set: 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (r in g.rows) {
                 val parent = when (r) { is SettingsModel.Toggle -> r.parent; is SettingsModel.Choice -> r.parent }
-                if (parent != null && values[parent] !in ((r as? SettingsModel.Toggle)?.parentOn ?: setOf("1"))) continue
+                if (parent != null && values[parent] != "1") continue
                 val indent = if (parent != null) Modifier.padding(start = 20.dp) else Modifier
                 when (r) {
                     is SettingsModel.Toggle -> {

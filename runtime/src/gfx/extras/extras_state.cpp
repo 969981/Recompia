@@ -252,8 +252,6 @@ bool upscale_temporal() {
     return m == UpscaleMode::Fsr3 || m == UpscaleMode::Dlss || m == UpscaleMode::Dlaa || m == UpscaleMode::Sgsr2;
 }
 
-bool upscale_temporal_row() { return g_upscale_mode.load(std::memory_order_relaxed) >= 0 && upscale_temporal(); }
-
 int quality_percent(UpscaleQuality q) {
     switch (q) {
         case UpscaleQuality::Native: return 100;

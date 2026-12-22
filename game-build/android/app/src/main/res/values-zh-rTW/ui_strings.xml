@@ -233,7 +233,7 @@
     <string name="ui_set_upscale_fsr3">FSR 3（高效能手機）</string>
     <string name="ui_set_upscale_note">SGSR 會銳化放大後的 3D 畫面；選單和文字保持清晰。</string>
     <string name="ui_set_skip_fxaa">更清晰的畫面（略過遊戲 FXAA）</string>
-    <string name="ui_set_skip_fxaa_note">在 SGSR 2 或 FSR 3 之前略過遊戲內建的 FXAA，邊緣由放大器自行平滑：細節更清晰。</string>
+    <string name="ui_set_skip_fxaa_note">略過遊戲內建的 FXAA：細節更清晰。SGSR 2 和 FSR 3 會自行平滑邊緣；使用 SGSR 或關閉時，鋸齒會更明顯。</string>
     <string name="ui_set_game">遊戲</string>
     <string name="ui_set_language">語言</string>
     <string name="ui_set_vibration">震動</string>

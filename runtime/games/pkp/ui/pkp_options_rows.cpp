@@ -304,11 +304,9 @@ constexpr Row kPerformance[] = {
                      phone_upscaler_choices), nxrt::host_is_phone),
     when(live_row(number("Sharpness", "How much SGSR 2 or FSR 3 sharpens its picture; SGSR does not use it. Higher is crisper, and fine detail can shimmer more.", 0,
                          20, "%.2f", 0, 0.05, ROW_STEP(extras.upscale.sharpness, 0.0, 0.05))), nxrt::host_is_phone),
-    // [upscale] skip_game_fxaa: only while a temporal upscaler is in force (shown again at the next open after the Upscaler row is saved;
-    // upscale_temporal_row: the tab is first made at static init, before the config is read)
-    when(choice("Skip Game FXAA", "A sharper picture: the temporal upscaler (SGSR 2, FSR 3, DLSS) smooths edges over several frames, so the game's "
-                "own FXAA before it only blurs fine detail. Off keeps the game's look.", kOffOn, 2, ROW_BOOL(extras.upscale.skip_game_fxaa)),
-         extras::upscale_temporal_row),
+    // [upscale] skip_game_fxaa: a free switch in every upscaler mode (applies live)
+    choice("Skip Game FXAA", "A sharper picture without the game's own FXAA. SGSR 2, FSR 3, DLSS and DLAA smooth edges themselves over "
+           "several frames; without a temporal upscaler nothing does, so edges look more jagged. Off keeps the game's look.", kOffOn, 2, ROW_BOOL(extras.upscale.skip_game_fxaa)),
     when(number("Scene Resolution", "Renders the 3D scene smaller and keeps the menus sharp. 100% turns it off.", 25, 100, "%.0f%%", 0, 1, ROW_INT(extras.upscale.scene_scale)), not_phone),
     names("Anti-Aliasing", "Smooths jagged edges of the 3D scene. The menus are not filtered.", kAaNames, 5,
           [](const S& s) { return static_cast<int>(s.extras.upscale.aa); },

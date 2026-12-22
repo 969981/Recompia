@@ -514,18 +514,18 @@ void prepare_texel_buffers(const ProgLayout& pl) {
     if (barrier) memory_barrier(F->cb);     // the copies before the shaders that read them
 }
 
-// [upscale] skip_game_fxaa while a temporal mode runs: this fragment uniform block is the game's pre-stretch anti-aliasing switch
+// [upscale] skip_game_fxaa (any upscaler mode): this fragment uniform block is the game's pre-stretch anti-aliasing switch
 // (game::Render::pre_aa_fs), bound from a copy with the switch at 0. Returns the switch's float index, else -1.
 static int pre_aa_off(int nvn_stage, int idx, uint64_t size) {
     if (nvn_stage != kFragment || !extras::upscale_skip_game_fxaa() || !S.stage[kFragment]) return -1;
     const game::Render* gr = game::info().render;
     if (!gr || !gr->pre_aa_fs || idx != gr->pre_aa_slot || (size ? size : 65536) < static_cast<uint64_t>(gr->pre_aa_float + 1) * 4 ||
-        S.stage[kFragment]->hash != gr->pre_aa_fs || !extras::temporal_wanted())
+        S.stage[kFragment]->hash != gr->pre_aa_fs)
         return -1;
     static bool told = false;
     if (!told) {
         told = true;
-        NXLOG_I(kTag, "temporal: the game's pre-stretch anti-aliasing switched off ([upscale] skip_game_fxaa)");
+        NXLOG_I(kTag, "upscale: the game's pre-stretch anti-aliasing switched off ([upscale] skip_game_fxaa)");
     }
     return gr->pre_aa_float;
 }

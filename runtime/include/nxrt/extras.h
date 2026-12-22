@@ -64,7 +64,7 @@ struct UpscaleSettings {
     UpscaleQuality quality = UpscaleQuality::Quality;
     AaMode aa = AaMode::Off;         // anti-aliasing of the 3D scene (see AaMode)
     double sharpness = 0.8;          // 0 .. 1 (FSR 1 RCAS or the NIS sharpening; 1 = sharpest)
-    bool skip_game_fxaa = false;     // a temporal mode: the game's own FXAA before its scene stretch is switched off (game::Render::pre_aa_fs)
+    bool skip_game_fxaa = false;     // any upscaler mode: the game's own FXAA before its scene stretch is switched off (game::Render::pre_aa_fs)
     int scene_scale = 100;           // 25 .. 100: percent of the output size the 3D scene is rendered at (the game's own dynamic-resolution path; HUD and post stay native)
     std::string fsr_dll;             // FidelityFX API DLL for FSR 3 (amd_fidelityfx_loader_vk.dll or amd_fidelityfx_vk.dll; empty: next to the exe)
     std::string dlss_dll;            // folder (or sl.interposer.dll path) of the Streamline + DLSS DLLs (empty: next to the exe)
@@ -133,8 +133,7 @@ void scene_auto_tick(int player_pct);
 int upscale_scene_scale_player();
 UpscaleQuality upscale_quality();
 bool upscale_temporal();            // the mode is FSR 3, DLSS, DLAA or SGSR 2
-bool upscale_temporal_row();        // upscale_temporal() once the settings are read, else false without reading them (a row predicate, asked at static init)
-bool upscale_skip_game_fxaa();      // [upscale] skip_game_fxaa as set now (live; the replay applies it only while a temporal mode runs)
+bool upscale_skip_game_fxaa();      // [upscale] skip_game_fxaa as set now (live; any upscaler mode)
 int quality_percent(UpscaleQuality q);   // the preset's input scale per side in percent (Custom: -1)
 // The part of the game's scene targets that its 3D scene covers, from texel 0, 0, per side (1 = all). A game whose dynamic-resolution path
 // renders the scene into the top-left of full-size targets (the game, for upscale_scene_scale) sets it; its tone-map draw samples the scene

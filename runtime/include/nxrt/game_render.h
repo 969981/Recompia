@@ -129,7 +129,7 @@ struct Render {
     const ShadowHalves* shadow_halves = nullptr;
     // [upscale] skip_game_fxaa (src/gfx/nvn/nvn_replay_bind.cpp): the game's own edge anti-aliasing of its scene before the stretch, a
     // fragment shader (cache hash) whose uniform block at fragment slot pre_aa_slot switches it on with float pre_aa_float above 0. Under a
-    // temporal upscaler it only blurs the jittered input; with the key set that block is bound from a copy holding 0 there.
+    // temporal upscaler it only blurs the jittered input; with the key set (any upscaler mode) that block is bound from a copy holding 0 there.
     const char* pre_aa_fs = nullptr;
     int pre_aa_slot = -1;
     int pre_aa_float = -1;

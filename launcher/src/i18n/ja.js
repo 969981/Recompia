@@ -402,7 +402,7 @@ export default {
   'Ultra performance': 'ウルトラパフォーマンス',
   'DLSS file': 'DLSSファイル',
   'Sharper picture (skip game FXAA)': 'よりシャープな映像（ゲームのFXAAを省略）',
-  'The game\'s own FXAA is skipped before the temporal upscaler, which smooths edges itself: finer detail. Off keeps the game\'s look.': 'テンポラルアップスケーラーの前にゲーム自身のFXAAを省きます。輪郭はアップスケーラーが滑らかにするので、細部がより細かく見えます。オフではゲーム本来の見た目のままです。',
+  'The game\'s own FXAA is skipped: finer detail. A temporal upscaler smooths edges itself; without one, edges look more jagged. Off keeps the game\'s look.': 'ゲーム自身のFXAAを省き、細部をより細かくします。テンポラルアップスケーラーは輪郭を自ら滑らかにしますが、使わない場合は輪郭がギザギザに見えます。オフではゲーム本来の見た目のままです。',
   'Downloaded': 'ダウンロード済み',
   'Missing': 'なし',
   'Download again': 'もう一度ダウンロード',
