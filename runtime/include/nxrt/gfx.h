@@ -141,6 +141,10 @@ struct DeviceFeatures {
     bool hdr_metadata = false;            // VK_EXT_hdr_metadata
     bool present_id = false;              // VK_KHR_present_id (feature presentId)
     bool present_wait = false;            // VK_KHR_present_wait (feature presentWait); enabled only for present_timing.h (present_wait_wanted)
+    // VK_KHR_present_id2 + VK_KHR_present_wait2 (features presentId2, presentWait2), the same for present_timing.h where VK_KHR_present_wait is
+    // missing (Android 16 offers only these). A swapchain uses them only when its surface says so (surface_caps2, Renderer: PRESENT_WAIT_2 flags).
+    bool present_wait2 = false;
+    bool surface_caps2 = false;           // VK_KHR_get_surface_capabilities2 (instance): the surface's present id 2 / present wait 2 support
     bool low_latency2 = false;            // VK_NV_low_latency2 (NVIDIA Reflex)
     bool anti_lag = false;                // VK_AMD_anti_lag (AMD Anti-Lag 2)
     // Device-lost diagnostics: enabled whenever offered ([gfx] gpu_checkpoints = off leaves the checkpoints off)

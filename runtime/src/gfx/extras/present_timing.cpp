@@ -330,7 +330,7 @@ void present_timing_set_waiter(bool runs) {
     g_waiter.store(runs);
     if (!present_timing_on() || logged) return;
     logged = true;
-    NXLOG_I(kTag, "present timing: %s%s", runs ? "on, the screen times come from VK_KHR_present_wait" : "on, VK_KHR_present_wait not available: frame intervals at vkQueuePresentKHR only",
+    NXLOG_I(kTag, "present timing: %s%s", runs ? "on, the screen times come from VK_KHR_present_wait (or present_wait2)" : "on, neither VK_KHR_present_wait nor present_wait2 available: frame intervals at vkQueuePresentKHR only",
             cfg().lock ? (runs ? "; [latency] vblank_lock wanted" : "; [latency] vblank_lock needs it: off") : "");
 }
 
