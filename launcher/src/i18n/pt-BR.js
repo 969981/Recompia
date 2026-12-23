@@ -405,7 +405,7 @@ export default {
   'Ultra performance': 'Ultra desempenho',
   'DLSS file': 'Arquivo do DLSS',
   'Sharper picture (skip game FXAA)': 'Imagem mais nítida (sem FXAA do jogo)',
-  'The game\'s own FXAA is skipped: finer detail. A temporal upscaler smooths edges itself; without one, edges look more jagged. Off keeps the game\'s look.': 'O FXAA do próprio jogo é pulado: detalhes mais finos. Um upscaler temporal já suaviza as bordas; sem ele, as bordas ficam mais serrilhadas. Desligado mantém o visual do jogo.',
+  'Automatic skips the game\'s own FXAA only under a temporal upscaler (FSR 3, DLSS, DLAA, SGSR 2), which smooths edges itself. On skips it in every mode: finer detail, but without a temporal upscaler edges look more jagged. Off keeps the game\'s look.': 'Automático pula o FXAA do próprio jogo só com um upscaler temporal (FSR 3, DLSS, DLAA, SGSR 2), que já suaviza as bordas. Ativado pula em qualquer modo: detalhes mais finos, mas sem upscaler temporal as bordas ficam mais serrilhadas. Desligado mantém o visual do jogo.',
   'Downloaded': 'Baixado',
   'Missing': 'Faltando',
   'Download again': 'Baixar de novo',
