@@ -3,9 +3,6 @@
 Everything about Recompia that is not on the [front page](../README.md): what it does, how to set it up on each platform, Link Play,
 common problems and where your files are.
 
-> [!IMPORTANT]
-> **Looking for a maintainer.** Recompia is still active, but I am splitting my time with other projects, so updates are a little slower for now. If you would like to help maintain it or take it over, please [open an issue](https://github.com/Dittobyte/Recompia/issues).
-
 > [!WARNING]
 > **Game version 3.0.0 is now the main version. Support for 2.0.1a is limited and will end.** From release 0.25.0, Recompia is built for game update 3.0.0. A 2.0.1a dump still works for now, but it stays as it is today: new features and fixes are made for 3.0.0 only, and a future release will stop supporting 2.0.1a. Dump update 3.0.0 when you can: the launcher asks for the 3.0.0 files and builds the game from them (only the shaders the update changed are translated, your saves are kept).
 
