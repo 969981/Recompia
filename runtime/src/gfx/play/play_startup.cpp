@@ -4,6 +4,7 @@
 #include "nxrt/key_state.h"
 #include "nxrt/mod_draw.h"
 #include "nxrt/perf_report.h"
+#include "nxrt/present_timing.h"
 #include "nxrt/screenshot.h"
 #include "nxrt/split.h"
 #include "nxrt/text.h"
@@ -84,6 +85,7 @@ bool load() {
     st.files = settings_files();
     FileLoad shared, player;
     st.load_ok = load_settings(st.files, &st.settings, &shared, &player);
+    extras::present_timing_want_hud(st.settings.fps.show && st.settings.fps.detail >= 2);   // the Full counter's lag line (before the device is made)
     if (st.files.split())
         NXLOG_I(kTag, "settings in two files: the PC's in %s, the player's (bindings, mouse, pad, prompts, timing, tweaks) in %s",
                 st.files.shared.c_str(), st.files.player.c_str());

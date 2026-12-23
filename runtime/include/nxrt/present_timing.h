@@ -15,6 +15,10 @@
 // gamescope it completes when the compositor reports the frame presented, so (f) is the vblank the image went out on plus that report's
 // delay. Without the extension the records end at (d), and the frame intervals are those of the vkQueuePresentKHR calls, not of the screen.
 //
+// The counter's Full detail shows input -> shown of the last second, median and max (present_timing_hud): from right after the frame's input sample
+// (present_timing_input, after the Frames Ahead, GPU queue and Reflex / Anti-Lag waits) to the screen. Play mode
+// turns the records on at start when that counter is shown (present_timing_want_hud), since present wait is enabled only at device creation.
+//
 // Every 10 s with present_stats on, two log lines (tag "pacing"): how many frames were shown for 1, 2, 3, 4+ refreshes, the boundary waits
 // per game frame, the stage latencies, the phase of the limiter's release against the vblank and the margin of each frame's GPU completion
 // against the vblank it was due on.
@@ -38,12 +42,17 @@ class FrameLimiter;
 namespace nxrt::extras {
 
 bool present_timing_on();           // present_stats or vblank_lock: the records are kept
+bool present_timing_full();         // present_stats or vblank_lock: also the GPU done probe (the counter's lag line alone needs only present wait)
 bool present_wait_wanted();         // the device enables VK_KHR_present_wait (when offered) for the measurement
+void present_timing_want_hud(bool on);  // play mode, once at load (before the device is made): the Full counter is shown, keep the records for its lag line
+enum class HudLag { Off, NoWait, Waiting, Ready };   // Off: the records were not on at start; NoWait: no present wait; Waiting: no full second yet
+HudLag present_timing_hud(float* p50_ms, float* max_ms);  // input -> shown of the last second (any thread)
 void present_timing_set_limiter(FrameLimiter* lim);       // the limiter that paces the frames (its refresh grid); null = none
 void present_timing_set_waiter(bool runs);                // renderer: the present waiter runs (else the records end at the queue)
 
 uint64_t present_timing_game_present(uint32_t boundary_waits);   // game thread; boundary_waits = pace_note_game_present(); returns the frame (0: off)
 void present_timing_release(uint64_t t_ns);                    // main thread: the boundary wait released the next frame
+void present_timing_input(uint64_t t_ns);                      // main thread: the next frame sampled its input (after the low latency waits)
 void present_timing_render_begin(uint64_t frame);               // render thread, before the frame's present (0: a repeated frame, not recorded)
 uint64_t present_timing_render_frame();                         // render thread: the frame being presented (0: none)
 void present_timing_present_release(uint64_t t_ns);             // render thread: the limiter in the present call released the current frame

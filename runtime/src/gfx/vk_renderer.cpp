@@ -262,7 +262,7 @@ struct Renderer::Impl {
     std::atomic<uint64_t> probe_published{0};
 
     void probe_init() {
-        if (probe_sem || headless || !(ft::on() || extras::present_timing_on())) return;
+        if (probe_sem || headless || !(ft::on() || extras::present_timing_full())) return;   // not for the counter's lag line alone
         VkSemaphoreTypeCreateInfo tci = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
         tci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
         VkSemaphoreCreateInfo ci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &tci};

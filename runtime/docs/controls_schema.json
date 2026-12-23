@@ -115,7 +115,7 @@
         {"key": "show", "type": "bool", "default": "0", "scope": "pc", "doc": "The frame rate counter."},
         {"key": "key", "type": "key", "default": "F2", "scope": "pc", "doc": "The keyboard key that shows and hides the counter (never reaches the game)."},
         {"key": "corner", "type": "choice", "default": "top_left", "choices": ["top_left", "top_right", "bottom_left", "bottom_right"], "scope": "pc", "doc": "Where the counter sits."},
-        {"key": "detail", "type": "int", "default": "1", "min": 0, "max": 2, "scope": "pc", "doc": "0 frame rate, 1 also the frame time, 2 also the 1% low and the worst frame."},
+        {"key": "detail", "type": "int", "default": "1", "min": 0, "max": 2, "scope": "pc", "doc": "0 frame rate, 1 also the frame time, 2 also the 1% low, the worst frame and the input lag."},
         {"key": "in_screenshots", "type": "bool", "default": "0", "scope": "pc", "doc": "Draw the counter into screenshots too."}
     ]},
     {"name": "quit", "keys": [

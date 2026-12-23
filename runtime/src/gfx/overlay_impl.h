@@ -117,7 +117,7 @@ struct Overlay::Impl {
     double text_s = -1e9;                 // time of the last text refresh, seconds (far past: refresh at once)
     FpsStats::Snapshot snap;              // the snapshot taken at text_s
     // a phone has one more line in detail Full: the live 3D resolution (overlay_hud.cpp)
-    static constexpr int kCounterLines = facts::kPhone ? 9 : 8;
+    static constexpr int kCounterLines = facts::kPhone ? 10 : 9;
     std::string counter_lines[kCounterLines];
     ImU32 counter_colors[kCounterLines] = {};
     int counter_n = 0;
