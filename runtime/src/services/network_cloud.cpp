@@ -24,6 +24,7 @@
 #include "nxrt/dispatch.h"
 #include "nxrt/memory.h"
 #include "nxrt/module.h"
+#include "nxrt/write_watch.h"
 #include <atomic>
 #include "../net/win_sock.h"
 #if !defined(_WIN32)
@@ -379,9 +380,12 @@ bool is_dgram(int fd) {
     return sk && !sk->event && sk->type == vsock::kSockDgram;
 }
 
+// The buffers of the four calls below are the game's own memory, which Winsock hands to the kernel: like a file read or write, that fails on
+// a page the heap has not charged yet or the write tracker holds (nxrt/write_watch.h). No scope over the call: a receive can block for long.
 vsock::Ret sendto(int fd, const void* p, size_t n, int flags, const vsock::Addr* to) {
     auto sk = get(fd);
     if (!sk || sk->event) return fail(vsock::kEbadf);
+    mem::ww::before_os_read(p, n);
     const bool dontwait = (flags & vsock::kMsgDontwait) && !sk->nonblock;
     if (dontwait) set_nonblock(sk->s, true);
     int r;
@@ -400,6 +404,7 @@ vsock::Ret sendto(int fd, const void* p, size_t n, int flags, const vsock::Addr*
 vsock::Ret recvfrom(int fd, void* p, size_t n, int flags, vsock::Addr* from) {
     auto sk = get(fd);
     if (!sk || sk->event) return fail(vsock::kEbadf);
+    mem::ww::before_os_write(p, n);
     const bool dontwait = (flags & vsock::kMsgDontwait) && !sk->nonblock;
     if (dontwait) set_nonblock(sk->s, true);
     sockaddr_in sa{};
@@ -533,6 +538,7 @@ vsock::Ret send(int fd, const void* p, size_t n, int flags) {
         sk->counter += add;
         return {8, 0};
     }
+    mem::ww::before_os_read(p, n);
     const bool dontwait = (flags & vsock::kMsgDontwait) && !sk->nonblock;
     if (dontwait) set_nonblock(sk->s, true);
     const int r = ::send(sk->s, static_cast<const char*>(p), static_cast<int>(n > 0x7fffffff ? 0x7fffffff : n), kSendFlags);
@@ -568,6 +574,7 @@ vsock::Ret recv(int fd, void* p, size_t n, int flags) {
             if (WSAPoll(&pf, 1, 1000) == SOCKET_ERROR) return wsafail();
         }
     }
+    mem::ww::before_os_write(p, n);
     const bool dontwait = (flags & vsock::kMsgDontwait) && !sk->nonblock;
     if (dontwait) set_nonblock(sk->s, true);
     const int r = ::recv(sk->s, static_cast<char*>(p), static_cast<int>(n > 0x7fffffff ? 0x7fffffff : n), (flags & vsock::kMsgPeek) ? MSG_PEEK : 0);
