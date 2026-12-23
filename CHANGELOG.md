@@ -32,6 +32,9 @@
 ### Graphics and performance
 - **Less memory on AMD graphics cards with 8 GB or more (Windows).** **Before** the game's graphics data was copied to video memory in large blocks that were mostly unused, and large parts of the game's memory were held in RAM for the graphics card. **Now** only the parts that are used take video memory, and smaller parts are held in RAM: on an RX 9060 XT 16 GB the game uses about 1.4 GB less video memory and its total memory use falls by as much, with the same picture and frame rate. **Still not** Other cards with 8 GB or more, and AMD cards on Linux, work as before, because this has not been measured there. `[nvn] mirror_sparse = on` in `pkp.ini` switches it on for them.
 
+### Controls
+- **Look Sensitivity** now goes past the game's top camera speed: above 1 the right stick (and the touch overlay's stick) turns the camera faster than the game's own maximum, up to 3x at the top of the row. The default is now **1.25** (a setting still on the old default 1 moves to 1.25 once).
+
 ## 0.25.11 (build C: Cerberus Hotfix a11)
 
 **Update** in the desktop launcher or install the new Android APK over your current version. Your saves and translated shaders are kept. No **Set up again** is needed. On Adreno, the first session may stutter briefly while the driver compiles shaders for the corrected shadow scales.

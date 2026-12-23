@@ -586,7 +586,7 @@ The play-mode settings file `controls.ini` (key `[play] controls`) holds the key
 | `pad` | `deadzone` | player | `0.1` | `0` to `0.5` |  | Radial dead zone of the left stick (movement), applied before the game's own. |
 | `pad` | `right_deadzone` | player | `0.1` | `0` to `0.5` |  | Radial dead zone of the right stick (looking). A file with `deadzone` and without this key gives it the value of `deadzone`. |
 | `pad` | `invert_y` | player | `0` | `1` `0` |  | 1: the right stick's up looks down, in play only. Adds to the game's own invert option. |
-| `pad` | `look_sens` | player | `1` | `0.25` to `3` |  | Multiplies the right stick's deflection in play. |
+| `pad` | `look_sens` | player | `1.25` | `0.25` to `3` |  | Multiplies the right stick's deflection in play; above 1 the top turn speed rises past the game's own (x the value). |
 | `pad` | `trigger_threshold` | player | `0.35` | `0.05` to `1` |  | Analog trigger travel that counts as ZL / ZR pressed. |
 | `pad` | `stick_max` | player | `0.92` | `0.5` to `1` |  | Fraction of the left stick's travel that counts as fully pushed (1 = off), for pads that top out below the edge. |
 | `pad` | `right_stick_max` | player | `0.92` | `0.5` to `1` |  | The same for the right stick. A file with `stick_max` and without this key gives it the value of `stick_max`. |
@@ -722,7 +722,7 @@ To change a key, add a line `Key = action` to `[bindings.all]` (every context) o
 
 `[pad] invert_y`, default `0`: flips the right stick's vertical axis in play, so pushing up looks down. Menus and the map keep the stick as it is. It adds to the game's own invert option in its controls menu, so with both on, looking is back to normal.
 
-`[pad] look_sens`, default `1`, range `0.25` to `3`: multiplies the right stick's deflection in play. Below 1, the top turn speed is lower. Above 1, it is reached sooner. Like `invert_y`, it applies in play only.
+`[pad] look_sens`, default `1.25` (`1` before defaults revision 8; a file still on `1` takes `1.25`), range `0.25` to `3`: multiplies the right stick's deflection in play. Below 1, the top turn speed is lower. Above 1, the game's full turn is reached sooner, and the share past full is added on top of the game's own turn (`games/pkp/input/pkp_mouse_camera.cpp` look_overdrive: what the game turned since the last frame, times the share), so the top speed is the value times the game's, its own camera speed option included (an axis gets the added turn only while the game turned it the same way two frames running). The Android touch overlay's stick and camera drag go through it too; the native touch mode uses its own camera speed, and the photo camera its own turn. Like `invert_y`, it applies in play only.
 
 ## Window modes and the picture (`controls.ini`, `[display]`)
 

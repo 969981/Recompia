@@ -145,7 +145,8 @@ struct PadSettings {
     double stick_max = 0.92;       // left stick, 0.5..1: the fraction of the travel that counts as full deflection (1 = off). A pad whose stick tops out below 1 (a worn pad, a DualSense near 0.96) reaches full speed with this lowered. Default 0.92 as in the parent project
     double right_stick_max = 0.92; // right stick (looking), same rule
     bool invert_y = false;         // right stick up looks down (in play only: menus and the map keep the stick as it is). Stacks with the game's own option.
-    double look_sens = 1.0;        // 0.25..3: the right stick's deflection is multiplied by this in play (below 1 the turn speed tops out lower, above 1 it tops out sooner)
+    double look_sens = 1.25;       // 0.25..3: the right stick's deflection is multiplied by this in play (below 1 the turn speed tops out lower; above 1 the stick
+                                   // reaches the game's full turn sooner and the rest is added past it, so the top speed is look_sens x the game's)
     double trigger_threshold = 0.35;   // analog trigger travel (0..1) that counts as ZL / ZR pressed
     bool gyro = true;              // pass the gyro to the six-axis sensor
     double gyro_scale = 1.0;

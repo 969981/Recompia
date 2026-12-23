@@ -55,6 +55,9 @@ public:
     // Activation edges of the action since start (a binding of it became active: a press, a tap, a wheel notch). A game-side toggle counts these.
     virtual uint64_t action_activations(Act a) const = 0;
     virtual void right_stick(float* x, float* y) const = 0;
+    // How far past full the right stick asks to turn in play: its length after Look Sensitivity, before it is held to the unit circle (1 = not past).
+    // The game module adds the rest as camera turn beyond the game's own full speed.
+    virtual float look_overdrive() const { return 1.f; }
     // A pad is looking up or down right now (the right stick's vertical axis off centre, or the gyro turning about the pad's pitch axis).
     virtual bool pad_look(bool gyro_enabled) const = 0;
     virtual bool has_input() const = 0;               // play mode's input source is up (pad_look and the game's own look checks apply only then)

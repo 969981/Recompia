@@ -43,6 +43,7 @@ public:
         *x = *y = 0;
         if (g().source_owner) g().source_owner->right_stick(x, y);
     }
+    float look_overdrive() const override { return g().look_over.load(std::memory_order_relaxed); }
     bool pad_look(bool gyro_enabled) const override { return g().source_owner && g().source_owner->pad_look(gyro_enabled); }
     bool has_input() const override { return g().source_owner != nullptr; }
     void input_tick(double* dx, double* dy) override {

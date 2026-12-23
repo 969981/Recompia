@@ -25,7 +25,7 @@
         {"key": "deadzone", "type": "real", "default": "0.1", "min": 0, "max": 0.5, "scope": "player", "doc": "Radial dead zone of the left stick (movement), applied before the game's own."},
         {"key": "right_deadzone", "type": "real", "default": "0.1", "min": 0, "max": 0.5, "fallback": "deadzone", "scope": "player", "doc": "Radial dead zone of the right stick (looking)."},
         {"key": "invert_y", "type": "bool", "default": "0", "scope": "player", "doc": "1: the right stick's up looks down, in play only. Adds to the game's own invert option."},
-        {"key": "look_sens", "type": "real", "default": "1", "min": 0.25, "max": 3, "scope": "player", "doc": "Multiplies the right stick's deflection in play."},
+        {"key": "look_sens", "type": "real", "default": "1.25", "min": 0.25, "max": 3, "scope": "player", "doc": "Multiplies the right stick's deflection in play; above 1 the top turn speed rises past the game's own (x the value)."},
         {"key": "trigger_threshold", "type": "real", "default": "0.35", "min": 0.05, "max": 1, "scope": "player", "doc": "Analog trigger travel that counts as ZL / ZR pressed."},
         {"key": "stick_max", "type": "real", "default": "0.92", "min": 0.5, "max": 1, "scope": "player", "doc": "Fraction of the left stick's travel that counts as fully pushed (1 = off), for pads that top out below the edge."},
         {"key": "right_stick_max", "type": "real", "default": "0.92", "min": 0.5, "max": 1, "fallback": "stick_max", "scope": "player", "doc": "The same for the right stick."},
