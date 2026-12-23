@@ -510,6 +510,10 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     if (x_portability) inst_exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
     const bool x_colorspace = !headless && has_iext(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);   // HDR10 / scRGB entries in the surface format list
     if (x_colorspace) inst_exts.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+    // present_timing.h with VK_KHR_present_wait2: the surface is asked whether it supports present id 2 / wait 2 (only when present timing is on)
+    const bool x_caps2 = !headless && extras::present_wait_wanted() && has_iext(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+    if (x_caps2 && std::none_of(inst_exts.begin(), inst_exts.end(), [](const char* e) { return !std::strcmp(e, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME); }))
+        inst_exts.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
     if (has_iext(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
         // the extension is on whenever it is there (command buffer labels for the game's debug groups, RenderDoc); the messenger only with validation
         inst_exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -550,6 +554,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     if (r != VK_SUCCESS) return fail("vkCreateInstance failed (" + std::to_string(r) + ")");
     volkLoadInstance(instance_);
     features_.swapchain_colorspace = x_colorspace;
+    features_.surface_caps2 = x_caps2;
     if (debug_utils_) vkCreateDebugUtilsMessengerEXT(instance_, &dbg, nullptr, &messenger_);
 
     if (!headless) {
@@ -748,6 +753,12 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     // present_timing.h ([latency] present_stats, vblank_lock): when a frame reaches the screen. Enabled only when one of them is on.
     VkPhysicalDevicePresentWaitFeaturesKHR apw = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
     const bool x_pw = x_pid && extras::present_wait_wanted() && add_ext(VK_KHR_PRESENT_WAIT_EXTENSION_NAME, &apw);
+    // without it, the newer pair (Android 16 offers only these): present ids and waits per swapchain, its surface permitting
+    VkPhysicalDevicePresentId2FeaturesKHR apid2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR};
+    VkPhysicalDevicePresentWait2FeaturesKHR apw2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR};
+    const bool x_pw2 = !x_pw && features_.surface_caps2 && has_dext(VK_KHR_PRESENT_ID_2_EXTENSION_NAME) &&
+                       has_dext(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME) && add_ext(VK_KHR_PRESENT_ID_2_EXTENSION_NAME, &apid2) &&
+                       add_ext(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME, &apw2);
     const bool pw_exposed = has_dext(VK_KHR_PRESENT_WAIT_EXTENSION_NAME), pid_exposed = has_dext(VK_KHR_PRESENT_ID_EXTENSION_NAME);   // offered by the device (log line only)
     // the other presentation-timing extensions, for the log line: which of them this driver stack offers
     const bool pw2_exposed = has_dext("VK_KHR_present_wait2"), ptim_exposed = has_dext("VK_EXT_present_timing"), gdt_exposed = has_dext("VK_GOOGLE_display_timing");
@@ -862,6 +873,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     features_.hdr_metadata = x_hdrmd;
     features_.present_id = x_pid && apid.presentId;
     features_.present_wait = x_pw && apw.presentWait && features_.present_id;
+    features_.present_wait2 = x_pw2 && apid2.presentId2 && apw2.presentWait2 && features_.surface_caps2;
     features_.low_latency2 = x_ll2 && features_.present_id;
     features_.anti_lag = x_aal && aal.antiLag;
     afault.deviceFaultVendorBinary = VK_FALSE;   // the report reads the description, addresses and vendor codes, never the binary dump
@@ -986,9 +998,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
             std::snprintf(b, sizeof b, "%s%u:heap%u/0x%x", i ? " " : "", i, mp->memoryTypes[i].heapIndex, static_cast<unsigned>(mp->memoryTypes[i].propertyFlags));
             types += b;
         }
-        NXLOG_I(kTag, "vk: memory heaps %s; types %s; maxBufferSize %llu; VK_KHR_present_wait %s%s; VK_KHR_present_id %s; VK_KHR_present_wait2 %s; VK_EXT_present_timing %s; VK_GOOGLE_display_timing %s",
+        NXLOG_I(kTag, "vk: memory heaps %s; types %s; maxBufferSize %llu; VK_KHR_present_wait %s%s; VK_KHR_present_id %s; VK_KHR_present_wait2 %s%s; VK_EXT_present_timing %s; VK_GOOGLE_display_timing %s",
                 heaps.c_str(), types.c_str(), static_cast<unsigned long long>(limits_.max_buffer_size), pw_exposed ? "yes" : "no", features_.present_wait ? " (enabled)" : "",
-                pid_exposed ? "yes" : "no", pw2_exposed ? "yes" : "no", ptim_exposed ? "yes" : "no", gdt_exposed ? "yes" : "no");
+                pid_exposed ? "yes" : "no", pw2_exposed ? "yes" : "no", features_.present_wait2 ? " (enabled)" : "", ptim_exposed ? "yes" : "no", gdt_exposed ? "yes" : "no");
     }
 
     VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
