@@ -31,6 +31,7 @@ constexpr const char* kAstcWords[] = {"fast", "high", "uncompressed"};
 constexpr const char* kUniformSnapshotWords[] = {"auto", "on", "off"};
 constexpr const char* kShadowHalfWords[] = {"auto", "on", "off"};
 constexpr const char* kFpsSnapWords[] = {"auto", "true", "false"};
+constexpr const char* kFxaaSkipWords[] = {"off", "auto", "on"};   // by extras::FxaaSkip
 constexpr const char* kPicturePresetWords[] = {"neutral", "vivid"};
 constexpr int kAnisotropyValues[] = {0, 2, 4, 8, 16};
 // The upscale words accepted when reading (spatial is an older name of fsr1) and the mode each one means.
@@ -150,6 +151,20 @@ bool read_fps_snap(const std::string&, const std::string& v, Settings* s, std::s
     return true;
 }
 std::string write_fps_snap(const Settings& s) { return s.display.fps_snap; }
+
+// [upscale] skip_game_fxaa: off, auto or on; 0 and 1 (its earlier on/off form) still read
+bool read_skip_game_fxaa(const std::string&, const std::string& v, Settings* s, std::string* msg) {
+    const std::string l = lower(v);
+    bool b = false;
+    if (l == "auto") s->extras.upscale.skip_game_fxaa = extras::FxaaSkip::Auto;
+    else if (to_bool(l, &b)) s->extras.upscale.skip_game_fxaa = b ? extras::FxaaSkip::On : extras::FxaaSkip::Off;
+    else {
+        *msg = "skip_game_fxaa must be auto, on or off, got '" + v + "'";
+        return false;
+    }
+    return true;
+}
+std::string write_skip_game_fxaa(const Settings& s) { return kFxaaSkipWords[static_cast<int>(s.extras.upscale.skip_game_fxaa)]; }
 
 // [display] aspect: auto (0), a ratio W:H (16:9, 21:9, 32:9, 16:10) or a number 1.0..5.0.
 bool read_aspect(const std::string& k, const std::string& v, Settings* s, std::string* msg) {
@@ -374,8 +389,10 @@ const SettingDef kTable[] = {
      .nxrt_key = "upscale.quality", .doc = "The temporal modes' render scale preset."},
     {ROW("upscale", "sharpness", Real), REAL(extras.upscale.sharpness), .lo = 0.0, .hi = 1.0, .ranged = true, .exact = true,
      .nxrt_key = "upscale.sharpness", .doc = "Sharpening (1 = sharpest)."},
-    {ROW("upscale", "skip_game_fxaa", Bool), FLAG(extras.upscale.skip_game_fxaa), .nxrt_key = "upscale.skip_game_fxaa",
-     .doc = "1: with a temporal upscaler, the game's own FXAA before the upscale is switched off (a sharper picture)."},
+    {ROW("upscale", "skip_game_fxaa", Custom), CUSTOM(read_skip_game_fxaa, write_skip_game_fxaa), .words = kFxaaSkipWords, .syntax = "choice",
+     .nxrt_key = "upscale.skip_game_fxaa",
+     .doc = "The game's own FXAA before the upscale: auto skips it under a temporal upscaler (FSR 3, DLSS, DLAA, SGSR 2), on skips it in every mode "
+             "(a sharper picture; without a temporal upscaler edges look more jagged), off keeps it."},
     {ROW("upscale", "scene_scale", Int), WHOLE(extras.upscale.scene_scale), .lo = 25, .hi = 100, .nxrt_key = "upscale.scene_scale",
      .doc = "Percent of the output size the 3D scene is rendered at; HUD and post stay native."},
     {ROW("upscale", "fsr_dll", Text), TEXT(extras.upscale.fsr_dll), .nxrt_key = "upscale.fsr_dll",

@@ -507,12 +507,14 @@ export const SECTIONS = [
             ],
           },
           {
-            // [upscale] skip_game_fxaa: a free switch in every upscaler mode
-            id: 'skip_game_fxaa', label: t('Sharper picture (skip game FXAA)'), type: 'toggle', ...fromSchema(controls('upscale', 'skip_game_fxaa')),
+            // [upscale] skip_game_fxaa: auto (only under a temporal upscaler), on (every upscaler mode) or off
+            id: 'skip_game_fxaa', label: t('Sharper picture (skip game FXAA)'), type: 'select', ...fromSchema(controls('upscale', 'skip_game_fxaa')),
+            options: [{ value: 'auto', label: t('Automatic') }, { value: 'on', label: t('On') }, { value: 'off', label: t('Off') }],
+            aliases: { 1: 'on', true: 'on', yes: 'on', 0: 'off', false: 'off', no: 'off' },   // its earlier on/off form
           },
           {
             id: 'skip_game_fxaa_note', type: 'note',
-            note: () => ({ text: t('The game\'s own FXAA is skipped: finer detail. A temporal upscaler smooths edges itself; without one, edges look more jagged. Off keeps the game\'s look.') }),
+            note: () => ({ text: t('Automatic skips the game\'s own FXAA only under a temporal upscaler (FSR 3, DLSS, DLAA, SGSR 2), which smooths edges itself. On skips it in every mode: finer detail, but without a temporal upscaler edges look more jagged. Off keeps the game\'s look.') }),
           },
           {
             id: 'dlss_file', label: t('DLSS file'), type: 'info', value: (env) => (env.dlssPresent ? t('Downloaded') : t('Missing')),

@@ -104,8 +104,9 @@ object SettingsModel {
                 Option("0", R.string.ui_set_upscale_off), Option("1", text = "SGSR")) + if (lowMemoryProfile()) emptyList()
                     else listOf(Option("2", text = "SGSR 2"), Option("3", R.string.ui_set_upscale_fsr3)),
                 note = R.string.ui_set_upscale_note),
-            // [upscale] skip_game_fxaa: a free switch under every Upscaler choice, as in the in-game row
-            Toggle("skip_game_fxaa", c, "upscale", "skip_game_fxaa", R.string.ui_set_skip_fxaa, false,
+            // [upscale] skip_game_fxaa: auto (only under SGSR 2 and FSR 3), on (every Upscaler choice) or off, as in the in-game row
+            Choice("skip_game_fxaa", c, "upscale", "skip_game_fxaa", R.string.ui_set_skip_fxaa, "auto", listOf(
+                Option("auto", R.string.ui_set_automatic), Option("on", R.string.ui_set_hdr_on), Option("off", R.string.ui_off)),
                 note = R.string.ui_set_skip_fxaa_note),
         ), note = R.string.ui_set_display_note)
         val hdr = hdrDisplayCapabilities(ctx.display)?.let { caps ->
@@ -236,7 +237,9 @@ object SettingsModel {
             ?: when (r) {
                 is Toggle -> r.id to (inis[r.file]!!.get(r.section, r.key)?.let { if (truthy(it)) "1" else "0" } ?: if (r.def) "1" else "0")
                 is Choice -> {
-                    val value = inis[r.file]!!.get(r.section, r.key)?.ifBlank { null } ?: r.def
+                    var value = inis[r.file]!!.get(r.section, r.key)?.ifBlank { null } ?: r.def
+                    // [upscale] skip_game_fxaa was an on/off switch: its 1 / 0 read as on / off
+                    if (r.key == "skip_game_fxaa" && value.lowercase() != "auto") value = if (truthy(value)) "on" else "off"
                     r.id to if (r.section == "hdr") value.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: value else value
                 }
             }

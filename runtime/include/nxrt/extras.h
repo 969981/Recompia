@@ -57,6 +57,9 @@ bool small_targets();
 // SmaaLow, SmaaMedium, SmaaHigh, SmaaUltra: the SMAA presets of those names, all with luma edges (Ultra: the finest, the most costly).
 // Not hardware multisampling: the game's render targets are single-sample.
 enum class AaMode : uint8_t { Off = 0, SmaaLow, SmaaMedium, SmaaHigh, SmaaUltra };
+// [upscale] skip_game_fxaa: Off keeps the game's FXAA before its scene stretch, On switches it off in every upscaler mode, Auto (default)
+// switches it off only under a temporal upscaler (FSR 3, DLSS, DLAA, SGSR 2), which smooths edges itself from several frames
+enum class FxaaSkip : uint8_t { Off = 0, Auto, On };
 enum class UpscaleQuality : uint8_t { Native = 0, Quality, Balanced, Performance, UltraPerformance, Custom };
 struct UpscaleSettings {
     int frame_generation = 0;        // Generated frames per render: 0 off, 1 for 2x, 2 for 3x.
@@ -64,7 +67,7 @@ struct UpscaleSettings {
     UpscaleQuality quality = UpscaleQuality::Quality;
     AaMode aa = AaMode::Off;         // anti-aliasing of the 3D scene (see AaMode)
     double sharpness = 0.8;          // 0 .. 1 (FSR 1 RCAS or the NIS sharpening; 1 = sharpest)
-    bool skip_game_fxaa = false;     // any upscaler mode: the game's own FXAA before its scene stretch is switched off (game::Render::pre_aa_fs)
+    FxaaSkip skip_game_fxaa = FxaaSkip::Auto;   // the game's own FXAA before its scene stretch (game::Render::pre_aa_fs), see FxaaSkip
     int scene_scale = 100;           // 25 .. 100: percent of the output size the 3D scene is rendered at (the game's own dynamic-resolution path; HUD and post stay native)
     std::string fsr_dll;             // FidelityFX API DLL for FSR 3 (amd_fidelityfx_loader_vk.dll or amd_fidelityfx_vk.dll; empty: next to the exe)
     std::string dlss_dll;            // folder (or sl.interposer.dll path) of the Streamline + DLSS DLLs (empty: next to the exe)
@@ -133,7 +136,7 @@ void scene_auto_tick(int player_pct);
 int upscale_scene_scale_player();
 UpscaleQuality upscale_quality();
 bool upscale_temporal();            // the mode is FSR 3, DLSS, DLAA or SGSR 2
-bool upscale_skip_game_fxaa();      // [upscale] skip_game_fxaa as set now (live; any upscaler mode)
+FxaaSkip upscale_skip_game_fxaa();  // [upscale] skip_game_fxaa as set now (live)
 int quality_percent(UpscaleQuality q);   // the preset's input scale per side in percent (Custom: -1)
 // The part of the game's scene targets that its 3D scene covers, from texel 0, 0, per side (1 = all). A game whose dynamic-resolution path
 // renders the scene into the top-left of full-size targets (the game, for upscale_scene_scale) sets it; its tone-map draw samples the scene
