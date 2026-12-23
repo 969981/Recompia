@@ -51,13 +51,18 @@ const Cfg& cfg() {
 
 struct Rec {
     std::atomic<uint64_t> frame{0};             // the frame the fields belong to (0 while it is being reset)
+    std::atomic<uint64_t> input{0};             // the counter's lag line: the frame's input sample (0: none, then the release)
     std::atomic<uint64_t> call{0}, release{0}, replay{0}, held{0}, q0{0}, q1{0}, gpu{0}, shown{0};
 };
 Rec g_ring[kRing];
 std::atomic<uint64_t> g_frames{0};
 std::atomic<uint64_t> g_pending_release{0};     // boundary release not yet taken by a present call
+std::atomic<uint64_t> g_pending_input{0};       // input sample not yet taken by a present call
 std::atomic<FrameLimiter*> g_lim{nullptr};
 std::atomic<bool> g_waiter{false};
+std::atomic<bool> g_hud{false};                 // present_timing_want_hud: the Full counter was shown at start
+std::atomic<uint32_t> g_hud_p50_us{0}, g_hud_max_us{0};
+std::atomic<uint64_t> g_hud_at{0};              // when they were published (0: never)
 std::atomic<uint64_t> g_waits[3];               // game frames with 0, 1, 2+ boundary waits (cumulative, always counted)
 thread_local uint64_t t_render_frame = 0;
 
@@ -105,6 +110,9 @@ struct Agg {
     uint64_t lock_n = 0, lock_late = 0, lock_recover = 0, err_n = 0;
     double shift_pos = 0, shift_neg = 0, target_min = 0, target_max = 0, err_sum = 0;
     std::vector<float> err_abs;
+    // the counter's lag line: input -> shown, one second at a time
+    uint64_t hud_t0 = 0;
+    std::vector<float> hud;
 };
 Agg g_agg;
 
@@ -276,7 +284,13 @@ void frame_done(Agg& a, uint64_t p, uint64_t s_p, uint64_t s_next, uint64_t s_pr
         if (q0 && q1 >= q0) a.qblock.push_back(static_cast<float>(ms_between(q0, q1)));
         if (rel && gpu >= rel) a.rel_gpu.push_back(static_cast<float>(ms_between(rel, gpu)));
         if (gpu && s_p >= gpu) a.gpu_shown.push_back(static_cast<float>(ms_between(gpu, s_p)));
-        if (rel && s_p >= rel) a.rel_shown.push_back(static_cast<float>(ms_between(rel, s_p)));
+        if (rel && s_p >= rel) {
+            a.rel_shown.push_back(static_cast<float>(ms_between(rel, s_p)));
+        }
+        if (g_waiter.load(std::memory_order_relaxed)) {
+            const uint64_t in = r->input.load(std::memory_order_relaxed), from = in ? in : rel;
+            if (from && s_p >= from) a.hud.push_back(static_cast<float>(ms_between(from, s_p)));
+        }
         a.held += held != 0;
         a.hold.push_back(static_cast<float>(ms(held)));
         if (rel && refresh_ns > 0) {      // the release's phase after the vblank the frame was shown on (a vblank of the measured grid)
@@ -302,6 +316,16 @@ void frame_done(Agg& a, uint64_t p, uint64_t s_p, uint64_t s_next, uint64_t s_pr
         a.lock_active = lock;
         if (lock) lock_frame(a, lim, *r, p, s_p, s_prev, k, refresh_ns);
     }
+    if (!a.hud_t0) a.hud_t0 = now;
+    if (now - a.hud_t0 >= 1000000000ull) {
+        if (!a.hud.empty()) {
+            g_hud_p50_us.store(static_cast<uint32_t>(pct(a.hud, 0.5) * 1000.0), std::memory_order_relaxed);
+            g_hud_max_us.store(static_cast<uint32_t>(a.hud.back() * 1000.0), std::memory_order_relaxed);   // pct sorted it
+            g_hud_at.store(now, std::memory_order_release);
+        }
+        a.hud.clear();
+        a.hud_t0 = now;
+    }
     if (now - a.t0 >= kLogNs) {     // (vblank_lock alone keeps no log, only the window's samples are dropped)
         if (cfg().stats) log_window(a, now, hz, k);
         reset_window(a, now);
@@ -321,8 +345,21 @@ void complete(uint64_t f, uint64_t s) {
 }
 }  // namespace
 
-bool present_timing_on() { return cfg().stats || cfg().lock; }
+bool present_timing_full() { return cfg().stats || cfg().lock; }
+bool present_timing_on() { return cfg().stats || cfg().lock || g_hud.load(std::memory_order_relaxed); }
 bool present_wait_wanted() { return present_timing_on(); }
+void present_timing_want_hud(bool on) { g_hud.store(on, std::memory_order_relaxed); }
+
+HudLag present_timing_hud(float* p50_ms, float* max_ms) {
+    if (!present_timing_on()) return HudLag::Off;
+    if (!g_waiter.load(std::memory_order_relaxed)) return g_frames.load(std::memory_order_relaxed) < 240 ? HudLag::Waiting : HudLag::NoWait;   // the waiter starts with the first present
+    const uint64_t at = g_hud_at.load(std::memory_order_acquire);
+    if (!at || FrameLimiter::now_ns() - at > 3000000000ull) return HudLag::Waiting;     // a load screen or a stall: no stale number
+    *p50_ms = static_cast<float>(g_hud_p50_us.load(std::memory_order_relaxed)) * 1e-3f;
+    *max_ms = static_cast<float>(g_hud_max_us.load(std::memory_order_relaxed)) * 1e-3f;
+    return HudLag::Ready;
+}
+
 void present_timing_set_limiter(FrameLimiter* lim) { g_lim.store(lim, std::memory_order_release); }
 
 void present_timing_set_waiter(bool runs) {
@@ -342,6 +379,10 @@ uint64_t present_timing_game_present(uint32_t boundary_waits) {
     r.frame.store(0, std::memory_order_relaxed);
     r.call.store(FrameLimiter::now_ns(), std::memory_order_relaxed);
     r.release.store(g_pending_release.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
+    {   // an input older than 250 ms (a load screen, a hitch) is not this frame's: the release stands in (the rule of pace_boundary_consume)
+        const uint64_t in = g_pending_input.exchange(0, std::memory_order_relaxed), now = r.call.load(std::memory_order_relaxed);
+        r.input.store(in && now >= in && now - in < 250000000ull ? in : 0, std::memory_order_relaxed);
+    }
     for (auto* x : {&r.replay, &r.held, &r.q0, &r.q1, &r.gpu, &r.shown}) x->store(0, std::memory_order_relaxed);
     r.frame.store(f, std::memory_order_release);
     return f;
@@ -349,6 +390,10 @@ uint64_t present_timing_game_present(uint32_t boundary_waits) {
 
 void present_timing_release(uint64_t t_ns) {
     if (present_timing_on()) g_pending_release.store(t_ns, std::memory_order_relaxed);
+}
+
+void present_timing_input(uint64_t t_ns) {
+    if (present_timing_on()) g_pending_input.store(t_ns, std::memory_order_relaxed);
 }
 
 void present_timing_render_begin(uint64_t frame) {

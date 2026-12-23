@@ -10,6 +10,7 @@
 #include "../diag/perf_system.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/memguard.h"
+#include "nxrt/present_timing.h"
 #include "../os/os_android_thermal.h"
 
 namespace nxrt::gfx {
@@ -97,6 +98,19 @@ void Overlay::Impl::refresh_counter_text(double now_s) {
         if (snap.valid) std::snprintf(buf, sizeof buf, "max %.1f ms", snap.max_ms);
         else std::snprintf(buf, sizeof buf, "max -- ms");
         counter_lines[counter_n++] = buf;
+        // input lag: from the frame's input sample (after the low latency waits) to the frame on the screen (present wait), median and max of the
+        // last second. Leaves out the touch panel or pad and up to a frame of waiting for the read. The records start with the game (present wait is set up
+        // when the device is made), so a Full counter picked later says so instead.
+        {
+            float p50 = 0, mx = 0;
+            switch (extras::present_timing_hud(&p50, &mx)) {
+                case extras::HudLag::Ready: std::snprintf(buf, sizeof buf, "Lag %.0f ms (max %.0f)", static_cast<double>(p50), static_cast<double>(mx)); break;
+                case extras::HudLag::Waiting: std::snprintf(buf, sizeof buf, "Lag -- ms"); break;
+                case extras::HudLag::NoWait: std::snprintf(buf, sizeof buf, "Lag n/a (no present wait)"); break;
+                case extras::HudLag::Off: std::snprintf(buf, sizeof buf, "Lag: restart to measure"); break;
+            }
+            counter_lines[counter_n++] = buf;
+        }
         refresh_thermal_text(now_s);
         if (!thermal_lines[0].empty()) {
             counter_colors[counter_n] = thermal_color;

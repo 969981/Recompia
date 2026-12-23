@@ -429,7 +429,7 @@ const SettingDef kTable[] = {
      .doc = "The keyboard key that shows and hides the counter (never reaches the game)."},
     {ROW("fps", "corner", Custom), CUSTOM(read_corner, write_corner), .word_fn = corner_words, .syntax = "choice", .doc = "Where the counter sits."},
     {ROW("fps", "detail", Int), WHOLE(fps.detail), .lo = 0, .hi = 2,
-     .doc = "0 frame rate, 1 also the frame time, 2 also the 1% low and the worst frame."},
+     .doc = "0 frame rate, 1 also the frame time, 2 also the 1% low, the worst frame and the input lag."},
     {ROW("fps", "in_screenshots", Bool), FLAG(fps.in_screenshots), .doc = "Draw the counter into screenshots too."},
 
     {ROW("quit", "pad", Custom), CUSTOM(read_quit_pad, write_quit_pad), .syntax = "pad_combo",

@@ -24,6 +24,7 @@
 
 ### Added
 - Added a **Sharper picture (skip game FXAA)** option under every Upscaler choice, in the launcher's Settings and in the in-game Performance tab. It skips the game's own edge smoothing before the upscale, so fine detail stays sharper. The temporal upscalers (SGSR 2 and FSR 3 on phones; FSR 3, DLSS, DLAA and SGSR 2 on PC) smooth edges themselves; with SGSR or Off, edges look more jagged. Automatic by default: skipped under the temporal upscalers only, kept under SGSR and Off; On skips it everywhere.
+- The frame rate counter's **Full** detail shows the **input lag**: the time from the moment the game reads your input to the frame on the screen, median and longest of the last second (`Lag 47 ms (max 61)`). For comparing settings such as Frames Ahead; the touch screen or controller adds its own delay on top. Measured from the game's start when the Full counter is shown then.
 
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
