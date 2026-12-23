@@ -26,9 +26,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 
 #include "nxrt/jc2_mouse.h"
+#include "nxrt/log.h"
 #include "nxrt/memory.h"
 
 namespace nxrt::games::pkp::play_detail {
@@ -90,6 +92,58 @@ int hook_follow_gate(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// Look Sensitivity past full. The game turns the camera at most at its full stick speed (set by its own camera speed option); a sensitivity
+// that asks for more (GameHost::look_overdrive > 1: the stick held to full) gets the rest here: what the game turned since this hook last
+// ran, times the share past full, in the same direction. So the top speed is sensitivity x the game's, with no speed of its own to keep in
+// step. A jump (a scripted camera, a teleport) or a stale reference adds nothing, and an axis gets turn only while the game turned it the same
+// way two frames running: should something push an angle back against the added turn (a collision), the sign flips and nothing builds up.
+void look_overdrive(State& s, uint64_t cam, uint64_t now) {
+    const float over = std::min(s.host->look_overdrive(), 4.f);
+    const float yaw = rd<float>(cam + kCamYaw), pitch = rd<float>(cam + kCamPitch);
+    if (over <= 1.001f || cam != s.od_cam || now - s.od_ns > 100000000ull) {
+        s.od_dyaw = s.od_dpitch = 0;
+        return;
+    }
+    float dyaw = yaw - s.od_yaw;
+    if (dyaw > kHalfPi * 2) dyaw -= kHalfPi * 4;
+    else if (dyaw < -kHalfPi * 2) dyaw += kHalfPi * 4;
+    const float dpitch = pitch - s.od_pitch;
+    if (std::fabs(dyaw) > 0.5f || std::fabs(dpitch) > 0.5f || (dyaw == 0.f && dpitch == 0.f)) {
+        s.od_dyaw = s.od_dpitch = 0;
+        return;
+    }
+    const float k = over - 1.f, ey = dyaw * s.od_dyaw > 0.f ? dyaw * k : 0.f, ep = dpitch * s.od_dpitch > 0.f ? dpitch * k : 0.f;
+    s.od_dyaw = dyaw;
+    s.od_dpitch = dpitch;
+    if (ey == 0.f && ep == 0.f) return;
+    wr<float>(cam + kCamYaw, wrap_angle(yaw + ey));
+    const bool twin = twin_angles(rd<uint8_t>(cam + kCamPlayer));
+    if (twin) wr<float>(cam + kCamTwinYaw, wrap_angle(rd<float>(cam + kCamTwinYaw) + ey));
+    if (ep != 0.f) {
+        wr<float>(cam + kCamPitch, std::clamp(pitch + ep, rd<float>(cam + kCamPitchMin), rd<float>(cam + kCamPitchMax)));
+        if (twin) wr<float>(cam + kCamTwinPitch, std::clamp(rd<float>(cam + kCamTwinPitch) + ep, -kHalfPi, kHalfPi));
+    }
+    ++s.od_frames;
+    s.od_game += std::fabs(dyaw) + std::fabs(dpitch);
+    s.od_added += std::fabs(ey) + std::fabs(ep);
+    s.od_over += over;
+    if (now - s.od_log_ns >= 5000000000ull) {
+        if (s.od_log_ns)
+            NXLOG_I("pkp", "camera: look sensitivity past full in %llu frames (mean x%.2f): %.0f %% more turn than the game's own",
+                    static_cast<unsigned long long>(s.od_frames), s.od_over / static_cast<double>(s.od_frames), 100.0 * s.od_added / std::max(s.od_game, 1e-9));
+        s.od_log_ns = now;
+        s.od_frames = 0;
+        s.od_game = s.od_added = s.od_over = 0;
+    }
+}
+
+void look_overdrive_mark(State& s, uint64_t cam, uint64_t now) {   // after every write of this hook: the reference for the next frame
+    s.od_cam = cam;
+    s.od_ns = now;
+    s.od_yaw = rd<float>(cam + kCamYaw);
+    s.od_pitch = rd<float>(cam + kCamPitch);
+}
+
 int hook_cam_stick(::Ctx* c, uint64_t, void*) {
     State& s = st();
     if (!s.host) return 0;
@@ -105,9 +159,13 @@ int hook_cam_stick(::Ctx* c, uint64_t, void*) {
     }
     s.last_turn_ns = mono_ns();
     s.turn_ns.store(s.last_turn_ns, std::memory_order_relaxed);
-    if (!s.mouse_cam.load(std::memory_order_relaxed) || (dx == 0 && dy == 0)) return 0;
     const uint64_t cam = c->x[19];
     if (!cam || !mem::is_mapped(cam, kCamIdle + 4)) return 0;
+    look_overdrive(s, cam, s.last_turn_ns);
+    if (!s.mouse_cam.load(std::memory_order_relaxed) || (dx == 0 && dy == 0)) {
+        look_overdrive_mark(s, cam, s.last_turn_ns);
+        return 0;
+    }
     const play::MouseSettings& m = s.host->settings().mouse;
     // mouse right = stick right (the yaw goes down); mouse up = stick up (the pitch goes up)
     const float dyaw = static_cast<float>(dx * m.yaw_rad * (m.invert_x ? -1.0 : 1.0));
@@ -126,6 +184,7 @@ int hook_cam_stick(::Ctx* c, uint64_t, void*) {
     wr<uint8_t>(cam + kCamManual, 1);
     s.cam_moves.fetch_add(1, std::memory_order_relaxed);
     s.host->aim_applied(dx, dy);
+    look_overdrive_mark(s, cam, s.last_turn_ns);
     return 0;
 }
 

@@ -18,7 +18,7 @@ namespace {
 // + main menu, - camera, D-pad follow/emote/swap move. Pads keep the console layout.
 constexpr const char* kSettingsText = R"INI(
 [meta]
-defaults_rev = 7
+defaults_rev = 8
 
 [display]
 render_scale = auto
@@ -71,6 +71,8 @@ WheelDown = dpad_down
 // Revision 7: the frame limit is 60 again, the console's rate, on every machine (phones keep 30). Many bugs only show above 60, so a
 // higher rate is the player's choice in Settings > Display > Frame Rate Limit. A file still on the old factory auto takes 60; a limit
 // the player picked (90, 120, Unlimited, ...) stays.
+// Revision 8: Look Sensitivity 1.25 (the camera stick turns a quarter faster at full and can now go past the game's top speed,
+// pkp_mouse_camera.cpp look_overdrive). A file still on the old factory 1 takes 1.25; a sensitivity the player picked stays.
 constexpr play::GameDefaultAddition kAdditions[] = {
     {6, play::Ctx::All, "F5", play::Act::Save},
     {5, play::Ctx::Play, "Mouse2", play::Act::MouseMode},
@@ -83,13 +85,14 @@ constexpr play::GameDefaultChange kChanges[] = {
     {2, "display", "render_scale", "100", "auto"},
     {3, "display", "fps_limit", "60", "auto"},
     {7, "display", "fps_limit", "auto", "60"},
+    {8, "pad", "look_sens", "1", "1.25"},
 };
 
 const play::GameDefaults& game_defaults() {
     static const play::GameDefaults d = [] {
         play::GameDefaults g;
         g.settings_text = kSettingsText;
-        g.defaults_rev = 7;
+        g.defaults_rev = 8;
         g.additions = kAdditions;
         g.addition_count = sizeof kAdditions / sizeof kAdditions[0];
         g.changes = kChanges;

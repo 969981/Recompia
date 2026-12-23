@@ -332,6 +332,7 @@ void poll_pads(uint64_t now) {
     const bool rumble_slot = now - st.last_rumble_ns >= kRumbleMinGapNs;
     const bool rumble_changed = rumble_slot && (lo != st.rumble_lo || hi != st.rumble_hi);
     const bool rumble_refresh = (lo || hi) && now - st.last_rumble_ns > 100 * kMs;
+    float look_over = 1.f;     // the largest overdrive of the pads read (GameHost::look_overdrive)
     bool pad_motors = false;   // a pad that is read has motors; otherwise the device's own motor plays the rumble (touch controls)
     const uint32_t quit_combo = st.settings.quit.pad;
     bool quit_held = false, overlay_held = false;
@@ -364,7 +365,11 @@ void poll_pads(uint64_t now) {
                 mm::pointer().on_other_input();
             }
         }
-        if (look_ctx) tmp.right = adjust_look_stick(tmp.right, st.settings.pad);
+        if (look_ctx) {
+            float over = 1.f;
+            tmp.right = adjust_look_stick(tmp.right, st.settings.pad, &over);
+            look_over = std::max(look_over, over);
+        }
         pf.buttons |= tmp.buttons;
         auto big = [](hid::StickValue a, hid::StickValue b) {
             return static_cast<int64_t>(a.x) * a.x + static_cast<int64_t>(a.y) * a.y >= static_cast<int64_t>(b.x) * b.x + static_cast<int64_t>(b.y) * b.y ? a : b;
@@ -386,6 +391,7 @@ void poll_pads(uint64_t now) {
         st.rumble_hi = hi;
         st.last_rumble_ns = now;
     }
+    st.look_over.store(look_over, std::memory_order_relaxed);
     device_motor(now, pad_motors);
     // The quit prompt opens on the rising edge of the combination. It opens before the overlay sees this poll, so the combination's buttons
     // are held back from now on (set_keyboard_pad below), and after the prompt closes until they are released. A button of it pressed alone a

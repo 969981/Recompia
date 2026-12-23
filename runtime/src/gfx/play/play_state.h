@@ -108,6 +108,7 @@ struct G {
     uint64_t update_seq = 0, aim_seq = 0;
     std::atomic<uint64_t> last_pi_ns{0};
     std::atomic<uint64_t> last_pi_frame{0};       // value of `frames` at the last ProcessInput (the game is playing while it keeps being called)
+    std::atomic<float> look_over{1.f};            // poll_pads: the right stick past full in play (adjust_look_stick *over, the largest of the pads)
     bool overlay_was_visible = false;
     float mouse_x = 0, mouse_y = 0;
     // window pixels (x0, y0: where it landed); up_ns 0 until it lifts
