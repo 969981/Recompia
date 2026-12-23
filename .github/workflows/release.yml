@@ -1,17 +1,5 @@
-# The release in four columns. release creates the GitHub release (title and notes from the tag's section of CHANGELOG.md)
-# and publishes the version every other job reads; twelve build jobs then run at once — payload (the shader translator),
-# runtime (pkp_rt) and launcher (the Tauri app) for Windows, macOS, Linux x64 and Linux arm64 — each on its own runner with
-# only the toolchain it needs; four package jobs put a platform's three artifacts together; publish uploads every archive and
-# writes one SHA256SUMS.txt. Each package job makes two archives of one tree (release_names.rs in the launcher): Recompia-<v>-<token>
-# with Recompia(.exe|.AppImage) and the starter under the old name, and the old-name copy PokopiaRecomp-<v>-<old token> with the full
-# launcher under the old name, the only archive a launcher from before the rename can match (shipped for three releases after it). The two Linux architectures are separate jobs on their own runners (ubuntu-22.04 and
-# ubuntu-22.04-arm): nothing is cross-compiled, so a native arm64 package is built by the same commands as the x64 one.
-# A tag v<x.y.z> does this; a manual run without release_tag only builds (artifacts).
-# Manual runs with release_tag = v<x.y.z> publish the same way and GitHub creates the tag on the commit that was built. No test
-# or pull request checks.
-# Testing channel: a tag v<x.y.z>-alpha.N, -beta.N or -rc.N (run on the `testing` branch) publishes a GitHub PRERELEASE. The launcher's
-# Stable channel never offers it; players who chose Testing do. Its notes come from its own CHANGELOG section if there is one, else from
-# the Unreleased section, else a short generic text.
+# Desktop builds synchronized to the exact upstream source parent; retain mirror RC dispatch and per-version source archives.
+# Only publish after all four packages and their source archives validate; partial builds never make a public release.
 name: Release
 
 on:
@@ -57,6 +45,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       prerelease: ${{ steps.v.outputs.prerelease }}
+      stable: ${{ steps.v.outputs.stable }}
+      build_sha: ${{ steps.v.outputs.build_sha }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -82,8 +72,10 @@ jobs:
           # every other job reads these: one place validates the ref and parses the tag
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+          if [ -n "$REL_TAG" ] && [ "$pre" = false ]; then echo "stable=1" >> "$GITHUB_OUTPUT"; else echo "stable=" >> "$GITHUB_OUTPUT"; fi
+          echo "build_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Create the release
+      - name: Prepare release notes and title
         if: env.REL_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -127,20 +119,46 @@ jobs:
           build=$(grep -m1 -E "^## ${VERSION//./\\.} \(build ([^)]+)\)" CHANGELOG.md | tr -d '\r' | sed -E 's/^## [^(]*\(build ([^)]+)\).*/\1/' || true)
           title="Recompia $VERSION"
           if [ -n "$build" ]; then title="$title (build $build)"; elif [ "$PRERELEASE" = true ]; then title="$title (Testing)"; fi
-          args=()
-          [ "$PRERELEASE" = true ] && args+=(--prerelease)
-          # A platform job that fails after this one leaves a release behind, so a re-run must not die here: update the release
-          # it finds. A manual re-run builds a newer commit, and the release's source archives come from the tag, so the tag
-          # moves with it (a pushed tag never moves: that run is the release).
-          if gh release view "$REL_TAG" >/dev/null 2>&1; then
-            echo "release $REL_TAG exists: updating its title and notes"
-            if [ "$GITHUB_REF_TYPE" != tag ]; then
-              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$REL_TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            fi
-            gh release edit "$REL_TAG" --title "$title" --notes-file build-notes.md "${args[@]}"
-          else
-            gh release create "$REL_TAG" --target "$GITHUB_SHA" --title "$title" --notes-file build-notes.md "${args[@]}"
-          fi
+          printf '%s\n' "$title" > release-title.txt
+
+      - uses: actions/upload-artifact@v4
+        if: env.REL_TAG != ''
+        with:
+          name: release-metadata
+          path: |
+            release-title.txt
+            build-notes.md
+          if-no-files-found: error
+
+  # The optimized build's profile tools for the Windows x64 and Linux x64 packages (tools/build/pgo/tools, pkp_build.py --optimize):
+  # LLVM's profile runtime built with Zig 0.17.0 from the pinned compiler-rt 22.1.8 sources, and llvm-profdata from the pinned
+  # official LLVM 22.1.8 packages (clang 22.1.8 is Zig's, so the raw and indexed profile versions match), every download checked by
+  # sha256 (game-build/scripts/build-pgo-tools.sh). Cached by that script: the about 3 GB of downloads run only when it changes.
+  pgo-tools:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read   # runs downloaded (sha-pinned) tools: no write access
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Profile tools (cache)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/pgo-tools
+          key: pgo-tools-${{ hashFiles('game-build/scripts/build-pgo-tools.sh') }}
+
+      - name: Profile tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: PGO_DL="$RUNNER_TEMP/pgo-dl" bash game-build/scripts/build-pgo-tools.sh build/pgo-tools
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pgo-tools
+          path: build/pgo-tools
+          if-no-files-found: error
 
   # The shader translator as a self-contained win-x64 publish: Set up runs it once per game folder to translate the shader
   # corpus, so every package carries it. Its own job, because the clone and the publish share nothing with the two compiles.
@@ -306,6 +324,18 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cmake --build build/rtdll --target pkp_rt
 
+      - name: pkp_rt201.dll (the 2.0.1a runtime twin)
+        run: |
+          # same project and flags, PKP_GAME_BUILD=201: the target pkp_rt then writes pkp_rt201.dll + pkp_rt201.lib
+          $depArgs = @()
+          if ($env:CMAKE_DEP_ARGS) { $depArgs = @($env:CMAKE_DEP_ARGS -split ' ' | Where-Object { $_ }) }
+          cmake -S game-build -B build/rtdll201 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+                -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON -DPKP_GAME_BUILD=201 "-DPKP_VERSION=$env:VERSION" `
+                "-DNXRT_DEPS_DIR=$env:GITHUB_WORKSPACE\build\deps" @depArgs
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build/rtdll201 --target pkp_rt
+
       - uses: actions/upload-artifact@v4
         with:
           name: win-rt
@@ -313,6 +343,15 @@ jobs:
             build/rtdll/pkp_rt.dll
             build/rtdll/pkp_rt.lib
             build/rtdll/libusb-1.0.dll
+          compression-level: 6
+
+      # its own artifact: one upload with both build dirs would store them under their common parent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-rt201
+          path: |
+            build/rtdll201/pkp_rt201.dll
+            build/rtdll201/pkp_rt201.lib
           compression-level: 6
 
   # The launcher: a Tauri app whose dependency tree is most of its build time.
@@ -354,6 +393,9 @@ jobs:
 
       - name: Launcher
         working-directory: launcher
+        env:
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if ($env:REL_TAG) {   # the launcher window shows its own version
             $c = 'src-tauri/tauri.conf.json'; (Get-Content -Raw $c) -replace '"version": "[^"]*"', "`"version`": `"$env:VERSION`"" | Set-Content -NoNewline $c
@@ -391,7 +433,7 @@ jobs:
   # The Windows zip: the three artifacts around the base package (make-release.ps1), which carries the unchanged third-party
   # payload — Zig, embedded Python, the FSR/Streamline DLLs, astcdec, fonts, icons and licences.
   windows-package:
-    needs: [windows-payload, windows-runtime, windows-launcher, licenses]
+    needs: [windows-payload, windows-runtime, windows-launcher, licenses, pgo-tools]
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -407,6 +449,12 @@ jobs:
         with:
           name: win-rt
           path: build/rtdll
+
+      - name: 2.0.1a runtime twin from windows-runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: win-rt201
+          path: build/rtdll201
 
       - name: Launcher and starter from windows-launcher
         uses: actions/download-artifact@v4
@@ -432,31 +480,34 @@ jobs:
           name: release-licenses
           path: build/licenses
 
+      - name: Profile tools from pgo-tools
+        uses: actions/download-artifact@v4
+        with:
+          name: pgo-tools
+          path: build/pgo-tools
+
       - name: Package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # the base release's own zip by its exact name scheme, one file
+          # the base release's own zip, one file: v0.8.2 is from before the rename and carries only PokopiaRecomp-0.8.2-win64.zip (the
+          # third-party payload, not an update asset, so it keeps its old name)
           gh release download $env:BASE_RELEASE -R $env:BASE_REPO -p 'PokopiaRecomp-*-win64.zip' -D build/base
-          ./game-build/scripts/make-release.ps1 -Version $env:VERSION -Base (Get-Item build/base/*.zip).FullName -RtDir build/rtdll `
+          ./game-build/scripts/make-release.ps1 -Version $env:VERSION -Base (Get-Item build/base/*.zip).FullName -RtDir build/rtdll -Rt201Dir build/rtdll201 `
               -Launcher build/launcher/recompia.exe -Stub build/launcher/recompia-stub.exe -Harness build/harness -PokoHex build/pokohex `
-              -Crates build/licenses/THIRD_PARTY_CRATES.txt -Out build/rel
+              -Crates build/licenses/THIRD_PARTY_CRATES.txt -PgoTools build/pgo-tools/windows-x64 -Out build/rel
 
       - name: Check the packages
         run: |
-          # make-release.ps1 already compared each launcher file with the one built for it; here: the two layouts
+          # make-release.ps1 already compared each launcher file with the one built for it; here: the layout
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           function Names([string]$zip) { $a = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path); try { $a.Entries.FullName } finally { $a.Dispose() } }
           $new = Names "build/rel/Recompia-$env:VERSION-windows-x64.zip"
-          $old = Names "build/rel/PokopiaRecomp-$env:VERSION-win64.zip"
-          foreach ($f in 'Recompia.exe', 'PokopiaLauncher.exe', 'pkp_rt.dll', 'README.txt', 'tools/build/pkp_build.py') {
+          foreach ($f in 'Recompia.exe', 'PokopiaLauncher.exe', 'pkp_rt.dll', 'pkp_rt201.dll', 'tools/build/sdk/pkp_rt201.lib', 'README.txt', 'tools/build/pkp_build.py',
+                      'tools/build/pgo/pkp_pgo.py', 'tools/build/pgo/tools/llvm-profdata.exe', 'tools/build/pgo/tools/libclang_rt.profile.a') {
             if ("Recompia-$env:VERSION/$f" -notin $new) { throw "missing $f in the Recompia zip" }
           }
-          foreach ($f in 'PokopiaLauncher.exe', 'pkp_rt.dll', 'README.txt', 'tools/build/pkp_build.py') {
-            if ("PokopiaRecomp-$env:VERSION/$f" -notin $old) { throw "missing $f in the old-name zip" }
-          }
-          if ("PokopiaRecomp-$env:VERSION/Recompia.exe" -in $old) { throw 'the old-name zip carries Recompia.exe' }
-          if ($new.Count -ne $old.Count + 1) { throw "the two zips differ by more than the starter ($($new.Count) and $($old.Count) entries)" }
+          if (@(Get-ChildItem build/rel/*.zip).Count -ne 1) { throw 'build/rel holds more than the Recompia zip' }
           Get-ChildItem build/rel/*.zip | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
 
       - uses: actions/upload-artifact@v4
@@ -529,7 +580,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends g++ ninja-build pkg-config libvulkan-dev libx11-dev libxext-dev \
             libxrandr-dev libxi-dev libxcursor-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libwayland-bin \
             libxkbcommon-dev libdrm-dev libudev-dev libasound2-dev libpulse-dev libgbm-dev libdbus-1-dev \
-            libgl1-mesa-dev libfribidi-dev libthai-dev fonts-dejavu-core
+            libgl1-mesa-dev libfribidi-dev libthai-dev fonts-dejavu-core glslang-tools
 
       - name: CMake
         run: |
@@ -546,7 +597,7 @@ jobs:
                 -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
                 -DPython3_EXECUTABLE="$(command -v python3)" \
                 "-DNXRT_DEPS_DIR=$PWD/build/deps" \
-                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON "-DPKP_VERSION=$VERSION"
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON -DNXRT_UPSCALER_FSR3=ON "-DPKP_VERSION=$VERSION"
           cmake --build build/rtdll --target pkp_rt
           file build/rtdll/libpkp_rt.so
           # the exe resolves its exports through this list; a missing one links nothing at the player's Set up. The symbols carry
@@ -559,10 +610,33 @@ jobs:
             grep -qx "${s#_}" build/exports.txt || { echo "::error::libpkp_rt.so does not export $s"; exit 1; }
           done < game-build/src/pkp_rt.exports
 
+      - name: Runtime twin (libpkp_rt201.so, 2.0.1a)
+        run: |
+          # same project and flags, PKP_GAME_BUILD=201: the target pkp_rt then writes libpkp_rt201.so; same export check
+          cmake -S game-build -B build/rtdll201 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+                -DPython3_EXECUTABLE="$(command -v python3)" \
+                "-DNXRT_DEPS_DIR=$PWD/build/deps" \
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON -DNXRT_UPSCALER_FSR3=ON -DPKP_GAME_BUILD=201 "-DPKP_VERSION=$VERSION"
+          cmake --build build/rtdll201 --target pkp_rt
+          file build/rtdll201/libpkp_rt201.so
+          nm -D --defined-only build/rtdll201/libpkp_rt201.so | awk '{print $NF}' | sed 's/@.*//' | sort -u > build/exports201.txt
+          while IFS= read -r s; do
+            s=${s%$'\r'}
+            case "$s" in ''|'#'*) continue ;; esac
+            grep -qx "${s#_}" build/exports201.txt || { echo "::error::libpkp_rt201.so does not export $s"; exit 1; }
+          done < game-build/src/pkp_rt.exports
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rt
           path: build/rtdll/libpkp_rt.so
+          compression-level: 6
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rt201
+          path: build/rtdll201/libpkp_rt201.so
           compression-level: 6
 
   # The launcher as an AppImage, bundled with the static type2 runtime so it needs no libfuse2.
@@ -599,6 +673,8 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1     # linuxdeploy is an AppImage itself; no FUSE on the runner
           NO_STRIP: true
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window shows its own version
             sed -i -E "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
@@ -667,7 +743,7 @@ jobs:
   # The Linux tar.gz: the AppImage, the runtime, the build kit and the shader translator, staged from this checkout (nothing
   # comes from another platform's build), then started once under Xvfb to prove it finds tools/.
   linux-package:
-    needs: [linux-payload, linux-runtime, linux-launcher, licenses]
+    needs: [linux-payload, linux-runtime, linux-launcher, licenses, pgo-tools]
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
@@ -687,6 +763,12 @@ jobs:
         with:
           name: linux-rt
           path: build/rtdll
+
+      - name: 2.0.1a runtime twin from linux-runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-rt201
+          path: build/rtdll201
 
       - name: Shader translator from linux-payload
         uses: actions/download-artifact@v4
@@ -718,6 +800,12 @@ jobs:
           name: release-licenses
           path: build/licenses
 
+      - name: Profile tools from pgo-tools
+        uses: actions/download-artifact@v4
+        with:
+          name: pgo-tools
+          path: build/pgo-tools
+
       - name: Restore executable bits
         run: |
           mkdir -p launcher/src-tauri/target/release/bundle/appimage
@@ -731,27 +819,23 @@ jobs:
           mkdir -p build/rel
           sh launcher/scripts/make-linux.sh build/rel "$VERSION"
           # what the launcher and Set up look for: a missing one is a broken package, not a slow one
-          # both trees (make-linux.sh leaves them unpacked next to the archives)
-          new="build/rel/Recompia-$VERSION"
-          old="build/rel/PokopiaRecomp-$VERSION"
-          for pkg in "$new" "$old"; do
-            for f in PokopiaLauncher.AppImage libpkp_rt.so README.txt tools/build/pkp_build.py tools/build/dump_hashes.json \
-                     tools/build/sdk/libpkp_rt.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
-                     tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
-                     tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
-                     LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_CRATES.txt licenses/THIRD_PARTY_NOTICES.md \
-                     licenses/appimage/SOURCES.txt licenses/appimage/LIBRARIES.txt; do
-              test -e "$pkg/$f" || { echo "::error::missing $f in $pkg"; find "$pkg" -maxdepth 3 | head -40; exit 1; }
-            done
-            test -x "$pkg/tools/harness/spirv_harness"
-            test -x "$pkg/PokopiaLauncher.AppImage"
+          # the tree (make-linux.sh leaves it unpacked next to the archive)
+          pkg="build/rel/Recompia-$VERSION"
+          for f in PokopiaLauncher.AppImage libpkp_rt.so libpkp_rt201.so README.txt tools/build/pkp_build.py tools/build/dump_hashes.json \
+                   tools/build/sdk/libpkp_rt.so tools/build/sdk/libpkp_rt201.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
+                   tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
+                   tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
+                   LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_CRATES.txt licenses/THIRD_PARTY_NOTICES.md \
+                   licenses/appimage/SOURCES.txt licenses/appimage/LIBRARIES.txt \
+                   tools/build/pgo/pkp_pgo.py tools/build/pgo/tools/llvm-profdata tools/build/pgo/tools/libclang_rt.profile.a; do
+            test -e "$pkg/$f" || { echo "::error::missing $f in $pkg"; find "$pkg" -maxdepth 3 | head -40; exit 1; }
           done
-          # the new tree: the AppImage under the new name, the starter script under the old one; the old-name copy: the AppImage
-          # under the old name and no starter
-          test -x "$new/Recompia.AppImage"
-          [ "$(head -c 2 "$new/PokopiaLauncher.AppImage")" = '#!' ] || { echo "::error::the starter is not a script"; exit 1; }
-          cmp -s "$new/Recompia.AppImage" "$old/PokopiaLauncher.AppImage" || { echo "::error::the old-name copy's launcher differs"; exit 1; }
-          test ! -e "$old/Recompia.AppImage" || { echo "::error::the old-name copy carries Recompia.AppImage"; exit 1; }
+          test -x "$pkg/tools/build/pgo/tools/llvm-profdata"
+          test -x "$pkg/tools/harness/spirv_harness"
+          test -x "$pkg/PokopiaLauncher.AppImage"
+          # the AppImage under the new name, the starter script under the old one
+          test -x "$pkg/Recompia.AppImage"
+          [ "$(head -c 2 "$pkg/PokopiaLauncher.AppImage")" = '#!' ] || { echo "::error::the starter is not a script"; exit 1; }
           ls -la build/rel
 
       - name: Smoke test (the AppImage starts and finds tools/)
@@ -839,7 +923,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends g++ ninja-build pkg-config libvulkan-dev libx11-dev libxext-dev \
             libxrandr-dev libxi-dev libxcursor-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libwayland-bin \
             libxkbcommon-dev libdrm-dev libudev-dev libasound2-dev libpulse-dev libgbm-dev libdbus-1-dev \
-            libgl1-mesa-dev libfribidi-dev libthai-dev fonts-dejavu-core
+            libgl1-mesa-dev libfribidi-dev libthai-dev fonts-dejavu-core glslang-tools
 
       - name: CMake
         run: |
@@ -856,7 +940,7 @@ jobs:
                 -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
                 -DPython3_EXECUTABLE="$(command -v python3)" \
                 "-DNXRT_DEPS_DIR=$PWD/build/deps" \
-                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON "-DPKP_VERSION=$VERSION"
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON -DNXRT_UPSCALER_FSR3=ON "-DPKP_VERSION=$VERSION"
           cmake --build build/rtdll --target pkp_rt
           file build/rtdll/libpkp_rt.so
           # the same export check as linux-runtime: the exe resolves its exports through this list
@@ -867,10 +951,33 @@ jobs:
             grep -qx "${s#_}" build/exports.txt || { echo "::error::libpkp_rt.so does not export $s"; exit 1; }
           done < game-build/src/pkp_rt.exports
 
+      - name: Runtime twin (libpkp_rt201.so, 2.0.1a)
+        run: |
+          # same project and flags, PKP_GAME_BUILD=201: the target pkp_rt then writes libpkp_rt201.so; same export check
+          cmake -S game-build -B build/rtdll201 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+                -DPython3_EXECUTABLE="$(command -v python3)" \
+                "-DNXRT_DEPS_DIR=$PWD/build/deps" \
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON -DNXRT_UPSCALER_FSR3=ON -DPKP_GAME_BUILD=201 "-DPKP_VERSION=$VERSION"
+          cmake --build build/rtdll201 --target pkp_rt
+          file build/rtdll201/libpkp_rt201.so
+          nm -D --defined-only build/rtdll201/libpkp_rt201.so | awk '{print $NF}' | sed 's/@.*//' | sort -u > build/exports201.txt
+          while IFS= read -r s; do
+            s=${s%$'\r'}
+            case "$s" in ''|'#'*) continue ;; esac
+            grep -qx "${s#_}" build/exports201.txt || { echo "::error::libpkp_rt201.so does not export $s"; exit 1; }
+          done < game-build/src/pkp_rt.exports
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arm64-rt
           path: build/rtdll/libpkp_rt.so
+          compression-level: 6
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-rt201
+          path: build/rtdll201/libpkp_rt201.so
           compression-level: 6
 
   # The arm64 launcher as an AppImage, with the arm64 static type2 runtime.
@@ -910,6 +1017,8 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then
             sed -i -E "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
@@ -996,6 +1105,12 @@ jobs:
           name: linux-arm64-rt
           path: build/rtdll
 
+      - name: 2.0.1a runtime twin from linux-arm64-runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-rt201
+          path: build/rtdll201
+
       - name: Shader translator from linux-arm64-payload
         uses: actions/download-artifact@v4
         with:
@@ -1036,32 +1151,25 @@ jobs:
       - name: Package
         run: |
           mkdir -p build/rel
-          # arm64: the third argument names the tarballs (-linux-aarch64.tar.gz and the old-name copy's -linux-arm64.tar.gz, the
-          # suffixes release_names.rs looks for); make-linux.sh auto-detects only on a native run, and this job must not depend on
-          # what uname says.
+          # arm64: the third argument names the tarball (-linux-aarch64.tar.gz, the suffix release_names.rs looks for);
+          # make-linux.sh auto-detects only on a native run, and this job must not depend on what uname says.
           sh launcher/scripts/make-linux.sh build/rel "$VERSION" arm64
           # what the launcher and Set up look for: a missing one is a broken package, not a slow one
-          # both trees (make-linux.sh leaves them unpacked next to the archives)
-          new="build/rel/Recompia-$VERSION"
-          old="build/rel/PokopiaRecomp-$VERSION"
-          for pkg in "$new" "$old"; do
-            for f in PokopiaLauncher.AppImage libpkp_rt.so README.txt tools/build/pkp_build.py tools/build/dump_hashes.json \
-                     tools/build/sdk/libpkp_rt.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
-                     tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
-                     tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
-                     LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_CRATES.txt licenses/THIRD_PARTY_NOTICES.md \
-                     licenses/appimage/SOURCES.txt licenses/appimage/LIBRARIES.txt; do
-              test -e "$pkg/$f" || { echo "::error::missing $f in $pkg"; find "$pkg" -maxdepth 3 | head -40; exit 1; }
-            done
-            test -x "$pkg/tools/harness/spirv_harness"
-            test -x "$pkg/PokopiaLauncher.AppImage"
+          # the tree (make-linux.sh leaves it unpacked next to the archive)
+          pkg="build/rel/Recompia-$VERSION"
+          for f in PokopiaLauncher.AppImage libpkp_rt.so libpkp_rt201.so README.txt tools/build/pkp_build.py tools/build/dump_hashes.json \
+                   tools/build/sdk/libpkp_rt.so tools/build/sdk/libpkp_rt201.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
+                   tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
+                   tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
+                   LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_CRATES.txt licenses/THIRD_PARTY_NOTICES.md \
+                   licenses/appimage/SOURCES.txt licenses/appimage/LIBRARIES.txt; do
+            test -e "$pkg/$f" || { echo "::error::missing $f in $pkg"; find "$pkg" -maxdepth 3 | head -40; exit 1; }
           done
-          # the new tree: the AppImage under the new name, the starter script under the old one; the old-name copy: the AppImage
-          # under the old name and no starter
-          test -x "$new/Recompia.AppImage"
-          [ "$(head -c 2 "$new/PokopiaLauncher.AppImage")" = '#!' ] || { echo "::error::the starter is not a script"; exit 1; }
-          cmp -s "$new/Recompia.AppImage" "$old/PokopiaLauncher.AppImage" || { echo "::error::the old-name copy's launcher differs"; exit 1; }
-          test ! -e "$old/Recompia.AppImage" || { echo "::error::the old-name copy carries Recompia.AppImage"; exit 1; }
+          test -x "$pkg/tools/harness/spirv_harness"
+          test -x "$pkg/PokopiaLauncher.AppImage"
+          # the AppImage under the new name, the starter script under the old one
+          test -x "$pkg/Recompia.AppImage"
+          [ "$(head -c 2 "$pkg/PokopiaLauncher.AppImage")" = '#!' ] || { echo "::error::the starter is not a script"; exit 1; }
           ls -la build/rel
 
       - name: Smoke test (the AppImage starts and finds tools/)
@@ -1185,10 +1293,25 @@ jobs:
                 -DPKP_RT_DLL=ON -DNXRT_BUILD_GFX=ON -DNXRT_GAMES=pkp
           cmake --build work/build/rtb --target pkp_rt -j 4
 
+      - name: Runtime dylib twin (libpkp_rt201.dylib, 2.0.1a)
+        run: |
+          # same project and flags, PKP_GAME_BUILD=201: the target pkp_rt then writes libpkp_rt201.dylib
+          cmake -S game-build -B work/build/rtb201 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+                -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+                "-DNXRT_DEPS_DIR=$PWD/work/deps" "-DNXRT_MOLTENVK_DIR=$PWD/work/moltenvk" \
+                -DPKP_RT_DLL=ON -DNXRT_BUILD_GFX=ON -DNXRT_GAMES=pkp -DPKP_GAME_BUILD=201
+          cmake --build work/build/rtb201 --target pkp_rt -j 4
+
       - uses: actions/upload-artifact@v4
         with:
           name: macos-rt
           path: work/build/rtb/libpkp_rt.dylib
+          compression-level: 6
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-rt201
+          path: work/build/rtb201/libpkp_rt201.dylib
           compression-level: 6
 
   # The launcher binary (no bundler: the release is a plain folder, not a .app).
@@ -1223,6 +1346,9 @@ jobs:
 
       - name: Launcher
         working-directory: launcher
+        env:
+          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
+          RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window and the bundle show the release's version
             sed -i '' -E "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
@@ -1267,6 +1393,12 @@ jobs:
           name: macos-rt
           path: work/build/rtb
 
+      - name: 2.0.1a runtime dylib from macos-runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-rt201
+          path: work/build/rtb201
+
       - name: Launcher from macos-launcher
         uses: actions/download-artifact@v4
         with:
@@ -1295,43 +1427,33 @@ jobs:
 
       - name: Check the packages
         run: |
-          new_zip="work/play/Recompia-$VERSION-macos-aarch64.zip"
-          old_zip="work/play/PokopiaRecomp-$VERSION-macos-arm64.zip"
+          zip="work/play/Recompia-$VERSION-macos-aarch64.zip"
           rm -rf work/check && mkdir -p work/check
-          for zip in "$new_zip" "$old_zip"; do
-            test -s "$zip"
-            unzip -q "$zip" -d work/check
-            # no .app and no signature: the zip is unpacked and the launcher started from there (the note explains Open Anyway)
-            if unzip -Z1 "$zip" | grep -q '\.app/'; then echo "$zip carries an app bundle"; exit 1; fi
-            du -h "$zip"
-          done
-          new="work/check/Recompia-$VERSION"
-          old="work/check/PokopiaRecomp-$VERSION"
+          test -s "$zip"
+          unzip -q "$zip" -d work/check
+          # no .app and no signature: the zip is unpacked and the launcher started from there (the note explains Open Anyway)
+          if unzip -Z1 "$zip" | grep -q '\.app/'; then echo "$zip carries an app bundle"; exit 1; fi
+          du -h "$zip"
+          root="work/check/Recompia-$VERSION"
           # the in-place updater's package: update.rs takes the top folder as the install root
-          unzip -Z1 "$new_zip" | grep -qx "Recompia-$VERSION/tools/build/pkp_build.py" || { echo "the Recompia zip has no tools/build at its root"; exit 1; }
-          unzip -Z1 "$old_zip" | grep -qx "PokopiaRecomp-$VERSION/tools/build/pkp_build.py" || { echo "the old-name zip has no tools/build at its root"; exit 1; }
-          for root in "$new" "$old"; do
-            for f in tools/build/sdk/libpkp_rt.dylib tools/build/sdk/libvulkan.1.dylib tools/build/sdk/kbm_icons \
-                     tools/build/sdk/fonts tools/build/pkp_build.py tools/pokohex/pokohex-extract \
-                     libpkp_rt.dylib "How to open Recompia.txt" LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_CRATES.txt; do
-              test -e "$root/$f" || { echo "missing $f in $root"; ls -R "$root" | head -60; exit 1; }
-            done
-            # the launcher execs the apphost directly (host.rs), so presence is not enough
-            test -x "$root/tools/harness/spirv_harness" || { echo "the shader harness in $root is not executable"; exit 1; }
-            test -x "$root/PokopiaLauncher"
+          unzip -Z1 "$zip" | grep -qx "Recompia-$VERSION/tools/build/pkp_build.py" || { echo "the Recompia zip has no tools/build at its root"; exit 1; }
+          for f in tools/build/sdk/libpkp_rt.dylib tools/build/sdk/libpkp_rt201.dylib tools/build/sdk/libvulkan.1.dylib tools/build/sdk/kbm_icons \
+                   tools/build/sdk/fonts tools/build/pkp_build.py tools/pokohex/pokohex-extract \
+                   libpkp_rt.dylib libpkp_rt201.dylib "How to open Recompia.txt" LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_CRATES.txt; do
+            test -e "$root/$f" || { echo "missing $f in $root"; ls -R "$root" | head -60; exit 1; }
           done
-          # the new tree: the binary under the new name, the starter script under the old one; the old-name copy: the binary under
-          # the old name and no starter
-          test -x "$new/Recompia"
-          file "$new/Recompia" | grep -q arm64
-          [ "$(head -c 2 "$new/PokopiaLauncher")" = '#!' ] || { echo "the starter is not a script"; exit 1; }
-          cmp -s "$new/Recompia" "$old/PokopiaLauncher" || { echo "the old-name copy's launcher differs"; exit 1; }
-          test ! -e "$old/Recompia" || { echo "the old-name copy carries Recompia"; exit 1; }
+          # the launcher execs the apphost directly (host.rs), so presence is not enough
+          test -x "$root/tools/harness/spirv_harness" || { echo "the shader harness in $root is not executable"; exit 1; }
+          test -x "$root/PokopiaLauncher"
+          # the binary under the new name, the starter script under the old one
+          test -x "$root/Recompia"
+          file "$root/Recompia" | grep -q arm64
+          [ "$(head -c 2 "$root/PokopiaLauncher")" = '#!' ] || { echo "the starter is not a script"; exit 1; }
 
       - name: Checksums
         run: |
           cd work/play
-          shasum -a 256 "Recompia-$VERSION-macos-aarch64.zip" "PokopiaRecomp-$VERSION-macos-arm64.zip" | sed -E 's/  / */' > macos.sha256
+          shasum -a 256 "Recompia-$VERSION-macos-aarch64.zip" | sed -E 's/  / */' > macos.sha256
           cat macos.sha256
 
       - uses: actions/upload-artifact@v4
@@ -1339,7 +1461,6 @@ jobs:
           name: Recompia-${{ env.VERSION }}-macos-aarch64
           path: |
             work/play/Recompia-${{ env.VERSION }}-macos-aarch64.zip
-            work/play/PokopiaRecomp-${{ env.VERSION }}-macos-arm64.zip
             work/play/macos.sha256
           compression-level: 0
 
@@ -1397,13 +1518,15 @@ jobs:
           path: work/sources
           compression-level: 0
 
-  # The one place that writes into the release: it takes the archives the four package jobs produced (both names of each
-  # platform) and the sources, uploads them, and writes one SHA256SUMS.txt over all of them. A platform job that failed leaves its archive out instead of failing this one.
+  # Publish only after the four packages and matching source archives all passed.
+  # No release is public until every expected attachment and its checksum exist.
   publish:
-    needs: [windows-package, linux-package, linux-arm64-package, macos-package, sources]
-    if: always() && !cancelled() && (github.ref_type == 'tag' || inputs.release_tag != '')
+    needs: [release, windows-package, linux-package, linux-arm64-package, macos-package, sources]
+    if: ${{ success() && (github.ref_type == 'tag' || inputs.release_tag != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -1411,18 +1534,53 @@ jobs:
           path: build/assets
           merge-multiple: true
 
-      - name: Upload
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-metadata
+          path: build/metadata
+
+      - name: Validate complete manifest and publish draft
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+          VERSION: ${{ needs.release.outputs.version }}
+          PRERELEASE: ${{ needs.release.outputs.prerelease }}
+          BUILD_SHA: ${{ needs.release.outputs.build_sha }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           cd build/assets
-          ls -la
-          rm -f SHA256SUMS.txt
-          archives=(./*.zip ./*.tar.gz ./*.tar.bz2)
-          sha256sum -b "${archives[@]}" | sed -E 's#\./##' > SHA256SUMS.txt || true
-          cat SHA256SUMS.txt
-          test -s SHA256SUMS.txt || { echo "::error::no release archives were built"; exit 1; }
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${archives[@]}" SHA256SUMS.txt --clobber
+          required=(
+            "Recompia-$VERSION-windows-x64.zip"
+            "Recompia-$VERSION-linux-x86_64.tar.gz"
+            "Recompia-$VERSION-linux-aarch64.tar.gz"
+            "Recompia-$VERSION-macos-aarch64.zip"
+            "libusb-1.0.30.tar.bz2"
+          )
+          pokohex=(PokoHex-source-*.tar.gz)
+          [ "${#pokohex[@]}" -eq 1 ] || { echo "::error::expected one PokoHex source archive"; exit 1; }
+          [[ "${pokohex[0]}" =~ ^PokoHex-source-[0-9a-f]{12}\.tar\.gz$ ]] || { echo "::error::invalid source filename"; exit 1; }
+          archives=("${required[@]}" "${pokohex[@]}")
+          for file in "${archives[@]}"; do
+            [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || { echo "::error::missing or empty $file"; exit 1; }
+          done
+          test -s ../metadata/release-title.txt
+          test -s ../metadata/build-notes.md
+          sha256sum -b "${archives[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          # An existing public or draft release requires manual review; never move its tag or overwrite its assets.
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to overwrite"; exit 1
+          fi
+          refs=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          resolved=$(printf '%s\n' "$refs" | awk '$2 ~ /\^\{\}$/ {p=$1} $2 !~ /\^\{\}$/ && NF {r=$1} END {print (p?p:r)}')
+          [ -z "$resolved" ] || [ "$resolved" = "$BUILD_SHA" ] || { echo "::error::existing tag $TAG points to a different commit"; exit 1; }
+          args=()
+          [ "$PRERELEASE" = true ] && args+=(--prerelease)
+          title=$(cat ../metadata/release-title.txt)
+          gh release create "$TAG" "${archives[@]}" SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
+            --draft --target "$BUILD_SHA" --title "$title" --notes-file ../metadata/build-notes.md "${args[@]}"
+          expected=$(printf '%s\n' "${archives[@]}" SHA256SUMS.txt | LC_ALL=C sort)
+          actual=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort)
+          [ "$actual" = "$expected" ] || { echo "::error::uploaded asset names do not match complete manifest; leaving draft"; exit 1; }
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
