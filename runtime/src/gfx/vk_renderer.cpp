@@ -306,12 +306,27 @@ struct Renderer::Impl {
     bool pw_stop = false;
     std::mutex pw_wait_mu;                    // held during vkWaitForPresentKHR; guards pw_live
     VkSwapchainKHR pw_live = VK_NULL_HANDLE;
+    bool pw2 = false;                         // the swapchain was made with PRESENT_ID_2 / PRESENT_WAIT_2 (VK_KHR_present_wait2 in place of present_wait)
+    // The surface supports VK_KHR_present_id2 and present_wait2 (asked once per surface: replace_surface asks again).
+    int pw2_surface = -1;
+    bool pw2_surface_ok() {
+        if (pw2_surface < 0) {
+            VkSurfaceCapabilitiesPresentWait2KHR w2 = {VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR};
+            VkSurfaceCapabilitiesPresentId2KHR i2 = {VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR, &w2};
+            VkSurfaceCapabilities2KHR c2 = {VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR, &i2};
+            VkPhysicalDeviceSurfaceInfo2KHR si = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
+            si.surface = dev->surface();
+            pw2_surface = vkGetPhysicalDeviceSurfaceCapabilities2KHR(dev->physical(), &si, &c2) == VK_SUCCESS && i2.presentId2Supported && w2.presentWait2Supported;
+            NXLOG_I(kTag, "present wait 2: the surface %s present id 2 and present wait 2", pw2_surface ? "supports" : "does not support");
+        }
+        return pw2_surface == 1;
+    }
     std::thread pw_th;
 
     void pw_init() {
         if (pw_started) return;
         pw_started = true;
-        pw_on = !headless && dev->features().present_wait && extras::present_timing_on();
+        pw_on = !headless && (dev->features().present_wait || pw2) && extras::present_timing_on();
         extras::present_timing_set_waiter(pw_on);
         if (!pw_on) return;
         {
@@ -331,7 +346,15 @@ struct Renderer::Impl {
                 VkResult r;
                 {
                     std::lock_guard<std::mutex> wl(pw_wait_mu);
-                    r = e.sc == pw_live ? vkWaitForPresentKHR(vk(), e.sc, e.id, 8ull * 1000 * 1000) : VK_ERROR_OUT_OF_DATE_KHR;
+                    if (e.sc != pw_live || (!pw2 && !dev->features().present_wait)) r = VK_ERROR_OUT_OF_DATE_KHR;
+                    else if (pw2) {
+                        VkPresentWait2InfoKHR wi = {VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR};
+                        wi.presentId = e.id;
+                        wi.timeout = 8ull * 1000 * 1000;
+                        r = vkWaitForPresent2KHR(vk(), e.sc, &wi);
+                    } else {
+                        r = vkWaitForPresentKHR(vk(), e.sc, e.id, 8ull * 1000 * 1000);
+                    }
                 }
                 const uint64_t t = FrameLimiter::now_ns();
                 if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) extras::present_timing_shown(e.frame, t);
@@ -350,9 +373,10 @@ struct Renderer::Impl {
         pw_cv.notify_all();
         pw_th.join();
     }
-    void pw_set_live(VkSwapchainKHR sc) {
+    void pw_set_live(VkSwapchainKHR sc, bool sc_pw2 = false) {
         std::lock_guard<std::mutex> wl(pw_wait_mu);
         pw_live = sc;
+        if (sc) pw2 = sc_pw2;      // the waiter reads it under this lock
     }
     void pw_push(VkSwapchainKHR sc, uint64_t id, uint64_t frame) {
         {
@@ -662,6 +686,9 @@ struct Renderer::Impl {
         ci.clipped = VK_TRUE;
         ci.oldSwapchain = old;
         if (latency) latency->prepare_swapchain(&ci);
+        // present_timing.h without VK_KHR_present_wait: ids and waits through the newer pair, when the surface supports them
+        const bool want_pw2 = !dev->features().present_wait && dev->features().present_wait2 && extras::present_timing_on() && pw2_surface_ok();
+        if (want_pw2) ci.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
         VkSwapchainKHR fresh = VK_NULL_HANDLE;
         VkResult r = vkCreateSwapchainKHR(vk(), &ci, nullptr, &fresh);
         dev->note_result(r, "vkCreateSwapchainKHR");
@@ -678,7 +705,7 @@ struct Renderer::Impl {
             return false;
         }
         swapchain = fresh;
-        pw_set_live(fresh);
+        pw_set_live(fresh, want_pw2);      // pw2: pw_init (the first present), the presents and the waiter read it
         set_kind(got, chosen.colorSpace, chosen.format);
         extent = ext;
         if (latency) latency->swapchain_created(swapchain);
@@ -762,6 +789,7 @@ struct Renderer::Impl {
         surface_gen = platform::surface_generation();
         dev->wait_idle();
         pw_set_live(VK_NULL_HANDLE);
+        pw2_surface = -1;      // a new surface: asked again at the next swapchain
         destroy_targets();
         if (swapchain) {
             if (latency) latency->swapchain_destroyed(swapchain);
@@ -1025,7 +1053,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         if (s.latency->enabled() && s.latency->backend() == extras::LowLatency::Backend::Reflex) present_id = id;
         s.pw_init();
         if (s.pw_on) {      // ids increase per swapchain; a Reflex id is used as it is (its markers carry it)
-            if (!present_id && pt_frame) present_id = s.pw_next_id + 1;
+            if (!present_id && pt_frame && (s.dev->features().present_wait || s.pw2)) present_id = s.pw_next_id + 1;
             s.pw_next_id = std::max(s.pw_next_id, present_id);
             pw_wait = pt_frame && present_id;
         }
@@ -1048,7 +1076,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     const uint32_t generation_id = s.latency ? s.latency->present_sim_id() : 0;
     auto job = [&s, generation_id, cbs = std::move(cbs), si, wait, sigs = std::vector<VkSemaphoreSubmitInfo>(signals, signals + si.signalSemaphoreInfoCount),
                 fence = slot.fence, render_done = t.render_done, swapchain = s.swapchain, image = s.cur_image, present_id, probe_value, split_n, pre_sig,
-                pt_frame, pw_wait, fifo = s.active == PresentMode::Fifo, after = prefix ? prefix->after_submit : std::function<void(bool)>{}, prefix_sync = s.submit_queue ? nullptr : prefix]() mutable {
+                pt_frame, pw_wait, pw2_sc = s.pw2, fifo = s.active == PresentMode::Fifo, after = prefix ? prefix->after_submit : std::function<void(bool)>{}, prefix_sync = s.submit_queue ? nullptr : prefix]() mutable {
         VkSubmitInfo2 subs[2] = {};
         uint32_t nsub = 0;
         if (split_n) {
@@ -1080,7 +1108,12 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
             pi.pSwapchains = &swapchain;
             pi.pImageIndices = &image;
             VkPresentIdKHR pid = {VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
-            if (present_id) {
+            VkPresentId2KHR pid2 = {VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR};
+            if (present_id && pw2_sc) {
+                pid2.swapchainCount = 1;
+                pid2.pPresentIds = &present_id;
+                pi.pNext = &pid2;
+            } else if (present_id) {
                 pid.swapchainCount = 1;
                 pid.pPresentIds = &present_id;
                 pi.pNext = &pid;
