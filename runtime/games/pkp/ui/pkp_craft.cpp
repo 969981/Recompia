@@ -35,6 +35,8 @@
 //    pointer (the key guide's click routing, pkp_menu.cpp): a click on it asks too. Y is free in this screen (A Confirm, B Close, X Sort,
 //    (+) Favorite, (-) Details, L / R tabs).
 //  * Link Play (0x71000376c4 true): the list is local UI, but the key guide is left as the game has it and nothing is filtered.
+//  * The co-op client is a Link Play visitor to the game all the time, so there the search stays on: it changes only which recipes this
+//    player's own list shows. The recipe goes to the server by its id, as without a search.
 #include "ui/pkp_craft.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_language.h"
@@ -100,6 +102,7 @@ using guest::call;
 struct State {
     uint64_t base = 0;
     bool log = false;
+    bool coop = false;                             // our co-op client
     uint64_t screen = 0, prev_buttons = 0;
     std::chrono::steady_clock::time_point last_frame{};
     std::mutex mu;                                 // query (guest UI thread) against the click / label readers
@@ -174,6 +177,9 @@ const std::string& recipe_name(::Ctx* c, uint16_t rid) {
     const uint16_t item = rec && ok(rec + 0x12, 2) ? rd<uint16_t>(rec + 0x12) : 0;
     return g.names.emplace(rid, fold(items::name(c, g.base, item))).first->second;
 }
+
+// The search is off: a Link Play session that is not our co-op.
+bool left_out(::Ctx* c) { return !g.coop && (call(c, g.base + kOnline, 0) & 1); }
 
 uint64_t child(::Ctx* c, uint64_t screen, uint32_t elem, uint16_t want) {
     const uint64_t sp = (c->x[31] - 0x200) & ~uint64_t{0xf};
@@ -321,7 +327,7 @@ int hook_screen_frame(::Ctx* c, uint64_t, void*) {
         g.click = false;
     }
     g.last_frame = now;
-    g.online = call(c, g.base + kOnline, 0) & 1;
+    g.online = left_out(c);
     uint64_t buttons = 0;
     if (auto src = hid::input_source()) {
         hid::InputSnapshot snap;
@@ -358,7 +364,7 @@ void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
         g.set_ids = ids;
     }
     // Search in the first free slot, or out of the set while online
-    const bool online = call(c, g.base + kOnline, 0) & 1;
+    const bool online = left_out(c);
     g.online = online;
     int at = -1, free_slot = -1;
     for (int i = 0; i < key_guide::kSetSlots; ++i) {
@@ -403,6 +409,7 @@ void install(const FeatureInstall& in) {
         return;
     }
     g.base = base;
+    g.coop = in.coop;
     g.log = settings::is_set(settings::Key::MenuLog) && settings::get_int(settings::Key::MenuLog) > 0;   // only when set: the menu's default 1 does not log the searches
     in.hooks.add_entry(base + kScreenOpen, &hook_screen_open);
     in.hooks.add_entry(base + kScreenFrame, &hook_screen_frame);

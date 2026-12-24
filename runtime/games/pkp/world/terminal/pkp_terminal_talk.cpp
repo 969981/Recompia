@@ -1,17 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Clean-room terminal client native talk & choice presentation (pkp_terminal_talk.h).
+// Co-op client: talks (pkp_terminal_talk.h).
 #include "world/terminal/pkp_terminal_talk.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "nxrt/input_source.h"
 #include "nxrt/log.h"
-#include "world/terminal/pkp_terminal_talk_remote.h"
+#include "nxrt/qpc.h"
+#include "ui/pkp_screens.h"
+#include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_item_out.h"
+#include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
+#include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_notice.h"
+#include "world/terminal/pkp_terminal_pc.h"
+#include "world/terminal/pkp_terminal_story_notices.h"
 
 namespace nxrt::games::pkp::world::terminal::talk {
 namespace {
@@ -19,345 +34,659 @@ namespace {
 namespace L = layout;
 using proto::kTag;
 
-constexpr uint64_t kMsgScratchRoom = 0x2000;
-constexpr uint64_t kChoiceScratchRoom = 0x5000;
-constexpr uint64_t kScratchObjOff = 0x10;
-constexpr uint64_t kMsgStrOff = 0x400;
-constexpr uint64_t kChoiceStrOff = 0x1500;
-constexpr uint64_t kChoiceStrStride = 0x400;
+constexpr double kAskSeconds = 5.0;    // Start or End must follow an ask by then
+constexpr double kOpenSeconds = 5.0;   // the game must be able to open its window by then
+constexpr double kTypeSeconds = 5.0, kTypeAgainSeconds = 10.0;   // a text still not up after this long is logged, then this often
+constexpr uint64_t kStoryAnswerNs = 3'000'000'000;   // a story talk that starts this soon after the player used an object answers that use
+constexpr int kSettleFrames = 2;       // a window needs this long before it tells whether its text is up
+constexpr double kStuckAdvanceSeconds = 5.0;   // repeated A/B presses on an unchanged finished page that does not advance
+constexpr unsigned kStuckAdvancePresses = 3;
+constexpr double kStuckChoiceSeconds = 15.0;   // the same for a list that gets no button: a card in front of it may take its own reading
 
-struct State {
-    std::mutex mu;
-    bool is_open = false;
-    bool is_choices = false;
-    uint32_t talk_id = 0;
-    uint32_t seq = 0;
-    uint16_t chara = 0;
-    std::string message;
-    std::vector<std::string> choices;
-    std::deque<proto::Present> inbox;
-    std::vector<proto::Answer> out;
+constexpr uint64_t kObjectAt = 0x10, kMessageRoom = 0x400, kChoiceRoom = 0x1500;
+constexpr size_t kChoiceTextRoom = 0x400;
 
-    // Game-thread only: native 0xa9 / 0x27 polling state.
-    bool waiting_advance = false;
-    bool waiting_choice = false;
-    uint32_t wait_talk = 0;
-    uint32_t wait_seq = 0;
-    int wait_frames = 0;
-    int can_open_waits = 0;
-    std::vector<uint16_t> wait_choice_ids;
-};
+enum class Wait : uint8_t { None, Advance, Choice };
 
-State& st() {
-    static State s;
-    return s;
+// between the threads
+std::mutex g_mu;
+std::deque<proto::Present> g_in;
+std::vector<proto::Answer> g_out;
+std::string g_clear;                       // why everything is to be let go, empty when not
+std::atomic<bool> g_line_busy{false};      // the server's line, as last heard
+std::atomic<bool> g_own{false};            // this player asks or talks
+
+// game thread only
+double g_ask_s = 0;                        // 0: no ask is under way
+uint32_t g_talk = 0;                       // this player's running talk
+uint16_t g_chara = 0;
+bool g_asked = false, g_seen = false;      // the talk follows this player's press; it showed the player something
+double g_start_s = 0;
+float g_start_pos[3] = {};
+Wait g_wait = Wait::None;
+uint32_t g_wait_seq = 0;
+int g_wait_frames = 0;
+double g_text_s = 0;                       // when the front message was put in its window
+double g_text_log_s = 0;                   // when its next "not up yet" line is due, 0 once its text was up
+unsigned g_laid_out = 0;                   // how often the game laid its text out
+double g_sign_s = 0;                       // when the server last heard that the front message or list is up
+uint64_t g_shown = 0;                      // how much of the front message was typed then
+bool g_pressed = false;                    // a button was pressed since the server last heard
+bool g_prev_confirm = false;               // A/B state on the previous poll frame
+unsigned g_ignored_presses = 0;            // A/B press edges on an unchanged finished page
+double g_first_ignored_s = 0;              // timestamp of the first ignored A/B press
+bool g_stuck_has_writer = false;           // whether the writer snapshot below is valid
+uint64_t g_stuck_read = 0, g_stuck_shown = 0;
+uint16_t g_stuck_state = 0;
+uint64_t g_choice_cover = 0;               // the screen in front of the list when the presses above began to count
+double g_open_s = 0;                       // since when the front message waits for a window
+
+void reset_stuck_advance() {
+    g_ignored_presses = 0;
+    g_first_ignored_s = 0;
+    g_prev_confirm = false;
+    g_stuck_has_writer = false;
+    g_stuck_read = g_stuck_shown = 0;
+    g_stuck_state = 0;
+    g_choice_cover = 0;
+}
+bool g_unseen = false;                     // the last message was answered without a window
+std::vector<uint16_t> g_ids;
+unsigned g_cancel = 0;
+// The one window this module opened (its talk), 0 when none is up. The same slot also shows windows this player's own game opens (the undo
+// question of an ability); a Close or End from the server never closes one of those.
+uint32_t g_window = 0;
+std::optional<int32_t> g_before_use;       // the talk answers this player's use of an object: the last window's number before that use
+uint64_t g_held_body = 0;                  // the body whose busy byte and lock this module set
+bool g_set_busy = false, g_set_lock = false;
+
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+void own(bool on) { g_own.store(on, std::memory_order_relaxed); }
+
+void answer(proto::AnswerType type, uint32_t seq, uint8_t index = 0, uint16_t text_id = 0) {
+    proto::Answer a;
+    a.talk = g_talk;
+    a.seq = seq;
+    a.type = type;
+    a.index = index;
+    a.text_id = text_id;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_out.push_back(std::move(a));
+}
+void answer_cancel(uint32_t seq) {
+    const uint8_t i = static_cast<uint8_t>(g_cancel < g_ids.size() ? g_cancel : 0);
+    answer(proto::AnswerType::Choice, seq, i, i < g_ids.size() ? g_ids[i] : 0);
 }
 
-void write_text_ref_utf8(uint64_t ref_addr, uint64_t str_addr, size_t str_cap, const std::string& utf8) {
-    const size_t n = std::min(utf8.size(), str_cap > 0 ? str_cap - 1 : size_t{0});
-    if (n) std::memcpy(reinterpret_cast<void*>(str_addr), utf8.data(), n);
-    guest::wr<uint8_t>(str_addr + n, 0);
+bool win(::Ctx* c, uint64_t base, uint64_t fn) { return guest::call(c, base + fn, 0) & 1; }
 
-    guest::wr<uint32_t>(ref_addr, 0);
-    guest::wr<uint16_t>(ref_addr + L::kTextRefTextId, static_cast<uint16_t>(L::kStringText));
-    const uint64_t args_addr = ref_addr + proto::kMessageArgs;
-    guest::wr<uint64_t>(ref_addr + proto::kMessageArgsPtr, args_addr);
-    guest::wr<uint64_t>(ref_addr + L::kTextRefArgsCount, 1);
-    guest::wr<uint64_t>(ref_addr + L::kTextRefArgsCap, proto::kMessageArgCount);
-    guest::wr<uint32_t>(args_addr, L::kTextArgTypePtr);
-    guest::wr<uint64_t>(args_addr + L::kTextArgPtrOff, str_addr);
+// The game keeps only the address of a string argument and reads it again whenever it lays the window out anew. So the words stay here for as
+// long as a window may show them: game thread only, one window at a time.
+char g_message_text[proto::kTextMax + 1];
+char g_choice_text[proto::kChoiceMax][kChoiceTextRoom];
+
+// The text ref at `ref` shows `text` as it is: a plain string argument in place of a text the game would look up and expand.
+void put_text(uint64_t ref, char* room_at, size_t room, const std::string& text) {
+    const uint64_t at = reinterpret_cast<uint64_t>(room_at);
+    size_t n = std::min(text.size(), room - 1);
+    while (n < text.size() && n && (static_cast<uint8_t>(text[n]) & 0xc0) == 0x80) --n;   // never half a character
+    if (n) std::memcpy(reinterpret_cast<void*>(at), text.data(), n);
+    guest::wr<uint8_t>(at + n, 0);
+    const uint64_t args = ref + proto::kMessageArgs;
+    guest::wr<uint32_t>(ref, 0);
+    guest::wr<uint16_t>(ref + L::kTextRefTextId, static_cast<uint16_t>(L::kStringText));
+    guest::wr<uint64_t>(ref + proto::kMessageArgsPtr, args);
+    guest::wr<uint64_t>(ref + L::kTextRefArgsCount, 1);
+    guest::wr<uint64_t>(ref + L::kTextRefArgsCap, proto::kMessageArgCount);
+    guest::wr<uint32_t>(args, L::kTextArgTypePtr);
+    guest::wr<uint64_t>(args + L::kTextArgPtrOff, at);
 }
 
-bool show_native_message(::Ctx* c, uint64_t base, const proto::Present& p) {
-    const uint64_t win_up = guest::call(c, base + L::kWinUp, 0) & 1;
-    if (p.mode != 1 && !win_up) {
-        const uint64_t can_open = guest::call(c, base + L::kWinCanOpen, 0) & 1;
-        if (!can_open) {
-            State& s = st();
-            if (++s.can_open_waits == 1 || s.can_open_waits % 60 == 0)
-                NXLOG_W(kTag, "terminal talk: talk %u seq %u waiting for kWinCanOpen(0) (%d frames)", p.talk, p.seq, s.can_open_waits);
-            return false;   // wait for previous window close animation to settle
-        }
-    }
-    st().can_open_waits = 0;
+// The game leaves out a string argument of more than 383 bytes, which is shorter than many messages. So where it expands one of ours, the
+// words take the place of the text around them, as they do when the game shows its own text.
+int expand_ours(::Ctx* c, uint64_t, void*) {
+    const uint64_t in = c->x[2], room = c->x[3], args = c->x[5];
+    if (!args || !static_cast<uint32_t>(c->x[6]) || !guest::ok(args, L::kTextArgSize)) return 0;
+    const char* words = reinterpret_cast<const char*>(guest::rd<uint64_t>(args + 16));
+    const bool ours = words == g_message_text || std::any_of(std::begin(g_choice_text), std::end(g_choice_text), [&](const auto& t) { return words == t; });
+    if (!ours || !guest::ok(in, room)) return 0;
+    if (words == g_message_text) ++g_laid_out;
+    const size_t n = std::strlen(words);
+    if (n >= room) return 0;
+    std::memcpy(reinterpret_cast<void*>(in), words, n + 1);
+    c->x[6] = 0;
+    return 0;
+}
 
-    const uint64_t sp = guest::scratch(c, kMsgScratchRoom);
-    const uint64_t msg_addr = sp + kScratchObjOff;
-    const uint64_t str_addr = sp + kMsgStrOff;
-    std::memset(reinterpret_cast<void*>(msg_addr), 0, proto::kMessageBytes);
+void close_window(::Ctx* c, uint64_t base, uint8_t mode, const char* why);
 
-    if (p.msg.size() == proto::kMessageBytes) {
-        std::memcpy(reinterpret_cast<void*>(msg_addr), p.msg.data(), proto::kMessageBytes);
-    }
+// Which of the game's locks on the buttons of all screens are set.
+uint8_t input_off(uint64_t base) {
+    const uint64_t owner = guest::deref(base + L::kUiOwner);
+    return owner && guest::ok(owner + L::kUiInputOff, 1) ? guest::rd<uint8_t>(owner + L::kUiInputOff) & L::kUiInputOffBits : 0;
+}
 
-    const std::string* expanded = (!p.texts.empty() && !p.texts[0].expanded.empty()) ? &p.texts[0].expanded : nullptr;
-    if (expanded) {
-        write_text_ref_utf8(msg_addr, str_addr, kMsgScratchRoom - kMsgStrOff, *expanded);
-    } else if (p.msg.size() == proto::kMessageBytes) {
-        // Rebase the server's relative args offset into our scratch Message copy.
-        const uint64_t off = guest::rd<uint64_t>(msg_addr + proto::kMessageArgsPtr);
-        if (off && off < proto::kMessageBytes) guest::wr<uint64_t>(msg_addr + proto::kMessageArgsPtr, msg_addr + off);
-    }
-    // Always allow kWinClose(0) to dismiss cleanly when the server ends the talk.
-    guest::wr<uint8_t>(msg_addr + L::kMsgClosable, 1);
+// The game's message command does this behind the window it opens: what ran before a message may have locked the buttons for it.
+void free_input(::Ctx* c, uint64_t base, const char* when) {
+    const uint8_t off = input_off(base);
+    if (!off) return;
+    for (uint32_t bit = 0; bit < L::kUiInputMessageBits; ++bit) guest::call(c, base + L::kUiInputFree, bit);
+    NXLOG_I(kTag, "talk: talk %u: the buttons of all screens were locked (0x%x), free again %s (0x%x)", g_talk, off, when, input_off(base));
+}
 
-    if (win_up) {
-        guest::call(c, base + L::kWinNext, 0, msg_addr, 0, 0, 0, sp);
-    } else if (p.mode == 2) {
-        guest::call_nf<4, 1>(c, base + L::kWinOpenTimed, {0, msg_addr, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
-    } else {
-        guest::call(c, base + L::kWinOpen, 0, msg_addr, 0, 0, 0, sp);
+// An object the story waits for says nothing itself: the story's text takes the place of its own. This game runs no story, so the object has
+// already put its own text up when the server's story answers. That one window goes, once, and only if it opened after the use.
+void close_object_text(::Ctx* c, uint64_t base) {
+    if (!L::kWinCloseNumber || !g_before_use) return;
+    const int32_t before = *g_before_use, number = guest::rd<int32_t>(base + L::kWinNumbers);
+    if (number == before || !win(c, base, L::kWinUp) || win(c, base, L::kWinChoiceDone)) return;
+    guest::call_n<2>(c, base + L::kWinCloseNumber, {0, static_cast<uint32_t>(number)}, guest::scratch(c, 0x200));
+    NXLOG_I(kTag, "talk: talk %u: the used object's own text (window %d, %d before the use) closed for the story's text", g_talk, number, before);
+    g_before_use.reset();
+}
+
+// The game's own message window with the server's text. False while the game cannot open one yet.
+bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
+    // The server went on without this player. The game itself puts a next text only behind one that was read to its end: behind one that
+    // still waits for its key it stays empty until that key comes. A new window starts it from the beginning.
+    if (g_wait == Wait::Advance) {
+        close_window(c, base, 0, "the next text came before this one was read");
+        g_wait = Wait::None;
     }
-    NXLOG_I(kTag, "terminal talk: native %s talk %u seq %u (mode=%u, expanded=%zu B)",
-            win_up ? "kWinNext" : (p.mode == 2 ? "kWinOpenTimed" : "kWinOpen"), p.talk, p.seq, p.mode, expanded ? expanded->size() : size_t{0});
+    const bool up = g_window && win(c, base, L::kWinUp);   // a window this player's own game has up is not ours to write in: wait
+    if (!up && !win(c, base, L::kWinCanOpen)) {
+        close_object_text(c, base);
+        return false;
+    }
+    g_before_use.reset();   // a window that opens from here on is not the object's answer
+    const uint64_t sp = guest::scratch(c, kMessageRoom), m = sp + kObjectAt;
+    std::memset(reinterpret_cast<void*>(m), 0, proto::kMessageBytes);
+    if (p.msg.size() == proto::kMessageBytes) std::memcpy(reinterpret_cast<void*>(m), p.msg.data(), proto::kMessageBytes);
+    const uint64_t off = guest::rd<uint64_t>(m + proto::kMessageArgsPtr);
+    guest::wr<uint64_t>(m + proto::kMessageArgsPtr, off && off < proto::kMessageBytes ? m + off : 0);
+    const bool text = !p.texts.empty() && !p.texts[0].expanded.empty();
+    if (text) put_text(m, g_message_text, sizeof g_message_text, p.texts[0].expanded);
+    g_laid_out = 0;
+    guest::wr<uint8_t>(m + L::kMsgClosable, 1);   // the server's Close and End must be able to take it down
+    if (up) guest::call(c, base + L::kWinNext, 0, m, 0, 0, 0, sp);
+    else if (p.mode == 2) guest::call_nf<4, 1>(c, base + L::kWinOpenTimed, {0, m, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
+    else guest::call(c, base + L::kWinOpen, 0, m, 0, 0, 0, sp);
+    if (!up) free_input(c, base, "with the message's window");
+    NXLOG_I(kTag, "talk: talk %u message %u shown (%s, %zu bytes%s)", p.talk, p.seq, up ? "next text" : p.mode == 2 ? "timed window" : "new window",
+            text ? p.texts[0].expanded.size() : size_t{0}, text ? "" : ": no text from the server, the game looks it up itself");
     return true;
 }
 
-void show_native_choices(::Ctx* c, uint64_t base, const proto::Present& p) {
-    const uint64_t sp = guest::scratch(c, kChoiceScratchRoom);
-    const uint64_t list_addr = sp + kScratchObjOff;
-    guest::call(c, base + L::kChoiceListInit, list_addr, 0, 0, 0, 0, sp);
-
-    std::memcpy(reinterpret_cast<void*>(list_addr + proto::kChoiceTailAt), p.choice_tail, proto::kChoiceTail);
-
-    const size_t n = std::min<size_t>(p.choice_ids.size(), proto::kChoiceMax);
-    for (size_t i = 0; i < n; ++i) {
-        const uint64_t entry = list_addr + static_cast<uint64_t>(i) * proto::kChoiceEntry;
-        const uint64_t ref = entry + proto::kChoiceKind;
-        guest::wr<uint32_t>(list_addr + L::kChoiceIds + static_cast<uint64_t>(i) * 4, p.choice_ids[i]);
+void show_choices(::Ctx* c, uint64_t base, const proto::Present& p) {
+    const uint64_t sp = guest::scratch(c, kChoiceRoom), list = sp + kObjectAt;
+    guest::call(c, base + L::kChoiceListInit, list, 0, 0, 0, 0, sp);
+    std::memcpy(reinterpret_cast<void*>(list + proto::kChoiceTailAt), p.choice_tail, proto::kChoiceTail);
+    for (size_t i = 0; i < p.choice_ids.size() && i < proto::kChoiceMax; ++i) {
+        const uint64_t ref = list + i * proto::kChoiceEntry + proto::kChoiceKind;
+        guest::wr<uint32_t>(list + L::kChoiceIds + i * 4, p.choice_ids[i]);
         if (i < p.texts.size() && !p.texts[i].expanded.empty()) {
-            const uint64_t str_addr = sp + kChoiceStrOff + static_cast<uint64_t>(i) * kChoiceStrStride;
-            write_text_ref_utf8(ref, str_addr, kChoiceStrStride, p.texts[i].expanded);
+            put_text(ref, g_choice_text[i], kChoiceTextRoom, p.texts[i].expanded);
         } else {
-            const uint32_t kind = i < p.choice_kinds.size() ? p.choice_kinds[i] : 0;
-            guest::wr<uint32_t>(ref, kind);
+            guest::wr<uint32_t>(ref, i < p.choice_kinds.size() ? p.choice_kinds[i] : 0);
             guest::wr<uint16_t>(ref + L::kTextRefTextId, p.choice_ids[i]);
         }
     }
-
-    guest::call(c, base + L::kWinChoices, 0, list_addr, 0, 0, 0, sp);
-    if (p.value != 0) guest::call(c, base + L::kWinChoiceArg, 0, p.value, 0, 0, 0, sp);
-    NXLOG_I(kTag, "terminal talk: native kWinChoices talk %u seq %u (%zu choices, arg=%u)", p.talk, p.seq, n, p.value);
+    guest::call(c, base + L::kWinChoices, 0, list, 0, 0, 0, sp);
+    if (p.value) guest::call(c, base + L::kWinChoiceArg, 0, p.value, 0, 0, 0, sp);
+    NXLOG_I(kTag, "talk: talk %u choices %u shown (%zu entries, cancel index %u)", p.talk, p.seq, p.choice_ids.size(), g_cancel);
 }
 
-void close_native_window(::Ctx* c, uint64_t base, uint8_t mode) {
-    if (guest::call(c, base + L::kWinChoiceDone, 0) & 1) guest::call(c, base + L::kWinChoiceClose, 0);
-    if (guest::call(c, base + L::kWinUp, 0) & 1) guest::call(c, base + (mode ? L::kWinCloseStyle : L::kWinClose), 0);
+// The game's window for this player's messages and the writer that types its text, 0 for what is not there.
+struct TextPlace { uint64_t window = 0, writer = 0; };
+TextPlace text_place(::Ctx* c, uint64_t base) {
+    TextPlace t;
+    const uint64_t owner = guest::deref(base + L::kUiOwner);
+    uint64_t count = 0;
+    if (!owner || !guest::read(owner + L::kUiCount, count) || count <= L::kTalkClass) return t;
+    const uint64_t entry = guest::deref(guest::deref(owner + L::kUiList) + L::kTalkClass * 8);
+    const uint64_t screen = guest::deref(guest::deref(guest::deref(entry)));   // the first of its kind, as every window call for slot 0 takes it
+    if (!screen) return t;
+    t.window = guest::call(c, base + L::kTalkWindowOf, screen);
+    if (!guest::ok(t.window, L::kTalkWindowBytes)) return t = {};
+    const uint64_t pane = guest::deref(t.window + L::kTalkWindowPane), id_of = guest::deref(guest::deref(t.window) + L::kTalkWindowTextId);
+    if (!pane || !id_of) return t;
+    t.writer = guest::call(c, base + L::kTextWriterOf, pane, guest::call(c, id_of, t.window, 0));
+    if (!guest::ok(t.writer, L::kTextWriterBytes)) t.writer = 0;
+    return t;
 }
 
-void push_answer(State& s, proto::Answer a) {
-    std::lock_guard<std::mutex> lk(s.mu);
-    s.out.push_back(std::move(a));
+// Everything the game asks before it types on, for a text that does not come up.
+void log_text(uint64_t base, const TextPlace& t, const char* when) {
+    using guest::rd;
+    if (!t.window || !t.writer) {
+        NXLOG_W(kTag, "talk: talk %u message %u %s after %.1f s: %s", g_talk, g_wait_seq, when, now_s() - g_text_s,
+                t.window ? "its window has no text writer" : "the game has no message window");
+        return;
+    }
+    const uint64_t w = t.window, x = t.writer, runner = guest::deref(base + L::kEventRunners);
+    uint32_t now = ~0u, next = ~0u;
+    if (runner) guest::read(runner + L::kRunnerNow, now), guest::read(runner + L::kRunnerNext, next);
+    NXLOG_W(kTag,
+            "talk: talk %u message %u %s after %.1f s: window state %u opened 0x%x flags 0x%x ended %d saw %u; writer state %u, read to %llu, "
+            "%llu shown, speed %.3f budget %.3f, waits %.2f %.2f %.2f %.2f, held %u fast %u skip %u key %u; frame time %.4f, laid out %u times, "
+            "runner %u/%u, top screen %u",
+            g_talk, g_wait_seq, when, now_s() - g_text_s, rd<uint32_t>(w + L::kTalkWindowState), rd<uint8_t>(w + L::kTalkWindowOpened),
+            rd<uint32_t>(w + L::kTalkWindowFlags), rd<int32_t>(w + L::kTalkWindowEnded), rd<uint16_t>(w + L::kTalkWindowSaw),
+            rd<uint16_t>(x + L::kTextWriterState), static_cast<unsigned long long>(rd<uint64_t>(x + L::kTextWriterRead)),
+            static_cast<unsigned long long>(rd<uint64_t>(x + L::kTextWriterShown)), rd<float>(x + L::kTextWriterSpeed),
+            rd<float>(x + L::kTextWriterBudget), rd<float>(x + L::kTextWriterWaits), rd<float>(x + L::kTextWriterWaits + 4),
+            rd<float>(x + L::kTextWriterWaits + 8), rd<float>(x + L::kTextWriterDelay), rd<uint8_t>(x + L::kTextWriterHeld),
+            rd<uint8_t>(x + L::kTextWriterFast), rd<uint8_t>(x + L::kTextWriterSkip), rd<uint8_t>(x + L::kTextWriterKey),
+            rd<float>(base + L::kTextFrameTime), g_laid_out, now, next, screens::top(base, 0).cls);
 }
 
+// The server waits as long as it hears this: a player may read and think as long as they like.
+void still_up() {
+    if (now_s() - g_sign_s < proto::kStillUpSeconds) return;
+    g_sign_s = now_s();
+    answer(proto::AnswerType::StillUp, g_wait_seq, pressed());
+}
+
+// Until the text waits for its reader: says when it was up, and why not while it is not. True while there is something to read: the text is up,
+// or more of it was typed since the server last heard.
+bool watch_text(::Ctx* c, uint64_t base) {
+    if (!g_text_log_s) return true;
+    const TextPlace t = text_place(c, base);
+    const uint16_t state = t.writer ? guest::rd<uint16_t>(t.writer + L::kTextWriterState) : 0;
+    const uint64_t shown = t.writer ? guest::rd<uint64_t>(t.writer + L::kTextWriterShown) : 0;
+    if (state == L::kTextWriterDone || (state == L::kTextWriterWaitsForKey && shown)) {   // waiting for a key with nothing shown is the empty window
+        NXLOG_I(kTag, "talk: talk %u message %u text up after %.2f s (writer state %u, %llu shown, laid out %u times)", g_talk, g_wait_seq,
+                now_s() - g_text_s, state, static_cast<unsigned long long>(shown), g_laid_out);
+        g_text_log_s = 0;
+        return true;
+    } else if (now_s() >= g_text_log_s) {
+        log_text(base, t, "is not up");
+        g_text_log_s = now_s() + kTypeAgainSeconds;
+    }
+    if (now_s() - g_sign_s < proto::kStillUpSeconds) return false;
+    return std::exchange(g_shown, shown) < shown;
+}
+
+void close_window(::Ctx* c, uint64_t base, uint8_t mode, const char* why) {
+    if (!g_window) return;
+    if (g_wait == Wait::Advance) log_text(base, text_place(c, base), "was not read to its end, closed");
+    if (win(c, base, L::kWinChoiceDone)) guest::call(c, base + L::kWinChoiceClose, 0);
+    if (win(c, base, L::kWinUp)) guest::call(c, base + (mode ? L::kWinCloseStyle : L::kWinClose), 0);
+    NXLOG_I(kTag, "talk: talk %u window closed (%s)", g_window, why);
+    g_window = 0;
+}
+
+// While the talk runs the player stays where the server's body stands: the same byte and lock the game's own busy states use. Only what was
+// clear is set, and only what was set here is cleared.
+void hold(uint64_t body) {
+    if (!body || !guest::ok(body + L::kPlayerLocks, 1)) return;
+    if (body != g_held_body) g_set_busy = g_set_lock = false;
+    g_held_body = body;
+    if (!guest::rd<uint8_t>(body + L::kPressBusy)) guest::wr<uint8_t>(body + L::kPressBusy, 1), g_set_busy = true;
+    const uint8_t lock = guest::rd<uint8_t>(body + L::kPlayerLocks);
+    if (!(lock & 1)) guest::wr<uint8_t>(body + L::kPlayerLocks, lock | 1), g_set_lock = true;
+}
+void let_go(uint64_t body) {
+    if (body && body == g_held_body) {
+        if (g_set_busy) guest::wr<uint8_t>(body + L::kPressBusy, 0);
+        if (g_set_lock) guest::wr<uint8_t>(body + L::kPlayerLocks, guest::rd<uint8_t>(body + L::kPlayerLocks) & ~1);
+    }
+    g_held_body = 0;
+    g_set_busy = g_set_lock = false;
+}
+
+bool position(uint64_t body, float out[3]) {
+    float p[4] = {};
+    if (!body || !players::position(body, p)) return false;
+    std::copy_n(p, 3, out);
+    return true;
+}
+
+void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
+    const uint64_t body = stage_up ? players::in_slot(base, 0) : 0;
+    if (g_talk) {
+        float at[3] = {};
+        const bool ok = position(body, at);
+        NXLOG_I(kTag, "talk: talk %u with creature %u over after %.1f s (%s); the player moved %.1f units meanwhile%s", g_talk, g_chara,
+                now_s() - g_start_s, why, ok ? std::hypot(at[0] - g_start_pos[0], at[2] - g_start_pos[2]) : 0.0f, ok ? "" : " (position unknown)");
+    }
+    if (stage_up) close_window(c, base, 0, why);
+    g_window = 0;   // an area that is gone took its windows along
+    let_go(body);
+    g_talk = 0;
+    g_wait = Wait::None;
+    reset_stuck_advance();
+    g_open_s = g_ask_s = 0;
+    g_unseen = false;
+    g_before_use.reset();
+    g_ids.clear();
+    own(false);
+}
+
+// One Present. False: not yet, keep it first in line.
+bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
+    using T = proto::PresentType;
+    if (p.type == T::Start) {
+        if (g_talk) finish(c, base, true, "another talk started");
+        NXLOG_I(kTag, "talk: talk %u with creature %u started, %.2f s after the ask", p.talk, p.chara, g_ask_s ? now_s() - g_ask_s : 0.0);
+        g_asked = g_ask_s != 0;
+        g_seen = false;
+        g_ask_s = 0;
+        pc::make_way(c);
+        g_talk = p.talk;
+        g_chara = p.chara;
+        g_start_s = now_s();
+        const story_notices::Use use = story_notices::last_use();
+        g_before_use.reset();
+        if (!g_asked && !g_chara && use.ns && qpc::now_ns() - use.ns < kStoryAnswerNs) g_before_use = use.window;
+        position(players::in_slot(base, 0), g_start_pos);
+        own(true);
+        return true;
+    }
+    if (p.type == T::End && !p.talk) {
+        NXLOG_I(kTag, "talk: the server refused the ask for creature %u: %s", p.chara, p.why.c_str());
+        if (g_ask_s) notice::too_busy("the server refused the ask for a talk");
+        g_ask_s = 0;
+        if (!g_talk) own(false);
+        return true;
+    }
+    if (!g_talk || p.talk != g_talk) {
+        NXLOG_W(kTag, "talk: %s %u of talk %u dropped: this player is in talk %u", proto::present_name(p.type), p.seq, p.talk, g_talk);
+        return true;
+    }
+    switch (p.type) {
+        case T::Message: {
+            const double now = now_s();
+            if (!g_open_s) g_open_s = now;
+            if (!show_message(c, base, p)) {
+                if (now - g_open_s < kOpenSeconds) return false;
+                NXLOG_W(kTag, "talk: talk %u message %u: the game could not open a window for %.0f s: answered unseen", p.talk, p.seq, kOpenSeconds);
+                answer(proto::AnswerType::Advance, p.seq);
+                g_open_s = 0;
+                g_unseen = true;
+                return true;
+            }
+            g_open_s = 0;
+            g_unseen = false;
+            g_seen = true;
+            g_window = p.talk;
+            g_wait = Wait::Advance;
+            g_text_s = now;
+            g_text_log_s = now + kTypeSeconds;
+            break;
+        }
+        case T::Choices:
+            g_ids = p.choice_ids;
+            std::memcpy(&g_cancel, p.choice_tail + 4, sizeof g_cancel);
+            if (g_unseen) {   // its message could not be shown, so there is nothing to put the list on
+                NXLOG_W(kTag, "talk: talk %u choices %u follow a message that could not be shown: answered with the cancel entry", p.talk, p.seq);
+                answer_cancel(p.seq);
+                return true;
+            }
+            show_choices(c, base, p);
+            g_window = p.talk;
+            g_wait = Wait::Choice;
+            break;
+        case T::Close:
+            close_window(c, base, p.mode, "the server's close");
+            g_wait = Wait::None;
+            return true;
+        case T::End:
+            if (g_asked && !g_seen) notice::refused("the talk this player asked for ended with nothing to see");
+            finish(c, base, true, p.why.c_str());
+            return true;
+        case T::Command: g_seen = true; return true;   // world/terminal/pkp_terminal_talk_screen runs it
+        default: NXLOG_W(kTag, "talk: %s of talk %u is not handled by this client", proto::present_name(p.type), p.talk); return true;
+    }
+    g_wait_seq = p.seq;
+    g_wait_frames = 0;
+    reset_stuck_advance();
+    g_sign_s = now_s();
+    g_shown = 0;
+    return true;
+}
+
+// The game gives the buttons to the player's top screen only, and to none while they are locked. A list behind another screen or behind the
+// lock can never be answered. Once the player has pressed A or B often and long enough at one, the lock goes, or this is true for the screen.
+bool choice_stuck(::Ctx* c, uint64_t base) {
+    const bool confirm = (hid::sampled_buttons() & (hid::btn(hid::kBtnA) | hid::btn(hid::kBtnB))) != 0;
+    const bool edge = confirm && !g_prev_confirm;
+    g_prev_confirm = confirm;
+    const screens::Top top = screens::top(base, 0);
+    const uint8_t off = input_off(base);
+    const bool covered = top.screen && top.cls != L::kTalkClass;
+    if ((!covered && !off) || top.screen != g_choice_cover) {
+        g_choice_cover = top.screen;
+        g_ignored_presses = 0;
+        g_first_ignored_s = 0;
+    }
+    if (!covered && !off) return false;
+    if (edge && !g_ignored_presses++) g_first_ignored_s = now_s();
+    if (g_ignored_presses < kStuckAdvancePresses || now_s() - g_first_ignored_s < kStuckChoiceSeconds) return false;
+    NXLOG_W(kTag, "talk: talk %u choices %u got no button for %.1f s and %u A/B presses (top screen 0x%x, buttons locked 0x%x): %s", g_talk, g_wait_seq,
+            now_s() - g_first_ignored_s, g_ignored_presses, top.cls, off, off ? "unlocked" : "closed, answered with the cancel entry");
+    if (!off) return true;
+    free_input(c, base, "for the list");   // the player can answer it then
+    g_ignored_presses = 0;
+    g_first_ignored_s = 0;
+    return false;
+}
+
+// Has the player read on, or picked?
+void poll(::Ctx* c, uint64_t base) {
+    if (g_wait == Wait::None || ++g_wait_frames < kSettleFrames) return;
+    if (g_wait == Wait::Advance) {
+        const int32_t showing = static_cast<int32_t>(guest::call(c, base + L::kWinShowing, 0));
+        const bool up = win(c, base, L::kWinUp);
+        if (showing == -1 && up) {
+            if (watch_text(c, base)) {
+                if (!g_text_log_s) {
+                    const bool confirm = (hid::sampled_buttons() & (hid::btn(hid::kBtnA) | hid::btn(hid::kBtnB))) != 0;
+                    const bool edge = confirm && !g_prev_confirm;
+                    g_prev_confirm = confirm;
+                    const TextPlace t = text_place(c, base);
+                    if (!t.writer) {
+                        g_ignored_presses = 0;
+                        g_first_ignored_s = 0;
+                        g_stuck_has_writer = false;
+                    } else {
+                        const uint64_t read = guest::rd<uint64_t>(t.writer + L::kTextWriterRead);
+                        const uint64_t shown = guest::rd<uint64_t>(t.writer + L::kTextWriterShown);
+                        const uint16_t state = guest::rd<uint16_t>(t.writer + L::kTextWriterState);
+                        const bool moved = !g_stuck_has_writer || read != g_stuck_read || shown != g_stuck_shown || state != g_stuck_state;
+                        const bool finished = state == L::kTextWriterDone || (state == L::kTextWriterWaitsForKey && shown);
+                        g_stuck_has_writer = true;
+                        g_stuck_read = read;
+                        g_stuck_shown = shown;
+                        g_stuck_state = state;
+                        if (moved || !finished) {
+                            g_ignored_presses = 0;
+                            g_first_ignored_s = 0;
+                        } else if (edge) {
+                            if (!g_ignored_presses) g_first_ignored_s = now_s();
+                            ++g_ignored_presses;
+                        }
+                        if (g_ignored_presses >= kStuckAdvancePresses && now_s() - g_first_ignored_s >= kStuckAdvanceSeconds) {
+                            NXLOG_W(kTag, "talk: talk %u message %u did not advance after %u A/B presses over %.1f s (top screen 0x%x): closing stuck window",
+                                    g_talk, g_wait_seq, g_ignored_presses, now_s() - g_first_ignored_s, screens::top(base, 0).cls);
+                            close_window(c, base, 0, "window did not answer A/B presses");
+                            g_wait = Wait::None;
+                            reset_stuck_advance();
+                            return answer(proto::AnswerType::Advance, g_wait_seq);
+                        }
+                    }
+                }
+                still_up();
+            }
+            return;
+        }
+        NXLOG_I(kTag, "talk: talk %u message %u read on after %.2f s (showing %d, window %s)", g_talk, g_wait_seq, now_s() - g_text_s, showing,
+                up ? "up" : "gone");
+        if (!up) g_window = 0;   // it went down by itself: a later window in this slot is not the server's
+        g_wait = Wait::None;
+        return answer(proto::AnswerType::Advance, g_wait_seq);
+    }
+    const int32_t picked = static_cast<int32_t>(guest::call(c, base + L::kWinPicked, 0));
+    const bool open = win(c, base, L::kWinChoiceDone);
+    if (picked < 0 && open && !choice_stuck(c, base)) return still_up();
+    const uint32_t index = static_cast<uint32_t>(guest::call(c, base + L::kWinPickedIndex, 0));
+    if (open) guest::call(c, base + L::kWinChoiceClose, 0);
+    if (win(c, base, L::kWinChoiceDone2)) guest::call(c, base + L::kWinChoiceClose2, 0);
+    NXLOG_I(kTag, "talk: talk %u choices %u: picked text 0x%x index %d (list %s)", g_talk, g_wait_seq, picked < 0 ? 0u : unsigned(picked),
+            static_cast<int32_t>(index), open ? "open" : "gone");
+    g_wait = Wait::None;
+    if (picked < 0 || index >= g_ids.size()) return answer_cancel(g_wait_seq);
+    answer(proto::AnswerType::Choice, g_wait_seq, static_cast<uint8_t>(index), static_cast<uint16_t>(picked));
+}
+
+// The item this player has selected: the server's game cannot know it.
+void put_hand(uint64_t base, proto::Intent* in) {
+    item_out::Hand h;
+    std::vector<proto::BagSlot> bag;
+    in->bar = item_out::kNoPlaceSent;
+    if (!item_out::read(base, players::in_slot(base, 0), &h) || !bag::read_online(base, &bag) || h.place >= bag.size()) return;
+    in->bar = static_cast<uint8_t>(h.place);
+    in->item = bag[h.place].count ? bag[h.place].item : 0;
+    in->count = in->item && h.out ? 1 : 0;
+}
+
+void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
+    if (g_talk || g_ask_s) {
+        NXLOG_I(kTag, "talk: press at actor 0x%x ignored: %s", actor, g_talk ? "a talk runs" : "an ask is under way");
+        return;
+    }
+    // The server refuses it and the player is told, but it then knows that somebody waits for the talk that runs.
+    if (g_line_busy.load(std::memory_order_relaxed))
+        NXLOG_I(kTag, "talk: press at actor 0x%x: the talk line is taken by somebody else, asked anyway", actor);
+    const uint64_t creature = residents::actor_by_id(base, actor);
+    const uint32_t chara = creature ? residents::chara_of(base, creature) : L::kCharaCount;
+    if (chara >= L::kCharaCount) {
+        NXLOG_W(kTag, "talk: press at actor 0x%x: no creature has that number here, nothing asked", actor);
+        return;
+    }
+    in.type = proto::IntentType::Talk;
+    in.chara = static_cast<uint16_t>(chara);
+    in.actor = actor;
+    put_hand(base, &in);
+    input::queue_intent(in);
+    g_ask_s = now_s();
+    own(true);
+    NXLOG_I(kTag, "talk: asked for a talk with creature %u (actor 0x%x); selected bag place %u, item 0x%x, %s", chara, actor, in.bar, in.item,
+            in.count ? "held out" : "not held out");
+}
 }  // namespace
 
-void clear() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    s.is_open = false;
-    s.is_choices = false;
-    s.talk_id = 0;
-    s.seq = 0;
-    s.chara = 0;
-    s.message.clear();
-    s.choices.clear();
-    s.inbox.clear();
-    s.out.clear();
-    s.waiting_advance = false;
-    s.waiting_choice = false;
-    s.wait_talk = 0;
-    s.wait_seq = 0;
-    s.wait_frames = 0;
-    s.can_open_waits = 0;
-    s.wait_choice_ids.clear();
-    talk_remote::clear();
-}
+void install(HookSet& hooks, uint64_t base) { hooks.add_entry(base + L::kTextExpand, &expand_ours); }
 
-bool open() {
-    std::lock_guard<std::mutex> lk(st().mu);
-    return st().is_open;
+void clear(const char* why) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_in.clear();
+    g_out.clear();
+    g_clear = why;
+    g_line_busy.store(false, std::memory_order_relaxed);
 }
-
-#if NXRT_TESTTOOLS
-Snapshot snapshot() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    return {s.is_open, s.is_choices, s.talk_id, s.chara, s.message, s.choices};
-}
-#endif
 
 void on_present(const proto::Present& p) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    switch (p.type) {
-        case proto::PresentType::Start:
-            s.is_open = true;
-            s.is_choices = false;
-            s.talk_id = p.talk;
-            s.seq = p.seq;
-            s.chara = p.chara;
-            s.message.clear();
-            s.choices.clear();
-            break;
-        case proto::PresentType::Message:
-            s.is_open = true;
-            s.is_choices = false;
-            s.talk_id = p.talk;
-            s.seq = p.seq;
-            s.choices.clear();
-            if (!p.texts.empty() && !p.texts[0].expanded.empty()) s.message = p.texts[0].expanded;
-            else if (!p.texts.empty() && !p.texts[0].raw.empty()) s.message = p.texts[0].raw;
-            else s.message.clear();
-            s.inbox.push_back(p);
-            break;
-        case proto::PresentType::Choices:
-            s.is_open = true;
-            s.is_choices = true;
-            s.talk_id = p.talk;
-            s.seq = p.seq;
-            s.choices.clear();
-            for (size_t i = 0; i < p.choice_ids.size(); ++i) {
-                if (i < p.texts.size() && !p.texts[i].expanded.empty()) s.choices.push_back(p.texts[i].expanded);
-                else if (i < p.texts.size() && !p.texts[i].raw.empty()) s.choices.push_back(p.texts[i].raw);
-                else s.choices.push_back("Choice " + std::to_string(i + 1));
-            }
-            s.inbox.push_back(p);
-            break;
-        case proto::PresentType::Close:
-        case proto::PresentType::End:
-            if (p.talk == 0 || p.talk == s.talk_id) {
-                s.is_open = false;
-                s.is_choices = false;
-                s.message.clear();
-                s.choices.clear();
-            }
-            s.inbox.push_back(p);
-            break;
-        case proto::PresentType::Queued:
-            NXLOG_I(kTag, "terminal talk: talk %u queued (#%u)", p.talk, p.value);
-            break;
-        case proto::PresentType::RemoteUi:
-            s.inbox.push_back(p);
-            break;
-        default:
-            break;
+    if (p.type == proto::PresentType::Line) {
+        const bool busy = p.value != 0;
+        if (g_line_busy.exchange(busy, std::memory_order_relaxed) != busy)
+            NXLOG_I(kTag, "talk: the talk line is %s", busy ? "taken: a press only gets the busy line" : "free");
+        return;
     }
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_in.push_back(p);
+}
+
+void ask(uint64_t base, uint16_t actor) { send_ask(base, actor, {}); }
+
+void ask_swap(uint64_t base, uint16_t actor, uint8_t swap, const uint32_t (&items)[4]) {
+    proto::Intent in;
+    in.swap = swap;
+    std::copy(std::begin(items), std::end(items), std::begin(in.swap_items));
+    NXLOG_I(kTag, "talk: swap %u at the stand of actor 0x%x: item 0x%x x%u for item 0x%x x%u", swap, actor, items[0], items[1], items[2], items[3]);
+    send_ask(base, actor, in);
+}
+
+void ask_craft_inspect(uint64_t base, uint16_t actor, uint16_t param) {
+    proto::Intent in;
+    in.swap = proto::Intent::kTalkCraftInspect;
+    in.swap_items[0] = param;
+    NXLOG_I(kTag, "talk: craft-station inspect at actor 0x%x (param 0x%x)", actor, param);
+    send_ask(base, actor, in);
 }
 
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
-    if (!c || !base || !stage_up) return;
-    State& s = st();
-
-    // 1. Drain server Presents and drive native 0xa9 / 0x27 windows.
+    if (!c || !base) return;
+    std::string why;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        why.swap(g_clear);
+    }
+    if (why.empty() && !stage_up && (g_talk || g_ask_s)) why = "the area went away";
+    if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body)) finish(c, base, stage_up, why.c_str());
+    if (!stage_up) return;
+    if (g_ask_s && now_s() - g_ask_s > kAskSeconds) {
+        NXLOG_W(kTag, "talk: the server answered an ask with neither a start nor an end for %.0f s: the player may ask again", kAskSeconds);
+        notice::too_busy("no answer to an ask for a talk");
+        g_ask_s = 0;
+        if (!g_talk) own(false);
+    }
     for (;;) {
         proto::Present p;
         {
-            std::lock_guard<std::mutex> lk(s.mu);
-            if (s.inbox.empty()) break;
-            p = s.inbox.front();
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_in.empty()) break;
+            p = std::move(g_in.front());
+            g_in.pop_front();
         }
-        bool consumed = true;
-        switch (p.type) {
-            case proto::PresentType::Message:
-                consumed = show_native_message(c, base, p);
-                if (consumed) {
-                    s.waiting_advance = true;
-                    s.waiting_choice = false;
-                    s.wait_talk = p.talk;
-                    s.wait_seq = p.seq;
-                    s.wait_frames = 0;
-                }
-                break;
-            case proto::PresentType::Choices:
-                show_native_choices(c, base, p);
-                s.waiting_choice = true;
-                s.waiting_advance = false;
-                s.wait_talk = p.talk;
-                s.wait_seq = p.seq;
-                s.wait_frames = 0;
-                s.wait_choice_ids = p.choice_ids;
-                break;
-            case proto::PresentType::Close:
-            case proto::PresentType::End:
-                if (p.type == proto::PresentType::End) talk_remote::on_talk_end(c, base);
-                if (p.talk == 0 || p.talk == s.wait_talk || !s.wait_talk) {
-                    close_native_window(c, base, p.type == proto::PresentType::Close ? p.mode : 0);
-                    s.waiting_advance = false;
-                    s.waiting_choice = false;
-                    s.wait_talk = 0;
-                    s.wait_seq = 0;
-                    s.wait_choice_ids.clear();
-                }
-                break;
-            case proto::PresentType::RemoteUi:
-                talk_remote::on_present(c, base, p);
-                break;
-            default:
-                break;
-        }
-        if (!consumed) break;
-        std::lock_guard<std::mutex> lk(s.mu);
-        if (!s.inbox.empty()) s.inbox.pop_front();
+        if (step(c, base, p)) continue;
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_clear.empty()) g_in.push_front(std::move(p));
+        break;
     }
-
-    // 2. Poll native 0xa9 / 0x27 completion and emit Answer (Advance / Choice).
-    if (s.waiting_advance) {
-        if (++s.wait_frames >= 2) {
-            const int32_t showing = static_cast<int32_t>(guest::call(c, base + L::kWinShowing, 0));
-            const uint64_t up = guest::call(c, base + L::kWinUp, 0) & 1;
-            if (showing != -1 || !up) {
-                NXLOG_I(kTag, "terminal talk: advance talk %u seq %u (showing=%d, up=%llu)", s.wait_talk, s.wait_seq, showing,
-                        static_cast<unsigned long long>(up));
-                proto::Answer a;
-                a.talk = s.wait_talk;
-                a.seq = s.wait_seq;
-                a.type = proto::AnswerType::Advance;
-                push_answer(s, std::move(a));
-                s.waiting_advance = false;
-            }
-        }
-    } else if (s.waiting_choice) {
-        if (++s.wait_frames >= 2) {
-            const int32_t picked = static_cast<int32_t>(guest::call(c, base + L::kWinPicked, 0));
-            const uint64_t ch_open = guest::call(c, base + L::kWinChoiceDone, 0) & 1;
-            if (picked >= 0 || !ch_open) {
-                const int32_t idx = static_cast<int32_t>(guest::call(c, base + L::kWinPickedIndex, 0));
-                if (ch_open) guest::call(c, base + L::kWinChoiceClose, 0);
-                if (guest::call(c, base + L::kWinChoiceDone2, 0) & 1) guest::call(c, base + L::kWinChoiceClose2, 0);
-                proto::Answer a;
-                a.talk = s.wait_talk;
-                a.seq = s.wait_seq;
-                a.type = proto::AnswerType::Choice;
-                a.index = idx >= 0 ? static_cast<uint8_t>(idx) : 0;
-                if (picked >= 0) {
-                    a.text_id = static_cast<uint16_t>(picked);
-                } else if (idx >= 0 && static_cast<size_t>(idx) < s.wait_choice_ids.size()) {
-                    a.text_id = s.wait_choice_ids[static_cast<size_t>(idx)];
-                }
-                NXLOG_I(kTag, "terminal talk: choice talk %u seq %u picked idx=%d id=0x%x (ch_open=%llu)", s.wait_talk, s.wait_seq, idx, a.text_id,
-                        static_cast<unsigned long long>(ch_open));
-                push_answer(s, std::move(a));
-                s.waiting_choice = false;
-                {
-                    std::lock_guard<std::mutex> lk(s.mu);
-                    s.is_choices = false;
-                }
-            }
-        }
-    }
-    proto::Answer remote_ans;
-    if (talk_remote::poll(c, base, &remote_ans)) {
-        push_answer(s, std::move(remote_ans));
-    }
+    if (!g_talk) return;
+    if (hid::sampled_buttons()) g_pressed = true;
+    hold(players::in_slot(base, 0));
+    poll(c, base);
 }
 
+bool talking() { return g_talk || g_ask_s; }
+
+bool pressed() { return std::exchange(g_pressed, false); }
+
 std::vector<proto::Answer> take_answers() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    std::vector<proto::Answer> r;
-    r.swap(s.out);
-    return r;
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::vector<proto::Answer> v;
+    v.swap(g_out);
+    return v;
 }
 
 }  // namespace nxrt::games::pkp::world::terminal::talk
+
+// The client lift's talk availability asks this first: while it is 1 a creature is "busy", for the prompt and for the press. Only for this
+// player's own talk: while somebody else holds the server's line the press must get through to ask(), which tells the player.
+extern "C" uint32_t pkp_client_talk_line_busy() {
+    namespace t = nxrt::games::pkp::world::terminal::talk;
+    return t::g_own.load(std::memory_order_relaxed) ? 1u : 0u;
+}
+
+// The client lift's notes on what it offers and what a press may start.
+extern "C" void pkp_client_talk_offer_log(uint64_t resident, uint32_t slot, uint32_t offered, uint32_t prompt, uint32_t available) {
+    using namespace nxrt::games::pkp;
+    static uint64_t last_resident = 0;
+    static uint32_t last[3] = {~0u, ~0u, ~0u};
+    static uint32_t repeats = 0;
+    const bool same = resident == last_resident && offered == last[0] && prompt == last[1] && available == last[2];
+    if (same && ++repeats % 300u) return;
+    if (!same) repeats = 0;
+    last_resident = resident;
+    last[0] = offered, last[1] = prompt, last[2] = available;
+    const uint64_t at = resident + layout::kResidentCharaField;
+    NXLOG_I(world::proto::kTag, "client talk-offer: resident=%u slot=%u offered=%u prompt=%u avail=%u%s",
+            resident && guest::ok(at, 4) ? guest::rd<uint32_t>(at) : ~0u, slot, offered, prompt, available, same ? " (periodic)" : "");
+}
+
+extern "C" void pkp_client_talk_start_check_log(uint32_t actor, uint32_t allowed) {
+    NXLOG_I(nxrt::games::pkp::world::proto::kTag, "client talk-press check: actor=0x%x allowed=%u", actor, allowed);
+}

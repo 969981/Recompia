@@ -4,7 +4,7 @@
 // One request per line:
 //   {"id":1,"method":"ping"}   -> {"id":1,"ok":true,"result":{...}}   or   {"id":1,"ok":false,"error":"..."}
 // Methods:
-//   ping, status, stores, log, pos, bag, ui.screen, talk.text, npcs, target, ability, r_digest, wall.violations, shot,
+//   ping, status, stores, log, leave, pos, bag, box, ui.screen, talk.text, npcs, target, ability, r_digest, wall.violations, shot,
 //   pad.set, pad.press, pad.release, pad.stick, pad.clear, pad.state, tp, time.freeze, weather, npc.hold
 #include "test/pkp_test_bridge.h"
 #include "test/pkp_test_bridge_probes.h"
@@ -25,6 +25,7 @@
 #include "nxrt/config.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
+#include "nxrt/play.h"
 #include "nxrt/screenshot.h"
 
 #ifdef _WIN32
@@ -261,6 +262,15 @@ bool run(::Ctx* c, const Req& r, std::string* out) {
         const std::string text = field_raw(r.line, "text");
         NXLOG_I(kTag, "Test bridge marker: %s", text.c_str());
         *out = "{}";
+        return true;
+    }
+    if (r.method == "leave") {   // the end a closed window gives, goodbye included; the process may be gone before the reply is read
+        if (!b.role.has_renderer) {
+            *out = "leave is for a player's game; stop the server from its console";
+            return false;
+        }
+        play::request_quit("test bridge: leave");
+        *out = "{\"leaving\":true}";
         return true;
     }
     if (r.method == "shot") {

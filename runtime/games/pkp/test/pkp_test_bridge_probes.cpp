@@ -249,6 +249,7 @@ std::string build_npcs(uint64_t base) {
 std::string build_target(uint64_t base, const Role& role) {
     uint8_t talk_ready = 0, pickup = 0, carry = 0;
     uint16_t target_id = 0, pop_slot = 0;
+    uint32_t object = 0, drop = 0;
     const uint64_t gm_slot = guest::deref(base + L::kGameManagerGot);
     const uint64_t gm = gm_slot ? guest::deref(gm_slot) : 0;
     if (gm && guest::ok(gm + L::kPadRouter, 8)) {
@@ -260,6 +261,10 @@ std::string build_target(uint64_t base, const Role& role) {
             carry = guest::rd<uint8_t>(comp + L::kPressCarry);
             target_id = guest::rd<uint16_t>(comp + L::kPressTarget);
             pop_slot = guest::rd<uint16_t>(comp + L::kPressPopSlot);
+            if (L::kPressObject && guest::ok(comp + L::kPressDrop, 4)) {
+                object = guest::rd<uint32_t>(comp + L::kPressObject);
+                if (guest::rd<uint8_t>(comp + L::kPressDropKind)) drop = guest::rd<uint32_t>(comp + L::kPressDrop);
+            }
         }
     }
     bool swing_valid = false;
@@ -276,9 +281,34 @@ std::string build_target(uint64_t base, const Role& role) {
     if (role.extra_target) role.extra_target(&extra);
     return "{\"talk_ready\":" + std::to_string(talk_ready) + ",\"pickup\":" + std::to_string(pickup) +
            ",\"carry\":" + std::to_string(carry) + ",\"target_actor_id\":" + std::to_string(target_id) +
+           ",\"object\":" + std::to_string(object) + ",\"drop\":" + std::to_string(drop) +
            ",\"pop_slot\":" + std::to_string(pop_slot) + ",\"swing_valid\":" + b2s(swing_valid) +
            ",\"swing_pos\":[" + jnum(swing_pos[0]) + "," + jnum(swing_pos[1]) + "," + jnum(swing_pos[2]) + "]" +
            ",\"terminal\":" + extra + "}";
+}
+
+// The box on the screen, or the one named by kind, type and id (the server has no screen).
+bool build_box(::Ctx* c, uint64_t base, const Role& role, const std::string& line, std::string* out) {
+    if (!role.container) return *out = "this program has no container reader", false;
+    int64_t kind = -1, type = 0, id = 0, cursor = -1;
+    const bool named = field_int(line, "kind", &kind) && field_int(line, "type", &type) && field_int(line, "box", &id);
+    const bool open = !named && screens::box_open(base);
+    for (int d = 0; open && d < 4; ++d) {
+        const screens::Top t = screens::top(base, 0, d);
+        if (t.kind != screens::Kind::Bag || !guest::ok(t.screen, L::kContainerScreenKind + 1)) continue;
+        kind = guest::rd<uint8_t>(t.screen + L::kContainerScreenKind);
+        type = guest::rd<uint8_t>(t.screen + L::kContainerScreenType);
+        id = guest::rd<uint16_t>(t.screen + L::kContainerScreenId);
+        if (const uint64_t root = guest::deref(base + L::kSaveRoot); root) cursor = guest::rd<uint16_t>(root + L::kSelectedSlot);
+        break;
+    }
+    if (kind < 0) return *out = "{\"open\":false,\"slots\":[]}", true;
+    std::string slots;
+    if (!role.container(c, base, static_cast<uint32_t>(kind), static_cast<uint32_t>(type), static_cast<uint32_t>(id), &slots))
+        return *out = "the game has no such container", false;
+    *out = "{\"open\":" + std::string(b2s(open)) + ",\"kind\":" + std::to_string(kind) + ",\"type\":" + std::to_string(type) +
+           ",\"box\":" + std::to_string(id) + ",\"cursor\":" + std::to_string(cursor) + ",\"slots\":" + slots + "}";
+    return true;
 }
 
 std::string build_ability(uint64_t base) {
@@ -313,15 +343,10 @@ std::string build_r_digest(uint64_t base) {
         if (guest::ok(root + d.from, d.to - d.from)) {
             const uint8_t* p = reinterpret_cast<const uint8_t*>(root + d.from);
             const size_t n = d.to - d.from;
-            const uint64_t claim_from = L::kSaveChallenges + L::kChallengeSize;
-            const uint64_t claim_to = L::kSaveChallenges + uint64_t{L::kChallengeMax + 1} * L::kChallengeSize;
-            const bool has_own = (uint64_t{d.from} + n > L::kClientOwnFrom && d.from < L::kClientOwnTo);
-            const bool has_claims = (uint64_t{d.from} + n > claim_from && d.from < claim_to);
-            if (has_own || has_claims) {
+            const bool has_own = L::touches_client_own(d.from, n);
+            if (has_own) {
                 for (size_t k = 0; k < n; ++k) {
-                    const uint64_t at = uint64_t{d.from} + k;
-                    if (at >= L::kClientOwnFrom && at < L::kClientOwnTo) continue;
-                    if (at >= claim_from && at < claim_to && (at - L::kSaveChallenges) % L::kChallengeSize == 0) continue;
+                    if (L::touches_client_own(d.from + k, 1)) continue;
                     h = world::proto::fnv1a_step(h, p + k, 1);
                 }
             } else {
@@ -486,6 +511,26 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
     if (method == "bag") {
         *reply_out = build_bag(base);
         *ok_out = true;
+        return true;
+    }
+    if (method == "box") {
+        *ok_out = build_box(c, base, role, line, reply_out);
+        return true;
+    }
+    if (method == "cell") {
+        int64_t x = -1, y = -1, z = -1;
+        uint16_t cell = 0;
+        uint8_t b2 = 0;
+        *ok_out = role.cell && field_int(line, "x", &x) && field_int(line, "y", &y) && field_int(line, "z", &z) &&
+                  role.cell(base, static_cast<int>(x), static_cast<int>(y), static_cast<int>(z), &cell, &b2);
+        *reply_out = *ok_out ? "{\"block\":" + std::to_string(cell & 0x7ff) + ",\"upper\":" + std::to_string(cell >> 11) + ",\"b2\":" + std::to_string(b2) + "}"
+                             : "no loaded cell at x, y, z";
+        return true;
+    }
+    if (method == "player") {
+        int64_t slot = -1;
+        *ok_out = role.server_player && field_int(line, "slot", &slot) && slot > 0 && role.server_player(static_cast<unsigned>(slot), reply_out);
+        if (!*ok_out) *reply_out = "no player with a bag in that slot (server only)";
         return true;
     }
     if (method == "ui.screen") {

@@ -43,6 +43,7 @@ namespace wl = nxrt::world_link;
 namespace proto = nxrt::games::pkp::world::proto;
 namespace intents = nxrt::games::pkp::world::bot::intents;
 namespace layout = nxrt::games::pkp::layout;
+using nxrt::games::pkp::V300;
 using nxrt::games::pkp::world::bot::Traveller;
 using nxrt::games::pkp::world::bot::View;
 
@@ -51,7 +52,10 @@ namespace {
 constexpr const char* kTag = "bot";
 constexpr double kHz = 20.0;
 // Looks seen in the rig's save (m_CharacterCreate records): one is picked by the name when --look is not given.
-constexpr const char* kLooks[] = {"01081c141e1e003e15000000", "010800140606052d15000000", "00051203040a0b1e0d000000", "01091a01021e012d16000000"};
+constexpr const char* kLooks[] = {V300("01081c141e1e00000000000000000000003e15000000", "01081c141e1e003e15000000"),
+                                    V300("01080014060605000000000000000000002d15000000", "010800140606052d15000000"),
+                                    V300("00051203040a0b000000000000000000001e0d000000", "00051203040a0b1e0d000000"),
+                                    V300("01091a01021e01000000000000000000002d16000000", "01091a01021e012d16000000")};
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -267,9 +271,8 @@ public:
 private:
     // P5a: a Present logged; a message or a choice list of its own talk answered after answer_delay_.
     void on_present(const proto::Present& p, double t) {
-        if (p.type != proto::PresentType::Cue)
-            NXLOG_I(kTag, "%s: present %s of talk %u (seq %u, lane %u, resident %u, causer %u)%s%s", a_.name.c_str(), proto::present_name(p.type),
-                    p.talk, p.seq, p.lane, p.chara, p.causer, p.why.empty() ? "" : ": ", p.why.c_str());
+        NXLOG_I(kTag, "%s: present %s of talk %u (seq %u, lane %u, resident %u, causer %u)%s%s", a_.name.c_str(), proto::present_name(p.type),
+                p.talk, p.seq, p.lane, p.chara, p.causer, p.why.empty() ? "" : ": ", p.why.c_str());
         if (!answers_on_) return;
         proto::Answer a;
         a.talk = p.talk;

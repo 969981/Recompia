@@ -6,6 +6,7 @@
 //   A(addr)       an absolute address in main (0x71...; main is mapped at 0x7100000000)
 //   V300(a, b)    a value that differs between the builds and is not a main address (a struct offset, an instruction word):
 //                 a on 3.0.0, b on 2.0.1a
+//   V300(kNotKnown, b)   the 3.0.0 value has not been found yet: what needs it stays off on 3.0.0 (core/pkp_port.h)
 //
 // The library is built once per supported build (PKP_GAME_BUILD: 300, the default, or 201). On 3.0.0 the wrappers return their
 // argument. On 2.0.1a, M and A look the 3.0.0 value up in core/pkp_layout_v201.inc, which tools/version_map generates: each pair was
@@ -67,6 +68,16 @@ template <class T>
 consteval T V300(T v300, T v201) {
     if constexpr (PKP_GAME_BUILD == 201) return v201;
     return v300;
+}
+
+struct NotKnown {};
+inline constexpr NotKnown kNotKnown;
+
+// Far outside every object and never 0, so a value used by mistake fails its memory check instead of reading a wrong field.
+template <class T>
+consteval T V300(NotKnown, T v201) {
+    if constexpr (PKP_GAME_BUILD == 201) return v201;
+    return static_cast<T>(sizeof(T) >= 4 ? 0x7ff00000 : 0x7f);
 }
 
 }  // namespace nxrt::games::pkp

@@ -19,7 +19,37 @@ uint64_t slots_at(uint64_t base) {
     return a && guest::ok(a, layout::kBagWholeSlots * items::kSlotSize) && guest::ok(r + layout::kSaveMoney, 4) ? a : 0;
 }
 
-uint64_t key(const proto::BagSlot& s) { return (uint64_t{s.item & kWordKept} << 8) | s.count; }
+uint64_t online_slots_at(uint64_t base) {
+    const uint64_t r = base ? guest::deref(base + layout::kSaveRoot) : 0;
+    const uint64_t a = r ? r + layout::kSaveCommon + layout::kBagOnline : 0;
+    return a && guest::ok(a, layout::kBagWholeSlots * items::kSlotSize) ? a : 0;
+}
+
+uint64_t mirror_slots_at(uint64_t base, unsigned member) {
+    if (!base || member >= layout::kMemberCount || !layout::kBagMirrorStride || !layout::kBagMirrorValid) return 0;
+    const uint64_t r = guest::deref(base + layout::kSaveRoot);
+    if (!r) return 0;
+    const uint64_t a = r + layout::kBagMirror + uint64_t{member} * layout::kBagMirrorStride;
+    return guest::ok(a, layout::kBagWholeSlots * items::kSlotSize) && guest::ok(r + layout::kBagMirrorValid + member, 1) ? a : 0;
+}
+
+void read_slots(uint64_t a, std::vector<proto::BagSlot>* out) {
+    out->assign(proto::kBagSlots, proto::BagSlot{});
+    for (size_t i = 0; i < proto::kBagSlots; ++i) {
+        const uint64_t s = a + i * items::kSlotSize + items::kSlotPayload;
+        (*out)[i].item = guest::rd<uint32_t>(s) & kWordKept;
+        (*out)[i].count = guest::rd<uint8_t>(s + 4);
+    }
+}
+
+void write_slots(uint64_t a, const std::vector<proto::BagSlot>& slots) {
+    for (size_t i = 0; i < proto::kBagSlots; ++i) {
+        const uint64_t s = a + i * items::kSlotSize + items::kSlotPayload;
+        const uint32_t w = guest::rd<uint32_t>(s);
+        guest::wr<uint32_t>(s, (w & ~kWordKept) | (slots[i].item & kWordKept));
+        guest::wr<uint8_t>(s + 4, slots[i].count);
+    }
+}
 
 }  // namespace
 
@@ -27,12 +57,7 @@ bool read(uint64_t base, Contents* out) {
     const uint64_t a = slots_at(base);
     if (!a) return false;
     out->money = guest::rd<uint32_t>(guest::deref(base + layout::kSaveRoot) + layout::kSaveMoney);
-    out->slots.assign(proto::kBagSlots, proto::BagSlot{});
-    for (size_t i = 0; i < proto::kBagSlots; ++i) {
-        const uint64_t s = a + i * items::kSlotSize + items::kSlotPayload;
-        out->slots[i].item = guest::rd<uint32_t>(s) & kWordKept;
-        out->slots[i].count = guest::rd<uint8_t>(s + 4);
-    }
+    read_slots(a, &out->slots);
     return true;
 }
 
@@ -40,24 +65,38 @@ bool write(uint64_t base, const Contents& in) {
     const uint64_t a = slots_at(base);
     if (!a || in.slots.size() != proto::kBagSlots) return false;
     guest::wr<uint32_t>(guest::deref(base + layout::kSaveRoot) + layout::kSaveMoney, in.money);
-    for (size_t i = 0; i < proto::kBagSlots; ++i) {
-        const uint64_t s = a + i * items::kSlotSize + items::kSlotPayload;
-        const uint32_t w = guest::rd<uint32_t>(s);
-        guest::wr<uint32_t>(s, (w & ~kWordKept) | (in.slots[i].item & kWordKept));
-        guest::wr<uint8_t>(s + 4, in.slots[i].count);
-    }
+    write_slots(a, in.slots);
     return true;
 }
 
-bool same_items(const std::vector<proto::BagSlot>& a, const std::vector<proto::BagSlot>& b) {
-    std::vector<uint64_t> ka, kb;
-    for (const proto::BagSlot& s : a)
-        if ((s.item & items::kIdMask) && s.count) ka.push_back(key(s));
-    for (const proto::BagSlot& s : b)
-        if ((s.item & items::kIdMask) && s.count) kb.push_back(key(s));
-    std::sort(ka.begin(), ka.end());
-    std::sort(kb.begin(), kb.end());
-    return ka == kb;
+bool read_online(uint64_t base, std::vector<proto::BagSlot>* out) {
+    const uint64_t a = online_slots_at(base);
+    if (!a) return false;
+    read_slots(a, out);
+    return true;
+}
+
+bool write_online(uint64_t base, const std::vector<proto::BagSlot>& slots) {
+    const uint64_t a = online_slots_at(base);
+    if (!a || slots.size() != proto::kBagSlots) return false;
+    write_slots(a, slots);
+    return true;
+}
+
+bool read_mirror(uint64_t base, unsigned member, std::vector<proto::BagSlot>* out) {
+    const uint64_t a = mirror_slots_at(base, member);
+    if (!a) return false;
+    read_slots(a, out);
+    return true;
+}
+
+bool write_mirror(uint64_t base, unsigned member, const std::vector<proto::BagSlot>& slots) {
+    const uint64_t a = mirror_slots_at(base, member);
+    if (!a || slots.size() != proto::kBagSlots) return false;
+    write_slots(a, slots);
+    const uint64_t r = guest::deref(base + layout::kSaveRoot);
+    guest::wr<uint8_t>(r + layout::kBagMirrorValid + member, 1);
+    return true;
 }
 
 int used(const std::vector<proto::BagSlot>& s) {

@@ -1,23 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: talks run by the server (pkp_world_talks.h).
+// World server: talks (pkp_world_talks.h).
 #include "world/server/pkp_world_talks.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
-#include "world/server/pkp_world_talk_lanes.h"
-#include "world/server/pkp_world_talk_remote.h"
+#include "world/server/pkp_world_arrival.h"
+#include "world/server/pkp_world_event_lane.h"
+#include "world/server/pkp_world_scene_limits.h"
+#include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_story_notices.h"
+#include "world/server/pkp_world_story_players.h"
+#include "world/server/pkp_world_talk_commands.h"
+#include "world/server/pkp_world_talk_hand.h"
+#include "world/server/pkp_world_talk_photo.h"
+#include "world/server/pkp_world_talk_screen.h"
 #include "world/server/pkp_world_talk_window.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -26,773 +37,966 @@ namespace nxrt::games::pkp::world::server::talks {
 namespace {
 
 using proto::kTag;
+using event_lane::Runner;
+using talk_commands::Run;
 namespace L = layout;
-constexpr unsigned kLanes = L::kTalkLanes;
-constexpr uint32_t kIdle = 9;                    // runner states >= 9 are idle
-static_assert(kLanes == talk_window::kLanes, "one live window per lane");
-static_assert(kPlaces == 1 + talk_lanes::kImages, "place 0 is lane 0, the others lane 1's images");
-constexpr std::array<unsigned, kPlaces> kPlaceOrder = {1, 2, 3, 0};   // lane 1's images first (the game's own events use lane 0)
 
-enum class CmdKind : uint8_t { Window, Server, Stub, Remote, Cue, Other };
+constexpr unsigned kLane = event_lane::kLane;
+constexpr double kStartSeconds = 10.0;   // a queued event must start by then
+constexpr double kBehindSeconds = 45.0;  // a queued event waits this long for an event of the world's
+// The player's game says every proto::kStillUpSeconds that a text, a list or a screen is up. As long as it does, the player reads. Without a
+// word for this long there is nothing on the player's screen, and nobody would ever answer.
+constexpr double kSilentSeconds = 15.0;
+constexpr double kIdleSaveSeconds = 300.0, kIdleJoinSeconds = 120.0;   // the same while the talk keeps a due save, or a joining player, waiting
+constexpr double kIdleSeconds = 900.0;   // nobody else can talk meanwhile: so long without a key nobody is there
+// Shorter when another player wants to talk. One press of theirs counts for kWantedSeconds, so an old one does not shorten it for good.
+constexpr double kIdleWantedSeconds = 300.0, kWantedSeconds = 60.0;
+constexpr double kAloneSeconds = 180.0;  // the script goes on without anything for the player; the longest of the game's takes 160 s at most
+// The same command and step with nobody waited on. The game ends most of its own waits after 8 s. It gives kSlowCommands 14 to 30 s, or no
+// limit at all.
+constexpr double kStallSeconds = 16.0, kSlowStallSeconds = 32.0;
+constexpr uint32_t kSlowCommands[] = {0x1c, 0x21, 0x3c, 0x2d, 0x4c, 0x5c, 0x72, 0x7c, 0x94, 0xd0,
+                                      0x00, 0x03, 0x04, 0x05, 0x0a, 0x1a, 0x1b, 0x1d, 0x1e, 0x25, 0x26, 0x27, 0x29, 0x2a, 0x2b, 0x31, 0x32, 0x39,
+                                      0x3a, 0x42, 0x43, 0x47, 0x4a, 0x4b, 0x60, 0x61, 0x62, 0x63, 0x65, 0x6c, 0x81, 0x82, 0x86, 0x88, 0x8e, 0x97,
+                                      0x9b, 0xa4, 0xca, 0xcf,
+                                      0x24, 0x89,   // 14 or 30 s
+                                      // 3.0.0's own
+                                      0x92, 0xd1, 0xd2, 0xd4, 0xd6, 0xda, 0xdd, 0xe1, 0xe3, 0xe4,
+                                      // these never ask for the game's limit
+                                      0x2c, 0x33, 0x34, 0x3b, 0x56, 0x68, 0x6a, 0x93, 0x95, 0x96, 0x9c, 0x9e, 0xa6, 0xa8, 0xaa, 0xb3, 0xbb, 0xc0, 0xcb};
+constexpr double kStateSeconds = V300(13.0, 10.0);   // a runner state other than the script's; one of 3.0.0's may take 10 s
+constexpr double kRecordSeconds = 5.0;   // a forced end lets the states that record and call back finish this long
+constexpr uint32_t kTypesAgain = 0x45;   // goes back to a keyboard's command
+constexpr uint32_t kNobodysTalk = ~0u;   // the window's talk while a scene without a player asks something
+constexpr double kDrainSeconds = 30.0;   // default answers must bring the talk to its end by then
+constexpr double kForceSeconds = 10.0;   // a forced end must free the lane by then
 
-constexpr uint32_t kCmdWindow[] = {0x03, 0x04, 0x1e, 0x68, 0xa4, 0xb3};
-constexpr uint32_t kCmdServer[] = {0x79, 0x7e};
-constexpr uint32_t kCmdStub[] = {0x44, 0x76, 0x82, 0x83};
-constexpr uint32_t kCmdRemote[] = {0x05, 0x25, 0x26, 0x29, 0x2a, 0x2b, 0x39, 0x3a, 0x42, 0x43, 0x4a, 0x4b, 0x57, 0x65,
-                                   0x71, 0x81, 0x88, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x97, 0x9b, 0xad, 0xca, 0xcf};
-constexpr uint32_t kCmdCue[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x59, 0x5a, 0x5b, 0x60, 0x61, 0x62, 0x64, 0x6d};
-constexpr uint64_t kCmdArgsOff = 8, kCmdCountOff = 0x10;
-uint64_t g_cues = 0;
-
-template <size_t N>
-bool cmd_in(const uint32_t (&set)[N], uint32_t id) { return std::find(std::begin(set), std::end(set), id) != std::end(set); }
-
-CmdKind cmd_kind(uint32_t id) {
-    if (cmd_in(kCmdWindow, id)) return CmdKind::Window;
-    if (cmd_in(kCmdServer, id)) return CmdKind::Server;
-    if (cmd_in(kCmdStub, id)) return CmdKind::Stub;
-    if (cmd_in(kCmdRemote, id)) return CmdKind::Remote;
-    if (cmd_in(kCmdCue, id)) return CmdKind::Cue;
-    return CmdKind::Other;
-}
-
-const char* cmd_kind_name(CmdKind k) {
-    switch (k) {
-        case CmdKind::Window: return "window";
-        case CmdKind::Server: return "server";
-        case CmdKind::Stub: return "stub";
-        case CmdKind::Remote: return "remote";
-        case CmdKind::Cue: return "cue";
-        case CmdKind::Other: return "other";
-    }
-    return "?";
-}
-
-bool fill_cue_image(uint64_t track, uint64_t cmd, proto::Present* p) {
-    const uint64_t runner = guest::rd<uint64_t>(track + L::kTrackRunner);
-    if (!guest::ok(runner, proto::kRunnerImage) || track < runner || track + proto::kTrackBytes > runner + proto::kRunnerImage) return false;
-    p->ui_track = static_cast<uint32_t>(track - runner);
-    const uint64_t args = guest::rd<uint64_t>(cmd + kCmdArgsOff);
-    p->ui_argc = guest::rd<uint32_t>(cmd + kCmdCountOff);
-    const size_t k = std::min<size_t>(p->ui_argc, proto::kUiArgsMax) * 8;
-    if (args && k && guest::ok(args, k)) p->ui_args.assign(reinterpret_cast<const uint8_t*>(args), reinterpret_cast<const uint8_t*>(args) + k);
-    p->ui_image.assign(reinterpret_cast<const uint8_t*>(runner), reinterpret_cast<const uint8_t*>(runner) + proto::kRunnerImage);
-    return true;
-}
-
-unsigned lane_of(unsigned place) { return place ? 1 : 0; }
-
+// An event the talk queued: the queue node and the record it holds.
+struct Rec {
+    uint64_t node = 0, rec = 0;
+    uint16_t event = 0;
+    uint32_t scene = 0;
+};
 struct Talk {
     uint32_t id = 0;
-    unsigned slot = 0, place = 0;
-    uint16_t chara = 0, client_actor = 0, actor_id = 0;
-    int lane = -1;
-    double asked_s = 0, started_s = 0, wait_s = 0, orphan_s = 0;
+    unsigned slot = 0;
+    uint16_t chara = 0, actor_id = 0;
+    int row = -1;                             // the shaking grass this scene is about
+    bool meeting = false;                     // that scene is not over yet: the first talk follows from its end
+    double start_s = 0;
+    std::vector<Rec> queued;
+    std::optional<Rec> current;
+    bool scanned = false;                     // the current event's commands were looked up
+    unsigned events = 0;                      // how many ran so far, without the scene of a meeting
+    const char* defaults = nullptr;           // why every wait is answered by default
+    double defaults_s = 0, defaults_limit = kDrainSeconds;
+    std::string force;                        // why the talk is forced to end
+    double force_s = 0;
+    bool let_go = false;                      // the player heard the end already; what is left plays without them
+    double wait_s = 0;
     uint32_t wait_seq = 0;
-    bool seen_busy = false, told_queued = false, orphan = false, forced = false, skip_set = false;
-    std::string orphan_why;
-    std::map<uint32_t, uint64_t> cmds;   // command id -> dispatches
-    uint64_t last_track = 0, last_cmd = 0, ticks = 0;
-    unsigned answered = 0, defaulted = 0;
-    uint64_t last_trace = ~0ull, trace_repeats = 0;   // the dispatcher trace (command, steps, result) and how often it repeated
-    uint64_t camera_ends = 0;                         // lane 1 event-camera moves ended here (end_camera_move)
-    double changed_s = 0, stall_logged_s = 0;         // the dispatcher trace last changed (kStallSeconds), the stall line last logged
-    uint32_t cur_cmd = 0;                             // the command that trace names
-    talk_remote::WaitState remote_wait;
-    uint32_t remote_seq = 0;
+    uint32_t bag = 0;                         // the player's record version when the current event started
+    double sign_s = 0;                        // the player's game last said that what it waits for is up
+    double key_s = 0, asked_s = 0;            // the player last did something, and last had something to answer
+    double wanted_s = 0;                      // another player last asked for a talk, 0: none did
+    double slow_s = 0, behind_s = 0;          // one of kSlowCommands ran last; the queued event waits since
+    uint32_t state = ~0u;                     // the runner state logged last
+    double state_s = 0, moved_s = 0;
+    uint64_t trace = ~0ull;
+    uint32_t command = 0, step = 0;
+    std::map<uint32_t, unsigned> commands;
+    unsigned answers = 0, by_default = 0;
+    bool worlds = false;                      // a scene the world's story started
+    uint16_t town = 0;                        // which event of the town's introduction it is, 0: none
+    item_out::Hand hand;                      // the player's, as the game sees it while this talk runs
 };
 
 uint64_t g_base = 0;
-// shared (g_mu)
-std::mutex g_mu;
-std::vector<std::pair<unsigned, proto::Intent>> g_asks_in;
-std::vector<std::pair<unsigned, proto::Answer>> g_answers_in;
-std::vector<std::pair<unsigned, std::string>> g_gone_in;
-std::array<std::string, players::kSlots> g_names_in;
-std::vector<Out> g_out;
-std::vector<std::string> g_status;
-// game thread
-std::deque<Talk> g_queue;
-std::array<std::optional<Talk>, kPlaces> g_places;
-std::array<int, kLanes> g_live = {0, -1};   // the place whose talk is in the lane now (lane 0: place 0; lane 1: the image loaded, -1 none)
-std::array<std::string, players::kSlots> g_names;
-std::array<bool, kLanes> g_tick_in{}, g_dispatch_in{}, g_dispatch_orig{};
+std::optional<Talk> g_talk;
+std::vector<Rec> g_abandoned;                 // events of a talk that was given up: they never run in anyone's scope
+bool g_blocked = false;                       // the lane did not come free after a forced end: no talks until it does
+bool g_in_tick = false, g_in_dispatch = false, g_in_queue = false, g_in_script = false, g_scope = false;
+bool g_seen_busy = false;
+bool g_judged = false;                        // whose window the world's running event gets is settled
+uint64_t g_asker = 0;                         // the track of a scene without a player that asks something, 0: none
+bool g_taken_over = false;                    // a talk took the world's event over in this very tick: none of its commands runs yet
 uint32_t g_ids = 0;
-uint64_t g_started = 0, g_ended = 0, g_refused = 0, g_act_fail = 0;
-unsigned g_most = 0;   // most talks running at once
-double g_status_s = 0;
+int g_tests = -1;                             // online/offline tests the selector made for the ask under way, -1 outside one
+constexpr int kTestsShown = 20;
+// shared
+std::mutex g_mu;
+struct Ask {
+    unsigned slot = 0;
+    proto::Intent in;
+    int row = -1;   // a newcomer's scene instead of a talk
+};
+std::vector<Ask> g_asks;
+std::vector<arrival::Held> g_rows;            // shaking grass to give back
+std::vector<std::pair<unsigned, proto::Answer>> g_answers;
+std::vector<std::pair<unsigned, std::string>> g_leavers;
+std::vector<Out> g_out;
+int g_running = -1;                           // the seat a talk belongs to
+bool g_busy = false, g_finishing = false;
+bool g_end = false;   // the console wants the running talk forced to its end
+std::string g_finish_why;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-std::string who(unsigned slot) { return g_names[slot].empty() ? "slot " + std::to_string(slot) : g_names[slot] + " (slot " + std::to_string(slot) + ")"; }
-
-uint64_t runners() { return guest::deref(g_base + L::kEventRunners); }
-uint64_t queue() { return guest::deref(g_base + L::kEventQueue); }
-uint64_t runner(unsigned lane) {
-    const uint64_t er = runners();
-    return er ? er + lane * L::kRunnerSize : 0;
+std::string text(const char* f, ...) __attribute__((format(printf, 1, 2)));
+std::string text(const char* f, ...) {
+    char b[320];
+    va_list ap;
+    va_start(ap, f);
+    std::vsnprintf(b, sizeof b, f, ap);
+    va_end(ap);
+    return b;
 }
 
-// The talk in the lane now (lane 1: the one whose image is loaded), or null.
-Talk* live(unsigned lane) {
-    if (lane >= kLanes || g_live[lane] < 0) return nullptr;
-    auto& p = g_places[static_cast<unsigned>(g_live[lane])];
-    return p ? &*p : nullptr;
+uint64_t lane_queue() { return event_lane::queue(g_base); }
+Runner runner() { return event_lane::runner(g_base); }
+uint8_t bus_byte() {
+    const uint64_t gm = guest::deref(g_base + L::kGameState);
+    const uint64_t bus = gm ? guest::deref(gm + L::kStateEvent) : 0;
+    return bus && guest::ok(bus + L::kEventHold, 1) ? guest::rd<uint8_t>(bus + L::kEventHold) : 0;
+}
+// Which talk, who, with whom and where it stands: what every line about a limit names.
+std::string where(const Talk& t) {
+    const Runner r = runner();
+    return text("talk %u, slot %u, creature %u, event %u, command 0x%x step %u, runner %u/%u, event bus hold %u", t.id, t.slot, t.chara, r.event,
+                t.command, t.step, r.now, r.next, bus_byte());
 }
 
-Talk* by_id(uint32_t id) {
-    for (auto& p : g_places)
-        if (p && p->id == id) return &*p;
-    return nullptr;
-}
-
-unsigned running() {
-    unsigned n = 0;
-    for (const auto& p : g_places) n += p ? 1 : 0;
-    return n;
-}
-
-struct LaneState {
-    uint32_t now = kIdle, next = kIdle, pending = 0;
-    uint16_t event = 0;
-    bool busy() const { return now < kIdle || next < kIdle || pending; }
-};
-LaneState lane_state(unsigned lane) {
-    LaneState s;
-    const uint64_t r = runner(lane), q = queue();
-    if (!guest::ok(r, L::kRunnerSize) || !guest::ok(q + lane * L::kQueueSlot, L::kQueuePending + 4)) return s;
-    s.now = guest::rd<uint32_t>(r + L::kRunnerNow);
-    s.next = guest::rd<uint32_t>(r + L::kRunnerNext);
-    s.event = guest::rd<uint16_t>(r + L::kRunnerEvent);
-    s.pending = guest::rd<uint32_t>(q + lane * L::kQueueSlot + L::kQueuePending);
-    return s;
-}
-std::string lane_line(unsigned lane) {
-    const LaneState s = lane_state(lane);
-    char t[96];
-    std::snprintf(t, sizeof t, "runner state %u asked %u event %u, %u pending", s.now, s.next, s.event, s.pending);
-    return t;
-}
-// What the places hold, for the log lines: "place 1 talk 3, place 2 free, ...".
-std::string places_line() {
-    std::string s;
-    for (unsigned p = 0; p < kPlaces; ++p) {
-        s += (p ? ", place " : "place ") + std::to_string(p) + (g_places[p] ? " talk " + std::to_string(g_places[p]->id) : " free");
-    }
-    return s + "; lane 0 " + lane_line(0);
-}
-
-// The lane a runner pointer is, or -1.
-int lane_of_runner(uint64_t r) {
-    const uint64_t er = runners();
-    if (!er || r < er) return -1;
-    const uint64_t d = r - er;
-    return d % L::kRunnerSize == 0 && d / L::kRunnerSize < kLanes ? static_cast<int>(d / L::kRunnerSize) : -1;
-}
-
-void emit(unsigned slot, const proto::Present& p) {
+void emit(int slot, proto::Present p) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_out.push_back({slot, p});
+    g_out.push_back({slot, std::move(p)});
 }
-
-// Speaker-only: every Present goes exclusively to the speaking player (t.slot).
-void present(const Talk& t, proto::Present p) {
+void send(const Talk& t, proto::Present p) {
     p.talk = t.id;
     p.causer = static_cast<uint8_t>(t.slot);
-    p.lane = static_cast<uint8_t>(t.lane < 0 ? 0xff : t.lane);
+    p.lane = kLane;
     p.chara = t.chara;
-    p.flags = 0;
-    emit(t.slot, p);
+    emit(static_cast<int>(t.slot), std::move(p));
 }
-
-void end_present(const Talk& t, const std::string& why) {
+void send_shown(const Talk& t) {
+    for (proto::Present& p : talk_window::take())
+        if (!t.let_go) send(t, std::move(p));
+    for (proto::Present& p : talk_screen::take())
+        if (!t.let_go) send(t, std::move(p));
+}
+void send_end(unsigned slot, uint16_t chara, uint32_t talk, const std::string& why, uint32_t value = 0) {
     proto::Present p;
     p.type = proto::PresentType::End;
+    p.talk = talk;
+    p.causer = static_cast<uint8_t>(slot);
+    p.lane = kLane;
+    p.chara = chara;
+    p.value = value;
     p.why = why;
-    present(t, p);
+    emit(static_cast<int>(slot), std::move(p));
+}
+proto::Present line_present(bool on) {
+    proto::Present p;
+    p.type = proto::PresentType::Line;
+    p.value = on ? 1 : 0;
+    return p;
+}
+// The seat the line belongs to, -1 when it is free. Everyone hears a change.
+void set_line(int slot) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_running = slot;
+    if (g_busy == (slot >= 0)) return;
+    g_busy = slot >= 0;
+    g_out.push_back({kEveryone, line_present(g_busy)});
 }
 
-// What the talks' windows showed: a Present each, for its talk.
-void route_shown() {
-    for (talk_window::Shown& s : talk_window::take()) {
-        Talk* t = by_id(s.talk);
-        if (!t) {
-            NXLOG_I(kTag, "talks: talk %u's window %s with the talk gone: dropped", s.talk, proto::present_name(s.type));
-            continue;
+void use_defaults(Talk& t, const char* why, double limit = kDrainSeconds) {
+    if (t.defaults) {
+        t.defaults_limit = std::min(t.defaults_limit, limit + now_s() - t.defaults_s);
+        return;
+    }
+    t.defaults = why;
+    t.defaults_s = now_s();
+    t.defaults_limit = limit;
+    NXLOG_I(kTag, "talks: talk %u gets default answers from now on (%s); it must end within %.0f s: %s; not run yet: %s", t.id, why, limit,
+            where(t).c_str(), scene_limits::rest().c_str());
+}
+void force_end(Talk& t, const std::string& why) {
+    if (!t.force.empty()) return;
+    t.force = why;
+    t.force_s = now_s();
+    // Tracks run side by side: the command that moved last is not always the one that stands still.
+    NXLOG_W(kTag, "talks: forced end after %.1f s, the player is let go (%s): %s; not run yet: %s", t.force_s - t.start_s, why.c_str(), where(t).c_str(),
+            scene_limits::rest().c_str());
+    send_shown(t);
+    send_end(t.slot, t.chara, t.id, why);
+    t.let_go = true;   // the event's own way out can take longer
+    if (t.worlds) scene_limits::cut(why);   // unrecorded, the story would wait for this scene for ever
+}
+
+// Asks the runner for its clean-up. Up to the script that skips the states which record the event and run its callback. Those two are
+// not cut in half: once there, they get kRecordSeconds.
+void push_out(const Runner& r, double since, double now) {
+    if (!r.at || !r.busy() || r.next >= L::kRunnerCleanUp) return;
+    if (r.next >= L::kRunnerRecord && now - since < kRecordSeconds) return;
+    guest::wr<uint32_t>(r.at + L::kRunnerNext, L::kRunnerCleanUp);
+    NXLOG_W(kTag, "talks: runner asked for its clean-up from %s; %s", event_lane::line(r).c_str(),
+            r.next < L::kRunnerRecord ? "nothing of this event is recorded" : "its record was under way");
+}
+
+bool holds(const std::vector<Rec>& v, uint64_t node) {
+    return std::any_of(v.begin(), v.end(), [node](const Rec& r) { return r.node == node; });
+}
+// Where the queued events are now. When an event ends with one follower, the game folds the chain: the parent's node takes the follower's
+// record and the follower's own node is emptied, so from the third event of a talk on the node changes while the record stays.
+// An event whose record no node holds any more left the queue without running.
+void follow(std::vector<Rec>& v) {
+    const uint64_t q = lane_queue();
+    if (!q) return;
+    const auto holds_it = [](const Rec& r, uint64_t node) {
+        return guest::rd<uint64_t>(node + L::kQueueNodeRec) == r.rec && guest::rd<uint16_t>(r.rec + L::kQueueRecId) == r.event;
+    };
+    for (Rec& r : v) {
+        if (holds_it(r, r.node)) continue;
+        for (unsigned i = 0; i < L::kQueueRecords; ++i) {
+            const uint64_t node = q + L::kQueueNodes + i * L::kQueueNodeSize;
+            if (!holds_it(r, node)) continue;
+            NXLOG_I(kTag, "talks: queued event %u moved from node %u to node %u: the game folded its chain", r.event,
+                    static_cast<unsigned>((r.node - q - L::kQueueNodes) / L::kQueueNodeSize), i);
+            r.node = node;
+            break;
         }
-        proto::Present p;
-        p.type = s.type;
-        p.seq = s.seq;
-        p.mode = s.mode;
-        p.msg = std::move(s.msg);
-        p.choice_kinds = std::move(s.kinds);
-        p.choice_ids = std::move(s.ids);
-        std::memcpy(p.choice_tail, s.tail, sizeof p.choice_tail);
-        p.value = s.value;
-        p.texts = std::move(s.texts);
-        present(*t, std::move(p));
     }
+    std::erase_if(v, [&](const Rec& r) {
+        if (holds_it(r, r.node)) return false;
+        NXLOG_W(kTag, "talks: queued event %u, scene %d left the queue without running", r.event, static_cast<int32_t>(r.scene));
+        return true;
+    });
 }
 
-std::string cmds_line(const Talk& t) {
-    std::string s;
-    char b[32];
-    for (const auto& [id, n] : t.cmds) {
-        std::snprintf(b, sizeof b, "%s0x%x x%llu", s.empty() ? "" : ", ", id, static_cast<unsigned long long>(n));
-        s += b;
-    }
-    return s.empty() ? "none" : s;
+// Nobody's question is over, left out, or its scene is: nothing of its window stays for the next talk.
+void drop_question() {
+    if (!g_asker) return;
+    g_asker = 0;
+    talk_window::end();
+    talk_window::take();
 }
 
-// The talk in `place` ends (its lane-1 image is in lane 1 now, when it has one).
-void end(unsigned place, const std::string& why) {
-    route_shown();
-    Talk& t = *g_places[place];
-    const unsigned lane = lane_of(place);
-    const std::string census = talk_window::census(t.id);
-    // Work the talk's lane still holds goes away with it: a follow-up its own callback queued (the appraisal, cb 48 0x496080, queues
-    // 0xdf3 / 0xdf4 then 0xf07) is lost here. Named, so a tester log shows what ended under what.
-    if (lane_state(lane).busy())
-        NXLOG_W(kTag, "talks: talk %u ends (%s) while its lane %u still has work (%s): that work is dropped with the talk", t.id, why.c_str(), lane,
-                lane_line(lane).c_str());
-    if (t.skip_set) {
-        const uint64_t r = runner(lane);
-        if (guest::ok(r, L::kRunnerSize)) guest::wr<uint16_t>(r + L::kRunnerSkip, guest::rd<uint16_t>(r + L::kRunnerSkip) & ~uint16_t{1});
+// The runner goes idle after every event, and the queue's dispatch starts the next one. Called there and before each tick: a started
+// event is looked up, whose is it?
+void look() {
+    const Runner r = runner();
+    const uint64_t q = lane_queue();
+    if (!q) return;
+    const bool started = r.busy() && !g_seen_busy;
+    if (g_talk && (!r.busy() || started)) g_talk->current.reset();
+    if (!r.busy() || started) drop_question();
+    g_seen_busy = r.busy();
+    if (!started) return;
+    g_judged = false;
+    scene_limits::began(r.event, r.scene);
+    const uint64_t node = guest::rd<uint64_t>(q + L::kQueueChain);
+    std::string by = "the world";
+    if (g_talk) {
+        const auto it = std::find_if(g_talk->queued.begin(), g_talk->queued.end(), [node](const Rec& x) { return x.node == node; });
+        if (it != g_talk->queued.end()) {
+            g_talk->current = *it;
+            if (!g_talk->meeting) ++g_talk->events;
+            g_talk->bag = actions::record_version(g_talk->slot);
+            g_talk->queued.erase(it);
+            g_talk->scanned = g_talk->worlds = false;
+            g_talk->state = ~0u;
+            g_talk->state_s = g_talk->moved_s = g_talk->asked_s = now_s();
+            by = "talk " + std::to_string(g_talk->id);
+        }
     }
-    talk_window::unbind(t.id);
-    route_shown();
-    ++g_ended;
-    NXLOG_I(kTag, "talks: talk %u of %s with resident %u in place %u (lane %u) over after %.1f s: %s; %llu ticks, %u answers (%u by default)%s; "
-                  "commands: %s; window: %s; lane now %s",
-            t.id, who(t.slot).c_str(), t.chara, place, lane, now_s() - t.started_s, why.c_str(), static_cast<unsigned long long>(t.ticks), t.answered,
-            t.defaulted, t.orphan ? (", orphaned: " + t.orphan_why).c_str() : "", cmds_line(t).c_str(), census.c_str(), lane_line(lane).c_str());
-    end_present(t, why);
-    g_places[place].reset();
-    if (place) {
-        talk_lanes::forget(place - 1);
-        // Lane 1 back on its idle image: an ended talk's runner and queue must not stay in lane 1, where nothing ticks them (#1275: "lane 1
-        // holds event 3847 for 95 s", the appraisal's 0xf07 behind 0xdf4) and the game's lane-1 readers see a busy lane.
-        const bool idle = talk_lanes::load_idle();
-        NXLOG_I(kTag, "talks: lane 1 %s after talk %u (place %u) ended: %s", idle ? "back on its idle image" : "NOT reset (no idle image)", t.id, place,
-                lane_line(1).c_str());
+    if (holds(g_abandoned, node)) {
+        by = "a talk that was given up";
+        std::erase_if(g_abandoned, [node](const Rec& x) { return x.node == node; });
+        guest::wr<uint32_t>(r.at + L::kRunnerNext, L::kRunnerCleanUp);
     }
+    NXLOG_I(kTag, "events: lane %u started event %u, scene %d, by %s", kLane, r.event, static_cast<int32_t>(r.scene), by.c_str());
 }
 
-void orphan(Talk& t, const std::string& why) {
-    if (t.orphan) return;
-    t.orphan = true;
-    t.orphan_s = now_s();
-    t.orphan_why = why;
-    NXLOG_I(kTag, "talks: talk %u of %s in place %u orphaned (%s): its waits get their default answers and the runner's skip bit is set; it must "
-                  "end within %.0f s",
-            t.id, who(t.slot).c_str(), t.place, why.c_str(), kOrphanSeconds);
+// `fn` with the talking player as the game's own player and the lane's window answered here.
+template <class F>
+bool scoped(::Ctx* c, Talk& t, F&& fn, std::string* why) {
+    const bool outer = !g_scope;
+    const bool ok = actions::act(c, t.slot, kLane, "talk", [&] {
+        g_scope = true;
+        talk_window::live(true);
+        const uint64_t body = acting::acting_body();
+        item_out::Hand servers;   // the fields as they are outside this talk
+        const bool hand = outer && item_out::read(g_base, body, &servers);
+        if (hand) item_out::write(g_base, body, t.hand);
+        std::optional<talk_photo::Guard> photo_guard;
+        if (outer) photo_guard.emplace(c, g_base);
+        fn();
+        photo_guard.reset();
+        if (hand) {
+            item_out::read(g_base, body, &t.hand);   // the talk's own commands change it too
+            item_out::write(g_base, body, servers);
+        }
+        if (outer) talk_window::live(false);
+        g_scope = !outer;
+    }, why);
+    return ok;
 }
 
-void set_skip(Talk& t, uint64_t r) {
-    if (!t.orphan || !guest::ok(r, L::kRunnerSize)) return;
-    const uint16_t f = guest::rd<uint16_t>(r + L::kRunnerSkip);
-    if (!(f & 1)) {
-        guest::wr<uint16_t>(r + L::kRunnerSkip, static_cast<uint16_t>(f | 1));
-        t.skip_set = true;
+// The queue takes an event: one taken while the scope is open is the talk's.
+int on_enqueue(::Ctx* c, uint64_t, void*) {
+    if (g_base && !g_in_queue && static_cast<uint32_t>(c->x[1]) == kLane && scene_limits::refuses(c->x[2])) {
+        c->x[0] = 0;
+        return 1;
     }
-}
-
-// A runner tick or queue dispatch of a lane with our talk: the original inside the causer's scope (body in the lane's PM slot).
-uint64_t scoped(::Ctx* c, Talk& t, unsigned lane, std::array<bool, kLanes>& guard, uint64_t fn, uint64_t a0, uint64_t a1) {
-    uint64_t r = 0;
-    std::string why;
-    guard[lane] = true;
-    // Only x0 / x1 set: the other argument registers keep the caller's values, as in the game's own call.
-    const bool ok = actions::act(c, t.slot, lane, "talk", [&] { r = guest::call_n<2>(c, g_base + fn, {a0, a1}); }, &why);
-    if (!ok) {
-        if (++g_act_fail <= 5 || g_act_fail % 600 == 0)
-            NXLOG_W(kTag, "talks: talk %u lane %u: no acting scope for %s (%s): the lane ran with the server's own body (%llu)", t.id, lane,
-                    who(t.slot).c_str(), why.c_str(), static_cast<unsigned long long>(g_act_fail));
-        r = guest::call_n<2>(c, g_base + fn, {a0, a1});
-        orphan(t, "no acting scope: " + why);
+    if (!g_scope || g_in_queue || !g_talk || static_cast<uint32_t>(c->x[1]) != kLane) return 0;
+    const uint64_t q = lane_queue(), rec = c->x[2];
+    if (!q) return 0;
+    std::array<uint64_t, L::kQueueRecords> before{};
+    const auto held = [q](unsigned i) { return guest::rd<uint64_t>(q + L::kQueueNodes + i * L::kQueueNodeSize + L::kQueueNodeRec); };
+    for (unsigned i = 0; i < before.size(); ++i) before[i] = held(i);
+    const uint16_t event = guest::ok(rec, L::kQueueRecSize) ? guest::rd<uint16_t>(rec + L::kQueueRecId) : 0;
+    const uint32_t scene = guest::ok(rec, L::kQueueRecSize) ? guest::rd<uint32_t>(rec + L::kQueueRecScene) : 0;
+    g_in_queue = true;
+    const uint64_t taken = guest::call_n<3>(c, g_base + L::kEventQueueEnqueue, {c->x[0], c->x[1], rec});
+    g_in_queue = false;
+    bool found = false;
+    for (unsigned i = 0; i < before.size() && (taken & 1); ++i) {
+        const uint64_t now = held(i);
+        if (!now || now == before[i]) continue;
+        g_talk->queued.push_back({q + L::kQueueNodes + i * L::kQueueNodeSize, now, event, scene});
+        found = true;
     }
-    guard[lane] = false;
-    return r;
-}
-
-int on_runner_tick(::Ctx* c, uint64_t, void*) {
-    if (!g_base) return 0;
-    const int lane = lane_of_runner(c->x[0]);
-    if (lane < 0 || g_tick_in[lane]) return 0;
-    Talk* t = live(static_cast<unsigned>(lane));
-    if (!t) return 0;
-    ++t->ticks;
-    set_skip(*t, c->x[0]);
-    c->x[0] = scoped(c, *t, static_cast<unsigned>(lane), g_tick_in, L::kRunnerTick, c->x[0], 0);
+    NXLOG_I(kTag, "talks: talk %u %s event %u, scene %d%s", g_talk->id, (taken & 1) ? "queued" : "was REFUSED by the queue:", event,
+            static_cast<int32_t>(scene), (taken & 1) && !found ? " (NOT found in the queue: it will run as the world's)" : "");
+    c->x[0] = taken;
     return 1;
 }
 
 int on_queue_dispatch(::Ctx* c, uint64_t, void*) {
-    if (!g_base) return 0;
-    const unsigned lane = static_cast<unsigned>(c->x[1]);
-    if (lane >= kLanes || g_dispatch_in[lane]) return 0;
-    Talk* t = live(lane);
-    if (!t) return 0;
-    c->x[0] = scoped(c, *t, lane, g_dispatch_in, L::kQueueDispatch, c->x[0], lane);
+    if (!g_base || g_in_dispatch || static_cast<uint32_t>(c->x[1]) != kLane) return 0;
+    scene_limits::on_dispatch();
+    const std::array<uint64_t, 2> args = {c->x[0], c->x[1]};
+    uint64_t r = 0;
+    const auto run = [&] { r = guest::call_n<2>(c, g_base + L::kQueueDispatch, args); };
+    // The world's events may wait in the same queue. The scope is for the talk's own only, so with both waiting the game picks outside it.
+    const Runner before = runner();
+    if (g_talk) follow(g_talk->queued);
+    follow(g_abandoned);
+    const bool mixed = g_talk && before.pending > g_talk->queued.size();
+    std::string why;
+    g_in_dispatch = true;
+    if (!g_talk || g_talk->queued.empty() || mixed || before.busy() || !scoped(c, *g_talk, run, &why)) run();
+    g_in_dispatch = false;
+    if (!before.busy()) {
+        g_blocked = false;     // what did not let go has
+        g_seen_busy = false;   // it was idle a moment ago: what runs now has just started
+        look();
+    }
+    c->x[0] = r;
     return 1;
 }
 
-// A message held at step 1 (layout kLaneStates / kRunnerHoldMotion): which of its two holds is up, from the next log.
-void log_hold(::Ctx* c, const Talk& t, unsigned lane, uint64_t runner) {
-    const uint64_t states = guest::rd<uint64_t>(g_base + L::kLaneStates);
-    const uint64_t st = states ? states + lane * L::kLaneStateStride : 0;
-    const int mode = st && guest::ok(st + L::kLaneStateMode, 4) ? guest::rd<int32_t>(st + L::kLaneStateMode) : -1;
-    const int busy = st && guest::ok(st + L::kLaneStateBusy, 1) ? guest::rd<uint8_t>(st + L::kLaneStateBusy) : -1;
-    const uint32_t hold = guest::rd<uint32_t>(runner + L::kRunnerHoldMotion);
-    const uint64_t pm = guest::rd<uint64_t>(g_base + L::kPlayerManager);
-    const uint64_t body = pm ? guest::rd<uint64_t>(pm + L::kManagerPlayer + (lane ? 8 : 0)) : 0;
-    long long motion = -1;
-    if (body && ((hold - 1) & 0xffff) < 2000) motion = static_cast<long long>(guest::call(c, g_base + L::kBodyMotion, body) & 0xffff);
-    NXLOG_I(kTag, "talks: talk %u lane %u message held at step 1 (%llu repeats): lane state mode %d busy %d (holds when mode 1 and busy); "
-            "hold motion %u, body 0x%llx motion %lld (holds when equal)", t.id, lane, static_cast<unsigned long long>(t.trace_repeats), mode,
-            busy, hold, static_cast<unsigned long long>(body), motion);
-}
-
-// A message on a lane other than 0 waits at step 1 for that slot's event camera to finish its move (layout kLaneStates), and offline
-// the game ticks only slot 0's camera, so it never does (run 6). The server has no view: the move is ended here (its busy byte
-// cleared) before the message's step 1 runs. Each client moves its own camera. Camera script commands are cues (not run here);
-// the line names the command and the talk's commands run so far, to show what started the move.
-void end_camera_move(Talk& t, unsigned lane, uint64_t track, uint32_t command) {
-    if (lane == 0 || guest::rd<uint32_t>(track + L::kTrackStep) != 1) return;
-    const uint64_t states = guest::rd<uint64_t>(g_base + L::kLaneStates);
-    if (!states) return;
-    const uint64_t st = states + lane * L::kLaneStateStride;
-    if (!guest::ok(st + L::kLaneStateBusy, 1) || guest::rd<int32_t>(st + L::kLaneStateMode) != 1 || !guest::rd<uint8_t>(st + L::kLaneStateBusy))
-        return;
-    guest::wr<uint8_t>(st + L::kLaneStateBusy, 0);
-    if (++t.camera_ends <= 3 || t.camera_ends % 100 == 0)
-        NXLOG_I(kTag, "talks: talk %u lane %u: slot %u's event camera move ended by the server at command 0x%x (nothing ticks that camera here; "
-                "%llu so far this talk, %zu distinct commands run before), so the message goes on", t.id, lane, lane, command,
-                static_cast<unsigned long long>(t.camera_ends), t.cmds.size());
-}
-
-// The script dispatcher: every command of a talk's lane counted; a new (track, command) pair is a Cue. The dispatch itself runs here
-// (under a guard) so its result and the track's step (the message body's step machine) are logged whenever they change: where a
-// command waits shows in the log. Stub, remote-UI, and camera/fade cue commands do not run on the headless server.
-int on_dispatch(::Ctx* c, uint64_t, void*) {
-    if (!g_base) return 0;
-    const uint64_t track = c->x[0], cmd = c->x[1];
-    if (!guest::ok(track + L::kTrackRunner, 8) || !guest::ok(cmd, 4)) return 0;
-    const uint64_t r = guest::rd<uint64_t>(track + L::kTrackRunner);
-    if (!guest::ok(r + L::kRunnerSlot, 1)) return 0;
-    const unsigned lane = guest::rd<uint8_t>(r + L::kRunnerSlot);
-    if (lane >= kLanes || g_dispatch_orig[lane]) return 0;
-    Talk* tp = live(lane);
-    if (!tp) return 0;
-    Talk& t = *tp;
-    const uint32_t id = guest::rd<uint32_t>(cmd);
-    end_camera_move(t, lane, track, id);
-    const uint32_t step0 = guest::rd<uint32_t>(track + L::kTrackStep);
-    const CmdKind kind = cmd_kind(id);
+int on_runner_tick(::Ctx* c, uint64_t, void*) {
+    if (!g_in_tick) g_taken_over = false;
+    if (!g_base || g_in_tick || !g_talk) return 0;
+    const Runner r = runner();
+    if (c->x[0] != r.at || !r.at) return 0;
+    look();
+    if (!g_talk->current) return 0;   // the world's own event: the game ticks it as always
+    Talk& t = *g_talk;
+    const double now = now_s();
+    if (!t.force.empty() && !t.worlds) push_out(runner(), t.force_s, now);
     uint64_t ret = 0;
-    if (kind == CmdKind::Remote && talk_remote::handles(id)) {
-        proto::Present rp;
-        bool emit_rp = false;
-        ret = talk_remote::dispatch(c, g_base, t.id, t.chara, lane, r, cmd, id, &t.remote_seq, &t.remote_wait, now_s(), &rp, &emit_rp);
-        if (emit_rp) present(t, std::move(rp));
-    } else if (kind == CmdKind::Stub || kind == CmdKind::Remote) {
-        NXLOG_I(kTag, "talks: talk %u lane %u %s command 0x%x ended immediately with 0", t.id, lane, cmd_kind_name(kind), id);
-    } else if (kind == CmdKind::Cue) {
-        proto::Present p;
-        p.type = proto::PresentType::Cue;
-        p.value = id;
-        fill_cue_image(track, cmd, &p);
-        ++g_cues;
-        if (g_cues <= 20 || g_cues % 100 == 0)
-            NXLOG_I(kTag, "talks: talk %u lane %u cue command 0x%x sent to speaker (%llu cues so far)", t.id, lane, id,
-                    static_cast<unsigned long long>(g_cues));
-        present(t, std::move(p));
-    } else {
-        g_dispatch_orig[lane] = true;
-        ret = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
-        g_dispatch_orig[lane] = false;
-    }
-    const uint32_t step1 = guest::rd<uint32_t>(track + L::kTrackStep);
-    const uint64_t trace = uint64_t{id} | uint64_t{step0 & 0xff} << 32 | uint64_t{step1 & 0xff} << 40 | (ret & 0xff) << 48;
-    if (trace != t.last_trace) {
-        NXLOG_I(kTag, "talks: talk %u lane %u command 0x%x (%s): step %u -> %u, dispatch says %llu (the previous state repeated %llu times)", t.id, lane,
-                id, cmd_kind_name(kind), step0, step1, static_cast<unsigned long long>(ret & 0xff), static_cast<unsigned long long>(t.trace_repeats));
-        t.last_trace = trace;
-        t.trace_repeats = 0;
-        t.changed_s = now_s();
-        t.cur_cmd = id;
-    } else ++t.trace_repeats;
-    if (kind != CmdKind::Remote && step0 == 1 && step1 == 1 && (ret & 0xff) == 1 && (t.trace_repeats == 1 || t.trace_repeats % 600 == 60))
-        log_hold(c, t, lane, r);
-    c->x[0] = ret;
-    ++t.cmds[id];
-    if (track != t.last_track || cmd != t.last_cmd) {
-        t.last_track = track;
-        t.last_cmd = cmd;
-        if (t.cmds[id] == 1)
-            NXLOG_I(kTag, "talks: talk %u lane %u runs command 0x%x (%u) first (track 0x%llx, step %u)", t.id, lane, id, id,
-                    static_cast<unsigned long long>(track), guest::rd<uint32_t>(track + L::kTrackStep));
-        if (kind != CmdKind::Cue) {   // a cue command sent its own (playable) Cue above
-            proto::Present p;
-            p.type = proto::PresentType::Cue;
-            p.value = id;
-            present(t, p);
-        }
-    }
-    return 1;   // the dispatch ran above
-}
-
-void refuse(unsigned slot, const proto::Intent& in, const std::string& why) {
-    ++g_refused;
-    NXLOG_I(kTag, "talks: talk intent %u from %s (resident %u) refused: %s", in.seq, who(slot).c_str(), in.chara, why.c_str());
-    proto::Present p;
-    p.type = proto::PresentType::End;
-    p.why = why;
-    p.talk = 0;
-    p.causer = static_cast<uint8_t>(slot);
-    p.lane = 0xff;
-    p.chara = in.chara;
-    emit(slot, p);
-}
-
-bool has_talk(unsigned slot) {
-    for (const auto& p : g_places)
-        if (p && p->slot == slot) return true;
-    for (const Talk& t : g_queue)
-        if (t.slot == slot) return true;
-    return false;
-}
-
-// A place a new talk can start in: lane 1's images first (the idle image is taken the first time, while no lane-1 talk runs), then
-// lane 0 when the game's own lane is idle. -1: none.
-int free_place() {
-    for (unsigned p : kPlaceOrder) {
-        if (g_places[p]) continue;
-        if (!p) {
-            if (!lane_state(0).busy()) return 0;
-            continue;
-        }
-        if (!talk_lanes::have_idle()) {
-            bool lane1_used = false;
-            for (unsigned q = 1; q < kPlaces; ++q) lane1_used = lane1_used || g_places[q].has_value();
-            std::string why;
-            if (lane1_used || !talk_lanes::take_idle(&why)) {
-                NXLOG_I(kTag, "talks: lane 1's idle image not taken yet (%s)", lane1_used ? "a lane-1 talk runs" : why.c_str());
-                continue;
-            }
-            NXLOG_I(kTag, "talks: lane 1's idle image taken (%s): new lane-1 talks start on it", lane_line(1).c_str());
-        }
-        return static_cast<int>(p);
-    }
-    return -1;
-}
-
-// The game's talk start for the causer's body on the place's lane (a lane-1 place on the idle image), then the contents notice (the
-// press handler's own pair).
-void start(::Ctx* c, Talk t, unsigned place) {
-    const uint64_t actor = residents::actor_of(g_base, t.chara);
-    if (!actor) {
-        Talk gone = t;
-        NXLOG_I(kTag, "talks: talk %u of %s: resident %u is gone from the server's stage", t.id, who(t.slot).c_str(), t.chara);
-        end_present(gone, "the resident is not there");
-        return;
-    }
-    const unsigned lane = lane_of(place);
-    t.actor_id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
-    t.lane = static_cast<int>(lane);
-    t.place = place;
-    t.started_s = t.changed_s = now_s();
-    if (lane == 1 && !talk_lanes::load_idle()) {
-        NXLOG_W(kTag, "talks: talk %u of %s: lane 1's idle image could not be loaded: back to the queue", t.id, who(t.slot).c_str());
-        g_queue.push_front(std::move(t));
-        return;
-    }
-    const std::string before = lane_line(lane);
-    {   // #1275 "no new creature bubble": a newcomer would take the appear (event 3708), not this talk start; these say which it is
-        const uint64_t root = guest::deref(g_base + L::kSaveRoot);
-        const int town = root && t.chara < L::kTownRecordBytes ? guest::rd<uint8_t>(root + L::kSaveTownFlags + t.chara) : -1;
-        NXLOG_I(kTag, "talks: talk %u resident %u facts: town flag %d (0: not yet a resident of the town, a newcomer), target stage %d",
-                t.id, t.chara, town, root && t.chara < L::kTownRecordBytes ? guest::rd<uint8_t>(root + L::kSaveTownTargets + t.chara) : -1);
-    }
-    g_places[place] = t;
-    g_live[lane] = static_cast<int>(place);
-    talk_window::bind(lane, t.id, g_names[t.slot]);
-    const uint64_t ctx = guest::deref(guest::deref(g_base + L::kTalkCtxGot));
-    uint64_t r = 0, notice = 0;
+    const uint64_t at = r.at;
+    const auto run = [&] { ret = guest::call_n<1>(c, g_base + L::kRunnerTick, {at}); };
     std::string why;
-    const bool ok = ctx && actions::act(c, t.slot, lane, "talk start", [&] {
-        const uint64_t sp = guest::scratch(c, 0x200);
-        guest::wr<uint16_t>(sp + 0x10, t.actor_id);
-        r = guest::call_n<4>(c, g_base + L::kTalkStart, {ctx, lane, sp + 0x10, 1}, sp);
-        if (!(r & 1)) return;
-        const uint64_t gm = guest::deref(guest::deref(g_base + L::kGameManagerGot));
-        const uint64_t contents = gm ? guest::deref(gm + L::kGameContents) : 0;
-        if (contents) notice = 1 | (guest::call(c, g_base + L::kTalkedNotice, contents, sp + 0x10, 0, 0, 0, sp) << 1);
-    }, &why);
-    if (!ok || !(r & 1)) {
-        if (ctx && ok) why = "the game's talk start said no (the selector: out of reach, or nothing to say)";
-        else if (!ctx) why = "no talk context";
-        NXLOG_I(kTag, "talks: talk %u of %s with resident %u (actor 0x%llx id 0x%x, client id 0x%x) in place %u (lane %u) not started: %s; lane %s",
-                t.id, who(t.slot).c_str(), t.chara, static_cast<unsigned long long>(actor), t.actor_id, t.client_actor, place, lane, why.c_str(),
-                lane_line(lane).c_str());
-        talk_window::unbind(t.id);
-        talk_window::take();
-        g_places[place].reset();
-        if (lane == 1) {
-            talk_lanes::load_idle();
-            g_live[1] = -1;
-        }
-        end_present(t, why);
-        return;
+    g_in_tick = true;
+    if (t.meeting) g_tests = 0;   // log what its first talk is asked
+    if (!scoped(c, t, run, &why)) {
+        // Never a step of the talk with the server's own body: straight to the clean-up, which touches no player. A scene of the story is
+        // recorded first, or the story would wait for it for ever.
+        force_end(t, "the talking player cannot act: " + why);
+        guest::wr<uint32_t>(at + L::kRunnerNext, std::max(runner().next, t.worlds ? L::kRunnerRecord : L::kRunnerCleanUp));
+        run();
     }
-    ++g_started;
-    g_most = std::max(g_most, running());
-    NXLOG_I(kTag, "talks: talk %u of %s with resident %u (actor 0x%llx id 0x%x, client id 0x%x) started in place %u (lane %u%s) after %.1f s in the "
-                  "queue (contents notice %s); lane before %s, now %s; %u talks run now",
-            t.id, who(t.slot).c_str(), t.chara, static_cast<unsigned long long>(actor), t.actor_id, t.client_actor, place, lane,
-            lane ? (", image " + std::to_string(place - 1)).c_str() : "", t.started_s - t.asked_s, notice ? "sent" : "not sent (no contents)",
-            before.c_str(), lane_line(lane).c_str(), running());
+    g_in_tick = false;
+    g_tests = -1;
+    send_shown(t);
+    const Runner after = runner();
+    if (t.meeting && (!after.busy() || after.now >= L::kRunnerCleanUp)) {
+        t.meeting = false;
+        const bool here = residents::actor_of(g_base, t.chara) != 0;
+        if (here && !t.queued.empty()) {
+            NXLOG_I(kTag, "talks: talk %u: the meeting is over, creature %u is in the world and its first talk is event %u", t.id, t.chara, t.queued[0].event);
+        } else {
+            NXLOG_W(kTag, "talks: talk %u: the meeting is over, but creature %u is %s and %s", t.id, t.chara, here ? "in the world" : "NOT in the world",
+                    t.queued.empty() ? "no first talk is queued" : "its first talk is queued");
+        }
+    }
+    if (after.now != t.state) {
+        NXLOG_I(kTag, "talks: talk %u runner state %d -> %u (asked %u, event %u)", t.id, static_cast<int32_t>(t.state), after.now, after.next, after.event);
+        t.state = after.now;
+        t.state_s = now;
+    }
+    c->x[0] = ret;
+    return 1;
+}
+
+// The world's story started an event with something for a player to see or answer. This process has no screen, and nobody would ever close
+// its window: the scene becomes a talk of the player it is about. Nothing of it has run yet; its first command runs with the next tick.
+// Nobody to play for: it waits, and then goes on without a player (pkp_world_scene_limits.h). True while its commands wait.
+bool take_over(const Runner& r) {
+    const talk_commands::Scan s = talk_commands::scan(r.at);
+    std::string how;
+    const bool letting_go = g_blocked || (g_talk && !g_talk->force.empty());
+    const int slot = g_talk ? static_cast<int>(g_talk->slot) : story_players::owner(&how);
+    const bool trip = s.trip || std::find(std::begin(L::kTripEvents), std::end(L::kTripEvents), r.event) != std::end(L::kTripEvents);
+    const char* worlds = trip ? "it is part of a trip" : !s.shown ? "there is nothing to see in it" : nullptr;
+    if (trip) scene_limits::is_trip();
+    if (!worlds && (slot < 0 || letting_go)) {
+        if (scene_limits::wait(letting_go ? "the last talk has not let go yet" : "nobody is here")) return true;
+        worlds = "nobody could take it in time";
+    }
+    g_judged = true;
+    NXLOG_I(kTag, "talks: the world's event %u scene %d commands [%s]%s%s: %s%s", r.event, static_cast<int32_t>(r.scene), s.list.c_str(),
+            s.closed.empty() ? "" : ", closed ", s.closed.c_str(), worlds ? "stays the world's, " : "plays for one player", worlds ? worlds : "");
+    if (worlds) return false;
+    const uint64_t node = guest::rd<uint64_t>(lane_queue() + L::kQueueChain);
+    const bool within = g_talk.has_value();   // it came between two events of a talk: that player sees it too
+    if (!within) {
+        g_talk.emplace();
+        g_talk->id = ++g_ids;
+        g_talk->slot = static_cast<unsigned>(slot);
+        g_talk->start_s = g_talk->key_s = now_s();
+    }
+    g_talk->current = Rec{node, node ? guest::rd<uint64_t>(node + L::kQueueNodeRec) : 0, r.event, r.scene};
+    g_talk->bag = actions::record_version(g_talk->slot);
+    g_talk->scanned = g_talk->worlds = true;
+    if (r.event == L::kTownFirstStart || r.event == L::kTownWelcome) g_talk->town = r.event;
+    g_talk->state = ~0u;
+    g_talk->state_s = g_talk->moved_s = g_talk->asked_s = now_s();
+    g_taken_over = true;
+    if (within) return true;
+    talk_window::begin(g_talk->id);
+    talk_screen::begin(g_talk->id);
+    set_line(slot);
+    NXLOG_I(kTag, "talks: talk %u started: the story's event %u for %s, who %s", g_talk->id, r.event,
+            actions::who_in(g_talk->slot).c_str(), how.c_str());
     proto::Present p;
     p.type = proto::PresentType::Start;
-    present(*g_places[place], p);
-    if (lane == 1) {
-        talk_lanes::save(place - 1);
-        g_live[1] = -1;
-        talk_window::release(1);
-    }
+    send(*g_talk, std::move(p));
+    return true;
 }
 
-void default_answer(Talk& t, const talk_window::Wait& w, const char* why) {
+proto::Answer default_answer(uint32_t talk, const talk_window::Wait& w) {
     proto::Answer a;
-    a.talk = t.id;
+    a.talk = talk;
     a.seq = w.seq;
     if (w.type == proto::PresentType::Choices) {
         a.type = proto::AnswerType::Choice;
         a.index = static_cast<uint8_t>(w.cancel < w.n ? w.cancel : 0);
     }
-    std::string err;
-    const bool ok = talk_window::answer(t.id, a, &err);
-    ++t.defaulted;
-    NXLOG_I(kTag, "talks: talk %u %s %u gets its default answer (%s) because %s%s", t.id, w.type == proto::PresentType::Choices ? "choice list" : "message",
-            w.seq, w.type == proto::PresentType::Choices ? ("index " + std::to_string(a.index)).c_str() : "advance", why,
-            ok ? "" : (": NOT taken, " + err).c_str());
+    return a;
 }
 
-// The talk in `place` (its image in lane 1 now, for a lane-1 place): its end, its deadlines and its waits' defaults.
-void progress(unsigned place, double now) {
-    Talk& t = *g_places[place];
-    const unsigned lane = lane_of(place);
-    const LaneState s = lane_state(lane);
-    if (s.busy() && !t.seen_busy) {
-        t.seen_busy = true;
-        NXLOG_I(kTag, "talks: talk %u place %u busy after %.2f s: %s", t.id, place, now - t.started_s, lane_line(lane).c_str());
-    }
-    if (t.seen_busy && !s.busy()) return end(place, t.orphan ? "ended as an orphan" : "done");
-    if (!t.seen_busy && now - t.started_s > kStartSeconds) return end(place, "never ran (the lane did not get busy)");
-    if (!t.orphan && now - t.started_s > kTalkSeconds) orphan(t, "ran longer than " + std::to_string(static_cast<int>(kTalkSeconds)) + " s");
-    if (t.orphan && !t.forced && now - t.orphan_s > kOrphanSeconds) {
-        t.forced = true;
-        const uint64_t r = runner(lane);
-        if (guest::ok(r, L::kRunnerSize)) guest::wr<uint32_t>(r + L::kRunnerNext, kIdle);
-        NXLOG_W(kTag, "talks: orphaned talk %u in place %u did not end within %.0f s: its runner is asked to stop (state asked for set %u); lane %s",
-                t.id, place, kOrphanSeconds, kIdle, lane_line(lane).c_str());
-    }
-    if (t.forced && now - t.orphan_s > 2 * kOrphanSeconds) return end(place, "given up (the runner would not stop)");
-    if (t.remote_wait.seq != 0) {
-        if (t.orphan) talk_remote::cancel(&t.remote_wait, "the talk is orphaned", t.id);
-        else if (now - t.remote_wait.started_s > kAnswerSeconds)
-            talk_remote::cancel(&t.remote_wait, "the causer did not answer in time", t.id);
-        return;
-    }
+// A question of a cut scene without a player: the game runs its command, the window is answered here and shown to nobody.
+uint64_t ask_nobody(::Ctx* c, uint64_t track, uint64_t cmd) {
+    if (g_asker != track) talk_window::begin(kNobodysTalk);
+    g_asker = track;
+    talk_window::live(true);
+    g_in_script = true;
+    const uint64_t ret = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
+    g_in_script = false;
+    talk_window::live(false);
     talk_window::Wait w;
-    if (!talk_window::waiting(t.id, &w)) {
-        // Nothing waits on the causer: a server-run command that keeps returning 1 is the talk's only hold, which had no deadline but
-        // kTalkSeconds (#1275's appraisal: 0xdf4 in state 3 for 95 s, the client's menu long closed). Named, then orphaned (PROJECT.md 7).
-        const double still = t.changed_s > 0 ? now - t.changed_s : 0;
-        if (!t.orphan && still > kStallSeconds && now - t.stall_logged_s > kStallSeconds) {
-            t.stall_logged_s = now;
-            NXLOG_W(kTag, "talks: talk %u lane %u: command 0x%x (%s) made no progress for %.0f s (%llu repeats, trace 0x%llx) and nothing waits on "
-                          "the causer; lane %s; window: %s%s",
-                    t.id, lane, t.cur_cmd, cmd_kind_name(cmd_kind(t.cur_cmd)), still, static_cast<unsigned long long>(t.trace_repeats),
-                    static_cast<unsigned long long>(t.last_trace), lane_line(lane).c_str(), talk_window::census(t.id).c_str(),
-                    still > 2 * kStallSeconds ? "; orphaned now" : "");
-            if (still > 2 * kStallSeconds) {
-                char b[96];
-                std::snprintf(b, sizeof b, "command 0x%x made no progress for %.0f s", t.cur_cmd, still);
-                orphan(t, b);
-            }
-        }
-        return;
+    std::string why;
+    if (talk_window::waiting(&w)) {
+        const proto::Answer a = default_answer(kNobodysTalk, w);
+        const bool ok = talk_window::answer(a, &why);
+        NXLOG_I(kTag, "talks: nobody is here for %u: %s by default%s%s", w.seq,
+                w.type == proto::PresentType::Choices ? ("entry " + std::to_string(a.index)).c_str() : "advance", ok ? "" : ", NOT taken: ", why.c_str());
     }
-    if (w.seq != t.wait_seq) {
-        t.wait_seq = w.seq;
-        t.wait_s = now;
-    }
-    if (t.orphan) return default_answer(t, w, "the talk is orphaned");
-    if (now - t.wait_s > kAnswerSeconds) default_answer(t, w, "the causer did not answer in time");
+    talk_window::take();
+    if (!(ret & 1)) drop_question();
+    return ret;
 }
 
-void take_inputs(std::vector<std::pair<unsigned, proto::Intent>>* asks, std::vector<std::pair<unsigned, proto::Answer>>* answers,
-                 std::vector<std::pair<unsigned, std::string>>* gone) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    asks->swap(g_asks_in);
-    answers->swap(g_answers_in);
-    gone->swap(g_gone_in);
-    g_names = g_names_in;
+// The game takes an event for a new talk when its player is free as it starts, and a text of a new talk may end in the creature's list of
+// topics. The body the server has for a player is free all the time, so each later event of a talk is told here that it is not a new one.
+// Without this a goodbye asks once more what to talk about.
+void no_new_topics(const Talk& t, const Runner& r) {
+    if (t.events < 2 || t.worlds) return;
+    const uint16_t flags = guest::rd<uint16_t>(r.at + L::kRunnerSkip);
+    if (flags & L::kRunnerTopics) guest::wr<uint16_t>(r.at + L::kRunnerSkip, static_cast<uint16_t>(flags & ~L::kRunnerTopics));
+    NXLOG_I(kTag, "talks: talk %u event %u goes on with the talk (its event %u, flags 0x%x): no new list of topics", t.id, r.event, t.events, flags);
 }
 
-void on_gone(unsigned slot, const std::string& why) {
-    for (auto it = g_queue.begin(); it != g_queue.end();) {
-        if (it->slot != slot) {
-            ++it;
-            continue;
-        }
-        NXLOG_I(kTag, "talks: queued talk %u of %s dropped: %s", it->id, who(slot).c_str(), why.c_str());
-        it = g_queue.erase(it);
+// The script dispatcher (track, command) -> 0 next command, 1 not finished.
+int on_script(::Ctx* c, uint64_t, void*) {
+    if (!g_base || g_in_script) return 0;
+    if (!g_in_tick) {
+        const Runner r = runner();
+        const bool ours = r.at && guest::ok(c->x[0], proto::kTrackBytes) && guest::rd<uint64_t>(c->x[0] + L::kTrackRunner) == r.at;
+        if (!ours) return 0;
+        const bool waits = !g_judged && !(g_talk && g_talk->current) && take_over(r);
+        const uint64_t cmd = c->x[1];
+        if (!guest::ok(cmd, L::kScriptCommandSize)) return 0;
+        const bool asks = !g_talk && scene_limits::is_cut() && talk_commands::asks(cmd);
+        // One window: the next track's question waits for the first one's end.
+        const auto step = waits || g_taken_over || (asks && g_asker && g_asker != c->x[0]) ? scene_limits::Step::Wait
+                                                : scene_limits::command(c->x[0], cmd, asks ? Run::Server : talk_commands::run_of(cmd));
+        if (step == scene_limits::Step::Run && !asks) return 0;
+        if (step == scene_limits::Step::Skip && g_asker == c->x[0]) drop_question();
+        // 1: not finished, again with the next tick
+        c->x[0] = step == scene_limits::Step::Run ? ask_nobody(c, c->x[0], cmd) : step == scene_limits::Step::Wait;
+        return 1;
     }
-    for (auto& p : g_places)
-        if (p && p->slot == slot) orphan(*p, why);
-}
-
-void on_answer(unsigned slot, const proto::Answer& a) {
-    for (auto& pl : g_places) {
-        if (!pl || pl->slot != slot) continue;
-        Talk& t = *pl;
-        if (a.talk != t.id) break;
-        if (a.type == proto::AnswerType::UiResult) {
-            if (!talk_remote::on_answer(&t.remote_wait, a)) {
-                NXLOG_I(kTag, "talks: ui-result of %s to talk %u seq %u not taken (waiting seq %u)", who(slot).c_str(), a.talk, a.seq,
-                        t.remote_wait.seq);
-                return;
-            }
-            ++t.answered;
-            return;
+    if (!g_talk || !g_talk->current) return 0;
+    const uint64_t track = c->x[0], cmd = c->x[1];
+    if (!guest::ok(track, proto::kTrackBytes) || !guest::ok(cmd, L::kScriptCommandSize)) return 0;
+    Talk& t = *g_talk;
+    const Runner r = runner();
+    if (guest::rd<uint64_t>(track + L::kTrackRunner) != r.at) return 0;
+    if (!t.scanned) {
+        t.scanned = true;
+        no_new_topics(t, r);
+        if (t.current->event && t.current->event != r.event)
+            force_end(t, text("event %u started where event %u was queued", r.event, t.current->event));
+        else {
+            const talk_commands::Scan s = talk_commands::scan(r.at);
+            if (!s.closed.empty()) force_end(t, text("event %u holds command %s", r.event, s.closed.c_str()));
+            NXLOG_I(kTag, "talks: talk %u event %u scene %d commands [%s]: %s", t.id, r.event, static_cast<int32_t>(r.scene), s.list.c_str(),
+                    s.closed.empty() ? "allowed" : ("refused: " + t.force).c_str());
         }
-        std::string why;
-        if (!talk_window::answer(t.id, a, &why)) {
-            NXLOG_I(kTag, "talks: answer of %s to talk %u seq %u not taken: %s", who(slot).c_str(), a.talk, a.seq, why.c_str());
-            return;
-        }
-        ++t.answered;
-        NXLOG_I(kTag, "talks: talk %u place %u: %s answers %u with %s%s (%.1f s after it was shown)", t.id, t.place, who(slot).c_str(), a.seq,
-                a.type == proto::AnswerType::Choice ? "pick " : a.type == proto::AnswerType::Text ? "text" : "advance",
-                a.type == proto::AnswerType::Choice ? std::to_string(a.index).c_str() : "", now_s() - t.wait_s);
-        return;
     }
-    NXLOG_I(kTag, "talks: answer of %s to talk %u seq %u: no such talk of it runs (ended or orphaned): dropped", who(slot).c_str(), a.talk, a.seq);
+    const uint32_t id = guest::rd<uint32_t>(cmd);
+    // Back to the typing only for somebody who types: default answers would go round until the limit.
+    const bool no_typing = id == kTypesAgain && (t.defaults || !t.force.empty() || !t.commands.contains(proto::kNamesTown));
+    const Run run = no_typing ? Run::Skip : talk_commands::run_of(cmd);
+    const bool closed = !talk_commands::possible(run);
+    if (closed && !t.worlds) force_end(t, text("event %u reached command %s", r.event, talk_commands::closed_text(id, run).c_str()));
+    if (!t.force.empty()) {   // nothing more of this event runs, or of a story's scene only what needs no player
+        const auto step = t.worlds ? scene_limits::command(track, cmd, talk_commands::asks(cmd) ? Run::Server : run) : scene_limits::Step::Wait;
+        c->x[0] = step == scene_limits::Step::Wait;
+        if (step != scene_limits::Step::Run) return 1;
+    } else if (run == Run::Skip || closed) {
+        NXLOG_I(kTag, "talks: talk %u command 0x%x skipped: %s", t.id, id,
+                closed ? talk_commands::closed_text(id, run).c_str()
+                : no_typing ? "nobody types" : "only to be seen, and not shown to the player yet");
+        ++t.commands[id];
+        t.moved_s = now_s();
+        c->x[0] = 0;
+        return 1;
+    }
+    const uint32_t step = guest::rd<uint32_t>(track + L::kTrackStep);
+    if (run == Run::Server) talk_screen::also_show(track, cmd);
+    g_in_script = true;
+    const uint64_t ret = run == Run::Screen ? talk_screen::run(c, track, cmd) : guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
+    g_in_script = false;
+    if ((ret & 0xff) == 1 && std::find(std::begin(kSlowCommands), std::end(kSlowCommands), id) != std::end(kSlowCommands)) t.slow_s = now_s();
+    const uint32_t to = guest::rd<uint32_t>(track + L::kTrackStep);
+    const uint64_t trace = (track - r.at) << 40 ^ uint64_t{id} << 16 ^ uint64_t{to & 0xff} << 8 ^ (ret & 0xff) ^ (cmd & 0xffff) << 24;
+    if (trace != t.trace) {
+        NXLOG_I(kTag, "talks: talk %u command 0x%x (%s): step %u -> %u, returned %llu", t.id, id, talk_commands::run_name(run), step, to,
+                static_cast<unsigned long long>(ret & 0xff));
+        if ((ret & 0xff) != 1) ++t.commands[id];
+        t.trace = trace;
+        t.moved_s = now_s();
+        t.command = id;
+        t.step = to;
+    }
+    c->x[0] = ret;
+    return 1;
 }
 
-void on_ask(unsigned slot, const proto::Intent& in, bool up, double now) {
-    if (!up) return refuse(slot, in, "no stage on the server");
-    if (has_talk(slot)) return refuse(slot, in, "a talk of yours is still running or waiting");
-    if (!residents::actor_of(g_base, in.chara)) return refuse(slot, in, "resident " + std::to_string(in.chara) + " is not on the server's stage");
+// What the game's selector asks before it offers a request, read in the scope just before the talk start.
+std::string gates(::Ctx* c) {
+    const uint64_t gm = guest::deref(g_base + L::kGameState), more = guest::deref(g_base + L::kTalkGateState);
+    if (!gm) return "no game state";
+    const auto byte = [more](uint64_t at) { return more && guest::ok(more + at, 1) ? static_cast<int>(guest::rd<uint8_t>(more + at)) : -1; };
+    const auto ask = [c, gm](uint64_t fn) { return static_cast<unsigned>(guest::call(c, g_base + fn, gm) & 1); };
+    return text("talk test %u (wants 1), player hold %u (wants 0), contents hold %u (wants 0); story word 0x%x, area word 0x%x, bytes %d %d %d (want 0)",
+                ask(L::kTalkGate), ask(L::kContentsPlayerHold), ask(L::kContentsHold), guest::rd<uint32_t>(gm + L::kStateStoryOn),
+                guest::rd<uint32_t>(gm + L::kTalkGateArea), byte(L::kTalkGateByteA), byte(L::kTalkGateByteB), byte(L::kTalkGateByteC));
+}
+
+// The selector's rules that ask whether the game is online. This server is, so a talk meant for offline play only is passed over; the log
+// shows which. "Wants online" (0x22) belongs to talks with somebody else's visitor: "bring the owner of this place here", "nice to see
+// you again". Here every player counts as the owner, so the answer is no and the creature gives the talk it gives in solo.
+template <int Rule>
+int on_online_rule(::Ctx* c, uint64_t, void*) {
+    constexpr bool visitors = Rule == 0x22;
+    if (g_tests >= 0 && g_talk && ++g_tests <= kTestsShown)
+        NXLOG_I(kTag, "talks: talk %u creature %u: the selector asks rule 0x%x (%s)", g_talk->id, g_talk->chara, Rule,
+                visitors ? "a talk for visitors: no, every player counts as the owner"
+                         : (c->x[0] & 1) ? "wants offline: fails here" : "wants offline: passes");
+    if (!visitors) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+void over(const char* how) {
+    Talk& t = *g_talk;
+    const uint32_t entered_photo = talk_photo::take_entered_and_drop();
+    const std::string census = talk_window::census();
+    talk_window::end();
+    talk_screen::end();
+    send_shown(t);
+    std::string cmds;
+    for (const auto& [id, n] : t.commands) cmds += text("%s0x%x x%u", cmds.empty() ? "" : ", ", id, n);
+    NXLOG_I(kTag, "talks: talk %u of slot %u with creature %u over after %.1f s: %s%s%s; %u answers, %u by default; commands: %s; window: %s; seat's bag "
+                  "revision %u; lane %s",
+            t.id, t.slot, t.chara, now_s() - t.start_s, how, t.force.empty() ? "" : ", forced: ", t.force.c_str(), t.answers, t.by_default,
+            cmds.empty() ? "none" : cmds.c_str(), census.c_str(), actions::record_version(t.slot), event_lane::line(runner()).c_str());
+    if (!t.let_go) send_end(t.slot, t.chara, t.id, how, entered_photo);
+    story_players::involved(t.slot, "had the last scene");
+    if (t.town) story_notices::town_event_over(t.slot, t.town, !t.defaults && t.force.empty());
+    if (t.row >= 0) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_rows.push_back({t.slot, t.row, t.chara});
+    }
+    g_talk.reset();
+    set_line(-1);
+}
+
+void refuse(unsigned slot, const proto::Intent& in, const std::string& why) {
+    NXLOG_I(kTag, "talks: ask %u from slot %u for creature %u refused: %s", in.seq, slot, in.chara, why.c_str());
+    send_end(slot, in.chara, 0, why);
+}
+
+// Why nothing can start on the lane now.
+std::string lane_taken(const Runner& r) {
+    if (g_talk) return text("talk %u of slot %u is running", g_talk->id, g_talk->slot);
+    if (g_blocked) return "the last talk's event has not let go yet";
+    if (r.busy() || r.pending) return "the world is playing an event";
+    return {};
+}
+
+void start(::Ctx* c, const Ask& ask, bool up) {
+    const unsigned slot = ask.slot;
+    const proto::Intent& in = ask.in;
+    const bool newcomer = ask.row >= 0;
+    const Runner r = runner();
+    if (newcomer) {
+        NXLOG_I(kTag, "talks: slot %u meets the newcomer of shaking grass row %d (creature %u, held by %u); lane %s, event bus hold %u", slot, ask.row,
+                in.chara, arrival::holder(g_base, ask.row), event_lane::line(r).c_str(), bus_byte());
+    } else {
+        NXLOG_I(kTag, "talks: ask %u from slot %u, creature %u (actor 0x%x there); lane %s", in.seq, slot, in.chara, in.actor, event_lane::line(r).c_str());
+        if (in.swap == proto::Intent::kTalkCraftInspect)
+            NXLOG_I(kTag, "talks: ask %u is craft-station inspect (param 0x%x)", in.seq, in.swap_items[0] & 0xffffu);
+        else if (in.swap)
+            NXLOG_I(kTag, "talks: ask %u is swap %u at its stand: item 0x%x x%u for item 0x%x x%u", in.seq, in.swap, in.swap_items[0], in.swap_items[1],
+                    in.swap_items[2], in.swap_items[3]);
+    }
+    if (!up) return refuse(slot, in, "no area is loaded on the server");
+    if (const std::string busy = lane_taken(r); !busy.empty()) {
+        if (g_talk && g_talk->slot != slot) {
+            g_talk->wanted_s = now_s();
+            NXLOG_I(kTag, "talks: slot %u waits for talk %u of slot %u, whose player last pressed something %.0f s ago", slot, g_talk->id, g_talk->slot,
+                    g_talk->wanted_s - g_talk->key_s);
+        }
+        return refuse(slot, in, busy);
+    }
+    const uint64_t actor = newcomer ? 0 : residents::actor_of(g_base, in.chara);
+    const uint64_t ctx = newcomer ? guest::deref(g_base + L::kArrivalManager) : guest::deref(guest::deref(g_base + L::kTalkCtxGot));
+    if (!ctx || (!newcomer && !actor)) return refuse(slot, in, "that creature is not there");
+    if (in.swap == proto::Intent::kTalkCraftInspect && !L::kCraftInspectStart)
+        return refuse(slot, in, "this game version has no craft-station inspect");
+    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && !L::kSwapStart)
+        return refuse(slot, in, "this game version has no swaps");
     Talk t;
     t.id = ++g_ids;
     t.slot = slot;
     t.chara = in.chara;
-    t.client_actor = in.actor;
-    t.asked_s = now;
-    NXLOG_I(kTag, "talks: talk %u asked by %s (intent %u): resident %u (client actor id 0x%x); %s", t.id, who(slot).c_str(), in.seq, in.chara, in.actor,
-            places_line().c_str());
-    g_queue.push_back(std::move(t));
-}
-
-void status(double now) {
-    if (now - g_status_s < 1.0) return;
-    g_status_s = now;
-    std::vector<std::string> v;
-    for (unsigned p = 0; p < kPlaces; ++p) {
-        std::string l = "place " + std::to_string(p) + " (lane " + std::to_string(lane_of(p)) + "): ";
-        if (g_places[p]) {
-            const Talk& t = *g_places[p];
-            char b[160];
-            std::snprintf(b, sizeof b, "talk %u of %s with resident %u, %.0f s%s", t.id, who(t.slot).c_str(), t.chara, now - t.started_s,
-                          t.orphan ? ", orphaned" : "");
-            l += b;
-        } else l += "free";
-        if (!p) l += "; " + lane_line(0);
-        v.push_back(l);
-    }
-    v.push_back("talk queue: " + std::to_string(g_queue.size()) + " waiting; " + std::to_string(g_started) + " started, " + std::to_string(g_ended) +
-                " ended, " + std::to_string(g_refused) + " refused; at most " + std::to_string(g_most) + " at once");
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_status = std::move(v);
-}
-
-// Lane 1's talks, one image after the other: loaded, checked, its queue dispatched and its runner ticked (both through the scoped
-// hooks above; the game never ticks lane 1 offline), saved.
-void tick_lane1(::Ctx* c, double now) {
-    for (unsigned p = 1; p < kPlaces; ++p) {
-        if (!g_places[p]) continue;
-        if (!talk_lanes::load(p - 1)) {
-            NXLOG_W(kTag, "talks: talk %u: its lane-1 image %u could not be loaded this frame", g_places[p]->id, p - 1);
-            continue;
+    t.row = ask.row;
+    t.meeting = newcomer;
+    t.actor_id = newcomer ? 0 : guest::rd<uint16_t>(actor + L::kPlayerActorId);   // the scene makes the creature
+    t.start_s = t.state_s = t.moved_s = t.key_s = t.asked_s = now_s();
+    if (t.actor_id != in.actor)
+        NXLOG_W(kTag, "talks: creature %u is actor 0x%x here and 0x%x for slot %u", in.chara, t.actor_id, in.actor, slot);
+    t.hand = talk_hand::of(slot, in);
+    g_talk = std::move(t);
+    talk_window::begin(g_talk->id);
+    talk_screen::begin(g_talk->id);
+    uint64_t said = 0;
+    std::string why, gate;
+    int tests = 0;
+    const bool acted = scoped(c, *g_talk, [&] {
+        const uint64_t sp = guest::scratch(c, 0x200);
+        if (newcomer) {
+            said = guest::call_n<4>(c, g_base + L::kArrivalMeet, {ctx, static_cast<uint64_t>(ask.row), 1, kLane}, sp) & 1;
+            return;
         }
-        g_live[1] = static_cast<int>(p);
-        talk_window::select(1, g_places[p]->id);
-        progress(p, now);
-        const uint64_t q = queue(), r = runner(1);
-        if (g_places[p] && q && r) guest::call(c, g_base + L::kQueueDispatch, q, 1);
-        if (g_places[p] && q && r) guest::call(c, g_base + L::kRunnerTick, r);
-        if (g_places[p]) talk_lanes::save(p - 1);
-        g_live[1] = -1;
-        talk_window::release(1);
+        guest::wr<uint16_t>(sp + 0x10, g_talk->actor_id);
+        if (in.swap == proto::Intent::kTalkCraftInspect) {   // Drifloon doll inspect (Dream Island trip)
+            guest::call_n<3>(c, g_base + L::kCraftInspectStart, {kLane, in.swap_items[0] & 0xffffu, sp + 0x10}, sp);
+            said = !g_talk->queued.empty();
+            return;
+        }
+        if (in.swap) {   // the game's own start for it; what it queues is the talk
+            guest::call_n<7>(c, g_base + L::kSwapStart, {kLane, sp + 0x10, in.swap, in.swap_items[0], in.swap_items[1], in.swap_items[2], in.swap_items[3]}, sp);
+            said = !g_talk->queued.empty();
+            return;
+        }
+        gate = gates(c);
+        g_tests = 0;
+        said = guest::call_n<4>(c, g_base + L::kTalkStart, {ctx, kLane, sp + 0x10, 1}, sp) & 1;
+        tests = std::exchange(g_tests, -1);
+        if (!said) return;
+        // The button handler tells the contents who was talked to right after a start. Here too, in the same order.
+        const uint64_t gm = guest::deref(guest::deref(g_base + L::kGameManagerGot));
+        const uint64_t contents = gm ? guest::deref(gm + L::kGameContents) : 0;
+        if (contents && !g_talk->queued.empty()) guest::call(c, g_base + L::kTalkedNotice, contents, sp + 0x10, 0, 0, 0, sp);
+    }, &why);
+    if (acted && !newcomer && !in.swap) NXLOG_I(kTag, "talks: gates: %s; %d online rules asked", gate.c_str(), tests);
+    if (!acted || !said || g_talk->queued.empty()) {
+        if (acted) why = said ? "the game started the talk but queued no event" : "the game has nothing to say here";
+        talk_window::end();
+        talk_screen::end();
+        talk_photo::drop();
+        talk_window::take();
+        g_talk.reset();
+        return refuse(slot, in, why);
     }
+    set_line(static_cast<int>(slot));
+    NXLOG_I(kTag, "talks: talk %u started: slot %u with creature %u, event %u, scene %d", g_talk->id, slot, in.chara, g_talk->queued[0].event,
+            static_cast<int32_t>(g_talk->queued[0].scene));
+    proto::Present p;
+    p.type = proto::PresentType::Start;
+    send(*g_talk, std::move(p));
+}
+
+void answer_default(Talk& t, const talk_window::Wait& w, const char* why) {
+    const proto::Answer a = default_answer(t.id, w);
+    std::string err;
+    const bool ok = talk_window::answer(a, &err);
+    ++t.by_default;
+    NXLOG_I(kTag, "talks: talk %u %u answered by default (%s) because %s, after %.1f s%s%s", t.id, w.seq,
+            w.type == proto::PresentType::Choices ? ("entry " + std::to_string(a.index)).c_str() : "advance", why, now_s() - t.wait_s,
+            ok ? "" : ": NOT taken, ", err.c_str());
+}
+
+void take_answer(unsigned slot, const proto::Answer& a) {
+    std::string why = "no such talk of this player runs";
+    if (g_talk && g_talk->slot == slot && a.talk == g_talk->id) {
+        Talk& t = *g_talk;
+        if (a.type == proto::AnswerType::StillUp) {   // also of a wait that was answered meanwhile: that one asks no more
+            if (a.index) t.key_s = now_s();
+            talk_window::Wait w;
+            talk_screen::Wait s;
+            if ((talk_window::waiting(&w) && w.seq == a.seq) || (talk_screen::waiting(&s) && s.seq == a.seq)) t.sign_s = now_s();
+            return;
+        }
+        if (t.defaults) why = "the talk is on default answers";
+        else if (a.type == proto::AnswerType::CommandDone) {
+            if (talk_screen::answer(a, &why)) {
+                ++t.answers;
+                t.key_s = now_s();
+                return;
+            }
+        } else if (talk_window::answer(a, &why)) {
+            ++t.answers;
+            t.key_s = now_s();
+            NXLOG_I(kTag, "talks: talk %u %u answered after %.1f s: %s", t.id, a.seq, now_s() - t.wait_s,
+                    a.type == proto::AnswerType::Choice ? ("entry " + std::to_string(a.index)).c_str() : "advance");
+            return;
+        }
+    }
+    NXLOG_I(kTag, "talks: answer of slot %u to talk %u, %u dropped: %s", slot, a.talk, a.seq, why.c_str());
+}
+
+// Nothing is on the player's screen for what was asked at `since`: the talk goes to its end on default answers.
+void watch_player(Talk& t, double since, double now) {
+    t.asked_s = now;
+    if (now - std::max(since, t.sign_s) > kSilentSeconds) use_defaults(t, "the player's game shows nothing of it");
+}
+
+// The commands on the player's screen. True while one of them holds the script.
+bool watch_screen(Talk& t, double now) {
+    talk_screen::Wait s;
+    if (!talk_screen::waiting(&s)) return false;
+    t.moved_s = now;
+    watch_player(t, s.since, now);
+    if (t.defaults) t.by_default += talk_screen::cancel(t.defaults);
+    return true;
+}
+
+// The script stands at a text, a list or a screen of the player's: nothing of the talk goes on before it gets an answer. What a player moves
+// in a creature's storage comes with that answer, bag and storage in one.
+bool at_text(const Talk& t) {
+    talk_window::Wait w;
+    talk_screen::Wait s;
+    return t.current && t.force.empty() && runner().now == L::kRunnerScript && (talk_window::waiting(&w) || talk_screen::waiting(&s));
+}
+
+// The limits of the running talk.
+void watch(double now) {
+    Talk& t = *g_talk;
+    look();
+    follow(t.queued);
+    if (!t.current && t.queued.empty()) return over("done");
+    const Runner r = runner();
+    if (!t.force.empty()) {
+        talk_window::Wait asked;   // the one kind of window a cut scene still opens
+        if (t.worlds && talk_window::waiting(&asked)) answer_default(t, asked, "the scene goes on without a player");
+        if (now - t.force_s <= (t.worlds ? scene_limits::kEndSeconds : kForceSeconds)) return;
+        NXLOG_E(kTag, "talks: the lane is not free %.0f s after a forced end: %s; the seat is let go and no talk starts until the lane is idle",
+                now - t.force_s, where(t).c_str());
+        g_abandoned.insert(g_abandoned.end(), t.queued.begin(), t.queued.end());
+        g_blocked = true;
+        return over("given up");
+    }
+    const snapshot::Held held = snapshot::held();
+    // One rule for every text, list and screen of a talk, the town computer too. Any button starts it again.
+    const char* idle = now - t.key_s > kIdleSeconds ? "the player did nothing for too long"
+                       : held.join && now - t.key_s > kIdleJoinSeconds ? "the player did nothing, and somebody waits to join"
+                       : held.seconds > kIdleSaveSeconds && now - t.key_s > kIdleSaveSeconds ? "the player did nothing, and the world waits to be saved"
+                       : t.wanted_s != 0 && now - t.wanted_s < kWantedSeconds && now - t.key_s > kIdleWantedSeconds
+                           ? "the player did nothing, and another player waits to talk"
+                           : nullptr;
+    if (idle) use_defaults(t, idle);
+    if (t.defaults && now - t.defaults_s > t.defaults_limit) return force_end(t, text("%.0f s of default answers did not end it", t.defaults_limit));
+    if (!t.current) {   // queued: the world's own event may run first
+        if (!r.busy() && now - std::max(t.start_s, t.state_s) > kStartSeconds) force_end(t, "its event never started");
+        if (r.busy()) t.state_s = now;
+        if (t.behind_s == 0) t.behind_s = now;
+        if (now - t.behind_s > kBehindSeconds) {
+            t.worlds = false;   // that was the event before: the world's own that runs now is not this talk's to end
+            force_end(t, "the world's event before it does not end");
+        }
+        return;
+    }
+    t.behind_s = 0;
+    const bool on_screen = watch_screen(t, now);
+    talk_window::Wait w;
+    if (talk_window::waiting(&w)) {
+        if (w.seq != t.wait_seq) {
+            t.wait_seq = w.seq;
+            t.wait_s = now;
+        }
+        t.moved_s = now;
+        watch_player(t, t.wait_s, now);
+        if (t.defaults) answer_default(t, w, t.defaults);
+        return;
+    }
+    if (on_screen) return;
+    const double stall = now - t.slow_s < 5.0 ? kSlowStallSeconds : kStallSeconds;   // a hitch of the server is no other command
+    if (r.now == L::kRunnerScript && now - t.moved_s > stall) return force_end(t, text("no progress for %.0f s", stall));
+    if (r.now == L::kRunnerScript && now - t.asked_s > kAloneSeconds) return force_end(t, text("nothing for the player for %.0f s", kAloneSeconds));
+    if (r.now != L::kRunnerScript && now - t.state_s > kStateSeconds) force_end(t, text("runner state %u for %.0f s", r.now, kStateSeconds));
 }
 
 }  // namespace
 
 void install(HookSet& hooks, uint64_t base) {
+    stop();
     g_base = base;
-    talk_lanes::start(base);
+    scene_limits::start(base);
     talk_window::install(hooks, base);
-    hooks.add_entry(base + L::kRunnerTick, &on_runner_tick);
+    talk_screen::start(hooks, base);
+    hooks.add_entry(base + L::kEventQueueEnqueue, &on_enqueue);
     hooks.add_entry(base + L::kQueueDispatch, &on_queue_dispatch);
-    hooks.add_entry(base + L::kScriptDispatch, &on_dispatch);
-    NXLOG_I(kTag, "talks: up (%u places: lane 1's %u images first, then lane 0; queue %.0f s, start %.0f s, answer %.0f s, talk %.0f s, "
-                  "orphan %.0f s; speaker-only)",
-            kPlaces, talk_lanes::kImages, kQueueSeconds, kStartSeconds, kAnswerSeconds, kTalkSeconds, kOrphanSeconds);
+    hooks.add_entry(base + L::kRunnerTick, &on_runner_tick);
+    hooks.add_entry(base + L::kScriptDispatch, &on_script);
+    hooks.add_mid(base + L::kTalkCond19Mid, &on_online_rule<0x19>);
+    hooks.add_mid(base + L::kTalkCond60Mid, &on_online_rule<0x60>);
+    hooks.add_entry(base + L::kTalkCond22Entry, &on_online_rule<0x22>);
+    NXLOG_I(kTag, "talks: up (one talk at a time; a player may read for %.0f s, a talk nobody sees ends after %.0f s, one that stands still after %.0f s)",
+            kIdleSeconds, kSilentSeconds, kStallSeconds);
 }
 
 void stop() {
-    NXLOG_I(kTag, "talks: stop: %llu started, %llu ended, %llu refused, %zu queued, at most %u at once", static_cast<unsigned long long>(g_started),
-            static_cast<unsigned long long>(g_ended), static_cast<unsigned long long>(g_refused), g_queue.size(), g_most);
+    if (g_talk) NXLOG_W(kTag, "talks: stopped during %s", where(*g_talk).c_str());
     g_base = 0;
+    scene_limits::stop();
     talk_window::stop();
-    g_cues = 0;
-    talk_lanes::stop();
-    g_queue.clear();
-    for (auto& p : g_places) p.reset();
-    g_live = {0, -1};
+    talk_screen::stop();
+    talk_photo::drop();
+    g_talk.reset();
+    g_abandoned.clear();
+    g_blocked = g_seen_busy = g_judged = g_taken_over = false;
+    g_asker = 0;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_asks_in.clear();
-    g_answers_in.clear();
-    g_gone_in.clear();
+    g_asks.clear();
+    g_rows.clear();
+    g_answers.clear();
+    g_leavers.clear();
     g_out.clear();
+    g_running = -1;
+    g_busy = g_finishing = g_end = false;
 }
 
 void push(unsigned slot, const proto::Intent& in) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_asks_in.push_back({slot, in});
+    g_asks.push_back({slot, in});
+}
+
+void meet(unsigned slot, uint8_t row) {
+    if (slot >= players::kSlots) return;
+    Ask a{slot, {}, row};
+    a.in.chara = arrival::creature(g_base, row);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_asks.push_back(std::move(a));
+}
+
+std::string taken() {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_finishing) return g_finish_why;
+        if (g_running >= 0 || !g_asks.empty()) return "another talk is running or about to";
+    }
+    return lane_taken(runner());
 }
 
 void answer(unsigned slot, const proto::Answer& a) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_answers_in.push_back({slot, a});
+    g_answers.push_back({slot, a});
 }
 
-void seat(unsigned slot, const std::string& name) {
-    if (slot >= players::kSlots) return;
+void leaving(unsigned slot, const char* why) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_names_in[slot] = name;
+    std::erase_if(g_asks, [slot](const Ask& a) {
+        if (a.slot != slot) return false;
+        if (a.row >= 0) g_rows.push_back({slot, a.row, a.in.chara});
+        return true;
+    });
+    if (g_running == static_cast<int>(slot)) g_leavers.push_back({slot, why ? why : ""});
 }
 
-void gone(unsigned slot, const char* why) {
-    if (slot >= players::kSlots) return;
+bool running(unsigned slot) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_gone_in.push_back({slot, why});
+    return g_running == static_cast<int>(slot);
+}
+
+void finish(const char* why) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_finishing) NXLOG_I(kTag, "talks: no new talks (%s)%s", why, g_busy ? "; the running one is brought to its end" : "");
+    g_finishing = true;
+    g_finish_why = why;
+}
+
+void resume() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_finishing) NXLOG_I(kTag, "talks: talks are welcome again");
+    g_finishing = false;
+}
+
+std::string end_now() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_running < 0) return "endtalk: no talk runs";
+    g_end = true;
+    return "endtalk: the talk of slot " + std::to_string(g_running) + " is forced to its end; what it had not recorded yet is lost";
+}
+
+bool at_rest() {
+    return !g_talk || (at_text(*g_talk) && !g_talk->defaults && actions::record_version(g_talk->slot) == g_talk->bag);
+}
+
+bool busy() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_running >= 0;
 }
 
 std::vector<Out> take() {
@@ -802,55 +1006,72 @@ std::vector<Out> take() {
     return v;
 }
 
-bool holds_lane0() { return g_places[0].has_value(); }
-
-std::vector<std::string> status_lines() {
+proto::Present line() {
     std::lock_guard<std::mutex> lk(g_mu);
-    return g_status;
+    return line_present(g_busy);
 }
 
 void game_frame(::Ctx* c, bool stage_up) {
     if (!g_base) return;
-    std::vector<std::pair<unsigned, proto::Intent>> asks;
+    std::vector<Ask> asks;
+    std::vector<arrival::Held> rows;
     std::vector<std::pair<unsigned, proto::Answer>> answers;
-    std::vector<std::pair<unsigned, std::string>> gone_now;
-    take_inputs(&asks, &answers, &gone_now);
+    std::vector<std::pair<unsigned, std::string>> leavers;
+    bool finishing = false, end = false;
+    std::string finish_why;
+    const bool copying = stage_up && snapshot::copying();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!copying) {
+            answers.swap(g_answers);
+            end = std::exchange(g_end, false);
+        }
+        leavers.swap(g_leavers);
+        finishing = g_finishing;
+        finish_why = g_finish_why;
+        // One ask a frame. Its seat counts as talking from here on, so a player who quits now keeps body and bag until it is settled.
+        if (!copying && !g_asks.empty()) {
+            asks.push_back(g_asks.front());
+            g_asks.erase(g_asks.begin());
+            if (g_running < 0 && !finishing) g_running = static_cast<int>(asks[0].slot);
+        }
+    }
     const double now = now_s();
-    for (const auto& [slot, why] : gone_now) on_gone(slot, why);
-    for (const auto& [slot, in] : asks) on_ask(slot, in, stage_up, now);
-    route_shown();   // what the game's own lane-0 tick showed this frame goes out before the answers move the windows on
-    for (const auto& [slot, a] : answers) on_answer(slot, a);
-    if (!stage_up) return status(now);
-    if (g_places[0]) progress(0, now);
-    tick_lane1(c, now);
-    while (!g_queue.empty()) {
-        const int place = free_place();
-        if (place < 0) break;
-        Talk t = std::move(g_queue.front());
-        g_queue.pop_front();
-        start(c, std::move(t), static_cast<unsigned>(place));
-    }
-    for (size_t i = 0; i < g_queue.size();) {
-        Talk& t = g_queue[i];
-        if (now - t.asked_s > kQueueSeconds) {
-            NXLOG_I(kTag, "talks: talk %u of %s waited %.0f s for a place: dropped (%s)", t.id, who(t.slot).c_str(), kQueueSeconds, places_line().c_str());
-            end_present(t, "every talk place stayed busy");
-            g_queue.erase(g_queue.begin() + static_cast<long>(i));
-            continue;
+    if (!stage_up) {
+        if (g_talk) {
+            NXLOG_W(kTag, "talks: the area went away during talk %u of slot %u: it ends here and nothing more is recorded", g_talk->id, g_talk->slot);
+            over("the area went away");
         }
-        if (!t.told_queued) {
-            t.told_queued = true;
-            NXLOG_I(kTag, "talks: talk %u of %s waits for a place: place %zu in the queue (%s)", t.id, who(t.slot).c_str(), i + 1, places_line().c_str());
-            proto::Present p;
-            p.type = proto::PresentType::Queued;
-            p.value = static_cast<uint32_t>(i + 1);
-            p.why = "every talk place is busy";
-            present(t, p);
+        g_abandoned.clear();
+        g_blocked = g_seen_busy = false;
+        drop_question();
+    } else {
+        for (const auto& [slot, a] : answers) take_answer(slot, a);
+        for (const auto& [slot, why] : leavers)
+            if (g_talk && g_talk->slot == slot) use_defaults(*g_talk, "the player left");
+        if (g_talk && finishing) use_defaults(*g_talk, "the server needs the talk to end", kFinishSeconds);
+        if (g_talk && end) force_end(*g_talk, "asked for on the console");
+        if (!g_talk) look();
+        else if (!copying || !at_text(*g_talk)) watch(now);   // no default answer during the copy either
+        if (g_blocked && !runner().busy()) {
+            g_blocked = false;
+            NXLOG_I(kTag, "talks: the lane is idle again: talks may start");
         }
-        ++i;
     }
-    route_shown();
-    status(now);
+    for (const Ask& a : asks) {
+        if (finishing) refuse(a.slot, a.in, finish_why);
+        else start(c, a, stage_up);
+        if (a.row >= 0 && !(g_talk && g_talk->row == a.row)) rows.push_back({a.slot, a.row, a.in.chara});
+    }
+    if (!asks.empty() && !g_talk) set_line(-1);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        rows.insert(rows.end(), g_rows.begin(), g_rows.end());
+        g_rows.clear();
+    }
+    scene_limits::game_frame(stage_up, g_talk && g_talk->current, g_talk.has_value());
+    if (!stage_up) return;   // the area took its grass along
+    for (const arrival::Held& h : rows) arrival::give_back(c, g_base, h);
 }
 
 }  // namespace nxrt::games::pkp::world::server::talks

@@ -3,11 +3,16 @@
 // lifted game code, the data-table row lookup). Header only; every helper is the exact code the hook files carried before.
 #pragma once
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <mutex>
 
+#include "core/pkp_game_version.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/log.h"
 #include "nxrt/memory.h"
 
 namespace nxrt::games::pkp::guest {
@@ -36,6 +41,77 @@ inline uint64_t deref(uint64_t a) {
 // the game's frame is above it): the value to pass as a call's sp, with the arguments from + 0x10 up (`room` bytes below the stack).
 inline uint64_t scratch(::Ctx* c, uint64_t room = 0x100) { return (c->x[31] - room) & ~uint64_t{0xf}; }
 
+namespace detail {
+
+// Counts missing-address calls per call site and logs a periodic summary so a run never goes silent after one noisy caller.
+inline void missing_address(void* caller) {
+    struct Entry {
+        void* at = nullptr;
+        uint64_t count = 0;
+    };
+    struct State {
+        std::mutex mu;
+        std::array<Entry, 64> sites{};
+        size_t used = 0;
+        uint64_t total = 0;
+        uint64_t overflow = 0;
+        std::chrono::steady_clock::time_point last_summary{};
+    };
+    static State st;
+
+    bool first_hit = false;
+    bool overflow_first = false;
+    char summary[512];
+    summary[0] = '\0';
+    {
+        std::lock_guard<std::mutex> lk(st.mu);
+        ++st.total;
+        size_t i = 0;
+        for (; i < st.used; ++i)
+            if (st.sites[i].at == caller) break;
+        if (i < st.used) {
+            ++st.sites[i].count;
+        } else if (st.used < st.sites.size()) {
+            st.sites[st.used++] = {caller, 1};
+            first_hit = true;
+        } else {
+            overflow_first = (++st.overflow == 1);
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (st.total == 1) st.last_summary = now;
+        if (st.total > st.used && (st.total == 40 || now - st.last_summary >= std::chrono::seconds(10))) {
+            st.last_summary = now;
+            int n = std::snprintf(summary, sizeof summary, "port: missing-address calls (%llu total):", static_cast<unsigned long long>(st.total));
+            for (size_t k = 0; k < st.used && n > 0 && static_cast<size_t>(n) < sizeof summary - 32; ++k)
+                n += std::snprintf(summary + n, sizeof summary - static_cast<size_t>(n), "%s %p x%llu", k ? "," : "", st.sites[k].at,
+                                   static_cast<unsigned long long>(st.sites[k].count));
+            if (st.overflow && n > 0 && static_cast<size_t>(n) < sizeof summary - 32)
+                std::snprintf(summary + n, sizeof summary - static_cast<size_t>(n), ", +%llu other", static_cast<unsigned long long>(st.overflow));
+        }
+    }
+    if (first_hit)
+        NXLOG_E("pkp", "port: a game function without a checked address was asked for, call left out (asked at %p)", caller);
+    else if (overflow_first)
+        NXLOG_E("pkp", "port: more than %zu call sites asked for a function without a checked address (latest %p)", st.sites.size(), caller);
+    if (summary[0]) NXLOG_E("pkp", "%s", summary);
+}
+
+}  // namespace detail
+
+// dispatch_call for a function named in pkp_layout.h. On 3.0.0 a function without a checked address there is V300(0, ...), so it comes here
+// as the start of main: the call is left out, answers 0 and is named in the log by the place that asked. It must not happen at all: what
+// needs such a function is off (core/pkp_port.h).
+inline void run(::Ctx* c, uint64_t fn) {
+    if constexpr (kGameBuild != 201) {
+        if (fn == mem::kMainBase || !fn) [[unlikely]] {
+            detail::missing_address(__builtin_return_address(0));
+            c->x[0] = 0;
+            return;
+        }
+    }
+    dispatch_call(c, fn);
+}
+
 // Runs the guest function at `fn` (absolute) on `c` with x0..x(N-1) = args (missing ones 0) and, when sp is nonzero, that stack pointer.
 // Registers past x(N-1) keep the caller's values. The whole context is restored afterwards; returns x0.
 template <size_t N>
@@ -43,7 +119,7 @@ uint64_t call_n(::Ctx* c, uint64_t fn, const std::array<uint64_t, N>& args, uint
     const ::Ctx saved = *c;
     for (size_t i = 0; i < N; ++i) c->x[i] = args[i];
     if (sp) c->x[31] = sp;
-    dispatch_call(c, fn);
+    run(c, fn);
     const uint64_t r = c->x[0];
     *c = saved;
     return r;
@@ -60,7 +136,7 @@ uint64_t call_nf(::Ctx* c, uint64_t fn, const std::array<uint64_t, N>& args, con
         c->v[i].f[0] = fargs[i];
     }
     if (sp) c->x[31] = sp;
-    dispatch_call(c, fn);
+    run(c, fn);
     const uint64_t r = c->x[0];
     if (after) *after = *c;
     *c = saved;

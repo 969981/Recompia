@@ -2,6 +2,7 @@
 // World server: pause-when-empty (pkp_world_pause.h).
 #include "world/server/pkp_world_pause.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 
@@ -41,6 +42,7 @@ uint16_t g_pause_year = 0;
 uint8_t g_pause_month = 0;
 uint8_t g_pause_day = 0;
 uint64_t g_clock_fixes = 0;
+std::atomic<uint64_t> g_skip_res_mid{0}, g_skip_res_end{0};   // 3.0.0: the second and third part; g_skip_res counts the first
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -55,7 +57,7 @@ bool event_running() {
     const uint64_t r = guest::deref(g_base + L::kEventRunners);
     if (!guest::ok(r, 2 * L::kRunnerSize)) return false;
     for (uint64_t s = 0; s < 2; ++s)
-        if (guest::rd<uint32_t>(r + s * L::kRunnerSize + L::kRunnerNow) < 9) return true;
+        if (guest::rd<uint32_t>(r + s * L::kRunnerSize + L::kRunnerNow) < L::kRunnerIdleFrom) return true;
     return false;
 }
 
@@ -76,7 +78,29 @@ int on_population(::Ctx*, uint64_t, void*) {
     return 1;
 }
 
-int on_resident_update(::Ctx* c, uint64_t, void*) {
+// 3.0.0: the creature whose update this frame is held, by creature number. The first part decides and the other two follow it, so a pause or
+// an event that starts in between never lets part of an update run. The game ends the first part for all creatures before the second starts.
+// The game numbers creatures from 0 (players from 1), so the number is the place in this list as it is.
+std::array<std::atomic<uint64_t>, L::kManagerKind2Count> g_held{};
+
+int on_resident_part(::Ctx* c, void* part) {
+    const uint64_t a = c->x[0];
+    if (a < kGuestFloor || guest::rd<uint64_t>(a) != g_res_vt) return 0;
+    const unsigned slot = guest::rd<uint16_t>(a + L::kPlayerActorId) & 0xfffu;
+    if (slot >= g_held.size()) return 0;   // not a creature of the game's list: all three parts run
+    if (!part) {
+        const bool hold = g_paused.load(std::memory_order_relaxed) && !event_running();
+        g_held[slot].store(hold ? a : 0, std::memory_order_relaxed);
+        if (hold) g_skip_res.fetch_add(1, std::memory_order_relaxed);
+        return hold;
+    }
+    if (g_held[slot].load(std::memory_order_relaxed) != a) return 0;
+    static_cast<std::atomic<uint64_t>*>(part)->fetch_add(1, std::memory_order_relaxed);
+    return 1;
+}
+
+int on_resident_update(::Ctx* c, uint64_t, void* part) {
+    if constexpr (kGameBuild >= 300) return on_resident_part(c, part);
     if (!g_paused.load(std::memory_order_relaxed)) return 0;
     const uint64_t a = c->x[0];
     if (a < kGuestFloor || guest::rd<uint64_t>(a) != g_res_vt) return 0;
@@ -95,6 +119,37 @@ int on_cm_frame(::Ctx* c, uint64_t, void*) {
     if (event_running()) return 0;
     g_skip_cm.fetch_add(1, std::memory_order_relaxed);
     return 1;
+}
+
+// 3.0.0: the three parts of a creature's update are held together or the pause lets a part of it run.
+void log_resident_parts() {
+    if constexpr (kGameBuild < 300) return;
+    const uint64_t first = g_skip_res.load(), mid = g_skip_res_mid.load(), end = g_skip_res_end.load();
+    if (!first && !mid && !end) {
+        NXLOG_W(kTag, "pause: NO creature update was held; right only while an event runs or with no creature in the area");
+        return;
+    }
+    if (first == mid && first == end)
+        NXLOG_I(kTag, "pause: creature updates held in all three parts: %llu, %llu, %llu", static_cast<unsigned long long>(first),
+                static_cast<unsigned long long>(mid), static_cast<unsigned long long>(end));
+    else
+        NXLOG_W(kTag, "pause: a part of the creature updates STILL RUNS while paused, held: %llu, %llu, %llu", static_cast<unsigned long long>(first),
+                static_cast<unsigned long long>(mid), static_cast<unsigned long long>(end));
+}
+
+// 3.0.0: the game's three creature jobs must call the three functions the hooks are on.
+void check_resident_jobs() {
+    if constexpr (kGameBuild < 300) return;
+    const uint64_t want[] = {L::kResidentUpdate, L::kResidentUpdateMid, L::kResidentUpdateEnd};
+    for (unsigned i = 0; i < 3; ++i) {
+        const uint64_t at = g_base + L::kResidentUpdateCalls[i];
+        const uint32_t word = guest::ok(at, 4) ? guest::rd<uint32_t>(at) : 0;
+        const int64_t to = static_cast<int64_t>(L::kResidentUpdateCalls[i]) + (static_cast<int32_t>(word << 6) >> 6) * int64_t{4};
+        if ((word & 0xfc000000u) == 0x94000000u && to == static_cast<int64_t>(want[i])) continue;
+        NXLOG_W(kTag, "creature update: part %u is NOT where the hook is (the game's job has code %08x): creatures may run where they must not", i + 1, word);
+        return;
+    }
+    NXLOG_I(kTag, "creature update: the game's three jobs call the three functions the hooks are on");
 }
 
 void hold_clock(uint64_t r) {
@@ -152,6 +207,7 @@ void leave_pause(uint64_t r, const char* why) {
             static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_skip_pop.load()),
             static_cast<unsigned long long>(g_skip_res.load()), static_cast<unsigned long long>(g_skip_cm.load()));
     g_clock_was = -1;
+    log_resident_parts();
 }
 
 }  // namespace
@@ -168,6 +224,8 @@ void install(HookSet& hooks, uint64_t main_base, bool enabled) {
     g_clock_was = -1;
     g_clock_fixes = 0;
     g_skip_ai = g_skip_pop = g_skip_res = g_skip_cm = g_pass_cm = g_pass_ev = 0;
+    g_skip_res_mid = g_skip_res_end = 0;
+    for (auto& h : g_held) h.store(0, std::memory_order_relaxed);
     if (!enabled) {
         NXLOG_I(kTag, "pause: world_pause_when_empty = false (world keeps ticking when empty)");
         return;
@@ -175,6 +233,10 @@ void install(HookSet& hooks, uint64_t main_base, bool enabled) {
     hooks.add_entry(main_base + L::kCreatureAiTick, &on_ai_tick);
     hooks.add_entry(main_base + L::kPopulationDriver, &on_population);
     hooks.add_entry(main_base + L::kResidentUpdate, &on_resident_update);
+    if constexpr (kGameBuild >= 300) {
+        hooks.add_entry(main_base + L::kResidentUpdateMid, &on_resident_update, &g_skip_res_mid);
+        hooks.add_entry(main_base + L::kResidentUpdateEnd, &on_resident_update, &g_skip_res_end);
+    }
     hooks.add_entry(main_base + L::kCharacterManagerFrame, &on_cm_frame);
     NXLOG_I(kTag, "pause: world_pause_when_empty = true (hooks on AI tick, population, residents, CM; pauses %.0f s after stage up when empty)",
             kSettleSeconds);
@@ -189,6 +251,7 @@ void game_frame(bool stage_up) {
         g_up = stage_up;
         if (stage_up) {
             g_up_s = t;
+            check_resident_jobs();
         } else if (g_paused.load(std::memory_order_relaxed)) {
             leave_pause(save_root(), "stage down");
             return;
@@ -218,6 +281,7 @@ void game_frame(bool stage_up) {
                 static_cast<long long>(tt::real_now() - g_pause_real), guest::rd<float>(r + L::kDaytime),
                 static_cast<unsigned long long>(g_skip_ai.load()), static_cast<unsigned long long>(g_skip_pop.load()),
                 static_cast<unsigned long long>(g_skip_res.load()), static_cast<unsigned long long>(g_skip_cm.load()));
+        log_resident_parts();
     }
 }
 

@@ -14,6 +14,10 @@ namespace {
 constexpr uint64_t kSlot = 16, kSlotItem = 8, kSlotCount = 0xc;
 constexpr uint64_t kScratchRoom = 0x400;   // the two lookups' out words, their stack below
 
+bool valid(const Slice& s) {
+    return s.store && s.count && s.count <= kMaxSlots && guest::ok(s.store + uint64_t{s.first + s.count} * kSlot, 1);
+}
+
 }  // namespace
 
 bool slice(::Ctx* c, uint64_t base, uint32_t kind, uint32_t type, uint32_t id, Slice* out) {
@@ -25,7 +29,19 @@ bool slice(::Ctx* c, uint64_t base, uint32_t kind, uint32_t type, uint32_t id, S
     guest::call(c, base + layout::kSliceOf, type, id & 0xffff, words, words + 4, 0, sp);
     out->first = guest::rd<uint32_t>(words);
     out->count = guest::rd<uint32_t>(words + 4);
-    return out->store && out->count && out->count <= kMaxSlots && guest::ok(out->store + uint64_t{out->first + out->count} * kSlot, 1);
+    return valid(*out);
+}
+
+bool world_slice(::Ctx* c, uint64_t base, uint32_t type, uint32_t id, bool visitor, Slice* out) {
+    *out = Slice{};
+    const uint64_t root = guest::deref(base + layout::kSaveRoot);
+    if (!root) return false;
+    const uint64_t sp = guest::scratch(c, kScratchRoom), words = sp + 0x100;   // u32 first, u32 count
+    guest::wr<uint64_t>(words, 0);
+    out->store = guest::call_n<6>(c, base + layout::kStoreSlice, {root + layout::kStoreHolder, type, id, visitor, words, words + 4}, sp);
+    out->first = guest::rd<uint32_t>(words);
+    out->count = guest::rd<uint32_t>(words + 4);
+    return valid(*out);
 }
 
 std::vector<proto::BagSlot> read(const Slice& s) {
@@ -36,6 +52,14 @@ std::vector<proto::BagSlot> read(const Slice& s) {
         v[i].count = guest::rd<uint8_t>(a + kSlotCount);
     }
     return v;
+}
+
+proto::BagSlot filled(const Slice& s, uint32_t index) {
+    for (const proto::BagSlot& slot : read(s)) {
+        const uint32_t id = slot.item & 0x1fffu;
+        if (id && id <= layout::kItemIdMax && !index--) return slot;
+    }
+    return {};
 }
 
 void write(const Slice& s, const std::vector<proto::BagSlot>& slots) {

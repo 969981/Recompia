@@ -1,108 +1,55 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the game data the world keeps per player (pkp_world_player_data.h). One mutex guards everything (the game thread reads
-// and writes it, the session layer seats players and takes what to send; both rarely).
+// World server: the player slots and each player's ability points (pkp_world_player_data.h). One mutex guards everything (the game
+// thread reads and writes it, the session layer seats players and takes what to send; both rarely).
 #include "world/server/pkp_world_player_data.h"
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <map>
 #include <mutex>
 #include <sstream>
 
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
 #include "core/pkp_save_files.h"
 #include "nxrt/file_write.h"
 #include "nxrt/log.h"
+#include "world/server/pkp_world_bodies.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::player_data {
 namespace {
 
 using proto::kTag;
-constexpr const char* kHead = "recompia-world-player-data 1";
+constexpr const char* kHead = "recompia-world-player-data 2", *kOldHead = "recompia-world-player-data 1";
 
 struct Data {
-    std::set<uint16_t> claims;
-    std::map<uint16_t, Fields> friends;
-    std::vector<uint8_t> stamp;   // the player's own stamp card (empty: none recorded)
+    std::optional<uint16_t> pp;   // empty: this player's game never had a balance yet
+    std::optional<uint16_t> held_pp, saved_pp;   // the balance that belongs to the world save on disk: the only one in the file (hold, keep)
 };
 struct Seat {
     std::string uuid, name, who;   // name: the join name (the game's m_PlayerName in the acting scope); who: the log label
+    bool pp_seeded = false;        // true once stored/initial PP was queued for this seating
+    bool send_pp = false;          // true only on join, travel resend, or refused-update correction
+    bool sync_body_pp = false;     // true when the host body's PP mirror should be updated to match Data::pp
 };
 
 std::mutex g_mu;
 std::map<std::string, Data> g_data;
 std::array<Seat, players::kSlots> g_seats{};
-std::array<bool, players::kSlots> g_send{};
 bool g_dirty = false;
 double g_flushed_s = 0, g_now_s = 0;
 uint64_t g_writes = 0;
 
 std::string path() { return save_files::u8(save_files::save_dir() / "world-server" / "player-data.txt"); }
 
-Data* data_of(unsigned slot) {
-    if (slot >= players::kSlots || g_seats[slot].uuid.empty()) return nullptr;
-    return &g_data[g_seats[slot].uuid];
-}
-
-bool all_zero(const Fields& f) {
-    for (uint8_t b : f)
-        if (b) return false;
-    return true;
-}
-
-proto::PlayerData pack(const Data& d) {
-    proto::PlayerData p;
-    p.claimed.assign(d.claims.begin(), d.claims.end());
-    for (const auto& [chara, f] : d.friends) {
-        proto::FriendRow r;
-        r.chara = chara;
-        std::memcpy(r.bytes, f.data(), f.size());
-        p.friends.push_back(r);
-    }
-    p.stamp = d.stamp;
-    return p;
-}
-
-void mark(unsigned slot) {
-    g_dirty = true;
-    if (slot < players::kSlots) g_send[slot] = true;
-}
-
 void write_locked(double now_s, bool force, const char* why) {
     if (!g_dirty || (!force && now_s - g_flushed_s < kFlushSeconds)) return;
     std::ostringstream o;
     o << kHead << '\n';
-    char t[48];
-    for (const auto& [uuid, d] : g_data) {
-        o << uuid << '\t';
-        if (d.claims.empty()) o << '-';
-        bool first = true;
-        for (uint16_t id : d.claims) {
-            o << (first ? "" : ",") << id;
-            first = false;
-        }
-        o << '\t';
-        first = true;
-        for (const auto& [chara, f] : d.friends) {
-            if (all_zero(f)) continue;
-            o << (first ? "" : ",") << chara << ':';
-            for (uint8_t b : f) {
-                std::snprintf(t, sizeof t, "%02x", b);
-                o << t;
-            }
-            first = false;
-        }
-        if (first) o << '-';
-        o << '\t';
-        if (d.stamp.empty()) o << '-';
-        for (uint8_t b : d.stamp) {
-            std::snprintf(t, sizeof t, "%02x", b);
-            o << t;
-        }
-        o << '\n';
-    }
+    for (const auto& [uuid, d] : g_data)
+        if (d.saved_pp) o << uuid << '\t' << *d.saved_pp << '\n';
     std::string err;
     const std::string p = path();
     g_flushed_s = now_s;
@@ -126,79 +73,169 @@ void load() {
     const std::string p = path();
     std::ifstream f(save_files::from_u8(p));
     if (!f) {
-        NXLOG_I(kTag, "player data: none at %s yet: every player starts with no claims and no friendships of its own", p.c_str());
+        NXLOG_I(kTag, "player data: none at %s yet: every player starts with the game's own ability points", p.c_str());
         return;
     }
     std::string line;
     std::getline(f, line);
     if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line != kHead) {
+    const bool old = line == kOldHead;
+    if (line != kHead && !old) {
         NXLOG_W(kTag, "player data: %s starts with '%s', not '%s': not read (kept until the next write replaces it)", p.c_str(), line.c_str(), kHead);
         return;
     }
-    size_t bad = 0, claims = 0, rows = 0, stamps = 0;
+    size_t bad = 0, balances = 0, ignored = 0;
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
-        const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
-        if (b == std::string::npos || !proto::valid_uuid(line.substr(0, a))) {
-            if (++bad <= 5) NXLOG_W(kTag, "player data: a line of %s does not parse: '%s'", p.c_str(), line.c_str());
+        std::vector<std::string> v;
+        std::stringstream fields(line);
+        for (std::string s; std::getline(fields, s, '\t');) v.push_back(std::move(s));
+        if (v.size() < 2 || !proto::valid_uuid(v[0])) {
+            if (++bad <= 5) NXLOG_W(kTag, "player data: a line of %s does not parse: '%.80s'", p.c_str(), line.c_str());
             continue;
         }
-        Data& d = g_data[line.substr(0, a)];
-        std::stringstream cs(line.substr(a + 1, b - a - 1));
-        for (std::string id; std::getline(cs, id, ',');)
-            if (id != "-" && !id.empty()) d.claims.insert(static_cast<uint16_t>(std::strtoul(id.c_str(), nullptr, 10))), ++claims;
-        const size_t e = line.find('\t', b + 1);   // a 4th field: the stamp card in hex ("-": none); older files have three
-        if (e != std::string::npos) {
-            const std::string s = line.substr(e + 1);
-            if (s != "-" && s.size() % 2 == 0 && s.size() <= 2 * proto::kMaxStampBytes) {
-                d.stamp.resize(s.size() / 2);
-                for (size_t k = 0; k < d.stamp.size(); ++k) d.stamp[k] = static_cast<uint8_t>(std::strtoul(s.substr(2 * k, 2).c_str(), nullptr, 16));
-                ++stamps;
-            }
-        }
-        std::stringstream fs(line.substr(b + 1, e == std::string::npos ? std::string::npos : e - b - 1));
-        for (std::string row; std::getline(fs, row, ',');) {
-            const size_t c = row.find(':');
-            if (c == std::string::npos || row.size() - c - 1 != 2 * proto::kFriendBytes) continue;
-            Fields v{};
-            for (size_t k = 0; k < v.size(); ++k) v[k] = static_cast<uint8_t>(std::strtoul(row.substr(c + 1 + 2 * k, 2).c_str(), nullptr, 16));
-            d.friends[static_cast<uint16_t>(std::strtoul(row.substr(0, c).c_str(), nullptr, 10))] = v;
-            ++rows;
-        }
+        const size_t at = old ? 4 : 1;   // the first format: uuid, claims, friendships, stamp card (from its second version on), ability points
+        for (size_t k = 1; k < v.size() && k < at; ++k) ignored += v[k] != "-";
+        Data& d = g_data[v[0]];
+        if (v.size() <= at || v[at] == "-") continue;
+        uint16_t pp = 0;
+        const char* end = v[at].data() + v[at].size();
+        const auto [ptr, ec] = std::from_chars(v[at].data(), end, pp);
+        if (ec == std::errc{} && ptr == end) d.pp = d.saved_pp = pp, ++balances;
+        else ++bad;
     }
-    NXLOG_I(kTag, "player data: %zu players from %s (%zu claims, %zu friendship rows, %zu stamp cards%s)", g_data.size(), p.c_str(), claims, rows,
-            stamps, bad ? ", some lines skipped" : "");
+    g_dirty = old;   // written again in today's format
+    NXLOG_I(kTag, "player data: %zu players from %s, %zu with ability points%s", g_data.size(), p.c_str(), balances, bad ? ", some lines skipped" : "");
+    if (old) NXLOG_I(kTag, "player data: an older file: %zu per-player claim, friendship and stamp entries ignored, since progress is the world's", ignored);
 }
 
 void seat(unsigned slot, const std::string& uuid, const std::string& name_, const std::string& who_) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_seats[slot] = {uuid, name_, who_};
     const Data& d = g_data[uuid];
-    g_send[slot] = true;
-    NXLOG_I(kTag, "player data: %s seated in slot %u: %zu claims, %zu friendship rows, %zu stamp card bytes of its own", who_.c_str(), slot,
-            d.claims.size(), d.friends.size(), d.stamp.size());
+    g_seats[slot] = {uuid, name_, who_, d.pp.has_value(), d.pp.has_value(), d.pp.has_value()};
+    NXLOG_I(kTag, "player data: %s seated in slot %u: ability points %s", who_.c_str(), slot, d.pp ? std::to_string(*d.pp).c_str() : "not recorded yet");
 }
 
 void unseat(unsigned slot) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
     g_seats[slot] = {};
-    g_send[slot] = false;
+}
+
+void rename(unsigned slot, const std::string& name_, const std::string& who_) {
+    if (slot >= players::kSlots) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_seats[slot].uuid.empty()) return;
+    g_seats[slot].name = name_;
+    g_seats[slot].who = who_;
 }
 
 void resend(unsigned slot) {
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_send[slot] = !g_seats[slot].uuid.empty();
+    if (g_seats[slot].uuid.empty() || !g_data[g_seats[slot].uuid].pp) return;
+    g_seats[slot].send_pp = true;
+    g_seats[slot].sync_body_pp = true;
+}
+
+void sync_pp(::Ctx* c, uint64_t base, bool up) {
+    if (!up || !base) return;
+    std::optional<uint16_t> initial_pp;
+    if (layout::kAbilityTuningRoot) {
+        const uint64_t tuning = guest::deref(guest::deref(base + layout::kAbilityTuningRoot));
+        uint32_t initial = 0;
+        if (tuning && guest::read(tuning + layout::kInitialPP, initial) && initial <= UINT16_MAX)
+            initial_pp = static_cast<uint16_t>(initial);
+    }
+    for (unsigned slot = 0; slot < players::kSlots; ++slot) {
+        std::optional<uint16_t> mirror_pp;
+        std::string owner;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            Seat& s = g_seats[slot];
+            if (s.uuid.empty()) continue;
+            owner = s.uuid;
+            Data& d = g_data[owner];
+            if (!d.pp && initial_pp) {
+                d.pp = *initial_pp;
+                s.pp_seeded = true;
+                s.send_pp = true;
+                s.sync_body_pp = true;
+                NXLOG_I(kTag, "player data: slot %u PP seeded=%u", slot, unsigned(*d.pp));
+            } else if (d.pp && !s.pp_seeded) {
+                s.pp_seeded = true;
+                s.send_pp = true;
+                s.sync_body_pp = true;
+            }
+            if (s.sync_body_pp && d.pp) mirror_pp = *d.pp;
+        }
+        if (!mirror_pp) continue;
+        const auto body = bodies::applied_body(slot, owner);
+        if (!body || players::member_index(body->actor) != slot) continue;
+        if (players::primary_pp(c, base, slot, body->actor, *mirror_pp)) {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_seats[slot].uuid == owner && g_data[owner].pp == mirror_pp)
+                g_seats[slot].sync_body_pp = false;
+        }
+    }
+}
+
+bool update_pp(unsigned slot, int32_t pp, std::string* why) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (slot >= players::kSlots || g_seats[slot].uuid.empty()) {
+        if (why) *why = "slot not seated";
+        return false;
+    }
+    Seat& s = g_seats[slot];
+    Data& d = g_data[s.uuid];
+    if (pp < 0 || pp > UINT16_MAX) {
+        if (why) *why = "PP " + std::to_string(pp) + " cannot be stored";
+        s.send_pp = d.pp.has_value();
+        return false;
+    }
+    const uint16_t next = static_cast<uint16_t>(pp);
+    if (d.pp != next) {
+        d.pp = next;
+        s.sync_body_pp = true;
+    }
+    return true;
+}
+
+void grant_pp(unsigned slot, uint32_t more) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (slot >= players::kSlots || g_seats[slot].uuid.empty()) return;
+    Seat& s = g_seats[slot];
+    std::optional<uint16_t>& pp = g_data[s.uuid].pp;
+    if (!pp) return;   // no balance yet: the first one comes from the game
+    pp = static_cast<uint16_t>(std::min<uint32_t>(*pp + more, UINT16_MAX));
+    s.send_pp = s.sync_body_pp = true;
+}
+
+void hold() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [uuid, d] : g_data) d.held_pp = d.pp;
+}
+
+void keep(uint32_t save) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    size_t changed = 0;
+    for (auto& [uuid, d] : g_data) {
+        if (!d.held_pp) continue;
+        changed += d.saved_pp != d.held_pp;
+        d.saved_pp = d.held_pp;
+        d.held_pp.reset();
+    }
+    if (!changed) return;
+    g_dirty = true;
+    NXLOG_I(kTag, "player data: world save %u is on disk: %zu players' changed ability points of that moment go with it", save, changed);
 }
 
 void game_frame(double now_s) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_now_s = now_s;
-    write_locked(now_s, false, "changed");
+    write_locked(now_s, false, "tried again");
 }
 
 bool seated(unsigned slot) {
@@ -222,96 +259,16 @@ std::string uuid(unsigned slot) {
     return slot < players::kSlots ? g_seats[slot].uuid : std::string();
 }
 
-bool claimed(unsigned slot, uint16_t id) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    const Data* d = data_of(slot);
-    return d && d->claims.count(id);
-}
-
-void add_claim(unsigned slot, uint16_t id) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    Data* d = data_of(slot);
-    if (!d) return;
-    d->claims.insert(id);
-    mark(slot);
-}
-
-int clear_claim(uint16_t id) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    int n = 0;
-    for (auto& [uuid, d] : g_data) {
-        if (!d.claims.erase(id)) continue;
-        ++n;
-        g_dirty = true;
-        for (unsigned s = 0; s < players::kSlots; ++s)
-            if (g_seats[s].uuid == uuid) g_send[s] = true;
-    }
-    return n;
-}
-
-std::set<uint16_t> all_claims() {
-    std::lock_guard<std::mutex> lk(g_mu);
-    std::set<uint16_t> v;
-    for (const auto& [uuid, d] : g_data) v.insert(d.claims.begin(), d.claims.end());
-    return v;
-}
-
-Fields friend_row(unsigned slot, uint16_t chara) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    const Data* d = data_of(slot);
-    if (!d) return Fields{};
-    auto it = d->friends.find(chara);
-    return it == d->friends.end() ? Fields{} : it->second;
-}
-
-std::map<uint16_t, Fields> friend_rows(unsigned slot) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    const Data* d = data_of(slot);
-    return d ? d->friends : std::map<uint16_t, Fields>{};
-}
-
-void set_friend_row(unsigned slot, uint16_t chara, const Fields& f) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    Data* d = data_of(slot);
-    if (!d) return;
-    d->friends[chara] = f;
-    mark(slot);
-}
-
-void set_stamp(unsigned slot, const std::vector<uint8_t>& card) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    Data* d = data_of(slot);
-    if (!d) return;
-    d->stamp = card;
-    mark(slot);
-}
-
-void seed_friend_row(const std::string& uuid, uint16_t chara, const Fields& f) {
-    if (uuid.empty()) return;
-    std::lock_guard<std::mutex> lk(g_mu);
-    Data& d = g_data[uuid];
-    if (all_zero(f)) d.friends.erase(chara);
-    else d.friends[chara] = f;
-    g_dirty = true;
-}
-
-std::vector<Fields> all_rows(uint16_t chara) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    std::vector<Fields> v;
-    for (const auto& [uuid, d] : g_data) {
-        auto it = d.friends.find(chara);
-        if (it != d.friends.end()) v.push_back(it->second);
-    }
-    return v;
-}
-
 std::vector<Send> take() {
     std::lock_guard<std::mutex> lk(g_mu);
     std::vector<Send> v;
     for (unsigned s = 0; s < players::kSlots; ++s) {
-        if (!g_send[s] || g_seats[s].uuid.empty()) continue;
-        g_send[s] = false;
-        v.push_back({s, pack(g_data[g_seats[s].uuid])});
+        Seat& seat = g_seats[s];
+        if (seat.uuid.empty() || !seat.send_pp) continue;
+        const auto& pp = g_data[seat.uuid].pp;
+        if (!pp) continue;
+        seat.send_pp = false;
+        v.push_back({s, {*pp}});
     }
     return v;
 }

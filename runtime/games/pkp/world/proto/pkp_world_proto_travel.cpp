@@ -57,7 +57,7 @@ bool decode(const uint8_t* body, size_t n, Travel* t, std::string* why) {
 const char* travel_name(TravelType t) {
     switch (t) {
         case TravelType::Request: return "request";
-        case TravelType::Ask: return "ask";
+        case TravelType::Notice: return "notice";
         case TravelType::Vote: return "vote";
         case TravelType::Cancel: return "cancel";
         case TravelType::Begin: return "begin";

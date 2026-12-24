@@ -22,7 +22,7 @@ struct State {
     std::deque<proto::Moment> queue;
     uint64_t played_dex = 0;
     uint64_t played_recipe = 0;
-    uint64_t played_habitat = 0;
+    uint64_t played_item = 0;
 };
 
 State& st() {
@@ -30,23 +30,42 @@ State& st() {
     return s;
 }
 
+// The Pokédex event starts without its creature, as the game's own habitat event does. With one, a visitor's game first asks the
+// host for the creature. The co-op connection always refuses that request, and the event would end before it began. The card has its own number.
+bool leave_creature_out(uint64_t base, uint32_t seq) {
+    const uint64_t queue = guest::deref(base + L::kEventQueue), none = guest::deref(base + L::kSceneActorPtr);
+    if (!L::kQueueRecActor || !queue || !guest::ok(none, 2)) return false;
+    for (uint32_t i = 0; i < L::kQueueRecords; ++i) {   // the game takes an event only once, so there is one record at most
+        const uint64_t rec = queue + i * L::kQueueRecSize;
+        if (!guest::ok(rec, L::kQueueRecSize) || guest::rd<uint16_t>(rec + L::kQueueRecId) != L::kDexEvent) continue;
+        const uint16_t was = guest::rd<uint16_t>(rec + L::kQueueRecActor), now = guest::rd<uint16_t>(none);
+        guest::wr<uint16_t>(rec + L::kQueueRecActor, now);
+        NXLOG_I(kTag, "moments: DexRegistered seq %u: event %u (record %u) starts without its creature: 0x%x -> 0x%x", seq, L::kDexEvent, i, was, now);
+        return true;
+    }
+    return false;
+}
+
 void play_one(::Ctx* c, uint64_t base, const proto::Moment& m) {
     State& s = st();
     switch (m.type) {
         case proto::MomentType::DexRegistered: {
-            const uint64_t actor = residents::actor_of(base, m.a);   // a = chara: the server's actor id (b) is not this process's
+            const uint64_t actor = residents::actor_of(base, m.a);   // a = chara; b, the server's actor id, is for the log
             if (!actor) {
                 NXLOG_W(kTag, "moments: DexRegistered seq %u: resident %u (server actor 0x%x) is not on this stage here: scene not played", m.seq,
                         m.a, m.b);
                 break;
             }
             const uint16_t id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
-            const uint64_t sp = guest::scratch(c, 0x40);
-            guest::wr<uint16_t>(sp, id);
-            guest::call(c, base + L::kDexScene, 0u, sp);
+            const uint64_t sp = guest::scratch(c), at = sp + 0x10;
+            guest::wr<uint16_t>(at, id);
+            // On a stack below the number: on the frame's own one the game wrote over it before it read it, and its card had no creature.
+            const bool queued = guest::call(c, base + L::kDexScene, 0u, at, 0, 0, 0, sp) & 1;
             ++s.played_dex;
-            NXLOG_I(kTag, "moments: played DexRegistered seq %u for resident %u (actor 0x%x here, 0x%x on the server, server slot arg %u)", m.seq,
-                    m.a, id, m.b, m.c);
+            NXLOG_I(kTag, "moments: DexRegistered seq %u for resident %u (actor 0x%x here, 0x%x on the server, server slot arg %u) %s", m.seq, m.a, id,
+                    m.b, m.c, queued ? "queued on this player's lane" : "NOT queued: the game refused it");
+            if (queued && !leave_creature_out(base, m.seq))
+                NXLOG_W(kTag, "moments: DexRegistered seq %u: event %u is NOT in the queue: it keeps its creature and will not start", m.seq, L::kDexEvent);
             break;
         }
         case proto::MomentType::RecipeLearned: {
@@ -57,12 +76,10 @@ void play_one(::Ctx* c, uint64_t base, const proto::Moment& m) {
                     m.seq, m.a, m.b, m.c, m.d, m.e);
             break;
         }
-        case proto::MomentType::HabitatFound: {
-            // 0x45f2a0(slot=0, habitat, placed, flag)
-            guest::call(c, base + L::kHabitatScene, 0u, m.a, m.b, m.c);
-            ++s.played_habitat;
-            NXLOG_I(kTag, "moments: played HabitatFound seq %u (habitat %u, placed %u, flag %u) on client slot 0",
-                    m.seq, m.a, m.b, m.c);
+        case proto::MomentType::ItemScene: {   // the game holds it until the PC is closed, as in solo
+            const bool queued = L::kItemScene && (guest::call(c, base + L::kItemScene, 0u, m.a) & 1);
+            ++s.played_item;
+            NXLOG_I(kTag, "moments: ItemScene seq %u (event 0x%x) %s", m.seq, m.a, queued ? "queued on this player's lane" : "NOT queued: the game refused it");
             break;
         }
     }
@@ -75,24 +92,24 @@ void start(uint64_t base) {
     std::lock_guard<std::mutex> lk(s.mu);
     s.base = base;
     s.queue.clear();
-    s.played_dex = s.played_recipe = s.played_habitat = 0;
+    s.played_dex = s.played_recipe = s.played_item = 0;
     NXLOG_I(kTag, "moments: client playback ready (kind %u)", static_cast<unsigned>(proto::Kind::Moment));
 }
 
 void stop() {
     State& s = st();
-    uint64_t d = 0, r = 0, h = 0;
+    uint64_t d = 0, r = 0, i = 0;
     {
         std::lock_guard<std::mutex> lk(s.mu);
         d = s.played_dex;
         r = s.played_recipe;
-        h = s.played_habitat;
+        i = s.played_item;
         s.queue.clear();
         s.base = 0;
     }
-    NXLOG_I(kTag, "moments: client off (%llu dex, %llu recipe, %llu habitat played)",
+    NXLOG_I(kTag, "moments: client off (%llu dex, %llu recipe, %llu item scenes played)",
             static_cast<unsigned long long>(d), static_cast<unsigned long long>(r),
-            static_cast<unsigned long long>(h));
+            static_cast<unsigned long long>(i));
 }
 
 void on_moment(const proto::Moment& m) {

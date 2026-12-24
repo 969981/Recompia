@@ -35,7 +35,13 @@ std::atomic<bool> g_placed{false};
 int g_tries = 0;
 bool g_checking = false;
 double g_warp_s = 0;
-uint64_t g_air_waits = 0, g_event_waits = 0;
+struct Wait {   // what the place waits for before its warp, each with its own time
+    const char* what;
+    double limit_s;
+    double since_s = 0;   // 0: not yet
+    bool over = false;    // the limit is reached: this place no longer waits for it
+};
+Wait g_event_wait{"the end of an event", kEventWaitSeconds}, g_landing_wait{"the landing", kLandingWaitSeconds};
 unsigned g_look_stage = 0;   // the stage whose avatar has the look
 double g_placed_s = 0;       // when the place held (the guard runs kGuardSeconds from then)
 bool g_guarding = false, g_have_last = false;
@@ -49,6 +55,8 @@ uint32_t g_input_mask = 0;
 uint64_t g_input_bound = 1;   // the owner word last logged (1: none yet)
 uint8_t g_input_pad = 0xfe;
 uint8_t g_input_gate = 0xfe;
+
+constexpr double kLineUpWaitSeconds = 5.0;   // for an event or a fall to end, before a player is left where the area put it
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -65,6 +73,27 @@ void apply_look(::Ctx* c, uint64_t own) {
     NXLOG_I(kTag, "own player: stage %u: the server's record of this player's look %s on the own avatar", g_stages, ok ? "applied" : "NOT applied");
 }
 
+void new_wait() {
+    for (Wait* w : {&g_event_wait, &g_landing_wait}) {
+        w->since_s = 0;
+        w->over = false;
+    }
+}
+
+bool still_waits(Wait& w, uint64_t own, double t) {
+    if (w.over) return false;
+    const unsigned form = guest::rd<uint16_t>(own + L::kPlayerForm);
+    if (w.since_s == 0) {
+        w.since_s = t;
+        NXLOG_I(kTag, "own player: the place waits for %s, %.0f s at most (form %u)", w.what, w.limit_s, form);
+    }
+    if (t - w.since_s < w.limit_s) return true;
+    w.over = true;
+    NXLOG_W(kTag, "own player: the place waited %.1f s for %s, which did not come (form %u, in the air %d): the player is warped as it is",
+            t - w.since_s, w.what, form, int(players::airborne(own)));
+    return false;
+}
+
 // The server's Place, once per session: warp on the ground, check the frame after, give up after kPlaceTries (logged).
 void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
     proto::Place p;
@@ -73,13 +102,25 @@ void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
         if (!g_have_place) return;
         p = g_place;
     }
-    if (!p.has) {
-        g_placed = true;
-        NXLOG_I(kTag, "own player: the server has no place for this player (a first join): it stays where the boot put it; placed");
-        return;
-    }
     float at[4] = {};
     players::position(own, at);
+    if (!p.has) {   // a first join, or the arrival in another area: everyone starts from the area's one arrival spot
+        const bool busy = event_running || players::airborne(own);   // a warp does not hold then
+        if (busy && t - g_done_s < kPlaceAfterSeconds + kLineUpWaitSeconds) return;
+        g_placed = true;
+        const uint64_t pm = guest::deref(g_base + L::kPlayerManager);
+        if (busy || !L::kLineUpPlayers || !pm) {
+            NXLOG_I(kTag, "own player: the server has no place for this player: it stays where the area put it (%s); placed",
+                    event_running ? "an event runs" : busy ? "in the air" : "no line-up");
+            return;
+        }
+        guest::call(c, g_base + L::kLineUpPlayers, pm, 0, 0, 0, 0, guest::scratch(c, 0x200));
+        float to[4] = {};
+        players::position(own, to);
+        NXLOG_I(kTag, "own player: the server has no place for this player: member %u goes to its own arrival spot %.1f %.1f %.1f (the area put it at "
+                      "%.1f %.1f %.1f); placed", players::member_index(own), to[0], to[1], to[2], at[0], at[1], at[2]);
+        return;
+    }
     if (g_checking) {
         if (t - g_warp_s < 0.2) return;
         g_checking = false;
@@ -87,7 +128,7 @@ void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
         const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (d <= kPlacedUnits || g_tries >= kPlaceTries) {
             g_placed = true;
-            g_guarding = d <= kPlacedUnits;
+            g_guarding = d <= kPlacedUnits && t - g_up_s < kGuardSeconds;   // later on, a jump is a door or the like
             g_placed_s = t;
             g_have_last = false;
             NXLOG_I(kTag, "own player: %s: at %.1f %.1f %.1f, %.0f units from the place %.1f %.1f %.1f (try %d); placed", d <= kPlacedUnits ? "PLACED" :
@@ -98,14 +139,9 @@ void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
         }
         return;
     }
-    if (event_running) {   // the stage-entry event moves the player to the spawn point: warp after it
-        if (++g_event_waits == 1) NXLOG_I(kTag, "own player: an event runs: the place waits for its end");
-        return;
-    }
-    if (players::airborne(own)) {   // G0.7: a warp in the air does not hold; wait for the landing
-        if (++g_air_waits == 1) NXLOG_I(kTag, "own player: in the air: the place waits for the landing");
-        return;
-    }
+    // The stage-entry event moves the player to the spawn point, and a jump keeps its arc: warp after them, but not later than their limits.
+    if (event_running && still_waits(g_event_wait, own, t)) return;
+    if (players::airborne(own) && still_waits(g_landing_wait, own, t)) return;
     ++g_tries;
     players::warp_to(c, g_base, own, p.pos);
     players::set_heading(c, own, p.heading);
@@ -116,6 +152,7 @@ void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
 }
 
 // After the place held: a one-frame jump away from it is the game moving the player (the stage-entry event); place it again.
+// Never revert while the native hazard-respawn FSM is active (deep water / void fall shore warp).
 void guard_place(uint64_t own, double t) {
     if (!g_guarding) return;
     if (t - g_placed_s > kGuardSeconds) {
@@ -125,6 +162,11 @@ void guard_place(uint64_t own, double t) {
     }
     float at[4] = {};
     players::position(own, at);
+    if (hazard_active()) {
+        std::memcpy(g_last, at, sizeof g_last);
+        g_have_last = true;
+        return;
+    }
     const float jx = at[0] - g_last[0], jy = at[1] - g_last[1], jz = at[2] - g_last[2];
     const bool jumped = g_have_last && std::sqrt(jx * jx + jy * jy + jz * jz) > kTeleportUnits;
     std::memcpy(g_last, at, sizeof g_last);
@@ -148,6 +190,7 @@ void guard_place(uint64_t own, double t) {
     g_guarding = false;
     g_placed = false;   // its positions are not the player's place until the warp holds again
     g_tries = 0;
+    new_wait();
     NXLOG_I(kTag, "own player: the game moved the player to %.1f %.1f %.1f, %.0f units from the place, %.1f s after it held: placed again "
                   "(re-place %d)", at[0], at[1], at[2], d, t - g_placed_s, g_replaces);
 }
@@ -259,7 +302,7 @@ void install(HookSet& hooks, uint64_t base) {
     g_stages = 0;
     g_tries = 0;
     g_checking = false;
-    g_air_waits = g_event_waits = 0;
+    new_wait();
     g_look_stage = 0;
     g_placed = false;
     g_guarding = g_have_last = false;
@@ -290,6 +333,11 @@ void on_look(const std::vector<uint8_t>& look) {
     NXLOG_I(kTag, "own player: the server's record of this player's look came (%zu bytes)", look.size());
 }
 
+std::vector<uint8_t> server_look() {
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_look_new || g_look_stage != g_stages ? std::vector<uint8_t>{} : g_look;
+}
+
 void on_travel() {
     std::lock_guard<std::mutex> l(g_mu);
     g_have_place = false;   // the new area's Place comes with its stream (Done); until it is applied the positions are not placed
@@ -299,6 +347,16 @@ void on_travel() {
 }
 
 bool placed() { return g_placed.load(std::memory_order_acquire); }
+
+bool hazard_active() {
+    if constexpr (L::kGmHazardRespawnOff == 0) return false;
+    const uint64_t base = g_base;
+    if (!base) return false;
+    const uint64_t gm = guest::deref(guest::deref(base + L::kGameManagerGot));
+    if (!gm) return false;
+    const uint64_t st_addr = gm + L::kGmHazardRespawnOff + L::kHazardStateOff;
+    return guest::ok(st_addr, 1) && guest::rd<uint8_t>(st_addr) <= L::kHazardStateActiveMax;
+}
 
 void game_frame(::Ctx* c, bool up, int member, bool event_running) {
     if (!g_base) return;
@@ -312,7 +370,7 @@ void game_frame(::Ctx* c, bool up, int member, bool event_running) {
             if (!g_placed.load(std::memory_order_relaxed)) {   // P7: an area travel's new stage: the Place's tries start again
                 g_tries = 0;
                 g_checking = g_guarding = false;
-                g_air_waits = g_event_waits = 0;
+                new_wait();
             }
         }
     }
@@ -348,6 +406,7 @@ void game_frame(::Ctx* c, bool up, int member, bool event_running) {
         g_tries = 0;
         g_checking = false;
         g_guarding = false;
+        new_wait();
         g_done_s = t - kPlaceAfterSeconds;
         NXLOG_I(kTag, "own player: a new Place from the server after the player was placed: placed again");
     }

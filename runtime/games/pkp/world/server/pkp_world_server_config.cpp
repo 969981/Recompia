@@ -114,7 +114,10 @@ std::string format_default(const Values& v) {
        << "relay = " << toml_escape(v.relay) << "\n"
        << "server_id = " << toml_escape(v.server_id) << "\n"
        << "# Automatic single-player save import runs whenever world-server/players.txt does not exist (first boot or if players.txt is removed).\n"
-       << "import_uuid = " << toml_escape(v.import_uuid) << "\n";
+       << "import_uuid = " << toml_escape(v.import_uuid) << "\n"
+       << "# For test runs: closes message types of the game, by the names the log prints at startup, e.g. \"ChangeBlock, "
+          "RequestResourceUse:1d\". Empty: all that are supported.\n"
+       << "closed_messages = " << toml_escape(v.closed_messages) << "\n";
     return os.str();
 }
 
@@ -223,6 +226,12 @@ Values load() {
         } else if (k == "import_uuid" && parse_toml_string(raw, &sv)) {
             v.import_uuid = sv;
             has_import = true;
+        } else if (k == "closed_messages" && parse_toml_string(raw, &sv)) {
+            v.closed_messages = sv;
+        } else if (k == "game_version" && parse_toml_string(raw, &sv)) {
+            v.game_version = sv;
+        } else if (k == "v2_group" && parse_toml_string(raw, &sv)) {
+            v.v2_group = sv;
         } else {
             NXLOG_W(kTag, "server_config: %s:%d: unknown or invalid entry '%s'", path_u8.c_str(), lineno, k.c_str());
         }

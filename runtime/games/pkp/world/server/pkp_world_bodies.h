@@ -9,6 +9,7 @@
 // seat() on the main thread (the session layer), game_frame() on the game thread.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,16 +29,35 @@ void start(uint64_t base);
 void stop();
 void seat(unsigned pm_slot, const Seating& s);   // a player sits in pm_slot (a rejoin of a held slot: the body is kept as it is)
 void unseat(unsigned pm_slot, const std::string& who);
+void set_look(unsigned pm_slot, const std::vector<uint8_t>& look);   // main thread: the seated player changed its look
 // The player's own position (D1: the client walks its avatar and sends it 20/s), main thread. Applied on the game thread: slots 1..3
 // by SetPosition + SetHeading every frame (a body made for a remote player has no input, G0.6); slot 0 (the server's own body, which
 // has a movement controller that undoes SetPosition, G0.7) by the warp when the position moved more than kWarpUnits, then SetHeading.
 inline constexpr float kWarpUnits = 1.0f;
-void drive(unsigned pm_slot, const float pos[3], float heading);
+// idle: the player's own game counts it as standing idle. The body of slots 1..3 carries that mark, as the game's own online record does it.
+void drive(unsigned pm_slot, const float pos[3], float heading, bool idle);
+// Where that player's own game says the player stands, as last driven. false: not known (yet) in this area.
+bool driven_position(unsigned pm_slot, float out[3]);
 // P7: an area travel began: every body's target and every seating's place are forgotten (main thread).
 void on_travel();
 // H12: true on the game thread once `pm_slot`'s body is ready to be sampled by entities (for slot 0: after seat_slot0
 // has applied the 4th player's look and UUID for the current stage load; for 1..3: once spawned).
 bool ready(unsigned pm_slot);
+
+// Game thread only, after game_frame and before any acting scope changes the player table.
+// A point-in-time observation for an authenticated session. It does not reserve a connection
+// or extend actor lifetime. Recheck after a queue boundary, even for a same-UUID reconnect.
+struct AppliedBody {
+    unsigned slot;
+    uint64_t actor;
+    unsigned stage_load;
+    uint32_t seating_generation;
+};
+[[nodiscard]] std::optional<AppliedBody> applied_body(unsigned pm_slot, const std::string& authenticated_uuid);
+
+// Game thread, after the game accepted a honey flower: the count of the day is the same for every player.
+void flower_taken(unsigned pm_slot);
+
 // H12: true while a player is seated in PM slot 0 (thread-safe, for server-logic write logging).
 bool slot0_seated();
 void game_frame(::Ctx* c, bool stage_up);   // stage_up: players::world_up this frame

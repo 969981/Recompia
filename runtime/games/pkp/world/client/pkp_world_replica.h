@@ -35,8 +35,11 @@ void on_time(const proto::WorldTime& t);
 void on_travel(bool held);
 // Game thread. member: this client's member index (the welcome's slot), -1 before it.
 void game_frame(::Ctx* c, bool stage_up, bool logic_off, int member);
-// Main thread: the own player's newest position and whether it is in the air (false before the stage is up).
-bool own_position(float pos[3], float* heading, bool* airborne, proto::Anim* anim);
+// The resident `actor` is about to be deleted by the game's own delete: everything kept for it here is dropped first.
+void resident_gone(uint16_t chara, uint64_t actor);
+// Main thread: the own player's newest position, whether it is in the air and whether the game counts it as standing idle (false before the
+// stage is up).
+bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item);
 // H13: sorted alive (kind, key, actor_id) snapshot and wholesale replace for EntityState digest/resync.
 struct EntitySummary {
     proto::EntityKind kind = proto::EntityKind::Resident;

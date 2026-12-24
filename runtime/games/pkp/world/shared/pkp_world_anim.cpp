@@ -23,11 +23,6 @@ uint64_t component(::Ctx* c, uint64_t base, uint64_t actor) {
     return guest::ok(comp, L::kMoveMotionSet + 8) ? comp : 0;
 }
 
-uint64_t packs(uint64_t base) {
-    const uint64_t p = guest::deref(base + L::kMotionPackMgr);
-    return guest::ok(p, L::kMotionPacks + L::kPackOfChara + 2 * (L::kFormMax + 1)) ? p + L::kMotionPacks : 0;
-}
-
 }  // namespace
 
 uint16_t movement_index(::Ctx* c, uint64_t base, uint64_t actor) {
@@ -50,7 +45,10 @@ uint16_t action(uint64_t actor) {
 proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
     proto::Anim a;
     if (!guest::ok(actor, L::kPlayerForm + 4)) return a;
-    if (player) a.form = guest::rd<uint16_t>(actor + L::kPlayerForm);
+    if (player) {
+        a.form = guest::rd<uint16_t>(actor + L::kPlayerForm);
+        a.carried = carried(actor);
+    }
     a.motion = motion_index(c, base, actor);
     a.action = action(actor);
     return a;
@@ -73,36 +71,47 @@ bool start_action(::Ctx* c, uint64_t base, uint64_t actor, uint16_t id) {
     return action(actor) == id;
 }
 
-const char* form_step_name(FormStep s) {
-    switch (s) {
-        case FormStep::Done: return "in the form";
-        case FormStep::PackAsked: return "motion pack asked for";
-        case FormStep::PackWait: return "motion pack still loading";
-        case FormStep::Asked: return "form change asked";
-        case FormStep::Bad: return "not a form";
-    }
-    return "?";
+bool want_form(::Ctx* c, uint64_t player, uint16_t form) {
+    if (form == 0 || form > L::kFormMax || !guest::ok(player, L::kPlayerForm + 8)) return false;
+    guest::call(c, vfn(player, L::kPlayerVtSetWantedForm), player, form);
+    guest::call(c, vfn(player, L::kPlayerVtSetFormAtOnce), player, 1);
+    return true;
 }
 
-FormStep set_form(::Ctx* c, uint64_t base, uint64_t player, uint16_t form, uint16_t* pack) {
-    if (form == 0 || form > L::kFormMax || !guest::ok(player, L::kPlayerForm + 4)) return FormStep::Bad;
-    if (guest::rd<uint16_t>(player + L::kPlayerForm) == form) return FormStep::Done;
-    if (const uint64_t p = packs(base)) {
-        const uint16_t id = guest::rd<uint16_t>(p + L::kPackOfChara + 2ull * form);
-        if (id && !(guest::call(c, base + L::kPackLoaded, p, id) & 1)) {
-            if (*pack == id) return FormStep::PackWait;   // one request per form, never one per try
-            guest::call(c, base + L::kPackRequest, p, id);
-            *pack = id;
-            return FormStep::PackAsked;
-        }
-    }
-    guest::call(c, base + L::kSetWantedForm, player, form);
-    guest::call_n<6>(c, base + L::kFormRequestWrite, {player + L::kFormRequest, form, 1, 0, 0, L::kFormChangeMotion});
-    return FormStep::Asked;
+proto::Carried carried(uint64_t player) {
+    proto::Carried v;
+    if constexpr (L::kPlayerCarried == 0) return v;
+    const uint64_t at = player + L::kPlayerCarried;
+    if (!guest::ok(at, L::kCarriedView + v.view.size())) return v;
+    v.block = guest::rd<uint16_t>(at + L::kCarriedBlock);
+    v.part = guest::rd<uint16_t>(at + L::kCarriedPart);
+    v.item = guest::rd<uint16_t>(at + L::kCarriedItem);
+    if (!v.any()) return {};
+    v.item_extra = guest::rd<uint8_t>(at + L::kCarriedItemExtra);
+    for (size_t i = 0; i < v.view.size(); ++i) v.view[i] = guest::rd<uint8_t>(at + L::kCarriedView + i);
+    return v;
 }
 
-void release_pack(::Ctx* c, uint64_t base, uint16_t pack) {
-    if (const uint64_t p = packs(base); p && pack) guest::call(c, base + L::kPackRelease, p, pack, 0);
+bool show_carried(uint64_t player, const proto::Carried& want) {
+    if constexpr (L::kPlayerCarried == 0) return false;
+    const uint64_t at = player + L::kPlayerCarried;
+    if (!guest::ok(at, L::kCarriedView + want.view.size()) || carried(player) == want) return false;
+    const auto valid = [](uint16_t number, uint16_t end) { return number && number < end; };
+    const uint8_t kind = valid(want.block, L::kCarriedBlocks) ? 1 : valid(want.part, L::kCarriedParts) ? 2 : valid(want.item, L::kCarriedItems) ? 3 : 0;
+    guest::wr<uint16_t>(at + L::kCarriedBlock, want.block);
+    guest::wr<uint16_t>(at + L::kCarriedPart, want.part);
+    guest::wr<uint16_t>(at + L::kCarriedItem, want.item);
+    guest::wr<uint8_t>(at + L::kCarriedItemExtra, want.item_extra);
+    for (size_t i = 0; i < want.view.size(); ++i) guest::wr<uint8_t>(at + L::kCarriedView + i, want.view[i]);
+    guest::wr<uint8_t>(at + L::kCarriedKind, kind);
+    return true;
+}
+
+int form_pack_loaded(::Ctx* c, uint64_t base, uint16_t form) {
+    const uint64_t p = guest::deref(base + L::kMotionPackMgr);
+    if (form > L::kFormMax || !guest::ok(p, L::kMotionPacks + L::kPackOfChara + 2 * (L::kFormMax + 1))) return -1;
+    const uint16_t id = guest::rd<uint16_t>(p + L::kMotionPacks + L::kPackOfChara + 2ull * form);
+    return id ? static_cast<int>(guest::call(c, base + L::kPackLoaded, p + L::kMotionPacks, id) & 1) : -1;
 }
 
 bool play_motion(::Ctx* c, uint64_t base, uint64_t actor, uint16_t form, uint16_t index) {

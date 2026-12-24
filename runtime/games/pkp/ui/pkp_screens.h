@@ -22,5 +22,13 @@ int columns(uint64_t sel);                   // its columns, -1 if unreadable
 bool input_off(uint64_t sel);                // its no-input flag is set (the screen opens or closes, or a page of it is open over it)
 
 bool menu_up(uint64_t base);                 // player 1's top screen is anything but the world HUD
+bool plain_bag_open(uint64_t base);          // player 1 has a plain Bag (no container panel) at top or under a confirm dialog, or trades at a stand
+                                             // (its screen moves the payment and the ware in the bag, also while no Bag is over it)
+bool trade_open(uint64_t base);              // player 1 trades at a creature's stand, also while the Bag or a dialog is over it
+uint64_t drop_screen(uint64_t base);         // the screen of the story's materials drop, open or not, else 0
+uint64_t drop_panel(uint64_t base);          // the same while it is open
+bool box_panel_open(uint64_t base);          // any screen that moves items between the bag and a box, a kit or the drop
+uint64_t kit_panel(uint64_t base);           // a building kit's screen while the player chooses in it or it waits for the host, else 0
+bool box_open(uint64_t base);                // the same with a box beside it (chest, PC box, kit): the Bag screen's container panel is up
 
 }  // namespace nxrt::games::pkp::screens

@@ -2,14 +2,19 @@
 // World client: the world's shared game data and the player's own on this client (pkp_world_shared.h).
 #include "world/client/pkp_world_shared.h"
 
+#include <algorithm>
 #include <cstring>
+#include <deque>
 #include <mutex>
-#include <set>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/client/pkp_world_own_player.h"
 #include "world/shared/pkp_world_domains.h"
+#include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::client::shared {
 namespace {
@@ -21,12 +26,11 @@ uint64_t g_base = 0;
 WriteObserver g_write_observer = nullptr;
 SaveWriter g_save_writer = nullptr;
 std::mutex g_mu;
-std::vector<proto::FieldDelta> g_fields_in;
-bool g_have_data_in = false;
-proto::PlayerData g_data_in;
+std::deque<std::pair<uint64_t, proto::FieldDelta>> g_fields_in;   // with their place among the server's messages
+std::optional<uint16_t> g_rejected_pp;   // do not replay a failed value on later PlayerData updates
+std::optional<uint16_t> g_pending_pp;   // wait for the terminal's own body to be remade and placed
 // game thread
-std::set<uint16_t> g_claimed;
-bool g_have_data = false;
+bool g_was_up = false;
 uint32_t g_last_field_seq = 0;
 uint64_t g_deltas = 0, g_runs = 0, g_bytes = 0, g_refused = 0, g_waits = 0;
 
@@ -36,39 +40,63 @@ bool in_shared(uint32_t at, size_t n) {
     return false;
 }
 
-uint64_t state_at(uint64_t root, uint32_t id) { return root + L::kSaveChallenges + uint64_t{id} * L::kChallengeSize; }
-
 void write_root(uint64_t root, uint32_t off, const void* data, size_t n) {
     if (g_save_writer && g_save_writer(root, off, data, n)) return;
     std::memcpy(reinterpret_cast<void*>(root + off), data, n);
 }
 
-// The claims overlay; returns how many bytes it wrote.
-int overlay(uint64_t root) {
-    if (!g_have_data) return 0;
-    int n = 0;
-    for (uint32_t id = 1; id <= L::kChallengeMax; ++id) {
-        const uint64_t a = state_at(root, id);
-        const uint8_t s = guest::rd<uint8_t>(a);
-        const bool mine = g_claimed.count(static_cast<uint16_t>(id)) != 0;
-        if (mine && s != L::kChallengeClaimed) {
-            const uint8_t v = L::kChallengeClaimed;
-            write_root(root, static_cast<uint32_t>(a - root), &v, 1);
-            if (g_write_observer) g_write_observer(static_cast<uint32_t>(a - root), 1);
-            ++n;
-        } else if (!mine && s == L::kChallengeClaimed) {
-            const uint8_t v = L::kChallengeDone;
-            write_root(root, static_cast<uint32_t>(a - root), &v, 1);
-            if (g_write_observer) g_write_observer(static_cast<uint32_t>(a - root), 1);
-            ++n;
-        }
+// The shared bytes at save root + [at, at + n) again where a visitor's game reads its host's.
+void write_host_copy(uint64_t root, uint32_t at, const uint8_t* data, size_t n) {
+    const uint32_t end = at + static_cast<uint32_t>(n);
+    for (const L::HostCopy& h : L::kHostCopies) {   // a run can reach past either end of a copied record
+        const uint32_t from = std::max(at, h.from), to = std::min(end, h.to);
+        if (from < to) write_root(root, h.copy + (from - h.from), data + (from - at), to - from);
     }
-    return n;
+}
+
+void fill_host_copies(uint64_t root) {
+    for (const L::HostCopy& h : L::kHostCopies) {
+        const auto* own = reinterpret_cast<const uint8_t*>(root + h.from);
+        const bool same = std::memcmp(own, reinterpret_cast<const void*>(root + h.copy), h.to - h.from) == 0;
+        if (!same) write_root(root, h.copy, own, h.to - h.from);
+        NXLOG_I(kTag, "shared: the world is up: %s (%u bytes) %s where this visitor's game reads the host's", h.name, h.to - h.from,
+                same ? "already stands" : "written");
+    }
+}
+
+// The run [at, at + n) was written: creatures whose worn things lie in it are drawn again.
+void draw_worn(uint32_t at, size_t n) {
+    if constexpr (L::kWornSize != 0) {
+        const uint32_t from = std::max(at, L::kWorn), to = std::min(at + static_cast<uint32_t>(n), L::kWorn + L::kCharaCount * L::kWornSize);
+        if (from >= to) return;
+        const uint32_t first = (from - L::kWorn) / L::kWornSize, end = (to - L::kWorn + L::kWornSize - 1) / L::kWornSize;
+        const size_t marked = residents::redraw_worn(g_base, first, end);
+        NXLOG_I(kTag, "shared: what creatures %u..%u wear changed: %zu standing here are drawn again", first, end - 1, marked);
+    }
+}
+
+// The counts of today's challenges a run moves, for the log; before the run is written.
+std::string daily_counts(uint64_t root, const proto::FieldRun& r) {
+    std::string out;
+    if (!L::kDailyProgress) return out;
+    const uint32_t end = r.at + static_cast<uint32_t>(r.bytes.size());
+    for (uint32_t i = 0; i < L::kDailyCount; ++i) {
+        const uint32_t at = L::kDailyProgress + i * L::kDailySize;
+        const uint32_t from = std::max(at, r.at), to = std::min(at + L::kDailySize, end);
+        if (from >= to) continue;
+        uint16_t was[L::kDailySize / 2], now[L::kDailySize / 2];   // count, challenge, unused
+        std::memcpy(was, reinterpret_cast<const void*>(root + at), sizeof was);
+        std::memcpy(now, was, sizeof now);
+        std::memcpy(reinterpret_cast<uint8_t*>(now) + (from - at), r.bytes.data() + (from - r.at), to - from);
+        if (was[0] == now[0] && was[1] == now[1]) continue;
+        out += (out.empty() ? "" : ", ") + std::to_string(now[1]) + " at " + std::to_string(now[0]);
+    }
+    return out;
 }
 
 void apply_fields(uint64_t root, const proto::FieldDelta& d) {
     size_t bytes = 0, bad = 0;
-    std::string chal;
+    std::string chal, daily;
     char t[48];
     for (const proto::FieldRun& r : d.runs) {
         if (!in_shared(r.at, r.bytes.size())) {
@@ -90,6 +118,7 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
                 chal += t;
             }
         }
+        if (const std::string moved = daily_counts(root, r); !moved.empty()) daily += (daily.empty() ? "" : ", ") + moved;
         // a player's own bytes (the camera) are never the world's: a run over them would snap this client's camera to the server's
         if (g_save_writer) {
             std::vector<uint8_t> buf(r.bytes.size());
@@ -99,63 +128,29 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
         } else {
             domains::copy_world(reinterpret_cast<uint8_t*>(root + r.at), r.bytes.data(), r.at, r.bytes.size());
         }
+        write_host_copy(root, r.at, r.bytes.data(), r.bytes.size());
         if (g_write_observer) g_write_observer(r.at, r.bytes.size());
+        draw_worn(r.at, r.bytes.size());
         bytes += r.bytes.size();
     }
     ++g_deltas;
     g_last_field_seq = d.seq;
     g_runs += d.runs.size();
     g_bytes += bytes;
-    const int ov = overlay(root);
-    // A live delta comes every scan with changes: logged when it is a catch-up, changes a challenge or refuses a run, else the first 20 and every 100th.
-    if ((d.flags & proto::kFieldCatchUp) || bad || !chal.empty() || g_deltas <= 20 || g_deltas % 100 == 0)
-    NXLOG_I(kTag, "shared: field %s %u written: %zu runs, %zu bytes%s%s%s; claims overlay %d bytes", (d.flags & proto::kFieldCatchUp) ? "catch-up" : "delta",
-            d.seq, d.runs.size(), bytes, bad ? " (some runs refused)" : "", chal.empty() ? "" : "; challenge states ", chal.c_str(), ov);
-}
-
-void apply_data(uint64_t root, const proto::PlayerData& p) {
-    std::vector<uint8_t> rows(size_t{L::kFriendCount} * proto::kFriendBytes, 0);
-    for (const proto::FriendRow& f : p.friends)
-        if (f.chara < L::kFriendCount) std::memcpy(rows.data() + size_t{f.chara} * proto::kFriendBytes, f.bytes, proto::kFriendBytes);
-    int changed = 0;
-    for (unsigned c = 0; c < L::kFriendCount; ++c) {
-        const uint64_t rec = root + L::kFriendOwn + uint64_t{c} * L::kFriendSize;
-        const uint8_t* in = rows.data() + size_t{c} * proto::kFriendBytes;
-        size_t o = 0;
-        bool diff = false;
-        for (const proto::FriendField& f : proto::kFriendFields) {
-            if (std::memcmp(reinterpret_cast<const void*>(rec + f.at), in + o, f.size) != 0) {
-                write_root(root, static_cast<uint32_t>((rec + f.at) - root), in + o, f.size);
-                diff = true;
-            }
-            o += f.size;
-        }
-        changed += diff;
-    }
-    // the player's own stamp card (not in the shared regions: neither drift nor the digest looks at it)
-    if (p.stamp.size() == L::kStampCardEnd - L::kStampCard) {
-        auto* card = reinterpret_cast<uint8_t*>(root + L::kStampCard);
-        if (std::memcmp(card, p.stamp.data(), p.stamp.size()) != 0) {
-            write_root(root, L::kStampCard, p.stamp.data(), p.stamp.size());
-            NXLOG_I(kTag, "shared: the player's own stamp card written from the server's record (card byte %u, flags 0x%02x)", p.stamp[0], p.stamp[0xa1]);
-        }
-    } else if (!g_have_data) {
-        NXLOG_I(kTag, "shared: no stamp card recorded for this player on the server (%zu bytes): the save's stays until its first stamp", p.stamp.size());
-    }
-    g_claimed = std::set<uint16_t>(p.claimed.begin(), p.claimed.end());
-    g_have_data = true;
-    const int ov = overlay(root);
-    std::string ids;
-    for (uint16_t id : p.claimed) ids += (ids.empty() ? "" : ",") + std::to_string(id);
-    NXLOG_I(kTag, "shared: player data written: %zu friendship rows (%d creature records changed), %zu claims (%s); claims overlay %d bytes",
-            p.friends.size(), changed, p.claimed.size(), ids.empty() ? "none" : ids.c_str(), ov);
+    // A live delta comes every scan with changes: logged when it is a catch-up, changes a challenge or a daily count or refuses a run, else the first 20 and every 100th.
+    if ((d.flags & proto::kFieldCatchUp) || bad || !chal.empty() || !daily.empty() || g_deltas <= 20 || g_deltas % 100 == 0)
+    NXLOG_I(kTag, "shared: field %s %u written: %zu runs, %zu bytes%s%s%s%s%s", (d.flags & proto::kFieldCatchUp) ? "catch-up" : "delta",
+            d.seq, d.runs.size(), bytes, bad ? " (some runs refused)" : "", chal.empty() ? "" : "; challenge states ", chal.c_str(),
+            daily.empty() ? "" : "; daily challenges ", daily.c_str());
 }
 
 }  // namespace
 
 void start(uint64_t base) {
     g_base = base;
-    NXLOG_I(kTag, "shared: on (%zu shared regions; the player's own friendships and claims)", std::size(L::kSharedRegions));
+    g_was_up = false;
+    NXLOG_I(kTag, "shared: on (%zu shared regions, %zu of them also where a visitor's game reads its host's)", std::size(L::kSharedRegions), std::size(L::kHostCopies));
+    domains::log_tables("shared");
 }
 
 void set_write_observer(WriteObserver fn) { g_write_observer = fn; }
@@ -167,59 +162,87 @@ void stop() {
         NXLOG_I(kTag, "shared: off: %llu field deltas (%llu runs, %llu bytes) written, %llu runs refused", static_cast<unsigned long long>(g_deltas),
                 static_cast<unsigned long long>(g_runs), static_cast<unsigned long long>(g_bytes), static_cast<unsigned long long>(g_refused));
     g_fields_in.clear();
-    g_have_data_in = false;
+    g_pending_pp.reset();
+    g_rejected_pp.reset();
     g_base = 0;
 }
 
-void on_fields(proto::FieldDelta d) {
+void on_fields(proto::FieldDelta d, uint64_t wire_seq) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_fields_in.push_back(std::move(d));
+    g_fields_in.emplace_back(wire_seq, std::move(d));
+}
+
+uint64_t peek_wire_seq() {
+    if (!g_base || !g_was_up) return 0;
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_fields_in.empty() ? 0 : g_fields_in.front().first;
+}
+
+void step_one() {
+    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
+    proto::FieldDelta d;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_fields_in.empty()) return;
+        d = std::move(g_fields_in.front().second);
+        g_fields_in.pop_front();
+    }
+    if (root) apply_fields(root, d);
 }
 
 void on_player_data(proto::PlayerData p) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_data_in = std::move(p);
-    g_have_data_in = true;
+    if (p.pp != g_rejected_pp) g_rejected_pp.reset();
+    g_pending_pp = g_rejected_pp ? std::nullopt : std::optional(p.pp);
 }
 
-void game_frame(bool stage_up) {
+void on_travel() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_pending_pp.reset();
+    g_rejected_pp.reset();
+}
+
+void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
     if (!g_base) return;
     const uint64_t root = guest::deref(g_base + L::kSaveRoot);
-    std::vector<proto::FieldDelta> fields;
-    proto::PlayerData data;
-    bool have_data = false;
+    std::optional<uint16_t> pp;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!stage_up || !root) {   // the snapshot's world is not in yet: the deltas wait (they are absolute bytes, order kept)
-            if ((!g_fields_in.empty() || g_have_data_in) && ++g_waits % 300 == 1)
-                NXLOG_I(kTag, "shared: %zu field deltas%s wait for the world to come up", g_fields_in.size(), g_have_data_in ? " and the player data" : "");
+            g_was_up = false;
+            if (!g_fields_in.empty() && ++g_waits % 300 == 1) NXLOG_I(kTag, "shared: %zu field deltas wait for the world to come up", g_fields_in.size());
             return;
         }
-        fields.swap(g_fields_in);
-        have_data = g_have_data_in;
-        if (have_data) data = std::move(g_data_in);
-        g_have_data_in = false;
+        if (g_fields_in.empty()) pp = g_pending_pp;   // after the fields, as they may raise the most a player can have: next frame
     }
-    for (const proto::FieldDelta& d : fields) apply_fields(root, d);
-    if (have_data) apply_data(root, data);
+    if (!g_was_up) {
+        fill_host_copies(root);
+        draw_worn(L::kWorn, L::kCharaCount * L::kWornSize);   // creatures made before their host's copy stood
+    }
+    g_was_up = true;
+    if (pp && member >= 0 && static_cast<unsigned>(member) < players::kSlots && own_player::placed()) {
+        const auto own = players::in_slot(g_base, 0);
+        if (!own || players::member_index(own) != static_cast<unsigned>(member)) return;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_pending_pp != pp) return;   // superseded or retired by travel meanwhile
+        }
+        const auto live = apply_pp(c, own, *pp);
+        if (!live) return;   // no setter ran
+        if (live != pp)
+            NXLOG_E(kTag, "shared: own PP mismatch server=%u native=%u", unsigned(*pp), unsigned(*live));
+        else
+            NXLOG_I(kTag, "shared: own PP confirmed=%u", unsigned(*live));
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_pending_pp == pp) {
+            if (live != pp) g_rejected_pp = pp;
+            g_pending_pp.reset();
+        }
+    }
 }
+
+void write_save(uint64_t root, uint32_t off, const void* data, size_t n) { write_root(root, off, data, n); }
 
 uint32_t last_field_seq() { return g_last_field_seq; }
-
-void reapply_claims_overlay() {
-    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
-    if (root) overlay(root);
-}
-
-bool current_claims(std::vector<uint16_t>* out) {
-    if (!g_have_data) return false;
-    out->assign(g_claimed.begin(), g_claimed.end());
-    return true;
-}
-
-void replace_player_data(const proto::PlayerData& p) {
-    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
-    if (root) apply_data(root, p);
-}
 
 }  // namespace nxrt::games::pkp::world::client::shared

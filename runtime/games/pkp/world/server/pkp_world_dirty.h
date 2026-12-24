@@ -13,6 +13,9 @@
 #pragma once
 #include <cstdint>
 
+#include <map>
+#include <utility>
+
 #include "core/pkp_hook_set.h"
 #include "world/proto/pkp_world_proto.h"
 
@@ -25,7 +28,12 @@ inline constexpr size_t kRowsPerFrame = 2048;   // a burst (a big growth pass) g
 void install(HookSet& hooks, uint64_t base);
 void stop();
 void game_frame(::Ctx* c, bool stage_up);
-bool take(proto::CellDelta* out);
+// A rejection resends authoritative state only to the requesting live seat.
+using Corrections = std::map<std::pair<unsigned, uint64_t>, proto::CellDelta>;
+uint32_t revision(uint32_t word);
+void committed(uint32_t word);
+void correct(unsigned slot, uint64_t epoch, uint32_t word);
+bool take(proto::CellDelta* out, Corrections* corrections);
 proto::CellDelta replay();
 
 }  // namespace nxrt::games::pkp::world::server::dirty

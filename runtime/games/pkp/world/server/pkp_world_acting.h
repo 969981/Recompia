@@ -9,9 +9,8 @@
 // whatever the game's code reads from PM + 0x30 inside the scope is the acting body, and the next frame's input, camera and HUD code read
 // the restored pointer. A job that the intent's code queues for later runs with the server's own body (Later, P4-NOTES).
 // P5a: a talk acts through its event lane's player (lane 0: PM slot 0, lane 1: PM slot 1, EVENT-LANES-STATIC), so the scope can put the
-// player's body into another PM slot (`into`); the same swap with that slot. A talk's scope lasts one runner tick (pkp_world_talks.h).
-// P6a: the player's own friendship fields go into the creatures' records for the scope too (pkp_world_friends.h), so every gain in it
-// is the acting player's.
+// player's body into another PM slot (`into`); the same swap with that slot.
+// Progress is not swapped: friendship, requests and every other record are the world's.
 // #1267: inside a scope the acting body is "this process's own player" (the is-local virtual vt+0x200 answers 1 for it and 0 for the
 // server's own body), so every offline own-player test (invite, leave, pickups, tool reach, ...) passes for players 2-4 without a
 // per-function rewrite; the local-pad test vt+0x1f8 keeps the game's answer (position, heading and pad binding are unchanged).
@@ -23,11 +22,15 @@
 
 #include "core/pkp_hook_set.h"
 #include "core/pkp_layout.h"
-#include "world/server/pkp_world_friends.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::acting {
+
+struct SavedKnownPlayer {
+    uint32_t index = 0;
+    std::array<uint8_t, layout::kKnownPlayerStride> bytes{};
+};
 
 struct Scope {
     bool ok = false;
@@ -37,15 +40,19 @@ struct Scope {
     uint64_t own_body = 0;    // the body PM slot `into` holds outside the scope (slot 0: the server's own)
     bool swapped = false;
     bool identity_swapped = false;
+    bool name_slot_swapped = false;
+    uint32_t name_slot_lang = 0;
     bool logged = false;      // whether enter() emitted a swap-in log line (so leave() logs symmetrically)
     std::array<uint64_t, players::kSlots> saved_pm{};
     std::array<uint8_t, layout::kOwnIdentityBytes> own_identity{};
+    std::array<uint8_t, layout::kPlayerNameTableStride> own_name_slot{};
+    std::array<SavedKnownPlayer, players::kSlots + 1> saved_known{};
+    uint32_t saved_known_count = 0;
     int prev_slot = -1;       // previous acting slot (restored on leave; supports nested scopes)
     int prev_into = -1;       // previous acting lane/into (restored on leave)
     uint64_t prev_own = 0;    // previous server own body (restored on leave)
     uint64_t prev_body = 0;   // previous acting body (restored on leave)
     bag::Contents own_bag;    // put back by leave()
-    friends::Saved friends;   // the world's friendship fields, put back by leave()
 };
 
 // Install/stop diagnostic hooks for tests that read acting identity inside a scope (H18).

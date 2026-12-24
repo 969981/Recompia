@@ -299,7 +299,7 @@ bool save_look(std::vector<uint8_t>* look, std::string* why) {
         return false;
     }
     const uint8_t* f = raw.data() + at->look;
-    bool sane = f[0] <= 1, any = false;   // sex 0 / 1; every part and colour index is small; all zero is no look
+    bool sane = f[0] <= 3, any = false;   // the game writes 0 to 3 here; every part and colour index is small; all zero is no look
     for (size_t i = 0; i < at->look_bytes; ++i) sane = sane && f[i] <= at->look_max, any = any || f[i] != 0;
     if (!sane || !any) {
         *why = "CMNDAT holds no look where this game version keeps it (another save version?)";

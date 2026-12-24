@@ -16,6 +16,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/qpc.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
@@ -32,6 +33,9 @@ struct Seen {
     float pos[3] = {};
     uint16_t actor_id = 0;
     bool walking = false;
+    uint8_t photo_pose = 0;
+    uint16_t photo_partner = 0;
+    uint16_t thought = 0;
     std::vector<uint8_t> look;   // H12: detect look changes on reused slot 0
 };
 
@@ -40,6 +44,8 @@ std::array<std::atomic<bool>, players::kSlots> g_seated{};
 std::mutex g_rep_mu;
 std::array<proto::Anim, players::kSlots> g_rep{};   // g_rep_mu: each seated player's own animation state (report())
 std::array<bool, players::kSlots> g_rep_air{};      // g_rep_mu
+std::array<uint64_t, players::kSlots> g_rep_form_ns{};     // g_rep_mu: when g_rep's form was first reported
+std::array<uint16_t, players::kSlots> g_rep_prev_form{};   // g_rep_mu: the form before g_rep's (0 before the first report)
 // game thread
 uint64_t g_res_base_rows = 0, g_res_other_rows = 0, g_res_none_rows = 0, g_res_motion_rows = 0;   // per 10 s log window
 std::map<Key, Seen> g_seen;
@@ -53,6 +59,13 @@ Out g_out;
 std::map<Key, proto::EntitySpawn> g_alive;
 proto::WorldTime g_time;
 bool g_have_time = false;
+struct Day {
+    uint32_t days = 0;
+    uint16_t growth = 0;
+    uint32_t card = 0;
+};
+Day g_day;   // game thread; kept over a change of area, whose arrival can change the day too
+bool g_have_day = false;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 Key key_of(proto::EntityKind k, uint16_t key) { return (static_cast<uint32_t>(k) << 16) | key; }
@@ -86,6 +99,12 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         if (g_rep_air[key]) e.flags |= proto::kEntityAirborne;
     } else {
         e.anim = anim::read(c, g_base, actor, false);
+        e.activity = residents::activity(g_base, key);
+        if (const uint64_t at = residents::photo_pose(c, actor)) {
+            e.photo_pose = guest::rd<uint8_t>(at);
+            if (const uint64_t with = e.photo_pose ? residents::photo_partner(at) : 0) e.photo_partner = guest::rd<uint16_t>(with);
+        }
+        if (const uint64_t part = residents::talk_part(c, actor)) e.thought = residents::thought(part);
         (anim::is_base(e.anim.action) ? g_res_base_rows : e.anim.action ? g_res_other_rows : g_res_none_rows) += 1;
         g_res_motion_rows += e.anim.motion != 0;
     }
@@ -126,12 +145,37 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
                         key, s.actor_id, hex(s.look).c_str(), guest::rd<uint16_t>(actor + L::kPlayerForm),
                         guest::rd<uint16_t>(actor + L::kPlayerWantedForm), e.anim.form, anim::action(actor));
             }
+        } else if (const uint16_t id = guest::rd<uint16_t>(actor + L::kPlayerActorId); id != it->second.actor_id) {
+            // It left and came back between two samples: the players' games make it again under its new number.
+            NXLOG_I(kTag, "entities: creature %u has a new number 0x%04x -> 0x%04x", key, it->second.actor_id, id);
+            it->second.actor_id = id;
+            proto::EntitySpawn s;
+            s.kind = kind;
+            s.key = key;
+            s.actor_id = id;
+            s.look = residents::record(g_base, key);
+            spawns->push_back(std::move(s));
         }
         const float dx = e.pos[0] - it->second.pos[0], dz = e.pos[2] - it->second.pos[2];
         const bool walking = dt > 0 && std::sqrt(dx * dx + dz * dz) / dt > kWalkUnitsPerS;
         if (walking != it->second.walking) ++g_walk_changes;
         it->second.walking = walking;
         std::memcpy(it->second.pos, e.pos, 12);
+    }
+    if (e.photo_pose != it->second.photo_pose || e.photo_partner != it->second.photo_partner) {
+        static uint32_t changes = 0;   // game thread
+        if (++changes <= 200 || changes % 50 == 0)
+            NXLOG_I(kTag, "entities: creature %u photo pose %u -> %u, with 0x%04x (change #%u)", key, it->second.photo_pose, e.photo_pose,
+                    e.photo_partner, changes);
+        it->second.photo_pose = e.photo_pose;
+        it->second.photo_partner = e.photo_partner;
+    }
+    if (e.thought != it->second.thought) {
+        static uint32_t changes = 0;   // game thread
+        if (++changes <= 300 || changes % 50 == 0)
+            NXLOG_I(kTag, "entities: creature %u (0x%04x) thought bubble: talk %u -> %u (change #%u)", key, it->second.actor_id, it->second.thought,
+                    e.thought, changes);
+        it->second.thought = e.thought;
     }
     e.motion = it->second.walking ? proto::Motion::Walk : proto::Motion::Idle;
     (*now)[k] = true;
@@ -191,6 +235,18 @@ void sample(::Ctx* c, double t) {
     g_out.have_state = true;
 }
 
+// The game changes the day here and nowhere else: the date at midnight, everything daily (requests, shop, stamp card) at 05:00.
+void log_day_change(uint64_t root, const proto::WorldTime& t) {
+    const uint16_t growth = guest::rd<uint16_t>(root + L::kGrowthDays);
+    const uint32_t card = guest::rd<uint32_t>(root + L::kStampCurrent);
+    if (g_have_day && (t.days != g_day.days || growth != g_day.growth))
+        NXLOG_I(kTag, "entities: the day changed: date %u-%02u-%02u %02d:%02d, day %u -> %u, 05:00 changes %u -> %u, stamp card %08x -> %08x",
+                t.year, t.month, t.day, static_cast<int>(t.daytime) / 3600, static_cast<int>(t.daytime) / 60 % 60, g_day.days, t.days,
+                g_day.growth, growth, g_day.card, card);
+    g_day = {t.days, growth, card};
+    g_have_day = true;
+}
+
 void sample_time() {
     const uint64_t r = root();
     if (!r) return;
@@ -198,9 +254,13 @@ void sample_time() {
     t.daytime = guest::rd<float>(r + L::kDaytime);
     t.days = guest::rd<uint32_t>(r + L::kElapsedDays);
     t.weather = guest::rd<uint8_t>(r + L::kWeatherId);
+    t.year = guest::rd<uint16_t>(r + L::kWorldDate);
+    t.month = guest::rd<uint8_t>(r + L::kWorldDate + 2);
+    t.day = guest::rd<uint8_t>(r + L::kWorldDate + 3);
+    log_day_change(r, t);
     std::lock_guard<std::mutex> lk(g_mu);
     const bool changed = !g_have_time || static_cast<int>(t.daytime) != static_cast<int>(g_time.daytime) || t.days != g_time.days ||
-                         t.weather != g_time.weather;
+                         t.day != g_time.day || t.month != g_time.month || t.year != g_time.year || t.weather != g_time.weather;
     if (!changed) return;
     if (g_have_time && t.weather != g_time.weather) NXLOG_I(kTag, "entities: weather %u -> %u", g_time.weather, t.weather);
     g_time = t;
@@ -231,6 +291,8 @@ void seat(unsigned pm_slot, bool seated) {
     g_seated[pm_slot].store(seated, std::memory_order_release);
     std::lock_guard<std::mutex> lk(g_rep_mu);
     g_rep[pm_slot] = proto::Anim{};
+    g_rep_prev_form[pm_slot] = 0;
+    g_rep_form_ns[pm_slot] = 0;
     g_rep_air[pm_slot] = false;
 }
 
@@ -281,10 +343,25 @@ void game_frame(::Ctx* c, bool up) {
 void report(unsigned pm_slot, const proto::Anim& a, bool airborne) {
     if (pm_slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_rep_mu);
-    if (a.form != g_rep[pm_slot].form)
+    if (a.form != g_rep[pm_slot].form) {
         NXLOG_I(kTag, "entities: player %u's form %u -> %u (its client's own player)", pm_slot, g_rep[pm_slot].form, a.form);
+        g_rep_prev_form[pm_slot] = g_rep[pm_slot].form;
+        g_rep_form_ns[pm_slot] = qpc::now_ns();
+    }
     g_rep[pm_slot] = a;
     g_rep_air[pm_slot] = airborne;
+}
+
+ReportedForms reported_forms(unsigned pm_slot) {
+    if (pm_slot >= players::kSlots) return {};
+    std::lock_guard<std::mutex> lk(g_rep_mu);
+    return {g_rep[pm_slot].form, g_rep_prev_form[pm_slot], g_rep_form_ns[pm_slot]};
+}
+
+proto::Anim reported(unsigned pm_slot) {
+    if (pm_slot >= players::kSlots) return {};
+    std::lock_guard<std::mutex> lk(g_rep_mu);
+    return g_rep[pm_slot];
 }
 
 bool take(Out* out) {

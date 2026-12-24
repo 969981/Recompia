@@ -2,11 +2,11 @@
 // World server protocol: talks, Present and Answer (pkp_world_proto.h, P5a).
 //
 // Present: u32 talk, u8 type, u8 flags, u8 causer, u8 lane, then by type: Start u16 chara; Message u32 seq, u8 mode, u16 length, the
-// message bytes; Choices u32 seq, u8 n, n x (u32 kind, u16 id), the tail bytes, u32 value; Close u8 mode; Cue u32 value, u32 track,
-// u32 argc, u16 n + n bytes of args, u16 n + n bytes of the image (P6d; n 0: a cue for the log only); End str why;
-// Queued u32 value, str why; Ui u32 seq, u32 value, u32 track, u32 argc, u16 n + n bytes of args, u16 n + n bytes of the image. Message
-// and Choices end with u8 n texts (str raw, str expanded each; P5b). Answer: u32 talk, u32 seq, u8 type, u8 index, u16 text id, str text;
-// UiDone adds u16 n patches (u16 at, u16 k, k bytes), u8 n items (u32 item, i32 count), i32 money, u8 n fields (u32 at, u8 size, u32 value).
+// message bytes, texts; Choices u32 seq, u8 n, n x (u32 kind, u16 id), the tail bytes, u32 value, texts; Close u8 mode; End str why;
+// Command u32 seq, u32 command, u32 track, u32 argc, u16 n + n bytes of args, u16 n + n bytes of the runner; Line u32 value. Texts: u8 n,
+// n x (str raw, str expanded). Answer: u32 talk, u32 seq, u8 type, u8 index, u16 text id, str text; CommandDone adds u16 n patches
+// (u16 at, u16 k, k bytes), u8 n fields (u32 at, u8 size, u32 value), u8 window up, the bag and the storage (each u8 n, n x (u32 item, u8
+// count)).
 #include "world/proto/pkp_world_proto.h"
 
 namespace nxrt::games::pkp::world::proto {
@@ -48,6 +48,20 @@ bool get_blob(Reader& r, std::vector<uint8_t>* b, size_t max) {
     return true;
 }
 
+void put_slots(Writer& w, const std::vector<BagSlot>& v) {
+    const size_t n = v.size() < 0xff ? v.size() : 0xff;
+    w.u8(static_cast<uint8_t>(n));
+    for (size_t i = 0; i < n; ++i) w.u32(v[i].item).u8(v[i].count);
+}
+
+void get_slots(Reader& r, std::vector<BagSlot>* v) {
+    v->resize(r.u8());
+    for (BagSlot& s : *v) {
+        s.item = r.u32();
+        s.count = r.u8();
+    }
+}
+
 }  // namespace
 
 const char* present_name(PresentType t) {
@@ -56,10 +70,9 @@ const char* present_name(PresentType t) {
         case PresentType::Message: return "message";
         case PresentType::Choices: return "choices";
         case PresentType::Close: return "close";
-        case PresentType::Cue: return "cue";
         case PresentType::End: return "end";
-        case PresentType::Queued: return "queued";
-        case PresentType::RemoteUi: return "remote-ui";
+        case PresentType::Command: return "command";
+        case PresentType::Line: return "line";
     }
     return "?";
 }
@@ -84,18 +97,13 @@ std::vector<uint8_t> encode(const Present& p) {
             break;
         }
         case PresentType::Close: w.u8(p.mode); break;
-        case PresentType::Cue:
-            w.u32(p.value).u32(p.ui_track).u32(p.ui_argc);
-            put_blob(w, p.ui_args);
-            put_blob(w, p.ui_image);
+        case PresentType::End: w.str(p.why).u32(p.value); break;
+        case PresentType::Command:
+            w.u32(p.seq).u32(p.command).u32(p.track).u32(p.argc);
+            put_blob(w, p.args);
+            put_blob(w, p.image);
             break;
-        case PresentType::End: w.str(p.why); break;
-        case PresentType::Queued: w.u32(p.value).str(p.why); break;
-        case PresentType::RemoteUi:
-            w.u32(p.seq).u8(static_cast<uint8_t>(p.ui_kind));
-            for (uint32_t v : p.ui_p) w.u32(v);
-            put_blob(w, p.ui_blob);
-            break;
+        case PresentType::Line: w.u32(p.value); break;
     }
     return std::move(w.b);
 }
@@ -142,29 +150,21 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
             break;
         }
         case PresentType::Close: p->mode = r.u8(); break;
-        case PresentType::Cue:
-            p->value = r.u32();
-            p->ui_track = r.u32();
-            p->ui_argc = r.u32();
-            if (!get_blob(r, &p->ui_args, kUiArgsMax * 8) || !get_blob(r, &p->ui_image, kRunnerImage)) {
-                *why = "a cue present with arguments or an image too long";
-                return false;
-            }
-            break;
-        case PresentType::End: p->why = r.str(); break;
-        case PresentType::Queued:
-            p->value = r.u32();
+        case PresentType::End:
             p->why = r.str();
+            p->value = r.u32();
             break;
-        case PresentType::RemoteUi:
+        case PresentType::Command:
             p->seq = r.u32();
-            p->ui_kind = static_cast<RemoteUiKind>(r.u8());
-            for (uint32_t& v : p->ui_p) v = r.u32();
-            if (!get_blob(r, &p->ui_blob, 64)) {
-                *why = "a remote-ui present blob too long";
+            p->command = r.u32();
+            p->track = r.u32();
+            p->argc = r.u32();
+            if (!get_blob(r, &p->args, kCommandArgsMax * 8) || !get_blob(r, &p->image, kRunnerImage)) {
+                *why = "a command present with arguments or a runner too long or cut short";
                 return false;
             }
             break;
+        case PresentType::Line: p->value = r.u32(); break;
         default:
             *why = "unknown present type " + std::to_string(t);
             return false;
@@ -175,10 +175,23 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
 std::vector<uint8_t> encode(const Answer& a) {
     Writer w;
     w.u32(a.talk).u32(a.seq).u8(static_cast<uint8_t>(a.type)).u8(a.index).u16(a.text_id).str(a.text);
-    if (a.type == AnswerType::UiResult) {
-        const uint8_t cnt = a.ui_count <= 6 ? a.ui_count : 6;
-        w.u8(a.ui_status).u8(cnt);
-        for (uint8_t i = 0; i < cnt; ++i) w.u32(a.ui_vals[i]);
+    if (a.type == AnswerType::CommandDone) {
+        const size_t np = a.patches.size() < kPatchMax ? a.patches.size() : kPatchMax;
+        w.u16(static_cast<uint16_t>(np));
+        for (size_t i = 0; i < np; ++i) {
+            w.u16(a.patches[i].at);
+            put_blob(w, a.patches[i].bytes);
+        }
+        const size_t nf = a.fields.size() < kFieldMax ? a.fields.size() : kFieldMax;
+        w.u8(static_cast<uint8_t>(nf));
+        for (size_t i = 0; i < nf; ++i) w.u32(a.fields[i].at).u8(a.fields[i].size).u32(a.fields[i].value);
+        w.u8(a.window_up);
+        put_slots(w, a.bag);
+        put_slots(w, a.storage);
+        if (a.text_id == kPicksPhoto) {
+            w.u16(a.photo_number);
+            put_blob(w, a.photo_row);
+        }
     }
     return std::move(w.b);
 }
@@ -192,18 +205,51 @@ bool decode(const uint8_t* body, size_t n, Answer* a, std::string* why) {
     a->index = r.u8();
     a->text_id = r.u16();
     a->text = r.str();
-    if (r.ok && (t < 1 || t > 4)) {
+    if (r.ok && (t < 1 || t > 5)) {
         *why = "unknown answer type " + std::to_string(t);
         return false;
     }
-    if (r.ok && a->type == AnswerType::UiResult) {
-        a->ui_status = r.u8();
-        a->ui_count = r.u8();
-        if (a->ui_count > 6) {
-            *why = "ui-result answer has too many values";
+    if (r.ok && a->type == AnswerType::CommandDone) {
+        const size_t np = r.u16();
+        if (np > kPatchMax) {
+            *why = "a command answer with " + std::to_string(np) + " runner patches";
             return false;
         }
-        for (uint8_t i = 0; i < a->ui_count; ++i) a->ui_vals[i] = r.u32();
+        a->patches.resize(np);
+        for (RunnerPatch& p : a->patches) {
+            p.at = r.u16();
+            if (!get_blob(r, &p.bytes, kRunnerImage) || p.at + p.bytes.size() > kRunnerImage) {
+                *why = "a command answer with a patch outside the runner";
+                return false;
+            }
+        }
+        const size_t nf = r.u8();
+        if (nf > kFieldMax) {
+            *why = "a command answer with " + std::to_string(nf) + " body fields";
+            return false;
+        }
+        a->fields.resize(nf);
+        for (BodyField& f : a->fields) {
+            f.at = r.u32();
+            f.size = r.u8();
+            f.value = r.u32();
+        }
+        a->window_up = r.u8();
+        get_slots(r, &a->bag);
+        get_slots(r, &a->storage);
+        if (r.ok && ((!a->bag.empty() && a->bag.size() != kBagSlots) || a->storage.size() > kStoragePlacesMax)) {
+            *why = "a command answer with " + std::to_string(a->bag.size()) + " bag and " + std::to_string(a->storage.size()) + " storage places";
+            return false;
+        }
+        if (r.ok && a->text_id == kPicksPhoto) {
+            a->photo_number = r.u16();
+            if (!get_blob(r, &a->photo_row, kPhotoRowBytes) ||
+                (!a->photo_row.empty() && (a->photo_row.size() != kPhotoRowBytes || a->photo_number > kPhotoMaxNumber))) {
+                *why = "a photo picker answer with invalid photo " + std::to_string(a->photo_number) + " (" +
+                       std::to_string(a->photo_row.size()) + " bytes)";
+                return false;
+            }
+        }
     }
     return finish(r, "an answer", why);
 }

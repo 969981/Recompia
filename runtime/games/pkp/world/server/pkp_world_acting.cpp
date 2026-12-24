@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_language.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
@@ -32,6 +33,7 @@ double g_last_log_s = 0.0;
 constexpr size_t kMaxLoggedCallers = 256;
 std::set<std::pair<uint64_t, int>> g_is_local_callers;   // (caller, slot) whose first is-local answer in a scope was logged
 unsigned g_is_local_unlogged = 0;
+std::set<std::pair<uint64_t, int>> g_member_callers;     // (caller, slot) whose first member answer in a scope was logged
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -45,6 +47,14 @@ bool parse_uuid(const std::string& u, uint8_t out[L::kUserIdSize]) {
         out[i] = static_cast<uint8_t>(v);
     }
     return true;
+}
+
+size_t copy_utf8(char* dst, size_t max_bytes, const std::string& src) {
+    size_t n = src.size() < max_bytes ? src.size() : max_bytes;
+    while (n < src.size() && n && (static_cast<uint8_t>(src[n]) & 0xc0) == 0x80) --n;
+    if (n) std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+    return n;
 }
 
 // H18: log-only midhook at 0x4dbcbc inside 0x4db9f4 ("Wanna move in here?") where w8 (creature leader actor id)
@@ -95,11 +105,29 @@ int on_is_local(::Ctx* c, uint64_t, void*) {
 // vt+0x1f8 (actor, w1 pad) calls vt+0x200; it keeps the fields' answer for the two bodies the scope changes, so the position and heading
 // getters (pad 0: the save copy when local) and the pad-bound code see each body as the game set it up.
 int on_is_local_pad(::Ctx* c, uint64_t, void*) {
-    if (g_current_slot < 0 || !g_acting_body) return 0;
     const uint64_t a = c->x[0];
-    if (a != g_acting_body && a != g_server_own_body) return 0;
+    if (g_current_slot < 0 || !g_acting_body || (a != g_acting_body && a != g_server_own_body)) return 0;
     const uint8_t pad = guest::rd<uint8_t>(a + L::kPlayerModeByte);
     c->x[0] = pad == static_cast<uint8_t>(c->x[1] & 0xff) && fields_say_local(a) ? 1 : 0;
+    return 1;
+}
+
+// the game knows its own user id and answers it with its own member index, the server's. Inside a scope that id is the acting
+// player's, so "Follow me!" in a talk made the creature follow the server's own body, which nobody plays. The acting player's index is what
+// the member table says for the same id outside a scope.
+int on_member_of_user(::Ctx* c, uint64_t, void*) {
+    if (g_current_slot < 0 || !g_acting_body || g_acting_body == g_server_own_body || !guest::ok(c->x[0], L::kUserIdSize)) return 0;
+    uint8_t acting[L::kUserIdSize]{};
+    if (!parse_uuid(player_data::uuid(static_cast<unsigned>(g_current_slot)), acting) ||
+        std::memcmp(reinterpret_cast<const void*>(c->x[0]), acting, sizeof acting) != 0)
+        return 0;
+    const unsigned member = players::member_index(g_acting_body);
+    if (member >= players::kSlots) return 0;
+    const uint64_t caller = c->x[30] - g_hook_base;
+    if (g_member_callers.size() < kMaxLoggedCallers && g_member_callers.insert({caller, g_current_slot}).second)
+        NXLOG_I(kTag, "acting: member of the speaker's user id, asked from main+0x%llx (slot %d, lane %d): %u, not the server's own",
+                static_cast<unsigned long long>(caller), g_current_slot, g_current_into, member);
+    c->x[0] = member;
     return 1;
 }
 
@@ -109,9 +137,11 @@ void install(HookSet& hooks, uint64_t base) {
     g_hook_base = base;
     g_is_local_callers.clear();
     g_is_local_unlogged = 0;
+    g_member_callers.clear();
     hooks.add_mid(base + L::kMoveInLeaderCmp, &on_move_in_leader_cmp);
     hooks.add_entry(base + L::kIsLocalPlayer, &on_is_local);
     hooks.add_entry(base + L::kIsLocalPad, &on_is_local_pad);
+    if (L::kMemberOfUserId) hooks.add_entry(base + L::kMemberOfUserId, &on_member_of_user);
     NXLOG_I(kTag, "acting: identity swap active (49 B R+0x%llx + lane-1 PM[0] alias; 0x4dbcbc test hook installed); is-local 0x%llx answers "
                   "for the acting body inside a scope, local-pad 0x%llx keeps the fields' answer",
             static_cast<unsigned long long>(L::kOwnPlayerName), static_cast<unsigned long long>(L::kIsLocalPlayer),
@@ -182,9 +212,7 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
         std::array<uint8_t, L::kOwnIdentityBytes> act{};
         // the join name only (who() is the log label "name uuid8 (slot N)", which NPCs then said); cut at a UTF-8 lead byte
         const std::string name = player_data::name(slot);
-        size_t nlen = name.size() < L::kOwnPlayerNameSize - 1 ? name.size() : L::kOwnPlayerNameSize - 1;
-        while (nlen < name.size() && nlen && (static_cast<uint8_t>(name[nlen]) & 0xc0) == 0x80) --nlen;
-        if (nlen) std::memcpy(act.data(), name.data(), nlen);
+        const size_t nlen = copy_utf8(reinterpret_cast<char*>(act.data()), L::kOwnPlayerNameSize - 1, name);
         static int s_identity_logs = 0;
         if (++s_identity_logs <= 8)
             NXLOG_I(kTag, "acting: identity of slot %u in: name '%.*s' (%zu of %zu bytes), uuid %.8s", slot, static_cast<int>(nlen), name.data(), nlen,
@@ -192,8 +220,80 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
         std::memcpy(act.data() + L::kOwnPlayerNameSize, uid, L::kUserIdSize);
         std::memcpy(reinterpret_cast<void*>(r + L::kOwnPlayerName), act.data(), L::kOwnIdentityBytes);
         s->identity_swapped = true;
+
+        // Text name tags resolve the own user id via the active language slot of kPlayerNameTable, not kOwnPlayerName.
+        const uint32_t lang = language::index(base);
+        const uint64_t tbl_at = r + L::kPlayerNameTable + uint64_t{lang} * L::kPlayerNameTableStride;
+        if (lang < L::kPlayerNameLangs && guest::ok(tbl_at, L::kPlayerNameTableStride)) {
+            std::memcpy(s->own_name_slot.data(), reinterpret_cast<const void*>(tbl_at), L::kPlayerNameTableStride);
+            std::array<uint8_t, L::kPlayerNameTableStride> slot_entry{};
+            copy_utf8(reinterpret_cast<char*>(slot_entry.data()), L::kPlayerNameRawStride - 1, name);
+            std::memcpy(slot_entry.data() + L::kPlayerNameLangOff, &lang, sizeof lang);
+            std::memcpy(reinterpret_cast<void*>(tbl_at), slot_entry.data(), L::kPlayerNameTableStride);
+            s->name_slot_swapped = true;
+            s->name_slot_lang = lang;
+        }
+
+        // With kOwnUserId temporarily holding the acting player's UUID, tags that look up the displaced world owner (or another
+        // seated player, e.g. who befriended a creature) fall through to kKnownPlayers. Place any missing entries temporarily.
+        const uint64_t known_base = r + L::kKnownPlayers;
+        if (guest::ok(known_base, uint64_t{L::kKnownPlayerCount} * L::kKnownPlayerStride)) {
+            auto add_known = [&](const uint8_t entry_uid[L::kUserIdSize], const std::string& entry_name) {
+                if (entry_name.empty() || s->saved_known_count >= s->saved_known.size()) return;
+                bool zero = true;
+                for (size_t i = 0; i < L::kUserIdSize; ++i)
+                    if (entry_uid[i]) {
+                        zero = false;
+                        break;
+                    }
+                if (zero || std::memcmp(entry_uid, uid, L::kUserIdSize) == 0) return;
+                int free_idx = -1, existing_bad = -1;
+                for (uint32_t i = 0; i < L::kKnownPlayerCount; ++i) {
+                    const uint64_t at = known_base + uint64_t{i} * L::kKnownPlayerStride;
+                    if (std::memcmp(reinterpret_cast<const void*>(at), entry_uid, L::kUserIdSize) == 0) {
+                        if (guest::rd<uint8_t>(at + L::kKnownPlayerNameOff) != 0 &&
+                            guest::rd<uint32_t>(at + L::kKnownPlayerLangOff) < language::kCount)
+                            return;
+                        existing_bad = static_cast<int>(i);
+                        break;
+                    }
+                    if (free_idx < 0) {
+                        bool empty = true;
+                        for (size_t b = 0; b < L::kUserIdSize; ++b)
+                            if (guest::rd<uint8_t>(at + b)) {
+                                empty = false;
+                                break;
+                            }
+                        if (empty) free_idx = static_cast<int>(i);
+                    }
+                }
+                const uint32_t idx = existing_bad >= 0 ? static_cast<uint32_t>(existing_bad)
+                                   : free_idx >= 0     ? static_cast<uint32_t>(free_idx)
+                                                       : L::kKnownPlayerCount - 1 - s->saved_known_count;
+                const uint64_t at = known_base + uint64_t{idx} * L::kKnownPlayerStride;
+                auto& sv = s->saved_known[s->saved_known_count++];
+                sv.index = idx;
+                std::memcpy(sv.bytes.data(), reinterpret_cast<const void*>(at), L::kKnownPlayerStride);
+                std::array<uint8_t, L::kKnownPlayerStride> row{};
+                std::memcpy(row.data(), entry_uid, L::kUserIdSize);
+                copy_utf8(reinterpret_cast<char*>(row.data() + L::kKnownPlayerNameOff), L::kPlayerNameRawStride - 1, entry_name);
+                std::memcpy(row.data() + L::kKnownPlayerLangOff, &lang, sizeof lang);
+                std::memcpy(reinterpret_cast<void*>(at), row.data(), L::kKnownPlayerStride);
+            };
+            const char* displaced_p = reinterpret_cast<const char*>(s->own_identity.data());
+            std::string displaced_name(displaced_p, strnlen(displaced_p, L::kOwnPlayerNameSize - 1));
+            if (displaced_name.empty() && s->name_slot_swapped) {
+                const char* tp = reinterpret_cast<const char*>(s->own_name_slot.data());
+                displaced_name.assign(tp, strnlen(tp, L::kPlayerNameRawStride - 1));
+            }
+            add_known(s->own_identity.data() + L::kOwnPlayerNameSize, displaced_name);
+            for (unsigned ps = 0; ps < players::kSlots; ++ps) {
+                if (ps == slot || !player_data::seated(ps)) continue;
+                uint8_t puid[L::kUserIdSize]{};
+                if (parse_uuid(player_data::uuid(ps), puid)) add_known(puid, player_data::name(ps));
+            }
+        }
     }
-    friends::swap_in(base, slot, &s->friends);
     s->prev_slot = g_current_slot;
     s->prev_into = g_current_into;
     s->prev_own = g_server_own_body;
@@ -223,11 +323,24 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
     g_current_into = s.prev_into;
     g_server_own_body = s.prev_own;
     g_acting_body = s.prev_body;
-    friends::swap_out(base, s.friends);
-    if (s.identity_swapped) {
+    if (s.identity_swapped || s.name_slot_swapped || s.saved_known_count) {
         const uint64_t r = guest::deref(base + L::kSaveRoot);
-        if (r && guest::ok(r + L::kOwnPlayerName, L::kOwnIdentityBytes))
-            std::memcpy(reinterpret_cast<void*>(r + L::kOwnPlayerName), s.own_identity.data(), L::kOwnIdentityBytes);
+        if (r) {
+            if (s.saved_known_count && guest::ok(r + L::kKnownPlayers, uint64_t{L::kKnownPlayerCount} * L::kKnownPlayerStride)) {
+                for (uint32_t k = s.saved_known_count; k > 0; --k) {
+                    const auto& sv = s.saved_known[k - 1];
+                    std::memcpy(reinterpret_cast<void*>(r + L::kKnownPlayers + uint64_t{sv.index} * L::kKnownPlayerStride),
+                                sv.bytes.data(), L::kKnownPlayerStride);
+                }
+            }
+            if (s.name_slot_swapped) {
+                const uint64_t tbl_at = r + L::kPlayerNameTable + uint64_t{s.name_slot_lang} * L::kPlayerNameTableStride;
+                if (guest::ok(tbl_at, L::kPlayerNameTableStride))
+                    std::memcpy(reinterpret_cast<void*>(tbl_at), s.own_name_slot.data(), L::kPlayerNameTableStride);
+            }
+            if (s.identity_swapped && guest::ok(r + L::kOwnPlayerName, L::kOwnIdentityBytes))
+                std::memcpy(reinterpret_cast<void*>(r + L::kOwnPlayerName), s.own_identity.data(), L::kOwnIdentityBytes);
+        }
     }
     bag::read(base, after);
     bag::write(base, s.own_bag);

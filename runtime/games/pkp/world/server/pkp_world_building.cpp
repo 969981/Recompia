@@ -4,20 +4,23 @@
 
 #include <array>
 #include <cstdio>
-#include <map>
+#include <vector>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
-#include "world/shared/pkp_world_bag.h"
+#include "nxrt/qpc.h"
+#include "world/server/pkp_world_tunnel.h"
 
 namespace nxrt::games::pkp::world::server::building {
 namespace {
 
 using proto::kTag;
 namespace L = layout;
-constexpr uint64_t kScratchRoom = 0x10000;
 constexpr uint32_t kWatchEveryFrames = 30;   // 1 Hz at 30 ticks/s
+constexpr uint64_t kClosingDeadlineNs = 30000000000ull;   // the player's game sends the closing request right after the job's yes
+constexpr int8_t kBuildLastUnstarted = 1;                  // states 0 and 1: placed, no work yet
+constexpr uint64_t kSessionDeadlineNs = 30000000000ull;    // construction does not wait longer for the server's session
 
 struct RecSnap {
     bool active = false;
@@ -28,11 +31,22 @@ struct RecSnap {
     uint8_t working = 0;
 };
 
+// A job the game said yes to, until the closing request that starts the work is answered.
+struct Start {
+    uint32_t cell = 0;
+    unsigned slot = 0;
+    uint64_t since_ns = 0;
+};
+
 struct State {
     uint64_t base = 0;
     uint32_t frames = 0;
+    std::vector<Start> starts;
+    uint64_t held_since_ns = 0;   // construction waits for the session since then, 0: it does not wait
+    uint64_t held_steps = 0;
+    uint64_t held_seen = 0;       // held_steps at the last frame
+    bool held_too_long = false;
     std::array<RecSnap, L::kBuildRecordCount> recs{};
-    uint64_t starts = 0, recalls = 0, completes = 0, refused = 0;
 };
 
 State& st() {
@@ -40,196 +54,153 @@ State& st() {
     return s;
 }
 
-bool is_building_vt(uint64_t base, uint64_t vt) {
-    return vt == base + L::kBuildClass0 || vt == base + L::kBuildClass1 || vt == base + L::kBuildClass2;
+// The active build record of the kit at this cell, 0 if there is none.
+uint64_t record_at(uint64_t base, uint32_t cell) {
+    const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
+    if (!root || !guest::ok(root + L::kBuildRecords, uint64_t{L::kBuildRecordCount} * L::kBuildRecordSize)) return 0;
+    for (uint32_t i = 0; i < L::kBuildRecordCount; ++i) {
+        const uint64_t rec = root + L::kBuildRecords + uint64_t{i} * L::kBuildRecordSize;
+        if ((guest::rd<uint8_t>(rec + L::kBuildRecordActive) & 1) && guest::rd<uint16_t>(rec) == (cell & 0xfffu) &&
+            guest::rd<uint16_t>(rec + 2) == ((cell >> 12) & 0xffu) && guest::rd<uint16_t>(rec + 4) == cell >> 20)
+            return rec;
+    }
+    return 0;
 }
 
-const char* action_name(uint32_t a) {
-    switch (static_cast<proto::BuildAction>(a)) {
-        case proto::BuildAction::Start: return "start";
-        case proto::BuildAction::Recall: return "recall";
-        case proto::BuildAction::Complete: return "complete";
-        case proto::BuildAction::Press: return "press";
-    }
-    return "unknown";
+bool forget_start(uint32_t cell) {
+    return std::erase_if(st().starts, [&](const Start& s) { return s.cell == cell; }) != 0;
 }
 
-uint64_t lookup_building(::Ctx* c, uint64_t base, const int16_t cell[3], uint64_t sp) {
-    const uint64_t key_buf = sp + 0x100;
-    guest::wr<uint16_t>(key_buf + 0, static_cast<uint16_t>(cell[0]));
-    guest::wr<uint16_t>(key_buf + 2, static_cast<uint16_t>(cell[1]));
-    guest::wr<uint16_t>(key_buf + 4, static_cast<uint16_t>(cell[2]));
-    return guest::call(c, base + L::kPlacedObjectByKey, key_buf, 0, 0, 0, 0, sp);
+void log_job(unsigned slot, uint64_t msg, const char* what) {
+    const uint32_t cell = guest::rd<uint32_t>(msg + L::kNpcTaskCell);
+    const uint64_t rec = record_at(st().base, cell);
+    std::string creatures;
+    for (uint32_t i = 0; i < L::kNpcTaskCreatureMax; ++i) {
+        const uint16_t id = guest::rd<uint16_t>(msg + L::kNpcTaskCreatures + i * 2);
+        if (!id) continue;
+        char one[8];
+        std::snprintf(one, sizeof one, " 0x%x", id);
+        creatures += one;
+    }
+    NXLOG_I(kTag, "building job: slot %u, kit at (%u,%u,%u), step %u, creatures%s: %s; record state %d, worker %u", slot, cell & 0xfffu,
+            (cell >> 12) & 0xffu, cell >> 20, guest::rd<uint32_t>(msg + L::kNpcTaskStep), creatures.empty() ? " none" : creatures.c_str(), what,
+            rec ? int(guest::rd<int8_t>(rec + L::kBuildRecordState)) : -1, rec ? unsigned(guest::rd<uint16_t>(rec + L::kBuildRecordWorker)) : 0u);
 }
 
-// Verify that `after` contains no more of any item than `before` (materials may only be consumed, never conjured).
-bool bag_is_subset(const std::vector<proto::BagSlot>& before, const std::vector<proto::BagSlot>& after, std::string* diff) {
-    std::map<uint32_t, uint32_t> tb, ta;
-    for (const proto::BagSlot& s : before)
-        if ((s.item & 0x1fff) && s.count) tb[s.item & 0x7fffffff] += s.count;
-    for (const proto::BagSlot& s : after)
-        if ((s.item & 0x1fff) && s.count) ta[s.item & 0x7fffffff] += s.count;
-    for (const auto& [k, v] : ta) {
-        const auto it = tb.find(k);
-        const uint32_t have = it == tb.end() ? 0 : it->second;
-        if (v > have) {
-            char t[64];
-            std::snprintf(t, sizeof t, "item 0x%x increased %u -> %u", k, have, v);
-            *diff = t;
-            return false;
-        }
+// The game's construction step of one building: s0 the frame's time, x0 the building.
+int on_construction_step(::Ctx* c, uint64_t, void*) {
+    if (tunnel::active()) return 0;
+    State& s = st();
+    const uint64_t now = qpc::now_ns();
+    if (!s.held_since_ns) {
+        s.held_since_ns = now;
+        s.held_steps = s.held_seen = 0;
+        s.held_too_long = false;
+        const uint64_t obj = c->x[0];
+        NXLOG_I(kTag, "building: construction waits for the server's session (first: object %u, %u, %u)",
+                guest::ok(obj + L::kBuildObjKey, 6) ? unsigned(guest::rd<uint16_t>(obj + L::kBuildObjKey)) : 0u,
+                guest::ok(obj + L::kBuildObjKey, 6) ? unsigned(guest::rd<uint16_t>(obj + L::kBuildObjKey + 2)) : 0u,
+                guest::ok(obj + L::kBuildObjKey, 6) ? unsigned(guest::rd<uint16_t>(obj + L::kBuildObjKey + 4)) : 0u);
     }
-    return true;
+    if (now - s.held_since_ns < kSessionDeadlineNs) {
+        ++s.held_steps;
+        return 1;
+    }
+    if (!s.held_too_long)
+        NXLOG_W(kTag, "building: the server's session did not open within %.0f s: construction goes on without it, a house may miss a row of blocks",
+                static_cast<double>(kSessionDeadlineNs) / 1e9);
+    s.held_too_long = true;
+    return 0;
 }
 
-bool run_start(::Ctx* c, uint64_t base, uint64_t obj, uint64_t vt, const proto::Intent& in, uint64_t sp, std::string* what,
-               std::string* why) {
-    const int8_t cur = guest::rd<int8_t>(obj + L::kBuildState);
-    if (cur >= 6) {
-        *why = "building is already started or finished (state " + std::to_string(static_cast<int>(cur)) + ")";
-        return false;
-    }
-    int stacks_diff = 0;
-    if (in.bag.size() == proto::kBagSlots) {
-        bag::Contents now_bag;
-        if (!bag::read(base, &now_bag)) {
-            *why = "could not read acting player bag on server";
-            return false;
-        }
-        std::string diff;
-        if (!bag_is_subset(now_bag.slots, in.bag, &diff)) {
-            *why = "deposit bag is not a subset of server bag (" + diff + ")";
-            return false;
-        }
-        stacks_diff = bag::used(now_bag.slots) - bag::used(in.bag);
-        now_bag.slots = in.bag;
-        bag::write(base, now_bag);
-    }
-    // Host's own start sequence from 0x85b430 (without the local screen UI): vt+0x928(obj, 0), then SetBuildState(obj, 6, 0xff, 1).
-    if (guest::ok(vt + L::kBuildVtPreStart, 8)) {
-        const uint64_t pre = guest::rd<uint64_t>(vt + L::kBuildVtPreStart);
-        if (pre) guest::call(c, pre, obj, 0, 0, 0, 0, sp);
-    }
-    const uint64_t set_fn = guest::ok(vt + L::kBuildVtSetState, 8) ? guest::rd<uint64_t>(vt + L::kBuildVtSetState) : 0;
-    if (!set_fn) {
-        *why = "building vtable has no SetBuildState";
-        return false;
-    }
-    guest::call(c, set_fn, obj, 6, 0xff, 1, 0, sp);
-    const int8_t after = guest::rd<int8_t>(obj + L::kBuildState);
-    const uint8_t rec_slot = guest::rd<uint8_t>(obj + L::kBuildSlot);
-    ++st().starts;
-    char t[220];
-    std::snprintf(t, sizeof t, "building (%d,%d,%d) started: state %d -> %d (slot %u, bag stacks consumed %d, class main+0x%llx)",
-                  in.cell[0], in.cell[1], in.cell[2], static_cast<int>(cur), static_cast<int>(after),
-                  static_cast<unsigned>(rec_slot), stacks_diff, static_cast<unsigned long long>(vt - base));
-    *what = t;
-    return true;
-}
-
-bool run_state9(::Ctx* c, uint64_t base, uint64_t obj, uint64_t vt, proto::BuildAction act, const proto::Intent& in, uint64_t sp,
-                std::string* what, std::string* why) {
-    const int8_t cur = guest::rd<int8_t>(obj + L::kBuildState);
-    if (cur != 9) {
-        *why = "building is not at state 9 (current state " + std::to_string(static_cast<int>(cur)) + ")";
-        return false;
-    }
-    if (act == proto::BuildAction::Complete && vt != base + L::kBuildClass1) {
-        // Class 0x327cf68 / 0x327e248 complete via kBuildConfirm (0x863d48, vt+0x6b8).
-        guest::call(c, base + L::kBuildConfirm, obj, 0, 0, 0, 0, sp);
-        ++st().completes;
-    } else {
-        // vt+0x4b8: 0x85ec8c (class 0x327d8d8 -> 0xc) or 0x8739f8 (0x327cf68/0x327e248 -> 0xa worker recall).
-        const uint64_t fn = guest::ok(vt + L::kBuildVtComplete, 8) ? guest::rd<uint64_t>(vt + L::kBuildVtComplete) : 0;
-        if (!fn) {
-            *why = "building vtable has no vt+0x4b8";
-            return false;
-        }
-        guest::call(c, fn, obj, 0, 0, 0, 0, sp);
-        if (act == proto::BuildAction::Recall) ++st().recalls;
-        else ++st().completes;
-    }
-    const int8_t after = guest::rd<int8_t>(obj + L::kBuildState);
-    char t[192];
-    std::snprintf(t, sizeof t, "building (%d,%d,%d) %s: state %d -> %d (class main+0x%llx)",
-                  in.cell[0], in.cell[1], in.cell[2], action_name(static_cast<uint32_t>(act)),
-                  static_cast<int>(cur), static_cast<int>(after), static_cast<unsigned long long>(vt - base));
-    *what = t;
-    return true;
+void session_wait_ends(bool stage_up) {
+    State& s = st();
+    if (!s.held_since_ns) return;
+    const bool still_asking = s.held_steps != s.held_seen;
+    s.held_seen = s.held_steps;
+    if (!tunnel::active() && (stage_up || still_asking)) return;   // an area on its way in or out may still take steps
+    NXLOG_I(kTag, "building: construction waited %.2f s for the server's session (%llu steps held back): %s",
+            static_cast<double>(qpc::now_ns() - s.held_since_ns) / 1e9, static_cast<unsigned long long>(s.held_steps),
+            tunnel::active() ? "it is open, construction goes on" : "the area was left");
+    s.held_since_ns = 0;
 }
 
 }  // namespace
+
+void granted(uint64_t base, unsigned slot, uint32_t cell) {
+    const uint64_t rec = record_at(base, cell);
+    if (!rec) return;
+    const uint8_t before = guest::rd<uint8_t>(rec + L::kBuildRecordMarks);
+    if (!(before & L::kBuildUnopened)) return;
+    const uint8_t after = before & static_cast<uint8_t>(~L::kBuildUnopened);
+    guest::wr<uint8_t>(rec + L::kBuildRecordMarks, after);
+    NXLOG_I(kTag, "building: slot %u opens the kit at (%u,%u,%u): it counts as opened in the world's save, marks %02x -> %02x", slot, cell & 0xfffu,
+            (cell >> 12) & 0xffu, cell >> 20, unsigned(before), unsigned(after));
+}
+
+void job_asked(unsigned slot, uint64_t msg) { log_job(slot, msg, "asked"); }
+
+void job_answered(unsigned slot, uint64_t msg, bool accepted) {
+    log_job(slot, msg, accepted ? "the game said yes" : "the game said no");
+    if (!accepted) return;
+    const uint32_t cell = guest::rd<uint32_t>(msg + L::kNpcTaskCell);
+    forget_start(cell);   // who asks last has the kit
+    if (guest::rd<uint32_t>(msg + L::kNpcTaskStep) == L::kNpcTaskStart) st().starts.push_back({cell, slot, qpc::now_ns()});
+}
+
+void closing_accepted(uint32_t cell) { forget_start(cell); }
+
+void closing_refused(::Ctx* c, uint64_t base, unsigned slot, uint32_t cell) {
+    const bool had_job = forget_start(cell);
+    const uint64_t rec = L::kBuildSetState ? record_at(base, cell) : 0;
+    if (!rec) return;
+    const uint64_t sp = guest::scratch(c, 0x400), key = sp + 0x200;
+    guest::wr<uint32_t>(key, guest::rd<uint32_t>(rec));
+    guest::wr<uint16_t>(key + 4, guest::rd<uint16_t>(rec + 4));
+    const uint64_t obj = guest::call(c, base + L::kPlacedObjectByKey, key, 0, 0, 0, 0, sp);
+    const uint64_t vt = guest::ok(obj, L::kBuildSlot + 1) ? guest::rd<uint64_t>(obj) : 0;
+    if (vt != base + L::kBuildClass0 && vt != base + L::kBuildClass1 && vt != base + L::kBuildClass2) {
+        NXLOG_W(kTag, "building: slot %u's kit at %08x was refused, but no building stands there: its state is not sent again", slot, cell);
+        return;
+    }
+    const int8_t state = guest::rd<int8_t>(obj + L::kBuildState);
+    if (had_job && state >= 0 && state <= kBuildLastUnstarted) {
+        guest::call(c, base + L::kBuildLetGo, obj, 0, 0, 0, 0, sp);
+        NXLOG_I(kTag, "building: slot %u's start at %08x did not happen: its creatures are let go", slot, cell);
+    }
+    guest::call(c, base + L::kBuildSetState, obj, static_cast<uint8_t>(state), 0xff, 1, 0, sp);
+    NXLOG_I(kTag, "building: slot %u's kit at %08x was refused: state %d sent to every player again", slot, cell, int(state));
+}
 
 void start(uint64_t main_base) {
     State& s = st();
     s = State{};
     s.base = main_base;
-    NXLOG_I(kTag, "building: server on (no-roles ownership: any player may use any kit; watching %u build records)",
+    NXLOG_I(kTag, "building: server on (watching %u build records)",
             L::kBuildRecordCount);
 }
 
+void install(HookSet& hooks, uint64_t main_base) { hooks.add_entry(main_base + L::kBuildTick7, &on_construction_step); }
+
 void stop() {
     State& s = st();
-    if (s.base)
-        NXLOG_I(kTag, "building: server off (starts=%llu recalls=%llu completes=%llu refused=%llu)",
-                static_cast<unsigned long long>(s.starts), static_cast<unsigned long long>(s.recalls),
-                static_cast<unsigned long long>(s.completes), static_cast<unsigned long long>(s.refused));
     s.base = 0;
+    s.starts.clear();
+    s.held_since_ns = 0;
 }
 
-bool run(::Ctx* c, uint64_t main_base, unsigned slot, const proto::Intent& in, std::string* what, std::string* why) {
-    const uint64_t sp = guest::scratch(c, kScratchRoom);
-    const uint64_t obj = lookup_building(c, main_base, in.cell, sp);
-    if (!obj || !guest::ok(obj, L::kBuildSlot + 1)) {
-        ++st().refused;
-        char t[128];
-        std::snprintf(t, sizeof t, "no building object at key (%d,%d,%d)", in.cell[0], in.cell[1], in.cell[2]);
-        *why = t;
-        NXLOG_W(kTag, "building: slot %u %s refused: %s", slot, action_name(in.menu[0]), why->c_str());
-        return false;
-    }
-    const uint64_t vt = guest::rd<uint64_t>(obj);
-    if (!is_building_vt(main_base, vt)) {
-        ++st().refused;
-        char t[160];
-        std::snprintf(t, sizeof t, "object 0x%llx at (%d,%d,%d) is not a building (vtable main+0x%llx)",
-                      static_cast<unsigned long long>(obj), in.cell[0], in.cell[1], in.cell[2],
-                      static_cast<unsigned long long>(vt > main_base ? vt - main_base : 0));
-        *why = t;
-        NXLOG_W(kTag, "building: slot %u %s refused: %s", slot, action_name(in.menu[0]), why->c_str());
-        return false;
-    }
-
-    const auto act = static_cast<proto::BuildAction>(in.menu[0]);
-    bool ok = false;
-    if (act == proto::BuildAction::Start) {
-        ok = run_start(c, main_base, obj, vt, in, sp, what, why);
-    } else if (act == proto::BuildAction::Recall || act == proto::BuildAction::Complete) {
-        ok = run_state9(c, main_base, obj, vt, act, in, sp, what, why);
-    } else if (act == proto::BuildAction::Press) {
-        const int8_t cur = guest::rd<int8_t>(obj + L::kBuildState);
-        if (cur == 0 || cur == 1) ok = run_start(c, main_base, obj, vt, in, sp, what, why);
-        else if (cur == 9) ok = run_state9(c, main_base, obj, vt, proto::BuildAction::Complete, in, sp, what, why);
-        else {
-            *why = "kit press has no action at build state " + std::to_string(static_cast<int>(cur));
-            ok = false;
-        }
-    } else {
-        *why = "unknown build action " + std::to_string(in.menu[0]);
-    }
-    if (!ok) {
-        ++st().refused;
-        NXLOG_W(kTag, "building: slot %u %s at (%d,%d,%d) refused: %s", slot, action_name(in.menu[0]),
-                in.cell[0], in.cell[1], in.cell[2], why->c_str());
-    } else {
-        NXLOG_I(kTag, "building: slot %u ran: %s", slot, what->c_str());
-    }
-    return ok;
-}
-
-void game_frame(bool stage_up) {
+void game_frame(::Ctx* c, bool stage_up) {
     State& s = st();
+    if (!stage_up) s.starts.clear();   // the kits are gone with their area
+    session_wait_ends(stage_up);
     if (!s.base || !stage_up || (++s.frames % kWatchEveryFrames) != 0) return;
+    const uint64_t now = qpc::now_ns();
+    for (const Start& p : std::vector<Start>(s.starts)) {
+        if (now - p.since_ns < kClosingDeadlineNs) continue;
+        NXLOG_W(kTag, "building: slot %u got creatures for the kit at %08x, but its closing request did not come within %.0f s", p.slot, p.cell,
+                static_cast<double>(kClosingDeadlineNs) / 1e9);
+        closing_refused(c, s.base, p.slot, p.cell);
+    }
     const uint64_t root = guest::deref(s.base + L::kSaveRoot);
     if (!root || !guest::ok(root + L::kBuildRecords, uint64_t{L::kBuildRecordCount} * L::kBuildRecordSize)) return;
     for (uint32_t i = 0; i < L::kBuildRecordCount; ++i) {
