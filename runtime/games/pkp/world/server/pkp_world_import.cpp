@@ -18,12 +18,14 @@
 #include "world/server/pkp_world_shared_bags.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_v2_bag.h"
 
 namespace nxrt::games::pkp::world::server::world_import {
 namespace {
 
 using proto::kTag;
 namespace L = layout;
+constexpr const char* kFirstBoot = "first boot";
 
 std::mutex g_mu;
 uint64_t g_base = 0;
@@ -74,6 +76,28 @@ struct Taken {
 };
 std::vector<Taken> g_taken;   // g_mu
 
+// A world made from a save of the first online co-op: the owner's real bag lies in a file of its own, the one in the save can be far
+// older. Without that file, or with a damaged one, the save's own bag stays in `b`. True when `b` has the items of the file.
+bool take_v2_bag(bag::Contents* b) {
+    const std::filesystem::path file = save_files::save_dir() / "world-server" / v2_bag::kOwnerFile;
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec) && !ec) {
+        NXLOG_I(kTag, "import: the owner's bag is the one in the save (%d stacks); the world has no bag file of the first online co-op", bag::used(b->slots));
+        return false;
+    }
+    const int in_save = bag::used(b->slots);
+    std::string why;
+    if (!v2_bag::read(file, &b->slots, &why)) {
+        NXLOG_W(kTag, "import: the owner's bag is the one in the save (%d stacks): the bag file of the first online co-op (%s) is not used: %s", in_save,
+                save_files::u8(file).c_str(), why.c_str());
+        push_note("import: the bag file of the first online co-op cannot be read; the owner gets the bag in the save");
+        return false;
+    }
+    NXLOG_I(kTag, "import: the owner's bag is the bag file of the first online co-op (%d stacks), not the one in the save (%d stacks); the coins are the save's",
+            bag::used(b->slots), in_save);
+    return true;
+}
+
 Taken take_out(uint64_t base, const std::string& uuid_in, const std::string& reason) {
     Taken t;
     t.reason = reason;
@@ -119,7 +143,9 @@ Taken take_out(uint64_t base, const std::string& uuid_in, const std::string& rea
     // 2. Cut bag + money out of the world singleton, then clear it. The player gets them from the bags of those who are away. Nothing in
     // it (this world was imported before): the player keeps the bag it has.
     bag::Contents b;
-    if (bag::read(base, &b) && (bag::used(b.slots) || b.money)) {
+    const bool up = bag::read(base, &b);
+    const bool v2 = up && reason == kFirstBoot && take_v2_bag(&b);   // a later import finds a world that is played already
+    if (up && (v2 || bag::used(b.slots) || b.money)) {
         shared_bags::offline(uuid, b);
         bag::Contents empty;
         empty.money = 0;
@@ -171,7 +197,7 @@ void start(uint64_t base, const std::string& configured_uuid) {
     g_taken.clear();
     std::error_code ec;
     g_pending = !std::filesystem::exists(save_files::from_u8(records::path()), ec) && !ec;
-    g_reason = g_pending ? "first boot" : "";
+    g_reason = g_pending ? kFirstBoot : "";
     if (g_pending) NXLOG_I(kTag, "import: world-server/players.txt not found (first boot or removed): the save import runs once the world is up");
     records::hold_file(g_pending);
 }

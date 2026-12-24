@@ -76,6 +76,15 @@ pub fn v2_group(dir: &Path) -> Option<(String, String)> {
     group(dir).map(|g| (g.id, saveimport::account_key_of(&g.account_uid)))
 }
 
+/// The bag of the player whose copy a v2 save is. That co-op kept it in this file, and the bag in the save itself can be far older.
+/// None without one: that player's bag is the one in the save.
+pub fn v2_bag(dir: &Path) -> Option<PathBuf> {
+    let me = group(dir)?.me.to_ascii_lowercase();
+    // The ID becomes a file name.
+    let usable = !me.is_empty() && me.bytes().all(|b| b.is_ascii_alphanumeric());
+    Some(dir.join("bags").join(format!("{me}.bin"))).filter(|f| usable && f.is_file())
+}
+
 fn v2_save(dir: &Path) -> Option<V2Save> {
     let g = group(dir)?;
     world_account(dir, &saveimport::account_key_of(&g.account_uid))?;   // a player who never joined has the folder without a save
@@ -198,6 +207,14 @@ mod tests {
         assert!(!serde_json::to_string(&found).unwrap().contains("SECRET"));
         assert_eq!(v2_group(&dir.join("coop-saves/1")), Some(("77".into(), saveimport::account_key_of(UID))));
         assert!(v2_saves(&dir.join("save")).is_empty() && v2_group(&dir.join("save")).is_none());
+        // Each copy has the bags of all players the host met: only its own player's counts.
+        put(dir.join("coop-saves/1/bags/b2.bin"), b"x");
+        assert_eq!(v2_bag(&dir.join("coop-saves/1")), None);
+        put(dir.join("coop-saves/1/bags/a1.bin"), b"x");
+        assert_eq!(v2_bag(&dir.join("coop-saves/1")), Some(dir.join("coop-saves/1/bags/a1.bin")));
+        v2(&dir.join("coop-saves/4"), "Bad", "../a1", "{}");
+        put(dir.join("coop-saves/4/a1.bin"), b"x");
+        assert_eq!(v2_bag(&dir.join("coop-saves/4")), None);
         let _ = fs::remove_dir_all(&dir);
     }
 

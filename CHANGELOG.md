@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.26.1 (build D: Dryad Hotfix a1)
+
+**Update** in the desktop launcher. No **Set up again** is needed. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.1, the player who runs the server too: 0.26.0 and 0.26.1 cannot play together.
+
+### Co-op (beta)
+- Fixed a world made from a save of the first online co-op giving its owner an outdated bag (#1444). The owner now gets the bag from the end of the last session.
+  - This is for worlds made from now on. In a world made with 0.26.0, the owner keeps the bag they have.
+  - If you have not played much in such a world yet, make a new one from the old save. The old save was never changed.
+
 ## 0.26.0 (build D: Doppelganger)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0 the game is then built again once (new hook sites; from a few minutes to an hour, depending on your PC). The launcher does this during the update; if it shows **Finish update** afterwards, press it once. On Android, press **Set up again** once. On game 2.0.1a nothing more is needed. Saves and shaders are kept, no shader is translated again.

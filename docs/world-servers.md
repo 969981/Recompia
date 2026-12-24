@@ -47,7 +47,7 @@ Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from 
 
 ## Older co-op saves and worlds
 
-- **Saves from the first online co-op** (the `coop-saves` folder) are listed when you create a world. **Make a world from it** copies the islands, houses, creatures and story progress of one save, with the character of the player whose copy it is. If players got differently far, use the copy of the player who is furthest: the others' own progress is not carried over, and they start with a new character. The old save is not changed.
+- **Saves from the first online co-op** (the `coop-saves` folder) are listed when you create a world. **Make a world from it** copies the islands, houses, creatures and story progress of one save, with the character, bag and coins of the player whose copy it is. If players got differently far, use the copy of the player who is furthest: the others' own progress is not carried over, and they start with a new character. The old save is not changed.
 - **A world made with game 2.0.1a** goes on as a copy for 3.0.0, with everybody's bags and money. The old world is not changed. Once the copy was played on 3.0.0, 2.0.1a cannot open it any more.
 
 ## Mods in co-op
