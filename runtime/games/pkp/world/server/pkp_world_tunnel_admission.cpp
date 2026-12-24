@@ -202,6 +202,14 @@ bool terrain(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, uint6
         return !changed_since || target->wanted == target->lit || refuse(why, "late: the object changed since the sender saw it");
     }
     if (add || remove) {
+        // The strength of a hit is in the message, not in the server's copy of the player: a meal is known only to the player's own game.
+        static uint64_t removals = 0;
+        if (remove && (++removals <= 200 || removals % 25 == 0))
+            NXLOG_I(kTag, "server tunnel: part removal %llu slot=%u seq=%u cast=%u cell (%d,%d,%d) part=0x%x here 0x%x hit=%u mode=%08x flags=%x member=%08x",
+                    static_cast<unsigned long long>(removals), slot, pkt.seq, pkt.cast_serial, target->cell.x(), target->cell.y(), target->cell.z(),
+                    unsigned(guest::rd<uint16_t>(msg + L::kRemovePartsPart)), unsigned(target->part), unsigned(guest::rd<uint8_t>(msg + L::kRemovePartsHit)),
+                    guest::rd<uint32_t>(msg + L::kRemovePartsMode), guest::rd<uint32_t>(msg + L::kRemovePartsFlags),
+                    guest::rd<uint32_t>(msg + L::kRemovePartsMember));
         // The receiver looks the part up in the game's tables without checking its number.
         if (add && (!target->requested_part || target->requested_part > kPartIdMax)) return refuse(why, "part number out of range");
         return !changed_since || refuse(why, "the cell changed since the sender saw it");

@@ -30,6 +30,7 @@ pkp_in_water
 pkp_leaf_active
 pkp_leaf_begin
 pkp_leaf_blocked
+pkp_leaf_cell
 pkp_leaf_end
 pkp_leaf_refuse_break
 pkp_leaf_result

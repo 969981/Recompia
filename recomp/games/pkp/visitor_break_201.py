@@ -49,6 +49,7 @@ lift = Lift(__file__, sys.argv[1], [
     (0x477d20, 0x477d20, 0x42c798),
     (0x478060, 0x478060, 0x42c8a0),
     (0x604ac0, 0x604cb8, 0x59d4c0),
+    (0x605014, 0x605014, 0x59da10),
     (0x605378, 0x605914, 0x59dd78),
     (0x605ad8, 0x605ad8, 0x59e4d4),
     (0x606700, 0x606e88, 0x59f100),
@@ -81,6 +82,7 @@ extern "C" int pkp_leaf_begin(const Ctx*);
 extern "C" bool pkp_leaf_active(const Ctx*);
 extern "C" bool pkp_leaf_refuse_break(const Ctx*, const char*, uint32_t);
 extern "C" bool pkp_leaf_blocked(const Ctx*);
+extern "C" void pkp_leaf_cell(const Ctx*);
 extern "C" void pkp_leaf_end();
 extern "C" bool pkp_leaf_writer(const Ctx*);
 extern "C" void pkp_leaf_result(const Ctx*, uint64_t, const char*);
@@ -354,8 +356,9 @@ lift.change(0x190680, "x30 = 0x7100190d34ULL;", "c->x[29] = x29; c->x[31] = x31;
 lift.change(0x190680, "f_710014a5a0(c);",
        "c->x[29] = x29; c->x[31] = x31; f_710014a5a0(c); if (water || till) goto L_7100190800;")
 
-# Leafage first-cell visitor route. Stop after the primary helper, even on its
-# failure result, before alternate cells, completion notices and use.
+# Leafage visitor route: the first cell and, when the game goes on to them (a
+# charged stronger Leafage), the four around it. Stop behind the last cell, even
+# on a failure result, before the completion notices and use.
 hook = "if (nx_hook_entry(c, 0x7100604ac0ULL)) return;"
 lift.change(0x604ac0, hook, hook + """
   const int leaf = pkp_leaf_begin(c);
@@ -364,7 +367,8 @@ lift.change(0x604ac0, hook, hook + """
     int active;
     ~LeafEnd() { if (active) pkp_leaf_end(); }
   } leaf_end{leaf};""")
-lift.after(0x604ac0, "x30 = 0x7100604cb8ULL;", "\n  if (leaf) goto L_7100604bd0;")
+lift.change(0x604ac0, "L_7100605014:", "L_7100605014: if (leaf) goto L_7100604bd0;\n ")
+lift.enter(0x605378, "\n  pkp_leaf_cell(c);")
 lift.change(0x605378, "f_710014193c(c);", "c->x[29] = x29; c->x[31] = x31; f_710014193c(c);", line="x30 = 0x7100605914ULL;")
 lift.after(0x605378, "x30 = 0x7100605914ULL;", "\n  if (pkp_leaf_active(c)) goto L_7100605ad8;")
 
