@@ -131,10 +131,11 @@ uint32_t pad_src_held(const platform::GamepadRaw& raw, const PadSettings& cfg) {
     return held;
 }
 
-hid::StickValue adjust_look_stick(hid::StickValue right, const PadSettings& cfg) {
+hid::StickValue adjust_look_stick(hid::StickValue right, const PadSettings& cfg, float* over) {
     const double k = std::clamp(cfg.look_sens, 0.25, 3.0);
     double x = right.x / 32767.0 * k, y = right.y / 32767.0 * k * (cfg.invert_y ? -1.0 : 1.0);
     const double len = std::sqrt(x * x + y * y);
+    if (over) *over = static_cast<float>(std::max(len, 1.0));
     if (len > 1.0) {
         x /= len;
         y /= len;

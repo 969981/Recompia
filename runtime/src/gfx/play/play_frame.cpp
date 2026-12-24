@@ -2,6 +2,7 @@
 // Play mode: the frame-boundary hook (update_hook), the keep-alive pump and the on-screen keyboard service.
 #include "play_state.h"
 #include "extras/dlssg.h"
+#include "nxrt/present_timing.h"
 
 namespace nxrt::play {
 using namespace detail;
@@ -91,6 +92,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
             ll->sim_begin();
             ll->input_sample();
         }
+        extras::present_timing_input(now_ns());   // the Full counter's lag line starts here
     }
     const uint64_t now = now_ns();
     st.frames++;

@@ -24,6 +24,7 @@
 
 ### Added
 - Added a **Sharper picture (skip game FXAA)** option under every Upscaler choice, in the launcher's Settings and in the in-game Performance tab. It skips the game's own edge smoothing before the upscale, so fine detail stays sharper. The temporal upscalers (SGSR 2 and FSR 3 on phones; FSR 3, DLSS, DLAA and SGSR 2 on PC) smooth edges themselves; with SGSR or Off, edges look more jagged. Automatic by default: skipped under the temporal upscalers only, kept under SGSR and Off; On skips it everywhere.
+- The frame rate counter's **Full** detail shows the **input lag**: the time from the moment the game reads your input to the frame on the screen, median and longest of the last second (`Lag 47 ms (max 61)`). For comparing settings such as Frames Ahead; the touch screen or controller adds its own delay on top. Measured from the game's start when the Full counter is shown then.
 
 ### Removed (World Server)
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
@@ -31,6 +32,9 @@
 
 ### Graphics and performance
 - **Less memory on AMD graphics cards with 8 GB or more (Windows).** **Before** the game's graphics data was copied to video memory in large blocks that were mostly unused, and large parts of the game's memory were held in RAM for the graphics card. **Now** only the parts that are used take video memory, and smaller parts are held in RAM: on an RX 9060 XT 16 GB the game uses about 1.4 GB less video memory and its total memory use falls by as much, with the same picture and frame rate. **Still not** Other cards with 8 GB or more, and AMD cards on Linux, work as before, because this has not been measured there. `[nvn] mirror_sparse = on` in `pkp.ini` switches it on for them.
+
+### Controls
+- **Look Sensitivity** now goes past the game's top camera speed: above 1 the right stick (and the touch overlay's stick) turns the camera faster than the game's own maximum, up to 3x at the top of the row. The default is now **1.25** (a setting still on the old default 1 moves to 1.25 once).
 
 ## 0.25.11 (build C: Cerberus Hotfix a11)
 

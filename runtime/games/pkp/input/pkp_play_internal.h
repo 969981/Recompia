@@ -82,6 +82,10 @@ struct State {
     // main thread (the follow camera's update): counts read before the turn branch and not applied yet
     double pend_dx = 0, pend_dy = 0;
     uint64_t last_turn_ns = 0;
+    // main thread (the turn branch): Look Sensitivity past full (look_overdrive): the angles after this hook last ran, and a 5 s log window
+    uint64_t od_cam = 0, od_ns = 0, od_log_ns = 0, od_frames = 0;
+    float od_yaw = 0, od_pitch = 0, od_dyaw = 0, od_dpitch = 0;   // the angles at the mark; the game's last measured turn
+    double od_game = 0, od_added = 0, od_over = 0;
     std::atomic<uint64_t> cam_field{0}, follow_forced{0}, cam_dropped{0};
     // main thread (the photo camera's turn, pkp_photo_camera.cpp): mouse turn not handed to the game yet, radians (the stick's dead zone)
     double photo_yaw = 0, photo_pitch = 0;

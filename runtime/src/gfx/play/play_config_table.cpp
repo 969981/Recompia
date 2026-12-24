@@ -283,7 +283,7 @@ const SettingDef kTable[] = {
     {ROW("pad", "invert_y", Bool), FLAG(pad.invert_y),
      .doc = "1: the right stick's up looks down, in play only. Adds to the game's own invert option."},
     {ROW("pad", "look_sens", Real), REAL(pad.look_sens), .lo = 0.25, .hi = 3.0, .ranged = true,
-     .doc = "Multiplies the right stick's deflection in play."},
+     .doc = "Multiplies the right stick's deflection in play; above 1 the top turn speed rises past the game's own (x the value)."},
     {ROW("pad", "trigger_threshold", Real), REAL(pad.trigger_threshold), .lo = 0.05, .hi = 1.0, .ranged = true,
      .doc = "Analog trigger travel that counts as ZL / ZR pressed."},
     {ROW("pad", "stick_max", Real), REAL(pad.stick_max), .lo = 0.5, .hi = 1.0, .ranged = true,
@@ -429,7 +429,7 @@ const SettingDef kTable[] = {
      .doc = "The keyboard key that shows and hides the counter (never reaches the game)."},
     {ROW("fps", "corner", Custom), CUSTOM(read_corner, write_corner), .word_fn = corner_words, .syntax = "choice", .doc = "Where the counter sits."},
     {ROW("fps", "detail", Int), WHOLE(fps.detail), .lo = 0, .hi = 2,
-     .doc = "0 frame rate, 1 also the frame time, 2 also the 1% low and the worst frame."},
+     .doc = "0 frame rate, 1 also the frame time, 2 also the 1% low, the worst frame and the input lag."},
     {ROW("fps", "in_screenshots", Bool), FLAG(fps.in_screenshots), .doc = "Draw the counter into screenshots too."},
 
     {ROW("quit", "pad", Custom), CUSTOM(read_quit_pad, write_quit_pad), .syntax = "pad_combo",
