@@ -86,7 +86,7 @@ jobs:
           # every other job reads these: one place validates the ref and parses the tag
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
-          # a plain v<x.y.z> publish is a stable release: its launcher hides co-op (src/games.js applyCoopShown); build-only and
+          # a plain v<x.y.z> publish is a stable release: its Android app hides co-op (tools/android/release/build-apk.sh); build-only and
           # prerelease runs (the testers' builds) keep it
           if [ -n "$REL_TAG" ] && [ "$pre" = false ]; then echo "stable=1" >> "$GITHUB_OUTPUT"; else echo "stable=" >> "$GITHUB_OUTPUT"; fi
 
@@ -374,6 +374,17 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cmake --build build/rtdll201 --target pkp_rt
 
+      - name: recompia_server_rt.dll and recompia_world_rt.dll (co-op)
+        run: |
+          $depArgs = @()
+          if ($env:CMAKE_DEP_ARGS) { $depArgs = @($env:CMAKE_DEP_ARGS -split ' ' | Where-Object { $_ }) }
+          cmake -S game-build/world -B build/rtworld -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+                -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON "-DPKP_VERSION=$env:VERSION" `
+                "-DNXRT_DEPS_DIR=$env:GITHUB_WORKSPACE\build\deps" @depArgs
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build/rtworld --target recompia_server_rt recompia_world_rt
+
       - uses: actions/upload-artifact@v4
         with:
           name: win-rt
@@ -390,6 +401,16 @@ jobs:
           path: |
             build/rtdll201/pkp_rt201.dll
             build/rtdll201/pkp_rt201.lib
+          compression-level: 6
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-rtworld
+          path: |
+            build/rtworld/recompia_server_rt.dll
+            build/rtworld/recompia_server_rt.lib
+            build/rtworld/recompia_world_rt.dll
+            build/rtworld/recompia_world_rt.lib
           compression-level: 6
 
   # The launcher: a Tauri app whose dependency tree is most of its build time.
@@ -432,7 +453,6 @@ jobs:
       - name: Launcher
         working-directory: launcher
         env:
-          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if ($env:REL_TAG) {   # the launcher window shows its own version
@@ -494,6 +514,12 @@ jobs:
           name: win-rt201
           path: build/rtdll201
 
+      - name: Co-op runtimes from windows-runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: win-rtworld
+          path: build/rtworld
+
       - name: Launcher and starter from windows-launcher
         uses: actions/download-artifact@v4
         with:
@@ -531,7 +557,7 @@ jobs:
           # the base release's own zip, one file: v0.8.2 is from before the rename and carries only PokopiaRecomp-0.8.2-win64.zip (the
           # third-party payload, not an update asset, so it keeps its old name)
           gh release download $env:BASE_RELEASE -R $env:BASE_REPO -p 'PokopiaRecomp-*-win64.zip' -D build/base
-          ./game-build/scripts/make-release.ps1 -Version $env:VERSION -Base (Get-Item build/base/*.zip).FullName -RtDir build/rtdll -Rt201Dir build/rtdll201 `
+          ./game-build/scripts/make-release.ps1 -Version $env:VERSION -Base (Get-Item build/base/*.zip).FullName -RtDir build/rtdll -Rt201Dir build/rtdll201 -WorldRtDir build/rtworld `
               -Launcher build/launcher/recompia.exe -Stub build/launcher/recompia-stub.exe -Harness build/harness -PokoHex build/pokohex `
               -Crates build/licenses/THIRD_PARTY_CRATES.txt -PgoTools build/pgo-tools/windows-x64 -Out build/rel
 
@@ -542,6 +568,8 @@ jobs:
           function Names([string]$zip) { $a = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path); try { $a.Entries.FullName } finally { $a.Dispose() } }
           $new = Names "build/rel/Recompia-$env:VERSION-windows-x64.zip"
           foreach ($f in 'Recompia.exe', 'PokopiaLauncher.exe', 'pkp_rt.dll', 'pkp_rt201.dll', 'tools/build/sdk/pkp_rt201.lib', 'README.txt', 'tools/build/pkp_build.py',
+                      'recompia_server_rt.dll', 'recompia_world_rt.dll', 'tools/build/sdk/recompia_server_rt.lib', 'tools/build/sdk/recompia_world_rt.lib',
+                      'tools/build/pkp_coop.py', 'tools/build/recomp/games/pkp/lift_edit.py',
                       'tools/build/pgo/pkp_pgo.py', 'tools/build/pgo/tools/llvm-profdata.exe', 'tools/build/pgo/tools/libclang_rt.profile.a') {
             if ("Recompia-$env:VERSION/$f" -notin $new) { throw "missing $f in the Recompia zip" }
           }
@@ -711,7 +739,6 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1     # linuxdeploy is an AppImage itself; no FUSE on the runner
           NO_STRIP: true
-          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}   # mod ratings (ratings_token.rs); a build without it has none
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window shows its own version
@@ -1055,7 +1082,6 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
-          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then
@@ -1385,7 +1411,6 @@ jobs:
       - name: Launcher
         working-directory: launcher
         env:
-          VITE_RECOMPIA_STABLE: ${{ needs.release.outputs.stable }}   # a stable release's launcher hides co-op (src/games.js)
           RECOMPIA_RATINGS_TOKEN: ${{ secrets.RATINGS_TOKEN }}
         run: |
           if [ -n "$REL_TAG" ]; then   # the launcher window and the bundle show the release's version

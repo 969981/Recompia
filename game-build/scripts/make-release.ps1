@@ -13,6 +13,7 @@ param(
     [Parameter(Mandatory)][string]$Base,       # previous player zip (third-party payload)
     [Parameter(Mandatory)][string]$RtDir,      # folder with pkp_rt.dll + pkp_rt.lib (game-build, PKP_RT_DLL=ON PKP_RELEASE=ON)
     [string]$Rt201Dir,                         # folder with pkp_rt201.dll + pkp_rt201.lib (the same build with PKP_GAME_BUILD=201); both must exist when given
+    [string]$WorldRtDir,                       # folder with recompia_{server,world}_rt.dll + .lib (game-build/world, PKP_RT_DLL=ON PKP_RELEASE=ON): co-op; all four must exist when given
     [Parameter(Mandatory)][string]$Launcher,   # recompia.exe (launcher, npm run tauri build)
     [Parameter(Mandatory)][string]$Stub,       # recompia-stub.exe (launcher/stub, cargo build --release): the starter under the old name
     [Parameter(Mandatory)][string]$Harness,    # self-contained spirv_harness publish folder
@@ -65,6 +66,18 @@ if ($Rt201Dir) {
     }
     Put (Join-Path $Rt201Dir 'pkp_rt201.dll') 'pkp_rt201.dll'
     Put (Join-Path $Rt201Dir 'pkp_rt201.lib') 'tools\build\sdk\pkp_rt201.lib'
+}
+# the co-op runtimes: with them in sdk\ and pkp_coop.py, pkp_build.py can build recompia-server.exe and recompia-world.exe
+if ($WorldRtDir) {
+    foreach ($f in 'recompia_server_rt', 'recompia_world_rt') {
+        foreach ($e in 'dll', 'lib') {
+            if (-not (Test-Path (Join-Path $WorldRtDir "$f.$e"))) { throw "missing $f.$e in -WorldRtDir $WorldRtDir" }
+        }
+        Put (Join-Path $WorldRtDir "$f.dll") "$f.dll"
+        Put (Join-Path $WorldRtDir "$f.lib") "tools\build\sdk\$f.lib"
+    }
+    Put "$root\game-build\release_b\pkp_coop.py" 'tools\build\pkp_coop.py'
+    Get-ChildItem "$root\recomp\games\pkp\*_201.py", "$root\recomp\games\pkp\*_300.py", "$root\recomp\games\pkp\lift_edit.py" | ForEach-Object { Put $_.FullName "tools\build\recomp\games\pkp\$($_.Name)" }
 }
 # libusb 1.0.30, unchanged official build (runtime/cmake/gfx_deps.cmake copies it next to pkp_rt.dll): SDL loads it by name for
 # controllers it reaches over USB, so it sits next to pkp.exe, ahead of any other libusb-1.0.dll on PATH.
