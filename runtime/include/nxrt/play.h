@@ -64,8 +64,8 @@ bool start(const StartOptions& opt);        // after nxrt::init, the renderer an
 void stop();                                // saves changed settings, removes the hooks and the input source
 
 // Ends the process the way the window's close button does (settings saved, caches flushed). Callable from any thread: play mode's main
-// thread ends it at its next frame. why: a string literal, one line for the log.
-void request_quit(const char* why);
+// thread ends it at its next frame. why: a string literal, one line for the log. code: the process's exit code.
+void request_quit(const char* why, int code = 0);
 
 // Counters for the tests and the log.
 struct Stats {

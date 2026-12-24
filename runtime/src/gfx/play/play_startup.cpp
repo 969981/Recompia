@@ -37,12 +37,16 @@ using namespace detail;
 }
 namespace detail {
 
-[[noreturn]] void quit_now(const char* why) { exit_process(0, "pass", why); }
+[[noreturn]] void quit_now(const char* why, int code) {
+    if (const GamePlay* game = game_play(); game && game->leaving) game->leaving(why);
+    exit_process(code, code ? "fail" : "pass", why);
+}
 
 std::atomic<const char*> g_quit_why{nullptr};   // play::request_quit's reason; null: not asked
+std::atomic<int> g_quit_code{0};                // written before the reason
 
 void quit_if_requested() {
-    if (const char* why = g_quit_why.load()) quit_now(why);
+    if (const char* why = g_quit_why.load()) quit_now(why, g_quit_code.load());
 }
 
 // The game's ini and the environment override the settings file for the display extras. A key that is set there ([hdr] mode in the ini, or
@@ -75,7 +79,10 @@ extras::Settings merge_env(const extras::Settings& from_file) {
 
 }  // namespace detail
 
-void request_quit(const char* why) { g_quit_why.store(why ? why : "asked by the game layer"); }
+void request_quit(const char* why, int code) {
+    g_quit_code.store(code);
+    g_quit_why.store(why ? why : "asked by the game layer");
+}
 
 // ---- public API ---------------------------------------------------------------------------------------------------------------------------
 bool load() {

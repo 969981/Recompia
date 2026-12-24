@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct MtBackend;
@@ -66,11 +67,18 @@ struct CoreApi {
     int (*setting_set_text)(MtLoader*, int, int, const char*);
     int (*loader_gameplay_mods)(MtLoader*, void (*)(void*, const char*), void*);
     int (*loader_host_mods)(MtLoader*, void (*)(void*, const char*), void*);
+    int (*loader_hold)(MtLoader*, const char*, const char*);
 };
 const CoreApi& core_api();
 
 struct StartOptions {
     const char* host_version = "";   // the build's version, shown to mods after game::ModHost::host ("Recompia 0.12.0")
+    // This program plays on a server. A mod that changes the game for others (scope "all" or "host") is held back, because the server would
+    // need it too. The player's switches stay as they are. Mods get no SaveWritten: the save is on the server.
+    bool visitor = false;
+    // visitor: further mods held back, as {id, reason}. The game names them (a mod its own scope does not give away).
+    std::vector<std::pair<std::string, std::string>> held;
+    const char* hooks_built = nullptr;   // the record of this program's own hook points; null: ModHost::hooks_built
 };
 
 void start(const StartOptions& opt);

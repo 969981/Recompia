@@ -119,6 +119,13 @@ size_t hook_count() {
     return g_all.size();
 }
 
+size_t hook_count_at(HookKind kind, uint64_t addr) {
+    std::lock_guard<std::mutex> lk(g_write);
+    const Snapshot* cur = g_snap.load(std::memory_order_relaxed);
+    if (!cur) return 0;
+    const auto it = cur->find(addr);
+    return it == cur->end() ? 0 : chain_of(it->second, kind).size();
+}
 uint64_t hook_calls(uint32_t id) {
     std::lock_guard<std::mutex> lk(g_write);
     for (auto& h : g_all)
