@@ -1447,7 +1447,6 @@ constexpr uint64_t kSaveLeafD = M(0x2e29a4);
 constexpr uint64_t kSaveLeafE = M(0x2d02c0);
 constexpr uint64_t kEnvSaveLeaf = M(0x54e3a0);
 constexpr uint64_t kStageSaveLeafB = M(0x681fb8);
-constexpr uint64_t kPlayerSaveFlag = M(0x308ff0);   // the player's state and form, inside the player's own logic
 // The camera's view: *(*(main + kRenderViewMgr) + kRenderViewBase) + kViewEye / kViewLookAt, float3 each.
 constexpr uint64_t kRenderViewMgr = M(0x36e3c98), kRenderViewBase = 0x49b0, kViewEye = 0x10, kViewLookAt = 0x20;
 // 3.0.0 photo contest album list inside *(kRenderViewMgr) + kPhotoListOff: u32 count at +kPhotoListCount, u32 photo numbers from
@@ -2550,6 +2549,8 @@ struct OwnBytes {
 };
 inline constexpr OwnBytes kClientOwn[] = {
     {V300(0x6ed4c0u, 0x6cfde0u), V300(0x6ed4ccu, 0x6cfdecu)},   // the camera (m_cameraRotationX / Y, m_cameraDistance)
+    // u8, how the player acts on what is in hand: 2 while they hold the button that adjusts it (turn, height). The game's player step renews it.
+    {V300(0x75f79c, 0x7416b4), V300(0x75f79d, 0x7416b5)},
     {V300(0x75f7c9, 0x7416e1), V300(0x75f7cf, 0x7416e7)},   // the order the player chose for each kind of list (m_SortIndexData)
     {kPlayerNameRaw, kPlayerNameRaw + kPlayerNameLangs * kPlayerNameRawStride},   // the player's own name, once per language
     {kPlayerNameTable, kPlayerNameTable + kPlayerNameLangs * kPlayerNameTableStride},

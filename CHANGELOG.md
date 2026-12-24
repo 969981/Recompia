@@ -13,6 +13,7 @@ A co-op world played with 0.26.1 cannot go back to 0.26.0: the older server does
   - If you already play in such a world, the old items and coins are added to what you have at the next join, up to 999,999 coins. Your name and look stay.
   - The items come over all together or not at all. If your bag has no room, put things into a box, leave and join again.
   - Players 2 to 4 of a split screen save start with a new character. Story progress of the other players is still not carried over.
+- Fixed the building controls in co-op (#1447): with an item in hand, hold ZL (left trigger) again to turn it with left and right and to change its height with up and down.
 
 ## 0.26.0 (build D: Doppelganger)
 
