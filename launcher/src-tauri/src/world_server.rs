@@ -1504,6 +1504,12 @@ pub fn join_server(
     ) {
         cmd.env(k, v);
     }
+    // The old co-op had one player on a PC, or more on a split screen: its character is the first profile's, never another one's.
+    if !is_non_default {
+        cmd.env("NXRT_PKP_WORLD_V2_SAVES", world_source::v2_characters(game_dir));
+    } else {
+        cmd.env_remove("NXRT_PKP_WORLD_V2_SAVES");
+    }
     if via_relay {
         cmd.env_remove("NXRT_PKP_WORLD_CONNECT");
         cmd.env("NXRT_PKP_WORLD_RELAY", relay_addr);

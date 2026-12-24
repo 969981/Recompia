@@ -837,7 +837,7 @@ export async function render(el, ctx) {
       title: t('Make a world from {name}?', { name: save.name }),
       html: `
         <p>${esc(t('The world gets the islands, houses and creatures of this save, and the story progress and character of {player}.', { player: save.me }))}</p>
-        <p>${esc(t('If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players start with a new character and an empty bag.'))}</p>
+        <p>${esc(t('If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players get their own character, items and coins when they join from the PC that has their copy. Players 2 to 4 of a split screen save start new.'))}</p>
         ${newer}
         <p>${esc(t('Your co-op save is not changed.'))}</p>`,
       ok: t('Make the world'),

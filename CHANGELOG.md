@@ -4,10 +4,15 @@
 
 **Update** in the desktop launcher. No **Set up again** is needed. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.1, the player who runs the server too: 0.26.0 and 0.26.1 cannot play together.
 
+A co-op world played with 0.26.1 cannot go back to 0.26.0: the older server does not read the new player file and replaces it, and every player loses their bag and coins. Make a backup of the world first if you want to keep that way open.
+
 ### Co-op (beta)
 - Fixed a world made from a save of the first online co-op giving its owner an outdated bag (#1444). The owner now gets the bag from the end of the last session.
-  - This is for worlds made from now on. In a world made with 0.26.0, the owner keeps the bag they have.
-  - If you have not played much in such a world yet, make a new one from the old save. The old save was never changed.
+  - In a world made with 0.26.0, the owner gets the items that were missing at the next join. Nothing is taken away.
+- Added the other players' own characters from a save of the first online co-op (#1443). In a world made from that save, each player gets their name, look, items and coins at the first join from the PC that has their copy.
+  - If you already play in such a world, the old items and coins are added to what you have at the next join, up to 999,999 coins. Your name and look stay.
+  - The items come over all together or not at all. If your bag has no room, put things into a box, leave and join again.
+  - Players 2 to 4 of a split screen save start with a new character. Story progress of the other players is still not carried over.
 
 ## 0.26.0 (build D: Doppelganger)
 

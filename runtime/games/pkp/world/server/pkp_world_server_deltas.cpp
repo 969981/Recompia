@@ -235,7 +235,11 @@ void Server::world_deltas() {
     size_t away = 0, bags = 0;
     for (const actions::SaveMark& m : a.saves) {   // the bags as they were when the game took its copy, before later changes
         for (; away < m.away; ++away) records::set_bag(a.away[away].uuid, a.away[away].bag, a.away[away].why);
-        for (; bags < m.bags; ++bags) records::set_bag(a.bags[bags].uuid, a.bags[bags].bag, a.bags[bags].why);
+        for (; bags < m.bags; ++bags) {
+            const actions::BagChange& b = a.bags[bags];
+            records::set_bag(b.uuid, b.bag, b.why);
+            if (!b.carried.empty()) records::set_carried(b.uuid, b.carried);
+        }
         records::hold_bags();
         bags_held_ = m.save;
         held_s_ = now_s_;
@@ -243,6 +247,7 @@ void Server::world_deltas() {
     if (!a.saves.empty()) keep_saved_bags();   // on disk already: this thread was held up for the whole save
     for (; away < a.away.size(); ++away) records::set_bag(a.away[away].uuid, a.away[away].bag, a.away[away].why);
     for (const actions::BagChange& b : a.bags) {
+        if (!b.carried.empty()) records::set_carried(b.uuid, b.carried);   // its bag follows below, before the next save
         if (b.slot >= slots_.size() || slots_[b.slot].state == Slot::Free || slots_[b.slot].uuid != b.uuid) {
             records::set_bag(b.uuid, b.bag, b.why + ", its player has left the slot");
             continue;

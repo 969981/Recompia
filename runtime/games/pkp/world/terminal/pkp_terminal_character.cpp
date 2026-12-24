@@ -96,7 +96,7 @@ void on_name(const std::string& name) { queue({name, {}}); }   // game thread
 void begin(uint8_t flags) {
     const bool name = flags & proto::kWelcomeAskName;
     NXLOG_I(kTag, "terminal: this player %s in this world", name ? "still has to choose a name" : "has a name");
-    if (name) title::ask_name(&on_name);
+    title::ask_name(name ? &on_name : nullptr);
     g_ask_look.store(flags & proto::kWelcomeAskLook, std::memory_order_relaxed);
     g_new.store(flags & proto::kWelcomeAskLook, std::memory_order_relaxed);
 }

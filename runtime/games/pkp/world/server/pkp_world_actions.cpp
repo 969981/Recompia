@@ -101,10 +101,10 @@ std::array<std::atomic<uint32_t>, players::kSlots> g_version{};   // per slot: t
 std::string who(unsigned slot) { return g_who[slot].empty() ? "slot " + std::to_string(slot) : g_who[slot] + " (slot " + std::to_string(slot) + ")"; }
 
 // Every change of a player's record bumps its version (P6c: an Outcome names the version it started from).
-void emit_bag(unsigned slot, const bag::Contents& b, const std::string& why) {
+void emit_bag(unsigned slot, const bag::Contents& b, const std::string& why, const std::string& carried = {}) {
     const uint32_t v = g_version[slot].fetch_add(1, std::memory_order_relaxed) + 1;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_out.bags.push_back({slot, g_uuid[slot], b, why, v});
+    g_out.bags.push_back({slot, g_uuid[slot], b, why, v, carried});
     g_out_any = true;
 }
 
@@ -596,16 +596,16 @@ bool bag_of(unsigned slot, bag::Contents* out) {
     return true;
 }
 
-bool seated(const std::string& uuid) {
+int seat_of(const std::string& uuid) {
     for (unsigned i = 0; i < players::kSlots; ++i)
-        if (g_bags[i] && g_uuid[i] == uuid) return true;
-    return false;
+        if (g_bags[i] && g_uuid[i] == uuid) return static_cast<int>(i);
+    return -1;
 }
 
-bool commit_bag(unsigned slot, const bag::Contents& b, const char* why) {
+bool commit_bag(unsigned slot, const bag::Contents& b, const char* why, const std::string& carried) {
     if (slot >= players::kSlots || !g_bags[slot]) return false;
     *g_bags[slot] = b;
-    emit_bag(slot, b, why ? why : "server commit");
+    emit_bag(slot, b, why ? why : "server commit", carried);
     return true;
 }
 

@@ -250,8 +250,15 @@ void Server::on_request(const wl::Event& e) {
         NXLOG_I(kTag, "server: slot %zu joined as '%s'; this world knows the player as '%s', which stays", static_cast<size_t>(i), h.name.c_str(), want_name.c_str());
     records::Record& rec = records::touch(h.uuid, want_name);
     const std::string shown = !rec.name.empty() ? rec.name : want_name;
-    if (!rec.look_chosen && records::set_look(h.uuid, h.look, "sent in the hello")) records::set_chosen(h.uuid, false, true);
-    records::set_chosen(h.uuid, own_name, false);
+    const bool own_look = !rec.look_chosen && records::set_look(h.uuid, h.look, "sent in the hello");
+    s.carry = {};
+    if (offers_carry(h.uuid)) {
+        s.carry.state = Slot::Carry::Offered;
+        s.carry.name = own_name;
+        s.carry.look = own_look;
+    } else {
+        records::set_chosen(h.uuid, own_name, own_look);
+    }
     s.name = shown;
     who = shown + " " + short_uuid(h.uuid);
     proto::Welcome w;
@@ -261,8 +268,14 @@ void Server::on_request(const wl::Event& e) {
     w.session = session_;
     w.tick_hz = static_cast<uint16_t>(tick_hz_ + 0.5);
     w.name = shown;
-    w.flags = static_cast<uint8_t>((existed ? proto::kWelcomeKnown : 0) | (rec.name_chosen ? 0 : proto::kWelcomeAskName) |
-                                   (rec.look_chosen ? 0 : proto::kWelcomeAskLook));
+    w.flags = static_cast<uint8_t>((existed ? proto::kWelcomeKnown : 0) | (rec.name_chosen || own_name ? 0 : proto::kWelcomeAskName) |
+                                   (rec.look_chosen || own_look ? 0 : proto::kWelcomeAskLook));
+    if (s.carry.state == Slot::Carry::Offered) {
+        w.v2_group = cfg_.v2_group;
+        if (h.uuid == cfg_.owner) w.flags |= proto::kWelcomeOldBag;
+        NXLOG_I(kTag, "server: %s can still take over their character of the first online co-op%s", who.c_str(),
+                h.uuid == cfg_.owner ? " (the world's owner: what the save's own bag did not have)" : "");
+    }
     for (const msg_policy::Closed& m : msg_policy::closed_here()) w.closed_messages.push_back({m.type, m.kinds});
     if (!link_->accept(e.conn, proto::encode(w))) {
         NXLOG_W(kTag, "server: %s: the link no longer waits for this join (connection %u); slot %d freed", who.c_str(), e.conn, w.slot);
@@ -395,6 +408,7 @@ void Server::on_message(const wl::Event& e) {
     if (k->kind == proto::Kind::Intent && s) return on_intent(*s, body, n);
     if (k->kind == proto::Kind::Answer && s) return on_answer(*s, body, n);
     if (k->kind == proto::Kind::Character && s) return on_character(*s, body, n);
+    if (k->kind == proto::Kind::CarryOver && s) return on_carry(*s, body, n);
     if (k->kind == proto::Kind::Travel && s) return on_travel(*s, body, n);
     if (k->kind == proto::Kind::Logs && s) {   // gather-logs (pkp_world_logs.h)
         proto::Logs l;
@@ -405,7 +419,7 @@ void Server::on_message(const wl::Event& e) {
         logs::on_bundle(static_cast<unsigned>(s - slots_.data()), std::move(l), now_s_);
         return;
     }
-    if (k->kind == proto::Kind::GameEvent || k->kind == proto::Kind::Roster) {
+    if (k->kind == proto::Kind::GameEvent || k->kind == proto::Kind::Roster || k->kind == proto::Kind::CarryResult) {
         NXLOG_W(kTag, "server: %s from %s refused: only the server sends them", k->name, who.c_str());
         return;
     }
@@ -649,6 +663,7 @@ void Server::frame(double now_s, uint64_t ticks) {
     }
     if (players() || talks::busy()) played_s_ = now_s;
     keep_saved_bags();   // a save the game started has no result for on_snapshot
+    carry_frame();
     travel_frame();
     on_snapshot();
     if (stop_waits_ && !travel_holds_joins() && (!scene_limits::holds_save() || now_s - stop_asked_s_ > kStopTalkSeconds)) {

@@ -2,7 +2,8 @@
 // World server protocol: hello, welcome, the exact-build check and the refusal codes (pkp_world_proto.h).
 // Hello  = u16 protocol, then (this protocol only) str runtime build, str main build, str sites, str uuid, str name, str password,
 //          str look (raw bytes; empty or the kLookBytes), u8 own name.
-// Welcome = u8 slot, u8 max players, u8 players, u32 session, u16 tick Hz, str name, u8 flags, u8 count of closed messages x {u32 type, u64 open kinds}.
+// Welcome = u8 slot, u8 max players, u8 players, u32 session, u16 tick Hz, str name, u8 flags, u8 count of closed messages x {u32 type, u64 open kinds},
+//          str v2 group.
 // local_hello() (this process's builds) is in pkp_world_proto_local.cpp, so a tool that speaks the protocol (the bot client,
 // world/bot/) links this file without the game's module table.
 #include "world/proto/pkp_world_proto.h"
@@ -72,6 +73,7 @@ std::vector<uint8_t> encode(const Welcome& w) {
     x.u8(w.slot).u8(w.max_players).u8(w.players).u32(w.session).u16(w.tick_hz).str(w.name).u8(w.flags);
     x.u8(static_cast<uint8_t>(w.closed_messages.size()));   // at most the game's 75 types
     for (const Welcome::ClosedMessage& m : w.closed_messages) x.u32(m.type).u64(m.kinds);
+    x.str(w.v2_group);
     return std::move(x.b);
 }
 
@@ -89,6 +91,7 @@ bool decode(const std::vector<uint8_t>& b, Welcome* w, std::string* why) {
         m.type = r.u32();
         m.kinds = r.u64();
     }
+    w->v2_group = r.str();
     if (!r.done()) {
         *why = "welcome of " + std::to_string(b.size()) + " bytes does not parse";
         return false;

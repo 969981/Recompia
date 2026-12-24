@@ -28,6 +28,7 @@ struct BagChange {
     bag::Contents bag;
     std::string why;
     uint32_t version = 0;   // the record version this change made (P6c)
+    std::string carried;    // the old player whose bag came with this change (pkp_world_carry.h); mostly empty
 };
 // A bag of a player who is away changed (pkp_world_shared_bags.h).
 struct AwayBag {
@@ -94,10 +95,11 @@ void poll_items_now();
 void game_frame(::Ctx* c, bool stage_up);
 // H13: game-thread read of the player's authoritative bag & money for PlayerData digest/resync.
 bool bag_of(unsigned slot, bag::Contents* out);
-// Game thread: this player's bag is kept here, in a seat.
-bool seated(const std::string& uuid);
+// Game thread: the slot this player's bag is kept in; -1 without a seat.
+int seat_of(const std::string& uuid);
 // Game-thread commit of a server-authoritative bag/money change (screens/executor); emits BagChange + PlayerRecord.
-bool commit_bag(unsigned slot, const bag::Contents& b, const char* why);
+// `carried`: BagChange::carried.
+bool commit_bag(unsigned slot, const bag::Contents& b, const char* why, const std::string& carried = {});
 // Game thread: the changed bag of a player who is away, for its record.
 void commit_away(const std::string& uuid, const bag::Contents& b, const char* why);
 // Game thread: world save `save` holds the world as it is now, so it goes with the bags as they are now.

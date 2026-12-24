@@ -47,7 +47,12 @@ Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from 
 
 ## Older co-op saves and worlds
 
-- **Saves from the first online co-op** (the `coop-saves` folder) are listed when you create a world. **Make a world from it** copies the islands, houses, creatures and story progress of one save, with the character, bag and coins of the player whose copy it is. If players got differently far, use the copy of the player who is furthest: the others' own progress is not carried over, and they start with a new character. The old save is not changed.
+- **Saves from the first online co-op** (the `coop-saves` folder) are listed when you create a world. **Make a world from it** copies the islands, houses, creatures and story progress of one save, with the character, bag and coins of the player whose copy it is. If players got differently far, use the copy of the player who is furthest: the others' own progress is not carried over. The old save is not changed.
+  - **The other players keep their own character.** They join as usual, with the first profile, from the PC that has their copy of that save. The first time, they get their name, look, items and coins from it, and a message says so. A single-player save is not used for this.
+  - **Somebody who plays in that world already** gets their old items and coins on top of what they have, up to 999,999 coins, and keeps the name and look chosen there. The items come over all together or not at all: if the bag has no room, put things into a box, leave and join again.
+  - **The owner of a world made with 0.26.0** started with an outdated bag. At the next join, they get the items that were missing.
+  - If an old copy cannot be read, the player joins without it and is told. It is tried again at each join.
+  - Players 2 to 4 of a **split screen** save start with a new character.
 - **A world made with game 2.0.1a** goes on as a copy for 3.0.0, with everybody's bags and money. The old world is not changed. Once the copy was played on 3.0.0, 2.0.1a cannot open it any more.
 
 ## Mods in co-op

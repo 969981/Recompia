@@ -1369,7 +1369,7 @@ export default {
   'Make the copy': 'Buat salinan',
   'Make a world from {name}?': 'Buat dunia dari {name}?',
   'The world gets the islands, houses and creatures of this save, and the story progress and character of {player}.': 'Dunia ini mendapat pulau, rumah, dan makhluk dari save ini, serta progres cerita dan karakter {player}.',
-  'If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players start with a new character and an empty bag.': 'Jika pemain lain punya progres cerita lebih jauh di salinannya sendiri, progres itu tidak ikut dibawa. Sepakati siapa yang paling jauh dan buat dunia dari salinannya. Pemain lain mulai dengan karakter baru dan tas kosong.',
+  'If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players get their own character, items and coins when they join from the PC that has their copy. Players 2 to 4 of a split screen save start new.': 'Jika pemain lain punya progres cerita lebih jauh di salinannya sendiri, progres itu tidak ikut dibawa. Sepakati siapa yang paling jauh dan buat dunia dari salinannya. Pemain lain mendapat karakter, item, dan koin mereka sendiri saat bergabung dari PC yang menyimpan salinannya. Pemain 2 sampai 4 dari simpanan layar terpisah mulai dari awal.',
   'Your co-op save is not changed.': 'Save co-op kamu tidak diubah.',
   'Make the world': 'Buat dunia',
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Folder itu berisi save dari co-op online pertama. Pilih satu di daftar.',

@@ -90,7 +90,7 @@ void take_in() {
     }
     if (in.empty()) return;
     for (const auto& [uuid, b] : in)
-        if (!actions::seated(uuid)) put(uuid, b);
+        if (actions::seat_of(uuid) < 0) put(uuid, b);
     NXLOG_I(kTag, "shared bags: %zu bags of players who are away are counted", g_offline.size());
 }
 
@@ -382,6 +382,18 @@ void park(const std::string& uuid, const bag::Contents& b) {
     if (uuid.empty()) return;
     put(uuid, b);
     g_left_last = uuid;
+}
+
+bool store_all(::Ctx* c, const std::vector<proto::BagSlot>& in, std::vector<proto::BagSlot>* with) {
+    bag::Contents before, after;
+    if (acting::current_slot() < 0 || !bag::read(g_base, &before)) return false;
+    uint32_t left = 0;
+    for (const proto::BagSlot& s : in)
+        if ((s.item & items::kIdMask) && s.count && !left) left = store(c, acting::acting_body(), s.item, s.count);
+    const bool all = !left && bag::read(g_base, &after);
+    if (all) *with = std::move(after.slots);
+    bag::write(g_base, before);
+    return all;
 }
 
 std::optional<bag::Contents> claim(const std::string& uuid) {

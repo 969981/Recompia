@@ -8,6 +8,7 @@
 // none. A copy of the account folder is kept first, in <save dir>/uuid-backup/<time>/.
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,18 @@ bool save_look(std::vector<uint8_t>* look, std::string* why);
 // The player's in-game character name from G00/CMNDAT.BIN (or look-source/CMNDAT.BIN): m_PlayerName (0x19 B UTF-8 per language).
 // False with *why when there is no CMNDAT or every language slot is empty.
 bool save_character_name(std::string* name, std::string* why);
+// The character in any CMNDAT.BIN of 2.0.1a or 3.0.0, which is only read. False with *why when the file or its coins cannot be read.
+struct SavedCharacter {
+    struct Slot {
+        uint32_t item = 0;   // the item word without its bit 31
+        uint8_t count = 0;
+    };
+    std::string name;            // empty: none
+    std::vector<uint8_t> look;   // as save_look gives it; empty: none
+    uint32_t money = 0;
+    std::vector<Slot> bag;       // the bag used offline; empty when its place in this version of the file is not known
+};
+bool save_character(const std::filesystem::path& cmndat, SavedCharacter* out, std::string* why);
 // The registry's first feature: its install runs the repair, before the game is loaded (so before it reads its save).
 extern const Feature kSaveUuidFeature;
 

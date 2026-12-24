@@ -85,6 +85,21 @@ pub fn v2_bag(dir: &Path) -> Option<PathBuf> {
     Some(dir.join("bags").join(format!("{me}.bin"))).filter(|f| usable && f.is_file())
 }
 
+/// This PC's v2 saves with their player's own character, for the co-op client ([pkp] world_v2_saves, pkp_terminal_carry.cpp): a line each
+/// with the group, the player, their bag file (or nothing) and their account folder, separated by tabs. The client reads the files where
+/// they are, and only when the world it joins was made from that group. In a split screen save this is player 1.
+pub fn v2_characters(game_dir: &Path) -> String {
+    let line = |save: V2Save| {
+        let dir = Path::new(&save.path);
+        let g = group(dir)?;
+        let account = dir.join("account").join(world_account(dir, &saveimport::account_key_of(&g.account_uid))?);
+        let bag = v2_bag(dir).map(|b| b.display().to_string()).unwrap_or_default();
+        let fields = [g.id, g.me.to_ascii_lowercase(), bag, account.display().to_string()];
+        (!fields.iter().any(|f| f.contains(['\t', '\n', '\r']))).then(|| fields.join("\t"))
+    };
+    own_v2_saves(game_dir).into_iter().filter_map(line).collect::<Vec<_>>().join("\n")
+}
+
 fn v2_save(dir: &Path) -> Option<V2Save> {
     let g = group(dir)?;
     world_account(dir, &saveimport::account_key_of(&g.account_uid))?;   // a player who never joined has the folder without a save
@@ -212,6 +227,13 @@ mod tests {
         assert_eq!(v2_bag(&dir.join("coop-saves/1")), None);
         put(dir.join("coop-saves/1/bags/a1.bin"), b"x");
         assert_eq!(v2_bag(&dir.join("coop-saves/1")), Some(dir.join("coop-saves/1/bags/a1.bin")));
+        // The co-op client gets the player's own files of every copy, the one played last first, and never the room code.
+        let account = |n: &str| dir.join("coop-saves").join(n).join("account").join(saveimport::account_key_of(UID)).display().to_string();
+        let bag = dir.join("coop-saves").join("1").join("bags").join("a1.bin").display().to_string();
+        fs::create_dir_all(dir.join("save/account/k/G00")).unwrap();
+        let list = v2_characters(&dir);
+        assert_eq!(list, format!("77\tb2\t\t{}\n77\ta1\t{bag}\t{}", account("2"), account("1")));
+        assert!(!list.contains("SECRET"));
         v2(&dir.join("coop-saves/4"), "Bad", "../a1", "{}");
         put(dir.join("coop-saves/4/a1.bin"), b"x");
         assert_eq!(v2_bag(&dir.join("coop-saves/4")), None);
