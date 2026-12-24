@@ -269,6 +269,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/proto/pkp_world_proto_roster.cpp"
         "${_pkp}/world/proto/pkp_world_proto_check.cpp"
         "${_pkp}/world/shared/pkp_world_bag.cpp"
+        "${_pkp}/world/shared/pkp_world_v2_bag.cpp"
         "${_pkp}/world/shared/pkp_world_list_marks.cpp"
         "${_pkp}/world/shared/pkp_world_net_codec.cpp"
         "${_pkp}/world/shared/pkp_world_msg_policy.cpp"

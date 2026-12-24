@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: proper single-player save import (modding-docs world-server/PLAN.md section 3.5, D6; re/R9-SLOTS.md).
 // Cuts the importing player's personal singletons out of the world save into their own player record (world-server/players.txt):
-//   - bag (R+0x13d5150, 130 slots) and money (R+0x7416ac) -> player record; world singleton cleared so other joiners get an empty bag
+//   - bag (R+0x13d5150, 130 slots) and money (R+0x7416ac) -> player record; world singleton cleared so other joiners get an empty bag.
+//     In a world made from a save of the first online co-op the first import takes the items from the owner's bag file instead
+//     (world/shared/pkp_world_v2_bag.h), when there is a valid one
 //   - look (m_CharacterCreate[0], R+kLookRecords+kLookPayload, kLookBytes) and player name (R+kPlayerNameRaw, else R+kOwnPlayerName) -> player record
 // Friendship and all other progress stay the world's.
 // Runs automatically once when a fresh world folder (no world-server/players.txt at the server's start) finishes loading its stage, or

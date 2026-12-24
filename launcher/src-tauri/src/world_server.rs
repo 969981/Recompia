@@ -479,6 +479,9 @@ pub fn copy_client_profile_system_data(src: &Path, account_key: &str, dst: &Path
     Ok(())
 }
 
+/// In a world made from a save of the first online co-op: its owner's bag, for the server's import (pkp_world_v2_bag.h).
+const V2_BAG: &str = "v2-bag.bin";
+
 /// The client save's copy of the player's own single-player common save (`look-source/CMNDAT.BIN`), from which the client reads the
 /// player's look at join (#1264: the client save holds only S00, so its own G00 has no look). Outside `account/`, so the game never
 /// loads it as a save. Refreshed on every join (a look changed in single player comes along); removed when there is no source.
@@ -670,6 +673,12 @@ fn copy_into_new_world(game_dir: &Path, name: &str, source_dir: Option<&str>) ->
             None => saveimport::import(&dst, &saveimport::account_key_of(saveimport::DEFAULT_UID), &src).map(|_| ())?,
         }
         mark_copy(&dst, program)?;
+        if let Some(bag) = world_source::v2_bag(&src) {
+            let to = dst.join("world-server");
+            fs::create_dir_all(&to)
+                .and_then(|_| fs::copy(&bag, to.join(V2_BAG)))
+                .map_err(|e| format!("Cannot copy the bag {}: {e}", bag.display()))?;
+        }
         // The other players' own copies of the same co-op save are known by its ID.
         if let Some((group, _)) = &v2 {
             // It goes into a text file as it stands, so nothing but the letters and digits it is made of.
