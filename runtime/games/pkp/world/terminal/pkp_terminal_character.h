@@ -10,7 +10,7 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::terminal::character {
 
-void begin(uint8_t welcome_flags);          // at the join: what this player still has to choose (proto::kWelcomeAsk*)
+void begin(uint8_t welcome_flags);          // at the join, and again when that changes before the world is up: what this player still has to choose (proto::kWelcomeAsk*)
 // Game thread, every frame: a look confirmed in the game's own look editor (any mirror) goes to the server, which shows it to everyone.
 // A new player gets that editor once, when it stands in the world for the first time.
 void game_frame(::Ctx* c, uint64_t base, bool stage_up);

@@ -1372,7 +1372,7 @@ export default {
   'Make the copy': '복사본 만들기',
   'Make a world from {name}?': '{name}(으)로 월드를 만들까요?',
   'The world gets the islands, houses and creatures of this save, and the story progress and character of {player}.': '월드는 이 저장 데이터의 섬, 집, 생물과 {player} 님의 스토리 진행 및 캐릭터를 이어받습니다.',
-  'If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players start with a new character and an empty bag.': '다른 플레이어가 자신의 사본에서 스토리를 더 진행했더라도 그 부분은 옮겨지지 않습니다. 가장 많이 진행한 플레이어를 정해 그 사본으로 월드를 만드세요. 다른 플레이어는 새 캐릭터와 빈 가방으로 시작합니다.',
+  'If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players get their own character, items and coins when they join from the PC that has their copy. Players 2 to 4 of a split screen save start new.': '다른 플레이어가 자신의 사본에서 스토리를 더 진행했더라도 그 부분은 옮겨지지 않습니다. 가장 많이 진행한 플레이어를 정해 그 사본으로 월드를 만드세요. 다른 플레이어는 자신의 사본이 있는 PC에서 참가하면 자신의 캐릭터, 아이템, 코인을 받습니다. 화면 분할 세이브의 플레이어 2~4는 새로 시작합니다.',
   'Your co-op save is not changed.': '협동 저장 데이터는 변경되지 않습니다.',
   'Make the world': '월드 만들기',
   'That folder holds saves from the first online co-op. Choose one in the list.': '그 폴더에는 첫 온라인 협동 저장 데이터가 있습니다. 목록에서 하나를 고르세요.',

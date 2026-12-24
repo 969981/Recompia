@@ -73,6 +73,7 @@ struct Taken {
     std::string uuid, name, reason;
     std::vector<uint8_t> look;
     std::optional<bag::Contents> bag;
+    bool v2_bag = false;   // it is the owner's real one from the first online co-op
 };
 std::vector<Taken> g_taken;   // g_mu
 
@@ -152,6 +153,7 @@ Taken take_out(uint64_t base, const std::string& uuid_in, const std::string& rea
         empty.slots.assign(proto::kBagSlots, proto::BagSlot{});
         bag::write(base, empty);
         t.bag = std::move(b);
+        t.v2_bag = v2;
     }
     return t;
 }
@@ -171,7 +173,8 @@ void put_in_record(const Taken& t, double now_s) {
     if (t.bag) {
         // A bag the game thread reported since then, for an owner who is here already, is newer.
         if (!rec.has_bag || t.reason == "console") records::set_bag(t.uuid, *t.bag, "world import");
-        rec.saved_bag = *t.bag;   // written now: the world file on disk still holds its own copy, which no player uses
+        if (t.v2_bag) records::set_carried(t.uuid, records::kCarriedByImport);
+        rec.saved_bag = {*t.bag, rec.carried};   // written now: the world file on disk still holds its own copy, which no player uses
     }
     const int items_moved = t.bag ? bag::used(t.bag->slots) : 0;
     const uint32_t money_moved = t.bag ? t.bag->money : 0;

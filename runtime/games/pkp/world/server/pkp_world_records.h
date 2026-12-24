@@ -17,6 +17,8 @@ namespace nxrt::games::pkp::world::server::records {
 
 inline constexpr double kFlushSeconds = 5.0;
 
+inline constexpr const char* kCarriedByImport = "import";   // the import gave the owner the real bag already
+
 struct Record {
     std::string uuid, name;
     bool has_pos = false;
@@ -31,8 +33,14 @@ struct Record {
     bool has_bag = false;
     bag::Contents bag;
     std::string money_kept, bag_kept;   // raw fields of a bag this game version cannot read: kept in the file unchanged
-    // The bag that belongs to the world save on disk: the only one the file ever holds (hold_bags, keep_bags).
-    std::optional<bag::Contents> held_bag, saved_bag;
+    // Whose bag of the first online co-op this player took over: the old player's ID, or kCarriedByImport. Empty: nobody's yet.
+    std::string carried;
+    // The bag, and what it took over, that belong to the world save on disk: the only ones the file ever holds (hold_bags, keep_bags).
+    struct Saved {
+        bag::Contents bag;
+        std::string carried;
+    };
+    std::optional<Saved> held_bag, saved_bag;
 };
 
 void load();                              // at server start (logged: how many, from where)
@@ -50,6 +58,7 @@ size_t clear_positions(const char* why);
 // P4: the player's bag as the server's game left it after one of its intents (or its starter bag). Kept in memory until the next world
 // save: a bag on disk newer than the world on disk would lose or double what moved between the two after a crash.
 void set_bag(const std::string& uuid, const bag::Contents& b, const std::string& why);
+void set_carried(const std::string& uuid, const std::string& carried);   // with the set_bag of the same change
 // The game took its copy for a world save: every bag as it is now is that save's. The save is on disk: those bags go into the file (the
 // caller flushes).
 void hold_bags();
@@ -58,6 +67,7 @@ void keep_bags(uint32_t save);
 void flush(double now_s, bool force, const char* why);
 // While held, flush writes nothing: a world whose character is not imported yet has no file, and that is how the next start knows.
 void hold_file(bool held);
+bool file_held();
 std::string path();
 
 }  // namespace nxrt::games::pkp::world::server::records

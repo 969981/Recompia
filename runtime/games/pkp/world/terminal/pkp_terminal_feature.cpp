@@ -33,6 +33,7 @@
 #include "world/terminal/pkp_terminal_box.h"
 #include "world/terminal/pkp_terminal_bubble_log.h"
 #include "world/terminal/pkp_terminal_build_bubble.h"
+#include "world/terminal/pkp_terminal_carry.h"
 #include "world/terminal/pkp_terminal_character.h"
 #include "world/terminal/pkp_terminal_client.h"
 #include "world/terminal/pkp_terminal_daily_finds.h"
@@ -299,6 +300,7 @@ void remove() {
         world::terminal::talk_screen::stop();
         world::terminal::pp::stop();
         world::terminal::album::stop();
+        world::terminal::carry::stop();
         world::terminal::character::stop();
         world::terminal::tunnel::stop();
         world::terminal::travel::stop();

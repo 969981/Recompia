@@ -29,6 +29,7 @@ inline constexpr int kMaxVisitors = 3;                                 // visito
 inline constexpr std::array<int, kPlayerSlots> kSeatOrder = {1, 2, 3, 0};   // slot 0 (the server's body) last
 inline constexpr size_t kCellRowsPerMessage = 1024;                   // a CellDelta's u16 row count, and a reliable message's size
 inline constexpr double kHoldSeconds = 30.0;                          // PLAN 8: a dropped player's slot waits this long for a rejoin
+inline constexpr double kCarryAnswerSeconds = 10.0;                   // a client reads its old co-op save at once
 inline constexpr double kAbsentSeconds = 3.0;                         // a placed player with no position this long is hidden (Slot::absent)
 
 struct Config {
@@ -40,6 +41,8 @@ struct Config {
     int backups_kept = 10;      // [pkp] world_backups_kept (>= 1)
     std::string relay_address;  // [pkp] world_relay (empty: direct UDP)
     std::string server_id;      // [pkp] world_server_id
+    std::string v2_group;       // server.toml v2_group: the first online co-op's save this world was made from (empty: none)
+    std::string owner;          // [pkp] world_import_uuid: who got the character in that save
 };
 
 class Server {
@@ -126,6 +129,14 @@ private:
         bool travelling = false;
         bool indoors = false;         // its last position was in a room behind a building door
         double go_s = 0;
+        // Its own character from the first online co-op: offered in the Welcome, then with the game thread (pkp_world_carry.h). Until the
+        // end of it the name and look of the hello do not count as chosen: the old character's come first.
+        struct Carry {
+            enum State : uint8_t { None, Offered, Running } state = None;
+            bool name = false, look = false;   // the hello's would count
+            std::string old_name;
+            std::vector<uint8_t> old_look;
+        } carry;
     };
     void keep_saved_bags();      // a world save is on disk: its bags go into the records file
     struct Trip {
@@ -158,6 +169,11 @@ private:
     void on_position(Slot& s, const uint8_t* body, size_t n);
     void on_intent(Slot& s, const uint8_t* body, size_t n);           // P4: to the actions (pkp_world_actions.h); P5a talks to talks
     void on_character(Slot& s, const uint8_t* body, size_t n);        // the name or look it chose (pkp_world_server_character.cpp)
+    void take_character(Slot& s, const std::string& name, const std::vector<uint8_t>& look, const char* how);   // it is this player's from now on
+    bool offers_carry(const std::string& uuid) const;                 // the old co-op character can still come over (same file)
+    void on_carry(Slot& s, const uint8_t* body, size_t n);
+    void end_carry(Slot& s);
+    void carry_frame();
     void on_answer(Slot& s, const uint8_t* body, size_t n);           // to the running talk (pkp_world_talks.h)
     void world_deltas();   // P4: cells, ground items and bags the actions changed; P6a: field deltas, player data (server_deltas.cpp)
     void game_deltas();    // P6a: the shared regions' field deltas and the players' own data (pkp_world_server_deltas.cpp)

@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "core/pkp_hook_set.h"
 #include "world/shared/pkp_world_bag.h"
@@ -27,6 +28,9 @@ void offline(const std::string& uuid, const bag::Contents& b);
 // Game thread: a seat was left, its bag stays here / a player is seated: its bag leaves this module (empty when it never had one here).
 void park(const std::string& uuid, const bag::Contents& b);
 std::optional<bag::Contents> claim(const std::string& uuid);
+// Game thread, in a player's scope: would all of `in` go into the bag the game works on, by the game's own store? True: *with is that bag
+// with them. The bag itself stays as it is.
+bool store_all(::Ctx* c, const std::vector<proto::BagSlot>& in, std::vector<proto::BagSlot>* with);
 // Game thread: how many of `item` (the item id) all players hold together, the acting player's bag as it is right now.
 uint32_t count(uint32_t item);
 // Game thread: the bags of the players who are away, by uuid.

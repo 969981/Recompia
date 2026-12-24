@@ -34,7 +34,8 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 80;   // 80 says with each creature's state which thought it shows in its bubble. 79 plays the introduction of the free-build town: the press that starts it (StoryNoticeKind::Scene) and the name the player types (kNamesTown). 78 takes things out of the PC's Get Items lists (IntentType::TakeOut), tells the server which creatures are in a photo with the player (PhotoType::WithCreature), and with each creature's state whom it does its photo pose with. 77 says with each creature's state which photo subject its pose makes. 76 shows the talking player the camera's move to a creature the script has just made (kMakesCreature), and
+inline constexpr uint16_t kProtocolVersion = 81;   // 81 brings a player's own character from a save of the first online co-op
+                                                   // (Welcome::v2_group, Kind::CarryOver, Kind::CarryResult). 80 says with each creature's state which thought it shows in its bubble. 79 plays the introduction of the free-build town: the press that starts it (StoryNoticeKind::Scene) and the name the player types (kNamesTown). 78 takes things out of the PC's Get Items lists (IntentType::TakeOut), tells the server which creatures are in a photo with the player (PhotoType::WithCreature), and with each creature's state whom it does its photo pose with. 77 says with each creature's state which photo subject its pose makes. 76 shows the talking player the camera's move to a creature the script has just made (kMakesCreature), and
                                                    // tells the server which creature was photographed for the first time
                                                    // (PhotoType::TookSubject). 75 tells the server that a player kept a photo, for the shared
                                                    // challenges (PhotoType::Kept, KeptCreature). 74 carries the chosen photo row for contest
@@ -123,8 +124,10 @@ enum class Kind : uint8_t {
     IntentAnswer = 44,  // server -> client, reliable: how an intent ended whose screen waits for it, after everything it changed
     Character = 45,     // client -> server, reliable: the name or look this player chose on the game's own screens
     Roster = 46,        // server -> client, reliable: everyone who is connected, whenever that changes
+    CarryOver = 47,     // client -> server, reliable: the answer to Welcome::v2_group, once per join: this player's old character
+    CarryResult = 48,   // server -> client, reliable: what became of it
 };
-inline constexpr uint8_t kKindFirst = 1, kKindLast = 46;
+inline constexpr uint8_t kKindFirst = 1, kKindLast = 48;
 
 struct KindInfo {
     Kind kind;
@@ -179,6 +182,8 @@ struct Hello {
 };
 inline constexpr uint8_t kWelcomeKnown = 1;   // server already had a record for this UUID before this join
 inline constexpr uint8_t kWelcomeAskName = 2, kWelcomeAskLook = 4;   // this player never chose one here: the game's own screens ask, once
+// With v2_group: this player has the coins and the bag of that save already, but the bag may be the outdated one in the save itself.
+inline constexpr uint8_t kWelcomeOldBag = 8;
 
 struct Welcome {
     uint8_t slot = 0;          // the PM slot = member index the server bound this player to (1..3 first; 0, the server's own body, for a 4th)
@@ -194,6 +199,9 @@ struct Welcome {
         uint64_t kinds = 0;
     };
     std::vector<ClosedMessage> closed_messages;
+    // The world was made from a save of the first online co-op with this ID, and this player can still take over their own character
+    // from their own copy of it. Empty: nothing to take over.
+    std::string v2_group;
 };
 
 std::vector<uint8_t> encode(const Hello& h);
@@ -895,6 +903,29 @@ struct Character {
 };
 std::vector<uint8_t> encode(const Character& m);
 bool decode(const uint8_t* body, size_t n, Character* m, std::string* why);
+
+// ---- a player's own character from a save of the first online co-op (pkp_world_proto_character.cpp) ----
+inline constexpr size_t kMaxV2Id = 64;   // the IDs of that co-op: letters, digits, - and _
+bool valid_v2_id(const std::string& s);
+struct CarryOver {
+    enum Found : uint8_t { None, Unreadable, Yes } found = None;   // None and Unreadable have nothing else
+    std::string member;              // which player of the save it is
+    std::string name;                // empty: none
+    std::vector<uint8_t> look;       // empty: none
+    uint32_t money = 0;
+    std::vector<BagSlot> bag;        // kBagSlots slots
+};
+struct CarryResult {
+    enum Outcome : uint8_t { Done, NoRoom, Elsewhere, Failed } outcome = Failed;   // Elsewhere: another player here has this character
+    std::string name;                // the player's name from now on
+    uint8_t flags = 0;               // kWelcomeAsk*: what is still to be chosen
+    uint32_t coins_over = 0;         // coins above what a player can hold
+    uint8_t locked = 0;              // stacks in places of the bag that this world has not unlocked yet
+};
+std::vector<uint8_t> encode(const CarryOver& m);
+bool decode(const uint8_t* body, size_t n, CarryOver* m, std::string* why);
+std::vector<uint8_t> encode(const CarryResult& m);
+bool decode(const uint8_t* body, size_t n, CarryResult* m, std::string* why);
 
 // ---- who is connected (pkp_world_proto_roster.cpp): what the game's own records of the players in a session need for its player list ----
 inline constexpr size_t kMaxRosterName = 24;   // the game's own limit, in bytes

@@ -18,12 +18,14 @@
 #include "core/pkp_save_files.h"
 #include "core/pkp_settings.h"
 #include "nxrt/log.h"
+#include "nxrt/text.h"
 #include "nxrt/play.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_ability_credit.h"
 #include "world/server/pkp_world_photo_count.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
+#include "world/server/pkp_world_carry.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_building.h"
 #include "world/server/pkp_world_console.h"
@@ -139,6 +141,8 @@ void install(const FeatureInstall& in) {
     c.backups_kept = static_cast<int>(settings::get_int(settings::Key::WorldBackupsKept));
     c.relay_address = settings::get_str(settings::Key::WorldRelay);
     c.server_id = settings::get_str(settings::Key::WorldServerId);
+    c.v2_group = scfg.v2_group;
+    c.owner = text::lower(text::trim(settings::get_str(settings::Key::WorldImportUuid)));
     NXLOG_I(kTag, "recompia-server: starting '%s'", scfg.world_name.c_str());
     auto srv = std::make_unique<world::server::Server>();
     std::string err;
@@ -163,6 +167,7 @@ void install(const FeatureInstall& in) {
     world::server::tick::start(in.base);
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
+    world::server::carry::start(in.base);
     world::server::executor::start(in.base);
     world::server::acting::install(in.hooks, in.base);
     world::server::executor::install(in.hooks, in.base);
@@ -299,6 +304,7 @@ void game_frame(::Ctx* c) {
     world::server::tick::game_frame(up);
     world::server::pause::game_frame(up);
     world::server::actions::game_frame(c, up);
+    world::server::carry::game_frame(c, up);
     if (ported(Part::Talks)) world::server::talks::game_frame(c, up);
     if (ported(Part::Talks)) world::server::story_gate::game_frame(c, up);
     if (ported(Part::Talks)) world::server::story_hints::game_frame(up);
@@ -343,6 +349,7 @@ void remove() {
         world::server::pause::stop();
         world::server::moments::stop();
         world::server::talks::stop();
+        world::server::carry::stop();
         world::server::actions::stop();
         world::server::executor::stop();
         world::server::ability_credit::stop();

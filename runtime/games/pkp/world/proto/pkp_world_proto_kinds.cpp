@@ -44,6 +44,8 @@ constexpr KindInfo kKinds[] = {
     {Kind::IntentAnswer, "IntentAnswer", Channel::Reliable, 1, true},
     {Kind::Character, "Character", Channel::Reliable, 1, true},
     {Kind::Roster, "Roster", Channel::Reliable, 1, true},
+    {Kind::CarryOver, "CarryOver", Channel::Reliable, 1, true},
+    {Kind::CarryResult, "CarryResult", Channel::Reliable, 1, true},
 };
 
 constexpr bool strictly_increasing() {

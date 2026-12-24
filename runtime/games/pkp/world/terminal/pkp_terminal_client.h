@@ -36,6 +36,7 @@ private:
     enum class State : uint8_t { Idle, Connecting, Joined, Ended };
     void connect();
     void end(const std::string& why);
+    void know_player(const std::string& name, uint8_t flags);   // the server's name for this player, and what is still to be chosen
     void pump(double now_s);
     void on_message(const nxrt::world_link::Event& e);
     void send_position(double now_s);

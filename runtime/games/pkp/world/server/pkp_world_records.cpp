@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the players' own records (pkp_world_records.h).
-// File: line 1 "recompia-world-players 3"; then per player, tab-separated: uuid, has_pos (0/1), x, y, z, heading, look (two hex
+// File: line 1 "recompia-world-players 4"; then per player, tab-separated: uuid, has_pos (0/1), x, y, z, heading, look (two hex
 // digits a byte, so its length says which game version wrote it, or "-"), seen (unix s), money (or "-": no bag yet), bag (130 slots of
-// u32 item word LE + u8 count as hex, or "-"), chosen (1 name + 2 look), name (the rest of the line; tabs and line breaks in it become
-// spaces). Older files are read too: 1 has no money, bag and
-// chosen fields, 2 has no chosen field. A named player of an older file counts as having chosen both, so nobody is asked again.
+// u32 item word LE + u8 count as hex, or "-"), chosen (1 name + 2 look), carried (Record::carried or "-"), name (the rest of the line;
+// tabs and line breaks in it become spaces). Older files are read too: 1 has no money, bag and
+// chosen fields, 2 has no chosen field, 3 has no carried field. A named player of an older file counts as having chosen both, so nobody is asked again.
 #include "world/server/pkp_world_records.h"
 
 #include <chrono>
@@ -26,7 +26,8 @@ namespace nxrt::games::pkp::world::server::records {
 namespace {
 
 using proto::kTag;
-constexpr const char* kHead = "recompia-world-players 3";
+constexpr const char* kHead = "recompia-world-players 4";
+constexpr const char* kHeadV3 = "recompia-world-players 3";
 constexpr const char* kHeadV2 = "recompia-world-players 2";
 constexpr const char* kHeadV1 = "recompia-world-players 1";
 constexpr size_t kBagHexBytes = proto::kBagSlots * 5;
@@ -112,12 +113,12 @@ void load() {
     std::string line;
     std::getline(f, line);
     if (!line.empty() && line.back() == '\r') line.pop_back();
-    const bool v1 = line == kHeadV1, v2 = line == kHeadV2;
-    if (line != kHead && !v1 && !v2) {
+    const bool v1 = line == kHeadV1, v2 = line == kHeadV2, v3 = line == kHeadV3;
+    if (line != kHead && !v1 && !v2 && !v3) {
         NXLOG_W(kTag, "records: %s starts with '%s', not '%s': not read (it is kept until the next write replaces it)", p.c_str(), line.c_str(), kHead);
         return;
     }
-    const size_t fields = v1 ? 9 : v2 ? 11 : 12;
+    const size_t fields = v1 ? 9 : v2 ? 11 : v3 ? 12 : 13;
     size_t bad = 0, with_pos = 0, with_bag = 0, converted = 0, unread = 0;
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -163,6 +164,7 @@ void load() {
         const int chosen = v1 || v2 ? (r.name.empty() || r.name == proto::kPlaceholderName ? 0 : 3) : std::atoi(v[10].c_str());
         r.name_chosen = chosen & 1;
         r.look_chosen = chosen & 2;
+        if (fields == 13 && v[11] != "-") r.carried = v[11];
         if (!r.look.empty() && !players::dressed(r.look)) {
             NXLOG_W(kTag, "records: %s '%s' was saved without hair and clothes: its game asks for the look again", r.uuid.c_str(), r.name.c_str());
             r.look.clear();
@@ -171,7 +173,7 @@ void load() {
         if (!v1 && (v[8] != "-" || v[9] != "-")) {
             r.bag.money = static_cast<uint32_t>(std::strtoul(v[8].c_str(), nullptr, 10));
             r.has_bag = bag_from(unhex(v[9]), &r.bag);
-            if (r.has_bag) r.saved_bag = r.bag;
+            if (r.has_bag) r.saved_bag = {r.bag, r.carried};
             else {
                 r.money_kept = v[8];
                 r.bag_kept = v[9];
@@ -191,7 +193,7 @@ void load() {
         g_recs[r.uuid] = std::move(r);
     }
     NXLOG_I(kTag, "records: %zu player records read from %s (format %d; %zu with a position, %zu with a bag, %zu bad lines kept, %zu looks converted, "
-            "%zu looks not readable)", g_recs.size(), p.c_str(), v1 ? 1 : v2 ? 2 : 3, with_pos, with_bag, bad, converted, unread);
+            "%zu looks not readable)", g_recs.size(), p.c_str(), v1 ? 1 : v2 ? 2 : v3 ? 3 : 4, with_pos, with_bag, bad, converted, unread);
 }
 
 const Record* find(const std::string& uuid) {
@@ -298,9 +300,17 @@ void set_bag(const std::string& uuid, const bag::Contents& b, const std::string&
     g_dirty = true;
 }
 
+void set_carried(const std::string& uuid, const std::string& carried) {
+    auto it = g_recs.find(uuid);
+    if (it == g_recs.end()) return;
+    it->second.carried = carried;
+    NXLOG_I(kTag, "records: %s '%s' has their bag of the first online co-op", uuid.c_str(), it->second.name.c_str());
+    g_dirty = true;
+}
+
 void hold_bags() {
     for (auto& [uuid, r] : g_recs)
-        if (r.has_bag) r.held_bag = r.bag;
+        if (r.has_bag) r.held_bag = {r.bag, r.carried};
 }
 
 void keep_bags(uint32_t save) {
@@ -320,6 +330,8 @@ void hold_file(bool held) {
     g_file_held = held;
 }
 
+bool file_held() { return g_file_held; }
+
 void flush(double now_s, bool force, const char* why) {
     if (g_file_held) {
         if (g_dirty && force) NXLOG_I(kTag, "records: %zu player records not written yet (%s): the world's import comes first", g_recs.size(), why);
@@ -332,10 +344,10 @@ void flush(double now_s, bool force, const char* why) {
     for (const auto& [u, r] : g_recs) {
         std::snprintf(num, sizeof num, "%d\t%.3f\t%.3f\t%.3f\t%.4f", r.has_pos ? 1 : 0, r.pos[0], r.pos[1], r.pos[2], r.heading);
         o << r.uuid << '\t' << num << '\t' << (r.look.empty() && !r.look_kept.empty() ? r.look_kept : hex(r.look)) << '\t' << r.seen << '\t';
-        if (r.saved_bag) o << r.saved_bag->money << '\t' << hex(bag_bytes(*r.saved_bag)) << '\t';
+        if (r.saved_bag) o << r.saved_bag->bag.money << '\t' << hex(bag_bytes(r.saved_bag->bag)) << '\t';
         else if (!r.bag_kept.empty()) o << r.money_kept << '\t' << r.bag_kept << '\t';
         else o << "-\t-\t";
-        o << (r.name_chosen ? 1 : 0) + (r.look_chosen ? 2 : 0) << '\t' << r.name << '\n';
+        o << (r.name_chosen ? 1 : 0) + (r.look_chosen ? 2 : 0) << '\t' << (r.saved_bag && !r.saved_bag->carried.empty() ? r.saved_bag->carried : "-") << '\t' << r.name << '\n';
     }
     for (const std::string& l : g_kept_lines) o << l << '\n';
     std::string err;

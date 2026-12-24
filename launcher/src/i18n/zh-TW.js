@@ -1372,7 +1372,7 @@ export default {
   'Make the copy': '建立副本',
   'Make a world from {name}?': '要用 {name} 建立世界嗎？',
   'The world gets the islands, houses and creatures of this save, and the story progress and character of {player}.': '新世界會帶有此存檔的島嶼、房屋和生物，以及 {player} 的劇情進度和角色。',
-  'If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players start with a new character and an empty bag.': '如果其他玩家在自己的副本中劇情更前面，那部分進度不會帶過來。請先商定誰的進度最前面，再用那位玩家的副本建立世界。其他玩家將以新角色和空背包開始。',
+  'If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players get their own character, items and coins when they join from the PC that has their copy. Players 2 to 4 of a split screen save start new.': '如果其他玩家在自己的副本中劇情更前面，那部分進度不會帶過來。請先商定誰的進度最前面，再用那位玩家的副本建立世界。其他玩家從存有自己副本的電腦加入時，會得到自己的角色、道具和金幣。分割畫面存檔的玩家 2 到 4 將重新開始。',
   'Your co-op save is not changed.': '你的合作存檔不會被更改。',
   'Make the world': '建立世界',
   'That folder holds saves from the first online co-op. Choose one in the list.': '該資料夾中有最初線上合作的存檔。請在清單中選擇一個。',

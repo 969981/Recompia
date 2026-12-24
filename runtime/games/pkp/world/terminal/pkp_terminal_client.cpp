@@ -30,6 +30,7 @@
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
+#include "world/terminal/pkp_terminal_carry.h"
 #include "world/terminal/pkp_terminal_character.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_stands.h"
@@ -172,6 +173,12 @@ void TerminalClient::connect() {
     state_ = State::Connecting;
     connect_s_ = now_s_;
     NXLOG_I(kTag, "terminal: connecting to %s", target.c_str());
+}
+
+void TerminalClient::know_player(const std::string& name, uint8_t flags) {
+    character::begin(flags);   // before the name: with one, the title goes on by itself
+    world::title::set_identity(uuid_, name);
+    if (!from_s00_) save_local_identity(uuid_, name);
 }
 
 void TerminalClient::end(const std::string& why) {
@@ -372,6 +379,13 @@ void TerminalClient::on_message(const wl::Event& e) {
             if (state_ == State::Joined) roster::on_incoming(std::move(r));
             return;
         }
+        case proto::Kind::CarryResult: {
+            proto::CarryResult r;
+            if (!proto::decode(body, n, &r, &why)) break;
+            carry::on_result(r);
+            if (!r.name.empty() && r.outcome == proto::CarryResult::Done) know_player(r.name, r.flags);
+            return;
+        }
         case proto::Kind::Cue: {
             proto::Cue cue;
             if (!proto::decode(body, n, &cue, &why)) break;
@@ -421,14 +435,17 @@ void TerminalClient::pump(double now_s) {
             member_.store(welcome_.slot, std::memory_order_release);
             joined_s_ = rtt_log_s_ = now_s;
             const std::string resolved = welcome_.name.empty() ? std::string(proto::kPlaceholderName) : welcome_.name;
-            character::begin(welcome_.flags);   // before the name: with one, the title goes on by itself
-            world::title::set_identity(uuid_, resolved);
-            if (!from_s00_) save_local_identity(uuid_, resolved);
+            know_player(resolved, welcome_.flags);
             trace::begin(trace::client, welcome_.session, welcome_.slot);
             ledger::begin(welcome_.slot, welcome_.session, resolved);
             NXLOG_I(kTag, "terminal: joined session %08x as slot %u '%s' (known=%u; %u/%u players, server tick %u/s) in %.2f s",
                     welcome_.session, welcome_.slot, resolved.c_str(), (welcome_.flags & proto::kWelcomeKnown) ? 1u : 0u,
                     welcome_.players, welcome_.max_players, welcome_.tick_hz, now_s - connect_s_);
+            if (!welcome_.v2_group.empty()) {
+                const std::vector<uint8_t> body = proto::encode(carry::read(welcome_));
+                if (!link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::CarryOver, body.data(), body.size())))
+                    NXLOG_W(kTag, "terminal: the old co-op character could not be sent; the next join tries again");
+            }
         } else if (e.kind == wl::Event::Disconnected) {
             if (state_ == State::Joined && e.reason != wl::Reason::Closed) trace::report(trace::client, "disconnected");
             const bool refused = e.reason == wl::Reason::Refused;
@@ -596,6 +613,7 @@ void TerminalClient::frame(double now_s) {
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
         unhandled_logged_ = unhandled_;
     }
+    carry::frame(wc::own_player::placed());
     send_position(now_s);
     send_replies();
     if (leave::take()) return end("the player left from the pause menu");   // after the last changes went out
