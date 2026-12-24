@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Co-op (beta, Windows)
+- **Play the story together again, on game 3.0.0.** Up to 3 players share one world that a server program on one PC keeps and saves. Host or join under **Recompia: Co-op** in the launcher; [the guide](docs/world-servers.md) has the steps. Solo is not affected.
+- **Progress is shared:** quests, requests, friendship, recipes, unlocks and the stamp card count for everyone, also for players who join later. Each player has their own bag, money and look.
+- **Everyone plays by the same rules.** Nobody is the host inside the game: abilities, building, talking, shops, the PC, travel and followers work for every player.
+- **Take your world with you.** Start a co-op world from a solo save, from a save of the first online co-op or from a 2.0.1a co-op world. It is always a copy; the original stays as it is.
+- **Your own mods run in co-op** when they only change your game, such as pictures, sound, the interface or the camera. A message at the start names those that stay off.
+- **Join as:** pick which profile plays, with its own character and mods.
+- **Co-op is set up only when you want it:** Set up builds just the single-player game. **Set up co-op** on the Co-op page adds the co-op programs, and later updates keep them up to date. If that fails, the single-player game is ready all the same, and the Co-op page says what went wrong.
+- **Still a beta:** the Co-op page says so at the top, with buttons to save the logs and to report a problem.
+- Everybody in a world needs the same Recompia version. Co-op needs game files of version 3.0.0.
+
+### Fixed
+- A click on **Hold to Sort** in the bag sorts again.
+- Saves reach the disk completely before the old one is replaced on Linux.
+
 ### Added (World Server)
 - **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
 - **Native in-game UI across all menus**:
