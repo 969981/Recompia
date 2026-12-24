@@ -65,6 +65,7 @@ jobs:
           npm run check-api
           node scripts/test-gamepad-nav.mjs
           node scripts/test-settings-schema.mjs
+          node scripts/test-pages-render.mjs
 
       - name: Check (Linux)
         working-directory: launcher/src-tauri

@@ -498,7 +498,7 @@ void churn_step(::Ctx* c, double since) {
         if (const uint64_t now_a = wr::actor_of(g_base, g.c_chara)) {
             NXLOG_I(kTag, "churn %d: chara %u came back by itself (actor 0x%04x): no spawn", round + 1, g.c_chara, guest::rd<uint16_t>(now_a + L::kPlayerActorId));
         } else {
-            const uint64_t a = wr::spawn(c, g_base, g.c_chara, g.c_rec, &why);
+            const uint64_t a = wr::spawn(c, g_base, g.c_chara, g.c_rec, 0, &why);
             NXLOG_I(kTag, "churn %d: chara %u spawned again: %s%s", round + 1, g.c_chara, a ? hexs(guest::rd<uint16_t>(a + L::kPlayerActorId)).c_str() : "NO ",
                     why.c_str());
         }
