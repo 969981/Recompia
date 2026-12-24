@@ -5,6 +5,8 @@
     python -I tools/build/pkp_build.py --check [--next] --game <install folder>
     python -I tools/build/pkp_build.py --prepare --exefs <dump>/updates/<v>/exefs --game <install folder> [--jobs N]
     python -I tools/build/pkp_build.py --adopt | --revert --game <install folder>
+    python -I tools/build/pkp_build.py --coop --exefs <dump>/updates/<v>/exefs --game <install folder> [--jobs N]
+    python -I tools/build/pkp_build.py --check --coop --game <install folder>
     build, --prepare and --check also take the player's options: --optimize [--save-dir <save>] [--profdata <llvm-profdata>],
     --tune-cpu (use_options(); the optimized build's profile: pgo/pkp_pgo.py)
 
@@ -15,6 +17,11 @@ The package ships no game code. This script
   4. archives the objects into one library per module in <game>/build/lib (kept after the build),
   5. links pkp.exe = sdk/pkp_stub.cpp + the module libraries + sdk/pkp_rt.lib (the runtime, pkp_rt.dll in the package),
   6. deletes the generated sources and objects (unless --keep) and records the result in <game>/build/done.json.
+
+Co-op (pkp_coop.py, game 3.0.0 only): in a package with the co-op runtimes, for a player who asked for co-op, --coop builds the two
+co-op programs beside a finished pkp.exe; without that wish it does nothing. --prepare makes them after the next pkp.exe is finished,
+and goes on without them when they fail. Nothing of them is in done.json or --check. --check --coop prints {"coop": state}, exit
+0 ready, 3 missing, 4 old, 5 no co-op in this package.
 
 Stamps, one per stage. The library stamp (lib_stamp(): the dump's main build ID and module hashes, the lifter sources,
 the site lists, the module table, the locals mode, the compile flags, the compiler and the mods' hook plan hash) is everything
@@ -47,7 +54,8 @@ Mod hook points: <game>/mods/.modtopia/hooks.tsv (the Modtopia plan the launcher
 the mods need. nxrecomp/modplan.py checks each point against the dump and maps it to a site; the lift takes those sites with the
 game's own site lists. A point that fails its checks is left out (and printed), never the whole build.
 <game>/build/mod-hooks-built.tsv records the points pkp.exe has (written with pkp.exe; the runtime reads it). The plan's `# hash`
-is in the library stamp, so another plan lifts and compiles again and the same plan keeps everything.
+is in the library stamp, so another plan lifts and compiles again and the same plan keeps everything. The co-op game gets the
+same points and a record of its own (pkp_coop.py).
 
 Object cache: every compiled object is also kept in <game>/build/objcache under a key of its source text, the generated headers
 less the declarations it never names, the lifter's headers as the compiler sees them (class IncludeView: preprocessed, so a
@@ -267,6 +275,19 @@ def load_pgo():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def load_coop():
+    """pkp_coop.py (next to this script) in a package that carries the co-op runtimes, for a dump of the game version co-op is made
+    for, else None: nothing changes then."""
+    path = os.path.join(HERE, 'pkp_coop.py')
+    if RUNTIME_SUFFIX or not os.path.isfile(path):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('pkp_coop', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod if mod.available(sys.modules[__name__]) else None
 
 
 def native_cpu(flags):
@@ -1182,7 +1203,7 @@ def make_cache(folder, cap_mb, compiler, env):
         return None
 
 
-def compile_all(runner, gen, obj, jobs, env, cache=None, skip=(), mem_per_job=1 << 30, count=None):
+def compile_all(runner, gen, obj, jobs, env, cache=None, skip=(), mem_per_job=1 << 30, count=None, text='Compiling'):
     """Compiles every unit of the modules not in skip. count: a function of one line of compiler output that returns how many
     functions it names as not matching the profile (pkp_pgo.count_mismatches); returns their sum (0 without count)."""
     units = []
@@ -1221,7 +1242,7 @@ def compile_all(runner, gen, obj, jobs, env, cache=None, skip=(), mem_per_job=1 
             else:
                 rest.append(t)
         todo = rest
-    progress('compile', done, total, 'Compiling: %d of %d' % (done, total))
+    progress('compile', done, total, '%s: %d of %d' % (text, done, total))
     # biggest first, so the long ones do not end up last on a single core
     todo.sort(key=lambda t: -os.path.getsize(t[1]))
 
@@ -1254,7 +1275,7 @@ def compile_all(runner, gen, obj, jobs, env, cache=None, skip=(), mem_per_job=1 
                         failed.append(t)
                         continue
                     done += 1
-                    progress('compile', done, total, 'Compiling: %d of %d' % (done, total))
+                    progress('compile', done, total, '%s: %d of %d' % (text, done, total))
         except BaseException:
             for f in pending:
                 f.cancel()
@@ -1264,7 +1285,7 @@ def compile_all(runner, gen, obj, jobs, env, cache=None, skip=(), mem_per_job=1 
         if err:
             raise Fail(err)
         done += 1
-        progress('compile', done, total, 'Compiling: %d of %d' % (done, total))
+        progress('compile', done, total, '%s: %d of %d' % (text, done, total))
     if cache:
         cache.trim()
     return mismatched[0]
@@ -1348,6 +1369,18 @@ def write_identity(lib, game):
     return path
 
 
+def link_windows(runner, libs, runtime, exe, lib, env):
+    """Links the Windows program exe from the stub, the module libraries in libs and the import library `runtime` in sdk/.
+    lib: the folder whose gen/ has the module list (link() writes it)."""
+    cmd = [ZIG, 'c++', '-target', 'x86_64-windows-gnu', '-mcpu=x86_64+cx16', '-O1', '-fno-exceptions', '-fno-rtti', '-I', SDK, '-I', os.path.join(lib, 'gen'),
+           os.path.join(SDK, 'pkp_stub.cpp'), os.path.join(SDK, 'pkp.rc')] + libs + [os.path.join(SDK, runtime),
+           '-o', exe, '-Wl,--stack,134217728', '-Wl,--subsystem,windows'] + LINK_EXTRA
+    rc, tail = runner.run(cmd, env=env, cwd=SDK)
+    if rc != 0:
+        raise Fail('Linking %s failed (exit %d):\n%s' % (os.path.basename(exe), rc, tail))
+    clear_high_entropy_va(exe)
+
+
 def link(runner, lib, out, env):
     """Links the executable of the build `out` (a Layout) from the libraries in lib, with the files it needs beside it.
     Returns (the executable, every file written in out.dest as a path relative to it, the executable first)."""
@@ -1396,13 +1429,7 @@ def link(runner, lib, out, env):
         if rc != 0:
             raise Fail('Linking %s failed (exit %d):\n%s' % (exe, rc, tail))
     else:
-        cmd = [ZIG, 'c++', '-target', 'x86_64-windows-gnu', '-mcpu=x86_64+cx16', '-O1', '-fno-exceptions', '-fno-rtti', '-I', SDK, '-I', os.path.join(lib, 'gen'),
-               os.path.join(SDK, 'pkp_stub.cpp'), os.path.join(SDK, 'pkp.rc')] + libs + [os.path.join(SDK, runtime_lib()),
-               '-o', tmp, '-Wl,--stack,134217728', '-Wl,--subsystem,windows'] + LINK_EXTRA
-        rc, tail = runner.run(cmd, env=env, cwd=SDK)
-        if rc != 0:
-            raise Fail('Linking pkp.exe failed (exit %d):\n%s' % (rc, tail))
-        clear_high_entropy_va(tmp)
+        link_windows(runner, libs, runtime_lib(), tmp, lib, env)
     dst = os.path.join(out.dest, exe)
     flush_replace(tmp, dst)                             # done.json then makes it trusted (check())
     written = [exe]
@@ -1537,7 +1564,10 @@ def adopt(game):
     outputs = read_json(nxt.at(OUTPUTS))
     if not isinstance(outputs, list) or not all(isinstance(f, str) for f in outputs):
         raise Fail('The prepared game code has no list of its files. Nothing was changed.')
-    items = [['lib', 'build/lib'], [MOD_BUILT, 'build/' + MOD_BUILT]] + [[f, f] for f in outputs]
+    coop = load_coop()
+    # the co-op records only with their programs: --revert would take the installed ones away otherwise
+    records = [MOD_BUILT] + list(coop.KEPT if coop and any(p + '.exe' in outputs for p in coop.PROGRAMS) else ())
+    items = [['lib', 'build/lib']] + [[f, 'build/' + f] for f in records] + [[f, f] for f in outputs]
     journal = {'items': items, 'outputs': outputs}
     shutil.rmtree(os.path.join(nxt.build, PREV), ignore_errors=True)
     write_json(os.path.join(nxt.build, ADOPTING), journal, durable=True)
@@ -1617,6 +1647,20 @@ def exclusive(game, work):
             _release_lock(lock_file)
 
 
+def workshop(a, out, cancel_file, compiler, cache=True):
+    """What the compile and link steps of a build run with: (runner, environment, object cache)."""
+    runner = Runner(cancel_file)
+    env = dict(os.environ)
+    if not DARWIN:
+        # zig's cache lasts one run, as after linking: a stopped run's can hold an object a power cut left as zeros under a
+        # manifest that survived, which zig hands back as compiled. The objects themselves are kept in obj/ and objcache/
+        zig_cache = out.at('zig-cache')
+        shutil.rmtree(zig_cache, ignore_errors=True)
+        env['ZIG_GLOBAL_CACHE_DIR'] = zig_cache
+        env['ZIG_LOCAL_CACHE_DIR'] = zig_cache
+    return runner, env, make_cache(os.path.join(out.build, 'objcache'), a.cache_mb if cache else 0, compiler, env)
+
+
 def build(a, out, cancel_file, count=None, cache=True):
     """Verifies the dump, lifts, compiles, archives and links the build `out` (a Layout); 0 when it is done. count: see compile_all
     (done.json keeps the sum as profile_mismatched); cache: False keeps the objects out of build/objcache (the test version's would
@@ -1647,15 +1691,7 @@ def build(a, out, cancel_file, count=None, cache=True):
     compiler = compiler_id()
     libstamp = lib_stamp(want, tools, compiler, mod_hooks)
     times['verify'] = round(time.time() - t0, 1)
-    runner = Runner(cancel_file)
-    env = dict(os.environ)
-    if not DARWIN:
-        # zig's cache lasts one run, as after linking: a stopped run's can hold an object a power cut left as zeros under a
-        # manifest that survived, which zig hands back as compiled. The objects themselves are kept in obj/ and objcache/
-        zig_cache = out.at('zig-cache')
-        shutil.rmtree(zig_cache, ignore_errors=True)
-        env['ZIG_GLOBAL_CACHE_DIR'] = zig_cache
-        env['ZIG_LOCAL_CACHE_DIR'] = zig_cache
+    runner, env, objcache = workshop(a, out, cancel_file, compiler, cache)
     gen, obj, lib = out.at('lift'), out.at('obj'), out.at('lib')
     reuse = libs_current(lib, libstamp)
     if reuse:                        # only the runtime or the SDK files changed: link the kept libraries again
@@ -1693,8 +1729,7 @@ def build(a, out, cancel_file, count=None, cache=True):
         lift(runner, a.exefs, gen, a.jobs, extra, skip)
         times['lift'] = round(time.time() - t, 1)
         t = time.time()
-        mismatched = compile_all(runner, gen, obj, a.jobs, env,
-                                 make_cache(os.path.join(out.build, 'objcache'), a.cache_mb if cache else 0, compiler, env), skip,
+        mismatched = compile_all(runner, gen, obj, a.jobs, env, objcache, skip,
                                  a.mem_per_job_mb << 20, count)
         times['compile'] = round(time.time() - t, 1)
     t = time.time()
@@ -1711,17 +1746,62 @@ def build(a, out, cancel_file, count=None, cache=True):
                 pass
         raise
     times['link'] = round(time.time() - t, 1)
-    if not a.keep:
-        progress('finish', 0, 1, 'Removing the build files')
-        for d in ('lift', 'obj', 'zig-cache'):
-            shutil.rmtree(out.at(d), ignore_errors=True)
     if out.prepared:
         write_json(out.at(OUTPUTS), written, durable=True)
     done = dict(stamp, exe_sha256=sha256(exe), seconds=times, finished=time.strftime('%Y-%m-%d %H:%M:%S'))
     if count:
         done['profile_mismatched'] = mismatched
     write_json(out.at('done.json'), done, durable=True)
+    try:
+        if out.prepared and cache:                      # never beside the optimized build's test version
+            prepare_coop(a, out, runner, env, want, tools, compiler, objcache, written)
+    finally:
+        if not a.keep:
+            progress('finish', 0, 1, 'Removing the build files')
+            for d in ('lift', 'obj', 'zig-cache'):
+                shutil.rmtree(out.at(d), ignore_errors=True)
     progress('finish', 1, 1, '%s is ready (%d s)' % (EXE, time.time() - t0))
+    return 0
+
+
+def prepare_coop(a, out, runner, env, want, tools, compiler, objcache, written):
+    """The co-op programs of a prepared build that is finished without them (its done.json and OUTPUTS are written), so an update puts
+    them in place together. When they fail the update goes on, and the Co-op page asks for them after it."""
+    coop = load_coop()
+    if not coop or not coop.wanted(out.game):
+        return
+    try:
+        coop.build(sys.modules[__name__], a, out, runner, env, want, tools, compiler, objcache)
+    except Cancelled:
+        raise
+    except Exception as e:
+        print('co-op: not prepared with this update: %s: %s' % (type(e).__name__, e), flush=True)
+        return
+    write_json(out.at(OUTPUTS), written + [p + '.exe' for p in coop.PROGRAMS], durable=True)
+
+
+def set_up_coop(a, game, cancel_file):
+    """--coop: the co-op programs beside the installed pkp.exe, which must be finished and stays as it is."""
+    coop = load_coop()
+    if not coop or not coop.wanted(game):
+        return 0
+    finish_adoption(game)
+    out = Layout(game)
+    current, reason, _ = check(out)                     # also takes over the options pkp.exe was built with
+    if not current:
+        raise Fail('Finish Set up first, then set up co-op (%s).' % reason)
+    want, done = verify(a.exefs), read_json(out.at('done.json'))
+    if not load_coop():                                 # verify() chose the dump's game version
+        raise Fail('Co-op needs game version 3.0.0, and your game files are %sa. Choose game files of version 3.0.0 first, then run Set up again.'
+                   % GAME.version)
+    if any(done.get(k) != want[k] for k in ('main_build_id', 'sha256')):
+        raise Fail('%s was built from other game files. Press Set up again, then set up co-op.' % EXE)
+    compiler = compiler_id()
+    runner, env, objcache = workshop(a, out, cancel_file, compiler)
+    try:
+        coop.build(sys.modules[__name__], a, out, runner, env, want, tool_stamp(), compiler, objcache)
+    finally:
+        shutil.rmtree(out.at('zig-cache'), ignore_errors=True)
     return 0
 
 
@@ -1860,6 +1940,7 @@ def main():
     ap.add_argument('--prepare', action='store_true', help='build into <game>/build/next, leaving the installed build alone')
     ap.add_argument('--adopt', action='store_true', help='move a finished <game>/build/next into place')
     ap.add_argument('--revert', action='store_true', help='put back the build the last --adopt replaced')
+    ap.add_argument('--coop', action='store_true', help='build the co-op programs the player asked for; with --check: their state')
     ap.add_argument('--mem-per-job-mb', type=int, default=1024, help='memory a compile job is given (jobs = free memory / this)')
     ap.add_argument('--target', choices=TARGETS, help='build for this target instead of the host (default: the host)')
     ap.add_argument('--ndk', default=os.environ.get('ANDROID_NDK_HOME'), help='with --target android-arm64: the NDK')
@@ -1885,6 +1966,11 @@ def main():
     game = os.path.abspath(a.game)
     global ASKED_EXEFS
     ASKED_EXEFS = a.exefs or None
+    if a.check and a.coop:
+        coop = load_coop()
+        state = coop.state(sys.modules[__name__], Layout(game)) if coop else 'none'
+        print(json.dumps({'coop': state}), flush=True)
+        return {'ready': 0, 'missing': 3, 'old': 4, 'none': 5}[state]
     if a.check:
         try:
             current, reason, relink = check(Layout(game, prepared=a.next), asked_options(a))
@@ -1901,7 +1987,7 @@ def main():
     # The lifter runs as a child process in another directory, so a relative --exefs would not resolve there (it failed with
     # FileNotFoundError in nxrecomp, after the game files had been verified).
     a.exefs = os.path.abspath(a.exefs)
-    return exclusive(game, lambda cancel_file: (prepare if a.prepare else set_up)(a, game, cancel_file))
+    return exclusive(game, lambda cancel_file: (set_up_coop if a.coop else prepare if a.prepare else set_up)(a, game, cancel_file))
 
 
 if __name__ == '__main__':
