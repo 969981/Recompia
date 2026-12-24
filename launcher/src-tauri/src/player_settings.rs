@@ -144,6 +144,11 @@ pub fn files(dir: &Path) -> Files {
     Files { controls, ini: under(dir, pkp.get("play", "player_ini")) }
 }
 
+/// The files of player `id`, whoever is active. The player has them already, or the caller makes them (`migrate_first_player`).
+pub fn files_of(dir: &Path, id: &str) -> Files {
+    Files { controls: Some(dir.join(store::rel(id, CONTROLS))), ini: Some(dir.join(store::rel(id, PLAYER_INI))) }
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
@@ -154,10 +159,15 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// pkp.ini as the game reads it (env aside). With a player's file named: pkp.ini without the player's keys, and the player's file over
 /// it (a player key it lacks reads its default, as in the game, whatever pkp.ini still holds of it). Without one: pkp.ini as it is.
 pub fn effective_pkp(dir: &Path) -> Option<Ini> {
+    effective_pkp_with(dir, &files(dir))
+}
+
+/// The same with these player's files in place of the ones pkp.ini names.
+pub fn effective_pkp_with(dir: &Path, files: &Files) -> Option<Ini> {
     let shared = read(&dir.join(PKP_INI));
-    let Some(layer_path) = files(dir).ini else { return shared };
+    let Some(layer_path) = files.ini.as_deref() else { return shared };
     let shared = shared.map(|s| pkp_shared_part(&s));
-    match (shared, read(&layer_path)) {
+    match (shared, read(layer_path)) {
         (Some(s), Some(l)) => Some(s.joined(&l)),
         (s, l) => s.or(l),
     }
@@ -165,9 +175,15 @@ pub fn effective_pkp(dir: &Path) -> Option<Ini> {
 
 /// controls.ini as the game reads it: the shared file's part with the player's part over it (from the player's file, or from the
 /// shared file while the player's is not there yet). None: there is no shared controls.ini yet.
+#[cfg(test)]
 pub fn effective_controls(dir: &Path) -> Option<Ini> {
+    effective_controls_with(dir, &files(dir))
+}
+
+/// The same with these player's files in place of the ones pkp.ini names.
+pub fn effective_controls_with(dir: &Path, files: &Files) -> Option<Ini> {
     let shared = read(&dir.join(CONTROLS_INI))?;
-    let Some(player) = files(dir).controls.and_then(|p| read(&p)) else { return Some(shared) };
+    let Some(player) = files.controls.as_deref().and_then(read) else { return Some(shared) };
     Some(controls_shared_part(&shared).joined(&controls_player_part(&player)))
 }
 
@@ -350,6 +366,20 @@ mod tests {
         assert!(!controls_of(&e, "p1").exists(), "no controls.ini yet: the game makes the player's file at its start");
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&e);
+    }
+
+    #[test]
+    fn a_player_who_is_not_active_is_read_from_their_own_files() {
+        let d = game("not-active");   // p1 is the active player
+        migrate_first_player(&d, "p1").unwrap();
+        seed_new_player(&d, "p1", "p2").unwrap();
+        let theirs = files_of(&d, "p2");
+        apply_to(&d, "pkp", &route(&theirs, "pkp", "pkp", "jump_momentum").unwrap(), &[("pkp", "jump_momentum", "0")]).unwrap();
+        assert_eq!(effective_pkp_with(&d, &theirs).unwrap().get("pkp", "jump_momentum").as_deref(), Some("0"));
+        assert_eq!(effective_pkp_with(&d, &theirs).unwrap().get("pkp", "camera_aim"), None, "nothing of the active player's");
+        assert_eq!(effective_pkp(&d).unwrap().get("pkp", "jump_momentum"), None, "the active player's file is untouched");
+        assert_eq!(effective_controls_with(&d, &theirs).unwrap().get("mouse", "yaw").as_deref(), Some("0.001"));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

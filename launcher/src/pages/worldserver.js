@@ -1,13 +1,16 @@
 // Co-op page (World Server / Co-op v3): Host a shared persistent world on this PC, create or copy a solo save, manage backups, Console, and Join saved worlds.
 import './worldserver.css';
 import { api } from '../api.js';
-import { t } from '../i18n.js';
+import { date, t } from '../i18n.js';
 import { size as formatBytes } from './backups.js';
-import { errText, esc, field, group, icon, row, segmented, select, toast } from '../ui.js';
+import { confirm, errText, esc, field, group, icon, row, segmented, select, toast } from '../ui.js';
+import { bindCoopBetaNotice, coopBetaNotice } from './coop-beta-notice.js';
+import { coopSetup } from './coop-setup.js';
+import { joinProfile, pickJoinProfile } from '../join-profile.js';
 import {
-  DEFAULT_PORT, MAX_PLAYERS, formatConnectAddress, isServerReady, normalizeWorldName,
-  PUBLIC_WORLD_RELAY, entryUsesRelay, newServerId, parseMaxPlayers, parsePort, relayOrPublic,
-  validateHostSettings, validateServerEntry,
+  DEFAULT_PORT, EXIT_STUCK, MIN_PLAYERS, MAX_PLAYERS, formatConnectAddress, isDisplayFailure, isServerReady, normalizeMaxPlayers,
+  normalizeWorldName, PUBLIC_WORLD_RELAY, entryUsesRelay, newServerId, parseMaxPlayers, parsePort, parseShareText, relayOrPublic,
+  validateHostSettings, validateServerEntry, worldFit, firstWorld, copyName,
 } from '../world-server-model.js';
 
 const POLL_MS = 1500;
@@ -22,17 +25,21 @@ function formatBackupStamp(name) {
 export async function render(el, ctx) {
   let config = await api.getConfig();
   let worlds = await api.worldServerWorlds().catch(() => []);
+  let game = await api.worldServerGame().catch(() => null);   // the co-op programs' game version
   let hasStarter = await api.worldServerHasStarter().catch(() => false);
+  let profilesStore = await api.profilesList().catch(() => ({ active: 'default', profiles: [] }));
+  const profileList = Array.isArray(profilesStore?.profiles) ? profilesStore.profiles : [];
+  let joinProfileId = joinProfile(profileList);
   let status = await api.worldServerStatus({ tailLines: 120 }).catch(() => ({
-    running: false, ready: false, port: DEFAULT_PORT, worldDir: '', logPath: '', exitCode: null, logTail: [],
+    running: false, ready: false, clientExits: [], port: DEFAULT_PORT, worldDir: '', logPath: '', exitCode: null, logTail: [],
   }));
 
   let tab = 'host';
   let host = {
-    world_dir: config.world_host?.world_dir || (status.running && status.worldDir ? status.worldDir : '') || (worlds[0]?.path ?? ''),
+    world_dir: config.world_host?.world_dir || (status.running && status.worldDir ? status.worldDir : '') || (firstWorld(worlds, game)?.path ?? ''),
     port: config.world_host?.port || DEFAULT_PORT,
     password: config.world_host?.password || '',
-    max_players: config.world_host?.max_players || MAX_PLAYERS,
+    max_players: normalizeMaxPlayers(config.world_host?.max_players),
     mode: config.world_host?.mode || 'relay',
     relay: config.world_host?.relay || '',
     server_id: config.world_host?.server_id || newServerId(),
@@ -44,6 +51,7 @@ export async function render(el, ctx) {
   let createMode = 'fresh';
   let createName = '';
   let createSource = '';
+  let v2Saves = await api.worldServerV2Saves().catch(() => []);   // saves of the first online co-op, found on this PC
   let addForm = {
     mode: 'relay',
     name: '',
@@ -60,12 +68,20 @@ export async function render(el, ctx) {
   let joiningId = null;
   let joiningWhenReady = false;
   let stopRequested = false;
+  let stopPending = false;
+  const isStopping = () => status.running && (stopPending || status.stopping);
   let destroyed = false;
+  const lastClientExit = (s) => Math.max(0, ...(s.clientExits ?? []).map((e) => e.seq));
+  let shownClientExit = lastClientExit(status);
 
   function selectedWorldNeedsInit() {
     if (!host.world_dir) return false;
     const match = worlds.find((w) => w.path === host.world_dir);
     return Boolean(match && !match.has_save);
+  }
+
+  function selectedWorldFit() {
+    return worldFit(worlds.find((w) => w.path === host.world_dir)?.game, game);
   }
 
   function updateLogView(logTail) {
@@ -97,7 +113,7 @@ export async function render(el, ctx) {
   function hostErrorText(code) {
     if (code === 'no_world') return t('Choose or create a world folder first');
     if (code === 'bad_port') return t('Port must be between 1 and 65535');
-    if (code === 'bad_max_players') return t('Max players must be between 1 and 4');
+    if (code === 'bad_max_players') return t('Max players must be between 1 and {max}', { max: MAX_PLAYERS });
     if (code === 'bad_server_id') return t('Server ID must be 1 to 32 letters, numbers, hyphens or underscores.');
     return '';
   }
@@ -131,12 +147,17 @@ export async function render(el, ctx) {
   }
 
   async function refreshStatus() {
-    if (destroyed) return;
+    if (destroyed || stopPending) return;
+    const prior = status;
     const next = await api.worldServerStatus({ tailLines: 120 }).catch(() => null);
-    if (!next || destroyed) return;
+    if (!next || destroyed || stopPending || status !== prior) return;
     const wasRunning = status.running;
     const wasReady = status.ready;
+    const wasStopping = isStopping();
     const prevExit = status.exitCode;
+    const prevSaveFails = !!status.saveFails;
+    const prevRelay = status.relayState;
+    const prevClients = (status.clientExits ?? []).map((e) => e.seq).join();
     status = next;
     updateLogView(status.logTail);
     let worldsChanged = false;
@@ -149,7 +170,15 @@ export async function render(el, ctx) {
         worldsChanged = prevSave !== nextSave;
       }
     }
-    if (wasRunning !== status.running || wasReady !== status.ready || prevExit !== status.exitCode || worldsChanged) {
+    const clients = (status.clientExits ?? []).map((e) => e.seq).join();
+    for (const exit of status.clientExits ?? []) {
+      if (exit.seq > shownClientExit) toast(clientExitText(exit), 'error');
+    }
+    shownClientExit = Math.max(shownClientExit, lastClientExit(status));
+    const saveFails = !!status.saveFails;
+    if (saveFails && !prevSaveFails) toast(t('The world is not being saved.'), 'error');
+    if (relayFaultText(status.relayState) && !relayFaultText(prevRelay)) toast(relayFaultText(status.relayState), 'error');
+    if (prevRelay !== status.relayState || saveFails !== prevSaveFails || wasRunning !== status.running || wasReady !== status.ready || wasStopping !== isStopping() || prevExit !== status.exitCode || worldsChanged || prevClients !== clients) {
       if (wasRunning && !status.running) await refreshBackups();
       draw();
     }
@@ -162,7 +191,92 @@ export async function render(el, ctx) {
     clearInterval(pollTimer);
   };
 
+  // Why friends cannot join the running server through the relay; '' while they can, or while that is not known yet.
+  function relayFaultText(state) {
+    if (state === 'unreachable') return t('Friends cannot join: the relay cannot be reached.');
+    if (state === 'id_in_use') return t('Friends cannot join: the relay did not accept this Server ID.');
+    return '';
+  }
+
+  // The reasons of client_end_reason (world_server.rs), in the player's words; '' for one without words.
+  function exitReasonText(reason) {
+    switch (reason) {
+      case 'no_answer': return t('The world could not be reached. Ask the host whether the server is running, and check the Server ID or address.');
+      case 'password': return t('The password is wrong. Ask the host for it, then change it with Edit.');
+      case 'full': return t('The world is full. Try again when somebody has left.');
+      case 'other_package': return t('The host uses another version of this program. All players need the same package.');
+      case 'server_newer_game': return t('The world plays game version {world}, yours is {own}. All players need the same game version.', { world: '3.0.0', own: '2.0.1a' });
+      case 'server_older_game': return t('The world plays game version {world}, yours is {own}. All players need the same game version.', { world: '2.0.1a', own: '3.0.0' });
+      case 'starting': return t('The server is still starting. Wait a moment, then join again.');
+      case 'server_stopped': return t('The host stopped the server.');
+      case 'lost': return t('The connection to the world was lost. Check your internet connection and ask whether the server still runs, then join again.');
+      case 'kicked': return t('The host removed you from the world.');
+      case 'device_lost': return t('The graphics card stopped responding, so the game had to close. Join again. You come back where you were.');
+      default: return '';
+    }
+  }
+
+  function clientExitText(exit) {
+    const who = profileList.length > 1 && exit.profileName ? `${exit.profileName}: ` : '';
+    const why = exitReasonText(exit.reason);
+    if (why) return who + why;
+    return who + (exit.code === null || exit.code === undefined
+      ? t('The game closed {secs} s after launch.', { secs: exit.runSecs })
+      : t('The game closed {secs} s after launch (code {code}).', { secs: exit.runSecs, code: exit.code }));
+  }
+
+  // Shown on both tabs until that profile's next Join: the game started by Join ended before or without reaching the world.
+  function clientExitBanners() {
+    return (status.clientExits ?? []).map(clientExitBanner).join('');
+  }
+
+  // Shown on both tabs while the running server cannot save its world.
+  function saveFailsBanner() {
+    if (!status.running || !status.saveFails) return '';
+    return `
+      <div class="banner warn">
+        ${icon('triangle-alert')}
+        <div class="grow">
+          <strong>${esc(t('The world is not being saved.'))}</strong>
+          <div>${esc(t('Everything since the last save will be lost. Tell the other players, stop the server and start it again. It goes on from the last save.'))}</div>
+        </div>
+      </div>`;
+  }
+
+  // Shown on both tabs until the next start: the server ended itself, which is no crash.
+  function stoppedItselfBanner() {
+    if (status.running || status.exitCode !== EXIT_STUCK) return '';
+    return `
+      <div class="banner warn">
+        ${icon('triangle-alert')}
+        <div class="grow">
+          <strong>${esc(t('The server stopped by itself.'))}</strong>
+          <div>${esc(t('A scene got stuck while nobody was playing, and the world could no longer be saved. Start the server again. It goes on from the last save.'))}</div>
+        </div>
+      </div>`;
+  }
+
+  function clientExitBanner(exit) {
+    const known = Boolean(exitReasonText(exit.reason));
+    const hint = !known && isDisplayFailure(exit.logTail)
+      ? `<div>${esc(t('The game could not set up its display. Check that a monitor is connected and turned on, then join again.'))}</div>`
+      : '';
+    return `
+      <div class="banner warn">
+        ${icon('circle-alert')}
+        <div class="grow">
+          <div>${esc(clientExitText(exit))}</div>
+          ${hint}
+          ${known ? '' : `<pre class="ws-log selectable">${esc(exit.logTail.join('\n'))}</pre>`}
+          <div class="faint">${esc(exit.logPath)}</div>
+        </div>
+      </div>`;
+  }
+
   function statusBadge() {
+    if (isStopping()) {
+      return `<span class="chip">${icon('loader-circle', 'spin')}${esc(t('Stopping...'))}</span>`;
+    }
     if (status.running && status.ready) {
       return `<span class="chip ok"><span class="dot"></span>${esc(t('Server ready'))}</span>`;
     }
@@ -175,10 +289,30 @@ export async function render(el, ctx) {
     if (selectedWorldNeedsInit()) {
       return `<span class="chip">${icon('info')}${esc(t('Needs one-time setup'))}</span>`;
     }
-    const exitChip = status.exitCode && status.exitCode !== 0
+    const exitChip = status.exitCode && status.exitCode !== EXIT_STUCK
       ? `<span class="chip danger">${icon('circle-alert')}${esc(t('Stopped with code {code}', { code: status.exitCode }))}</span>`
       : '';
     return `<span class="chip">${esc(t('Server stopped'))}</span>${exitChip}`;
+  }
+
+  // Shown while the server runs through a relay: whether friends can reach it.
+  function relayStateHtml() {
+    const fault = status.running ? relayFaultText(status.relayState) : '';
+    if (fault) {
+      return `
+      <div class="banner warn">
+        ${icon('triangle-alert')}
+        <div class="grow">
+          <strong>${esc(fault)}</strong>
+          <div>${esc(status.relayState === 'id_in_use'
+            ? t('Stop the server, press New ID, start it again and send your friends the new details.')
+            : t('Check your internet connection. The server keeps trying, and you can play on alone meanwhile.'))}</div>
+        </div>
+      </div>`;
+    }
+    return status.running && status.relayState === 'ok'
+      ? `<span class="chip ok"><span class="dot"></span>${esc(t('Friends can join through the relay'))}</span>`
+      : '';
   }
 
   function shareCardHtml() {
@@ -210,13 +344,32 @@ export async function render(el, ctx) {
       </div>`;
   }
 
+  function joinProfileRowHtml() {
+    if (profileList.length <= 1) return '';
+    const opts = profileList.map((p) => ({ value: p.id, label: p.name }));
+    return `
+      <div class="row-item">
+        <div class="row-label ws-backup-meta">
+          <label for="ws-join-profile">${esc(t('Join as'))}</label>
+          <small>${esc(t('Default keeps your current co-op identity, bag, and name. Pick another profile to join as a separate player.'))}</small>
+        </div>
+        <div class="row-control">${select('ws-join-profile', opts, joinProfileId, { disabled: busy || joiningWhenReady })}</div>
+      </div>`;
+  }
+
+  function joinProfileGroupHtml() {
+    if (profileList.length <= 1) return '';
+    return group(t('Join as'), [joinProfileRowHtml()]);
+  }
+
   function hostHtml() {
     const needsInit = selectedWorldNeedsInit();
+    const fit = selectedWorldFit();
     const worldItems = [
       { value: '', label: t('Select a world') },
       ...worlds.map((w) => ({
         value: w.path,
-        label: w.has_save ? w.name : `${w.name} (${t('needs setup')})`,
+        label: !w.has_save ? `${w.name} (${t('needs setup')})` : worldFit(w.game, game) === 'copy' ? `${w.name} (${w.game})` : w.name,
       })),
     ];
     if (host.world_dir && !worlds.some((w) => w.path === host.world_dir)) {
@@ -224,6 +377,19 @@ export async function render(el, ctx) {
     }
 
     const isFresh = createMode !== 'copy';
+    const v2Panel = isFresh || !v2Saves.length ? '' : `
+        <div class="ws-create-old">
+          <strong>${esc(t('Saves from the first online co-op'))}</strong>
+          ${v2Saves.map((s, i) => `
+          <div class="row-item">
+            <div class="row-label">
+              <strong>${esc(s.name)}</strong>
+              <span class="faint">${esc([s.players.join(', '), s.saved_at ? date(s.saved_at * 1000) : ''].filter(Boolean).join(' · '))}</span>
+              ${s.newer ? `<span class="faint">${esc(t('{player} hosted last and has a newer copy.', { player: s.newer }))}</span>` : ''}
+            </div>
+            <div class="row-control"><button class="btn sm" data-act="create-from-v2" data-i="${i}" ${busy ? 'disabled' : ''}>${icon('upload')}${esc(t('Make a world from it…'))}</button></div>
+          </div>`).join('')}
+        </div>`;
     const createPanel = (!status.running && createOpen) ? `
       <div class="ws-create-box">
         <div class="ws-create-head">
@@ -252,6 +418,7 @@ export async function render(el, ctx) {
             <button class="btn sm" data-act="create-from-pick" ${busy ? 'disabled' : ''}>${icon('folder-open')}${esc(t('Choose another save folder…'))}</button>
           `}
         </div>
+        ${v2Panel}
         <div class="ws-create-foot">
           <span class="faint">${esc(t('Already have a world folder on disk?'))}</span>
           <button class="btn quiet sm" data-act="pick-world" ${status.running || busy ? 'disabled' : ''}>${icon('folder-open')}${esc(t('Browse…'))}</button>
@@ -282,7 +449,7 @@ export async function render(el, ctx) {
       </div>` : '';
 
     const isDirect = host.mode === 'direct';
-    const playerOpts = [1, 2, 3, 4].map((n) => ({
+    const playerOpts = Array.from({ length: MAX_PLAYERS - MIN_PLAYERS + 1 }, (_, i) => MIN_PLAYERS + i).map((n) => ({
       value: String(n),
       label: n === 1 ? t('1 player') : t('{count} players', { count: n }),
     }));
@@ -312,13 +479,15 @@ export async function render(el, ctx) {
           <div class="ws-status-meta">${statusBadge()}</div>
           <div class="ws-actions">
             ${status.running ? `
-              <button class="btn primary" data-act="join-local" ${status.ready && !busy && !joiningWhenReady ? '' : 'disabled'}>${icon(joiningWhenReady ? 'loader-circle' : 'play', joiningWhenReady ? 'spin' : '')}${esc(joiningWhenReady ? t('Joining...') : t('Join world'))}</button>
-              <button class="btn danger" data-act="stop" ${busy ? 'disabled' : ''}>${icon('square')}${esc(busy ? t('Stopping...') : t('Stop server'))}</button>
+              <button class="btn primary" data-act="join-local" ${status.ready && !isStopping() && !busy && !joiningWhenReady ? '' : 'disabled'}>${icon(joiningWhenReady ? 'loader-circle' : 'play', joiningWhenReady ? 'spin' : '')}${esc(joiningWhenReady ? t('Joining...') : t('Join world'))}</button>
+              <button class="btn danger" data-act="stop" ${busy || isStopping() ? 'disabled' : ''}>${icon('square')}${esc(isStopping() ? t('Stopping...') : t('Stop server'))}</button>
             ` : needsInit ? `
               <button class="btn primary" data-act="init-world" ${busy ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Launching...') : t('Set up fresh world'))}</button>
+            ` : fit === 'copy' ? `
+              <button class="btn primary" data-act="copy-newer" ${busy ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'copy', busy ? 'spin' : '')}${esc(t('Copy for game {version}…', { version: game }))}</button>
             ` : `
-              <button class="btn primary" data-act="start-join" ${busy || !host.world_dir ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Starting...') : t('Start & Join'))}</button>
-              <button class="btn" data-act="start" ${busy || !host.world_dir ? 'disabled' : ''}>${esc(t('Start server'))}</button>
+              <button class="btn primary" data-act="start-join" ${busy || !host.world_dir || fit === 'newer' ? 'disabled' : ''}>${icon(busy ? 'loader-circle' : 'play', busy ? 'spin' : '')}${esc(busy ? t('Starting...') : t('Start & Join'))}</button>
+              <button class="btn" data-act="start" ${busy || !host.world_dir || fit === 'newer' ? 'disabled' : ''}>${esc(t('Start server'))}</button>
             `}
           </div>
         </div>
@@ -329,6 +498,13 @@ export async function render(el, ctx) {
             <strong>${esc(t('One-time fresh world setup'))}</strong>
             <div>${esc(t('1. Click Set up fresh world above to launch the game into this isolated world (your single-player save is never touched). 2. Pick your language and play until you arrive on the island. 3. Close the game — Start & Join will unlock automatically.'))}</div>
           </div>
+        </div>` : ''}
+        ${!status.running && fit !== 'ok' ? `
+        <div class="banner info">
+          ${icon('info')}
+          <div class="grow">${esc(fit === 'copy'
+            ? t('This world was made with game {old}. Your co-op programs are game {version}. You can go on with a copy; this world stays as it is.', { old: worlds.find((w) => w.path === host.world_dir)?.game, version: game })
+            : t('This world belongs to a newer game version. Your co-op programs cannot open it.'))}</div>
         </div>` : ''}
         ${joiningWhenReady ? `<div class="banner info">${icon('loader-circle', 'spin')}<div class="grow">${esc(t('Waiting for the world server to finish starting before joining...'))}</div></div>` : ''}
         ${group(t('World'), [`
@@ -342,8 +518,10 @@ export async function render(el, ctx) {
             </div>
           `)}
           ${createPanel}
+          ${joinProfileRowHtml()}
           ${backupsRow}
         `])}
+        ${relayStateHtml()}
         ${shareCardHtml()}
         ${group(t('Server settings'), [`
           ${row(t('Connection mode'), segmented('ws-host-mode', [
@@ -411,6 +589,7 @@ export async function render(el, ctx) {
           ${icon('info')}
           <div class="grow">${esc(t('Joining a co-op world uses a separate client profile — your single-player save is never overwritten.'))}</div>
         </div>
+        ${joinProfileGroupHtml()}
         ${group(t('Saved worlds'), [`<div class="ws-server-list">${items}</div>`])}
         ${group(editingId ? t('Edit world') : t('Add a world'), [`
           <div class="ws-add-body">
@@ -498,9 +677,21 @@ export async function render(el, ctx) {
     if (relayEl) addForm.relay = relayEl.value;
     const sidEl = el.querySelector('#ws-add-sid');
     if (sidEl) addForm.server_id = sidEl.value;
+    useShareText(addForm.server_id);
+  }
+
+  // The whole text of Copy details in the Server ID field fills in the fields it names. True when it was one.
+  function useShareText(text) {
+    const share = parseShareText(text);
+    if (!share) return false;
+    addForm.server_id = share.server_id;
+    if (share.relay) addForm.relay = share.relay;
+    if (share.password) addForm.password = share.password;
+    return true;
   }
 
   async function doStart(andJoin) {
+    if (setup.blocked()) return;
     readHostInputs();
     const err = validateHostSettings(host);
     if (err) {
@@ -549,6 +740,11 @@ export async function render(el, ctx) {
           const wasReady = status.ready;
           status = st;
           updateLogView(status.logTail);
+          if (st.stopping) {
+            joiningWhenReady = false;
+            draw();
+            return;
+          }
           if (st.ready || isServerReady(st.logTail)) {
             await api.worldServerJoin({
               address: '127.0.0.1',
@@ -556,6 +752,7 @@ export async function render(el, ctx) {
               password: host.password,
               relay: null,
               serverId: null,
+              profileId: profileList.length > 1 ? joinProfileId : null,
             });
             joiningWhenReady = false;
             toast(t('Joining local world server'), 'ok');
@@ -604,6 +801,50 @@ export async function render(el, ctx) {
     }
   }
 
+  async function doCopyForNewerGame() {
+    const source = worlds.find((w) => w.path === host.world_dir)?.name ?? host.world_dir;
+    const names = [t('World to copy: {name}', { name: source }), t('New world: {name}', { name: copyName(worlds, source, game) })];
+    const yes = await confirm({
+      title: t('Copy this world for game {version}?', { version: game }),
+      html: [...names, t('The copy has everything: the players, their bags and money, the houses and the progress. Backups are not copied. Once it was played in the newer game, the older game cannot open the copy. Your present world is not changed.')]
+        .map((p) => `<p>${esc(p)}</p>`).join(''),
+      ok: t('Make the copy'),
+    });
+    if (!yes) return;
+    busy = true;
+    draw();
+    try {
+      const created = await api.worldServerCopyForNewerGame({ worldDir: host.world_dir });
+      worlds = await api.worldServerWorlds().catch(() => worlds);
+      host.world_dir = created.path;
+      await refreshBackups();
+      await persistConfig();
+      toast(t('Created server world {name}', { name: created.name }), 'ok');
+    } catch (e) {
+      toast(errText(e), 'error');
+    } finally {
+      busy = false;
+      if (!destroyed) draw();
+    }
+  }
+
+  async function doCreateFromV2(save) {
+    const nameEl = el.querySelector('#ws-create-name');
+    createName = normalizeWorldName(nameEl ? nameEl.value : createName) || normalizeWorldName(save.name);
+    draw();
+    const newer = save.newer ? `<p>${esc(t('{player} hosted last and has a newer copy.', { player: save.newer }))}</p>` : '';
+    const yes = await confirm({
+      title: t('Make a world from {name}?', { name: save.name }),
+      html: `
+        <p>${esc(t('The world gets the islands, houses and creatures of this save, and the story progress and character of {player}.', { player: save.me }))}</p>
+        <p>${esc(t('If other players have more story progress in their own copies, that is not carried over. Agree on the player who is furthest and make the world from their copy. The other players start with a new character and an empty bag.'))}</p>
+        ${newer}
+        <p>${esc(t('Your co-op save is not changed.'))}</p>`,
+      ok: t('Make the world'),
+    });
+    if (yes) await doCreate(save.path, false);
+  }
+
   async function doCreate(sourceDirOverride, pickFolder) {
     const nameEl = el.querySelector('#ws-create-name');
     createName = normalizeWorldName(nameEl ? nameEl.value : createName);
@@ -613,11 +854,19 @@ export async function render(el, ctx) {
       if (!picked) return;
       createSource = picked;
       sourceDir = picked;
+      const found = await api.worldServerV2Saves({ dir: picked }).catch(() => []);
+      if (found.length === 1 && found[0].path === picked) return doCreateFromV2(found[0]);
+      if (found.length) {
+        v2Saves = [...found, ...v2Saves.filter((s) => !found.some((f) => f.path === s.path))];
+        draw();
+        toast(t('That folder holds saves from the first online co-op. Choose one in the list.'), 'ok');
+        return;
+      }
     }
     busy = true;
     draw();
     try {
-      const created = await api.worldServerCreateFromSave({ name: createName || 'My World', sourceDir });
+      const created = await api.worldServerCreateFromSave({ name: createName || 'My World', sourceDir, profileId: profileList.length > 1 ? joinProfileId : null });
       worlds = await api.worldServerWorlds().catch(() => worlds);
       host.world_dir = created.path;
       createOpen = false;
@@ -634,6 +883,7 @@ export async function render(el, ctx) {
   }
 
   function bind() {
+    bindCoopBetaNotice(el);
     el.querySelectorAll('input[name="ws-tab"]').forEach((r) => {
       r.addEventListener('change', () => {
         if (!r.checked || r.value === tab) return;
@@ -677,6 +927,14 @@ export async function render(el, ctx) {
     const adv = el.querySelector('#ws-adv');
     if (adv) adv.addEventListener('toggle', () => { advOpen = adv.open; });
 
+    const profileSel = el.querySelector('#ws-join-profile');
+    if (profileSel) {
+      profileSel.addEventListener('change', () => {
+        joinProfileId = profileSel.value;
+        pickJoinProfile(joinProfileId);
+      });
+    }
+
     const worldSel = el.querySelector('#ws-world-select');
     if (worldSel) {
       worldSel.addEventListener('change', async () => {
@@ -697,6 +955,20 @@ export async function render(el, ctx) {
         if (codeSpan) codeSpan.textContent = host.server_id || t('Enter a Server ID below');
       });
       sidInput.addEventListener('change', () => persistConfig().catch(() => {}));
+    }
+
+    // A text field drops line breaks, so the password's end is only known from the clipboard itself.
+    const addSid = el.querySelector('#ws-add-sid');
+    if (addSid) {
+      addSid.addEventListener('paste', (ev) => {
+        const text = ev.clipboardData?.getData('text') ?? '';
+        if (!parseShareText(text)) return;
+        ev.preventDefault();
+        readAddInputs();
+        useShareText(text);
+        addError = '';
+        draw();
+      });
     }
 
     const sendCmd = async () => {
@@ -737,14 +1009,15 @@ export async function render(el, ctx) {
     el.querySelectorAll('[data-act]').forEach((b) => {
       b.addEventListener('click', async () => {
         const act = b.dataset.act;
+        if (act === 'copy-newer') return doCopyForNewerGame();
         if (act === 'start') return doStart(false);
         if (act === 'start-join') return doStart(true);
         if (act === 'init-world') {
-          if (!host.world_dir) return;
+          if (!host.world_dir || setup.blocked()) return;
           busy = true;
           draw();
           try {
-            await api.worldServerInitWorld({ worldDir: host.world_dir });
+            await api.worldServerInitWorld({ worldDir: host.world_dir, profileId: profileList.length > 1 ? joinProfileId : null });
             toast(t('Game launched to initialize fresh world. Close the game once you reach the island, then start the server.'), 'ok');
           } catch (e) {
             toast(errText(e), 'error');
@@ -756,6 +1029,7 @@ export async function render(el, ctx) {
         }
         if (act === 'stop') {
           stopRequested = true;
+          stopPending = true;
           joiningWhenReady = false;
           busy = true;
           draw();
@@ -766,12 +1040,14 @@ export async function render(el, ctx) {
           } catch (e) {
             toast(errText(e), 'error');
           } finally {
+            stopPending = false;
             busy = false;
             if (!destroyed) draw();
           }
           return;
         }
         if (act === 'join-local') {
+          if (setup.blocked()) return;
           busy = true;
           draw();
           try {
@@ -781,6 +1057,7 @@ export async function render(el, ctx) {
               password: host.password,
               relay: null,
               serverId: null,
+              profileId: profileList.length > 1 ? joinProfileId : null,
             });
             toast(t('Joining local world server'), 'ok');
           } catch (e) {
@@ -878,6 +1155,7 @@ export async function render(el, ctx) {
         if (act === 'close-create') { createOpen = false; draw(); return; }
         if (act === 'create-from-current') return doCreate(null, false);
         if (act === 'create-from-pick') return doCreate(null, true);
+        if (act === 'create-from-v2') return doCreateFromV2(v2Saves[Number(b.dataset.i)]);
         if (act === 'create-new') return doCreateNew();
         if (act === 'send-cmd') return sendCmd();
         if (act === 'cancel-edit') {
@@ -889,6 +1167,7 @@ export async function render(el, ctx) {
         }
         if (act === 'add-server') {
           readAddInputs();
+          if (!addForm.name.trim()) addForm.name = (addForm.mode === 'direct' ? addForm.address : addForm.server_id).trim();
           const candidate = addForm.mode === 'direct'
             ? {
                 mode: 'direct',
@@ -942,7 +1221,7 @@ export async function render(el, ctx) {
     el.querySelectorAll('[data-join]').forEach((b) => {
       b.addEventListener('click', async () => {
         const entry = servers.find((s) => s.id === b.dataset.join);
-        if (!entry) return;
+        if (!entry || setup.blocked()) return;
         joiningId = entry.id;
         draw();
         try {
@@ -953,6 +1232,7 @@ export async function render(el, ctx) {
             password: entry.password || '',
             relay: usesRelay ? relayOrPublic(entry.relay) : null,
             serverId: usesRelay ? (entry.server_id || null) : null,
+            profileId: profileList.length > 1 ? joinProfileId : null,
           });
           toast(t('Joining {name}', { name: entry.name }), 'ok');
         } catch (e) {
@@ -1019,13 +1299,29 @@ export async function render(el, ctx) {
             { value: 'join', label: t('Join a world') },
           ], tab, { label: t('Co-op') })}
         </div>
+        ${coopBetaNotice()}
+        <div id="ws-coop-setup"></div>
+        ${saveFailsBanner()}
+        ${stoppedItselfBanner()}
+        ${clientExitBanners()}
         ${tab === 'host' ? hostHtml() : joinHtml()}
       </div>`;
     bind();
+    setup.draw();
     const logEl = el.querySelector('#ws-log');
     if (logEl) logEl.scrollTop = logEl.scrollHeight;
   }
 
+  const setup = coopSetup(el, ctx, {
+    busy: () => status.running,
+    onChange: async () => {
+      game = await api.worldServerGame().catch(() => null);
+      if (destroyed) return;
+      if (tab === 'host') readHostInputs();
+      else readAddInputs();
+      draw();
+    },
+  });
   draw();
   return dispose;
 }

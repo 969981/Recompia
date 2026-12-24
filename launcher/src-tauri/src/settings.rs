@@ -58,12 +58,17 @@ pub fn read_pkp(dir: &Path) -> HashMap<String, String> {
 }
 
 pub fn read(dir: &Path) -> SettingsDump {
+    read_with(dir, &player_settings::files(dir))
+}
+
+/// What the game reads with these player's files (profiles::settings_files) in place of the active player's.
+pub fn read_with(dir: &Path, files: &player_settings::Files) -> SettingsDump {
     SettingsDump {
         game_dir: crate::dump::fwd(dir),
         pkp_exists: dir.join(PKP_INI).is_file(),
         controls_exists: dir.join(CONTROLS_INI).is_file(),
-        pkp: read_pkp(dir),
-        controls: map_of(&player_settings::effective_controls(dir)),
+        pkp: map_of(&player_settings::effective_pkp_with(dir, files)),
+        controls: map_of(&player_settings::effective_controls_with(dir, files)),
     }
 }
 
@@ -79,14 +84,18 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 /// bindings on first run, and a file with only a few keys would lose them. The active player's keys go to their own file
 /// (player_settings::route), which is made when missing (a controls file from the shared file's player sections).
 pub fn apply(dir: &Path, edits: &[Edit]) -> Result<(), String> {
-    let files = player_settings::files(dir);
+    apply_with(dir, &player_settings::files(dir), edits)
+}
+
+/// The same with these player's files (profiles::settings_files) in place of the active player's.
+pub fn apply_with(dir: &Path, files: &player_settings::Files, edits: &[Edit]) -> Result<(), String> {
     for which in ["pkp", "controls"] {
         let (theirs, mine): (Vec<&Edit>, Vec<&Edit>) = edits
             .iter()
             .filter(|e| e.file == which)
-            .partition(|e| player_settings::route(&files, which, &e.section, &e.key).is_some());
+            .partition(|e| player_settings::route(files, which, &e.section, &e.key).is_some());
         if let Some(first) = theirs.first() {
-            let path = player_settings::route(&files, which, &first.section, &first.key).unwrap_or_default();
+            let path = player_settings::route(files, which, &first.section, &first.key).unwrap_or_default();
             let kv: Vec<(&str, &str, &str)> = theirs.iter().map(|e| (e.section.as_str(), e.key.as_str(), e.value.as_str())).collect();
             player_settings::apply_to(dir, which, &path, &kv)?;
         }

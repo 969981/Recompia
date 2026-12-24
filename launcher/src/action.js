@@ -44,6 +44,7 @@ const PHASES = {
   check: [0, 0, 0], tools: [0, 0, 5], verify: [0, 5, 10], lift: [0, 10, 35], compile: [0, 35, 95], link: [0, 95, 100], finish: [0, 100, 100],
   extract: [1, 0, 5], recheck: [1, 5, 10], translate: [1, 5, 100],
   warmup: [2, 0, 0],
+  'coop-lift': [2, 0, 15], 'coop-compile': [2, 15, 95], 'coop-link': [2, 95, 100],   // the co-op programs (setup_run.rs), last
 };
 
 /** Where setup is: the step and its percent in that step, null when the phase has no count (an unknown phase is step 0).

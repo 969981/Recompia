@@ -35,6 +35,7 @@
 // A look that no game uses yet is kept ready here and in theme.css.
 // Pure: no DOM and no Tauri, so node scripts/test-games.mjs runs it.
 import { t } from './i18n.js';
+import { MAX_PLAYERS } from './world-server-model.js';
 
 export const PRODUCTS = [
   { id: 'recompia', name: 'Recompia', games: ['recompia', 'coop'], signin: true },
@@ -82,7 +83,7 @@ export const GAMES = [
     // co-op worlds are hosted and joined from here (worldserver.js); the install itself is Recompia's
     id: 'coop', product: 'recompia', name: t('Recompia: Co-op'), tab: t('Co-op'), icon: 'users', home: 'coop', mods: 'coop', install: false,
     look: null, settings: true,
-    feature: { title: t('Play the story together'), text: t('Up to 4 players on a shared persistent world') },
+    feature: { title: t('Play the story together'), text: t('Up to {max} players on a shared persistent world', { max: MAX_PLAYERS }) },
     pages: ['coop', 'mods', 'news'],
   },
   {
@@ -101,20 +102,6 @@ export const GAMES = [
 ];
 
 export const DEFAULT_GAME = GAMES[0].id;
-
-// A stable release (release.yml sets VITE_RECOMPIA_STABLE on a plain v<x.y.z> publish) hides co-op: Recompia: Co-op on the rail (the World
-// Server), because co-op on game update 3.0.0 is not ready for every player yet. Only the game goes; the code and the install stay. Link
-// Play (the game's own local and online play, the Link Play page) is not co-op and is always shown. launcher.json `show_coop` (config.rs)
-// shows co-op again for testers. Tester, prerelease and dev builds always show it.
-const STABLE_BUILD = import.meta.env?.VITE_RECOMPIA_STABLE === '1';   // ?.: the node tests load this file without Vite
-const COOP_GAMES = ['coop'];
-
-/** At start, before the rail is drawn: takes co-op out of GAMES and PRODUCTS unless this build or launcher.json shows it. */
-export function applyCoopShown(showCoop) {
-  if (!STABLE_BUILD || showCoop) return;
-  for (let i = GAMES.length - 1; i >= 0; i--) if (COOP_GAMES.includes(GAMES[i].id)) GAMES.splice(i, 1);
-  for (const p of PRODUCTS) p.games = p.games.filter((id) => !COOP_GAMES.includes(id));
-}
 
 /** The row of a saved choice; anything unknown (an older launcher.json has none) is Recompia. */
 export const gameOf = (id) => GAMES.find((g) => g.id === id) ?? GAMES.find((g) => g.id === DEFAULT_GAME);

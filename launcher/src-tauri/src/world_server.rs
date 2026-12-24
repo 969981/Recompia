@@ -17,7 +17,6 @@
 //!   NXRT_PLAY_CAPTURE_MOUSE=0
 //!   NXRT_DIAG_WATCHDOG_SECONDS=86400
 //!   NXRT_TEST_FREEZE_EXIT=false
-//!   NXRT_BOOT_MAX_SECONDS=14400
 //!
 //! Client process (`pkp.exe --log <client-dir>/client.log`):
 //!   NXRT_PKP_WORLD_MODE=client
@@ -29,19 +28,34 @@
 //!   NXRT_DIAG_WATCHDOG_SECONDS=86400
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+mod shutdown;
+use shutdown::refresh_locked;
+pub use shutdown::stop_server;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crate::{fsutil, host, paths, play, saveimport};
+use crate::config::{WORLD_MAX_PLAYERS, WORLD_MIN_PLAYERS};
+use crate::world_version::{self, Game};
+use crate::{fsutil, host, paths, play, saveimport, world_source};
 
 pub const READY_MARKER: &str = "bodies: stage up";
-// Must exceed the server's kStopSaveSeconds (60 s, pkp_world_server.h) so we never kill it mid-save on stop.
-const STOP_TIMEOUT: Duration = Duration::from_secs(65);
+// The server's save alarm (Server::save_alarm_frame and on_world_saved, pkp_world_server_deltas.cpp).
+const SAVE_FAILS_MARKER: &str = "server: the world CANNOT be saved";
+const SAVE_WORKS_MARKER: &str = "server: the world is saved again";
+// The server's relay lines (world_link.cpp): the first answer to its registration, or a refusal with its status.
+const RELAY_OK_MARKER: &str = " registered server id '";
+const RELAY_REJECTED_MARKER: &str = " rejected server id '";
+/// The server registers every 5 s, and the relay keeps a stopped server's ID for 7 s: only after this long is no registration a fault.
+const RELAY_GRACE_SECS: u64 = 15;
+const CLIENT_EXIT_TAIL_LINES: usize = 12;
+/// How far back the reason of a client's end is looked for: other threads still write while it closes.
+const CLIENT_REASON_TAIL_LINES: usize = 500;
 const DEFAULT_TAIL_LINES: usize = 80;
 const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
 
@@ -50,6 +64,8 @@ pub struct WorldFolder {
     pub name: String,
     pub path: String,
     pub has_save: bool,
+    /// The game version it belongs to ("2.0.1a", "3.0.0", "newer"); None before it has a world.
+    pub game: Option<&'static str>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -82,11 +98,81 @@ pub struct StartOptions {
 pub struct ServerStatus {
     pub running: bool,
     pub ready: bool,
+    pub stopping: bool,
     pub port: u16,
     pub world_dir: String,
     pub log_path: String,
     pub exit_code: Option<i32>,
+    /// The running server cannot save its world: what is played now is lost.
+    pub save_fails: bool,
+    /// The running server's registration with its relay: "" (direct connect), "waiting", "ok", "id_in_use" or "unreachable".
+    pub relay_state: &'static str,
     pub log_tail: Vec<String>,
+    /// Per profile: its last game client, when that ended abnormally or right after launch. Oldest first.
+    pub client_exits: Vec<ClientExit>,
+}
+
+/// A game client started by Join that ended abnormally, within `CLIENT_EARLY_EXIT_SECS` of launch, or for a reason its log names.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientExit {
+    /// Counts client runs this launcher session, so the page shows each outcome once.
+    pub seq: u64,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub code: Option<i32>,
+    pub run_secs: u64,
+    /// Why it ended, when its log says so (`client_end_reason`), else "".
+    pub reason: &'static str,
+    pub log_path: String,
+    pub log_tail: Vec<String>,
+}
+
+/// A client that ends sooner than this after launch never reached the world: the player is left at the launcher.
+const CLIENT_EARLY_EXIT_SECS: u64 = 20;
+
+/// True when a client run that ended with `code` after `run_secs` is a failure the player has to be told about.
+fn client_exit_is_failure(code: Option<i32>, run_secs: u64) -> bool {
+    code != Some(0) || run_secs < CLIENT_EARLY_EXIT_SECS
+}
+
+/// Why the client's session ended, by the last such line of its log; "" when the player closed the game or nothing says why.
+fn client_end_reason(lines: &[String]) -> &'static str {
+    if lines.iter().any(|l| l.contains("graphics device lost")) {
+        return "device_lost";
+    }
+    let Some(end) = lines.iter().rposition(|l| l.contains("terminal: session ended (")) else {
+        return "";
+    };
+    if lines[end].contains("(kicked by the server") {
+        return "kicked";
+    }
+    // "terminal: refused: refused (code 0x104 password): wrong password", just before it (codes: pkp_world_proto.h, world_link.h)
+    let code = lines[..end]
+        .iter()
+        .rev()
+        .find(|l| l.contains("terminal: refused: ") || l.contains("terminal: disconnected: "))
+        .and_then(|l| l.split("(code 0x").nth(1))
+        .and_then(|l| u16::from_str_radix(l.split([' ', ')']).next()?, 16).ok());
+    if lines[end].contains("(refused: ") {
+        return match code {
+            _ if lines[end].contains("the server is still starting") => "starting",
+            // "this server plays game 3.0.0, yours is 2.0.1a: ..." (check_build in pkp_world_proto_handshake.cpp)
+            Some(0x102) if lines[end].contains("plays game 3.0.0, yours is 2.0.1a") => "server_newer_game",
+            Some(0x102) if lines[end].contains("plays game 2.0.1a, yours is 3.0.0") => "server_older_game",
+            Some(0x100..=0x103) => "other_package",
+            Some(0x104) => "password",
+            Some(0x105 | 1) => "full",
+            _ => "",
+        };
+    }
+    if lines[end].contains("(connection lost: ") {
+        return if code == Some(0x180) { "server_stopped" } else { "lost" };
+    }
+    if lines[end].contains("(could not join: ") || lines[end].contains("(cannot connect to ") {
+        return "no_answer";
+    }
+    ""
 }
 
 struct RunningServer {
@@ -96,7 +182,13 @@ struct RunningServer {
     world_dir: PathBuf,
     log_path: PathBuf,
     ready: bool,
+    stopping: bool,
     log_scan_pos: u64,
+    save_fails: bool,
+    save_scan_pos: u64,
+    relay_state: &'static str,
+    relay_scan_pos: u64,
+    started: Instant,
 }
 
 impl Drop for RunningServer {
@@ -115,10 +207,51 @@ struct Inner {
     last_world_dir: PathBuf,
     last_log_path: PathBuf,
     last_exit_code: Option<i32>,
+    client_seq: u64,
+    client_exits: Vec<ClientExit>,
+    running_clients: HashMap<String, u64>,
+    /// The game playing a fresh world's opening, and that world's folder.
+    opening: Option<(Child, PathBuf)>,
+}
+
+impl Inner {
+    /// The folder of the fresh world whose opening is being played now.
+    fn opening_world(&mut self) -> Option<PathBuf> {
+        let (child, dir) = self.opening.as_mut()?;
+        if matches!(child.try_wait(), Ok(None)) {
+            return Some(dir.clone());
+        }
+        self.opening = None;
+        None
+    }
 }
 
 #[derive(Default)]
 pub struct WorldServerState(Mutex<Inner>);
+
+impl WorldServerState {
+    fn reserve_client_profile(&self, profile_id: &str, profile_name: &str) -> Result<u64, String> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.running_clients.contains_key(profile_id) {
+            return Err(format!(
+                "A co-op client is already running for profile \"{}\". Close it first or choose another profile.",
+                profile_name
+            ));
+        }
+        inner.client_seq += 1;
+        let seq = inner.client_seq;
+        inner.client_exits.retain(|e| e.profile_id != profile_id);
+        inner.running_clients.insert(profile_id.to_string(), seq);
+        Ok(seq)
+    }
+
+    fn release_client_profile(&self, profile_id: &str, seq: u64) {
+        let mut inner = self.0.lock().unwrap();
+        if inner.running_clients.get(profile_id).copied() == Some(seq) {
+            inner.running_clients.remove(profile_id);
+        }
+    }
+}
 
 /// Where the launcher stores created world server folders.
 pub fn worlds_root(game_dir: &Path) -> PathBuf {
@@ -127,11 +260,22 @@ pub fn worlds_root(game_dir: &Path) -> PathBuf {
         .join("world-servers")
 }
 
-/// Where the launcher keeps the client save folder used when joining a world server.
-pub fn client_save_dir(game_dir: &Path) -> PathBuf {
-    paths::local_data_dir()
-        .unwrap_or_else(|| game_dir.to_path_buf())
-        .join("world-client-save")
+fn client_save_dir_in(base: &Path, profile_id: &str) -> Result<PathBuf, String> {
+    if !crate::profiles::is_id(profile_id) {
+        return Err("Invalid profile id.".into());
+    }
+    if profile_id == crate::profiles::DEFAULT_ID {
+        Ok(base.join("world-client-save"))
+    } else {
+        Ok(base.join(format!("world-client-save-{profile_id}")))
+    }
+}
+
+/// Per-profile co-op client folder. The default profile keeps `world-client-save` so existing
+/// players keep their identity, bag, and name; additional profiles get isolated sibling folders.
+pub fn client_save_dir_for_profile(game_dir: &Path, profile_id: &str) -> Result<PathBuf, String> {
+    let base = paths::local_data_dir().unwrap_or_else(|| game_dir.to_path_buf());
+    client_save_dir_in(&base, profile_id)
 }
 
 /// Sanitizes a user-chosen world name into a safe single folder segment.
@@ -196,6 +340,7 @@ pub fn list_worlds(game_dir: &Path) -> Vec<WorldFolder> {
         list.push(WorldFolder {
             name,
             has_save: has_world_save(&path),
+            game: world_version::world_game(&path).map(Game::name),
             path: path.display().to_string(),
         });
     }
@@ -203,16 +348,29 @@ pub fn list_worlds(game_dir: &Path) -> Vec<WorldFolder> {
     list
 }
 
-/// Copies a save folder recursively, skipping `*.work.*` temp files and any existing `world-server/` directory.
-/// The source folder is only read and never modified.
-pub fn copy_save_into_world(src: &Path, dst: &Path) -> Result<(), String> {
-    if !src.is_dir() {
-        return Err(format!("Source save folder does not exist: {}", src.display()));
-    }
-    fs::create_dir_all(dst).map_err(|e| format!("Cannot create world folder {}: {e}", dst.display()))?;
-    copy_dir_filtered(src, dst, true).map_err(|e| format!("Failed copying save into world folder: {e}"))
+/// Copies one player's save out of a save folder: that account and nothing of the other profiles, whose worlds are other worlds.
+fn copy_account_into_world(src: &Path, key: &str, dst: &Path) -> Result<(), String> {
+    let (from, to) = (src.join("account"), dst.join("account"));
+    let meta = format!("{key}.meta");
+    let copy = || -> std::io::Result<()> {
+        copy_dir_filtered(&from.join(key), &to.join(key), false)?;
+        for (file, copy) in [(from.join(&meta), to.join(&meta)), (src.join("device.meta"), dst.join("device.meta"))] {
+            if file.is_file() {
+                fs::copy(file, copy)?;
+            }
+        }
+        for dir in ["device", "cache"] {
+            if src.join(dir).is_dir() {
+                copy_dir_filtered(&src.join(dir), &dst.join(dir), false)?;
+            }
+        }
+        Ok(())
+    };
+    copy().map_err(|e| format!("Failed copying save into world folder: {e}"))
 }
 
+/// Copies a folder without the game's and the launcher's temporary files. At the top level, what a server or co-op v2 keeps beside a
+/// save stays out too. The source is only read.
 fn copy_dir_filtered(src: &Path, dst: &Path, top_level: bool) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
@@ -295,6 +453,32 @@ pub fn copy_client_system_data(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Copies only the requested profile's S00 system data (never G00/B00 and never another profile's S00)
+/// into a per-profile co-op client folder.
+pub fn copy_client_profile_system_data(src: &Path, account_key: &str, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("Cannot create client save folder {}: {e}", dst.display()))?;
+    for name in ["device.meta"] {
+        let f = src.join(name);
+        if f.is_file() {
+            let _ = fs::copy(&f, dst.join(name));
+        }
+    }
+    let acc_src = src.join("account");
+    let prof_src = acc_src.join(account_key);
+    if prof_src.join("S00").is_dir() {
+        let acc_dst = dst.join("account");
+        fs::create_dir_all(&acc_dst).map_err(|e| format!("Cannot create {}: {e}", acc_dst.display()))?;
+        let meta = acc_src.join(format!("{account_key}.meta"));
+        if meta.is_file() {
+            fs::copy(&meta, acc_dst.join(format!("{account_key}.meta")))
+                .map_err(|e| format!("Failed copying {}: {e}", meta.display()))?;
+        }
+        copy_dir_filtered(&prof_src.join("S00"), &acc_dst.join(account_key).join("S00"), false)
+            .map_err(|e| format!("Failed copying S00 system data: {e}"))?;
+    }
+    Ok(())
+}
+
 /// The client save's copy of the player's own single-player common save (`look-source/CMNDAT.BIN`), from which the client reads the
 /// player's look at join (#1264: the client save holds only S00, so its own G00 has no look). Outside `account/`, so the game never
 /// loads it as a save. Refreshed on every join (a look changed in single player comes along); removed when there is no source.
@@ -313,16 +497,17 @@ pub fn copy_client_look_source(sp_save: &Path, key: &str, client_save: &Path) ->
 }
 
 /// Where a bundled or user-provided post-intro starter world template lives (H5 / R10-NEW-WORLD.md).
-/// Checks `<local_data_dir>/world-starter` first, then `<game_dir>/world-starter`.
+/// Checks `<local_data_dir>/world-starter` first, then `<game_dir>/world-starter`. One the co-op programs cannot read does not count.
 pub fn starter_world_dir(game_dir: &Path) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(local) = paths::local_data_dir() {
         candidates.push(local.join("world-starter"));
     }
     candidates.push(game_dir.join("world-starter"));
+    let program = coop_game(game_dir);
     candidates
         .into_iter()
-        .find(|p| p.is_dir() && looks_like_save(p))
+        .find(|p| p.is_dir() && looks_like_save(p) && world_version::may_copy(p, program).is_ok())
 }
 
 /// True when a valid starter world template is available for "New world".
@@ -355,21 +540,24 @@ fn allocate_world_dir(game_dir: &Path, name: &str) -> (PathBuf, String) {
 pub fn create_new_world(game_dir: &Path, name: &str) -> Result<WorldFolder, String> {
     if let Some(src) = starter_world_dir(game_dir) {
         let src_s = src.display().to_string();
-        return create_world_from_save(game_dir, name, Some(&src_s));
+        return copy_into_new_world(game_dir, name, Some(&src_s));
     }
     let (dst, final_name) = allocate_world_dir(game_dir, name);
     fs::create_dir_all(&dst).map_err(|e| format!("Cannot create world folder {}: {e}", dst.display()))?;
-    write_server_toml(&dst, 47620, "", 4, "", "")?;
+    write_server_toml(&dst, 47620, "", WORLD_MAX_PLAYERS, "", "")?;
     Ok(WorldFolder {
         name: final_name,
         path: dst.display().to_string(),
         has_save: false,
+        game: None,
     })
 }
 
 /// Launches the interactive game (`pkp.exe`) pointed at a fresh world folder (`NXRT_FS_SAVE_DIR`) so the player
 /// can complete the one-time intro (language, look, character name) without touching their single-player save.
-pub fn init_new_world(state: &WorldServerState, game_dir: &Path, world_dir: &str) -> Result<(), String> {
+/// Only the co-op programs' own game version may do that, and only in a folder without a world.
+/// The character made there goes to the player who joins from this PC as `profile_id`.
+pub fn init_new_world(state: &WorldServerState, game_dir: &Path, world_dir: &str, profile_id: Option<&str>) -> Result<(), String> {
     let trimmed = world_dir.trim();
     if trimmed.is_empty() {
         return Err("Select or create a world folder first.".into());
@@ -378,18 +566,34 @@ pub fn init_new_world(state: &WorldServerState, game_dir: &Path, world_dir: &str
     if !dir.is_dir() {
         return Err(format!("World folder does not exist: {}", dir.display()));
     }
+    if has_world_save(&dir) {
+        return Err("This world is set up already. Start the server to play it.".into());
+    }
     if is_running(state) {
         return Err("Stop the running world server before initializing a fresh world.".into());
     }
+    let mut inner = state.0.lock().unwrap();
+    if inner.opening_world().is_some() {
+        return Err("The game is already open to set up a fresh world. Close it first.".into());
+    }
     let exe = host::game_exe(game_dir);
     if !exe.is_file() {
+        return Err(NOT_SET_UP.into());
+    }
+    let (solo, coop) = (world_version::solo_game(game_dir, &exe), world_version::coop_game(game_dir, &server_exe(game_dir)?));
+    if solo.is_none() || solo != coop {
+        let name = |g: Option<Game>| g.map_or("unknown", Game::name);
         return Err(format!(
-            "{} was not found in {}. Make sure Set up has finished first.",
-            exe.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "pkp.exe".into()),
-            game_dir.display()
+            "The game and the co-op programs are not the same version (game: {}, co-op programs: {}), so the game cannot make this world. Run Set up again on the Set up page, or copy a save into a new world.",
+            name(solo),
+            name(coop)
         ));
     }
     let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
+    let player = joining_profile(game_dir, profile_id)?;
+    // This world has no character yet whose ID the player could take over: the account folder named here does not exist.
+    let id = world_source::joining_uuid(&player.client_save, &player.solo_save, &player.solo_key, &player.nickname, &dir.join("account").join(&player.solo_key))?;
+    world_version::set_line(&dir, "import_uuid", &id).map_err(|e| format!("Cannot write server.toml in {}: {e}", dir.display()))?;
 
     let srv_dir = dir.join("world-server");
     fs::create_dir_all(&srv_dir).map_err(|e| format!("Cannot create {}: {e}", srv_dir.display()))?;
@@ -408,31 +612,151 @@ pub fn init_new_world(state: &WorldServerState, game_dir: &Path, world_dir: &str
         .env_remove("NXRT_PKP_WORLD_PASSWORD")
         .env_remove("NXRT_PKP_WORLD_PORT")
         .env_remove("NXRT_PKP_WORLD_MAX_PLAYERS");
-    cmd.spawn()
+    let child = cmd
+        .spawn()
         .map_err(|e| format!("Could not launch game to initialize fresh world: {e}"))?;
+    inner.opening = Some((child, dir));
     Ok(())
 }
 
-/// Creates a new world folder under `worlds_root(game_dir)` by copying `source_dir` (or the player's current
-/// single-player save when `source_dir` is None/empty). The original save is never touched.
-pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&str>) -> Result<WorldFolder, String> {
-    let src = match source_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(p) => PathBuf::from(p),
-        None => saveimport::locate(game_dir).0,
+/// Creates a new world folder under `worlds_root(game_dir)` from `source_dir` (or the player's current single-player save when it is
+/// None/empty). The character in it goes to the player who joins from this PC as `profile_id`. The original save is never touched.
+pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&str>, profile_id: Option<&str>) -> Result<WorldFolder, String> {
+    let player = joining_profile(game_dir, profile_id)?;
+    let world = copy_into_new_world(game_dir, name, source_dir)?;
+    let dst = Path::new(&world.path);
+    let owner = || -> Result<(), String> {
+        let key = world_source::world_account(dst, "").ok_or("The copied save has no world.")?;
+        let account = dst.join("account").join(key);
+        let id = world_source::joining_uuid(&player.client_save, &player.solo_save, &player.solo_key, &player.nickname, &account)?;
+        world_version::set_line(dst, "import_uuid", &id).map_err(|e| format!("Cannot write server.toml in {}: {e}", dst.display()))
     };
+    owner().inspect_err(|_| {
+        let _ = fs::remove_dir_all(dst);
+    })?;
+    Ok(world)
+}
+
+fn copy_into_new_world(game_dir: &Path, name: &str, source_dir: Option<&str>) -> Result<WorldFolder, String> {
+    let (own, own_key) = saveimport::locate(game_dir);
+    let mut src = match source_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => own,
+    };
+    if !looks_like_save(&src) && looks_like_save(&src.join("save")) {
+        src = src.join("save");
+    }
     if !src.is_dir() || !looks_like_save(&src) {
         return Err(format!(
             "No single-player save found at {}. Play once or choose a save folder first.",
             src.display()
         ));
     }
+    let program = coop_game(game_dir);
+    world_version::may_copy(&src, program)?;
+    let v2 = world_source::v2_group(&src);
+    let account = world_source::world_account(&src, v2.as_ref().map_or(own_key.as_str(), |(_, key)| key));
+    if let Some(key) = &account {
+        if src.join("account").join(format!("{key}.commit")).exists() {
+            return Err("The last save there was cut off. Start and close that game once, then copy it.".into());
+        }
+    } else if !saveimport::is_save_folder(&src) {
+        return Err(format!("There is no world in the save at {}. Play once or choose another save folder.", src.display()));
+    }
     let (dst, final_name) = allocate_world_dir(game_dir, name);
-    copy_save_into_world(&src, &dst)?;
+    let copy = || -> Result<(), String> {
+        match &account {
+            Some(key) => copy_account_into_world(&src, key, &dst)?,
+            None => saveimport::import(&dst, &saveimport::account_key_of(saveimport::DEFAULT_UID), &src).map(|_| ())?,
+        }
+        mark_copy(&dst, program)?;
+        // The other players' own copies of the same co-op save are known by its ID.
+        if let Some((group, _)) = &v2 {
+            // It goes into a text file as it stands, so nothing but the letters and digits it is made of.
+            if group.is_empty() || !group.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                eprintln!("world: the co-op save {} has no usable group ID, so {} does not keep one", src.display(), dst.display());
+                return Ok(());
+            }
+            world_version::set_line(&dst, "v2_group", group).map_err(|e| format!("Cannot write server.toml in {}: {e}", dst.display()))?;
+        }
+        Ok(())
+    };
+    copy().inspect_err(|_| {
+        let _ = fs::remove_dir_all(&dst);
+    })?;
     Ok(WorldFolder {
         name: final_name,
         path: dst.display().to_string(),
         has_save: has_world_save(&dst),
+        game: world_version::world_game(&dst).map(Game::name),
     })
+}
+
+/// The game version of the co-op programs; None before Set up has made them.
+pub fn coop_game(game_dir: &Path) -> Option<Game> {
+    world_version::coop_game(game_dir, &server_exe(game_dir).ok()?)
+}
+
+/// A copied save belongs to the co-op programs' version from now on: the original stays what it was.
+fn mark_copy(dst: &Path, program: Option<Game>) -> Result<(), String> {
+    let Some(program) = program.filter(|_| has_world_save(dst)) else {
+        return Ok(());
+    };
+    world_version::mark(dst, program).map_err(|e| format!("Cannot write server.toml in {}: {e}", dst.display()))
+}
+
+/// Copies a world of an older game version, so that the co-op programs can go on with the copy. Nothing in the old world changes. The
+/// copy has all of it: the players with their bags and money, the followers and the settings; not the backups and logs.
+pub fn copy_world_for_newer_game(state: &WorldServerState, game_dir: &Path, world_dir: &str) -> Result<WorldFolder, String> {
+    let src = PathBuf::from(world_dir.trim());
+    if world_dir.trim().is_empty() || !has_world_save(&src) {
+        return Err("Select a world folder first.".into());
+    }
+    let program = world_version::coop_game(game_dir, &server_exe(game_dir)?)
+        .ok_or("The game version of the co-op programs cannot be told. Run Set up again on the Set up page.")?;
+    world_version::may_copy(&src, Some(program))?;
+    if world_version::world_game(&src) >= Some(program) {
+        return Err("This world already belongs to your game version. Start the server to play it.".into());
+    }
+    if is_running(state) || state.0.lock().unwrap().opening_world().is_some() {
+        return Err("Stop the running world server first.".into());
+    }
+    let unfinished = fs::read_dir(src.join("account")).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".commit"));
+    if unfinished {
+        return Err("The last save of this world was cut off. Start and stop it once with the older game version, then copy it.".into());
+    }
+    let old_name = src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let (dst, name) = allocate_world_dir(game_dir, &format!("{old_name} {}", program.name().replace('.', "-")));
+    copy_whole_world(&src, &dst)
+        .map_err(|e| format!("Failed copying the world: {e}"))
+        .and_then(|_| mark_copy(&dst, Some(program)))
+        .inspect_err(|_| {
+            let _ = fs::remove_dir_all(&dst);   // the half copy just made here
+        })?;
+    Ok(WorldFolder { name, path: dst.display().to_string(), has_save: true, game: Some(program.name()) })
+}
+
+fn copy_whole_world(src: &Path, dst: &Path) -> std::io::Result<()> {
+    copy_dir_filtered(src, dst, true)?;
+    let records = src.join("world-server");
+    if !records.is_dir() {
+        return Ok(());
+    }
+    let to = dst.join("world-server");
+    fs::create_dir_all(&to)?;
+    for entry in fs::read_dir(&records)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == "backups" || name.ends_with(".log") || name.ends_with(".zip") || name.ends_with(".tmp") {
+            continue;
+        }
+        if entry.metadata()?.is_dir() {
+            copy_dir_filtered(&entry.path(), &to.join(&name), false)?;
+        } else {
+            fs::copy(entry.path(), to.join(&name))?;
+        }
+    }
+    Ok(())
 }
 
 fn toml_quote(s: &str) -> String {
@@ -464,7 +788,7 @@ pub fn write_server_toml(
     server_id: &str,
 ) -> Result<(), String> {
     let path = world_dir.join("server.toml");
-    let max_p = max_players.clamp(1, 4);
+    let max_p = max_players.clamp(WORLD_MIN_PLAYERS, WORLD_MAX_PLAYERS);
     let world_name = world_dir
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -533,8 +857,8 @@ pub fn write_server_toml(
              port = {port}\n\
              max_players = {max_p}\n\
              password = {}\n\
-             autosave_minutes = 10\n\
-             backup_every = 6\n\
+             autosave_minutes = 3\n\
+             backup_every = 20\n\
              backups_kept = 10\n\
              log_level = \"info\"\n\
              relay = {}\n\
@@ -560,13 +884,22 @@ pub fn build_server_env(world_dir: &Path) -> Vec<(&'static str, String)> {
         ("NXRT_PLAY_CAPTURE_MOUSE", "0".into()),
         ("NXRT_DIAG_WATCHDOG_SECONDS", "86400".into()),
         ("NXRT_TEST_FREEZE_EXIT", "false".into()),
-        ("NXRT_BOOT_MAX_SECONDS", "14400".into()),
         ("NXRT_FS_SAVE_DIR", world_dir.display().to_string()),
         ("NXRT_PKP_WORLD_MODE", "server".into()),
     ]
 }
 
-pub fn build_client_env(client_save: &Path, address: &str, port: u16, password: &str) -> Vec<(&'static str, String)> {
+pub fn build_client_env(
+    client_save: &Path,
+    address: &str,
+    port: u16,
+    password: &str,
+    account_uid: Option<&str>,
+    account_nickname: Option<&str>,
+    player_ini: Option<&str>,
+    player_controls: Option<&str>,
+    disable_pipeline_cache_save: bool,
+) -> Vec<(&'static str, String)> {
     let connect = format_connect_address(address, port);
     let mut env = vec![
         ("NXRT_ALLOW_MULTIPLE", "1".into()),
@@ -576,6 +909,21 @@ pub fn build_client_env(client_save: &Path, address: &str, port: u16, password: 
         ("NXRT_PKP_WORLD_MODE", "client".into()),
         ("NXRT_PKP_WORLD_PASSWORD", password.to_string()),
     ];
+    if let Some(uid) = account_uid.map(str::trim).filter(|s| !s.is_empty()) {
+        env.push(("NXRT_ACCOUNT_UID", uid.to_string()));
+    }
+    if let Some(nick) = account_nickname.map(str::trim).filter(|s| !s.is_empty()) {
+        env.push(("NXRT_ACCOUNT_NICKNAME", nick.to_string()));
+    }
+    if let Some(ini) = player_ini.map(str::trim).filter(|s| !s.is_empty()) {
+        env.push(("NXRT_PLAY_PLAYER_INI", ini.to_string()));
+    }
+    if let Some(ctrls) = player_controls.map(str::trim).filter(|s| !s.is_empty()) {
+        env.push(("NXRT_PLAY_PLAYER_CONTROLS", ctrls.to_string()));
+    }
+    if disable_pipeline_cache_save {
+        env.push(("NXRT_NVN_PIPELINE_CACHE_SAVE", "off".into()));
+    }
     if !connect.is_empty() {
         env.push(("NXRT_PKP_WORLD_CONNECT", connect));
     }
@@ -598,27 +946,55 @@ pub fn log_has_ready_line(lines: &[String]) -> bool {
     lines.iter().any(|l| l.contains(READY_MARKER))
 }
 
-/// Incrementally scans newly written bytes of `path` from `*scan_pos` (with a small overlap so a chunk
-/// boundary never splits `READY_MARKER`). Prevents missing the ready marker when >120 lines or >64 KB
-/// of log output are written between status polls.
-fn scan_log_for_ready(path: &Path, scan_pos: &mut u64) -> bool {
-    let Ok(mut file) = fs::File::open(path) else {
-        return false;
-    };
+/// The newly written text of `path` from `*scan_pos`, with an overlap of `marker` bytes so a chunk boundary never
+/// splits a marker. Prevents missing a marker when >120 lines or >64 KB of log output are written between status polls.
+fn new_log_text(path: &Path, scan_pos: &mut u64, marker: usize) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     if len <= *scan_pos {
-        return false;
+        return None;
     }
-    let start = scan_pos.saturating_sub(READY_MARKER.len() as u64);
-    if file.seek(SeekFrom::Start(start)).is_err() {
-        return false;
-    }
+    file.seek(SeekFrom::Start(scan_pos.saturating_sub(marker as u64))).ok()?;
     let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
-        return false;
-    }
+    file.read_to_end(&mut buf).ok()?;
     *scan_pos = len;
-    String::from_utf8_lossy(&buf).contains(READY_MARKER)
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn scan_log_for_ready(path: &Path, scan_pos: &mut u64) -> bool {
+    new_log_text(path, scan_pos, READY_MARKER.len()).is_some_and(|text| text.contains(READY_MARKER))
+}
+
+/// Whether the server's saves fail, by the last such line; `before` when nothing new says so.
+fn scan_log_for_save_alarm(path: &Path, scan_pos: &mut u64, before: bool) -> bool {
+    let Some(text) = new_log_text(path, scan_pos, SAVE_FAILS_MARKER.len()) else {
+        return before;
+    };
+    match (text.rfind(SAVE_FAILS_MARKER), text.rfind(SAVE_WORKS_MARKER)) {
+        (None, None) => before,
+        (fails, works) => fails > works,
+    }
+}
+
+/// The server's registration with its relay, by the last such line; `before` when nothing new says so.
+fn scan_log_for_relay(path: &Path, scan_pos: &mut u64, before: &'static str) -> &'static str {
+    let Some(text) = new_log_text(path, scan_pos, RELAY_OK_MARKER.len()) else {
+        return before;
+    };
+    match (text.rfind(RELAY_OK_MARKER), text.rfind(RELAY_REJECTED_MARKER)) {
+        (None, None) => before,
+        (ok, rejected) if ok > rejected => "ok",
+        _ => "id_in_use",
+    }
+}
+
+/// What the page says about the relay: a missing or refused registration counts only after `RELAY_GRACE_SECS`.
+fn shown_relay_state(state: &'static str, secs: u64) -> &'static str {
+    match state {
+        "waiting" if secs >= RELAY_GRACE_SECS => "unreachable",
+        "id_in_use" if secs < RELAY_GRACE_SECS => "waiting",
+        s => s,
+    }
 }
 
 /// Reads at most the last 64 KB of `path` (seeking from EOF) and returns up to `max_lines` lines.
@@ -646,15 +1022,6 @@ fn read_tail(path: &Path, max_lines: usize) -> Vec<String> {
     lines
 }
 
-fn refresh_locked(inner: &mut Inner) {
-    if let Some(srv) = inner.running.as_mut() {
-        if let Ok(Some(exit)) = srv.child.try_wait() {
-            inner.last_exit_code = exit.code();
-            inner.running = None;
-        }
-    }
-}
-
 fn build_status(inner: &mut Inner, tail_lines: usize) -> ServerStatus {
     let n = if tail_lines == 0 { DEFAULT_TAIL_LINES } else { tail_lines.min(500) };
     if let Some(srv) = inner.running.as_mut() {
@@ -662,14 +1029,22 @@ fn build_status(inner: &mut Inner, tail_lines: usize) -> ServerStatus {
         if !srv.ready && (scan_log_for_ready(&srv.log_path, &mut srv.log_scan_pos) || log_has_ready_line(&tail)) {
             srv.ready = true;
         }
+        srv.save_fails = scan_log_for_save_alarm(&srv.log_path, &mut srv.save_scan_pos, srv.save_fails);
+        if !srv.relay_state.is_empty() {
+            srv.relay_state = scan_log_for_relay(&srv.log_path, &mut srv.relay_scan_pos, srv.relay_state);
+        }
         ServerStatus {
             running: true,
-            ready: srv.ready,
+            ready: srv.ready && !srv.stopping,
+            stopping: srv.stopping,
             port: srv.port,
             world_dir: srv.world_dir.display().to_string(),
             log_path: srv.log_path.display().to_string(),
             exit_code: None,
+            save_fails: srv.save_fails,
+            relay_state: shown_relay_state(srv.relay_state, srv.started.elapsed().as_secs()),
             log_tail: tail,
+            client_exits: inner.client_exits.clone(),
         }
     } else {
         let tail = if inner.last_log_path.as_os_str().is_empty() {
@@ -680,14 +1055,19 @@ fn build_status(inner: &mut Inner, tail_lines: usize) -> ServerStatus {
         ServerStatus {
             running: false,
             ready: false,
+            stopping: false,
             port: inner.last_port,
             world_dir: inner.last_world_dir.display().to_string(),
             log_path: inner.last_log_path.display().to_string(),
             exit_code: inner.last_exit_code,
+            save_fails: false,
+            relay_state: "",
             log_tail: tail,
+            client_exits: inner.client_exits.clone(),
         }
     }
 }
+
 
 pub fn is_running(state: &WorldServerState) -> bool {
     let mut inner = state.0.lock().unwrap();
@@ -709,6 +1089,13 @@ pub fn valid_server_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// What a start says while Set up has not made the programs it needs.
+const NOT_SET_UP: &str = if cfg!(windows) {
+    "Co-op is not set up yet. Press Set up co-op on the Co-op page first."
+} else {
+    "Co-op runs on Windows only for now."
+};
+
 /// Locates a dedicated world program (`recompia-server` or `recompia-world`) in `game_dir` first, then `paths::exe_dir()`.
 /// Never falls back to solo `pkp.exe`, which has no world-server or world-client code.
 fn find_world_exe(game_dir: &Path, stem: &str) -> Result<PathBuf, String> {
@@ -725,10 +1112,12 @@ fn find_world_exe(game_dir: &Path, stem: &str) -> Result<PathBuf, String> {
     if in_launcher.is_file() {
         return Ok(in_launcher);
     }
-    Err(format!(
-        "{name} was not found in {}. Make sure your World Server build is installed and Set up has finished.",
-        game_dir.display()
-    ))
+    Err(NOT_SET_UP.into())
+}
+
+/// Both co-op programs are there.
+pub fn has_programs(game_dir: &Path) -> bool {
+    server_exe(game_dir).is_ok() && client_exe(game_dir).is_ok()
 }
 
 fn server_exe(game_dir: &Path) -> Result<PathBuf, String> {
@@ -851,8 +1240,8 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     if opts.port == 0 {
         return Err("Port must be between 1 and 65535.".into());
     }
-    if !(1..=4).contains(&opts.max_players) {
-        return Err("Max players must be between 1 and 4.".into());
+    if !(WORLD_MIN_PLAYERS..=WORLD_MAX_PLAYERS).contains(&opts.max_players) {
+        return Err(format!("Max players must be between {WORLD_MIN_PLAYERS} and {WORLD_MAX_PLAYERS}."));
     }
     let world_dir = PathBuf::from(opts.world_dir.trim());
     if opts.world_dir.trim().is_empty() || !world_dir.is_dir() {
@@ -860,17 +1249,22 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     }
     if !has_world_save(&world_dir) {
         return Err(
-            "This fresh world has no save yet. Click 'Initialize fresh world' to create it in-game once, then close the game and start the server."
+            "This fresh world has no save yet. Click 'Set up fresh world' to create it in-game once, then close the game and start the server."
                 .into(),
         );
     }
     let exe = server_exe(game_dir)?;
+    world_version::may_open(&world_dir, world_version::coop_game(game_dir, &exe))?;
     let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
 
     let mut inner = state.0.lock().unwrap();
     refresh_locked(&mut inner);
     if inner.running.is_some() {
         return Err("A world server is already running.".into());
+    }
+    // Two games on one save would damage it.
+    if inner.opening_world().is_some_and(|dir| dir == world_dir) {
+        return Err("The game is still open to set up this world. Close it first, then start the server.".into());
     }
 
     // server.toml owns port, password, max_players, relay and server_id so hand-run and launcher-run servers stay in sync.
@@ -899,6 +1293,12 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     for (k, v) in build_server_env(&world_dir) {
         cmd.env(k, v);
     }
+    // The game opens the save of one account: the one this world was made from, whoever plays single player on this PC now.
+    let ini_uid = crate::settings::read_pkp(game_dir).get("account.uid").cloned().unwrap_or_default();
+    match world_source::world_account(&world_dir, &saveimport::account_key_of(&ini_uid)).and_then(|key| saveimport::uid_key(&key)) {
+        Some(uid) => cmd.env("NXRT_ACCOUNT_UID", uid),
+        None => cmd.env_remove("NXRT_ACCOUNT_UID"),
+    };
     if use_relay {
         cmd.env("NXRT_PKP_WORLD_RELAY", relay);
         cmd.env("NXRT_PKP_WORLD_SERVER_ID", server_id);
@@ -921,7 +1321,13 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         world_dir,
         log_path,
         ready: false,
+        stopping: false,
         log_scan_pos: 0,
+        save_fails: false,
+        save_scan_pos: 0,
+        relay_state: if use_relay { "waiting" } else { "" },
+        relay_scan_pos: 0,
+        started: Instant::now(),
     });
     Ok(build_status(&mut inner, DEFAULT_TAIL_LINES))
 }
@@ -940,55 +1346,70 @@ pub fn send_command(state: &WorldServerState, command: &str) -> Result<(), Strin
     Ok(())
 }
 
-pub fn stop_server(state: &WorldServerState) -> Result<ServerStatus, String> {
-    let mut srv = {
-        let mut inner = state.0.lock().unwrap();
-        refresh_locked(&mut inner);
-        match inner.running.take() {
-            Some(s) => s,
-            None => return Ok(build_status(&mut inner, DEFAULT_TAIL_LINES)),
+/// The player a profile joins a world as.
+struct JoiningProfile {
+    profile: crate::profile_store::Profile,
+    /// The client's own folder.
+    client_save: PathBuf,
+    uid: String,
+    nickname: String,
+    /// The single-player save it takes its system data and look from, and the account in it.
+    solo_save: PathBuf,
+    solo_key: String,
+}
+
+fn joining_profile(game_dir: &Path, profile_id: Option<&str>) -> Result<JoiningProfile, String> {
+    let store = crate::profiles::load(game_dir);
+    let profile = match profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => {
+            if !crate::profiles::is_id(id) {
+                return Err("Invalid profile id.".into());
+            }
+            store.get(id).ok_or_else(|| "That profile does not exist.".to_string())?.clone()
+        }
+        None => {
+            let def = store
+                .get(crate::profiles::DEFAULT_ID)
+                .unwrap_or_else(|| store.active_profile());
+            if !crate::profiles::is_id(&def.id) {
+                return Err("Invalid profile id.".into());
+            }
+            def.clone()
         }
     };
-
-    if let Some(mut stdin) = srv.stdin.take() {
-        let _ = writeln!(stdin, "stop");
-        let _ = stdin.flush();
-    }
-
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    let mut exit_code = None;
-    loop {
-        match srv.child.try_wait() {
-            Ok(Some(status)) => {
-                exit_code = status.code();
-                break;
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = srv.child.kill();
-                    if let Ok(status) = srv.child.wait() {
-                        exit_code = status.code();
-                    }
-                    break;
-                }
-                thread::sleep(Duration::from_millis(150));
-            }
-            Err(_) => break,
+    let client_save = client_save_dir_for_profile(game_dir, &profile.id)?;
+    let effective_uid = if profile.uid.trim().is_empty() {
+        saveimport::DEFAULT_UID
+    } else {
+        profile.uid.trim()
+    };
+    let effective_nick = if profile.nickname.trim().is_empty() {
+        if profile.name.trim().is_empty() {
+            crate::profiles::DEFAULT_NICKNAME
+        } else {
+            profile.name.trim()
         }
-    }
-
-    let mut inner = state.0.lock().unwrap();
-    inner.last_exit_code = exit_code;
-    Ok(build_status(&mut inner, DEFAULT_TAIL_LINES))
+    } else {
+        profile.nickname.trim()
+    };
+    let (solo_save, solo_key) = if profile.id == crate::profiles::DEFAULT_ID && !crate::profiles::exists(game_dir) {
+        saveimport::locate(game_dir)
+    } else {
+        (paths::save_dir(game_dir), saveimport::account_key_of(effective_uid))
+    };
+    let (uid, nickname) = (effective_uid.to_string(), effective_nick.to_string());
+    Ok(JoiningProfile { profile, client_save, uid, nickname, solo_save, solo_key })
 }
 
 pub fn join_server(
+    state: &Arc<WorldServerState>,
     game_dir: &Path,
     address: &str,
     port: u16,
     password: &str,
     relay: Option<&str>,
     server_id: Option<&str>,
+    profile_id: Option<&str>,
 ) -> Result<(), String> {
     let relay_addr = relay.map(str::trim).unwrap_or("");
     let sid = server_id.map(str::trim).unwrap_or("");
@@ -1006,21 +1427,53 @@ pub fn join_server(
             return Err("Port must be between 1 and 65535.".into());
         }
     }
+    let JoiningProfile { profile, client_save: save, uid, nickname, solo_save: sp_save, solo_key: sp_key } = joining_profile(game_dir, profile_id)?;
     let exe = client_exe(game_dir)?;
     let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
 
-    let save = client_save_dir(game_dir);
-    let (sp_save, sp_key) = saveimport::locate(game_dir);
-    if !looks_like_save(&save) {
-        if looks_like_save(&sp_save) {
-            copy_client_system_data(&sp_save, &save)?;
-        } else {
-            fs::create_dir_all(&save).map_err(|e| format!("Cannot create client save folder {}: {e}", save.display()))?;
+    let has_profiles = crate::profiles::exists(game_dir);
+    let (player_ini_rel, player_controls_rel) = if has_profiles {
+        if !crate::player_settings::has_player_ini(game_dir, &profile.id) {
+            let _ = crate::player_settings::migrate_first_player(game_dir, &profile.id);
         }
-    }
-    copy_client_look_source(&sp_save, &sp_key, &save)?;
-    let _ = fs::remove_file(save.join("play_time.ini"));
-    let log_path = save.join("client.log");
+        (
+            Some(crate::profile_store::rel(&profile.id, crate::profile_store::PLAYER_INI)),
+            Some(crate::profile_store::rel(&profile.id, crate::profile_store::CONTROLS)),
+        )
+    } else {
+        (None, None)
+    };
+    let is_non_default = profile.id != crate::profiles::DEFAULT_ID;
+    let display_name = if profile.name.trim().is_empty() {
+        profile.id.as_str()
+    } else {
+        profile.name.trim()
+    };
+    let seq = state.reserve_client_profile(&profile.id, display_name)?;
+    let prep = (|| -> Result<PathBuf, String> {
+        if !looks_like_save(&save) {
+            if profile.id == crate::profiles::DEFAULT_ID {
+                if looks_like_save(&sp_save) {
+                    copy_client_system_data(&sp_save, &save)?;
+                } else {
+                    fs::create_dir_all(&save)
+                        .map_err(|e| format!("Cannot create client save folder {}: {e}", save.display()))?;
+                }
+            } else {
+                copy_client_profile_system_data(&sp_save, &sp_key, &save)?;
+            }
+        }
+        copy_client_look_source(&sp_save, &sp_key, &save)?;
+        let _ = fs::remove_file(save.join("play_time.ini"));
+        Ok(save.join("client.log"))
+    })();
+    let log_path = match prep {
+        Ok(p) => p,
+        Err(e) => {
+            state.release_client_profile(&profile.id, seq);
+            return Err(e);
+        }
+    };
 
     let mut cmd = host::command(&exe);
     cmd.current_dir(game_dir)
@@ -1029,7 +1482,17 @@ pub fn join_server(
         .arg("--log")
         .arg(&log_path);
     let connect_host = if via_relay { "" } else { host_addr };
-    for (k, v) in build_client_env(&save, connect_host, port, password) {
+    for (k, v) in build_client_env(
+        &save,
+        connect_host,
+        port,
+        password,
+        Some(&uid),
+        Some(&nickname),
+        player_ini_rel.as_deref(),
+        player_controls_rel.as_deref(),
+        is_non_default,
+    ) {
         cmd.env(k, v);
     }
     if via_relay {
@@ -1040,13 +1503,127 @@ pub fn join_server(
         cmd.env_remove("NXRT_PKP_WORLD_RELAY");
         cmd.env_remove("NXRT_PKP_WORLD_SERVER_ID");
     }
-    cmd.spawn().map_err(|e| format!("Could not start game client: {e}"))?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            state.release_client_profile(&profile.id, seq);
+            return Err(format!("Could not start game client: {e}"));
+        }
+    };
+    eprintln!(
+        "world client: started {} (pid {}) run {seq} profile {}, log {}",
+        exe.display(),
+        child.id(),
+        profile.id,
+        log_path.display()
+    );
+    // Nothing else watches the client: without this a client that dies before it connects leaves the player at the launcher.
+    let state = Arc::clone(state);
+    let running_profile_id = profile.id.clone();
+    let running_profile_name = display_name.to_string();
+    // This launcher's own server: whoever stops it is at this PC and needs no word about it.
+    let own_server = !via_relay && host_addr == "127.0.0.1";
+    let began = Instant::now();
+    thread::spawn(move || {
+        let code = child.wait().ok().and_then(|s| s.code());
+        state.release_client_profile(&running_profile_id, seq);
+        let run_secs = began.elapsed().as_secs();
+        eprintln!("world client: run {seq} (profile {running_profile_id}) ended (code {code:?}) after {run_secs} s");
+        let reason = client_end_reason(&read_tail(&log_path, CLIENT_REASON_TAIL_LINES));
+        if own_server && reason == "server_stopped" || reason.is_empty() && !client_exit_is_failure(code, run_secs) {
+            return;
+        }
+        if let Ok(mut f) = fs::OpenOptions::new().append(true).create(true).open(&log_path) {
+            let _ = writeln!(f, "launcher: game client ended with code {code:?} after {run_secs} s");
+        }
+        let log_tail = read_tail(&log_path, CLIENT_EXIT_TAIL_LINES);
+        let mut inner = state.0.lock().unwrap();
+        // The profile may have joined again meanwhile: that run reports for itself.
+        if inner.running_clients.contains_key(&running_profile_id) {
+            return;
+        }
+        inner.client_exits.retain(|e| e.profile_id != running_profile_id);
+        inner.client_exits.push(ClientExit {
+            seq,
+            profile_id: running_profile_id,
+            profile_name: running_profile_name,
+            code,
+            run_secs,
+            reason,
+            log_path: log_path.display().to_string(),
+            log_tail,
+        });
+    });
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_exit_failure_rule() {
+        assert!(client_exit_is_failure(Some(1), 600));
+        assert!(client_exit_is_failure(None, 600));
+        assert!(client_exit_is_failure(Some(0), 1));
+        assert!(!client_exit_is_failure(Some(0), CLIENT_EARLY_EXIT_SECS));
+    }
+
+    #[test]
+    fn client_end_reason_from_log() {
+        let why = |lines: &[&str]| client_end_reason(&lines.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        assert_eq!(why(&["play: ending the process (pass): window closed"]), "");
+        assert_eq!(why(&["gfx: graphics device lost in vkQueueSubmit2", "[1 I] world: something"]), "device_lost");
+        assert_eq!(
+            why(&[
+                "terminal: refused: refused (code 0x101 runtime build): this server runs another build",
+                "terminal: session ended (refused: this server runs another build); quitting",
+                "play: ending the process (pass): recompia-world: no snapshot from server",
+            ]),
+            "other_package"
+        );
+        let game = |server: &str, own: &str| {
+            let said = format!("this server plays game {server}, yours is {own}: all players need the same game version");
+            let lines = [format!("terminal: refused: refused (code 0x102 game build): {said}"), format!("terminal: session ended (refused: {said}); quitting")];
+            client_end_reason(&lines)
+        };
+        assert_eq!(game("3.0.0", "2.0.1a"), "server_newer_game");
+        assert_eq!(game("2.0.1a", "3.0.0"), "server_older_game");
+        assert_eq!(game("3.0.0", "an unknown version (12345678)"), "other_package");
+        assert_eq!(why(&["terminal: refused: refused (code 0x104 password): wrong password", "terminal: session ended (refused: wrong password)"]), "password");
+        assert_eq!(why(&["terminal: refused: refused (code 0x105 server full): full", "terminal: session ended (refused: full)"]), "full");
+        assert_eq!(
+            why(&["terminal: refused: refused (code 0x102 game build): x", "terminal: session ended (refused: the server is still starting; try again in a moment)"]),
+            "starting"
+        );
+        assert_eq!(
+            why(&["terminal: disconnected: peer closed (code 0x180 server stopping): x", "terminal: session ended (connection lost: the server is stopping)"]),
+            "server_stopped"
+        );
+        assert_eq!(why(&["terminal: disconnected: timeout (code 0x0 ?): x", "terminal: session ended (connection lost: nothing heard)"]), "lost");
+        assert_eq!(why(&["terminal: disconnected: no answer (code 0x0 ?): x", "terminal: session ended (could not join: no answer from x)"]), "no_answer");
+    }
+
+    #[test]
+    fn relay_state_from_log() {
+        let path = std::env::temp_dir().join(format!("pkp_ws_relay_{}.log", std::process::id()));
+        let mut pos = 0;
+        fs::write(&path, "wlink: relay: registering server id 'a' with r every 5 s\n").unwrap();
+        assert_eq!(scan_log_for_relay(&path, &mut pos, "waiting"), "waiting");
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(f, "wlink: relay: r rejected server id 'a' (status 1)").unwrap();
+        assert_eq!(scan_log_for_relay(&path, &mut pos, "waiting"), "id_in_use");
+        writeln!(f, "wlink: relay: r registered server id 'a'").unwrap();
+        assert_eq!(scan_log_for_relay(&path, &mut pos, "id_in_use"), "ok");
+        assert_eq!(scan_log_for_relay(&path, &mut pos, "ok"), "ok");
+        drop(f);
+        let _ = fs::remove_file(&path);
+        assert_eq!(shown_relay_state("waiting", 3), "waiting");
+        assert_eq!(shown_relay_state("waiting", 15), "unreachable");
+        assert_eq!(shown_relay_state("id_in_use", 3), "waiting");
+        assert_eq!(shown_relay_state("ok", 60), "ok");
+        assert_eq!(shown_relay_state("", 60), "");
+    }
 
     #[test]
     fn server_env_contract() {
@@ -1056,6 +1633,8 @@ mod tests {
         assert_eq!(get("NXRT_BOOT_GFX"), Some("null"));
         assert_eq!(get("NXRT_AUDIO_SINK"), Some("null"));
         assert_eq!(get("NXRT_ALLOW_MULTIPLE"), Some("1"));
+        // A world runs until it is stopped: that limit ends the process without a save.
+        assert_eq!(get("NXRT_BOOT_MAX_SECONDS"), None);
         // Port/password/max_players live in server.toml, not env.
         assert_eq!(get("NXRT_PKP_WORLD_PORT"), None);
         assert_eq!(get("NXRT_PKP_WORLD_PASSWORD"), None);
@@ -1064,17 +1643,111 @@ mod tests {
 
     #[test]
     fn client_env_contract() {
-        let env = build_client_env(Path::new("C:/client"), "127.0.0.1", 47630, "pw");
+        let env = build_client_env(
+            Path::new("C:/client"),
+            "127.0.0.1",
+            47630,
+            "pw",
+            Some("0123456789abcdef0123456789abcdef"),
+            Some("Alex"),
+            Some("profiles/default/player.ini"),
+            Some("profiles/default/controls.ini"),
+            false,
+        );
         let get = |k: &str| env.iter().find(|(key, _)| *key == k).map(|(_, v)| v.as_str());
         assert_eq!(get("NXRT_PKP_WORLD_MODE"), Some("client"));
         assert_eq!(get("NXRT_PKP_WORLD_CONNECT"), Some("127.0.0.1:47630"));
         assert_eq!(get("NXRT_PKP_WORLD_PASSWORD"), Some("pw"));
         assert_eq!(get("NXRT_MEMORY_LAZY_COMMIT"), Some("on"));
+        assert_eq!(get("NXRT_ACCOUNT_UID"), Some("0123456789abcdef0123456789abcdef"));
+        assert_eq!(get("NXRT_ACCOUNT_NICKNAME"), Some("Alex"));
+        assert_eq!(get("NXRT_PLAY_PLAYER_INI"), Some("profiles/default/player.ini"));
+        assert_eq!(get("NXRT_PLAY_PLAYER_CONTROLS"), Some("profiles/default/controls.ini"));
+        assert_eq!(get("NXRT_NVN_PIPELINE_CACHE_SAVE"), None);
+
+        // Non-default profiles disable pipeline cache saves to avoid pipeline_cache.bin.tmp races.
+        let secondary = build_client_env(
+            Path::new("C:/client-p2"),
+            "127.0.0.1",
+            47630,
+            "",
+            Some("fedcba9876543210fedcba9876543210"),
+            Some("Player 2"),
+            Some("profiles/p2/player.ini"),
+            Some("profiles/p2/controls.ini"),
+            true,
+        );
+        let get2 = |k: &str| secondary.iter().find(|(key, _)| *key == k).map(|(_, v)| v.as_str());
+        assert_eq!(get2("NXRT_NVN_PIPELINE_CACHE_SAVE"), Some("off"));
+        assert_eq!(get2("NXRT_PLAY_PLAYER_INI"), Some("profiles/p2/player.ini"));
+        assert_eq!(get2("NXRT_PLAY_PLAYER_CONTROLS"), Some("profiles/p2/controls.ini"));
 
         // Relay joins pass empty address: never emit ":47620".
         assert_eq!(format_connect_address("", 47620), "");
-        let relay_env = build_client_env(Path::new("C:/client"), "", 47620, "");
+        let relay_env = build_client_env(Path::new("C:/client"), "", 47620, "", None, None, None, None, false);
         assert!(relay_env.iter().all(|(key, _)| *key != "NXRT_PKP_WORLD_CONNECT"));
+        assert!(relay_env.iter().all(|(key, _)| *key != "NXRT_ACCOUNT_UID"));
+        assert!(relay_env.iter().all(|(key, _)| *key != "NXRT_ACCOUNT_NICKNAME"));
+        assert!(relay_env.iter().all(|(key, _)| *key != "NXRT_PLAY_PLAYER_INI"));
+        assert!(relay_env.iter().all(|(key, _)| *key != "NXRT_PLAY_PLAYER_CONTROLS"));
+        assert!(relay_env.iter().all(|(key, _)| *key != "NXRT_NVN_PIPELINE_CACHE_SAVE"));
+    }
+
+    #[test]
+    fn duplicate_profile_join_refused_until_release() {
+        let state = WorldServerState::default();
+        let seq1 = state.reserve_client_profile("default", "Player 1").unwrap();
+        // Second join with the same profile must be refused cleanly while the first is running.
+        let dup = state.reserve_client_profile("default", "Player 1");
+        assert!(dup.is_err());
+        assert!(dup.unwrap_err().contains("already running"));
+        // A different profile can still join concurrently.
+        let seq2 = state.reserve_client_profile("p0123abcd", "Player 2").unwrap();
+        assert_ne!(seq1, seq2);
+        // Releasing with a stale seq does not unlock; releasing with the matching seq unlocks.
+        state.release_client_profile("default", seq1 + 99);
+        assert!(state.reserve_client_profile("default", "Player 1").is_err());
+        state.release_client_profile("default", seq1);
+        let seq3 = state.reserve_client_profile("default", "Player 1").unwrap();
+        assert!(seq3 > seq2);
+        state.release_client_profile("default", seq3);
+        state.release_client_profile("p0123abcd", seq2);
+    }
+
+    #[test]
+    fn client_save_dir_keyed_and_validated_by_profile() {
+        let base = Path::new("C:/local-data");
+        assert_eq!(client_save_dir_in(base, "default").unwrap(), base.join("world-client-save"));
+        assert_eq!(client_save_dir_in(base, "p0123abcd").unwrap(), base.join("world-client-save-p0123abcd"));
+        assert!(client_save_dir_in(base, "").is_err());
+        assert!(client_save_dir_in(base, "../evil").is_err());
+        assert!(client_save_dir_in(base, "p0123abcd/x").is_err());
+        assert!(client_save_dir_in(base, "P0123ABCD").is_err());
+        assert!(client_save_dir_in(base, "other").is_err());
+    }
+
+    #[test]
+    fn copy_client_profile_system_data_isolates_profile() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_prof_{}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(src.join("account/acc1/S00")).unwrap();
+        fs::create_dir_all(src.join("account/acc2/S00")).unwrap();
+        fs::create_dir_all(src.join("account/acc2/G00")).unwrap();
+        fs::write(src.join("account/acc1.meta"), b"m1").unwrap();
+        fs::write(src.join("account/acc2.meta"), b"m2").unwrap();
+        fs::write(src.join("account/acc1/S00/SYDAT.BIN"), b"s1").unwrap();
+        fs::write(src.join("account/acc2/S00/SYDAT.BIN"), b"s2").unwrap();
+        fs::write(src.join("account/acc2/G00/CMNDAT.BIN"), b"g2").unwrap();
+
+        copy_client_profile_system_data(&src, "acc2", &dst).unwrap();
+        assert!(dst.join("account/acc2.meta").is_file());
+        assert!(dst.join("account/acc2/S00/SYDAT.BIN").is_file());
+        assert!(!dst.join("account/acc2/G00").exists());
+        assert!(!dst.join("account/acc1").exists());
+        assert!(!dst.join("account/acc1.meta").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1112,11 +1785,11 @@ mod tests {
         assert!(first.contains("port = 47630"));
         assert!(first.contains("max_players = 3"));
         assert!(first.contains("password = \"abc\""));
-        assert!(first.contains("backup_every = 6"));
+        assert!(first.contains("backup_every = 20"));
         assert!(first.contains("relay = \"relay.example:47621\""));
         assert!(first.contains("server_id = \"my-island\""));
 
-        let custom = first.replace("autosave_minutes = 10", "autosave_minutes = 5");
+        let custom = first.replace("autosave_minutes = 3", "autosave_minutes = 5");
         fs::write(base.join("server.toml"), custom).unwrap();
         write_server_toml(&base, 47640, "", 2, "", "").unwrap();
         let second = fs::read_to_string(base.join("server.toml")).unwrap();
@@ -1126,35 +1799,29 @@ mod tests {
         assert!(second.contains("autosave_minutes = 5"));
         assert!(second.contains("relay = \"\""));
         assert!(second.contains("server_id = \"\""));
+
+        write_server_toml(&base, 47640, "", 4, "", "").unwrap();
+        let capped = fs::read_to_string(base.join("server.toml")).unwrap();
+        assert!(capped.contains(&format!("max_players = {WORLD_MAX_PLAYERS}")));
         let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
-    fn copy_save_skips_work_and_world_server() {
+    fn a_new_world_gets_one_account_of_the_save_and_nothing_else() {
         let base = std::env::temp_dir().join(format!("pkp_ws_test_{}", std::process::id()));
-        let src = base.join("src");
-        let dst = base.join("dst");
         let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(src.join("account/abc")).unwrap();
-        fs::create_dir_all(src.join("world-server")).unwrap();
-        fs::create_dir_all(src.join("incoming")).unwrap();
-        fs::write(src.join("account/abc/save.dat"), b"hello").unwrap();
-        fs::write(src.join("account/temp.work.1"), b"skip").unwrap();
-        fs::write(src.join("world-server/old.txt"), b"skip").unwrap();
-        fs::write(src.join("coop.marker"), b"{}").unwrap();
-        fs::write(src.join("coop.json"), b"{}").unwrap();
-        fs::write(src.join("incoming/part.bin"), b"skip").unwrap();
-
-        copy_save_into_world(&src, &dst).unwrap();
-        assert!(dst.join("account/abc/save.dat").is_file());
-        assert!(!dst.join("account/temp.work.1").exists());
-        assert!(!dst.join("world-server/old.txt").exists());
-        assert!(!dst.join("coop.marker").exists());
-        assert!(!dst.join("coop.json").exists());
-        assert!(!dst.join("incoming").exists());
-        // Original untouched
-        assert!(src.join("account/temp.work.1").is_file());
-        assert!(src.join("coop.marker").is_file());
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        let files = ["account/abc/G00/CMNDAT.BIN", "account/abc.meta", "device.meta", "device/a.bin"];
+        let left_out = ["account/abc/G00/a.work.1", "account/other/G00/CMNDAT.BIN", "account/other.meta", "world-server/old.txt", "coop.marker", "coop.json", "bags/b.bin", "split/c/G00/x"];
+        for f in files.iter().chain(&left_out) {
+            fs::create_dir_all(src.join(f).parent().unwrap()).unwrap();
+            fs::write(src.join(f), b"x").unwrap();
+        }
+        copy_account_into_world(&src, "abc", &dst).unwrap();
+        assert!(files.iter().all(|f| dst.join(f).is_file()));
+        assert!(!left_out.iter().any(|f| dst.join(f).exists()));
+        assert!(!["world-server", "bags", "split", "account/other"].iter().any(|d| dst.join(d).exists()));
+        assert!(left_out.iter().all(|f| src.join(f).is_file()));
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1188,6 +1855,29 @@ mod tests {
         fs::create_dir_all(starter.join("G00")).unwrap();
         assert!(starter_world_dir(&base).is_some());
         assert!(has_starter_world(&base));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_world_is_copied_with_its_players_and_without_its_backups() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_move_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("old"), base.join("new"));
+        let put = |file: &str| {
+            fs::create_dir_all(src.join(file).parent().unwrap()).unwrap();
+            fs::write(src.join(file), file).unwrap();
+        };
+        let kept = ["account/a/G00/CMNDAT.BIN", "account/a/G00/STGDAT01.BIN", "account/a/S00/SYDAT.BIN", "account/a.meta", "server.toml",
+                    "world-server/players.txt", "world-server/player-data.txt", "world-server/followers.txt", "world-server/dream-state.bin"];
+        let left = ["world-server/server.log", "world-server/world-logs-1.zip", "world-server/backups/1/account/a/G00/CMNDAT.BIN"];
+        kept.iter().chain(&left).for_each(|f| put(f));
+        copy_whole_world(&src, &dst).unwrap();
+        for f in kept {
+            assert_eq!(fs::read(dst.join(f)).unwrap(), f.as_bytes(), "{f}");
+        }
+        for f in left {
+            assert!(!dst.join(f).exists() && src.join(f).exists(), "{f}");
+        }
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1227,6 +1917,27 @@ mod tests {
         let mut pos = 0u64;
         assert!(scan_log_for_ready(&log, &mut pos));
         assert_eq!(pos, content.len() as u64);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn save_alarm_follows_the_last_line() {
+        let base = std::env::temp_dir().join(format!("pkp_ws_alarm_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let log = base.join("server.log");
+        let (mut pos, mut text) = (0u64, String::from("[1.0 I] world: up\n"));
+        fs::write(&log, &text).unwrap();
+        assert!(!scan_log_for_save_alarm(&log, &mut pos, false));
+        text.push_str(&format!("[2.0 E] world: {SAVE_FAILS_MARKER} (a scene is stuck)\n"));
+        fs::write(&log, &text).unwrap();
+        assert!(scan_log_for_save_alarm(&log, &mut pos, false));
+        text.push_str("[3.0 I] world: more\n");
+        fs::write(&log, &text).unwrap();
+        assert!(scan_log_for_save_alarm(&log, &mut pos, true));
+        text.push_str(&format!("[4.0 I] world: {SAVE_WORKS_MARKER}\n"));
+        fs::write(&log, &text).unwrap();
+        assert!(!scan_log_for_save_alarm(&log, &mut pos, true));
         let _ = fs::remove_dir_all(&base);
     }
 }

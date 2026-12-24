@@ -51,10 +51,16 @@ pub fn prepare(dir: &Path, cfg: &Config, notice: impl FnOnce(String)) -> Result<
     }
     // Native setup already wrote the paths; readiness has no paths to apply there.
     if let Some(paths) = probe.paths {
-        if let Some(text) = settings::ensure_play_paths(dir, &paths.exefs, &paths.romfs, &paths.romfs_base, &paths.aoc_dir)? {
-            setuplog::SetupLog::open(dir).line(&text);
-            notice(text);
-        }
+        apply_paths(dir, &paths, notice)?;
+    }
+    Ok(())
+}
+
+/// Writes the paths into pkp.ini, which every program of the game folder reads: the game, the co-op server and the co-op client.
+pub fn apply_paths(dir: &Path, paths: &readiness::GamePaths, notice: impl FnOnce(String)) -> Result<(), String> {
+    if let Some(text) = settings::ensure_play_paths(dir, &paths.exefs, &paths.romfs, &paths.romfs_base, &paths.aoc_dir)? {
+        setuplog::SetupLog::open(dir).line(&text);
+        notice(text);
     }
     Ok(())
 }

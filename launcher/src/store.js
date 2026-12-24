@@ -317,15 +317,16 @@ export const store = {
     }
   },
 
-  /** Runs setup through preflight. gentle: undefined keeps the saved choice. Resolves true when setup started. */
-  async startSetup({ gentle } = {}) {
+  /** Runs setup through preflight. gentle: undefined keeps the saved choice. Resolves true when setup started.
+   *  coop: the player asks for the co-op programs too (the Co-op page). */
+  async startSetup({ gentle, coop } = {}) {
     const s = store.state;
     if (s.starting || s.setup?.progress?.state === 'running') return false;
     set({ starting: true }, 'task');
     try {
       const pass = await passPreflight();
       if (!pass.go) return false;
-      await api.startSetup({ gentle: gentle ?? pass.gentle });
+      await api.startSetup({ gentle: gentle ?? pass.gentle, coop });
       const setup = await api.setupStatus().catch(() => null);
       if (setup) set({ setup }, 'setup');
       return true;

@@ -19,7 +19,7 @@ pub fn checking() -> Progress {
 }
 
 /// Everything Set up does, for the window (setup_job.rs, on its worker thread) and `--set-up` (cli.rs): the pkp.ini paths from
-/// the chosen dump, pkp.exe built from it (release model b), the shader cache, the warm-up run. `emit` gets every running step;
+/// the chosen dump, pkp.exe built from it (release model b), the shader cache, the warm-up run, the co-op programs if wanted. `emit` gets every running step;
 /// the returned Progress is the end state (done, paused by `cancel`, or the error). `setup.log` gets the same lines either way.
 pub fn run(dir: &Path, cfg: &Config, gentle: bool, cancel: &AtomicBool, emit: &mut dyn FnMut(Progress)) -> Progress {
     if cancel.load(Ordering::SeqCst) {
@@ -88,13 +88,14 @@ pub fn run(dir: &Path, cfg: &Config, gentle: bool, cancel: &AtomicBool, emit: &m
         }
 
         log(&format!("game files: {}", dump::fwd(Path::new(&chosen.exefs))));
-        let build = gamebuild::Job {
+        let mut build = gamebuild::Job {
             game_dir: dir.to_path_buf(),
             exefs: PathBuf::from(&chosen.exefs),
             jobs: build_jobs,
             idle: gentle,
             log: Some(log.clone()),
             prepare: false,
+            coop: false,
             options,
             save_dir: save,
         };
@@ -109,7 +110,7 @@ pub fn run(dir: &Path, cfg: &Config, gentle: bool, cancel: &AtomicBool, emit: &m
             limit: 0,
             compact: !cfg.loose_shaders,
         };
-        run_windows(&tools, package_b, &build, &job, cancel, &mut report)
+        run_windows(&tools, package_b, &mut build, &job, cancel, &mut report)
             .map(|done| done.then(|| "Setup finished.".to_string()))
     })();
 
@@ -130,7 +131,7 @@ fn paused() -> Progress {
 fn run_windows(
     tools_dir: &Path,
     package_b: bool,
-    build: &gamebuild::Job,
+    build: &mut gamebuild::Job,
     job: &shaders::Job,
     cancel: &AtomicBool,
     report: &mut dyn FnMut(Progress),
@@ -172,5 +173,14 @@ fn run_windows(
         "Checking the shaders the game builds while it runs...".to_string()
     };
     report(progress("warmup", 0, 0, message));
-    Ok(shaders::prepare(&job.game_dir, tools_dir, cancel)?.is_some())
+    if shaders::prepare(&job.game_dir, tools_dir, cancel)?.is_none() {
+        return Ok(false);
+    }
+    // last, so that nothing of singleplayer waits for co-op or fails with it
+    if package_b && gamebuild::has_coop(tools_dir) {
+        let tools = gamebuild::find_tools(tools_dir, &build.game_dir)?;
+        build.coop = true;
+        return Ok(gamebuild::run_coop(build, &tools, cancel, |t| report(progress(&format!("coop-{}", t.phase), t.done, t.total, t.message))));
+    }
+    Ok(true)
 }

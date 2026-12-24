@@ -88,9 +88,6 @@ pub struct Config {
     pub world_servers: Vec<WorldServerEntry>,
     /// Last-used World Server host settings on this PC (world folder, port, password, max players, connection mode).
     pub world_host: WorldHostConfig,
-    /// Shows co-op (Recompia: Co-op, the World Server) in a stable release, which hides them (src/games.js applyCoopShown). Only
-    /// written by hand, for testers; other builds always show co-op.
-    pub show_coop: bool,
 }
 
 /// One saved server in the launcher's World Server join list (launcher.json `world_servers`).
@@ -105,6 +102,10 @@ pub struct WorldServerEntry {
     pub relay: String,
     pub server_id: String,
 }
+
+/// Player-count bounds for hosting a World Server (three for now: the game has four player places, and the server itself takes one).
+pub const WORLD_MIN_PLAYERS: u8 = 1;
+pub const WORLD_MAX_PLAYERS: u8 = 3;
 
 /// Host settings for running a World Server on this PC (launcher.json `world_host`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -126,7 +127,7 @@ impl Default for WorldHostConfig {
             world_dir: String::new(),
             port: 47620,
             password: String::new(),
-            max_players: 4,
+            max_players: WORLD_MAX_PLAYERS,
             mode: "relay".to_string(),
             relay: String::new(),
             server_id: String::new(),
@@ -331,6 +332,9 @@ pub fn migrate(mut cfg: Config) -> Config {
         cfg.channel = "stable".into();   // releases.rs Channel::Stable (config.rs is also built into the examples, without releases.rs)
         cfg.picked_version.clear();
     }
+    if cfg.world_host.max_players > WORLD_MAX_PLAYERS {   // a launcher.json from before the server took a place of its own
+        cfg.world_host.max_players = WORLD_MAX_PLAYERS;
+    }
     cfg
 }
 
@@ -348,8 +352,6 @@ pub fn save_config(app: AppHandle, mut config: Config) -> Result<(), String> {
     config.mod_votes = stored.mod_votes;
     // and Crest's options, set only by crest_set_dump (crest_cmds.rs)
     config.crest = stored.crest;
-    // and the testers' co-op switch, written only by hand in launcher.json
-    config.show_coop = stored.show_coop;
     // an install RecompLauncher keeps has no Install folder of its own (paths.rs game_dir_of): the one the other installs use stays
     if crate::managed::by_recomplauncher() {
         config.game_dir = stored.game_dir;
@@ -542,5 +544,17 @@ mod tests {
         assert!(!cfg.discord_presence);
         assert_eq!(cfg.online_name, "");
         assert_eq!(cfg.theme, "pack/blue");
+    }
+
+    #[test]
+    fn world_host_max_players_defaults_to_three_and_caps_legacy_four() {
+        assert_eq!(WorldHostConfig::default().max_players, WORLD_MAX_PLAYERS);
+        assert_eq!(WORLD_MAX_PLAYERS, 3);
+        let mut legacy = Config::default();
+        legacy.world_host.max_players = 4;
+        assert_eq!(migrate(legacy).world_host.max_players, WORLD_MAX_PLAYERS);
+        let mut two = Config::default();
+        two.world_host.max_players = 2;
+        assert_eq!(migrate(two).world_host.max_players, 2);
     }
 }

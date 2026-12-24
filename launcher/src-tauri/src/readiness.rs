@@ -170,6 +170,35 @@ fn native_dump_refusal(cfg: &Config) -> Option<Readiness> {
     Some(Readiness::of("bad_files", format!("The game files at {} are not usable: {}", cfg.dump_dir, report.errors.join(" "))))
 }
 
+/// The game folders the chosen files give, which files those are, and their game build ("300", "201"; a .nup is not told apart here).
+/// Windows and Linux.
+fn choose_paths(cfg: &Config) -> Result<(GamePaths, DumpChoice, String), Readiness> {
+    let picked = cfg.dump_dir.trim();
+    if picked.is_empty() {
+        return Err(Readiness::of("no_files", "Choose your game files first."));
+    }
+    // a .nup package is played as it is: pkp reads exefs and romfs straight from it
+    if picked.ends_with(".nup") && Path::new(picked).is_file() {
+        let dump = DumpChoice { path: dump::fwd(Path::new(picked)), kind: "nup".into(), version: String::new() };
+        return Ok((GamePaths { exefs: picked.to_string(), romfs: picked.to_string(), romfs_base: String::new(), aoc_dir: String::new() }, dump, String::new()));
+    }
+    let report = dump::scan(&cfg.dump_dir);
+    let Some(chosen) = report.chosen else {
+        return Err(Readiness::of("bad_files", format!("The game files at {} are not usable: {}", cfg.dump_dir, report.errors.join(" "))));
+    };
+    let dump = DumpChoice { path: chosen.path, kind: chosen.kind, version: chosen.version };
+    Ok((GamePaths { exefs: chosen.exefs, romfs: chosen.romfs, romfs_base: chosen.romfs_base, aoc_dir: report.aoc_dir }, dump, report.build))
+}
+
+/// What a co-op start writes into pkp.ini, and the game build of those files. None: no usable game files are chosen, or native setup
+/// already wrote the paths (macOS).
+pub fn game_paths(cfg: &Config) -> Option<(GamePaths, String)> {
+    if crate::host::native_game() {
+        return None;
+    }
+    choose_paths(cfg).ok().map(|(paths, _, build)| (paths, build))
+}
+
 /// The one answer to "can Play run": the Play command and the page's main button both come here, so they cannot disagree.
 pub fn readiness(cfg: &Config, dir: &Path) -> Probe {
     // macOS: the game is a native build and reads its own pkp.ini. When the package carries the builder, pkp does not exist
@@ -207,22 +236,10 @@ pub fn readiness(cfg: &Config, dir: &Path) -> Probe {
         return Probe { readiness: Readiness::of("ready", ""), paths: None, dump: None };
     }
     let refuse = |r: Readiness| Probe { readiness: r, paths: None, dump: None };
-    let picked = cfg.dump_dir.trim();
-    if picked.is_empty() {
-        return refuse(Readiness::of("no_files", "Choose your game files first."));
-    }
-    // a .nup package is played as it is: pkp reads exefs and romfs straight from it
-    // `build` is the saved dump's game build ("300", "201"); a .nup is not told apart here and takes the default runtime
-    let (paths, dump, build) = if picked.ends_with(".nup") && Path::new(picked).is_file() {
-        let dump = DumpChoice { path: dump::fwd(Path::new(picked)), kind: "nup".into(), version: String::new() };
-        (GamePaths { exefs: picked.to_string(), romfs: picked.to_string(), romfs_base: String::new(), aoc_dir: String::new() }, dump, String::new())
-    } else {
-        let report = dump::scan(&cfg.dump_dir);
-        let Some(chosen) = report.chosen else {
-            return refuse(Readiness::of("bad_files", format!("The game files at {} are not usable: {}", cfg.dump_dir, report.errors.join(" "))));
-        };
-        let dump = DumpChoice { path: chosen.path, kind: chosen.kind, version: chosen.version };
-        (GamePaths { exefs: chosen.exefs, romfs: chosen.romfs, romfs_base: chosen.romfs_base, aoc_dir: report.aoc_dir }, dump, report.build)
+    // `build`: a .nup takes the default runtime
+    let (paths, dump, build) = match choose_paths(cfg) {
+        Ok(p) => p,
+        Err(r) => return refuse(r),
     };
     let tools_dir = exe_dir().join("tools");
     let builds_exe = gamebuild::is_package_b(&tools_dir);

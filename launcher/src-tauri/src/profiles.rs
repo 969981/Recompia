@@ -168,6 +168,20 @@ pub fn select_named(dir: &Path, wanted: &str) -> Result<Profile, String> {
     Ok(p)
 }
 
+/// The files the settings of profile `id` are read from and written to, whoever is active. None, or no profiles yet: the active player's
+/// (what pkp.ini names). As in a join (world_server::join_server), a profile without a player.ini first gets copies of the shared
+/// files' player keys, so its first change does not hide them.
+pub fn settings_files(dir: &Path, id: Option<&str>) -> Result<player_settings::Files, String> {
+    let Some(id) = id.filter(|_| exists(dir)) else { return Ok(player_settings::files(dir)) };
+    if !is_id(id) || load(dir).get(id).is_none() {
+        return Err("That profile does not exist.".into());
+    }
+    if !player_settings::has_player_ini(dir, id) {
+        player_settings::migrate_first_player(dir, id)?;
+    }
+    Ok(player_settings::files_of(dir, id))
+}
+
 /// Before pkp.ini names a player's files, the player has them, so the game never reads that player's keys from files that miss them.
 /// A player without a player.ini played before the files were split (the first profile when profiles come into being, every profile
 /// of a version 1 list, one an older launcher added: they all shared the shared files): it gets copies of the shared files' player

@@ -65,6 +65,8 @@ pub struct Job {
     pub log: Option<LogFn>,
     /// build into `<game>/build/next` for an update (`--prepare`), leaving the build the game plays from alone
     pub prepare: bool,
+    /// only the co-op programs, beside a finished pkp.exe (`--coop`; the script does nothing for a player who never asked for them)
+    pub coop: bool,
     pub options: Options,
     /// the save the optimized build's play-test copies (saveimport::locate); None: it starts from an empty one
     pub save_dir: Option<PathBuf>,
@@ -327,6 +329,61 @@ pub fn swap_builds(game_dir: &Path, tools: &Tools, revert: bool, log: Option<&Lo
     Err(error.unwrap_or_else(|| format!("The game build failed ({}). {}", out.status, text.trim())))
 }
 
+/// The co-op programs in a game folder, for the Co-op page. `state`: "ready", "old" (Set up has to bring them up to date), "missing",
+/// or "none" (this package cannot make them). `error`: why the last try failed, "" when it did not.
+#[derive(serde::Serialize)]
+pub struct Coop {
+    pub state: &'static str,
+    pub error: String,
+}
+
+/// The package carries the co-op build (pkp_coop.py).
+pub fn has_coop(tools_dir: &Path) -> bool {
+    tools_dir.join("build").join("pkp_coop.py").is_file()
+}
+
+fn coop_error_file(game_dir: &Path) -> PathBuf {
+    game_dir.join("build").join("coop-error.txt")
+}
+
+pub fn coop_state(game_dir: &Path, tools_dir: &Path) -> Coop {
+    let code = has_coop(tools_dir).then(|| find_tools(tools_dir, game_dir).ok()).flatten().and_then(|tools| {
+        let mut cmd = script(&tools);
+        cmd.args(["--check", "--coop", "--game"]).arg(game_dir);
+        quiet(&mut cmd, false);
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?.code()
+    });
+    let state = match code {
+        Some(0) => "ready",
+        Some(3) => "missing",
+        Some(5) | None => "none",
+        Some(_) => "old",
+    };
+    let error = if matches!(state, "missing" | "old") { fs::read_to_string(coop_error_file(game_dir)).unwrap_or_default() } else { String::new() };
+    Coop { state, error }
+}
+
+/// The player pressed Set up co-op: from now on Set up and updates make the co-op programs too (pkp_coop.py `wanted`).
+pub fn want_coop(game_dir: &Path) -> Result<(), String> {
+    let file = game_dir.join("build").join("coop-wanted");
+    fs::create_dir_all(game_dir.join("build")).and_then(|_| fs::write(&file, "")).map_err(|e| format!("Cannot write {}: {e}", file.display()))
+}
+
+/// The co-op programs, for a player who asked for them. false = paused. A failure is never Set up's: the Co-op page shows it.
+pub fn run_coop(job: &Job, tools: &Tools, cancel: &AtomicBool, report: impl FnMut(Tick)) -> bool {
+    let error = coop_error_file(&job.game_dir);
+    match run(job, tools, cancel, report) {
+        Ok(done) => {
+            let _ = fs::remove_file(error);
+            done
+        }
+        Err(e) => {
+            let _ = fs::write(error, e);
+            true
+        }
+    }
+}
+
 /// The build `--adopt` replaced, which pkp_build.py keeps in `build/prev` for `--revert` until the update has finished.
 pub fn forget_previous(game_dir: &Path) {
     let _ = fs::remove_dir_all(game_dir.join("build").join("prev"));
@@ -355,7 +412,11 @@ pub fn run(job: &Job, tools: &Tools, cancel: &AtomicBool, mut report: impl FnMut
     if job.prepare {
         cmd.arg("--prepare");
     }
-    job.options.add_to(&mut cmd);
+    if job.coop {
+        cmd.arg("--coop"); // it takes over the options pkp.exe was built with
+    } else {
+        job.options.add_to(&mut cmd);
+    }
     if let (true, Some(save)) = (job.options.optimize, &job.save_dir) {
         cmd.arg("--save-dir").arg(save);
     }

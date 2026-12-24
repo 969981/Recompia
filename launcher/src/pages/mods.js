@@ -8,8 +8,8 @@
 // In Recompia: Co-op (games.js `mods: 'coop'`) the page edits one co-op group's set only: no Browse, no install, order or remove (the
 // mods folder is the install's, looked after from Recompia), and never the global defaults.
 // Native mods (both games) are Recompia's own gameplay mods: Settings > Gameplay's rows, drawn and saved by the Settings page's own panel
-// (settings/panel.js, settings-schema.js NATIVE_MODS) in a part of their own. They are the active player's keys, so the scope picker
-// above the other mods never applies to them.
+// (settings/panel.js, settings-schema.js NATIVE_MODS) in a part of their own. They are a player's keys: the active player's, in co-op
+// those of the profile picked in Join as (join-profile.js). The scope picker above the other mods never applies to them.
 import './mods.css';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
@@ -20,6 +20,7 @@ import { gamePhase } from '../action.js';
 import { modLine, modState, sharingText } from '../achievements-model.js';
 import { allowQuestion, availableTags, badges, byLine, canMove, cardAction, cardSummary, detailsView, hostsLine, installQuestion, isSlider, keepScope, lockAction, modsTabs, nativeLine, nextVote, openingTab, ratingState, reviewNotice, runsCode, scopeArgs, scopeBadge, scopeOf, scopeOptions, settingValue, tagLabel, unlockQuestion } from '../mods-model.js';
 import { NATIVE_MODS } from '../settings-schema.js';
+import { joinProfile } from '../join-profile.js';
 import { mountPanel } from './settings/panel.js';
 
 const gameActive = (s) => ['starting', 'running', 'finishing'].includes(gamePhase(s.game));
@@ -261,8 +262,14 @@ export async function render(el, ctx) {
     nativeLoading = true;
     nativeError = '';
     draw();
+    let profiles = null;
+    let joining = null;   // co-op: whose mods these are, never quietly the active player's
     try {
-      native = await mountPanel(part('mods-native'), ctx, NATIVE_MODS);
+      if (coop) {
+        profiles = await api.profilesList();
+        joining = joinProfile(profiles.profiles);
+      }
+      native = await mountPanel(part('mods-native'), ctx, NATIVE_MODS, joining);
       if (left) return native.dispose();
     } catch (e) {
       nativeError = errText(e);
@@ -271,7 +278,7 @@ export async function render(el, ctx) {
     }
     draw();
     try {
-      el.querySelector('#mods-native-note').textContent = nativeLine(await api.profilesList());
+      el.querySelector('#mods-native-note').textContent = nativeLine(profiles ?? await api.profilesList(), joining);
     } catch (e) {
       console.warn('profiles_list', e);
     }

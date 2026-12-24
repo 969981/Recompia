@@ -96,6 +96,7 @@ impl crate::update::GameCode for GameStep {
             idle: self.idle,
             log: Some(self.log.clone()),
             prepare: true,
+            coop: false,
             options: self.options,
             save_dir: self.save_dir.clone(),
         };
