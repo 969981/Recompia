@@ -1,55 +1,59 @@
 # Changelog
 
-## Unreleased
+## 0.26.0 (build D: Doppelganger)
 
-### Co-op (beta, Windows)
-- **Play the story together again, on game 3.0.0.** Up to 3 players share one world that a server program on one PC keeps and saves. Host or join under **Recompia: Co-op** in the launcher; [the guide](docs/world-servers.md) has the steps. Solo is not affected.
-- **Progress is shared:** quests, requests, friendship, recipes, unlocks and the stamp card count for everyone, also for players who join later. Each player has their own bag, money and look.
-- **Everyone plays by the same rules.** Nobody is the host inside the game: abilities, building, talking, shops, the PC, travel and followers work for every player.
-- **Take your world with you.** Start a co-op world from a solo save, from a save of the first online co-op or from a 2.0.1a co-op world. It is always a copy; the original stays as it is.
-- **Your own mods run in co-op** when they only change your game, such as pictures, sound, the interface or the camera. A message at the start names those that stay off.
-- **Join as:** pick which profile plays, with its own character and mods.
-- **Co-op is set up only when you want it:** Set up builds just the single-player game. **Set up co-op** on the Co-op page adds the co-op programs, and later updates keep them up to date. If that fails, the single-player game is ready all the same, and the Co-op page says what went wrong.
-- **Still a beta:** the Co-op page says so at the top, with buttons to save the logs and to report a problem.
-- Everybody in a world needs the same Recompia version. Co-op needs game files of version 3.0.0.
+**Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0 the game is then built again once (new hook sites; from a few minutes to an hour, depending on your PC). The launcher does this during the update; if it shows **Finish update** afterwards, press it once. On Android, press **Set up again** once. On game 2.0.1a nothing more is needed. Saves and shaders are kept, no shader is translated again.
 
-### Fixed
-- A click on **Hold to Sort** in the bag sorts again.
-- Saves reach the disk completely before the old one is replaced on Linux.
+### Highlights
+- **Co-op is back as a beta (Windows, game 3.0.0):** up to 3 players play the story together in one shared world.
+- **Less memory on AMD graphics cards with 8 GB or more (Windows):** about 1.4 GB less video memory on an RX 9060 XT 16 GB, with the same picture and frame rate.
+- **Sharper picture** with FSR 3, DLSS, DLAA and SGSR 2: the game's own edge smoothing is skipped.
+- **Look Sensitivity** now goes past the game's top camera speed.
 
-### Added (World Server)
-- **Clean-room server-authoritative world client (`recompia-world`)**: rebuilt the world client from the ground up so the server owns all world, inventory, economy, and progression state while the client acts as a pure renderer and input sender.
-- **Native in-game UI across all menus**:
-  - **Talk & Choices**: server-driven dialogue and choice windows now render using the game's native message and choice UI, shown exclusively to the speaking player (no longer broadcast to other players' screens).
-  - **Bag (`X`)**: opens the game's native Bag screen with live grid refresh when the server updates your inventory, and routes item drops (with slot and stack count) authoritatively through the server.
-  - **Main Menu (`+`)**: opens the game's native Main Menu once unlocked in the world save.
-  - **PC, Shop, Challenges, Requests, Chests, Workbench Crafting, and Stamp Rally**: open and navigate using the game's native screens, with final state-changing commits (Shop Buy, Challenge Claim, Container Transfer, Craft Execute, and Stamp Rally Exchange) intercepted and executed authoritatively on the server.
-- **Server-driven targeting & ability HUD**: look-ray block outlines and ability cycling (`D-Pad Left` / `D-Pad Right`) are resolved by the server and synced to the client's native outline and ability display.
-- **Persistent client identity & seamless reconnect**: fresh clients generate a persistent UUID, seat cleanly in the server's player registry, skip redundant title/name-entry prompts on join and reconnect, and hold the loading fade until the stage is ready (preventing white-void flashes).
-- **Hard write-wall & logic-wall (dev/QA)**: client save memory is write-protected outside authorized server delta applies, and client-side gameplay mutators are cut with violation counters (`[world] wall = hard | detect | census`, defaulting to `hard` in dev builds and `detect` in release builds).
-- **Developer & testing tooling**:
-  - **Loopback JSON-RPC dev bridge (`NXRT_TEST_BRIDGE_PORT`, `NXRT_TESTTOOLS=1`)**: shared across solo `pkp`, `recompia-world`, and `recompia-server` for state inspection (`status`, `pos`, `bag`, `ui.screen`, `talk.text`, `npcs`, `target`, `ability`, `r_digest`, `wall.violations`), screenshots (`shot`), virtual gamepad input (`pad.*`), camera positioning (`camera.set`), and server/solo-only world controls (`tp`, `time.freeze`, `weather`, `npc.hold`, `bag.give`).
-  - **1-to-1 differential & reconnect test harness (`tools/world-diff/run_diff.py`)**: compares solo play against server + world client across 10 core gameplay scenarios (break, pickup, place, bag, drop, pickup drop, walk & NPC replication, talk, quest/main menu, PC center) plus 3x cold-reconnect persistence, with HTML reports and save-domain parity checks.
+### Known issues
+- Co-op is a beta: things can go wrong, and a co-op world can lose progress. Your single-player saves are not changed.
+- Co-op runs on Windows only, with game files of version 3.0.0, and with up to 3 players in a world.
+- Everybody in a co-op world needs the same Recompia version.
+- Recompia's own gameplay options work in co-op, except the item editor, the storage box tabs and the pause menu's Save button (the server saves by itself).
+- Community mods that change the world for others, such as stack sizes or weather, stay off in co-op, and so does Community Achievements. A message at the start names them.
 
-### Changed (World Server)
-- **Co-op launcher section**: World Server (Co-op v3) now replaces Co-op v2 under the **Co-op** (`Recompia: Co-op`) section on the launcher rail, removing the separate **Servers** tab and legacy Co-op v2 UI.
-- **Protocol v26**: bumped the world-server protocol version after removing legacy client-side screen, craft replay, digest repair, and outcome message types; server and client must be on the same build.
-- **Authoritative break, pickup, and place**: world edits and ground-item drops/pickups run directly in the server's acting scope from raw client input + camera ray, syncing back via cell deltas, ground-item spawns/despawns, and bag records.
-- **Pure puppet rendering**: remote players and NPCs run as pure server-driven puppets with replicated animations, lighting, and weather visuals, without running local AI or simulation on the client.
+### Co-op (beta)
+- Added co-op with a server program that keeps and saves the shared world. Host or join under **Recompia: Co-op** in the launcher; [the guide](https://github.com/Dittobyte/Recompia/blob/main/docs/world-servers.md) has the steps.
+- Added **Set up co-op** on the Co-op page: the co-op programs are built only when you ask for them, and later updates keep them up to date.
+- Added shared progress: quests, requests, friendship, recipes, unlocks and the stamp card count for everyone, also for players who join later.
+- Added a bag, money and look of their own for each player, kept on the server.
+- Added equal rules for all players: nobody is the host inside the game, so abilities, building, talking, shops, the PC, travel and followers work for everyone.
+- Added starting a world from a copy of a solo save, of a save of the first online co-op or of a 2.0.1a co-op world. The original stays as it is.
+- Added **Join as**: pick which profile plays, with its own character and mods.
+- Added your own mods in co-op when they only change your game, such as pictures, sound, the interface or the camera.
+- Added buttons on the Co-op page to save the logs and to report a problem.
+- Removed the first online co-op from the launcher; this one replaces it.
 
-### Added
-- Added a **Sharper picture (skip game FXAA)** option under every Upscaler choice, in the launcher's Settings and in the in-game Performance tab. It skips the game's own edge smoothing before the upscale, so fine detail stays sharper. The temporal upscalers (SGSR 2 and FSR 3 on phones; FSR 3, DLSS, DLAA and SGSR 2 on PC) smooth edges themselves; with SGSR or Off, edges look more jagged. Automatic by default: skipped under the temporal upscalers only, kept under SGSR and Off; On skips it everywhere.
-- The frame rate counter's **Full** detail shows the **input lag**: the time from the moment the game reads your input to the frame on the screen, median and longest of the last second (`Lag 47 ms (max 61)`). For comparing settings such as Frames Ahead; the touch screen or controller adds its own delay on top. Measured from the game's start when the Full counter is shown then.
+### Graphics
+- Added **Sharper picture (skip game FXAA)** under every Upscaler choice, in the launcher's Settings and in the in-game Performance tab (#1416, #1418).
+  - Automatic by default: skipped under FSR 3, DLSS, DLAA and SGSR 2, kept under SGSR and Off.
+  - **On** skips it everywhere; with SGSR or Off, edges then look more jagged.
 
-### Removed (World Server)
-- Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
-- Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
+### Performance
+- Changed how the game's graphics data is kept on AMD cards with 8 GB or more on Windows: only the parts in use take video memory (#1420).
+  - Other cards with 8 GB or more, and AMD cards on Linux, work as before. `pkp.ini` `[nvn] mirror_sparse = on` switches it on for them.
+- Reduced the graphics work of the frame rate counter and other overlays on HDR screens (#1415).
+- Added the **input lag** to the frame rate counter's **Full** detail: the time from reading your input to the frame on the screen, such as `Lag 47 ms (max 61)` (#1423).
+  - On phones without the older timing feature it uses the newer one (#1422).
+  - If you pick **Full** while playing, restart the game to measure.
 
-### Graphics and performance
-- **Less memory on AMD graphics cards with 8 GB or more (Windows).** **Before** the game's graphics data was copied to video memory in large blocks that were mostly unused, and large parts of the game's memory were held in RAM for the graphics card. **Now** only the parts that are used take video memory, and smaller parts are held in RAM: on an RX 9060 XT 16 GB the game uses about 1.4 GB less video memory and its total memory use falls by as much, with the same picture and frame rate. **Still not** Other cards with 8 GB or more, and AMD cards on Linux, work as before, because this has not been measured there. `[nvn] mirror_sparse = on` in `pkp.ini` switches it on for them.
+### Gameplay
+- Fixed a click on **Hold to Sort** in the bag doing nothing.
 
 ### Controls
-- **Look Sensitivity** now goes past the game's top camera speed: above 1 the right stick (and the touch overlay's stick) turns the camera faster than the game's own maximum, up to 3x at the top of the row. The default is now **1.25** (a setting still on the old default 1 moves to 1.25 once).
+- Changed **Look Sensitivity**: values above 1 turn the camera faster than the game's own maximum, up to 3x (#1424).
+  - Default: 1 ⇒ 1.25. A setting still on 1 moves to 1.25 once.
+
+### Linux & Steam Deck
+- Fixed a save being replaced before the new one was completely on the disk.
+
+### Contributors
+- Thanks to @Copexit for 6 PRs covering graphics, frame timing and controls (#1415, #1416, #1418, #1422, #1423, #1424).
 
 ## 0.25.11 (build C: Cerberus Hotfix a11)
 
