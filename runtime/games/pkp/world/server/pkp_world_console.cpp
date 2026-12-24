@@ -6,8 +6,12 @@
 #include "world/server/pkp_world_import.h"
 #include "world/server/pkp_world_requests.h"
 #include "world/server/pkp_world_server.h"
+#include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_weather.h"
+#include "world/server/pkp_world_abilities.h"
 
+#include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <deque>
 #include <mutex>
@@ -31,6 +35,15 @@ struct Console::Queue {
 namespace {
 
 constexpr const char* kTag = "world";
+
+// Ctrl+C, or the stop of a service manager (SIGTERM). The first one is the `stop` command; a second one ends the program at once.
+std::atomic<int> g_stop_signal{0};
+static_assert(std::atomic<int>::is_always_lock_free);
+
+void on_stop_signal(int sig) {
+    g_stop_signal.store(sig, std::memory_order_relaxed);
+    std::signal(sig, SIG_DFL);
+}
 
 void say(const std::string& line) {
     std::printf("%s\n", line.c_str());
@@ -57,6 +70,8 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
 }  // namespace
 
 Console::Console() : q_(std::make_shared<Queue>()) {
+    std::signal(SIGINT, on_stop_signal);
+    std::signal(SIGTERM, on_stop_signal);
     std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
     NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, backup, gather-logs, setblock <x> <y> <z> <block>, say <text>, stop, help)");
 }
@@ -72,7 +87,11 @@ bool Console::frame(Server& s) {
         closed = q_->closed;
         q_->closed = false;   // reported once
     }
-    if (closed) NXLOG_I(kTag, "console: stdin ended; no more commands (stop the server with Ctrl+C or by closing it)");
+    if (closed) NXLOG_I(kTag, "console: stdin ended; no more commands (Ctrl+C or a service stop still saves the world and stops the server)");
+    if (const int sig = g_stop_signal.exchange(0, std::memory_order_relaxed)) {
+        say("stopping the server (signal " + std::to_string(sig) + ")");
+        return true;
+    }
     for (const std::string& n : s.take_notes()) say(n);
     for (const std::string& n : world_import::take_notes()) say(n);
     for (const std::string& raw : lines) {
@@ -135,47 +154,44 @@ bool Console::frame(Server& s) {
                 say("give: item " + std::to_string(item) + " x" + std::to_string(count) + " goes into slot " + std::to_string(slot) +
                     "'s bag on the next game frame (its record; the player gets it as a bag record)");
             }
-        } else if (cmd == "travel") {   // P7/H11: by stage, area-entrance arrival (w2 0, w3 0)
-            unsigned v = 0;
-            if (std::sscanf(arg.c_str(), "%u", &v) != 1 || v < 1 || v > trip::kMaxStage) {
-                say("travel: give a stage (1..31)");
+        } else if (cmd == "putaside") {   // test worlds: the PC's Get Items page
+            unsigned list = 0, item = 0, count = 0;
+            if (std::sscanf(arg.c_str(), "%u %i %u", &list, &item, &count) != 3 || list > 1 || !item || item > 0x1fff || !count || count > 99) {
+                say("putaside: give a list (0 ordered, 1 put aside), an item id (1..0x1fff) and a count (1..99)");
+            } else {
+                actions::put_aside(list, item, static_cast<uint8_t>(count));
+                say("putaside: item " + std::to_string(item) + " x" + std::to_string(count) + " goes into list " + std::to_string(list) +
+                    " of the PC's Get Items page on the next game frame");
+            }
+        } else if (cmd == "travel" || cmd == "travelgate") {   // as the map does it (by area), or as an area gate does (by destination)
+            unsigned to = 0;
+            if (std::sscanf(arg.c_str(), "%u", &to) != 1 || to > trip::kMaxStage) {
+                say(cmd + ": give an area number (0..31)");
             } else {
                 trip::Move m;
-                m.stage = static_cast<uint8_t>(v);
-                m.w[1] = 0;
+                m.filer = cmd == "travel" ? trip::Filer::ByStage : trip::Filer::ByIndex;
+                (cmd == "travel" ? m.w[1] : m.w[0]) = cmd == "travel" ? 1 : 0;
+                if (cmd == "travel") m.stage = static_cast<uint8_t>(to);
+                else m.index = to;
                 say(s.travel(m));
             }
         } else if (cmd == "weather") {   // P7w
             unsigned id = 0, lock = 0;
             if (std::sscanf(arg.c_str(), "%u %u", &id, &lock) < 1) say("weather: give an id (1..4) and optionally 1 to lock it");
             else say(weather::set(id, lock != 0));
-        } else if (cmd == "follow" || cmd == "unfollow" || cmd == "followers") {   // P7 people (rig aid)
-            say(followers::command(cmd, arg));
-        } else if (cmd == "dream") {   // H8: Dream Island enter/leave
-            if (text::lower(arg) == "leave") {
-                say(s.dream_leave());
-            } else {
-                unsigned seed = 0, theme = 0, themed = 0;
-                const int n = std::sscanf(arg.c_str(), "%i %u %u", &seed, &theme, &themed);
-                if (n < 1 || seed == 0) {
-                    say("dream: give '<seed> [theme] [themed 0|1]' or 'leave'");
-                } else {
-                    // kDreamIslandEnter (0x9a50ac) takes theme 0 down 0x99d1a0, which does not enter (island phase stays 0; rig3 run 1):
-                    // the generator's themes are 1..0x11f6 (DREAM-ISLAND-WS-RE.md), so no theme means theme 1.
-                    if (theme == 0) {
-                        theme = 1;
-                        say("dream: no theme given: theme 1");
-                    }
-                    say(s.dream_enter(seed, static_cast<uint16_t>(theme), static_cast<uint8_t>(themed ? 1 : 0)));
-                }
-            }
+        } else if (cmd == "abilities") {   // test saves: every ability
+            say(abilities::command(arg));
+        } else if (cmd == "endtalk") {   // a talk that keeps its player
+            say(talks::end_now());
+        } else if (cmd == "followers") {   // P7 people (rig aid)
+            say(followers::command());
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
             say("commands: list | status | kick <name or UUID start> | save | backup | gather-logs | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
-                "give <slot> <item> <count> | travel <stage> | dream <seed> [theme] [themed] | dream leave | weather <id> [lock] | "
-                "follow <chara> <slot> | unfollow <chara> | followers | say <text> | stop");
+                "give <slot> <item> <count> | putaside <list> <item> <count> | weather <id> [lock] | abilities all|show|set <id>|clear <id> | "
+                "endtalk | followers | travel <area> | travelgate <destination> | say <text> | stop");
         } else {
             say("unknown command '" + cmd + "' (help lists them)");
         }

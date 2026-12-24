@@ -18,6 +18,8 @@ struct FeatureInstall {
     play::GameHost* host;
     const play::Settings& settings;   // play mode's settings in force now
     HookSet& hooks;                 // the module's hooks (the registry keeps the set for the whole session)
+    bool own_save = true;           // the save data are this game's to write; false in the co-op client, where they are the server's
+    bool coop = false;              // the co-op client: to the game it is a Link Play visitor from start to end
 };
 
 struct Feature {
@@ -33,6 +35,7 @@ struct Feature {
     // A layer over the picture (debug views, nxrt/overlay_canvas.h): the overlay's presenting thread, draw only after active said true.
     bool (*overlay_active)() = nullptr;
     void (*overlay_draw)(gfx::OverlayCanvas& c) = nullptr;
+    void (*leaving)(const char* why) = nullptr;                                  // the process ends now, without remove() (play_game.h GamePlay::leaving)
 };
 
 }  // namespace nxrt::games::pkp

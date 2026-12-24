@@ -57,6 +57,7 @@ CoreApi g_api = {
     &mt_setting_set_text,
     &mt_loader_gameplay_mods,
     &mt_loader_host_mods,
+    &mt_loader_hold,
 };
 
 bool find_json_key(const std::string& json, const char* key, size_t* value_pos) {
@@ -220,6 +221,7 @@ bool load_dynamic(const std::string& modtopia_dir) {
     ok &= resolve(h, "mt_setting_set_text", &next.setting_set_text);
     ok &= resolve(h, "mt_loader_gameplay_mods", &next.loader_gameplay_mods);
     ok &= resolve(h, "mt_loader_host_mods", &next.loader_host_mods);
+    ok &= resolve(h, "mt_loader_hold", &next.loader_hold);
     if (!ok) {
         close_lib(h);
         return false;

@@ -220,7 +220,7 @@ UiHost& ui_host();
 void toggle_fps_counter();
 
 // play_startup.cpp
-[[noreturn]] void quit_now(const char* why);
+[[noreturn]] void quit_now(const char* why, int code = 0);
 void quit_if_requested();          // ends the process when play::request_quit was called (the main thread, once a frame)
 
 // play_perf.cpp

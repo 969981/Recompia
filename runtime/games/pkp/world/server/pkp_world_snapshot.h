@@ -22,15 +22,28 @@ namespace nxrt::games::pkp::world::server::snapshot {
 void start(uint64_t base);   // sets the write tap
 void stop();                 // clears it
 
-// Asks for a world save now (`why` is logged: "join of X", "console save"). Asks while one is pending or running share it.
-void ask(const std::string& why);
+// Asks for a world save now (`why` is logged: "join of X", "console save"). Asks while one is pending share it. `mark` is the caller's own
+// monotonic stamp of what it knows the save will hold (the server's cell rows counted so far); when asks are shared the lowest mark
+// stays, and the finished Result returns it. 0 claims nothing.
+// `join`: a player waits for it.
+void ask(const std::string& why, uint64_t mark = 0, bool join = false);
 bool busy();   // asked and not finished
+
+// Game thread. What a talk or a scene keeps waiting: the save, for so long, and whether a joining player needs it.
+struct Held {
+    double seconds = 0;
+    bool join = false;
+};
+Held held();
+// Game thread: the game copies the world for a save now, or is about to. Never true for longer than kCopySeconds.
+bool copying();
 
 struct Result {
     bool ok = false;
     std::string why;                                    // !ok: what went wrong
     uint32_t id = 0;
     uint32_t gen = 0;                                   // the ask the save answered (regions::baseline was taken there, P6a)
+    uint64_t mark = 0;                                  // the lowest ask() mark of the request this save answered (ok or not)
     std::shared_ptr<const std::vector<uint8_t>> body;   // the Snapshot message body (ok)
     proto::SnapshotSizes sizes;
     std::vector<std::pair<std::string, size_t>> files;  // path, bytes
@@ -38,6 +51,12 @@ struct Result {
 };
 // A finished save since the last call: true with *out.
 bool take(Result* out);
+
+// Every run of the game's save, asked here or started by the game, is numbered when the game has taken its copy of the world: what
+// changes later is not in that save. watch: game thread, before anything else changes the world in this frame; the number of a save whose
+// copy was taken since the last call, else 0. written: the last save whose files are on disk (any thread).
+uint32_t watch();
+uint32_t written();
 
 void game_frame(::Ctx* c, uint64_t tick);
 

@@ -14,7 +14,9 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
 #include "core/pkp_layout.h"
+#include "nxrt/config.h"
 #include "nxrt/log.h"
+#include "nxrt/services_api.h"
 #include "world/proto/pkp_world_proto.h"
 
 namespace nxrt::games::pkp::world::title {
@@ -31,6 +33,8 @@ std::mutex g_id_mu;
 bool g_has_identity = false;
 std::string g_uuid;
 std::string g_name;
+std::atomic<void (*)(const std::string&)> g_ask{nullptr};   // set while the player still has to choose a name
+uint32_t g_ask_state = 0xffffffffu;                         // game thread: the title's state last logged
 
 uint64_t title_object() {
     const uint64_t owner = guest::rd<uint64_t>(g_base + L::kUiOwner);
@@ -100,13 +104,17 @@ void apply_handshake_identity() {
         guest::wr<uint32_t>(save + tbl_off + L::kPlayerNameLangOff, lang);
     }
     if (!g_identity_applied.exchange(true))
-        NXLOG_I(kTag, "%s: join handshake identity '%s' (lang %u) applied before title continue", g_who, name.c_str(), lang);
+        NXLOG_I(kTag, "%s: join handshake identity '%s' (lang %u) applied", g_who, name.c_str(), lang);
 }
 
 // Wholesale replacement of kTitleNameMissing (0xf71250): when the client has a confirmed handshake identity,
 // return 0 without inspecting G00 slot 0's 9-language table (which can differ by language or lack local S00).
 int on_title_name_missing(::Ctx* c, uint64_t, void*) {
     if (!g_base) return 0;
+    if (g_ask.load(std::memory_order_acquire)) {
+        c->x[0] = 1;
+        return 1;
+    }
     bool have = false;
     {
         std::lock_guard<std::mutex> lk(g_id_mu);
@@ -117,12 +125,75 @@ int on_title_name_missing(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// The language's slot of the name table the name entry writes.
+std::string entered_name() {
+    const uint64_t save = guest::deref(g_base + L::kSaveRoot);
+    const uint64_t lang_ptr = guest::deref(g_base + L::kLanguage);
+    if (!save || !lang_ptr || !guest::ok(lang_ptr, 4)) return {};
+    const uint32_t lang = guest::rd<uint32_t>(lang_ptr);
+    const uint64_t at = save + L::kPlayerNameTable + uint64_t{lang} * L::kPlayerNameTableStride;
+    if (lang >= L::kPlayerNameLangs || !guest::ok(at, L::kPlayerNameTableStride)) return {};
+    const char* p = reinterpret_cast<const char*>(at);
+    return std::string(p, strnlen(p, proto::kMaxNameBytes));
+}
+
+}  // namespace
+
+bool can_answer() { return nxrt::services::swkbdui::prompt_enabled() || nxrt::config_has("applet", "swkbd_text"); }
+
+namespace {
+
+// While the player has to choose a name: the title is the player's own. True as long as it does.
+bool asking(uint64_t obj) {
+    const auto chosen = g_ask.load(std::memory_order_acquire);
+    if (!chosen || !obj) return chosen != nullptr;
+    if (!can_answer()) {
+        NXLOG_I(kTag, "%s: no keyboard for a name here: the name from the join stays", g_who);
+        g_ask.store(nullptr, std::memory_order_release);
+        return false;
+    }
+    const uint32_t state = guest::rd<uint32_t>(obj + L::kTitleState), result = guest::rd<uint32_t>(obj + L::kTitleResult);
+    if (state != g_ask_state) {
+        NXLOG_I(kTag, "%s: a new player's title: state %u -> %u, result %d", g_who, g_ask_state, state, static_cast<int32_t>(result));
+        g_ask_state = state;
+    }
+    if (result != kContinue) return true;
+    const std::string name = entered_name();
+    g_ask.store(nullptr, std::memory_order_release);
+    if (name.empty()) {
+        NXLOG_W(kTag, "%s: the title goes on but no name was entered: the name from the join stays", g_who);
+        return false;
+    }
+    NXLOG_I(kTag, "%s: the player chose the name '%s'", g_who, name.c_str());
+    {
+        std::lock_guard<std::mutex> lk(g_id_mu);
+        g_name = name;
+        g_has_identity = true;
+    }
+    g_identity_applied.store(false, std::memory_order_relaxed);
+    chosen(name);
+    return false;
+}
+
+// The title hides its key guide when a press takes it out of its waiting state. Without the press the prompts would stay over the world
+// until the first menu.
+void hide_title_guide(::Ctx* c, uint64_t obj) {
+    const uint64_t mgr = guest::deref(guest::deref(g_base + L::kKeyGuideMgr));
+    if (!mgr) {
+        NXLOG_W(kTag, "%s: no key guide to hide after the title", g_who);
+        return;
+    }
+    const uint64_t player = guest::call(c, g_base + L::kWidgetPlayer, obj + L::kWidgetPlayerArg);
+    guest::call(c, g_base + L::kKeyGuideHide, mgr, player & 0xff, 0);
+}
+
 // Entry of the title's result getter, game thread.
 int on_title_result(::Ctx* c, uint64_t, void*) {
     if (g_held.load(std::memory_order_relaxed) || !g_base) return 0;
     clear_unclean_exit();
-    apply_handshake_identity();
     const uint64_t obj = title_object();
+    if (asking(obj)) return 0;
+    apply_handshake_identity();
     if (!obj || !guest::rd<uint8_t>(obj + L::kTitleInput) || guest::rd<uint32_t>(obj + L::kTitleState) != kWaiting ||
         guest::rd<uint32_t>(obj + L::kTitleResult) != kNoResult)
         return 0;
@@ -132,6 +203,7 @@ int on_title_result(::Ctx* c, uint64_t, void*) {
         return 0;
     }
     guest::wr<uint32_t>(obj + L::kTitleResult, kContinue);
+    hide_title_guide(c, obj);
     if (!g_passed.exchange(true)) NXLOG_I(kTag, "%s: past the title with no press (the world save continues)", g_who);
     return 0;
 }
@@ -153,12 +225,28 @@ void set_identity(const std::string& uuid_hex, const std::string& name) {
     g_identity_applied.store(false, std::memory_order_relaxed);
 }
 
+void ask_name(void (*chosen)(const std::string&)) {
+    g_ask_state = 0xffffffffu;
+    g_ask.store(chosen, std::memory_order_release);
+}
+
+void game_frame(bool stage_up) {
+    static bool was_up = false;   // game thread
+    if (!g_base) return;
+    if (stage_up && !was_up) {
+        g_identity_applied.store(false, std::memory_order_relaxed);
+        apply_handshake_identity();
+    }
+    was_up = stage_up;
+}
+
 void hold() {
     if (!g_held.exchange(true)) NXLOG_I(kTag, "%s: the title waits for the player's own press from now on", g_who);
 }
 
 void reset() {
     g_base = 0;
+    g_ask = nullptr;
     g_cleared = g_passed = g_name_logged = g_held = g_identity_applied = false;
     std::lock_guard<std::mutex> lk(g_id_mu);
     g_has_identity = false;

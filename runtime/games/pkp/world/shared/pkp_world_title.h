@@ -18,6 +18,14 @@ void install(HookSet& hooks, uint64_t base, const char* who);   // who: "server"
 // Sets the client's authoritative join-handshake identity (UUID + display name). Once non-empty, kTitleNameMissing (0xf71250)
 // is replaced wholesale for this client and the joining player's own name/UUID are applied before title continue. Any thread.
 void set_identity(const std::string& uuid_hex, const std::string& name);
+// Client, any thread, before the title comes up: this player never chose a name in this world. The title waits for the player's own press
+// and the game's own name entry comes, as for a save with no name in this language; `chosen` gets the name on the game thread. Only where
+// a player can type (the on-screen keyboard); elsewhere the name from the join stays.
+void ask_name(void (*chosen)(const std::string& name));
+// Client, game thread, every frame, inside the write wall's owner scope: the world load brings the world owner's name into the places the
+// game reads the own player's from, so the own one is written again each time the world comes up.
+void game_frame(bool stage_up);
+bool can_answer();   // a player sits here who can type and choose (not a test companion without a picture)
 void hold();    // from now on the title waits for the player's own press (a client that left its server; any thread)
 void reset();
 

@@ -72,8 +72,8 @@ int on_found(::Ctx* c, uint64_t, void*) {
 
 int on_habitat_scene(::Ctx* c, uint64_t, void*) {
     if (due(++g_scenes))
-        NXLOG_I(kTag, "domains: \"new habitat\" scene queued on the server (slot %u, habitat %u, placed %u, flag %u; from 0x%llx): no client "
-                      "plays it (the found bits reach them as field deltas)",
+        NXLOG_I(kTag, "domains: \"new habitat\" scene queued on the server (slot %u, habitat %u, placed %u, flag %u; from 0x%llx): each player's own "
+                      "game shows its player's finds",
                 static_cast<unsigned>(c->x[0] & 0xff), static_cast<unsigned>(c->x[1] & 0xffff), static_cast<unsigned>(c->x[2] & 0xffff),
                 static_cast<unsigned>(c->x[3] & 0xff), from(c));
     return 0;

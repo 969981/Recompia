@@ -277,10 +277,15 @@ export function openingTab(kind, wanted) {
   return ids.includes(wanted) ? wanted : ids[0];
 }
 
-/** What Native mods are and whose they are. Their keys are the active player's (player_settings.rs), so they follow the profile Play
- *  uses, in Solo and Co-op alike, not the profile or co-op save picked for the other mods. `profiles`: profiles_list, or null. */
-export function nativeLine(profiles) {
-  const name = profiles?.profiles?.find((p) => p.id === profiles.active)?.name;
+/** What Native mods are and whose they are. Their keys are a player's (player_settings.rs): in Solo the active profile's, the one Play
+ *  uses; in co-op those of `joining`, the profile picked in Join as (join-profile.js). Never the profile or co-op save picked for the
+ *  other mods. `profiles`: profiles_list, or null. */
+export function nativeLine(profiles, joining = null) {
+  const list = profiles?.profiles ?? [];
+  const name = list.find((p) => p.id === (joining ?? profiles?.active))?.name;
+  if (name && joining && list.length > 1) {   // with one profile there is no Join as
+    return t('Built into Recompia, so there is nothing to install. They belong to {name}, the profile picked in Join as on the co-op Home page.', { name });
+  }
   return name
     ? t('Built into Recompia, so there is nothing to install. They belong to the profile you play with ({name}), in Solo and in Co-op.', { name })
     : t('Built into Recompia, so there is nothing to install. They belong to the profile you play with, in Solo and in Co-op.');

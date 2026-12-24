@@ -7,13 +7,17 @@
 #include <fstream>
 #include <thread>
 
+#include "core/pkp_layout.h"
 #include "core/pkp_save_files.h"
 #include "core/pkp_save_uuid.h"
 #include "nxrt/build_id.h"
 #include "nxrt/entropy.h"
 #include "nxrt/file_write.h"
 #include "nxrt/log.h"
+#include "nxrt/notices.h"
+#include "world/shared/pkp_world_trace.h"
 #include "nxrt/play.h"
+#include "nxrt/services.h"
 #include "nxrt/text.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_logs_reply.h"
@@ -21,11 +25,29 @@
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
+#include "world/client/pkp_world_state_check.h"
+#include "world/shared/pkp_world_ledger.h"
+#include "world/shared/pkp_world_msg_policy.h"
+#include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
+#include "world/terminal/pkp_terminal_character.h"
+#include "world/terminal/pkp_terminal_follow.h"
+#include "world/terminal/pkp_terminal_stands.h"
+#include "world/terminal/pkp_terminal_habitats.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_pc.h"
+#include "world/terminal/pkp_terminal_photo_count.h"
+#include "world/terminal/pkp_terminal_menu.h"
+#include "world/terminal/pkp_terminal_own_waits.h"
+#include "world/terminal/pkp_terminal_pp.h"
+#include "world/terminal/pkp_terminal_roster.h"
 #include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_talk_screen.h"
+#include "world/terminal/pkp_terminal_leave.h"
 #include "world/terminal/pkp_terminal_travel.h"
+#include "world/terminal/pkp_terminal_tunnel.h"
+#include "world/terminal/pkp_terminal_world_items.h"
 
 namespace nxrt::games::pkp::world::terminal {
 namespace {
@@ -35,7 +57,10 @@ namespace wc = nxrt::games::pkp::world::client;
 using proto::kTag;
 
 constexpr int kPumpMs = 5;
+constexpr int kGoodbyeMs = 500;            // the longest a closing window waits for the client's lock
 constexpr double kWaitLogSeconds = 5.0;
+constexpr double kWaitTellSeconds = 15.0;    // a save takes about 5 s: after this long the player is told what the wait is about
+constexpr const char* kWaitNotice = "pkp.join_wait";
 constexpr double kPositionHz = 30.0;
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -55,19 +80,19 @@ bool load_local_identity(std::string* uuid, std::string* name) {
     }
     if (!proto::valid_uuid(u)) return false;
     *uuid = std::move(u);
-    *name = n.empty() ? std::string("Player") : std::move(n);
+    *name = n.empty() ? std::string(proto::kPlaceholderName) : std::move(n);
     return true;
 }
 
 void save_local_identity(const std::string& uuid, const std::string& name) {
     if (!proto::valid_uuid(uuid)) return;
     std::string err;
-    const std::string body = "uuid=" + uuid + "\nname=" + (name.empty() ? std::string("Player") : name) + "\n";
+    const std::string body = "uuid=" + uuid + "\nname=" + (name.empty() ? std::string(proto::kPlaceholderName) : name) + "\n";
     if (!nxrt::write_file_atomic(identity_file_path(), body, &err))
         NXLOG_W(kTag, "terminal: could not persist %s (%s)", identity_file_path().c_str(), err.c_str());
 }
 
-void identity(std::string* uuid, std::string* name, bool* from_s00) {
+void identity(std::string* uuid, std::string* name, bool* from_s00, bool* own_name) {
     // Check world_identity.ini first: a clean client with no pre-existing S00 creates a fresh S00/SYDAT.BIN
     // during its first boot (with a game-generated UUID), so world_identity.ini must take precedence on reconnects.
     std::string why;
@@ -84,18 +109,25 @@ void identity(std::string* uuid, std::string* name, bool* from_s00) {
         char hex[33];
         for (int i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", b[i]);
         *uuid = hex;
-        if (name->empty()) *name = "Player";
+        if (name->empty()) *name = proto::kPlaceholderName;
         save_local_identity(*uuid, *name);
         NXLOG_I(kTag, "terminal: no local S00 (%s); generated persistent client UUID %s, name '%s' in %s",
                 why.c_str(), uuid->c_str(), name->c_str(), kIdentityFile);
     }
     // Port the in-game character name from the active single-player save's CMNDAT.BIN (m_PlayerName) when available,
-    // since S00/SYDAT.BIN holds the default profile nickname ("Player") rather than the player's character name.
+    // since S00/SYDAT.BIN holds the default profile nickname (kPlaceholderName) rather than the player's character name.
     std::string char_name, name_why;
     if (save_character_name(&char_name, &name_why) && !char_name.empty()) {
         NXLOG_I(kTag, "terminal: ported character name '%s' from single-player CMNDAT (was '%s')",
                 char_name.c_str(), name->c_str());
         *name = std::move(char_name);
+        *own_name = true;
+    }
+    // Neither has a real name: the one of the launcher profile this player joins as.
+    const std::string& nickname = nxrt::services::profile().user_nickname;
+    if ((name->empty() || *name == proto::kPlaceholderName) && !nickname.empty() && nickname != *name) {
+        NXLOG_I(kTag, "terminal: this player's save has no name of its own: the profile's '%s' goes with hello", nickname.c_str());
+        *name = nickname;
     }
 }
 
@@ -103,11 +135,21 @@ void identity(std::string* uuid, std::string* name, bool* from_s00) {
 
 void TerminalClient::connect() {
     proto::Hello h = proto::local_hello(main_base_);
-    identity(&h.uuid, &h.name, &from_s00_);
+    identity(&h.uuid, &h.name, &from_s00_, &h.own_name);
     uuid_ = h.uuid;
     h.password = cfg_.password;
     std::string why;
-    if (save_look(&h.look, &why))
+    bool look = save_look(&h.look, &why);
+    if (look && h.look.size() != layout::kLookBytes) {   // written by another game version than the one that runs
+        std::vector<uint8_t> now = players::look_from_201(h.look);
+        look = !now.empty();
+        if (look)
+            NXLOG_I(kTag, "terminal: the look %s is from game 2.0.1a and was converted", text::hex_head(h.look, h.look.size()).c_str());
+        else
+            why = "a look of " + std::to_string(h.look.size()) + " bytes, this game version has " + std::to_string(layout::kLookBytes);
+        h.look = std::move(now);
+    }
+    if (look)
         NXLOG_I(kTag, "terminal: look %s goes with hello", text::hex_head(h.look, h.look.size()).c_str());
     else
         NXLOG_I(kTag, "terminal: no local look (%s); server keeps its record", why.c_str());
@@ -136,6 +178,11 @@ void TerminalClient::end(const std::string& why) {
     if (state_ == State::Ended) return;
     NXLOG_W(kTag, "terminal: session ended (%s); quitting (terminal client has no solo mode)", why.c_str());
     state_ = State::Ended;
+    input::leave_stream();
+    tunnel::leave_stream();
+    talk::clear("the session ended");
+    talk_screen::clear();
+    ledger::end(welcome_.slot, "session ended");
     play::request_quit("recompia-world: session ended");
 }
 
@@ -145,6 +192,10 @@ void TerminalClient::on_message(const wl::Event& e) {
     size_t n = 0;
     std::string why;
     if (!proto::parse(e.data, e.channel, &k, &body, &n, &why)) {
+        if (!e.data.empty() && e.data.front() == static_cast<uint8_t>(proto::Kind::Travel)) {
+            input::close_abilities();
+            tunnel::close();
+        }
         NXLOG_I(kTag, "terminal: message refused: %s", why.c_str());
         return;
     }
@@ -175,7 +226,7 @@ void TerminalClient::on_message(const wl::Event& e) {
                 wc::own_player::on_look(s.look);
                 return;
             }
-            if (s.kind == proto::EntityKind::Item) return wc::apply::on_item_spawn(s);
+            if (s.kind == proto::EntityKind::Item) return wc::apply::on_item_spawn(s, ++wire_seq_);
             wc::replica::on_spawn(s);
             return;
         }
@@ -183,7 +234,8 @@ void TerminalClient::on_message(const wl::Event& e) {
             proto::EntityDespawn d;
             if (!proto::decode(body, n, &d, &why)) break;
             ++rx_despawns_;
-            if (d.kind == proto::EntityKind::Item) return wc::apply::on_item_despawn(d.key);
+            // The taker's own game needs the taker too: at the server's answer to an area pick-up it books the item but flies nothing.
+            if (d.kind == proto::EntityKind::Item) return wc::apply::on_item_despawn(d.key, d.taker, ++wire_seq_);
             wc::replica::on_despawn(d);
             return;
         }
@@ -209,19 +261,28 @@ void TerminalClient::on_message(const wl::Event& e) {
             proto::CellDelta d;
             if (!proto::decode(body, n, &d, &why)) break;
             ++rx_cells_;
-            wc::apply::on_cells(d);
+            if (!d.rows.empty())
+                trace::event(trace::client, "received cells rows=%zu first=%08x last=%08x",
+                             d.rows.size(), d.rows.front().word, d.rows.back().word);
+            wc::apply::on_cells(d, ++wire_seq_);
             return;
         }
         case proto::Kind::PlayerRecord: {
             proto::PlayerRecord r;
             if (!proto::decode(body, n, &r, &why)) break;
-            wc::apply::on_record(r);
+            wc::apply::on_record(r, ++wire_seq_);
             return;
         }
         case proto::Kind::FieldDelta: {
             proto::FieldDelta d;
             if (!proto::decode(body, n, &d, &why)) break;
-            wc::shared::on_fields(std::move(d));
+            wc::shared::on_fields(std::move(d), ++wire_seq_);
+            return;
+        }
+        case proto::Kind::StateCheck: {
+            proto::StateCheck check;
+            if (!proto::decode(body, n, &check, &why)) break;
+            wc::state_check::on_check(std::move(check));
             return;
         }
         case proto::Kind::PlayerData: {
@@ -251,13 +312,64 @@ void TerminalClient::on_message(const wl::Event& e) {
         case proto::Kind::Refusal: {
             proto::Refusal f;
             if (!proto::decode(body, n, &f, &why)) break;
+            trace::activity(trace::client, "refused seq=%u %s", f.seq, proto::intent_name(f.type));
             NXLOG_I(kTag, "terminal: server refused %u (%s): %s", f.seq, proto::intent_name(f.type), f.why.c_str());
+            return;
+        }
+        case proto::Kind::IntentAnswer: {
+            proto::IntentAnswer a;
+            if (!proto::decode(body, n, &a, &why)) break;
+            menu::on_answer(std::move(a));
             return;
         }
         case proto::Kind::Prompt: {
             proto::Prompt pr;
             if (!proto::decode(body, n, &pr, &why)) break;
             hud::on_prompt(pr);
+            return;
+        }
+        case proto::Kind::AbilityStream: {
+            proto::AbilityStream stream;
+            if (!proto::decode(body, n, &stream, &why)) break;
+            if (state_ == State::Joined && stream.session == welcome_.session) {
+                input::on_ability_stream(stream);
+                tunnel::on_stream(stream);
+            }
+            return;
+        }
+        case proto::Kind::NativeTunnel: {
+            proto::NativeTunnel nt;
+            const bool read = proto::decode(body, n, &nt, &why);
+            if (!read || state_ != State::Joined || nt.session != welcome_.session) {
+                ledger::Event e;
+                e.c2s = false;
+                e.type = nt.type_hash;
+                e.epoch = nt.epoch;
+                e.seq = nt.seq;
+                e.reply_to = nt.reply_to;
+                e.bytes = static_cast<int>(n);
+                e.outcome = ledger::Outcome::Lost;
+                e.why = read ? "not joined, or another session's message" : "not readable: " + why;
+                ledger::record(e);
+            }
+            if (!read) break;
+            if (state_ == State::Joined && nt.session == welcome_.session) tunnel::on_incoming(std::move(nt), ++wire_seq_);
+            return;
+        }
+        case proto::Kind::GameEvent: {
+            proto::GameEvent ev;
+            if (!proto::decode(body, n, &ev, &why)) break;
+            if (state_ != State::Joined) return;
+            if (ev.event == layout::kGameEventParty) follow::on_incoming(ev);
+            else if (ev.event == layout::kGameEventStand) stands::on_incoming(ev);
+            else if (habitats::carries(ev.event)) habitats::on_incoming(std::move(ev), ++wire_seq_);
+            else world_items::on_incoming(std::move(ev), ++wire_seq_);
+            return;
+        }
+        case proto::Kind::Roster: {
+            proto::Roster r;
+            if (!proto::decode(body, n, &r, &why)) break;
+            if (state_ == State::Joined) roster::on_incoming(std::move(r));
             return;
         }
         case proto::Kind::Cue: {
@@ -267,21 +379,21 @@ void TerminalClient::on_message(const wl::Event& e) {
             return;
         }
         case proto::Kind::Present: {
-            proto::Present pr;
-            if (!proto::decode(body, n, &pr, &why)) break;
-            talk::on_present(pr);
+            proto::Present p;
+            if (!proto::decode(body, n, &p, &why)) break;
+            if (state_ != State::Joined) return;
+            talk_screen::on_present(p);
+            talk::on_present(p);
             return;
         }
         case proto::Kind::Travel: {
-            proto::Travel tr;
-            if (!proto::decode(body, n, &tr, &why)) break;
-            travel::on_message(tr);
+            proto::Travel t;
+            if (!proto::decode(body, n, &t, &why)) break;
+            if (state_ == State::Joined) travel::on_message(std::move(t));
             return;
         }
         case proto::Kind::Photo: {
-            proto::Photo ph;
-            if (!proto::decode(body, n, &ph, &why)) break;
-            wc::apply::on_photo(std::move(ph));
+            NXLOG_W(kTag, "terminal: legacy photo disabled");
             return;
         }
         default:
@@ -308,13 +420,17 @@ void TerminalClient::pump(double now_s) {
             state_ = State::Joined;
             member_.store(welcome_.slot, std::memory_order_release);
             joined_s_ = rtt_log_s_ = now_s;
-            const std::string resolved = welcome_.name.empty() ? std::string("Player") : welcome_.name;
+            const std::string resolved = welcome_.name.empty() ? std::string(proto::kPlaceholderName) : welcome_.name;
+            character::begin(welcome_.flags);   // before the name: with one, the title goes on by itself
             world::title::set_identity(uuid_, resolved);
             if (!from_s00_) save_local_identity(uuid_, resolved);
+            trace::begin(trace::client, welcome_.session, welcome_.slot);
+            ledger::begin(welcome_.slot, welcome_.session, resolved);
             NXLOG_I(kTag, "terminal: joined session %08x as slot %u '%s' (known=%u; %u/%u players, server tick %u/s) in %.2f s",
                     welcome_.session, welcome_.slot, resolved.c_str(), (welcome_.flags & proto::kWelcomeKnown) ? 1u : 0u,
                     welcome_.players, welcome_.max_players, welcome_.tick_hz, now_s - connect_s_);
         } else if (e.kind == wl::Event::Disconnected) {
+            if (state_ == State::Joined && e.reason != wl::Reason::Closed) trace::report(trace::client, "disconnected");
             const bool refused = e.reason == wl::Reason::Refused;
             NXLOG_I(kTag, "terminal: %s: %s (code 0x%x %s): %s", refused ? "refused" : "disconnected", wl::reason_name(e.reason),
                     static_cast<unsigned>(e.code), proto::code_name(e.code), e.text.c_str());
@@ -339,6 +455,15 @@ bool TerminalClient::await_snapshot(double timeout_s, proto::Snapshot* out, std:
             snapshot_ = {};
             have_snapshot_ = false;
             snapshot_served_ = true;
+            notices::post(kWaitNotice, "", 0);
+            if (state_ == State::Joined) {
+                std::vector<msg_policy::Closed> closed;
+                for (const auto& m : welcome_.closed_messages) closed.push_back({m.type, m.kinds});
+                msg_policy::apply(closed);
+                msg_policy::report("terminal");
+                input::bind_abilities(welcome_.session, out->id);
+                tunnel::bind(welcome_.session, out->id);
+            }
             NXLOG_I(kTag, "terminal: snapshot served to boot load in %.2f s (%zu files, %zu B)", t - t0, out->files.size(), snapshot_sizes_.raw);
             return true;
         }
@@ -354,6 +479,9 @@ bool TerminalClient::await_snapshot(double timeout_s, proto::Snapshot* out, std:
         }
         if (t - log_s >= kWaitLogSeconds) {
             log_s = t;
+            if (state_ == State::Joined && t - joined_s_ > kWaitTellSeconds)
+                notices::post(kWaitNotice, "Connected. Waiting for the server to save its world. This takes longer while another player is in a conversation.",
+                              3 * kWaitLogSeconds);
             NXLOG_I(kTag, "terminal: still waiting for snapshot (%.0f s; %s)", t - t0,
                     state_ == State::Joined ? "joined, awaiting save" : "connecting");
         }
@@ -362,14 +490,15 @@ bool TerminalClient::await_snapshot(double timeout_s, proto::Snapshot* out, std:
 }
 
 void TerminalClient::send_position(double now_s) {
-    if (travel::holding()) return;
     if (now_s - pos_s_ < 1.0 / kPositionHz) return;
     proto::Position p;
-    bool air = false;
-    if (!wc::replica::own_position(p.pos, &p.heading, &air, &p.anim)) return;
+    bool air = false, idle = false;
+    if (!wc::replica::own_position(p.pos, &p.heading, &air, &idle, &p.anim, &p.hand_item)) return;
     pos_s_ = now_s;
     p.seq = ++pos_seq_;
-    p.flags = static_cast<uint8_t>((wc::own_player::placed() ? proto::kPosPlaced : 0) | (air ? proto::kPosAirborne : 0));
+    const bool placed = wc::own_player::placed() && !wc::own_player::hazard_active();
+    p.flags = static_cast<uint8_t>((placed ? proto::kPosPlaced : 0) | (air ? proto::kPosAirborne : 0) | (idle ? proto::kPosIdle : 0) |
+                                   (pc::in_menu() ? proto::kPosInPc : 0) | (character::choosing() ? proto::kPosChoosing : 0));
     if (input::camera_ray(p.cam_pos, p.cam_dir)) p.flags |= proto::kPosHasRay;
     if ((p.flags & proto::kPosPlaced) && !placed_sent_) {
         placed_sent_ = true;
@@ -389,21 +518,67 @@ void TerminalClient::send_replies() {
         const std::vector<uint8_t> body = proto::encode(bundle);
         link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Logs, body.data(), body.size()));
     }
-    for (const proto::RawInput& ri : input::take_inputs()) {
-        const std::vector<uint8_t> body = proto::encode(ri);
-        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::RawInput, body.data(), body.size()));
+    for (const auto& ri : input::take_inputs()) {
+        const auto body = proto::encode(ri);
+        const bool queued = !body.empty() && link_->send(conn_, wl::Channel::Reliable,
+                                                        proto::frame(proto::Kind::RawInput, body.data(), body.size()));
+        trace::command(trace::client, queued ? "link-queued" : "link-rejected", ri);
     }
     for (const proto::Intent& in : input::take_intents()) {
         const std::vector<uint8_t> body = proto::encode(in);
-        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));
+        const bool queued = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));
+        trace::command(trace::client, queued ? "link-queued" : "link-rejected", in);
+        if (in.type == proto::IntentType::Place) {
+            // Log the actual serialized payload separately from the intercepted writer arguments.
+            proto::Intent wire;
+            std::string why;
+            if (proto::decode(body.data(), body.size(), &wire, &why))
+                trace::command(trace::client, "encoded", wire);
+            else
+                trace::activity(trace::client, "encode check seq=%u failed: %s", in.seq, why.c_str());
+        }
     }
-    for (const proto::Answer& ans : talk::take_answers()) {
-        const std::vector<uint8_t> body = proto::encode(ans);
-        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, body.data(), body.size()));
+    std::vector<proto::Answer> answers = talk::take_answers();
+    for (proto::Answer& a : talk_screen::take_answers()) answers.push_back(std::move(a));
+    for (const proto::Answer& a : answers) {
+        const std::vector<uint8_t> body = proto::encode(a);
+        if (!link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, body.data(), body.size())))
+            NXLOG_W(kTag, "terminal: answer to talk %u, %u could not be sent", a.talk, a.seq);
     }
-    for (const proto::Travel& tr : travel::take_outgoing()) {
-        const std::vector<uint8_t> body = proto::encode(tr);
+    for (const proto::NativeTunnel& nt : tunnel::take_outgoing()) {
+        const std::vector<uint8_t> body = proto::encode(nt);
+        const bool sent = !body.empty() && link_->send(conn_, wl::Channel::Reliable,
+                                                       proto::frame(proto::Kind::NativeTunnel, body.data(), body.size()));
+        tunnel::note_link(nt, sent);
+    }
+    for (const proto::Travel& t : travel::take_outgoing()) {
+        const std::vector<uint8_t> body = proto::encode(t);
         link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Travel, body.data(), body.size()));
+    }
+    for (const proto::StateReport& report : wc::state_check::take()) {
+        const std::vector<uint8_t> body = proto::encode(report);
+        link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::StateReport, body.data(), body.size()));
+    }
+    for (const proto::Character& msg : character::take()) {
+        const std::vector<uint8_t> body = proto::encode(msg);
+        const bool sent = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Character, body.data(), body.size()));
+        NXLOG_I(kTag, "terminal: chosen name '%s', look of %zu bytes %s", msg.name.c_str(), msg.look.size(), sent ? "sent" : "NOT sent");
+        if (!msg.name.empty() && !from_s00_) save_local_identity(uuid_, msg.name);
+    }
+    for (const proto::AbilityPP& msg : pp::take_pp()) {
+        const std::vector<uint8_t> body = proto::encode(msg);
+        if (!body.empty())
+            link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::AbilityPP, body.data(), body.size()));
+    }
+    for (const proto::AbilityCredit& msg : pp::take_credits()) {
+        const std::vector<uint8_t> body = proto::encode(msg);
+        if (!body.empty())
+            link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::AbilityCredit, body.data(), body.size()));
+    }
+    for (const proto::Photo& msg : photo_count::take()) {
+        const std::vector<uint8_t> body = proto::encode(msg);
+        if (!link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Photo, body.data(), body.size())))
+            NXLOG_W(kTag, "photo count: report %u NOT sent", msg.seq);
     }
 }
 
@@ -411,7 +586,11 @@ void TerminalClient::frame(double now_s) {
     std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
     if (!lk.owns_lock()) return;
     pump(now_s);
+    ledger::tick();
     if (state_ != State::Joined) return;
+    if (std::string why; tunnel::take_session_end(&why)) return end("Strength wait expired: " + why);
+    if (std::string why; travel::take_session_end(&why)) return end("area travel: " + why);
+    if (std::string why; own_waits::take_session_end(&why)) return end(why);
     if (unhandled_ != unhandled_logged_) {
         NXLOG_I(kTag, "terminal: %llu unhandled messages (last: %s)",
                 static_cast<unsigned long long>(unhandled_ - unhandled_logged_), unhandled_last_.c_str());
@@ -419,6 +598,7 @@ void TerminalClient::frame(double now_s) {
     }
     send_position(now_s);
     send_replies();
+    if (leave::take()) return end("the player left from the pause menu");   // after the last changes went out
     if (now_s - rtt_log_s_ < 1.0) return;
     rtt_log_s_ = now_s;
     NXLOG_I(kTag, "terminal: 1s: %llu states (%llu rows, %llu B), %llu spawns, %llu despawns, %llu times; %llu pos out (%u total)",
@@ -437,11 +617,36 @@ void TerminalClient::frame(double now_s) {
 
 void TerminalClient::stop() {
     std::lock_guard<std::mutex> lk(mu_);
+    input::leave_stream();
+    tunnel::leave_stream();
+    talk::clear("the client stopped");
+    talk_screen::clear();
+    ledger::end(welcome_.slot, "client stopped");
     if (!link_) return;
     if (state_ == State::Joined || state_ == State::Connecting) NXLOG_I(kTag, "terminal: closing session");
     link_->stop(proto::kByeClientQuit, "player closed recompia-world");
     link_.reset();
     state_ = State::Ended;
+}
+
+void TerminalClient::goodbye(const char* why) {
+    std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
+    for (int waited = 0; !lk.owns_lock() && waited < kGoodbyeMs; waited += 5) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        (void)lk.try_lock();
+    }
+    if (!lk.owns_lock()) {
+        NXLOG_W(kTag, "terminal: no goodbye to the server (%s): waited %d ms for the client's lock; the server sees a timeout instead", why, kGoodbyeMs);
+        return;
+    }
+    if (!link_ || state_ == State::Ended) {
+        NXLOG_I(kTag, "terminal: no goodbye to the server (%s): the session had already ended", why);
+        return;
+    }
+    // The link sends its goodbye twice before it returns. Other threads may still hold messages for it, so it is stopped, not freed.
+    link_->stop(proto::kByeClientQuit, "player closed recompia-world");
+    state_ = State::Ended;
+    NXLOG_I(kTag, "terminal: goodbye sent to the server (%s)", why);
 }
 
 }  // namespace nxrt::games::pkp::world::terminal

@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the menu operations a player sends as intents (pkp_world_menu_ops.h).
+// World server: the menu operations a player asks for (pkp_world_menu_ops.h).
 #include "world/server/pkp_world_menu_ops.h"
 
+#include <array>
 #include <cstring>
-#include <map>
+#include <mutex>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_player_data.h"
+#include "world/server/pkp_world_regions.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_container.h"
+#include "world/shared/pkp_world_list_marks.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::menu_ops {
@@ -18,236 +22,369 @@ namespace {
 
 using proto::kTag;
 namespace L = layout;
-constexpr uint64_t kSlot = 16, kSlotItem = 8, kSlotCount = 0xc;
-constexpr uint64_t kScratchRoom = 0x10000;   // the call's data sits there, its stack below
+constexpr uint64_t kStackRoom = 0x10000;   // below the frame the game was interrupted in
 
-using Totals = std::map<uint32_t, uint32_t>;   // item word (bits 0..30) -> count
+struct Waiting {
+    Answer answer;
+    uint64_t scan = 0;   // the region scans made when the request ran
+};
+std::vector<Waiting> g_waiting;   // game thread
+std::mutex g_mu;
+std::vector<Answer> g_ready;      // under g_mu
+std::vector<Answer> g_held;       // main thread: taken last tick
 
-void add(Totals& t, uint32_t item, uint32_t count) {
-    if (!(item & 0x1fff) || !count) return;
-    t[item & 0x7fffffff] += count;
+void answer(unsigned slot, const proto::Intent& in, bool ok, uint32_t value, const std::string& why) {
+    NXLOG_I(kTag, "menu ops: %s %u of %s: %s (%s)", proto::intent_name(in.type), in.seq, player_data::who(slot).c_str(), ok ? "done" : "refused",
+            why.c_str());
+    g_waiting.push_back({{slot, {in.seq, in.type, ok, value, why}}, regions::scans()});
 }
 
-std::string totals_diff(const Totals& a, const Totals& b) {
-    std::string s;
-    char t[64];
-    Totals all = a;
-    for (const auto& [k, v] : b) all.emplace(k, 0);
-    for (const auto& [k, v] : all) {
-        const auto ia = a.find(k), ib = b.find(k);
-        const uint32_t x = ia == a.end() ? 0 : ia->second, y = ib == b.end() ? 0 : ib->second;
-        if (x == y) continue;
-        std::snprintf(t, sizeof t, "%s0x%x %u -> %u", s.empty() ? "" : ", ", k, x, y);
-        s += t;
+// The records an operation can change, to put them back when it fails half way.
+class Undo {
+public:
+    explicit Undo(uint64_t base) : base_(base), root_(guest::deref(base + L::kSaveRoot)) {
+        ok_ = root_ && bag::read(base, &bag_);
+        for (size_t i = 0; i < kParts.size(); ++i) {
+            records_[i].resize(kParts[i].to - kParts[i].from);
+            ok_ = ok_ && guest::read(root_ + kParts[i].from, records_[i].data(), records_[i].size());
+        }
     }
-    return s;
-}
-
-// The 16-byte slots of a commit vector at `data` in the scratch area, and the vector {data, length} at `vec`.
-void put_vector(uint64_t vec, uint64_t data, const std::vector<proto::BagSlot>& slots) {
-    std::memset(reinterpret_cast<void*>(data), 0, slots.size() * kSlot);
-    for (size_t i = 0; i < slots.size(); ++i) {
-        guest::wr<uint32_t>(data + i * kSlot + kSlotItem, slots[i].item);
-        guest::wr<uint8_t>(data + i * kSlot + kSlotCount, slots[i].count);
+    bool ok() const { return ok_; }
+    const bag::Contents& bag() const { return bag_; }
+    // Only the bytes that differ are written. Says what they were, for the log.
+    std::string put_back() {
+        bag::Contents now;
+        bag::read(base_, &now);
+        const bool stacks = now.slots != bag_.slots;
+        bag::write(base_, bag_);
+        size_t bytes = 0;
+        std::string at;
+        char t[24];
+        for (size_t p = 0; p < kParts.size(); ++p) {
+            auto* live = reinterpret_cast<uint8_t*>(root_ + kParts[p].from);
+            for (size_t i = 0; i < records_[p].size(); ++i) {
+                if (live[i] == records_[p][i]) continue;
+                if (++bytes <= 12) {
+                    std::snprintf(t, sizeof t, " 0x%x", static_cast<unsigned>(kParts[p].from + i));
+                    at += t;
+                }
+                live[i] = records_[p][i];
+            }
+        }
+        return "put back: money " + std::to_string(now.money) + " -> " + std::to_string(bag_.money) + (stacks ? ", the bag" : "") + ", " +
+               std::to_string(bytes) + " record bytes" + (at.empty() ? "" : " at save root +" + at);
     }
-    guest::wr<uint64_t>(vec, data);
-    guest::wr<uint64_t>(vec + 8, slots.size());
+
+private:
+    struct Part {
+        uint32_t from, to;
+    };
+    static constexpr std::array<Part, 2> kParts{{{L::kMenuRecordFrom, L::kMenuRecordTo}, {L::kStampCard, L::kStampCardEnd}}};
+    uint64_t base_, root_;
+    std::array<std::vector<uint8_t>, kParts.size()> records_;
+    bag::Contents bag_;
+    bool ok_ = false;
+};
+
+// The acting player's ability points, as the server's game holds them.
+int32_t ability_points(uint64_t base) {
+    const uint64_t body = players::in_slot(base, 0), root = guest::deref(base + L::kSaveRoot);
+    uint32_t index = 0;
+    uint16_t pp = 0;
+    if (!body || !root || !guest::read(body + L::kPlayerAbilityComp + L::kAbilityPPIndex, index) || index >= players::kSlots) return -1;
+    return guest::read(root + L::kSaveSkills + L::kLiveSkillStride * index + L::kSkillPP, pp) ? pp : -1;
 }
 
-bool buy(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* what, std::string* why) {
-    const uint32_t entry = in.menu[1], count = in.menu[2], flag = in.menu[3];
-    if (!entry || entry > 0x7ff || !count || count > 999) {
-        *why = "a buy of entry " + std::to_string(entry) + " x" + std::to_string(count) + " is out of range";
+// In solo the shop screen makes these two calls once the item is handed over: the upgrades (bag size, ability points) are steps of the
+// game's story lines, and a hint's habitat becomes a found one. A player's screen leaves them to the server.
+std::string take_effect(::Ctx* c, uint64_t base, uint64_t cm, unsigned slot, uint32_t entry, uint64_t sp) {
+    const uint64_t bus = guest::deref(guest::deref(base + L::kGameState) + L::kStateEvent), root = guest::deref(base + L::kSaveRoot);
+    std::vector<uint8_t> before(L::kStoryLinesBytes), after(L::kStoryLinesBytes);
+    guest::read(root + L::kSaveStoryLines, before.data(), before.size());
+    const int32_t had = ability_points(base);
+    if (bus) guest::call(c, base + L::kShopBought, bus, entry, 0, 0, 0, sp);
+    guest::read(root + L::kSaveStoryLines, after.data(), after.size());
+    std::string said = bus ? "" : ", NO story bus: an upgrade has no effect";
+    char t[80];
+    for (uint32_t b = 0; b * L::kStoryLineSize < before.size(); ++b) {
+        const uint64_t at = b * L::kStoryLineSize;
+        if (!std::memcmp(&before[at], &after[at], L::kStoryLineSize)) continue;
+        std::snprintf(t, sizeof t, ", story line %u step %d -> %d", b, before[at + 0xa] | before[at + 0xb] << 8, after[at + 0xa] | after[at + 0xb] << 8);
+        said += t;
+    }
+    const int32_t has = ability_points(base);
+    if (had >= 0 && has > had) {
+        player_data::grant_pp(slot, static_cast<uint32_t>(has - had));
+        said += ", ability points +" + std::to_string(has - had);
+    }
+    const uint32_t item = static_cast<uint32_t>(guest::call(c, base + L::kShopItemOf, cm, entry, 0, 0, 0, sp));
+    if ((guest::call(c, base + L::kItemCategory, item, 0, 0, 0, 0, sp) & 0xff) == L::kItemCategoryHint) {
+        const uint32_t habitat = static_cast<uint32_t>(guest::call(c, base + L::kShopHintHabitat, entry, 0, 0, 0, 0, sp)) & 0xffffu;
+        guest::call(c, base + L::kHabitatFound, habitat, 0, 0, 0, 0, sp);
+        said += ", habitat " + std::to_string(habitat) + " found";
+    }
+    return said;
+}
+
+bool buy(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, std::string* why) {
+    const uint32_t entry = in.menu[1], count = in.menu[2];
+    const uint64_t cm = guest::deref(base + L::kChallengeManager);
+    if (!L::kShopItemOf || !cm || !entry || entry > L::kShopEntryMax || !count) {
+        *why = "no such shop entry " + std::to_string(entry) + " x" + std::to_string(count);
         return false;
     }
-    const uint64_t sp = guest::scratch(c, kScratchRoom);
-    const uint64_t r = guest::call_n<4>(c, base + L::kShopBuy, {0, entry, count, flag}, sp);
+    const uint64_t sp = guest::scratch(c, kStackRoom);
+    Undo undo(base);
+    if (!undo.ok()) {
+        *why = "the server's records are not readable";
+        return false;
+    }
+    const auto left = [&] { return static_cast<uint32_t>(guest::call(c, base + L::kShopLeft201, entry, 0, 0, 0, 0, sp)); };
+    const uint32_t before = left();
+    // The last argument would make it a visitor's order, put aside in the world. Here it goes into the buyer's bag.
+    const bool bought = guest::call_n<4>(c, base + L::kShopBuy, {0, entry, count, 0}, sp) & 1;
+    bag::Contents now;
+    bag::read(base, &now);
     char t[160];
-    std::snprintf(t, sizeof t, "the shop's buy of entry %u x%u (flag %u; the client's screen player %u) for the acting player: %s", entry, count, flag,
-                  in.menu[0], (r & 1) ? "bought" : "the game did not buy");
-    if (!(r & 1)) {
-        *why = std::string(t) + " (money, stock or room)";
-        return false;
-    }
-    *what = t;
-    return true;
+    std::snprintf(t, sizeof t, "entry %u x%u, money %u -> %u, left %u -> %u", entry, count, undo.bag().money, now.money, before, left());
+    *why = t;
+    *why += bought ? take_effect(c, base, cm, slot, entry, sp) : "; the game did not hand it over; " + undo.put_back();
+    return bought;
 }
 
-bool claim(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, std::string* what, std::string* why) {
+// The world's stamp card. The stamp screen makes these calls one after the other and a server has no screen, so they are made here in the
+// screen's order, for the player who asked. What it asks right before a step is asked again, a no ends it, and all of it happens or none.
+// `value`: the game's own reason why a stamp was refused.
+bool stamp(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why, uint32_t* value) {
+    const uint64_t root = guest::deref(base + L::kSaveRoot), state = guest::deref(base + L::kGameState);
+    std::array<uint8_t, L::kStampCurrentSize> card{}, now{};
+    if (!L::kStampPress || !root || !state || !guest::read(root + L::kStampCurrent, card.data(), card.size())) {
+        *why = "the server's card is not readable";
+        return false;
+    }
+    const uint64_t rally = state + L::kStampRally, sp = guest::scratch(c, kStackRoom);
+    Undo undo(base);
+    if (!undo.ok()) {
+        *why = "the server's records are not readable";
+        return false;
+    }
+    const auto card_allowed = [&] { return guest::call(c, base + L::kStampCardAllowed, 0, 0, 0, 0, 0, sp) & 1; };
+    const auto text = [](const std::array<uint8_t, L::kStampCurrentSize>& s) {
+        char t[32];
+        std::snprintf(t, sizeof t, "%u %u %u %u %u", s[0], s[1], s[2], s[3], s[4]);
+        return std::string(t);
+    };
+    switch (static_cast<proto::StampAction>(in.menu[0])) {
+        case proto::StampAction::Press: {
+            guest::wr<uint32_t>(sp + 0x80, 0);
+            if (!(guest::call(c, base + L::kStampCheck, rally, sp + 0x80, 0, 0, 0, sp) & 1)) {
+                *value = guest::rd<uint32_t>(sp + 0x80);
+                *why = "the game says no, reason " + std::to_string(*value) + ", card " + text(card);
+                return false;
+            }
+            // The next empty place on this card: another player may have stamped since this one looked.
+            if (!(guest::call(c, base + L::kStampNextPlace, 0, sp + 0x80, 0, 0, 0, sp) & 1)) {
+                *why = "no empty place, card " + text(card);
+                return false;
+            }
+            guest::call(c, base + L::kStampPress, rally, guest::rd<uint32_t>(sp + 0x80), 0, 0, 0, sp);
+            break;
+        }
+        case proto::StampAction::Exchange: {
+            const uint32_t first = card[0] | card[1] << 8 | card[2] << 16 | uint32_t{card[3]} << 24;
+            const uint64_t cm = guest::deref(base + L::kChallengeManager);
+            if (!cm || in.menu[1] != first || in.menu[2] != card[4]) {   // two players can exchange the same card at once
+                *why = "not the card the player saw: here " + text(card);
+                return false;
+            }
+            if (!card[0] || card[0] > L::kStampKinds || !card_allowed()) {   // the screen's own two questions
+                *why = "the game exchanges no such card here: " + text(card);
+                return false;
+            }
+            const uint32_t coins = static_cast<uint32_t>(guest::call(c, base + L::kStampExchangeSum, rally, 0, 0, 0, 0, sp));
+            const uint32_t had = static_cast<uint32_t>(guest::call(c, base + L::kMoneyGet, cm, 0, 0, 0, 0, sp));
+            guest::call(c, base + L::kMoneySet, cm, had + coins, 0, 0, 0, sp);
+            guest::call(c, base + L::kStampNewCard, rally, 0, 0, 0, 0, sp);
+            *why = std::to_string(coins) + " coins, money " + std::to_string(had) + " -> " +
+                   std::to_string(static_cast<uint32_t>(guest::call(c, base + L::kMoneyGet, cm, 0, 0, 0, 0, sp))) + ", ";
+            break;
+        }
+        case proto::StampAction::NewCard:
+            if (guest::rd<uint8_t>(root + L::kStampFlags) & L::kStampWeeks) {
+                *why = "the card is still good";
+                return false;
+            }
+            if (!card_allowed()) {
+                *why = "the game starts no card here";
+                return false;
+            }
+            guest::call(c, base + L::kStampNewCard, rally, 0, 0, 0, 0, sp);
+            break;
+        default: *why = "no such action"; return false;
+    }
+    guest::read(root + L::kStampCurrent, now.data(), now.size());
+    *why += "card " + text(card) + " -> " + text(now);
+    if (static_cast<proto::StampAction>(in.menu[0]) == proto::StampAction::NewCard || now != card) return true;
+    *why += "; the game left the card as it was; " + undo.put_back();
+    return false;
+}
+
+// What the player's screen must show for the request, whatever became of it: a claim's challenge state. 0: nothing, or not known.
+uint32_t standing(uint64_t base, const proto::Intent& in) {
     const uint32_t id = in.menu[0];
-    if (!id || id > L::kChallengeMax) {
-        *why = "challenge id " + std::to_string(id) + " is out of range";
-        return false;
-    }
-    const uint64_t root = guest::deref(base + L::kSaveRoot), cm = guest::deref(base + L::kChallengeManager);
-    if (!root || !cm) {
-        *why = "no save root or challenge manager on the server";
-        return false;
-    }
-    const uint64_t state_at = root + L::kSaveChallenges + uint64_t{id} * L::kChallengeSize;
-    const uint8_t was = guest::rd<uint8_t>(state_at);
-    if (player_data::claimed(slot, static_cast<uint16_t>(id))) {
-        *why = "this player claimed challenge " + std::to_string(id) + " already (world state " + std::to_string(was) + ")";
-        return false;
-    }
-    if (was < L::kChallengeDone) {
-        *why = "challenge " + std::to_string(id) + " is not done (world state " + std::to_string(was) + ")";
-        return false;
-    }
-    if (was == L::kChallengeClaimed) guest::wr<uint8_t>(state_at, L::kChallengeDone);   // claimed by another player: open for this one
-    const uint64_t sp = guest::scratch(c, kScratchRoom);
-    const uint64_t r = guest::call(c, base + L::kChallengeClaim, cm, id, 0, 0, 0, sp);
-    const uint8_t now = guest::rd<uint8_t>(state_at);
-    char t[200];
-    std::snprintf(t, sizeof t, "the claim of challenge %u (world state %u%s) returned %llu, state now %u", id, was,
-                  was == L::kChallengeClaimed ? ", claimed by another player: set to 3 for this player's claim" : "",
-                  static_cast<unsigned long long>(r & 0xff), now);
-    if (now != L::kChallengeClaimed) {
-        if (was == L::kChallengeClaimed) guest::wr<uint8_t>(state_at, was);
-        *why = std::string(t) + ": the game did not claim it";
-        return false;
-    }
-    player_data::add_claim(slot, static_cast<uint16_t>(id));
-    *what = t;
-    return true;
+    const uint64_t root = guest::deref(base + L::kSaveRoot);
+    if (in.type != proto::IntentType::Claim || !root || !id || id > L::kChallengeMax) return 0;
+    const uint64_t at = root + L::kSaveChallenges + id * L::kChallengeSize;
+    return guest::ok(at, 1) ? guest::rd<uint8_t>(at) : 0;
 }
 
-bool container(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* what, std::string* why) {
-    const uint32_t kind = in.menu[0], type = in.menu[1], id = in.menu[2], bag_kind = in.menu[3];
-    char t[256];
-    if (kind == L::kCommitKindBag || kind == L::kCommitKindBag2 || static_cast<int8_t>(kind) == static_cast<int8_t>(L::kCommitKindNone)) {
-        *why = "container kind " + std::to_string(kind) + " is not a container";
-        return false;
-    }
-    if (in.bag.size() != proto::kBagSlots || in.slots.size() > container::kMaxSlots) {
-        *why = "a container move with " + std::to_string(in.bag.size()) + " bag slots and " + std::to_string(in.slots.size()) + " container slots";
-        return false;
-    }
-    container::Slice sl;
-    if (!container::slice(c, base, kind, type, id, &sl)) {
-        std::snprintf(t, sizeof t, "container (kind %u type %u id %u) has no slice on the server (store 0x%llx, first %u, count %u)", kind, type, id,
-                      static_cast<unsigned long long>(sl.store), sl.first, sl.count);
-        *why = t;
-        return false;
-    }
-    const uint32_t first = sl.first, count = sl.count;
-    const uint64_t store = sl.store;
-    bag::Contents now_bag;
-    bag::read(base, &now_bag);
-    Totals before, after;
-    for (const proto::BagSlot& s : now_bag.slots) add(before, s.item, s.count);
-    for (const proto::BagSlot& s : container::read(sl)) add(before, s.item, s.count);
-    for (const proto::BagSlot& s : in.bag) add(after, s.item, s.count);
-    for (const proto::BagSlot& s : in.slots) add(after, s.item, s.count);
-    if (before != after) {
-        *why = "the move changes what the bag and the container hold together: " + totals_diff(before, after);
-        return false;
-    }
-    const uint64_t sp = guest::scratch(c, kScratchRoom);
-    const uint64_t vec = sp + 0x200, data = sp + 0x300;
-    put_vector(vec, data, in.bag);
-    const uint64_t rb = guest::call(c, base + L::kBagCommit, 0, bag_kind, vec, type, id, sp);
-    put_vector(vec, data, in.slots);
-    const uint64_t rc = guest::call(c, base + L::kContainerCommit, 0, kind, vec, type, id, sp);
-    std::snprintf(t, sizeof t, "container move (kind %u type %u id %u: slice %u + %u at store 0x%llx; %zu slots sent): bag commit (kind %u) %llu, "
-                  "container commit %llu",
-                  kind, type, id, first, count, static_cast<unsigned long long>(store), in.slots.size(), bag_kind, static_cast<unsigned long long>(rb & 0xff),
-                  static_cast<unsigned long long>(rc & 0xff));
-    if (!(rc & 1)) {
-        *why = std::string(t) + ": the game did not take it";
-        return false;
-    }
-    *what = t;
-    return true;
+// The date the game wrote for a claim; 0/0/0: none.
+std::string claim_date(uint64_t base, uint32_t id) {
+    const uint64_t root = guest::deref(base + L::kSaveRoot);
+    uint16_t d[3] = {};
+    if (!root || !L::kChallengeDate) return "unknown";
+    guest::read(root + L::kSaveChallenges + id * L::kChallengeSize - L::kChallengeDate, d);
+    return std::to_string(d[0]) + "/" + std::to_string(d[1]) + "/" + std::to_string(d[2]);
 }
 
-bool craft(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* what, std::string* why) {
-    const uint32_t recipe_id = in.menu[0], count = in.menu[1];
-    if (!recipe_id || !count || count > 999u) {
-        *why = "craft recipe " + std::to_string(recipe_id) + " x" + std::to_string(count) + " is out of range";
+bool claim(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why) {
+    const uint64_t cm = guest::deref(base + L::kChallengeManager);
+    const uint32_t before = standing(base, in);
+    const std::string which = "challenge " + std::to_string(in.menu[0]);
+    if (!cm || before != L::kChallengeDone) {   // the game's claim pays without looking
+        *why = which + (before == L::kChallengeClaimed ? " is already claimed" : " has nothing to claim, state " + std::to_string(before));
         return false;
     }
-    const uint64_t sp = guest::scratch(c, kScratchRoom);
-    // 0x74eae0 reads *(uint16_t*)(wb + 10) unconditionally; place zeroed dummy workbench ABOVE stack (sp+0x200) so 0x74df80's frame cannot collide.
-    const uint64_t wb = sp + 0x200;
-    std::memset(reinterpret_cast<void*>(wb), 0, 0x80);
-    // Always consume materials on server (w3 = 1; never trust client's consume flag).
-    const uint64_t r = guest::call_n<5>(c, base + L::kCraftExecute, {wb, recipe_id, count, 1, 0}, sp);
+    bag::Contents had, has;
+    bag::read(base, &had);
+    guest::call(c, base + L::kChallengeClaim, cm, in.menu[0], 0, 0, 0, guest::scratch(c, kStackRoom));
+    bag::read(base, &has);
+    const uint32_t now = standing(base, in);
+    *why = which + ", state " + std::to_string(before) + " -> " + std::to_string(now) + ", money " + std::to_string(had.money) + " -> " +
+           std::to_string(has.money) + ", dated " + claim_date(base, in.menu[0]);
+    return now == L::kChallengeClaimed;
+}
+
+bool take_out(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why, uint32_t* value) {
+    const auto which = static_cast<proto::TakeOut>(in.menu[0] & 0xffu);
+    const uint32_t list = in.menu[0] >> 8, index = which == proto::TakeOut::All ? 0 : in.menu[1];
+    container::Slice box;
+    if (which > proto::TakeOut::Half || list >= std::size(L::kGetItemsBox) ||
+        !container::world_slice(c, base, L::kGetItemsBox[list], 0, false, &box)) {
+        *why = "no such list or button, " + std::to_string(in.menu[0]);
+        return false;
+    }
+    const proto::BagSlot there = container::filled(box, index);
     char t[160];
-    std::snprintf(t, sizeof t, "craft recipe %u x%u: returned %llu", recipe_id, count, static_cast<unsigned long long>(r & 0xff));
-    if (!(r & 1)) {
-        *why = std::string(t) + ": the game did not craft it";
+    std::snprintf(t, sizeof t, "button %u, list %u, place %u: item word 0x%x x%u", static_cast<unsigned>(which), list, index, there.item, there.count);
+    *why = t;
+    if (!there.item || (which != proto::TakeOut::All && there.item != in.menu[3])) {   // another player was first
+        std::snprintf(t, sizeof t, ", the player saw 0x%x", in.menu[3]);
+        *why += t;
         return false;
     }
-    *what = t;
-    return true;
+    const auto pieces = [&] {
+        uint32_t n = 0;
+        for (const proto::BagSlot& s : container::read(box)) n += s.item & 0x1fffu ? s.count : 0;
+        return n;
+    };
+    const uint32_t before = pieces();
+    const uint64_t sp = guest::scratch(c, kStackRoom), result = sp + 0x80, cell = sp + 0x90;
+    guest::wr<uint32_t>(result, ~0u);
+    guest::wr<uint32_t>(result + 4, 0);
+    guest::wr<uint32_t>(cell, in.menu[2]);
+    if (which == proto::TakeOut::All) guest::call_n<3>(c, base + L::kGetItemsAll, {0, list, result}, sp);
+    else if (which == proto::TakeOut::Stack) guest::call_n<4>(c, base + L::kGetItemsStack, {0, list, index, result}, sp);
+    else guest::call_n<6>(c, base + L::kGetItemsPieces, {0, list, index, which == proto::TakeOut::Half, cell, result}, sp);
+    const uint32_t outcome = guest::rd<uint32_t>(result), after = pieces();
+    std::snprintf(t, sizeof t, ", result %d, pieces in the list %u -> %u", static_cast<int32_t>(outcome), before, after);
+    *why += t;
+    *value = (outcome & 0xffu) | (guest::rd<uint32_t>(cell) & 0xffu) << 8 | (guest::rd<uint32_t>(result + 4) & 0xffffu) << 16;
+    return outcome <= 2;
 }
 
-bool stamp_exchange(::Ctx* c, uint64_t base, const proto::Intent&, std::string* what, std::string* why) {
-    const uint64_t root = guest::deref(base + L::kSaveRoot), cm = guest::deref(base + L::kChallengeManager);
-    if (!root || !cm) {
-        *why = "no save root or challenge manager on server";
-        return false;
+// The tip a player's game unlocked, 0: the mark is something else.
+uint32_t unlocked_tip(const proto::Intent& in) {
+    const uint32_t at = in.menu[0] - static_cast<uint32_t>(L::kTipSeenBase);
+    return (in.menu[1] & in.menu[2] & 1) && at % 2 == 0 && at / 2 <= L::kTipMax ? at / 2 : 0;
+}
+
+// Not a plain store: the game's unlock also fills in the topic the tip belongs to and makes that one new again.
+void unlock_tip(::Ctx* c, uint64_t base, uint64_t root, unsigned slot, uint32_t id) {
+    const uint64_t at = root + L::kTipSeenBase + id * 2ull;
+    const unsigned before = guest::rd<uint8_t>(at);
+    guest::call(c, base + L::kTipUnlockCall, root + L::kTipUnlockRoot, id, 1);
+    NXLOG_I(kTag, "menu ops: %s unlocked tip %u: 0x%x -> 0x%x, for the whole world", player_data::who(slot).c_str(), id, before,
+            unsigned(guest::rd<uint8_t>(at)));
+}
+
+void mark(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
+    static uint32_t n = 0;
+    const uint64_t root = guest::deref(base + L::kSaveRoot);
+    if (const uint32_t tip = unlocked_tip(in); tip && root) return unlock_tip(c, base, root, slot, tip);
+    const list_marks::Edit e = list_marks::plan(root, in.menu[0], in.menu[1], in.menu[2]);
+    if (!e.mark) {
+        NXLOG_W(kTag, "menu ops: mark of %s left out: no list keeps one at save root +0x%x, or the save is not up", player_data::who(slot).c_str(),
+                in.menu[0]);
+        return;
     }
-    const uint64_t sp = guest::scratch(c, kScratchRoom);
-    const uint32_t total = static_cast<uint32_t>(guest::call_n<0>(c, base + L::kStampExchangeSum, {}, sp));
-    if (total == 0) {
-        *why = "stamp exchange total is 0";
-        return false;
-    }
-    if (!guest::ok(root + L::kStampCurrent, L::kStampCurrentSize)) {
-        *why = "stamp current area not readable on server";
-        return false;
-    }
-    const uint32_t cur = static_cast<uint32_t>(guest::call_n<1>(c, base + L::kMoneyGet, {cm}, sp));
-    guest::call_n<2>(c, base + L::kMoneySet, {cm, cur + total}, sp);
-    // Consume the 5 current-stamp bytes at R+kStampCurrent so replaying StampExchange cannot pay twice.
-    std::memset(reinterpret_cast<void*>(root + L::kStampCurrent), 0, L::kStampCurrentSize);
-    char t[128];
-    std::snprintf(t, sizeof t, "stamp exchange paid %u coins (%u -> %u) and cleared current stamps", total, cur, cur + total);
-    *what = t;
-    return true;
+    std::memcpy(reinterpret_cast<void*>(root + in.menu[0]), &e.after, e.mark->width);
+    if (++n <= 40 || n % 100 == 0)
+        NXLOG_I(kTag, "menu ops: %s looked at %s: save root +0x%x 0x%x -> 0x%x (%u marks so far)", player_data::who(slot).c_str(), e.mark->name,
+                in.menu[0], e.before, e.after, n);
 }
 
 }  // namespace
 
-uint8_t challenge_state(uint64_t base, uint32_t id) {
-    const uint64_t root = guest::deref(base + L::kSaveRoot);
-    return root && id && id <= L::kChallengeMax ? guest::rd<uint8_t>(root + L::kSaveChallenges + uint64_t{id} * L::kChallengeSize) : 0;
+bool handles(proto::IntentType t) {
+    return t == proto::IntentType::Buy || t == proto::IntentType::Claim || t == proto::IntentType::Stamp ||
+           t == proto::IntentType::Mark || t == proto::IntentType::TakeOut;
 }
 
-bool run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, std::string* what, std::string* why) {
-    switch (in.type) {
-        case proto::IntentType::Buy: return buy(c, base, in, what, why);
-        case proto::IntentType::Claim: return claim(c, base, slot, in, what, why);
-        case proto::IntentType::Container: return container(c, base, in, what, why);
-        case proto::IntentType::Craft: return craft(c, base, in, what, why);
-        case proto::IntentType::StampExchange: return stamp_exchange(c, base, in, what, why);
-        default: *why = "not a menu operation"; return false;
-    }
+void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
+    if (in.type == proto::IntentType::Mark) return mark(c, base, slot, in);
+    std::string why, scope;
+    bool ok = false;
+    uint32_t value = 0;
+    const auto body = [&] {
+        ok = in.type == proto::IntentType::Claim   ? claim(c, base, in, &why)
+             : in.type == proto::IntentType::Stamp ? stamp(c, base, in, &why, &value)
+             : in.type == proto::IntentType::TakeOut ? take_out(c, base, in, &why, &value)
+                                                   : buy(c, base, slot, in, &why);
+    };
+    if (!actions::act(c, slot, 0, proto::intent_name(in.type), body, &scope)) why = scope;
+    answer(slot, in, ok, in.type == proto::IntentType::Claim ? standing(base, in) : value, why);
 }
 
-void reset_check(uint64_t base) {
-    if (!guest::deref(base + L::kSaveRoot) || !players::world_up(base)) return;   // before the world's save is in, the states read 0
-    static bool logged = false;
-    if (!logged) {   // once: what the world's challenges are at (the claimable ones by id)
-        logged = true;
-        std::string done;
-        int n[5] = {};
-        for (uint32_t id = 1; id <= L::kChallengeMax; ++id) {
-            const uint8_t s = challenge_state(base, id);
-            if (s <= 4) ++n[s];
-            if (s == L::kChallengeDone && done.size() < 400) done += (done.empty() ? "" : ",") + std::to_string(id);
-        }
-        NXLOG_I(kTag, "menu ops: the world's challenges at the first check: %d unseen, %d / %d open, %d done (to claim: %s), %d claimed", n[0], n[1], n[2],
-                n[3], done.empty() ? "none" : done.c_str(), n[4]);
-    }
-    for (uint16_t id : player_data::all_claims()) {
-        const uint8_t s = challenge_state(base, id);
-        if (s >= L::kChallengeDone) continue;
-        const int n = player_data::clear_claim(id);
-        NXLOG_I(kTag, "menu ops: challenge %u is open again in the world (state %u): dropped from %d players' claims", id, s, n);
-    }
+void refuse(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, const std::string& why) {
+    if (in.type == proto::IntentType::Mark) return mark(c, base, slot, in);
+    answer(slot, in, false, standing(base, in), why);
+}
+
+void game_frame(bool stage_up) {
+    if (g_waiting.empty()) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::erase_if(g_waiting, [&](Waiting& w) {
+        if (stage_up && regions::scans() == w.scan) return false;   // without a stage there are no scans to wait for
+        g_ready.push_back(std::move(w.answer));
+        return true;
+    });
+}
+
+// A bag or a delta made just before an answer can still miss this tick's sends: the answer goes one tick later.
+std::vector<Answer> take() {
+    std::vector<Answer> now = std::move(g_held);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_held = std::move(g_ready);
+    g_ready.clear();
+    return now;
+}
+
+void stop() {
+    g_waiting.clear();
+    g_held.clear();
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_ready.clear();
 }
 
 }  // namespace nxrt::games::pkp::world::server::menu_ops

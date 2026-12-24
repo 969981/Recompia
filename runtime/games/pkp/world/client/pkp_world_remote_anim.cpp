@@ -27,9 +27,10 @@ struct ResAnim {
     double motion_s = 0;
 };
 struct BodyAnim {
-    uint16_t form = 0, pack = 0, motion = 0, server_motion = 0;
-    int form_tries = 0;
-    double form_s = 0, motion_s = 0, form_since = 0;
+    uint16_t form = 0, motion = 0, server_motion = 0, server_action = 0;
+    double motion_s = 0, form_s = 0;
+    bool changing = false, late = false;
+    unsigned action_logs = 0, carried_logs = 0;
     uint64_t plays = 0, refused = 0, overridden = 0;
     bool logged = false;
 };
@@ -49,6 +50,8 @@ void start(uint64_t base) {
     g_act_started = g_act_refused = g_act_logged = 0;
     g_res_motion_plays = g_res_motion_refused = 0;
 }
+
+void resident_gone(uint16_t chara) { g_res.erase(chara); }
 
 void area_load() {
     g_res.clear();
@@ -95,31 +98,40 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
                 guest::rd<uint16_t>(ch + L::kPlayerForm), guest::rd<uint16_t>(ch + L::kPlayerWantedForm), want.form, want.motion, want.action);
     }
     const uint16_t form_now = guest::rd<uint16_t>(ch + L::kPlayerForm);
-    if (want.form && want.form != b.form) {   // a new form from the server: the old pack goes back, the tries start over
-        NXLOG_I(kTag, "remote anim: player member %u form %u -> %u (its own client's; here %u)", member, b.form, want.form, form_now);
-        anim::release_pack(c, g_base, b.pack);
-        b.form = want.form;
-        b.pack = 0;
-        b.form_tries = 0;
-        b.form_s = 0;
-        b.form_since = t;
+    if (anim::show_carried(ch, want.carried) && (++b.carried_logs <= 60 || b.carried_logs % 100 == 0))
+        NXLOG_I(kTag, "remote anim: player member %u now shows block %u object %u item %u (action %u, change %u)", member, want.carried.block,
+                want.carried.part, want.carried.item, want.action, b.carried_logs);
+    // Which motion each of the other player's actions shows with.
+    if (want.action != b.server_action) {
+        b.server_action = want.action;
+        if (++b.action_logs <= 60 || b.action_logs % 100 == 0)
+            NXLOG_I(kTag, "remote anim: player member %u now does action %u with motion %u in form %u (change %u; the body: form %u, motion %u)",
+                    member, want.action, want.motion, want.form, b.action_logs, form_now, anim::motion_index(c, g_base, ch));
     }
-    if (want.form && form_now != want.form) {
-        if (b.form_tries < kFormTries && t - b.form_s >= kFormRetrySeconds) {
+    if (want.form && want.form != form_now) {
+        if (want.form != b.form || !b.changing) {
+            const bool asked = anim::want_form(c, ch, want.form);
+            b.changing = true;
+            b.late = false;
             b.form_s = t;
-            ++b.form_tries;
-            const anim::FormStep st = anim::set_form(c, g_base, ch, want.form, &b.pack);
-            NXLOG_I(kTag, "remote anim: player member %u form %u -> %u (try %d/%d): %s; form now %u, wanted %u, pack %u", member, form_now, want.form,
-                    b.form_tries, kFormTries, anim::form_step_name(st), guest::rd<uint16_t>(ch + L::kPlayerForm),
-                    guest::rd<uint16_t>(ch + L::kPlayerWantedForm), b.pack);
-            if (b.form_tries == kFormTries)
-                NXLOG_W(kTag, "remote anim: player member %u did not take form %u in %d tries (%.1f s): left in form %u", member, want.form, kFormTries,
-                        t - b.form_since, guest::rd<uint16_t>(ch + L::kPlayerForm));
+            NXLOG_I(kTag, "remote anim: player member %u form %u -> %u %s (motion pack loaded %d)", member, form_now, want.form,
+                    asked ? "asked for" : "is no form, not asked for", anim::form_pack_loaded(c, g_base, want.form));
+        } else if (!b.late && t - b.form_s >= kFormLateSeconds) {
+            b.late = true;
+            NXLOG_W(kTag, "remote anim: player member %u is still in form %u %.1f s after form %u was asked for (wanted %u, motion pack loaded %d)",
+                    member, form_now, t - b.form_s, want.form, guest::rd<uint16_t>(ch + L::kPlayerWantedForm),
+                    anim::form_pack_loaded(c, g_base, want.form));
         }
-    } else if (want.form && b.form_tries) {
-        NXLOG_I(kTag, "remote anim: player member %u is in form %u after %d tries / %.1f s", member, want.form, b.form_tries, t - b.form_since);
-        b.form_tries = 0;
+        b.form = want.form;
+        return;   // the other form's motions do not fit this body; the change takes a frame
     }
+    if (b.changing) {
+        b.changing = false;
+        b.motion = 0;   // the body was made again: its motion starts over
+        NXLOG_I(kTag, "remote anim: player member %u is in form %u after %.2f s (motion pack loaded %d)", member, form_now, t - b.form_s,
+                anim::form_pack_loaded(c, g_base, form_now));
+    }
+    b.form = want.form;
     if (!want.motion) return;
     const uint16_t form = want.form ? want.form : form_now;
     if (anim::motion_index(c, g_base, ch) == want.motion) {
@@ -142,7 +154,6 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
 
 void removed(::Ctx* c, unsigned slot) {
     if (slot >= players::kSlots) return;
-    anim::release_pack(c, g_base, g_body[slot].pack);
     g_body[slot] = BodyAnim{};
 }
 

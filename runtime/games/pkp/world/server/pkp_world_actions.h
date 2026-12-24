@@ -2,8 +2,7 @@
 // World server: authoritative player world actions & menu/bag operations.
 // World-modifying actions (break_block, pickup_drop, pickup_part, place_block, drop_held) run directly on the game thread inside
 // acting::Scope (pkp_world_acting.h) with immediate poll_items() flushes for ground drops and BagChange emissions for bag mutations.
-// Legacy break/pickup/place leaf-intent replay is removed (refused if received). Remaining queued intents (BagOrder, Buy, Claim,
-// Container, BuildKit, Outcome) are phased out in M8-M11.
+// Legacy break/pickup/place leaf-intent replay is removed (refused if received). Menu requests run in pkp_world_menu_ops.h.
 // Cells reach clients through the dirty-cell module (pkp_world_dirty.h). Ground items are polled every kItemFrames frames and
 // immediately after drop-mutating actions (EntitySpawn / EntityDespawn of kind Item).
 #pragma once
@@ -20,29 +19,51 @@ struct Ctx;
 namespace nxrt::games::pkp::world::server::actions {
 
 inline constexpr int kItemFrames = 6;
+// An item that lies still this long somewhere else than the clients were told is sent again with its place: their own fall is over by then.
+inline constexpr uint64_t kItemRestFrames = 60;
 
 struct BagChange {
     unsigned slot = 0;
+    std::string uuid;       // whose bag it is: the slot may have a new player by the time this is read
     bag::Contents bag;
     std::string why;
     uint32_t version = 0;   // the record version this change made (P6c)
+};
+// A bag of a player who is away changed (pkp_world_shared_bags.h).
+struct AwayBag {
+    std::string uuid;
+    bag::Contents bag;
+    std::string why;
+};
+// The game took its copy of the world for save `save` after the first `bags` and `away` changes of this Out, before the rest.
+struct SaveMark {
+    uint32_t save = 0;
+    size_t bags = 0, away = 0;
 };
 struct Refused {
     unsigned slot = 0;
     proto::Refusal refusal;
 };
+// Each poll publishes its snapshot and ordered changes under the same lock.
+struct ItemDelta {
+    uint64_t revision;
+    std::vector<proto::EntityDespawn> despawns;
+    std::vector<proto::EntitySpawn> spawns;
+};
 struct Out {
     std::vector<Refused> refusals;
-    std::vector<proto::EntitySpawn> item_spawns;
-    std::vector<proto::EntityDespawn> item_despawns;
+    std::vector<ItemDelta> items;
     std::vector<BagChange> bags;
+    std::vector<AwayBag> away;   // older than any BagChange of the same player in the same take()
+    std::vector<SaveMark> saves;
 };
 
 void start(uint64_t base);
 void stop();
 // Main thread. seat: the player's bag from its record (has_bag false: the game thread gives it a copy of the world's own bag as its
-// starter, reported as a BagChange). unseat: its bag is forgotten here (the record keeps it).
-void seat(unsigned pm_slot, const std::string& who, bool has_bag, const bag::Contents& b);
+// starter, reported as a BagChange). A bag the game thread already has for this player is newer than the record and wins.
+// unseat: its bag goes to the players who are away (pkp_world_shared_bags.h).
+void seat(unsigned pm_slot, const std::string& uuid, const std::string& who, bool has_bag, const bag::Contents& b);
 void unseat(unsigned pm_slot);
 // The slot's record version now (any thread): what a join's record carries.
 uint32_t record_version(unsigned pm_slot);
@@ -60,23 +81,27 @@ void place_resident(uint32_t chara, unsigned slot, float heading);
 // Main thread: the operator's gift (console `give`, a rig aid): `count` of item id `item` added to the record bag of the player in `slot`
 // (stacked onto a slot of the same item, else the first empty slot) on the game thread; the player gets it as a BagChange.
 void give(unsigned slot, uint32_t item, uint8_t count);
-// Game thread (P5a): `fn` runs inside the acting scope of the player in `slot` with its body in PM slot `into` (a talk's start and its
-// lane's ticks, pkp_world_talks.h); a bag it changed becomes a BagChange (`what` names it). Inside a scope already: fn runs as it is.
+// The same into a list of the PC's Get Items page (console `putaside`, a rig aid): 0 what was ordered, 1 what was put aside.
+void put_aside(unsigned list, uint32_t item, uint8_t count);
+// Game thread (P5a): `fn` runs inside the acting scope of the player in `slot` with its body in PM slot `into`.
 // False with *why when the player has no bag here or the scope cannot be made (fn did not run).
 bool act(::Ctx* c, unsigned slot, unsigned into, const char* what, const std::function<void()>& fn, std::string* why);
 bool take(Out* out);
 // Main thread: every ground item alive now (spawns), for a client that just got its snapshot.
-std::vector<proto::EntitySpawn> current_items();
+std::vector<proto::EntitySpawn> current_items(uint64_t& revision);
+// Game thread: immediately scans ground drops and emits EntitySpawn/EntityDespawn (with serial).
+void poll_items_now();
 void game_frame(::Ctx* c, bool stage_up);
 // H13: game-thread read of the player's authoritative bag & money for PlayerData digest/resync.
 bool bag_of(unsigned slot, bag::Contents* out);
+// Game thread: this player's bag is kept here, in a seat.
+bool seated(const std::string& uuid);
 // Game-thread commit of a server-authoritative bag/money change (screens/executor); emits BagChange + PlayerRecord.
 bool commit_bag(unsigned slot, const bag::Contents& b, const char* why);
-// M7: direct authoritative game-thread world-action handlers in acting::Scope (replace legacy leaf-intent replay).
-bool break_block(::Ctx* c, unsigned slot, int cx, int cy, int cz);
-bool pickup_drop(::Ctx* c, unsigned slot, uint16_t net);
-bool pickup_part(::Ctx* c, unsigned slot, int cx, int cy, int cz, bool auto_inhale = false);
-bool place_block(::Ctx* c, unsigned slot, int cx, int cy, int cz, uint8_t bar_slot);
-bool drop_held(::Ctx* c, unsigned slot, uint8_t bar_slot, uint8_t count);
+// Game thread: the changed bag of a player who is away, for its record.
+void commit_away(const std::string& uuid, const bag::Contents& b, const char* why);
+// Game thread: world save `save` holds the world as it is now, so it goes with the bags as they are now.
+void mark_save(uint32_t save);
+std::string who_in(unsigned slot);   // the seat's log label
 
 }  // namespace nxrt::games::pkp::world::server::actions

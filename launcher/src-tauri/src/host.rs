@@ -458,6 +458,7 @@ pub fn native_set_up_install(
                 idle: false,
                 log: None,
                 prepare: false,
+                coop: false,
                 options,
                 save_dir,
             };

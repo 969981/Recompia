@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <utility>
 #include <vector>
 
 #include "modtopia_files.h"
@@ -125,6 +126,39 @@ void lay_overlay(MtLoader* L) {
     services::fsapi::set_romfs_overlays(roots);
 }
 
+// StartOptions::visitor: the mods that cannot run on a server's visitor are held for this run, each with its reason (log_mods prints it).
+void hold_for_visitor(MtLoader* L) {
+    const auto& api = core_api();
+    std::vector<std::string> no_point;   // the mods with a hook point this program does not have
+    const char* mod = nullptr;
+    uint64_t addr = 0;
+    for (int i = 0; api.loader_point(L, i, &addr, nullptr, &mod, nullptr) == MT_OK; ++i)
+        if (mod && !host().built.count(addr)) no_point.emplace_back(mod);
+    std::vector<std::pair<std::string, std::string>> held;   // first the list: each hold orders the mods anew
+    for (int i = 0, n = api.loader_count(L); i < n; ++i) {
+        const MtModInfo* m = api.loader_info(L, i);
+        if (!m || m->state != MT_STATE_OK) continue;
+        const auto& named = host().visitor_held;
+        const auto it = std::find_if(named.begin(), named.end(), [&](const auto& h) { return h.first == m->id; });
+        if (it != named.end()) held.push_back(*it);
+        else if (m->scope != MT_SCOPE_CLIENT) held.emplace_back(m->id, "it changes the game for every player, and the server does not run mods yet");
+        else if (std::find(no_point.begin(), no_point.end(), m->id) != no_point.end())
+            held.emplace_back(m->id, "the program that plays on a server is built without its hook points");
+    }
+    for (const auto& [id, why] : held) api.loader_hold(L, id.c_str(), why.c_str());
+}
+
+// The player hears which of the mods they switched on stay off here.
+void tell_held(MtLoader* L) {
+    const auto& api = core_api();
+    std::string names;
+    for (int i = 0, n = api.loader_count(L); i < n; ++i) {
+        const MtModInfo* m = api.loader_info(L, i);
+        if (m && (m->flags & MT_MOD_HELD)) names += (names.empty() ? "" : ", ") + std::string(m->name && *m->name ? m->name : m->id);
+    }
+    if (!names.empty()) notices::post("mods", "Mods that are off while you play on a server: " + names, 12);
+}
+
 // A new loader on the host's folders, the mods found and resolved. no_code: no code mod is loaded this time (data mods still are).
 MtLoader* open_loader(const MtBackend& be, bool no_code) {
     const auto& api = core_api();
@@ -144,6 +178,7 @@ MtLoader* open_loader(const MtBackend& be, bool no_code) {
         api.loader_free(L);
         return nullptr;
     }
+    if (h.visitor) hold_for_visitor(L);
     return L;
 }
 
@@ -267,6 +302,8 @@ void start(const StartOptions& opt) {
         notices::post("mods", "Started without mods: they are back at the next start", 10);
         return;
     }
+    h.visitor = opt.visitor;
+    h.visitor_held = opt.held;
     h.locked = ini_list("locked");
     h.locked_settings = ini_list("locked_settings");
     std::error_code ec;
@@ -298,6 +335,9 @@ void start(const StartOptions& opt) {
     // time, the player's saved switches stay as they are, data-only mods still load.
     const auto& api = core_api();
     const MtBackend be = detail::make_backend();
+    // [mods] hooks_built: the record of the points the game library has, for a host app that keeps it in its private storage (Android)
+    const std::string record = config_get_str("mods", "hooks_built", opt.hooks_built ? opt.hooks_built : "");
+    const size_t built = read_built(record.empty() ? gi.mods->hooks_built : record, be);
     MtLoader* L = open_loader(be, false);
     if (!L) return;
     h.new_code = code_mods(L, true);
@@ -307,9 +347,6 @@ void start(const StartOptions& opt) {
         if (!(L = open_loader(be, true))) return;
     }
     h.L = L;
-    // [mods] hooks_built: the record of the points the game library has, for a host app that keeps it in its private storage (Android)
-    const std::string record = config_get_str("mods", "hooks_built", "");
-    const size_t built = read_built(record.empty() ? gi.mods->hooks_built : record, be);
     if (!h.code_held) register_hooks(L);   // held: no code runs, so no handler could be at any point
     lay_overlay(L);
     const std::vector<std::string> waiting = h.code_held ? code_mods(L, false) : std::vector<std::string>();
@@ -321,8 +358,9 @@ void start(const StartOptions& opt) {
     if (api.loader_apply_patches(L) > 0) lay_overlay(L);
     api.loader_check_data(L);
     log_mods(L);
+    if (h.visitor) tell_held(L);
     services::fsapi::romfs_game_release();
-    services::fsapi::set_save_commit_listener(&on_save_committed);
+    if (!h.visitor) services::fsapi::set_save_commit_listener(&on_save_committed);   // a visitor's save is on the server: no SaveWritten here
 
     int on = 0;
     const int found = api.loader_count(L);

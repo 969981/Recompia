@@ -23,7 +23,11 @@ struct Slice {
 
 // The container's slice; false (and *out the lookups' answer, for the log) when the game has none or it is out of range.
 bool slice(::Ctx* c, uint64_t base, uint32_t kind, uint32_t type, uint32_t id, Slice* out);
+// The same for a box in the world that has no kind: a building kit's.
+bool world_slice(::Ctx* c, uint64_t base, uint32_t type, uint32_t id, bool visitor, Slice* out);
 std::vector<proto::BagSlot> read(const Slice& s);   // its slots (item word, count)
+// Its index-th filled slot, as the game counts them on the Get Items page; none: an empty item word.
+proto::BagSlot filled(const Slice& s, uint32_t index);
 void write(const Slice& s, const std::vector<proto::BagSlot>& slots);
 // The slice's bytes: guest address s.store + s.first * slot size, span(s) long; parse() reads slots from a copy of them (a client
 // compares its live slice with the server's copy of the same bytes).

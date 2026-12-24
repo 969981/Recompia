@@ -23,7 +23,7 @@ export function createWriter(el, st, draw) {
   /** Whatever the files say now. Runs inside the queue, so it must not wait for it; from outside see reload. */
   async function readBack(force = false) {
     const [d, c, s, o] = await Promise.all([
-      api.readSettings(),
+      api.readSettings({ profile: st.profile }),
       api.getConfig(),
       api.dlssStatus().catch(() => st.dlss),
       api.getOverview().catch(() => st.overview),
@@ -39,7 +39,7 @@ export function createWriter(el, st, draw) {
 
   async function persist(edits, reloads) {
     const { ini, config } = splitEdits(edits);
-    if (ini.length) await api.writeSettings({ edits: ini });
+    if (ini.length) await api.writeSettings({ edits: ini, profile: st.profile });
     if (config) await api.saveConfig({ config: { ...(await api.getConfig()), ...config } });
     if (reloads) await store.refresh();
     saved();

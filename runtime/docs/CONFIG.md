@@ -511,13 +511,13 @@ The game's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.in
 | `pkp` | `world_port` | pc | `47620` | `1` to `65535` (clamped into it) | `NXRT_PKP_WORLD_PORT` | With world_mode = server: the UDP port the world server listens on (clients use it when world_connect names no port). Next start. |
 | `pkp` | `world_connect` | pc |  | text | `NXRT_PKP_WORLD_CONNECT` | With world_mode = client: the world server's address, host or IPv4 with an optional :port. Next start. |
 | `pkp` | `world_password` | pc |  | text | `NXRT_PKP_WORLD_PASSWORD` | With world_mode: the server's password (server: empty lets anyone join; client: the one sent at join). Next start. |
-| `pkp` | `world_max_players` | pc | `4` | `1` to `4` (clamped into it) | `NXRT_PKP_WORLD_MAX_PLAYERS` | With world_mode = server: how many players may be connected at once. Next start. |
-| `pkp` | `world_autosave_minutes` | pc | `10` | `0` to `1440` (clamped into it) | `NXRT_PKP_WORLD_AUTOSAVE_MINUTES` | With world_mode = server: minutes between automatic world saves (0: off). Next start. |
-| `pkp` | `world_backup_every` | pc | `6` | `0` to `1000` (clamped into it) | `NXRT_PKP_WORLD_BACKUP_EVERY` | With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only). Next start. |
+| `pkp` | `world_max_players` | pc | `3` | `1` to `3` (clamped into it) | `NXRT_PKP_WORLD_MAX_PLAYERS` | With world_mode = server: how many players may be connected at once. Next start. |
+| `pkp` | `world_autosave_minutes` | pc | `3` | `0` to `1440` (clamped into it) | `NXRT_PKP_WORLD_AUTOSAVE_MINUTES` | With world_mode = server: minutes between automatic world saves (0: off). Next start. |
+| `pkp` | `world_backup_every` | pc | `20` | `0` to `1000` (clamped into it) | `NXRT_PKP_WORLD_BACKUP_EVERY` | With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only). Next start. |
 | `pkp` | `world_backups_kept` | pc | `10` | `1` to `1000` (clamped into it) | `NXRT_PKP_WORLD_BACKUPS_KEPT` | With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first). Next start. |
 | `pkp` | `world_relay` | pc |  | text | `NXRT_PKP_WORLD_RELAY` | With world_mode: optional UDP relay address (host[:port], default port 47621) for NAT traversal. Next start. |
 | `pkp` | `world_server_id` | pc |  | text | `NXRT_PKP_WORLD_SERVER_ID` | With world_relay: server id on the relay (1..32 ASCII letters, digits, '-' or '_'). Next start. |
-| `pkp` | `world_import_uuid` | pc |  | text | `NXRT_PKP_WORLD_IMPORT_UUID` | With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag, money and friendships on first boot (empty: read from the save). Next start. |
+| `pkp` | `world_import_uuid` | pc |  | text | `NXRT_PKP_WORLD_IMPORT_UUID` | With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag and money on first boot (empty: read from the save). Next start. |
 | `pkp` | `world_pause_when_empty` | pc | `0` | `1` `0` | `NXRT_PKP_WORLD_PAUSE_WHEN_EMPTY` | With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused. Next start. |
 | `pkp` | `dev_teleport` | pc | `0` | `1` `0` | `NXRT_PKP_DEV_TELEPORT` | Developer option: log the player's position every 2 s and move the player to the place written in warp.txt in the game folder when that file changes. Next start. |
 
@@ -570,7 +570,7 @@ The play-mode settings file `controls.ini` (key `[play] controls`) holds the key
 
 | Section | Key | Scope | Default | Values | Overridden by | Meaning |
 |---|---|---|---|---|---|---|
-| `meta` | `defaults_rev` | file | `7` | `0` to `1000` |  | The factory-defaults revision the file was written with (the game writes it; a file without it counts as 0). An older file gets the newer factory bindings and values at the next start. |
+| `meta` | `defaults_rev` | file | `8` | `0` to `1000` |  | The factory-defaults revision the file was written with (the game writes it; a file without it counts as 0). An older file gets the newer factory bindings and values at the next start. |
 | `meta` | `display_rev` | file | `0` | `0` to `1000` |  | The display-defaults revision the file was written with (the game writes it; a file without it counts as 0). macOS turns vsync on for an older file. |
 | `mouse` | `yaw` | player | `0.000767945` | a number |  | Horizontal mouse sensitivity in radians per count. |
 | `mouse` | `pitch` | player | `0.000767945` | a number |  | Vertical mouse sensitivity in radians per count. |

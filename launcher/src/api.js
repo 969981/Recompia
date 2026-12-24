@@ -10,8 +10,8 @@ export const api = {
   saveConfig: (args) => invoke('save_config', args),   // { config }
   launcherState: () => invoke('launcher_state'),
   getOverview: () => invoke('get_overview'),
-  readSettings: () => invoke('read_settings'),
-  writeSettings: (args) => invoke('write_settings', args),   // { edits }
+  readSettings: (args) => invoke('read_settings', args),   // { profile }: whose player keys, none = the active player's
+  writeSettings: (args) => invoke('write_settings', args),   // { edits, profile }
   promptIconPack: () => invoke('prompt_icon_pack'),   // ArrayBuffer: assets/prompts/prompt_icons.pak
 
   // Updates and builds
@@ -53,7 +53,8 @@ export const api = {
   play: (args) => invoke('play', args),   // { withoutMods } (optional: this one start runs without mods)
   gameStatus: () => invoke('game_status'),
   setupStatus: () => invoke('setup_status'),
-  startSetup: (args) => invoke('start_setup', args),   // { gentle }
+  startSetup: (args) => invoke('start_setup', args),   // { gentle, coop }: coop: the player asks for the co-op programs too
+  coopSetup: () => invoke('coop_setup'),   // { state: 'ready' | 'old' | 'missing' | 'none', error }: the co-op programs
   cancelSetup: () => invoke('cancel_setup'),
   preflight: () => invoke('preflight'),
 
@@ -155,14 +156,17 @@ export const api = {
   // World Server (co-op v3)
   worldServerStatus: (args = {}) => invoke('world_server_status', args),   // { tailLines }
   worldServerWorlds: () => invoke('world_server_worlds'),
-  worldServerCreateFromSave: (args) => invoke('world_server_create_from_save', args),   // { name, sourceDir }
+  worldServerCreateFromSave: (args) => invoke('world_server_create_from_save', args),   // { name, sourceDir, profileId }
+  worldServerV2Saves: (args = {}) => invoke('world_server_v2_saves', args),   // { dir }: null = this Recompia folder
+  worldServerGame: () => invoke('world_server_game'),   // '2.0.1a' | '3.0.0' | null: the co-op programs' game version
+  worldServerCopyForNewerGame: (args) => invoke('world_server_copy_for_newer_game', args),   // { worldDir }
   worldServerHasStarter: () => invoke('world_server_has_starter'),
   worldServerCreateNew: (args) => invoke('world_server_create_new', args),              // { name }
-  worldServerInitWorld: (args) => invoke('world_server_init_world', args),              // { worldDir }
+  worldServerInitWorld: (args) => invoke('world_server_init_world', args),              // { worldDir, profileId? }
   worldServerStart: (args) => invoke('world_server_start', args),   // { opts }
   worldServerStop: () => invoke('world_server_stop'),
   worldServerSend: (args) => invoke('world_server_send', args),   // { command }
-  worldServerJoin: (args) => invoke('world_server_join', args),   // { address, port, password, relay, serverId }
+  worldServerJoin: (args) => invoke('world_server_join', args),   // { address, port, password, relay, serverId, profileId }
   worldServerOpenDir: (args = {}) => invoke('world_server_open_dir', args),   // { path }
   worldServerBackups: (args) => invoke('world_server_backups', args),   // { worldDir }
   worldServerBackupNow: (args) => invoke('world_server_backup_now', args),   // { worldDir }

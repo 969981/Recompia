@@ -23,6 +23,12 @@ struct Role {
     bool (*extra_ui_screen)(std::string* out_json) = nullptr;
     bool (*extra_talk)(std::string* out_json) = nullptr;
     bool (*extra_target)(std::string* out_json) = nullptr;
+    // The slots of one container (kind, type, id as the open box screen names it) in this program's copy, as a JSON array.
+    bool (*container)(::Ctx* c, uint64_t base, uint32_t kind, uint32_t type, uint32_t id, std::string* out_json) = nullptr;
+    // The block and the byte beside it of one cell, in this program's world. False outside the map or in a part that is not loaded.
+    bool (*cell)(uint64_t base, int x, int y, int z, uint16_t* cell, uint8_t* b2) = nullptr;
+    // Server only: the bag and money of the player in this slot as the server has them, as {"money":n,"slots":[...]}.
+    bool (*server_player)(unsigned slot, std::string* out_json) = nullptr;
     bool (*server_tp)(unsigned slot, const float pos[3], float yaw, std::string* out_msg) = nullptr;
     bool (*server_weather)(unsigned id, bool lock, std::string* out_msg) = nullptr;
     bool (*server_give)(unsigned slot, uint32_t item, uint8_t count, std::string* out_msg) = nullptr;

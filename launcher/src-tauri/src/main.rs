@@ -126,6 +126,8 @@ mod update_cmds;
 mod window;
 mod world_server;
 mod world_server_cmds;
+mod world_source;
+mod world_version;
 mod writecheck;
 mod zipin;
 mod zipout;
@@ -233,6 +235,7 @@ fn main() {
             launch::play,
             setup_job::setup_status,
             setup_job::start_setup,
+            setup_job::coop_setup,
             setup_job::preflight,
             setup_job::open_setup_log,
             setup_job::cancel_setup,
@@ -322,6 +325,9 @@ fn main() {
             world_server_cmds::world_server_status,
             world_server_cmds::world_server_worlds,
             world_server_cmds::world_server_create_from_save,
+            world_server_cmds::world_server_v2_saves,
+            world_server_cmds::world_server_game,
+            world_server_cmds::world_server_copy_for_newer_game,
             world_server_cmds::world_server_has_starter,
             world_server_cmds::world_server_create_new,
             world_server_cmds::world_server_init_world,

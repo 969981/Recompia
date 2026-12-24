@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "modtopia/modtopia_host.h"
@@ -29,6 +30,8 @@ struct Built {
 struct Host {
     MtLoader* L = nullptr;
     bool off = false;   // [mods] off: this start runs without mods (no loader at all)
+    bool visitor = false;   // StartOptions::visitor
+    std::vector<std::pair<std::string, std::string>> visitor_held;   // StartOptions::held
     // [mods] locked / locked_settings: the mods (ids) and settings (`id:key`) the launcher keeps on; a mod list shows them locked.
     std::vector<std::string> locked, locked_settings;
     // Strings the core keeps pointers to (MtOptions, MtBackend): they live as long as the process.

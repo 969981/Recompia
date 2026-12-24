@@ -18,8 +18,8 @@ namespace nxrt::games::pkp::world::server {
 class Backups {
 public:
     struct Config {
-        int autosave_minutes = 10;   // [pkp] world_autosave_minutes (0 = off)
-        int backup_every = 6;        // [pkp] world_backup_every (0 = manual backup only)
+        int autosave_minutes = 3;   // [pkp] world_autosave_minutes (0 = off)
+        int backup_every = 20;        // [pkp] world_backup_every (0 = manual backup only)
         int backups_kept = 10;       // [pkp] world_backups_kept (>= 1)
     };
 
@@ -37,8 +37,9 @@ public:
     // Process-wide check for snapshot::game_frame (game thread) to hold off starting a new save during a backup copy.
     static bool any_copying();
 
-    // True when the autosave interval has passed with the world up and no save or backup in flight.
-    bool autosave_due(double now_s, bool world_up, bool save_busy);
+    // True when the autosave interval has passed with the world up and no save or backup in flight. Nothing new since the last save
+    // (nobody played): the interval passes without a save.
+    bool autosave_due(double now_s, bool world_up, bool save_busy, bool anything_new);
 
     // Console `backup`: marks that the next finished world save should write a backup.
     void request_manual_backup();
@@ -62,6 +63,7 @@ private:
     double last_autosave_s_ = 0;
     int autosave_count_ = 0;
     bool autosave_pending_ = false;
+    bool skip_logged_ = false;
     bool manual_pending_ = false;
     bool started_ = false;
     std::shared_ptr<Shared> shared_;

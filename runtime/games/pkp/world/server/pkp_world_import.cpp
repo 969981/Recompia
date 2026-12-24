@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -13,8 +14,8 @@
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "world/proto/pkp_world_proto.h"
-#include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
+#include "world/server/pkp_world_shared_bags.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/shared/pkp_world_bag.h"
 
@@ -24,14 +25,9 @@ namespace {
 using proto::kTag;
 namespace L = layout;
 
-constexpr uint64_t kPlayerNameOffset = V300(0x1400f38ull, 0x13d3a68ull);  // R9-SLOTS.md 3.2: m_PlayerName (SYDAT, up to 0x21 bytes)
-constexpr size_t kPlayerNameMax = 32;
-constexpr uint64_t kFriendParentOffset = 0x08;      // R9-SLOTS.md 5.3: live friend record parent UUID (16 bytes)
-
 std::mutex g_mu;
 uint64_t g_base = 0;
 std::string g_configured_uuid;
-bool g_auto_checked = false;
 bool g_pending = false;
 std::string g_override_uuid;
 std::string g_reason;
@@ -55,98 +51,112 @@ void push_note(std::string line) {
     g_notes.push_back(std::move(line));
 }
 
+// The character's name, as core/pkp_save_uuid.cpp reads it from the file: the first language that has one. The system data's name is
+// the account's, often only the placeholder, and serves when the character has none. Empty: no real name.
 std::string read_player_name(uint64_t root) {
-    if (!guest::ok(root + kPlayerNameOffset, kPlayerNameMax)) return "Importer";
-    char buf[kPlayerNameMax + 1] = {};
-    std::memcpy(buf, reinterpret_cast<const void*>(root + kPlayerNameOffset), kPlayerNameMax);
-    buf[kPlayerNameMax] = '\0';
-    const std::string name = text::trim(std::string(buf));
-    return name.empty() ? std::string("Importer") : name;
+    const auto name_at = [&](uint64_t at, uint64_t size) {
+        if (!guest::ok(root + at, size)) return std::string();
+        const char* p = reinterpret_cast<const char*>(root + at);
+        const std::string name = text::trim(std::string(p, strnlen(p, size)));
+        return name == proto::kPlaceholderName ? std::string() : name;
+    };
+    for (uint32_t i = 0; i < L::kPlayerNameLangs; ++i)
+        if (std::string name = name_at(L::kPlayerNameRaw + i * L::kPlayerNameRawStride, L::kPlayerNameRawStride); !name.empty()) return name;
+    return name_at(L::kOwnPlayerName, L::kOwnPlayerNameSize);
 }
 
-void run_import(uint64_t base, const std::string& uuid_in, const std::string& reason, double now_s) {
+// What an import took out of the world on the game thread; the records belong to the main thread.
+struct Taken {
+    bool ok = false;
+    std::string uuid, name, reason;
+    std::vector<uint8_t> look;
+    std::optional<bag::Contents> bag;
+};
+std::vector<Taken> g_taken;   // g_mu
+
+Taken take_out(uint64_t base, const std::string& uuid_in, const std::string& reason) {
+    Taken t;
+    t.reason = reason;
     const uint64_t root = guest::deref(base + L::kSaveRoot);
     if (!root || !guest::ok(root + L::kOwnUserId, 16)) {
         NXLOG_W(kTag, "import (%s): save root not ready; skipped", reason.c_str());
         push_note("import failed: save root not ready");
-        return;
+        return t;
     }
 
     uint8_t save_uid_raw[16] = {};
     std::memcpy(save_uid_raw, reinterpret_cast<const void*>(root + L::kOwnUserId), 16);
     std::string uuid = text::lower(text::trim(uuid_in));
-    uint8_t target_uid_raw[16] = {};
+    const std::string own = all_zero(save_uid_raw, 16) ? "" : hex16(save_uid_raw);
+    const char* why = uuid.empty() ? "the save's own ID, no other was named" : uuid == own ? "the named ID, also the save's own" : "the named ID";
+    NXLOG_I(kTag, "import (%s): the character in this world goes to %s (%s); the save's own ID is %s", reason.c_str(),
+            uuid.empty() ? (own.empty() ? "nobody" : own.c_str()) : uuid.c_str(), why, own.empty() ? "missing" : own.c_str());
     if (uuid.empty()) {
-        if (!all_zero(save_uid_raw, 16)) {
-            uuid = hex16(save_uid_raw);
-            std::memcpy(target_uid_raw, save_uid_raw, 16);
-        }
-    } else if (!proto::parse_uuid(uuid, target_uid_raw)) {
+        uuid = own;
+    } else if (!proto::valid_uuid(uuid)) {
         NXLOG_W(kTag, "import (%s): invalid UUID '%s' (must be 32 hex digits)", reason.c_str(), uuid.c_str());
         push_note("import failed: UUID must be 32 hex digits");
-        return;
+        return t;
     }
     if (!proto::valid_uuid(uuid)) {
         NXLOG_W(kTag, "import (%s): no valid importer UUID in config or save (R+0x13d3a89 is zero); pass world_import_uuid or 'import <uuid>'",
                 reason.c_str());
         push_note("import skipped: no valid UUID found in save (pass 'import <32-hex-uuid>')");
-        return;
+        return t;
     }
 
-    const std::string name = read_player_name(root);
-    records::touch(uuid, name);
+    t.ok = true;
+    t.uuid = uuid;
+    t.name = read_player_name(root);
 
-    // 1. Cut look (m_CharacterCreate[0])
+    // 1. The look (m_CharacterCreate[0])
     if (guest::ok(root + L::kLookRecords + L::kLookPayload, L::kLookBytes)) {
-        std::vector<uint8_t> look(L::kLookBytes);
-        std::memcpy(look.data(), reinterpret_cast<const void*>(root + L::kLookRecords + L::kLookPayload), L::kLookBytes);
-        if (!all_zero(look.data(), look.size())) records::set_look(uuid, look, "world import");
+        t.look.resize(L::kLookBytes);
+        std::memcpy(t.look.data(), reinterpret_cast<const void*>(root + L::kLookRecords + L::kLookPayload), L::kLookBytes);
+        if (all_zero(t.look.data(), t.look.size())) t.look.clear();
     }
 
-    // 2. Cut bag + money out of the world singleton into the importer's record, then clear the world singleton
-    int items_moved = 0;
-    uint32_t money_moved = 0;
+    // 2. Cut bag + money out of the world singleton, then clear it. The player gets them from the bags of those who are away. Nothing in
+    // it (this world was imported before): the player keeps the bag it has.
     bag::Contents b;
-    if (bag::read(base, &b)) {
-        items_moved = bag::used(b.slots);
-        money_moved = b.money;
-        records::set_bag(uuid, b, "world import");
+    if (bag::read(base, &b) && (bag::used(b.slots) || b.money)) {
+        shared_bags::offline(uuid, b);
         bag::Contents empty;
         empty.money = 0;
         empty.slots.assign(proto::kBagSlots, proto::BagSlot{});
         bag::write(base, empty);
+        t.bag = std::move(b);
     }
+    return t;
+}
 
-    // 3. Copy friendship per-player fields for every creature with non-zero fields or matching parent UUID
-    int friends_moved = 0;
-    if (guest::ok(root + L::kFriendOwn + uint64_t{L::kFriendCount - 1} * L::kFriendSize, L::kFriendSize)) {
-        for (unsigned c = 0; c < L::kFriendCount; ++c) {
-            const uint64_t rec = root + L::kFriendOwn + uint64_t{c} * L::kFriendSize;
-            player_data::Fields f{};
-            size_t o = 0;
-            for (const proto::FriendField& ff : proto::kFriendFields) {
-                std::memcpy(f.data() + o, reinterpret_cast<const void*>(rec + ff.at), ff.size);
-                o += ff.size;
-            }
-            const bool parent_match = std::memcmp(reinterpret_cast<const void*>(rec + kFriendParentOffset), target_uid_raw, 16) == 0 ||
-                                      (!all_zero(save_uid_raw, 16) &&
-                                       std::memcmp(reinterpret_cast<const void*>(rec + kFriendParentOffset), save_uid_raw, 16) == 0);
-            if (!all_zero(f.data(), f.size()) || parent_match) {
-                player_data::seed_friend_row(uuid, static_cast<uint16_t>(c), f);
-                ++friends_moved;
-            }
-        }
+void put_in_record(const Taken& t, double now_s) {
+    // The world owner made this character in the world itself, so it counts as chosen; what the world has no usable value for does not,
+    // and the owner's game asks for it. What a player chose here already stays.
+    const records::Record* prev = records::find(t.uuid);
+    const bool keep_name = prev && !prev->name.empty() && (prev->name_chosen || t.name.empty());
+    const std::string name = keep_name ? prev->name : t.name.empty() ? std::string(proto::kPlaceholderName) : t.name;
+    records::Record& rec = records::touch(t.uuid, name);
+    const bool look = !rec.look_chosen && !t.look.empty() && records::set_look(t.uuid, t.look, "world import");
+    records::set_chosen(t.uuid, !t.name.empty(), look);
+    if (!rec.name_chosen || !rec.look_chosen)
+        NXLOG_W(kTag, "import (%s): name %s, look %s: the owner's game asks for what is missing", t.reason.c_str(),
+                rec.name_chosen ? "chosen" : "missing in the world", rec.look_chosen ? "chosen" : "missing in the world or not usable");
+    if (t.bag) {
+        // A bag the game thread reported since then, for an owner who is here already, is newer.
+        if (!rec.has_bag || t.reason == "console") records::set_bag(t.uuid, *t.bag, "world import");
+        rec.saved_bag = *t.bag;   // written now: the world file on disk still holds its own copy, which no player uses
     }
-
+    const int items_moved = t.bag ? bag::used(t.bag->slots) : 0;
+    const uint32_t money_moved = t.bag ? t.bag->money : 0;
     records::flush(now_s, true, "world import");
-    player_data::flush(now_s, true, "world import");
     snapshot::ask("world import");
 
-    NXLOG_I(kTag, "import (%s): moved %s (%s): %d bag stacks, %u coins, %d friendship rows into player record; cleared world singleton bag/money",
-            reason.c_str(), name.c_str(), uuid.c_str(), items_moved, money_moved, friends_moved);
+    NXLOG_I(kTag, "import (%s): moved %s (%s): %d bag stacks, %u coins into player record; cleared world singleton bag/money",
+            t.reason.c_str(), rec.name.c_str(), t.uuid.c_str(), items_moved, money_moved);
     char note[256];
-    std::snprintf(note, sizeof note, "import: moved %s (%s): %d bag stacks, %u coins, %d friendships",
-                  name.c_str(), uuid.substr(0, 8).c_str(), items_moved, money_moved, friends_moved);
+    std::snprintf(note, sizeof note, "import: moved %s (%s): %d bag stacks, %u coins",
+                  rec.name.c_str(), t.uuid.substr(0, 8).c_str(), items_moved, money_moved);
     push_note(note);
 }
 
@@ -156,11 +166,14 @@ void start(uint64_t base, const std::string& configured_uuid) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_base = base;
     g_configured_uuid = text::lower(text::trim(configured_uuid));
-    g_auto_checked = false;
-    g_pending = false;
     g_override_uuid.clear();
-    g_reason.clear();
     g_notes.clear();
+    g_taken.clear();
+    std::error_code ec;
+    g_pending = !std::filesystem::exists(save_files::from_u8(records::path()), ec) && !ec;
+    g_reason = g_pending ? "first boot" : "";
+    if (g_pending) NXLOG_I(kTag, "import: world-server/players.txt not found (first boot or removed): the save import runs once the world is up");
+    records::hold_file(g_pending);
 }
 
 void stop() {
@@ -180,35 +193,34 @@ std::string request(const std::string& uuid_override) {
     return "importing save into player record on the next game frame (the result follows)";
 }
 
-void game_frame(bool world_up, double now_s) {
+void game_frame(bool world_up) {
     if (!world_up) return;
     uint64_t base = 0;
     std::string uuid, reason;
-    bool run = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_base) return;
+        if (!g_base || !g_pending) return;
+        g_pending = false;
         base = g_base;
-        if (!g_auto_checked) {
-            g_auto_checked = true;
-            std::error_code ec;
-            const bool has_players = std::filesystem::exists(save_files::from_u8(records::path()), ec);
-            if (!has_players && !g_pending) {
-                g_pending = true;
-                g_override_uuid.clear();
-                g_reason = "first boot";
-                NXLOG_I(kTag, "import: world-server/players.txt not found (first boot or removed): running automatic save import");
-            }
-        }
-        if (g_pending) {
-            g_pending = false;
-            run = true;
-            uuid = !g_override_uuid.empty() ? g_override_uuid : g_configured_uuid;
-            reason = g_reason;
-            g_override_uuid.clear();
-        }
+        uuid = !g_override_uuid.empty() ? g_override_uuid : g_configured_uuid;
+        reason = g_reason;
+        g_override_uuid.clear();
     }
-    if (run) run_import(base, uuid, reason, now_s);
+    Taken t = take_out(base, uuid, reason);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_taken.push_back(std::move(t));
+}
+
+void frame(double now_s) {
+    std::vector<Taken> taken;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        taken.swap(g_taken);
+    }
+    for (const Taken& t : taken) {
+        records::hold_file(false);
+        if (t.ok) put_in_record(t, now_s);
+    }
 }
 
 std::vector<std::string> take_notes() {

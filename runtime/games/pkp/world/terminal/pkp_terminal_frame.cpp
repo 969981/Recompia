@@ -9,6 +9,9 @@
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/terminal/pkp_terminal_activity.h"
+#include "world/terminal/pkp_terminal_follow.h"
+#include "world/terminal/pkp_terminal_frame_steps.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_drops.h"
 #include "world/shared/pkp_world_players.h"
@@ -26,8 +29,13 @@ constexpr uint64_t kFadeFallbackFrames = 600;   // 10 s safety fallback if Stage
 
 uint64_t g_base = 0;
 std::atomic<uint64_t> g_zero_frames{0};
+constexpr uint64_t kResidentParts[] = {L::kResidentUpdate, L::kResidentUpdateMid, L::kResidentUpdateEnd};
+std::atomic<uint64_t> g_resident_cut[3]{};   // a creature's update left out, by part (3.0.0 has three)
+std::atomic<uint64_t> g_ai_skipped{0};   // turns of the creatures' AI skipped since the last load
+uint32_t g_frame_loads = 0;   // trip::area_loads() of the area being counted
 bool g_fade_lifted = false;
 bool g_fade_wait_logged = false;
+bool g_drops_logged = false;
 
 void call_f(::Ctx* c, uint64_t fn_rel, uint64_t x0, float dt) {
     if (!x0) return;
@@ -40,10 +48,10 @@ void call_f(::Ctx* c, uint64_t fn_rel, uint64_t x0, float dt) {
 void tick_camera(::Ctx* c, uint64_t gm, float dt) {
     if (!gm || !guest::ok(gm + L::kGmFlagsOff, 1) || !(guest::rd<uint8_t>(gm + L::kGmFlagsOff) & L::kGmActiveBit)) return;
     const uint64_t cm = guest::deref(guest::deref(g_base + L::kGotCameraMgr));
-    if (!cm || !guest::ok(cm + V300(0xd0aull, 0xccaull), 1) || guest::rd<uint8_t>(cm + V300(0xd0aull, 0xccaull)) == 0) return;
-    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08ull, 0xcc8ull)));
+    if (!cm || !guest::ok(cm + V300(0xd0a, 0xcca), 1) || guest::rd<uint8_t>(cm + V300(0xd0a, 0xcca)) == 0) return;
+    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08, 0xcc8)));
     if (idx < 0 || idx >= 16) return;
-    const uint64_t cam = guest::rd<uint64_t>(cm + V300(0xc98ull, 0xc58ull) + static_cast<uint64_t>(idx) * 8);
+    const uint64_t cam = guest::rd<uint64_t>(cm + V300(0xc98, 0xc58) + static_cast<uint64_t>(idx) * 8);
     if (!cam || !guest::ok(cam, 8)) return;
     const uint64_t vt = guest::rd<uint64_t>(cam);
     if (!vt || !guest::ok(vt + 0x30, 8)) return;
@@ -53,6 +61,13 @@ void tick_camera(::Ctx* c, uint64_t gm, float dt) {
     c->v[0].d[1] = 0;
     c->v[0].f[0] = dt;
     guest::call(c, fn, cam);
+}
+
+// The game's own condition for its frame parts that need the island loaded.
+bool island_settled() {
+    const uint64_t island = guest::deref(guest::deref(g_base + L::kIslandRoot));
+    uint32_t phase = 0;
+    return island && guest::read(island + L::kIslandPhase, phase) && (phase < 3 || phase > 14);
 }
 
 void mark_ready_table(uint64_t got_rel) {
@@ -68,38 +83,6 @@ void mark_ready_table(uint64_t got_rel) {
         if (!p || !guest::ok(p + 0x28, 1) || guest::rd<uint8_t>(p + 0x28) == 0) return;
     }
     guest::wr<uint32_t>(obj + 0x14, 1);
-}
-
-// Wholesale replacement of 0x1f829c (weather visual flush inside 0xbb244) with zero R writes:
-// Applies pure visual weather sky/fog/rain uniforms via 0x1d88b8 whenever kSetWeather flags dirty.
-void apply_weather_visual(::Ctx* c, uint64_t world) {
-    const uint64_t env = guest::deref(g_base + L::kEnvironment);
-    if (!env || !guest::ok(env + L::kEnvWeatherActiveOff + 1, 1)) return;
-    if (guest::rd<uint8_t>(env + L::kEnvWeatherActiveOff) == 0) return;
-
-    const uint64_t w = env + L::kEnvWeather;
-    if (guest::ok(w + L::kEnvWeatherDirtyOff + 1, 1) && guest::rd<uint8_t>(w + L::kEnvWeatherDirtyOff) != 0) {
-        const float timer = guest::rd<float>(w + L::kEnvWeatherTimerOff);
-        const bool hold = guest::ok(env + L::kEnvWeatherHoldOff + 1, 1) && guest::rd<uint8_t>(env + L::kEnvWeatherHoldOff) != 0;
-        if (!(timer > 0.0f && hold)) {
-            const uint32_t instant = timer <= 0.0f ? 1u : 0u;
-            const bool indoor = world && guest::ok(world + L::kWorldIndoorFlagOff + 1, 1) &&
-                                guest::rd<uint8_t>(world + L::kWorldIndoorFlagOff) != 0;
-            const uint64_t root = guest::deref(g_base + L::kSaveRoot);
-            if (!indoor && root && guest::ok(root + L::kWeatherId + 1, 1)) {
-                if (const uint64_t wvis = guest::deref(guest::deref(g_base + L::kGotWeatherVisual))) {
-                    const uint8_t wid = guest::rd<uint8_t>(root + L::kWeatherId);
-                    c->v[0].d[0] = 0;
-                    c->v[0].d[1] = 0;
-                    c->v[0].f[0] = -1.0f;
-                    guest::call(c, g_base + L::kWeatherVisualApply, wvis, wid, instant);
-                }
-            }
-            guest::wr<uint8_t>(w + L::kEnvWeatherDirtyOff, 0);
-            guest::wr<float>(w + L::kEnvWeatherTimerOff, 10.0f);
-        }
-    }
-    if (guest::ok(env + L::kEnvWeatherHoldOff + 1, 1)) guest::wr<uint8_t>(env + L::kEnvWeatherHoldOff, 0);
 }
 
 void tick_env_render(::Ctx* c, float dt) {
@@ -125,7 +108,117 @@ void tick_env_render(::Ctx* c, float dt) {
     }
 }
 
-int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
+// The in-world frame updates the script archive after the lanes, even when no lane is running.
+// Only the game can finish the outstanding loads that hold dispatch.
+static void tick_script_archive(::Ctx* c, uint64_t gm, uint64_t n) {
+    if (!L::kScriptArchiveTick || !gm) return;
+    const uint64_t archive = guest::deref(g_base + L::kScriptArchive);
+    uint64_t before = 0;
+    if (archive != gm + L::kFrameArchive || !guest::read(archive + L::kArchivePendingCount, before)) {
+        if (n == 1 || n % 300 == 0) NXLOG_I(kTag, "zero-up frame: script archive unavailable or owner mismatch");
+        return;
+    }
+    bool allowed = (guest::rd<uint8_t>(gm + L::kFrameModeFlags) & 0xa0) == 0xa0;
+    if (!allowed && guest::rd<uint8_t>(gm + L::kFrameStageActive)) allowed = island_settled();
+    if (!allowed) {
+        if (before && n % 300 == 0) NXLOG_I(kTag, "zero-up frame: script archive held by frame mode");
+        return;
+    }
+    guest::call(c, g_base + L::kScriptArchiveTick, archive);
+    uint64_t after = 0;
+    if (guest::deref(g_base + L::kScriptArchive) != archive || !guest::read(archive + L::kArchivePendingCount, after)) {
+        NXLOG_I(kTag, "zero-up frame: script archive changed during update");
+        return;
+    }
+    if (before != after || (before && n % 300 == 0))
+        NXLOG_I(kTag, "zero-up frame: script archive pending %llu -> %llu", (unsigned long long)before, (unsigned long long)after);
+}
+
+// The game's world step holds the host's parts too: population scans, digging spots and the daily changes. Each of them asks the session whether
+// this game is a visitor. While joining and between two areas no session is set and the game takes itself for a solo game, so the step waits.
+bool is_visitor() {
+    const uint64_t gm = guest::deref(g_base + L::kGameState);
+    return gm && guest::ok(gm + L::kStateSession, 1) && (guest::rd<uint8_t>(gm + L::kStateSession) & L::kSessionVisitor) != 0;
+}
+
+void world_step(::Ctx* c, float dt) {
+    if constexpr (L::kWorldStep != 0) {
+        static uint64_t waited = 0;
+        static bool running = false;
+        const bool run = is_visitor();
+        waited += !run;
+        if (run != running) {
+            running = run;
+            if (run) NXLOG_I(kTag, "zero-up frame: the game's world step runs, after %llu frames without a session", static_cast<unsigned long long>(waited));
+            else NXLOG_I(kTag, "zero-up frame: the game's world step waits, no session");
+            waited = run ? 0 : 1;
+        }
+        if (run) call_f(c, L::kWorldStep, guest::deref(g_base + L::kFieldMgr), dt);
+    }
+}
+
+// The log says how many effects of placed parts were asked for and how many the world step shows.
+void part_effects(uint64_t frame) {
+    if constexpr (L::kPartEffectsTick != 0) {
+        const uint64_t table = guest::deref(guest::deref(g_base + L::kGotPartEffects));
+        if (!table || frame % 60 != 1 || !guest::ok(table, uint64_t{L::kPartEffectCount} * L::kPartEffectSize)) return;
+        static uint32_t last_asked = UINT32_MAX, last_shown = UINT32_MAX;
+        uint32_t asked = 0, shown = 0;
+        for (uint32_t i = 0; i < L::kPartEffectCount; ++i) {
+            const uint64_t e = table + uint64_t{i} * L::kPartEffectSize;
+            if (guest::rd<uint16_t>(e + L::kPartEffectOwner) >= L::kPartEffectOwners) continue;
+            ++asked;
+            const uint16_t live = guest::rd<uint16_t>(e + L::kPartEffectShown);
+            shown += live != 0 && live <= 0x7ff;
+        }
+        if (asked == last_asked && shown == last_shown) return;
+        NXLOG_I(kTag, "zero-up frame: effects of placed parts: %u asked for, %u shown (table holds %u)", asked, shown, L::kPartEffectCount);
+        last_asked = asked;
+        last_shown = shown;
+    }
+}
+
+// Which home the player stands in and whose it is: the game's name window and the button that lights up a home ask both. The host's part
+// of the habitat step asks the session, as the world step does.
+void home_steps(::Ctx* c, float dt) {
+    if constexpr (L::kHabitatStep != 0) {
+        const uint64_t root = guest::deref(guest::deref(g_base + L::kCharaManagerRoot)), habitats = guest::deref(g_base + L::kHabitatManager);
+        uint32_t count = 0;
+        if (!root || !habitats || !is_visitor() || !guest::read(habitats, count) || count > L::kHabitatRows ||
+            !guest::ok(habitats + 8, uint64_t{count} * 8))
+            return;
+        const auto habitat = [&](uint32_t i) {
+            const uint64_t h = guest::rd<uint64_t>(habitats + 8 + uint64_t{i} * 8);
+            return h && guest::ok(h, L::kHabitatAverageAt + 4) ? h : 0;
+        };
+        // The average of a habitat's surroundings goes into its saved record, so it is the server's: here it counts as done.
+        static uint32_t left = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint64_t h = habitat(i);
+            if (!h || guest::rd<int32_t>(h + L::kHabitatAverageAt) < 0) continue;
+            guest::wr<int32_t>(h + L::kHabitatAverageAt, -1);
+            if (++left <= 5 || left % 100 == 0)
+                NXLOG_I(kTag, "homes: the average of habitat %u's surroundings is left to the server (%u so far)",
+                        guest::rd<uint32_t>(h + L::kHabitatNumber), left);
+        }
+        const uint64_t cm = root + L::kCharaManagerOffset;
+        guest::call(c, g_base + L::kHabitatDwellers, cm);
+        call_f(c, L::kHabitatStep, habitats, dt);
+
+        static uint64_t last = 0;
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < count && !at; ++i)
+            if (const uint64_t h = habitat(i); h && guest::rd<uint8_t>(h + L::kHabitatInside)) at = guest::rd<uint32_t>(h + L::kHabitatNumber);
+        const uint32_t who = at ? static_cast<uint32_t>(guest::call(c, g_base + L::kHabitatDweller, cm, at) & 0xffff) : 0;
+        const uint64_t now = uint64_t{at} << 16 | who;
+        if (now == last) return;
+        last = now;
+        if (at) NXLOG_I(kTag, "homes: the player stands in habitat %u of %u here; creature %u lives in it (0: nobody)", at, count, who);
+        else NXLOG_I(kTag, "homes: the player stands in no habitat");
+    }
+}
+
+int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     if (!g_base || !stage_ready(g_base)) {
         g_fade_lifted = false;
         g_fade_wait_logged = false;
@@ -133,6 +226,10 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     }
     const uint64_t gm = c->x[0];
     const float dt = c->v[0].f[0];
+    if (const uint32_t loads = world::trip::area_loads(); loads != g_frame_loads) {   // each area starts its own count
+        g_frame_loads = loads;
+        g_zero_frames.store(0, std::memory_order_relaxed);
+    }
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
     const uint64_t sbu = guest::deref(guest::deref(g_base + L::kGotStageBringUp));
     const uint64_t world = guest::deref(guest::deref(g_base + L::kGotChunkMesh));
@@ -144,6 +241,16 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
         if (const uint64_t own = world::players::in_slot(g_base, 0)) world::players::position(own, pos);
         NXLOG_I(kTag, "zero-up frame: active (0xb8400/0xb8180 replaced; sbu state=%u flags=0x%x step=%d pos=%.1f,%.1f,%.1f)",
                 sbu_st, sbu_fl, sbu_step, pos[0], pos[1], pos[2]);
+        NXLOG_I(kTag, "zero-up frame: %llu turns of the creatures' AI left to the server while the world loaded",
+                static_cast<unsigned long long>(g_ai_skipped.exchange(0, std::memory_order_relaxed)));
+        if constexpr (kGameBuild >= 300) {
+            const auto cut = [](unsigned i) { return static_cast<unsigned long long>(g_resident_cut[i].exchange(0, std::memory_order_relaxed)); };
+            const unsigned long long first = cut(0), mid = cut(1), end = cut(2);
+            if ((first || mid || end) && !(first && mid && end))
+                NXLOG_W(kTag, "zero-up frame: a part of the creature updates RAN HERE while the world loaded, left out: %llu, %llu, %llu", first, mid, end);
+            else
+                NXLOG_I(kTag, "zero-up frame: creature updates left to the server while the world loaded, three parts: %llu, %llu, %llu", first, mid, end);
+        }
     }
 
     // 1. A1: Stage bring-up / sky-sun lighting FSM (0xb93fc)
@@ -159,8 +266,8 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
         const uint64_t gate_obj = guest::deref(guest::deref(g_base + L::kGotPauseGate));
         const bool paused = gate_obj && ((guest::call(c, g_base + L::kPauseGateQuery, gate_obj) & 1u) != 0);
         if (pctrl && !paused) {
-            if (guest::ok(pctrl + 0x18, 8)) {
-                const uint64_t in0 = guest::rd<uint64_t>(pctrl + 0x18);
+            if (guest::ok(pctrl + L::kPlayerCtrlOwnInputOff, 8)) {
+                const uint64_t in0 = guest::rd<uint64_t>(pctrl + L::kPlayerCtrlOwnInputOff);
                 if (in0 && guest::ok(in0, 8)) {
                     const uint64_t vt = guest::rd<uint64_t>(in0);
                     const uint64_t tick_fn = (vt && guest::ok(vt + L::kPlayerCtrlVtTick, 8)) ? guest::rd<uint64_t>(vt + L::kPlayerCtrlVtTick) : 0;
@@ -184,6 +291,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     }
     // 3. A2: Slot-0 movement components (0x69f160)
     call_f(c, L::kMovementMgr, guest::deref(guest::deref(g_base + L::kGotMovement)), dt);
+    activity::action(g_base);
     // 3b. A2: Own-player action timeline & terrain-ability effect manager (*(GM + 0xa8) -> 0x584760 on own slot + 0x590320/0x5906a0),
     // placed-object/gimmick manager (0x76ccc0), ability hitboxes/interact sensor (*(GM + 0xb0) -> 0x426420),
     // and action-lock clearer (GM + 0xe0 -> 0x4305a0) so Water Gun/Leafage/Rock Smash/Cut execute and finish cleanly,
@@ -216,58 +324,38 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     call_f(c, L::kObjectMgrTick, guest::deref(guest::deref(g_base + L::kGotObjectMgr)), dt);
     if (gm && guest::ok(gm + L::kGmAbilityHitboxOff, 8))
         call_f(c, L::kAbilityHitboxTick, guest::rd<uint64_t>(gm + L::kGmAbilityHitboxOff), dt);
-    if (gm)
+    if (gm) {
         call_f(c, L::kActionLockTick, gm + L::kGmActionLockOff, dt);
+        // 3c. A2: Hazard-respawn FSM & companion recovery tick (runs right after kActionLockTick in the main frame loop,
+        // before camera/puppet update) so deep-water / void falls wipe, warp to shore, unhide, and pop mode 6.
+        if constexpr (L::kHazardRespawnTick != 0)
+            call_f(c, L::kHazardRespawnTick, gm + L::kGmHazardRespawnOff, dt);
+        if constexpr (L::kHazardRespawn2Tick != 0)
+            call_f(c, L::kHazardRespawn2Tick, gm + L::kGmHazardRespawn2Off, dt);
+    }
     // 4. A2: Active camera update
     tick_camera(c, gm, dt);
     // 5. A1/A2: Pure puppet & slot-0 render/anim/skeleton/visibility pipeline (replaces 0x288574/0x26b0f0 + 0x288c80)
     puppets::tick(c, g_base, gm, dt);
+    frame_steps::observe(c, g_base);
     // 6. A1: Local resource-ready flags
     mark_ready_table(L::kGotReadyA);
     mark_ready_table(L::kGotReadyB);
+    // 6d. Ground items: the game gives a loaded item its body here, so that it can fall, and plays its landing.
+    if constexpr (L::kDropStep != 0) call_f(c, L::kDropStep, world::drops::manager(g_base), dt);
+    // 6e. The game's world step: light cast by objects, fruit and hand-picked plants, effects of placed parts, glow of dig spots,
+    // sky, markers.
+    world_step(c, dt);
+    part_effects(n);
     // 7. A6: Env/sky/lighting render uniforms (0x1e31c0 eye 0 + conditional eye 1 / clear)
     tick_env_render(c, dt);
-    // 7b. A6: Weather visual flush (0x1d88b8; clean replacement of 0x1f829c without rain R writes)
-    apply_weather_visual(c, world);
+    // 7b. The figure or thing a screen shows (look editor, item shown in a talk): the game loads it, makes it and takes it away here.
+    if constexpr (L::kFigureStageStep != 0) call_f(c, L::kFigureStageStep, guest::deref(g_base + L::kPreviewModelMgr), dt);
     // 8. A1: Focus pos + chunk/terrain mesh updater (0xbada0 -> 0x2015a0)
     call_f(c, L::kChunkMeshStep, world, dt);
-    // 9. A1: Dig-spot glow visual draw passes (skips 0x97d920 generation/table logic)
-    if (const uint64_t fm = guest::deref(g_base + L::kDigSpotRoot)) {
-        const uint64_t rm = fm + L::kDigSpotManager;
-        if (guest::ok(rm, 0x20)) {
-            guest::call(c, g_base + L::kGlowDraw1, rm);
-            guest::call(c, g_base + L::kGlowDraw2, rm);
-            guest::call(c, g_base + L::kGlowDraw3, rm);
-        }
-    }
-    // 9b. A1: Pure-visual ground-drop sync (0x3f4d74 + 0x3f6934 from 0x9cd380, omitting local despawn 0x52d0ec/0x9cb680; zero R writes)
-    if (const uint64_t dmgr = world::drops::manager(g_base)) {
-        const uint64_t cam_root = guest::deref(g_base + L::kDropCamRefRoot);
-        if (cam_root) {
-            const uint64_t cam_ref = cam_root + L::kDropCamRefOff;
-            const struct { uint64_t off; uint32_t count; } pools[3] = {
-                {L::kDropImportant, L::kDropImportantCount},
-                {L::kDropNormal, L::kDropNormalCount},
-                {L::kDropThird, L::kDropThirdCount},
-            };
-            for (const auto& pool : pools) {
-                if (!guest::ok(dmgr + pool.off, pool.count * L::kDropEntrySize)) continue;
-                for (uint32_t i = 0; i < pool.count; ++i) {
-                    const uint64_t slot = dmgr + pool.off + static_cast<uint64_t>(i) * L::kDropEntrySize;
-                    const uint64_t rec = guest::rd<uint64_t>(slot);
-                    if (!rec || !guest::ok(rec, L::kDropElemPos + 0x10)) continue;
-                    const uint32_t item_id = guest::rd<uint32_t>(rec + L::kDropElemItem) & items::kIdMask;
-                    const uint8_t cnt = guest::rd<uint8_t>(rec + L::kDropElemCount);
-                    if (item_id < 1 || item_id > V300(0x176fu, 0x11f7u) || !cnt) continue;
-                    const uint64_t vis = slot + L::kDropVisOff;
-                    guest::call(c, g_base + L::kDropVisPos, vis, rec + L::kDropElemPos, cam_ref);
-                    guest::call_nf<1, 1>(c, g_base + L::kDropVisTick, {vis}, {dt});
-                }
-            }
-        }
-    }
     // 10. A1: Stage-change FSM (for server-commanded travel) + RoomManager enter/exit transition FSM (0x960260; zero R writes)
     if (gm) call_f(c, L::kStageChangeFsm, gm + L::kGmStageChangeOff, dt);
+    home_steps(c, dt);   // before the rooms, as in the game's frame
     call_f(c, L::kRoomManagerTick, guest::deref(g_base + L::kRoomManager), dt);
     // 11. A1: Lift black fade curtain ONCE after StageBringUp (0xb93fc) finishes sky/env init (flags bit 0), avoiding white-void exposure.
     // Never re-lift after g_fade_lifted is true so intentional cutscene / gate / home / travel fade-outs are not aborted.
@@ -301,19 +389,22 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
             }
         }
         // Clear any stale local stage-entry event queued on slot 0 ONCE on frame 1 (stage entry);
-        // server-forwarded presentation moments (RecipeLearned, DexRegistered, HabitatFound) run via the slot-0 runner below.
+        // server-forwarded presentation moments (RecipeLearned, DexRegistered) run via the slot-0 runner below.
         if (n == 1) {
             if (const uint64_t evq = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr))) {
                 if (guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count) != 0) {
                     const uint32_t dropped = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
                     guest::wr<uint32_t>(evq + L::kEventQueueSlot0Count, 0);
+                    // The dropped event held the player and would have let go at its end; the queue step below does it now.
+                    if constexpr (L::kQueueAskLook != 0) guest::call(c, g_base + L::kQueueAskLook, evq, 0);
                     NXLOG_I(kTag, "zero-up frame: cleared %u stale stage-entry event-queue entries on slot 0", dropped);
                 }
             }
         }
     }
-    // 12. A1: Tick slot-0 event queue/runner ONLY when a server-forwarded moment (e.g. RecipeLearned, DexRegistered,
-    // HabitatFound) is pending or active on slot 0 so its native animation + UI popup plays and releases the player cleanly.
+    // 12. A1: The game's event queue step, every frame as in the game: it starts a waiting moment (e.g. RecipeLearned, DexRegistered) and
+    // lets go the player whom leaving a room holds until the queue has been looked at, also when nothing waits. The slot-0 runner is
+    // ticked only while a moment is pending or active, so its native animation + UI popup plays and releases the player cleanly.
     {
         const uint64_t evq = guest::deref(g_base + L::kEventQueue);
         const uint64_t r0 = guest::deref(g_base + L::kEventRunners);
@@ -321,65 +412,52 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
             const uint32_t pending = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
             const uint32_t rnow = guest::rd<uint32_t>(r0 + L::kRunnerNow);
             const uint32_t rnext = guest::rd<uint32_t>(r0 + L::kRunnerNext);
-            if (pending != 0 || rnow < L::kRunnerIdleFrom || rnext < L::kRunnerIdleFrom) {
-                guest::call(c, g_base + L::kQueueDispatch, evq, 0);
-                guest::call(c, g_base + L::kRunnerTick, r0);
-            }
+            const bool playing = pending != 0 || rnow < L::kRunnerIdleFrom || rnext < L::kRunnerIdleFrom;
+            if constexpr (L::kQueueStep != 0) guest::call(c, g_base + L::kQueueStep, evq);
+            if (playing) guest::call(c, g_base + L::kRunnerTick, r0);
         }
     }
 
+    if (addr == g_base + L::kFrameInWorld) tick_script_archive(c, gm, n);
     return 1;
 }
 
-// Native target scan (0x2de8d4): runs ability target shapes (0x4050a4: Rock Smash/Cut outlines, Water Gun/Leafage
-// cross-section) and held-item placement ghost (0x405240), omitting only local tutorial popups (0x406e14). Zero R writes.
-int on_target_scan(::Ctx* c, uint64_t, void*) {
+
+// The game's post-frame is the server's, except the ground items, whose models follow the items here, and the end of the world step.
+int on_post_frame(::Ctx* c, uint64_t, void*) {
     if (!g_base || !stage_ready(g_base)) return 0;
-    const uint64_t ctx = c->x[0];
-    const uint64_t player = c->x[1];
-    const float dt = c->v[0].f[0];
-    if (!ctx || !player || !guest::ok(player, 8)) return 1;
-    const uint64_t active_obj = guest::deref(guest::deref(g_base + L::kGotTargetActive));
-    if (!active_obj || !guest::ok(active_obj + 0x10, 1) || !(guest::rd<uint8_t>(active_obj + 0x10) & 0x20u)) return 1;
-    const uint64_t vt = guest::rd<uint64_t>(player);
-    if (!vt || !guest::ok(vt + V300(0x220ull, 0x218ull), 8)) return 1;
-    const uint64_t slot_fn = guest::rd<uint64_t>(vt + V300(0x220ull, 0x218ull));
-    const int8_t slot = slot_fn ? static_cast<int8_t>(guest::call(c, slot_fn, player) & 0xffu) : 0;
-    bool suppressed = false;
-    if (const uint64_t gate = guest::deref(guest::deref(g_base + L::kGotTargetUiGate))) {
-        const uint64_t g = gate + static_cast<int64_t>(slot);
-        if (guest::ok(g + V300(0xd08ull, 0xcc8ull), 5)) {
-            const uint8_t s1 = guest::rd<uint8_t>(g + V300(0xd0cull, 0xcccull));
-            const uint8_t s2 = guest::rd<uint8_t>(g + V300(0xd08ull, 0xcc8ull));
-            suppressed = (s1 != 0) || (s2 == 5) || (s2 == 6);
+    if constexpr (L::kDropPostStep != 0) {
+        const uint64_t gm = c->x[0];
+        const float dt = c->v[0].f[0];
+        if (guest::ok(gm + L::kGmFlagsOff, 8) && !(guest::rd<uint8_t>(gm + L::kGmFlagsOff) & L::kGmPostSkipBit) &&
+            guest::rd<uint8_t>(gm + L::kFrameStageActive) && island_settled()) {
+            const uint64_t manager = world::drops::manager(g_base);
+            call_f(c, L::kDropPostStep, manager, dt);
+            if (manager && !g_drops_logged) {
+                g_drops_logged = true;
+                NXLOG_I(kTag, "ground items: they fall and land in this game too, %zu lying here now", world::drops::list(g_base).size());
+            }
+            if (is_visitor()) call_f(c, L::kWorldStepEnd, guest::deref(g_base + L::kFieldMgr), dt);
         }
     }
-    if (suppressed) {
-        if (guest::ok(ctx + 0xaf4, 4)) guest::wr<uint32_t>(ctx + 0xaf4, 0);
-        if (guest::ok(ctx + 0xbf2, 1)) guest::wr<uint8_t>(ctx + 0xbf2, 0);
-        if (const uint64_t oroot = guest::deref(guest::deref(g_base + L::kGotTargetOutlineRoot))) {
-            const uint64_t omgr = oroot + L::kOutlineMgrOff;
-            const uint64_t uslot = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(slot)));
-            guest::call(c, g_base + L::kOutlineClear, omgr, uslot);
-            guest::call(c, g_base + L::kOutlineGroundClear, omgr, uslot);
-        }
-        return 1;
-    }
-    c->v[0].d[0] = 0; c->v[0].d[1] = 0; c->v[0].f[0] = dt;
-    guest::call(c, g_base + L::kTargetAbilityShape, ctx, player);
-    c->v[0].d[0] = 0; c->v[0].d[1] = 0; c->v[0].f[0] = dt;
-    guest::call(c, g_base + L::kTargetPlaceGhost, ctx, player);
-    c->v[0].d[0] = 0; c->v[0].d[1] = 0; c->v[0].f[0] = dt;
-    guest::call(c, g_base + L::kTargetFollowPrompt, ctx, player);
     return 1;
 }
 
-int cut_void(::Ctx*, uint64_t, void*) { return (g_base && stage_ready(g_base)) ? 1 : 0; }
-
+// Three functions on 3.0.0, each with this guard: one missed would let this game run creatures by itself.
 // Logic-wall tripwire on resident AI (0x298b20): cut during stage bring-up too, and count any invocation once stage_ready is active.
-int on_resident_ai(::Ctx*, uint64_t, void*) {
+int on_resident_ai(::Ctx*, uint64_t, void* part) {
     if (!g_base || !world::players::world_up(g_base)) return 0;
-    if (stage_ready(g_base)) wall::record_logic_violation("resident_ai (0x298b20) invoked on client", L::kResidentUpdate);
+    const uint64_t* const which = part ? static_cast<const uint64_t*>(part) : &kResidentParts[0];
+    g_resident_cut[which - kResidentParts].fetch_add(1, std::memory_order_relaxed);
+    if (stage_ready(g_base)) wall::record_logic_violation("resident_ai (0x298b20) invoked on client", *which);
+    return 1;
+}
+
+// The creatures' AI turn. The game skips it on a visitor, but while the world loads no session is set, so it ran here with the
+// orders only the server has. It put phrases without words over creatures, and the turn that ends them never came.
+int on_creature_ai(::Ctx*, uint64_t, void*) {
+    if (!g_base) return 0;
+    g_ai_skipped.fetch_add(1, std::memory_order_relaxed);
     return 1;
 }
 
@@ -409,11 +487,17 @@ void install(HookSet& hooks, uint64_t base) {
     g_zero_frames.store(0, std::memory_order_relaxed);
     g_fade_lifted = false;
     g_fade_wait_logged = false;
+    g_drops_logged = false;
     hooks.add_entry(base + L::kFrameInWorld, &on_zero_up_frame);
     hooks.add_entry(base + L::kFrameAltArm, &on_zero_up_frame);
-    hooks.add_entry(base + L::kGmPostFrame, &cut_void);
-    hooks.add_entry(base + L::kTargetScan, &on_target_scan);
+    hooks.add_entry(base + L::kGmPostFrame, &on_post_frame);
+    activity::install(hooks, base);
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_ai);
+    if constexpr (kGameBuild >= 300) {
+        hooks.add_entry(base + L::kResidentUpdateMid, &on_resident_ai, const_cast<uint64_t*>(&kResidentParts[1]));
+        hooks.add_entry(base + L::kResidentUpdateEnd, &on_resident_ai, const_cast<uint64_t*>(&kResidentParts[2]));
+    }
+    hooks.add_entry(base + L::kCreatureAiTick, &on_creature_ai);
     hooks.add_entry(base + L::kPlayerLogic, &cut_remote_player_logic);
     NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + pure puppet pipeline + native target shapes + logic-wall tripwires)");
 }
@@ -425,6 +509,7 @@ void remove() {
     g_base = 0;
     g_fade_lifted = false;
     g_fade_wait_logged = false;
+    g_drops_logged = false;
 }
 
 }  // namespace nxrt::games::pkp::world::terminal::frame

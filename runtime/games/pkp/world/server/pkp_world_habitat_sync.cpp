@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Dedicated world server: shaking grass, habitats, daily finds, buried items, rugs and posters to the players (pkp_world_habitat_sync.h).
+#include "world/server/pkp_world_habitat_sync.h"
+
+#include <array>
+#include <iterator>
+#include <mutex>
+#include <set>
+#include <utility>
+
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
+#include "nxrt/log.h"
+#include "nxrt/qpc.h"
+#include "world/server/pkp_world_tunnel.h"
+#include "world/shared/pkp_world_covers.h"
+#include "world/shared/pkp_world_habitats.h"
+#include "world/shared/pkp_world_shelves.h"
+
+namespace nxrt::games::pkp::world::server::habitat_sync {
+namespace {
+
+namespace L = layout;
+namespace hb = world::habitats;
+using proto::kTag;
+
+// The lists as one, in the order they go out: a habitat before the grass that names it.
+constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried = kFirstFind + L::kFindRows,
+                   kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
+                   kFirstContest = kFirstShelf + L::kShelfRows, kAll = kFirstContest + L::kContestParts;
+// After those the rooms of buildings: changes only, a player who joins makes them from the save.
+constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
+constexpr uint32_t kSnapshotRowsPerFrame = 64;
+constexpr size_t kMaxWaiting = size_t{kRows} * 4;
+constexpr uint64_t kSummaryEveryNs = 5'000'000'000ull;
+
+uint64_t g_base = 0;
+// Game thread. Per seat: the next row of its snapshot, kAll once it has them all, kNone while nobody asked.
+constexpr uint32_t kNone = ~0u;
+std::array<uint32_t, 4> g_next{kNone, kNone, kNone, kNone};
+bool g_was_active = false;
+uint64_t g_changes = 0, g_summary_at = 0;
+hb::Summary g_summary;
+covers::Summary g_covers;
+shelves::Summary g_shelves;
+
+std::mutex g_mu;
+std::set<uint32_t> g_raised;
+std::array<bool, 4> g_asked{};
+std::vector<std::pair<unsigned, uint16_t>> g_found;
+std::vector<items_sync::Outgoing> g_out;
+
+std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
+    return i < L::kHabitatRows ? std::pair{L::kGameEventHabitat, static_cast<uint16_t>(i)}
+         : i < kFirstFind      ? std::pair{L::kGameEventArrival, static_cast<uint16_t>(i - L::kHabitatRows)}
+         : i < kFirstBuried    ? std::pair{L::kGameEventFind, static_cast<uint16_t>(i - kFirstFind)}
+         : i < kFirstCover     ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
+         : i < kFirstShelf     ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
+         : i < kFirstContest   ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
+         : i < kAll            ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
+                               : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
+}
+
+uint32_t index_of(uint8_t event, uint32_t row) {
+    return row + (event == L::kGameEventHabitat ? 0 : event == L::kGameEventArrival ? L::kHabitatRows : event == L::kGameEventFind ? kFirstFind
+                  : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
+                  : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest : kAll);
+}
+
+// x1 = event, x2 = row, x3 = part number. Only noted: the game may change the row after this.
+int on_raise(::Ctx* c, uint64_t, void*) {
+    const uint32_t event = static_cast<uint32_t>(c->x[1]);
+    const uint32_t row = static_cast<uint32_t>(event == L::kGameEventContest && L::kContestParts ? c->x[3] : c->x[2]);   // the contest's rows are its parts
+    if (event > 0xff || row >= hb::rows(static_cast<uint8_t>(event)) || !tunnel::active()) return 0;
+    if (event == L::kGameEventRoom && static_cast<uint32_t>(c->x[3]) != 0) return 0;   // the house's own record comes with the shared state
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_raised.insert(index_of(static_cast<uint8_t>(event), row));
+    return 0;
+}
+
+bool write(::Ctx* c, uint32_t i, uint8_t parts, proto::GameEvent* m) {
+    const auto [event, row] = row_of(i);
+    // Only a habitat has a quiet form. A buried item's reader looks at the first bit alone, so there it only keeps the log short.
+    *m = {event, row, event == L::kGameEventHabitat || event == L::kGameEventBuried ? parts : hb::kLive, {}};
+    if (hb::write_event(c, g_base, event, row, m->parts, &m->data)) return true;
+    NXLOG_W(kTag, "habitats: event 0x%x row %u could not be written; the players keep what they have", unsigned(event), unsigned(row));
+    return false;
+}
+
+void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_sync::Outgoing>* out) {
+    for (const uint32_t i : raised) {
+        proto::GameEvent m;
+        if (!write(c, i, hb::kLive, &m)) continue;
+        unsigned to = 0;
+        for (unsigned slot = 1; slot < g_next.size(); ++slot) {
+            if (g_next[slot] == kNone || (i < kAll && i >= g_next[slot])) continue;   // its snapshot still comes to this row
+            out->push_back({static_cast<int>(slot), m});
+            ++to;
+        }
+        if (m.event == L::kGameEventCover) {
+            NXLOG_I(kTag, "covers: row %u: object %u (0 = gone), to %u players", unsigned(m.row), unsigned(covers::object_in(m.data)), to);
+            continue;
+        }
+        if (++g_changes <= 60 || g_changes % 20 == 0)
+            NXLOG_I(kTag, "habitats: change %llu: %s row %u, %zu bytes, to %u players", static_cast<unsigned long long>(g_changes),
+                    hb::name(m.event), unsigned(m.row), m.data.size(), to);
+        if (m.event == L::kGameEventShelf)
+            NXLOG_I(kTag, "shelves: row %u: item %u (0 = gone), to %u players", unsigned(m.row), unsigned(shelves::item_in(m.data)), to);
+        if (m.event == L::kGameEventRoom)
+            NXLOG_I(kTag, "build: building %u changed: it has a room here: %d (%u rooms), told to %u players", unsigned(m.row), int(hb::has_room(g_base, m.row)),
+                    hb::rooms(g_base), to);
+        if (m.event == L::kGameEventFind)
+            if (const hb::Find f = hb::daily_find(g_base, m.row); f.item)
+                NXLOG_I(kTag, "habitats: daily find row %u: item %u at cell %u %u %u", unsigned(m.row), unsigned(f.item), unsigned(f.cell[0]),
+                        unsigned(f.cell[1]), unsigned(f.cell[2]));
+        if (m.event == L::kGameEventBuried) {
+            const hb::Buried b = hb::buried_item(g_base, m.row);
+            NXLOG_I(kTag, "habitats: buried item row %u: %s at cell %u %u %u, relic %d, started %d, to %u players", unsigned(m.row), b.there ? "there" : "none",
+                    unsigned(b.cell[0]), unsigned(b.cell[1]), unsigned(b.cell[2]), int(b.relic), int(b.started), to);
+        }
+        if (m.event != L::kGameEventArrival) continue;
+        if (const hb::Arrival a = hb::arrival(g_base, m.row); a.creature)
+            NXLOG_I(kTag, "habitats: creature %u waits in shaking grass row %u, habitat %u at cell %u %u %u", unsigned(a.creature), unsigned(m.row),
+                    a.habitat, unsigned(a.cell[0]), unsigned(a.cell[1]), unsigned(a.cell[2]));
+    }
+}
+
+void add_snapshots(::Ctx* c, std::vector<items_sync::Outgoing>* out) {
+    for (unsigned slot = 1; slot < g_next.size(); ++slot) {
+        uint32_t& next = g_next[slot];
+        if (next >= kAll) continue;   // kNone too
+        for (uint32_t n = 0; n < kSnapshotRowsPerFrame && next < kAll; ++n, ++next) {
+            proto::GameEvent m;
+            if (write(c, next, hb::kQuiet, &m)) out->push_back({static_cast<int>(slot), std::move(m)});
+        }
+        if (next < kAll) continue;
+        const hb::Summary s = hb::summary(g_base);
+        const covers::Summary r = covers::summary(g_base);
+        NXLOG_I(kTag, "habitats: slot %u has every row: %u habitats, %u shaking grass, %u daily finds (%u shown), hash %08x; %u rugs and posters, hash %08x",
+                slot, s.habitats, s.arrivals, s.finds, s.shown, s.hash, r.rows, r.hash);
+        if (L::kShelfRows) {
+            const shelves::Summary t = shelves::summary(g_base);
+            NXLOG_I(kTag, "shelves: slot %u has every row: %u things in shelves, hash %08x, and the photo contest", slot, t.rows, t.hash);
+        }
+    }
+}
+
+// The world's one record. Both calls keep what is already found and count a find once.
+void record_found(::Ctx* c, const std::vector<std::pair<unsigned, uint16_t>>& found) {
+    for (const auto& [slot, id] : found) {
+        const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+        const uint64_t at = root + L::kHabitatHistory + uint64_t{id} * L::kHabitatHistorySize;
+        const unsigned was = root ? guest::rd<uint8_t>(at) : 0;
+        guest::call(c, g_base + L::kHabitatSeen, id);
+        guest::call(c, g_base + L::kHabitatFound, id);
+        NXLOG_I(kTag, "habitats: habitat %u discovered by slot %u: %s (record 0x%x -> 0x%x)", unsigned(id), slot,
+                was & 1 ? "the world knew it" : "new to the world", was, root ? unsigned(guest::rd<uint8_t>(at)) : 0u);
+    }
+}
+
+void log_summary() {
+    const uint64_t now = qpc::now_ns();
+    if (now - g_summary_at < kSummaryEveryNs) return;
+    g_summary_at = now;
+    if (const covers::Summary r = covers::summary(g_base); r != g_covers) {
+        g_covers = r;
+        NXLOG_I(kTag, "covers: %u rugs and posters here, hash %08x", r.rows, r.hash);
+    }
+    if (const shelves::Summary t = shelves::summary(g_base); t != g_shelves) {
+        g_shelves = t;
+        NXLOG_I(kTag, "shelves: %u things in shelves here, hash %08x", t.rows, t.hash);
+    }
+    const hb::Summary s = hb::summary(g_base);
+    if (s == g_summary) return;
+    g_summary = s;
+    NXLOG_I(kTag, "habitats: %u habitats, %u shaking grass, %u daily finds (%u shown) here, hash %08x; %u buried items (%u glow), %u story dig spots",
+            s.habitats, s.arrivals, s.finds, s.shown, s.hash, s.buried, s.glowing, s.spots);
+}
+
+}  // namespace
+
+void install(HookSet& hooks, uint64_t base) {
+    g_base = base;
+    if (base) hooks.add_entry(base + L::kGameEventRaise, &on_raise);
+}
+
+void stop() {
+    g_base = 0;
+    g_was_active = false;
+    g_next.fill(kNone);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_raised.clear();
+    g_asked.fill(false);
+    g_found.clear();
+    g_out.clear();
+}
+
+void request_snapshot(unsigned slot) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (slot < g_asked.size()) g_asked[slot] = true;
+}
+
+void found(unsigned slot, uint32_t habitat) {
+    if (!habitat || habitat >= L::kHabitatMax) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_found.emplace_back(slot, static_cast<uint16_t>(habitat));
+}
+
+void again(uint8_t event, uint16_t row) {
+    if (row >= hb::rows(event)) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_raised.insert(index_of(event, row));
+}
+
+void game_frame(::Ctx* c, bool stage_up) {
+    if (!g_base) return;
+    if (!stage_up || !tunnel::active() || !hb::ready(g_base)) {
+        g_was_active = false;
+        return;
+    }
+    std::set<uint32_t> raised;
+    std::array<bool, 4> asked{};
+    std::vector<std::pair<unsigned, uint16_t>> found;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        raised.swap(g_raised);
+        std::swap(asked, g_asked);
+        found.swap(g_found);
+    }
+    if (!g_was_active) {   // another area's rows
+        g_was_active = true;
+        raised.clear();
+        for (uint32_t& next : g_next)
+            if (next != kNone) next = 0;
+    }
+    for (unsigned slot = 1; slot < asked.size(); ++slot)
+        if (asked[slot]) g_next[slot] = 0;
+    record_found(c, found);
+    std::vector<items_sync::Outgoing> out;
+    add_changes(c, raised, &out);
+    add_snapshots(c, &out);
+    log_summary();
+    if (out.empty()) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_out.size() + out.size() > kMaxWaiting) {
+        NXLOG_W(kTag, "habitats: %zu changes wait to be sent, limit %zu: dropped, every player gets all rows again", g_out.size() + out.size(), kMaxWaiting);
+        g_out.clear();
+        for (uint32_t& next : g_next)
+            if (next != kNone) next = 0;
+        return;
+    }
+    g_out.insert(g_out.end(), std::make_move_iterator(out.begin()), std::make_move_iterator(out.end()));
+}
+
+void take(std::vector<items_sync::Outgoing>* out) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    out->insert(out->end(), std::make_move_iterator(g_out.begin()), std::make_move_iterator(g_out.end()));
+    g_out.clear();
+}
+
+}  // namespace nxrt::games::pkp::world::server::habitat_sync

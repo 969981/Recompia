@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Clean-room terminal client native HUD sync: tracks authoritative server Prompt/Cue state
-// and applies AbilitySync to the own player's native HUD via 0x2d7440. Zero ImGui overlays.
+// and applies AbilitySync to the own player's native HUD through the game's own refresh. A Banner is one of the game's own texts on its own notice line.
+// ItemGot is the game's own pickup message, for an item the server's story gave,
+// Hint and HintEnd the game's own hint window, for the hints of the server's story.
+// Zero ImGui overlays.
 #pragma once
 #include <cstdint>
 

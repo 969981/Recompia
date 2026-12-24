@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "world/shared/pkp_world_item_out.h"
+
 namespace nxrt::games::pkp::world::bot::intents {
 
 Built break_cell(int member, int x, int y, int z, const std::map<std::string, uint64_t>& kv) {
@@ -104,6 +106,7 @@ Built talk(uint16_t chara) {
     Built b;
     b.in.type = proto::IntentType::Talk;
     b.in.chara = chara;
+    b.in.bar = item_out::kNoPlaceSent;
     b.what = "talk with resident " + std::to_string(chara);
     return b;
 }

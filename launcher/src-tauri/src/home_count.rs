@@ -15,8 +15,8 @@ use std::path::Path;
 use std::time::Duration;
 
 const FILE: &str = "G00/CMNDAT.BIN";
-const MAGIC: u32 = 0x3122_7687;
-const LAYOUT_2_0_1: u32 = 0x0200_017D;
+pub(crate) const MAGIC: u32 = 0x3122_7687;
+pub(crate) const LAYOUT_2_0_1: u32 = 0x0200_017D;
 const END_AT: usize = 0x10;
 const HEADER: usize = 0x130;
 const RAW_SIZE: usize = 0x47_0CED;

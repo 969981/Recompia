@@ -1351,3 +1351,238 @@ entryhook 0x7100a0f920
 entryhook 0x71004c0410
 entryhook 0x7100753d38
 entryhook 0x7100328880
+
+# ==== Co-op: the dedicated server and its client (runtime/games/pkp/world). No handler in the single-player game. ====
+# the same builder's common end (x19 = the game state): the permission above the pattern's bits, for the photo contest
+midhook 0x71000baa58
+midhook 0x7100240764
+midhook 0x71002407c8
+# the scene a bought item starts 0x71004b6940 (slot, event; the shop's hand-over 0x7100f7e278 calls it)
+entryhook 0x71004b6940
+midhook 0x7100b9f0cc
+midhook 0x7100b9f44c
+midhook 0x71010c2254
+midhook 0x71010c2264
+midhook 0x71010c2274
+entryhook 0x7100139ba8
+entryhook 0x71001398e0
+# World server co-op, shared progress (world/shared/pkp_world_befriended.cpp): the creature AI's reaction compare for another
+# machine's player 0x7100350780 (same registers as 0x71003506c0), and two functions that note a befriended creature was looked at
+# straight into the save without a visitor test: 0x71003fa1ac (from a creature list screen) and the script callback 0x7100501188
+midhook 0x7100350780
+entryhook 0x71003fa1ac
+entryhook 0x7100501188
+# and the test whether a creature may follow the player who asks, which compares in two places (same registers again)
+midhook 0x71002f409c
+midhook 0x71002f40ec
+# the story's reward lot, given to the player it is about (world/server/pkp_world_story_items.cpp; the single item 0x710013ea14 is above)
+entryhook 0x71001404e4
+# the story's hint, passed on to the players' screens (world/server/pkp_world_story_hints.cpp)
+entryhook 0x710013dbd4
+# Dedicated server, the drop's photo step (pkp_world_story_drop.cpp): "has the player picked a photo" 0x7100622594 (x0 = the album's part of
+# the save), which looks at the album; the server has none, the player's game asked before the player could confirm
+entryhook 0x7100622594
+entryhook 0x710013ee10
+entryhook 0x710013fc08
+# World server (world/server/pkp_world_shared_bags.cpp): the general requests' bag count: the instruction after the `bl` that counts the
+# wanted item in the game's own player's bag (sp + 0x18 the item word, w0 the count). The server answers with every player's bags.
+midhook 0x710069bf10
+# World server (world/server/pkp_world_shared_bags.cpp): 3.0.0 bag counts for story condition 0x7da (0x710061b2d8, bag part before
+# containers are added), feather talks (0x7100539d74, 0x7100539eb8, 0x71004b4164, plus gather before give at 0x71004fea9c),
+# diploma talk (0x7100527150), and Roserade Tea getter (0x71004d83d8).
+midhook 0x710061b2d8
+midhook 0x7100539d74
+midhook 0x7100539eb8
+midhook 0x71004b4164
+midhook 0x71004fea9c
+midhook 0x7100527150
+midhook 0x71004d83d8
+# World server: the hand-in's take, called by every request that takes items at the end of its talk (x0 &creature id, w1 item, w2 how
+# many are still needed): it does nothing when the talker's bag holds fewer. Before it runs, the server moves what is missing from the
+# other players' bags into the talker's.
+entryhook 0x7100697368
+# A request for any item of a kind (pkp_world_shared_bags.cpp): the two counts of a kind (x0 the player, x1 the kind test (item, kind)
+# -> bit 0, w2 the kind) and the two hand-ins (x0 &creature id; w1 item, w2 kind; w1 kind)
+entryhook 0x710068d580
+entryhook 0x710068daa0
+entryhook 0x7100697080
+entryhook 0x7100697240
+# A request that a player shows something of a kind (the same file): its one count (x0 the player, x1 the kind test (item) -> bit 0)
+entryhook 0x710031bbc0
+# The request for different music discs (the same file): its count 0x71002ec520, once the player's own discs are in its set (sp + 0x10)
+# and before what the creature has. The server adds the discs of the other bags to the set.
+midhook 0x710031b560
+# Same file: user id -> member index 0x71002cab04 (x0 &id) answers with this process's own index for the own id, which is the
+# acting player's inside a scope: the acting player's index is the right answer there ("Follow me!" in a talk).
+entryhook 0x71002cab04
+# The remote-player ownership predicate for server terrain jobs. Local pad identity stays native.
+entryhook 0x7100312718
+# Passive native preview cell observation for co-op activity logs.
+entryhook 0x71009f4c40
+# Native player swing volume registration, owned by the server.
+entryhook 0x7100472260
+# Ground item initializer, including callers that bypass the normal spawn dispatcher.
+entryhook 0x7100aa9a4c
+# Challenge list-state flag setters (world/terminal/pkp_terminal_challenge_flags.cpp): the pane builder 0xe560e0 and the
+# Challenges UI write these bits into the save when a list opens.
+entryhook 0x71006771cc
+entryhook 0x7100679260
+entryhook 0x71006cb3e8
+entryhook 0x71006cb060
+# Building update: answer the native visitor query only at this call.
+midhook 0x710091372c
+# Server owns the ambient reminder tick and its separate daily save record.
+entryhook 0x710008ece0
+entryhook 0x7100b6dbd4
+entryhook 0x7100b706a0
+# Swing diagnostics. Count native held requests separately from use and action starts.
+entryhook 0x7100327ae0
+entryhook 0x710029a8a8
+entryhook 0x7100608700
+# SyncPartsActivate: track part anchors for native cell serialization
+midhook 0x7100193738
+midhook 0x7100193774
+# placed-object water lookup, type, eligibility, callback and record
+midhook 0x710039e1f8
+midhook 0x710039e20c
+midhook 0x710039e218
+midhook 0x710039e230
+midhook 0x710039e234
+entryhook 0x7100604ac0
+entryhook 0x710032834c
+# Read-only ability use decisions in a server acting scope.
+midhook 0x7100328370
+midhook 0x71003283b0
+midhook 0x71003283f8
+midhook 0x710042889c
+midhook 0x71004288c4
+midhook 0x7100428774
+midhook 0x71004289a0
+midhook 0x71004289b4
+midhook 0x7100428a74
+midhook 0x7100428a84
+midhook 0x7100428ac0
+# Observe native registration returns, terrain candidates, eligibility and impact.
+midhook 0x710076920c
+midhook 0x7100769280
+entryhook 0x7100474d34
+entryhook 0x7100476708
+midhook 0x7100475424
+midhook 0x710047547c
+midhook 0x71004756b0
+midhook 0x710047572c
+midhook 0x7100475784
+midhook 0x71004757e0
+midhook 0x710047582c
+# Native terrain request dispatchers (owner binding for server-run player actions).
+entryhook 0x7100474b30
+entryhook 0x7100474d08
+# dedicated server: ChangeBlock receiver network results, scoped to one borrowed request.
+midhook 0x71005ae618
+midhook 0x71005aea68
+midhook 0x71005aeb0c
+# dedicated server: AddParts receiver host role results (entry, after the add), scoped to one borrowed Leafage request.
+midhook 0x71005aeeb4
+midhook 0x71005aefd0
+# terminal: completed ChangeBlock at the network sender.
+entryhook 0x71002f70a0
+midhook 0x7100276c98
+midhook 0x710014ae00
+# Native-visitor tunnel: send capture and null-session guards (both roles).
+entryhook 0x71005a38e0
+entryhook 0x71005ac3b8
+entryhook 0x71005a29e0
+entryhook 0x71005a0410
+entryhook 0x710025f984
+entryhook 0x710044f16c
+entryhook 0x71005980b0
+entryhook 0x7100598860
+entryhook 0x7100598910
+entryhook 0x7100598be0
+entryhook 0x7100340a44
+entryhook 0x71005d59e0
+entryhook 0x71006b6314
+entryhook 0x7101cd84a8
+# Client: server-owned progression writers reached from native ResponseResourceUse outside OwnerScope.
+entryhook 0x71005b48c0
+entryhook 0x7100a4bfe0
+entryhook 0x710063f640
+# The game's own unlock of a tip, from any screen: the client asks the server for it.
+entryhook 0x710063f980
+entryhook 0x7100314a00
+entryhook 0x7100314e80
+entryhook 0x71003156c0
+# habitat/weather countdown tick: the server owns the record, the client does not write it.
+entryhook 0x71002136c0
+# The player's ability points, kept by the client while it plays:
+entryhook 0x710012d8a0
+entryhook 0x7100323fc0
+entryhook 0x7100328ca0
+entryhook 0x7100429040
+# Resident positions (SetPosition / SetHeading + GetPosition / GetHeading readers):
+entryhook 0x71002c76b4
+entryhook 0x71002c77e4
+entryhook 0x71006e2d54
+entryhook 0x71006e2d84
+# Whether a visitor's shop and area are open:
+entryhook 0x71006aa6b0
+entryhook 0x7100f7b5f0
+# World items and game replication (event 0x0a, kinds 0x0d / 0x10 / 0x13):
+entryhook 0x710050ff70
+# Creature arrivals (event 0xe7c) come from the server:
+entryhook 0x71001e0904
+# The online buffer reader, bounded, for the large resource requests:
+entryhook 0x7101c30330
+# the day belongs to the server (world/terminal/pkp_terminal_day.cpp): the clock's tick, its look at the real clock, the stamp card's
+# check at play start, the marks of campaigns already begun.
+entryhook 0x710020e2b8
+entryhook 0x710020fa80
+entryhook 0x71006c8f0c
+entryhook 0x7100554f00
+# a follower's work next to its leader, log lines only (world/server/pkp_world_followers.cpp): the search's result, the object the
+# work is done on, and the campfire's own answer.
+midhook 0x71000549e4
+entryhook 0x710080c410
+entryhook 0x71007ee5d4
+# connected players, in the pause menu's open, after its "online?"
+# test (w0: which player badge it shows), and the profile picture of a session member (w0 the member) that a row of the player list needs:
+midhook 0x71010d0c00
+entryhook 0x7100596f5c
+# the story's question whether the player has the PC's menu open (world/server/pkp_world_pc_lesson.cpp), after the call that asks for the
+# player's mode (w0 bit 0 the answer):
+midhook 0x7100137f84
+# the story stands still while its player is busy (world/server/pkp_world_story_gate.cpp), after the question in the story's tick, in
+# the quests' tick, where the area's quests are listed and where a notice is posted (w0 bit 0 the answer):
+midhook 0x71000bea7c
+midhook 0x71000c46cc
+midhook 0x7100129158
+midhook 0x7100147abc
+# Whether met quests may move on: what the player is doing (w0 the action, some of them hold the quests back):
+midhook 0x71001281b4
+# The two ticks, counted for the log:
+entryhook 0x71000bea00
+entryhook 0x71000c4660
+# resident update, third part (2.0.1a: one function)
+entryhook 0x71002be324
+# resident update, second part
+entryhook 0x71002c5d60
+# "where is this item?" (world/server/pkp_world_item_search.cpp, world/terminal/pkp_terminal_item_search.cpp): the host's answer is
+# complete; the visitor's two questions whether this is a cloud island (w0), for the name of a player who is away:
+midhook 0x71005c25cc
+midhook 0x71005c29c8
+midhook 0x7100f93be4
+# a creature that swaps items: the press at its stand (world/terminal/pkp_terminal_wall.cpp); the server's two counts of one bag, when the
+# swap is offered and before it takes (world/server/pkp_world_shared_bags.cpp); the number picker's count (world/terminal/pkp_terminal_talk_screen.cpp)
+entryhook 0x71004b17e0
+# inspecting a creature working at a campfire or craft station (world/terminal/pkp_terminal_wall.cpp)
+entryhook 0x71004b3340
+midhook 0x7100504ad0
+midhook 0x71005051c4
+midhook 0x710049d804
+# a photo the player kept counts for the challenges, any photo and one of a creature (world/terminal/pkp_terminal_photo_count.cpp)
+entryhook 0x7100286420
+entryhook 0x71002866e0
+# a creature in a photo with the player, for its request (same file)
+entryhook 0x71006a50b8
+# the game's keyboard, which waits for its answer: the town's name (world/terminal/pkp_terminal_keyboard.cpp; world/server/pkp_world_talk_screen.cpp)
+entryhook 0x7101277be0

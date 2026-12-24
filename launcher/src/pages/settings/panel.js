@@ -9,10 +9,11 @@ import { createDrawer } from './draw.js';
 import { createWriter } from './writer.js';
 import { createControls } from './controls.js';
 
-/** Reads the settings and draws `section` into `el`; returns { draw, dispose }. */
-export async function mountPanel(el, ctx, section) {
-  const [dump, cfg] = await Promise.all([api.readSettings(), api.getConfig()]);
-  const st = createState({ dump, cfg, dlss: null, overview: null, promptIcons: null, sections: [section] }, ctx);
+/** Reads the settings and draws `section` into `el`; returns { draw, dispose }. `profile`: whose settings, a profile's id; none: the
+ *  active player's. */
+export async function mountPanel(el, ctx, section, profile = null) {
+  const [dump, cfg] = await Promise.all([api.readSettings({ profile }), api.getConfig()]);
+  const st = createState({ dump, cfg, dlss: null, overview: null, promptIcons: null, sections: [section], profile }, ctx);
   const drawer = createDrawer(el, st);
   const writer = createWriter(el, st, drawer.draw);
   const h = { el, ctx, st, draw: drawer.draw, env: () => env(st), ...writer };

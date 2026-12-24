@@ -23,7 +23,7 @@ struct State {
     uint32_t next_seq = 0;
     uint64_t sent_dex = 0;
     uint64_t sent_recipe = 0;
-    uint64_t sent_habitat = 0;
+    uint64_t sent_item = 0;
     uint64_t dropped_no_actor = 0;
 };
 
@@ -53,13 +53,13 @@ void emit(proto::MomentType type, uint32_t a, uint32_t b, uint32_t c_arg, uint32
         s.out.push_back(Outgoing{static_cast<unsigned>(slot), proto::Moment{type, seq, a, b, c_arg, d, e}});
         if (type == proto::MomentType::DexRegistered) ++s.sent_dex;
         else if (type == proto::MomentType::RecipeLearned) ++s.sent_recipe;
-        else if (type == proto::MomentType::HabitatFound) ++s.sent_habitat;
+        else if (type == proto::MomentType::ItemScene) ++s.sent_item;
     }
     NXLOG_I(kTag, "moments: queued %s seq %u for acting slot %d (a=%u b=%u c=%u d=%u e=%u; from 0x%llx)",
             proto::moment_type_name(type), seq, slot, a, b, c_arg, d, e, from);
 }
 
-// Entry hook on kDexScene (0x3b9060): w0 = slot, x1 = &u16 actor_id. Actor ids differ between processes (pkp_world_residents.h), so the
+// Entry hook on kDexScene (0x3b9060): w0 = slot, x1 = &u16 actor_id. A player's game may still be making the creature, so the
 // client gets the creature's chara (a) and finds its own actor; b is the server's actor id and c the slot argument, for the logs.
 int on_dex_scene(::Ctx* c, uint64_t, void*) {
     State& s = st();
@@ -76,6 +76,9 @@ int on_dex_scene(::Ctx* c, uint64_t, void*) {
 
 // Entry hook on kRecipeLearn (0x2e7240): x0 = player, w1 = recipe_id, w2 = quiet, w3..w7 = notice args.
 // Only forwards when the recipe is genuinely new (bit 1 of R+0x6cfdf0+id*6 clear) and !quiet.
+// The game then opens the same window as a scene of its own; here that scene went to whichever player had the last one. So a plain
+// window (no notice args) that a player's game gets is left out here with the game's own quiet, which skips nothing else. With args it is
+// another scene, which stays.
 int on_recipe_learn(::Ctx* c, uint64_t, void*) {
     State& s = st();
     if (!s.base) return 0;
@@ -92,19 +95,21 @@ int on_recipe_learn(::Ctx* c, uint64_t, void*) {
          static_cast<uint32_t>(c->x[5] & 1u),
          static_cast<uint32_t>(c->x[6] & 1u),
          caller_off(c, s.base));
+    if (acting::current_slot() < 0) return 0;   // no player's game gets it
+    const bool plain = !(c->x[3] & 0xffffu) && !((c->x[4] | c->x[5] | c->x[6]) & 1u) && !(c->x[7] & 0xffffu);
+    if (plain) c->x[2] |= 1;
+    NXLOG_I(kTag, "moments: recipe %u: the server's own window %s", id, plain ? "is left out" : "opens too (it is not the plain one)");
     return 0;
 }
 
-// Entry hook on kHabitatScene (0x45f2a0): w0 = slot, w1 = habitat, w2 = placed, w3 = flag.
-int on_habitat_scene(::Ctx* c, uint64_t, void*) {
+// Entry hook on kItemScene: w0 = slot, w1 = event. The scene only shows a pose and a window, so it belongs on the buyer's screen; here it
+// would hold the server's event lane with a window nobody can close. The hand-over goes on as if it was queued.
+int on_item_scene(::Ctx* c, uint64_t, void*) {
     State& s = st();
-    if (!s.base) return 0;
-    emit(proto::MomentType::HabitatFound,
-         static_cast<uint32_t>(c->x[1] & 0xffffu),
-         static_cast<uint32_t>(c->x[2] & 0xffffu),
-         static_cast<uint32_t>(c->x[3] & 0xffu),
-         0, 0, caller_off(c, s.base));
-    return 0;
+    if (!s.base || acting::current_slot() < 0) return 0;
+    emit(proto::MomentType::ItemScene, static_cast<uint32_t>(c->x[1] & 0xffffu), 0, 0, 0, 0, caller_off(c, s.base));
+    c->x[0] = 1;
+    return 1;
 }
 
 }  // namespace
@@ -116,31 +121,31 @@ void install(HookSet& hooks, uint64_t base) {
         s.base = base;
         s.out.clear();
         s.next_seq = 0;
-        s.sent_dex = s.sent_recipe = s.sent_habitat = s.dropped_no_actor = 0;
+        s.sent_dex = s.sent_recipe = s.sent_item = s.dropped_no_actor = 0;
     }
     hooks.add_entry(base + L::kDexScene, &on_dex_scene);
     hooks.add_entry(base + L::kRecipeLearn, &on_recipe_learn);
-    hooks.add_entry(base + L::kHabitatScene, &on_habitat_scene);
-    NXLOG_I(kTag, "moments: server hooks installed on dex scene 0x%llx, recipe learn 0x%llx, habitat scene 0x%llx (kind %u)",
+    if (L::kItemScene) hooks.add_entry(base + L::kItemScene, &on_item_scene);
+    NXLOG_I(kTag, "moments: server hooks installed on dex scene 0x%llx, recipe learn 0x%llx (kind %u)",
             static_cast<unsigned long long>(L::kDexScene), static_cast<unsigned long long>(L::kRecipeLearn),
-            static_cast<unsigned long long>(L::kHabitatScene), static_cast<unsigned>(proto::Kind::Moment));
+            static_cast<unsigned>(proto::Kind::Moment));
 }
 
 void stop() {
     State& s = st();
-    uint64_t d = 0, r = 0, h = 0, dr = 0;
+    uint64_t d = 0, r = 0, i = 0, dr = 0;
     {
         std::lock_guard<std::mutex> lk(s.mu);
         d = s.sent_dex;
         r = s.sent_recipe;
-        h = s.sent_habitat;
+        i = s.sent_item;
         dr = s.dropped_no_actor;
         s.out.clear();
         s.base = 0;
     }
-    NXLOG_I(kTag, "moments: server off (%llu dex, %llu recipe, %llu habitat sent; %llu outside acting scope)",
+    NXLOG_I(kTag, "moments: server off (%llu dex, %llu recipe, %llu item scenes sent; %llu outside acting scope)",
             static_cast<unsigned long long>(d), static_cast<unsigned long long>(r),
-            static_cast<unsigned long long>(h), static_cast<unsigned long long>(dr));
+            static_cast<unsigned long long>(i), static_cast<unsigned long long>(dr));
 }
 
 std::vector<Outgoing> take_out() {

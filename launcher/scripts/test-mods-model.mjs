@@ -1,5 +1,6 @@
 // Tests for the pure part of the Mods page (src/mods-model.js). Run: node launcher/scripts/test-mods-model.mjs
 import { allowQuestion, availableTags, badges, byLine, canMove, cardAction, cardSummary, detailsView, filterCardsByTag, hostsLine, installQuestion, isSlider, keptLine, lockAction, modScope, modsTabs, nativeLine, nextVote, openingTab, ratingState, runsCode, scopeBadge, settingValue, sizeText, tagLabel, unlockQuestion, updatedLine, warningLines } from '../src/mods-model.js';
+import { joinProfile, pickJoinProfile } from '../src/join-profile.js';
 import { FIELDS, NATIVE_MODS, gameplayKeys, schemaKey } from '../src/settings-schema.js';
 
 let bad = 0;
@@ -107,6 +108,13 @@ check(openingTab('coop', 'native') === 'native' && openingTab('coop', 'browse') 
 // Native mods say whose they are: the active profile by name, or plainly when the profiles could not be read
 const named = nativeLine({ active: 'p2', profiles: [{ id: 'p1', name: 'Ash' }, { id: 'p2', name: 'Misty' }] });
 check(named.includes('(Misty)') && !named.includes('Ash'), 'native line names the active profile');
+// in co-op they are the joining profile's; with one profile there is no Join as to name
+const two = { active: 'p2', profiles: [{ id: 'default', name: 'Ash' }, { id: 'p2', name: 'Misty' }] };
+check(joinProfile(two.profiles) === 'default' && joinProfile([{ id: 'p2', name: 'Misty' }]) === 'p2', 'the default profile joins until another is picked');
+pickJoinProfile('p2');
+check(joinProfile(two.profiles) === 'p2' && joinProfile([{ id: 'default', name: 'Ash' }]) === 'default', 'the picked profile joins while it exists');
+check(/Ash.*Join as/.test(nativeLine(two, 'default')) && !nativeLine(two, 'default').includes('Misty'), 'co-op names the joining profile');
+check(!nativeLine({ active: 'default', profiles: [{ id: 'default', name: 'Ash' }] }, 'default').includes('Join as'), 'one profile: no Join as');
 check(!/[()]/.test(nativeLine(null)) && !/[()]/.test(nativeLine({ active: 'gone', profiles: [] })), 'native line without a profile name');
 
 // Native mods' rows (settings-schema.js NATIVE_MODS): the same row objects as Settings > Gameplay, each shown gameplay key once, in the

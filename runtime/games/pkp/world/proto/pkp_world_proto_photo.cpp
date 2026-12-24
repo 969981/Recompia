@@ -8,6 +8,9 @@ const char* photo_type_name(PhotoType t) {
     switch (t) {
         case PhotoType::TookSubject: return "TookSubject";
         case PhotoType::PlaceSlot: return "PlaceSlot";
+        case PhotoType::Kept: return "Kept";
+        case PhotoType::KeptCreature: return "KeptCreature";
+        case PhotoType::WithCreature: return "WithCreature";
     }
     return "Photo(?)";
 }
@@ -26,7 +29,7 @@ std::vector<uint8_t> encode(const Photo& p) {
 bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why) {
     Reader r(body, n);
     const uint8_t ty = r.u8();
-    if (ty != static_cast<uint8_t>(PhotoType::TookSubject) && ty != static_cast<uint8_t>(PhotoType::PlaceSlot)) {
+    if (ty < static_cast<uint8_t>(PhotoType::TookSubject) || ty > static_cast<uint8_t>(PhotoType::WithCreature)) {
         *why = "Photo has unknown type " + std::to_string(ty);
         return false;
     }

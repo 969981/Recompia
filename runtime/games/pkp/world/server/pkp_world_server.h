@@ -19,14 +19,13 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_backups.h"
 #include "world/server/pkp_world_snapshot.h"
-#include "world/server/pkp_world_travel_vote.h"
+#include "world/server/pkp_world_travel.h"
 #include "world/shared/pkp_world_bag.h"
-#include "world/shared/pkp_world_dream.h"
-#include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server {
 
 inline constexpr int kPlayerSlots = 4;                                 // PM slots 0..3
+inline constexpr int kMaxVisitors = 3;                                 // visitor seats 1..3; slot 0 reserved for native host
 inline constexpr std::array<int, kPlayerSlots> kSeatOrder = {1, 2, 3, 0};   // slot 0 (the server's body) last
 inline constexpr size_t kCellRowsPerMessage = 1024;                   // a CellDelta's u16 row count, and a reliable message's size
 inline constexpr double kHoldSeconds = 30.0;                          // PLAN 8: a dropped player's slot waits this long for a rejoin
@@ -34,10 +33,10 @@ inline constexpr double kAbsentSeconds = 3.0;                         // a place
 
 struct Config {
     uint16_t port = 0;
-    int max_players = 4;        // [pkp] world_max_players
+    int max_players = 3;        // [pkp] world_max_players
     std::string password;       // empty: none
-    int autosave_minutes = 10;  // [pkp] world_autosave_minutes (0: off)
-    int backup_every = 6;       // [pkp] world_backup_every (0: manual only)
+    int autosave_minutes = 3;  // [pkp] world_autosave_minutes (0: off)
+    int backup_every = 20;       // [pkp] world_backup_every (0: manual only)
     int backups_kept = 10;      // [pkp] world_backups_kept (>= 1)
     std::string relay_address;  // [pkp] world_relay (empty: direct UDP)
     std::string server_id;      // [pkp] world_server_id
@@ -70,6 +69,8 @@ public:
     // Console `tp` (rig aid, P6d): the player in `slot` gets a Place to that spot (its client warps its own avatar there, as at a
     // join); the answer line.
     std::string place_player(unsigned slot, const float pos[3], float heading);
+    // Console `travel`: everyone goes to another area (pkp_world_server_travel.cpp); the answer line. The arrival comes later as a note.
+    std::string travel(const trip::Move& m);
     // Console: the world is saved now (the game's autosave into the world folder); the answer line. The result comes later as a note.
     std::string save();
     // Console: saves the world and then copies the world folder into world-server/backups/<timestamp>/ (pkp_world_backups.h).
@@ -79,17 +80,6 @@ public:
     std::string gather_logs();
     // Lines for the console that came later (a save's result); emptied.
     std::vector<std::string> take_notes();
-    // P7 console `travel` / `travelgate`: the move goes to the players' vote like a player's request; the answer line.
-    std::string travel(const trip::Move& m);
-    // H8 console `dream <seed> [theme] [themed]` / `dream leave`: Dream Island trips through the same O1 travel vote.
-    std::string dream_enter(uint32_t seed, uint16_t theme, uint8_t themed);
-    std::string dream_leave();
-
-    // P7 area travel (pkp_world_server_travel.cpp): D2, the whole server moves; the vote (O1), the server's move, the clients' follow.
-    static constexpr double kTravelSnapshotSeconds = 90.0;   // arrived -> the new area's save files packed
-    static constexpr double kTravelReadySeconds = 240.0;     // Go -> the client's Ready (its own area load); else it is dropped (held)
-    static constexpr float kTravelSpacing = 70.0f;           // players stand this far apart beside the arrival (as the bodies)
-
 private:
     struct Slot {
         enum State : uint8_t { Free, Connected, Held } state = Free;
@@ -100,9 +90,20 @@ private:
         bool awaiting = false;   // connected, the join snapshot not sent yet
         double asked_s = 0;      // when the snapshot was asked for this slot
         bool streaming = false;  // the snapshot is sent: entities, players and time go to this player
+        std::vector<uint8_t> roster_sent;   // the last player list it got; empty: none on this stream
         // the player's own position (D1): received, applied, the newest sequence, first / last arrival
         uint64_t pos_rx = 0, pos_rx_logged = 0, pos_stale = 0;
         uint32_t pos_seq = 0;
+        struct AbilityStream {
+            uint32_t snapshot_id = 0;
+            uint64_t epoch = 0;
+            uint32_t last_selection = 0;
+            uint32_t tunnel_rx_seq = 0, tunnel_tx_seq = 0;
+        } ability;
+        uint32_t last_pp_seq = 0;
+        uint32_t last_credit_seq = 0;
+        uint32_t last_photo_seq = 0;
+        uint64_t item_snapshot = 0;
         double pos_first_s = 0, pos_last_s = 0;
         float pos[3] = {};
         float heading = 0;       // the heading its positions carry (a remote body's own heading field is not kept up)
@@ -117,49 +118,59 @@ private:
         uint64_t state_bytes = 0, rows_tx = 0;    // entity state bytes and rows sent (per second in the stream line)
         std::map<uint32_t, proto::EntityRow> sent;   // per (kind << 16 | key): the row this player last got (deltas)
         double full_s = 0;                           // the last full refresh (every row, for loss recovery)
-        // P7: in an area move (Begin .. its Done): no stream, its positions are dropped; go_s when its Go was sent (0: not yet)
-        bool travelling = false;
-        double go_s = 0;
         // no position for kAbsentSeconds: its body is hidden and its followers released until its next position
         bool absent = false;
         double absent_s = 0;
-        uint64_t travel_pos_dropped = 0;
+        bool draining = false;   // Held only until the player's talk has played to its end
+        // an area move takes it along: from Begin until its first placed position in the new area. go_s: when the new area's save went to it
+        bool travelling = false;
+        bool indoors = false;         // its last position was in a room behind a building door
+        double go_s = 0;
     };
-    // P7 (pkp_world_server_travel.cpp)
-    enum class TravelState : uint8_t { None, Voting, Moving, Packing, Following };
+    void keep_saved_bags();      // a world save is on disk: its bags go into the records file
+    struct Trip {
+        enum State : uint8_t { None, Settling, Leaving, Moving, Saving, Following } state = None;
+        uint32_t id = 0;
+        trip::Move move;
+        proto::TravelReason reason = proto::TravelReason::Map;
+        uint8_t requester = proto::kTravelByServer;
+        bool asked_again = false;   // the arrival's save, a second time
+        bool told = false;          // somebody reads the notice: the move waits for it
+        double since_s = 0, log_s = 0;
+    } trip_;
+    std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester);
     void on_travel(Slot& s, const uint8_t* body, size_t n);
+    void travel_state(Trip::State to);
+    bool travel_send(Slot& s, proto::TravelType type, const std::vector<uint8_t>* save = nullptr);
+    void travel_drop(Slot& s, const std::string& why);
+    void travel_refuse(const std::string& why);
+    void travel_fail(const std::string& why);
+    void travel_left();
+    bool travel_holds_joins() const;   // no world save may start: the old area is being left
+    bool travel_save(const snapshot::Result& r);
+    void travel_arrived(Slot& s);
     void travel_frame();
-    // A move asked (requester: the PM slot, or proto::kTravelByServer); refused with a line (and a Cancel to a player who asked) or voted on.
-    std::string travel_request(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const std::string& who,
-                               const dream::State& dream_state = {});
-    void travel_begin();
-    void travel_send(Slot& s, proto::Travel t);
-    void travel_end_all(const std::string& why);   // a move that cannot finish: every travelling player is dropped (held) with why
-    bool travel_snapshot(const snapshot::Result& r);   // the arrival's save: Go to every travelling player; true when it was that save
-    bool travel_holds_joins() const { return tstate_ == TravelState::Moving || tstate_ == TravelState::Packing; }
-    void travel_ready(Slot& s);
-    TravelState tstate_ = TravelState::None;
-    travel_vote::Vote vote_;
-    uint32_t travel_id_ = 0;
-    proto::Travel tmove_;      // the move being voted on / made (its id, filer, stage, index, w, reason, requester)
-    std::string tasker_;
-    double tstate_s_ = 0, tlog_s_ = 0;
-    float tat_[3] = {};
-    float theading_ = 0;
-    uint32_t tgen_ = 0;
-    std::shared_ptr<const std::vector<uint8_t>> tbody_;   // the new area's Snapshot body (Go)
     void on_snapshot();          // a finished world save: sent to every player awaiting one
+    void send_roster();          // who is connected, to every streaming player that has not got it yet (pkp_world_server_roster.cpp)
     void stream();               // entities, players and time to every streaming player (entities::take)
+    void renew_ability_stream(Slot& s, const char* why, bool put_down);
     void start_stream(Slot& s, uint32_t gen);  // the full picture to a player whose snapshot (of save ask `gen`) just went
     void on_position(Slot& s, const uint8_t* body, size_t n);
     void on_intent(Slot& s, const uint8_t* body, size_t n);           // P4: to the actions (pkp_world_actions.h); P5a talks to talks
-    void on_answer(Slot& s, const uint8_t* body, size_t n);           // P5a: to the talks (pkp_world_talks.h)
+    void on_character(Slot& s, const uint8_t* body, size_t n);        // the name or look it chose (pkp_world_server_character.cpp)
+    void on_answer(Slot& s, const uint8_t* body, size_t n);           // to the running talk (pkp_world_talks.h)
     void world_deltas();   // P4: cells, ground items and bags the actions changed; P6a: field deltas, player data (server_deltas.cpp)
     void game_deltas();    // P6a: the shared regions' field deltas and the players' own data (pkp_world_server_deltas.cpp)
     void send_record(Slot& s, const bag::Contents& b, uint32_t version, const char* why);
     void send_cells(Slot& s, const proto::CellDelta& d);   // cut into messages of kCellRowsPerMessage rows
     bool send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& body);
+    void leave_stream(Slot& s, bool departed = true);
     void free_slot(Slot& s, const char* why);
+    void hold_slot(Slot& s, const char* why);   // a seat whose connection is gone, its body and record kept for a rejoin
+    // A leaving player's talk plays to its end first: the seat is held until then. False when no talk of theirs runs.
+    bool drain_seat(Slot& s, const char* why);
+    void send_talks();   // what the talks have for their player, and the line's state for everyone
+    void save_for_stop();
     void on_request(const nxrt::world_link::Event& e);
     void on_disconnected(const nxrt::world_link::Event& e);
     void on_message(const nxrt::world_link::Event& e);
@@ -172,7 +183,40 @@ private:
     int cap_ = 0;                   // players seated at most: min(max_players, kPlayerSlots)
     bool console_save_ = false;     // a console save is pending (its result becomes a note)
     bool stop_saving_ = false, stop_saved_ = false;   // begin_stop's save asked / done
+    uint32_t bags_held_ = 0, bags_kept_ = 0;   // the world saves whose bags were taken, and written (snapshot::watch)
+    double played_s_ = 0, held_s_ = 0, kept_s_ = 0;   // the last moment someone played; the moments of those two saves
+    bool unsaved_play() const { return played_s_ > kept_s_; }   // quests, claims and friendship change without a cell or a bag
     double stop_asked_s_ = 0;
+    bool stop_waits_ = false;   // begin_stop lets a running talk or scene end, and a trip that has left arrive, before it asks the save
+    static constexpr double kStopTalkSeconds = 30.0;
+    // cells the players changed since the last finished world save (the world folder holds the cells only from a save; the player
+    // records are written as the players move). Logged where a restart would lose them.
+    // The rows counted so far only grow; a finished save covers the rows counted when it was asked (its snapshot mark), never rows changed
+    // after, so unsaved = counted - covered stays right when asks overlap.
+    uint64_t cell_rows_unsaved_ = 0, cell_rows_counted_ = 0, cell_rows_covered_ = 0;
+    double last_save_ok_s_ = 0;
+    void log_unsaved_cells(const char* when);
+    void ask_world_save(const std::string& why);       // snapshot::ask, stamped with the cell rows counted now
+    // The world cannot be saved: a scene is stuck, two saves in a row failed, or one waits for kAlarmWaitSeconds (a scene that comes again and
+    // again; a single save is given up only after about five minutes). Everyone is told at once and again every kAlarmAgainSeconds
+    // until a save is written: the players by the game's own notice line, the console and the launcher by a line of the log.
+    static constexpr double kAlarmAgainSeconds = 120.0;
+    static constexpr double kAlarmWaitSeconds = 360.0;   // longer than a talk may keep a save waiting (pkp_world_talks.cpp)
+    static constexpr int kAlarmFailures = 2;
+    double save_wait_s_ = 0;   // since when saves were asked and none was written
+    bool save_alarm_ = false;
+    double save_alarm_s_ = 0;
+    int saves_failed_ = 0;   // in a row
+    void save_alarm_frame();
+    void on_world_saved(uint64_t mark);   // a world save finished ok: the rows counted when it was asked are in it
+    // The last player gone with unsaved cells: a world save through the same path as the timed autosave (snapshot::ask), once nothing
+    // else is saving or travelling; given up after kEmptySaveWaitSeconds (the timed autosave remains).
+    static constexpr double kEmptySaveWaitSeconds = 60.0;
+    bool save_when_empty_ = false, empty_save_inflight_ = false;
+    double save_when_empty_s_ = 0;
+    std::string save_when_empty_why_;
+    void arm_empty_save(const char* why);   // a no-op while any player is Connected: called after the leaving seat stopped being one
+    void empty_save_frame();
     Backups backups_;
     std::vector<std::string> notes_;
     uint64_t main_base_ = 0;

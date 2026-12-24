@@ -19,8 +19,12 @@ struct Contents {
 
 bool read(uint64_t base, Contents* out);           // false before the save root is up
 bool write(uint64_t base, const Contents& in);     // false before the save root is up or for a bag of another size
-// Items and counts, order ignored: true when both hold the same stacks (a rearranged bag).
-bool same_items(const std::vector<proto::BagSlot>& a, const std::vector<proto::BagSlot>& b);
+// Visitor online working bag (R + kSaveCommon + kBagOnline, 130 slots; in memory only, zero client disk save).
+bool read_online(uint64_t base, std::vector<proto::BagSlot>* out);
+bool write_online(uint64_t base, const std::vector<proto::BagSlot>& slots);
+// Host per-visitor bag mirror (R + kBagMirror + member * kBagMirrorStride, valid byte R + kBagMirrorValid + member).
+bool read_mirror(uint64_t base, unsigned member, std::vector<proto::BagSlot>* out);
+bool write_mirror(uint64_t base, unsigned member, const std::vector<proto::BagSlot>& slots);
 int used(const std::vector<proto::BagSlot>& s);   // slots holding an item
 // The first slot holding `item` (word bits 0..30 equal) with a count; -1 if none.
 int find(const std::vector<proto::BagSlot>& s, uint32_t item);

@@ -312,6 +312,20 @@ BOOL nxos_delete_file(const char* path) {
     return FALSE;
 }
 
+namespace {
+// MOVEFILE_WRITE_THROUGH: the caller goes on as if the new name is on the disk (a save commit is decided by its rename), but
+// rename() alone only changes the folder in memory. The rename has happened either way, so a folder that cannot be flushed
+// (some network file systems) is not a failed move.
+void flush_folder_of(const std::string& path) {
+    std::string dir, leaf;
+    split_pattern(path, &dir, &leaf);
+    const int fd = ::open(dir.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    (void)::fsync(fd);
+    ::close(fd);
+}
+}  // namespace
+
 BOOL nxos_move_file(const char* from, const char* to, DWORD flags) {
     if (!from || !to) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -325,7 +339,10 @@ BOOL nxos_move_file(const char* from, const char* to, DWORD flags) {
             return FALSE;
         }
     }
-    if (::rename(a.c_str(), b.c_str()) == 0) return TRUE;
+    if (::rename(a.c_str(), b.c_str()) == 0) {
+        if (flags & MOVEFILE_WRITE_THROUGH) flush_folder_of(b);
+        return TRUE;
+    }
     const int err = errno;
     if (flags & MOVEFILE_COPY_ALLOWED) {
         if (nxos_copy_file(from, to, FALSE)) {

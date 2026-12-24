@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: a talk's texts resolved for its causer (pkp_world_talk_text.h).
+// World server: the texts of a talk (pkp_world_talk_text.h).
 #include "world/server/pkp_world_talk_text.h"
 
 #include <cstring>
@@ -12,15 +12,12 @@ namespace {
 
 namespace L = layout;
 
-// Scratch for one expansion: the argument list, the text (raw in, expanded out); the callee's stack goes below it.
+// Scratch for one expansion: the argument list, then the text (raw in, expanded out); the callee's stack goes below it.
 constexpr uint64_t kArgsAt = 0x10, kOutAt = 0x100, kRoom = kOutAt + L::kTextBuf + 0x100;
-constexpr uint64_t kRefArgs = 0x10, kRefCount = 0x18, kArgBytes = 0x88;
-constexpr unsigned kArgsMax = 6;
-constexpr const char* kNameTag = "<pname;";   // the player's name: <pname;N>
+constexpr unsigned kLane = 0;   // the server's talks run on the game's first event lane
 
 std::string read_str(uint64_t p, size_t max) {
     std::string s;
-    if (!guest::ok(p, 1)) return s;
     for (size_t i = 0; i < max && guest::ok(p + i, 1); ++i) {
         const char ch = guest::rd<char>(p + i);
         if (!ch) break;
@@ -29,20 +26,20 @@ std::string read_str(uint64_t p, size_t max) {
     return s;
 }
 
-// The text ref's 0x88-byte args as the expansion takes them (the conversion 0xa80a40 makes, layout kTextExpand).
+// The text ref's arguments as the game's expansion takes them (the conversion its own caller makes).
 unsigned put_args(uint64_t base, uint64_t ref, uint64_t out) {
-    const uint64_t a = guest::rd<uint64_t>(ref + kRefArgs);
-    uint64_t n = guest::rd<uint64_t>(ref + kRefCount);
-    if (!a || !n || !guest::ok(a, kArgBytes)) return 0;
-    if (n > kArgsMax) n = kArgsMax;
+    const uint64_t a = guest::rd<uint64_t>(ref + proto::kMessageArgsPtr);
+    uint64_t n = guest::rd<uint64_t>(ref + L::kTextRefArgsCount);
+    if (!a || !n) return 0;
+    if (n > proto::kMessageArgCount) n = proto::kMessageArgCount;
     unsigned k = 0;
-    for (uint64_t i = 0; i < n && guest::ok(a + i * kArgBytes, kArgBytes); ++i) {
-        const uint64_t e = a + i * kArgBytes, d = out + k * L::kTextArgSize;
+    for (uint64_t i = 0; i < n && guest::ok(a + i * proto::kMessageArgSize, proto::kMessageArgSize); ++i) {
+        const uint64_t e = a + i * proto::kMessageArgSize, d = out + k * L::kTextArgSize;
         const uint32_t t = guest::rd<uint32_t>(e);
         if (t == 0xffffffffu) continue;
         uint32_t type = 1;
         uint64_t v = 0;
-        if (t == 6) type = 5, v = guest::rd<uint64_t>(e + 8);
+        if (t == L::kTextArgTypePtr) type = 5, v = guest::rd<uint64_t>(e + L::kTextArgPtrOff);
         else if (t == 7) type = 5, v = e + 8;
         else if (t == 0) v = guest::rd<uint32_t>(e + 8);
         else if (t <= 4) v = guest::rd<uint16_t>(e + 8);
@@ -56,9 +53,9 @@ unsigned put_args(uint64_t base, uint64_t ref, uint64_t out) {
 
 }  // namespace
 
-bool resolve(::Ctx* c, uint64_t base, unsigned lane, uint64_t ref, const std::string& causer_name, proto::TextPair* out, std::string* why) {
-    if (lane > 1 || !guest::ok(ref, 0x20)) {
-        *why = lane > 1 ? "no window slot " + std::to_string(lane) + " for the expansion" : "no text ref";
+bool resolve(::Ctx* c, uint64_t base, uint64_t ref, proto::TextPair* out, std::string* why) {
+    if (!guest::ok(ref, proto::kMessageArgs)) {
+        *why = "no text ref";
         return false;
     }
     const uint64_t s = guest::scratch(c, kRoom);
@@ -69,27 +66,20 @@ bool resolve(::Ctx* c, uint64_t base, unsigned lane, uint64_t ref, const std::st
         return false;
     }
     const unsigned n = put_args(base, ref, s + kArgsAt);
-    // The player-name tags: the causer's (join) name, put in before the expansion. The game's own resolver (0xead130) reads the name of
-    // the window slot's player, which on a server is its own save's (lane 0) or a member record nobody fills (lane 1: the guest name
-    // "Ditto", text 0x4a); swapping the save's name tables in did not reach it for lane 1 (P5b runs 3-4).
-    std::string in = out->raw;
-    unsigned names = 0;
-    if (!causer_name.empty())
-        for (size_t at = in.find(kNameTag); at != std::string::npos; at = in.find(kNameTag, at)) {
-            const size_t end = in.find('>', at);
-            if (end == std::string::npos) break;
-            in.replace(at, end + 1 - at, causer_name);
-            at += causer_name.size();
-            ++names;
-        }
-    if (in.size() >= L::kTextBuf) in.resize(L::kTextBuf - 1);
-    // In place, as its caller 0xa80a40 calls it (x2 == x4, the text copied there first): with apart buffers it writes nothing
-    // (P5b run 1, every text came back empty).
-    std::memcpy(reinterpret_cast<void*>(s + kOutAt), in.c_str(), in.size() + 1);
-    guest::call_n<8>(c, base + L::kTextExpand, {0, lane, s + kOutAt, L::kTextBuf, s + kOutAt, s + kArgsAt, n, 0}, s);
+    // In place, as the game's own caller does it: with separate buffers the expansion writes nothing.
+    // Clear the per-slot cache key so two players getting the same raw text with 0 args do not reuse the first player's expanded name.
+    if (guest::ok(base + L::kTextExpandCache + kLane * L::kTextBuf, 1))
+        guest::wr<uint8_t>(base + L::kTextExpandCache + kLane * L::kTextBuf, 0);
+    std::memcpy(reinterpret_cast<void*>(s + kOutAt), out->raw.c_str(), out->raw.size() + 1);
+    guest::call_n<8>(c, base + L::kTextExpand, {0, kLane, s + kOutAt, L::kTextBuf, s + kOutAt, s + kArgsAt, n, 0}, s);
     out->expanded = read_str(s + kOutAt, proto::kTextMax);
-    if (names) *why = std::to_string(names) + " player-name tags given the causer's name";
     return true;
+}
+
+unsigned tags_left(const std::string& text) {
+    unsigned n = 0;
+    for (size_t at = text.find('<'); at != std::string::npos; at = text.find('<', at + 1)) n += text.find('>', at) != std::string::npos;
+    return n;
 }
 
 }  // namespace nxrt::games::pkp::world::server::talk_text
