@@ -38,6 +38,7 @@ static_assert(proto::kRunnerImage == L::kRunnerSize, "a command carries one whol
 constexpr size_t kPatchGap = 8;               // changed bytes closer than this go as one piece
 constexpr uint32_t kIdle = 0xffffffffu;       // the state words of a runner that runs nothing
 constexpr uint32_t kFadeOut = 0x1b, kDexCard = 0x25;
+constexpr uint32_t kSceneActorFrom = 1024;    // actor codes from here on name a part in the scene, those below it a creature
 
 // What a command puts on the screen and how the game takes it away again.
 struct Screen {
@@ -129,7 +130,12 @@ bool g_left_black = false;
 uint64_t g_under = 0;                    // the screen that was up before the player's commands, the town computer for one: not their own
 std::vector<uint32_t> g_seen;            // the kCommandAtOnce commands to undo as the game does at the end of their event or of the talk
 uint16_t g_seen_event = 0;
-std::vector<proto::Present> g_faded;     // for each creature its event made fade away, the same command that lets it be seen again
+// For each creature its event made fade away: the same command that lets it be seen again, and the creature's number, 0 when it is not known.
+struct Faded {
+    proto::Present undo;
+    uint32_t chara;
+};
+std::vector<Faded> g_faded;
 std::array<uint32_t, L::kRunnerSoundCount> g_sounds;   // the looped sounds this talk plays here; valid while g_seen holds kPlaysSound
 std::optional<proto::Present> g_lit;     // its event has the scene's light on: the same command that puts it off
 std::vector<uint32_t> g_effects;         // the visual effects its event shows here, as the game notes them
@@ -217,11 +223,14 @@ uint64_t put_command(uint64_t sp, uint64_t track, const proto::Present& p) {
 }
 
 // Whether the creature or player a command names with `code` is here. The runner holds the command's work area by now.
-bool target_found(::Ctx* c, uint64_t track, int32_t code, uint64_t sp) {
+bool target_found(::Ctx* c, uint64_t track, int32_t code, uint64_t sp, uint16_t* actor = nullptr) {
     const uint64_t id = sp + 0x58, pm = guest::deref(g_base + L::kPlayerManager);
     guest::wr<uint16_t>(id, 0);
     guest::call_n<9>(c, g_base + L::kActorResolve, {track, static_cast<uint64_t>(code), 0, 0, 0, 0, 0, 0, id}, sp);   // the answer goes where x8 points
-    return pm && guest::rd<uint16_t>(id) && guest::call_n<2>(c, g_base + L::kActorFind, {pm, id}, sp);
+    const uint16_t found = guest::rd<uint16_t>(id);
+    if (!pm || !found || !guest::call_n<2>(c, g_base + L::kActorFind, {pm, id}, sp)) return false;
+    if (actor) *actor = found;
+    return true;
 }
 
 // The runner as it was. The player is held by the talk itself (pkp_terminal_talk.cpp), so nothing of the body is kept here.
@@ -592,8 +601,9 @@ void step(::Ctx* c) {
 bool seen(uint32_t command) { return std::find(g_seen.begin(), g_seen.end(), command) != g_seen.end(); }
 
 // One call of the game's handler for `p`, on a runner that is put back whole, whatever it does meanwhile.
-// `on`, when given, gets the command's track as the call left it: the next call goes on from there.
-uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<int32_t> creature = {}, proto::Present* on = nullptr) {
+// `on`, when given, gets the command's track as the call left it: the next call goes on from there. `actor`: the id of the actor `creature` names.
+uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<int32_t> creature = {}, proto::Present* on = nullptr,
+                   uint16_t* actor = nullptr) {
     const std::vector<uint8_t> kept = runner_bytes(r);
     load(r, p);
     if (!seen(proto::kPlaysSound)) g_sounds.fill(L::kRunnerNoSound);
@@ -607,22 +617,33 @@ uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<
             if (const uint32_t e = guest::rd<uint32_t>(track + i * 4); e != L::kTrackNoEffect) g_effects.push_back(e);
     if (on) std::memcpy(on->image.data() + p.track, reinterpret_cast<const void*>(track), proto::kTrackBytes);
     if (creature && *creature >= 1 && *creature <= L::kCueActorCodeMax)
-        NXLOG_I(kTag, "talk screen: command 0x%x names creature %d: %s", p.command, *creature, target_found(c, track, *creature, sp) ? "it is here" : "it is NOT here");
+        NXLOG_I(kTag, "talk screen: command 0x%x names creature %d: %s", p.command, *creature, target_found(c, track, *creature, sp, actor) ? "it is here" : "it is NOT here");
     if (L::kRunnerSounds) std::memcpy(g_sounds.data(), reinterpret_cast<const void*>(r + L::kRunnerSounds), sizeof g_sounds);
     std::memcpy(reinterpret_cast<void*>(r), kept.data(), kept.size());
     return result;
 }
 
+// The number of the creature a scene's actor code names. Codes below kSceneActorFrom are creature numbers; of the others the game's own
+// lookup gave `actor`. 0: not known.
+uint32_t creature_of(uint32_t code, uint16_t actor) {
+    if (code < kSceneActorFrom) return code;
+    std::map<uint32_t, uint16_t> all;
+    if (actor && residents::present(g_base, &all))
+        for (const auto& [chara, id] : all)
+            if (id == actor) return chara;
+    return 0;
+}
+
 // A creature fades away or comes back: what undoes it is kept until the event is over.
-void keep_fade(const proto::Present& p, uint32_t creature) {
-    std::erase_if(g_faded, [creature](const proto::Present& f) { return std::memcmp(f.args.data() + 4, &creature, 4) == 0; });
+void keep_fade(const proto::Present& p, uint32_t creature, uint32_t chara) {
+    std::erase_if(g_faded, [&](const Faded& f) { return std::memcmp(f.undo.args.data() + 4, &creature, 4) == 0 || (chara && f.chara == chara); });
     if (p.args.size() < 16) return;
     uint32_t away = 0;
     std::memcpy(&away, p.args.data() + 12, 4);
     if (!away) return;
     const uint32_t seen_again = 0;
-    g_faded.push_back(p);
-    std::memcpy(g_faded.back().args.data() + 12, &seen_again, 4);
+    g_faded.push_back({p, chara});
+    std::memcpy(g_faded.back().undo.args.data() + 12, &seen_again, 4);
 }
 
 // The number at place `i` of the arguments, 0 without one.
@@ -635,9 +656,10 @@ uint32_t number_at(const proto::Present& p, size_t i) {
 bool light_here() { return L::kSceneLightMgr && guest::deref(g_base + L::kSceneLightMgr); }
 
 // proto::kFadesOthers: the creatures the server's game hides go one by one with the game's own command for one. When it lets them
-// be seen again, whoever was hidden here and is not hidden there comes back.
+// be seen again, whoever was hidden here and is not hidden there comes back: the command shows everybody the scene does not use, those a command
+// for one hid as well, so the server's list decides. A creature that is not known here stays until its own command or the event's end.
 uint64_t fade_others(::Ctx* c, uint64_t r, const proto::Present& p) {
-    size_t n = 0, before = 0;
+    size_t n = 0, before = 0, unknown = 0;
     if (static_cast<int32_t>(number_at(p, 0)) > 0) {
         std::map<uint32_t, uint16_t> all;
         if (!L::kBodyFades || !residents::present(g_base, &all)) all.clear();
@@ -660,18 +682,19 @@ uint64_t fade_others(::Ctx* c, uint64_t r, const proto::Present& p) {
             const uint8_t* b = reinterpret_cast<const uint8_t*>(args);
             one.args.assign(b, b + sizeof args);
             call_once(c, r, one);
-            keep_fade(one, chara);
+            keep_fade(one, chara, chara);
         }
     } else {
-        for (const proto::Present& f : std::exchange(g_faded, {})) {
-            bool still = false;
-            for (size_t i = proto::kFadesOthersArgs; i < p.args.size() / 8; ++i) still |= number_at(p, i) == number_at(f, 0);
+        for (const Faded& f : std::exchange(g_faded, {})) {
+            bool still = !f.chara;
+            unknown += still;
+            for (size_t i = proto::kFadesOthersArgs; i < p.args.size() / 8; ++i) still |= number_at(p, i) == f.chara;
             if (still) g_faded.push_back(f);
-            else call_once(c, r, f), ++n;
+            else call_once(c, r, f.undo), ++n;
         }
     }
-    NXLOG_I(kTag, "talk screen: command 0x%x of talk %u: %zu creatures %s, %zu were hidden before", p.command, p.talk, n,
-            number_at(p, 0) ? "fade away" : "are seen again", before);
+    NXLOG_I(kTag, "talk screen: command 0x%x of talk %u: %zu creatures %s, %zu were hidden before, %zu not known here stay hidden", p.command, p.talk, n,
+            static_cast<int32_t>(number_at(p, 0)) > 0 ? "fade away" : "are seen again", before, unknown);
     return 0;
 }
 
@@ -688,9 +711,10 @@ void see(::Ctx* c, const proto::Present& p) {
     }
     const uint32_t first = number_at(p, 0);
     const std::optional<int32_t> whom = p.command == proto::kFadesOne ? std::optional(static_cast<int32_t>(first)) : std::nullopt;
-    const uint64_t result = p.command == proto::kFadesOthers ? fade_others(c, r, p) : call_once(c, r, p, whom);
+    uint16_t actor = 0;
+    const uint64_t result = p.command == proto::kFadesOthers ? fade_others(c, r, p) : call_once(c, r, p, whom, nullptr, &actor);
     if (!seen(p.command)) g_seen.push_back(p.command);
-    if (p.command == proto::kFadesOne && p.args.size() >= 8) keep_fade(p, first);
+    if (p.command == proto::kFadesOne && p.args.size() >= 8) keep_fade(p, first, creature_of(first, actor));
     if (p.command == proto::kSceneLight) {
         g_lit.reset();
         if (first && p.args.size() >= 8) {
@@ -707,7 +731,7 @@ void see(::Ctx* c, const proto::Present& p) {
 // its effects end.
 void unsee_event(::Ctx* c, bool stage_up, const char* why) {
     const bool mixed = std::erase(g_seen, proto::kMixesSound) != 0;
-    const std::vector<proto::Present> faded = std::exchange(g_faded, {});
+    const std::vector<Faded> faded = std::exchange(g_faded, {});
     const std::optional<proto::Present> lit = std::exchange(g_lit, std::nullopt);
     const std::vector<uint32_t> effects = std::exchange(g_effects, {});
     if (!mixed && faded.empty() && !lit && effects.empty()) return;
@@ -722,7 +746,7 @@ void unsee_event(::Ctx* c, bool stage_up, const char* why) {
     if (lit || !effects.empty())
         NXLOG_I(kTag, "talk screen: event %u is over (%s): %s%zu visual effects end", g_seen_event, why, lit ? "its light goes off, " : "", effects.size());
     if (r && stage_up)   // without a stage the bodies are made anew
-        for (const proto::Present& p : faded) call_once(c, r, p);
+        for (const Faded& f : faded) call_once(c, r, f.undo);
     if (mixed) guest::call_nf<1, 1>(c, g_base + L::kSlotHoldRelease, {0}, {-1.0f});
     NXLOG_I(kTag, "talk screen: event %u is over (%s): %zu faded creatures are seen again%s%s", g_seen_event, why, faded.size(),
             stage_up || faded.empty() ? "" : " with the next area", mixed ? ", its sound mix is let go" : "");
