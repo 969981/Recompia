@@ -363,6 +363,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_item_search.cpp"
         "${_pkp}/world/server/pkp_world_pc_lesson.cpp"
         "${_pkp}/world/server/pkp_world_story_actors.cpp"
+        "${_pkp}/world/server/pkp_world_story_reader.cpp"
         "${_pkp}/world/server/pkp_world_story_drop.cpp"
         "${_pkp}/world/server/pkp_world_story_gate.cpp"
         "${_pkp}/world/server/pkp_world_story_hints.cpp"

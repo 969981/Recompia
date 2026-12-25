@@ -56,6 +56,7 @@
 #include "world/server/pkp_world_server_config.h"
 #include "world/server/pkp_world_shared_bags.h"
 #include "world/server/pkp_world_story_notices.h"
+#include "world/server/pkp_world_story_reader.h"
 #include "world/server/pkp_world_pc_lesson.h"
 #include "world/server/pkp_world_story_drop.h"
 #include "world/server/pkp_world_story_actors.h"
@@ -302,6 +303,7 @@ void game_frame(::Ctx* c) {
     world::server::bodies::game_frame(c, up);
     world::server::player_data::sync_pp(c, s.base, up);
     if (ported(Part::Talks)) world::server::story_actors::game_frame(c, s.base, up);   // before entities: no player sees what goes here
+    if (ported(Part::Talks)) world::server::story_reader::game_frame(c, s.base, up);
     world::server::entities::game_frame(c, up);
     world::server::tick::game_frame(up);
     world::server::pause::game_frame(up);

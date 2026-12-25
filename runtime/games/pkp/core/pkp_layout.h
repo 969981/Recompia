@@ -1559,6 +1559,14 @@ constexpr uint64_t kPartRecordsGot = M(0x35fa528), kPartHandlesGot = M(0x35fa520
 constexpr uint64_t kPartAnchor = M(0x8a7c4);
 constexpr uint64_t kPartActivateLocal = V300(0x193738, 0x17f3d8), kPartActivate = V300(0x193774, 0x17f414);
 constexpr uint64_t kPartActivationWord = 8;  // bit 31 of the live part state
+constexpr uint64_t kPartSetActive = V300(0x1936f8, 0);   // (record, w1 on, w2 0) -> bit 31 set, and told to the session as the game does
+// kPlacePoint(w0 place of the area, w1 number of one of its points, &u16[3] cell, &u8 facing) -> bit 0 the point exists.
+constexpr uint64_t kPlacePoint = V300(0x11f220, 0);
+// The card reader: it takes a full collection once (bit 31 of its record), and its scene opens the door and switches the machine behind it
+// on. The machine is switched off again by its own talk. All three stand in kReaderPlace; the door and the machine at a point of it.
+constexpr uint8_t kReaderStage = 4;
+constexpr uint32_t kReaderPlace = 0x28c, kReaderDoorPoint = 3, kReaderMachinePoint = 7;
+constexpr uint16_t kReaderPart = 0xc89, kReaderDoorPart = 0xc88, kReaderMachinePart = 0xc87;
 // kPartAdd(world, &rec, x2 out u8*, x3 desc (null: the default), w4, x5, x6, x7 out pos u16*, [sp] u8) -> 1 placed. rec (kPartRecBytes):
 // +0 u16 part id, +2/+4/+6 u16 x, y, z, +0xa u8 direction, +0xe..+0x10 the variant bytes, +0x11 flags. The player's placement
 // kPartPlace (0x594da0) calls it at kPartAddFromPlace (its return address) and the part remove kPartRemove (the replaceable parts in the
