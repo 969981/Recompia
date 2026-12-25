@@ -123,6 +123,9 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
             return ww::FaultAction::Release;
         }
         if (L::touches_client_own(r_off, 1)) return ww::FaultAction::Release;   // the player's own bytes, never the world's
+        // The player answers "Always Display Handy Bag": the game writes back the whole word, but only this function changes nothing else in it.
+        if (L::kHandyBagSet && r_off == L::kHandyBagWord && nxrt::guest_function_of(host_rip) == s.base + L::kHandyBagSet)
+            return ww::FaultAction::Release;
         if (box::may_write(r_off)) return ww::FaultAction::Release;   // the game's box screen moving items (pkp_terminal_box.h)
         if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
         if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)

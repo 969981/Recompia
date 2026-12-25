@@ -16,16 +16,17 @@ namespace nxrt::games::pkp::world::domains {
 inline constexpr double kTickSeconds = 30.0;
 
 // One line at start: a hash over every number in layout's tables of shared bytes (kSharedRegions, kHostCopies, kWorldDomains, kClientOwn,
-// kListMarks). The server's log and a client's log show the same one, else the two were built with different tables.
+// kClientOwnBits, kListMarks). The server's log and a client's log show the same one, else the two were built with different tables.
 void log_tables(const char* side);
 // The domain holding save root + `at`, or null.
 const char* name_at(uint32_t at);
-// Save root + `at` is a player's own byte (layout::kClientOwn: the camera, the lists' order, the player's name), never the world's.
-bool client_own(uint32_t at);
-// FNV-1a step over the world bytes at save root + [at, at + n) (`p` points at them), the client_own() bytes left out. The shared-regions
+// The bits of the byte at save root + `at` that are a player's own and never the world's: all of them for layout::kClientOwn (the camera, the
+// lists' order, the player's name), some for layout::kClientOwnBits, 0 for the world's bytes.
+uint8_t client_own(uint32_t at);
+// FNV-1a step over the world bytes at save root + [at, at + n) (`p` points at them), the client_own() bits left out. The shared-regions
 // digest of the server's shadow and of a client's live regions both use it, so neither hashes a player's own camera (#1275 resync loop).
 uint64_t hash_world(uint64_t h, uint32_t at, const uint8_t* p, size_t n);
-// dst <- src for the world bytes at save root + [at, at + n): the client_own() bytes stay as they are. Returns the bytes that changed.
+// dst <- src for the world bytes at save root + [at, at + n): the client_own() bits stay as they are. Returns the bytes that changed.
 size_t copy_world(uint8_t* dst, const uint8_t* src, uint32_t at, size_t n);
 // Hash of each domain (layout::kWorldDomains order) in the save tree at `root`.
 std::vector<uint64_t> digests(uint64_t root);
