@@ -40,7 +40,7 @@ bool may_send(uint32_t type_hash, uint64_t msg, uint32_t* sub) {
         return !o.move || (o.move == L::kWaterGunAbility && !desired);
     }
     if (type_hash == L::kMsgHashAddParts) return o.move == L::kLeafageAbility && net_codec::add_parts_cell(msg, sub);
-    if (type_hash == L::kMsgHashRemoveParts) return o.move == L::kCutAbility && guest::ok(msg, L::kRemovePartsSize);
+    if (type_hash == L::kMsgHashRemoveParts) return (o.move == L::kCutAbility || o.move == L::kBrickBreakAbility) && guest::ok(msg, L::kRemovePartsSize);
     if (type_hash == L::kMsgHashReplaceParts) return o.move && guest::ok(msg, L::kReplacePartsSize);   // a part an ability turns into another
     *sub = kind;
     return true;

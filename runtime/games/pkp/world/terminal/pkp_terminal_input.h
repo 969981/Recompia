@@ -37,7 +37,8 @@ bool live_terrain_ready();
 uint32_t leaf_cast(uint64_t actor);
 uint32_t water_cast(uint64_t actor);
 uint32_t rototiller_cast(uint64_t actor);
-bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move, bool activation = false, bool replace = false);   // false: not sent
+bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move, bool activation = false, bool replace = false,
+                   bool remove = false);   // false: not sent
 // Game thread, the visitor's native break impact entry (once per impact). Like registered_break, and also counts the impact for the cast's
 // summary and logs, rate limited, which condition refused it. Diagnostics only: the decision is registered_break's.
 uint32_t begin_break_impact(uint64_t record);

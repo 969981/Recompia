@@ -430,6 +430,7 @@ struct BreakImpact {
     uint32_t cast;
     uint64_t writer_fp = 0, descriptor = 0;
     bool leaf = false, scratch = false, online = false, visitor = false, part = false, sent = false, shown = false;
+    uint8_t move = 0;
     const char* stop = nullptr;
     unsigned line = 0;
 };
@@ -605,6 +606,16 @@ extern "C" void pkp_end_edit(const ::Ctx* c) {
     edit = {};
 }
 
+// The game's break asks the same: a cell that holds an object goes the way of objects, whatever hits it.
+static bool hits_object(uint64_t record) {
+    uint16_t cell = 0;
+    uint8_t flags = 0;
+    const uint64_t at = record + L::kDamageCell;
+    return guest::ok(at, 12) &&
+           cells::read(cells::world(st().base), guest::rd<int32_t>(at), guest::rd<int32_t>(at + 4), guest::rd<int32_t>(at + 8), &cell, &flags) &&
+           (cell & L::kBlockIdMax) >= L::kObjectBlockFirst;
+}
+
 extern "C" bool pkp_begin_impact(::Ctx* c) {
     // Every refusal is named (rate limited in input), so a hold whose later impacts never begin can be told from one that never reached one.
     if (const char* why = !st().break_roles                ? "roles not verified"
@@ -618,7 +629,9 @@ extern "C" bool pkp_begin_impact(::Ctx* c) {
     const auto cast = input::begin_break_impact(c->x[1]);
     if (!cast) return false;
     impact = {c, c->x[1], players::in_slot(st().base, 0), cast};
-    impact.part = moves::cuts(guest::rd<uint8_t>(impact.record + 0x28));
+    const bool cut = moves::cuts(guest::rd<uint8_t>(impact.record + 0x28));
+    impact.move = cut ? L::kCutAbility : L::kBrickBreakAbility;
+    impact.part = cut || hits_object(impact.record);
     return true;
 }
 
@@ -674,8 +687,9 @@ static bool leaf_frame(const ::Ctx* c, uint64_t fp) {
 extern "C" bool pkp_part_contact(const ::Ctx* c) { return impact.ctx == c && impact.part; }
 
 static bool current_part(const ::Ctx* c) {
-    return pkp_part_contact(c) && !g_owner_depth && impact.actor == players::in_slot(st().base, 0) &&
-           input::registered_cut(guest::rd<uint16_t>(impact.record)) == impact.cast;
+    if (!pkp_part_contact(c) || g_owner_depth || impact.actor != players::in_slot(st().base, 0)) return false;
+    const uint16_t owner = guest::rd<uint16_t>(impact.record);
+    return (impact.move == L::kCutAbility ? input::registered_cut(owner) : input::registered_break(owner)) == impact.cast;
 }
 
 static bool part_frame(const ::Ctx* c, uint64_t fp) {
@@ -695,12 +709,12 @@ extern "C" void pkp_part_send(const ::Ctx* c, uint64_t msg, uint64_t fp) {
     }
     impact.visitor = true;
     trace::activity(trace::client,
-        "Cut RemoveParts cast=%u cell=%08x part=%u drop=%u mode=%08x flags=%08x member_aux=%08x tail=%08x end=%08x",
-        impact.cast, guest::rd<uint32_t>(msg + L::kRemovePartsCell),
+        "RemoveParts move=%u cast=%u cell=%08x part=%u drop=%u mode=%08x flags=%08x member_aux=%08x tail=%08x end=%08x",
+        unsigned(impact.move), impact.cast, guest::rd<uint32_t>(msg + L::kRemovePartsCell),
         unsigned(guest::rd<uint16_t>(msg + L::kRemovePartsPart)), unsigned(guest::rd<uint16_t>(msg + L::kRemovePartsDrop)),
         guest::rd<uint32_t>(msg + L::kRemovePartsMode), guest::rd<uint32_t>(msg + L::kRemovePartsFlags),
         guest::rd<uint32_t>(msg + L::kRemovePartsMember), guest::rd<uint32_t>(msg + 0x48), guest::rd<uint32_t>(msg + 0x4c));
-    impact.sent = input::route_terrain(c, msg, impact.cast, L::kCutAbility);
+    impact.sent = input::route_terrain(c, msg, impact.cast, impact.move, false, false, true);
 }
 
 // Water on an object itself: dry tall grass hit directly, or standing on ground that is wet already.
@@ -729,7 +743,7 @@ extern "C" void pkp_part_replace(const ::Ctx* c, uint64_t msg) {
                     guest::rd<uint32_t>(msg + L::kReplacePartsCell), unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsOld)),
                     unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsNew)), unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsDrop)),
                     unsigned(guest::rd<uint8_t>(msg + L::kReplacePartsCheck)));
-    impact.sent = input::route_terrain(c, msg, impact.cast, L::kCutAbility, false, true);
+    impact.sent = input::route_terrain(c, msg, impact.cast, impact.move, false, true);
 }
 
 extern "C" bool pkp_break_scratch(const ::Ctx* c) {
