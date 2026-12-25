@@ -5,6 +5,7 @@
 // path is UTF-8, which pkp.exe's manifest makes the process code page (game-build/res/pkp.manifest), so a save folder with accents works.
 #include "core/pkp_play_time.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -38,7 +39,37 @@ struct State {
     int64_t written = -1;      // the whole seconds handed to a write last
     Clock::time_point next{};
     std::thread writer;
+    // for the log (#1308): what the save's count gained against the time really spent in the game since the line before
+    double logged = -1;        // the count at that line (-1: no line yet)
+    double played = 0;         // real seconds in the game since then (the wall clock, not the game's frame step)
+    Clock::time_point seen{};  // the last frame, while in the game
+    uint32_t skip_frames = 0;  // of them, with the game's fast forward running (kSaveFastForward 1 or 2)
+    float skip_rate = 0;       // the highest fast forward rate among those
 } g;
+
+// The clock tick adds frame time times the fast forward rate to the save's count while a scripted time skip runs, so the count can
+// gain hours in seconds. Noted every frame: a skip is over long before the next line.
+void note_fast_forward() {
+    const uint64_t save = guest::deref(g.base + layout::kSaveRoot);
+    uint8_t state = 0;
+    float rate = 0;
+    if (!guest::read(save + layout::kSaveFastForward, state) || (state != 1 && state != 2)) return;
+    ++g.skip_frames;
+    if (guest::read(save + layout::kSaveFastForwardRate, rate) && rate > g.skip_rate) g.skip_rate = rate;
+}
+
+// One line with each write (a minute apart): enough to tell time played before from time skipped or a wrong count.
+void log_count() {
+    if (g.logged < 0)
+        NXLOG_I(kTag, "play time: the save counts %.0f s at the first read", g.seconds);
+    else
+        NXLOG_I(kTag, "play time: the save counts %.0f s, %+.0f s in %.0f s of play; fast forward in %u frames, rate up to %.0f", g.seconds,
+                g.seconds - g.logged, g.played, g.skip_frames, static_cast<double>(g.skip_rate));
+    g.logged = g.seconds;
+    g.played = 0;
+    g.skip_frames = 0;
+    g.skip_rate = 0;
+}
 
 // The save data's play time in seconds, or -1 while there is none to read.
 double read_play_time() {
@@ -81,13 +112,21 @@ void remove() {
 }
 
 void frame(bool in_game, double, play::GameFrame*) {
-    if (!in_game) return;
+    if (!in_game) {
+        g.seen = {};
+        return;
+    }
+    const auto now = Clock::now();
+    // one frame counts a second at most: a machine that slept was not played
+    if (g.seen != Clock::time_point{}) g.played += std::min(std::chrono::duration<double>(now - g.seen).count(), 1.0);
+    g.seen = now;
+    note_fast_forward();
     const double s = read_play_time();
     if (s < 0) return;
     g.seconds = s;
-    const auto now = Clock::now();
     if (now < g.next) return;
     g.next = now + kEvery;
+    log_count();
     flush();
 }
 

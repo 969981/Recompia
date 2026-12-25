@@ -243,6 +243,9 @@ constexpr uint64_t kPackRequest = M(0x98d4a0), kPackRelease = M(0x98d820), kPack
 constexpr uint64_t kSavePosition = V300(0x75fb10ull, 0x7419f0ull);     // the local player's position while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSaveHeading = V300(0x75fb30ull, 0x741a10ull);      // the local player's heading while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSavePlayTime = V300(0x4b1d38ull, 0x4a5418ull);   // double: the save's play time in seconds (0x71011358e0 reads it for "PlayHour")
+// save root: the scripted time skip. State u8, 1 and 2 = running: the clock tick multiplies the frame time by the f32 rate before it
+// adds it to the time of day and to kSavePlayTime (3.0.0 0x710020e2b8, 2.0.1a 0x71001f79b8).
+constexpr uint64_t kSaveFastForward = V300(0x4b0d08u, 0x4a4404u), kSaveFastForwardRate = kSaveFastForward + 8;
 // The items (pkp_items.h has a slot's fields and how they were measured).
 constexpr uint64_t kSaveCommon = V300(0x1401df0ull, 0x13d4920ull);    // the common block
 constexpr uint64_t kBagOffline = 0x830;          // common block: the bag's slots while offline (m_useItemInventoryOffline)
