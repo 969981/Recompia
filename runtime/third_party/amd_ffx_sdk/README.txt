@@ -17,6 +17,8 @@ Changed from upstream (everything else is unmodified):
   contexts are not 32-byte aligned, and GCC copies an over-aligned struct with aligned SSE stores (a crash at context creation).
   sdk/src/backends/vk/ffx_vk.cpp: findMemoryTypeIndex skips the AMD device-coherent (uncached) memory types: they need
   VK_AMD_device_coherent_memory enabled on the device, which the runtime does not do (validation error VUID-vkAllocateMemory-deviceCoherentMemory-02790).
+  It skips the protected types too: only protected resources may be bound to them (VUID-vkBindImageMemory-None-01902), and on an AMD
+  GPU with encrypted memory (RADV) they come last in the list, so every internal image of FSR 3 landed there and read back as noise.
   It also takes a type only when it has every requested flag (upstream: any of them), and when device-local memory alone is asked for and
   every device-local type is host-visible (unified memory: Adreno, Mali), the first of those (upstream: no type, the context fails).
   sdk/src/backends/vk/ffx_vk.cpp: GetDeviceCapabilitiesVK also reads subgroup size control, 16-bit floats and synchronization2 from the
