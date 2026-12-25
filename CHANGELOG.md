@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.2
+
+**Update** in the desktop launcher. If you play co-op, open **Recompia: Co-op** afterwards and press **Update co-op** once if the page asks for it. Single-player needs nothing more. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.2, the player who runs the server too.
+
+### Co-op (beta)
+- Fixed Rock Smash on objects such as wooden fences and wooden paths (#1451). Without a meal, it emptied their bar but they stayed. They now break and drop their item, as in single-player.
+
 ## 0.26.1 (build D: Dryad Hotfix a1)
 
 **Update** in the desktop launcher. If you play co-op, open **Recompia: Co-op** afterwards and press **Update co-op** once: the two co-op programs are built again, which can take a while. Single-player needs nothing more. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.1, the player who runs the server too: 0.26.0 and 0.26.1 cannot play together.
