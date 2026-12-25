@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
@@ -25,6 +26,7 @@
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_shared_bags.h"
 #include "world/server/pkp_world_story_notices.h"
+#include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_tree_hits.h"
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_cells.h"
@@ -88,7 +90,7 @@ std::array<std::optional<bag::Contents>, players::kSlots> g_bags;
 std::array<std::string, players::kSlots> g_uuid, g_who;
 constexpr uint64_t kStarterWaitNs = 30'000'000'000ull;   // warn every 30 s while waiting for stage + loaded save
 std::array<uint64_t, players::kSlots> g_starter_wait_ns{};
-std::array<bool, players::kSlots> g_normalized{};
+std::array<bool, players::kSlots> g_normalized{}, g_told_full{};   // stacks above the limit were looked at; the log has said that there is no room
 uint64_t g_frames = 0, g_intents = 0, g_refused = 0;
 bool g_items_ready = false;
 struct Rest {
@@ -101,9 +103,11 @@ std::array<std::atomic<uint32_t>, players::kSlots> g_version{};   // per slot: t
 
 std::string who(unsigned slot) { return g_who[slot].empty() ? "slot " + std::to_string(slot) : g_who[slot] + " (slot " + std::to_string(slot) + ")"; }
 
-// Every change of a player's record bumps its version (P6c: an Outcome names the version it started from).
+// Every change of a player's record bumps its version (P6c: an Outcome names the version it started from). A stack above the limit is
+// looked at again: the change may have freed a slot for what is too much.
 void emit_bag(unsigned slot, const bag::Contents& b, const std::string& why, const std::string& carried = {}) {
     const uint32_t v = g_version[slot].fetch_add(1, std::memory_order_relaxed) + 1;
+    if (std::any_of(b.slots.begin(), b.slots.end(), [](const proto::BagSlot& s) { return s.count > bag::kDefaultMaxStack; })) g_normalized[slot] = false;
     std::lock_guard<std::mutex> lk(g_mu);
     g_out.bags.push_back({slot, g_uuid[slot], b, why, v, carried});
     g_out_any = true;
@@ -538,7 +542,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         if (g_uuid[i] != seats[i].uuid) park(i);   // the slot went to another player between two game frames
         g_uuid[i] = seats[i].uuid;
         g_who[i] = seats[i].who;
-        g_normalized[i] = false;
+        g_normalized[i] = g_told_full[i] = false;
         if (!g_bags[i]) g_bags[i] = shared_bags::claim(seats[i].uuid);
         if (g_bags[i]) {
             g_starter_wait_ns[i] = 0;
@@ -588,16 +592,17 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     if (!g_items_ready) poll_items();
     for (unsigned i = 0; i < players::kSlots; ++i) {
-        if (!g_bags[i] || g_normalized[i]) continue;
+        if (!g_bags[i] || g_normalized[i] || talks::running(i)) continue;   // a talk's bag is in use, as at the seat
         g_normalized[i] = true;
         const uint8_t cap = bag_cap(c);
         const size_t usable = bag_usable(c);
         const bag::NormalizeStats st = bag::normalize_stacks(&g_bags[i]->slots, cap, usable);
-        if (!st.split) continue;
+        const bool told = std::exchange(g_told_full[i], st.still_over != 0);
+        if (!st.split || (told && !st.spilled)) continue;
         NXLOG_W(kTag, "actions: %s: %zu bag stack(s) above %u: moved %zu item(s) within %zu unlocked slots%s", who(i).c_str(), st.split,
                 unsigned(cap), st.spilled, usable,
                 st.still_over ? (" (" + std::to_string(st.still_over) + " stack(s) / " + std::to_string(st.kept_over) +
-                                 " item(s) kept over cap: no unlocked room left)").c_str()
+                                 " item(s) kept over cap: no unlocked slot is free. Each slot the player frees takes a stack of them at once)").c_str()
                               : "");
         if (st.spilled) emit_bag(i, *g_bags[i], "normalized oversized stacks");
     }
