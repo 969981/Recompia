@@ -21,6 +21,7 @@
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_arrival.h"
 #include "world/server/pkp_world_event_lane.h"
+#include "world/server/pkp_world_executor.h"
 #include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_story_notices.h"
@@ -231,6 +232,19 @@ void force_end(Talk& t, const std::string& why) {
     send_end(t.slot, t.chara, t.id, why);
     t.let_go = true;   // the event's own way out can take longer
     if (t.worlds) scene_limits::cut(why);   // unrecorded, the story would wait for this scene for ever
+}
+
+// The talk came to something co-op has closed, a trip to a Dream Island for one. A player who already answered in it is told with the game's own
+// line; one who saw nothing yet hears it from their own game when the talk ends.
+void end_closed(Talk& t, const std::string& why) {
+    if (t.force.empty() && t.answers) {
+        proto::Cue cue;
+        cue.kind = proto::CueKind::Banner;
+        cue.id = L::kLineNotNow;
+        cue.text = "the talk came to something co-op does not have";
+        executor::cue(static_cast<int>(t.slot), std::move(cue));
+    }
+    force_end(t, why);
 }
 
 // Asks the runner for its clean-up. Up to the script that skips the states which record the event and run its callback. Those two are
@@ -564,7 +578,7 @@ int on_script(::Ctx* c, uint64_t, void*) {
             force_end(t, text("event %u started where event %u was queued", r.event, t.current->event));
         else {
             const talk_commands::Scan s = talk_commands::scan(r.at);
-            if (!s.closed.empty()) force_end(t, text("event %u holds command %s", r.event, s.closed.c_str()));
+            if (!s.closed.empty()) end_closed(t, text("event %u holds command %s", r.event, s.closed.c_str()));
             NXLOG_I(kTag, "talks: talk %u event %u scene %d commands [%s]: %s", t.id, r.event, static_cast<int32_t>(r.scene), s.list.c_str(),
                     s.closed.empty() ? "allowed" : ("refused: " + t.force).c_str());
         }
@@ -574,7 +588,7 @@ int on_script(::Ctx* c, uint64_t, void*) {
     const bool no_typing = id == kTypesAgain && (t.defaults || !t.force.empty() || !t.commands.contains(proto::kNamesTown));
     const Run run = no_typing ? Run::Skip : talk_commands::run_of(cmd);
     const bool closed = !talk_commands::possible(run);
-    if (closed && !t.worlds) force_end(t, text("event %u reached command %s", r.event, talk_commands::closed_text(id, run).c_str()));
+    if (closed && !t.worlds) end_closed(t, text("event %u reached command %s", r.event, talk_commands::closed_text(id, run).c_str()));
     if (!t.force.empty()) {   // nothing more of this event runs, or of a story's scene only what needs no player
         const auto step = t.worlds ? scene_limits::command(track, cmd, talk_commands::asks(cmd) ? Run::Server : run) : scene_limits::Step::Wait;
         c->x[0] = step == scene_limits::Step::Wait;
