@@ -149,9 +149,6 @@ lift.change(0x476708, label, label + " if (visitor) goto L_7100477c74;\n ")
 for lr in ("476be0", "476c00"):
     call = f"x30 = 0x7100{lr}ULL;"
     lift.change(0x476708, call, "if (visitor && !pkp_part_contact(c)) goto L_7100477d20;\n  " + call)
-for lr in ("477348", "477360"):
-    call = f"x30 = 0x7100{lr}ULL;"
-    lift.change(0x476708, call, "if (visitor) goto L_7100477d20;\n  " + call)
 lift.change(0x476708, "f_710020a1b4(c);", "if (!visitor) f_710020a1b4(c);")
 
 # Keep native register spills around skipped calls. The lifter omits stores
@@ -165,7 +162,8 @@ for call in ("f_71000c56e0(c);", "f_7100148104(c);"):
     lift.change(0xa99c70, call, "if (!visitor) " + call)
 lift.change(0xa99c70, "f_7100193b78(c);", "c->x[29] = x29; c->x[31] = x31; f_7100193b78(c);")
 
-# Only the table-backed, non-replacement variant can reach the request writer.
+# Only the table-backed variant can reach the request writer. Under water the game puts the liquid around the block in its place and says so
+# in the request; the host's receiver then does what follows the writer.
 entry = "void f_7100193b78(Ctx *__restrict c) {"
 lift.change(0x193b78, entry, entry + """
   const bool visitor = !pkp_terminal_applying();
@@ -173,10 +171,9 @@ lift.change(0x193b78, entry, entry + """
 lift.change(0x193b78, "L_7100193c60:", "L_7100193c60: if (visitor && !pkp_part_contact(c)) goto L_71001940f8;\n ")
 for label in ("L_7100193fdc:",):
     lift.change(0x193b78, label, label + " if (visitor) goto L_71001940f8;\n ")
-flag = "x22 + 35ULL; %s = (uint64_t)(rd8(a));  }" % v("x10", "x9")
-lift.change(0x193b78, flag, flag + "\n  if (visitor && %s) goto L_71001940f8;" % v("x10", "x9"))
 call = "x30 = 0x7100194148ULL;"
 lift.change(0x193b78, call, "c->x[29] = x29; c->x[31] = x31; " + call)
+lift.after(0x193b78, call, "\n  if (visitor) goto L_71001940f8;")
 
 # Keep the native ordinary part path only within an admitted Cut contact.
 # Exit before alternative world changes and keep the ordinary block path separate.

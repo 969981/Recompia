@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 
+#include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 
 namespace nxrt::games::pkp::world::hits {
@@ -13,6 +14,13 @@ constexpr uint8_t move(uint8_t kind) {
     for (const auto& h : layout::kHitMoves)
         if (h.kind == kind) return h.move;
     return 0;
+}
+
+// A ChangeBlock message that breaks a block. Under water it names the liquid that takes the block's place, so the new block alone does
+// not tell.
+inline bool breaks_block(uint64_t msg) {
+    return !guest::rd<uint16_t>(msg + layout::kChangeBlockDesired) ||
+           (guest::rd<uint16_t>(msg + layout::kChangeBlockDescriptor + layout::kEditDescriptorFlags) & layout::kBreakUnderWaterFlag);
 }
 
 }  // namespace nxrt::games::pkp::world::hits

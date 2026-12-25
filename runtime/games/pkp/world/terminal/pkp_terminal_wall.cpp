@@ -462,7 +462,8 @@ struct BreakImpact {
     uint64_t record, actor;
     uint32_t cast;
     uint64_t writer_fp = 0, descriptor = 0;
-    bool leaf = false, scratch = false, online = false, visitor = false, part = false, sent = false, shown = false;
+    bool leaf = false, scratch = false, online = false, visitor = false, part = false, sent = false, shown = false, under_water = false;
+    uint16_t desired = 0;   // the block that takes the broken one's place
     uint8_t move = 0;
     const char* stop = nullptr;
     unsigned line = 0;
@@ -688,9 +689,9 @@ extern "C" void pkp_end_impact(::Ctx* c) {
         else if (!impact.visitor) stop = "before-visitor";
         else stop = "none";
     }
-    trace::activity(trace::client, "%s impact cast=%u leaf=%d scratch=%d writer=%d online=%d visitor=%d sent=%d effect=%d stop=%s line=%u",
+    trace::activity(trace::client, "%s impact cast=%u leaf=%d scratch=%d writer=%d online=%d visitor=%d sent=%d effect=%d under_water=%d becomes=%u stop=%s line=%u",
                     impact.part ? "RemoveParts" : "ChangeBlock", impact.cast, impact.leaf, impact.scratch, impact.writer_fp != 0, impact.online, impact.visitor,
-                    impact.sent, impact.shown, stop, impact.line);
+                    impact.sent, impact.shown, impact.under_water, unsigned(impact.desired), stop, impact.line);
     impact = {};
 }
 
@@ -840,11 +841,15 @@ static bool writer_in_scope(const ::Ctx* c) {
     if (c->x[30] != st().base + L::kBreakCoreWriterReturn) return refuse_break(c, "writer-lr");
     if (guest::deref(fp + 8) != st().base + L::kBreakScratchReturn) return refuse_break(c, "saved-scratch-lr");
     if (!leaf_frame(c, guest::deref(fp))) return false;
-    if (uint32_t(c->x[4]) || uint32_t(c->x[5]) || uint32_t(c->x[7])) return refuse_break(c, "writer-args");
     if (descriptor != fp - L::kBreakCoreDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize)) return refuse_break(c, "descriptor-frame");
-    if ((guest::rd<uint16_t>(descriptor + L::kEditDescriptorFlags) & L::kBreakCoreFlagMask) != L::kBreakCoreFlags) return refuse_break(c, "descriptor-flags");
+    const auto flags = guest::rd<uint16_t>(descriptor + L::kEditDescriptorFlags);
+    if ((flags & L::kBreakCoreFlagMask) != L::kBreakCoreFlags) return refuse_break(c, "descriptor-flags");
+    const bool under_water = flags & L::kBreakUnderWaterFlag;
+    if (uint32_t(c->x[7]) || (!under_water && (uint32_t(c->x[4]) || uint32_t(c->x[5])))) return refuse_break(c, "writer-args");
     impact.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
     impact.descriptor = descriptor;
+    impact.under_water = under_water;
+    impact.desired = uint16_t(c->x[4]);
     return true;
 }
 
@@ -859,7 +864,7 @@ namespace {
 
 bool writer_frame(const ::Ctx* c, uint64_t fp) {
     return impact.writer_fp && fp == impact.writer_fp && guest::deref(fp + 8) == st().base + L::kBreakCoreWriterReturn &&
-           c->x[L::kWriterDescriptorReg] == impact.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == 0 && current_impact(c);
+           c->x[L::kWriterDescriptorReg] == impact.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == impact.desired && current_impact(c);
 }
 
 // A break whose writer does not look as expected is never sent, and nothing else shows it. The first 16, then every 100th.

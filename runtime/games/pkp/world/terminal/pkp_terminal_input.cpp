@@ -20,6 +20,7 @@
 #include "world/terminal/pkp_terminal_wall.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/shared/pkp_world_trace.h"
+#include "world/shared/pkp_world_hits.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_net_codec.h"
 #include "ui/pkp_screens.h"
@@ -447,7 +448,7 @@ extern "C" void pkp_send_break(const ::Ctx* c) {
                 readable ? unsigned(guest::rd<uint16_t>(message + L::kChangeBlockOld)) : 0u, unsigned(desired), readable ? "in place" : "NOT WHERE EXPECTED");
     const char* why = !readable                                                     ? "message not where expected"
                       : guest::deref(fp + 8) != s.base + L::kBreakCoreWriterReturn ? "not from the break owner"
-                      : desired                                                     ? "not a break"
+                      : !hits::breaks_block(message)                                ? "not a break"
                                                                                     : nullptr;
     if (!why) {
         const uint32_t cast = wall::visitor_break_cast(c);
