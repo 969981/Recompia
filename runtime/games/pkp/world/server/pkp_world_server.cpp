@@ -1022,7 +1022,8 @@ void Server::stream() {
     for (const proto::EntitySpawn& e : out.spawns) {   // a body made with the game's random look: that look is the player's from now on
         if (e.kind != proto::EntityKind::Player || e.key >= kPlayerSlots || slots_[e.key].state == Slot::Free) continue;
         const records::Record* r = records::find(slots_[e.key].uuid);
-        if (r && r->look.empty() && r->look_kept.empty()) records::set_look(r->uuid, e.look, "the look its body got from the game");
+        if (r && r->look.empty() && r->look_kept.empty() && records::set_look(r->uuid, e.look, "the look its body got from the game"))
+            bodies::set_look(e.key, e.look);   // an area trip makes the body again: with this look, not another random one
     }
     for (Slot& s : slots_) {
         if (s.state != Slot::Connected || !s.streaming) continue;

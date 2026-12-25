@@ -29,7 +29,7 @@ void start(uint64_t base);
 void stop();
 void seat(unsigned pm_slot, const Seating& s);   // a player sits in pm_slot (a rejoin of a held slot: the body is kept as it is)
 void unseat(unsigned pm_slot, const std::string& who);
-void set_look(unsigned pm_slot, const std::vector<uint8_t>& look);   // main thread: the seated player changed its look
+void set_look(unsigned pm_slot, const std::vector<uint8_t>& look);   // main thread: the seated player chose its look, or its random one was recorded
 // The player's own position (D1: the client walks its avatar and sends it 20/s), main thread. Applied on the game thread: slots 1..3
 // by SetPosition + SetHeading every frame (a body made for a remote player has no input, G0.6); slot 0 (the server's own body, which
 // has a movement controller that undoes SetPosition, G0.7) by the warp when the position moved more than kWarpUnits, then SetHeading.
