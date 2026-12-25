@@ -1862,6 +1862,7 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {V300(0xa310e0u, 0xa0ee20u), kHabitatRecords, "gimmicks, growth, placement"},   // the habitat records between come with the game's own event
     {kHabitatRecords + kHabitatRecordCount * kHabitatRecordSize, V300(0xa70618u, 0xa516a8u), "rooms, buildings, buried items (to kRelicSaveEnd: the last two' cells)"},
     {kFlowerHoney, kFlowerHoneyEnd, "honey flowers taken today (one count for all)", true},
+    {V300(0x1400af8u, 0x13d3630u), V300(0x1400afcu, 0x13d3634u), "stage flags (weather lock, Pokemon Center machine)"},
     {V300(0x1402e40u, 0x13d5970u), V300(0x1408c90u, 0x13db7c0u), "common store"},
     {V300(0x1417e78u, 0x13ea9a8u), V300(0x1492d08, 0x1462438), "stage store"},
 };
@@ -2624,6 +2625,8 @@ struct OwnBits {
 // (player, on) reads the word, changes this bit and writes all four bytes back.
 constexpr uint32_t kHandyBagWord = V300(0x6ed4b8u, 0u), kHandyBagBit = V300(0x200u, 0u);
 constexpr uint64_t kHandyBagSet = V300(0x62db2cull, 0ull);
+constexpr uint32_t kCenterMachineWord = V300(0x1400af8u, 0x13d3630u), kCenterMachineBit = 4u;
+constexpr uint64_t kCenterMachineCmd = V300(0x48896cull, 0x43c758ull);
 inline constexpr OwnBits kClientOwnBits[] = {
     {kHandyBagWord + 1, kHandyBagBit >> 8},
 };
@@ -3533,6 +3536,7 @@ inline constexpr ListMark kListMarks[] = {
     {V300(0x758fd1, 0x73b2f9), V300(0x7590fc, 0x73b424), 1, 1, 1, "a memory piece's scene"},
     {V300(0x75aba7, 0x73ce63), V300(0x75abc6, 0x73ce82), 1, 1, 0xff, "how often a scene was watched"},
     {kSaveGateHistory, kSaveGateHistory + kGateCount, 1, 1, 1, "an opened area gate"},
+    {kCenterMachineWord, kCenterMachineWord + 4, 4, 4, kCenterMachineBit, "the Pokemon Center machine"},
 };
 // Shaking grass and habitats, 2.0.1a, as the game sends them to a visitor (event list and stream pair as above, part 0 only; bit 1 of the parts
 // is the quiet form for a joining player). Arrivals: *(main + kArrivalManager), kArrivalRows rows. Habitats: two writers and two readers on the

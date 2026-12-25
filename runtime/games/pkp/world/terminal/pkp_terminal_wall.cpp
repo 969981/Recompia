@@ -78,6 +78,7 @@ struct State {
     std::atomic<uint64_t> violations{0};
     std::atomic<uint64_t> logic_violations{0};
     std::atomic<uint64_t> habitat_tick_skips{0};
+    std::atomic<bool> center_machine_mark{false};
     std::atomic_flag building_role_logged{};
     std::mutex log_mu;
     std::unordered_map<uint64_t, uint64_t> seen;  // key = (page << 24) ^ (guest_fn & 0xffffff) -> hit count
@@ -126,6 +127,11 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         // The player answers "Always Display Handy Bag": the game writes back the whole word, but only this function changes nothing else in it.
         if (L::kHandyBagSet && r_off == L::kHandyBagWord && nxrt::guest_function_of(host_rip) == s.base + L::kHandyBagSet)
             return ww::FaultAction::Release;
+        // Resting at the Pokemon Center machine sets bit 2 of the stage flags word; release it and forward the mark to the server on the game thread.
+        if (L::kCenterMachineCmd && r_off == L::kCenterMachineWord && nxrt::guest_function_of(host_rip) == s.base + L::kCenterMachineCmd) {
+            s.center_machine_mark.store(true, std::memory_order_release);
+            return ww::FaultAction::Release;
+        }
         if (box::may_write(r_off)) return ww::FaultAction::Release;   // the game's box screen moving items (pkp_terminal_box.h)
         if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
         if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)
@@ -1209,6 +1215,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kDropInit, &observe_drop);
     hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
     s.break_roles = s.break_pending = false;
+    s.center_machine_mark.store(false, std::memory_order_relaxed);
     if (base) {
         s.break_pending = hooks.add_mid(base + L::kEditOnlineSite, &break_online) && hooks.add_mid(base + L::kEditVisitorSite, &break_visitor);
         if (!s.break_pending) NXLOG_W(kTag, "ChangeBlock client disabled: incomplete hook registration");
@@ -1260,6 +1267,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
 void remove() {
     State& s = st();
     s.break_roles = s.break_pending = false;
+    s.center_machine_mark.store(false, std::memory_order_relaxed);
     const uint64_t v = s.violations.load(std::memory_order_relaxed);
     if (s.base)
         NXLOG_I(kTag, "write-wall: removed (%llu total violations)", static_cast<unsigned long long>(v));
@@ -1302,6 +1310,16 @@ void game_frame(bool stage_up) {
         return;
     }
     rearm_written_pages();
+    if (s.center_machine_mark.exchange(false, std::memory_order_acq_rel) && tunnel::active()) {
+        proto::Intent in;
+        in.type = proto::IntentType::Mark;
+        in.menu[0] = L::kCenterMachineWord;
+        in.menu[1] = L::kCenterMachineBit;
+        in.menu[2] = L::kCenterMachineBit;
+        input::queue_intent(in);
+        NXLOG_I(kTag, "marks: rested at the Pokemon Center machine: save root +0x%x |= 0x%x sent to the server",
+                L::kCenterMachineWord, L::kCenterMachineBit);
+    }
 }
 
 OwnerScope::OwnerScope() { ++g_owner_depth; }
