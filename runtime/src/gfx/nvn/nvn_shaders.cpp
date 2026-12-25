@@ -1579,7 +1579,7 @@ void ShaderCache::start_preload() {
         }
         if (no_row)
             NXLOG_W("nvn", "shader cache: %zu of %zu shaders the game uses are translated but have no row in results.tsv (%zu rows): the table is "
-                           "incomplete and effects may draw wrongly; Set up again in the launcher writes the rows", no_row, pre_list_.size(), lines_.size());
+                           "incomplete and effects may draw wrongly; Set up again in the launcher repairs a table with fewer rows than the game has shaders", no_row, pre_list_.size(), lines_.size());
         // A handful of new shaders is not worth rewriting a few hundred MB on the card: they are read from their files until more come.
         if (missing >= 32 || (missing && missing * 50 >= pre_list_.size())) pack_build_thread_.start("nvn-shader-pack-write", 16, [this, missing] { pack_build(missing); });
     }
