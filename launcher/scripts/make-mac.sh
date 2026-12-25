@@ -42,6 +42,12 @@ cp "$repo/work/build/rtb/libpkp_rt.dylib" "$root/tools/build/sdk/libpkp_rt.dylib
 # the 2.0.1a twin (PKP_GAME_BUILD=201), same two places
 cp "$repo/work/build/rtb201/libpkp_rt201.dylib" "$root/libpkp_rt201.dylib"
 cp "$repo/work/build/rtb201/libpkp_rt201.dylib" "$root/tools/build/sdk/libpkp_rt201.dylib"
+# the build kit's pgo folder, as in the Windows and Linux packages: pkp_build.py loads pkp_pgo.py from it. No profile tools
+# (pgo/tools) here, so the launcher does not offer the optimized build on macOS (gamebuild.rs can_optimize)
+mkdir -p "$root/tools/build/pgo"
+for f in pkp_pgo.py profile_writer.cpp session.nxs; do
+    cp "$repo/game-build/release_b/pgo/$f" "$root/tools/build/pgo/$f"
+done
 # The fetched per-machine tools (python-build-standalone, lz4, capstone) belong to a game folder: Set up fetches them there. A
 # payload that came back from a build machine that ran the launcher carries one under tools/macos; in the release it is 78 MB
 # that nothing reads (tools_dir_for() is the game folder). Bytecode caches are build leftovers as well.
