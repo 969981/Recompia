@@ -63,8 +63,8 @@ void log_activation(unsigned slot, const proto::NativeTunnel& pkt, const Terrain
 }
 
 // The kind of a cell edit for the log of repeats: a block taken away and a block put there are two kinds.
-unsigned edit_kind(uint32_t type, uint16_t desired) {
-    return type == L::kMsgHashChangeBlock      ? (desired ? 1 : 0)
+unsigned edit_kind(uint32_t type, uint64_t msg) {
+    return type == L::kMsgHashChangeBlock      ? (hits::breaks_block(msg) ? 0 : 1)
            : type == L::kMsgHashAddParts       ? 2
            : type == L::kMsgHashRemoveParts    ? 3
            : type == L::kMsgHashReplaceParts   ? 4
@@ -188,7 +188,7 @@ bool terrain(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, uint6
     if (!actor || !guest::ok(actor + L::kPlayerActorId, 2)) return refuse(why, "acting player not in the world");
 
     // One swing changes a cell once. Not for a request asked again: its first try already counted.
-    const unsigned kind = edit_kind(pkt.type_hash, pkt.type_hash == L::kMsgHashChangeBlock ? guest::rd<uint16_t>(msg + L::kChangeBlockDesired) : 0);
+    const unsigned kind = edit_kind(pkt.type_hash, msg);
     if (!again && !first_hit(slot, pkt, *target, kind)) return refuse(why, "duplicate cell in one swing");
 
     const bool changed_since = pkt.target_revision != target->cell.revision;
@@ -226,14 +226,14 @@ bool terrain(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, uint6
     const uint16_t desired = guest::rd<uint16_t>(msg + L::kChangeBlockDesired), old = guest::rd<uint16_t>(msg + L::kChangeBlockOld);
     const float delay = guest::rd<float>(desc);
     // A break may come with an older revision, or the second of two quick hits would be lost: the receiver compares the old block itself.
-    const bool is_break = !desired && !pkt.liquid_origin;
+    const bool is_break = hits::breaks_block(msg) && !pkt.liquid_origin;
     if (changed_since && !is_break) return refuse(why, "the cell changed since the sender saw it");
     // The receiver does not compare the old block when the new one is water, and would pour it over what someone else just built.
     if (old != (target->block & L::kBlockIdMax)) return refuse(why, "another block stands there now");
     // The receiver indexes the game's tables with the new block, and its timers take the delay as it is.
     if (desired > L::kBlockIdMax || !std::isfinite(delay)) return refuse(why, "block number or delay out of range");
     // Whose change it is: the number the sender's game wrote is its own, not this player's here.
-    if (desired) guest::wr<uint16_t>(desc + L::kEditDescriptorActor, guest::rd<uint16_t>(actor + L::kPlayerActorId));
+    if (desired && !is_break) guest::wr<uint16_t>(desc + L::kEditDescriptorActor, guest::rd<uint16_t>(actor + L::kPlayerActorId));
 
     static uint64_t changes = 0;
     if (const uint64_t n = ++changes; n <= 200 || n % 25 == 0)
@@ -254,8 +254,8 @@ std::optional<uint32_t> water(::Ctx* c, uint64_t base, unsigned slot, const prot
     } else {
         if (pkt.type_hash != L::kMsgHashChangeBlock || pkt.liquid_origin) return std::nullopt;
         desc = msg + L::kChangeBlockDescriptor;
-        // A break carries the same flag, with no new block.
-        if (!guest::rd<uint16_t>(msg + L::kChangeBlockDesired) || !(guest::rd<uint16_t>(desc + L::kEditDescriptorFlags) & L::kTerrainEditWaterFlag))
+        // A break carries the same flag, under water with a new block too.
+        if (hits::breaks_block(msg) || !(guest::rd<uint16_t>(desc + L::kEditDescriptorFlags) & L::kTerrainEditWaterFlag))
             return std::nullopt;
     }
     const int x = target.cell.x(), y = target.cell.y(), z = target.cell.z();

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.26.6 (build D: Domovoi Hotfix a6)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.26.5 and only play single player, that is all. If you come from an older version, the setup step described under 0.26.5 below also applies. Saves, co-op worlds and finished shaders are kept, and no shader is translated again.
+
+**Co-op:** open **Recompia: Co-op** and press **Update co-op** once. Everybody in a co-op world needs 0.26.6, servers too: it cannot play together with older versions.
+
+### Co-op
+- Fixed blocks not breaking under water in co-op (#1522). A hit now breaks the block, water fills the gap, and the block drops as an item, for everyone in the world.
+
 ## 0.26.5 (build D: Dragon Hotfix a5)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). After this update, the game has to be set up once more (**Set up again**; if the launcher asks for **Finish update** or **Update co-op**, press it once). Saves, co-op worlds and finished shaders are kept, and no shader is translated again.

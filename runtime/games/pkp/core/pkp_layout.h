@@ -2823,6 +2823,8 @@ constexpr unsigned kWriterDescriptorReg = V300(26u, 27u), kWriterDesiredReg = 24
 // The break owner's descriptor below its own frame, and the low flag bits it always has.
 constexpr uint64_t kBreakCoreDescriptor = 96;
 constexpr uint16_t kBreakCoreFlagMask = 0xf, kBreakCoreFlags = 0xb;
+// Descriptor flag of a block broken by a player under water: the block asked for is the liquid around it (0: there is none), not empty.
+constexpr uint16_t kBreakUnderWaterFlag = 0x800;
 constexpr uint64_t kChangeBlockSendDone = V300(0x14c180, 0x13995c);
 constexpr uint64_t kChangeBlockOnlineReturn = V300(0x14adc8, 0x1385d0);
 // Midhook places: after the online question both writers share, and in the cell writer where the session bits (w8) are tested.
