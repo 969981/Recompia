@@ -894,10 +894,11 @@ uint32_t begin_break_impact(uint64_t record) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     s.contact = {};
-    // The volume can outlive its action. Never attribute a delayed Cut to a later Brick Break. Every other hit is no part of a swing's cast.
-    if (s.terrain_enabled && kind != 6 && kind != 7) return begin_contact_locked(s, record, owner, kind);
-    const bool cut = s.terrain_enabled && kind == 7;
-    if (kind == 7 && (!cut || !s.terrain_ready())) return 0;
+    // The volume can outlive its action. Never attribute a delayed Cut to a later Brick Break. Every other hit is no part of a swing's cast:
+    // each asks for its block by itself, a stronger Rock Smash's too. A stronger Cut's may not, because objects go the way of the Cut cast.
+    const bool cuts = moves::cuts(kind), cut = s.terrain_enabled && cuts;
+    if (s.terrain_enabled && kind != 6 && !cut) return begin_contact_locked(s, record, owner, kind);
+    if (cuts && (!cut || !s.terrain_ready())) return 0;
     if (const char* why = break_refusal_locked(s, owner, cut)) {
         note_refused_locked(s, true, why);
         return 0;

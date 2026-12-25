@@ -2730,6 +2730,9 @@ constexpr uint32_t kPowerUpRows = 0x1f;
 constexpr uint64_t kPowerUpStrong = 0, kPowerUpOrdinary = 1, kPowerUpStrongest = 2;   // u8 each, 0 none
 constexpr size_t kMoveRowBytes = 48;
 constexpr uint64_t kMoveAction = 0x1c;   // u16: the action of a cast without a charge
+// Which move an ability's kind of hit belongs to, as the game's own hit code reads it back (0x4727d8). Other kinds belong to no move here.
+struct HitMove { uint8_t kind, move; };
+constexpr HitMove kHitMoves[] = {{6, 4}, {7, 5}, {95, 22}, {96, 32}, {97, 23}, {98, 23}, {99, 23}};
 constexpr uint64_t kMoveActions[] = {kMoveAction, 0xe, 0x8, 0xa, 0xc};   // u16 each: that one, the charge, a release after no, a short, a full charge
 // Rototiller's ability byte (player + kPlayerAbility; action 879), the only ability the terrain edit route carries.
 constexpr uint8_t kRototillerAbility = 2;

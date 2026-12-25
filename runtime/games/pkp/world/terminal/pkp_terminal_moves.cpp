@@ -11,6 +11,7 @@
 #include "core/pkp_tables.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_hits.h"
 
 namespace nxrt::games::pkp::world::terminal::moves {
 namespace {
@@ -68,6 +69,8 @@ uint32_t ordinary(uint32_t move) {
         if (g_stronger[i].move == move) return g_stronger[i].ordinary;
     return move;
 }
+
+bool cuts(uint8_t hit) { return ordinary(hits::move(hit)) == L::kCutAbility; }
 
 uint32_t ordinary_action(uint32_t action) {
     const size_t n = g_known.load(std::memory_order_acquire);

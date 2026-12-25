@@ -42,6 +42,7 @@
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_liquid.h"
 #include "world/terminal/pkp_terminal_mode.h"
+#include "world/terminal/pkp_terminal_moves.h"
 #include "world/terminal/pkp_terminal_pp.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
@@ -614,7 +615,7 @@ extern "C" bool pkp_begin_impact(::Ctx* c) {
     const auto cast = input::begin_break_impact(c->x[1]);
     if (!cast) return false;
     impact = {c, c->x[1], players::in_slot(st().base, 0), cast};
-    impact.part = guest::rd<uint8_t>(impact.record + 0x28) == 7;
+    impact.part = moves::cuts(guest::rd<uint8_t>(impact.record + 0x28));
     return true;
 }
 

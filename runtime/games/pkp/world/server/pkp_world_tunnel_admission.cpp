@@ -15,6 +15,7 @@
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/shared/pkp_world_cells.h"
+#include "world/shared/pkp_world_hits.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
@@ -41,7 +42,6 @@ struct CastGuard {
 std::array<CastGuard, players::kSlots> g_casts{};
 
 constexpr uint16_t kPartIdMax = 4095;
-constexpr uint8_t kRockSmashHit = 6, kCutHit = 7;   // the game's kinds of hit
 
 // Harvest and use-up kinds whose receiver indexes the bag with a slot from the wire.
 constexpr uint64_t kTakesBagSlot = 1ull << 0x0d | 1ull << 0x0e | 1ull << 0x17 | 1ull << 0x18 | 1ull << 0x1b | 1ull << 0x20 | 1ull << 0x21 | 1ull << 0x22;
@@ -127,10 +127,7 @@ uint8_t TerrainTarget::broken_by(uint64_t base, unsigned slot, const proto::Nati
     if (!loaded || !part || !pkt.cast_serial || (!replace && pkt.type_hash != L::kMsgHashRemoveParts)) return 0;
     if (replace && guest::rd<uint8_t>(msg + L::kReplacePartsWater) == 1) return 0;
     if (placing::part_id(placing::part_at(base, cell.x(), cell.y(), cell.z(), true)) == part) return 0;
-    if (!replace) {
-        const uint8_t hit = guest::rd<uint8_t>(msg + L::kRemovePartsHit);
-        return hit == kCutHit ? L::kCutAbility : hit == kRockSmashHit ? L::kBrickBreakAbility : 0;
-    }
+    if (!replace) return hits::move(guest::rd<uint8_t>(msg + L::kRemovePartsHit));
     // This message does not name the hit. Besides water only two moves send it. The player may have picked a third since, so that counts as Cut.
     const uint64_t actor = players::in_slot(base, slot);
     uint8_t move = 0;
