@@ -16,6 +16,7 @@ A co-op world played with 0.26.1 cannot go back to 0.26.0: the older server does
 - Fixed abilities made stronger by a meal (#1448).
   - Leafage and Water Gun did nothing after such a meal. They work again, with the larger area when you hold the button.
   - Rock Smash and Cut swung without breaking or cutting anything. They work again, with the strength of the meal.
+- Fixed the building controls in co-op (#1447): with an item in hand, hold ZL (left trigger) again to turn it with left and right and to change its height with up and down.
 
 ## 0.26.0 (build D: Doppelganger)
 
