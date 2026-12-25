@@ -1508,7 +1508,7 @@ constexpr uint64_t kCellMark = M(0x224f80), kCellSerialize = M(0x225c40);
 // (obj) -> u16, the two writers (obj, &{0, writer}, &flags u8) and the two readers (obj, &{reader, 0}, &flags u8), flags bit = the kind.
 constexpr uint64_t kObjectAt = V300(0x80c200, 0x780a00);
 constexpr uint64_t kObjectVtType = 0x50, kObjectVtWrite = V300(0x450, 0x438), kObjectVtWrite2 = V300(0x458, 0x440), kObjectVtRead = V300(0x460, 0x448), kObjectVtRead2 = V300(0x468, 0x450);
-constexpr uint32_t kCellMarkObject = 4;
+constexpr uint32_t kCellMarkOwner = 3, kCellMarkObject = 4, kCellMarkObjectExtra = 5;
 constexpr uint64_t kWriterInit = M(0x18d0398), kWriterSet = M(0x18d0400), kWriterUsed = M(0x18d04b8);
 constexpr uint64_t kWriterBytes = 0x40;   // a stream object, with room
 // Items: record + kItemKindByte u8 (1 a block, 2 a placed part, 7 food, ...), + kItemBlockId u16 the block a kind-1 item places.
