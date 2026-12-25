@@ -259,6 +259,42 @@ int apply_marker(const stdfs::path& marker, int stop_after = 0) {
     return n;
 }
 
+// "NAME 2.BIN" -> "NAME.BIN": the name a sync program (iCloud Drive) gives a file it holds in two versions. Empty: another name.
+std::string numbered_copy_of(const std::string& name) {
+    const size_t dot = std::min(name.rfind('.'), name.size());
+    const size_t space = name.substr(0, dot).rfind(' ');
+    if (space == std::string::npos || space == 0 || space + 1 == dot) return {};
+    if (name.substr(0, dot).find_first_not_of("0123456789", space + 1) != std::string::npos) return {};
+    return name.substr(0, space) + name.substr(dot);
+}
+
+// Names, once per save folder, the files that are there only as numbered copies: the game no longer finds them (without a visited
+// area's file it sends the player back to the area they came from, #1306, #1037).
+void report_numbered_copies(const stdfs::path& root) {
+    static std::mutex mu;
+    static std::set<stdfs::path> seen;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!seen.insert(root).second) return;
+    }
+    int copies = 0;
+    std::set<std::string> lost;
+    std::error_code ec;
+    for (stdfs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string original = numbered_copy_of(to_u8(it->path().filename()));
+        if (original.empty()) continue;
+        ++copies;
+        std::error_code e2;
+        if (!stdfs::exists(it->path().parent_path() / u8(original), e2) && !e2) lost.insert(original);
+    }
+    if (!copies) return;
+    std::string names;
+    for (const std::string& n : lost) names += (names.empty() ? "" : ", ") + n;
+    NXLOG_W("fs", "save %s holds %d numbered copies (\"NAME 2.BIN\"), which the game does not make: a program that syncs this folder (iCloud"
+                  " Drive, OneDrive) most likely did; missing under their own name: %s", to_u8(root).c_str(), copies,
+            names.empty() ? "none" : names.c_str());
+}
+
 }  // namespace
 
 // ---- path hygiene ----------------------------------------------------------------------------------------------------------------
@@ -477,6 +513,7 @@ Volume::Volume(const std::string& root, bool journal, bool read_only, uint64_t c
         stdfs::remove_all(s.work, ec);   // a fresh open starts from the committed state
         stdfs::create_directories(s.work, ec);
         s.ok = stdfs::is_directory(s.root, ec) && stdfs::is_directory(s.work, ec);
+        report_numbered_copies(s.root);
     } else {
         s.ok = stdfs::is_directory(s.root, ec);
         if (!s.ok && !read_only) {
