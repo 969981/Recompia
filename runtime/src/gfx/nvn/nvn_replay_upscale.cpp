@@ -11,6 +11,8 @@
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/platform_facts.h"
 
+#include <utility>
+
 namespace nxrt::nvn::be::gpu {
 namespace replay {
 SceneOverride g_su;
@@ -22,6 +24,15 @@ static uint64_t g_tsr_frame = 0;                    // temporal upscaling: tone-
 // stretch last enlarged the scene; g_tsr_deferred: this frame's tone map left the temporal pass to that draw.
 static uint64_t g_tsr_stretch_frame = 0;
 static bool g_tsr_deferred = false;
+// Frames without a temporal result since the last one (no camera, or the upscaler failed), and why the draws gave no camera: said in the
+// log by tsr_count_result (#1357).
+static struct {
+    uint32_t frames = 0, next_report = 600;            // frames without a result; the count at which the log says so next
+    uint32_t no_gbuffer = 0;                           // since the last report: frames with no G-buffer draw at all ...
+    uint32_t no_block = 0, in_flight = 0, rejected = 0;   // ... and draws without the camera block / with a GPU write over it / with no valid camera in it
+    bool gbuffer = false;                              // the frame being drawn has a G-buffer draw
+    uint32_t words[kTsrMaxWords] = {};                 // the last block without a valid camera
+} g_tsr_miss;
 void tsr_resolve() {
     g_tsr.resolved = true;
     const game::CameraBlock* cb = extras::temporal_camera_block();
@@ -157,6 +168,7 @@ void temporal_gbuffer_note() {
     const bool gbuf = S.ncolor >= g_tsr.colors;
     const bool prepass = !gbuf && S.ncolor == 0 && S.ds.depth_write && S.depth_tex->fmt && S.depth_tex->fmt->aspect == kAspectDepthStencil &&
                          S.depth_tex->b.width >= 256 && S.depth_tex->b.height >= 256;
+    if (gbuf) g_tsr_miss.gbuffer = true;
     if (!gbuf && (!prepass || g_tsr_from_prepass)) return;              // (the rest of the prepass once its camera is kept)
     bool replace = false;
     if (extras::temporal_camera_ready()) {
@@ -169,9 +181,15 @@ void temporal_gbuffer_note() {
     }
     if (g_tsr_live && !tex_gpu(S.depth_tex.get())) return;               // not attached yet (this draw does it): tsr_jitter would not jitter
     const GState::Bind& u = S.ubo[g_tsr.stage][g_tsr.slot];
-    if (!u.addr || u.size < g_tsr.bytes) return;
+    if (!u.addr || u.size < g_tsr.bytes) {
+        ++g_tsr_miss.no_block;
+        return;
+    }
     // guest memory holds the block only when no GPU write is in flight over it (the draw then binds the GPU's copy, unjittered)
-    if (!gw_settled_fast(u.addr, g_tsr.bytes) || out_overlaps(u.addr, g_tsr.bytes)) return;
+    if (!gw_settled_fast(u.addr, g_tsr.bytes) || out_overlaps(u.addr, g_tsr.bytes)) {
+        ++g_tsr_miss.in_flight;
+        return;
+    }
     if (replace) {
         extras::temporal_drop_camera();
         g_tsr_from_prepass = false;
@@ -182,7 +200,11 @@ void temporal_gbuffer_note() {
     std::memcpy(raw, w, n * 4);                                           // the game's own, unjittered (exact still-camera test)
     if (g_tsr_live) tsr_jitter(w, n);                                     // the camera as the draw sees it (tsr_cam_copy jitters the bound copy alike)
     extras::temporal_note_gbuffer(w, n, raw);
-    if (!extras::temporal_camera_ready()) return;
+    if (!extras::temporal_camera_ready()) {
+        ++g_tsr_miss.rejected;
+        std::memcpy(g_tsr_miss.words, raw, n * 4);
+        return;
+    }
     g_tsr_depth = S.depth_tex;
     g_tsr_from_prepass = prepass;
     static bool told = false;
@@ -273,6 +295,35 @@ static VkImageView temporal_run(Texture* tex, VkImageView src, VkExtent2D render
     return v;
 }
 
+// Counts the frame's temporal result `v` (null: none). While none comes the log says why after 600 frames and then at growing intervals: the
+// first report can fall on the title screen, a later one covers the world.
+static VkImageView tsr_count_result(VkImageView v) {
+    const bool gbuffer = std::exchange(g_tsr_miss.gbuffer, false);
+    if (v) {
+        if (g_tsr_miss.frames >= 600) NXLOG_I(kTag, "temporal: a result after %u frames without one", g_tsr_miss.frames);
+        g_tsr_miss.frames = g_tsr_miss.no_gbuffer = g_tsr_miss.no_block = g_tsr_miss.in_flight = g_tsr_miss.rejected = 0;
+        g_tsr_miss.next_report = 600;
+        return v;
+    }
+    if (!gbuffer) ++g_tsr_miss.no_gbuffer;
+    if (++g_tsr_miss.frames < g_tsr_miss.next_report) return v;
+    g_tsr_miss.next_report = g_tsr_miss.frames * 2;
+    NXLOG_I(kTag, "temporal: %u frames without a result (since the last report: %u frames with no G-buffer draw; draws without the camera block %u, with a "
+            "GPU write over it %u, with no valid camera in it %u)", g_tsr_miss.frames, g_tsr_miss.no_gbuffer, g_tsr_miss.no_block, g_tsr_miss.in_flight,
+            g_tsr_miss.rejected);
+    const game::CameraBlock* cb = extras::temporal_camera_block();
+    if (cb && g_tsr_miss.rejected) {
+        for (const uint32_t at : {cb->view_proj, cb->view}) {
+            float f[16];
+            std::memcpy(f, g_tsr_miss.words + at, sizeof f);
+            NXLOG_I(kTag, "temporal: the last rejected block, floats %u..%u: %.7g %.7g %.7g %.7g | %.7g %.7g %.7g %.7g | %.7g %.7g %.7g %.7g | %.7g %.7g %.7g %.7g",
+                    at, at + 15, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13], f[14], f[15]);
+        }
+    }
+    g_tsr_miss.no_gbuffer = g_tsr_miss.no_block = g_tsr_miss.in_flight = g_tsr_miss.rejected = 0;
+    return v;
+}
+
 // Where the frame's temporal pass runs: at the draw that enlarges the scene, so the result is upscaled once, straight to the size it is
 // shown at (#232: at the tone map, a scene part was upscaled, then drawn back into the part by the tone map and stretched bilinearly by
 // the game's own stretch: every temporal mode looked like Off). That draw is the game's scene stretch (scene_stretch_for_draw: the copy of
@@ -316,7 +367,7 @@ static void temporal_for_draw(const ProgLayout& pl) {
             told_input = true;
             NXLOG_W(kTag, "temporal: the tone-map draw samples no 2D colour texture to use as the scene");
         }
-        temporal_run(nullptr, VK_NULL_HANDLE, {}, {}, {}, true);
+        tsr_count_result(temporal_run(nullptr, VK_NULL_HANDLE, {}, {}, {}, true));
         return;
     }
     const DescriptorBinding& b = best->shader->refl.bindings[best->index];
@@ -327,7 +378,7 @@ static void temporal_for_draw(const ProgLayout& pl) {
     tex_ensure_current(best_r.tex, *F);
     tex_transition(best_r.tex, *F, tex_sampled_layout(best_r.tex));
     VkImageView src = tex_sampled_view(best_r.tex, make_request(b, best_r));
-    VkImageView out = temporal_run(best_r.tex, src, render, VkExtent2D{te.width, te.height}, out_tex, true);
+    VkImageView out = tsr_count_result(temporal_run(best_r.tex, src, render, VkExtent2D{te.width, te.height}, out_tex, true));
     if (out) {
         g_su.tex = best_r.tex;
         g_su.view = out;
@@ -520,7 +571,7 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
                 direct = tex_sampled_view(target, ViewRequest{.level_count = 1, .layer_count = 1, .format = kOut});
                 if (direct) tex_transition(target, *F, VK_IMAGE_LAYOUT_GENERAL);
             }
-            VkImageView up = temporal_run(r.tex, src, part, out, blit ? out : out_tex, fsr3 && extras::hdr_scene_active(), direct);
+            VkImageView up = tsr_count_result(temporal_run(r.tex, src, part, out, blit ? out : out_tex, fsr3 && extras::hdr_scene_active(), direct));
             if constexpr (facts::kPhone) publish_res(part, out, up ? (fsr3 ? 4 : 3) : 0);
             if (up && direct && up == direct) {
                 shadow_invalidate();
