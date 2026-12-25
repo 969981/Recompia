@@ -30,6 +30,7 @@ static struct {
     uint32_t frames = 0, next_report = 600;            // frames without a result; the count at which the log says so next
     uint32_t no_gbuffer = 0;                           // since the last report: frames with no G-buffer draw at all ...
     uint32_t no_block = 0, in_flight = 0, rejected = 0;   // ... and draws without the camera block / with a GPU write over it / with no valid camera in it
+    uint32_t eval_fail = 0;                            // frames where a camera was found, yet the temporal pass gave no result
     bool gbuffer = false;                              // the frame being drawn has a G-buffer draw
     uint32_t words[kTsrMaxWords] = {};                 // the last block without a valid camera
 } g_tsr_miss;
@@ -273,6 +274,7 @@ static VkImageView temporal_run(Texture* tex, VkImageView src, VkExtent2D render
         return VK_NULL_HANDLE;
     }
     if (!tex || !src || !depth || !tex_gpu(depth)) {
+        ++g_tsr_miss.eval_fail;
         if (!told_depth) {
             told_depth = true;
             NXLOG_W(kTag, "temporal: camera found but no usable scene image / G-buffer depth texture");
@@ -286,9 +288,13 @@ static VkImageView temporal_run(Texture* tex, VkImageView src, VkExtent2D render
     ViewRequest dr;
     dr.depth_aspect = true;
     VkImageView dv = tex_sampled_view(depth, dr);
-    if (!dv) return VK_NULL_HANDLE;
+    if (!dv) {
+        ++g_tsr_miss.eval_fail;
+        return VK_NULL_HANDLE;
+    }
     VkImageView v = extras::temporal_evaluate(&device(), F->cb, src, dv, tex_sampled_layout(depth), render, out, S.depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W,
                                               out_tex, hdr, direct, VkExtent2D{de.width, de.height});
+    if (!v) ++g_tsr_miss.eval_fail;
     g_tsr_live = v != VK_NULL_HANDLE;
     g_cmd.dirty = kAllDirty;                                                  // the passes bind their own compute state
     shadow_invalidate();
@@ -301,16 +307,17 @@ static VkImageView tsr_count_result(VkImageView v) {
     const bool gbuffer = std::exchange(g_tsr_miss.gbuffer, false);
     if (v) {
         if (g_tsr_miss.frames >= 600) NXLOG_I(kTag, "temporal: a result after %u frames without one", g_tsr_miss.frames);
-        g_tsr_miss.frames = g_tsr_miss.no_gbuffer = g_tsr_miss.no_block = g_tsr_miss.in_flight = g_tsr_miss.rejected = 0;
+        g_tsr_miss.frames = g_tsr_miss.no_gbuffer = g_tsr_miss.no_block = g_tsr_miss.in_flight = g_tsr_miss.rejected = g_tsr_miss.eval_fail = 0;
         g_tsr_miss.next_report = 600;
         return v;
     }
     if (!gbuffer) ++g_tsr_miss.no_gbuffer;
     if (++g_tsr_miss.frames < g_tsr_miss.next_report) return v;
     g_tsr_miss.next_report = g_tsr_miss.frames * 2;
-    NXLOG_I(kTag, "temporal: %u frames without a result (since the last report: %u frames with no G-buffer draw; draws without the camera block %u, with a "
-            "GPU write over it %u, with no valid camera in it %u)", g_tsr_miss.frames, g_tsr_miss.no_gbuffer, g_tsr_miss.no_block, g_tsr_miss.in_flight,
-            g_tsr_miss.rejected);
+    NXLOG_I(kTag, "temporal: %u frames without a result (since the last report: %u frames with no G-buffer draw, %u with camera but no result; draws without the "
+            "camera block %u, with a GPU write over it %u, with no valid camera in it %u, last reject: %s)",
+            g_tsr_miss.frames, g_tsr_miss.no_gbuffer, g_tsr_miss.eval_fail, g_tsr_miss.no_block, g_tsr_miss.in_flight, g_tsr_miss.rejected,
+            extras::temporal_last_reject_reason());
     const game::CameraBlock* cb = extras::temporal_camera_block();
     if (cb && g_tsr_miss.rejected) {
         for (const uint32_t at : {cb->view_proj, cb->view}) {
@@ -320,7 +327,7 @@ static VkImageView tsr_count_result(VkImageView v) {
                     at, at + 15, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13], f[14], f[15]);
         }
     }
-    g_tsr_miss.no_gbuffer = g_tsr_miss.no_block = g_tsr_miss.in_flight = g_tsr_miss.rejected = 0;
+    g_tsr_miss.no_gbuffer = g_tsr_miss.no_block = g_tsr_miss.in_flight = g_tsr_miss.rejected = g_tsr_miss.eval_fail = 0;
     return v;
 }
 
