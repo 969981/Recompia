@@ -215,12 +215,8 @@ void Overlay::Impl::draw_counter(const FrameInfo& f, double now_s) {
 }
 
 bool Overlay::Impl::note_visible(double now_s) {
-    if (!note_read) {
-        note_read = true;
-        note_enabled = nxrt::config_get_bool("nvn", "compile_note", true);
-    }
     const int pending = shader_backlog();
-    if (!note_enabled) return false;
+    if (!gfx::tuning().compile_note.load(std::memory_order_relaxed)) return false;
     if (pending > 0) {
         if (note_since_s < 0) { note_since_s = now_s; note_peak = 0; }
         note_empty_s = -1.0;

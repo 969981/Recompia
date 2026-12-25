@@ -140,8 +140,6 @@ struct Overlay::Impl {
     void refresh_thermal_text(double now_s);
     void draw_counter(const FrameInfo& f, double now_s);
     // The "Preparing shaders" note: shown once the backlog has stood for a second and a half, gone a second after it is empty.
-    bool note_enabled = true;
-    bool note_read = false;
     double note_since_s = -1.0, note_empty_s = -1.0;
     int note_peak = 0;
     bool note_visible(double now_s);

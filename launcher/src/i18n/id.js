@@ -385,6 +385,7 @@ export default {
   'Unlimited': 'Tanpa batas',
   'VSync': 'VSync',
   'Frame rate counter': 'Penghitung frame rate',
+  'Shader preparation message': 'Pemberitahuan penyiapan shader',
   'Graphics': 'Grafis',
   'Quality': 'Kualitas',
   'Quality preset': 'Preset kualitas',

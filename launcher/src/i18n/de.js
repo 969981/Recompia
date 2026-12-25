@@ -382,6 +382,7 @@ export default {
   'Unlimited': 'Unbegrenzt',
   'VSync': 'VSync',
   'Frame rate counter': 'Bildratenanzeige',
+  'Shader preparation message': 'Hinweis zur Shader-Vorbereitung',
   'Graphics': 'Grafik',
   'Quality': 'Qualität',
   'Quality preset': 'Qualitätsvorgabe',

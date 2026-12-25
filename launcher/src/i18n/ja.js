@@ -382,6 +382,7 @@ export default {
   'Unlimited': '無制限',
   'VSync': 'VSync',
   'Frame rate counter': 'フレームレート表示',
+  'Shader preparation message': 'シェーダー準備中の表示',
   'Graphics': 'グラフィック',
   'Quality': '画質',
   'Quality preset': '画質プリセット',

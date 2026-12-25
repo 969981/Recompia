@@ -382,6 +382,7 @@ export default {
   'Unlimited': '不限制',
   'VSync': '垂直同步',
   'Frame rate counter': '帧率计数器',
+  'Shader preparation message': '着色器准备提示',
   'Graphics': '图形',
   'Quality': '画质',
   'Quality preset': '画质预设',
