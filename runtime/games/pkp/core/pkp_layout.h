@@ -1168,6 +1168,7 @@ struct PlayerScene {
     uint32_t marks = 0, once = 0;
 };
 inline constexpr PlayerScene kPlayerScenes[] = {
+    {49},           // inspecting a creature trace before the Habitat Dex is unlocked
     {75},           // the call after the first area gate opens
     {2687}, {2688},   // a gate turns the player away
     {1931}, {1932},   // the card reader refuses, or accepts: that scene's script operates the two objects the reader is for
