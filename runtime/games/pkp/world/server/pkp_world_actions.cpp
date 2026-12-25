@@ -88,6 +88,7 @@ std::array<std::optional<bag::Contents>, players::kSlots> g_bags;
 std::array<std::string, players::kSlots> g_uuid, g_who;
 constexpr uint64_t kStarterWaitNs = 30'000'000'000ull;   // warn every 30 s while waiting for stage + loaded save
 std::array<uint64_t, players::kSlots> g_starter_wait_ns{};
+std::array<bool, players::kSlots> g_normalized{};
 uint64_t g_frames = 0, g_intents = 0, g_refused = 0;
 bool g_items_ready = false;
 struct Rest {
@@ -331,6 +332,16 @@ void run_put_aside(::Ctx* c, const Gift& g) {
     NXLOG_I(kTag, "actions: put aside: item 0x%x x%u is in list %u, place %td", g.item, g.count, g.slot, free - slots.begin());
 }
 
+uint8_t bag_cap(::Ctx* c) {
+    const uint32_t m = L::kMaxStack ? static_cast<uint32_t>(guest::call(c, g_base + L::kMaxStack, 0) & 0xffffu) : 0u;
+    return m && m <= 255u ? static_cast<uint8_t>(m) : bag::kDefaultMaxStack;
+}
+
+size_t bag_usable(::Ctx* c) {
+    const uint32_t u = L::kBagCapacity ? static_cast<uint32_t>(guest::call(c, g_base + L::kBagCapacity, 0) & 0xffu) : 0u;
+    return u ? std::min<size_t>(u, L::kBagSlots) : L::kBagSlots;
+}
+
 void run_gift(::Ctx* c, const Gift& g) {
     if (g.aside) return run_put_aside(c, g);
     if (!g_bags[g.slot]) {
@@ -338,23 +349,32 @@ void run_gift(::Ctx* c, const Gift& g) {
         return;
     }
     bag::Contents b = *g_bags[g.slot];
-    int at = bag::find(b.slots, g.item);
-    if (at >= 0 && b.slots[at].count + g.count > 255) at = -1;
-    if (at < 0) {
-        for (size_t i = 0; i < b.slots.size(); ++i)
-            if (!b.slots[i].count) {
-                at = static_cast<int>(i);
-                break;
-            }
-        if (at < 0) {
-            NXLOG_I(kTag, "actions: operator gift of item 0x%x x%u to %s: its bag is full", g.item, g.count, who(g.slot).c_str());
-            return;
-        }
-        b.slots[at].item = (b.slots[at].item & 0x80000000u) | g.item;
-        b.slots[at].count = 0;
+    const uint8_t cap = bag_cap(c);
+    const size_t limit = std::min(bag_usable(c), b.slots.size());
+    uint32_t rem = g.count;
+    int first_at = -1;
+    for (size_t i = 0; rem && i < limit; ++i) {
+        if ((b.slots[i].item & 0x7fffffffu) != (g.item & 0x7fffffffu) || !b.slots[i].count || b.slots[i].count >= cap) continue;
+        const uint32_t add = std::min<uint32_t>(rem, cap - b.slots[i].count);
+        b.slots[i].count = static_cast<uint8_t>(b.slots[i].count + add);
+        rem -= add;
+        if (first_at < 0) first_at = static_cast<int>(i);
     }
-    b.slots[at].count = static_cast<uint8_t>(b.slots[at].count + g.count);
-    NXLOG_I(kTag, "actions: operator gift: item 0x%x x%u into %s's bag slot %d (now x%u)", g.item, g.count, who(g.slot).c_str(), at, b.slots[at].count);
+    for (size_t i = 0; rem && i < limit; ++i) {
+        if (b.slots[i].count) continue;
+        const uint32_t add = std::min<uint32_t>(rem, cap);
+        b.slots[i].item = (b.slots[i].item & 0x80000000u) | g.item;
+        b.slots[i].count = static_cast<uint8_t>(add);
+        rem -= add;
+        if (first_at < 0) first_at = static_cast<int>(i);
+    }
+    if (first_at < 0) {
+        NXLOG_I(kTag, "actions: operator gift of item 0x%x x%u to %s: its bag is full (%zu unlocked slots)", g.item, g.count, who(g.slot).c_str(), limit);
+        return;
+    }
+    const uint32_t given = g.count - rem;
+    NXLOG_I(kTag, "actions: operator gift: item 0x%x x%u of %u into %s's bag starting at slot %d (cap %u, %zu unlocked)", g.item, given, g.count,
+            who(g.slot).c_str(), first_at, unsigned(cap), limit);
     g_bags[g.slot] = b;
     emit_bag(g.slot, b, "operator gift");
     log_bag_kinds(c, g.slot, b);   // what the gift places (a part's id for the rig's placepart)
@@ -366,6 +386,7 @@ void park(unsigned slot) {
     g_bags[slot].reset();
     g_uuid[slot].clear();
     g_starter_wait_ns[slot] = 0;
+    g_normalized[slot] = false;
 }
 
 }  // namespace
@@ -436,6 +457,7 @@ void stop() {
     g_item_rest.clear();
     g_items_ready = false;
     g_starter_wait_ns = {};
+    g_normalized = {};
     g_base = 0;
 }
 
@@ -516,6 +538,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         if (g_uuid[i] != seats[i].uuid) park(i);   // the slot went to another player between two game frames
         g_uuid[i] = seats[i].uuid;
         g_who[i] = seats[i].who;
+        g_normalized[i] = false;
         if (!g_bags[i]) g_bags[i] = shared_bags::claim(seats[i].uuid);
         if (g_bags[i]) {
             g_starter_wait_ns[i] = 0;
@@ -564,6 +587,20 @@ void game_frame(::Ctx* c, bool stage_up) {
         return;
     }
     if (!g_items_ready) poll_items();
+    for (unsigned i = 0; i < players::kSlots; ++i) {
+        if (!g_bags[i] || g_normalized[i]) continue;
+        g_normalized[i] = true;
+        const uint8_t cap = bag_cap(c);
+        const size_t usable = bag_usable(c);
+        const bag::NormalizeStats st = bag::normalize_stacks(&g_bags[i]->slots, cap, usable);
+        if (!st.split) continue;
+        NXLOG_W(kTag, "actions: %s: %zu bag stack(s) above %u: moved %zu item(s) within %zu unlocked slots%s", who(i).c_str(), st.split,
+                unsigned(cap), st.spilled, usable,
+                st.still_over ? (" (" + std::to_string(st.still_over) + " stack(s) / " + std::to_string(st.kept_over) +
+                                 " item(s) kept over cap: no unlocked room left)").c_str()
+                              : "");
+        if (st.spilled) emit_bag(i, *g_bags[i], "normalized oversized stacks");
+    }
     ++g_frames;
     for (const Queued& q : work) {
         trace::command(q.slot, "execute", q.in);

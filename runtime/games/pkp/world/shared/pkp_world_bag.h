@@ -29,4 +29,14 @@ int used(const std::vector<proto::BagSlot>& s);   // slots holding an item
 // The first slot holding `item` (word bits 0..30 equal) with a count; -1 if none.
 int find(const std::vector<proto::BagSlot>& s, uint32_t item);
 
+inline constexpr uint8_t kDefaultMaxStack = 99;
+struct NormalizeStats {
+    size_t split = 0;       // stacks that exceeded max_stack
+    size_t spilled = 0;     // items moved into matching or empty unlocked slots
+    size_t still_over = 0;  // stacks left above max_stack because no unlocked room remained
+    size_t kept_over = 0;   // items kept above max_stack (never destroyed)
+};
+// Splits stacks above max_stack into matching stacks with room or empty slots within [0, usable). Items with no room stay in place.
+NormalizeStats normalize_stacks(std::vector<proto::BagSlot>* slots, uint8_t max_stack, size_t usable);
+
 }  // namespace nxrt::games::pkp::world::bag
