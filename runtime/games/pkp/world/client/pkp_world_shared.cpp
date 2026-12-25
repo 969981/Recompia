@@ -75,6 +75,15 @@ void draw_worn(uint32_t at, size_t n) {
     }
 }
 
+// The story flags were written: the creature whose accessory hangs on one of them is drawn again.
+void draw_story_hat(uint64_t root, uint32_t at, size_t n) {
+    if constexpr (L::kStoryFlags != 0) {
+        if (at >= L::kStoryFlagsEnd || at + n <= L::kStoryFlags) return;
+        const size_t marked = residents::redraw_worn(g_base, L::kStoryHatCreature, L::kStoryHatCreature + 1);
+        NXLOG_I(kTag, "shared: story flags are 0x%x: %zu creatures standing here are drawn again", guest::rd<uint8_t>(root + L::kStoryFlags), marked);
+    }
+}
+
 // The counts of today's challenges a run moves, for the log; before the run is written.
 std::string daily_counts(uint64_t root, const proto::FieldRun& r) {
     std::string out;
@@ -131,6 +140,7 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
         write_host_copy(root, r.at, r.bytes.data(), r.bytes.size());
         if (g_write_observer) g_write_observer(r.at, r.bytes.size());
         draw_worn(r.at, r.bytes.size());
+        draw_story_hat(root, r.at, r.bytes.size());
         bytes += r.bytes.size();
     }
     ++g_deltas;
@@ -218,6 +228,7 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
     if (!g_was_up) {
         fill_host_copies(root);
         draw_worn(L::kWorn, L::kCharaCount * L::kWornSize);   // creatures made before their host's copy stood
+        if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: story flags are 0x%x", guest::rd<uint8_t>(root + L::kStoryFlags));
     }
     g_was_up = true;
     if (pp && member >= 0 && static_cast<unsigned>(member) < players::kSlots && own_player::placed()) {

@@ -518,6 +518,9 @@ constexpr uint64_t kSaveEffectRecord = V300(0x994e60ull, 0x972ba0ull);    // W, 
 constexpr uint64_t kSaveEffectCommands = V300(0x994e68ull, 0x972ba8ull);  // W + 8: the record's data
 constexpr size_t kEffectCommandsBytes = 0x1e4;
 static_assert(kSaveEffectCommands == kSaveEffectRecord + 8);
+// Bits 0..7 of the record's data are set and cleared by quests as they start and end. Bit 4: creature kStoryHatCreature wears what the story
+// put on it; the game draws it from this bit alone. Tips and timers follow in the record: they are each game's own.
+constexpr uint32_t kStoryFlags = V300(0x994e68, 0), kStoryFlagsEnd = V300(0x994e69, 0), kStoryHatCreature = 0x2c;
 // W + this: u16 the waiting tip's id (0 none). Contents action 0x836 (0x12b94c; id [cmd+4] 1..500, mode [cmd+8] 1..2, anything else
 // returns with nothing done): mode 1 closes the stored tip, shows the new one with no time (0xa8cc30(0, id, 0, 1)) and stores it
 // (0x5fa240); mode 2 closes the stored tip and clears it (tail call 0x5fa260(W)); getter 0x5fa258. pkp_coop_tutorials.cpp owns it in
@@ -1828,7 +1831,9 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {kCreatureBuild, kCreatureBuild + kCharaCount * kCreatureBuildSize, "building work of each creature", true},
     {kProfessorTalk, kProfessorTalkEnd, "the professor's story talk", true},
     {V300(0x987c60u, 0x9659a0u), V300(0x98e8c0u, 0x96c600u), "quests (27 KB, PLAN 14; rounded up)"},
-    {static_cast<uint32_t>(kSaveEffectCommands), static_cast<uint32_t>(kSaveEffectCommands + 4), "story effect flags", true},   // m_flags: bit 5 drives the professor's scene 2502 orange bubble
+#if PKP_GAME_BUILD == 300
+    {kStoryFlags, kStoryFlagsEnd, "story flags set by quests", true},   // a creature's story accessory hangs on one
+#endif
     {V300(0xa310e0u, 0xa0ee20u), kHabitatRecords, "gimmicks, growth, placement"},   // the habitat records between come with the game's own event
     {kHabitatRecords + kHabitatRecordCount * kHabitatRecordSize, V300(0xa70618u, 0xa516a8u), "rooms, buildings, buried items (to kRelicSaveEnd: the last two' cells)"},
     {kFlowerHoney, kFlowerHoneyEnd, "honey flowers taken today (one count for all)", true},
