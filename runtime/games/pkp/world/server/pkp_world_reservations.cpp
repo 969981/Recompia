@@ -65,6 +65,13 @@ void leave_tram(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
 void release(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
     give_back_all(c, base, slot, why);
     leave_tram(c, base, slot, why);
+    if (L::kFuwanteReservedOff) {
+        if (const uint64_t world = guest::deref(base + L::kWorld);
+            world && guest::ok(world + L::kFuwanteReservedOff, 1) && guest::rd<uint8_t>(world + L::kFuwanteReservedOff) == slot) {
+            guest::wr<uint8_t>(world + L::kFuwanteReservedOff, 0xff);
+            NXLOG_I(kTag, "reservations: freed Drifloon call reservation for slot %u (%s)", slot, why);
+        }
+    }
     if (!L::kRoomMemberLeave || !L::kColliderMemberLeave) return;
     const uint64_t rooms = guest::deref(base + L::kRoomManager), root = guest::deref(base + L::kColliderRoot);
     const uint64_t sp = guest::scratch(c, 0x200);

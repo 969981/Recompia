@@ -46,7 +46,6 @@ constexpr const char* kReplication = "co-op's own cell, field and entity streams
 constexpr const char* kCreature = "names a creature by a number that can mean another creature on the other machine";
 constexpr const char* kCreates = "brings a creature in or away, which co-op's entity stream already does";
 constexpr const char* kEvents = "its result reaches players only through the game's event messages, which are not carried";
-constexpr const char* kNew = "new in 3.0.0 and not opened yet";
 constexpr const char* kScene = "only a scene's own script asks for this, and the server runs the scenes itself";
 constexpr const char* kLocalHost = "starts a window, vote or scene for the host's own player, which a dedicated server does not have";
 
@@ -82,8 +81,8 @@ constexpr Row kRows[] = {
     // Who meets the creature in the shaking grass. The scene itself is the server's (world/server/pkp_world_talks).
     {L::kMsgHashReqArrival, kToServer, kAllKinds, Sender::Member, L::kArrivalReqMember},
     {L::kMsgHashRespArrival, kToClient, kAllKinds},
-    {0x3e4cc540u, kToServer, 0, Sender::None, 0, "the action it reserves for has no opened message, so the reservation would never end"},
-    {0x027ede6au, kToClient, 0, Sender::None, 0, "answers a closed request"},
+    {L::kMsgHashReqFuwante, kToServer, kAllKinds, Sender::Member, L::kFuwanteMember},
+    {L::kMsgHashRespFuwante, kToClient, kAllKinds},
     // Shown by the server.
     {0x264d2cb8u, kToClient, kAllKinds},
     {0x08ff7071u, kToClient, kAllKinds},
