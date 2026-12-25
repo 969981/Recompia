@@ -9,6 +9,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <new>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -33,6 +34,8 @@ uint64_t g_base = 0;
 // game thread
 std::vector<Block> g_blocks;
 std::vector<uint8_t> g_shadow;
+std::vector<uint8_t> g_now;        // the scan's own copy: trades places with the shadow, so a scan allocates nothing this large
+bool g_scanned = false;            // the last scan frame read the regions (false: skipped)
 std::vector<uint16_t> g_hot;       // per block: changed or not in each of the last 16 scans (bit 0 the last)
 std::vector<bool> g_off;           // per block: hot, sent whole every kHotSendScans while it goes on changing
 std::vector<bool> g_owed;          // per block: hot and changed since it was last sent
@@ -70,7 +73,17 @@ bool read_live(std::vector<uint8_t>* out) {
     const uint64_t root = guest::deref(g_base + L::kSaveRoot);
     const L::SharedRegion& last = L::kSharedRegions[std::size(L::kSharedRegions) - 1];
     if (!root || !guest::ok(root + last.to - 1, 1)) return false;
-    out->resize(g_flat);
+    if (out->size() != g_flat) {
+        try {
+            out->resize(g_flat);
+        } catch (const std::bad_alloc&) {
+            static uint64_t failed = 0;   // game thread; the first and then every 120th
+            if (failed++ % 120 == 0)
+                NXLOG_W(kTag, "regions: no memory for the copy of the shared regions (%zu bytes, failed %llu times): not read this time", g_flat,
+                        static_cast<unsigned long long>(failed));
+            return false;
+        }
+    }
     size_t o = 0;
     for (const L::SharedRegion& g : L::kSharedRegions) {
         std::memcpy(out->data() + o, reinterpret_cast<const void*>(root + g.from), g.to - g.from);
@@ -219,6 +232,8 @@ void stop() {
             static_cast<unsigned long long>(g_runs_sent), static_cast<unsigned long long>(g_bytes_sent));
     g_base = 0;
     g_shadow.clear();
+    g_now.clear();
+    g_scanned = false;
     g_baselines.clear();
     std::lock_guard<std::mutex> lk(g_mu);
     g_out.clear();
@@ -229,7 +244,7 @@ void baseline(uint32_t gen) {
     if (!g_base) return;
     std::vector<uint8_t> v;
     if (!read_live(&v)) {
-        NXLOG_W(kTag, "regions: no save root at the ask of save %u: its joiners get no catch-up", gen);
+        NXLOG_W(kTag, "regions: not read at the ask of save %u (no save root or no memory): its joiners get every shared byte as their catch-up", gen);
         return;
     }
     drop_unsaved(&v);
@@ -264,16 +279,16 @@ void game_frame(bool stage_up) {
     }
     if (g_left) return;   // the players were told to go: nothing more of this area is sent
     if (++g_frames % kScanFrames) return;
-    std::vector<uint8_t> now;
-    if (!read_live(&now)) return;
+    g_scanned = read_live(&g_now);
+    if (!g_scanned) return;   // the next scan finds the same changes
     ++g_scans;
     if (!g_ready) {
-        g_shadow = std::move(now);
+        g_shadow.swap(g_now);
         g_ready = true;
         NXLOG_I(kTag, "regions: first scan: shadow copy taken (%zu bytes); changes from now on go to the clients", g_flat);
         return;
     }
-    std::vector<proto::FieldRun> runs = diff(g_shadow, now, true);
+    std::vector<proto::FieldRun> runs = diff(g_shadow, g_now, true);
     log_cost();
     if (!runs.empty()) emit(-1, 0, std::move(runs), "changes to every streaming player");
     std::vector<std::pair<unsigned, uint32_t>> asks;
@@ -286,17 +301,17 @@ void game_frame(bool stage_up) {
         if (it == g_baselines.end()) {
             NXLOG_W(kTag, "regions: slot %u's snapshot came from save ask %u, whose baseline is gone: it gets every shared byte as its catch-up", slot, gen);
             std::vector<uint8_t> zero(g_flat, 0);
-            std::vector<proto::FieldRun> all = diff(zero, now, false);
+            std::vector<proto::FieldRun> all = diff(zero, g_now, false);
             emit(static_cast<int>(slot), proto::kFieldCatchUp, std::move(all), "full catch-up");
             continue;
         }
-        std::vector<proto::FieldRun> c = diff(it->second, now, false);
+        std::vector<proto::FieldRun> c = diff(it->second, g_now, false);
         char what[96];
         std::snprintf(what, sizeof what, "catch-up of slot %u since save ask %u", slot, gen);
         if (c.empty()) NXLOG_I(kTag, "regions: %s: nothing changed", what);
         else emit(static_cast<int>(slot), proto::kFieldCatchUp, std::move(c), what);
     }
-    g_shadow = std::move(now);
+    g_shadow.swap(g_now);
 }
 
 std::vector<Out> take() {
@@ -309,7 +324,7 @@ std::vector<Out> take() {
 uint64_t scans() { return g_scans; }
 
 bool groups(uint32_t group, std::vector<Group>* out, uint32_t* seq) {
-    if (!g_ready || g_frames % kScanFrames || g_shadow.size() != g_flat) return false;
+    if (!g_ready || !g_scanned || g_frames % kScanFrames || g_shadow.size() != g_flat) return false;
     out->clear();
     uint8_t region = 0;
     for (size_t b = 0; b < g_blocks.size(); ++b) {

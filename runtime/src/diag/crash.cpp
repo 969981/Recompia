@@ -26,6 +26,7 @@
 #include <cstring>
 #include <exception>
 #include <mutex>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@
 #include "nxrt/dispatch.h"
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
+#include "nxrt/memguard.h"
 #include "nxrt/symbols.h"
 #include "stackwalk.h"
 
@@ -83,6 +85,32 @@ EXCEPTION_RECORD g_ov_rec{};
 CONTEXT g_ov_ctx{};
 DWORD g_ov_tid = 0;
 
+// Out of memory: the report itself allocates, so some memory is set aside at install and given back before the report is built.
+constexpr size_t kReserveBytes = 8u << 20;
+std::atomic<void*> g_reserve{nullptr};
+std::atomic<bool> g_out_of_memory{false};       // on_terminate saw a std::bad_alloc: the ABORT report that follows says so
+
+void take_reserve() {
+#if defined(_WIN32)   // elsewhere an untouched page costs nothing, so setting it aside would not either
+    g_reserve.store(VirtualAlloc(nullptr, kReserveBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+#endif
+}
+
+void free_reserve() {
+    if (void* p = g_reserve.exchange(nullptr)) VirtualFree(p, 0, MEM_RELEASE);
+}
+
+// No allocation in here: this line must come out even when the report cannot be built.
+void out_of_memory_text(char* b, size_t n) {
+    auto gb = [](uint64_t v) { return static_cast<double>(v) / 1073741824.0; };
+    uint64_t left = 0, total = 0;
+    int k = std::snprintf(b, n, "out of memory: an allocation failed (std::bad_alloc)");
+    const uint64_t own = memguard_charged() ? memguard_charged() : memguard_footprint();
+    if (k > 0 && static_cast<size_t>(k) < n) k += std::snprintf(b + k, n - static_cast<size_t>(k), "; this program uses %.2f GB", gb(own));
+    if (k > 0 && static_cast<size_t>(k) < n && memguard_system(&left, &total))
+        std::snprintf(b + k, n - static_cast<size_t>(k), ", the system has %.2f GB left of %.2f GB for all programs", gb(left), gb(total));
+}
+
 #if defined(__clang__) || defined(__GNUC__)
 __attribute__((format(printf, 2, 3)))
 #endif
@@ -123,6 +151,41 @@ bool readable(uint64_t addr, uint64_t n) {
         p = next;
     }
     return true;
+}
+
+// The decorated name of the type a C++ throw raised (".?AVbad_alloc@std@@"), or null when the record is not one. The record holds the
+// throw's type information as offsets into the module that threw; every step is checked, a record from elsewhere must not fault here.
+const char* thrown_type(const EXCEPTION_RECORD* rec) {
+#if defined(_WIN32) && defined(_WIN64)
+    constexpr DWORD kCppException = 0xE06D7363u;
+    constexpr ULONG_PTR kMagic = 0x19930520u;
+    if (rec->ExceptionCode != kCppException || rec->NumberParameters < 4 || rec->ExceptionInformation[0] != kMagic) return nullptr;
+    const uint64_t info = rec->ExceptionInformation[2], base = rec->ExceptionInformation[3];
+    if (!info || !base) return nullptr;
+    auto u32 = [](uint64_t at, uint32_t* v) {
+        if (!readable(at, 4)) return false;
+        std::memcpy(v, reinterpret_cast<const void*>(static_cast<uintptr_t>(at)), 4);
+        return true;
+    };
+    uint32_t types = 0, count = 0, first = 0, desc = 0;
+    if (!u32(info + 12, &types) || !types) return nullptr;                      // ThrowInfo: the array of types a catch may name
+    if (!u32(base + types, &count) || !count || !u32(base + types + 4, &first)) return nullptr;   // its first entry is the thrown type
+    if (!u32(base + first + 4, &desc) || !desc) return nullptr;                 // CatchableType: the type descriptor
+    const uint64_t name = base + desc + 16;                                     // TypeDescriptor: two pointers, then the name
+    for (uint64_t n = 0; n < 512; ++n) {
+        if (!readable(name + n, 1)) return nullptr;
+        if (!*reinterpret_cast<const char*>(static_cast<uintptr_t>(name + n))) return reinterpret_cast<const char*>(static_cast<uintptr_t>(name));
+    }
+#else
+    (void)rec;
+#endif
+    return nullptr;
+}
+
+bool out_of_memory(const EXCEPTION_RECORD* rec) {
+    if (rec->ExceptionCode == kAbortCode && g_out_of_memory.load()) return true;
+    const char* type = thrown_type(rec);
+    return type && std::strcmp(type, ".?AVbad_alloc@std@@") == 0;
 }
 
 // <exe path without extension>_crash.txt
@@ -198,6 +261,13 @@ std::string build_report(const EXCEPTION_RECORD* rec, const CONTEXT* cx, DWORD t
         appendf(out, "HOST EXCEPTION 0x%08lX at host address 0x%llx on thread %s (tid %lu)\n",
                 static_cast<unsigned long>(rec->ExceptionCode), static_cast<unsigned long long>(rip), tname.c_str(),
                 static_cast<unsigned long>(tid));
+    }
+    if (out_of_memory(rec)) {
+        char b[256];
+        out_of_memory_text(b, sizeof b);
+        appendf(out, "  %s\n", b);
+    } else if (const char* type = thrown_type(rec)) {
+        appendf(out, "  C++ exception of type %s\n", type);
     }
     appendf(out, "  in %s\n", symbols_describe(rip).c_str());
     appendf(out, "  pc 0x%llx, sp 0x%llx, fp 0x%llx, lr 0x%llx\n", static_cast<unsigned long long>(ctx_pc(cx)),
@@ -423,6 +493,18 @@ DWORD g_rep_thread = 0;              // the reporter's own tid (0: not started):
 std::atomic<int> g_rep_state{0};     // 0 idle, 1 requested, 2 written
 std::atomic<bool> g_rep_started{false};
 
+// Before the report, which may fail for the same reason: the one line that says why. On the
+// reporter thread, whose caller waits a limited time: the faulting thread may hold the log's lock.
+void say_out_of_memory(const EXCEPTION_RECORD* rec) {
+    if (!out_of_memory(rec)) return;
+    char b[256];
+    out_of_memory_text(b, sizeof b);
+    std::fprintf(stderr, "nxrt: %s\n", b);
+    std::fflush(stderr);
+    NXLOG_E("crash", "%s", b);
+    log_flush();
+}
+
 DWORD WINAPI reporter_main(LPVOID) {
     g_rep_thread = GetCurrentThreadId();
 #if defined(__APPLE__)
@@ -431,6 +513,7 @@ DWORD WINAPI reporter_main(LPVOID) {
     for (;;) {
         const int st = g_rep_state.load(std::memory_order_acquire);
         if (st == 1) {
+            say_out_of_memory(&g_rep_rec);
             emit(build_report(&g_rep_rec, &g_rep_cx, g_rep_tid));
             g_rep_state.store(2, std::memory_order_release);
             continue;
@@ -471,6 +554,7 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
         g_in_handler = false;
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    free_reserve();
     report_via_helper(ep->ExceptionRecord, ep->ContextRecord, GetCurrentThreadId());
     if (g_terminate) TerminateProcess(GetCurrentProcess(), g_exit_code);
     g_in_handler = false;
@@ -496,6 +580,7 @@ LONG WINAPI crash_vectored(EXCEPTION_POINTERS* ep) {
         return EXCEPTION_CONTINUE_EXECUTION;
     if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
     if (g_in_handler.exchange(true)) second_exception();
+    free_reserve();
     g_ov_rec = *ep->ExceptionRecord;
     g_ov_ctx = *ep->ContextRecord;
     g_ov_tid = GetCurrentThreadId();
@@ -515,6 +600,15 @@ LONG WINAPI crash_vectored(EXCEPTION_POINTERS* ep) {
     if (const std::exception_ptr e = std::current_exception()) {
         try {
             std::rethrow_exception(e);
+        } catch (const std::bad_array_new_length& x) {   // a senseless size, not a lack of memory
+            NXLOG_E("crash", "uncaught C++ exception: %s", x.what());
+        } catch (const std::bad_alloc&) {
+            free_reserve();
+            g_out_of_memory = true;
+            char b[256];
+            out_of_memory_text(b, sizeof b);
+            NXLOG_E("crash", "%s", b);
+            log_flush();
         } catch (const std::exception& x) {
             NXLOG_E("crash", "uncaught C++ exception: %s", x.what());
         } catch (...) {
@@ -540,6 +634,7 @@ void crash_install(const CrashOptions& opt) {
 #if !defined(_WIN32)
     symbols_snapshot_images();   // before the reporter starts: the report's symbolizer reads this table, never dyld
 #endif
+    take_reserve();
     SetUnhandledExceptionFilter(crash_filter);
     std::set_terminate(on_terminate);
     ULONG guarantee = 64 * 1024;  // stack reserved for the handlers if the thread overflows
