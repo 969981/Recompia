@@ -336,15 +336,17 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
 // bytes are not held twice (guest pages plus shadow). Spans stay shadows (a span can cross two buffers); a cell that cannot be moved or
 // imported gets its shadow as before. Dropping the chunk (idle, pool gone) moves the bytes back onto private memory.
 // auto is off on ARM Mali (0x13b5): on a Mali-G715 the GPU faulted writing to an unmapped address with cells on AHardwareBuffers (garbled
-// 2D and 3D from the first screen, then device lost); on is still offered there for testing.
+// 2D and 3D from the first screen, then device lost); on is still offered there for testing. Off on PowerVR (0x1010) too: the path was made
+// for Adreno, and a CXTP-48-1536 flickered until the phone froze with it on (#1230). Without it a cell is a shadow, as on Mali.
 bool ahb_on_once() {
     static const bool on = [] {
         const std::string v = config_get_str("nvn", "pool_ahb", "auto");
         const bool can = device().features().ahb_import;
         const bool asked = v == "on" || v == "1" || v == "true";
-        const bool r = can && v != "off" && v != "0" && v != "false" && (asked || device().properties().vendorID != 0x13b5);
+        const uint32_t vendor = device().properties().vendorID;
+        const bool r = can && v != "off" && v != "0" && v != "false" && (asked || (vendor != 0x13b5 && vendor != 0x1010));
         if (can)   // logged only where it can apply (desktop logs stay as they were)
-            NXLOG_I(kTag, "pool_ahb %s (%s)", r ? "on: cells are moved onto AHardwareBuffers and imported, not copied" : "off", v.c_str());
+            NXLOG_I(kTag, "pool_ahb %s (%s, GPU vendor 0x%x)", r ? "on: cells are moved onto AHardwareBuffers and imported, not copied" : "off", v.c_str(), vendor);
         return r;
     }();
     return on;
