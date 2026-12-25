@@ -99,6 +99,7 @@ uint32_t g_window = 0;
 std::optional<int32_t> g_before_use;       // the talk answers this player's use of an object: the last window's number before that use
 uint64_t g_held_body = 0;                  // the body whose busy byte and lock this module set
 bool g_set_busy = false, g_set_lock = false;
+bool g_hud_left = false;                   // that body went away with the lock on: the lock's hold on the item bar and the hints is still there
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -317,23 +318,40 @@ void close_window(::Ctx* c, uint64_t base, uint8_t mode, const char* why) {
     g_window = 0;
 }
 
+// The lock of a running script by the game's own setter, which also hides the item bar, the ability wheel and the button hints.
+void script_lock(::Ctx* c, uint64_t base, uint64_t body, bool on) {
+    guest::call_n<6>(c, base + L::kPlayerInputLockCall, {body, on, L::kScriptLock, 0, 0, 0}, guest::scratch(c, 0x200));
+    NXLOG_I(kTag, "talk: talk %u: the script's lock is %s", g_talk, on ? "on, the item bar and the hints go" : "off, they come back");
+}
+
 // While the talk runs the player stays where the server's body stands: the same byte and lock the game's own busy states use. Only what was
 // clear is set, and only what was set here is cleared.
-void hold(uint64_t body) {
+void hold(::Ctx* c, uint64_t base, uint64_t body) {
     if (!body || !guest::ok(body + L::kPlayerLocks, 1)) return;
     if (body != g_held_body) g_set_busy = g_set_lock = false;
     g_held_body = body;
     if (!guest::rd<uint8_t>(body + L::kPressBusy)) guest::wr<uint8_t>(body + L::kPressBusy, 1), g_set_busy = true;
-    const uint8_t lock = guest::rd<uint8_t>(body + L::kPlayerLocks);
-    if (!(lock & 1)) guest::wr<uint8_t>(body + L::kPlayerLocks, lock | 1), g_set_lock = true;
+    if (!(guest::rd<uint8_t>(body + L::kPlayerLocks) & 1u << L::kScriptLock)) script_lock(c, base, body, true), g_set_lock = true;
 }
-void let_go(uint64_t body) {
+void let_go(::Ctx* c, uint64_t base, uint64_t body) {
     if (body && body == g_held_body) {
         if (g_set_busy) guest::wr<uint8_t>(body + L::kPressBusy, 0);
-        if (g_set_lock) guest::wr<uint8_t>(body + L::kPlayerLocks, guest::rd<uint8_t>(body + L::kPlayerLocks) & ~1);
+        if (g_set_lock) script_lock(c, base, body, false);
+    } else if (g_set_lock) {
+        g_hud_left = true;
     }
     g_held_body = 0;
     g_set_busy = g_set_lock = false;
+}
+
+// The next area is up without a talk: the item bar and the hints may come back. A script of this game's own that runs by then lets go itself.
+void free_hud(::Ctx* c, uint64_t base) {
+    const uint64_t body = players::in_slot(base, 0), ui = guest::deref(base + L::kUiOwner);
+    if (!body || !ui || !guest::ok(body + L::kPlayerLocks, 1)) return;
+    g_hud_left = false;
+    const bool locked = guest::rd<uint8_t>(body + L::kPlayerLocks) & 1u << L::kScriptLock;
+    if (!locked && L::kHudShow) guest::call_n<4>(c, base + L::kHudShow, {ui, 0, L::kHudScriptReason, 0}, guest::scratch(c));
+    NXLOG_I(kTag, "talk: the talk ended with its area: the item bar and the hints %s", locked ? "wait for a script of this game" : "come back");
 }
 
 bool position(uint64_t body, float out[3]) {
@@ -353,7 +371,7 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
     }
     if (stage_up) close_window(c, base, 0, why);
     g_window = 0;   // an area that is gone took its windows along
-    let_go(body);
+    let_go(c, base, body);
     g_talk = 0;
     g_wait = Wait::None;
     reset_stuck_advance();
@@ -652,9 +670,12 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         if (g_clear.empty()) g_in.push_front(std::move(p));
         break;
     }
-    if (!g_talk) return;
+    if (!g_talk) {
+        if (g_hud_left) free_hud(c, base);
+        return;
+    }
     if (hid::sampled_buttons()) g_pressed = true;
-    hold(players::in_slot(base, 0));
+    hold(c, base, players::in_slot(base, 0));
     poll(c, base);
 }
 
