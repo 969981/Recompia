@@ -42,7 +42,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::config::{WORLD_MAX_PLAYERS, WORLD_MIN_PLAYERS};
 use crate::world_version::{self, Game};
-use crate::{fsutil, host, paths, play, saveimport, world_source};
+use crate::{fsutil, host, paths, play, saveimport, world_album, world_source};
 
 pub const READY_MARKER: &str = "bodies: stage up";
 // The server's save alarm (Server::save_alarm_frame and on_world_saved, pkp_world_server_deltas.cpp).
@@ -66,6 +66,9 @@ pub struct WorldFolder {
     pub has_save: bool,
     /// The game version it belongs to ("2.0.1a", "3.0.0", "newer"); None before it has a world.
     pub game: Option<&'static str>,
+    /// Outcome of bringing the importing player's photo album to this PC ("copied", "kept_existing", "game_running", "failed").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album: Option<&'static str>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -110,6 +113,9 @@ pub struct ServerStatus {
     pub log_tail: Vec<String>,
     /// Per profile: its last game client, when that ended abnormally or right after launch. Oldest first.
     pub client_exits: Vec<ClientExit>,
+    /// Outcome of bringing an already-imported world's photo album to this PC on server start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album: Option<&'static str>,
 }
 
 /// A game client started by Join that ended abnormally, within `CLIENT_EARLY_EXIT_SECS` of launch, or for a reason its log names.
@@ -255,6 +261,10 @@ impl WorldServerState {
             inner.running_clients.remove(profile_id);
         }
     }
+
+    pub fn is_client_running(&self, profile_id: &str) -> bool {
+        self.0.lock().unwrap().running_clients.contains_key(profile_id)
+    }
 }
 
 /// Where the launcher stores created world server folders.
@@ -346,6 +356,7 @@ pub fn list_worlds(game_dir: &Path) -> Vec<WorldFolder> {
             has_save: has_world_save(&path),
             game: world_version::world_game(&path).map(Game::name),
             path: path.display().to_string(),
+            album: None,
         });
     }
     list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -557,6 +568,7 @@ pub fn create_new_world(game_dir: &Path, name: &str) -> Result<WorldFolder, Stri
         path: dst.display().to_string(),
         has_save: false,
         game: None,
+        album: None,
     })
 }
 
@@ -628,9 +640,15 @@ pub fn init_new_world(state: &WorldServerState, game_dir: &Path, world_dir: &str
 
 /// Creates a new world folder under `worlds_root(game_dir)` from `source_dir` (or the player's current single-player save when it is
 /// None/empty). The character in it goes to the player who joins from this PC as `profile_id`. The original save is never touched.
-pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&str>, profile_id: Option<&str>) -> Result<WorldFolder, String> {
+pub fn create_world_from_save(
+    state: &WorldServerState,
+    game_dir: &Path,
+    name: &str,
+    source_dir: Option<&str>,
+    profile_id: Option<&str>,
+) -> Result<WorldFolder, String> {
     let player = joining_profile(game_dir, profile_id)?;
-    let world = copy_into_new_world(game_dir, name, source_dir)?;
+    let mut world = copy_into_new_world(game_dir, name, source_dir)?;
     let dst = Path::new(&world.path);
     let owner = || -> Result<(), String> {
         let key = world_source::world_account(dst, "").ok_or("The copied save has no world.")?;
@@ -641,6 +659,8 @@ pub fn create_world_from_save(game_dir: &Path, name: &str, source_dir: Option<&s
     owner().inspect_err(|_| {
         let _ = fs::remove_dir_all(dst);
     })?;
+    let outcome = copy_world_album_to_player(dst, &player, state.is_client_running(&player.profile.id));
+    world.album = outcome.as_str();
     Ok(world)
 }
 
@@ -702,6 +722,7 @@ fn copy_into_new_world(game_dir: &Path, name: &str, source_dir: Option<&str>) ->
         path: dst.display().to_string(),
         has_save: has_world_save(&dst),
         game: world_version::world_game(&dst).map(Game::name),
+        album: None,
     })
 }
 
@@ -746,7 +767,7 @@ pub fn copy_world_for_newer_game(state: &WorldServerState, game_dir: &Path, worl
         .inspect_err(|_| {
             let _ = fs::remove_dir_all(&dst);   // the half copy just made here
         })?;
-    Ok(WorldFolder { name, path: dst.display().to_string(), has_save: true, game: Some(program.name()) })
+    Ok(WorldFolder { name, path: dst.display().to_string(), has_save: true, game: Some(program.name()), album: None })
 }
 
 fn copy_whole_world(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -1058,6 +1079,7 @@ fn build_status(inner: &mut Inner, tail_lines: usize) -> ServerStatus {
             relay_state: shown_relay_state(srv.relay_state, srv.started.elapsed().as_secs()),
             log_tail: tail,
             client_exits: inner.client_exits.clone(),
+            album: None,
         }
     } else {
         let tail = if inner.last_log_path.as_os_str().is_empty() {
@@ -1077,6 +1099,7 @@ fn build_status(inner: &mut Inner, tail_lines: usize) -> ServerStatus {
             relay_state: "",
             log_tail: tail,
             client_exits: inner.client_exits.clone(),
+            album: None,
         }
     }
 }
@@ -1279,6 +1302,7 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
     if inner.opening_world().is_some_and(|dir| dir == world_dir) {
         return Err("The game is still open to set up this world. Close it first, then start the server.".into());
     }
+    let album_outcome = bring_existing_world_album(&world_dir, game_dir, &inner.running_clients);
 
     // server.toml owns port, password, max_players, relay and server_id so hand-run and launcher-run servers stay in sync.
     let (toml_relay, toml_sid) = if use_relay { (relay, server_id) } else { ("", "") };
@@ -1342,7 +1366,9 @@ pub fn start_server(state: &WorldServerState, game_dir: &Path, opts: &StartOptio
         relay_scan_pos: 0,
         started: Instant::now(),
     });
-    Ok(build_status(&mut inner, DEFAULT_TAIL_LINES))
+    let mut out = build_status(&mut inner, DEFAULT_TAIL_LINES);
+    out.album = album_outcome.as_str();
+    Ok(out)
 }
 
 pub fn send_command(state: &WorldServerState, command: &str) -> Result<(), String> {
@@ -1414,6 +1440,82 @@ fn joining_profile(game_dir: &Path, profile_id: Option<&str>) -> Result<JoiningP
     Ok(JoiningProfile { profile, client_save, uid, nickname, solo_save, solo_key })
 }
 
+fn ensure_client_system_data(player: &JoiningProfile) -> Result<(), String> {
+    if !looks_like_save(&player.client_save) {
+        if player.profile.id == crate::profiles::DEFAULT_ID {
+            if looks_like_save(&player.solo_save) {
+                copy_client_system_data(&player.solo_save, &player.client_save)?;
+            } else {
+                fs::create_dir_all(&player.client_save)
+                    .map_err(|e| format!("Cannot create client save folder {}: {e}", player.client_save.display()))?;
+            }
+        } else {
+            copy_client_profile_system_data(&player.solo_save, &player.solo_key, &player.client_save)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the photo album (`G00/SCSHDAT.BIN`) of `world_dir` into `player`'s client save folder when the world has photos,
+/// the client save has none, and no client is running for `player`. Existing non-empty albums are never overwritten.
+fn copy_world_album_to_player(world_dir: &Path, player: &JoiningProfile, client_running: bool) -> world_album::CopyOutcome {
+    let Some(world_key) = world_source::world_account(world_dir, "") else {
+        return world_album::CopyOutcome::None;
+    };
+    let src = world_dir.join("account").join(world_key).join("G00").join("SCSHDAT.BIN");
+    if world_album::inspect(&src) != world_album::AlbumState::HasPhotos {
+        return world_album::CopyOutcome::None;
+    }
+    if client_running {
+        return world_album::CopyOutcome::GameRunning;
+    }
+    let player_key = saveimport::account_key_of(&player.uid);
+    let dst = player.client_save.join("account").join(player_key).join("G00").join("SCSHDAT.BIN");
+    if world_album::inspect(&dst) != world_album::AlbumState::Empty {
+        eprintln!("world album: keeping existing non-empty album at {}", dst.display());
+        return world_album::CopyOutcome::KeptExisting;
+    }
+    if let Err(e) = ensure_client_system_data(player) {
+        eprintln!("world album: failed preparing client save folder {}: {e}", player.client_save.display());
+        return world_album::CopyOutcome::Failed;
+    }
+    match world_album::copy_atomic(&src, &dst) {
+        Ok(()) => {
+            world_album::mark_copied(world_dir);
+            eprintln!("world album: copied {} to {}", src.display(), dst.display());
+            world_album::CopyOutcome::Copied
+        }
+        Err(e) => {
+            eprintln!("world album: failed copying {} to {}: {e}", src.display(), dst.display());
+            world_album::CopyOutcome::Failed
+        }
+    }
+}
+
+/// For a world imported earlier (before album copying existed): if `server.toml` names `import_uuid` and a profile on this PC
+/// already joins with that exact UUID, bring its photo album over once without guessing or overwriting existing photos.
+fn bring_existing_world_album(world_dir: &Path, game_dir: &Path, running_clients: &HashMap<String, u64>) -> world_album::CopyOutcome {
+    if world_album::is_marked_copied(world_dir) {
+        return world_album::CopyOutcome::None;
+    }
+    let Some(import_uuid) = world_version::get_line(world_dir, "import_uuid") else {
+        return world_album::CopyOutcome::None;
+    };
+    let store = crate::profiles::load(game_dir);
+    for p in &store.profiles {
+        let Ok(jp) = joining_profile(game_dir, Some(&p.id)) else {
+            continue;
+        };
+        let Some(uuid) = world_source::existing_joining_uuid(&jp.client_save, &jp.solo_save, &jp.solo_key) else {
+            continue;
+        };
+        if uuid.eq_ignore_ascii_case(&import_uuid) {
+            return copy_world_album_to_player(world_dir, &jp, running_clients.contains_key(&jp.profile.id));
+        }
+    }
+    world_album::CopyOutcome::None
+}
+
 pub fn join_server(
     state: &Arc<WorldServerState>,
     game_dir: &Path,
@@ -1440,53 +1542,43 @@ pub fn join_server(
             return Err("Port must be between 1 and 65535.".into());
         }
     }
-    let JoiningProfile { profile, client_save: save, uid, nickname, solo_save: sp_save, solo_key: sp_key } = joining_profile(game_dir, profile_id)?;
+    let player = joining_profile(game_dir, profile_id)?;
     let exe = client_exe(game_dir)?;
     let _ = host::sync_runtime_files(&paths::exe_dir(), game_dir);
 
     let has_profiles = crate::profiles::exists(game_dir);
     let (player_ini_rel, player_controls_rel) = if has_profiles {
-        if !crate::player_settings::has_player_ini(game_dir, &profile.id) {
-            let _ = crate::player_settings::migrate_first_player(game_dir, &profile.id);
+        if !crate::player_settings::has_player_ini(game_dir, &player.profile.id) {
+            let _ = crate::player_settings::migrate_first_player(game_dir, &player.profile.id);
         }
         (
-            Some(crate::profile_store::rel(&profile.id, crate::profile_store::PLAYER_INI)),
-            Some(crate::profile_store::rel(&profile.id, crate::profile_store::CONTROLS)),
+            Some(crate::profile_store::rel(&player.profile.id, crate::profile_store::PLAYER_INI)),
+            Some(crate::profile_store::rel(&player.profile.id, crate::profile_store::CONTROLS)),
         )
     } else {
         (None, None)
     };
-    let is_non_default = profile.id != crate::profiles::DEFAULT_ID;
-    let display_name = if profile.name.trim().is_empty() {
-        profile.id.as_str()
+    let is_non_default = player.profile.id != crate::profiles::DEFAULT_ID;
+    let display_name = if player.profile.name.trim().is_empty() {
+        player.profile.id.clone()
     } else {
-        profile.name.trim()
+        player.profile.name.trim().to_string()
     };
-    let seq = state.reserve_client_profile(&profile.id, display_name)?;
+    let seq = state.reserve_client_profile(&player.profile.id, &display_name)?;
     let prep = (|| -> Result<PathBuf, String> {
-        if !looks_like_save(&save) {
-            if profile.id == crate::profiles::DEFAULT_ID {
-                if looks_like_save(&sp_save) {
-                    copy_client_system_data(&sp_save, &save)?;
-                } else {
-                    fs::create_dir_all(&save)
-                        .map_err(|e| format!("Cannot create client save folder {}: {e}", save.display()))?;
-                }
-            } else {
-                copy_client_profile_system_data(&sp_save, &sp_key, &save)?;
-            }
-        }
-        copy_client_look_source(&sp_save, &sp_key, &save)?;
-        let _ = fs::remove_file(save.join("play_time.ini"));
-        Ok(save.join("client.log"))
+        ensure_client_system_data(&player)?;
+        copy_client_look_source(&player.solo_save, &player.solo_key, &player.client_save)?;
+        let _ = fs::remove_file(player.client_save.join("play_time.ini"));
+        Ok(player.client_save.join("client.log"))
     })();
     let log_path = match prep {
         Ok(p) => p,
         Err(e) => {
-            state.release_client_profile(&profile.id, seq);
+            state.release_client_profile(&player.profile.id, seq);
             return Err(e);
         }
     };
+    let JoiningProfile { profile, client_save: save, uid, nickname, .. } = player;
 
     let mut cmd = host::command(&exe);
     cmd.current_dir(game_dir)

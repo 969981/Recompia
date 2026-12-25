@@ -1386,4 +1386,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Esa carpeta contiene partidas del primer cooperativo en línea. Elige una de la lista.',
   'A house did not finish loading, so the game had to close. Join again.': 'Una casa no terminó de cargar, así que el juego tuvo que cerrarse. Únete de nuevo.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Una casa no terminó de cargar porque la memoria gráfica para el juego estaba llena, así que el juego tuvo que cerrarse. Únete de nuevo. Si vuelve a pasar, pon una Resolución de render más baja en Ajustes.',
+  'Game language': 'Idioma del juego',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'En cooperativo, Automático mantiene el idioma de tu partida guardada (o Windows en una partida nueva) y elegir un idioma se aplica desde el próximo inicio. En un jugador con una partida existente, cambia el idioma en Ajustes desde la pantalla de título.',
+  'Your photo album was copied to this PC.': 'Tu álbum de fotos se ha copiado a este PC.',
+  'Photo album kept': 'Álbum de fotos conservado',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": 'Tu álbum de fotos cooperativo en este PC ya tiene fotos, así que se ha conservado y no se han copiado encima las fotos de la partida importada.',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': 'Cierra primero el juego cooperativo para poder copiar tu álbum de fotos. Se copiará la próxima vez que inicies este mundo.',
+  'Could not copy your photo album to this PC.': 'No se pudo copiar tu álbum de fotos a este PC.',
 };

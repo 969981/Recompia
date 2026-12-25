@@ -42,8 +42,8 @@ constexpr KindInfo kKinds[] = {
     {Kind::StateReport, "StateReport", Channel::Reliable, 1, true},
     {Kind::GameEvent, "GameEvent", Channel::Reliable, 1, true},
     {Kind::IntentAnswer, "IntentAnswer", Channel::Reliable, 1, true},
-    {Kind::Character, "Character", Channel::Reliable, 1, true},
-    {Kind::Roster, "Roster", Channel::Reliable, 1, true},
+    {Kind::Character, "Character", Channel::Reliable, 2, true},
+    {Kind::Roster, "Roster", Channel::Reliable, 2, true},
     {Kind::CarryOver, "CarryOver", Channel::Reliable, 1, true},
     {Kind::CarryResult, "CarryResult", Channel::Reliable, 1, true},
 };

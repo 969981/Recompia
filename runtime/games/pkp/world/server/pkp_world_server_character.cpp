@@ -25,8 +25,14 @@ void Server::on_character(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_W(kTag, "server: name or look from %s (slot %u) refused: %s", s.name.c_str(), slot, why.c_str());
         return;
     }
-    take_character(s, m.name, m.look, "chosen by the player");
-    records::flush(now_s_, true, "a player chose its name or look");
+    if (m.picture && s.picture != m.picture) {
+        s.picture = m.picture;
+        NXLOG_I(kTag, "server: slot %u '%s' portrait 0x%08x", slot, s.name.c_str(), s.picture);
+    }
+    if (!m.name.empty() || !m.look.empty()) {
+        take_character(s, m.name, m.look, "chosen by the player");
+        records::flush(now_s_, true, "a player chose its name or look");
+    }
 }
 
 void Server::take_character(Slot& s, const std::string& new_name, const std::vector<uint8_t>& look, const char* how) {

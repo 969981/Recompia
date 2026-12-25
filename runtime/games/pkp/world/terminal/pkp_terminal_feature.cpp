@@ -8,13 +8,16 @@
 #include <string>
 #include <vector>
 
+#include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
+#include "core/pkp_language.h"
 #include "core/pkp_port.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/play.h"
+#include "nxrt/services.h"
 #include "nxrt/services_api.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_moments.h"
@@ -25,6 +28,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_befriended.h"
 #include "world/shared/pkp_world_creature_store.h"
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_ledger.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
@@ -39,8 +43,10 @@
 #include "world/terminal/pkp_terminal_daily_finds.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_stands.h"
+#include "world/terminal/pkp_terminal_bubbles.h"
 #include "world/terminal/pkp_terminal_frame.h"
 #include "world/terminal/pkp_terminal_habitats.h"
+#include "world/terminal/pkp_terminal_house_text.h"
 #include "world/terminal/pkp_terminal_handy_bag.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
@@ -81,6 +87,7 @@ constexpr const char* kKeptAlbum = "/G00/SCSHDAT.BIN";
 
 struct State {
     uint64_t base = 0;
+    bool lang_applied = false;
     std::unique_ptr<world::terminal::TerminalClient> client;
     std::atomic<world::terminal::TerminalClient*> client_ptr{nullptr};
 };
@@ -88,6 +95,26 @@ struct State {
 State& st() {
     static State s;
     return s;
+}
+
+// Boot loads S00/SYDAT.BIN (kSaveLanguage) after the initial GetDesiredLanguage call. When the player explicitly chose a
+// language in controls.ini or pkp.ini, re-apply it here before title identity runs; "auto" keeps the local S00 language.
+void apply_text_language(::Ctx* c) {
+    State& s = st();
+    if (s.lang_applied || !s.base) return;
+    if (!guest::deref(s.base + layout::kSaveRoot)) return;
+    s.lang_applied = true;
+    const uint32_t before = language::index(s.base);
+    if (!nxrt::services::profile().language_explicit) {
+        NXLOG_I(kTag, "recompia-world: text language %u (auto; from local S00 or system)", before);
+        return;
+    }
+    guest::call(c, s.base + layout::kApplySystemLanguage, 0);
+    const uint32_t after = language::index(s.base);
+    if (after != before)
+        NXLOG_I(kTag, "recompia-world: text language switched from local S00 (%u) to configured setting (%u)", before, after);
+    else
+        NXLOG_I(kTag, "recompia-world: text language %u matches configured setting", after);
 }
 
 double now_s() {
@@ -107,7 +134,20 @@ bool provide_save(const std::string& key, std::vector<fsapi::SaveImageFile>* fil
         play::request_quit("recompia-world: no snapshot from server");
         return false;
     }
-    for (world::proto::SnapshotFile& f : s.files) files->push_back({std::move(f.path), std::move(f.bytes)});
+    for (world::proto::SnapshotFile& f : s.files) {
+        if (f.path == world::dream::kSidecarPath) {
+            world::dream::State ds;
+            std::string dwhy;
+            if (world::dream::decode_sidecar(f.bytes.data(), f.bytes.size(), &ds, &dwhy)) {
+                world::terminal::travel::set_join_dream(ds);
+                NXLOG_I(kTag, "terminal: decoded join %s (%s)", world::dream::kSidecarPath, world::dream::describe(ds).c_str());
+            } else {
+                NXLOG_W(kTag, "terminal: failed to decode join %s: %s", world::dream::kSidecarPath, dwhy.c_str());
+            }
+            continue;
+        }
+        files->push_back({std::move(f.path), std::move(f.bytes)});
+    }
     return true;
 }
 
@@ -126,6 +166,7 @@ void install(const FeatureInstall& in) {
     s.client_ptr.store(s.client.get(), std::memory_order_release);
     fsapi::set_save_image_provider(&provide_save, {kKeptLocal, kKeptAlbum});
     world::title::install(in.hooks, in.base, "client");
+    world::title::set_before_identity(&apply_text_language);
     if (ported(Part::Habitats)) world::befriended::install(in.hooks, in.base, "client");
     world::creature_store::install(in.hooks, in.base, "client");
     world::terminal::frame::install(in.hooks, in.base);
@@ -156,6 +197,7 @@ void install(const FeatureInstall& in) {
     if (ported(Part::Shop)) world::terminal::stands::start(in.base);
     if (ported(Part::Quests)) world::terminal::request_bubbles::start(in.base);
     if (ported(Part::Habitats)) world::terminal::habitats::install(in.hooks, in.base);
+    if (ported(Part::Habitats)) world::terminal::house_text::install(in.hooks, in.base);
     if (ported(Part::Quests)) world::terminal::daily_finds::start(in.base);
     if (ported(Part::Quests)) world::terminal::photo_count::install(in.hooks, in.base);
     if (ported(Part::Talks)) wc::moments::start(in.base);
@@ -165,6 +207,7 @@ void install(const FeatureInstall& in) {
     wc::state_check::set_unsent_edit(&world::terminal::box::unsent_edit);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
     if (ported(Part::Buildings)) world::terminal::build_bubble::start(in.base);
+    if (ported(Part::Talks)) world::terminal::bubbles::start(in.base);
     if (ported(Part::Talks)) world::terminal::bubble_log::start(in.base);
     world::terminal::input::start(in.base);
     if (ported(Part::Abilities)) world::terminal::pp::start(in.base);
@@ -196,7 +239,7 @@ void game_frame(::Ctx* c) {
     {
         world::terminal::wall::OwnerScope own_scope;
         world::title::game_frame(up);
-        wc::own_player::game_frame(c, up, member, false);
+        wc::own_player::game_frame(c, up, member, world::terminal::frame::home_arrival());
         wc::replica::game_frame(c, up, true, member);
         if (ported(Part::Talks)) wc::moments::game_frame(c, up);
         wc::shared::game_frame(c, up, member, world::terminal::wall::apply_pp);
@@ -272,6 +315,7 @@ void game_frame(::Ctx* c) {
     world::terminal::character::game_frame(c, s.base, up);
     if (ported(Part::Talks)) world::terminal::notice::game_frame(c, up);
     if (ported(Part::Buildings)) world::terminal::build_bubble::game_frame(c, up);
+    if (ported(Part::Talks)) world::terminal::bubbles::game_frame(c, up);
     if (ported(Part::Talks)) world::terminal::bubble_log::game_frame(c, up);
     world::terminal::album::game_frame(c, up);
     world::terminal::handy_bag::game_frame(up);
@@ -302,6 +346,7 @@ void remove() {
         world::terminal::daily_finds::stop();
         world::terminal::input::stop();
         world::terminal::build_bubble::stop();
+        world::terminal::bubbles::stop();
         world::terminal::bubble_log::stop();
         world::terminal::talk_screen::stop();
         world::terminal::pp::stop();
@@ -318,6 +363,7 @@ void remove() {
         world::terminal::wall::remove();
         world::terminal::frame::remove();
         world::title::reset();
+        s.lang_applied = false;
     }
     s.client.reset();
     s.base = 0;

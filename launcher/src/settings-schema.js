@@ -746,6 +746,41 @@ export const SECTIONS = [
         ],
       },
       {
+        title: t('Language'),
+        rows: [
+          {
+            id: 'game_language', label: t('Game language'), type: 'select', ...fromSchema(controls('tweaks', 'language')),
+            aliases: {
+              ja: 'japanese',
+              en: 'americanenglish', en_us: 'americanenglish', en_gb: 'americanenglish', britishenglish: 'americanenglish',
+              fr: 'french', fr_ca: 'french', canadianfrench: 'french',
+              it: 'italian',
+              de: 'german',
+              es: 'spanish', es_419: 'spanish', latinamericanspanish: 'spanish',
+              zh_hant: 'traditionalchinese', zh_tw: 'traditionalchinese', taiwanese: 'traditionalchinese',
+              ko: 'korean',
+              zh_hans: 'simplifiedchinese', zh_cn: 'simplifiedchinese', chinese: 'simplifiedchinese',
+            },
+            options: [
+              { value: 'auto', label: t('Automatic') },
+              { value: 'japanese', label: '日本語' },
+              { value: 'americanenglish', label: 'English' },
+              { value: 'french', label: 'Français' },
+              { value: 'italian', label: 'Italiano' },
+              { value: 'german', label: 'Deutsch' },
+              { value: 'spanish', label: 'Español' },
+              { value: 'traditionalchinese', label: '繁體中文' },
+              { value: 'korean', label: '한국어' },
+              { value: 'simplifiedchinese', label: '简体中文' },
+            ],
+          },
+          {
+            id: 'game_language_note', type: 'note',
+            note: () => ({ text: t('In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.') }),
+          },
+        ],
+      },
+      {
         title: t('Gameplay'),
         rows: [
           GAMEPLAY_NOTE,

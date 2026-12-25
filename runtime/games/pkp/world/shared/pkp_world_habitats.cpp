@@ -231,6 +231,14 @@ uint32_t clear_found_spots(::Ctx* c, uint64_t base) {
     return cleared;
 }
 
+std::vector<uint8_t> handcar_rows(uint64_t base) {
+    const uint64_t rows = trams(base);
+    const size_t size = L::kTramRows * L::kTramRowSize;
+    if (!rows || !guest::ok(rows, size)) return {};
+    const auto* const p = reinterpret_cast<const uint8_t*>(rows);
+    return {p, p + size};
+}
+
 Summary summary(uint64_t base) {
     Summary s;
     const uint64_t root = guest::deref(base + L::kSaveRoot), list = arrivals(base);

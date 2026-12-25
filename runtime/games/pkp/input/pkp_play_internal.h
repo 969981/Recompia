@@ -59,6 +59,15 @@ constexpr uint64_t kPhotoStickX = M(0x94ce8);       // mid: s10 = the right stic
 constexpr uint64_t kPhotoStickY = M(0x950ac);       // mid: s0 = the right stick's y, right after its load
 constexpr uint32_t kPhotoSiteWord = 0x1e2a1001;  // `fmov s1, #0.25` at both sites (the turn's dead zone)
 constexpr size_t kPhotoPlayer = 8, kPhotoInvertX = 9, kPhotoInvertY = 10;   // u8: local player index; the game's invert options
+using layout::kRoomStickX;
+using layout::kRoomStickY;
+using layout::kRoomSiteWord;
+using layout::kRoomPitchRate;
+using layout::kRoomYawRate;
+using layout::kLook1StickX;
+using layout::kLook1StickY;
+using layout::kLook2StickX;
+using layout::kLook2StickY;
 constexpr double kTwoPi = 6.283185307179586;
 constexpr float kHalfPi = 1.5707964f;
 
@@ -91,6 +100,10 @@ struct State {
     double photo_yaw = 0, photo_pitch = 0;
     int photo_sites = 0;                      // 0 = not checked yet, 1 = main has the expected words, -1 = not: the photo hooks stay off
     std::atomic<uint64_t> photo_calls{0}, photo_moves{0};
+    // main thread (room camera mode 4, look cameras modes 5 and 6; pkp_photo_camera.cpp): pending mouse turns and site checks
+    double room_yaw = 0, room_pitch = 0, look_yaw = 0, look_pitch = 0;
+    int room_sites = 0, look1_sites = 0, look2_sites = 0;
+    std::atomic<uint64_t> room_calls{0}, room_moves{0};
     HookSet* hooks = nullptr;                // the registry's set for play (pkp_feature.h): every hook of these files goes in it
     std::atomic<uint64_t> res_calls{0}, copy_calls{0}, vp_fixes{0}, fps_calls{0}, cam_calls{0}, cam_moves{0};
     std::atomic<uint64_t> vp_shapes[16]{};   // distinct scissor sizes the viewport stretch has touched (logged once each)
@@ -191,10 +204,16 @@ int hook_cam_field(::Ctx*, uint64_t, void*);
 int hook_follow_gate(::Ctx* c, uint64_t, void*);
 int hook_cam_stick(::Ctx* c, uint64_t, void*);
 
-// ---- photo camera (pkp_photo_camera.cpp) ----
+// ---- photo, room and look cameras (pkp_photo_camera.cpp) ----
 extern std::atomic<uint64_t> g_photo_ns;
 int hook_photo_stick_x(::Ctx* c, uint64_t, void*);
 int hook_photo_stick_y(::Ctx* c, uint64_t, void*);
+int hook_room_stick_x(::Ctx* c, uint64_t, void*);
+int hook_room_stick_y(::Ctx* c, uint64_t, void*);
+int hook_look1_stick_x(::Ctx* c, uint64_t, void*);
+int hook_look1_stick_y(::Ctx* c, uint64_t, void*);
+int hook_look2_stick_x(::Ctx* c, uint64_t, void*);
+int hook_look2_stick_y(::Ctx* c, uint64_t, void*);
 
 // ---- Joy-Con 2 mouse mode (pkp_mouse_mode.cpp) ----
 // Joy-Con 2 mouse mode gate (see "Joy-Con 2 mouse mode" in pkp_mouse_mode.cpp)

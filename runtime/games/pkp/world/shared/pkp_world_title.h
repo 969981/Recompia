@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string>
 
+struct Ctx;
+
 namespace nxrt::games::pkp {
 class HookSet;
 }
@@ -15,6 +17,8 @@ class HookSet;
 namespace nxrt::games::pkp::world::title {
 
 void install(HookSet& hooks, uint64_t base, const char* who);   // who: "server" / "client", for the log
+// Optional callback invoked on the game thread at the title before name-entry checks and handshake identity are applied.
+void set_before_identity(void (*fn)(::Ctx*));
 // Sets the client's authoritative join-handshake identity (UUID + display name). Once non-empty, kTitleNameMissing (0xf71250)
 // is replaced wholesale for this client and the joining player's own name/UUID are applied before title continue. Any thread.
 void set_identity(const std::string& uuid_hex, const std::string& name);

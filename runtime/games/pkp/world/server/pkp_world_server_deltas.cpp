@@ -15,7 +15,9 @@
 #include "world/server/pkp_world_habitat_sync.h"
 #include "world/server/pkp_world_items_sync.h"
 #include "world/server/pkp_world_party_sync.h"
+#include "world/server/pkp_world_pause.h"
 #include "world/server/pkp_world_stand_sync.h"
+#include "world/server/pkp_world_bubble_sync.h"
 #include "world/server/pkp_world_menu_ops.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
@@ -77,6 +79,7 @@ void Server::empty_save_frame() {
 
 void Server::ask_world_save(const std::string& why) {
     const bool join = std::any_of(slots_.begin(), slots_.end(), [](const Slot& s) { return s.state == Slot::Connected && s.awaiting; });
+    if (join) pause::set_players(1);   // before the ask: a paused world takes over the time it was empty first
     snapshot::ask(why, cell_rows_counted_, join);
 }
 
@@ -217,6 +220,7 @@ void Server::world_deltas() {
     for (const items_sync::Outgoing& f : events) send_event(f.slot, f.msg);
     for (const party_sync::Outgoing& p : party_sync::take()) send_event(p.slot, p.msg);
     for (const stand_sync::Outgoing& t : stand_sync::take()) send_event(t.slot, t.msg);
+    for (const bubble_sync::Outgoing& b : bubble_sync::take()) send_event(b.slot, b.msg);
     if (!has_actions) return;
     for (const actions::Refused& r : a.refusals) {
         if (r.slot >= slots_.size() || slots_[r.slot].state != Slot::Connected) continue;

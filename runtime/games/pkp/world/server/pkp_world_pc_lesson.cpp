@@ -134,6 +134,10 @@ void seat(unsigned slot, bool menu) {
     if (slot < players::kSlots) g_menu[slot] = menu;
 }
 
+bool in_menu(unsigned slot) {
+    return slot < players::kSlots && g_menu[slot].load(std::memory_order_relaxed);
+}
+
 void game_frame(::Ctx* c, bool stage_up) {
     if (!g_base || !stage_up) return;
     open_own_menu(c);

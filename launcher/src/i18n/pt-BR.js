@@ -1384,4 +1384,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Essa pasta contém saves do primeiro cooperativo online. Escolha um na lista.',
   'A house did not finish loading, so the game had to close. Join again.': 'Uma casa não terminou de carregar, então o jogo teve que fechar. Entre de novo.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Uma casa não terminou de carregar porque a memória gráfica para o jogo estava cheia, então o jogo teve que fechar. Entre de novo. Se acontecer de novo, defina uma Resolução de renderização menor em Configurações.',
+  'Game language': 'Idioma do jogo',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'No cooperativo, Automático mantém o idioma do seu save (ou do Windows em um save novo) e escolher um idioma vale a partir da próxima inicialização. No modo solo com um save existente, altere o idioma em Configurações na tela inicial.',
+  'Your photo album was copied to this PC.': 'Seu álbum de fotos foi copiado para este PC.',
+  'Photo album kept': 'Álbum de fotos mantido',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": 'Seu álbum de fotos co-op neste PC já tem fotos, então ele foi mantido e as fotos do save importado não foram copiadas por cima.',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': 'Feche o jogo co-op primeiro para que seu álbum de fotos possa ser copiado. Ele será copiado na próxima vez que você iniciar este mundo.',
+  'Could not copy your photo album to this PC.': 'Não foi possível copiar seu álbum de fotos para este PC.',
 };

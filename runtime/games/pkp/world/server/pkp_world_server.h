@@ -93,6 +93,7 @@ private:
         bool awaiting = false;   // connected, the join snapshot not sent yet
         double asked_s = 0;      // when the snapshot was asked for this slot
         bool streaming = false;  // the snapshot is sent: entities, players and time go to this player
+        uint32_t picture = 0;    // the 4-byte portrait this player's game packed from its look; 0: not known yet
         std::vector<uint8_t> roster_sent;   // the last player list it got; empty: none on this stream
         // the player's own position (D1): received, applied, the newest sequence, first / last arrival
         uint64_t pos_rx = 0, pos_rx_logged = 0, pos_stale = 0;
@@ -145,11 +146,13 @@ private:
         trip::Move move;
         proto::TravelReason reason = proto::TravelReason::Map;
         uint8_t requester = proto::kTravelByServer;
+        bool has_dream = false;
+        dream::State dream;
         bool asked_again = false;   // the arrival's save, a second time
         bool told = false;          // somebody reads the notice: the move waits for it
         double since_s = 0, log_s = 0;
     } trip_;
-    std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester);
+    std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const dream::State* dream = nullptr);
     void on_travel(Slot& s, const uint8_t* body, size_t n);
     void travel_state(Trip::State to);
     bool travel_send(Slot& s, proto::TravelType type, const std::vector<uint8_t>* save = nullptr);
@@ -228,8 +231,10 @@ private:
     // The last player gone with unsaved cells: a world save through the same path as the timed autosave (snapshot::ask), once nothing
     // else is saving or travelling; given up after kEmptySaveWaitSeconds (the timed autosave remains).
     static constexpr double kEmptySaveWaitSeconds = 60.0;
+    static constexpr double kDreamEmptyRetrySeconds = 5.0;
     bool save_when_empty_ = false, empty_save_inflight_ = false;
     double save_when_empty_s_ = 0;
+    double dream_empty_try_s_ = 0;
     std::string save_when_empty_why_;
     void arm_empty_save(const char* why);   // a no-op while any player is Connected: called after the leaving seat stopped being one
     void empty_save_frame();

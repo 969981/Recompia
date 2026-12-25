@@ -151,7 +151,7 @@ inline constexpr Spec kSpecs[] = {
     s(WorldServerId, "world_server_id", "", "", "With world_relay: server id on the relay (1..32 ASCII letters, digits, '-' or '_')."),
     s(WorldImportUuid, "world_import_uuid", "", "", "With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag and money on first boot (empty: read from the save)."),
     s(WorldV2Saves, "world_v2_saves", "", "", "With world_mode = client: this PC's saves of the first online co-op, one per line: its ID, the player's ID in it, their bag file (or empty) and account folder, separated by tabs. In a world made from one of them the player gets their old character, once. Written by the launcher at each join; the saves are only read."),
-    b(WorldPauseWhenEmpty, "world_pause_when_empty", false, "With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused."),
+    b(WorldPauseWhenEmpty, "world_pause_when_empty", false, "With world_mode = server: freeze the world clock and creature AI while zero players are connected. When someone joins after a longer time, the game takes over the time that passed at once, as after a console's sleep."),
     b(DevTeleport, "dev_teleport", false, "Developer option: log the player's position every 2 s and move the player to the place written in warp.txt in the game folder when that file changes.")
 };
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<size_t>(Count), "one Spec per Key");

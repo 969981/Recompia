@@ -1386,4 +1386,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Ce dossier contient des sauvegardes de la première coop en ligne. Choisis-en une dans la liste.',
   'A house did not finish loading, so the game had to close. Join again.': 'Une maison n\'a pas fini de charger, le jeu a donc dû se fermer. Rejoins à nouveau.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Une maison n\'a pas fini de charger parce que la mémoire graphique du jeu était pleine, le jeu a donc dû se fermer. Rejoins à nouveau. Si cela se reproduit, choisis une Résolution de rendu plus basse dans les Paramètres.',
+  'Game language': 'Langue du jeu',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'En coop, Automatique conserve la langue de votre sauvegarde (ou Windows pour une nouvelle sauvegarde) et choisir une langue s\'applique au prochain démarrage. En solo avec une sauvegarde existante, changez la langue dans les paramètres de l\'écran titre.',
+  'Your photo album was copied to this PC.': 'Ton album photo a été copié sur ce PC.',
+  'Photo album kept': 'Album photo conservé',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": 'Ton album photo coop sur ce PC contient déjà des photos ; il a donc été conservé et les photos de la sauvegarde importée n\'ont pas été copiées par-dessus.',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': 'Ferme d\'abord le jeu coop pour que ton album photo puisse être copié. Il sera copié au prochain démarrage de ce monde.',
+  'Could not copy your photo album to this PC.': 'Impossible de copier ton album photo sur ce PC.',
 };

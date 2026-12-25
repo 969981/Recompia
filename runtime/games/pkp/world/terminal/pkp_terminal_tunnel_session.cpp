@@ -116,6 +116,12 @@ int on_ability_flag_visitor(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// The story's accessory of a creature: this player's flags are the world's, so the save is read as at home. The game draws it by itself then.
+int on_story_hat_visitor(::Ctx* c, uint64_t, void*) {
+    if (st().active.load(std::memory_order_acquire)) c->x[8] &= ~uint64_t{L::kSessionVisitor};
+    return 0;
+}
+
 int on_menu_online_test(::Ctx* c, uint64_t, void*) {
     if (!st().active.load(std::memory_order_acquire)) return 0;
     c->x[0] = 1;
@@ -159,6 +165,7 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_mid(base + L::kPermMaskPattern, &on_perm_mask_pattern);
     if (L::kPermMaskDone) hooks.add_mid(base + L::kPermMaskDone, &on_perm_mask_done);
     hooks.add_mid(base + L::kAbilityFlagVisitorCheck, &on_ability_flag_visitor);
+    if (L::kStoryHatVisitorCheck) hooks.add_mid(base + L::kStoryHatVisitorCheck, &on_story_hat_visitor);
     if (L::kMenuOnlineTest) hooks.add_mid(base + L::kMenuOnlineTest, &on_menu_online_test);
 }
 

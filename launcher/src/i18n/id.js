@@ -1383,4 +1383,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Folder itu berisi save dari co-op online pertama. Pilih satu di daftar.',
   'A house did not finish loading, so the game had to close. Join again.': 'Sebuah rumah tidak selesai dimuat, jadi game harus ditutup. Gabung lagi.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Sebuah rumah tidak selesai dimuat karena memori grafis untuk game penuh, jadi game harus ditutup. Gabung lagi. Jika terjadi lagi, atur Resolusi render yang lebih rendah di Pengaturan.',
+  'Game language': 'Bahasa game',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'Di co-op, Otomatis mempertahankan bahasa save Anda (atau Windows untuk save baru) dan memilih bahasa berlaku mulai start berikutnya. Di single player dengan save yang sudah ada, ubah bahasa di Pengaturan pada layar judul.',
+  'Your photo album was copied to this PC.': 'Album fotomu telah disalin ke PC ini.',
+  'Photo album kept': 'Album foto dipertahankan',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": 'Album foto co-op di PC ini sudah memiliki foto, jadi tetap dipertahankan dan foto dari save yang diimpor tidak ditimpa ke sana.',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': 'Tutup game co-op terlebih dahulu agar album fotomu dapat disalin. Album akan disalin saat kamu memulai dunia ini lagi.',
+  'Could not copy your photo album to this PC.': 'Tidak dapat menyalin album fotomu ke PC ini.',
 };

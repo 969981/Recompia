@@ -120,7 +120,7 @@ constexpr Row kRows[] = {
     // Player to player.
     {L::kMsgHashBreakBlock, kBoth, kAllKinds, Sender::None, 0, "", true},   // the game that ran the break showed it there already
     {L::kMsgHashOperationDirection, kBoth, kAllKinds, Sender::None, 0, "", true},   // an effect at a cell: whichever game ran it showed it there already
-    {L::kMsgHashTram, kBoth, 0, Sender::Actor, L::kTramActorOff, kLocalHost},   // handcars: closed until a ride works from start to end
+    {L::kMsgHashTram, kBoth, L::kTramWrite ? kinds({0, 1, 2, 3, 4}) : 0, Sender::Actor, L::kTramActorOff, L::kTramWrite ? "" : kLocalHost},
     {0x0baffe68u, kBoth, 0, Sender::None, 0, kLocalHost},
     {0x0be746cfu, kBoth, 0, Sender::None, 0, kLocalHost},
     {0x1f4b2424u, kBoth, 0, Sender::None, 0, kLocalHost},

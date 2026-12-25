@@ -50,6 +50,9 @@ bool placed();
 bool hazard_active();
 // Mode, standing motion, event, in the order of the game's own handlers of places. For a place that is gone or was not left in time.
 void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode);
-void game_frame(::Ctx* c, bool stage_up, int member, bool event_running);   // member: the welcome's slot, -1 before the welcome
+// True from the frame after this area's own body got its member index, pad and look: an event may use it from then on.
+bool body_ready();
+enum class HomeArrival { None, Running, Over };   // the game's own return home in this area: it, and not the line-up, places the player
+void game_frame(::Ctx* c, bool stage_up, int member, HomeArrival home);   // member: the welcome's slot, -1 before the welcome
 
 }  // namespace nxrt::games::pkp::world::client::own_player

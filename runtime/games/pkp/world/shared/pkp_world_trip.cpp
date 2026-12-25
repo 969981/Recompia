@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
@@ -24,9 +25,12 @@ uint64_t g_base = 0;
 const char* g_who = "";
 bool (*g_stage_ready)(uint64_t) = nullptr;
 OnMove g_on_move = nullptr;
+OnDreamEnter g_on_dream_enter = nullptr;
+OnDreamLeave g_on_dream_leave = nullptr;
 bool (*g_may_unload)() = nullptr;
 bool g_filing = false;          // inside file()'s call of the filer
 bool g_unload_waits = false;
+bool g_dream_clear_visited = false;   // Palette Town (stage 12) was unvisited before this Dream Island load
 uint32_t g_area_loads = 0;
 // The progress hooks' last states (game thread): a line per change only, they run every frame of a move.
 uint32_t g_leave_state = 0xffffffffu, g_loader_state = 0xffffffffu;
@@ -87,18 +91,63 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
                 (world && guest::ok(world + L::kWorldMeshProgress, 4)) ? guest::rd<float>(world + L::kWorldMeshProgress) : -1.0f;
             const uint32_t gen_done =
                 (world && guest::ok(world + L::kWorldGenDone, 4)) ? guest::rd<uint32_t>(world + L::kWorldGenDone) : 0xffffffffu;
+            const float gen_prog =
+                (world && guest::ok(world + L::kWorldGenProgress, 4)) ? guest::rd<float>(world + L::kWorldGenProgress) : -1.0f;
+            const uint8_t mesh_gate =
+                (world && guest::ok(world + L::kWorldMeshGate, 1)) ? guest::rd<uint8_t>(world + L::kWorldMeshGate) : 0xff;
             const uint64_t st = dream::island_state_ptr(g_base);
             const uint32_t d_ph = st ? guest::rd<uint32_t>(st + L::kDreamStatePhase) : 0xffffffffu;
             const uint32_t d_lv = st ? guest::rd<uint32_t>(st + L::kDreamStateLeavePhase) : 0xffffffffu;
             const uint8_t d_fl = st ? guest::rd<uint8_t>(st + L::kDreamStateThemed) : 0xff;
             const uint8_t gm10 = (gm && guest::ok(gm + L::kGmDreamFlags, 1)) ? guest::rd<uint8_t>(gm + L::kGmDreamFlags) : 0xff;
             const uint8_t gm41 = (gm && guest::ok(gm + L::kGmDreamOffline, 1)) ? guest::rd<uint8_t>(gm + L::kGmDreamOffline) : 0xff;
-            NXLOG_I(kTag, "%s trip: loader state %u stall %.1fs (stage %d, mesh_prog %.3f, gen_done %u, GM+0x10 0x%x, GM+0x41 %u, dream phase %u leave %u flag %u)",
-                    g_who, s, t - g_loader_since, stage(g_base), prog, gen_done, gm10, gm41, d_ph, d_lv, d_fl);
+            const uint64_t gobj = (gm && guest::ok(gm + L::kDreamGenObj, 8)) ? guest::rd<uint64_t>(gm + L::kDreamGenObj) : 0;
+            const uint32_t g_seed = (gobj && guest::ok(gobj + L::kDreamGenSeed, 4)) ? guest::rd<uint32_t>(gobj + L::kDreamGenSeed) : 0;
+            const uint16_t g_theme = (gobj && guest::ok(gobj + L::kDreamGenTheme, 2)) ? guest::rd<uint16_t>(gobj + L::kDreamGenTheme) : 0;
+            const uint8_t g_themed = (gobj && guest::ok(gobj + L::kDreamGenThemed, 1)) ? guest::rd<uint8_t>(gobj + L::kDreamGenThemed) : 0xff;
+            const uint64_t g_fh = (gobj && guest::ok(gobj + L::kDreamGenFileHandle, 8)) ? guest::rd<uint64_t>(gobj + L::kDreamGenFileHandle) : 0;
+            const uint8_t g_fok = (g_fh && guest::ok(g_fh + L::kDreamGenFileLoaded, 1)) ? guest::rd<uint8_t>(g_fh + L::kDreamGenFileLoaded) : 0xff;
+            const uint32_t g_rdy = (gobj && guest::ok(gobj + L::kDreamGenReady, 4)) ? guest::rd<uint32_t>(gobj + L::kDreamGenReady) : 0xffffffffu;
+            auto loader_ok = [&](uint64_t slot) -> uint32_t {
+                if (!slot) return 0xffffffffu;
+                const uint64_t p = guest::deref(g_base + slot);
+                const uint64_t o = p ? guest::deref(p) : 0;
+                return (o && guest::ok(o + L::kStageAssetLoaderReady, 4)) ? guest::rd<uint32_t>(o + L::kStageAssetLoaderReady) : 0xffffffffu;
+            };
+            NXLOG_I(kTag,
+                    "%s trip: loader state %u stall %.1fs (stage %d, mesh_prog %.3f, mesh_gate %u, gen_done %u, gen_prog %.2f, "
+                    "GM+0x10 0x%x, GM_dream %u, dream phase %u leave %u flag %u, seed 0x%08x theme %u themed %u, "
+                    "ldr1 %u ldr2 %u gen_file %u gen_ready %u)",
+                    g_who, s, t - g_loader_since, stage(g_base), prog, mesh_gate, gen_done, gen_prog, gm10, gm41, d_ph, d_lv, d_fl,
+                    g_seed, g_theme, g_themed, loader_ok(L::kStageAssetLoader1), loader_ok(L::kStageAssetLoader2), g_fok, g_rdy);
         }
         return 0;
     }
     if (ld != g_loader || g_loader_state == 0xffffffffu || s < g_loader_state) ++g_area_loads;
+    // #1270: offline Dream Island shares stage 12 with Palette Town. If Palette Town was visited (kVisitedBits bit 12),
+    // f_71000c7320 sets GM + kStateLoadKind = 1, which makes loader state 1 (f_710025e040 -> f_7100610d48) read STGDAT12.BIN.
+    // Force kStateLoadKind = 0 before state 1 runs so neither server nor client reads STGDAT12.BIN for a Dream Island.
+    if (s == 1 && dream::active(g_base)) {
+        const uint64_t gm = game_state(g_base);
+        g_dream_clear_visited = (stage(g_base) == L::kStageDreamOffline) && !visited(L::kStageDreamOffline);
+        if (gm && guest::ok(gm + L::kStateLoadKind, 4) && guest::rd<uint32_t>(gm + L::kStateLoadKind) == 1) {
+            guest::wr<uint32_t>(gm + L::kStateLoadKind, 0);
+            NXLOG_I(kTag, "%s trip: Dream Island load (stage %d, dream mark 1): kStateLoadKind 1 -> 0 so STGDAT%02d.BIN is not read", g_who,
+                    stage(g_base), stage(g_base));
+        }
+    }
+    // f_71000baa80 (loader state 4) sets kVisitedBits bit 12 when kStateLoadKind == 0; restore it on the server if Palette Town was unvisited.
+    if (s == 7 && g_dream_clear_visited) {
+        g_dream_clear_visited = false;
+        if (std::strcmp(g_who, "server") == 0) {
+            const uint64_t r = save_root(g_base);
+            if (r) {
+                guest::wr<uint32_t>(r + L::kVisitedBits, guest::rd<uint32_t>(r + L::kVisitedBits) & ~(1u << L::kStageDreamOffline));
+                NXLOG_I(kTag, "%s trip: Dream Island load cleared transient kVisitedBits bit %u (Palette Town was unvisited)", g_who,
+                        L::kStageDreamOffline);
+            }
+        }
+    }
     NXLOG_I(kTag, "%s trip: stage loader 0x%llx state %u -> %u (%.2f s in the last; stage %d, load kind %u, visited bits 0x%08x)", g_who,
             static_cast<unsigned long long>(ld), g_loader_state, s, g_loader_since ? t - g_loader_since : 0.0, stage(g_base),
             game_state(g_base) ? guest::rd<uint32_t>(game_state(g_base) + L::kStateLoadKind) : 0, visited_word(g_base));
@@ -130,6 +179,28 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
 int refuse_travel(::Ctx* c, uint64_t, void*) {
     c->x[0] = 0;
     return 1;
+}
+
+int on_dream_enter(::Ctx* c, uint64_t pc, void* opaque) {
+    if (g_on_dream_enter) {
+        const auto seed = static_cast<uint32_t>(c->x[2]);
+        const auto theme = static_cast<uint16_t>(c->x[3]);
+        const auto themed = static_cast<uint8_t>(c->x[4] & 1u);
+        const auto param = static_cast<uint16_t>(c->x[5]);
+        const float scale = c->v[0].f[0];
+        NXLOG_I(kTag, "%s trip: kDreamIslandEnter held back (seed 0x%08x theme %u themed %u param %u scale %.2f)", g_who, seed, theme, themed,
+                param, scale);
+        g_on_dream_enter(seed, theme, themed, param, scale);
+    }
+    return refuse_travel(c, pc, opaque);
+}
+
+int on_dream_leave(::Ctx* c, uint64_t pc, void* opaque) {
+    if (g_on_dream_leave) {
+        NXLOG_I(kTag, "%s trip: kDreamIslandLeave held back (stage %d)", g_who, stage(g_base));
+        g_on_dream_leave();
+    }
+    return refuse_travel(c, pc, opaque);
 }
 
 uint8_t index_stage(::Ctx* c, uint32_t index) {
@@ -201,8 +272,8 @@ void install(HookSet& hooks, uint64_t base, const char* who, bool (*stage_ready)
     g_who = who;
     g_stage_ready = stage_ready;
     hooks.add_entry(base + L::kGateEntry, &on_gate_entry);
-    hooks.add_entry(base + L::kDreamIslandEnter, &refuse_travel);
-    hooks.add_entry(base + L::kDreamIslandLeave, &refuse_travel);
+    hooks.add_entry(base + L::kDreamIslandEnter, &on_dream_enter);
+    hooks.add_entry(base + L::kDreamIslandLeave, &on_dream_leave);
     hooks.add_entry(base + L::kMoveByStage, &on_filer);
     hooks.add_entry(base + L::kMoveByIndex, &on_filer);
     hooks.add_entry(base + L::kLeaveStep, &on_leave_step);
@@ -222,6 +293,10 @@ void gate_move(::Ctx* c, uint32_t index) {
 }
 
 void set_on_move(OnMove f) { g_on_move = f; }
+void set_on_dream(OnDreamEnter enter, OnDreamLeave leave) {
+    g_on_dream_enter = enter;
+    g_on_dream_leave = leave;
+}
 void set_may_unload(bool (*may)()) { g_may_unload = may; }
 void set_before_arrival(void (*f)()) { g_before_arrival = f; }
 
@@ -229,9 +304,11 @@ void reset() {
     finish_join();
     g_base = 0;
     g_on_move = nullptr;
+    g_on_dream_enter = nullptr;
+    g_on_dream_leave = nullptr;
     g_may_unload = nullptr;
     g_before_arrival = nullptr;
-    g_filing = g_unload_waits = false;
+    g_filing = g_unload_waits = g_dream_clear_visited = false;
     g_area_loads = 0;
     g_leave_state = g_loader_state = 0xffffffffu;
     g_leave_seq = g_loader = 0;

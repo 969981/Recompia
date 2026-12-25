@@ -19,6 +19,9 @@
 
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#if NXRT_TESTTOOLS
+#include "nxrt/services_api.h"
+#endif
 #include "nxrt/text.h"
 
 #if defined(_WIN32)
@@ -207,6 +210,17 @@ bool Console::frame(Server& s) {
             say(talks::end_now());
         } else if (cmd == "followers") {   // P7 people (rig aid)
             say(followers::command());
+#if NXRT_TESTTOOLS
+        } else if (cmd == "clock") {   // the game's clock moved on, as if that much time had passed
+            namespace tt = nxrt::services::timetravel;
+            int minutes = 0;
+            if (std::sscanf(arg.c_str(), "%d", &minutes) != 1 || minutes < 1 || minutes > 60 * 24 * 366) {
+                say("clock: give the minutes to move the game's clock on (1..527040)");
+            } else {
+                tt::set_offset(tt::offset() + int64_t{60} * minutes);
+                say("clock: moved on by " + std::to_string(minutes) + " min, now " + std::to_string(tt::offset()) + " s from the PC's clock");
+            }
+#endif
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;

@@ -38,6 +38,14 @@ bool g_fade_lifted = false;
 bool g_fade_wait_logged = false;
 bool g_drops_logged = false;
 
+// The game's own arrival event of a return home, kept when the area came up: only its script moves the player to the home.
+using client::own_player::HomeArrival;
+constexpr double kHomeStartSeconds = 15.0;     // from the ready body until the event runs
+constexpr double kHomeArrivalSeconds = 60.0;   // in all: its window may wait for the player's press
+HomeArrival g_home = HomeArrival::None;
+bool g_home_ran = false;
+double g_home_since_s = 0, g_home_ready_s = 0;   // g_home_ready_s 0: the body is not ready yet
+
 void call_f(::Ctx* c, uint64_t fn_rel, uint64_t x0, float dt) {
     if (!x0) return;
     c->v[0].d[0] = 0;
@@ -252,6 +260,92 @@ void home_steps(::Ctx* c, float dt) {
     }
 }
 
+bool is_home_event(uint32_t id) {
+    for (const uint16_t e : L::kHomeArrivalEvents)
+        if (e == id) return true;
+    return false;
+}
+
+uint32_t queued_event(uint64_t evq, uint32_t i) {   // 0: none
+    const uint64_t node = guest::rd<uint64_t>(evq + L::kQueuePendingList + uint64_t{i} * 8);
+    const uint64_t rec = node && guest::ok(node + L::kQueueNodeRec, 8) ? guest::rd<uint64_t>(node + L::kQueueNodeRec) : 0;
+    return rec && guest::ok(rec + L::kQueueRecId, 2) ? guest::rd<uint16_t>(rec + L::kQueueRecId) : 0;
+}
+
+uint32_t queued(uint64_t evq) {
+    if (!evq || !guest::ok(evq + L::kQueuePending, 8 + 8 * L::kQueuePendingMax)) return 0;
+    const uint32_t n = guest::rd<uint32_t>(evq + L::kQueuePending);
+    return n <= L::kQueuePendingMax ? n : 0;
+}
+
+void log_home(const char* what) {
+    float at[4] = {}, to[3] = {};
+    if (const uint64_t own = world::players::in_slot(g_base, 0)) world::players::position(own, at);
+    const uint64_t home = guest::deref(g_base + L::kHomeManager);
+    const bool there = home && guest::ok(home, L::kHomeWays + 2);
+    if (there) guest::read(home + L::kHomePlace, to, sizeof to);
+    const int way = there ? guest::rd<uint16_t>(home + L::kHomeWays) : -1;
+    NXLOG_I(kTag, "return home: %s (%.1f s): player at %.1f %.1f %.1f; the game's place %.1f %.1f %.1f (ways 0x%x)", what,
+            qpc::seconds() - g_home_since_s, at[0], at[1], at[2], to[0], to[1], to[2], unsigned(way));
+}
+
+// First frame of an area: of the events queued while it loaded, only the return home's own stays.
+void keep_home_event() {
+    g_home = HomeArrival::None;
+    g_home_ran = false;
+    g_home_ready_s = 0;
+    const uint64_t gm = guest::deref(g_base + L::kGameState);
+    if (!gm || !guest::ok(gm + L::kStateArriveHome, 1) || !guest::rd<uint8_t>(gm + L::kStateArriveHome)) return;
+    g_home_since_s = qpc::seconds();
+    const uint64_t evq = guest::deref(g_base + L::kEventQueue);
+    const uint32_t n = queued(evq);
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t id = queued_event(evq, i);
+        const bool keep = is_home_event(id);
+        NXLOG_I(kTag, "return home: event %u queued with the arrival: %s", id,
+                !keep ? "dropped" : id == L::kHomeArrivalEvents[0] ? "kept (no home here: the game's safe place)" : "kept (this area's home)");
+        if (keep) guest::wr<uint64_t>(evq + L::kQueuePendingList + uint64_t{kept++} * 8, guest::rd<uint64_t>(evq + L::kQueuePendingList + uint64_t{i} * 8));
+    }
+    if (!kept) {
+        NXLOG_W(kTag, "return home: the game queued no arrival event (%u queued): the player is placed as for any other arrival", n);
+        return;
+    }
+    guest::wr<uint32_t>(evq + L::kQueuePending, kept);
+    g_home = HomeArrival::Running;
+    log_home("the game's arrival event waits for the own body");
+}
+
+// It starts once the own body is made again, since that must not happen under a running event. True: the queue is left alone this frame.
+bool hold_home_event(::Ctx* c, uint64_t evq, uint64_t runner) {
+    if (g_home != HomeArrival::Running) return false;
+    const double t = qpc::seconds();
+    const bool late = t - g_home_since_s > kHomeArrivalSeconds;
+    if (!g_home_ready_s && !late) {
+        if (!client::own_player::body_ready()) return true;
+        g_home_ready_s = t;
+        log_home("the arrival event may start");
+        return false;
+    }
+    const uint32_t now = guest::rd<uint32_t>(runner + L::kRunnerNow), next = guest::rd<uint32_t>(runner + L::kRunnerNext);
+    const bool runs = (now < L::kRunnerIdleFrom || next < L::kRunnerIdleFrom) && is_home_event(guest::rd<uint16_t>(runner + L::kRunnerEvent));
+    if (runs && !g_home_ran) log_home("the arrival event runs");
+    g_home_ran = g_home_ran || runs;
+    bool waits = false;
+    for (uint32_t i = 0, n = queued(evq); i < n; ++i) waits = waits || is_home_event(queued_event(evq, i));
+    const bool no_start = !g_home_ran && (late || !waits || t - g_home_ready_s > kHomeStartSeconds);
+    if ((runs || waits) && !late && !no_start) return false;
+    if (no_start || runs || waits)
+        NXLOG_W(kTag, "return home: THE ARRIVAL EVENT DID NOT %s in time: runner state %u asked %u event %u, %u queued, own body %s", no_start ? "START" : "END",
+                now, next, guest::rd<uint16_t>(runner + L::kRunnerEvent), queued(evq), client::own_player::body_ready() ? "ready" : "NOT ready");
+    if (no_start) guest::wr<uint32_t>(evq + L::kQueuePending, 0);   // it must not start after the player is placed as for any other arrival
+    g_home = no_start ? HomeArrival::None : HomeArrival::Over;
+    // An event dropped with the arrival may have held the player as well: the queue step of this frame lets go.
+    if constexpr (L::kQueueAskLook != 0) guest::call(c, g_base + L::kQueueAskLook, evq, 0);
+    log_home(no_start ? "given up, the player is placed as for any other arrival" : "the arrival event is over");
+    return false;
+}
+
 int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     if (!g_base || !stage_ready(g_base)) {
         g_fade_lifted = false;
@@ -268,6 +362,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     const uint64_t sbu = guest::deref(guest::deref(g_base + L::kGotStageBringUp));
     const uint64_t world = guest::deref(guest::deref(g_base + L::kGotChunkMesh));
     if (n == 1) {
+        keep_home_event();
         const uint32_t sbu_st = (sbu && guest::ok(sbu + L::kSbuStateOff + 4, 4)) ? guest::rd<uint32_t>(sbu + L::kSbuStateOff) : 0xffffffffu;
         const uint32_t sbu_fl = (sbu && guest::ok(sbu + L::kSbuFlagsOff + 4, 4)) ? guest::rd<uint32_t>(sbu + L::kSbuFlagsOff) : 0u;
         const int sbu_step = (sbu && guest::ok(sbu + L::kSbuStepOff + 1, 1)) ? static_cast<int>(guest::rd<int8_t>(sbu + L::kSbuStepOff)) : -1;
@@ -394,7 +489,8 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     call_f(c, L::kRoomManagerTick, guest::deref(g_base + L::kRoomManager), dt);
     // 11. A1: Lift black fade curtain ONCE after StageBringUp (0xb93fc) finishes sky/env init (flags bit 0), avoiding white-void exposure.
     // Never re-lift after g_fade_lifted is true so intentional cutscene / gate / home / travel fade-outs are not aborted.
-    if (!g_fade_lifted && world::trip::phase(g_base) >= L::kTripRecordReady) {
+    // A waiting return home keeps the picture black and the player held, as in the game's own loader: its event or the end of it lets go of both.
+    if (!g_fade_lifted && g_home != HomeArrival::Running && world::trip::phase(g_base) >= L::kTripRecordReady) {
         const bool sbu_ready = !sbu || !guest::ok(sbu + L::kSbuFlagsOff + 4, 4) ||
                                ((guest::rd<uint32_t>(sbu + L::kSbuFlagsOff) & 1u) != 0);
         const bool out = guest::call(c, g_base + L::kFadeIsOut, 0) != 0;
@@ -443,7 +539,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     {
         const uint64_t evq = guest::deref(g_base + L::kEventQueue);
         const uint64_t r0 = guest::deref(g_base + L::kEventRunners);
-        if (evq && r0 && guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::ok(r0 + L::kRunnerNext, 4)) {
+        if (evq && r0 && guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::ok(r0 + L::kRunnerEvent, 2) && !hold_home_event(c, evq, r0)) {
             const uint32_t pending = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
             const uint32_t rnow = guest::rd<uint32_t>(r0 + L::kRunnerNow);
             const uint32_t rnext = guest::rd<uint32_t>(r0 + L::kRunnerNext);
@@ -508,6 +604,8 @@ int cut_remote_player_logic(::Ctx* c, uint64_t, void*) {
 
 }  // namespace
 
+HomeArrival home_arrival() { return g_home; }
+
 bool stage_ready(uint64_t base) {
     if (!base || !world::players::world_up(base)) return false;
     const uint64_t gs = guest::deref(base + L::kGameState);
@@ -519,6 +617,7 @@ bool stage_ready(uint64_t base) {
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
+    g_home = HomeArrival::None;
     g_zero_frames.store(0, std::memory_order_relaxed);
     g_fade_lifted = false;
     g_fade_wait_logged = false;

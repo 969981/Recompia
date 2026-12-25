@@ -522,6 +522,9 @@ static_assert(kSaveEffectCommands == kSaveEffectRecord + 8);
 // four above its data number 0x2c. Tips and timers follow in the record: they are each game's own.
 constexpr uint32_t kStoryFlags = V300(0x994e68, 0), kStoryFlagsEnd = V300(0x994e69, 0), kStoryHatCreature = 0x30;
 constexpr uint8_t kStoryHatBit = 0x10;
+// In (x0 &actor id, w1 slot) -> the accessory the story puts on, right before its test of the session byte's visitor bit (w8). A visitor gets
+// none in the game: its save is not the world's. Here these flags are the world's (kSharedRegions).
+constexpr uint64_t kStoryHatVisitorCheck = V300(0x127524, 0);
 // W + this: u16 the waiting tip's id (0 none). Contents action 0x836 (0x12b94c; id [cmd+4] 1..500, mode [cmd+8] 1..2, anything else
 // returns with nothing done): mode 1 closes the stored tip, shows the new one with no time (0xa8cc30(0, id, 0, 1)) and stores it
 // (0x5fa240); mode 2 closes the stored tip and clears it (tail call 0x5fa260(W)); getter 0x5fa258. pkp_coop_tutorials.cpp owns it in
@@ -769,6 +772,9 @@ constexpr uint32_t kCondLook = 0x96a;
 // And one about what that player holds (kPlayerHandState, kPlayerHandItem): a liquid of kind u8 +8, any when that is no kind.
 constexpr uint64_t kStoryHand = V300(0x1398e0, 0x127660);
 constexpr uint32_t kCondHand = 0x88e;
+// Guide-tip conditions: holding any liquid (inline check in the condition switch) and creatures near the player.
+constexpr uint64_t kStoryHolding = V300(0x1375a4, 0), kStoryCreatureNear = V300(0x139440, 0);
+constexpr uint32_t kCondHolding = 0x889;
 // The run slot: u32 the actions it ran (the record's progress keeps the number in the save), u32 how many there are, u64 -> the next one.
 // The run returns 1; with actions left it is called again with the next tick, and the records behind it wait. A record whose progress
 // state is 1 runs on from its number after a load. kStoryNextAction(x1 action) -> the action after it.
@@ -843,6 +849,8 @@ constexpr uint64_t kMusicMgr = V300(0x36e3e58, 0), kMusicStop = V300(0x10b550, 0
 constexpr uint64_t kEffectEnd = V300(0xaee10, 0), kBodyFades = V300(0x25c4, 0);
 constexpr uint64_t kSceneLightMgr = V300(0x36e3ec0, 0);   // main +: what a script's light command writes to without looking whether it is there
 constexpr uint32_t kTrackEffectCount = 8, kTrackNoEffect = 0xffff, kEffectHandleMax = 0x7ff, kFadeBit = 4, kFadeSoftBit = 0x11;
+constexpr uint32_t kTrackWorldEffectAt = 0x20, kTrackWorldEffectStride = 6, kTrackWorldEffectCount = 3;
+constexpr uint32_t kTrackWorldSoundAt = 0x32, kTrackWorldSoundNo = 0x401;
 constexpr uint32_t kRunnerSoundCount = 3, kRunnerNoSound = 0x04010000, kSoundHandleMax = 0x3ff;
 constexpr uint64_t kCharState = V300(0x25ceull, 0x2426ull), kRunnerObject = 0x1f50, kInputLockBytes = V300(0xb83aull, 0xa9eaull);   // kInputLockBytes: 3 bytes, lock bit id i = bit i
 constexpr uint8_t kCharEventBit = 0x08;
@@ -1392,6 +1400,12 @@ constexpr uint32_t kRainWork = V300(0xa638c8, 0xa447e8), kRainWorkState = 8, kRa
 // seconds, after a pause; it does nothing for a visitor), the stamp card's check at play start, and the marks of campaigns already begun.
 constexpr uint64_t kWorldDate = V300(0x1400b08, 0x13d3640), kGrowthDays = V300(0xa620a2, 0xa42fc2);
 constexpr uint64_t kClockTick = V300(0x20e2b8, 0x1f79b8), kClockRealTime = V300(0x20fa80, 0x1f9140);
+// The clock C's own marks: + kClockLookAsked u8: the tick takes over the time that passed, all of it at once and without the "time passes" scene
+// (that scene and the return from sleep end here too). + kClockDailyDue u8: the daily change runs at the next tick. The game follows the real
+// clock only with kUnlockRealTime (kUnlocked(id, 0xff) -> bit 0) and not in the island phases kClockOffPhaseFirst..Last.
+constexpr uint64_t kClockLookAsked = V300(179, 0), kClockDailyDue = V300(177, 0);
+constexpr uint64_t kUnlocked = M(0x122910);
+constexpr uint32_t kUnlockRealTime = 0x12, kClockOffPhaseFirst = 3, kClockOffPhaseLast = 14;
 constexpr uint64_t kStampCardAtStart = V300(0x6c8f0c, 0x64ebec), kCampaignsBegun = V300(0x554f00, 0x4f1360);
 // The four live look records (split/IDENTITY-GUEST-RE 2): save root + kLookRecords + i * kLookRecordSize, payload (kLookBytes: sex, hair,
 // hat, bag, upper, lower, shoes, then on 3.0.0 also face, forehead, neck, hip and the stains of hat, bag, face, forehead, neck, hip, and
@@ -1467,6 +1481,7 @@ constexpr uint64_t kBagDrop = M(0x31ab6c);
 constexpr uint64_t kBarSlotOf = M(0x31b04c);        // (save root + kSaveCommon, bar slot) -> the bag slot it shows (the drop's own lookup)
 // The save root is one allocation of this size. Its system part ends where the common part starts (kSaveCommon).
 constexpr uint64_t kSaveRootSize = V300(0x170a3c0, 0x171b4e0), kSaveSystemPart = V300(0x1400f30, 0x13d3a60);
+constexpr uint64_t kSystemOptions = kOwnUserId + 0x10;   // the system part after the player's name and user id: options, buttons
 // save root + : the player's photo album (G00/SCSHDAT.BIN), from here to the end of the save root. In no shared region: each player has their own.
 constexpr uint64_t kPhotoAlbum = kDropTestArg;
 // Its first kPhotoAlbumKept bytes list the photos the player kept (a size table and rows, twice). The three photos being looked at follow.
@@ -1973,6 +1988,14 @@ constexpr uint64_t kBubbleView = V300(0x36c8, 0x3478), kBubbleHandle = 0x10, kBu
 constexpr uint64_t kBubbleImportant = 0x42;   // u8, non-zero draws the orange/important speech bubble (style 0xa5d)
 constexpr uint64_t kBubbleSet = 0x60, kBubbleSetSize = 0x10, kTalkRequests = V300(0x48, 0x28), kTalkOthers = V300(0x128, 0x108), kTalkBusy = V300(0x300, 0x2dc);
 constexpr uint16_t kBubblePicture = 1500;
+// Sets one of the two short overhead bubble layers on a creature's kBubbleView:
+// (view, u8 player_idx, u16 line, u8 icon, u8 nature, u32 layer, u8 arg_type, u32 arg_val; stack: flag0, flag1, flag3, &target_actor).
+// On a visitor it writes only the in-memory set entry (+ kBubbleSet + layer * kBubbleSetSize); the client's display pass looks up
+// the line in its own language and shows it only to target_actor when target_actor names a player, or to everybody near otherwise.
+constexpr uint64_t kBubbleSetFn = V300(0x24eb2c, 0);
+constexpr uint64_t kBubbleSetFlags = 0x00, kBubbleSetLine = 0x02, kBubbleSetIcon = 0x04, kBubbleSetNature = 0x05;
+constexpr uint64_t kBubbleSetArgType = 0x06, kBubbleSetArgVal = 0x08, kBubbleSetTarget = 0x0c;
+constexpr uint8_t kBubbleSetWireFlags = 0x0bu, kBubbleSetDismissed = 0x10u;
 // A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
 // (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
 // slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set
@@ -1983,6 +2006,8 @@ constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
 constexpr uint64_t kRunnerDexCreature = V300(0x1558, 0);   // runner + u32: the creature whose card 0x25 opens when its script names none
 // The part of a runner a script works in, from here to kRunnerSlot; before it are the runner's own table and state words.
 constexpr uint64_t kRunnerPlayFrom = kRunnerNext + 4;
+// Script register/work area after the 32 tracks (0x38 + 32 * 0xa0 = 0x1438 .. kRunnerSlot): read by text-tag getters.
+constexpr uint64_t kRunnerRegsFrom = 0x1438, kRunnerRegsBytes = kRunnerSlot - kRunnerRegsFrom;
 
 // World server P6c (modding-docs world-server/P6-NOTES.md P6c). The workbench crafting screen (UI class 0xe3, one instance, vtable
 // pointer main + kCraftScreenVtable): per frame kCraftScreenFrame(x0 screen) while shown; + kCraftScreenState u32 (1 browsing, 6 the
@@ -2185,6 +2210,9 @@ inline constexpr WorldDomain kWorldDomains[] = {
 constexpr uint64_t kHabitatRecompute = M(0x1e1160), kPopulationBatch = M(0x1e0e40), kHomeWrite = M(0x2f17a0);
 constexpr uint64_t kHabitatDetect = M(0xa219d0), kHabitatFound = M(0xb7acbc), kHabitatScene = M(0x4add60);
 inline constexpr uint64_t kDexSetters[4] = {M(0xb7c084), M(0xb7c1a8), M(0xb7c2b8), M(0xb7c39c)};
+// (w0 player, w1 quiet) -> gives the next reward of the Pokedex level that was not given yet. Not to a visitor. Its callers: the start of an
+// area (quiet), a new entry and the end of an event.
+constexpr uint64_t kDexLevelReward = V300(0xb7b640, 0);
 constexpr uint16_t kDexEvent = 3710;   // the event kDexScene queues
 constexpr uint64_t kDexScene = M(0x3f5e60), kRecipeLearn = M(0x315e20), kWeatherTick = M(0x2127e4);
 // Worker-thread habitat/weather countdown tick: writes R+0xa447e8..0xa447f8 / R+0xa447c8 without checking IsVisitor().
@@ -2288,9 +2316,27 @@ constexpr uint8_t kStageDreamIsland = 0xb, kStageDreamOffline = 0xc;
 constexpr uint64_t kGmDreamFlags = 0x10;   // GM + 0x10 bit 0: Dream Island active in-place on stage 0xc
 constexpr uint64_t kGmDreamOffline = V300(0x5bull, 0x41ull);  // GM + 0x41 (u8): the move's w4 (1 = offline Dream Island load)
 // Read by the loader stall log (#1270, loader states 22 / 27): *(main + kWorld) + these.
+constexpr uint64_t kWorldMeshGate = 0x6c05045;       // u8, mesh-build enable (cleared during Dream gen, set in phase 15)
+constexpr uint64_t kWorldGenJob = 0x6c050b8;         // terrain generator job object submitted to async queue
+constexpr uint64_t kWorldGenDone = 0x6c050c0;        // u32, terrain generator job completion word (job + 8)
+constexpr uint64_t kWorldGenProgress = 0x6c050c4;    // f32, terrain generator sub-step progress (job + 12)
 constexpr uint64_t kWorldMeshProgress = 0x6c050e8;   // f32, terrain mesh build progress
-constexpr uint64_t kWorldGenDone = 0x6c050c0;        // u32, terrain generator job completion word
 constexpr uint64_t kDreamIslandEnter = M(0xa6fc4c), kDreamIslandLeave = M(0xa6fe00);
+// Online doll script vote-result checks (w9 "goes" byte before cbz; already in main.sites) and enter/leave callback checks
+// after IsVisitor (0x39f44), online mask bit 32 (0x20f10), and f_7100016f7c (0x15 actor lock; new 3.0.0 hook sites in main.sites).
+constexpr uint64_t kDreamVoteResult0 = M(0x4f24c4), kDreamVoteResult1 = M(0x4f2b38), kDreamVoteResult2 = M(0x4f3254);
+constexpr uint64_t kDreamLeaveVoteResult = V300(0x4f36f4ull, 0ull);   // the same check in the script home (w8, the row of vote kind 3)
+constexpr uint64_t kDreamEnterVisitor = V300(0x4f2e28ull, 0ull), kDreamEnterNetSend = V300(0x4f2f1cull, 0ull);
+constexpr uint64_t kDreamEnterLock = V300(0x4f308cull, 0ull);
+constexpr uint64_t kDreamLeaveVisitor = V300(0x4f3e08ull, 0ull), kDreamLeaveNetSend = V300(0x4f3e40ull, 0ull);
+constexpr uint64_t kDreamLeaveLock = V300(0x4f3fc0ull, 0ull);
+constexpr uint64_t kDreamEventLockRoot = V300(0x36e8000ull, 0ull), kDreamEventLockOff = 0x41f40;
+// Resolves doll theme item id -> table-330 index (1..31), or 0 if invalid / locked (causes terrain gen wait-3 spin if 0).
+constexpr uint64_t kDreamThemeResolve = V300(0xa68480ull, 0ull);
+// Stage asset loaders checked by terrain generator wait 1 / wait 4 (*(*(main + this)) + 0x14 != 0).
+constexpr uint64_t kStageAssetLoader1 = V300(0x35faa80ull, 0ull);
+constexpr uint64_t kStageAssetLoader2 = V300(0x35faa88ull, 0ull);
+constexpr uint64_t kStageAssetLoaderReady = 0x14;
 // kOwnMemberIndexFn() -> u8 at kOwnMemberIndex of *(main + kOwnMemberIndexRef): this process's own member index. The enter's 0x99cac0
 // keeps island phase 1 only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).
 constexpr uint64_t kOwnMemberIndexFn = M(0x27a9a8);
@@ -2298,6 +2344,7 @@ constexpr uint64_t kDreamStateRoot = M(0x35fa5d0), kDreamStateOffset = V300(0x34
 constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
 constexpr uint64_t kDreamGenObj = V300(0xb8ull, 0x98ull), kDreamGenSeed = 0xa1ec, kDreamGenTheme = 0xa1f0, kDreamGenThemed = 0xa1f2;
+constexpr uint64_t kDreamGenFileHandle = 0xa1f8, kDreamGenFileLoaded = 0x28, kDreamGenReady = 0xa200;
 constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 
 // ---- World server H11: home-return arrival flag (modding-docs world-server/re/HOME-ARRIVAL-RE.md) ----
@@ -2307,6 +2354,10 @@ constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 // When 0, 0xb3480 uses normal area entrance / 0x6ffb90 safe arrival and 0x24316c skips event 0xeb2.
 constexpr uint64_t kStateArriveHome = V300(0x52ull, 0x38ull);
 constexpr uint64_t kHomeRecord = V300(0xa54360ull, 0xa316a0ull);
+// The home-return manager *(main + kHomeManager): the stage arrival only works out the place (f32 x, y, z), and a command in the script of
+// kHomeArrivalEvents moves the player there. kHomeWays: two u8 that choose between entering a building and a plain warp (for the log only).
+constexpr uint64_t kHomeManager = M(0x36e8020), kHomePlace = 80, kHomeWays = 148;
+constexpr uint16_t kHomeArrivalEvents[] = {0xeb2, 0x1070};   // without a home, with one; both are in kTripEvents too
 // ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
 // kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
 // craft count (R+kCraftCountSave), challenge progress (kChallengeCraft), and reports (kCraftReport).
@@ -2990,6 +3041,9 @@ constexpr uint64_t kAbilityActorHit = M(0x474520);       // (handler, attacker, 
 // + kHabitatAverageAt i32 where the average of its surroundings has got to (-1 done): only while it is not done the step writes the save.
 constexpr uint64_t kHabitatStep = V300(0xa1e800, 0x9544c0), kHabitatDwellers = V300(0x2ebfc0, 0x2c1b00), kHabitatDweller = V300(0x2eabbc, 0x2c06fc);
 constexpr uint64_t kHabitatNumber = 0x1c, kHabitatInside = 0x20, kHabitatAverageAt = 0x2c;
+// The text for the house with the players' house mark, after the question whether the area is Cloud Island (w0 bit 0): in the name window,
+// in the house label, and in the label once more before it looks for the host's name. Yes: "Shared house", no name asked.
+constexpr uint64_t kHouseWindowShared = V300(0x107b0d0, 0xf67dd0), kHouseLabelShared = V300(0xf99de8, 0xea3c08), kHouseLabelName = V300(0xf99e94, 0xea3cb4);
 constexpr uint64_t kRoomManagerTick = M(0xa2a620);       // (RoomManager, dt): room enter/exit transition FSM (zero R writes)
 constexpr uint64_t kBuildingVisitorResult = V300(0x91372c, 0x85981c); // building update, immediately after IsVisitor
 constexpr uint64_t kRoomInteriorWrite = M(0xa0f920);     // offline/host room interior R+0xa4f880 writer (skipped by Link Play visitors)
@@ -3134,9 +3188,11 @@ constexpr size_t kMemberNameBytes = 25;
 constexpr uint64_t kMemberRowCallback = V300(0x11e3c64, 0x10a7184), kMemberNameCallback = V300(0x714604, 0x692244), kMemberSexCallback = V300(0x7147ec, 0x69242c);
 constexpr uint64_t kCallbackSelf = 0x20, kCallbackRun = 0x30;
 constexpr uint64_t kRowCallbackList = 8, kRowListCount = 8;   // the row callable -> the list it fills; u64 rows in it so far
-// (member) -> u32: the profile picture a member's session station carries; the player list leaves out a player without a valid one.
+// (member) -> u32: the 4-byte portrait icon (skin colour index, hair colour index, hair style, hat); the player list skips a player without one.
 constexpr uint64_t kMemberPicture = V300(0x596f5c, 0x532920);
 constexpr uint32_t kMemberPictureFirst = 0x01010101;
+// () -> u32: packs that 4-byte portrait icon from save look slot 0 (kLookRecords + kLookPayload).
+constexpr uint64_t kMakeMemberPicture = V300(0x59d4e0, 0);
 constexpr uint64_t kWriterEnd = V300(0x18d0424, 0x178a184);
 constexpr uint64_t kWriterFree = V300(0x18d03d0, 0x178a130);
 // The game's own message registry: a tree of {left +0, right +8, type hash +0x18, factory +0x28}, larger hashes to the right. The factory returns
@@ -3293,6 +3349,7 @@ constexpr uint16_t kBallOfPieces = 0x14e;
 // kHintTold(creature, habitat), which also marks the habitat as found.
 constexpr uint64_t kItemRecipe = V300(0xb1e4bc, 0xa3dc2c), kItemRecipeSet = V300(0xb1e558, 0xa3dcc8), kItemHint = V300(0xb1e524, 0xa3dc94);
 constexpr uint64_t kRecipeSetTable = V300(0xd60, 0xbb8), kHintTable = V300(0x658, 0x5a0), kHintTold = V300(0xb7ab88, 0xa96e28);
+constexpr uint64_t kTraceInvestigate = V300(0x1d80c0, 0);
 constexpr uint32_t kRecipeSetSize = 11, kHintCreatureMax = 0x3ff;
 constexpr uint64_t kPickPartsCellOff = 0x34, kPickPartsMemberOff = 0x3a;
 constexpr uint64_t kPickPartsReplyOk = 0x3a;   // the reply: +0x34 cell, +0x38 part, +0x3a u8 accepted
@@ -3300,7 +3357,7 @@ constexpr uint64_t kPlayerInputLockCall = V300(0x260200, 0x243ce0);
 // The lock a running script puts on its player: with it the call above also hides the item bar, the ability wheel and the button hints, and
 // lets them come back. They stay hidden while the UI owner holds any reason; kHudShow(*(main + kUiOwner), player, reason, 0) takes one away.
 constexpr uint32_t kScriptLock = 0, kHudScriptReason = 1;
-constexpr uint64_t kHudShow = V300(0x108ba50, 0);
+constexpr uint64_t kHudShow = V300(0x108ba50, 0), kHudHide = V300(0x115be14, 0);
 // The lock of a request that waits for the host's reply (items have 8), and the text the game's refusal shows with it.
 constexpr uint32_t kReplyLock = 16, kReplyRefusedText = 0xf0;
 constexpr uint64_t kPlayerReqLockByte = V300(0xb7b8, 0xa988);
@@ -3436,8 +3493,6 @@ inline constexpr NetRefusal kNetRefusals[] = {
     {0x05fe4ac1u, 0x2fd0381fu, 0x41, {{0x40, 0x3e, 1}, {0x34, 0x44, 4}, {0x3e, 0x4c, 2}, {0x3c, 0x5d, 1}}},
     // Item search: the item, and whether the PC or the player on the way asked. The result is where it was found, 0xff nowhere.
     {0x0a3a9dbbu, 0x1b6121e1u, 0x36, {{0x34, 0x36, 2}, {0x50, 0x38, 1}}, 0, false, 0xff},
-    // Handcar: the answer is the same message. Kind 0 asks to get on, kind 1 says no; the slot (10, none yet) makes the game show its text.
-    {0x17b571c2u, 0x17b571c2u, 0x34, {{0x34, 0x34, 4}, {0x3c, 0x3c, 1}}, 0x34, true, 1},
 };
 constexpr uint64_t kItemSearchMember = 0x34;   // ItemSearch_Request: u8 the asking member; the host looks around that player
 constexpr uint64_t kItemSearchItem = 0x36;     // ItemSearch_Request: u16 the item
@@ -3470,6 +3525,7 @@ constexpr uint32_t kWorldItemRows = 0x1000;
 // change kStandChange (all) / kWaresChange (wares only, takes the sold ones off the stand). kStandStep(part, s0 dt) tells a stand that was not
 // there. The stand (class vtable kStandClass): u16 its creature, ten goods of kStandGoodSize (i16 below 0: none), i8 how many.
 constexpr uint8_t kGameEventStand = 0xf0;   // ours, the game has no such event number: row the creature, one record
+constexpr uint8_t kGameEventBubble = 0xf1;  // ours, the game has no such event number: row the creature, two overhead bubble layers
 constexpr uint64_t kStandPart = V300(0x2f40, 0x2ce8), kStandChara = 0xc, kStandOpen = 0x1c, kStandCell = 0x1e, kStandTell = 0x28;
 constexpr uint64_t kTrades = V300(0x7722a8, 0x754188), kTradeSize = 0x48, kTradeCount = 8, kTradeWares = 0xa, kTradeWareSize = 4;
 constexpr uint64_t kTradeMark = V300(0x41, 0), kTradeWareSent = V300(4, 3);   // 0: this version has no such mark; bytes of a ware in the record
@@ -3583,6 +3639,9 @@ inline constexpr ListMark kListMarks[] = {
     {V300(0x75aba7, 0x73ce63), V300(0x75abc6, 0x73ce82), 1, 1, 0xff, "how often a scene was watched"},
     {kSaveGateHistory, kSaveGateHistory + kGateCount, 1, 1, 1, "an opened area gate"},
     {kCenterMachineWord, kCenterMachineWord + 4, 4, 4, kCenterMachineBit, "the Pokemon Center machine"},
+    {static_cast<uint32_t>(kHabitatHistory + kHabitatHistorySize + 4),
+     static_cast<uint32_t>(kHabitatHistory + (kHabitatMax + 1) * kHabitatHistorySize),
+     static_cast<uint16_t>(kHabitatHistorySize), 4, 0xffffffffu, "a habitat's trace hint", 1, true},
 };
 // Shaking grass and habitats, 2.0.1a, as the game sends them to a visitor (event list and stream pair as above, part 0 only; bit 1 of the parts
 // is the quiet form for a joining player). Arrivals: *(main + kArrivalManager), kArrivalRows rows. Habitats: two writers and two readers on the
@@ -3670,5 +3729,28 @@ constexpr uint64_t kTramWrite = V300(0x340fe0, 0), kTramRead = V300(0x341440, 0)
 // the seat of the driver and the state (1 getting on .. 4 riding).
 constexpr uint64_t kTramStep = V300(0x32fea0, 0);
 constexpr uint64_t kTramRowSize = V300(0x510, 0), kTramRowSlotOff = V300(0x4e4, 0), kTramRowDriverOff = V300(0x4e5, 0), kTramRowStateOff = V300(0x4e7, 0);
+
+// Timed events (kSaveCampaignHistory): the game's table kCampaignTable has kCampaignRows rows, one per event (the lookup's + 8 -> the row). The manager *(main + kCampaignManager)
+// has the running ones as bits (row = bit) at + kCampaignActive. The visitor is the creature with the row's number + kCampaignChara.
+// kCampaignAreaOpen(manager, area, 0, 0): events can have their visitor in this area. kCampaignCreatureHere(chara, area, &u8): it lives in no
+// other area. kCampaignHidden(): the visitor stays out of sight (server_event_visitor_300.py takes "the game is online" out of its reasons).
+// kCampaignCenter(room manager): the area's Pokemon Center, its vtable kCampaignCenterDone and kCampaignCenterReady ask whether it is finished.
+constexpr uint32_t kCampaignRows = V300(15, 0);
+constexpr uint64_t kCampaignTable = V300(0x500, 0), kCampaignManager = V300(0x36e8030, 0), kCampaignActive = 4;
+constexpr uint64_t kCampaignCreature = 4, kCampaignEndHour = 28, kCampaignEndMinute = 29, kCampaignEndDay = 27, kCampaignEndMonth = 30;
+constexpr uint64_t kCampaignStartDay = 35, kCampaignStartHour = 36, kCampaignStartMinute = 37, kCampaignStartMonth = 38;
+constexpr uint32_t kCampaignChara = 4;
+constexpr uint64_t kCampaignHistorySize = 6, kCampaignHistoryArea = 4;   // in kSaveCampaignHistory; byte 0 bit 0: the visitor was met
+constexpr uint64_t kCampaignAreaOpen = V300(0x2fd3c0, 0), kCampaignCreatureHere = V300(0x400028, 0), kCampaignHidden = V300(0x51880, 0);
+// kCampaignSpot(0, &vec4, &f32) -> bit 0: the visitor has a spot in this area, written to the vec4 with its heading. It stays hidden without one.
+constexpr uint64_t kCampaignSpot = V300(0x3d7d58, 0);
+constexpr uint64_t kCampaignCenter = V300(0xa0ec20, 0), kCampaignCenterDone = 160, kCampaignCenterReady = 200;
+
+// Non-follow interactive cameras (3.0.0): room camera (mode 4) and look-around/zoom cameras (modes 5 and 6) right-stick X/Y midhook sites.
+constexpr uint64_t kRoomStickX = V300(0x9acd0ull, 0ull), kRoomStickY = V300(0x9ae84ull, 0ull);
+constexpr uint32_t kRoomSiteWord = 0x1e2a1000u;   // `fmov s0, #0.25` at both room camera sites
+constexpr size_t kRoomPitchRate = 0xac, kRoomYawRate = 0xb0;
+constexpr uint64_t kLook1StickX = V300(0x9ca54ull, 0ull), kLook1StickY = V300(0x9cb3cull, 0ull);
+constexpr uint64_t kLook2StickX = V300(0x9e1c8ull, 0ull), kLook2StickY = V300(0x9e2b0ull, 0ull);
 
 }  // namespace nxrt::games::pkp::layout

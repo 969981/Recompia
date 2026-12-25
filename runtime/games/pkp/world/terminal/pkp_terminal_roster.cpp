@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <utility>
@@ -105,10 +106,30 @@ int on_several_players(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-// The picture belongs to the console's online profile, which nobody has here: everyone gets the first one.
+// Matches the player-list row callback's inline test: at least one byte in range (b0 skin 1..30, b1 hair colour 1..50, b2 hair 1..30, b3 hat 1..100).
+bool valid_picture(uint32_t pic) {
+    const uint8_t b0 = static_cast<uint8_t>(pic);
+    const uint8_t b1 = static_cast<uint8_t>(pic >> 8);
+    const uint8_t b2 = static_cast<uint8_t>(pic >> 16);
+    const uint8_t b3 = static_cast<uint8_t>(pic >> 24);
+    return (b0 >= 1 && b0 <= 30) || (b1 >= 1 && b1 <= 50) || (b2 >= 1 && b2 <= 30) || (b3 >= 1 && b3 <= 100);
+}
+
+// The 4-byte portrait icon the player's own game packed from its look (0 / invalid: first one so the player list never drops a player).
 int on_picture(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active()) return 0;
-    c->x[0] = L::kMemberPictureFirst;
+    const uint8_t member = static_cast<uint8_t>(c->x[0]);
+    uint32_t pic = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (const proto::Roster::Player& p : g_list.players) {
+            if (p.member == member) {
+                pic = p.picture;
+                break;
+            }
+        }
+    }
+    c->x[0] = valid_picture(pic) ? pic : L::kMemberPictureFirst;
     return 1;
 }
 
@@ -131,7 +152,11 @@ void stop() {
 
 void on_incoming(proto::Roster msg) {
     std::string names;
-    for (const proto::Roster::Player& p : msg.players) names += (names.empty() ? "" : ", ") + p.name + " (seat " + std::to_string(p.member) + ")";
+    for (const proto::Roster::Player& p : msg.players) {
+        char pic[16];
+        std::snprintf(pic, sizeof pic, "0x%08x", p.picture);
+        names += (names.empty() ? "" : ", ") + p.name + " (seat " + std::to_string(p.member) + ", pic " + pic + ")";
+    }
     NXLOG_I(kTag, "roster: connected: %s", names.empty() ? "nobody" : names.c_str());
     std::lock_guard<std::mutex> lk(g_mu);
     g_list = std::move(msg);

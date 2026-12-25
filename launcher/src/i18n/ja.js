@@ -1386,4 +1386,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'そのフォルダーには最初のオンライン協力プレイのセーブがあります。一覧から選んでください。',
   'A house did not finish loading, so the game had to close. Join again.': '家の読み込みが終わらなかったため、ゲームを終了しました。もう一度参加してください。',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'ゲーム用のグラフィックメモリがいっぱいで家の読み込みが終わらなかったため、ゲームを終了しました。もう一度参加してください。また起きる場合は、設定でレンダリング解像度を下げてください。',
+  'Game language': 'ゲームの言語',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': '協力プレイでは、自動はセーブデータの言語（新規セーブでは Windows の言語）を維持し、言語を選ぶと次回起動時から適用されます。既存のセーブがあるシングルプレイでは、タイトル画面の設定から言語を変更してください。',
+  'Your photo album was copied to this PC.': '写真アルバムをこのPCにコピーしました。',
+  'Photo album kept': '写真アルバムを保持しました',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": 'このPCの協力プレイ用写真アルバムにはすでに写真があるため、そのまま保持し、取り込んだセーブの写真は上書きしませんでした。',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': '写真アルバムをコピーするには、まず協力プレイのゲームを閉じてください。次回このワールドを開始するときにコピーされます。',
+  'Could not copy your photo album to this PC.': '写真アルバムをこのPCにコピーできませんでした。',
 };

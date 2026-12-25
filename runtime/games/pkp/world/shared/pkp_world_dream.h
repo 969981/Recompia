@@ -2,18 +2,19 @@
 // World server mode (H8): Dream Island state and guest calls (modding-docs world-server/re/DREAM-ISLAND-WS-RE.md).
 // The game keeps Dream Island's seed/theme/themed only in memory (*(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed) and its
 // manager parameters only in memory (islandState = *(main + kDreamStateRoot) + kDreamStateOffset), while the return stage lives
-// in CMNDAT at R + kDreamReturnStage. Per Josh's decision (2026-12-08), the server persists the memory-only state alongside
-// STGDAT11.BIN in its snapshot (/G00/DREAMSTATE.BIN) and on disk (world-server/dream-state.bin) so late joins and restarts load
-// the exact island with every edit intact.
+// in CMNDAT at R + kDreamReturnStage. The server carries the memory-only state alongside CMNDAT.BIN in its travel snapshot
+// (/G00/DREAMSTATE.BIN) so every client generates the exact same island; on disk, CMNDAT.BIN records the return stage and
+// STGDAT12.BIN is skipped so Palette Town is never overwritten and a restart boots into the return stage.
 #pragma once
 #include <cstdint>
 #include <string>
 #include <vector>
 
+struct Ctx;
+
 namespace nxrt::games::pkp::world::dream {
 
 inline constexpr const char* kSidecarPath = "/G00/DREAMSTATE.BIN";
-inline constexpr const char* kDiskRelPath = "world-server/dream-state.bin";
 
 struct State {
     uint32_t seed = 0;
@@ -34,10 +35,10 @@ void write_return_stage(uint64_t base, uint8_t stage);
 bool read_memory(uint64_t base, State* out);
 bool apply_memory(uint64_t base, const State& s, const char* who);
 
+// Resolves a doll theme item id through the game's own table check (1..31 = valid & unlocked, 0 = invalid/locked, 0xff = unavailable).
+uint8_t resolve_theme(::Ctx* c, uint64_t base, uint16_t theme);
+
 // Sidecar binary codec (24 bytes: magic "PKPD", u16 version 1, State fields).
 std::vector<uint8_t> encode_sidecar(const State& s);
 bool decode_sidecar(const uint8_t* data, size_t n, State* out, std::string* why = nullptr);
-
-// Disk persistence in the server's world folder (world-server/dream-state.bin).
-bool load_disk(const std::string& world_dir, State* out);
 }  // namespace nxrt::games::pkp::world::dream

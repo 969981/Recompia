@@ -169,6 +169,14 @@ midhook 0x7100266868
 #   x19 = the photo camera, s8 = the frame time
 midhook 0x7100094ce8
 midhook 0x71000950ac
+#   room camera mouse turn (mode 4, indoors): right after it loaded right stick X (s11) and Y (s10); x19 = room camera, s8 = dt
+midhook 0x710009acd0
+midhook 0x710009ae84
+#   look-around / zoom cameras mouse turn (modes 5 and 6): right after right stick X (s0) and Y (s0); x19 = camera, s8 = dt
+midhook 0x710009ca54
+midhook 0x710009cb3c
+midhook 0x710009e1c8
+midhook 0x710009e2b0
 #   render resolution: the render thread's pass-state replay (0x71017b69e0) right before nvnCommandBufferSetViewports: viewports as floats at
 #   sp+216, scissors as ints at sp+24, count w23 (stretches viewports sized for 1920x1080 to their render target)
 midhook 0x71018fcf38
@@ -611,6 +619,17 @@ midhook 0x710023b7e0
 midhook 0x71004f24c4
 midhook 0x71004f2b38
 midhook 0x71004f3254
+#   Co-op Dream Island enter/leave script callbacks (pkp_terminal_travel.cpp): after IsVisitor (0x39f44) so visitors reach
+#   kDreamIslandEnter / kDreamIslandLeave, after online mask bit 32 (0x20f10) to skip duplicate native IslandCommand sends,
+#   and after f_7100016f7c (0x4f308c / 0x4f3fc0) to skip the 0x15 actor lock when the server handles the request.
+midhook 0x71004f2e28
+midhook 0x71004f2f1c
+midhook 0x71004f308c
+midhook 0x71004f3e08
+midhook 0x71004f3e40
+midhook 0x71004f3fc0
+#   the result of the vote about the trip home, right before its check (w8, 0 = cancelled)
+midhook 0x71004f36f4
 entryhook 0x7100a6fc4c
 #   Link Play, the host's story dig spots (pkp_link_digspots.cpp): the dig-spot manager's frame 0x710097d184, at `bl 0x710097d660`
 #   (the glows' refresh; x0 = the manager)
@@ -1586,3 +1605,17 @@ entryhook 0x71002866e0
 entryhook 0x71006a50b8
 # the game's keyboard, which waits for its answer: the town's name (world/terminal/pkp_terminal_keyboard.cpp; world/server/pkp_world_talk_screen.cpp)
 entryhook 0x7101277be0
+# creature trace hint writer (world/terminal/pkp_terminal_habitats.cpp): forwards (creature, habitat) hints to the server
+entryhook 0x7100b7ab88
+# guide tips conditions about the asked player (world/server/pkp_world_story_players.cpp): holding any liquid (w8), creature nearby
+midhook 0x71001375a4
+entryhook 0x7100139440
+# the text for the players' own house (world/terminal/pkp_terminal_house_text.cpp), after the question whether the area is Cloud Island:
+# in the name window, in the house label, and in the label before the host's name (w0 bit 0 the answer)
+midhook 0x710107b0d0
+midhook 0x7100f99de8
+midhook 0x7100f99e94
+# the Pokedex level's rewards, which the game also gives while an area loads (world/terminal/pkp_terminal_habitats.cpp): the server's alone
+entryhook 0x7100b7b640
+# a creature's story accessory, right before the visitor test (w8 the session byte; world/terminal/pkp_terminal_tunnel_session.cpp)
+midhook 0x7100127524

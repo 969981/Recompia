@@ -38,6 +38,10 @@ void gate_move(::Ctx* c, uint32_t index);
 // The game wanted to start a move by itself and was held back: `gate` true for an area gate the local player walked into.
 using OnMove = void (*)(const Move& m, bool gate);
 void set_on_move(OnMove f);
+// The game called kDreamIslandEnter / kDreamIslandLeave and was held back so everyone can travel together.
+using OnDreamEnter = void (*)(uint32_t seed, uint16_t theme, uint8_t themed, uint16_t param, float scale);
+using OnDreamLeave = void (*)();
+void set_on_dream(OnDreamEnter enter, OnDreamLeave leave);
 // While `may` answers false the game's leave sequence waits at its last step: the screen is black, the old area is still loaded.
 void set_may_unload(bool (*may)());
 // Game thread, once per area load: the save of the new area is in memory, its arrival (which reads the follower table) comes next.

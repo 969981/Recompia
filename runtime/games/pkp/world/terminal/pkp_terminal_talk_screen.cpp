@@ -138,7 +138,10 @@ struct Faded {
 std::vector<Faded> g_faded;
 std::array<uint32_t, L::kRunnerSoundCount> g_sounds;   // the looped sounds this talk plays here; valid while g_seen holds kPlaysSound
 std::optional<proto::Present> g_lit;     // its event has the scene's light on: the same command that puts it off
+std::optional<proto::Present> g_lit_preset;   // its event set a scene light preset (0x84): 0x85 clears it
 std::vector<uint32_t> g_effects;         // the visual effects its event shows here, as the game notes them
+std::vector<uint16_t> g_world_sounds;    // the sound handles command 0xa2 started here
+std::vector<proto::Present> g_actor_resets;   // face, emote and look-flag clears to run if an event ends before its own clear
 struct Pose {
     proto::Present p;
     double since = 0, sign_s = 0, came_s = 0;   // since: when it could begin
@@ -580,6 +583,7 @@ void step(::Ctx* c) {
         NXLOG_I(kTag, "talk screen: creature 0x%x points at %d %d %d%s", guest::rd<uint16_t>(r + L::kRunnerSubject), g_run->place ? (*g_run->place)[0] : -1,
                 g_run->place ? (*g_run->place)[1] : -1, g_run->place ? (*g_run->place)[2] : -1,
                 !g_run->place ? ": the server sent no place" : place ? "" : ": the creature is not here, no card");
+    const pc::State pc_before = p.command == 0x4d && !g_run->frames ? pc::state() : pc::State{};
     keyboard::take_calls(p.command == proto::kNamesTown);
     const uint64_t result = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, command}, sp) & 0xff;
     keyboard::take_calls(false);
@@ -594,11 +598,25 @@ void step(::Ctx* c) {
     if (at != g_run->step) NXLOG_I(kTag, "talk screen: command 0x%x (%u) step %u, returned %llu", p.command, p.seq, at, static_cast<unsigned long long>(result));
     g_run->step = at;
     if (g_run->frames == 1 && g_run->screen->after == L::kEventCamRestore) log_camera(p);
+    if (g_run->frames == 1 && p.command == 0x4d) {
+        const auto arg = [&](size_t i) -> uint32_t {
+            if ((i + 1) * 8 > p.args.size()) return 0;
+            uint32_t tag = 0, val = 0;
+            std::memcpy(&tag, p.args.data() + i * 8, 4);
+            std::memcpy(&val, p.args.data() + i * 8 + 4, 4);
+            return (tag & 5u) == 1u ? val : 0;
+        };
+        pc::log_command(p.talk, p.command, p.seq, p.causer, arg(0), arg(1), pc_before);
+    }
     if (keyboard::asked()) return;
     if (result != 1 || g_run->screen->once) finish(c, r, result);
 }
 
 bool seen(uint32_t command) { return std::find(g_seen.begin(), g_seen.end(), command) != g_seen.end(); }
+
+bool tracks_effects(uint32_t command) {
+    return command == proto::kShowsEffect || command == proto::kPartEffect || command == proto::kActorEffect;
+}
 
 // One call of the game's handler for `p`, on a runner that is put back whole, whatever it does meanwhile.
 // `on`, when given, gets the command's track as the call left it: the next call goes on from there. `actor`: the id of the actor `creature` names.
@@ -609,12 +627,27 @@ uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<
     if (!seen(proto::kPlaysSound)) g_sounds.fill(L::kRunnerNoSound);
     if (L::kRunnerSounds) std::memcpy(reinterpret_cast<void*>(r + L::kRunnerSounds), g_sounds.data(), sizeof g_sounds);   // the server's handles are not ours
     const uint64_t sp = guest::scratch(c, kCallStack), track = r + p.track, command = put_command(sp, track, p);
-    if (p.command == proto::kShowsEffect)   // nor are its effects
+    if (tracks_effects(p.command))   // nor are its effects
         for (uint32_t i = 0; i < L::kTrackEffectCount; ++i) guest::wr<uint32_t>(track + i * 4, L::kTrackNoEffect);
+    if (p.command == proto::kWorldEffect) {
+        for (uint32_t i = 0; i < L::kTrackWorldEffectCount; ++i) {
+            const uint64_t e = track + L::kTrackWorldEffectAt + i * L::kTrackWorldEffectStride;
+            guest::wr<uint32_t>(e, L::kTrackNoEffect);
+            guest::wr<uint8_t>(e + 4, 0);
+            guest::wr<uint16_t>(track + L::kTrackWorldSoundAt + i * 2, static_cast<uint16_t>(L::kTrackWorldSoundNo));
+        }
+    }
     const uint64_t result = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, command}, sp) & 0xff;
-    if (p.command == proto::kShowsEffect)
+    if (tracks_effects(p.command))
         for (uint32_t i = 0; i < L::kTrackEffectCount; ++i)
             if (const uint32_t e = guest::rd<uint32_t>(track + i * 4); e != L::kTrackNoEffect) g_effects.push_back(e);
+    if (p.command == proto::kWorldEffect) {
+        for (uint32_t i = 0; i < L::kTrackWorldEffectCount; ++i) {
+            const uint64_t e = track + L::kTrackWorldEffectAt + i * L::kTrackWorldEffectStride;
+            if (const uint32_t v = guest::rd<uint32_t>(e); v != L::kTrackNoEffect) g_effects.push_back(v);
+            if (const uint16_t s = guest::rd<uint16_t>(track + L::kTrackWorldSoundAt + i * 2); s <= L::kSoundHandleMax) g_world_sounds.push_back(s);
+        }
+    }
     if (on) std::memcpy(on->image.data() + p.track, reinterpret_cast<const void*>(track), proto::kTrackBytes);
     if (creature && *creature >= 1 && *creature <= L::kCueActorCodeMax)
         NXLOG_I(kTag, "talk screen: command 0x%x names creature %d: %s", p.command, *creature, target_found(c, track, *creature, sp, actor) ? "it is here" : "it is NOT here");
@@ -632,6 +665,26 @@ uint32_t creature_of(uint32_t code, uint16_t actor) {
         for (const auto& [chara, id] : all)
             if (id == actor) return chara;
     return 0;
+}
+
+// Keep the game's own clear command for a face, emote or look flag until the script clears it or the event ends.
+void keep_actor_reset(const proto::Present& p, uint32_t clear_cmd, uint32_t actor, bool keep, bool two_args = false) {
+    std::erase_if(g_actor_resets, [&](const proto::Present& r) {
+        return r.command == clear_cmd && r.args.size() >= 8 && std::memcmp(r.args.data() + 4, &actor, 4) == 0;
+    });
+    if (!keep) return;
+    proto::Present clr = p;
+    clr.command = clear_cmd;
+    if (two_args) {
+        const uint32_t args[4] = {1, actor, 1, 0};
+        clr.argc = 2;
+        clr.args.assign(reinterpret_cast<const uint8_t*>(args), reinterpret_cast<const uint8_t*>(args) + sizeof args);
+    } else {
+        const uint32_t args[2] = {1, actor};
+        clr.argc = 1;
+        clr.args.assign(reinterpret_cast<const uint8_t*>(args), reinterpret_cast<const uint8_t*>(args) + sizeof args);
+    }
+    g_actor_resets.push_back(std::move(clr));
 }
 
 // A creature fades away or comes back: what undoes it is kept until the event is over.
@@ -704,7 +757,8 @@ void see(::Ctx* c, const proto::Present& p) {
     const char* bad = unfit(r, p);
     const bool plays = r && (guest::rd<uint32_t>(r + L::kRunnerNow) < L::kRunnerIdleFrom || guest::rd<uint32_t>(r + L::kRunnerNext) < L::kRunnerIdleFrom);
     if (!bad && plays && guest::rd<uint16_t>(r + L::kRunnerEvent) == event_of(p)) bad = "this game plays the same event itself";
-    if (!bad && p.command == proto::kSceneLight && !light_here()) bad = "there is no scene light";
+    if (!bad && (p.command == proto::kSceneLight || p.command == proto::kSceneLightPreset || p.command == proto::kSceneLightPresetOff) && !light_here())
+        bad = "there is no scene light";
     if (bad) {
         NXLOG_W(kTag, "talk screen: command 0x%x of talk %u is not seen or heard here: %s", p.command, p.talk, bad);
         return;
@@ -715,6 +769,11 @@ void see(::Ctx* c, const proto::Present& p) {
     const uint64_t result = p.command == proto::kFadesOthers ? fade_others(c, r, p) : call_once(c, r, p, whom, nullptr, &actor);
     if (!seen(p.command)) g_seen.push_back(p.command);
     if (p.command == proto::kFadesOne && p.args.size() >= 8) keep_fade(p, first, creature_of(first, actor));
+    if (p.command == proto::kSetsFace && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsFace, first, true);
+    if (p.command == proto::kClearsFace && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsFace, first, false);
+    if (p.command == proto::kShowsEmote && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsEmote, first, true);
+    if (p.command == proto::kClearsEmote && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsEmote, first, false);
+    if (p.command == proto::kLookFlag && p.args.size() >= 8) keep_actor_reset(p, proto::kLookFlag, first, static_cast<int32_t>(number_at(p, 1)) > 0, true);
     if (p.command == proto::kSceneLight) {
         g_lit.reset();
         if (first && p.args.size() >= 8) {
@@ -722,6 +781,13 @@ void see(::Ctx* c, const proto::Present& p) {
             std::memset(g_lit->args.data() + 4, 0, 4);
         }
     }
+    if (p.command == proto::kSceneLightPreset) {
+        g_lit_preset = p;
+        g_lit_preset->command = proto::kSceneLightPresetOff;
+        g_lit_preset->argc = 0;
+        g_lit_preset->args.clear();
+    }
+    if (p.command == proto::kSceneLightPresetOff) g_lit_preset.reset();
     g_seen_event = event_of(p);
     NXLOG_I(kTag, "talk screen: command 0x%x of talk %u, event %u: run at once, first argument 0x%x, returned %llu%s", p.command, p.talk, g_seen_event,
             first, static_cast<unsigned long long>(result), result == 1 ? " (it wants more calls and gets none)" : "");
@@ -733,20 +799,33 @@ void unsee_event(::Ctx* c, bool stage_up, const char* why) {
     const bool mixed = std::erase(g_seen, proto::kMixesSound) != 0;
     const std::vector<Faded> faded = std::exchange(g_faded, {});
     const std::optional<proto::Present> lit = std::exchange(g_lit, std::nullopt);
+    const std::optional<proto::Present> lit_preset = std::exchange(g_lit_preset, std::nullopt);
     const std::vector<uint32_t> effects = std::exchange(g_effects, {});
-    if (!mixed && faded.empty() && !lit && effects.empty()) return;
+    const std::vector<uint16_t> world_sounds = std::exchange(g_world_sounds, {});
+    const std::vector<proto::Present> actor_resets = std::exchange(g_actor_resets, {});
+    if (!mixed && faded.empty() && !lit && !lit_preset && effects.empty() && world_sounds.empty() && actor_resets.empty()) return;
     const uint64_t r = runner();
     if (r && lit && light_here()) call_once(c, r, *lit);
+    if (r && lit_preset && light_here()) call_once(c, r, *lit_preset);
     for (const uint32_t e : effects) {
         if (!stage_up || !L::kEffectEnd || (e & 0xffff) > L::kEffectHandleMax) continue;
         const uint64_t sp = guest::scratch(c), entry = sp + 0x10;
         guest::wr<uint32_t>(entry, e);
         guest::call_n<2>(c, g_base + L::kEffectEnd, {entry, 1}, sp);
     }
-    if (lit || !effects.empty())
-        NXLOG_I(kTag, "talk screen: event %u is over (%s): %s%zu visual effects end", g_seen_event, why, lit ? "its light goes off, " : "", effects.size());
-    if (r && stage_up)   // without a stage the bodies are made anew
+    for (const uint16_t s : world_sounds) {
+        if (!stage_up || !L::kGlowKill || s > L::kSoundHandleMax) continue;
+        const uint64_t sp = guest::scratch(c), handle = sp + 0x10;
+        guest::wr<uint16_t>(handle, s);
+        guest::call_nf<1, 1>(c, g_base + L::kGlowKill, {handle}, {-1.0f}, nullptr, sp);
+    }
+    if (lit || lit_preset || !effects.empty() || !world_sounds.empty())
+        NXLOG_I(kTag, "talk screen: event %u is over (%s): %s%s%zu visual effects, %zu sounds end", g_seen_event, why, lit ? "its light goes off, " : "",
+                lit_preset ? "its light preset clears, " : "", effects.size(), world_sounds.size());
+    if (r && stage_up) {   // without a stage the bodies are made anew
         for (const Faded& f : faded) call_once(c, r, f.undo);
+        for (const proto::Present& p : actor_resets) call_once(c, r, p);
+    }
     if (mixed) guest::call_nf<1, 1>(c, g_base + L::kSlotHoldRelease, {0}, {-1.0f});
     NXLOG_I(kTag, "talk screen: event %u is over (%s): %zu faded creatures are seen again%s%s", g_seen_event, why, faded.size(),
             stage_up || faded.empty() ? "" : " with the next area", mixed ? ", its sound mix is let go" : "");
@@ -788,6 +867,7 @@ void step_poses(::Ctx* c) {
         uint64_t result = behind;
         if (behind) pose.since = now;
         if (!bad && !behind) {
+            if (p.command == 0x1c) g_left_black = true;
             result = call_once(c, r, p, {}, &p);
             ++pose.frames;
         }
@@ -862,7 +942,10 @@ void stop() {
     g_seen.clear();
     g_faded.clear();
     g_lit.reset();
+    g_lit_preset.reset();
     g_effects.clear();
+    g_world_sounds.clear();
+    g_actor_resets.clear();
     g_poses.clear();
     g_no_poses = false;
     clear();

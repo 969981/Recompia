@@ -18,6 +18,7 @@
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_campaigns.h"
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -301,6 +302,7 @@ void game_frame(::Ctx* c, bool up) {
     const double t = now_s();
     if (up != g_up) {
         g_up = up;
+        campaigns::area_changed();
         NXLOG_I(kTag, "entities: stage %s; %zu entities known", up ? "up: sampling starts" : "down: every entity despawns", g_seen.size());
         if (!up) {   // an area load: everything the clients know goes
             std::lock_guard<std::mutex> lk(g_mu);
@@ -318,6 +320,7 @@ void game_frame(::Ctx* c, bool up) {
     if (t >= g_time_s) {
         g_time_s = t + 1.0;
         sample_time();
+        campaigns::game_second(c, g_base);
     }
     if (t - g_log_s >= 10.0) {
         g_log_s = t;

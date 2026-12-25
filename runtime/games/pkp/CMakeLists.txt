@@ -337,6 +337,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_records.cpp"
         "${_pkp}/world/server/pkp_world_actions.cpp"
         "${_pkp}/world/server/pkp_world_challenge_players.cpp"
+        "${_pkp}/world/server/pkp_world_campaigns.cpp"
         "${_pkp}/world/server/pkp_world_menu_ops.cpp"
         "${_pkp}/world/server/pkp_world_tree_hits.cpp"
         "${_pkp}/world/server/pkp_world_story_notices.cpp"
@@ -375,6 +376,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_followers.cpp"
         "${_pkp}/world/server/pkp_world_party_sync.cpp"
         "${_pkp}/world/server/pkp_world_stand_sync.cpp"
+        "${_pkp}/world/server/pkp_world_bubble_sync.cpp"
         "${_pkp}/world/server/pkp_world_passcode.cpp"
         "${_pkp}/world/server/pkp_world_event_watch.cpp"
         "${_pkp}/world/server/pkp_world_moments.cpp"
@@ -413,6 +415,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_album.cpp"
         "${_pkp}/world/terminal/pkp_terminal_box.cpp"
         "${_pkp}/world/terminal/pkp_terminal_bubble_log.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_bubbles.cpp"
         "${_pkp}/world/terminal/pkp_terminal_build_bubble.cpp"
         "${_pkp}/world/terminal/pkp_terminal_challenge_flags.cpp"
         "${_pkp}/world/terminal/pkp_terminal_character.cpp"
@@ -447,6 +450,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_outbound.cpp"
         "${_pkp}/world/terminal/pkp_terminal_tunnel_session.cpp"
         "${_pkp}/world/terminal/pkp_terminal_habitats.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_house_text.cpp"
         "${_pkp}/world/terminal/pkp_terminal_world_items.cpp"
         "${_pkp}/world/terminal/pkp_terminal_item_requests.cpp"
         "${_pkp}/world/terminal/pkp_terminal_own_waits.cpp"
@@ -530,7 +534,22 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_craft.cpp"
         "${_pkp}/ui/pkp_key_guide.cpp"
         "${_pkp}/ui/pkp_sort.cpp"
-        "${_pkp}/ui/pkp_title.cpp")
+        "${_pkp}/ui/pkp_title.cpp"
+        # the tabs in the game's Settings screen, as in solo (pkp_options.cpp leaves out what is not in co-op)
+        "${_pkp}/ui/pkp_item_edit.cpp"
+        "${_pkp}/ui/pkp_options.cpp"
+        "${_pkp}/ui/pkp_options_capture.cpp"
+        "${_pkp}/ui/pkp_options_icons.cpp"
+        "${_pkp}/ui/pkp_options_ids.cpp"
+        "${_pkp}/ui/pkp_options_items.cpp"
+        "${_pkp}/ui/pkp_options_model.cpp"
+        "${_pkp}/ui/pkp_options_mods.cpp"
+        "${_pkp}/ui/pkp_options_online.cpp"
+        "${_pkp}/ui/pkp_options_players.cpp"
+        "${_pkp}/ui/pkp_options_rows.cpp"
+        "${_pkp}/ui/pkp_options_time.cpp"
+        "${_pkp}/ui/pkp_player_session.cpp"
+        "${_pkp}/ui/pkp_time.cpp")
     target_link_libraries(nxrt_game_pkp_terminal PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp_terminal PRIVATE

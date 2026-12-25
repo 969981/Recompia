@@ -73,7 +73,7 @@ constexpr bool tables_fit() {
 static_assert(tables_fit(), "a table of shared bytes in core/pkp_layout.h has an empty row, an overlap, a row outside the shared regions, or shares what a game event brings");
 // Every number was read in the 3.0.0 game. One wrong start or end shares or saves the wrong bytes, so a 3.0.0 build takes no other set: prove a
 // changed row in both games, then put its hash here (the error names both).
-constexpr uint64_t kProvenHash = kGameBuild == 201 ? tables_hash() : 0x9fefc14988a83f68ull;
+constexpr uint64_t kProvenHash = kGameBuild == 201 ? tables_hash() : 0x08b6532650a2225dull;
 static_assert(tables_hash() == kProvenHash, "a table of shared bytes differs from the set proven for game 3.0.0");
 
 }  // namespace

@@ -14,6 +14,7 @@
 #include "nxrt/qpc.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
+#include "world/server/pkp_world_pc_lesson.h"
 #include "world/server/pkp_world_story_players.h"
 #include "world/server/pkp_world_story_reader.h"
 #include "world/server/pkp_world_talks.h"
@@ -55,6 +56,7 @@ bool g_posting = false;       // the notice that runs is one of these
 uint32_t g_native = 0;
 unsigned g_town_presses = 0;  // how often a press began the town's introduction since the server started
 bool g_welcome_waits = false; // its second event is due
+bool g_welcome_pc_waited = false;
 
 struct Cell {
     int x, y, z;
@@ -154,11 +156,20 @@ bool queue_event(::Ctx* c, uint32_t event, uint32_t callback) {
 }
 
 // The introduction of the free-build town. The game leaves it out in a session, where it asks for the press and for the closed computer;
-// here the press asks for it, and the first event's end for the second. Whatever is refused here, the player has the computer's menu.
-// False: not yet.
-bool town_event(::Ctx* c, const Notice& n) {
+// here the press asks for it, and the first event's end waits for the player to close the computer before queueing the second. Whatever is
+// refused here, the player has the computer's menu. False: not yet.
+bool town_event(::Ctx* c, Notice& n) {
     const bool press = n.a == L::kTownFirstStart;
     const std::string taken = talks::taken();   // an event that starts within a talk becomes a part of it, with that talk's player
+    if (!press && actions::who_in(n.slot) == n.who && town::is_new(g_base) && pc_lesson::in_menu(n.slot)) {
+        if (!g_welcome_pc_waited) {
+            g_welcome_pc_waited = true;
+            NXLOG_I(kTag, "story notice: the town's introduction for %s: waiting for the computer's menu to close before the Professor's talk",
+                    n.who.c_str());
+        }
+        n.since_ns = qpc::now_ns();
+        return false;
+    }
     const double waited = static_cast<double>(qpc::now_ns() - n.since_ns) / 1e9;
     const char* no = actions::who_in(n.slot) != n.who ? "the player has left"
                      : !town::is_new(g_base) ? "this area has none, or had it already"
@@ -170,14 +181,14 @@ bool town_event(::Ctx* c, const Notice& n) {
     if (no) {
         NXLOG_I(kTag, "story notice: the town's introduction, event %u for %s: not played after %.2f s: %s%s%s", n.a, n.who.c_str(), waited, no,
                 press || taken.empty() ? "" : ", behind: ", press ? "" : taken.c_str());
-        if (!press) g_welcome_waits = false;
+        if (!press) g_welcome_waits = g_welcome_pc_waited = false;
         return true;
     }
     if (!taken.empty()) return false;
     const bool first = press && g_town_presses < kFirstStarts;
     if (!queue_event(c, first ? L::kTownFirstStart : L::kTownWelcome, first ? L::kTownFirstStartCallback : L::kTownWelcomeCallback)) return false;
     if (press) ++g_town_presses;
-    else g_welcome_waits = false;
+    else g_welcome_waits = g_welcome_pc_waited = false;
     story_players::involved(n.slot, how(n.kind));
     NXLOG_I(kTag, "story notice: the town's introduction for %s: %s queued after %.2f s, press %u", n.who.c_str(),
             first ? "the first start of the computer" : "the Professor's talk", waited, g_town_presses);
@@ -258,7 +269,7 @@ std::string started(const Queue& before, const Queue& after) {
 enum class Result { Posted, Wait };
 
 // As the player who acted; one who has left still counts, the story is everyone's.
-Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
+Result deliver(::Ctx* c, Notice& n, uint64_t gm, uint64_t scheduler) {
     if (of_town(n)) return town_event(c, n) ? Result::Posted : Result::Wait;
     if (of_machine(n)) return machine_talk(c, n) ? Result::Posted : Result::Wait;
     bool busy = false, no_creature = false, had = false;
@@ -362,6 +373,7 @@ void stop() {
     g_native = 0;
     g_town_presses = 0;
     g_welcome_waits = false;
+    g_welcome_pc_waited = false;
 }
 
 void add(unsigned slot, const proto::Intent& in) {
@@ -418,6 +430,7 @@ void town_event_over(unsigned slot, uint32_t event, bool whole) {
     n.a = L::kTownWelcome;
     put(std::move(n));
     g_welcome_waits = true;
+    g_welcome_pc_waited = false;
 }
 
 bool scene_waits(uint32_t scene) {

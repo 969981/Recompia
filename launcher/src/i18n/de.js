@@ -1386,4 +1386,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'In diesem Ordner sind Spielstände aus dem ersten Online-Koop. Wähle einen in der Liste.',
   'A house did not finish loading, so the game had to close. Join again.': 'Ein Haus wurde nicht fertig geladen, deshalb musste das Spiel beendet werden. Tritt wieder bei.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Ein Haus wurde nicht fertig geladen, weil der Grafikspeicher für das Spiel voll war, deshalb musste das Spiel beendet werden. Tritt wieder bei. Wenn es noch einmal passiert, stelle in den Einstellungen eine niedrigere Renderauflösung ein.',
+  'Game language': 'Spielsprache',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'Im Koop behält Automatisch die Sprache deines Spielstands (oder Windows bei einem neuen Spielstand) und eine gewählte Sprache gilt ab dem nächsten Start. Im Einzelspieler mit vorhandenem Spielstand änderst du die Sprache in den Einstellungen auf dem Titelbildschirm.',
+  'Your photo album was copied to this PC.': 'Dein Fotoalbum wurde auf diesen PC kopiert.',
+  'Photo album kept': 'Fotoalbum behalten',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": 'Dein Koop-Fotoalbum auf diesem PC enthält bereits Fotos, daher wurde es behalten und die Fotos aus dem importierten Spielstand wurden nicht darüber kopiert.',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': 'Schließe zuerst das Koop-Spiel, damit dein Fotoalbum kopiert werden kann. Es wird beim nächsten Start dieser Welt kopiert.',
+  'Could not copy your photo album to this PC.': 'Dein Fotoalbum konnte nicht auf diesen PC kopiert werden.',
 };

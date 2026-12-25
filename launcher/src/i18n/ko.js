@@ -1386,4 +1386,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': '그 폴더에는 첫 온라인 협동 저장 데이터가 있습니다. 목록에서 하나를 고르세요.',
   'A house did not finish loading, so the game had to close. Join again.': '집을 끝까지 불러오지 못해 게임을 종료해야 했습니다. 다시 참가하세요.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': '게임용 그래픽 메모리가 가득 차 집을 끝까지 불러오지 못해 게임을 종료해야 했습니다. 다시 참가하세요. 또 발생하면 설정에서 렌더 해상도를 낮추세요.',
+  'Game language': '게임 언어',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': '협동 플레이에서는 자동이 저장 데이터의 언어(새 저장 데이터는 Windows 언어)를 유지하며, 언어를 선택하면 다음 실행부터 적용됩니다. 기존 저장 데이터가 있는 싱글 플레이에서는 타이틀 화면의 설정에서 언어를 변경하세요.',
+  'Your photo album was copied to this PC.': '사진 앨범이 이 PC로 복사되었습니다.',
+  'Photo album kept': '사진 앨범 유지됨',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": '이 PC의 협동 사진 앨범에 이미 사진이 있어 그대로 유지했으며, 가져온 저장 파일의 사진을 덮어쓰지 않았습니다.',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': '사진 앨범을 복사하려면 먼저 협동 게임을 닫아 주세요. 다음에 이 월드를 시작할 때 복사됩니다.',
+  'Could not copy your photo album to this PC.': '사진 앨범을 이 PC로 복사할 수 없습니다.',
 };

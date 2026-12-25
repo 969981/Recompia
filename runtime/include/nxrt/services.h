@@ -108,6 +108,7 @@ struct TitleProfile {
                                                            // Non-zero turns on the SDK's virtual address memory manager (nn::os VAMM).
     // console
     Language language = Language::AmericanEnglish;         // [system] language (name, e.g. AmericanEnglish)
+    bool language_explicit = false;                        // true when chosen via [system] language or controls.ini [tweaks] language (not auto/Windows)
     int region = 1;                                        // [system] region: Japan 0, USA 1, Europe 2, Australia 3, HongKongTaiwanKorea 4, China 5 (name or number; Switchbrew RegionCode)
     std::string firmware = "12.1.0";                       // [system] firmware  (set:sys GetFirmwareVersion)
     std::string device_nickname = "nxrt";                  // [system] nickname

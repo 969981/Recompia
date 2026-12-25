@@ -721,6 +721,7 @@ export async function render(el, ctx) {
         },
       });
       toast(t('World server started'), 'ok');
+      showAlbumOutcome(status.album, false);
       if (andJoin) {
         joiningWhenReady = true;
         busy = false;
@@ -847,6 +848,20 @@ export async function render(el, ctx) {
     if (yes) await doCreate(save.path, false);
   }
 
+  async function showAlbumOutcome(album, modal) {
+    if (album === 'copied') {
+      toast(t('Your photo album was copied to this PC.'), 'ok');
+    } else if (album === 'kept_existing') {
+      const msg = t("Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.");
+      if (modal) await confirm({ title: t('Photo album kept'), body: msg, ok: t('OK'), alert: true });
+      else toast(msg, '');
+    } else if (album === 'game_running') {
+      toast(t('Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.'), 'error');
+    } else if (album === 'failed') {
+      toast(t('Could not copy your photo album to this PC.'), 'error');
+    }
+  }
+
   async function doCreate(sourceDirOverride, pickFolder) {
     const nameEl = el.querySelector('#ws-create-name');
     createName = normalizeWorldName(nameEl ? nameEl.value : createName);
@@ -876,6 +891,7 @@ export async function render(el, ctx) {
       await refreshBackups();
       await persistConfig();
       toast(t('Created server world {name}', { name: created.name }), 'ok');
+      await showAlbumOutcome(created.album, true);
     } catch (e) {
       toast(errText(e), 'error');
     } finally {
@@ -886,6 +902,7 @@ export async function render(el, ctx) {
 
   function bind() {
     bindCoopBetaNotice(el);
+    el.querySelector('#ws-game-language')?.addEventListener('click', () => ctx.go('settings', { section: 'game' }));
     el.querySelectorAll('input[name="ws-tab"]').forEach((r) => {
       r.addEventListener('change', () => {
         if (!r.checked || r.value === tab) return;
@@ -1296,10 +1313,13 @@ export async function render(el, ctx) {
             <h1>${esc(t('Co-op'))}</h1>
             <p class="ws-subtitle">${esc(t('Host a shared persistent world on this PC, or join a friend\'s world.'))}</p>
           </div>
-          ${segmented('ws-tab', [
-            { value: 'host', label: t('Host a world') },
-            { value: 'join', label: t('Join a world') },
-          ], tab, { label: t('Co-op') })}
+          <div class="ws-actions">
+            <button class="btn quiet sm" id="ws-game-language">${esc(t('Game language'))}</button>
+            ${segmented('ws-tab', [
+              { value: 'host', label: t('Host a world') },
+              { value: 'join', label: t('Join a world') },
+            ], tab, { label: t('Co-op') })}
+          </div>
         </div>
         ${coopBetaNotice()}
         <div id="ws-coop-setup"></div>

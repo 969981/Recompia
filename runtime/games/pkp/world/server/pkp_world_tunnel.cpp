@@ -31,6 +31,7 @@
 #include "world/server/pkp_world_tunnel_admission.h"
 #include "world/server/pkp_world_tunnel_session.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_habitats.h"
 #include "world/shared/pkp_world_ledger.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_msg_refusal.h"
@@ -548,6 +549,7 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
 
         uint32_t sub_info = 0;
         admission::TerrainTarget terrain;
+        std::vector<uint8_t> rides;   // a handcar request: the rides before it
         bool relayed = false;
         std::vector<uint8_t> relay_payload;
         const bool item_request = net_codec::is_item_request(pkt.type_hash);
@@ -619,6 +621,7 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                 NXLOG_I(kTag, "tram: slot %u seq=%u asked %s (kind %u, cell %08x, tram %u seat %u)", slot, pkt.seq, act, kind,
                         guest::rd<uint32_t>(msg + L::kTramCellOff), unsigned(guest::rd<uint8_t>(msg + L::kTramSlotOff)),
                         unsigned(guest::rd<uint8_t>(msg + L::kTramSeatOff)));
+                rides = habitats::handcar_rows(s.base);
                 return true;
             }
             return true;
@@ -676,6 +679,8 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
             if (pkt.type_hash == L::kMsgHashTram) {
                 if (g_scope.tram_refused)
                     NXLOG_I(kTag, "tram: slot %u seq=%u refused by the game (kind %u -> reply %u)", slot, pkt.seq, sub_info, g_scope.tram_refuse_kind);
+                else if (habitats::handcar_rows(s.base) == rides)
+                    NXLOG_I(kTag, "tram: slot %u seq=%u changed no ride (kind %u)%s", slot, pkt.seq, sub_info, sub_info == 4 ? ": no ride of this player" : "");
                 else
                     NXLOG_I(kTag, "tram: slot %u seq=%u accepted (kind %u)", slot, pkt.seq, sub_info);
             }

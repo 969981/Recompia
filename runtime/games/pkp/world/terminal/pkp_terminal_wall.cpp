@@ -132,6 +132,13 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         // Resting at the Pokemon Center machine sets a bit of the stage flags word; tell_center_machine() sees it.
         if (L::kCenterMachineCmd && r_off == L::kCenterMachineWord && nxrt::guest_function_of(host_rip) == s.base + L::kCenterMachineCmd)
             return ww::FaultAction::Release;
+        // Inspecting a creature trace sets its hint bit in m_habitatHistory[hab]+4 inline; release it (forwarded in habitats::on_hint_told).
+        if (L::kTraceInvestigate && r_off >= L::kHabitatHistory + L::kHabitatHistorySize + 4 &&
+            r_off < L::kHabitatHistory + (L::kHabitatMax + 1) * L::kHabitatHistorySize &&
+            (r_off - L::kHabitatHistory) % L::kHabitatHistorySize == 4 &&
+            nxrt::guest_function_of(host_rip) == s.base + L::kTraceInvestigate) {
+            return ww::FaultAction::Release;
+        }
         if (box::may_write(r_off)) return ww::FaultAction::Release;   // the game's box screen moving items (pkp_terminal_box.h)
         if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
         if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)
@@ -141,6 +148,8 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         if (item_requests::edits_building(s.root, r_off, fn_rel)) return ww::FaultAction::Release;   // a kit this player opens or closes
         if (r_off >= L::kHouseInside && r_off < L::kHouseInside + 4) return ww::FaultAction::Release;   // which house its player is in
         if (r_off >= L::kPhotoAlbum && r_off < L::kSaveRootSize) return ww::FaultAction::Release;   // the player's own photo album
+        // The player's own options and button assignments, saved in a file of this PC only. The name and user id before them stay guarded.
+        if (r_off >= L::kSystemOptions && r_off < L::kSaveCommon) return ww::FaultAction::Release;
         if (album::may_write(r_off)) return ww::FaultAction::Release;   // what the game's packing renews while it writes that album
         // The photo screen marks what was photographed for the first time; the server is told (pkp_terminal_photo_count.h).
         if (r_off > L::kPhotoHistory && r_off <= L::kPhotoHistory + L::kPhotoSubjectMax) return ww::FaultAction::Release;

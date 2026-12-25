@@ -32,6 +32,7 @@
 #include "world/terminal/pkp_terminal_character.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_stands.h"
+#include "world/terminal/pkp_terminal_bubbles.h"
 #include "world/terminal/pkp_terminal_habitats.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
@@ -58,6 +59,7 @@ using proto::kTag;
 
 constexpr int kPumpMs = 5;
 constexpr int kGoodbyeMs = 500;            // the longest a closing window waits for the client's lock
+constexpr double kLeaveSeconds = 1.0;       // the longest a chosen way out waits until the server has this player's last messages
 constexpr double kWaitLogSeconds = 5.0;
 constexpr double kWaitTellSeconds = 15.0;    // a save takes about 5 s: after this long the player is told what the wait is about
 constexpr const char* kWaitNotice = "pkp.join_wait";
@@ -354,6 +356,7 @@ void TerminalClient::on_message(const wl::Event& e) {
             if (state_ != State::Joined) return;
             if (ev.event == layout::kGameEventParty) follow::on_incoming(ev);
             else if (ev.event == layout::kGameEventStand) stands::on_incoming(ev);
+            else if (ev.event == layout::kGameEventBubble) bubbles::on_incoming(ev);
             else if (habitats::carries(ev.event)) habitats::on_incoming(std::move(ev), ++wire_seq_);
             else world_items::on_incoming(std::move(ev), ++wire_seq_);
             return;
@@ -602,7 +605,8 @@ void TerminalClient::frame(double now_s) {
     carry::frame(wc::own_player::placed());
     send_position(now_s);
     send_replies();
-    if (leave::take()) return end("the player left from the pause menu");   // after the last changes went out
+    if (leave::take()) leave_s_ = now_s;   // after the last changes went out
+    if (leave_s_) return leave_when_sent(now_s);
     if (now_s - rtt_log_s_ < 1.0) return;
     rtt_log_s_ = now_s;
     NXLOG_I(kTag, "terminal: 1s: %llu states (%llu rows, %llu B), %llu spawns, %llu despawns, %llu times; %llu pos out (%u total)",
@@ -617,6 +621,22 @@ void TerminalClient::frame(double now_s) {
     rx_despawns_log_ = rx_despawns_;
     rx_times_log_ = rx_times_;
     pos_tx_log_ = pos_tx_;
+}
+
+// The server frees the seat and saves at the goodbye, so what this player did last has to be there first: the link's goodbye does not wait
+// for messages still on their way. No thread waits here; the game keeps drawing.
+void TerminalClient::leave_when_sent(double now_s) {
+    wl::Stats st;
+    const bool known = link_->stats(conn_, &st);
+    const double waited = now_s - *leave_s_;
+    if (known && st.queued_bytes && waited < kLeaveSeconds) return;
+    if (known && st.queued_bytes)
+        NXLOG_W(kTag, "terminal: leaving without waiting any longer: the server has not confirmed %zu bytes (%zu frames) after %.2f s", st.queued_bytes,
+                st.in_flight, waited);
+    else
+        NXLOG_I(kTag, "terminal: leaving: the server has everything this player sent, after %.2f s", waited);
+    say_goodbye("the player left from the pause menu");
+    end("the player left from the pause menu");
 }
 
 void TerminalClient::stop() {
@@ -647,9 +667,13 @@ void TerminalClient::goodbye(const char* why) {
         NXLOG_I(kTag, "terminal: no goodbye to the server (%s): the session had already ended", why);
         return;
     }
-    // The link sends its goodbye twice before it returns. Other threads may still hold messages for it, so it is stopped, not freed.
-    link_->stop(proto::kByeClientQuit, "player closed recompia-world");
+    say_goodbye(why);
     state_ = State::Ended;
+}
+
+// The link sends its goodbye twice before it returns. Other threads may still hold messages for it, so it is stopped, not freed.
+void TerminalClient::say_goodbye(const char* why) {
+    link_->stop(proto::kByeClientQuit, "player closed recompia-world");
     NXLOG_I(kTag, "terminal: goodbye sent to the server (%s)", why);
 }
 

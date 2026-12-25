@@ -8,7 +8,7 @@ std::vector<uint8_t> encode(const Roster& m) {
     Writer w;
     w.u8(static_cast<uint8_t>(m.players.size()));
     for (const Roster::Player& p : m.players) {
-        w.u8(p.member).u8(p.sex);
+        w.u8(p.member).u8(p.sex).u32(p.picture);
         w.bytes(p.uid, sizeof p.uid);
         w.str(p.name);
     }
@@ -21,6 +21,7 @@ bool decode(const uint8_t* body, size_t n, Roster* m, std::string* why) {
     for (Roster::Player& p : m->players) {
         p.member = r.u8();
         p.sex = r.u8();
+        p.picture = r.u32();
         r.bytes(p.uid, sizeof p.uid);
         p.name = r.str();
         if (!r.ok || !p.member || p.name.size() > kMaxRosterName) {

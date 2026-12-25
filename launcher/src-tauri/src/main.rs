@@ -125,6 +125,7 @@ mod update_apply;
 mod update_game;
 mod update_cmds;
 mod window;
+mod world_album;
 mod world_server;
 mod world_server_cmds;
 mod world_source;

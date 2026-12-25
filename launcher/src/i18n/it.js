@@ -1386,4 +1386,11 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Quella cartella contiene salvataggi della prima co-op online. Scegline uno nell\'elenco.',
   'A house did not finish loading, so the game had to close. Join again.': 'Una casa non ha finito di caricarsi, quindi il gioco si è dovuto chiudere. Unisciti di nuovo.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Una casa non ha finito di caricarsi perché la memoria grafica per il gioco era piena, quindi il gioco si è dovuto chiudere. Unisciti di nuovo. Se succede ancora, imposta una Risoluzione di rendering più bassa nelle Impostazioni.',
+  'Game language': 'Lingua del gioco',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'In cooperativa, Automatico mantiene la lingua del salvataggio (o Windows per un nuovo salvataggio) e scegliere una lingua si applica dal prossimo avvio. In giocatore singolo con un salvataggio esistente, cambia la lingua nelle Impostazioni dalla schermata del titolo.',
+  'Your photo album was copied to this PC.': 'Il tuo album fotografico è stato copiato su questo PC.',
+  'Photo album kept': 'Album fotografico mantenuto',
+  "Your co-op photo album on this PC already has photos, so it was kept and the imported save's photos were not copied over it.": 'Il tuo album fotografico co-op su questo PC contiene già delle foto, quindi è stato mantenuto e le foto del salvataggio importato non sono state copiate sopra.',
+  'Close the co-op game first so your photo album can be copied. It will be copied the next time you start this world.': 'Chiudi prima il gioco co-op per poter copiare il tuo album fotografico. Verrà copiato la prossima volta che avvii questo mondo.',
+  'Could not copy your photo album to this PC.': 'Impossibile copiare il tuo album fotografico su questo PC.',
 };
