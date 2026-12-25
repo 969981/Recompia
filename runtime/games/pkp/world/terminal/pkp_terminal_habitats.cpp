@@ -77,6 +77,15 @@ void papers_frame(::Ctx* c) {
     g_papers = now;
 }
 
+// Story dig spots have no host event; their found bits come with the shared state. Clear any spot whose found bit is now set.
+void spots_frame(::Ctx* c) {
+    const uint32_t cleared = hb::clear_found_spots(c, g_base);
+    if (!cleared) return;
+    for (uint32_t id = 1; id <= L::kSpotCount; ++id)
+        if (cleared & (1u << (id - 1)))
+            NXLOG_I(kTag, "habitats: story dig spot %u was dug up: cleared and glow ended", id);
+}
+
 void drop_old_rooms() {
     if (!g_drop_rooms.exchange(false)) return;
     g_rooms.clear();
@@ -278,6 +287,7 @@ void game_frame(::Ctx* c) {
     if (g_base) {
         rooms_frame(c);
         papers_frame(c);
+        spots_frame(c);
     }
     const uint64_t now = qpc::now_ns();
     if (!g_base || !hb::ready(g_base) || now - g_summary_at < kSummaryEveryNs) return;

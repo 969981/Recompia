@@ -180,6 +180,33 @@ Buried buried_item(uint64_t base, uint32_t row) {
     return b;
 }
 
+uint32_t clear_found_spots(::Ctx* c, uint64_t base) {
+    const uint64_t dug = buried(base), root = base ? guest::deref(base + L::kSaveRoot) : 0;
+    if (!dug || !root || !L::kSpotFound || !L::kGlowKill) return 0;
+    if (!guest::ok(dug + L::kSpots, uint64_t{L::kSpotCount} * L::kSpotSize) ||
+        !guest::ok(root + L::kSpotFound, (L::kSpotCount >> 3) + 1))
+        return 0;
+    uint32_t cleared = 0;
+    for (uint32_t id = 1; id <= L::kSpotCount; ++id) {
+        const uint8_t bits = guest::rd<uint8_t>(root + L::kSpotFound + (id >> 3));
+        if (!(bits & (1u << (id & 7)))) continue;
+        const uint64_t at = dug + L::kSpots + uint64_t{id - 1} * L::kSpotSize;
+        const uint8_t valid = guest::rd<uint8_t>(at + L::kSpotValid);
+        const uint16_t handle = guest::rd<uint16_t>(at + L::kSpotGlow);
+        if (!valid && handle >= L::kGlowNone) continue;
+        guest::wr<uint16_t>(at, 0);
+        if (handle < L::kGlowNone) {
+            guest::call_nf<1, 1>(c, base + L::kGlowKill, {at + L::kSpotGlow}, {0.0f}, nullptr, guest::scratch(c, 0x200));
+            guest::wr<uint16_t>(at + L::kSpotGlow, L::kGlowNone);
+        }
+        guest::wr<uint8_t>(at + L::kSpotStage, 0);
+        guest::wr<uint16_t>(at + L::kSpotKey, 0);
+        guest::wr<uint8_t>(at + L::kSpotValid, 0);
+        cleared |= 1u << (id - 1);
+    }
+    return cleared;
+}
+
 Summary summary(uint64_t base) {
     Summary s;
     const uint64_t root = guest::deref(base + L::kSaveRoot), list = arrivals(base);
