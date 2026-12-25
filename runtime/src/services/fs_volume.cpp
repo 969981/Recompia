@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#if defined(__APPLE__)
+#include <cstdlib>
+#endif
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -268,6 +271,32 @@ std::string numbered_copy_of(const std::string& name) {
     return name.substr(0, space) + name.substr(dot);
 }
 
+#if defined(__APPLE__)
+// ".NAME.BIN.icloud" -> "NAME.BIN": the placeholder macOS iCloud Drive leaves when it evicts a file. Empty: another name.
+std::string icloud_placeholder_of(const std::string& name) {
+    static constexpr const char kSuffix[] = ".icloud";
+    static constexpr size_t kSuffixLen = sizeof(kSuffix) - 1;
+    if (name.size() <= 1 + kSuffixLen || name[0] != '.') return {};
+    if (name.compare(name.size() - kSuffixLen, kSuffixLen, kSuffix) != 0) return {};
+    return name.substr(1, name.size() - 1 - kSuffixLen);
+}
+
+bool in_macos_icloud_path(const stdfs::path& root) {
+    std::error_code ec;
+    const stdfs::path canon = stdfs::weakly_canonical(root, ec);
+    const std::string p = to_u8(ec ? root : canon);
+    if (p.find("/Library/Mobile Documents/") != std::string::npos) return true;
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) return false;
+    const std::string h(home);
+    auto under = [&](const std::string& sub) {
+        const std::string prefix = h + sub;
+        return p == prefix || (p.size() > prefix.size() && p.compare(0, prefix.size(), prefix) == 0 && p[prefix.size()] == '/');
+    };
+    return under("/Desktop") || under("/Documents");
+}
+#endif
+
 // Names, once per save folder, the files that are there only as numbered copies: the game no longer finds them (without a visited
 // area's file it sends the player back to the area they came from, #1306, #1037).
 void report_numbered_copies(const stdfs::path& root) {
@@ -277,16 +306,42 @@ void report_numbered_copies(const stdfs::path& root) {
         std::lock_guard<std::mutex> lk(mu);
         if (!seen.insert(root).second) return;
     }
+#if defined(__APPLE__)
+    if (in_macos_icloud_path(root)) {
+        NXLOG_W("fs", "save %s is inside a folder macOS may sync with iCloud Drive (Desktop, Documents, or Mobile Documents):"
+                      " iCloud Drive can rename or evict save files while the game runs", to_u8(root).c_str());
+    }
+    int evicted_count = 0;
+    std::set<std::string> evicted;
+#endif
     int copies = 0;
     std::set<std::string> lost;
     std::error_code ec;
     for (stdfs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string original = numbered_copy_of(to_u8(it->path().filename()));
+        const std::string fname = to_u8(it->path().filename());
+#if defined(__APPLE__)
+        if (const std::string orig = icloud_placeholder_of(fname); !orig.empty()) {
+            ++evicted_count;
+            std::error_code e2;
+            if (!stdfs::exists(it->path().parent_path() / u8(orig), e2) && !e2) evicted.insert(orig);
+            continue;
+        }
+#endif
+        const std::string original = numbered_copy_of(fname);
         if (original.empty()) continue;
         ++copies;
         std::error_code e2;
         if (!stdfs::exists(it->path().parent_path() / u8(original), e2) && !e2) lost.insert(original);
     }
+#if defined(__APPLE__)
+    if (evicted_count) {
+        std::string names;
+        for (const std::string& n : evicted) names += (names.empty() ? "" : ", ") + n;
+        NXLOG_W("fs", "save %s holds %d iCloud placeholder file(s) (\".NAME.icloud\"): iCloud Drive evicted them, so the game"
+                      " cannot open them; missing under their own name: %s", to_u8(root).c_str(), evicted_count,
+                names.empty() ? "none" : names.c_str());
+    }
+#endif
     if (!copies) return;
     std::string names;
     for (const std::string& n : lost) names += (names.empty() ? "" : ", ") + n;
