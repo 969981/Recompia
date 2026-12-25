@@ -1846,10 +1846,16 @@ constexpr uint64_t kLooksPart = V300(0x2528, 0), kLooksActor = 8, kLooksChara = 
 // Which creatures belong to a running photo contest and where (new in 3.0.0; 2.0.1a has none, and no row): save root + kContestRows +
 // chara * kContestRowSize, u8 + 8 area, u8 + 9 place (-1..2). A visitor's game reads its copy at save root + kContestRowsHostCopy.
 constexpr uint32_t kContestRows = V300(0x258f30, 0), kContestRowSize = V300(0x10, 0), kContestRowsHostCopy = V300(0x16e7c68, 0);
+// Resident comfort (one record per creature): save root + kComfortOwn + chara * kComfortSize.
+// A visitor's game reads its host copy at save root + kComfortHostCopy (PC list and comfort getters).
+constexpr uint32_t kComfortOwn = 0xa2150u, kComfortSize = 0x610u;
+constexpr uint32_t kComfortEnd = kComfortOwn + kCharaCount * kComfortSize;
+constexpr uint32_t kComfortHostCopy = V300(0x1535028u, 0x1564d58u);
 inline constexpr SharedRegion kSharedRegions[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, "friendship (one record per creature)", true},
     {0x8b860, 0x93ba0, "homes (m_Home: which habitat or house each creature lives in, P7w)"},
     {kTalkRecOwn, kTalkRecEnd, "story talks (one record per creature)", true},   // what the story lets a creature say: its bubble
+    {kComfortOwn, kComfortEnd, "resident comfort (one record per creature)"},
     {0x22fef0, 0x23c3d0, "general requests (one entry per chara, P6b)", true},
 #if PKP_GAME_BUILD == 300
     {kWorn, kWorn + kCharaCount * kWornSize, "what each creature wears", true},
@@ -1924,6 +1930,7 @@ struct HostCopy {
 };
 inline constexpr HostCopy kHostCopies[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, kFriendHostCopy, kFriendSize, "friendship"},
+    {kComfortOwn, kComfortEnd, kComfortHostCopy, kComfortSize, "resident comfort"},
     {kGeneralRequests, kGeneralRequests + kGeneralRequestCount * kGeneralRequestSize, kGeneralRequestsHostCopy, kGeneralRequestSize, "daily requests"},
     {kTalkRecOwn, kTalkRecEnd, kTalkRecHostCopy, kTalkRecSize, "story talks"},
 #if PKP_GAME_BUILD == 300
