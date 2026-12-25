@@ -127,6 +127,8 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         // The player answers "Always Display Handy Bag": the game writes back the whole word, but only this function changes nothing else in it.
         if (L::kHandyBagSet && r_off == L::kHandyBagWord && nxrt::guest_function_of(host_rip) == s.base + L::kHandyBagSet)
             return ww::FaultAction::Release;
+        // This player's game notes that its special area music is over. The note belongs to this game; the story flags in the word stay as they are.
+        if (L::kMusicStep && r_off == L::kMusicOverWord && nxrt::guest_function_of(host_rip) == s.base + L::kMusicStep) return ww::FaultAction::Release;
         // Resting at the Pokemon Center machine sets bit 2 of the stage flags word; release it and forward the mark to the server on the game thread.
         if (L::kCenterMachineCmd && r_off == L::kCenterMachineWord && nxrt::guest_function_of(host_rip) == s.base + L::kCenterMachineCmd) {
             s.center_machine_mark.store(true, std::memory_order_release);

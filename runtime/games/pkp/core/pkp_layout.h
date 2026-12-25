@@ -2644,6 +2644,10 @@ struct OwnBits {
 // (player, on) reads the word, changes this bit and writes all four bytes back.
 constexpr uint32_t kHandyBagWord = V300(0x6ed4b8u, 0u), kHandyBagBit = V300(0x200u, 0u);
 constexpr uint64_t kHandyBagSet = V300(0x62db2cull, 0ull);
+// The area music's own note that the special music which plays while a certain creature is there is over: bit 0x200 of the word whose first
+// byte holds the story flags. Its step function writes all four bytes back and changes nothing else. Only the music reads the bit.
+constexpr uint32_t kMusicOverWord = V300(0x994e68u, 0u);
+constexpr uint64_t kMusicStep = V300(0x10a1d4ull, 0ull);
 constexpr uint32_t kCenterMachineWord = V300(0x1400af8u, 0x13d3630u), kCenterMachineBit = 4u;
 constexpr uint64_t kCenterMachineCmd = V300(0x48896cull, 0x43c758ull);
 inline constexpr OwnBits kClientOwnBits[] = {
