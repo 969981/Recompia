@@ -97,7 +97,7 @@ constexpr Row kRows[] = {
     {L::kPartyRequest, kToServer, kAllKinds, Sender::Actor, L::kPartyReqLeader},
     {0x1f976858u, kToServer, 0, Sender::None, 0, kCreature},
     {0x35398f1du, kToServer, 0, Sender::None, 0, kCreature},
-    {0x3d34246eu, kToClient, 0, Sender::None, 0, kCreature},
+    {0x3d34246eu, kToClient, kAllKinds},
     {0x3f07bfc2u, kToClient, 0, Sender::None, 0, kCreates, false, "the entity stream's despawn removes the creature on every client"},
     {0x2791b850u, kToServer, 0, Sender::None, 0, kCreates},
     {0x1c7a4a84u, kToServer, 0, Sender::None, 0, kCreates},
