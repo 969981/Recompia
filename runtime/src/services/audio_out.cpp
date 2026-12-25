@@ -192,6 +192,50 @@ struct Entry {
     uint64_t stream_end = 0;  // the stream's frame count at the end of this buffer (the host-clock timeline)
 };
 
+// Broken sound that is already in the guest's samples, before any sink (#839, #1249): the sink's own counters show nothing then. A gap is
+// one to four all-zero buffers between audible ones (the guest's mixer was late and the guest filled in zeros); full scale samples are
+// clipping. One line every [audio] stats_interval seconds, for the windows with sound in them.
+class GuestAudioCheck {
+public:
+    void buffer(const int16_t* pcm, size_t samples) {
+        bool audible = false;
+        for (size_t i = 0; i < samples; ++i) {
+            audible |= pcm[i] != 0;
+            full_scale_ += pcm[i] == INT16_MAX || pcm[i] == INT16_MIN;
+        }
+        buffers_++;
+        if (audible) {
+            audible_++;
+            if (heard_ && zero_run_ >= 1 && zero_run_ <= kMaxGap) {
+                gaps_++;
+                gap_buffers_ += zero_run_;
+            }
+            heard_ = true;
+            zero_run_ = 0;
+        } else {
+            zero_run_++;
+        }
+        const Clock::time_point now = Clock::now();
+        if (since_ == Clock::time_point{}) since_ = now;
+        const double secs = std::chrono::duration<double>(now - since_).count();
+        if (!(interval_ > 0.0) || secs < interval_) return;
+        if (audible_)
+            NXLOG_I("audout", "guest samples: %llu buffers in %.1f s, %llu audible, gaps of zeros between audible ones %llu (%llu buffers), full scale samples %llu",
+                    static_cast<unsigned long long>(buffers_), secs, static_cast<unsigned long long>(audible_), static_cast<unsigned long long>(gaps_),
+                    static_cast<unsigned long long>(gap_buffers_), static_cast<unsigned long long>(full_scale_));
+        buffers_ = audible_ = gaps_ = gap_buffers_ = full_scale_ = 0;
+        since_ = now;
+    }
+
+private:
+    static constexpr uint64_t kMaxGap = 4;   // longer is a pause in the sound, not a gap
+    const double interval_ = nxrt::config_get_double("audio", "stats_interval", 10.0);
+    uint64_t buffers_ = 0, audible_ = 0, gaps_ = 0, gap_buffers_ = 0, full_scale_ = 0;
+    uint64_t zero_run_ = 0;
+    bool heard_ = false;
+    Clock::time_point since_{};
+};
+
 // An open audio out or in: its queue, its released tags, its pacing thread and its buffer event. Shared by the IAudio* object
 // (the service) and the registry; the thread only uses it while the object is alive, because every path that drops the object
 // stops the thread first (on_close, the destructor).
@@ -248,6 +292,7 @@ private:
     bool logged_first_ = false;
     float volume_ = 1.0f;
     std::vector<int16_t> pcm_;         // play(): the buffer copied for the sink, kept between buffers (pace thread only)
+    GuestAudioCheck check_;            // what the guest's own samples look like (pace thread only)
     std::thread th_;
     ServiceEvent ev_;                  // readable while released_ is not empty
 };
@@ -414,6 +459,7 @@ HostMark Stream::play(const Entry& e) {
     if (pcm_.size() < samples) pcm_.resize(samples);
     if (readable) std::memcpy(pcm_.data(), reinterpret_cast<const void*>(static_cast<uintptr_t>(e.samples)), static_cast<size_t>(n));
     else std::memset(pcm_.data(), 0, static_cast<size_t>(n));   // silence when the samples cannot be read
+    check_.buffer(pcm_.data(), samples);
     return play_host(rate_, channels_, pcm_.data(), e.frames);
 }
 
