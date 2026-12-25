@@ -234,8 +234,8 @@ int present_tip(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// Inside OwnerScope too: a pickup's answer unlocks a tip there. The server's own unlocks come as bytes, not through this call.
 int on_tip_unlock(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
     return ui_stores::tip_unlock(c->x[0], static_cast<uint32_t>(c->x[1]) & 0xffff, c->x[2] & 1) ? 1 : 0;
 }
 
