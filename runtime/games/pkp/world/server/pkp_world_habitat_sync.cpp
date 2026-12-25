@@ -28,7 +28,7 @@ using proto::kTag;
 constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried = kFirstFind + L::kFindRows,
                    kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
                    kFirstContest = kFirstShelf + L::kShelfRows, kFirstTram = kFirstContest + L::kContestParts,
-                   kAll = kFirstTram + L::kTramRows;
+                   kFirstPhotoSlot = kFirstTram + L::kTramRows, kAll = kFirstPhotoSlot + L::kPhotoSlotRows;
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
@@ -52,22 +52,24 @@ std::vector<std::pair<unsigned, uint16_t>> g_found;
 std::vector<items_sync::Outgoing> g_out;
 
 std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
-    return i < L::kHabitatRows ? std::pair{L::kGameEventHabitat, static_cast<uint16_t>(i)}
-         : i < kFirstFind      ? std::pair{L::kGameEventArrival, static_cast<uint16_t>(i - L::kHabitatRows)}
-         : i < kFirstBuried    ? std::pair{L::kGameEventFind, static_cast<uint16_t>(i - kFirstFind)}
-         : i < kFirstCover     ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
-         : i < kFirstShelf     ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
-         : i < kFirstContest   ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
-         : i < kFirstTram      ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
-         : i < kAll            ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
-                               : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
+    return i < L::kHabitatRows  ? std::pair{L::kGameEventHabitat, static_cast<uint16_t>(i)}
+         : i < kFirstFind       ? std::pair{L::kGameEventArrival, static_cast<uint16_t>(i - L::kHabitatRows)}
+         : i < kFirstBuried     ? std::pair{L::kGameEventFind, static_cast<uint16_t>(i - kFirstFind)}
+         : i < kFirstCover      ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
+         : i < kFirstShelf      ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
+         : i < kFirstContest    ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
+         : i < kFirstTram       ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
+         : i < kFirstPhotoSlot  ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
+         : i < kAll             ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
+                                : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
 }
 
 uint32_t index_of(uint8_t event, uint32_t row) {
     return row + (event == L::kGameEventHabitat ? 0 : event == L::kGameEventArrival ? L::kHabitatRows : event == L::kGameEventFind ? kFirstFind
                   : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
                   : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest
-                  : event == L::kGameEventTram ? kFirstTram : kAll);
+                  : event == L::kGameEventTram ? kFirstTram
+                  : event == L::kGameEventPhotoSlot ? kFirstPhotoSlot : kAll);
 }
 
 // x1 = event, x2 = row, x3 = part number. Only noted: the game may change the row after this.

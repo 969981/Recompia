@@ -3,6 +3,7 @@
 #include "world/shared/pkp_world_habitats.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -43,19 +44,19 @@ uint64_t placed(uint64_t base) {
 }  // namespace
 
 uint32_t rows(uint8_t event) {
-    return event == L::kGameEventArrival ? L::kArrivalRows : event == L::kGameEventHabitat ? L::kHabitatRows
-         : event == L::kGameEventFind    ? L::kFindRows    : event == L::kGameEventBuried  ? L::kRelicCount
-         : event == L::kGameEventCover   ? L::kCoverRows   : event == L::kGameEventRoom    ? L::kBuildingSaveCount
-         : event == L::kGameEventShelf   ? L::kShelfRows   : event == L::kGameEventContest ? L::kContestParts
-         : event == L::kGameEventTram    ? L::kTramRows    : 0;
+    return event == L::kGameEventArrival   ? L::kArrivalRows : event == L::kGameEventHabitat   ? L::kHabitatRows
+         : event == L::kGameEventFind      ? L::kFindRows    : event == L::kGameEventBuried    ? L::kRelicCount
+         : event == L::kGameEventCover     ? L::kCoverRows   : event == L::kGameEventRoom      ? L::kBuildingSaveCount
+         : event == L::kGameEventShelf     ? L::kShelfRows   : event == L::kGameEventContest   ? L::kContestParts
+         : event == L::kGameEventTram      ? L::kTramRows    : event == L::kGameEventPhotoSlot ? L::kPhotoSlotRows : 0;
 }
 
 const char* name(uint8_t event) {
-    return event == L::kGameEventArrival ? "shaking grass" : event == L::kGameEventHabitat ? "habitat"
-         : event == L::kGameEventFind    ? "daily find"    : event == L::kGameEventBuried  ? "buried item"
-         : event == L::kGameEventCover   ? "rug or poster" : event == L::kGameEventRoom    ? "room of building"
-         : event == L::kGameEventShelf   ? "thing in a shelf" : event == L::kGameEventContest ? "photo contest, part"
-         : event == L::kGameEventTram    ? "handcar"       : "?";
+    return event == L::kGameEventArrival   ? "shaking grass" : event == L::kGameEventHabitat   ? "habitat"
+         : event == L::kGameEventFind      ? "daily find"    : event == L::kGameEventBuried    ? "buried item"
+         : event == L::kGameEventCover     ? "rug or poster" : event == L::kGameEventRoom      ? "room of building"
+         : event == L::kGameEventShelf     ? "thing in a shelf" : event == L::kGameEventContest ? "photo contest, part"
+         : event == L::kGameEventTram      ? "handcar"       : event == L::kGameEventPhotoSlot ? "photo slot" : "?";
 }
 
 bool ready(uint64_t base) { return base && arrivals(base) && manager(base) && placed(base); }
@@ -80,6 +81,14 @@ bool find_there(uint64_t base, uint32_t row) {
 
 bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t parts, std::vector<uint8_t>* out) {
     if (row >= rows(event) || !ready(base)) return false;
+    if (event == L::kGameEventPhotoSlot) {
+        const uint64_t root = guest::deref(base + L::kSaveRoot);
+        const uint64_t src = root ? root + L::kPhotoSlots + L::kPhotoSlotInfoOff + uint64_t{row} * L::kPhotoSlotInfoSize : 0;
+        if (!src || !guest::ok(src, L::kPhotoSlotInfoSize)) return false;
+        out->resize(L::kPhotoSlotInfoSize);
+        std::memcpy(out->data(), reinterpret_cast<const void*>(src), L::kPhotoSlotInfoSize);
+        return true;
+    }
     if (event == L::kGameEventCover) return covers::write_event(c, base, row, parts, out);
     if (event == L::kGameEventShelf) return shelves::write_event(c, base, row, parts, out);
     if (event == L::kGameEventContest)
@@ -94,6 +103,21 @@ bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t p
 
 bool read_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t parts, const std::vector<uint8_t>& bytes) {
     if (row >= rows(event) || !ready(base)) return false;
+    if (event == L::kGameEventPhotoSlot) {
+        if (bytes.size() != L::kPhotoSlotInfoSize) return false;
+        const uint64_t root = guest::deref(base + L::kSaveRoot);
+        const uint64_t dst = root ? root + L::kPhotoSlots + L::kPhotoSlotInfoOff + uint64_t{row} * L::kPhotoSlotInfoSize : 0;
+        if (!dst || !guest::ok(dst, L::kPhotoSlotInfoSize)) return false;
+        if (std::memcmp(reinterpret_cast<const void*>(dst), bytes.data(), 24) != 0) {
+            if (guest::ok(root + L::kPhotoSlots + L::kPhotoSlotValid + row, 1))
+                guest::wr<uint8_t>(root + L::kPhotoSlots + L::kPhotoSlotValid + row, 0);
+            if (const uint64_t rv = L::kRenderViewPhotoLoaded ? guest::deref(base + L::kRenderViewMgr) : 0;
+                rv && guest::ok(rv + L::kRenderViewPhotoLoaded + row, 1))
+                guest::wr<uint8_t>(rv + L::kRenderViewPhotoLoaded + row, 0);
+        }
+        std::memcpy(reinterpret_cast<void*>(dst), bytes.data(), L::kPhotoSlotInfoSize);
+        return true;
+    }
     if (event == L::kGameEventCover) return covers::read_event(c, base, row, parts, bytes);
     if (event == L::kGameEventShelf) return shelves::read_event(c, base, row, parts, bytes);
     if (event == L::kGameEventContest)

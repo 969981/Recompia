@@ -116,8 +116,8 @@ constexpr Row kRows[] = {
     {0x2757f94du, kToServer, kAllKinds},
     {0x215f781cu, kToServer, 0, Sender::None, 0, kEvents},
     {0x3cadfa7bu, kToServer, 0, Sender::None, 0, "co-op's ability credit already counts this, and the game would count a shared hand-in once per player"},
-    {0x0452a5b2u, kToServer, 0, Sender::None, 0, kEvents},
-    {0x2c4bce2du, kToServer, 0, Sender::None, 0, kEvents},
+    {L::kMsgHashPhotoSlotInfo, kBoth, L::kPhotoSlotRows ? kAllKinds : 0, Sender::Member, L::kPhotoSlotInfoMember, L::kPhotoSlotRows ? "" : kEvents},
+    {L::kMsgHashPhotoSlotImage, kBoth, L::kPhotoSlotRows ? kAllKinds : 0, Sender::Member, L::kPhotoSlotImageMember, L::kPhotoSlotRows ? "" : kEvents},
     // Player to player.
     {L::kMsgHashBreakBlock, kBoth, kAllKinds, Sender::None, 0, "", true},   // the game that ran the break showed it there already
     {L::kMsgHashOperationDirection, kBoth, kAllKinds, Sender::None, 0, "", true},   // an effect at a cell: whichever game ran it showed it there already

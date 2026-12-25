@@ -229,7 +229,8 @@ uint64_t peek_wire_seq() {
     // The game puts a rug at the event's row only while it is a visitor. Before that it would choose a row itself, so these wait for the role.
     // The same goes for a thing in a shelf. The contest would go into the host's record instead of the visitor's.
     const uint8_t event = g_in.front().second.event;
-    if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest || event == L::kGameEventTram) &&
+    if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest || event == L::kGameEventTram ||
+         event == L::kGameEventPhotoSlot) &&
         !tunnel_session::active())
         return 0;
     return g_in.front().first;
@@ -288,6 +289,10 @@ void game_frame(::Ctx* c) {
         rooms_frame(c);
         papers_frame(c);
         spots_frame(c);
+        if (L::kPhotoMgrVisitorTick && tunnel_session::active()) {
+            if (const uint64_t fm = guest::deref(g_base + L::kFieldMgr))
+                guest::call(c, g_base + L::kPhotoMgrVisitorTick, fm + L::kPhotoMgrOff, 0, 0, 0, 0, guest::scratch(c, 0x200));
+        }
     }
     const uint64_t now = qpc::now_ns();
     if (!g_base || !hb::ready(g_base) || now - g_summary_at < kSummaryEveryNs) return;

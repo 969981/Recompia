@@ -3594,6 +3594,15 @@ constexpr uint64_t kShelfSave = V300(0x13ff2f8, 0), kShelfSaveSize = 0xc, kShelf
 constexpr uint8_t kGameEventContest = 0x26;
 constexpr uint32_t kContestParts = V300(3, 0);
 constexpr uint64_t kContest = V300(0x467d40, 0), kContestWrite = V300(0xa87428, 0), kContestRead = V300(0xa87bb8, 0);
+// Displayed photos in frames: RequestUpdatePhotoSlotInfo / RequestUpdatePhotoSlotImage (both ways, sender member stamped C->S) and Host Event
+// 0x1b (40 rows x 40 B at save root + kPhotoSlots + kPhotoSlotInfoOff). On a visitor the chunk pump kPhotoMgrVisitorTick runs on kFieldMgr + kPhotoMgrOff.
+constexpr uint32_t kMsgHashPhotoSlotInfo = 0x0452a5b2u, kMsgHashPhotoSlotImage = 0x2c4bce2du;
+constexpr uint64_t kPhotoSlotInfoMember = 0x67, kPhotoSlotImageMember = 0x59;
+constexpr uint8_t kGameEventPhotoSlot = 0x1b;
+constexpr uint32_t kPhotoSlotRows = V300(kPhotoSlotCount, 0u);
+constexpr uint32_t kPhotoSlotInfoOff = 0x10, kPhotoSlotInfoSize = 0x28;
+constexpr uint64_t kPhotoMgrOff = V300(0x462ad0, 0), kPhotoMgrVisitorTick = V300(0xa815e0, 0);
+constexpr uint64_t kRenderViewPhotoLoaded = V300(0x1441c0, 0);
 
 // Handcar / tram: kTramRows slots in the manager at [kGameState + kTramGameStateOff] + kTramMgrOff. The host raises kGameEventTram for a slot.
 // Tram message (0x17b571c2): sub-kinds 0 (start), 2 (board), 4 (dismount) C->S; 1 (start refused), 3 (board refused) S->C.

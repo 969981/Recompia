@@ -51,10 +51,10 @@ bool skip_int(const std::vector<uint8_t>& p, size_t* pos) {
     return *pos <= p.size();
 }
 
-// The three large forms carry one block whose length the native archive reader trusts. It must end inside the payload.
+// The large forms carry one block whose length the native archive reader trusts. It must end inside the payload.
 bool block_fits(uint32_t type_hash, const std::vector<uint8_t>& p) {
     const bool item = type_hash == L::kMsgHashReqResUseLarge || type_hash == L::kMsgHashRespResUseLarge;
-    if (!item && type_hash != L::kMsgHashRespGimmickLarge) return true;
+    if (!item && type_hash != L::kMsgHashRespGimmickLarge && type_hash != L::kMsgHashPhotoSlotImage) return true;
     size_t pos = 0;
     if (!skip_int(p, &pos)) return false;
     if (item) pos += L::kResUsePayloadBytes;
@@ -80,7 +80,7 @@ bool archive_readable(uint32_t type_hash) {
     return type_hash == L::kMsgHashOperationDirection || type_hash == L::kMsgHashBreakBlock || type_hash == L::kCharacterHit ||
            type_hash == L::kMsgHashRespGimmick ||
            type_hash == L::kMsgHashReqResUseLarge || type_hash == L::kMsgHashRespResUseLarge || type_hash == L::kMsgHashRespGimmickLarge ||
-           type_hash == L::kMsgHashReqArrival;
+           type_hash == L::kMsgHashReqArrival || type_hash == L::kMsgHashPhotoSlotImage;
 }
 
 }  // namespace
