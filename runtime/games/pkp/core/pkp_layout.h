@@ -2555,6 +2555,26 @@ inline constexpr OwnBytes kClientOwn[] = {
     {kPlayerNameRaw, kPlayerNameRaw + kPlayerNameLangs * kPlayerNameRawStride},   // the player's own name, once per language
     {kPlayerNameTable, kPlayerNameTable + kPlayerNameLangs * kPlayerNameTableStride},
 };
+// Single bits that are each player's own in a byte whose other bits are the world's.
+struct OwnBits {
+    uint32_t at;
+    uint8_t bits;
+};
+// The answer to "Always Display Handy Bag": a bit of the word that also holds the menu's tiles and the town's start. The game's setter
+// (player, on) reads the word, changes this bit and writes all four bytes back.
+constexpr uint32_t kHandyBagWord = V300(0x6ed4b8u, 0u), kHandyBagBit = V300(0x200u, 0u);
+constexpr uint64_t kHandyBagSet = V300(0x62db2cull, 0ull);
+inline constexpr OwnBits kClientOwnBits[] = {
+    {kHandyBagWord + 1, kHandyBagBit >> 8},
+};
+constexpr uint8_t client_own_bits(uint64_t at) {   // the bits of the byte at save root + `at` that are the player's own
+    for (const OwnBytes& o : kClientOwn)
+        if (at >= o.from && at < o.to) return 0xff;
+    uint8_t bits = 0;
+    for (const OwnBits& o : kClientOwnBits)
+        if (at == o.at) bits |= o.bits;
+    return bits;
+}
 constexpr bool touches_client_own(uint64_t at, uint64_t n) {   // any of the n bytes from save root + `at`
     for (const OwnBytes& o : kClientOwn)
         if (at + n > o.from && at < o.to) return true;
