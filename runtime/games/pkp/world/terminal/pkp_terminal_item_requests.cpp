@@ -554,12 +554,10 @@ void check_bag_close(::Ctx* c) {
     if (s.was_plain_bag_open && !open && event) return;
     if (s.was_plain_bag_open && !open) {
         if (!s.bag_sync_in_flight) {
-            bool differs = s.bag_locally_edited;
-            if (!differs) {
-                std::vector<proto::BagSlot> auth, live;
-                if (world::client::apply::server_bag(&auth) && bag::read_online(s.base, &live) && live != auth)
-                    differs = true;
-            }
+            // A no-op sort or commit sets bag_locally_edited without changing any slot, so the game rightly skips kind 0x1d.
+            std::vector<proto::BagSlot> auth, live;
+            const bool compared = world::client::apply::server_bag(&auth) && bag::read_online(s.base, &live);
+            const bool differs = compared ? (live != auth) : s.bag_locally_edited;
             if (differs && screens::box_panel_open(s.base)) {   // its close sends the bag, or check_box_close's deadline ends it
                 NXLOG_I(kTag, "terminal tunnel: the bag closed over an open box, the edit waits for the box's close");
                 note_box_edit();
