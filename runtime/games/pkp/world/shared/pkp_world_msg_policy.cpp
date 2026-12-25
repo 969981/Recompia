@@ -110,8 +110,8 @@ constexpr Row kRows[] = {
     // A hit or a splash. It names its attacker, which need not be the player. Only the game that owns the target acts on it: the server for a
     // creature, and for another player that player's own game.
     {L::kCharacterHit, kBoth, kAllKinds, Sender::None, 0, "", true},
-    // Results only the game's events carry.
-    {0x280705adu, kToServer, 0, Sender::None, 0, kEvents},
+    // Dowsing: names the dowsing creature by actor id (matching across machines); the server drives its AI and the entity stream replicates it.
+    {0x280705adu, kToServer, kAllKinds},
     // A player hit a buried relic. No hit breaks such a block: the server's own game marks it, removes it and gives the find.
     {0x2757f94du, kToServer, kAllKinds},
     {0x215f781cu, kToServer, 0, Sender::None, 0, kEvents},
