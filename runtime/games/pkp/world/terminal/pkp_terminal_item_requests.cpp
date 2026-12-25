@@ -528,11 +528,12 @@ void check_box_close(::Ctx* c) {
 
 bool edits_bag() { return g_edits_bag.load(std::memory_order_acquire); }
 
-bool edits_building(uint64_t root, uint64_t save_off) {
+bool edits_building(uint64_t root, uint64_t save_off, uint64_t guest_fn_rel) {
     const uint32_t cell = g_granted_cell.load(std::memory_order_acquire);
     if (!cell || save_off < L::kBuildRecords || save_off >= L::kBuildRecords + uint64_t{L::kBuildRecordCount} * L::kBuildRecordSize) return false;
     const uint64_t in = (save_off - L::kBuildRecords) % L::kBuildRecordSize;
-    if (in != L::kBuildRecordState) return false;
+    const bool marks = in == L::kBuildRecordMarks && L::kBuildCheckMarks && guest_fn_rel == L::kBuildCheckMarks;
+    if (in != L::kBuildRecordState && !marks) return false;
     const auto* key = reinterpret_cast<const uint16_t*>(root + save_off - in);   // x, y, z: the page is closed for writes only
     return key[0] == (cell & 0xfffu) && key[1] == ((cell >> 12) & 0xffu) && key[2] == cell >> 20;
 }

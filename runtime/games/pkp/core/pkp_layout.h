@@ -2017,6 +2017,7 @@ constexpr uint64_t kBuildRecordWorker = 0x08, kBuildRecordStep = 0x19, kBuildRec
 // + kBuildRecordMarks u8: bit kBuildUnopened is set when the kit is placed and cleared by the press that opens it, on the presser's game only.
 constexpr uint64_t kBuildRecordMarks = 0x1b;
 constexpr uint8_t kBuildUnopened = 1;
+constexpr uint64_t kBuildCheckMarks = V300(0x913ffc, 0x85a0f0);   // updates bit 3 of + kBuildRecordMarks while a kit screen is open
 // A building in state 9 waits for the talk with its worker: the worker's own step 0x356d9c puts this bubble over it.
 // kTalkPartOf(&actor id) -> the creature's talk part: + kTalkPartActor u16 its actor id, + kTalkBubbles u32 how many bubbles of this sort,
 // then entries of kTalkBubbleSize from + kTalkBubbles + 4 (+2 u16 the scene). kTalkBubbleAdd(x0 part, w1 scene, w2 callback, w3 kind,

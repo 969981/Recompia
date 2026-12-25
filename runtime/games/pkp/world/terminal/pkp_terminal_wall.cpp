@@ -130,7 +130,9 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
         if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)
         if (daily_finds::may_write(r_off)) return ww::FaultAction::Release;   // a find that is over (pkp_terminal_daily_finds.h)
-        if (item_requests::edits_building(s.root, r_off)) return ww::FaultAction::Release;   // a kit this player opens or closes
+        const uint64_t guest_fn = nxrt::guest_function_of(host_rip);
+        const uint64_t fn_rel = (guest_fn && s.base && guest_fn >= s.base) ? (guest_fn - s.base) : 0;
+        if (item_requests::edits_building(s.root, r_off, fn_rel)) return ww::FaultAction::Release;   // a kit this player opens or closes
         if (r_off >= L::kHouseInside && r_off < L::kHouseInside + 4) return ww::FaultAction::Release;   // which house its player is in
         if (r_off >= L::kPhotoAlbum && r_off < L::kSaveRootSize) return ww::FaultAction::Release;   // the player's own photo album
         if (album::may_write(r_off)) return ww::FaultAction::Release;   // what the game's packing renews while it writes that album
