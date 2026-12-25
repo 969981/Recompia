@@ -220,7 +220,9 @@ uint64_t peek_wire_seq() {
     // The game puts a rug at the event's row only while it is a visitor. Before that it would choose a row itself, so these wait for the role.
     // The same goes for a thing in a shelf. The contest would go into the host's record instead of the visitor's.
     const uint8_t event = g_in.front().second.event;
-    if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest) && !tunnel_session::active()) return 0;
+    if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest || event == L::kGameEventTram) &&
+        !tunnel_session::active())
+        return 0;
     return g_in.front().first;
 }
 

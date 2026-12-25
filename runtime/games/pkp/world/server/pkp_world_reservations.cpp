@@ -53,8 +53,18 @@ void give_back_all(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
     g_held[slot].clear();
 }
 
+void leave_tram(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
+    if (!L::kTramLeave) return;
+    const uint64_t gs = guest::deref(base + L::kGameState);
+    const uint64_t sub = gs ? guest::deref(gs + L::kTramGameStateOff) : 0;
+    if (!sub) return;
+    guest::call(c, base + L::kTramLeave, sub + L::kTramMgrOff, slot, 0, 0, 0, guest::scratch(c, 0x200));
+    NXLOG_I(kTag, "tram: freed seat for slot %u (%s)", slot, why);
+}
+
 void release(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
     give_back_all(c, base, slot, why);
+    leave_tram(c, base, slot, why);
     if (!L::kRoomMemberLeave || !L::kColliderMemberLeave) return;
     const uint64_t rooms = guest::deref(base + L::kRoomManager), root = guest::deref(base + L::kColliderRoot);
     const uint64_t sp = guest::scratch(c, 0x200);
@@ -116,7 +126,10 @@ void settle(::Ctx* c, uint64_t base) {
     const uint32_t left = g_leaving.exchange(0, std::memory_order_acq_rel), put = g_moved.exchange(0, std::memory_order_acq_rel);
     for (unsigned slot = 1; (left | put) && slot < players::kSlots; ++slot) {
         if (left >> slot & 1) release(c, base, slot, "its player left");
-        else if (put >> slot & 1) give_back_all(c, base, slot, "its player was put down elsewhere");
+        else if (put >> slot & 1) {
+            give_back_all(c, base, slot, "its player was put down elsewhere");
+            leave_tram(c, base, slot, "its player was put down elsewhere");
+        }
     }
 }
 

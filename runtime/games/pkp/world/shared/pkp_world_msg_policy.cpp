@@ -121,7 +121,7 @@ constexpr Row kRows[] = {
     // Player to player.
     {L::kMsgHashBreakBlock, kBoth, kAllKinds, Sender::None, 0, "", true},   // the game that ran the break showed it there already
     {L::kMsgHashOperationDirection, kBoth, kAllKinds, Sender::None, 0, "", true},   // an effect at a cell: whichever game ran it showed it there already
-    {0x17b571c2u, kBoth, 0, Sender::None, 0, kLocalHost},
+    {L::kMsgHashTram, kBoth, L::kTramWrite ? kinds({0, 1, 2, 3, 4}) : 0, Sender::Actor, L::kTramActorOff, L::kTramWrite ? "" : kLocalHost},
     {0x0baffe68u, kBoth, 0, Sender::None, 0, kLocalHost},
     {0x0be746cfu, kBoth, 0, Sender::None, 0, kLocalHost},
     {0x1f4b2424u, kBoth, 0, Sender::None, 0, kLocalHost},
@@ -232,6 +232,7 @@ uint32_t kind_of(uint32_t type, uint64_t msg) {
     if (type == L::kMsgHashReqResUseLarge || type == L::kMsgHashRespResUseLarge) return guest::rd<uint16_t>(msg + L::kResUseLargeKindOff);
     if (type == L::kMsgHashSyncPartsActivate) return guest::rd<uint8_t>(msg + L::kActivateDesired);
     if (type == L::kStrengthRequest) return guest::rd<uint8_t>(msg + L::kStrengthMode);
+    if (type == L::kMsgHashTram) return guest::rd<uint32_t>(msg + L::kTramKindOff);
     return 0;
 }
 

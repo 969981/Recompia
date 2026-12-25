@@ -3590,4 +3590,13 @@ constexpr uint8_t kGameEventContest = 0x26;
 constexpr uint32_t kContestParts = V300(3, 0);
 constexpr uint64_t kContest = V300(0x467d40, 0), kContestWrite = V300(0xa87428, 0), kContestRead = V300(0xa87bb8, 0);
 
+// Handcar / tram: kTramRows slots in the manager at [kGameState + kTramGameStateOff] + kTramMgrOff. The host raises kGameEventTram for a slot.
+// Tram message (0x17b571c2): sub-kinds 0 (start), 2 (board), 4 (dismount) C->S; 1 (start refused), 3 (board refused) S->C.
+constexpr uint32_t kMsgHashTram = 0x17b571c2u;
+constexpr uint32_t kTramSize = 0x40, kTramKindOff = 0x34, kTramCellOff = 0x38, kTramSlotOff = 0x3c, kTramSeatOff = 0x3d, kTramActorOff = 0x3e;
+constexpr uint8_t kGameEventTram = 0x0e;
+constexpr uint32_t kTramRows = V300(10, 0);
+constexpr uint64_t kTramGameStateOff = V300(0xc0, 0), kTramMgrOff = V300(0x1760, 0);
+constexpr uint64_t kTramWrite = V300(0x340fe0, 0), kTramRead = V300(0x341440, 0), kTramLeave = V300(0x341dfc, 0);
+
 }  // namespace nxrt::games::pkp::layout

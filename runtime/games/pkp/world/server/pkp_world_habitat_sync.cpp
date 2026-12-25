@@ -27,7 +27,8 @@ using proto::kTag;
 // The lists as one, in the order they go out: a habitat before the grass that names it.
 constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried = kFirstFind + L::kFindRows,
                    kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
-                   kFirstContest = kFirstShelf + L::kShelfRows, kAll = kFirstContest + L::kContestParts;
+                   kFirstContest = kFirstShelf + L::kShelfRows, kFirstTram = kFirstContest + L::kContestParts,
+                   kAll = kFirstTram + L::kTramRows;
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
@@ -57,14 +58,16 @@ std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
          : i < kFirstCover     ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
          : i < kFirstShelf     ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
          : i < kFirstContest   ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
-         : i < kAll            ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
+         : i < kFirstTram      ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
+         : i < kAll            ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
                                : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
 }
 
 uint32_t index_of(uint8_t event, uint32_t row) {
     return row + (event == L::kGameEventHabitat ? 0 : event == L::kGameEventArrival ? L::kHabitatRows : event == L::kGameEventFind ? kFirstFind
                   : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
-                  : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest : kAll);
+                  : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest
+                  : event == L::kGameEventTram ? kFirstTram : kAll);
 }
 
 // x1 = event, x2 = row, x3 = part number. Only noted: the game may change the row after this.
