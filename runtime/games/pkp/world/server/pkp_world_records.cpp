@@ -325,6 +325,19 @@ void keep_bags(uint32_t save) {
     NXLOG_I(kTag, "records: world save %u is on disk: %zu players' bags of that moment go with it", save, kept);
 }
 
+bool has_unsaved_bags() {
+    for (const auto& [u, r] : g_recs) {
+        if (!r.has_bag) continue;
+        if (!r.saved_bag || r.saved_bag->bag.money != r.bag.money ||
+            r.saved_bag->bag.slots.size() != r.bag.slots.size() ||
+            r.saved_bag->carried != r.carried) return true;
+        for (size_t i = 0; i < r.bag.slots.size(); ++i)
+            if (r.saved_bag->bag.slots[i].item != r.bag.slots[i].item ||
+                r.saved_bag->bag.slots[i].count != r.bag.slots[i].count) return true;
+    }
+    return false;
+}
+
 void hold_file(bool held) {
     if (g_file_held != held) NXLOG_I(kTag, "records: the file %s", held ? "is not written before the world's import" : "may be written again");
     g_file_held = held;

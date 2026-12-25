@@ -63,6 +63,7 @@ void set_carried(const std::string& uuid, const std::string& carried);   // with
 // caller flushes).
 void hold_bags();
 void keep_bags(uint32_t save);
+bool has_unsaved_bags();
 // Writes the file when something changed: force = now, else when kFlushSeconds passed since the last write. `why` is logged.
 void flush(double now_s, bool force, const char* why);
 // While held, flush writes nothing: a world whose character is not imported yet has no file, and that is how the next start knows.

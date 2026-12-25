@@ -744,7 +744,7 @@ void Server::on_snapshot() {
     keep_saved_bags();   // before the stop goes on and before a backup of this save is copied
     if (empty_save_inflight_) {
         empty_save_inflight_ = false;
-        NXLOG_I(kTag, "server: the world save asked after the last player left %s (%.2f s)", r.ok ? "finished" : ("FAILED: " + r.why).c_str(), r.save_s);
+        NXLOG_I(kTag, "server: the world save asked after a player left %s (%.2f s)", r.ok ? "finished" : ("FAILED: " + r.why).c_str(), r.save_s);
     }
     if (r.ok) on_world_saved(r.mark);
     else ++saves_failed_;
