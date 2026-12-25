@@ -78,7 +78,7 @@ struct State {
     std::atomic<uint64_t> violations{0};
     std::atomic<uint64_t> logic_violations{0};
     std::atomic<uint64_t> habitat_tick_skips{0};
-    std::atomic<bool> center_machine_mark{false};
+    bool center_server = false, center_sent = false;   // game thread: the Pokemon Center machine's bit as the server last gave it; told of since
     std::atomic_flag building_role_logged{};
     std::mutex log_mu;
     std::unordered_map<uint64_t, uint64_t> seen;  // key = (page << 24) ^ (guest_fn & 0xffffff) -> hit count
@@ -129,11 +129,9 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
             return ww::FaultAction::Release;
         // This player's game notes that its special area music is over. The note belongs to this game; the story flags in the word stay as they are.
         if (L::kMusicStep && r_off == L::kMusicOverWord && nxrt::guest_function_of(host_rip) == s.base + L::kMusicStep) return ww::FaultAction::Release;
-        // Resting at the Pokemon Center machine sets bit 2 of the stage flags word; release it and forward the mark to the server on the game thread.
-        if (L::kCenterMachineCmd && r_off == L::kCenterMachineWord && nxrt::guest_function_of(host_rip) == s.base + L::kCenterMachineCmd) {
-            s.center_machine_mark.store(true, std::memory_order_release);
+        // Resting at the Pokemon Center machine sets a bit of the stage flags word; tell_center_machine() sees it.
+        if (L::kCenterMachineCmd && r_off == L::kCenterMachineWord && nxrt::guest_function_of(host_rip) == s.base + L::kCenterMachineCmd)
             return ww::FaultAction::Release;
-        }
         if (box::may_write(r_off)) return ww::FaultAction::Release;   // the game's box screen moving items (pkp_terminal_box.h)
         if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
         if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)
@@ -1091,10 +1089,14 @@ void tear_down_region() {
     s.is_armed = false;
 }
 
+bool center_machine_bit(uint64_t root) { return (guest::rd<uint32_t>(root + L::kCenterMachineWord) & L::kCenterMachineBit) != 0; }
+
 void arm_save_root(uint64_t root) {
     State& s = st();
     tear_down_region();
     s.root = root;
+    s.center_server = center_machine_bit(root);   // the area as it came from the server
+    s.center_sent = false;
     const uint64_t align_rem = root & (kPage - 1);
     const uint64_t end = root + L::kSaveRootSize;
     const uint64_t end_rem = end & (kPage - 1);
@@ -1217,7 +1219,6 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kDropInit, &observe_drop);
     hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
     s.break_roles = s.break_pending = false;
-    s.center_machine_mark.store(false, std::memory_order_relaxed);
     if (base) {
         s.break_pending = hooks.add_mid(base + L::kEditOnlineSite, &break_online) && hooks.add_mid(base + L::kEditVisitorSite, &break_visitor);
         if (!s.break_pending) NXLOG_W(kTag, "ChangeBlock client disabled: incomplete hook registration");
@@ -1269,7 +1270,6 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
 void remove() {
     State& s = st();
     s.break_roles = s.break_pending = false;
-    s.center_machine_mark.store(false, std::memory_order_relaxed);
     const uint64_t v = s.violations.load(std::memory_order_relaxed);
     if (s.base)
         NXLOG_I(kTag, "write-wall: removed (%llu total violations)", static_cast<unsigned long long>(v));
@@ -1292,6 +1292,21 @@ void rearm_written_pages() {
 }
 }  // namespace
 
+// The player rested at the Pokemon Center machine: this copy has the bit and the server's does not. The bit itself is compared, because the
+// write faults only while its page is closed, and the world's time in the same page opens it for a frame. The game never takes the bit away;
+// a value of the server's without it clears it here too (write_save), so an old bit cannot set the server's again.
+static void tell_center_machine(State& s) {
+    if (!L::kCenterMachineCmd || s.center_server || s.center_sent || !center_machine_bit(s.root) || !tunnel::active()) return;
+    s.center_sent = true;
+    proto::Intent in;
+    in.type = proto::IntentType::Mark;
+    in.menu[0] = L::kCenterMachineWord;
+    in.menu[1] = L::kCenterMachineBit;
+    in.menu[2] = L::kCenterMachineBit;
+    input::queue_intent(in);
+    NXLOG_I(kTag, "marks: rested at the Pokemon Center machine: save root +0x%x |= 0x%x sent to the server", L::kCenterMachineWord, L::kCenterMachineBit);
+}
+
 void game_frame(bool stage_up) {
     State& s = st();
     if (!s.base) return;
@@ -1312,16 +1327,7 @@ void game_frame(bool stage_up) {
         return;
     }
     rearm_written_pages();
-    if (s.center_machine_mark.exchange(false, std::memory_order_acq_rel) && tunnel::active()) {
-        proto::Intent in;
-        in.type = proto::IntentType::Mark;
-        in.menu[0] = L::kCenterMachineWord;
-        in.menu[1] = L::kCenterMachineBit;
-        in.menu[2] = L::kCenterMachineBit;
-        input::queue_intent(in);
-        NXLOG_I(kTag, "marks: rested at the Pokemon Center machine: save root +0x%x |= 0x%x sent to the server",
-                L::kCenterMachineWord, L::kCenterMachineBit);
-    }
+    tell_center_machine(s);
 }
 
 OwnerScope::OwnerScope() { ++g_owner_depth; }
@@ -1366,6 +1372,10 @@ std::optional<uint16_t> apply_pp(::Ctx* c, uint64_t actor, uint16_t pp) {
 bool write_save(uint64_t root, uint32_t off, const void* data, size_t len) {
     State& s = st();
     if (!root || root != s.root || !data || len == 0 || static_cast<uint64_t>(off) + len > L::kSaveRootSize) return false;
+    if (g_owner_depth > 0 && off <= L::kCenterMachineWord && L::kCenterMachineWord < off + len) {   // the server's value (the bit is in the low byte)
+        s.center_server = (static_cast<const uint8_t*>(data)[L::kCenterMachineWord - off] & L::kCenterMachineBit) != 0;
+        if (!s.center_server) s.center_sent = false;   // a rest after this is told again
+    }
     if (s.alias_view) {
         const uint64_t heap_off = (s.root - nxrt::mem::kHeapBase) + off;
         const uint64_t delta = heap_off - s.alias_base_off;
