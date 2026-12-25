@@ -103,6 +103,10 @@ void check_start_pads(G& st, uint64_t now) {
         NXLOG_I(kTag, "controllers at the start: none");
         return;
     }
+    if (st.last_dev == LastDevice::KeyboardMouse) {   // docked, played with keyboard and mouse
+        NXLOG_I(kTag, "controllers at the start: none on a handheld, but the keyboard or mouse was used: no notice");
+        return;
+    }
     NXLOG_W(kTag, "controllers at the start: none on a handheld: the player is told");
     notices::post(kNoPadNotice, "No controller was found. If you play through Steam: close the game, restart Steam and start the game again.", 30);
 }
