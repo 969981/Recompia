@@ -1384,4 +1384,6 @@ export default {
   'Your co-op save is not changed.': '你的合作存档不会被更改。',
   'Make the world': '创建世界',
   'That folder holds saves from the first online co-op. Choose one in the list.': '该文件夹中有最初在线合作的存档。请在列表中选择一个。',
+  'A house did not finish loading, so the game had to close. Join again.': '有一座房屋未能加载完成，游戏只好关闭。请重新加入。',
+  'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': '由于游戏可用的显存已满，有一座房屋未能加载完成，游戏只好关闭。请重新加入。如果再次发生，请在设置中调低渲染分辨率。',
 };

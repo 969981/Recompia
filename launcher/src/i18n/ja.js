@@ -1384,4 +1384,6 @@ export default {
   'Your co-op save is not changed.': '協力プレイのセーブは変更されません。',
   'Make the world': 'ワールドを作成',
   'That folder holds saves from the first online co-op. Choose one in the list.': 'そのフォルダーには最初のオンライン協力プレイのセーブがあります。一覧から選んでください。',
+  'A house did not finish loading, so the game had to close. Join again.': '家の読み込みが終わらなかったため、ゲームを終了しました。もう一度参加してください。',
+  'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'ゲーム用のグラフィックメモリがいっぱいで家の読み込みが終わらなかったため、ゲームを終了しました。もう一度参加してください。また起きる場合は、設定でレンダリング解像度を下げてください。',
 };

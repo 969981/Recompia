@@ -1384,4 +1384,6 @@ export default {
   'Your co-op save is not changed.': 'Tu partida cooperativa no se modifica.',
   'Make the world': 'Crear el mundo',
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Esa carpeta contiene partidas del primer cooperativo en línea. Elige una de la lista.',
+  'A house did not finish loading, so the game had to close. Join again.': 'Una casa no terminó de cargar, así que el juego tuvo que cerrarse. Únete de nuevo.',
+  'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Una casa no terminó de cargar porque la memoria gráfica para el juego estaba llena, así que el juego tuvo que cerrarse. Únete de nuevo. Si vuelve a pasar, pon una Resolución de render más baja en Ajustes.',
 };
