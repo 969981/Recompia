@@ -42,6 +42,7 @@
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_liquid.h"
 #include "world/terminal/pkp_terminal_mode.h"
+#include "world/terminal/pkp_terminal_moves.h"
 #include "world/terminal/pkp_terminal_pp.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
@@ -471,13 +472,14 @@ extern "C" void pkp_client_selected(uint64_t address, uint8_t ability) {
     if (own && address == own + L::kPlayerAbility) input::notify_ability(ability);
 }
 
-// Scope just the primary Leafage cell. The game builds the part record and
-// visitor message. Stop before the helper can also apply local terrain.
+// Scope one Leafage command: its first cell and, for a charged stronger Leafage, the four around it. The game picks the cells and builds the
+// part record and visitor message of each. Stop before the helper can also apply local terrain.
 struct LeafProbe {
     const ::Ctx* ctx = nullptr;
     uint64_t actor = 0, helper_fp = 0;
     uint32_t cast = 0;
-    bool blocked = false;
+    bool blocked = false;     // the cell at hand holds something
+    unsigned cells = 0;       // cells tried so far
 };
 thread_local LeafProbe leaf{};
 
@@ -491,6 +493,13 @@ extern "C" int pkp_leaf_begin(const ::Ctx* c) {
     leaf = {c, actor, c->x[31] - 208 - 96, cast};
     trace::activity(trace::client, "Leafage command cast=%u", cast);
     return 1;
+}
+
+// The game turns to the next cell of the command. One that already holds something says nothing about the next.
+extern "C" void pkp_leaf_cell(const ::Ctx* c) {
+    if (leaf.ctx != c) return;
+    leaf.blocked = false;
+    if (++leaf.cells > 1) trace::activity(trace::client, "Leafage cast=%u cell %u around the first", leaf.cast, leaf.cells - 1);
 }
 
 extern "C" bool pkp_leaf_active(const ::Ctx* c) { return leaf.ctx == c; }
@@ -606,7 +615,7 @@ extern "C" bool pkp_begin_impact(::Ctx* c) {
     const auto cast = input::begin_break_impact(c->x[1]);
     if (!cast) return false;
     impact = {c, c->x[1], players::in_slot(st().base, 0), cast};
-    impact.part = guest::rd<uint8_t>(impact.record + 0x28) == 7;
+    impact.part = moves::cuts(guest::rd<uint8_t>(impact.record + 0x28));
     return true;
 }
 

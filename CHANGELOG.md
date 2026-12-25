@@ -2,7 +2,7 @@
 
 ## 0.26.1 (build D: Dryad Hotfix a1)
 
-**Update** in the desktop launcher. No **Set up again** is needed. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.1, the player who runs the server too: 0.26.0 and 0.26.1 cannot play together.
+**Update** in the desktop launcher. If you play co-op, open **Recompia: Co-op** afterwards and press **Update co-op** once: the two co-op programs are built again, which can take a while. Single-player needs nothing more. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.1, the player who runs the server too: 0.26.0 and 0.26.1 cannot play together.
 
 A co-op world played with 0.26.1 cannot go back to 0.26.0: the older server does not read the new player file and replaces it, and every player loses their bag and coins. Make a backup of the world first if you want to keep that way open.
 
@@ -13,6 +13,9 @@ A co-op world played with 0.26.1 cannot go back to 0.26.0: the older server does
   - If you already play in such a world, the old items and coins are added to what you have at the next join, up to 999,999 coins. Your name and look stay.
   - The items come over all together or not at all. If your bag has no room, put things into a box, leave and join again.
   - Players 2 to 4 of a split screen save start with a new character. Story progress of the other players is still not carried over.
+- Fixed abilities made stronger by a meal (#1448).
+  - Leafage and Water Gun did nothing after such a meal. They work again, with the larger area when you hold the button.
+  - Rock Smash and Cut swung without breaking or cutting anything. They work again, with the strength of the meal.
 - Fixed the building controls in co-op (#1447): with an item in hand, hold ZL (left trigger) again to turn it with left and right and to change its height with up and down.
 
 ## 0.26.0 (build D: Doppelganger)

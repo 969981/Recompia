@@ -15,6 +15,7 @@
 #include "nxrt/qpc.h"
 #include "world/terminal/pkp_terminal_activity.h"
 #include "world/terminal/pkp_terminal_mode.h"
+#include "world/terminal/pkp_terminal_moves.h"
 #include "world/terminal/pkp_terminal_liquid.h"
 #include "world/terminal/pkp_terminal_wall.h"
 #include "world/client/pkp_world_own_player.h"
@@ -315,7 +316,9 @@ static void arm_edit(::Ctx* c, uint64_t actor, uint32_t cast) {
 }
 
 int on_start(::Ctx* c, uint64_t, void*) {
-    const int id = uint16_t(c->x[28]);
+    moves::learn(c, st().base);
+    const int started = uint16_t(c->x[28]);
+    const int id = int(moves::ordinary_action(uint32_t(started)));   // the cast of a stronger ability is the ordinary one's
     const bool ability = id >= int(L::kFirstAbility) && id <= int(L::kLastAbility);
     const bool terrain = st().terrain_enabled;
     if (!ability && !terrain) return 0;
@@ -327,6 +330,7 @@ int on_start(::Ctx* c, uint64_t, void*) {
         st().armed_edit = {};
     }
     if (!ability) return 0;
+    if (started != id) trace::activity(trace::client, "stronger ability: action %d, handled as %d", started, id);
     activity::started(actor, id);
     if (st().terrain_enabled && id == L::kWaterGunAction && wall::break_roles_ready()) {
         const auto cast = begin_ability_cast(L::kWaterGunAbility);
@@ -353,7 +357,7 @@ int register_volume(::Ctx* c, uint64_t, void*) {
     const auto base = st().base;
     const auto actor = base ? players::in_slot(base, 0) : 0;
     if (!actor || !guest::ok(actor + L::kPlayerActorId, 2)) return 0;
-    const auto action = anim::action(actor);
+    const auto action = moves::ordinary_action(anim::action(actor));
     if (action != L::kBrickBreakAction && action != L::kCutAction) return 0;
     const auto owner = guest::deref(c->x[31]);
     if (!guest::ok(owner, 2) || guest::rd<uint16_t>(owner) != guest::rd<uint16_t>(actor + L::kPlayerActorId)) return 0;
@@ -399,7 +403,7 @@ extern "C" bool pkp_visitor_volume(const ::Ctx* c) {
     const auto actor = players::in_slot(s.base, 0);
     const auto owner = guest::deref(c->x[31]);
     if (!actor) return false;
-    const auto action = anim::action(actor);
+    const auto action = moves::ordinary_action(anim::action(actor));
     const bool cut = s.terrain_enabled && action == L::kCutAction;
     if ((!cut && action != L::kBrickBreakAction) || !guest::ok(owner, 2) ||
         !guest::ok(actor + L::kPlayerActorId, 2) || guest::rd<uint16_t>(owner) != guest::rd<uint16_t>(actor + L::kPlayerActorId))
@@ -480,7 +484,7 @@ bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move
         } else if (!contact && tunnel::active() && L::kSendToHost && cast && cast == s.cast_serial && s.ready() &&
             (brick || s.terrain_ready()) &&
             s.cast_ability == move && s.selection.seq == s.cast_selection && actor &&
-            players::in_slot(s.base, 0) == actor && (brick ? anim::action(actor) == L::kBrickBreakAction
+            players::in_slot(s.base, 0) == actor && (brick ? moves::ordinary_action(anim::action(actor)) == L::kBrickBreakAction
                                                         : s.selection.confirmed && s.selection.ability == move)) {
             ++s.stats.requests;
             s.stats.last_event_ns = qpc::now_ns();
@@ -759,7 +763,7 @@ static const char* break_refusal_locked(State& s, uint16_t owner, bool cut = fal
            : players::in_slot(s.base, 0) != actor            ? "actor changed"
            : !guest::ok(actor + L::kPlayerActorId, 2) ||
                    guest::rd<uint16_t>(actor + L::kPlayerActorId) != owner ? "impact owner is not the own actor"
-           : anim::action(actor) != (cut ? L::kCutAction : L::kBrickBreakAction) ? "wrong terrain action"
+           : moves::ordinary_action(anim::action(actor)) != (cut ? L::kCutAction : L::kBrickBreakAction) ? "wrong terrain action"
                                                              : nullptr;
 }
 
@@ -890,10 +894,11 @@ uint32_t begin_break_impact(uint64_t record) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     s.contact = {};
-    // The volume can outlive its action. Never attribute a delayed Cut to a later Brick Break. Every other hit is no part of a swing's cast.
-    if (s.terrain_enabled && kind != 6 && kind != 7) return begin_contact_locked(s, record, owner, kind);
-    const bool cut = s.terrain_enabled && kind == 7;
-    if (kind == 7 && (!cut || !s.terrain_ready())) return 0;
+    // The volume can outlive its action. Never attribute a delayed Cut to a later Brick Break. Every other hit is no part of a swing's cast:
+    // each asks for its block by itself, a stronger Rock Smash's too. A stronger Cut's may not, because objects go the way of the Cut cast.
+    const bool cuts = moves::cuts(kind), cut = s.terrain_enabled && cuts;
+    if (s.terrain_enabled && kind != 6 && !cut) return begin_contact_locked(s, record, owner, kind);
+    if (cuts && (!cut || !s.terrain_ready())) return 0;
     if (const char* why = break_refusal_locked(s, owner, cut)) {
         note_refused_locked(s, true, why);
         return 0;
@@ -982,14 +987,15 @@ extern "C" void pkp_cut_trace(uint64_t record, uint32_t material, uint32_t decis
                     decision, output, static_cast<unsigned long long>(prior));
 }
 
-extern "C" bool pkp_client_dry_use(uint64_t component, uint32_t move) {
+extern "C" bool pkp_client_dry_use(uint64_t component, uint32_t cast_move) {
+    const uint32_t move = moves::ordinary(cast_move);
     if (move != L::kWaterGunAbility && move != L::kCutAbility && move != L::kRototillerAbility && move != L::kLeafageAbility) return false;
     auto& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     if (!s.base || (s.terrain_ready() && wall::break_roles_ready())) return false;
     const auto own = players::in_slot(s.base, 0);
     if (!own || component != own + L::kPlayerAbilityComp) return false;
-    trace::activity(trace::client, "unavailable use move=%u skipped debit and credit", move);
+    trace::activity(trace::client, "unavailable use move=%u skipped debit and credit", cast_move);
     return true;
 }
 
@@ -1001,22 +1007,24 @@ static bool move_open(uint32_t move) {
 }
 
 // Moves without a route, or whose message is closed, do not start.
-extern "C" bool pkp_client_cast_unavailable(uint64_t actor, uint32_t move) {
-    if (move != L::kCutAbility && move != L::kWaterGunAbility && move != L::kUpgradedWaterGunAbility &&
-        move != L::kLeafageAbility && move != L::kUpgradedLeafageAbility && move != L::kRototillerAbility) return false;
+extern "C" bool pkp_client_cast_unavailable(uint64_t actor, uint32_t cast_move) {
     const auto base = st().base;
     if (!base || !actor || actor != players::in_slot(base, 0)) return false;
+    uint8_t wheel = 0;
+    if (guest::read(actor + L::kPlayerAbility, wheel) && wheel) moves::note_cast(cast_move, wheel);
+    const uint32_t move = moves::ordinary(cast_move);
+    if (move != L::kCutAbility && move != L::kWaterGunAbility && move != L::kLeafageAbility && move != L::kRototillerAbility) return false;
     if (st().terrain_enabled && wall::break_roles_ready() &&
         (move == L::kCutAbility || move == L::kWaterGunAbility || move == L::kRototillerAbility ||
          move == L::kLeafageAbility) && move_open(move)) {
         auto& s = st();
         std::lock_guard<std::mutex> lk(s.mu);
         if (s.terrain_ready() && s.selection.confirmed && s.selection.body == actor && s.selection.ability == move) {
-            trace::activity(trace::client, "native terrain cast move=%u selection=%u", move, s.selection.seq);
+            trace::activity(trace::client, "native terrain cast move=%u as %u selection=%u", cast_move, move, s.selection.seq);
             return false;
         }
     }
-    trace::activity(trace::client, "visitor cast unavailable before start move=%u", move);
+    trace::activity(trace::client, "visitor cast unavailable before start move=%u as %u", cast_move, move);
     return true;
 }
 

@@ -15,6 +15,7 @@
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/shared/pkp_world_cells.h"
+#include "world/shared/pkp_world_hits.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
@@ -41,7 +42,6 @@ struct CastGuard {
 std::array<CastGuard, players::kSlots> g_casts{};
 
 constexpr uint16_t kPartIdMax = 4095;
-constexpr uint8_t kRockSmashHit = 6, kCutHit = 7;   // the game's kinds of hit
 
 // Harvest and use-up kinds whose receiver indexes the bag with a slot from the wire.
 constexpr uint64_t kTakesBagSlot = 1ull << 0x0d | 1ull << 0x0e | 1ull << 0x17 | 1ull << 0x18 | 1ull << 0x1b | 1ull << 0x20 | 1ull << 0x21 | 1ull << 0x22;
@@ -127,10 +127,7 @@ uint8_t TerrainTarget::broken_by(uint64_t base, unsigned slot, const proto::Nati
     if (!loaded || !part || !pkt.cast_serial || (!replace && pkt.type_hash != L::kMsgHashRemoveParts)) return 0;
     if (replace && guest::rd<uint8_t>(msg + L::kReplacePartsWater) == 1) return 0;
     if (placing::part_id(placing::part_at(base, cell.x(), cell.y(), cell.z(), true)) == part) return 0;
-    if (!replace) {
-        const uint8_t hit = guest::rd<uint8_t>(msg + L::kRemovePartsHit);
-        return hit == kCutHit ? L::kCutAbility : hit == kRockSmashHit ? L::kBrickBreakAbility : 0;
-    }
+    if (!replace) return hits::move(guest::rd<uint8_t>(msg + L::kRemovePartsHit));
     // This message does not name the hit. Besides water only two moves send it. The player may have picked a third since, so that counts as Cut.
     const uint64_t actor = players::in_slot(base, slot);
     uint8_t move = 0;
@@ -202,6 +199,14 @@ bool terrain(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, uint6
         return !changed_since || target->wanted == target->lit || refuse(why, "late: the object changed since the sender saw it");
     }
     if (add || remove) {
+        // The strength of a hit is in the message, not in the server's copy of the player: a meal is known only to the player's own game.
+        static uint64_t removals = 0;
+        if (remove && (++removals <= 200 || removals % 25 == 0))
+            NXLOG_I(kTag, "server tunnel: part removal %llu slot=%u seq=%u cast=%u cell (%d,%d,%d) part=0x%x here 0x%x hit=%u mode=%08x flags=%x member=%08x",
+                    static_cast<unsigned long long>(removals), slot, pkt.seq, pkt.cast_serial, target->cell.x(), target->cell.y(), target->cell.z(),
+                    unsigned(guest::rd<uint16_t>(msg + L::kRemovePartsPart)), unsigned(target->part), unsigned(guest::rd<uint8_t>(msg + L::kRemovePartsHit)),
+                    guest::rd<uint32_t>(msg + L::kRemovePartsMode), guest::rd<uint32_t>(msg + L::kRemovePartsFlags),
+                    guest::rd<uint32_t>(msg + L::kRemovePartsMember));
         // The receiver looks the part up in the game's tables without checking its number.
         if (add && (!target->requested_part || target->requested_part > kPartIdMax)) return refuse(why, "part number out of range");
         return !changed_since || refuse(why, "the cell changed since the sender saw it");

@@ -422,6 +422,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_marks.cpp"
         "${_pkp}/world/terminal/pkp_terminal_menu.cpp"
         "${_pkp}/world/terminal/pkp_terminal_mode.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_moves.cpp"
         "${_pkp}/world/terminal/pkp_terminal_pc.cpp"
         "${_pkp}/world/terminal/pkp_terminal_photo_count.cpp"
         "${_pkp}/world/terminal/pkp_terminal_pp.cpp"

@@ -2723,7 +2723,18 @@ constexpr TimelineAbility kTimelineAbilities[] = {
 };
 constexpr uint16_t kWaterGunAction = 880, kBrickBreakAction = 881, kCutAction = 883;
 constexpr uint8_t kBrickBreakAbility = 4, kCutAbility = 5;
-constexpr uint8_t kWaterGunAbility = 3, kUpgradedWaterGunAbility = 21;
+constexpr uint8_t kWaterGunAbility = 3;
+// Stronger abilities (world/terminal/pkp_terminal_moves). The power-up table (kTables, one row per ability food can strengthen, ids from 1)
+// names a move and its two stronger ones; the move table has the actions of each. Both rows hold their data behind +8.
+constexpr uint64_t kPowerUpTable = V300(0x9c, 0) * 8, kMoveTable = V300(0x139, 0) * 8;
+constexpr uint32_t kPowerUpRows = 0x1f;
+constexpr uint64_t kPowerUpStrong = 0, kPowerUpOrdinary = 1, kPowerUpStrongest = 2;   // u8 each, 0 none
+constexpr size_t kMoveRowBytes = 48;
+constexpr uint64_t kMoveAction = 0x1c;   // u16: the action of a cast without a charge
+// Which move an ability's kind of hit belongs to, as the game's own hit code reads it back (0x4727d8). Other kinds belong to no move here.
+struct HitMove { uint8_t kind, move; };
+constexpr HitMove kHitMoves[] = {{6, 4}, {7, 5}, {95, 22}, {96, 32}, {97, 23}, {98, 23}, {99, 23}};
+constexpr uint64_t kMoveActions[] = {kMoveAction, 0xe, 0x8, 0xa, 0xc};   // u16 each: that one, the charge, a release after no, a short, a full charge
 // Rototiller's ability byte (player + kPlayerAbility; action 879), the only ability the terrain edit route carries.
 constexpr uint8_t kRototillerAbility = 2;
 constexpr uint16_t kRototillerAction = 879;
@@ -2734,7 +2745,7 @@ constexpr uint64_t kPendingWorkerReturn = V300(0x74d568, 0x6cb3a8);
 // the wrapper calls the part writer kPartAdd, which returns to kPartWrapperReturn. The writer's frame is kPartWriterFrame below its
 // entry SP, its online query returns to kPartOnlineReturn, and its visitor arm builds the AddParts message kAddPartsMessage below that
 // frame: the part record at kAddPartsRecord, the descriptor at kAddPartsDescriptor. The helper's terrain edits return to kLeafEditReturn.
-constexpr uint8_t kLeafageAbility = 1, kUpgradedLeafageAbility = 20;
+constexpr uint8_t kLeafageAbility = 1;
 constexpr uint16_t kLeafageAction = 878;
 constexpr uint64_t kPartWrapper = V300(0x14193c, 0x12f334);
 constexpr uint64_t kLeafPartReturn = V300(0x605914, 0x59e314), kPartWrapperReturn = V300(0x141970, 0x12f368);
