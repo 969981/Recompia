@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the message window of a talk the server runs for a player (pkp_world_talk_window.h).
+// World server: the message window of the talk the server runs (pkp_world_talk_window.h).
 #include "world/server/pkp_world_talk_window.h"
 
 #include <array>
 #include <cstdio>
 #include <cstring>
-#include <map>
 #include <utility>
 
 #include "core/pkp_guest.h"
@@ -32,28 +31,20 @@ constexpr uint64_t kFnAddr[kFns] = {L::kWinCanOpen, L::kWinOpen, L::kWinOpenTime
                                     L::kWinCloseStyle};
 
 struct Window {
-    unsigned lane = 0;
-    std::string name;   // the causer's, for the texts' name tags
+    uint32_t talk = 0;   // 0: no talk
     bool up = false, showing = false, choosing = false, timed = false;
     int32_t picked = -1;
     uint32_t picked_index = 0, seq = 0;
     std::vector<uint16_t> ids;
     unsigned cancel = 0;
     std::array<uint64_t, kFns> calls{};
-    uint64_t text_fails = 0;
 };
 
 uint64_t g_base = 0;
-std::map<uint32_t, Window> g_windows;      // by talk
-std::array<uint32_t, kLanes> g_live{};     // the talk whose window answers the lane's calls (0: none, the game's own window)
-std::vector<Shown> g_shown;
+Window g_win;
+bool g_live = false;
+std::vector<proto::Present> g_shown;
 uint32_t g_seq = 0;
-
-Window* live(unsigned lane) {
-    if (lane >= kLanes || !g_live[lane]) return nullptr;
-    auto it = g_windows.find(g_live[lane]);
-    return it == g_windows.end() ? nullptr : &it->second;
-}
 
 std::string text_line(const proto::TextPair& t) {
     std::string s = t.expanded.size() > 160 ? t.expanded.substr(0, 160) + "..." : t.expanded;
@@ -62,20 +53,17 @@ std::string text_line(const proto::TextPair& t) {
     return s;
 }
 
-// The text ref at `ref` resolved for the talk's causer (pkp_world_talk_text.h), logged when it changed anything or failed.
-void add_text(::Ctx* c, uint32_t talk, Window& w, uint64_t ref, std::vector<proto::TextPair>* out) {
+// The text at `ref` as the player will see it.
+void add_text(::Ctx* c, uint64_t ref, std::vector<proto::TextPair>* out) {
     proto::TextPair t;
     std::string why;
-    if (!talk_text::resolve(c, g_base, w.lane, ref, w.name, &t, &why)) {
-        if (++w.text_fails <= 5)
-            NXLOG_I(kTag, "talk window: talk %u: text kind 0x%x id 0x%x not resolved (%s): the client expands it itself", talk, guest::rd<uint32_t>(ref),
-                    guest::rd<uint16_t>(ref + 8), why.c_str());
-        return;
-    }
-    if (t.raw != t.expanded && t.raw.find('<') != std::string::npos)
-        NXLOG_I(kTag, "talk window: talk %u: text kind 0x%x id 0x%x resolved for %s%s%s: \"%s\"", talk, guest::rd<uint32_t>(ref),
-                guest::rd<uint16_t>(ref + 8), w.name.empty() ? "the server" : w.name.c_str(), why.empty() ? "" : ", ", why.c_str(), text_line(t).c_str());
-    out->push_back(std::move(t));
+    if (!talk_text::resolve(c, g_base, ref, &t, &why))
+        NXLOG_W(kTag, "talk window: talk %u: text kind 0x%x id 0x%x not resolved (%s): the player's game expands it itself", g_win.talk,
+                guest::rd<uint32_t>(ref), guest::rd<uint16_t>(ref + L::kTextRefTextId), why.c_str());
+    else if (const unsigned left = talk_text::tags_left(t.expanded))
+        NXLOG_W(kTag, "talk window: talk %u: text kind 0x%x id 0x%x still holds %u tags: \"%s\"", g_win.talk, guest::rd<uint32_t>(ref),
+                guest::rd<uint16_t>(ref + L::kTextRefTextId), left, text_line(t).c_str());
+    out->push_back(std::move(t));   // one per message or entry, empty when it failed, so the entries keep their places
 }
 
 // The message object as sent: its bytes, the args pointer made an offset into them (a client points it at its own copy).
@@ -85,7 +73,7 @@ std::vector<uint8_t> copy_message(uint64_t m, std::string* line) {
     const uint64_t args = guest::rd<uint64_t>(m + proto::kMessageArgsPtr);
     const uint64_t off = args >= m && args < m + proto::kMessageBytes ? args - m : 0;
     std::memcpy(b.data() + proto::kMessageArgsPtr, &off, sizeof off);
-    const uint64_t n = guest::rd<uint64_t>(m + 0x18);
+    const uint64_t n = guest::rd<uint64_t>(m + L::kTextRefArgsCount);
     char t[160];
     std::snprintf(t, sizeof t, "text kind 0x%x id 0x%x (%u), %llu args%s", guest::rd<uint32_t>(m), guest::rd<uint16_t>(m + 8), guest::rd<uint16_t>(m + 8),
                   static_cast<unsigned long long>(n), off ? "" : " (the args pointer is not inside the object: sent as 0)");
@@ -98,77 +86,67 @@ std::vector<uint8_t> copy_message(uint64_t m, std::string* line) {
     return b;
 }
 
-void show_message(::Ctx* c, uint32_t talk, Window& w, uint64_t m, uint8_t mode) {
-    Shown s;
-    s.talk = talk;
-    s.lane = w.lane;
-    s.type = proto::PresentType::Message;
-    s.seq = ++g_seq;
-    s.mode = mode;
+void show_message(::Ctx* c, uint64_t m, uint8_t mode) {
+    Window& w = g_win;
+    proto::Present p;
+    p.type = proto::PresentType::Message;
+    p.seq = next_seq();
+    p.mode = mode;
     std::string line;
-    s.msg = copy_message(m, &line);
-    add_text(c, talk, w, m, &s.texts);
+    p.msg = copy_message(m, &line);
+    add_text(c, m, &p.texts);
     w.up = w.showing = true;
     w.timed = mode == 2;
     w.picked = -1;
-    w.seq = s.seq;
-    NXLOG_I(kTag, "talk window: talk %u lane %u message %u (%s): %s; \"%s\"; waits for the causer's advance", talk, w.lane, s.seq,
-            mode == 0 ? "new window" : mode == 1 ? "next text" : "timed window", line.c_str(),
-            s.texts.empty() ? "(no text)" : text_line(s.texts[0]).c_str());
-    g_shown.push_back(std::move(s));
+    w.seq = p.seq;
+    NXLOG_I(kTag, "talks: talk %u message %u (%s): %s; %zu bytes of text, %u tags left; \"%s\"", w.talk, p.seq,
+            mode == 0 ? "new window" : mode == 1 ? "next text" : "timed window", line.c_str(), p.texts[0].expanded.size(),
+            talk_text::tags_left(p.texts[0].expanded), text_line(p.texts[0]).c_str());
+    g_shown.push_back(std::move(p));
 }
 
-void show_choices(::Ctx* c, uint32_t talk, Window& w, uint64_t list) {
-    Shown s;
-    s.talk = talk;
-    s.lane = w.lane;
-    s.type = proto::PresentType::Choices;
-    s.seq = ++g_seq;
-    const uint32_t n = guest::rd<uint8_t>(list + proto::kChoiceTailAt);   // u8 (0x4506e0)
+void show_choices(::Ctx* c, uint64_t list) {
+    Window& w = g_win;
+    proto::Present p;
+    p.type = proto::PresentType::Choices;
+    p.seq = next_seq();
+    const uint32_t n = guest::rd<uint8_t>(list + proto::kChoiceTailAt);
     std::string line;
     char t[48];
     for (uint32_t i = 0; i < n && i < proto::kChoiceMax; ++i) {
         const uint64_t e = list + i * proto::kChoiceEntry;
-        s.kinds.push_back(guest::rd<uint32_t>(e + proto::kChoiceKind));
-        s.ids.push_back(guest::rd<uint16_t>(e + proto::kChoiceId));
-        add_text(c, talk, w, e + proto::kChoiceKind, &s.texts);   // the entry's text ref starts at its kind
-        std::snprintf(t, sizeof t, "%s0x%x (kind 0x%x)", i ? ", " : "", s.ids.back(), s.kinds.back());
-        line += t;
+        p.choice_kinds.push_back(guest::rd<uint32_t>(e + proto::kChoiceKind));
+        p.choice_ids.push_back(guest::rd<uint16_t>(e + proto::kChoiceId));
+        add_text(c, e + proto::kChoiceKind, &p.texts);   // the entry's text ref starts at its kind
+        std::snprintf(t, sizeof t, "%s0x%x ", i ? ", " : "", p.choice_ids.back());
+        line += t + ("\"" + text_line(p.texts.back()) + "\"");
     }
-    std::memcpy(s.tail, reinterpret_cast<const void*>(list + proto::kChoiceTailAt), sizeof s.tail);
-    w.ids = s.ids;
+    std::memcpy(p.choice_tail, reinterpret_cast<const void*>(list + proto::kChoiceTailAt), sizeof p.choice_tail);
+    w.ids = p.choice_ids;
     w.cancel = guest::rd<uint32_t>(list + proto::kChoiceTailAt + 4);
     w.choosing = true;
     w.picked = -1;
-    w.seq = s.seq;
-    std::string texts;
-    for (const proto::TextPair& p : s.texts) texts += (texts.empty() ? "\"" : ", \"") + text_line(p) + "\"";
-    NXLOG_I(kTag, "talk window: talk %u lane %u choices %u: %u entries [%s] %s, cancel index %u%s; waits for the causer's pick", talk, w.lane, s.seq, n,
-            line.c_str(), texts.c_str(), w.cancel, n > proto::kChoiceMax ? " (more than the list holds: cut)" : "");
-    g_shown.push_back(std::move(s));
+    w.seq = p.seq;
+    NXLOG_I(kTag, "talks: talk %u choices %u: %u entries [%s], cancel index %u%s", w.talk, p.seq, n, line.c_str(), w.cancel,
+            n > proto::kChoiceMax ? " (more than the list holds: cut)" : "");
+    g_shown.push_back(std::move(p));
 }
 
-void close(uint32_t talk, Window& w, uint8_t mode, bool tell) {
+void close(uint8_t mode) {
+    Window& w = g_win;
     if (!w.up) return;
     w.up = w.showing = w.choosing = false;
-    NXLOG_I(kTag, "talk window: talk %u lane %u window closed (%s%s)", talk, w.lane, mode ? "close style" : "close", tell ? "" : ", already down for the causer");
-    if (!tell) return;
-    Shown s;
-    s.talk = talk;
-    s.lane = w.lane;
-    s.type = proto::PresentType::Close;
-    s.mode = mode;
-    g_shown.push_back(std::move(s));
+    NXLOG_I(kTag, "talks: talk %u window closed (%s)", w.talk, mode ? "close style" : "close");
+    proto::Present p;
+    p.type = proto::PresentType::Close;
+    p.mode = mode;
+    g_shown.push_back(std::move(p));
 }
 
 template <unsigned F>
 int on_win(::Ctx* c, uint64_t, void*) {
-    if (!g_base) return 0;
-    const unsigned lane = static_cast<unsigned>(c->x[0] & 0xff);
-    Window* wp = live(lane);
-    if (!wp) return 0;
-    Window& w = *wp;
-    const uint32_t talk = g_live[lane];
+    if (!g_live || (c->x[0] & 0xff) != 0) return 0;   // only the talk's own tick, only its lane's window
+    Window& w = g_win;
     ++w.calls[F];
     uint64_t r = 0;
     switch (F) {
@@ -177,11 +155,11 @@ int on_win(::Ctx* c, uint64_t, void*) {
         case OpenTimed:
         case Next:
             if (!guest::ok(c->x[1], proto::kMessageBytes)) {
-                NXLOG_W(kTag, "talk window: talk %u lane %u %s with no message object (x1 0x%llx): nothing shown", talk, lane, kFnNames[F],
+                NXLOG_W(kTag, "talk window: talk %u %s with no message object (x1 0x%llx): nothing shown", w.talk, kFnNames[F],
                         static_cast<unsigned long long>(c->x[1]));
                 break;
             }
-            show_message(c, talk, w, c->x[1], F == Open ? 0 : F == Next ? 1 : 2);
+            show_message(c, c->x[1], F == Open ? 0 : F == Next ? 1 : 2);
             r = F == Next ? 1 : w.seq;
             break;
         case CanNext: r = w.up ? 1 : 0; break;
@@ -189,16 +167,16 @@ int on_win(::Ctx* c, uint64_t, void*) {
         case Auto: r = 0; break;
         case Choices:
             if (!guest::ok(c->x[1], proto::kChoiceListBytes)) {
-                NXLOG_W(kTag, "talk window: talk %u lane %u choices with no list (x1 0x%llx): refused", talk, lane, static_cast<unsigned long long>(c->x[1]));
+                NXLOG_W(kTag, "talk window: talk %u choices with no list (x1 0x%llx): refused", w.talk, static_cast<unsigned long long>(c->x[1]));
                 break;
             }
-            show_choices(c, talk, w, c->x[1]);
+            show_choices(c, c->x[1]);
             r = 1;
             break;
         case ChoiceArg:
             for (auto it = g_shown.rbegin(); it != g_shown.rend(); ++it)
-                if (it->talk == talk) {
-                    if (it->type == proto::PresentType::Choices) it->value = static_cast<uint32_t>(c->x[1]);
+                if (it->type == proto::PresentType::Choices) {
+                    it->value = static_cast<uint32_t>(c->x[1]);
                     break;
                 }
             break;
@@ -210,8 +188,8 @@ int on_win(::Ctx* c, uint64_t, void*) {
         case ChoiceClose2: break;
         case Up:
         case UpClosable: r = w.up ? 1 : 0; break;
-        case Close: close(talk, w, 0, true); break;
-        case CloseStyle: close(talk, w, 1, true); break;
+        case Close: close(0); break;
+        case CloseStyle: close(1); break;
         default: break;
     }
     c->x[0] = r;
@@ -226,85 +204,76 @@ void add_all(HookSet& hooks, uint64_t base, std::integer_sequence<unsigned, F...
 }  // namespace
 
 void install(HookSet& hooks, uint64_t base) {
+    stop();
     g_base = base;
     add_all(hooks, base, std::make_integer_sequence<unsigned, kFns>{});
-    NXLOG_I(kTag, "talk window: up (%u window functions answered for the talks the server runs; other lanes run the game's window)", kFns);
 }
 
 void stop() {
     g_base = 0;
-    g_windows.clear();
-    g_live = {};
+    g_live = false;
+    g_win = {};
     g_shown.clear();
 }
 
-void bind(unsigned lane, uint32_t talk, const std::string& causer_name) {
-    if (lane >= kLanes) return;
-    Window w;
-    w.lane = lane;
-    w.name = causer_name;
-    g_windows[talk] = std::move(w);
-    g_live[lane] = talk;
+void begin(uint32_t talk) {
+    g_win = {};
+    g_win.talk = talk;
 }
 
-void select(unsigned lane, uint32_t talk) {
-    if (lane < kLanes) g_live[lane] = g_windows.count(talk) ? talk : 0;
+void end() {
+    close(0);
+    g_win = {};
+    g_live = false;
 }
 
-void release(unsigned lane) {
-    if (lane < kLanes) g_live[lane] = 0;
-}
+void live(bool on) { g_live = on && g_win.talk != 0; }
 
-void unbind(uint32_t talk) {
-    auto it = g_windows.find(talk);
-    if (it == g_windows.end()) return;
-    close(talk, it->second, 0, true);
-    for (uint32_t& l : g_live)
-        if (l == talk) l = 0;
-    g_windows.erase(it);
-}
+uint32_t next_seq() { return ++g_seq; }
 
-std::vector<Shown> take() {
-    std::vector<Shown> v;
+std::vector<proto::Present> take() {
+    std::vector<proto::Present> v;
     v.swap(g_shown);
     return v;
 }
 
-bool waiting(uint32_t talk, Wait* w) {
-    auto it = g_windows.find(talk);
-    if (it == g_windows.end()) return false;
-    const Window& l = it->second;
-    if (l.choosing && l.picked < 0) {
-        *w = Wait{proto::PresentType::Choices, l.seq, l.ids.size(), l.cancel};
+bool waiting(Wait* w) {
+    if (g_win.choosing && g_win.picked < 0) {
+        *w = Wait{proto::PresentType::Choices, g_win.seq, g_win.ids.size(), g_win.cancel};
         return true;
     }
-    if (l.showing || (l.timed && l.picked < 0)) {
-        *w = Wait{proto::PresentType::Message, l.seq, 0, 0};
+    if (g_win.showing || (g_win.timed && g_win.picked < 0)) {
+        *w = Wait{proto::PresentType::Message, g_win.seq, 0, 0};
         return true;
     }
     return false;
 }
 
-bool answer(uint32_t talk, const proto::Answer& a, std::string* why) {
+void closed_by_player() {
+    if (!g_win.up) return;
+    g_win.up = g_win.showing = g_win.choosing = false;
+    NXLOG_I(kTag, "talks: talk %u window closed (by a command on the player's screen)", g_win.talk);
+}
+
+bool answer(const proto::Answer& a, std::string* why) {
     Wait w;
-    if (!waiting(talk, &w)) {
-        *why = "the talk's window waits for nothing";
+    if (!waiting(&w)) {
+        *why = "the window waits for nothing";
         return false;
     }
     if (a.seq != w.seq) {
-        *why = "it answers " + std::to_string(a.seq) + ", the window waits on " + std::to_string(w.seq);
+        *why = "the window waits on " + std::to_string(w.seq);
         return false;
     }
-    Window& l = g_windows[talk];
     if (w.type == proto::PresentType::Message) {
         if (a.type != proto::AnswerType::Advance) {
             *why = "a message waits for an advance";
             return false;
         }
-        l.showing = false;
-        if (l.timed) {
-            l.picked = 0;
-            l.picked_index = 0;
+        g_win.showing = false;
+        if (g_win.timed) {
+            g_win.picked = 0;
+            g_win.picked_index = 0;
         }
         return true;
     }
@@ -312,33 +281,21 @@ bool answer(uint32_t talk, const proto::Answer& a, std::string* why) {
         *why = a.type != proto::AnswerType::Choice ? "a choice list waits for a pick" : "index " + std::to_string(a.index) + " of " + std::to_string(w.n);
         return false;
     }
-    if (a.text_id != l.ids[a.index])
-        NXLOG_I(kTag, "talk window: talk %u pick %u says text 0x%x, the list has 0x%x there (the server's list wins)", talk, a.index, a.text_id,
-                l.ids[a.index]);
-    l.picked = l.ids[a.index];
-    l.picked_index = a.index;
-    l.choosing = false;
+    if (a.text_id != g_win.ids[a.index])
+        NXLOG_I(kTag, "talk window: talk %u pick %u says text 0x%x, the list has 0x%x there (the server's list counts)", g_win.talk, a.index,
+                a.text_id, g_win.ids[a.index]);
+    g_win.picked = g_win.ids[a.index];
+    g_win.picked_index = a.index;
+    g_win.choosing = false;
     return true;
 }
 
-void closed_by_causer(uint32_t talk) {
-    auto it = g_windows.find(talk);
-    if (it != g_windows.end()) close(talk, it->second, 0, false);
-}
-
-bool up(uint32_t talk) {
-    auto it = g_windows.find(talk);
-    return it != g_windows.end() && it->second.up;
-}
-
-std::string census(uint32_t talk) {
-    auto it = g_windows.find(talk);
-    if (it == g_windows.end()) return "no window";
+std::string census() {
     std::string s;
     char t[48];
     for (unsigned f = 0; f < kFns; ++f) {
-        if (!it->second.calls[f]) continue;
-        std::snprintf(t, sizeof t, "%s%s %llu", s.empty() ? "" : ", ", kFnNames[f], static_cast<unsigned long long>(it->second.calls[f]));
+        if (!g_win.calls[f]) continue;
+        std::snprintf(t, sizeof t, "%s%s %llu", s.empty() ? "" : ", ", kFnNames[f], static_cast<unsigned long long>(g_win.calls[f]));
         s += t;
     }
     return s.empty() ? "no window calls" : s;

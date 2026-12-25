@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Server ActingScope Command Executor (pkp_world_executor.h).
 #include "world/server/pkp_world_executor.h"
+#include "pkp_world_executor_queue.h"
 
-#include <cmath>
-#include <cstdio>
-#include <cstring>
+#include <algorithm>
 #include <mutex>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/shared/pkp_world_trace.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
-#include "world/server/pkp_world_followers.h"
-#include "world/server/pkp_world_talks.h"
+#include "world/server/pkp_world_bodies.h"
+#include "world/server/pkp_world_player_data.h"
+#include "world/server/pkp_world_selection_log.h"
+#include "world/server/pkp_world_inhale_trace.h"
 #include "world/shared/pkp_world_bag.h"
-#include "world/shared/pkp_world_cells.h"
-#include "world/shared/pkp_world_drops.h"
-#include "world/shared/pkp_world_placing.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
-#include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::server::executor {
 namespace {
@@ -27,50 +26,23 @@ namespace {
 namespace L = layout;
 using proto::kTag;
 
-constexpr float kCellUnits = 100.0f;
-constexpr float kCellOriginXZ = 100000.0f;
-constexpr float kDropRadius = 220.0f;
-constexpr float kResidentRadius = 280.0f;
-constexpr float kRayMaxDist = 450.0f;
-constexpr float kRayStep = 25.0f;
-
-struct InputReq {
-    int slot = -1;
-    proto::RawInput in;
-};
-
-struct SlotView {
-    bool valid = false;
-    float pos[3] = {};
-    float heading = 0;
-    bool has_ray = false;
-    float ray_origin[3] = {};
-    float ray_dir[3] = {};
-    uint8_t bar_slot = 0;
-    proto::Prompt last_prompt;
-    int32_t adj_cell[3] = {};
-    bool have_adj = false;
-    uint32_t cabinet_idx = 0;
-    uint8_t cabinet_type = 0;
-};
-
-struct PoseIn {
-    bool dirty = false;
-    bool valid = false;
-    float pos[3] = {};
-    float heading = 0;
-    bool has_ray = false;
-    float ray_origin[3] = {};
-    float ray_dir[3] = {};
-};
-
 struct State {
     uint64_t base = 0;
-    SlotView slots[4];
+    // Confirm in execution order under dispatch. Stage teardown also holds mu against rebind.
+    struct Selection {
+        bodies::AppliedBody body{};
+        uint64_t epoch = 0;
+        uint32_t seq = 0;
+        uint16_t ability = 0;
+        std::string uuid;
+    } selected[players::kSlots];
+    // Always dispatch before mu. Only dispatch spans synchronous native ability work.
+    std::mutex dispatch;
     std::mutex mu;
-    PoseIn pose_in[4];
-    bool leave_in[4] = {};
-    std::vector<InputReq> inputs;
+    uint64_t generation[4] = {};
+    bool stage_ready = false;
+    InputQueue inputs;
+    uint64_t selection_store = 0;  // game thread, only during the replicated setter
     std::vector<PromptOut> prompts;
     std::vector<CueOut> cues;
 };
@@ -80,305 +52,151 @@ State& st() {
     return s;
 }
 
-bool prompt_eq(const proto::Prompt& a, const proto::Prompt& b) {
-    return a.target == b.target && a.button == b.button && a.target_id == b.target_id &&
-           a.cell[0] == b.cell[0] && a.cell[1] == b.cell[1] && a.cell[2] == b.cell[2] && a.label == b.label;
+// Called after drain with dispatch held through synchronous use. A leave or rebind
+// may already have won, even for the same UUID. Never nest the body and inbox locks.
+uint64_t reserved_body(State& s, const InputReq& req, const char* kind) {
+    std::string uuid;
+    {
+        std::lock_guard<std::mutex> lk(s.mu);
+        if (s.stage_ready) uuid = s.inputs.consume(req, s.generation[req.slot]);
+    }
+    if (uuid.empty() || !players::world_up(s.base)) {
+        trace::activity(req.slot, "%s seq=%u refused: stale stream or stage", kind, req.in.seq);
+        return 0;
+    }
+    auto& selected = s.selected[req.slot];
+    selected = {};
+    const auto body = bodies::applied_body(static_cast<unsigned>(req.slot), uuid);
+    if (!body) {
+        trace::activity(req.slot, "%s seq=%u refused: authenticated body not applied", kind, req.in.seq);
+        return 0;
+    }
+    // Still unconfirmed until the native setter has run and its result matches.
+    selected.body = *body;
+    selected.uuid = uuid;
+    selected.epoch = req.in.epoch;
+    return body->actor;
 }
 
-void world_to_cell(const float p[3], int32_t out[3]) {
-    out[0] = static_cast<int32_t>(std::floor((p[0] + kCellOriginXZ) / kCellUnits));
-    out[1] = static_cast<int32_t>(std::floor(p[1] / kCellUnits));
-    out[2] = static_cast<int32_t>(std::floor((p[2] + kCellOriginXZ) / kCellUnits));
-}
-
-bool find_cabinet_at(uint64_t base, const int32_t cell[3], uint32_t* out_idx, uint8_t* out_type) {
-    const uint64_t root = guest::deref(base + L::kSaveRoot);
-    if (!root) return false;
-    const uint64_t tbl = root + L::kCabinetRecords;
-    for (uint32_t i = 0; i < L::kCabinetRecordCount; ++i) {
-        const uint64_t rec = tbl + uint64_t{i} * L::kCabinetRecordSize;
-        const uint8_t flags = guest::rd<uint8_t>(rec + 0xe);
-        if (flags == 0) continue;
-        const int16_t cx = static_cast<int16_t>(guest::rd<uint16_t>(rec + 0x8));
-        const int16_t cy = static_cast<int16_t>(guest::rd<uint16_t>(rec + 0xa));
-        const int16_t cz = static_cast<int16_t>(guest::rd<uint16_t>(rec + 0xc));
-        if (cx == cell[0] && cy == cell[1] && cz == cell[2]) {
-            *out_idx = i;
-            *out_type = guest::rd<uint8_t>(rec + 0xf);
-            return true;
-        }
-    }
-    return false;
-}
-
-// Resolves a player's 20 Hz pose/ray into an authoritative server Prompt (zero client target-picking logic).
-proto::Prompt resolve_target(uint64_t base, SlotView& sv) {
-    proto::Prompt pr;
-    sv.have_adj = false;
-    if (!sv.valid) return pr;
-
-    // 1. Nearest ground drop within pickup radius
-    float best_d2 = kDropRadius * kDropRadius;
-    int best_net = -1;
-    for (const drops::Ground& g : drops::list(base)) {
-        const float dx = g.pos[0] - sv.pos[0], dy = g.pos[1] - sv.pos[1], dz = g.pos[2] - sv.pos[2];
-        const float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < best_d2) {
-            best_d2 = d2;
-            best_net = g.net;
-        }
-    }
-    if (best_net >= 0) {
-        pr.target = proto::PromptTarget::Drop;
-        pr.button = static_cast<uint8_t>(proto::RawButton::Interact);
-        pr.target_id = static_cast<uint16_t>(best_net);
-        pr.label = "A: Pick up";
-        return pr;
-    }
-
-    // 2. Nearest alive kind-2 resident within talk radius
-    const uint64_t pm = guest::deref(base + L::kPlayerManager);
-    if (pm && guest::ok(pm + L::kManagerKind2 + L::kManagerKind2Count * 8, 8)) {
-        float best_r2 = kResidentRadius * kResidentRadius;
-        uint32_t best_chara = L::kCharaCount;
-        for (unsigned i = 0; i < L::kManagerKind2Count; ++i) {
-            const uint64_t actor = guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8);
-            if (!actor) continue;
-            const uint32_t chara = residents::chara_of(base, actor);
-            if (chara >= L::kCharaCount) continue;
-            float rp[4] = {};
-            players::position(actor, rp);
-            const float dx = rp[0] - sv.pos[0], dy = rp[1] - sv.pos[1], dz = rp[2] - sv.pos[2];
-            const float d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 < best_r2) {
-                best_r2 = d2;
-                best_chara = chara;
-            }
-        }
-        if (best_chara < L::kCharaCount) {
-            pr.target = proto::PromptTarget::Resident;
-            pr.button = static_cast<uint8_t>(proto::RawButton::Interact);
-            pr.target_id = static_cast<uint16_t>(best_chara);
-            pr.label = "A: Talk";
-            return pr;
-        }
-    }
-
-    // 3. Ray DDA over cells & placed parts (advance past the third-person camera offset so the ray marches in front of the player).
-    float orig[3] = {sv.pos[0], sv.pos[1] + 90.0f, sv.pos[2]};
-    float dir[3] = {std::sin(sv.heading), -0.25f, std::cos(sv.heading)};
-    float start_dist = 50.0f;
-    float max_dist = kRayMaxDist;
-    if (sv.has_ray) {
-        const float len = std::sqrt(sv.ray_dir[0] * sv.ray_dir[0] + sv.ray_dir[1] * sv.ray_dir[1] + sv.ray_dir[2] * sv.ray_dir[2]);
-        if (len > 0.01f) {
-            orig[0] = sv.ray_origin[0];
-            orig[1] = sv.ray_origin[1];
-            orig[2] = sv.ray_origin[2];
-            dir[0] = sv.ray_dir[0] / len;
-            dir[1] = sv.ray_dir[1] / len;
-            dir[2] = sv.ray_dir[2] / len;
-            const float to_p[3] = {sv.pos[0] - orig[0], (sv.pos[1] + 90.0f) - orig[1], sv.pos[2] - orig[2]};
-            const float proj = to_p[0] * dir[0] + to_p[1] * dir[1] + to_p[2] * dir[2];
-            if (proj > 0.0f && proj < 1200.0f) {
-                start_dist = proj + 35.0f;
-                max_dist = proj + 550.0f;
-            }
-        }
-    }
-    const uint64_t w = cells::world(base);
-    if (!w) return pr;
-
-    int32_t prev_cell[3] = {};
-    bool have_prev = false;
-    for (float dist = start_dist; dist <= max_dist; dist += kRayStep) {
-        const float pt[3] = {orig[0] + dir[0] * dist, orig[1] + dir[1] * dist, orig[2] + dir[2] * dist};
-        int32_t cell[3] = {};
-        world_to_cell(pt, cell);
-        if (have_prev && cell[0] == prev_cell[0] && cell[1] == prev_cell[1] && cell[2] == prev_cell[2]) continue;
-
-        uint32_t cidx = 0;
-        uint8_t ctype = 0;
-        if (find_cabinet_at(base, cell, &cidx, &ctype)) {
-            sv.cabinet_idx = cidx;
-            sv.cabinet_type = ctype;
-            pr.target = proto::PromptTarget::Container;
-            pr.button = static_cast<uint8_t>(proto::RawButton::Interact);
-            pr.target_id = static_cast<uint16_t>(cidx);
-            std::memcpy(pr.cell, cell, sizeof pr.cell);
-            pr.label = "A: Open Container";
-            return pr;
-        }
-
-        const uint64_t prec = placing::part_at(base, cell[0], cell[1], cell[2], false);
-        if (prec) {
-            const uint16_t pid = guest::rd<uint16_t>(prec + 2);
-            pr.target = proto::PromptTarget::Part;
-            pr.button = static_cast<uint8_t>(proto::RawButton::Interact);
-            pr.target_id = pid;
-            std::memcpy(pr.cell, cell, sizeof pr.cell);
-            if (have_prev) {
-                std::memcpy(sv.adj_cell, prev_cell, sizeof sv.adj_cell);
-                sv.have_adj = true;
-            }
-            pr.label = "A: Pick up / Break";
-            return pr;
-        }
-
-        uint16_t blk = 0;
-        uint8_t b2 = 0;
-        if (cells::read(w, cell[0], cell[1], cell[2], &blk, &b2) && (blk & 0x7ff) != 0) {
-            pr.target = proto::PromptTarget::Block;
-            pr.button = static_cast<uint8_t>(proto::RawButton::Primary);
-            pr.target_id = static_cast<uint16_t>(blk & 0x7ff);
-            std::memcpy(pr.cell, cell, sizeof pr.cell);
-            if (have_prev) {
-                std::memcpy(sv.adj_cell, prev_cell, sizeof sv.adj_cell);
-                sv.have_adj = true;
-            }
-            pr.label = "ZR: Break / Y: Place";
-            return pr;
-        }
-        std::memcpy(prev_cell, cell, sizeof prev_cell);
-        have_prev = true;
-    }
-    return pr;
-}
-
-void emit_cue(int slot, proto::Cue c) {
-    std::lock_guard<std::mutex> lk(st().mu);
-    st().cues.push_back({slot, std::move(c)});
-}
-
-void run_input(::Ctx* c, uint64_t base, const InputReq& req) {
+void run_input(::Ctx* c, uint64_t base, const InputReq& req, uint64_t reserved_actor) {
     if (req.slot < 0 || req.slot >= 4) return;
-    SlotView& sv = st().slots[req.slot];
-    if (req.in.button == proto::RawButton::HotbarSlot) {
-        sv.bar_slot = req.in.arg < proto::kBagSlots ? static_cast<uint8_t>(req.in.arg) : static_cast<uint8_t>(0xff);
-        return;
-    }
     if (req.in.button == proto::RawButton::OpenBag || req.in.button == proto::RawButton::OpenCraft ||
         req.in.button == proto::RawButton::OpenShop || req.in.button == proto::RawButton::OpenClaims) {
         NXLOG_I(kTag, "executor: slot %d ignored legacy %s (native screens run on client)", req.slot, proto::raw_button_name(req.in.button));
         return;
     }
 
-    if (req.in.button == proto::RawButton::AbilityPrev || req.in.button == proto::RawButton::AbilityNext) {
+    if (proto::is_selection(req.in.button)) {
+        if (req.in.arg > 60) {
+            trace::activity(req.slot, "selection seq=%u refused: invalid direct id=%u", req.in.seq, req.in.arg);
+            return;
+        }
         const unsigned slot = static_cast<unsigned>(req.slot);
         bag::Contents b_ab;
         acting::Scope scope;
         std::string why;
         if (actions::bag_of(slot, &b_ab) && acting::enter(base, slot, b_ab, &scope, &why)) {
             const uint64_t actor = scope.body;
+            if (!actor || actor != reserved_actor) {
+                bag::Contents after;
+                acting::leave(base, scope, &after);
+                trace::activity(req.slot, "selection seq=%u refused: acting body changed", req.in.seq);
+                return;
+            }
             uint8_t cur_ab = 0;
+            uint32_t next_ab = 0;
             const uint32_t dir = req.in.button == proto::RawButton::AbilityNext ? 1u : 0u;
             if (actor && guest::ok(actor + L::kPlayerAbilityComp, 0x20)) {
-                uint32_t next_ab = 0;
-                if (req.in.arg >= 1 && req.in.arg <= 60) {
+                if (req.in.arg != 0) {
                     next_ab = req.in.arg;
+                    selection_log::log_direct(c, base, req.slot, req.in.seq, actor, req.in.arg);
                 } else {
                     next_ab = static_cast<uint32_t>(guest::call(c, base + L::kAbilityCycle, actor + L::kPlayerAbilityComp, dir, 1)) & 0xffu;
                 }
                 if (next_ab >= 1 && next_ab <= 60) {
+                    st().selection_store = actor + L::kPlayerAbility;
                     guest::call(c, base + L::kAbilitySet, actor, next_ab);
+                    st().selection_store = 0;
+                    if (guest::ok(actor + L::kPlayerAbility, 1))
+                        cur_ab = guest::rd<uint8_t>(actor + L::kPlayerAbility);
                 }
-                cur_ab = guest::rd<uint8_t>(actor + L::kPlayerAbility);
             }
             bag::Contents after;
             acting::leave(base, scope, &after);
+            if (!cur_ab || cur_ab != next_ab || (req.in.arg && cur_ab != req.in.arg)) {
+                trace::activity(req.slot, "selection seq=%u refused: requested=%u resolved=%u observed=%u",
+                                req.in.seq, req.in.arg, next_ab, cur_ab);
+                return;
+            }
+            auto& selected = st().selected[slot];
+            selected.seq = req.in.seq;
+            selected.ability = cur_ab;
             proto::Cue cue;
             cue.kind = proto::CueKind::AbilitySync;
             cue.id = cur_ab;
-            emit_cue(req.slot, cue);
+            cue.epoch = req.in.epoch;
+            cue.selection_seq = req.in.seq;
+            executor::cue(req.slot, cue);
+            trace::activity(req.slot, "ability selection sync seq=%u id=%u", req.in.seq, cur_ab);
             NXLOG_I(kTag, "executor: slot %d %s -> ability %u", req.slot, dir ? "AbilityNext" : "AbilityPrev", cur_ab);
         } else {
+            trace::activity(req.slot, "selection seq=%u refused: %s", req.in.seq, why.empty() ? "no bag" : why.c_str());
             NXLOG_W(kTag, "executor: slot %d ability cycle failed: %s", req.slot, why.c_str());
         }
         return;
     }
+}
 
-    sv.bar_slot = req.in.bar_slot < proto::kBagSlots ? req.in.bar_slot : sv.bar_slot;
-    const proto::Prompt target = resolve_target(base, sv);
+int visitor_slot(uint64_t actor) {
+    if (!actor || !st().base) return -1;
+    if (actor == acting::acting_body()) return acting::current_slot();
+    for (unsigned i = 0; i < players::kSlots; ++i)
+        if (players::in_slot(st().base, i) == actor) return static_cast<int>(i);
+    return -1;
+}
 
-    if (req.in.button == proto::RawButton::DPadUp) {
-        if (target.target == proto::PromptTarget::Resident) {
-            followers::call(req.slot, target.target_id, 0);
-            NXLOG_I(kTag, "executor: slot %d DPadUp -> follow_call resident %u", req.slot, target.target_id);
-        }
-        return;
-    }
-
-    if (req.in.button == proto::RawButton::Interact && target.target == proto::PromptTarget::Container) {
-        return;
-    }
-
-    if (req.in.button == proto::RawButton::Interact && target.target == proto::PromptTarget::Resident) {
-        proto::Intent talk_in;
-        talk_in.type = proto::IntentType::Talk;
-        talk_in.seq = req.in.seq;
-        talk_in.chara = target.target_id;
-        talks::push(req.slot, talk_in);
-        NXLOG_I(kTag, "executor: slot %d Interact -> talk resident %u", req.slot, target.target_id);
-        return;
-    }
-
-    bag::Contents b;
-    if (!actions::bag_of(static_cast<unsigned>(req.slot), &b)) return;
-
-    // Direct authoritative server world-action handlers in acting::Scope (no legacy leaf-intent replay).
-    const unsigned slot = static_cast<unsigned>(req.slot);
-    if (req.in.button == proto::RawButton::DPadDown) {
-        const uint8_t drop_slot = req.in.bar_slot < proto::kBagSlots ? req.in.bar_slot : sv.bar_slot;
-        const uint8_t drop_count = (req.in.arg > 0 && req.in.arg <= 99) ? static_cast<uint8_t>(req.in.arg) : 1;
-        actions::drop_held(c, slot, drop_slot, drop_count);
-    } else if (req.in.button == proto::RawButton::Interact && target.target == proto::PromptTarget::Drop) {
-        actions::pickup_drop(c, slot, target.target_id);
-    } else if ((req.in.button == proto::RawButton::Interact || req.in.button == proto::RawButton::Primary) &&
-               target.target == proto::PromptTarget::Part) {
-        const uint64_t prec = placing::part_at(base, target.cell[0], target.cell[1], target.cell[2], false);
-        int16_t anchor[3] = {};
-        if (prec && placing::part_anchor(c, base, prec, anchor) && actions::pickup_part(c, slot, anchor[0], anchor[1], anchor[2])) {
-            proto::Cue cue;
-            cue.kind = proto::CueKind::Effect;
-            cue.id = 1;
-            cue.at[0] = target.cell[0] * kCellUnits - kCellOriginXZ;
-            cue.at[1] = target.cell[1] * kCellUnits;
-            cue.at[2] = target.cell[2] * kCellUnits - kCellOriginXZ;
-            emit_cue(-1, cue);
-        }
-    } else if (req.in.button == proto::RawButton::Primary && target.target == proto::PromptTarget::Block) {
-        if (actions::break_block(c, slot, target.cell[0], target.cell[1], target.cell[2])) {
-            proto::Cue cue;
-            cue.kind = proto::CueKind::Effect;
-            cue.id = 2;
-            cue.at[0] = target.cell[0] * kCellUnits - kCellOriginXZ;
-            cue.at[1] = target.cell[1] * kCellUnits;
-            cue.at[2] = target.cell[2] * kCellUnits - kCellOriginXZ;
-            emit_cue(-1, cue);
-        }
-    } else if (req.in.button == proto::RawButton::Secondary && sv.have_adj) {
-        actions::place_block(c, slot, sv.adj_cell[0], sv.adj_cell[1], sv.adj_cell[2], sv.bar_slot);
-    }
+// In the server lift this entry result routes visitor uses to
+// the native cleanup after effective-move resolution. A pristine lift still
+// skips the whole writer instead of double-debiting a visitor.
+int on_ability_use_save(::Ctx* c, uint64_t, void*) {
+    const uint64_t comp = c->x[0];
+    const uint64_t actor = comp >= L::kPlayerAbilityComp ? comp - L::kPlayerAbilityComp : 0;
+    const int slot = visitor_slot(actor);
+    if (slot < 0) return 0;
+    trace::activity(slot, "server visitor ability: native cleanup only acting=%d action=%u",
+                    acting::current_slot(), anim::action(actor));
+    return 1;
 }
 
 }  // namespace
 
+// Leave mapping and readback native, without casting again on the host.
+extern "C" bool pkp_server_syncing_selection(uint64_t address) {
+    return address && st().selection_store == address;
+}
+
+
+void install(HookSet& hooks, uint64_t base) {
+    inhale_trace::install(hooks, base);  // log only: the held pickup lifecycle on the host
+    if (L::kAbilityUseSave) hooks.add_entry(base + L::kAbilityUseSave, &on_ability_use_save);
+}
+
 void start(uint64_t base) {
     State& s = st();
     s.base = base;
-    for (SlotView& sv : s.slots) sv = {};
     std::lock_guard<std::mutex> lk(s.mu);
     s.inputs.clear();
     s.prompts.clear();
     s.cues.clear();
-    NXLOG_I(kTag, "executor: ActingScope command executor up (ray Prompt + RawInput dispatch)");
+    NXLOG_I(kTag, "executor: ActingScope command executor up (selection and native edits)");
 }
 
 void stop() {
     State& s = st();
-    s.base = 0;
-    for (SlotView& sv : s.slots) sv = {};
+    std::lock_guard<std::mutex> fence(s.dispatch);
     std::lock_guard<std::mutex> lk(s.mu);
+    s.base = 0;
+    s.stage_ready = false;
     s.inputs.clear();
     s.prompts.clear();
     s.cues.clear();
@@ -386,81 +204,74 @@ void stop() {
 
 void on_leave(int slot) {
     if (slot < 0 || slot >= 4) return;
+    std::lock_guard<std::mutex> fence(st().dispatch);
     std::lock_guard<std::mutex> lk(st().mu);
-    st().leave_in[slot] = true;
-    st().pose_in[slot] = {};
+    trace::activity(slot, "ability stream left: selection %s discarded, %zu queued or counted ability commands dropped, generation %llu -> %llu",
+                    st().selected[slot].seq ? "seq set" : "none", st().inputs.ability_work(slot),
+                    static_cast<unsigned long long>(st().generation[slot]), static_cast<unsigned long long>(st().generation[slot] + 1));
+    st().selected[slot] = {};
+    ++st().generation[slot];
+    st().inputs.leave(slot);
 }
 
-void on_position(int slot, const proto::Position& p) {
-    if (slot < 0 || slot >= 4) return;
+const char* on_raw_input(int slot, proto::RawInput in) {
+    if (slot < 0 || slot >= 4) return "invalid slot";
     std::lock_guard<std::mutex> lk(st().mu);
-    PoseIn& pi = st().pose_in[slot];
-    pi.dirty = true;
-    pi.valid = true;
-    std::memcpy(pi.pos, p.pos, sizeof pi.pos);
-    pi.heading = p.heading;
-    pi.has_ray = (p.flags & proto::kPosHasRay) != 0;
-    if (pi.has_ray) {
-        // Authority check: reject client ray origins far from the player's own body position.
-        const float dx = p.cam_pos[0] - p.pos[0], dy = p.cam_pos[1] - p.pos[1], dz = p.cam_pos[2] - p.pos[2];
-        if (dx * dx + dy * dy + dz * dz <= 1000.0f * 1000.0f) {
-            std::memcpy(pi.ray_origin, p.cam_pos, sizeof pi.ray_origin);
-        } else {
-            pi.ray_origin[0] = p.pos[0];
-            pi.ray_origin[1] = p.pos[1] + 120.0f;
-            pi.ray_origin[2] = p.pos[2];
-        }
-        std::memcpy(pi.ray_dir, p.cam_dir, sizeof pi.ray_dir);
-    }
+    if (in.button == proto::RawButton::Inhale || in.button == proto::RawButton::DPadUp ||
+        in.button == proto::RawButton::DPadDown || in.button == proto::RawButton::Interact ||
+        in.button == proto::RawButton::Secondary) return "legacy action disabled";
+    if (!st().stage_ready && proto::uses_ability_stream(in.button)) return "stage unavailable";
+    return st().inputs.push({slot, std::move(in), st().generation[slot]});
 }
 
-void on_raw_input(int slot, proto::RawInput in) {
-    if (slot < 0 || slot >= 4) return;
-    std::lock_guard<std::mutex> lk(st().mu);
-    st().inputs.push_back({slot, std::move(in)});
+uint64_t bind_abilities(int slot, uint32_t session, uint32_t snapshot, const std::string& uuid) {
+    if (slot < 0 || slot >= 4 || !session || !snapshot || uuid.empty()) return 0;
+    State& s = st();
+    std::lock_guard<std::mutex> fence(s.dispatch);
+    std::lock_guard<std::mutex> lk(s.mu);
+    trace::activity(slot, "ability stream bound (snapshot %u): previous selection %s discarded, %zu queued or counted ability commands dropped, "
+                    "generation %llu kept so other inputs are not dropped", snapshot, s.selected[slot].seq ? "seq set" : "none",
+                    s.inputs.ability_work(slot), static_cast<unsigned long long>(s.generation[slot]));
+    s.selected[slot] = {};
+    return s.inputs.bind(slot, session, snapshot, s.generation[slot], uuid);
 }
 
 void game_frame(::Ctx* c, bool stage_up) {
     State& s = st();
-    if (!s.base || !stage_up) return;
+    if (!s.base) return;
     std::vector<InputReq> inputs;
-    PoseIn poses[4];
-    bool leaves[4];
     {
+        std::unique_lock<std::mutex> teardown(s.dispatch, std::defer_lock);
+        if (!stage_up) teardown.lock();
         std::lock_guard<std::mutex> lk(s.mu);
-        inputs.swap(s.inputs);
-        for (int i = 0; i < 4; ++i) {
-            poses[i] = s.pose_in[i];
-            s.pose_in[i].dirty = false;
-            leaves[i] = s.leave_in[i];
-            s.leave_in[i] = false;
+        if (!stage_up) {
+            if (s.stage_ready) {
+                std::erase_if(s.cues, [](const CueOut& out) { return out.cue.kind == proto::CueKind::AbilitySync; });
+            }
+            for (auto& selected : s.selected) selected = {};
+            s.inputs.stage_down(s.stage_ready);
+            s.stage_ready = false;
+            return;
         }
+        s.stage_ready = true;
+        s.inputs.drain(inputs);
     }
-    for (int i = 0; i < 4; ++i) {
-        if (leaves[i]) s.slots[i] = {};
-        if (poses[i].dirty) {
-            SlotView& sv = s.slots[i];
-            sv.valid = poses[i].valid;
-            std::memcpy(sv.pos, poses[i].pos, sizeof sv.pos);
-            sv.heading = poses[i].heading;
-            sv.has_ray = poses[i].has_ray;
-            std::memcpy(sv.ray_origin, poses[i].ray_origin, sizeof sv.ray_origin);
-            std::memcpy(sv.ray_dir, poses[i].ray_dir, sizeof sv.ray_dir);
-        }
-    }
-    for (const InputReq& req : inputs) run_input(c, s.base, req);
-
-    // Push authoritative Prompts on change (one RTT, zero client eligibility logic).
-    for (int i = 0; i < 4; ++i) {
-        SlotView& sv = s.slots[i];
-        if (!sv.valid) continue;
-        proto::Prompt p = resolve_target(s.base, sv);
-        if (!prompt_eq(p, sv.last_prompt)) {
-            sv.last_prompt = p;
+    for (const auto& req : inputs) {
+        std::unique_lock<std::mutex> fence(s.dispatch, std::defer_lock);
+        uint64_t actor = 0;
+        if (proto::is_selection(req.in.button)) {
+            fence.lock();
+            actor = reserved_body(s, req, "selection");
+            if (!actor) continue;
+        } else {
             std::lock_guard<std::mutex> lk(s.mu);
-            s.prompts.push_back({i, std::move(p)});
+            if (req.generation != s.generation[req.slot]) continue;
         }
+        trace::command(req.slot, "execute", req.in);
+        run_input(c, s.base, req, actor);
+        trace::command(req.slot, "returned", req.in);
     }
+
 }
 
 std::vector<PromptOut> take_prompts() {
@@ -468,6 +279,11 @@ std::vector<PromptOut> take_prompts() {
     std::vector<PromptOut> out;
     out.swap(st().prompts);
     return out;
+}
+
+void cue(int slot, proto::Cue c) {
+    std::lock_guard<std::mutex> lk(st().mu);
+    st().cues.push_back({slot, std::move(c)});
 }
 
 std::vector<CueOut> take_cues() {

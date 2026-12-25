@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the session layer (pkp_world_server.h).
+#include "world/shared/pkp_world_cells.h"
 #include "world/server/pkp_world_server.h"
 
 #include <algorithm>
@@ -12,11 +13,13 @@
 #include "nxrt/build_id.h"
 #include "nxrt/entropy.h"
 #include "nxrt/log.h"
+#include "world/shared/pkp_world_trace.h"
 #include "nxrt/text.h"
+#include "world/server/pkp_world_ability_credit.h"
+#include "world/server/pkp_world_photo_count.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_backups.h"
 #include "world/server/pkp_world_bodies.h"
-#include "world/server/pkp_world_photo.h"
 #include "world/server/pkp_world_moments.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_entities.h"
@@ -25,9 +28,23 @@
 #include "world/server/pkp_world_logs.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
+#include "world/server/pkp_world_habitat_sync.h"
+#include "world/server/pkp_world_items_sync.h"
+#include "world/server/pkp_world_party_sync.h"
+#include "world/server/pkp_world_stand_sync.h"
 #include "world/server/pkp_world_regions.h"
+#include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_state_check.h"
+#include "world/server/pkp_world_pc_lesson.h"
+#include "world/server/pkp_world_story_moves.h"
+#include "world/server/pkp_world_story_players.h"
+#include "world/server/pkp_world_strength.h"
 #include "world/server/pkp_world_talks.h"
+#include "world/server/pkp_world_tunnel.h"
+#include "world/shared/pkp_world_ledger.h"
+#include "world/shared/pkp_world_msg_policy.h"
+#include "world/shared/pkp_world_net_codec.h"
 
 namespace nxrt::games::pkp::world::server {
 namespace {
@@ -54,7 +71,7 @@ std::string fmt(const char* f, ...) {
 bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     cfg_ = cfg;
     main_base_ = main_base;
-    cap_ = std::clamp(cfg.max_players, 1, kPlayerSlots);
+    cap_ = std::clamp(cfg.max_players, 1, kMaxVisitors);
     while (!session_) entropy::fill(&session_, sizeof session_);
     wl::Options o;
     o.log_tag = "wlink";
@@ -66,8 +83,8 @@ bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     if (!link_) return false;
     records::load();
     player_data::load();
-    if (cfg.max_players > kPlayerSlots)
-        NXLOG_W(kTag, "server: world_max_players = %d, but the game has %d player slots: at most %d players", cfg.max_players, kPlayerSlots, cap_);
+    if (cfg.max_players > kMaxVisitors)
+        NXLOG_W(kTag, "server: world_max_players = %d, capped to %d visitors (slot 0 reserved for native host)", cfg.max_players, cap_);
     NXLOG_I(kTag, "server: session %08x on UDP port %u, up to %d players, password %s, protocol %u", session_,
             static_cast<unsigned>(link_->local_port()), cap_, cfg.password.empty() ? "none" : "set", static_cast<unsigned>(proto::kProtocolVersion));
     return true;
@@ -100,24 +117,56 @@ int Server::pick_slot(const std::string& uuid) const {
     int seated = 0;
     for (const Slot& s : slots_) seated += s.state != Slot::Free;
     if (seated >= cap_) return -1;
-    for (int i : kSeatOrder)
-        if (slots_[i].state == Slot::Free) return i;
+    // A seat fenced by Strength (a grant, a pickup in flight or a quarantine) is skipped, and never makes a join fall
+    // through to slot 0, the native host's: the other visitor seats stay usable.
+    bool fenced = false;
+    for (int i : kSeatOrder) {
+        if (slots_[i].state != Slot::Free) continue;
+        if (i == 0 && fenced) {
+            NXLOG_I(kTag, "server: slot 0 not offered for a join: a visitor seat is fenced by an unresolved Strength grant");
+            break;
+        }
+        if (strength::fenced(static_cast<unsigned>(i))) {
+            fenced = true;
+            NXLOG_I(kTag, "server: slot %d skipped for a join: %s", i,
+                    strength::quarantined(static_cast<unsigned>(i)) ? "quarantined until the server restarts"
+                                                                    : "an unresolved Strength grant or pickup fences it");
+            continue;
+        }
+        return i;
+    }
     return -1;
 }
 
+// Complete any reserved dispatch before changing the seat. No fence survives this call.
+void Server::leave_stream(Slot& s, bool departed) {
+    const int slot = static_cast<int>(&s - slots_.data());
+    NXLOG_I(kTag, "server: %s (slot %d) ability stream left (epoch %llu): its queued ability work is refused until a new stream is bound", s.name.c_str(),
+            slot, static_cast<unsigned long long>(s.ability.epoch));
+    executor::on_leave(slot);
+    tunnel::unseat(static_cast<unsigned>(slot), departed);
+    ledger::abandon(static_cast<unsigned>(slot), 0, "the player's stream ended");
+    s.ability.epoch = 0;
+}
+
 void Server::free_slot(Slot& s, const char* why) {
+    log_unsaved_cells(why);
+    leave_stream(s);
     const unsigned slot = static_cast<unsigned>(&s - slots_.data());
+    talks::leaving(slot, why);
+    followers::unseat(slot, why);   // before the body: letting its followers go needs it
     bodies::unseat(slot, s.name + " " + short_uuid(s.uuid) + " (" + why + ")");
     entities::seat(slot, false);   // its body's despawn goes to every client with the next sample
     actions::unseat(slot);
-    executor::on_leave(static_cast<int>(slot));
-    talks::gone(slot, why);
     logs::gone(slot);
-    followers::unseat(slot, why);
+    ability_credit::unseat(slot);
+    state_check::unseat(slot);
+    ledger::end(slot, why);
     player_data::unseat(slot);
     records::flush(now_s_, true, why);
     player_data::flush(now_s_, true, why);
     s = Slot{};
+    arm_empty_save(why);   // after the seat is Free, so the leaving player no longer counts as connected
 }
 
 void Server::refuse(wl::ConnId conn, const std::string& peer, const std::string& who, uint16_t code, const std::string& text) {
@@ -131,7 +180,7 @@ void Server::on_request(const wl::Event& e) {
     proto::Hello h;
     std::string why;
     if (!proto::decode(e.data, &h, &why)) return refuse(e.conn, e.peer, "?", proto::kRefuseBadHello, why);
-    const std::string who = (h.name.empty() ? std::string("(no name)") : h.name) + " " + short_uuid(h.uuid);
+    std::string who = (h.name.empty() ? std::string("(no name)") : h.name) + " " + short_uuid(h.uuid);
     if (!have_local_) return refuse(e.conn, e.peer, who, proto::kRefuseMainBuild, "the server is still starting; try again in a moment");
     if (const uint16_t c = proto::check_build(h, local_, &why)) {
         NXLOG_I(kTag, "server: %s builds: runtime %s main %s sites %s", who.c_str(), h.runtime_build.c_str(), h.main_build.c_str(), h.sites.c_str());
@@ -140,6 +189,9 @@ void Server::on_request(const wl::Event& e) {
     if (!proto::valid_uuid(h.uuid)) return refuse(e.conn, e.peer, who, proto::kRefuseBadUuid, "the player UUID is not 32 hex digits");
     if (!cfg_.password.empty() && h.password != cfg_.password)
         return refuse(e.conn, e.peer, who, proto::kRefusePassword, h.password.empty() ? "this server needs a password" : "wrong password");
+    if (const records::Record* prev = records::find(h.uuid); prev && !prev->bag_kept.empty())
+        return refuse(e.conn, e.peer, who, proto::kRefuseBadRecord,
+                      "your saved bag in players.txt could not be read by this server; it was kept unchanged so nothing is lost");
     for (Slot& s : slots_) {
         // The same player again while its old connection still counts: a client that crashed or was killed restarts well inside the
         // link's timeout. The new join wins: the old connection is closed and its slot held, so the join below is that slot's rejoin.
@@ -147,31 +199,68 @@ void Server::on_request(const wl::Event& e) {
         NXLOG_I(kTag, "server: %s joins again from %s while its old connection %u (slot %d, from %s, %.1f s) still counts: the old one is "
                       "closed and the new one takes the slot", who.c_str(), e.peer.c_str(), s.conn, static_cast<int>(&s - slots_.data()),
                 s.peer.c_str(), now_s_ - s.since_s);
+        trace::report(static_cast<int>(&s - slots_.data()), "connection-replaced");
+        leave_stream(s);
         link_->close(s.conn, proto::kByeSlotLost, "the same player joined again from " + e.peer);
+        talks::leaving(static_cast<unsigned>(&s - slots_.data()), "the player joined again");
         s.state = Slot::Held;
         s.conn = 0;
         s.awaiting = false;
-        s.streaming = false;
+        s.streaming = s.travelling = false;
         s.since_s = now_s_;
     }
     const int i = pick_slot(h.uuid);
-    if (i < 0) return refuse(e.conn, e.peer, who, proto::kRefuseFull, fmt("the server is full (%d of %d players)", players(), cap_));
+    if (i < 0) {
+        bool fenced = false;
+        for (int k = 1; k < kPlayerSlots; ++k) fenced = fenced || strength::fenced(static_cast<unsigned>(k));
+        return refuse(e.conn, e.peer, who, proto::kRefuseFull,
+                      fenced ? fmt("no seat is free (%d of %d players): a seat is still out of use after an interrupted carry", players(), cap_)
+                             : fmt("the server is full (%d of %d players)", players(), cap_));
+    }
+    // A held seat whose native Strength ownership is unresolved is not re-seated, even for its own player. Once the hold ends the
+    // seat is freed and a later join gets another one.
+    if (slots_[i].state == Slot::Held && strength::fenced(static_cast<unsigned>(i)))
+        return refuse(e.conn, e.peer, who, proto::kRefuseSameUuid,
+                      fmt("your previous seat is still releasing a carried object; join again in about %.0f s", kHoldSeconds));
     Slot& s = slots_[i];
     const bool rejoin = s.state == Slot::Held;
     const double held = rejoin ? now_s_ - s.since_s : 0;
+    const bool talking = rejoin && talks::running(static_cast<unsigned>(i));   // the talk they left still plays, on default answers
+    s.draining = false;
+    // Both Free and Held seats have retired their prior stream before any new seating.
+    s.ability = {};
     s.state = Slot::Connected;
     s.uuid = h.uuid;
     s.name = h.name;
     s.peer = e.peer;
     s.conn = e.conn;
+    s.last_pp_seq = 0;
+    s.last_credit_seq = 0;
+    s.last_photo_seq = 0;
     s.since_s = now_s_;
     ++s.joins;
     const records::Record* prev = records::find(h.uuid);
     const bool existed = prev != nullptr;
-    const std::string want_name = !h.name.empty() ? h.name : (existed && !prev->name.empty() ? prev->name : std::string("Player"));
+    // The world's own record of who this is comes first: the name in hello may only be the launcher profile's. A character this player
+    // made before counts as chosen until the world has a choice of its own. The placeholder is no choice: older imports kept it as one.
+    const auto real = [](const std::string& n) { return !n.empty() && n != proto::kPlaceholderName; };
+    const bool own_name = h.own_name && real(h.name) && !(existed && prev->name_chosen && real(prev->name));
+    const std::string want_name = own_name ? h.name : existed && (prev->name_chosen || real(prev->name)) ? prev->name : real(h.name) ? h.name : std::string(proto::kPlaceholderName);
+    if (real(h.name) && h.name != want_name)
+        NXLOG_I(kTag, "server: slot %zu joined as '%s'; this world knows the player as '%s', which stays", static_cast<size_t>(i), h.name.c_str(), want_name.c_str());
     records::Record& rec = records::touch(h.uuid, want_name);
     const std::string shown = !rec.name.empty() ? rec.name : want_name;
+    const bool own_look = !rec.look_chosen && records::set_look(h.uuid, h.look, "sent in the hello");
+    s.carry = {};
+    if (offers_carry(h.uuid)) {
+        s.carry.state = Slot::Carry::Offered;
+        s.carry.name = own_name;
+        s.carry.look = own_look;
+    } else {
+        records::set_chosen(h.uuid, own_name, own_look);
+    }
     s.name = shown;
+    who = shown + " " + short_uuid(h.uuid);
     proto::Welcome w;
     w.slot = static_cast<uint8_t>(i);   // the PM slot = the player's member index
     w.max_players = static_cast<uint8_t>(cap_);
@@ -179,13 +268,24 @@ void Server::on_request(const wl::Event& e) {
     w.session = session_;
     w.tick_hz = static_cast<uint16_t>(tick_hz_ + 0.5);
     w.name = shown;
-    w.flags = existed ? proto::kWelcomeKnown : 0;
+    w.flags = static_cast<uint8_t>((existed ? proto::kWelcomeKnown : 0) | (rec.name_chosen || own_name ? 0 : proto::kWelcomeAskName) |
+                                   (rec.look_chosen || own_look ? 0 : proto::kWelcomeAskLook));
+    if (s.carry.state == Slot::Carry::Offered) {
+        w.v2_group = cfg_.v2_group;
+        if (h.uuid == cfg_.owner) w.flags |= proto::kWelcomeOldBag;
+        NXLOG_I(kTag, "server: %s can still take over their character of the first online co-op%s", who.c_str(),
+                h.uuid == cfg_.owner ? " (the world's owner: what the save's own bag did not have)" : "");
+    }
+    for (const msg_policy::Closed& m : msg_policy::closed_here()) w.closed_messages.push_back({m.type, m.kinds});
     if (!link_->accept(e.conn, proto::encode(w))) {
         NXLOG_W(kTag, "server: %s: the link no longer waits for this join (connection %u); slot %d freed", who.c_str(), e.conn, w.slot);
         if (rejoin) free_slot(s, "rejoin lost before the welcome");
         else s = Slot{};
         return;
     }
+    trace::begin(i, session_, w.slot);
+    ledger::begin(w.slot, session_, who);
+    trace::event(i, "connection=%u join=%u", e.conn, s.joins);
     if (rejoin)
         NXLOG_I(kTag, "server: %s rejoined slot %d from %s after %.1f s away (build %s, join %u; players %d/%d)", who.c_str(), w.slot,
                 e.peer.c_str(), held, h.runtime_build.c_str(), s.joins, players(), cap_);
@@ -193,9 +293,8 @@ void Server::on_request(const wl::Event& e) {
         NXLOG_I(kTag, "server: %s (UUID %s) joined slot %d from %s (build %s, connection %u; players %d/%d)", who.c_str(), h.uuid.c_str(),
                 w.slot, e.peer.c_str(), h.runtime_build.c_str(), e.conn, players(), cap_);
     if (!existed) records::flush(now_s_, true, "new player record");
-    if (h.look.size() == layout::kLookBytes) records::set_look(h.uuid, h.look, "sent in the hello");
-    else NXLOG_I(kTag, "server: %s sent no look (%zu bytes); %s", who.c_str(), h.look.size(),
-                 rec.look.empty() ? "its body gets the game's random look, recorded as its own" : "the record's look is used");
+    NXLOG_I(kTag, "server: %s: name %s, look %s", who.c_str(), rec.name_chosen ? "chosen" : "not chosen yet: its game asks",
+            rec.look_chosen ? "chosen" : rec.look.empty() ? "not chosen yet: the game's random one until then" : "not chosen yet: the recorded one until then");
     bodies::Seating seating;
     seating.who = who;
     seating.uuid = h.uuid;
@@ -204,13 +303,14 @@ void Server::on_request(const wl::Event& e) {
     std::memcpy(seating.pos, rec.pos, sizeof seating.pos);
     seating.heading = rec.heading;
     bodies::seat(static_cast<unsigned>(i), seating);   // a held slot keeps its body
-    entities::seat(static_cast<unsigned>(i), true);
-    actions::seat(static_cast<unsigned>(i), who, rec.has_bag, rec.bag);   // a rejoin of a held slot: the record has its last bag
+    // Nobody sees the body before its player stands in the world (on_position): until then it waits at an empty spot.
+    // a rejoin of a held slot: the record has its last bag. The bag of a talk that still plays is in use and newer: it stays
+    if (!talking) actions::seat(static_cast<unsigned>(i), h.uuid, who, rec.has_bag, rec.bag);
+    else NXLOG_I(kTag, "server: %s is back while the talk it left plays to its end: seat, body and bag stay as they are", who.c_str());
     // the talks' <pname;N> tags and the acting scope's m_PlayerName get the player's own name; `who` (name + UUID head) is a log label
-    talks::seat(static_cast<unsigned>(i), shown);
     player_data::seat(static_cast<unsigned>(i), h.uuid, shown, who);
-    followers::seat(static_cast<unsigned>(i), h.uuid, who);
-    s.placed = false;
+    // Followers are seated in on_position once the server body is placed at the player's real position.
+    s.placed = s.indoors = false;
     s.unplaced_rx = 0;
     s.have_last = false;
     s.pos_rx = s.pos_rx_logged = s.pos_stale = 0;   // a rejoining client counts its positions from 1 again
@@ -218,12 +318,12 @@ void Server::on_request(const wl::Event& e) {
     s.pos_last_s = 0;
     s.absent = false;
     s.streaming = false;
-    s.travelling = false;
-    s.go_s = 0;
     s.sent.clear();
+    s.travelling = false;
     s.awaiting = true;
     s.asked_s = now_s_;
-    snapshot::ask((rejoin ? "rejoin of " : "join of ") + who);
+    if (travel_holds_joins()) NXLOG_I(kTag, "server: %s waits for its save until the area move under way is over", who.c_str());
+    else ask_world_save((rejoin ? "rejoin of " : "join of ") + who);
 }
 
 void Server::on_disconnected(const wl::Event& e) {
@@ -236,26 +336,59 @@ void Server::on_disconnected(const wl::Event& e) {
     const double stayed = now_s_ - s->since_s;
     const bool clean = e.reason == wl::Reason::Closed || (e.reason == wl::Reason::PeerClosed && e.code == proto::kByeClientQuit);
     if (clean) {
-        NXLOG_I(kTag, "server: %s %s left slot %d after %.1f s: %s (code 0x%x %s: %s); slot free", s->name.c_str(), short_uuid(s->uuid).c_str(),
+        NXLOG_I(kTag, "server: %s %s left slot %d after %.1f s: %s (code 0x%x %s: %s)", s->name.c_str(), short_uuid(s->uuid).c_str(),
                 slot, stayed, wl::reason_name(e.reason), static_cast<unsigned>(e.code), proto::code_name(e.code), e.text.c_str());
-        free_slot(*s, "left");
+        if (!drain_seat(*s, "left")) free_slot(*s, "left");
     } else {
+        trace::report(slot, wl::reason_name(e.reason));
         NXLOG_I(kTag, "server: %s %s dropped from slot %d after %.1f s: %s (%s); the slot waits %.0f s for a rejoin", s->name.c_str(),
                 short_uuid(s->uuid).c_str(), slot, stayed, wl::reason_name(e.reason), e.text.c_str(), kHoldSeconds);
-        s->state = Slot::Held;   // the body stays for a rejoin
-        // ... but nobody sees it until then: it stood streamed at its last spot for the whole hold, and a rejoin moved that "husk" to the
-        // new place with its followers walking over (#1275). The rejoin's seat shows it again.
-        entities::seat(static_cast<unsigned>(slot), false);
-        s->absent = false;
-        talks::gone(static_cast<unsigned>(slot), "dropped (slot held)");   // a talk does not wait for the rejoin
-        executor::on_leave(slot);
-        logs::gone(static_cast<unsigned>(slot));                           // nor a gather-logs
-        followers::release(static_cast<unsigned>(slot), "dropped (slot held)");   // PLAN 8: its followers stop
-        s->conn = 0;
-        s->awaiting = false;
-        s->streaming = false;
-        s->since_s = now_s_;
-        records::flush(now_s_, true, "a drop");
+        log_unsaved_cells("a player dropped");
+        hold_slot(*s, "dropped (slot held)");
+    }
+}
+
+// A seat whose connection is gone but whose body and record stay for a rejoin within kHoldSeconds (a drop, or a travel that could not
+// carry the player on). The caller closes the connection first when it is still open.
+void Server::hold_slot(Slot& s, const char* why) {
+    const unsigned slot = static_cast<unsigned>(&s - slots_.data());
+    talks::leaving(slot, why);
+    leave_stream(s);
+    s.state = Slot::Held;   // the body stays for a rejoin
+    // ... but nobody sees it until then: it stood streamed at its last spot for the whole hold, and a rejoin moved that "husk" to the
+    // new place with its followers walking over. The rejoin's seat shows it again.
+    entities::seat(slot, false);
+    s.absent = false;
+    state_check::unseat(slot);
+    ledger::end(slot, why);
+    logs::gone(slot);                        // nor a gather-logs
+    followers::release(slot, why);           // its followers stop
+    s.conn = 0;
+    s.awaiting = s.streaming = s.travelling = false;
+    s.since_s = now_s_;
+    records::flush(now_s_, true, why);
+    arm_empty_save(why);
+}
+
+bool Server::drain_seat(Slot& s, const char* why) {
+    const unsigned slot = static_cast<unsigned>(&s - slots_.data());
+    talks::leaving(slot, why);
+    if (!talks::running(slot)) return false;
+    if (s.state != Slot::Held) hold_slot(s, why);
+    s.draining = true;
+    NXLOG_I(kTag, "server: %s (slot %u) %s during a talk: seat, body and bag stay until it has played to its end", s.name.c_str(), slot, why);
+    return true;
+}
+
+void Server::send_talks() {
+    for (const talks::Out& o : talks::take()) {
+        const std::vector<uint8_t> body = proto::encode(o.present);
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            Slot& s = slots_[i];
+            if ((o.slot != talks::kEveryone && o.slot != static_cast<int>(i)) || s.state != Slot::Connected || !s.streaming) continue;
+            const bool ok = send_reliable(s, proto::Kind::Present, body);
+            if (!ok) NXLOG_W(kTag, "server: talk %u %s to slot %zu COULD NOT be queued", o.present.talk, proto::present_name(o.present.type), i);
+        }
     }
 }
 
@@ -274,7 +407,9 @@ void Server::on_message(const wl::Event& e) {
     if (k->kind == proto::Kind::Position && s) return on_position(*s, body, n);
     if (k->kind == proto::Kind::Intent && s) return on_intent(*s, body, n);
     if (k->kind == proto::Kind::Answer && s) return on_answer(*s, body, n);
-    if (k->kind == proto::Kind::Travel && s) return on_travel(*s, body, n);   // P7 (pkp_world_server_travel.cpp)
+    if (k->kind == proto::Kind::Character && s) return on_character(*s, body, n);
+    if (k->kind == proto::Kind::CarryOver && s) return on_carry(*s, body, n);
+    if (k->kind == proto::Kind::Travel && s) return on_travel(*s, body, n);
     if (k->kind == proto::Kind::Logs && s) {   // gather-logs (pkp_world_logs.h)
         proto::Logs l;
         if (!proto::decode(body, n, &l, &why) || l.type != proto::LogsType::Bundle) {
@@ -284,14 +419,141 @@ void Server::on_message(const wl::Event& e) {
         logs::on_bundle(static_cast<unsigned>(s - slots_.data()), std::move(l), now_s_);
         return;
     }
-    if (k->kind == proto::Kind::Photo && s) {   // H15 (pkp_world_photo.h)
-        proto::Photo p;
-        if (!proto::decode(body, n, &p, &why)) {
-            NXLOG_I(kTag, "server: Photo from %s refused: %s", who.c_str(), why.c_str());
+    if (k->kind == proto::Kind::GameEvent || k->kind == proto::Kind::Roster || k->kind == proto::Kind::CarryResult) {
+        NXLOG_W(kTag, "server: %s from %s refused: only the server sends them", k->name, who.c_str());
+        return;
+    }
+    if (k->kind == proto::Kind::Photo && s) {
+        proto::Photo photo;
+        if (!proto::decode(body, n, &photo, &why)) {
+            NXLOG_W(kTag, "server: Photo from %s refused: %s", who.c_str(), why.c_str());
+            return;
+        }
+        if (photo.type == proto::PhotoType::PlaceSlot) {
+            NXLOG_I(kTag, "server: manual photo replay disabled for %s", who.c_str());
+            return;
+        }
+        if (photo.seq <= s->last_photo_seq) {
+            NXLOG_I(kTag, "server: Photo %u from %s was counted already (last %u)", photo.seq, who.c_str(), s->last_photo_seq);
+            return;
+        }
+        s->last_photo_seq = photo.seq;
+        photo_count::push(static_cast<unsigned>(s - slots_.data()), photo);
+        return;
+    }
+    if (k->kind == proto::Kind::NativeTunnel && s) {
+        proto::NativeTunnel nt;
+        if (!proto::decode(body, n, &nt, &why)) {
+            ledger::Event bad;
+            bad.slot = static_cast<unsigned>(s - slots_.data());
+            bad.type = nt.type_hash;
+            bad.bytes = static_cast<int>(n);
+            bad.outcome = ledger::Outcome::RefusedByGate;
+            bad.why = "not readable: " + why;
+            ledger::record(bad);
+            NXLOG_I(kTag, "server: NativeTunnel from %s refused: %s", who.c_str(), why.c_str());
+            return;
+        }
+        const int slot = static_cast<int>(s - slots_.data());
+        auto& stream = s->ability;
+        const bool stream_match = slot >= 1 && slot <= kMaxVisitors &&
+                                  nt.session == session_ && nt.snapshot_id == stream.snapshot_id && nt.epoch == stream.epoch;
+        const bool seq_fresh = nt.seq > stream.tunnel_rx_seq;
+        const uint32_t nt_seq = nt.seq;
+        const uint32_t nt_hash = nt.type_hash;
+        ledger::Event le;
+        le.slot = static_cast<unsigned>(slot);
+        le.type = nt.type_hash;
+        le.epoch = nt.epoch;
+        le.seq = nt.seq;
+        le.bytes = static_cast<int>(nt.payload.size());
+        le.outcome = ledger::Outcome::Received;
+        // A stale or repeated sequence must not settle the message that really has it.
+        const bool own_seq = stream_match && seq_fresh;
+        own_seq ? ledger::open(le) : ledger::record(le);
+        if (slot < 1 || slot > kMaxVisitors)
+            why = "slot is not a visitor seat";
+        else if (!stream_match)
+            why = "wrong session, snapshot or epoch";
+        else if (!seq_fresh)
+            why = "stale or duplicate tunnel sequence";
+        else if (!s->streaming || s->awaiting || !s->placed || s->absent)
+            why = "player not ready";
+        else if (!msg_policy::to_server(nt.type_hash))
+            why = msg_policy::why_closed(nt.type_hash);
+        else if (nt.liquid_origin && (nt.type_hash != layout::kMsgHashChangeBlock || nt.selection_seq || nt.cast_serial))
+            why = "liquid origin on a request that is not a contextual ChangeBlock";  // never paired with a wheel cast
+        else if (tunnel::push_incoming(static_cast<unsigned>(slot), std::move(nt), &why)) {
+            stream.tunnel_rx_seq = nt_seq;
+            return;
+        }
+        if (stream_match && seq_fresh && s->streaming && ledger::reply_type(nt_hash)) {
+            stream.tunnel_rx_seq = nt_seq;
+            tunnel::push_refused(static_cast<unsigned>(slot), std::move(nt), why);
+        }
+        le.outcome = msg_policy::to_server(nt_hash) ? ledger::Outcome::RefusedByGate : ledger::Outcome::UnknownType;
+        le.why = why;
+        own_seq ? ledger::close(le) : ledger::record(le);
+        NXLOG_W(kTag, "server: NativeTunnel slot=%d seq=%u type=%s (0x%08x) refused: %s (last_seq=%u)",
+                slot, nt_seq, net_codec::type_name(nt_hash), nt_hash, why.c_str(), stream.tunnel_rx_seq);
+        return;
+    }
+    if (k->kind == proto::Kind::StateReport && s) {
+        proto::StateReport report;
+        if (!proto::decode(body, n, &report, &why)) {
+            NXLOG_I(kTag, "server: StateReport from %s refused: %s", who.c_str(), why.c_str());
+            return;
+        }
+        state_check::on_report(static_cast<unsigned>(s - slots_.data()), who, std::move(report));
+        return;
+    }
+    if (k->kind == proto::Kind::AbilityPP && s) {
+        proto::AbilityPP msg;
+        if (!proto::decode(body, n, &msg, &why)) {
+            NXLOG_I(kTag, "server: AbilityPP from %s refused: %s", who.c_str(), why.c_str());
             return;
         }
         const unsigned slot = static_cast<unsigned>(s - slots_.data());
-        photo::push(slot, who, std::move(p));
+        if (!s->streaming || s->awaiting || !s->placed || s->absent) {
+            trace::activity(static_cast<int>(slot), "AbilityPP seq=%u pp=%d refused: player not ready", msg.seq, msg.pp);
+            return;
+        }
+        if (msg.seq <= s->last_pp_seq) {
+            trace::activity(static_cast<int>(slot), "AbilityPP seq=%u pp=%d refused: stale or replayed sequence (last=%u)",
+                            msg.seq, msg.pp, s->last_pp_seq);
+            return;
+        }
+        s->last_pp_seq = msg.seq;
+        if (!player_data::update_pp(slot, msg.pp, &why)) {
+            NXLOG_W(kTag, "server: AbilityPP from %s seq=%u pp=%d refused: %s (correction queued)",
+                    who.c_str(), msg.seq, msg.pp, why.c_str());
+        }
+        return;
+    }
+    if (k->kind == proto::Kind::AbilityCredit && s) {
+        proto::AbilityCredit msg;
+        if (!proto::decode(body, n, &msg, &why)) {
+            NXLOG_I(kTag, "server: AbilityCredit from %s refused: %s", who.c_str(), why.c_str());
+            return;
+        }
+        const unsigned slot = static_cast<unsigned>(s - slots_.data());
+        if (!s->streaming || s->awaiting || !s->placed || s->absent) {
+            trace::activity(static_cast<int>(slot), "AbilityCredit seq=%u move=%u refused: player not ready",
+                            msg.seq, unsigned(msg.move));
+            return;
+        }
+        if (msg.seq <= s->last_credit_seq) {
+            trace::activity(static_cast<int>(slot), "AbilityCredit seq=%u move=%u refused: stale or replayed sequence (last=%u)",
+                            msg.seq, unsigned(msg.move), s->last_credit_seq);
+            return;
+        }
+        if (msg.move < 1 || msg.move > layout::kMaxNativeMove) {
+            trace::activity(static_cast<int>(slot), "AbilityCredit seq=%u move=%u refused: move out of range",
+                            msg.seq, unsigned(msg.move));
+            return;
+        }
+        s->last_credit_seq = msg.seq;
+        ability_credit::push(slot, s->uuid, msg);
         return;
     }
     if (k->kind == proto::Kind::RawInput && s) {
@@ -300,7 +562,25 @@ void Server::on_message(const wl::Event& e) {
             NXLOG_I(kTag, "server: RawInput from %s refused: %s", who.c_str(), why.c_str());
             return;
         }
-        executor::on_raw_input(static_cast<int>(s - slots_.data()), ri);
+        trace::command(static_cast<int>(s - slots_.data()), "received", ri);
+        const int slot = static_cast<int>(s - slots_.data());
+        if (proto::is_selection(ri.button)) {
+            auto& stream = s->ability;
+            if (!s->streaming || s->awaiting || s->absent ||
+                ri.epoch != stream.epoch || ri.seq <= stream.last_selection) {
+                trace::activity(slot, "selection seq=%u id=%u refused: stale or inactive stream streaming=%u awaiting=%u absent=%u "
+                                      "(epoch %llu, stream %llu; last selection %u)",
+                                ri.seq, ri.arg, s->streaming, s->awaiting, s->absent,
+                                static_cast<unsigned long long>(ri.epoch), static_cast<unsigned long long>(stream.epoch), stream.last_selection);
+                return;
+            }
+            // A rejected selection cannot authorize casts with the previous sequence.
+            stream.last_selection = ri.seq;
+            if (const char* reason = executor::on_raw_input(slot, ri))
+                trace::activity(slot, "selection seq=%u refused: %s", ri.seq, reason);
+            return;
+        }
+        executor::on_raw_input(slot, ri);
         return;
     }
     ++unhandled_;   // counted, one line a second
@@ -319,6 +599,8 @@ void Server::frame(double now_s, uint64_t ticks) {
         backups_.start({cfg_.autosave_minutes, cfg_.backup_every, cfg_.backups_kept}, now_s);
     }
     ticks_ = ticks;
+    ledger::tick();
+    ledger::watch(players() ? ticks : 0);
     if (now_s - rate_s_ >= 1.0) {
         tick_hz_ = static_cast<double>(ticks - rate_ticks_) / (now_s - rate_s_);
         rate_s_ = now_s;
@@ -332,8 +614,29 @@ void Server::frame(double now_s, uint64_t ticks) {
             case wl::Event::Connected: break;   // a client's event; a server never gets it
         }
     }
+    // a visitor carry that ended while its native ownership stayed. The seat drops like a lost connection, so its departure
+    // runs the game's own member departure under the hold deadline (then quarantine). A fenced seat is never another player's.
+    unsigned slot = 0;
+    const char* why = nullptr;
+    while (strength::take_drop(&slot, &why)) {
+        Slot& s = slots_[slot];
+        const bool live = s.state == Slot::Connected && strength::fenced(slot);
+        NXLOG_W(kTag, "server: %s (slot %u) Strength drop requested (%s): %s", s.name.c_str(), slot, why ? why : "unknown",
+                live ? "closing the connection and holding the seat for its departure" : "seat no longer connected or fenced; nothing to drop");
+        if (!live) continue;
+        trace::report(static_cast<int>(slot), "strength-carry-unresolved");
+        link_->close(s.conn, proto::kByeCarryUnresolved, "a carried object could not be put back; join again in a moment");
+        hold_slot(s, "Strength carry unresolved (slot held)");
+    }
     for (Slot& s : slots_) {
-        if (s.state != Slot::Held || now_s - s.since_s < kHoldSeconds) continue;
+        const unsigned i = static_cast<unsigned>(&s - slots_.data());
+        if (s.state != Slot::Held || talks::running(i)) continue;   // a talk ends by its own limits (pkp_world_talks.h)
+        if (s.draining) {
+            NXLOG_I(kTag, "server: the talk of %s (slot %u) is over %.1f s after they left; slot free", s.name.c_str(), i, now_s - s.since_s);
+            free_slot(s, "left, talk over");
+            continue;
+        }
+        if (now_s - s.since_s < kHoldSeconds) continue;
         NXLOG_I(kTag, "server: %s %s did not come back within %.0f s; slot %d free", s.name.c_str(), short_uuid(s.uuid).c_str(), kHoldSeconds,
                 static_cast<int>(&s - slots_.data()));
         free_slot(s, "did not come back");
@@ -341,41 +644,42 @@ void Server::frame(double now_s, uint64_t ticks) {
     // A seated player whose client sends no position (at the title through the game's own menu, loading, gone without a goodbye yet):
     // its body is hidden from every client and its followers let go until it sends one (the title case never ended the session).
     for (Slot& s : slots_) {
-        if (s.state != Slot::Connected || !s.placed || s.travelling || s.absent || s.pos_last_s <= 0 || now_s - s.pos_last_s < kAbsentSeconds)
+        if (s.state != Slot::Connected || !s.placed || s.absent || s.pos_last_s <= 0 || now_s - s.pos_last_s < kAbsentSeconds)
             continue;
         const int i = static_cast<int>(&s - slots_.data());
+        leave_stream(s, false);
         s.absent = true;
         s.absent_s = now_s;
         entities::seat(static_cast<unsigned>(i), false);
         followers::release(static_cast<unsigned>(i), "absent (no position)");
-        NXLOG_I(kTag, "server: %s (slot %d) sent no position for %.1f s (not travelling): its body is hidden from every client and its followers "
+        NXLOG_I(kTag, "server: %s (slot %d) sent no position for %.1f s: its body is hidden from every client and its followers "
                       "let go until it sends one", s.name.c_str(), i, now_s - s.pos_last_s);
     }
+    for (Slot& s : slots_) {
+        const bool seated = s.state == Slot::Connected && !s.absent;
+        story_players::seat(static_cast<unsigned>(&s - slots_.data()), seated, seated && s.streaming && s.placed,
+                            (s.pos_flags & proto::kPosChoosing) != 0, now_s);
+        pc_lesson::seat(static_cast<unsigned>(&s - slots_.data()), s.state == Slot::Connected && (s.pos_flags & proto::kPosInPc) != 0);
+    }
+    if (players() || talks::busy()) played_s_ = now_s;
+    keep_saved_bags();   // a save the game started has no result for on_snapshot
+    carry_frame();
     travel_frame();
     on_snapshot();
-    // no timed autosave while an area travel runs (its save would land in the move; the arrival's save is asked by the travel)
-    if (!stop_saving_ && tstate_ == TravelState::None && backups_.autosave_due(now_s, have_local_ && ticks_ > 60, snapshot::busy())) {
+    if (stop_waits_ && !travel_holds_joins() && (!scene_limits::holds_save() || now_s - stop_asked_s_ > kStopTalkSeconds)) {
+        stop_waits_ = false;
+        NXLOG_I(kTag, "server: stop: %s after %.1f s", scene_limits::holds_save() ? "the running talk or scene did NOT end" : "no talk and no scene runs and no area is being changed", now_s - stop_asked_s_);
+        save_for_stop();
+    }
+    if (!stop_saving_ && !travel_holds_joins() &&
+        backups_.autosave_due(now_s, have_local_ && ticks_ > 60, snapshot::busy(), unsaved_play() || cell_rows_unsaved_)) {
         records::flush(now_s, true, "timed autosave");
         player_data::flush(now_s, true, "timed autosave");
-        snapshot::ask("timed autosave");
+        ask_world_save("timed autosave");
     }
+    empty_save_frame();
+    save_alarm_frame();
     stream();
-    for (const photo::Broadcast& b : photo::take_broadcasts()) {   // H15/H19: island photo placements to the streaming peers
-        const std::vector<uint8_t> body = proto::encode(b.photo);
-        const std::vector<uint8_t> msg = proto::frame(proto::Kind::Photo, body.data(), body.size());
-        int sent = 0, skipped = 0;   // a joiner still awaiting its snapshot gets this placement in its catch-up instead
-        for (size_t i = 0; i < slots_.size(); ++i) {
-            if (i == b.from_slot || slots_[i].state != Slot::Connected) continue;
-            if (slots_[i].awaiting || !slots_[i].streaming) {
-                ++skipped;
-                continue;
-            }
-            sent += link_->send(slots_[i].conn, wl::Channel::Reliable, msg) ? 1 : 0;
-        }
-        NXLOG_I(kTag, "photo: SENT PlaceSlot stage %u slot %u (%zu B, seq %u) from %s to %d peers (%d not streaming yet)",
-                static_cast<unsigned>(b.stage), static_cast<unsigned>(b.photo.subject_or_slot), b.photo.image.size(), b.photo.seq,
-                b.who.c_str(), sent, skipped);
-    }
     for (const moments::Outgoing& o : moments::take_out()) {   // H16: send server-queued moments to the acting client
         if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || slots_[o.slot].awaiting) continue;
         const std::vector<uint8_t> body = proto::encode(o.moment);
@@ -384,6 +688,11 @@ void Server::frame(double now_s, uint64_t ticks) {
         NXLOG_I(kTag, "server: sent Moment %s seq %u to slot %u (%s)", proto::moment_type_name(o.moment.type),
                 o.moment.seq, o.slot, ok ? "ok" : "COULD NOT be queued");
     }
+    send_talks();
+    for (const story_moves::Move& m : story_moves::take()) {
+        const std::string r = place_player(m.slot, m.pos, m.heading);
+        NXLOG_I(kTag, "server: the story moves slot %u: %s", m.slot, r.c_str());
+    }
     for (const executor::PromptOut& po : executor::take_prompts()) {
         if (po.slot < 0 || static_cast<size_t>(po.slot) >= slots_.size()) continue;
         Slot& s = slots_[po.slot];
@@ -391,13 +700,17 @@ void Server::frame(double now_s, uint64_t ticks) {
         send_reliable(s, proto::Kind::Prompt, proto::encode(po.prompt));
     }
     for (const executor::CueOut& co : executor::take_cues()) {
+        const bool scoped = co.cue.kind == proto::CueKind::AbilitySync;
+        if (scoped && (co.slot < 0 || !co.cue.epoch)) continue;  // stream acknowledgments are recipient-only
         const std::vector<uint8_t> body = proto::encode(co.cue);
         if (co.slot < 0) {
             for (Slot& s : slots_)
                 if (s.state == Slot::Connected && s.streaming) send_reliable(s, proto::Kind::Cue, body);
         } else if (static_cast<size_t>(co.slot) < slots_.size()) {
             Slot& s = slots_[co.slot];
-            if (s.state == Slot::Connected && s.streaming) send_reliable(s, proto::Kind::Cue, body);
+            if (scoped && co.cue.epoch != s.ability.epoch) continue;
+            if (s.state != Slot::Connected || !s.streaming) continue;
+            send_reliable(s, proto::Kind::Cue, body);
         }
     }
     if (!backups_.busy()) records::flush(now_s, false, "positions moved");
@@ -414,32 +727,42 @@ void Server::frame(double now_s, uint64_t ticks) {
     }
 }
 
+void Server::keep_saved_bags() {
+    const uint32_t written = snapshot::written();
+    if (written == bags_kept_ || written != bags_held_) return;
+    bags_kept_ = written;
+    kept_s_ = held_s_;
+    records::keep_bags(written);
+    records::flush(now_s_, true, "world save");
+    player_data::keep(written);
+    player_data::flush(now_s_, true, "world save");
+}
+
 void Server::on_snapshot() {
     snapshot::Result r;
     if (!snapshot::take(&r)) return;
-    if (stop_saving_ && !stop_saved_) {
+    keep_saved_bags();   // before the stop goes on and before a backup of this save is copied
+    if (empty_save_inflight_) {
+        empty_save_inflight_ = false;
+        NXLOG_I(kTag, "server: the world save asked after the last player left %s (%.2f s)", r.ok ? "finished" : ("FAILED: " + r.why).c_str(), r.save_s);
+    }
+    if (r.ok) on_world_saved(r.mark);
+    else ++saves_failed_;
+    const bool trips = travel_save(r);   // the trip keeps it, or asked for another: joining players wait for the new area's
+    // A save of the area that was just left is not the stop's.
+    if (stop_saving_ && !stop_waits_ && !stop_saved_ && (!trips || trip_.state == Trip::None)) {
         stop_saved_ = true;
         NXLOG_I(kTag, "server: the stop's world save %s (%.2f s after the stop was asked)", r.ok ? "is written" : ("FAILED: " + r.why).c_str(),
                 now_s_ - stop_asked_s_);
     }
-    const bool arrival = travel_snapshot(r);   // P7: the new area's save goes to the travelling players (Go)
-    if (travel_holds_joins()) {
-        // a save of the area the world is leaving: a joining player waits for the new area's (asked when the server arrives)
-        for (const Slot& s : slots_)
-            if (s.state == Slot::Connected && s.awaiting)
-                NXLOG_I(kTag, "server: %s's join snapshot waits for the area travel's arrival save (this one is of the old area)", s.name.c_str());
+    if (trips) {
+        if (console_save_) notes_.push_back(r.ok ? "saved" : "save failed: " + r.why);
+        console_save_ = false;
+        backups_.on_save_finished(r.ok, r.why, r.ok ? r.sizes.raw : 0, r.save_s);
         return;
     }
     int sent = 0, waiting = 0;
     for (Slot& s : slots_) waiting += s.state == Slot::Connected && s.awaiting;
-    if (!r.ok && arrival) {
-        for (Slot& s : slots_) {   // a joiner waiting for the arrival save: closed as for any failed save
-            if (s.state != Slot::Connected || !s.awaiting) continue;
-            link_->close(s.conn, proto::kByeNoSnapshot, "the server could not save its world for your join: " + r.why);
-            s.awaiting = false;
-        }
-        return;
-    }
     if (!r.ok) {
         NXLOG_W(kTag, "server: world save failed (%s); %d joining players are closed (no snapshot)", r.why.c_str(), waiting);
         for (Slot& s : slots_) {
@@ -461,6 +784,7 @@ void Server::on_snapshot() {
                 static_cast<int>(&s - slots_.data()), now_s_ - s.asked_s);
         if (ok) {
             ++sent;
+            s.ability = {r.id};
             start_stream(s, r.gen);
         }
         else link_->close(s.conn, proto::kByeNoSnapshot, "the snapshot could not be sent");
@@ -481,7 +805,32 @@ bool Server::send_reliable(Slot& s, proto::Kind k, const std::vector<uint8_t>& b
     return ok;
 }
 
+void Server::renew_ability_stream(Slot& s, const char* why, bool put_down) {
+    const int slot = static_cast<int>(&s - slots_.data());
+    auto& stream = s.ability;
+    const uint64_t old_epoch = stream.epoch;
+    stream.last_selection = 0;
+    stream.tunnel_rx_seq = 0;
+    stream.tunnel_tx_seq = 0;
+    stream.epoch = executor::bind_abilities(slot, session_, stream.snapshot_id, s.uuid);
+    if (!stream.epoch || !send_reliable(s, proto::Kind::AbilityStream,
+                                       proto::encode(proto::AbilityStream{session_, stream.snapshot_id, stream.epoch}))) {
+        stream.epoch = 0;
+        trace::activity(slot, "ability stream unavailable or reliable queue full");
+        NXLOG_W(kTag, "server: %s (slot %d) ability stream not renewed (%s): no epoch bound or the reliable queue is full; selections and casts stay refused",
+                s.name.c_str(), slot, why);
+        return;
+    }
+    tunnel::seat(static_cast<unsigned>(slot), stream.epoch, s.uuid, put_down);
+    ledger::abandon(static_cast<unsigned>(slot), stream.epoch, "stream renewed");
+    NXLOG_I(kTag, "server: %s (slot %d) ability stream renewed (%s, %s): epoch %llu -> %llu, snapshot %u; older selections and casts lose their binding, "
+            "movement, other inputs and pose are not touched",
+            s.name.c_str(), slot, why, put_down ? "what it used is free again" : "keeps what it uses", static_cast<unsigned long long>(old_epoch),
+            static_cast<unsigned long long>(stream.epoch), stream.snapshot_id);
+}
+
 void Server::start_stream(Slot& s, uint32_t gen) {
+    renew_ability_stream(s, "stream start", true);  // reliable before Place and the first selection
     std::vector<proto::EntitySpawn> spawns;
     proto::WorldTime t;
     bool have_time = false;
@@ -489,9 +838,16 @@ void Server::start_stream(Slot& s, uint32_t gen) {
     const int slot = static_cast<int>(&s - slots_.data());
     size_t players = 0;
     for (const proto::EntitySpawn& e : spawns) {
-        // the player's own body's spawn goes too: the client takes only its look from it (its own avatar is its own)
         players += e.kind == proto::EntityKind::Player && e.key != slot;
         send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
+    }
+    // Its own body is not shown yet. The client takes only its look from that spawn, and needs it while it still loads.
+    if (const records::Record* r = records::find(s.uuid); r && !r->look.empty()) {
+        proto::EntitySpawn own;
+        own.kind = proto::EntityKind::Player;
+        own.key = static_cast<uint16_t>(slot);
+        own.look = r->look;
+        send_reliable(s, proto::Kind::EntitySpawn, proto::encode(own));
     }
     if (have_time) send_reliable(s, proto::Kind::WorldTime, proto::encode(t));
     proto::Place pl;
@@ -501,7 +857,7 @@ void Server::start_stream(Slot& s, uint32_t gen) {
         pl.heading = r->heading;
     }
     send_reliable(s, proto::Kind::Place, proto::encode(pl));
-    const std::vector<proto::EntitySpawn> items = actions::current_items();
+    const std::vector<proto::EntitySpawn> items = actions::current_items(s.item_snapshot);
     for (const proto::EntitySpawn& e : items) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));
     const records::Record* rec = records::find(s.uuid);
     if (rec && rec->has_bag) send_record(s, rec->bag, actions::record_version(static_cast<unsigned>(slot)), "join");
@@ -509,19 +865,15 @@ void Server::start_stream(Slot& s, uint32_t gen) {
     send_cells(s, replay);
     NXLOG_I(kTag, "server: %s (slot %d) also gets %zu ground items, %s and the replay of %zu cells changed since this server started",
             s.name.c_str(), slot, items.size(), rec && rec->has_bag ? "its bag record" : "no bag yet (its starter bag follows)", replay.rows.size());
+    items_sync::request_snapshot(static_cast<unsigned>(slot));
+    party_sync::request_snapshot(static_cast<unsigned>(slot));
+    stand_sync::request_snapshot(static_cast<unsigned>(slot));
+    habitat_sync::request_snapshot(static_cast<unsigned>(slot));
     regions::stream(static_cast<unsigned>(slot), gen);   // P6a: its catch-up of the shared regions since its save's ask
-    player_data::resend(static_cast<unsigned>(slot));    // and its own claims and friendships
-    uint8_t photo_stage = 0;
-    const std::vector<proto::Photo> photos = photo::catchup_for_current_stage(&photo_stage);   // H19: placed since its save's ask
-    size_t photo_bytes = 0;
-    for (const proto::Photo& ph : photos) {
-        photo_bytes += ph.image.size();
-        send_reliable(s, proto::Kind::Photo, proto::encode(ph));
-    }
-    if (!photos.empty())
-        NXLOG_I(kTag, "photo: CATCHUP %zu island slots (%zu B) of stage %u to %s (slot %d)", photos.size(), photo_bytes,
-                static_cast<unsigned>(photo_stage), s.name.c_str(), slot);
+    player_data::resend(static_cast<unsigned>(slot));    // and its own ability points
     s.streaming = true;
+    s.roster_sent.clear();
+    send_reliable(s, proto::Kind::Present, proto::encode(talks::line()));
     s.sent.clear();
     s.full_s = 0;
     NXLOG_I(kTag, "server: stream to %s (slot %d) starts: %zu entities (%zu other players), time %s (daytime %.0f, day %u, weather %u); "
@@ -535,7 +887,9 @@ bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
     constexpr float kMoveUnits = 2.0f, kTurnRad = 0.02f;   // smaller changes wait for the next full refresh
     const float dx = a.pos[0] - b.pos[0], dy = a.pos[1] - b.pos[1], dz = a.pos[2] - b.pos[2];
     return dx * dx + dy * dy + dz * dz > kMoveUnits * kMoveUnits || std::fabs(a.heading - b.heading) > kTurnRad || a.motion != b.motion ||
-           a.flags != b.flags || !(a.anim == b.anim);   // a pose, form or action change goes at once, not with the 1 s refresh
+           a.flags != b.flags || !(a.anim == b.anim) ||   // a pose, form or action change goes at once, not with the 1 s refresh
+           !(a.activity == b.activity) || a.photo_pose != b.photo_pose || a.photo_partner != b.photo_partner ||
+           a.thought != b.thought;
 }
 }  // namespace
 
@@ -544,7 +898,9 @@ void Server::send_cells(Slot& s, const proto::CellDelta& d) {
         proto::CellDelta part;
         const size_t e = std::min(d.rows.size(), b + kCellRowsPerMessage);
         part.rows.assign(d.rows.begin() + static_cast<std::ptrdiff_t>(b), d.rows.begin() + static_cast<std::ptrdiff_t>(e));
-        send_reliable(s, proto::Kind::CellDelta, proto::encode(part));
+        const bool queued = send_reliable(s, proto::Kind::CellDelta, proto::encode(part));
+        trace::event(static_cast<int>(&s - slots_.data()), "cells rows=%zu first=%08x last=%08x queued=%u",
+                     part.rows.size(), part.rows.front().word, part.rows.back().word, queued);
     }
 }
 
@@ -565,6 +921,7 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_I(kTag, "server: intent from %s (slot %d) refused: %s", s.name.c_str(), slot, why.c_str());
         return;
     }
+    trace::command(slot, "received", in);
     if (!s.streaming) {
         NXLOG_I(kTag, "server: intent %u %s from %s (slot %d) refused: its stream has not started", in.seq, proto::intent_name(in.type), s.name.c_str(), slot);
         return;
@@ -582,12 +939,22 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
                     static_cast<unsigned>(in.slot[8] | (in.slot[9] << 8) | (in.slot[10] << 16) | (in.slot[11] << 24)), in.at[0], in.at[1], in.at[2]);
             break;
         case proto::IntentType::Place:
-            NXLOG_I(kTag, "server: intent %u place from %s (slot %d): cell (%d,%d,%d) block 0x%x upper %u flag %u item 0x%x", in.seq, s.name.c_str(), slot,
-                    in.cell[0], in.cell[1], in.cell[2], in.block, in.upper, in.flag, in.item);
-            break;
+        case proto::IntentType::AddPart:
         case proto::IntentType::Pickup:
-            NXLOG_I(kTag, "server: intent %u pickup from %s (slot %d): ground item %u item 0x%x", in.seq, s.name.c_str(), slot, in.net, in.item);
+        case proto::IntentType::PickUpPart:
+        case proto::IntentType::Claim:
+        case proto::IntentType::Container:
+        case proto::IntentType::BuildKit:
+        case proto::IntentType::Stamp:
+        case proto::IntentType::Mark:
+        case proto::IntentType::Follow:
+            // Queue only for the existing game-thread refusal and authoritative bag correction.
             break;
+        case proto::IntentType::TreeHit:
+        case proto::IntentType::DailyFind:
+        case proto::IntentType::TakeOut:
+        case proto::IntentType::StoryNotice: break;   // logged where it runs
+        case proto::IntentType::Talk: return talks::push(static_cast<unsigned>(slot), in);
         case proto::IntentType::Drop:
             NXLOG_I(kTag, "server: intent %u drop from %s (slot %d): bar slot %u item 0x%x x%u", in.seq, s.name.c_str(), slot, in.bar, in.item, in.count);
             break;
@@ -595,45 +962,15 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
             NXLOG_I(kTag, "server: intent %u bag-order from %s (slot %d): %zu slots, %d stacks", in.seq, s.name.c_str(), slot, in.bag.size(),
                     bag::used(in.bag));
             break;
-        case proto::IntentType::AddPart:
-            NXLOG_I(kTag, "server: intent %u add-part from %s (slot %d): part 0x%x at (%u,%u,%u) dir %u, %s descriptor, client item 0x%x", in.seq,
-                    s.name.c_str(), slot, in.part_rec[0] | (in.part_rec[1] << 8), in.part_rec[2] | (in.part_rec[3] << 8),
-                    in.part_rec[4] | (in.part_rec[5] << 8), in.part_rec[6] | (in.part_rec[7] << 8), in.part_rec[0xa],
-                    in.has_desc ? "its" : "the default", in.item);
-            break;
-        case proto::IntentType::PickUpPart:
-            NXLOG_I(kTag, "server: intent %u pick-up-part from %s (slot %d): part 0x%x anchored at (%d,%d,%d)", in.seq, s.name.c_str(), slot, in.block,
-                    in.cell[0], in.cell[1], in.cell[2]);
-            break;
-        case proto::IntentType::Talk:
-            NXLOG_I(kTag, "server: intent %u talk from %s (slot %d): resident %u (client actor id 0x%x)", in.seq, s.name.c_str(), slot, in.chara,
-                    in.actor);
-            return talks::push(static_cast<unsigned>(slot), in);
-        case proto::IntentType::Follow:
-            NXLOG_I(kTag, "server: intent %u follow from %s (slot %d): resident %u (client actor id 0x%x)", in.seq, s.name.c_str(), slot, in.chara,
-                    in.actor);
-            return followers::call(static_cast<unsigned>(slot), in.chara, in.actor);
         case proto::IntentType::Buy:
             NXLOG_I(kTag, "server: intent %u buy from %s (slot %d): entry %u x%u flag %u (screen player %u)", in.seq, s.name.c_str(), slot, in.menu[1],
                     in.menu[2], in.menu[3], in.menu[0]);
             break;
-        case proto::IntentType::Claim:
-            NXLOG_I(kTag, "server: intent %u claim from %s (slot %d): challenge %u", in.seq, s.name.c_str(), slot, in.menu[0]);
-            break;
-        case proto::IntentType::Container:
-            NXLOG_I(kTag, "server: intent %u container from %s (slot %d): kind %u type %u id %u (bag kind %u), %d bag stacks, %zu container slots",
-                    in.seq, s.name.c_str(), slot, in.menu[0], in.menu[1], in.menu[2], in.menu[3], bag::used(in.bag), in.slots.size());
-            break;
-        case proto::IntentType::BuildKit:
-            NXLOG_I(kTag, "server: intent %u build kit from %s (slot %d): action %u at (%d,%d,%d), %d bag stacks sent", in.seq,
-                    s.name.c_str(), slot, in.menu[0], in.cell[0], in.cell[1], in.cell[2], bag::used(in.bag));
-            break;
         case proto::IntentType::Craft:
             NXLOG_I(kTag, "server: intent %u craft from %s (slot %d): recipe %u x%u", in.seq, s.name.c_str(), slot, in.menu[0], in.menu[1]);
             break;
-        case proto::IntentType::StampExchange:
-            NXLOG_I(kTag, "server: intent %u stamp-exchange from %s (slot %d)", in.seq, s.name.c_str(), slot);
-            break;
+        case proto::IntentType::HabitatFound:
+            return habitat_sync::found(static_cast<unsigned>(slot), in.menu[0]);
     }
     actions::push(static_cast<unsigned>(slot), in);
 }
@@ -653,6 +990,8 @@ std::string Server::place_player(unsigned slot, const float pos[3], float headin
     pl.has = true;
     std::memcpy(pl.pos, pos, sizeof pl.pos);
     pl.heading = heading;
+    // Same seat and world. Fence only ability work before resetting placement.
+    if (!s.absent) renew_ability_stream(s, "placement", true);  // absent seats are already retired
     s.placed = false;   // its positions are the old spot until the client says the new place holds
     const bool ok = send_reliable(s, proto::Kind::Place, proto::encode(pl));
     return fmt("tp: %s (slot %u) %s to %.1f %.1f %.1f heading %.2f", s.name.c_str(), slot, ok ? "gets a Place" : "could not be sent a Place", pos[0],
@@ -667,21 +1006,23 @@ void Server::on_answer(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_I(kTag, "server: answer from %s (slot %d) refused: %s", s.name.c_str(), slot, why.c_str());
         return;
     }
-    NXLOG_I(kTag, "server: answer from %s (slot %d): talk %u seq %u type %u index %u text 0x%x", s.name.c_str(), slot, a.talk, a.seq,
-            static_cast<unsigned>(a.type), a.index, a.text_id);
+    if (a.type != proto::AnswerType::StillUp)
+        NXLOG_I(kTag, "server: answer from %s (slot %d): talk %u seq %u type %u index %u text 0x%x", s.name.c_str(), slot, a.talk, a.seq,
+                static_cast<unsigned>(a.type), a.index, a.text_id);
     talks::answer(static_cast<unsigned>(slot), a);
 }
 
 void Server::stream() {
     world_deltas();
     game_deltas();
+    send_roster();
     entities::Out out;
     if (!entities::take(&out)) return;
     if (out.have_state) ++states_out_;
     for (const proto::EntitySpawn& e : out.spawns) {   // a body made with the game's random look: that look is the player's from now on
         if (e.kind != proto::EntityKind::Player || e.key >= kPlayerSlots || slots_[e.key].state == Slot::Free) continue;
         const records::Record* r = records::find(slots_[e.key].uuid);
-        if (r && r->look.empty()) records::set_look(r->uuid, e.look, "the look its body got from the game");
+        if (r && r->look.empty() && r->look_kept.empty()) records::set_look(r->uuid, e.look, "the look its body got from the game");
     }
     for (Slot& s : slots_) {
         if (s.state != Slot::Connected || !s.streaming) continue;
@@ -749,12 +1090,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
         ++s.pos_stale;
         return;
     }
-    if (s.travelling) {   // P7: an area travel runs: its positions name the old area or its own load; neither moves its body or record
-        if (++s.travel_pos_dropped == 1 || s.travel_pos_dropped % 100 == 0)
-            NXLOG_I(kTag, "server: %s is travelling: %llu positions dropped", s.name.c_str(), static_cast<unsigned long long>(s.travel_pos_dropped));
-        s.pos_seq = p.seq;
-        return;
-    }
+    if (s.travelling && !s.go_s) return;   // sent before it heard of the area move: a spot in the area everyone left
     const int slot = static_cast<int>(&s - slots_.data());
     if (!s.pos_rx) {
         s.pos_first_s = now_s_;
@@ -767,7 +1103,9 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     s.pos_flags = p.flags;
     std::memcpy(s.pos, p.pos, sizeof s.pos);
     s.heading = p.heading;
+    const bool idle = (p.flags & proto::kPosIdle) != 0;
     entities::report(static_cast<unsigned>(slot), p.anim, (p.flags & proto::kPosAirborne) != 0);   // its rows carry its own client's pose
+    story_players::holds(static_cast<unsigned>(slot), p.hand_item);
     if (!(p.flags & proto::kPosPlaced)) {   // still the boot's spawn point: the record keeps the place the client is about to be put at
         if (++s.unplaced_rx == 1 || s.unplaced_rx % 100 == 0)
             NXLOG_I(kTag, "server: %s (slot %d) is not placed yet (%llu positions so far, now at %.1f %.1f %.1f): record and body wait", s.name.c_str(),
@@ -775,14 +1113,20 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
         return;
     }
     if (s.absent) {
+        renew_ability_stream(s, "seat is back", !s.placed);   // not placed: it was put down elsewhere while it was silent
         s.absent = false;
+        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle);
         entities::seat(static_cast<unsigned>(slot), true);
-        followers::seat(static_cast<unsigned>(slot), s.uuid, s.name);   // the restore gives its followers back
+        followers::seat(static_cast<unsigned>(slot), s.uuid, s.name + " " + short_uuid(s.uuid));   // the restore gives its followers back
         NXLOG_I(kTag, "server: %s (slot %d) is back after %.1f s with no position: shown again at %.1f %.1f %.1f", s.name.c_str(), slot,
                 now_s_ - s.absent_s, p.pos[0], p.pos[1], p.pos[2]);
     }
     if (!s.placed) {
         s.placed = true;
+        if (s.travelling) travel_arrived(s);
+        entities::seat(static_cast<unsigned>(slot), true);
+        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle);
+        followers::seat(static_cast<unsigned>(slot), s.uuid, s.name + " " + short_uuid(s.uuid));
         NXLOG_I(kTag, "server: %s (slot %d) is placed at %.1f %.1f %.1f heading %.2f (after %llu unplaced positions, %.1f s after its join); its body "
                       "and record follow it now",
                 s.name.c_str(), slot, p.pos[0], p.pos[1], p.pos[2], p.heading, static_cast<unsigned long long>(s.unplaced_rx), now_s_ - s.since_s);
@@ -796,9 +1140,15 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     }
     s.have_last = true;
     std::memcpy(s.last, p.pos, sizeof s.last);
-    records::set_position(s.uuid, p.pos, p.heading);
-    bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading);
-    executor::on_position(slot, p);
+    // Inside a building the record keeps the last spot outside, at the door: a return never starts in a room its game has not entered.
+    const bool indoors = p.pos[0] >= layout::kRoomBandX && p.pos[2] >= layout::kRoomBandZ;
+    if (indoors != s.indoors) {
+        s.indoors = indoors;
+        NXLOG_I(kTag, "server: %s (slot %d) is %s a building at %.1f %.1f %.1f: its place for a return %s", s.name.c_str(), slot,
+                indoors ? "inside" : "outside", p.pos[0], p.pos[1], p.pos[2], indoors ? "stays at the door" : "follows it again");
+    }
+    if (!indoors) records::set_position(s.uuid, p.pos, p.heading);
+    bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle);
 }
 
 std::string Server::kick(const std::string& who) {
@@ -821,27 +1171,30 @@ std::string Server::kick(const std::string& who) {
     NXLOG_I(kTag, "server: console kicks %s %s from slot %d (%s)", name.c_str(), short_uuid(hit->uuid).c_str(), slot,
             hit->state == Slot::Held ? "held: slot freed" : "connected");
     if (hit->state == Slot::Held) {
-        free_slot(*hit, "kicked");
+        if (!drain_seat(*hit, "kicked")) free_slot(*hit, "kicked");
     } else {
-        link_->close(hit->conn, proto::kByeKicked, "kicked by the server");
-        free_slot(*hit, "kicked");   // no rejoin hold for a kick
+        const auto conn = hit->conn;
+        if (!drain_seat(*hit, "kicked")) free_slot(*hit, "kicked");   // no rejoin hold for a kick
+        link_->close(conn, proto::kByeKicked, "kicked by the server");
     }
     return fmt("kicked %s (slot %d)", name.c_str(), slot);
 }
 
 std::string Server::save() {
+    if (travel_holds_joins()) return "the server is changing areas; the arrival saves the world";
     records::flush(now_s_, true, "console save");
     player_data::flush(now_s_, true, "console save");
     console_save_ = true;
-    snapshot::ask("console save");
+    ask_world_save("console save");
     return snapshot::busy() ? "saving the world (the result follows)" : "save asked";
 }
 
 std::string Server::backup() {
+    if (travel_holds_joins()) return "the server is changing areas; ask again after the arrival";
     backups_.request_manual_backup();
     records::flush(now_s_, true, "console backup");
     player_data::flush(now_s_, true, "console backup");
-    snapshot::ask("console backup");
+    ask_world_save("console backup");
     return "saving the world before backup (the result follows)";
 }
 
@@ -849,15 +1202,34 @@ void Server::begin_stop() {
     if (stop_saving_) return;
     stop_saving_ = true;
     stop_asked_s_ = now_s_;
+    talks::finish("the server is stopping");
+    if (scene_limits::stuck()) {   // no save can be written: nothing to wait for
+        stop_saved_ = true;
+        NXLOG_E(kTag, "server: stop asked: the world cannot be saved (a scene is stuck); what was played in the last %.0f s is LOST, the next start "
+                      "goes on from the last save", last_save_ok_s_ > 0 ? now_s_ - last_save_ok_s_ : now_s_ - started_s_);
+        return;
+    }
+    scene_limits::stopping();
+    if (trip_.state == Trip::Settling) travel_refuse("the server is stopping");   // nobody has left yet
+    const bool plays = talks::busy() || scene_limits::holds_save();
+    stop_waits_ = plays || travel_holds_joins();
+    if (!stop_waits_) return save_for_stop();
+    if (plays) NXLOG_I(kTag, "server: stop asked: a talk or a scene runs; it is brought to its end, at most %.0f s", kStopTalkSeconds);
+    if (travel_holds_joins()) NXLOG_I(kTag, "server: stop asked while the area changes: the arrival comes first, then the save");
+}
+
+void Server::save_for_stop() {
     records::flush(now_s_, true, "server stop");
     player_data::flush(now_s_, true, "server stop");
-    snapshot::ask("server stop");
+    log_unsaved_cells("server stop asked");
+    ask_world_save("server stop");
     NXLOG_I(kTag, "server: stop asked: the world is saved first (the cells players changed live in it), at most %.0f s", kStopSaveSeconds);
 }
 
 bool Server::stop_ready() const {
-    if (!stop_saving_ || stop_saved_) return true;
+    if (!stop_saving_ || (stop_saved_ && !snapshot::busy())) return true;   // never while another save is being written
     if (now_s_ - stop_asked_s_ < kStopSaveSeconds) return false;
+    if (travel_holds_joins()) NXLOG_W(kTag, "server: stop: the area change did not end in time; the old area was saved when it was left");
     NXLOG_W(kTag, "server: the world save asked for the stop did not finish within %.0f s; stopping without it", kStopSaveSeconds);
     return true;
 }
@@ -888,6 +1260,9 @@ std::vector<std::string> Server::take_notes() {
 void Server::stop(uint16_t code, const std::string& text) {
     if (!link_) return;
     NXLOG_I(kTag, "server: stopping (%s): %d players told", text.c_str(), players());
+    for (Slot& s : slots_)
+        if (s.state == Slot::Connected) leave_stream(s);
+    for (unsigned slot = 0; slot < slots_.size(); ++slot) ledger::end(slot, "server stopping");   // slot 0: messages to everyone
     link_->stop(code, text);
     for (const wl::Event& e : link_->poll())
         if (e.kind == wl::Event::Disconnected) on_disconnected(e);
@@ -934,7 +1309,6 @@ std::vector<std::string> Server::status_lines() const {
                     static_cast<unsigned long long>(ticks_), players(), cap_, static_cast<unsigned long long>(tx),
                     static_cast<unsigned long long>(rx)));
     v.insert(v.end(), rows.begin(), rows.end());
-    for (const std::string& l : talks::status_lines()) v.push_back("  " + l);
     return v;
 }
 

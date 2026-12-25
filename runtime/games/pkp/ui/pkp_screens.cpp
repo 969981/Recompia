@@ -97,4 +97,57 @@ bool input_off(uint64_t sel) { return ok(sel, layout::kSelNoInput + 1) && rd<uin
 
 bool menu_up(uint64_t base) { return top(base, 0).kind != Kind::None; }
 
+namespace {
+
+// The container panel beside the bag at the top or under a confirm dialog: 0 none, -1 no bag open.
+int bag_panel(uint64_t base) {
+    if (!base) return -1;
+    for (int d = 0; d < 4; ++d) {
+        const Top t = top(base, 0, d);
+        if (t.kind == Kind::None) return -1;
+        if (t.kind == Kind::Bag && t.screen)
+            return ok(t.screen + layout::kBagContainer, 1) ? rd<uint8_t>(t.screen + layout::kBagContainer) : -1;
+    }
+    return -1;
+}
+
+}  // namespace
+
+bool trade_open(uint64_t base) {
+    for (int d = 0; base && d < 4; ++d) {
+        const Top t = top(base, 0, d);
+        if (t.kind == Kind::None) return false;
+        if (t.cls == layout::kClassStandTrade) return true;
+    }
+    return false;
+}
+
+bool plain_bag_open(uint64_t base) {
+    const int panel = bag_panel(base);
+    return panel == 0 || (panel < 0 && trade_open(base));
+}
+
+uint64_t kit_panel(uint64_t base) {
+    const uint64_t ui = base && layout::kKitPanel ? guest::deref(base + layout::kUiOwner) : 0;
+    const uint64_t panel = ui ? guest::deref(ui + layout::kKitPanel) : 0;
+    if (!ok(panel, layout::kKitPanelId + 4)) return 0;
+    const uint32_t state = rd<uint32_t>(panel);
+    return state && state < layout::kKitPanelDone ? panel : 0;
+}
+
+uint64_t drop_screen(uint64_t base) {
+    const uint64_t ui = base && layout::kDropPanel ? guest::deref(base + layout::kUiOwner) : 0;
+    const uint64_t panel = ui ? guest::deref(ui + layout::kDropPanel) : 0;
+    return ok(panel, layout::kDropPanelConfirmed + 1) ? panel : 0;
+}
+
+uint64_t drop_panel(uint64_t base) {
+    const uint64_t panel = drop_screen(base);
+    const uint32_t state = panel ? rd<uint32_t>(panel + layout::kDropPanelState) : 0;
+    return state && state != layout::kDropPanelDone ? panel : 0;
+}
+
+bool box_open(uint64_t base) { return bag_panel(base) > 0; }
+bool box_panel_open(uint64_t base) { return box_open(base) || kit_panel(base) || drop_panel(base); }
+
 }  // namespace nxrt::games::pkp::screens

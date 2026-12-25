@@ -28,8 +28,11 @@ inline constexpr double kSettleSeconds = 1.0;   // after the stage comes up, bef
 inline constexpr double kPlaceAfterSeconds = 1.0;   // after the remake, before the Place's warp
 inline constexpr float kPlacedUnits = 200.0f;   // the frame after the warp the player stands this close to the place (the ground may snap y)
 inline constexpr int kPlaceTries = 5;
+// The warp waits this long for a landing (a jump keeps its own arc over a warp, a form that hovers never lands) and, counted on its own,
+// for the end of an event (the stage-entry event takes about 5 s).
+inline constexpr double kLandingWaitSeconds = 2.0, kEventWaitSeconds = 10.0;
 // The stage-entry event (3737, a fade out and in) puts the player back on the save's spawn point: the warp waits while an event runs,
-// and for kGuardSeconds after it held, a move of more than kTeleportUnits in one frame that leaves the place is the game moving the
+// and, for a place that came within kGuardSeconds of the area, for kGuardSeconds after it held, a move of more than kTeleportUnits in one frame that leaves the place is the game moving the
 // player: it is placed again (at most kGuardReplaces times; positions are not marked placed in between).
 inline constexpr double kGuardSeconds = 30.0;
 inline constexpr float kTeleportUnits = 300.0f;
@@ -39,9 +42,11 @@ void install(HookSet& hooks, uint64_t base);
 void stop();
 void on_place(const proto::Place& p);
 void on_look(const std::vector<uint8_t>& look);
+std::vector<uint8_t> server_look();   // the look the server last sent for this player, once it is on the avatar; else empty
 // P7: an area travel began: not placed, and no Place, until the new area's Place comes (main thread).
 void on_travel();
 bool placed();
+bool hazard_active();
 void game_frame(::Ctx* c, bool stage_up, int member, bool event_running);   // member: the welcome's slot, -1 before the welcome
 
 }  // namespace nxrt::games::pkp::world::client::own_player

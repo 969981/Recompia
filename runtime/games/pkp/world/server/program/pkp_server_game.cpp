@@ -2,6 +2,7 @@
 // Game layer for recompia-server: headless dedicated world server. Registers only save_uuid, job_spin, and kServerFeature.
 #include "core/pkp_game.h"
 #include "core/pkp_feature.h"
+#include "core/pkp_hook_census.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_save_uuid.h"
@@ -9,6 +10,8 @@
 #if NXRT_TESTTOOLS
 #include "test/pkp_test_bridge.h"
 #include "test/pkp_test_bridge_probes.h"
+#include "world/shared/pkp_world_cells.h"
+#include "world/shared/pkp_world_container.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_weather.h"
 #endif
@@ -66,6 +69,21 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
                ",\"frame\":" + std::to_string(frame) + "}";
         return true;
     };
+    br.container = [](::Ctx* c, uint64_t b, uint32_t kind, uint32_t type, uint32_t id, std::string* out) {
+        world::container::Slice s;
+        if (!world::container::slice(c, b, kind, type, id, &s)) return false;
+        *out = test_bridge::slots_json(world::container::read(s));
+        return true;
+    };
+    br.cell = [](uint64_t b, int x, int y, int z, uint16_t* cell, uint8_t* b2) {
+        return world::cells::read(world::cells::world(b), x, y, z, cell, b2);
+    };
+    br.server_player = [](unsigned slot, std::string* out) {
+        world::bag::Contents bag;
+        if (!world::server::actions::bag_of(slot, &bag)) return false;
+        *out = "{\"money\":" + std::to_string(bag.money) + ",\"slots\":" + test_bridge::slots_json(bag.slots) + "}";
+        return true;
+    };
     br.server_tp = [](unsigned slot, const float pos[3], float yaw, std::string* out_msg) {
         *out_msg = server_queue_tp(slot, pos, yaw);
         return true;
@@ -84,6 +102,7 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);
     for (size_t i = 0; i < kFeatureCount; ++i)
         if (kFeatures[i]->install) kFeatures[i]->install(FeatureInstall{base, host, s, r.sets[i]});
+    log_hook_census("server", r.sets, kFeatureCount);
     r.installed = true;
 }
 

@@ -1,22 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Clean-room terminal client area travel initiator & server-driven follower (pkp_terminal_travel.h).
+// Terminal client: area travel together (pkp_terminal_travel.h).
 #include "world/terminal/pkp_terminal_travel.h"
 
 #include <atomic>
-#include <chrono>
+#include <cstring>
 #include <mutex>
-#include <string>
+#include <utility>
+#include <vector>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_hook_set.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/qpc.h"
 #include "nxrt/services_api.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
-#include "world/shared/pkp_world_dream.h"
+#include "world/client/pkp_world_shared.h"
 #include "world/shared/pkp_world_trip.h"
-#include "world/terminal/pkp_terminal_frame.h"
+#include "world/terminal/pkp_terminal_habitats.h"
+#include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_marks.h"
+#include "world/terminal/pkp_terminal_notice.h"
+#include "world/terminal/pkp_terminal_pp.h"
+#include "world/terminal/pkp_terminal_tunnel.h"
+#include "world/terminal/pkp_terminal_tunnel_session.h"
+#include "world/terminal/pkp_terminal_world_items.h"
 
 namespace nxrt::games::pkp::world::terminal::travel {
 namespace {
@@ -26,269 +36,275 @@ namespace fsapi = nxrt::services::fsapi;
 namespace wc = nxrt::games::pkp::world::client;
 using proto::kTag;
 
-constexpr double kReqCooldownSeconds = 3.0;
+constexpr double kLogSeconds = 5.0;
 
-enum class Phase : uint8_t { Idle, WaitGo, NeedFile, Moving, WaitDone };
+uint64_t g_base = 0;
+std::atomic<bool> g_holding{false}, g_save_in{false};
+std::mutex g_mu;
+// shared (g_mu)
+uint32_t g_id = 0, g_snapshot = 0;
+trip::Move g_move;
+bool g_filed = false;
+double g_began_s = 0;
+std::string g_end;
+double g_asked_s = 0;   // when the request without an answer yet was made; 0: none
+bool g_accepted = false;   // the server took that request; the move starts once it can
+std::vector<proto::Travel> g_out;
+// game thread
+uint32_t g_loads = 0;
+double g_log_s = 0;
 
-struct State {
-    uint64_t base = 0;
-    std::mutex mu;
-    Phase phase = Phase::Idle;
-    uint32_t travel_id = 0;
-    trip::Move pending_move;
-    int from_stage = -1;
-    bool left_stage = false;
-    double last_req_s = 0.0;
-    std::atomic<bool> holding{false};
-    std::vector<proto::Travel> out;
-};
+// The unload step's next state reads the save files, so it waits for the new area's.
+bool may_unload() { return !g_holding.load(std::memory_order_acquire) || g_save_in.load(std::memory_order_acquire); }
 
-State& st() {
-    static State s;
-    return s;
+void end_session(const std::string& why) {   // g_mu held
+    NXLOG_E(kTag, "travel %u: the session cannot go on: %s", g_id, why.c_str());
+    if (g_end.empty()) g_end = why;
 }
 
-double now_s() {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+void request(const trip::Move& m, proto::TravelReason reason) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    const double t = qpc::seconds();
+    if (g_holding.load(std::memory_order_acquire) || (g_asked_s && t - g_asked_s < kAnswerSeconds)) return;
+    g_asked_s = t;
+    g_accepted = false;
+    proto::Travel r;
+    r.type = proto::TravelType::Request;
+    r.reason = reason;
+    r.filer = static_cast<uint8_t>(m.filer);
+    r.stage = m.stage;
+    r.index = m.index;
+    std::memcpy(r.w, m.w, sizeof r.w);
+    g_out.push_back(std::move(r));
+    NXLOG_I(kTag, "travel: this player wants to go to %s (%s): the server is asked", trip::describe(m).c_str(), proto::reason_name(reason));
 }
 
-void queue_request(proto::Travel req, const char* why) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    if (s.phase != Phase::Idle) return;
-    const double t = now_s();
-    if (s.last_req_s > 0.0 && (t - s.last_req_s) < kReqCooldownSeconds) return;
-    s.last_req_s = t;
-    req.type = proto::TravelType::Request;
-    NXLOG_I(kTag, "terminal travel: requesting %s (stage %u, filer %u, index %u, w0..3=%u,%u,%u,%u)",
-            why, static_cast<unsigned>(req.stage), static_cast<unsigned>(req.filer), req.index,
-            req.w[0], req.w[1], req.w[2], req.w[3]);
-    s.out.push_back(std::move(req));
-}
+// A gate the player walked into, or a move its game filed by itself.
+void on_own_move(const trip::Move& m, bool gate) { request(m, gate ? proto::TravelReason::Gate : proto::TravelReason::Story); }
 
-// Area gate entry (0x7b0d80): if the door has a gate id -> route TravelType::Request(Gate) to server;
-// if it's a non-gate room/building door (gate_stage == 0), let the game handle it naturally.
-int on_gate_entry(::Ctx* c, uint64_t, void*) {
-    const uint64_t base = st().base;
-    if (!base) return 0;
-    uint32_t idx = 0;
-    const uint8_t stg = trip::gate_stage(c, base, c->x[0], &idx);
-    NXLOG_I(kTag, "terminal travel: kGateEntry(0x%llx) -> stage=%u index=%u",
-            static_cast<unsigned long long>(c->x[0]), static_cast<unsigned>(stg), idx);
-    if (stg == 0) return 0;
-    proto::Travel req;
-    req.reason = proto::TravelReason::Gate;
-    req.filer = static_cast<uint8_t>(trip::Filer::ByIndex);
-    req.stage = stg;
-    req.index = idx;
-    queue_request(std::move(req), "area gate");
+// The map's three departures play the leaving scene and then file the move. Together the server goes first, so the scene is not started.
+int depart(uint64_t stage) {
+    const auto to = static_cast<uint8_t>(stage);
+    if (!g_base || !to || to > trip::kMaxStage || to == trip::stage(g_base)) return 0;   // inside this area the game's own relocation runs
+    trip::Move m;
+    m.stage = to;
+    m.w[1] = 1;   // as the departure's own filing; the server's game works out w[0]
+    request(m, proto::TravelReason::Map);
     return 1;
 }
+int on_depart_event(::Ctx* c, uint64_t, void*) {
+    const uint32_t event = static_cast<uint32_t>(c->x[1]) & 0xffff;
+    return event == L::kDepartPlain || event == L::kDepartOnline ? depart(c->x[3]) : 0;
+}
+int on_depart_follower(::Ctx* c, uint64_t, void*) { return depart(c->x[3]); }
+int on_depart_follower2(::Ctx* c, uint64_t, void*) { return depart(c->x[2]); }
 
-// Stage move filers (kMoveByStage 0xbd5a0 / kMoveByIndex 0xbda20):
-// Allow our own trip::file() replay from server TravelType::Go; route local PC/Map/Home moves to server.
-int on_filer(::Ctx* c, uint64_t addr, void*) {
-    const uint64_t base = st().base;
-    if (!base || trip::replaying()) return 0;
-    const bool by_index = addr == base + L::kMoveByIndex;
-    if (!frame::stage_ready(base)) {
-        NXLOG_I(kTag, "terminal travel: allowing %s during bring-up (x1=%llu lr=main+0x%llx)",
-                by_index ? "kMoveByIndex" : "kMoveByStage", static_cast<unsigned long long>(c->x[1]),
-                static_cast<unsigned long long>(c->x[30] - base));
-        return 0;
-    }
-    proto::Travel req;
-    req.reason = by_index ? proto::TravelReason::Gate : proto::TravelReason::Map;
-    req.filer = static_cast<uint8_t>(by_index ? trip::Filer::ByIndex : trip::Filer::ByStage);
-    if (by_index) {
-        req.index = static_cast<uint32_t>(c->x[1]);
-        req.w[0] = static_cast<uint32_t>(c->x[2]);
-        req.stage = trip::index_stage(c, base, req.index);
-    } else {
-        req.stage = static_cast<uint8_t>(c->x[1]);
-        for (int i = 0; i < 4; ++i) req.w[i] = static_cast<uint32_t>(c->x[2 + i]);
-    }
+// The gate's own test for followers is the plain game's again: the server's game works out who may leave the area, and those come along.
+int on_gate_followers(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active() || !guest::ok(c->x[0], 16)) return 0;
+    const uint64_t n = guest::rd<uint64_t>(c->x[0] + 8);
+    if (!n) return 0;
+    const uint64_t none = guest::scratch(c) + 0x10;   // read by the next instruction only
+    guest::wr<uint64_t>(none, 0);
+    guest::wr<uint64_t>(none + 8, 0);
+    c->x[0] = none;
+    NXLOG_I(kTag, "travel: a gate with %llu creatures following: they do not stop the press", static_cast<unsigned long long>(n));
+    return 0;
+}
+
+// Online, a script asks all players before some trips and holds this player until the host has counted the votes. The dedicated server
+// counts none. Told that no vote opened, the script goes on at once with the game's own result for that case, and the player is free.
+int on_vote_open(::Ctx* c, uint64_t, void*) {
+    const uint64_t target = c->x[2];
+    NXLOG_I(kTag, "travel: the game wanted a vote (kind %u, target %u): none opens, its script goes on", unsigned(c->x[1] & 0xff),
+            guest::ok(target, 1) ? unsigned(guest::rd<uint8_t>(target)) : 0u);
     c->x[0] = 0;
-    if (req.stage == L::kStageCloudIsland) {
-        NXLOG_I(kTag, "terminal travel: Cloud Island (stage %u) is not reachable in world mode", static_cast<unsigned>(req.stage));
-        return 1;
-    }
-    queue_request(std::move(req), by_index ? "move-by-index" : "move-by-stage");
     return 1;
 }
 
-// Dream Island enter (0x9a50ac): route Dream Island requests to server for coordinated travel.
-int on_dream_enter(::Ctx* c, uint64_t, void*) {
-    const uint64_t base = st().base;
-    if (!base || dream::replaying()) return 0;
-    proto::Travel req;
-    req.reason = proto::TravelReason::DreamEnter;
-    req.filer = static_cast<uint8_t>(trip::Filer::ByStage);
-    req.stage = L::kStageDreamOffline;
-    req.w[2] = 1;
-    req.dream_seed = static_cast<uint32_t>(c->x[2]);
-    req.dream_theme = static_cast<uint16_t>(c->x[3]);
-    req.dream_themed = static_cast<uint8_t>(c->x[4] & 1);
-    req.dream_param = static_cast<uint16_t>(c->x[5]);
-    req.dream_scale = c->v[0].f[0] > 0.0f ? c->v[0].f[0] : 1.0f;
-    const int here = trip::stage(base);
-    req.dream_return_stage = (here >= 1 && here <= trip::kMaxStage && here != L::kStageDreamIsland && here != L::kStageCloudIsland)
-                                 ? static_cast<uint8_t>(here)
-                                 : 1;
-    queue_request(std::move(req), "Dream Island");
-    return 1;
+void on_begin(const proto::Travel& t) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_holding.load(std::memory_order_acquire)) return end_session("another area move began before the last one was over");
+    NXLOG_I(kTag, "travel %u: everyone goes along (%s, asked by player %d)", t.id, proto::reason_name(t.reason),
+            t.requester == proto::kTravelByServer ? -1 : int(t.requester));
+    g_id = t.id;
+    g_asked_s = 0;
+    notice::clear();   // the fade says it now
+    g_snapshot = 0;
+    g_move = {};
+    g_move.filer = static_cast<trip::Filer>(t.filer);
+    g_move.stage = t.stage;
+    g_move.index = t.index;
+    std::memcpy(g_move.w, t.w, sizeof g_move.w);
+    g_filed = false;
+    g_began_s = qpc::seconds();
+    g_save_in.store(false, std::memory_order_release);
+    g_holding.store(true, std::memory_order_release);
+    input::pause_abilities();
+    tunnel::pause();
+    pp::on_travel();
+    wc::own_player::on_travel();
+    wc::replica::on_travel(true);
+    wc::shared::on_travel();
+    wc::apply::on_travel();
+    world_items::on_travel();
+    habitats::on_travel();
+}
+
+void on_go(const proto::Travel& t) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_holding.load(std::memory_order_acquire) || t.id != g_id || g_snapshot) return end_session("a new area came for a move this game is not making");
+    proto::Snapshot snap;
+    proto::SnapshotSizes sizes;
+    std::string why;
+    if (!proto::decode(t.snapshot.data(), t.snapshot.size(), &snap, &sizes, &why)) return end_session("the new area did not decode: " + why);
+    std::vector<fsapi::SaveImageFile> files;
+    files.reserve(snap.files.size());
+    for (proto::SnapshotFile& f : snap.files) files.push_back({std::move(f.path), std::move(f.bytes)});
+    if (!fsapi::update_save_images(files)) return end_session("no save took the new area's files");
+    NXLOG_I(kTag, "travel %u: the new area is here (snapshot %u, %zu files, %zu bytes), %.1f s after the start", t.id, snap.id, files.size(), sizes.raw,
+            qpc::seconds() - g_began_s);
+    g_snapshot = snap.id;
+    tunnel::resume(snap.id);   // its stream follows right behind this message
+    wc::replica::on_travel(false);
+    g_save_in.store(true, std::memory_order_release);
+}
+
+// The game records an opened area gate only while it is not online. In co-op the world keeps it, for every player.
+int on_gate_opened(::Ctx* c, uint64_t, void*) {
+    const uint32_t id = c->x[0] & 0xffu;
+    const bool kept = id < L::kGateCount && marks::store(guest::deref(g_base + L::kSaveRoot), L::kSaveGateHistory + id, 1, 1);
+    NXLOG_I(kTag, "travel: this player opened area gate %u: %s", id, kept ? "the world keeps it open" : "left to the game");
+    return kept ? 1 : 0;
 }
 
 }  // namespace
 
 void install(HookSet& hooks, uint64_t base) {
-    trip::install(hooks, base, "client");
-    hooks.add_entry(base + L::kGateEntry, &on_gate_entry);
-    hooks.add_entry(base + L::kMoveByStage, &on_filer);
-    hooks.add_entry(base + L::kMoveByIndex, &on_filer);
-    hooks.add_entry(base + L::kDreamIslandEnter, &on_dream_enter);
-    NXLOG_I(kTag, "terminal travel: installed (trip progress + gate/filer/dream hooks)");
-}
-
-void start(uint64_t base) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    s.base = base;
-    s.phase = Phase::Idle;
-    s.travel_id = 0;
-    s.from_stage = -1;
-    s.left_stage = false;
-    s.last_req_s = 0.0;
-    s.holding.store(false, std::memory_order_release);
-    s.out.clear();
+    stop();
+    g_base = base;
+    trip::set_may_unload(&may_unload);
+    trip::set_on_move(&on_own_move);
+    hooks.add_entry(base + L::kDepartEvent, &on_depart_event);
+    hooks.add_entry(base + L::kDepartFollower, &on_depart_follower);
+    hooks.add_entry(base + L::kDepartFollower2, &on_depart_follower2);
+    if (L::kVoteOpen) hooks.add_entry(base + L::kVoteOpen, &on_vote_open);
+    if (L::kGateFollowers) hooks.add_mid(base + L::kGateFollowers, &on_gate_followers);
+    if (L::kGateOpened) hooks.add_entry(base + L::kGateOpened, &on_gate_opened);
 }
 
 void stop() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    s.base = 0;
-    s.phase = Phase::Idle;
-    s.left_stage = false;
-    s.holding.store(false, std::memory_order_release);
-    s.out.clear();
+    trip::set_may_unload(nullptr);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_base = 0;
+    g_id = g_snapshot = 0;
+    g_filed = false;
+    g_end.clear();
+    g_out.clear();
+    g_asked_s = 0;
+    g_holding.store(false, std::memory_order_release);
+    g_save_in.store(false, std::memory_order_release);
 }
 
-bool holding() { return st().holding.load(std::memory_order_acquire); }
+bool holding() { return g_holding.load(std::memory_order_acquire); }
 
-void on_message(const proto::Travel& t) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
+void on_message(proto::Travel t) {
+    if (!g_base) return;
     switch (t.type) {
-        case proto::TravelType::Ask: {
-            // Terminal client agrees to server-coordinated area travel.
-            proto::Travel v;
-            v.type = proto::TravelType::Vote;
-            v.id = t.id;
-            v.vote = proto::TravelVote::Yes;
-            s.out.push_back(std::move(v));
-            NXLOG_I(kTag, "terminal travel: voted Yes on travel #%u (stage %u)", t.id, static_cast<unsigned>(t.stage));
-            break;
+        case proto::TravelType::Begin: return on_begin(t);
+        case proto::TravelType::Go: return on_go(t);
+        case proto::TravelType::Cancel: {   // an answer to this player's request; it never stops a trip that has begun
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_asked_s = 0;
+            NXLOG_I(kTag, "travel: the server says no: %s", t.text.c_str());
+            notice::refused("the server refused this player's trip");
+            return;
         }
-        case proto::TravelType::Begin: {
-            s.phase = Phase::WaitGo;
-            s.travel_id = t.id;
-            s.holding.store(true, std::memory_order_release);
-            wc::own_player::on_travel();
-            wc::replica::on_travel(true);
-            wc::apply::on_travel();
-            NXLOG_I(kTag, "terminal travel: Begin #%u (stage %u); holding positions", t.id, static_cast<unsigned>(t.stage));
-            break;
+        case proto::TravelType::Notice: {
+            std::lock_guard<std::mutex> lk(g_mu);
+            const bool own = t.requester != proto::kTravelByServer && t.requester == tunnel_session::member();
+            NXLOG_I(kTag, "travel %u: accepted, to stage %u (%s, asked by %s)", t.id, t.stage, proto::reason_name(t.reason), own ? "this player" : "someone else");
+            if (own) g_accepted = true;
+            else if (t.stage) notice::travelling(t.stage, "another player's trip");
+            return;
         }
-        case proto::TravelType::Go: {
-            if (!t.snapshot.empty()) {
-                proto::Snapshot snap;
-                proto::SnapshotSizes sz;
-                std::string why;
-                if (proto::decode(t.snapshot.data(), t.snapshot.size(), &snap, &sz, &why)) {
-                    std::vector<fsapi::SaveImageFile> files;
-                    files.reserve(snap.files.size());
-                    for (proto::SnapshotFile& f : snap.files) files.push_back({std::move(f.path), std::move(f.bytes)});
-                    fsapi::update_save_images(std::move(files));
-                } else {
-                    NXLOG_W(kTag, "terminal travel: Go #%u snapshot decode failed: %s", t.id, why.c_str());
-                }
-            }
-            if (t.stage == L::kStageDreamOffline) {
-                dream::State ds;
-                ds.seed = t.dream_seed;
-                ds.theme = t.dream_theme;
-                ds.themed = t.dream_themed;
-                ds.param = t.dream_param;
-                ds.scale = t.dream_scale > 0.0f ? t.dream_scale : 1.0f;
-                ds.return_stage = t.dream_return_stage;
-                dream::set_pending_enter(ds);
-            }
-            s.travel_id = t.id;
-            s.pending_move.filer = static_cast<trip::Filer>(t.filer);
-            s.pending_move.stage = t.stage;
-            s.pending_move.index = t.index;
-            for (int i = 0; i < 4; ++i) s.pending_move.w[i] = t.w[i];
-            s.from_stage = s.base ? trip::stage(s.base) : -1;
-            s.left_stage = false;
-            s.phase = Phase::NeedFile;
-            NXLOG_I(kTag, "terminal travel: Go #%u -> %s", t.id, trip::describe(s.pending_move).c_str());
-            break;
-        }
-        case proto::TravelType::Cancel:
-        case proto::TravelType::Done: {
-            s.phase = Phase::Idle;
-            s.left_stage = false;
-            s.holding.store(false, std::memory_order_release);
-            wc::replica::on_travel(false);
-            NXLOG_I(kTag, "terminal travel: %s #%u", t.type == proto::TravelType::Done ? "Done" : "Cancel", t.id);
-            break;
-        }
-        default:
-            break;
+        default: NXLOG_W(kTag, "travel: a '%s' message has no use here", proto::travel_name(t.type)); return;
     }
 }
 
 std::vector<proto::Travel> take_outgoing() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    std::vector<proto::Travel> r;
-    r.swap(s.out);
-    return r;
+    std::lock_guard<std::mutex> lk(g_mu);
+    return std::exchange(g_out, {});
 }
 
-void game_frame(::Ctx* c, bool stage_up) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    if (!s.base) return;
-    if (s.phase == Phase::NeedFile && stage_up) {
-        std::string why;
-        if (trip::idle(s.base, &why)) {
-            if (s.pending_move.stage > 0 && s.pending_move.stage <= trip::kMaxStage)
-                trip::set_visited(s.base, s.pending_move.stage, "server travel Go");
-            if (trip::file(c, s.base, s.pending_move, &why)) {
-                s.left_stage = false;
-                s.phase = Phase::Moving;
-                NXLOG_I(kTag, "terminal travel: filed #%u (%s)", s.travel_id, trip::describe(s.pending_move).c_str());
-            } else {
-                NXLOG_W(kTag, "terminal travel: file #%u refused (%s)", s.travel_id, why.c_str());
-            }
+bool take_session_end(std::string* why) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_end.empty()) return false;
+    *why = std::exchange(g_end, {});
+    return true;
+}
+
+void game_frame(::Ctx* c, bool ready) {
+    if (!g_base) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    const double t = qpc::seconds();
+    if (!holding()) {
+        if (g_asked_s && t - g_asked_s >= kAnswerSeconds) {
+            NXLOG_W(kTag, "travel: the request got %s within %.0f s; the player may ask again", g_accepted ? "accepted but no start" : "no answer", kAnswerSeconds);
+            g_asked_s = 0;
+            notice::refused("no answer to this player's trip");
         }
-    } else if (s.phase == Phase::Moving) {
-        if (!stage_up || !trip::idle(s.base)) {
-            s.left_stage = true;
-        } else if (s.left_stage) {
-            const int cur = trip::stage(s.base);
-            if (cur >= 0) {
-                proto::Travel r;
-                r.type = proto::TravelType::Ready;
-                r.id = s.travel_id;
-                r.stage = static_cast<uint8_t>(cur);
-                s.out.push_back(std::move(r));
-                s.phase = Phase::WaitDone;
-                NXLOG_I(kTag, "terminal travel: arrived at stage %d, sent Ready for #%u", cur, s.travel_id);
-            }
-        }
+        return;
     }
+    std::string wait;
+    if (!g_filed) {
+        if (!ready) wait = "this game's own area is still loading";
+        else if (tunnel::active()) wait = "the visitor session is closing";
+        else if (trip::idle(g_base, &wait)) {
+            if (g_move.stage) trip::set_visited(g_base, g_move.stage);   // an area read from its file, not built new
+            g_loads = trip::area_loads();
+            g_filed = trip::file(c, g_base, &g_move, &wait);
+            g_log_s = t;
+        }
+    } else if (trip::area_loads() != g_loads && ready && trip::idle(g_base) && g_snapshot) {
+        input::resume_abilities(g_snapshot);
+        g_holding.store(false, std::memory_order_release);
+        NXLOG_I(kTag, "travel %u: this player's game is in stage %d, %.1f s after the start", g_id, trip::stage(g_base), t - g_began_s);
+        return;
+    } else {
+        wait = "record phase " + std::to_string(trip::phase(g_base)) + ", loader state " + std::to_string(trip::loader_state()) + ", scene " +
+               (trip::scene_running(g_base) ? "running" : "free") + ", new area " + (g_snapshot ? "here" : "not here yet");
+    }
+    if (t - g_log_s >= kLogSeconds) {
+        g_log_s = t;
+        NXLOG_I(kTag, "travel %u: %.0f s: %s; waits: %s", g_id, t - g_began_s, g_filed ? "under way" : "not filed yet", wait.c_str());
+    }
+    if (t - g_began_s > kTripSeconds) end_session("the area move did not finish in time: " + wait);
+}
+
+// Called from the client lift (recomp/games/pkp/client_gate_road_201.py) when the player steps onto the road through an area gate. True:
+// a story creature is along and the game's own refusal plays. Otherwise the server is asked and the game turns the player back meanwhile.
+static bool gate_road(::Ctx* c, uint32_t slot, uint32_t index) {
+    const uint64_t base = g_base;
+    index &= 0xff;
+    if (base && !tunnel_session::active()) {   // just placed here, not walked: the turn back alone
+        NXLOG_I(kTag, "travel: on the road through an area gate (destination %u) before the session is open: the player turns back", index);
+        return false;
+    }
+    if (!base || (slot & 0xff) || index > trip::kMaxStage) {   // slot 0: this game's own player
+        NXLOG_I(kTag, "travel: on the road through an area gate (destination %u, player slot %u): not asked", index, slot & 0xff);
+        return false;
+    }
+    const auto story = static_cast<uint32_t>(guest::call(c, base + L::kStoryFollowers, 0, 0, 0, 0, 0, guest::scratch(c)));
+    NXLOG_I(kTag, "travel: on the road through an area gate (destination %u): %s", index,
+            story ? "a story creature is along, the game refuses" : "the server is asked, the player turns back meanwhile");
+    if (story) return true;
+    trip::gate_move(c, index);
+    return false;
 }
 
 }  // namespace nxrt::games::pkp::world::terminal::travel
+
+extern "C" bool pkp_terminal_gate_road(::Ctx* c, uint32_t slot, uint32_t index) {
+    return nxrt::games::pkp::world::terminal::travel::gate_road(c, slot, index);
+}

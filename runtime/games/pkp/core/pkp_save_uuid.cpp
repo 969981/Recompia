@@ -41,8 +41,10 @@ struct CmnLayout {
     uint32_t since;      // CMNDAT versions from this one on
     size_t look, look_bytes, name, name_langs;
     uint8_t look_max;    // the highest byte a real look holds
+    size_t money, bag;   // u32 coins; the bag used offline, kBagWholeSlots of u32 item word and u8 count (0: place not known)
 };
-constexpr CmnLayout kCmn201 = {0, 0x21ff84, 12, 0x46e0cc, 9, 0x7f}, kCmn300 = {0x02000258, 0x22039e, 22, 0x478a81, 10, 0xb5};
+constexpr CmnLayout kCmn201 = {0, 0x21ff84, 12, 0x46e0cc, 9, 0x7f, 0x46d080, 0x46ecea},
+                    kCmn300 = {0x02000258, 0x22039e, 22, 0x478a81, 10, 0xb5, 0x477a35, 0};
 
 using Bytes = std::vector<uint8_t>;
 
@@ -248,20 +250,12 @@ bool save_identity(std::string* uuid_hex, std::string* name, std::string* why) {
 
 namespace {
 
-bool read_cmndat_unpacked(Bytes* raw_out, const CmnLayout** at, std::string* why, bool log_src) {
-    // A world client's save holds only S00; the launcher puts the player's own single-player CMNDAT beside it (#1264,
-    // launcher world_server.rs LOOK_SOURCE_DIR), outside account/ so the game never loads it.
-    const stdfs::path own = save_files::account_dir() / "G00" / "CMNDAT.BIN";
-    const stdfs::path copy = save_files::save_dir() / "look-source" / "CMNDAT.BIN";
-    std::error_code ec;
-    const stdfs::path p = stdfs::is_regular_file(own, ec) ? own : copy;
+bool unpack_cmndat(const stdfs::path& p, Bytes* raw_out, const CmnLayout** at, std::string* why) {
     Bytes file;
     if (!read_all(p, &file)) {
-        *why = "no " + u8(own) + " and no " + u8(copy) + " (no single-player save)";
+        *why = u8(p) + " cannot be read";
         return false;
     }
-    if (log_src)
-        NXLOG_I(kTag, "look: read from %s (%s)", u8(p).c_str(), p == own ? "this launch's own save" : "the launcher's copy of the single-player save");
     if (file.size() < kCmnHeader || rd32(file, 0) != kCmnMagic) {
         *why = u8(p) + " is not a game common save";
         return false;
@@ -284,22 +278,33 @@ bool read_cmndat_unpacked(Bytes* raw_out, const CmnLayout** at, std::string* why
     return true;
 }
 
-}  // namespace
+bool read_cmndat_unpacked(Bytes* raw_out, const CmnLayout** at, std::string* why, bool log_src) {
+    // A world client's save holds only S00; the launcher puts the player's own single-player CMNDAT beside it (#1264,
+    // launcher world_server.rs LOOK_SOURCE_DIR), outside account/ so the game never loads it.
+    const stdfs::path own = save_files::account_dir() / "G00" / "CMNDAT.BIN";
+    const stdfs::path copy = save_files::save_dir() / "look-source" / "CMNDAT.BIN";
+    std::error_code ec;
+    const stdfs::path p = stdfs::is_regular_file(own, ec) ? own : copy;
+    if (!stdfs::is_regular_file(p, ec)) {
+        *why = "no " + u8(own) + " and no " + u8(copy) + " (no single-player save)";
+        return false;
+    }
+    if (log_src)
+        NXLOG_I(kTag, "look: read from %s (%s)", u8(p).c_str(), p == own ? "this launch's own save" : "the launcher's copy of the single-player save");
+    return unpack_cmndat(p, raw_out, at, why);
+}
 
-bool save_look(std::vector<uint8_t>* look, std::string* why) {
+bool look_in(const Bytes& raw, const CmnLayout* at, std::vector<uint8_t>* look, std::string* why) {
     // m_CharacterCreate[0] in the unpacked CMNDAT (record 0 = the owner's look). The file keeps sex and parts, then the old colours, then
     // the bytes 3.0.0 added; the game's record has those before the colours.
     namespace L = layout;
     constexpr size_t kOld = L::kLookBaseParts + L::kLookColours;
-    const CmnLayout* at = nullptr;
-    Bytes raw;
-    if (!read_cmndat_unpacked(&raw, &at, why, true)) return false;
     if (raw.size() < at->look + at->look_bytes) {
         *why = "CMNDAT is too short for the look (" + std::to_string(raw.size()) + " bytes unpacked)";
         return false;
     }
     const uint8_t* f = raw.data() + at->look;
-    bool sane = f[0] <= 1, any = false;   // sex 0 / 1; every part and colour index is small; all zero is no look
+    bool sane = f[0] <= 3, any = false;   // the game writes 0 to 3 here; every part and colour index is small; all zero is no look
     for (size_t i = 0; i < at->look_bytes; ++i) sane = sane && f[i] <= at->look_max, any = any || f[i] != 0;
     if (!sane || !any) {
         *why = "CMNDAT holds no look where this game version keeps it (another save version?)";
@@ -324,12 +329,9 @@ bool save_look(std::vector<uint8_t>* look, std::string* why) {
     return true;
 }
 
-bool save_character_name(std::string* name, std::string* why) {
+bool name_in(const Bytes& raw, const CmnLayout* at, std::string* name, std::string* why) {
     // m_PlayerName in unpacked CMNDAT: a slot of 0x19 bytes NUL-ended UTF-8 per language.
     constexpr size_t kNameStride = 0x19;
-    const CmnLayout* at = nullptr;
-    Bytes raw;
-    if (!read_cmndat_unpacked(&raw, &at, why, false)) return false;
     if (raw.size() < at->name + kNameStride * at->name_langs) {
         *why = "CMNDAT is too short for m_PlayerName (" + std::to_string(raw.size()) + " bytes unpacked)";
         return false;
@@ -344,6 +346,42 @@ bool save_character_name(std::string* name, std::string* why) {
     }
     *why = "m_PlayerName is empty in every language slot";
     return false;
+}
+
+}  // namespace
+
+bool save_look(std::vector<uint8_t>* look, std::string* why) {
+    const CmnLayout* at = nullptr;
+    Bytes raw;
+    return read_cmndat_unpacked(&raw, &at, why, true) && look_in(raw, at, look, why);
+}
+
+bool save_character_name(std::string* name, std::string* why) {
+    const CmnLayout* at = nullptr;
+    Bytes raw;
+    return read_cmndat_unpacked(&raw, &at, why, false) && name_in(raw, at, name, why);
+}
+
+bool save_character(const std::filesystem::path& cmndat, SavedCharacter* out, std::string* why) {
+    constexpr size_t kSlotBytes = 5;
+    const CmnLayout* at = nullptr;
+    Bytes raw;
+    if (!unpack_cmndat(cmndat, &raw, &at, why)) return false;
+    if (raw.size() < at->money + 4 || raw.size() < at->bag + layout::kBagWholeSlots * kSlotBytes) {
+        *why = "CMNDAT is too short for coins and bag (" + std::to_string(raw.size()) + " bytes unpacked)";
+        return false;
+    }
+    out->money = rd32(raw, at->money);
+    if (out->money > layout::kMoneyMax) {
+        *why = "CMNDAT holds no coins where this version of it keeps them";
+        return false;
+    }
+    std::string missing;
+    if (!name_in(raw, at, &out->name, &missing)) NXLOG_I(kTag, "saved character: no name (%s)", missing.c_str());
+    if (!look_in(raw, at, &out->look, &missing)) NXLOG_I(kTag, "saved character: no look (%s)", missing.c_str());
+    for (size_t i = 0; at->bag && i < layout::kBagWholeSlots; ++i)
+        out->bag.push_back({rd32(raw, at->bag + i * kSlotBytes) & 0x7fffffff, raw[at->bag + i * kSlotBytes + 4]});
+    return true;
 }
 
 namespace {

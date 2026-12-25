@@ -32,6 +32,29 @@ else()
 endif()
 message(STATUS "pkp: main.sites hash ${_pkp_sites_hash}")
 add_compile_definitions(PKP_SITES_HASH="${_pkp_sites_hash}")
+# The sites of the same file, one per line, for the world programs' start-up hook census (core/pkp_hook_census.cpp).
+# Written only when it changes, so an unchanged list recompiles nothing.
+set(_pkp_hook_sites "")
+if(EXISTS "${_pkp_sites}")
+    foreach(_kind "entryhook=Entry" "midhook=Mid" "inline=Inline")
+        string(REGEX REPLACE "=.*" "" _word "${_kind}")
+        string(REGEX REPLACE ".*=" "" _name "${_kind}")
+        string(REGEX MATCHALL "(^|\n)[ \t]*${_word}[ \t]+0x[0-9a-fA-F]+" _pkp_site_lines "${_pkp_sites_text}")
+        foreach(_line IN LISTS _pkp_site_lines)
+            string(REGEX MATCH "0x[0-9a-fA-F]+" _addr "${_line}")
+            string(APPEND _pkp_hook_sites "{HookKind::${_name}, ${_addr}ull},\n")
+        endforeach()
+    endforeach()
+endif()
+set(_pkp_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(_pkp_hook_sites_inc "${_pkp_gen}/pkp_hook_sites.inc")
+set(_pkp_hook_sites_old "")
+if(EXISTS "${_pkp_hook_sites_inc}")
+    file(READ "${_pkp_hook_sites_inc}" _pkp_hook_sites_old)
+endif()
+if(NOT _pkp_hook_sites_old STREQUAL _pkp_hook_sites)
+    file(WRITE "${_pkp_hook_sites_inc}" "${_pkp_hook_sites}")
+endif()
 # Cross-platform game-layer source hash (H7): SHA-256 over runtime/games/pkp/**/*.{h,cpp,inc} with CRLF folded to LF,
 # so Windows and Linux builds from the same commit agree on Hello::runtime_build without including runtime/src/.
 file(GLOB_RECURSE _pkp_world_srcs LIST_DIRECTORIES false RELATIVE "${_pkp}" CONFIGURE_DEPENDS
@@ -225,6 +248,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_settings.cpp"
         "${_pkp}/core/pkp_strings.cpp"
         "${_pkp}/core/pkp_job_spin.cpp"
+        "${_pkp}/core/pkp_hook_census.cpp"
+        "${_pkp}/core/pkp_port.cpp"
         "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
         "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
         "${_pkp}/world/proto/pkp_world_proto_local.cpp"
@@ -238,20 +263,44 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/proto/pkp_world_proto_moment.cpp"
         "${_pkp}/world/proto/pkp_world_proto_logs.cpp"
         "${_pkp}/world/proto/pkp_world_proto_terminal.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_tunnel.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_character.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_event.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_roster.cpp"
+        "${_pkp}/world/proto/pkp_world_proto_check.cpp"
         "${_pkp}/world/shared/pkp_world_bag.cpp"
+        "${_pkp}/world/shared/pkp_world_v2_bag.cpp"
+        "${_pkp}/world/shared/pkp_world_list_marks.cpp"
+        "${_pkp}/world/shared/pkp_world_net_codec.cpp"
+        "${_pkp}/world/shared/pkp_world_msg_policy.cpp"
+        "${_pkp}/world/shared/pkp_world_msg_refusal.cpp"
+        "${_pkp}/world/shared/pkp_world_ledger.cpp"
+        "${_pkp}/world/shared/pkp_world_state_units.cpp"
         "${_pkp}/world/shared/pkp_world_log_files.cpp"
+        "${_pkp}/world/shared/pkp_world_trace.cpp"
         "${_pkp}/world/shared/pkp_world_container.cpp"
         "${_pkp}/world/shared/pkp_world_cells.cpp"
+        "${_pkp}/world/shared/pkp_world_covers.cpp"
         "${_pkp}/world/shared/pkp_world_drops.cpp"
+        "${_pkp}/world/shared/pkp_world_game_event.cpp"
+        "${_pkp}/world/shared/pkp_world_habitats.cpp"
+        "${_pkp}/world/shared/pkp_world_items.cpp"
+        "${_pkp}/world/shared/pkp_world_item_out.cpp"
+        "${_pkp}/world/shared/pkp_world_party.cpp"
         "${_pkp}/world/shared/pkp_world_placing.cpp"
+        "${_pkp}/world/shared/pkp_world_shelves.cpp"
         "${_pkp}/world/shared/pkp_world_players.cpp"
         "${_pkp}/world/shared/pkp_world_residents.cpp"
         "${_pkp}/world/shared/pkp_world_anim.cpp"
+        "${_pkp}/world/shared/pkp_world_befriended.cpp"
+        "${_pkp}/world/shared/pkp_world_creature_store.cpp"
+        "${_pkp}/world/shared/pkp_world_stands.cpp"
         "${_pkp}/world/shared/pkp_world_title.cpp"
         "${_pkp}/world/shared/pkp_world_trip.cpp"
         "${_pkp}/world/shared/pkp_world_domains.cpp"
         "${_pkp}/world/shared/pkp_world_dream.cpp")
     target_link_libraries(nxrt_game_pkp_world_common PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)
+    target_include_directories(nxrt_game_pkp_world_common PRIVATE "${_pkp_gen}")   # pkp_hook_sites.inc
 
     # Dedicated world server game layer (recompia-server): world/server/* only, zero solo or client code.
     add_library(nxrt_game_pkp_server STATIC
@@ -259,43 +308,82 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/program/pkp_server_feature.cpp"
         "${_pkp}/world/server/pkp_world_domain_writers.cpp"
         "${_pkp}/world/server/pkp_world_weather.cpp"
+        "${_pkp}/world/server/pkp_world_abilities.cpp"
         "${_pkp}/world/server/pkp_world_server.cpp"
-        "${_pkp}/world/server/pkp_world_server_travel.cpp"
         "${_pkp}/world/server/pkp_world_travel.cpp"
-        "${_pkp}/world/server/pkp_world_travel_vote.cpp"
+        "${_pkp}/world/server/pkp_world_tunnel.cpp"
+        "${_pkp}/world/server/pkp_world_tunnel_admission.cpp"
+        "${_pkp}/world/server/pkp_world_tunnel_session.cpp"
+        "${_pkp}/world/server/pkp_world_arrival.cpp"
+        "${_pkp}/world/server/pkp_world_habitat_sync.cpp"
+        "${_pkp}/world/server/pkp_world_items_sync.cpp"
+        "${_pkp}/world/server/pkp_world_item_records.cpp"
+        "${_pkp}/world/server/pkp_world_reservations.cpp"
+        "${_pkp}/world/server/pkp_world_strength.cpp"
         "${_pkp}/world/server/pkp_world_backups.cpp"
         "${_pkp}/world/server/pkp_world_import.cpp"
+        "${_pkp}/world/server/pkp_world_carry.cpp"
         "${_pkp}/world/server/pkp_world_server_config.cpp"
+        "${_pkp}/world/server/pkp_world_game_version.cpp"
         "${_pkp}/world/server/pkp_world_console.cpp"
         "${_pkp}/world/server/pkp_world_snapshot.cpp"
         "${_pkp}/world/server/pkp_world_bodies.cpp"
         "${_pkp}/world/server/pkp_world_tick.cpp"
         "${_pkp}/world/server/pkp_world_pause.cpp"
         "${_pkp}/world/server/pkp_world_mode_stack.cpp"
-        "${_pkp}/world/server/pkp_world_own_scenes.cpp"
         "${_pkp}/world/server/pkp_world_entities.cpp"
         "${_pkp}/world/server/pkp_world_records.cpp"
         "${_pkp}/world/server/pkp_world_actions.cpp"
+        "${_pkp}/world/server/pkp_world_challenge_players.cpp"
+        "${_pkp}/world/server/pkp_world_menu_ops.cpp"
+        "${_pkp}/world/server/pkp_world_tree_hits.cpp"
+        "${_pkp}/world/server/pkp_world_story_notices.cpp"
+        "${_pkp}/world/server/pkp_world_daily_finds.cpp"
         "${_pkp}/world/server/pkp_world_executor.cpp"
+        "${_pkp}/world/server/pkp_world_inhale_trace.cpp"
+        "${_pkp}/world/server/pkp_world_ability_credit.cpp"
+        "${_pkp}/world/server/pkp_world_photo_count.cpp"
+        "${_pkp}/world/server/pkp_world_selection_log.cpp"
         "${_pkp}/world/server/pkp_world_acting.cpp"
         "${_pkp}/world/server/pkp_world_dirty.cpp"
-        "${_pkp}/world/server/pkp_world_talks.cpp"
-        "${_pkp}/world/server/pkp_world_talk_remote.cpp"
-        "${_pkp}/world/server/pkp_world_talk_window.cpp"
-        "${_pkp}/world/server/pkp_world_talk_lanes.cpp"
-        "${_pkp}/world/server/pkp_world_talk_text.cpp"
+        "${_pkp}/world/server/pkp_world_server_character.cpp"
         "${_pkp}/world/server/pkp_world_server_deltas.cpp"
+        "${_pkp}/world/server/pkp_world_follower_carry.cpp"
+        "${_pkp}/world/server/pkp_world_story_followers.cpp"
+        "${_pkp}/world/server/pkp_world_server_travel.cpp"
+        "${_pkp}/world/server/pkp_world_server_roster.cpp"
         "${_pkp}/world/server/pkp_world_regions.cpp"
+        "${_pkp}/world/server/pkp_world_state_check.cpp"
         "${_pkp}/world/server/pkp_world_player_data.cpp"
         "${_pkp}/world/server/pkp_world_friends.cpp"
-        "${_pkp}/world/server/pkp_world_menu_ops.cpp"
         "${_pkp}/world/server/pkp_world_requests.cpp"
+        "${_pkp}/world/server/pkp_world_shared_bags.cpp"
+        "${_pkp}/world/server/pkp_world_item_search.cpp"
+        "${_pkp}/world/server/pkp_world_pc_lesson.cpp"
+        "${_pkp}/world/server/pkp_world_story_drop.cpp"
+        "${_pkp}/world/server/pkp_world_story_gate.cpp"
+        "${_pkp}/world/server/pkp_world_story_hints.cpp"
+        "${_pkp}/world/server/pkp_world_story_moves.cpp"
+        "${_pkp}/world/server/pkp_world_story_items.cpp"
+        "${_pkp}/world/server/pkp_world_story_players.cpp"
+        "${_pkp}/world/server/pkp_world_request_watch.cpp"
         "${_pkp}/world/server/pkp_world_building.cpp"
         "${_pkp}/world/server/pkp_world_followers.cpp"
+        "${_pkp}/world/server/pkp_world_party_sync.cpp"
+        "${_pkp}/world/server/pkp_world_stand_sync.cpp"
         "${_pkp}/world/server/pkp_world_passcode.cpp"
         "${_pkp}/world/server/pkp_world_event_watch.cpp"
-        "${_pkp}/world/server/pkp_world_photo.cpp"
         "${_pkp}/world/server/pkp_world_moments.cpp"
+        "${_pkp}/world/server/pkp_world_scene_limits.cpp"
+        "${_pkp}/world/server/pkp_world_part_source.cpp"
+        "${_pkp}/world/server/pkp_world_talks.cpp"
+        "${_pkp}/world/server/pkp_world_talk_commands.cpp"
+        "${_pkp}/world/server/pkp_world_talk_hand.cpp"
+        "${_pkp}/world/server/pkp_world_talk_photo.cpp"
+        "${_pkp}/world/server/pkp_world_talk_screen.cpp"
+        "${_pkp}/world/server/pkp_world_talk_storage.cpp"
+        "${_pkp}/world/server/pkp_world_talk_text.cpp"
+        "${_pkp}/world/server/pkp_world_talk_window.cpp"
         "${_pkp}/world/server/pkp_world_logs.cpp")
     target_link_libraries(nxrt_game_pkp_server PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
     if(NXRT_TESTTOOLS)
@@ -306,20 +394,61 @@ if(TARGET nxrt_gfx)
         target_include_directories(nxrt_game_pkp_server PRIVATE "${_rt}/src/net")
     endif()
 
-    # Clean-room terminal client game layer (recompia-world): port display/input + world/terminal/* + kept display/apply modules ONLY.
+    # Clean-room terminal client game layer (recompia-world): port display/input, own-character gameplay mods, world/terminal/* and kept display/apply modules ONLY.
     # NEVER links legacy world/client/ cuts, drift, digest repair, outcomes, craft, glows, follow_call, logic_off, leave, or talk_ui.
     add_library(nxrt_game_pkp_terminal STATIC
         "${_pkp}/world/terminal/pkp_terminal_game.cpp"
         "${_pkp}/world/terminal/pkp_terminal_feature.cpp"
         "${_pkp}/world/terminal/pkp_terminal_client.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_follow.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_keyboard.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_talk_screen.cpp"
         "${_pkp}/world/terminal/pkp_terminal_frame.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_frame_steps.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_activity.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_album.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_box.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_bubble_log.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_build_bubble.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_challenge_flags.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_character.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_carry.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_day.cpp"
         "${_pkp}/world/terminal/pkp_terminal_puppets.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_stands.cpp"
         "${_pkp}/world/terminal/pkp_terminal_hud.cpp"
         "${_pkp}/world/terminal/pkp_terminal_input.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_liquid.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_marks.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_menu.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_mode.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_moves.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_pc.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_photo_count.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_pp.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_story_drop.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_story_notices.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_daily_finds.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_town_name.cpp"
         "${_pkp}/world/terminal/pkp_terminal_talk.cpp"
-        "${_pkp}/world/terminal/pkp_terminal_talk_remote.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_leave.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_notice.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_request_bubbles.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_roster.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_item_search.cpp"
         "${_pkp}/world/terminal/pkp_terminal_travel.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_tunnel.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_outbound.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_tunnel_session.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_habitats.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_world_items.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_item_requests.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_own_waits.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_reply_wait.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_ui_stores.cpp"
         "${_pkp}/world/terminal/pkp_terminal_wall.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_weather.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_writer_log.cpp"
         # kept display/apply modules
         "${_pkp}/world/client/pkp_world_apply.cpp"
         "${_pkp}/world/client/pkp_world_logs_reply.cpp"
@@ -328,7 +457,11 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/client/pkp_world_remote_anim.cpp"
         "${_pkp}/world/client/pkp_world_replica.cpp"
         "${_pkp}/world/client/pkp_world_shared.cpp"
-        # port display/render/input features (no gameplay mods)
+        "${_pkp}/world/client/pkp_world_state_check.cpp"
+        "${_pkp}/world/client/pkp_world_thoughts.cpp"
+        "${_pkp}/ui/pkp_screens.cpp"
+        "${_pkp}/core/pkp_mods.cpp"
+        # port display/render/input features
         "${_pkp}/render/pkp_render_info.cpp"
         "${_pkp}/render/pkp_render_size.cpp"
         "${_pkp}/render/pkp_dynres.cpp"
@@ -351,13 +484,50 @@ if(TARGET nxrt_gfx)
         "${_pkp}/input/pkp_kbm.cpp"
         "${_pkp}/input/pkp_prompt_icons.cpp"
         "${_pkp}/input/pkp_baked_prompts.cpp"
-        "${_pkp}/input/pkp_touch_mode.cpp")
+        "${_pkp}/input/pkp_touch_mode.cpp"
+        # the mouse pointer and the touch screen in the game's menus
+        "${_pkp}/core/pkp_resident_census.cpp"
+        "${_pkp}/input/pkp_touch.cpp"
+        "${_pkp}/input/pkp_touch_controls.cpp"
+        "${_pkp}/input/pkp_touch_icons.cpp"
+        "${_pkp}/input/pkp_touch_move.cpp"
+        "${_pkp}/input/pkp_touch_move_change.cpp"
+        "${_pkp}/input/pkp_touch_photo.cpp"
+        "${_pkp}/input/pkp_touch_pinch.cpp"
+        "${_pkp}/input/pkp_touch_visibility.cpp"
+        "${_pkp}/input/pkp_touch_world.cpp"
+        "${_pkp}/ui/pkp_cross_guide.cpp"
+        "${_pkp}/ui/pkp_menu.cpp"
+        "${_pkp}/ui/pkp_menu_draw.cpp"
+        "${_pkp}/ui/pkp_menu_in_game.cpp"
+        "${_pkp}/ui/pkp_menu_pick.cpp"
+        "${_pkp}/ui/pkp_menu_scan.cpp"
+        "${_pkp}/ui/pkp_menu_scroll.cpp"
+        "${_pkp}/ui/pkp_menu_touch.cpp"
+        "${_pkp}/ui/pkp_menu_walk.cpp"
+        "${_pkp}/ui/pkp_prompt_scale.cpp"
+        "${_pkp}/ui/pkp_select.cpp"
+        "${_pkp}/ui/pkp_touch_drag.cpp"
+        "${_pkp}/ui/pkp_touch_feedback.cpp"
+        "${_pkp}/ui/pkp_touch_guide.cpp"
+        "${_pkp}/ui/pkp_touch_map.cpp"
+        "${_pkp}/ui/pkp_touch_map_entries.cpp"
+        "${_pkp}/ui/pkp_touch_map_prompts.cpp"
+        "${_pkp}/ui/pkp_wheel_touch.cpp"
+        # gameplay mods of the player's own character, as in solo
+        "${_pkp}/input/pkp_aim.cpp"
+        "${_pkp}/input/pkp_aim_debug.cpp"
+        "${_pkp}/input/pkp_jump.cpp"
+        # gameplay mods of the player's own screens, as in solo
+        "${_pkp}/ui/pkp_craft.cpp"
+        "${_pkp}/ui/pkp_key_guide.cpp"
+        "${_pkp}/ui/pkp_sort.cpp"
+        "${_pkp}/ui/pkp_title.cpp")
     target_link_libraries(nxrt_game_pkp_terminal PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp_terminal PRIVATE
             "${_pkp}/test/pkp_test_bridge.cpp"
-            "${_pkp}/test/pkp_test_bridge_probes.cpp"
-            "${_pkp}/ui/pkp_screens.cpp")
+            "${_pkp}/test/pkp_test_bridge_probes.cpp")
         target_include_directories(nxrt_game_pkp_terminal PRIVATE "${_rt}/src/net")
     endif()
     if(PKP_RELEASE)
@@ -380,7 +550,11 @@ add_executable(pkp_world_bot EXCLUDE_FROM_ALL
     "${_pkp}/world/proto/pkp_world_proto_game.cpp"
     "${_pkp}/world/proto/pkp_world_proto_travel.cpp"
     "${_pkp}/world/proto/pkp_world_proto_photo.cpp"
-    "${_pkp}/world/proto/pkp_world_proto_moment.cpp")
+    "${_pkp}/world/proto/pkp_world_proto_moment.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_tunnel.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_character.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_event.cpp"
+    "${_pkp}/world/proto/pkp_world_proto_roster.cpp")
 target_include_directories(pkp_world_bot PRIVATE ${NXRT_GAME_PKP_INCLUDES})
 target_link_libraries(pkp_world_bot PRIVATE nxrt)
 target_compile_features(pkp_world_bot PRIVATE cxx_std_20)

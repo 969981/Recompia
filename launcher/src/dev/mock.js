@@ -153,6 +153,8 @@ let mockGame = params.get('game') || 'recompia';   // &game=<recompia|coop|zonit
 let mockOnline = { online_asked: false, online_name: '', online_salt: 'mock-salt' };   // the switch itself is pkp.online_presence
 let mockRepair = null;
 let mockWorldFolders = [{ name: 'Demo World', path: 'D:/WorldServers/Demo World', has_save: true }];
+// the co-op programs: &coop=<ready|old|missing|none|failed>
+let mockCoop = params.get('coop') === 'failed' ? { state: 'missing', error: 'Setting up co-op failed.' } : { state: params.get('coop') || 'ready', error: '' };
 let mockWorldServer = { running: false, ready: false, port: 47620, worldDir: '', logPath: '', exitCode: null, logTail: [] };
 // the online account (cloud_signin.rs): &account=off|signed_out|signed_in|expired (default signed_out). A sign-in approves itself after a
 // few seconds (5 browser, 12 phone; &hold=1: never, to look at the waiting steps). The QR code is a made-up pattern in the shape and size
@@ -212,6 +214,8 @@ const mockBackups = [
   { version: 1, name: '20261108-142000-auto', created: '2026-11-08T19:20:00Z', kind: 'auto', key: 'k', profile: 'Player', files: 6, bytes: 17825000, hash: 'b' },
 ];
 const mockProfiles = { active: 'default', profiles: [{ id: 'default', name: 'Player', uid: '', nickname: 'Player', net_uid: '' }] };
+const mockProfileSettings = {};   // profile id -> its own copy of `settings`, for a profile that is not the active one
+const settingsOf = (id) => (!id || id === mockProfiles.active ? settings : (mockProfileSettings[id] ??= structuredClone(settings)));
 const mockPlayTimes = { default: 13104 };   // 3 h 38 min; a profile added in the mock has none yet
 
 const settings = {
@@ -506,7 +510,8 @@ function handle(cmd, args) {
     case 'cancel_update': return updateStop?.();
     case 'play': return runPlay();
     case 'preflight': return sleep(500).then(() => ({ ...PREFLIGHT[sc.preflight || 'ok'], need_bytes: (looseShaders ? 31 : 14) * 2 ** 30 }));
-    case 'start_setup': return runSetup();
+    case 'start_setup': if (args?.coop) mockCoop = { state: 'ready', error: '' }; return runSetup();
+    case 'coop_setup': return mockCoop;
     case 'cancel_setup': return pauseSetup();
     case 'open_licenses_dir': case 'open_setup_log': case 'open_game_file': case 'open_game_dir': case 'open_save_dir': case 'open_link':
       console.info('[mock] open', cmd, args);
@@ -542,10 +547,10 @@ function handle(cmd, args) {
         return { done: i, total: n, file: `romfs/data/pack_${i}.bin` };
       }).then(() => `${GAME_DIR}/nup_dump`);
     case 'cancel_unpack': unpackStop = true; return null;
-    case 'read_settings': return structuredClone(settings);
+    case 'read_settings': return structuredClone(settingsOf(args?.profile));
     case 'prompt_icon_pack': throw 'assets/prompts/prompt_icons.pak not found in the game folder';   // the preview row says so
     case 'write_settings':
-      for (const e of args.edits) settings[e.file][`${e.section}.${e.key}`] = e.value;
+      for (const e of args.edits) settingsOf(args.profile)[e.file][`${e.section}.${e.key}`] = e.value;
       return null;
     case 'shader_storage': return structuredClone(storage);
     case 'compact_shaders': return runRepack('compact');
@@ -685,6 +690,8 @@ function handle(cmd, args) {
       if (w) w.has_save = true;
       return null;
     }
+    case 'world_server_v2_saves':
+      return args?.dir ? [] : [{ path: 'D:/Recompia/coop-saves/0011223344556677', name: 'Our Island', players: ['Ann', 'Ben'], me: 'Ann', newer: 'Ben', saved_at: 1764547200 }];
     case 'world_server_create_from_save': {
       const name = (args?.name || 'My World').trim();
       const folder = { name, path: `D:/WorldServers/${name}`, has_save: true };

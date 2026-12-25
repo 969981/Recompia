@@ -7,9 +7,9 @@
 namespace nxrt::games::pkp::world::proto {
 namespace {
 
-constexpr size_t kCellRowHead = 6;
+constexpr size_t kCellRowHead = 11;
 constexpr size_t kBagSlotBytes = 5;
-constexpr size_t kItemLookBytes = 17;
+constexpr size_t kItemLookBytes = 34;
 
 bool finish(const Reader& r, const char* what, std::string* why) {
     if (r.done()) return true;
@@ -53,8 +53,13 @@ const char* intent_name(IntentType t) {
         case IntentType::BuildKit: return "build-kit";
         case IntentType::Follow: return "follow";
         case IntentType::Craft: return "craft";
-        case IntentType::StampExchange: return "stamp-exchange";
-        case IntentType::ActorHit: return "actor-hit";
+        case IntentType::Stamp: return "stamp";
+        case IntentType::Mark: return "mark";
+        case IntentType::TreeHit: return "tree-hit";
+        case IntentType::StoryNotice: return "story-notice";
+        case IntentType::DailyFind: return "daily-find";
+        case IntentType::TakeOut: return "take-out";
+        case IntentType::HabitatFound: return "habitat-found";
     }
     return "?";
 }
@@ -97,14 +102,24 @@ std::vector<uint8_t> encode(const Intent& i) {
             }
             break;
         case IntentType::PickUpPart:
+        case IntentType::TreeHit:
             for (int16_t v : i.cell) w.u16(static_cast<uint16_t>(v));
             w.u16(i.block);
             break;
-        case IntentType::Talk: w.u16(i.chara).u16(i.actor); break;
+        case IntentType::Talk:
+            w.u16(i.chara).u16(i.actor).u8(i.bar).u8(i.count).u32(i.item).u8(i.swap);
+            if (i.swap)
+                for (const uint32_t v : i.swap_items) w.u32(v);
+            break;
         case IntentType::Buy:
         case IntentType::Claim:
         case IntentType::Craft:
-        case IntentType::StampExchange:
+        case IntentType::Stamp:
+        case IntentType::Mark:
+        case IntentType::HabitatFound:
+        case IntentType::StoryNotice:
+        case IntentType::DailyFind:
+        case IntentType::TakeOut:
             for (uint32_t v : i.menu) w.u32(v);
             break;
         case IntentType::Container: {
@@ -121,11 +136,6 @@ std::vector<uint8_t> encode(const Intent& i) {
             w.u32(i.menu[0]);
             w.u8(i.bag.size() == kBagSlots ? 1 : 0);
             if (i.bag.size() == kBagSlots) put_bag(w, i.bag);
-            break;
-        case IntentType::ActorHit:
-            w.u16(i.chara);
-            for (int k = 3; k <= 7; ++k) w.u32(static_cast<uint32_t>(i.regs[k]));
-            w.u8(i.flag).u8(i.upper).bytes(i.hit_rec, sizeof i.hit_rec);
             break;
     }
     return std::move(w.b);
@@ -197,17 +207,29 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             }
             break;
         case IntentType::PickUpPart:
+        case IntentType::TreeHit:
             for (int16_t& v : i->cell) v = static_cast<int16_t>(r.u16());
             i->block = r.u16();
             break;
         case IntentType::Talk:
             i->chara = r.u16();
             i->actor = r.u16();
+            i->bar = r.u8();
+            i->count = r.u8();
+            i->item = r.u32();
+            i->swap = r.u8();
+            if (i->swap)
+                for (uint32_t& v : i->swap_items) v = r.u32();
             break;
         case IntentType::Buy:
         case IntentType::Claim:
         case IntentType::Craft:
-        case IntentType::StampExchange:
+        case IntentType::Stamp:
+        case IntentType::Mark:
+        case IntentType::HabitatFound:
+        case IntentType::StoryNotice:
+        case IntentType::DailyFind:
+        case IntentType::TakeOut:
             for (uint32_t& v : i->menu) v = r.u32();
             break;
         case IntentType::Container: {
@@ -242,13 +264,6 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
                 }
             }
             break;
-        case IntentType::ActorHit:
-            i->chara = r.u16();
-            for (int k = 3; k <= 7; ++k) i->regs[k] = r.u32();
-            i->flag = r.u8();
-            i->upper = r.u8();
-            r.bytes(i->hit_rec, sizeof i->hit_rec);
-            break;
         default:
             *why = "unknown intent type " + std::to_string(t);
             return false;
@@ -261,7 +276,9 @@ std::vector<uint8_t> encode(const CellDelta& d) {
     w.u16(static_cast<uint16_t>(d.rows.size()));
     for (const CellRow& c : d.rows) {
         const size_t k = c.bytes.size() < 0xff ? c.bytes.size() : 0xff;
-        w.u32(c.word).u8(c.flags).u8(static_cast<uint8_t>(k)).bytes(c.bytes.data(), k);
+        w.u32(c.word).u32(c.revision).u8(c.flags).u8(static_cast<uint8_t>(k)).bytes(c.bytes.data(), k);
+        const size_t o = c.object.size() <= 0xff ? c.object.size() : 0;
+        w.u8(static_cast<uint8_t>(o)).bytes(c.object.data(), o);
     }
     return std::move(w.b);
 }
@@ -276,11 +293,16 @@ bool decode(const uint8_t* body, size_t n, CellDelta* d, std::string* why) {
     d->rows.assign(k, CellRow{});
     for (CellRow& c : d->rows) {
         c.word = r.u32();
+        c.revision = r.u32();
         c.flags = r.u8();
         const size_t len = r.u8();
         if (!r.need(len)) break;
         c.bytes.resize(len);
         r.bytes(c.bytes.data(), len);
+        const size_t object = r.u8();
+        if (!r.need(object)) break;
+        c.object.resize(object);
+        r.bytes(c.object.data(), object);
     }
     return finish(r, "a cell delta", why);
 }
@@ -297,6 +319,22 @@ bool decode(const uint8_t* body, size_t n, Refusal* f, std::string* why) {
     f->type = static_cast<IntentType>(r.u8());
     f->why = r.str();
     return finish(r, "a refusal", why);
+}
+
+std::vector<uint8_t> encode(const IntentAnswer& a) {
+    Writer w;
+    w.u32(a.seq).u8(static_cast<uint8_t>(a.type)).u8(a.ok ? 1 : 0).u32(a.value).str(a.why);
+    return std::move(w.b);
+}
+
+bool decode(const uint8_t* body, size_t n, IntentAnswer* a, std::string* why) {
+    Reader r(body, n);
+    a->seq = r.u32();
+    a->type = static_cast<IntentType>(r.u8());
+    a->ok = r.u8() != 0;
+    a->value = r.u32();
+    a->why = r.str();
+    return finish(r, "an intent's answer", why);
 }
 
 std::vector<uint8_t> encode(const PlayerRecord& p) {
@@ -319,7 +357,9 @@ bool decode(const uint8_t* body, size_t n, PlayerRecord* p, std::string* why) {
 
 std::vector<uint8_t> encode_look(const ItemLook& l) {
     Writer w;
-    w.u32(l.item).u8(l.count).f32(l.pos[0]).f32(l.pos[1]).f32(l.pos[2]);
+    w.u32(l.item).u8(l.count).f32(l.pos[0]).f32(l.pos[1]).f32(l.pos[2]).u8(l.live ? 1 : 0);
+    for (float v : l.fling) w.f32(l.live ? v : 0.0f);
+    w.u32(l.serial);
     return std::move(w.b);
 }
 
@@ -328,7 +368,18 @@ bool decode_look(const std::vector<uint8_t>& b, ItemLook* l) {
     Reader r(b.data(), b.size());
     l->item = r.u32();
     l->count = r.u8();
-    for (float& f : l->pos) f = r.f32();
+    for (float& f : l->pos) {
+        f = r.f32();
+        if (!std::isfinite(f)) return false;
+    }
+    const uint8_t live = r.u8();
+    if (live > 1) return false;
+    l->live = live != 0;
+    for (float& v : l->fling) {
+        v = r.f32();
+        if (!std::isfinite(v) || (!l->live && v != 0.0f)) return false;
+    }
+    l->serial = r.u32();
     return r.done();
 }
 

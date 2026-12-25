@@ -143,13 +143,14 @@ inline constexpr Spec kSpecs[] = {
     i(WorldPort, "world_port", 47620, 1, 65535, "With world_mode = server: the UDP port the world server listens on (clients use it when world_connect names no port)."),
     s(WorldConnect, "world_connect", "", "", "With world_mode = client: the world server's address, host or IPv4 with an optional :port."),
     s(WorldPassword, "world_password", "", "", "With world_mode: the server's password (server: empty lets anyone join; client: the one sent at join)."),
-    i(WorldMaxPlayers, "world_max_players", 4, 1, 4, "With world_mode = server: how many players may be connected at once."),
-    i(WorldAutosaveMinutes, "world_autosave_minutes", 10, 0, 1440, "With world_mode = server: minutes between automatic world saves (0: off)."),
-    i(WorldBackupEvery, "world_backup_every", 6, 0, 1000, "With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only)."),
+    i(WorldMaxPlayers, "world_max_players", 3, 1, 3, "With world_mode = server: how many players may be connected at once."),
+    i(WorldAutosaveMinutes, "world_autosave_minutes", 3, 0, 1440, "With world_mode = server: minutes between automatic world saves (0: off)."),
+    i(WorldBackupEvery, "world_backup_every", 20, 0, 1000, "With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only)."),
     i(WorldBackupsKept, "world_backups_kept", 10, 1, 1000, "With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first)."),
     s(WorldRelay, "world_relay", "", "", "With world_mode: optional UDP relay address (host[:port], default port 47621) for NAT traversal."),
     s(WorldServerId, "world_server_id", "", "", "With world_relay: server id on the relay (1..32 ASCII letters, digits, '-' or '_')."),
-    s(WorldImportUuid, "world_import_uuid", "", "", "With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag, money and friendships on first boot (empty: read from the save)."),
+    s(WorldImportUuid, "world_import_uuid", "", "", "With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag and money on first boot (empty: read from the save)."),
+    s(WorldV2Saves, "world_v2_saves", "", "", "With world_mode = client: this PC's saves of the first online co-op, one per line: its ID, the player's ID in it, their bag file (or empty) and account folder, separated by tabs. In a world made from one of them the player gets their old character, once. Written by the launcher at each join; the saves are only read."),
     b(WorldPauseWhenEmpty, "world_pause_when_empty", false, "With world_mode = server: freeze the world clock, creature AI, and real-time catch-up while zero players are connected. The world date then lags real time permanently by the total time spent paused."),
     b(DevTeleport, "dev_teleport", false, "Developer option: log the player's position every 2 s and move the player to the place written in warp.txt in the game folder when that file changes.")
 };

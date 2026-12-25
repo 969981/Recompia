@@ -3,7 +3,7 @@
 // thread, kSampleHz times a second while a stage is up, every kind-2 actor (resident, creature, NPC: key = its CharacterStatus index)
 // and every seated player's body (key = member index = PM slot) is read: position, heading, and Walk when it moved more than
 // kWalkUnitsPerS since the last sample (the motion the client shows, P2C-NOTES 1). A key that appears is a spawn (players: with the
-// 12 look bytes of the record their appearance component reads), one that goes is a despawn. Once a second the world time (daytime,
+// kLookBytes of the record their appearance component reads), one that goes is a despawn. Once a second the world time (daytime,
 // day, weather). The session layer takes it all on the main thread (take()) and sends it; current() is the full picture for a join.
 // Counts per second and the first / last of each kind of change are logged.
 #pragma once
@@ -35,6 +35,15 @@ void seat(unsigned pm_slot, bool seated);   // main thread: whose body is stream
 // Main thread: a seated player's own animation state and air flag (from its Position). Its rows carry these, not its server body's (the
 // server body has no input, and acting scopes run game code on it).
 void report(unsigned pm_slot, const proto::Anim& a, bool airborne);
+// Any thread: the form its client reported most recently and the one before it (0 before the first change), for validating a
+// native form debit that may be reported a tick before or after the form change.
+struct ReportedForms {
+    uint16_t current = 0, previous = 0;
+    uint64_t changed_ns = 0;   // qpc time of the last change of the reported form (0 before the first)
+};
+ReportedForms reported_forms(unsigned pm_slot);
+// Any thread: what its client reported last, form 0 before the first report.
+proto::Anim reported(unsigned pm_slot);
 // Main thread: what changed since the last take (false: nothing new).
 bool take(Out* out);
 // Main thread: every entity alive now (spawns) and the time, for a client that just got its snapshot.

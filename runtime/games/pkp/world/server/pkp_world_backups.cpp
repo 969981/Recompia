@@ -158,11 +158,17 @@ void Backups::stop() {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
-bool Backups::autosave_due(double now_s, bool world_up, bool save_busy) {
+bool Backups::autosave_due(double now_s, bool world_up, bool save_busy, bool anything_new) {
     if (!started_ || cfg_.autosave_minutes <= 0 || !world_up || save_busy || busy()) return false;
     const double interval_s = static_cast<double>(cfg_.autosave_minutes) * 60.0;
     if (now_s - last_autosave_s_ < interval_s) return false;
     last_autosave_s_ = now_s;
+    if (!anything_new) {
+        if (!skip_logged_) NXLOG_I(kTag, "backups: timed autosave skipped: nobody played since the last world save (said once until someone does)");
+        skip_logged_ = true;
+        return false;
+    }
+    skip_logged_ = false;
     autosave_pending_ = true;
     NXLOG_I(kTag, "backups: timed autosave due (%d min elapsed)", cfg_.autosave_minutes);
     return true;

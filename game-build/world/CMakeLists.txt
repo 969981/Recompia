@@ -2,8 +2,9 @@
 # Clean-room world programs:
 #   recompia-server   headless dedicated world server (nxrt_game_pkp_server, zero solo or client code)
 #   recompia-world    clean-room terminal client (nxrt_game_pkp_terminal, zero legacy world/client/ hacks)
-# In Release Model (b) (PKP_RT_DLL=ON), builds recompia_server_rt.dll and recompia_world_rt.dll against the same
-# pkp_rt.def ABI as pkp_rt.dll so players link the 4 lifted game libraries only once.
+# In Release Model (b) (PKP_RT_DLL=ON), builds recompia_server_rt.dll and recompia_world_rt.dll: the pkp_rt.def ABI of pkp_rt.dll
+# plus the functions the co-op edits of the game code call (src/recompia_<role>_rt.exports). The player's PC links both programs
+# against them (release_b/pkp_coop.py).
 cmake_minimum_required(VERSION 3.25)
 if(WIN32 AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -43,6 +44,7 @@ include("${PKP_RUNTIME_DIR}/cmake/guest_layout.cmake")
 add_subdirectory("${PKP_RUNTIME_DIR}" runtime)
 
 include("${PKP_ROOT}/recomp/cmake/NxRecomp.cmake")
+nxrecomp_nso_build_id("${PKP_EXEFS_DEFAULT}/main" NX_GAME_BUILD_ID)   # which site list the lift is checked against
 nxrecomp_build_info(pkp PKP_MOD)
 nxrecomp_module_header(pkp "${CMAKE_CURRENT_BINARY_DIR}/gen/nx_modules.gen.h")
 set(PKP_GEN_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/gen")
@@ -50,7 +52,17 @@ set(PKP_GEN_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/gen")
 if(PKP_RT_DLL)
     function(add_role_rt_dll target src game_lib)
         if(WIN32)
-            add_library(${target} SHARED "${src}" "${PKP_GAME_BUILD_DIR}/src/pkp_rt.def")
+            # LIBRARY names the DLL the import library points at, so each role needs its own name there
+            file(READ "${PKP_GAME_BUILD_DIR}/src/pkp_rt.def" _def)
+            string(REGEX REPLACE "\nLIBRARY pkp_rt\n" "\nLIBRARY ${target}\n" _def "${_def}")
+            file(STRINGS "${PKP_GAME_BUILD_DIR}/src/${target}.exports" _names REGEX "^pkp_")
+            foreach(_name ${_names})
+                string(APPEND _def "    ${_name}\n")
+            endforeach()
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                "${PKP_GAME_BUILD_DIR}/src/pkp_rt.def" "${PKP_GAME_BUILD_DIR}/src/${target}.exports")
+            file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.def" CONTENT "${_def}" @ONLY)
+            add_library(${target} SHARED "${src}" "${CMAKE_CURRENT_BINARY_DIR}/${target}.def")
         else()
             add_library(${target} SHARED "${src}")
         endif()

@@ -4,17 +4,21 @@
 use tauri::AppHandle;
 
 use crate::config::game_dir;
+use crate::profiles;
 use crate::prompts;
 use crate::settings;
 
+/// `profile`: whose player keys, a profile's id (the one that joins co-op worlds, on co-op's Mods page). None: the active player's.
 #[tauri::command]
-pub fn read_settings(app: AppHandle) -> settings::SettingsDump {
-    settings::read(&game_dir(&app))
+pub fn read_settings(app: AppHandle, profile: Option<String>) -> Result<settings::SettingsDump, String> {
+    let dir = game_dir(&app);
+    Ok(settings::read_with(&dir, &profiles::settings_files(&dir, profile.as_deref())?))
 }
 
 #[tauri::command]
-pub fn write_settings(app: AppHandle, edits: Vec<settings::Edit>) -> Result<(), String> {
-    settings::apply(&game_dir(&app), &edits)
+pub fn write_settings(app: AppHandle, edits: Vec<settings::Edit>, profile: Option<String>) -> Result<(), String> {
+    let dir = game_dir(&app);
+    settings::apply_with(&dir, &profiles::settings_files(&dir, profile.as_deref())?, &edits)
 }
 
 /// The button icon pack's bytes, for the Button icons preview (an ArrayBuffer on the page).

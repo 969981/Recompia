@@ -4,6 +4,7 @@
 // last block of a region is short otherwise).
 #include "world/server/pkp_world_regions.h"
 
+#include <array>
 #include <bit>
 #include <cstring>
 #include <map>
@@ -33,11 +34,18 @@ uint64_t g_base = 0;
 std::vector<Block> g_blocks;
 std::vector<uint8_t> g_shadow;
 std::vector<uint16_t> g_hot;       // per block: changed or not in each of the last 16 scans (bit 0 the last)
-std::vector<bool> g_off;           // per block: left out (hot)
+std::vector<bool> g_off;           // per block: hot, sent whole every kHotSendScans while it goes on changing
+std::vector<bool> g_owed;          // per block: hot and changed since it was last sent
 bool g_ready = false;
+bool g_left = false;   // leave() was called and the area is still up
 uint64_t g_frames = 0, g_scans = 0, g_runs_sent = 0, g_bytes_sent = 0;
 uint32_t g_seq = 0;
 size_t g_flat = 0;
+struct Cost {
+    uint32_t blocks = 0, bytes = 0;   // changed blocks, and the bytes between each one's first and last change; left-out blocks too
+};
+std::array<Cost, std::size(L::kSharedRegions)> g_cost{};
+uint64_t g_cost_scans = 0;
 std::map<uint32_t, std::vector<uint8_t>> g_baselines;   // gen -> the regions at that ask
 // shared (g_mu)
 std::mutex g_mu;
@@ -71,11 +79,12 @@ bool read_live(std::vector<uint8_t>* out) {
     return true;
 }
 
-// The runs where `now` differs from `was` over the blocks that are not left out (and, for `mark`, the hot counts kept).
+// The runs where `now` differs from `was`. `mark` is the scan every player gets: it keeps the hot counts and holds a hot block back to its turn.
 std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::vector<uint8_t>& now, bool mark) {
     std::vector<proto::FieldRun> runs;
     uint32_t run_at = 0, run_end = 0;   // save root offsets of the open run
     size_t run_flat = 0;
+    uint8_t run_region = 0;             // a run never spans two regions: the client checks it against one
     bool open = false;
     auto close = [&]() {
         if (!open) return;
@@ -90,29 +99,60 @@ std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::ve
         const bool changed = std::memcmp(was.data() + k.flat, now.data() + k.flat, k.size) != 0;
         if (mark) {
             g_hot[b] = static_cast<uint16_t>((g_hot[b] << 1) | (changed ? 1 : 0));
-            if (changed && !g_off[b] && std::popcount(g_hot[b]) >= kHotScans) {
+            if (changed && !g_off[b] && !L::kSharedRegions[k.region].keep && std::popcount(g_hot[b]) >= kHotScans) {
                 g_off[b] = true;
-                NXLOG_I(kTag, "regions: the block at save root + 0x%x (%u bytes, %s) changed in %d of the last 16 scans: a counter the game ticks on "
-                              "its own, left out of the deltas from now on",
-                        k.at, k.size, L::kSharedRegions[k.region].name, kHotScans);
+                NXLOG_I(kTag, "regions: the block at save root + 0x%x (%u bytes, %s) changed in %d of the last 16 scans: sent every %d scans "
+                              "while that goes on",
+                        k.at, k.size, L::kSharedRegions[k.region].name, kHotScans, kHotSendScans);
             }
         }
-        if (!changed || g_off[b]) continue;
+        bool whole = false;   // a hot block's turn, or it went quiet
+        if (mark && g_off[b]) {
+            if (changed) g_owed[b] = true;
+            const bool quiet = !g_hot[b];
+            if (quiet) {
+                g_off[b] = false;
+                NXLOG_I(kTag, "regions: the block at save root + 0x%x went quiet: sent as it changes again", k.at);
+            }
+            whole = g_owed[b] && (quiet || g_scans % kHotSendScans == 0);
+            if (whole) g_owed[b] = false;
+        }
+        if (!changed && !whole) continue;
         size_t first = 0, last = k.size;
-        while (first < k.size && was[k.flat + first] == now[k.flat + first]) ++first;
-        while (last > first && was[k.flat + last - 1] == now[k.flat + last - 1]) --last;
+        while (!whole && first < k.size && was[k.flat + first] == now[k.flat + first]) ++first;
+        while (!whole && last > first && was[k.flat + last - 1] == now[k.flat + last - 1]) --last;
+        if (mark) {
+            ++g_cost[k.region].blocks;
+            g_cost[k.region].bytes += static_cast<uint32_t>(last - first);
+            if (g_off[b] && !whole) continue;
+        }
         const uint32_t a = k.at + static_cast<uint32_t>(first), e = k.at + static_cast<uint32_t>(last);
-        if (open && a <= run_end + kMergeGap && a >= run_end && k.flat + first - run_flat == a - run_at) run_end = e;
+        if (open && k.region == run_region && a <= run_end + kMergeGap && a >= run_end && k.flat + first - run_flat == a - run_at) run_end = e;
         else {
             close();
             open = true;
             run_at = a;
             run_end = e;
             run_flat = k.flat + first;
+            run_region = k.region;
         }
     }
     close();
     return runs;
+}
+
+// What sharing each region costs, whether or not anyone is connected.
+void log_cost() {
+    if (++g_cost_scans % kCostScans) return;
+    std::string s;
+    char t[160];
+    for (size_t r = 0; r < g_cost.size(); ++r) {
+        if (!g_cost[r].blocks) continue;
+        std::snprintf(t, sizeof t, "%s%.32s: %u blocks, %u bytes", s.empty() ? "" : "; ", L::kSharedRegions[r].name, g_cost[r].blocks, g_cost[r].bytes);
+        s += t;
+    }
+    NXLOG_I(kTag, "regions: changes seen in the last %llu scans: %s", static_cast<unsigned long long>(kCostScans), s.empty() ? "none" : s.c_str());
+    g_cost = {};
 }
 
 void emit(int slot, uint8_t flags, std::vector<proto::FieldRun>&& runs, const char* what) {
@@ -150,6 +190,16 @@ void emit(int slot, uint8_t flags, std::vector<proto::FieldRun>&& runs, const ch
     NXLOG_I(kTag, "regions: %s: %zu runs, %zu bytes in %zu messages (%s%s)", what, runs_n, bytes, msgs, first.c_str(), runs_n > 6 ? ", ..." : "");
 }
 
+// Shared bytes the game never saves: the owner's building update sets each build record's worker-at-work byte again every frame, and a
+// load leaves it 0. A joiner's catch-up is counted from what its save brings back, so these count as 0 there.
+void drop_unsaved(std::vector<uint8_t>* flat) {
+    for (uint32_t i = 0; i < L::kBuildRecordCount; ++i) {
+        const uint32_t at = static_cast<uint32_t>(L::kBuildRecords + i * L::kBuildRecordSize + L::kBuildRecordWorking);
+        for (const Block& k : g_blocks)
+            if (at >= k.at && at < k.at + k.size) (*flat)[k.flat + (at - k.at)] = 0;
+    }
+}
+
 }  // namespace
 
 void start(uint64_t base) {
@@ -157,9 +207,11 @@ void start(uint64_t base) {
     build_blocks();
     g_hot.assign(g_blocks.size(), 0);
     g_off.assign(g_blocks.size(), false);
+    g_owed.assign(g_blocks.size(), false);
     g_ready = false;
     NXLOG_I(kTag, "regions: up: %zu shared regions, %zu bytes in %zu blocks of %zu, scanned every %d frames", std::size(L::kSharedRegions), g_flat,
             g_blocks.size(), kBlock, kScanFrames);
+    domains::log_tables("regions");
 }
 
 void stop() {
@@ -180,6 +232,7 @@ void baseline(uint32_t gen) {
         NXLOG_W(kTag, "regions: no save root at the ask of save %u: its joiners get no catch-up", gen);
         return;
     }
+    drop_unsaved(&v);
     g_baselines[gen] = std::move(v);
     while (g_baselines.size() > kBaselines) g_baselines.erase(g_baselines.begin());
     NXLOG_I(kTag, "regions: baseline of save ask %u kept (%zu bytes)", gen, g_flat);
@@ -190,8 +243,26 @@ void stream(unsigned slot, uint32_t gen) {
     g_streams.push_back({slot, gen});
 }
 
+void leave() {
+    if (!g_ready) return;
+    g_baselines[kLeftGen] = std::move(g_shadow);
+    drop_unsaved(&g_baselines[kLeftGen]);
+    g_shadow.clear();
+    g_ready = false;
+    g_left = true;
+    NXLOG_I(kTag, "regions: the area is left: its last state is kept for the travelling players' catch-up; a new shadow copy follows in the next area");
+}
+
+void stay() { g_left = false; }
+
 void game_frame(bool stage_up) {
-    if (!g_base || !stage_up) return;
+    if (!g_base) return;
+    if (!stage_up) {
+        leave();
+        g_left = false;
+        return;
+    }
+    if (g_left) return;   // the players were told to go: nothing more of this area is sent
     if (++g_frames % kScanFrames) return;
     std::vector<uint8_t> now;
     if (!read_live(&now)) return;
@@ -203,6 +274,7 @@ void game_frame(bool stage_up) {
         return;
     }
     std::vector<proto::FieldRun> runs = diff(g_shadow, now, true);
+    log_cost();
     if (!runs.empty()) emit(-1, 0, std::move(runs), "changes to every streaming player");
     std::vector<std::pair<unsigned, uint32_t>> asks;
     {
@@ -234,41 +306,20 @@ std::vector<Out> take() {
     return v;
 }
 
-// The block holds a challenge's state byte (save root + kSaveChallenges + id * kChallengeSize, id 1..kChallengeMax). Those bytes are
-// each player's own: every client lays its own claims over the world's copy (client/pkp_world_shared, the claims overlay), so they
-// never match the server's (rig3 run 2: R+0x6fb186 client 03, server 04, a resync every 20 s that changed nothing).
-static bool holds_claims(const Block& k) {
-    const uint64_t first = L::kSaveChallenges + L::kChallengeSize, last = L::kSaveChallenges + uint64_t{L::kChallengeMax} * L::kChallengeSize;
-    if (k.at + k.size <= first || k.at > last) return false;
-    const uint64_t id = k.at <= first ? 1 : (k.at - L::kSaveChallenges + L::kChallengeSize - 1) / L::kChallengeSize;
-    return id <= L::kChallengeMax && L::kSaveChallenges + id * L::kChallengeSize < uint64_t{k.at} + k.size;
-}
+uint64_t scans() { return g_scans; }
 
-bool shadow_digest(uint64_t* hash, std::vector<uint8_t>* hot_mask, uint32_t* seq) {
-    if (!g_ready || g_shadow.size() != g_flat) return false;
-    hot_mask->assign((g_blocks.size() + 7) / 8, 0);
-    uint64_t h = proto::kFnvOffset;
+bool groups(uint32_t group, std::vector<Group>* out, uint32_t* seq) {
+    if (!g_ready || g_frames % kScanFrames || g_shadow.size() != g_flat) return false;
+    out->clear();
+    uint8_t region = 0;
     for (size_t b = 0; b < g_blocks.size(); ++b) {
-        if (g_off[b] || holds_claims(g_blocks[b])) {
-            (*hot_mask)[b >> 3] |= static_cast<uint8_t>(1u << (b & 7));
-            continue;
-        }
         const Block& k = g_blocks[b];
-        // a player's own bytes (the camera, inside "contents, challenges, shop, histories") are each client's: hashed, they made every
-        // client mismatch from its first camera turn (#1275: a resync every ~11 s)
-        h = domains::hash_world(h, k.at, g_shadow.data() + k.flat, k.size);
+        const uint32_t from = L::kSharedRegions[k.region].from;
+        if (out->empty() || k.region != region || (k.at - from) % group == 0) out->push_back({k.at, 0});
+        region = k.region;
+        if (g_off[b]) out->back().hot |= static_cast<uint16_t>(1u << ((k.at - from) % group / kBlock));
     }
-    *hash = h;
     *seq = g_seq;
-    return true;
-}
-
-bool shadow_snapshot(std::vector<uint8_t>* flat, std::vector<uint8_t>* hot_mask) {
-    if (!g_ready || g_shadow.size() != g_flat) return false;
-    *flat = g_shadow;
-    hot_mask->assign((g_blocks.size() + 7) / 8, 0);
-    for (size_t b = 0; b < g_blocks.size(); ++b)
-        if (g_off[b]) (*hot_mask)[b >> 3] |= static_cast<uint8_t>(1u << (b & 7));
     return true;
 }
 

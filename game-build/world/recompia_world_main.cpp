@@ -20,6 +20,7 @@
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
+#include "nxrt/mods.h"
 #include "nxrt/nup.h"
 #include "nxrt/nvn.h"
 #include "nxrt/nvn_backend.h"
@@ -34,6 +35,11 @@
 
 #ifdef PKP_RT_DLL
 #include "pkp_rt_api.h"
+// The edited game code (client_strength_201.py, client_arrival_201.py, client_daily_find_201.py) defines these so that a static link without the edits fails. A DLL
+// cannot import from the program that loads it. Here pkp_coop.py makes sure of the edits instead: it applies every one or stops the build.
+extern "C" bool pkp_strength_sender_lift() { return true; }
+extern "C" bool pkp_newcomer_scene_lift() { return true; }
+extern "C" bool pkp_daily_find_lift() { return true; }
 #else
 extern "C" {
 #define NX_MODULE_DECL(name, file, base) extern const NxModule nxmod_##name; extern const uint32_t nxmod_##name##_abi;
@@ -150,6 +156,7 @@ DWORD WINAPI deadline_thread(LPVOID p) {
     return 0;
 }
 
+#if NXRT_TESTTOOLS
 // [boot] press = "LUP@34:3000,X@39:300,B@41:300": scripted buttons and left-stick pushes for headless bot tests.
 struct ScriptedPress { uint64_t bit = 0; int32_t lx = 0, ly = 0; double at = 0; int hold_ms = 300; };
 std::shared_ptr<nxrt::hid::ManualInputSource> g_pad;
@@ -206,6 +213,7 @@ void parse_presses(const std::string& spec) {
         if (sp.bit || sp.lx || sp.ly) g_presses.push_back(sp);
     }
 }
+#endif
 
 DWORD WINAPI shot_thread(LPVOID) {
     const int64_t first = nxrt::config_get_int("boot", "screenshot_at", 0);
@@ -276,7 +284,9 @@ int main(int argc, char** argv) {
         else if (arg("--server-id")) game_opts.emplace_back("world_server_id", argv[++i]);
         else if (!std::strcmp(argv[i], "--headless")) boot_opts.emplace_back("gfx", "headless");
         else if (!std::strcmp(argv[i], "--window")) boot_opts.emplace_back("gfx", "window");
+#if NXRT_TESTTOOLS
         else if (!std::strcmp(argv[i], "--null")) boot_opts.emplace_back("gfx", "null");
+#endif
         else if (!std::strcmp(argv[i], "--version")) { std::printf("recompia-world %s\n", PKP_VERSION); return 0; }
         else { std::fprintf(stderr, "recompia-world: unknown argument %s\n", argv[i]); return 2; }
     }
@@ -319,13 +329,16 @@ int main(int argc, char** argv) {
 
     nxrt::nvn::install();
     const std::string gfxmode = nxrt::config_get_str("boot", "gfx", nxrt::config_get_bool("gfx", "headless", false) ? "headless" : "window");
-    if (gfxmode == "null") {
+#if NXRT_TESTTOOLS
+    if (gfxmode == "null") {   // a player without a picture, for tests only (tools/coop-test/companion.py)
         if (!nxrt::nvn::install_null_backend()) die("NVN null back end failed to start");
         nxrt::play::StartOptions po;
         po.overlay = false;
         nxrt::play::start(po);
-    } else if (gfxmode != "window" && gfxmode != "headless") {
-        die("[boot] gfx = %s is not window, headless or null", gfxmode.c_str());
+    } else
+#endif
+    if (gfxmode != "window" && gfxmode != "headless") {
+        die("[boot] gfx = %s is not window or headless", gfxmode.c_str());
     } else {
         const bool headless = gfxmode != "window";
         nxrt::play::DisplayConfig disp;
@@ -406,8 +419,14 @@ int main(int argc, char** argv) {
         nxrt::module_protect_all();
     }
 
+    // The player's Modtopia mods, at the same moment as in pkp_main.cpp. Those that change the game for others are held back.
+    nxrt::mods::start({.host_version = PKP_VERSION, .visitor = true,
+                       .held = {{"community_achievements", "it would count what everyone does in the shared world as this player's own"}},
+                       .hooks_built = "build/coop-mod-hooks-built.tsv"});   // pkp_coop.py writes it with this program
+
     if (const int64_t s = nxrt::config_get_int("boot", "max_seconds", 0); s > 0)
         CreateThread(nullptr, 0, deadline_thread, reinterpret_cast<void*>(static_cast<uintptr_t>(s * 1000)), 0, nullptr);
+#if NXRT_TESTTOOLS
     if (const std::string spec = nxrt::config_get_str("boot", "press", ""); !spec.empty()) {
         parse_presses(spec);
         g_pad = std::make_shared<nxrt::hid::ManualInputSource>();
@@ -415,6 +434,7 @@ int main(int argc, char** argv) {
         nxrt::hid::set_input_source(g_pad);
         if (!g_presses.empty()) CreateThread(nullptr, 0, press_thread, nullptr, 0, nullptr);
     }
+#endif
     if (nxrt::config_get_int("boot", "screenshot_at", 0) > 0 && g_gfx_renderer)
         CreateThread(nullptr, 0, shot_thread, nullptr, 0, nullptr);
 

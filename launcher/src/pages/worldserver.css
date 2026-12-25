@@ -19,6 +19,10 @@
   color: var(--color-text-2);
   font-size: var(--text-sm);
 }
+/* these lie on the sharp sky art: the shadow Home's text has */
+.ws-title-wrap,
+.worldserver > .banner,
+.ws-section > .banner { text-shadow: var(--shadow-text); }
 
 .ws-section {
   display: flex;
@@ -33,6 +37,12 @@
   align-items: center;
   gap: var(--space-2);
 }
+
+#ws-coop-setup:empty { display: none; }
+#ws-coop-setup > .banner { text-shadow: var(--shadow-text); }
+.ws-coop-setup { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+
+.coop-beta-actions { margin-top: var(--space-2); }
 
 .ws-status-card {
   display: flex;
@@ -140,6 +150,16 @@
   color: var(--color-text-2);
   font-size: var(--text-sm);
   line-height: 1.45;
+}
+
+.ws-create-old {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.ws-create-old .faint {
+  display: block;
+  font-size: var(--text-sm);
 }
 
 .ws-create-foot {

@@ -15,7 +15,9 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_cells.h"
+#include "world/shared/pkp_world_placing.h"
 
 namespace nxrt::games::pkp::world::server::dirty {
 namespace {
@@ -24,7 +26,8 @@ using proto::kTag;
 namespace L = layout;
 
 constexpr int kKinds = 6;
-constexpr int kSweepKind = kKinds + 1;          // marks the sweep made (g_kind_marks' last entry)
+constexpr int kActivationKind = kKinds + 1;
+constexpr int kSweepKind = kActivationKind + 1;          // marks the sweep made (g_kind_marks' last entry)
 constexpr unsigned kSweepLogged = 64;           // unmarked cells logged one by one per stage (the rest counted)
 constexpr size_t kSweepReloadCells = 4096;      // more changed cells in one chunk between two sweeps: the chunk was loaded again
 
@@ -36,6 +39,10 @@ std::unordered_set<uint32_t> g_marked_set;
 uint64_t g_kind_marks[kSweepKind + 1] = {};   // per mark kind (then the cell writer's own entry, then the sweep)
 std::unordered_map<uint32_t, uint64_t> g_recent;   // cell word -> the frame of its last game mark (the sweep skips those)
 proto::CellDelta g_out;
+std::unordered_map<uint32_t, uint32_t> g_revisions;
+std::unordered_set<uint32_t> g_objects;   // cells whose placed object changed its own state on this stage: their rows carry it
+std::map<std::pair<unsigned, uint64_t>, std::unordered_set<uint32_t>> g_correct;
+Corrections g_corrections;
 std::map<uint32_t, proto::CellRow> g_sent;   // cell word -> the last row sent for it (the replay)
 // game thread
 bool g_was_up = false;
@@ -57,11 +64,23 @@ uint64_t g_sweep_cycle_frames = L::kChunkSlots;
 uint64_t g_unmarked = 0, g_unmarked_logged = 0, g_sweeps = 0;
 std::map<std::pair<uint16_t, uint16_t>, uint64_t> g_unmarked_kinds;   // (block before, block after) -> count
 
+// Invalidate the last observed revision as soon as the game marks a
+// write, even if a remove and replacement coalesce to identical bytes.
+void queue_locked(uint32_t word, bool verified_commit) {
+    const bool fresh = g_marked_set.insert(word).second;
+    if (fresh) g_marked.push_back(word);
+    if (fresh || verified_commit) {
+        auto& rev = g_revisions[word];
+        if (rev != UINT32_MAX) ++rev;  // Exhausted targets stay closed until stage change.
+    }
+}
+
 void mark(uint32_t word, int kind) {
     std::lock_guard<std::mutex> lk(g_mu);
     ++g_kind_marks[kind];
     if (kind != kSweepKind) g_recent[word] = g_frame;
-    if (g_marked_set.insert(word).second) g_marked.push_back(word);
+    if (kind == static_cast<int>(L::kCellMarkObject)) g_objects.insert(word);
+    queue_locked(word, false);
 }
 
 void sweep_reset() {
@@ -154,9 +173,10 @@ std::string unmarked_line() {
 int on_mark(::Ctx* c, uint64_t, void*) {
     const uint64_t p = c->x[1];
     const uint32_t kind = static_cast<uint32_t>(c->x[2]);
-    if (!g_base || !guest::ok(p, 4) || kind >= kKinds) return 0;
-    mark(guest::rd<uint32_t>(p), static_cast<int>(kind));
-    return 0;
+    if (g_base && guest::ok(p, 4) && kind < kKinds)
+        mark(guest::rd<uint32_t>(p), static_cast<int>(kind));
+    // When running in native host mode, CellDelta replicates dirty cells; suppress unused native BlockReplication queue.
+    return tunnel::active() ? 1 : 0;
 }
 
 int on_writer(::Ctx* c, uint64_t, void*) {
@@ -167,13 +187,26 @@ int on_writer(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// Native part activation can leave all three terrain bytes unchanged. As for
+// on_writer, queue only the anchor. The frame drain reads the committed value.
+int on_activation(::Ctx* c, uint64_t, void*) {
+    const auto record = c->x[20];
+    if (!g_base || !record || !guest::ok(record, 16)) return 0;
+    if ((guest::rd<uint32_t>(record + L::kPartActivationWord) >> 31) != (c->x[19] & 1)) return 0;
+    int16_t pos[3];
+    if (!placing::part_anchor(c, g_base, record, pos)) return 0;
+    if (placing::part_at(g_base, pos[0], pos[1], pos[2], true) == record)
+        mark(proto::cell_word(pos[0], pos[1], pos[2]), kActivationKind);
+    return 0;
+}
+
 std::string kinds_line() {
     std::string s;
     char t[48];
     for (int k = 0; k <= kSweepKind; ++k) {
         if (!g_kind_marks[k]) continue;
         std::snprintf(t, sizeof t, "%s%s %llu", s.empty() ? "" : ", ",
-                      k == kKinds ? "writer" : k == kSweepKind ? "sweep (unmarked)" : ("kind " + std::to_string(k)).c_str(),
+                      k == kKinds ? "writer" : k == kActivationKind ? "activation" : k == kSweepKind ? "sweep (unmarked)" : ("kind " + std::to_string(k)).c_str(),
                       static_cast<unsigned long long>(g_kind_marks[k]));
         s += t;
     }
@@ -186,8 +219,26 @@ void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     hooks.add_entry(base + L::kCellMark, &on_mark);
     hooks.add_entry(base + L::kCellWriter, &on_writer);
+    for (auto site : {L::kPartActivateLocal, L::kPartActivate})
+        if (site) hooks.add_mid(base + site, &on_activation);
     NXLOG_I(kTag, "dirty: up (the cell mark 0x%llx and the cell writer 0x%llx feed the cell deltas; at most %zu rows a frame)",
             static_cast<unsigned long long>(L::kCellMark), static_cast<unsigned long long>(L::kCellWriter), kRowsPerFrame);
+}
+
+uint32_t revision(uint32_t word) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    const auto it = g_revisions.find(word);
+    return it == g_revisions.end() ? 0 : it->second;
+}
+
+void committed(uint32_t word) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    queue_locked(word, true);
+}
+
+void correct(unsigned slot, uint64_t epoch, uint32_t word) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_correct[{slot, epoch}].insert(word);
 }
 
 void stop() {
@@ -202,6 +253,10 @@ void stop() {
     g_marked_set.clear();
     g_out = {};
     g_sent.clear();
+    g_revisions.clear();
+    g_objects.clear();
+    g_correct.clear();
+    g_corrections.clear();
     g_base = 0;
 }
 
@@ -224,6 +279,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         sweep_one();
     }
     std::vector<uint32_t> work;
+    decltype(g_correct) requested;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!stage_up) {
@@ -234,10 +290,15 @@ void game_frame(::Ctx* c, bool stage_up) {
                 NXLOG_I(kTag, "dirty: the stage went down: the replay of %zu cells and %zu unsent rows of the old area dropped", g_sent.size(),
                         g_out.rows.size());
             g_sent.clear();
+            g_revisions.clear();
+            g_objects.clear();
+            g_correct.clear();
+            g_corrections.clear();
             g_out.rows.clear();
             g_was_up = false;
             return;
         }
+        requested.swap(g_correct);
         const size_t n = g_marked.size() < kRowsPerFrame ? g_marked.size() : kRowsPerFrame;
         work.assign(g_marked.begin(), g_marked.begin() + static_cast<std::ptrdiff_t>(n));
         g_marked.erase(g_marked.begin(), g_marked.begin() + static_cast<std::ptrdiff_t>(n));
@@ -248,23 +309,45 @@ void game_frame(::Ctx* c, bool stage_up) {
         NXLOG_I(kTag, "dirty: a stage is up: %llu marks before it dropped (the stage's own load); marks by kind so far: %s",
                 static_cast<unsigned long long>(g_dropped), kinds_line().c_str());
     }
-    if (work.empty()) return;
-    std::vector<proto::CellRow> rows;
-    for (uint32_t w : work) {
-        proto::CellRow r;
+    if (work.empty() && requested.empty()) return;
+    auto read_row = [&](uint32_t w, proto::CellRow& r) {
         r.word = w;
+        r.revision = revision(w);
         r.flags = cells::kFlagRecord;
+        // Derive the full row from the current anchor even for coalesced
+        // marks. A later terrain update must preserve activation in replay.
+        if (L::kPartActivate && placing::part_at(g_base, r.x(), r.y(), r.z(), true))
+            r.flags |= cells::kFlagActivation;
         if (!cells::serialize(c, g_base, w, r.flags, &r.bytes)) {
             ++g_unloaded;
             NXLOG_I(kTag, "dirty: cell (%d,%d,%d) marked but not loaded on the server: not sent", r.x(), r.y(), r.z());
-            continue;
+            return false;
         }
+        bool object = false;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            object = g_objects.contains(w);
+        }
+        if (object) r.object = cells::object_state(c, g_base, w);
+        return true;
+    };
+    std::vector<proto::CellRow> rows;
+    for (uint32_t w : work) {
+        proto::CellRow r;
+        if (!read_row(w, r)) continue;
+        std::array<uint8_t, L::kCellRecordSize> previous{};
+        bool have_previous = false;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             auto it = g_sent.find(w);
-            if (it != g_sent.end() && it->second.bytes == r.bytes) {
+            if (it != g_sent.end() && it->second.revision == r.revision && it->second.flags == r.flags && it->second.bytes == r.bytes &&
+                it->second.object == r.object) {
                 ++g_same;
                 continue;
+            }
+            if (it != g_sent.end() && it->second.bytes.size() >= previous.size()) {
+                std::memcpy(previous.data(), it->second.bytes.data(), previous.size());
+                have_previous = true;
             }
             g_sent[w] = r;
         }
@@ -275,18 +358,51 @@ void game_frame(::Ctx* c, bool stage_up) {
         if (rows.size() < 64)
             NXLOG_I(kTag, "dirty: cell (%d,%d,%d) now 0x%04x b2 %02x (block 0x%x, anchored part 0x%x): %zu bytes to every client", r.x(), r.y(),
                     r.z(), cell, b2, cell & 0x7ff, part, r.bytes.size());
+        // The part can turn or change state without changing the block or part ID.
+        // Compare with the previous replication record, never an invented zero baseline.
+        if ((r.flags & cells::kFlagActivation) && rows.size() < 64)
+            NXLOG_I(kTag, "dirty: activation (%d,%d,%d) part=%x flags=%u bytes=%zu active=%d", r.x(), r.y(), r.z(),
+                    part, r.flags, r.bytes.size(), r.bytes.size() == L::kCellRecordSize + 3 ? int(r.bytes.back()) : -1);
+        if (rows.size() < 64 && r.bytes.size() >= previous.size()) {
+            auto fields = [](const uint8_t* data) {
+                constexpr char hex[] = "0123456789abcdef";
+                std::string out;
+                for (size_t i = 8; i < L::kCellRecordSize; ++i) {
+                    out += hex[data[i] >> 4];
+                    out += hex[data[i] & 15];
+                }
+                return out;
+            };
+            NXLOG_I(kTag, "cell state (%d,%d,%d) upper=%02x previous_sent=%s current=%s", r.x(), r.y(), r.z(), r.bytes[12],
+                    have_previous ? fields(previous.data()).c_str() : "unknown", fields(r.bytes.data()).c_str());
+        }
+        if (!r.object.empty() && rows.size() < 64)
+            NXLOG_I(kTag, "object state (%d,%d,%d) type 0x%x: %zu bytes, starts %02x", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
+                    r.object.size() - 2, r.object[2]);
         rows.push_back(std::move(r));
     }
-    if (rows.empty()) return;
+    Corrections corrections;
+    for (const auto& [seat, words] : requested) {
+        for (uint32_t w : words) {
+            proto::CellRow r;
+            if (read_row(w, r)) corrections[seat].rows.push_back(std::move(r));
+        }
+    }
     g_rows += rows.size();
-    ++g_frames_with_rows;
+    if (!rows.empty()) ++g_frames_with_rows;
     if (rows.size() >= 64) NXLOG_I(kTag, "dirty: %zu changed cells this frame (the first 64 logged)", rows.size());
     std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [seat, batch] : corrections) {
+        auto& dst = g_corrections[seat].rows;
+        dst.insert(dst.end(), std::make_move_iterator(batch.rows.begin()), std::make_move_iterator(batch.rows.end()));
+    }
     g_out.rows.insert(g_out.rows.end(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
 }
 
-bool take(proto::CellDelta* out) {
+bool take(proto::CellDelta* out, Corrections* corrections) {
     std::lock_guard<std::mutex> lk(g_mu);
+    corrections->clear();
+    corrections->swap(g_corrections);
     if (g_out.rows.empty()) return false;
     *out = std::move(g_out);
     g_out = {};

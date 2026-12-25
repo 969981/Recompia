@@ -27,9 +27,39 @@ export function entryUsesRelay(entry) {
   if (String(entry.relay ?? '').trim()) return true;
   return Boolean(String(entry.server_id ?? '').trim()) && !String(entry.address ?? '').trim();
 }
+
+/**
+ * What to do with a world of game version `world` when the co-op programs are version `program` (both '2.0.1a', '3.0.0', 'newer' or null):
+ * 'ok', 'copy' (it is older: only a copy goes on in the newer game) or 'newer' (these programs cannot read it).
+ * The launcher and the server check again at the start; an unknown version is left to them.
+ */
+export function worldFit(world, program) {
+  const age = ['2.0.1a', '3.0.0', 'newer'];
+  const [w, p] = [age.indexOf(world), age.indexOf(program)];
+  if (w < 0 || p < 0 || w === p) return 'ok';
+  return w < p ? 'copy' : 'newer';
+}
+
+/** The world the Co-op page selects when none was chosen: the first with a save these programs can start, else the first. */
+export function firstWorld(worlds, program) {
+  return worlds.find((w) => w.has_save && worldFit(w.game, program) === 'ok') ?? worlds[0];
+}
+
+/** The name the copy of world `name` for game `program` gets, as world_server.rs allocate_world_dir names it. */
+export function copyName(worlds, name, program) {
+  const safe = `${name} ${program.replaceAll('.', '-')}`.replace(/[^A-Za-z0-9 _-]/g, '').trim();
+  const taken = (n) => worlds.some((w) => w.name.toLowerCase() === n.toLowerCase());
+  if (!taken(safe)) return safe;
+  let n = 2;
+  while (taken(`${safe}-${n}`)) n += 1;
+  return `${safe}-${n}`;
+}
+
 export const MIN_PLAYERS = 1;
-export const MAX_PLAYERS = 4;
+export const MAX_PLAYERS = 3;
 export const READY_MARKER = 'bodies: stage up';
+// kExitStuck in pkp_server_feature.cpp: a scene was stuck, so the world could not be saved, and nobody was playing.
+export const EXIT_STUCK = 75;
 
 /** True when `id` is a valid relay server id (1..32 ASCII letters, digits, '-' or '_'). */
 export function isValidServerId(id) {
@@ -37,10 +67,25 @@ export function isValidServerId(id) {
   return s.length >= 1 && s.length <= 32 && /^[A-Za-z0-9_-]+$/.test(s);
 }
 
+/**
+ * Reads the text of Copy details ("Server ID: ...", "Relay: ...", "Password: ..."), also when a field put its lines in one.
+ * Returns { server_id, relay, password }, or null when the text holds no "Server ID:".
+ */
+export function parseShareText(text) {
+  const m = /Server ID:\s*([A-Za-z0-9_-]+?)(?=\s|Relay:|Password:|$)\s*(?:Relay:\s*(\S+?)(?=\s|Password:|$)\s*)?(?:Password: ?([^\r\n]*))?/.exec(String(text ?? ''));
+  return m && { server_id: m[1], relay: m[2] || '', password: m[3] || '' };
+}
+
 /** True when the server log tail contains the ready marker (`bodies: stage up`). */
 export function isServerReady(lines) {
   if (!Array.isArray(lines)) return false;
   return lines.some((l) => typeof l === 'string' && l.includes(READY_MARKER));
+}
+
+/** True when the game log text says the renderer could not create its window surface or swapchain (a display that is off or missing). */
+export function isDisplayFailure(lines) {
+  if (!Array.isArray(lines)) return false;
+  return lines.some((l) => typeof l === 'string' && /swapchain|surface/i.test(l));
 }
 
 /** Parses a port string/number; returns an integer in 1..65535 or null when invalid. */
@@ -52,13 +97,22 @@ export function parsePort(value, fallback = DEFAULT_PORT) {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
 }
 
-/** Parses max players (1..4); returns integer or null when invalid. */
+/** Parses max players (MIN_PLAYERS..MAX_PLAYERS); returns integer or null when invalid. */
 export function parseMaxPlayers(value, fallback = MAX_PLAYERS) {
   const raw = String(value ?? '').trim();
   if (!raw) return fallback;
   if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isInteger(n) && n >= MIN_PLAYERS && n <= MAX_PLAYERS ? n : null;
+}
+
+/** Reads a saved max_players value, capping legacy settings above MAX_PLAYERS (e.g. 4 -> 3). */
+export function normalizeMaxPlayers(value, fallback = MAX_PLAYERS) {
+  const raw = String(value ?? '').trim();
+  if (!raw || !/^\d+$/.test(raw)) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < MIN_PLAYERS) return fallback;
+  return Math.min(n, MAX_PLAYERS);
 }
 
 /** Formats host + port into `host:port` (keeps an explicit `:port` if already present). */

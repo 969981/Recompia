@@ -311,6 +311,8 @@ const WRITE = {
 // ---- the page ---------------------------------------------------------------------------------------------------------------------
 
 const SOURCE_URL = 'https://github.com/Dittobyte/Recompia';
+/** The form for a bug report (Settings > About, the Co-op page's beta notice). */
+export const REPORT_URL = `${SOURCE_URL}/issues/new?template=bug_report.yml`;
 const DISCORD_URL = 'https://discord.gg/VyRcUUQNKH';
 const PRIVACY_URL = 'https://github.com/Dittobyte/Recompia/blob/main/PRIVACY.md';
 const open = (url, label = t('Open')) => ({ act: 'open-url', arg: url, label, icon: 'external-link' });
@@ -385,8 +387,8 @@ const GAMEPLAY_ROWS = gameplayRows();
 const GAMEPLAY_NOTE = { id: 'gameplay_note', type: 'note', note: () => ({ text: t('New ways of playing: switch each one on or off here. They take effect the next time the game starts, and they need the game built with this version (Set up again once after an update).') }) };
 
 /** The Mods page's Native mods (pages/mods.js through pages/settings/panel.js): a section of its own, never one of Settings' pills. The keys
- *  are the active player's (scope player in the schema: player_settings.rs routes them to the active profile's player.ini), so they are
- *  the same in Solo and Co-op and do not follow the Mods page's profile or co-op save picker. */
+ *  are a player's (scope player in the schema: player_settings.rs routes them to a profile's player.ini): the active profile's in Solo,
+ *  in co-op those of the profile that joins (join-profile.js). They do not follow the Mods page's profile or co-op save picker. */
 export const NATIVE_MODS = { id: 'native_mods', groups: [{ title: '', rows: [GAMEPLAY_NOTE, ...GAMEPLAY_ROWS] }] };
 
 export const DLSS_DOWNLOAD = {
@@ -851,7 +853,7 @@ export const SECTIONS = [
             id: 'testing_help', games: SINGLEPLAYER, label: t('Experimental help'), type: 'info', when: (v, env) => env.channel === 'experimental',
             value: t('What to test is listed with each Experimental build in What\'s New.'),
             actions: () => [
-              { act: 'open-url', arg: `${SOURCE_URL}/issues/new?template=bug_report.yml`, label: t('Report a problem'), icon: 'external-link' },
+              { act: 'open-url', arg: REPORT_URL, label: t('Report a problem'), icon: 'external-link' },
               { act: 'open-log', label: t('Show pkp.log'), icon: 'file-text' },
             ],
           },

@@ -7,8 +7,21 @@
 namespace nxrt::games::pkp::world::proto {
 namespace {
 
-constexpr size_t kRowBytes = 27;
+constexpr size_t kRowBytes = 34;   // without a Carried
 constexpr size_t kMaxLook = 64;
+
+void put(Writer& w, const Carried& c) {
+    w.u16(c.block).u16(c.part).u16(c.item).u8(c.item_extra);
+    for (const uint8_t v : c.view) w.u8(v);
+}
+
+void take(Reader& r, Carried* c) {
+    c->block = r.u16();
+    c->part = r.u16();
+    c->item = r.u16();
+    c->item_extra = r.u8();
+    for (uint8_t& v : c->view) v = r.u8();
+}
 
 bool known(uint8_t k) {
     return k == static_cast<uint8_t>(EntityKind::Player) || k == static_cast<uint8_t>(EntityKind::Resident) || k == static_cast<uint8_t>(EntityKind::Item);
@@ -36,8 +49,10 @@ std::vector<uint8_t> encode(const EntityState& s) {
     w.u32(s.seq).u32(s.tick).u8(s.part).u8(s.parts).u8(static_cast<uint8_t>(s.rows.size()));
     for (const EntityRow& e : s.rows) {
         w.u8(static_cast<uint8_t>(e.kind)).u16(e.key).f32(e.pos[0]).f32(e.pos[1]).f32(e.pos[2]).f32(e.heading);
-        w.u8(static_cast<uint8_t>(e.motion)).u8(e.flags);
-        w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action);
+        const bool carries = e.anim.carried.any();
+        w.u8(static_cast<uint8_t>(e.motion)).u8(static_cast<uint8_t>((e.flags & ~kEntityCarries) | (carries ? kEntityCarries : 0)));
+        w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action).u8(e.activity.kind).u8(e.activity.mode).u8(e.photo_pose).u16(e.photo_partner).u16(e.thought);
+        if (carries) put(w, e.anim.carried);
     }
     return std::move(w.b);
 }
@@ -67,6 +82,12 @@ bool decode(const uint8_t* body, size_t n, EntityState* s, std::string* why) {
         e.anim.form = r.u16();
         e.anim.motion = r.u16();
         e.anim.action = r.u16();
+        e.activity.kind = r.u8();
+        e.activity.mode = r.u8();
+        e.photo_pose = r.u8();
+        e.photo_partner = r.u16();
+        e.thought = r.u16();
+        if (e.flags & kEntityCarries) take(r, &e.anim.carried);
         if (!known(k) || !std::isfinite(e.pos[0]) || !std::isfinite(e.pos[1]) || !std::isfinite(e.pos[2]) || !std::isfinite(e.heading)) {
             *why = "entity row " + std::to_string(i) + " has kind " + std::to_string(k) + " or a position that is not a number";
             return false;
@@ -101,7 +122,7 @@ bool decode(const uint8_t* body, size_t n, EntitySpawn* s, std::string* why) {
 
 std::vector<uint8_t> encode(const EntityDespawn& s) {
     Writer w;
-    w.u8(static_cast<uint8_t>(s.kind)).u16(s.key);
+    w.u8(static_cast<uint8_t>(s.kind)).u16(s.key).u8(s.taker);
     return std::move(w.b);
 }
 
@@ -110,6 +131,7 @@ bool decode(const uint8_t* body, size_t n, EntityDespawn* s, std::string* why) {
     const uint8_t k = r.u8();
     s->kind = static_cast<EntityKind>(k);
     s->key = r.u16();
+    s->taker = r.u8();
     if (r.ok && !known(k)) {
         *why = "an entity despawn of kind " + std::to_string(k);
         return false;
@@ -119,7 +141,7 @@ bool decode(const uint8_t* body, size_t n, EntityDespawn* s, std::string* why) {
 
 std::vector<uint8_t> encode(const WorldTime& t) {
     Writer w;
-    w.f32(t.daytime).u32(t.days).u8(t.weather);
+    w.f32(t.daytime).u32(t.days).u8(t.weather).u16(t.year).u8(t.month).u8(t.day);
     return std::move(w.b);
 }
 
@@ -128,6 +150,9 @@ bool decode(const uint8_t* body, size_t n, WorldTime* t, std::string* why) {
     t->daytime = r.f32();
     t->days = r.u32();
     t->weather = r.u8();
+    t->year = r.u16();
+    t->month = r.u8();
+    t->day = r.u8();
     if (r.ok && !(t->daytime >= 0 && t->daytime < 86400.5f)) {
         *why = "a world time with daytime " + std::to_string(t->daytime);
         return false;
@@ -137,8 +162,12 @@ bool decode(const uint8_t* body, size_t n, WorldTime* t, std::string* why) {
 
 std::vector<uint8_t> encode(const Position& p) {
     Writer w;
-    w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading).u8(p.flags);
+    w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading);
+    const bool carries = p.anim.carried.any();
+    w.u8(static_cast<uint8_t>((p.flags & ~(kPosCarries | kPosHolds)) | (carries ? kPosCarries : 0) | (p.hand_item ? kPosHolds : 0)));
     w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action);
+    if (carries) put(w, p.anim.carried);
+    if (p.hand_item) w.u16(p.hand_item);
     if (p.flags & kPosHasRay) {
         w.f32(p.cam_pos[0]).f32(p.cam_pos[1]).f32(p.cam_pos[2]);
         w.f32(p.cam_dir[0]).f32(p.cam_dir[1]).f32(p.cam_dir[2]);
@@ -155,6 +184,8 @@ bool decode(const uint8_t* body, size_t n, Position* p, std::string* why) {
     p->anim.form = r.u16();
     p->anim.motion = r.u16();
     p->anim.action = r.u16();
+    if (p->flags & kPosCarries) take(r, &p->anim.carried);
+    if (p->flags & kPosHolds) p->hand_item = r.u16();
     if (p->flags & kPosHasRay) {
         for (float& f : p->cam_pos) f = r.f32();
         for (float& f : p->cam_dir) f = r.f32();

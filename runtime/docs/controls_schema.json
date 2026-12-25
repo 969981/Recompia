@@ -3,7 +3,7 @@
   "section_scopes": {"meta": "file", "mouse": "player", "tweaks": "player", "pad": "player", "padmap": "player", "timing": "player", "display": "pc", "audio": "pc", "hdr": "pc", "upscale": "pc", "latency": "pc", "picture": "pc", "prompts": "player", "fps": "pc", "quit": "player", "overlay": "player", "switch": "player", "bindings.*": "player"},
   "sections": [
     {"name": "meta", "keys": [
-        {"key": "defaults_rev", "type": "int", "default": "7", "min": 0, "max": 1000, "scope": "file", "doc": "The factory-defaults revision the file was written with (the game writes it; a file without it counts as 0). An older file gets the newer factory bindings and values at the next start."},
+        {"key": "defaults_rev", "type": "int", "default": "8", "min": 0, "max": 1000, "scope": "file", "doc": "The factory-defaults revision the file was written with (the game writes it; a file without it counts as 0). An older file gets the newer factory bindings and values at the next start."},
         {"key": "display_rev", "type": "int", "default": "0", "min": 0, "max": 1000, "scope": "file", "doc": "The display-defaults revision the file was written with (the game writes it; a file without it counts as 0). macOS turns vsync on for an older file."}
     ]},
     {"name": "mouse", "keys": [

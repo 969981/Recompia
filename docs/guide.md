@@ -189,7 +189,7 @@ Copy the `save` folder somewhere first if you want a backup. A save that a newer
 ## Playing together
 
 > [!NOTE]
-> **Link Play supports game update 3.0.0 from release 0.25.6.** The launcher's **Link Play** page and the Android app's Link Play settings are there again. Co-op (Recompia: Co-op, the World Server) is still off: it comes back in a later release.
+> **Link Play supports game update 3.0.0 from release 0.25.6.** The launcher's **Link Play** page and the Android app's Link Play settings are there again. Co-op (Recompia: Co-op, the World Server) is there again on Windows, as a beta: see [the World Servers guide](world-servers.md).
 
 Link Play puts several players on one island. Everyone in a session needs the same game version: **3.0.0** with 3.0.0, or 2.0.1a with 2.0.1a. Cross-play with players of the parent project works on game version **2.0.1** only, so it needs a 2.0.1a dump. Players on game 1.0.5 cannot join.
 

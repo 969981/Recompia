@@ -59,15 +59,36 @@ void pre_frame(void*) {
 // set while update_hook runs: keyboard_service stays out of it
 thread_local bool t_in_update = false;
 
+// The graphics device is gone: the process ends, whatever becomes of the message. The message box is no child of the game's window and has
+// its own thread: with the window as its owner the process stayed behind after OK, still connected to its server.
+constexpr DWORD kLostMessageMs = 60000, kLostExitMs = 75000;
+[[noreturn]] void end_after_device_loss() {
+    std::thread([] {
+        Sleep(kLostExitMs);
+        NXLOG_E(kTag, "graphics device lost: the process has not ended after %lu s: ended now", static_cast<unsigned long>(kLostExitMs / 1000));
+        nxrt::log_flush();
+        TerminateProcess(GetCurrentProcess(), 2);
+    }).detach();
+    const game::Info& gi = game::info();
+    const std::string name = *gi.short_title ? gi.short_title : gi.title;     // "Recompia"
+    const std::string message = "The graphics device was lost, so " + name + " must close. Restart the game and attach " + gi.id + ".log if the problem repeats.";
+    NXLOG_E(kTag, "graphics device lost: leaving the session, then the message, then the process ends");
+    if (const GamePlay* game = game_play(); game && game->leaving) game->leaving("graphics device lost");
+    if (g().window) {
+        const HANDLE closed = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+        std::thread([closed, message, title = name + " - graphics device lost"] {
+            MessageBoxA(nullptr, message.c_str(), title.c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+            SetEvent(closed);
+        }).detach();
+        const DWORD r = WaitForSingleObject(closed, kLostMessageMs);
+        NXLOG_I(kTag, "graphics device lost: the message was %s", r == WAIT_OBJECT_0 ? "closed" : "not answered in time");
+    }
+    exit_process_impl(2, "fail", message, false);
+}
+
 int update_hook(::Ctx*, uint64_t, void*) {
     G& st = g();
-    if (st.device && st.device->device_lost()) {
-        const game::Info& gi = game::info();
-        const std::string name = *gi.short_title ? gi.short_title : gi.title;     // "Recompia"
-        const std::string message = "The graphics device was lost, so " + name + " must close. Restart the game and attach " + gi.id + ".log if the problem repeats.";
-        if (st.window) MessageBoxA(static_cast<HWND>(platform::native_hwnd()), message.c_str(), (name + " - graphics device lost").c_str(), MB_OK | MB_ICONERROR);
-        exit_process_impl(2, "fail", message, false);
-    }
+    if (st.device && st.device->device_lost()) end_after_device_loss();
     ft::mark("main.update");
     struct InUpdate {
         InUpdate() { t_in_update = true; }

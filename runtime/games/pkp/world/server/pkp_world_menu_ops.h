@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the menu operations a player sends as intents (modding-docs world-server/P6-NOTES.md; re/R7-UI.md). Each runs inside the
-// player's acting scope (pkp_world_actions.h runs the scope; its bag and money are the game's), through the game's own logic function,
-// so money, stock, records and recipes move as the game moves them; what changed in the shared regions reaches every client as field
-// deltas (pkp_world_regions.h), the bag and money as the player's record.
-//   buy        the shop's buy (layout::kShopBuy) with the client's entry, count and flag for screen player 0 (the acting player); refused
-//              when the game did not buy (no money, no stock, a full bag).
-//   claim      challenge `id` (1..kChallengeMax): each player claims each challenge once (owner default). The world's state byte says
-//              done (3) or claimed (4) by someone; a player who has not claimed it yet may while it is 3 or 4 (at 4 it is set back to 3
-//              for the call). The claim (layout::kChallengeClaim) pays the acting player and sets 4; the id goes into the player's claims
-//              (pkp_world_player_data.h). Refused when the challenge is not done or this player claimed it.
-//   container  the container screen's commit: the new bag and the container's new slots. Taken when the bag and the container
-//              together hold the same items as before (a move, never a gain); the container's slots through the game's container commit
-//              (layout::kContainerCommit), the bag as the player's (the scope writes it back as the player's record).
-// reset_check (game thread, every kResetFrames): a claimed challenge whose world state went back under done (the game reopened it) is
-// dropped from every player's claims, logged.
+// World server: what a player does on a menu that only a host may do, run by the game's own code for that player.
+//   buy   the shop's buy, with the player's bag and money in place. The game takes the money and the stock before it hands the item over.
+//         When the hand-over fails, everything the buy changed is put back: a purchase happens whole or not at all.
+//   claim the reward of a finished challenge, once for the world; the coins go to the player who claimed. The answer's value is the
+//         challenge's state on the server, also when the claim is refused.
+//   stamp the world's one stamp card: today's stamp of the player who presses, the coins for a full card (to the player who exchanges
+//         it, and the card starts anew in the same step), and a new card when the last one ran out.
+//   take-out  a button of the PC's Get Items page. The game's own function moves the things into this player's bag and out of the world's
+//         list in one step; what does not fit stays in the list. Refused when the player no longer sees what is there.
+//   mark  a "looked at" mark of the PC's lists, one record for the world. It needs no area and gets no answer.
+//         A tip a player's game unlocked comes the same way, and the game's own unlock runs here.
+// Every other request gets one IntentAnswer, also when it is refused. It is held back until the changes it made were handed to the players.
+// Threads: take() on the main thread, everything else on the game thread.
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "world/proto/pkp_world_proto.h"
 
@@ -24,12 +23,17 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::server::menu_ops {
 
-inline constexpr int kResetFrames = 120;
+struct Answer {
+    unsigned slot = 0;
+    proto::IntentAnswer msg;
+};
 
-// Inside the acting scope of the player in `slot`. True: it ran (*what says what it did); false: refused (*why), nothing changed.
-bool run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, std::string* what, std::string* why);
-void reset_check(uint64_t base);
-// The world's state byte of challenge id (0 when there is no save root).
-uint8_t challenge_state(uint64_t base, uint32_t id);
+bool handles(proto::IntentType t);
+void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in);
+void refuse(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, const std::string& why);
+void game_frame(bool stage_up);   // right after regions::game_frame
+// The answers to send now, after the bags and the field deltas of the same tick.
+std::vector<Answer> take();
+void stop();
 
 }  // namespace nxrt::games::pkp::world::server::menu_ops

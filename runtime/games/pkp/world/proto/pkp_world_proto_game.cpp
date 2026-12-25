@@ -6,7 +6,6 @@ namespace nxrt::games::pkp::world::proto {
 namespace {
 
 constexpr size_t kRunHead = 8;
-constexpr size_t kFriendRow = 2 + kFriendBytes;
 
 bool finish(const Reader& r, const char* what, std::string* why) {
     if (r.done()) return true;
@@ -45,41 +44,13 @@ bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why) {
 
 std::vector<uint8_t> encode(const PlayerData& p) {
     Writer w;
-    w.u16(static_cast<uint16_t>(p.claimed.size()));
-    for (uint16_t id : p.claimed) w.u16(id);
-    w.u16(static_cast<uint16_t>(p.friends.size()));
-    for (const FriendRow& f : p.friends) w.u16(f.chara).bytes(f.bytes, kFriendBytes);
-    w.u16(static_cast<uint16_t>(p.stamp.size()));
-    if (!p.stamp.empty()) w.bytes(p.stamp.data(), p.stamp.size());
+    w.u16(p.pp);
     return std::move(w.b);
 }
 
 bool decode(const uint8_t* body, size_t n, PlayerData* p, std::string* why) {
     Reader r(body, n);
-    const size_t k = r.u16();
-    if (!r.ok || !r.need(k * 2)) {
-        *why = "player data cut short (claims)";
-        return false;
-    }
-    p->claimed.resize(k);
-    for (uint16_t& id : p->claimed) id = r.u16();
-    const size_t f = r.u16();
-    if (!r.ok || !r.need(f * kFriendRow)) {
-        *why = "player data cut short (friendships)";
-        return false;
-    }
-    p->friends.assign(f, FriendRow{});
-    for (FriendRow& row : p->friends) {
-        row.chara = r.u16();
-        r.bytes(row.bytes, kFriendBytes);
-    }
-    const size_t s = r.u16();
-    if (!r.ok || s > kMaxStampBytes || !r.need(s)) {
-        *why = "player data cut short (stamp card, " + std::to_string(s) + " bytes)";
-        return false;
-    }
-    p->stamp.resize(s);
-    if (s) r.bytes(p->stamp.data(), s);
+    p->pp = r.u16();
     return finish(r, "player data", why);
 }
 

@@ -1,24 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Game layer for recompia-world: clean-room terminal client. Registers only port features (display, input, upscalers, audio) and
-// kTerminalClientFeature — zero solo gameplay mods, zero legacy world/client/ hacks, zero world/server/ code.
+// Game layer for recompia-world: clean-room terminal client. Registers the port features (display, input, upscalers, audio), the gameplay
+// mods that only change what the player's own character and own screens do (the same modules and [pkp] switches as in solo, pkp_game.cpp) and
+// kTerminalClientFeature, and ticks the player's Modtopia mods (kModsFeature): zero legacy world/client/ hacks, zero world/server/ code.
 #include "core/pkp_game.h"
 #include "core/pkp_feature.h"
+#include "core/pkp_guest.h"
+#include "core/pkp_hook_census.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_mods.h"
 #include "core/pkp_save_uuid.h"
+#include "input/pkp_aim.h"
+#include "input/pkp_aim_debug.h"
+#include "input/pkp_jump.h"
 #include "input/pkp_kbm.h"
 #include "input/pkp_play.h"
+#include "input/pkp_touch.h"
 #include "render/pkp_loading_backdrop.h"
 #include "render/pkp_quality.h"
 #include "render/pkp_shoulder_camera.h"
 #include "render/pkp_taa.h"
+#include "ui/pkp_craft.h"
+#include "ui/pkp_cross_guide.h"
+#include "ui/pkp_key_guide.h"
+#include "ui/pkp_menu.h"
+#include "ui/pkp_prompt_scale.h"
+#include "ui/pkp_sort.h"
+#include "ui/pkp_title.h"
 #include "world/terminal/pkp_terminal_feature.h"
 #if NXRT_TESTTOOLS
 #include "test/pkp_test_bridge.h"
 #include "test/pkp_test_bridge_probes.h"
+#include "world/client/pkp_world_own_player.h"
+#include "world/shared/pkp_world_cells.h"
+#include "world/shared/pkp_world_container.h"
+#include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
-#include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_wall.h"
 #endif
 
@@ -36,12 +54,24 @@ constexpr const Feature* kFeatures[] = {
     &kSaveUuidFeature,
     &kPlayFeature,
     &kKbmFeature,
+    &prompt_scale::kPromptScaleFeature,   // before the menu: its draw records copy the scaled panes
+    &kMenuFeature,
+    &kCrossGuideFeature,
     &kLoadingBackdropFeature,
     &kQualityFeature,
     &kJobSpinFeature,
     &kTaaFeature,
     &kShoulderCameraFeature,
+    &kJumpFeature,
+    &kAimFeature,   // before the co-op hooks: an action's start is noted with the character already turned to its target
+    &kAimDebugFeature,
+    &kTouchFeature,   // also the menu pointer's: its game frame runs the selections and the map of the screen
+    &kTitleFeature,
+    &kSortFeature,
+    &kCraftFeature,
+    &key_guide::kKeyGuideFeature,   // after its clients: its install registers the hooks they need
     &kTerminalClientFeature,
+    &kModsFeature,   // the player's Modtopia mods, after the server's state of this frame was applied
 #if NXRT_TESTTOOLS
     &kTestBridgeFeature,
 #endif
@@ -85,8 +115,13 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     br.status = [](::Ctx* c, uint64_t b, uint64_t frame, std::string* out) {
         const uint64_t wv = world::terminal::wall::violation_count();
         const uint64_t lv = world::terminal::wall::logic_violation_count();
+        const bool placed = world::client::own_player::placed() && !world::client::own_player::hazard_active();   // as sent with its positions
+        const uint64_t own = world::players::in_slot(b, 0);
+        const auto hand = world::players::hand(own);
+        const uint8_t mode = own && guest::ok(own + layout::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(own + layout::kPlayerPickupStateOff) : 0;
         *out = "{\"bridge_role\":\"world_client\",\"member\":" + std::to_string(terminal_client_member()) +
-               ",\"stage_up\":" + test_bridge::b2s(test_bridge::stage_is_up(b)) +
+               ",\"stage_up\":" + test_bridge::b2s(test_bridge::stage_is_up(b)) + ",\"placed\":" + test_bridge::b2s(placed) +
+               ",\"mode\":" + std::to_string(mode) + ",\"hand\":" + std::to_string(hand.state) +
                ",\"area\":" + std::to_string(test_bridge::current_area(b)) +
                ",\"title_name_missing\":" + test_bridge::b2s(test_bridge::title_name_missing(c, b)) +
                ",\"wall_armed\":" + test_bridge::b2s(world::terminal::wall::armed()) +
@@ -114,22 +149,17 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
                ",\"total\":" + std::to_string(wv + lv) + ",\"entries\":" + arr + "}";
         return true;
     };
+    br.container = [](::Ctx* c, uint64_t b, uint32_t kind, uint32_t type, uint32_t id, std::string* out) {
+        world::container::Slice s;
+        if (!world::container::slice(c, b, kind, type, id, &s)) return false;
+        *out = test_bridge::slots_json(world::container::read(s));
+        return true;
+    };
+    br.cell = [](uint64_t b, int x, int y, int z, uint16_t* cell, uint8_t* b2) {
+        return world::cells::read(world::cells::world(b), x, y, z, cell, b2);
+    };
     br.on_logic_violation = [](const char* detail, uint64_t fn_rel) {
         world::terminal::wall::record_logic_violation(detail, fn_rel);
-    };
-    br.extra_talk = [](std::string* out) {
-        const auto snap = world::terminal::talk::snapshot();
-        std::string ch = "[";
-        for (size_t i = 0; i < snap.choices.size(); ++i) {
-            if (i > 0) ch += ",";
-            ch += test_bridge::jstr(snap.choices[i]);
-        }
-        ch += "]";
-        *out = "{\"open\":" + std::string(test_bridge::b2s(snap.open)) +
-               ",\"is_choices\":" + test_bridge::b2s(snap.is_choices) + ",\"talk_id\":" + std::to_string(snap.talk_id) +
-               ",\"chara\":" + std::to_string(snap.chara) +
-               ",\"message\":" + test_bridge::jstr(snap.message) + ",\"choices\":" + ch + "}";
-        return true;
     };
     br.extra_target = [](std::string* out) {
         float orig[3] = {}, dir[3] = {};
@@ -145,7 +175,8 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
 #endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);
     for (size_t i = 0; i < kFeatureCount; ++i)
-        if (kFeatures[i]->install) kFeatures[i]->install(FeatureInstall{base, host, s, r.sets[i]});
+        if (kFeatures[i]->install) kFeatures[i]->install(FeatureInstall{base, host, s, r.sets[i], false, true});
+    log_hook_census("client", r.sets, kFeatureCount);
     r.installed = true;
 }
 
@@ -157,6 +188,11 @@ void frame_all(bool in_game, double step_seconds, play::GameFrame* out) {
 void settings_changed_all(const play::Settings& s) {
     for (const Feature* f : kFeatures)
         if (f->settings_changed) f->settings_changed(s);
+}
+
+void leaving_all(const char* why) {
+    for (const Feature* f : kFeatures)
+        if (f->leaving) f->leaving(why);
 }
 
 void remove_all() {
@@ -195,11 +231,17 @@ const play::GamePlay& game_play() {
         p.install_render = &install_render_all;
         p.install = &install_all;
         p.remove = &remove_all;
+        p.leaving = &leaving_all;
         p.frame = &frame_all;
         p.settings_changed = &settings_changed_all;
         p.display_live = &play_display_live;
         p.display_hook_calls = &play_display_calls;
         p.status_text = &status_all;
+        p.menu_frame = &menu_frame;
+        p.menu_over_value = &menu_over_value;
+        p.menu_active = &menu_active;
+        p.menu_in_game = &menu_in_game;
+        p.system_back = &system_back;
         p.overlay_layer = {&overlay_active_all, &overlay_draw_all};
         return p;
     }();

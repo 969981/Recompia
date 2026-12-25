@@ -22,10 +22,6 @@ namespace L = layout;
 constexpr uint8_t kMagic[4] = {'P', 'K', 'P', 'D'};
 constexpr uint16_t kSidecarVersion = 1;
 
-bool g_replay = false;
-bool g_has_pending_enter = false;
-State g_pending_enter;
-
 uint64_t gen_obj(uint64_t base) {
     const uint64_t gm = trip::game_state(base);
     if (!gm) return 0;
@@ -53,7 +49,8 @@ bool active(uint64_t base) {
     if (stg == L::kStageDreamIsland) return true;
     if (stg != L::kStageDreamOffline) return false;
     const uint64_t gm = trip::game_state(base);
-    return gm && (guest::rd<uint8_t>(gm + L::kGmDreamFlags) & 1u) != 0;
+    // Not kGmDreamFlags: the game sets its bit 0 at every area load, so it is on in the free-build town as well.
+    return gm && guest::ok(gm + L::kGmDreamOffline, 1) && guest::rd<uint8_t>(gm + L::kGmDreamOffline) != 0;
 }
 
 uint64_t island_state_ptr(uint64_t base) {
@@ -120,26 +117,8 @@ bool apply_memory(uint64_t base, const State& s, const char* who) {
         guest::wr<uint8_t>(st + L::kDreamStateTarget, s.return_stage ? s.return_stage : 1);
     }
     write_return_stage(base, s.return_stage);
-    // #1270: 0x99a988 gates 0x99ae98 on function flag 0x1d (R + 0x4a26a8 bit 29). Ensure it is set so early-game saves / console
-    // dream enters don't stall at loader state 22 waiting on 0x99ae98 to enable chunk meshing.
-    if (const uint64_t r = save_root(base); r && guest::ok(r + V300(0x4aebacull, 0x4a26a8ull) + (0x1du >> 3), 1)) {
-        const uint64_t faddr = r + V300(0x4aebacull, 0x4a26a8ull) + (0x1du >> 3);
-        const uint8_t cur = guest::rd<uint8_t>(faddr);
-        if ((cur & (1u << (0x1du & 7))) == 0) {
-            guest::wr<uint8_t>(faddr, static_cast<uint8_t>(cur | (1u << (0x1du & 7))));
-            NXLOG_I(kTag, "%s dream: set function flag 0x1d (R+0x4a26ab 0x%02x -> 0x%02x)", who, cur, cur | (1u << (0x1du & 7)));
-        }
-    }
     NXLOG_I(kTag, "%s dream: applied state to memory (%s; gen %d state %d)", who, describe(s).c_str(), g ? 1 : 0, st ? 1 : 0);
     return g != 0 || st != 0;
-}
-
-void clear_phases(uint64_t base) {
-    const uint64_t st = island_state_ptr(base);
-    if (!st) return;
-    guest::wr<uint32_t>(st + L::kDreamStatePhase, 0);
-    guest::wr<uint32_t>(st + L::kDreamStateLeavePhase, 0);
-    guest::wr<uint8_t>(st + L::kDreamStateThemed, 0);
 }
 
 std::vector<uint8_t> encode_sidecar(const State& s) {
@@ -169,20 +148,6 @@ bool decode_sidecar(const uint8_t* data, size_t n, State* out, std::string* why)
     return true;
 }
 
-bool save_disk(const std::string& world_dir, const State& s) {
-    if (world_dir.empty()) return false;
-    std::error_code ec;
-    const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
-    std::filesystem::create_directories(p.parent_path(), ec);
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    const std::vector<uint8_t> b = encode_sidecar(s);
-    f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
-    const bool ok = f.good();
-    NXLOG_I(kTag, "server dream: saved %s (%zu bytes, %s, ok %d)", p.string().c_str(), b.size(), describe(s).c_str(), ok ? 1 : 0);
-    return ok;
-}
-
 bool load_disk(const std::string& world_dir, State* out) {
     if (world_dir.empty()) return false;
     const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
@@ -197,55 +162,5 @@ bool load_disk(const std::string& world_dir, State* out) {
     NXLOG_I(kTag, "server dream: loaded %s (%s)", p.string().c_str(), describe(*out).c_str());
     return true;
 }
-
-void remove_disk(const std::string& world_dir) {
-    if (world_dir.empty()) return;
-    std::error_code ec;
-    const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
-    if (std::filesystem::remove(p, ec)) NXLOG_I(kTag, "server dream: removed %s (left Dream Island)", p.string().c_str());
-}
-
-void set_pending_enter(const State& s) {
-    g_pending_enter = s;
-    g_has_pending_enter = true;
-}
-
-void clear_pending_enter() { g_has_pending_enter = false; }
-
-bool apply_pending_enter(uint64_t base, const char* who) {
-    if (!g_has_pending_enter) return false;
-    g_has_pending_enter = false;
-    return apply_memory(base, g_pending_enter, who);
-}
-
-bool enter(::Ctx* c, uint64_t base, uint8_t requester, const State& s, std::string* why) {
-    const uint64_t st = island_state_ptr(base);
-    if (!st) {
-        if (why) *why = "Dream Island state object is null";
-        return false;
-    }
-    write_return_stage(base, s.return_stage);
-    const uint32_t seed = s.seed ? s.seed : 1u;
-    const float prev_s0 = c->v[0].f[0];
-    c->v[0].f[0] = s.scale > 0.0f ? s.scale : 1.0f;
-    // The replay runs on the server for everyone: the requester must be this process's own member index, or 0x99cac0 undoes the
-    // enter (island phase 0). The asked requester stays in the logs only.
-    const uint32_t own = static_cast<uint32_t>(guest::call(c, base + L::kOwnMemberIndexFn, 0) & 0xffu);
-    NXLOG_I(kTag, "server dream: enter replay for requester %u runs as this process's own member index %u", requester, own);
-    g_replay = true;
-    guest::call_n<6>(c, base + L::kDreamIslandEnter,
-                     {st, own, seed, s.theme ? s.theme : 1u, s.themed ? 1u : 0u, s.param}, guest::scratch(c));
-    g_replay = false;
-    c->v[0].f[0] = prev_s0;
-    const uint32_t phase = guest::rd<uint32_t>(st + L::kDreamStatePhase);
-    NXLOG_I(kTag, "server dream: called kDreamIslandEnter (requester %u, %s): island phase -> %u", requester, describe(s).c_str(), phase);
-    if (phase == 0 || phase == 0x11) {
-        if (why) *why = "kDreamIslandEnter refused it (island phase " + std::to_string(phase) + ")";
-        return false;
-    }
-    return true;
-}
-
-bool replaying() { return g_replay; }
 
 }  // namespace nxrt::games::pkp::world::dream

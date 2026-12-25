@@ -1,12 +1,16 @@
 # World Servers guide
 
-Run a shared world server so up to 4 players can build, explore and play through the story together on one persistent world, even when the original host is not playing.
+Run a shared world server so up to 3 players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
+
+Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
 
 **On this page**
 
 - [What you need](#what-you-need)
 - [Host a server from the launcher](#host-a-server-from-the-launcher)
 - [Join a server from the launcher](#join-a-server-from-the-launcher)
+- [Older co-op saves and worlds](#older-co-op-saves-and-worlds)
+- [Mods in co-op](#mods-in-co-op)
 - [Relay vs direct connect (port forwarding)](#relay-vs-direct-connect-port-forwarding)
 - [World configuration (`server.toml`)](#world-configuration-servertoml)
 - [Console commands](#console-commands)
@@ -17,8 +21,9 @@ Run a shared world server so up to 4 players can build, explore and play through
 ## What you need
 
 - **The same release on the server and every player's PC.** The server checks the build version when a player joins and refuses mismatched builds with a clear message.
-- **Game files set up.** The server runs headless using the same prepared game executable and files as the launcher.
-- **Up to 4 players per world.** Each player gets their own persistent bag, progression data and position on the server.
+- **Co-op set up.** Press **Set up co-op** on the Co-op page once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
+- **Game files of version 3.0.0.** Solo still plays 2.0.1a; co-op does not.
+- **Up to 3 players per world for now.** The game has room for four, and the server takes one place itself. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
 
 ## Host a server from the launcher
 
@@ -27,7 +32,7 @@ Run a shared world server so up to 4 players can build, explore and play through
 3. Choose how friends will connect:
    - **Relay (recommended):** No port forwarding required. Share the **Server ID** (and optional **Password**) with your friends.
    - **Direct connect:** Listen directly on a UDP port (default `47620`). Share your IP address, port and optional password.
-4. Set **Max players** (`1` to `4`) and an optional **Password**, then press **Start server** (or **Start and join**).
+4. Set **Max players** (`1` to `3`) and an optional **Password**, then press **Start server** (or **Start and join**).
 5. Wait until the status changes to **Server ready**. You can press **Join local server** on the same PC to play on your own server, or leave it running for friends.
 6. Use the **Server console** on the **Host a world** tab to run server commands or read live log output, and press **Stop server** when finished so the world saves cleanly.
 
@@ -39,6 +44,27 @@ Run a shared world server so up to 4 players can build, explore and play through
    - **Connection:** either the host's **Server ID** (for relay) or **Server address** and **Port** (for direct connect, default `47620`).
    - **Password:** if the host set one.
 3. Press **Add world**, then **Join** next to it in **Saved worlds**. The launcher starts the game directly into the server's world without overwriting your local single-player save.
+
+## Older co-op saves and worlds
+
+- **Saves from the first online co-op** (the `coop-saves` folder) are listed when you create a world. **Make a world from it** copies the islands, houses, creatures and story progress of one save, with the character, bag and coins of the player whose copy it is. If players got differently far, use the copy of the player who is furthest: the others' own progress is not carried over. The old save is not changed.
+  - **The other players keep their own character.** They join as usual, with the first profile, from the PC that has their copy of that save. The first time, they get their name, look, items and coins from it, and a message says so. A single-player save is not used for this.
+  - **Somebody who plays in that world already** gets their old items and coins on top of what they have, up to 999,999 coins, and keeps the name and look chosen there. The items come over all together or not at all: if the bag has no room, put things into a box, leave and join again.
+  - **The owner of a world made with 0.26.0** started with an outdated bag. At the next join, they get the items that were missing.
+  - If an old copy cannot be read, the player joins without it and is told. It is tried again at each join.
+  - Players 2 to 4 of a **split screen** save start with a new character.
+- **A world made with game 2.0.1a** goes on as a copy for 3.0.0, with everybody's bags and money. The old world is not changed. Once the copy was played on 3.0.0, 2.0.1a cannot open it any more.
+
+## Mods in co-op
+
+Mods you switched on in the launcher also run in co-op when they only change your own game: pictures, sound, texts, the interface and similar. These stay off for now, and a message at the start names them:
+
+- Mods that change the game for others, such as stack sizes, weather or the length of a day. The server would have to run them too.
+- Community Achievements. It would count what everyone does in the shared world as your own.
+
+Mods that need hook points in the game, such as most camera mods, work in co-op after the launcher has built the game again. It asks for that with **Set up again** as soon as the mods you have on need other hook points, for Solo and co-op together. If the message at the start still names such a mod, `setup.log` says why.
+
+Your switches stay as they are, so the same mods still run in Solo. Players may have different mods on. The log `client.log` has one line for each mod.
 
 ## Relay vs direct connect (port forwarding)
 
@@ -55,10 +81,10 @@ Each world folder has a `server.toml` file created automatically on first start.
 |---|---|---|
 | `world_name` | `"My World"` | Display name of the world. |
 | `port` | `47620` | UDP port for direct connections. |
-| `max_players` | `4` | Maximum simultaneous players (`1` to `4`). |
+| `max_players` | `3` | Maximum simultaneous players (`1` to `3` for now). A higher value counts as `3`. |
 | `password` | `""` | Optional password required to join (empty = open). |
-| `autosave_minutes` | `10` | How often the server saves the world automatically (`0` disables timed autosave). |
-| `backup_every` | `6` | Create a timestamped backup folder every N autosaves (`0` disables automatic backups). |
+| `autosave_minutes` | `3` | How often the server saves the world automatically while someone plays (`0` disables timed autosave). |
+| `backup_every` | `20` | Create a timestamped backup folder every N autosaves (`0` disables automatic backups). |
 | `backups_kept` | `10` | Number of recent backups to keep before pruning the oldest ones. |
 | `pause_when_empty` | `false` | When `true`, freezes the world clock and AI while 0 players are connected. |
 | `log_level` | `"info"` | Log verbosity (`error`, `warn`, `info`, `debug`). |
@@ -81,8 +107,10 @@ Type commands in the launcher's **Console** box or into standard input when runn
 | `gather-logs` | Collects the logs of the server and of every connected player into one zip for a bug report: `world-logs-<date>-<time>.zip` in `<world>/world-server/`. Players are asked over the connection and have up to 60 seconds to answer; IP addresses are hidden. |
 | `import [uuid]` | Requests a one-time single-player save import into the server world. |
 | `give <slot> <item> <count>` | Adds `count` (`1`–`255`) of item `item` (`1`–`0x1fff`) to player slot `0`–`3`'s authoritative bag and syncs their bag record. |
+| `putaside <list> <item> <count>` | For test worlds: puts `count` (`1`–`99`) of item `item` into the PC's Get Items page. List `0` holds orders, list `1` things put aside. |
 | `setblock <x> <y> <z> <block>` | Sets the cell at `(x, y, z)` to block ID `block` (`0`–`0x7ff`) and streams the change to all connected clients. |
 | `tp <slot> <x> <y> <z> <heading>` | Teleports player slot `0`–`3` to `(x, y, z)` facing `heading` (radians). |
+| `endtalk` | Forces the running talk to its end and lets its player go. What the talk had not recorded yet is lost. |
 | `tpnpc <chara> <slot>` | Teleports resident `chara` in front of player slot `0`–`3`. |
 | `travel <stage>` | Moves the world to the given area stage number (`1`–`31`). |
 | `dream <seed> [theme] [themed]` | Enters a Dream Island with the given seed, optional theme (`1` default), and optional themed flag (`0` or `1`). Use `dream leave` to return. |
@@ -94,8 +122,8 @@ Type commands in the launcher's **Console** box or into standard input when runn
 
 ## Autosaves and backups
 
-- The server writes world saves and per-player records inside `<world>/world-server/`.
-- Timed autosaves run every `autosave_minutes` (default 10 minutes), and a clean `stop` always saves before exiting.
+- The server writes the world save, with all shared progress, to `<world>/account/`, and each player's own record (bag, money, position, ability points) to `<world>/world-server/`.
+- Timed autosaves run every `autosave_minutes` (default 3 minutes) while someone plays, and a clean `stop` always saves before exiting.
 - Every `backup_every` autosaves (or whenever you run `backup`), the server copies the world into `<world>/world-server/backups/<YYYYMMDD-HHMMSS>/`, skipping temporary and log files, and keeps the newest `backups_kept` copies.
 - **Restoring a backup:** stop the server, back up the current world folder just in case, copy the files from the chosen timestamped folder in `world-server/backups/` back into the world folder, and start the server again.
 - **After an unexpected shutdown:** restart the server on the same world folder. The world resumes from the last completed save; only changes made since that save are lost.
@@ -108,8 +136,8 @@ These tools are intended for contributors and QA testing and are disabled or com
 
 The clean-room world client enforces that all authoritative world and save mutations happen on the server. The write-wall mode can be configured under `[world]`:
 
-- `hard` (default in dev builds): intercepts and flags every unauthorized client write or cut gameplay-logic path.
-- `detect` (default in release builds): logs violations without hard-failing.
+- `hard`: intercepts and flags every unauthorized client write or cut gameplay-logic path.
+- `detect` (default): logs violations without hard-failing.
 - `census`: logs a summary of write-wall activity for diagnostics.
 
 ### Loopback JSON-RPC dev bridge (`NXRT_TEST_BRIDGE_PORT`)
@@ -122,14 +150,14 @@ In builds compiled with `NXRT_TESTTOOLS=1`, setting the environment variable `NX
 
 ### Differential & reconnect test harness (`tools/world-diff/run_diff.py`)
 
-Run automated side-by-side verification comparing solo play (`pkp`) against `recompia-server` + `recompia-world` on the same save copy:
+This developer harness compares solo play (`pkp`) against `recompia-server` + `recompia-world` on the same save copy:
 
 - `--mode diff --scenarios 1,2,3,4,5,6,7,8,9,10`: runs all 10 core gameplay scenarios (break, pickup, place, native Bag open, drop, pickup drop, walk & NPC replication, native talk/choices, quest/MainMenu, PC center), verifies save-domain parity and zero write/logic wall violations, and writes an HTML report.
 - `--mode reconnect`: verifies persistent client UUID, player seating, and zero wall violations across 3 consecutive cold reconnects.
 
 ## Troubleshooting
 
-- **Build mismatch when joining:** make sure the host and all players are on the exact same release and have completed **Set up** in the launcher.
+- **Build mismatch when joining:** make sure the host and all players are on the exact same release and have completed **Set up** in the launcher, and **Set up co-op** or **Update co-op** on the Co-op page if it shows.
 - **Cannot connect via direct connect:** check that the server status is **Ready**, the UDP port matches on both sides, and your firewall/router allows UDP traffic on that port.
 - **Cannot connect via relay:** confirm both host and players use the exact same **Relay** address and **Server ID**.
 - **World folder has no save yet:** create a world through **New / Copy** in the launcher's **Co-op** section so the folder is initialized properly.

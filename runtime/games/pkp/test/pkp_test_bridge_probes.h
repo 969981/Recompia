@@ -29,8 +29,19 @@ void probes_game_frame(::Ctx* c, uint64_t base);
 bool stage_is_up(uint64_t base);
 uint8_t current_area(uint64_t base);
 bool title_name_missing(::Ctx* c, uint64_t base);
+// Role::container of the two world programs: the slots with something in them (slot, item word, count).
+template <class Slots>
+std::string slots_json(const Slots& slots) {
+    std::string out = "[";
+    for (size_t i = 0; i < slots.size(); ++i) {
+        if (!slots[i].count) continue;
+        if (out.size() > 1) out += ",";
+        out += "{\"slot\":" + std::to_string(i) + ",\"item\":" + std::to_string(slots[i].item) + ",\"count\":" + std::to_string(slots[i].count) + "}";
+    }
+    return out + "]";
+}
 
-// Handles pos, bag, ui.screen, talk.text, npcs, target, ability, r_digest, wall.violations, tp, time.freeze, weather, npc.hold.
+// Handles pos, bag, box, ui.screen, talk.text, npcs, target, ability, r_digest, wall.violations, tp, time.freeze, weather, npc.hold.
 // Returns true if the method was recognized (*ok_out says whether it succeeded, *reply_out holds result JSON or error string).
 bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
                     std::string* reply_out);

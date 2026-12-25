@@ -26,7 +26,7 @@
 //
 // A floor cell the ray hits beside the character also gives the heading (the direction to that cell), so looking down picks that cell.
 // When an ability's action really starts (0x710027e5d8 in StartAction, right before it records the action id: w28 = id, x19 = the
-// action component) the character snaps to the same heading (its copy, the movement controller's and, in the save-data mode, the save's), so the animation plays toward the target. It does not turn otherwise.
+// action component) the character snaps to the same heading (its copy, the movement controller's and, in the save-data mode, the save's: not in co-op, whose lift reads the character's copy), so the animation plays toward the target. It does not turn otherwise.
 //
 // The aim is held for the action (#535): the view it was taken from (the camera ray's origin and direction) is kept at that start and every
 // hook below reads the kept one while the action runs (the action component's id, layout::kActionId, still that ability's). The swing
@@ -95,11 +95,12 @@ constexpr uint64_t kSwingLive = M(0x75c4b0);        // mid: in the live hit shap
 constexpr uint64_t kPitchRead = M(0x77ab38);        // mid: in the row helper after the pitch wrap (s5 = pitch, x22 = character, w21 = extremes allowed)
 using layout::kWorld;
 constexpr uint64_t kCollisionMeta = M(0x36df706);   // u16[block id]: bit 0 = solid for the tool rays
-constexpr uint64_t kActionStart = M(0x2a54f8);      // mid: StartAction, the action really starts (w28 = action id, x19 = action component)
-constexpr uint64_t kActionOwner = 0x978;         // action component: the character
+using layout::kActionStart;
+using layout::kActionOwner;
 using layout::kAction;
 using layout::kActionId;
-constexpr uint32_t kFirstAbility = 878, kLastAbility = 885;  // the abilities' actions (Leafage, Rototiller, Water Gun, swing tools)
+using layout::kFirstAbility;
+using layout::kLastAbility;
 // character heading (layout::kHeading), save heading: both kPlayerMode and kPlayerModeByte 0 = the heading lives in the save data
 using layout::kHeading;
 using layout::kSaveRoot;
@@ -151,6 +152,7 @@ struct Held {
 
 struct State {
     uint64_t base = 0;
+    bool own_save = true;   // FeatureInstall::own_save
     Held held;
     uint64_t logged = 0;
     uint64_t logged_pitch = 0;
@@ -569,13 +571,14 @@ int hook_action_start(::Ctx* c, uint64_t, void*) {
     if (move) std::memcpy(reinterpret_cast<void*>(move + kController + kControllerYaw), &yaw, sizeof yaw);
     const uint64_t save = rd<uint64_t>(g.base + kSaveRoot);
     const bool alt = rd<uint32_t>(ch + kPlayerMode) == 0 && rd<uint8_t>(ch + kPlayerModeByte) == 0;
-    if (alt && save) std::memcpy(reinterpret_cast<void*>(save + kSaveHeading), &yaw, sizeof yaw);
+    if (alt && save && g.own_save) std::memcpy(reinterpret_cast<void*>(save + kSaveHeading), &yaw, sizeof yaw);
     return 0;
 }
 
 void install(const FeatureInstall& in) {
     const uint64_t base = in.base;
     g.base = base;
+    g.own_save = in.own_save;
     if (!settings::get_bool(settings::Key::CameraAim)) {
         NXLOG_I(kTag, "camera aim: off");
         return;

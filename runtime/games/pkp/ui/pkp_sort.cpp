@@ -61,6 +61,7 @@ struct State {
     int client = -1;                              // the key guide client
     std::atomic<uint64_t> widget{0};              // the key guide widget that last filled a "Hold to Sort" part
     uint64_t row = 0;                             // key guide 126's table row
+    uint64_t layout = 0;                          // the layout of the part last filled with it (guest thread)
     std::atomic<bool> click{false};               // a click on the prompt (main thread), taken at the screen's next frame
 };
 State g;
@@ -110,26 +111,34 @@ int hook_screen_frame(::Ctx* c, uint64_t, void*) {
 // The screen is open now (its per-frame hook ran within the reopen gap).
 bool screen_up() { return g.screen && std::chrono::steady_clock::now() - g.last_frame < kReopenGap; }
 
-// A "Hold to Sort" part is filled while the bag / container screen is up: its layout takes the menu pointer's clicks.
+// A part filled with "Hold to Sort" takes the menu pointer's clicks until the widget fills the same part with another prompt. The screen
+// may have had no frame yet: the click checks that it is up.
 void part_filled(::Ctx* c, const key_guide::Part& p) {
     if (!g.row) g.row = key_guide::guide_row(c, kHoldToSortGuide);
-    if (!g.row || p.row != g.row || !screen_up()) return;
-    g.widget = p.widget;
-    key_guide::set_click_layout(g.client, key_guide::layout_of(c, p));
+    if (!g.row) return;
+    const uint64_t lay = key_guide::layout_of(c, p);
+    if (p.row == g.row) {
+        g.widget = p.widget;
+        g.layout = lay;
+    } else if (lay && lay == g.layout) {
+        g.layout = 0;
+    } else {
+        return;
+    }
+    key_guide::set_click_layout(g.client, g.layout);
 }
 
-// Main thread: a left click on the prompt. Taken only while the screen is up and its key guide still shows "Hold to Sort" (the widget
-// reuses its part instances for other sets, whose clicks go on as before).
+// Main thread: a left click on the part. Not decided by the widget's entry list: the game empties it soon after the layout pass, while
+// the parts stay on screen.
 bool click(play::Act* act) {
-    key_guide::Entries e;
-    if (!screen_up() || !key_guide::entries(g.widget.load(), &e)) return false;
-    for (uint64_t i = 0; i < e.count; ++i)
-        if (e.id(i) == kHoldToSortGuide) {
-            g.click = true;
-            *act = play::Act::None;
-            return true;
-        }
-    return false;
+    const bool up = screen_up(), shown = key_guide::shown(g.widget.load());
+    if (!up || !shown) {
+        NXLOG_I(kTag, "inventory sort: a click on Hold to Sort not taken (screen up %d, key guide shown %d)", up ? 1 : 0, shown ? 1 : 0);
+        return false;
+    }
+    g.click = true;
+    *act = play::Act::None;
+    return true;
 }
 
 void install(const FeatureInstall& in) {

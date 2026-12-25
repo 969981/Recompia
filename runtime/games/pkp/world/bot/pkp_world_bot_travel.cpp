@@ -58,13 +58,7 @@ std::vector<proto::Travel> Traveller::on_message(const proto::Travel& t, double 
             t.text.c_str());
     std::vector<proto::Travel> out;
     switch (t.type) {
-        case proto::TravelType::Ask:
-            ask_ = t;
-            ask_.snapshot.clear();
-            vote_due_ = policy_ != proto::TravelVote::None;
-            vote_at_ = now_s + kAnswerDelay;
-            if (!vote_due_) NXLOG_I(kTag, "%s: does not answer move %u (policy none: the server counts it as yes after %u s)", name_.c_str(), t.id, t.wait_s);
-            break;
+        case proto::TravelType::Notice: break;   // nothing to answer
         case proto::TravelType::Cancel:
             vote_due_ = false;
             holding_ = false;

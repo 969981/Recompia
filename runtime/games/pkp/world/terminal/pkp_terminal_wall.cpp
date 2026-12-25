@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -15,18 +15,39 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_site_check.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/kernel.h"
 #include "nxrt/log.h"
+#include "world/terminal/pkp_terminal_activity.h"
+#include "world/terminal/pkp_terminal_album.h"
+#include "world/terminal/pkp_terminal_box.h"
+#include "world/terminal/pkp_terminal_challenge_flags.h"
+#include "world/terminal/pkp_terminal_character.h"
+#include "world/terminal/pkp_terminal_daily_finds.h"
+#include "world/terminal/pkp_terminal_day.h"
+#include "world/terminal/pkp_terminal_ui_stores.h"
+#include "world/shared/pkp_world_trace.h"
 #include "nxrt/memory.h"
 #include "nxrt/write_watch.h"
 #include "ui/pkp_screens.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_anim.h"
+#include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 #include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_item_requests.h"
+#include "world/terminal/pkp_terminal_liquid.h"
+#include "world/terminal/pkp_terminal_mode.h"
+#include "world/terminal/pkp_terminal_moves.h"
+#include "world/terminal/pkp_terminal_pp.h"
+#include "world/terminal/pkp_terminal_story_notices.h"
+#include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_tunnel.h"
+#include "world/terminal/pkp_terminal_writer_log.h"
 
 namespace nxrt::games::pkp::world::terminal::wall {
 namespace {
@@ -37,33 +58,13 @@ using proto::kTag;
 
 constexpr uint64_t kPage = 0x1000;
 constexpr uint64_t kAllocGran = 0x10000;
-constexpr uint64_t kSaveRootSize = V300(0x170a3c0ull, 0x171b4e0ull);  // single contiguous allocation in 0x22f520
-
-constexpr uint64_t kDigSpotReward = M(0xa4af20);   // non-A1 side effect inside SetBlock (0x137e20)
-// F3 Census remaining R writers (all eliminated cleanly -> zero hot-page exclusions!):
-constexpr uint64_t kCamPostUpdate = M(0x893a0);    // camera post-step: skip R+0x6cfde0..+0x6cfde8 save-sync, keep vt+0x38 + 0x83d00 + timers
-constexpr uint64_t kCamPostCore = M(0x89560);
-constexpr uint64_t kMinimapJob = M(0x11619c0);     // m_mapSaveData (R+0x4a5428) background minimap reveal worker (calls 0x1047704)
-constexpr uint64_t kMinimapWriter = M(0x1166ba4);  // m_mapSaveData (R+0x4a5428) minimap reveal writer
-constexpr uint64_t kArrivalFlagsA = M(0x551940);   // item/dex/tutorial save-flag sync (R+0x94630)
-constexpr uint64_t kArrivalFlagsB = M(0x551ea0);   // event/campaign/area flag writer (R+0x6cecb4)
-constexpr uint64_t kPartyRestore = M(0x6d29a0);    // party/follower save-restore (R+0x740154)
-// Follow-up census leaf R writers (0x300080/vt+0x60/0x1e31c0 + live deck-world joins):
-constexpr uint64_t kSaveLeafA = M(0x3509c0);       // R+0x779c5b
-constexpr uint64_t kSaveLeafB = M(0x429d88);       // R+0x76766c
-constexpr uint64_t kSaveLeafC = M(0x356444);       // R+0x7aa9c0
-constexpr uint64_t kSaveLeafD = M(0x2e29a4);       // R+0x7b8279
-constexpr uint64_t kSaveLeafE = M(0x2d02c0);       // R+0x7b80f0
-constexpr uint64_t kEnvSaveLeaf = M(0x54e3a0);     // R+0x13d3a5a
-constexpr uint64_t kStageSaveLeafA = M(0xaa96d8);  // R+0x13e29c0..a80
-constexpr uint64_t kStageSaveLeafB = M(0x681fb8);  // R+0xa51590
-constexpr uint64_t kPlayerSaveFlag = M(0x308ff0);  // R+0x7416b4 (player status/form save mirror inside 0x2d9b20)
-constexpr uint64_t kPlayerSaveTool = M(0x317340);  // R+0x13e0990 (equipped/active tool save mirror inside 0x2d9b20)
-constexpr uint64_t kAbilityUseSave = M(0x328880);  // R+0x250c58 / R+0x6d82ec (ability PP/stamina + use-count save writer)
 
 thread_local int g_owner_depth = 0;
+thread_local int g_tunnel_response_depth = 0;
+thread_local bool g_in_bag_edit = false;
 
 struct State {
+    bool break_pending = false, break_roles = false;
     uint64_t base = 0;
     Mode mode = Mode::Census;
     uint64_t root = 0;
@@ -76,15 +77,14 @@ struct State {
     bool is_armed = false;
     std::atomic<uint64_t> violations{0};
     std::atomic<uint64_t> logic_violations{0};
+    std::atomic<uint64_t> habitat_tick_skips{0};
+    std::atomic_flag building_role_logged{};
     std::mutex log_mu;
     std::unordered_map<uint64_t, uint64_t> seen;  // key = (page << 24) ^ (guest_fn & 0xffffff) -> hit count
 #if NXRT_TESTTOOLS
     std::vector<ViolationEntry> entries;
 #endif
     std::vector<uint64_t> written_scratch;
-    std::unordered_map<uint16_t, int64_t> pickup_drop_cd_ms;
-    std::unordered_map<uint64_t, int64_t> pickup_part_cd_ms;
-    std::unordered_map<uint32_t, int64_t> actor_hit_cd_ms;
     uint64_t cached_own_actor = 0;
     uint16_t cached_own_mov_idx = 0xffffu;
 };
@@ -106,13 +106,51 @@ const char* mode_name(Mode m) {
 const char* domain_of(uint32_t off) {
     for (const L::WorldDomain& d : L::kWorldDomains)
         if (off >= d.from && off < d.to) return d.name;
-    if (off >= V300(0x1400f30u, 0x13d3a60u) && off < V300(0x1401df0u, 0x13d4920u)) return "m_systemSave";
+    if (off >= L::kSaveSystemPart && off < L::kSaveCommon) return "m_systemSave";
     return "unmapped";
 }
 
 ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
     if (g_owner_depth > 0) return ww::FaultAction::Release;
     State& s = st();
+    if (s.root && addr >= s.root) {
+        const uint64_t r_off = addr - s.root;
+        // Client-owned own player's skill record (slot 0: PP and food-buff fields).
+        // Other players' skill records (slots 1..3) and all server-owned domains remain guarded.
+        constexpr uint64_t kOwnSkillStart = L::kSaveSkills;
+        constexpr uint64_t kOwnSkillEnd = L::kSaveSkills + L::kSkillSize;
+        if (r_off >= kOwnSkillStart && r_off < kOwnSkillEnd) {
+            return ww::FaultAction::Release;
+        }
+        if (L::touches_client_own(r_off, 1)) return ww::FaultAction::Release;   // the player's own bytes, never the world's
+        if (box::may_write(r_off)) return ww::FaultAction::Release;   // the game's box screen moving items (pkp_terminal_box.h)
+        if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
+        if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)
+        if (daily_finds::may_write(r_off)) return ww::FaultAction::Release;   // a find that is over (pkp_terminal_daily_finds.h)
+        if (item_requests::edits_building(s.root, r_off)) return ww::FaultAction::Release;   // a kit this player opens or closes
+        if (r_off >= L::kHouseInside && r_off < L::kHouseInside + 4) return ww::FaultAction::Release;   // which house its player is in
+        if (r_off >= L::kPhotoAlbum && r_off < L::kSaveRootSize) return ww::FaultAction::Release;   // the player's own photo album
+        if (album::may_write(r_off)) return ww::FaultAction::Release;   // what the game's packing renews while it writes that album
+        // The photo screen marks what was photographed for the first time; the server is told (pkp_terminal_photo_count.h).
+        if (r_off > L::kPhotoHistory && r_off <= L::kPhotoHistory + L::kPhotoSubjectMax) return ww::FaultAction::Release;
+        // Ground items: every game moves its own copy, as in the game's own online play; the server sends where an item came to rest.
+        constexpr uint64_t kDropSaveEnd = L::kDropSave + uint64_t{L::kDropImportantCount + L::kDropNormalCount} * L::kDropElemSize;
+        if (L::kDropSave && r_off >= L::kDropSave && r_off < kDropSaveEnd) return ww::FaultAction::Release;
+        constexpr uint64_t kOnlineBagStart = L::kSaveCommon + L::kBagOnline;
+        constexpr uint64_t kOnlineBagEnd = kOnlineBagStart + proto::kBagSlots * items::kSlotSize;
+        // The game's own screens change the bag themselves before they ask the host: the bag screen moves a stack between the bag and the
+        // pocket row and sends the whole bag when it closes, the trade screen puts the ware, or a payment given back, into it,
+        // an event the item it gives.
+        if (r_off >= kOnlineBagStart && r_off < kOnlineBagEnd && item_requests::edits_bag()) return ww::FaultAction::Release;
+        if (g_tunnel_response_depth > 0) {
+            constexpr uint64_t kSelSlotStart = L::kSelectedSlot;
+            constexpr uint64_t kSelSlotEnd = kSelSlotStart + 4;
+            if ((r_off >= kOnlineBagStart && r_off < kOnlineBagEnd) ||
+                (r_off >= kSelSlotStart && r_off < kSelSlotEnd)) {
+                return ww::FaultAction::Release;
+            }
+        }
+    }
     const uint64_t count = s.violations.fetch_add(1, std::memory_order_relaxed) + 1;
     const uint64_t guest_fn = nxrt::guest_function_of(host_rip);
     const uint64_t fn_rel = (guest_fn && s.base && guest_fn >= s.base) ? (guest_fn - s.base) : guest_fn;
@@ -142,7 +180,17 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
                 static_cast<unsigned long long>(count), mode_name(s.mode), r_off, dom,
                 static_cast<unsigned long long>(addr), static_cast<unsigned long long>(fn_rel),
                 static_cast<unsigned long long>(host_rip), static_cast<unsigned long long>(hits));
+        if (count == 1 && s.mode == Mode::DetectLog) trace::report(trace::client, "write-wall-detected");
         if (s.mode == Mode::HardFail) {
+            // The lift synchronizes registers at call boundaries. Record the last snapshot
+            // without walking guest memory or taking memory-map locks inside the fault handler.
+            if (const auto* ctx = kernel::current_ctx()) {
+                NXLOG_E(kTag, "write-wall last guest call lr=%llx fp=%llx x19=%llx x20=%llx x21=%llx x22=%llx",
+                        static_cast<unsigned long long>(ctx->x[30]), static_cast<unsigned long long>(ctx->x[29]),
+                        static_cast<unsigned long long>(ctx->x[19]), static_cast<unsigned long long>(ctx->x[20]),
+                        static_cast<unsigned long long>(ctx->x[21]), static_cast<unsigned long long>(ctx->x[22]));
+            }
+            trace::report(trace::client, "write-wall-abort");
             nxrt::log_flush();
             std::abort();
         }
@@ -154,149 +202,122 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
 // Non-A1 dig-spot/drop/sound trigger inside SetBlock (0x137e20): never run on terminal client.
 // Replicated server cell applies run inside OwnerScope (g_owner_depth > 0); only count unauthorized calls outside OwnerScope.
 int on_dig_spot_reward(::Ctx*, uint64_t, void*) {
-    if (g_owner_depth == 0) record_logic_violation("dig_spot_reward invoked on client", kDigSpotReward);
+    if (g_owner_depth == 0) record_logic_violation("dig_spot_reward invoked on client", L::kDigSpotReward);
     return 1;
 }
 
-// Wholesale off-R replacements for SetPosition (0x2e3e1c), GetPosition (0x2e4084), SetHeading (0x2e4314),
-// and GetHeading (0x2e4420): read/write the actor's off-R transform fields (+kPosition, +kHeading, body +0x70/+0x80/+0xb8)
-// directly without touching R or inspecting link registers.
-int on_set_position(::Ctx* c, uint64_t, void*) {
-    const uint64_t base = st().base;
-    const uint64_t actor = c->x[0];
-    const uint64_t pos_ptr = c->x[1];
-    const uint32_t sync_body = static_cast<uint32_t>(c->x[2]);
-    if (!base || !actor || !pos_ptr || !guest::ok(pos_ptr, 16) || !guest::ok(actor + L::kPosition, 16)) return 1;
-    float p[4];
-    std::memcpy(p, reinterpret_cast<const void*>(pos_ptr), sizeof p);
-    const float raw_y = p[1];
-    // Native 0x2e3e1c Y-floor clamp when the world global is active.
-    if (guest::deref(base + L::kWorld) != 0) {
-        const int32_t cell_y = static_cast<int32_t>(std::trunc(raw_y / 100.0f));
-        if (static_cast<int16_t>(cell_y & 0xffff) < 1) p[1] = 100.0f;
+// Only the server advances construction. Keep the native visitor update for presentation.
+int building_visitor(::Ctx* c, uint64_t, void*) {
+    if (!st().building_role_logged.test_and_set(std::memory_order_relaxed))
+        NXLOG_I(kTag, "write-wall: building update uses native visitor path (previous role bit %u)", unsigned(c->x[0] & 1));
+    c->x[0] = 1;
+    return 0;
+}
+
+// Popup A keeps native tutorial eligibility and UI, and writes to private rows. Only the server records unlocks and seen flags.
+int present_tip(::Ctx* c, uint64_t, void*) {
+    if ((c->x[0] & 0xff) == 0 && (c->x[3] & 1)) {
+        trace::activity(trace::client, "tutorial id=%u persistent history protected", unsigned(c->x[1]));
+        c->x[3] &= ~uint64_t{1};
     }
-    // Native 0x2e3e1c early-return guard below the stage floor limit (compares raw input y).
-    const uint64_t guard = guest::deref(base + L::kSetPosGuardRoot);
-    if (guard && guest::ok(guard + L::kSetPosGuardActive, 1) &&
-        guest::rd<uint8_t>(guard + L::kSetPosGuardMode) <= 5 &&
-        guest::rd<uint8_t>(guard + L::kSetPosGuardActive) != 0) {
-        const uint64_t s0 = guest::deref(guest::deref(base + L::kGotVisCfg));
-        const uint64_t s1 = s0 ? guest::deref(s0 + 8) : 0;
-        if (s1 && guest::ok(s1 + L::kSetPosLimitOff, 4)) {
-            const float limit = static_cast<float>(guest::rd<int32_t>(s1 + L::kSetPosLimitOff)) - 100.0f;
-            if (raw_y <= limit) return 1;
-        }
-    }
-    std::memcpy(reinterpret_cast<void*>(actor + L::kPosition), p, sizeof p);
-    if (sync_body && guest::ok(actor + L::kPlayerBody, 8)) {
-        const uint64_t body = guest::rd<uint64_t>(actor + L::kPlayerBody);
-        if (body && guest::ok(body + L::kBodyFlags, 2)) {
-            std::memcpy(reinterpret_cast<void*>(body + L::kBodyPos0), p, sizeof p);
-            std::memcpy(reinterpret_cast<void*>(body + L::kBodyPos1), p, sizeof p);
-            const uint16_t flags = guest::rd<uint16_t>(body + L::kBodyFlags);
-            guest::wr<uint16_t>(body + L::kBodyFlags, static_cast<uint16_t>(flags & ~uint16_t{5}));
-        }
-    }
-    return 1;
+    return 0;
 }
 
-int on_get_position(::Ctx* c, uint64_t, void*) {
-    c->x[0] = c->x[0] + L::kPosition;
-    return 1;
-}
-
-int on_set_heading(::Ctx* c, uint64_t, void*) {
-    const uint64_t actor = c->x[0];
-    float h = c->v[0].f[0];
-    if (!actor || !std::isfinite(h) || !guest::ok(actor + L::kHeading, 4)) return 1;
-    constexpr float kPi = 3.14159265358979323846f;
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    if (h > kPi) h -= kTwoPi;
-    else if (h < -kPi) h += kTwoPi;
-    guest::wr<float>(actor + L::kHeading, h);
-    return 1;
-}
-
-int on_get_heading(::Ctx* c, uint64_t, void*) {
-    const uint64_t actor = c->x[0];
-    std::memset(&c->v[0], 0, sizeof c->v[0]);
-    if (actor && guest::ok(actor + L::kHeading, 4)) c->v[0].f[0] = guest::rd<float>(actor + L::kHeading);
-    return 1;
-}
-
-// Camera post-step (0x83b40): runs vt+0x38 + 0x83d00(cm, dt) + timers without the pure save-sync write to R+0x6cfde0..+0x6cfde8.
-int on_cam_post_update(::Ctx* c, uint64_t, void*) {
-    const uint64_t base = st().base;
-    const uint64_t cm = c->x[0];
-    if (!base || !cm || !guest::ok(cm + V300(0xd4cull, 0xd0cull), 4)) return 0;
-    if (guest::rd<uint8_t>(cm + V300(0xd0aull, 0xccaull)) == 0) return 1;
-    const float dt = c->v[0].f[0];
-    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08ull, 0xcc8ull)));
-    if (idx >= 0 && idx < 16) {
-        const uint64_t cam = guest::rd<uint64_t>(cm + V300(0xc98ull, 0xc58ull) + static_cast<uint64_t>(idx) * 8);
-        if (cam && guest::ok(cam, 8)) {
-            const uint64_t vt = guest::rd<uint64_t>(cam);
-            if (vt && guest::ok(vt + 0x38, 8)) {
-                const uint64_t fn = guest::rd<uint64_t>(vt + 0x38);
-                if (fn) guest::call(c, fn, cam);
-            }
-        }
-    }
-    c->v[0].d[0] = 0;
-    c->v[0].d[1] = 0;
-    c->v[0].f[0] = dt;
-    guest::call(c, base + kCamPostCore, cm);
-    guest::wr<uint8_t>(cm + V300(0xd0bull, 0xccbull), 1);
-    const float t0 = guest::rd<float>(cm + V300(0xd44ull, 0xd04ull));
-    if (t0 > 0.0f) guest::wr<float>(cm + V300(0xd44ull, 0xd04ull), t0 - dt);
-    const float t1 = guest::rd<float>(cm + V300(0xd48ull, 0xd08ull));
-    if (t1 > 0.0f) guest::wr<float>(cm + V300(0xd48ull, 0xd08ull), t1 - dt);
-    return 1;
+int on_tip_unlock(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    return ui_stores::tip_unlock(c->x[0], static_cast<uint32_t>(c->x[1]) & 0xffff, c->x[2] & 1) ? 1 : 0;
 }
 
 int cut_server_writer(::Ctx*, uint64_t, void*) { return 1; }
 
 int cut_outside_owner(::Ctx*, uint64_t, void*) { return g_owner_depth == 0 ? 1 : 0; }
 
-// Native equipped-slot sync (0x2e8678 kSetSlot / 0x2ec198 kBagHotbarSyncB):
-// Write u16 bag_slot to R+kSelectedSlot via write_save (zero violations), refresh native item bar, and sync to server.
-void apply_selected_slot(::Ctx* c, uint16_t bag_slot) {
-    const uint64_t base = st().base;
-    const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
-    if (root) write_save(root, static_cast<uint32_t>(L::kSelectedSlot), &bag_slot, sizeof bag_slot);
-    if (base) guest::call(c, base + L::kItemBarRefresh, 0, 1, 1);
-    input::notify_bar_slot(bag_slot);
-}
-
-int on_native_set_slot(::Ctx* c, uint64_t, void*) {
+int on_scene_queued(::Ctx* c, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
-    const uint16_t bag_slot = static_cast<uint16_t>(c->x[1] & 0xffffu);
-    apply_selected_slot(c, bag_slot);
+    story_notices::scene(static_cast<uint32_t>(c->x[1]) & 0xffff, c->x[30] - st().base);
     return 1;
 }
 
-int on_native_hotbar_sync_b(::Ctx* c, uint64_t, void*) {
+// Worker-thread habitat/weather countdown tick: server-owned write to R+0xa447e8..0xa447f8 / R+0xa447c8.
+// Cut outside OwnerScope on the client; rate-limit the skip log (1st hit, then every 1000th) so logs prove it ran and was cut.
+int on_habitat_countdown_tick(::Ctx*, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
-    const uint8_t idx = static_cast<uint8_t>(c->x[1] & 0xffu);
-    const uint16_t bag_slot = idx <= 9 ? static_cast<uint16_t>(L::kHandySlot0 + idx) : static_cast<uint16_t>(0xffffu);
-    apply_selected_slot(c, bag_slot);
-    return 1;
-}
-
-// Native ability setter (0x2f85f0): update off-R own+kPlayerAbility and native HUD/SFX via 0x2d7440,
-// omit R+0x13e09a4 write, and notify recompia-server so server ability stays in sync.
-int on_native_ability_set(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    const uint64_t base = st().base;
-    const uint64_t actor = c->x[0];
-    const uint8_t ab = static_cast<uint8_t>(c->x[1] & 0xffu);
-    const uint64_t own = base ? players::in_slot(base, 0) : 0;
-    if (own && actor == own && ab <= 60 && guest::ok(own + L::kPlayerAbility, 1)) {
-        guest::wr<uint8_t>(own + L::kPlayerAbility, ab);
-        guest::call(c, base + L::kAbilityPresent, own);
-        input::notify_ability(ab);
+    const uint64_t n = st().habitat_tick_skips.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1 || n % 1000 == 0) {
+        NXLOG_I(kTag, "write-wall: skipped server-owned habitat countdown tick outside OwnerScope (hit #%llu)",
+                static_cast<unsigned long long>(n));
     }
     return 1;
+}
+
+// The contents notifier owns every notice post and its matcher 0x133020 stores a record's queued bit in the save (the starter wagon
+// abort wrote through its notice path). The client schedules no contents: the server's own run posts every notice that counts and the
+// result reaches this client through apply. Outside OwnerScope answer as the game's own closed story gate does, 0 with nothing queued.
+// What only this game knows of is sent to the server first (pkp_terminal_story_notices.h).
+// One line per notice kind, then every 100th, names the poster so the next log shows which native path reached it.
+int on_contents_notice(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    story_notices::forward(c, st().base);
+    static std::atomic<uint32_t> seen[64];
+    uint32_t kind = 0;
+    const bool known = guest::read(c->x[0] + L::kContentsNoticeKind, kind) && kind < 63;
+    const uint32_t n = seen[known ? kind : 63].fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 3 || n % 100 == 0)
+        trace::activity(trace::client, "contents notice kind=%d cut outside owner scope caller=+%llx count=%u",
+                        known ? int(kind) : -1, static_cast<unsigned long long>(c->x[30] - st().base), n);
+    c->x[0] = 0;
+    return 1;
+}
+
+int on_cell_hit(::Ctx* c, uint64_t, void*) {
+    story_notices::cell_hit(c);
+    return 0;
+}
+
+// "Object placed" has a cut of its own, before the notifier.
+int on_placed_notice(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0) return 0;
+    story_notices::placed(c);
+    return 1;
+}
+
+// Observe before the existing cuts. Returning zero lets the original hook chain make every decision.
+int observe_drop(::Ctx* c, uint64_t addr, void*) {
+    const auto base = st().base;
+    const auto fn = addr - base;
+    const auto caller = static_cast<unsigned long long>(c->x[30] - base);
+    const bool owner = g_owner_depth > 0;
+    if (fn == L::kDropInit) {
+        // The initializer writes the save element it is given, so a fresh entry is still empty here and an unowned call faults
+        // on its first store. Log every init outside OwnerScope (with the element's offset from R) even while the element is empty.
+        static std::atomic<uint32_t> unowned{0};
+        const auto element = guest::deref(c->x[0]);
+        const bool readable = element && guest::ok(element, L::kDropElemCount + 1);
+        const auto item = readable ? guest::rd<uint32_t>(element + L::kDropElemItem) : 0u;
+        const auto count = readable ? guest::rd<uint8_t>(element + L::kDropElemCount) : uint8_t{0};
+        if (count && (item & items::kIdMask))
+            trace::activity(trace::client, "native drop init owner_scope=%u item=%x count=%u caller=+%llx", owner, item, count, caller);
+        else if (!owner) {
+            const auto n = unowned.fetch_add(1, std::memory_order_relaxed) + 1;
+            const auto root = guest::deref(base + L::kSaveRoot);
+            if (n <= 20 || n % 50 == 0)
+                trace::activity(trace::client, "native drop init owner_scope=0 empty entry=%llx element=%llx r_off=0x%llx readable=%u caller=+%llx count=%u",
+                                static_cast<unsigned long long>(c->x[0]), static_cast<unsigned long long>(element),
+                                static_cast<unsigned long long>(root && element >= root ? element - root : 0), readable, caller, n);
+        }
+    } else if (fn == L::kBagDrop) {
+        trace::activity(trace::client, "native bag drop leaf count=%u caller=+%llx blocked=1", unsigned(c->x[1]), caller);
+    } else {
+        const auto slot = c->x[1];
+        const auto pos = c->x[2];
+        if (guest::ok(slot, items::kSlotPayload + 5) && guest::ok(pos, 12)) {
+            trace::activity(trace::client, "native %s owner_scope=%u item=%x count=%u pos=(%.1f,%.1f,%.1f) caller=+%llx",
+                            fn == L::kBreakDrop ? "swing drop attempt" : "spawn attempt", owner,
+                            guest::rd<uint32_t>(slot + items::kSlotPayload), guest::rd<uint8_t>(slot + items::kSlotPayload + 4),
+                            guest::rd<float>(pos), guest::rd<float>(pos + 4), guest::rd<float>(pos + 8), caller);
+        }
+    }
+    return 0;
 }
 
 uint16_t resolve_own_mov_idx(::Ctx* c, State& s) {
@@ -341,253 +362,565 @@ int on_move_graph_eval(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-// Ability hitbox hit on actor (0x428ea0): on residents, play pure-visual hit VFX locally and forward
-// IntentType::ActorHit to the server so native hit-reaction AI & quest credit run authoritatively.
-int on_ability_actor_hit(::Ctx* c, uint64_t, void*) {
+// Resident reactions belong to the host. Block local AI mutation until the native request is routed. The story hears of the hit.
+int guard_resident_hit(::Ctx* c, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
     State& s = st();
     if (!s.base || !s.is_armed) return 0;
     const uint64_t target = c->x[2];
     const uint32_t chara = residents::chara_of(s.base, target);
     if (chara >= L::kCharaCount) return 0;
-    const uint64_t sp = c->x[31];
-    const uint8_t turn_flag = guest::ok(sp + 0x00, 1) ? guest::rd<uint8_t>(sp + 0x00) : 0;
-    const uint64_t rec_ptr = guest::ok(sp + 0x08, 8) ? guest::rd<uint64_t>(sp + 0x08) : 0;
-    const uint8_t skip_vfx = guest::ok(sp + 0x10, 1) ? guest::rd<uint8_t>(sp + 0x10) : 0;
-    const uint8_t w6 = static_cast<uint8_t>(c->x[6] & 0xffu);
-    if (!(skip_vfx & 1u)) {
-        const uint16_t mov_idx = anim::movement_index(c, s.base, target);
-        if (mov_idx < L::kMovementCount) guest::call(c, s.base + L::kAbilityHitVfx, mov_idx, w6);
-    }
-    const uint32_t ab = static_cast<uint32_t>(c->x[4] & 0xffu);
-    const uint32_t key = (chara << 8) | ab;
-    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    auto it = s.actor_hit_cd_ms.find(key);
-    if (it != s.actor_hit_cd_ms.end() && (now_ms - it->second) < 150) return 1;
-    s.actor_hit_cd_ms[key] = now_ms;
-    proto::Intent in;
-    in.type = proto::IntentType::ActorHit;
-    in.chara = static_cast<uint16_t>(chara);
-    for (int k = 3; k <= 7; ++k) in.regs[k] = static_cast<uint32_t>(c->x[k]);
-    in.flag = turn_flag;
-    in.upper = skip_vfx;
-    if (rec_ptr && guest::ok(rec_ptr, sizeof in.hit_rec))
-        std::memcpy(in.hit_rec, reinterpret_cast<const void*>(rec_ptr), sizeof in.hit_rec);
-    input::queue_intent(in);
+    story_notices::hit(c, s.base, chara);
     return 1;
 }
 
-// Native NPC talk start (0x3180e0): resolve resident chara from *(u16*)x2 and queue IntentType::Talk to server.
-int on_native_talk_start(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    const uint64_t base = st().base;
-    const uint64_t id_ptr = c->x[2];
-    if (base && id_ptr && guest::ok(id_ptr, 2)) {
-        const uint16_t actor_id = guest::rd<uint16_t>(id_ptr);
-        const uint64_t pm = players::manager(base);
-        if (pm && guest::ok(pm + L::kManagerKind2 + L::kManagerKind2Count * 8, 8)) {
-            for (unsigned i = 0; i < L::kManagerKind2Count; ++i) {
-                const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8);
-                if (!a || !guest::ok(a + L::kPlayerActorId, 2)) continue;
-                if (guest::rd<uint16_t>(a + L::kPlayerActorId) != actor_id) continue;
-                const uint32_t chara = residents::chara_of(base, a);
-                if (chara < L::kCharaCount) {
-                    proto::Intent in;
-                    in.type = proto::IntentType::Talk;
-                    in.chara = static_cast<uint16_t>(chara);
-                    in.actor = actor_id;
-                    input::queue_intent(in);
-                    NXLOG_I(kTag, "write-wall: intercepted native TalkStart (actor 0x%x, resident %u) -> queued server Talk", actor_id, chara);
-                }
-                break;
-            }
+// Backstop for disabled legacy actions. Never acknowledge a local commit.
+int refuse_legacy_action(::Ctx* c, uint64_t, void*) {
+    c->x[0] = 0;
+    return 1;
+}
+
+// The press starts a talk here (context, lane, &creature's number). The server's game runs the talk, so the press goes there and nothing
+// starts in this game.
+int on_talk_start(::Ctx* c, uint64_t, void*) {
+    if (guest::ok(c->x[2], 2)) talk::ask(st().base, guest::rd<uint16_t>(c->x[2]));
+    c->x[0] = 0;
+    return 1;
+}
+
+// The press at the stand of a creature that swaps items queues an event here, which would count, take and give in this game. A
+// visitor's game does not count the items handed over, only a host's does. So the server's game runs it as a talk.
+int on_swap_start(::Ctx* c, uint64_t, void*) {
+    const auto word = [c](unsigned i) { return static_cast<uint32_t>(c->x[i]); };
+    const uint32_t items[4] = {word(3) & 0xffff, word(4), word(5) & 0xffff, word(6)};
+    if (guest::ok(c->x[1], 2) && (word(2) & 0xff)) talk::ask_swap(st().base, guest::rd<uint16_t>(c->x[1]), static_cast<uint8_t>(word(2)), items);
+    return 1;
+}
+
+// Inspect on a Drifloon doll (trip to Dream Island) queues event 0xf78 here. On a visitor that runs locally,
+// asks for creature ownership (which the tunnel refuses) and clears a byte in the visitor's host-copy of m_CraftRefine. When a creature is
+// named, send the press to the server so it runs the same event as a talk.
+int on_craft_inspect_start(::Ctx* c, uint64_t, void*) {
+    const uint16_t param = static_cast<uint16_t>(c->x[1] & 0xffffu);
+    const uint16_t actor = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0x0800u;
+    if (!residents::actor_by_id(st().base, actor)) {
+        NXLOG_I(kTag, "talk: craft-station inspect (param 0x%x, actor 0x%x): no creature named here, left to local game", param, actor);
+        return 0;
+    }
+    talk::ask_craft_inspect(st().base, actor, param);
+    return 1;
+}
+
+// Keep the native pickup and workbench routes intact for replication and the
+// visitor tunnel. Outside those contexts, refuse without a second target search.
+int guard_native_request(::Ctx* c, uint64_t, void*) {
+    if (g_owner_depth > 0 || tunnel::active()) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+// The client lift brackets one synchronous impact, including the independent drop gate.
+// Its writer query is the only exception to the normal entry cut.
+struct BreakImpact {
+    ::Ctx* ctx;
+    uint64_t record, actor;
+    uint32_t cast;
+    uint64_t writer_fp = 0, descriptor = 0;
+    bool leaf = false, scratch = false, online = false, visitor = false, part = false, sent = false, shown = false;
+    const char* stop = nullptr;
+    unsigned line = 0;
+};
+thread_local BreakImpact impact{};
+
+// A timeline callback can resolve multiple cells. Each writer must prove
+// its own native frame within the same synchronous, confirmed execution.
+struct MaterialEdit {
+    const ::Ctx* ctx;
+    uint64_t actor;
+    uint32_t cast;
+    unsigned writers = 0, captures = 0;
+    uint64_t writer_fp = 0, descriptor = 0;
+    uint16_t desired = 0;
+    bool online = false, visitor = false, till = false;
+};
+thread_local MaterialEdit edit{};
+
+}  // namespace
+
+// Direct calls from the statically linked terminal lift. Only replicated apply owns writes.
+extern "C" bool pkp_terminal_applying() { return g_owner_depth > 0; }
+
+extern "C" void pkp_visitor_fruit_note(const char* outcome, uint32_t row, uint32_t detail) {
+    static std::atomic<unsigned> count{0};
+    const auto n = count.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 32 || n % 128 == 0)
+        trace::activity(trace::client, "visitor fruit tree %s row=%u kind_or_spot=%u event=%u", outcome, row, detail, n);
+}
+
+// Only these two UI cursors are client-owned. An unexpected address still
+// goes through the game's normal store and the full write wall.
+extern "C" bool pkp_client_cursor_store(uint64_t address, uint16_t value) {
+    const auto root = st().root;
+    if (!root || (address != root + L::kSelectedSlot && address != root + L::kSelectedSlot + 2)) return false;
+    if (!write_save(root, static_cast<uint32_t>(address - root), &value, sizeof value)) return false;
+    return true;
+}
+
+extern "C" void pkp_client_selected(uint64_t address, uint8_t ability) {
+    if (g_owner_depth || !st().base || !ability) return;
+    const auto own = players::in_slot(st().base, 0);
+    if (own && address == own + L::kPlayerAbility) input::notify_ability(ability);
+}
+
+// Scope one Leafage command: its first cell and, for a charged stronger Leafage, the four around it. The game picks the cells and builds the
+// part record and visitor message of each. Stop before the helper can also apply local terrain.
+struct LeafProbe {
+    const ::Ctx* ctx = nullptr;
+    uint64_t actor = 0, helper_fp = 0;
+    uint32_t cast = 0;
+    bool blocked = false;     // the cell at hand holds something
+    unsigned cells = 0;       // cells tried so far
+};
+thread_local LeafProbe leaf{};
+
+extern "C" int pkp_leaf_begin(const ::Ctx* c) {
+    const auto actor = guest::deref(c->x[1] + L::kActionOwner);
+    const auto cast = input::leaf_cast(actor);
+    if (g_owner_depth || !cast || leaf.ctx || edit.ctx || impact.ctx) {
+        trace::activity(trace::client, "Leafage refused command cast=%u", cast);
+        return -1;
+    }
+    leaf = {c, actor, c->x[31] - 208 - 96, cast};
+    trace::activity(trace::client, "Leafage command cast=%u", cast);
+    return 1;
+}
+
+// The game turns to the next cell of the command. One that already holds something says nothing about the next.
+extern "C" void pkp_leaf_cell(const ::Ctx* c) {
+    if (leaf.ctx != c) return;
+    leaf.blocked = false;
+    if (++leaf.cells > 1) trace::activity(trace::client, "Leafage cast=%u cell %u around the first", leaf.cast, leaf.cells - 1);
+}
+
+extern "C" bool pkp_leaf_active(const ::Ctx* c) { return leaf.ctx == c; }
+extern "C" void pkp_leaf_end() { leaf = {}; }
+extern "C" bool pkp_leaf_refuse_break(const ::Ctx* c, const char* reason, uint32_t material) {
+    if (leaf.ctx != c) return false;
+    leaf.blocked = true;
+    trace::activity(trace::client, "Leafage refused pre-add break cast=%u reason=%s material=%u", leaf.cast, reason, material);
+    return true;
+}
+extern "C" bool pkp_leaf_blocked(const ::Ctx* c) { return leaf.ctx == c && leaf.blocked; }
+
+extern "C" bool pkp_leaf_writer(const ::Ctx* c) {
+    if (leaf.ctx != c || leaf.blocked || g_owner_depth || c->x[30] != st().base + L::kPartWrapperReturn) return false;
+    const auto fp = leaf.helper_fp;
+    const auto wrapper = fp - 528 - 16;
+    const bool valid = c->x[29] == wrapper && c->x[31] == wrapper - 16 &&
+        guest::deref(wrapper) == fp && guest::deref(wrapper + 8) == st().base + L::kLeafPartReturn &&
+        c->x[1] == fp - 44 && c->x[2] == wrapper - 1 && c->x[3] == fp - 128 &&
+        !c->x[4] && !c->x[5] && !c->x[6] && !c->x[7] && input::leaf_cast(leaf.actor) == leaf.cast;
+    trace::activity(trace::client, "Leafage writer cast=%u valid=%d", leaf.cast, int(valid));
+    return valid;
+}
+
+extern "C" void pkp_leaf_result(const ::Ctx* c, uint64_t msg, const char* result) {
+    if (leaf.ctx != c) return;
+    trace::activity(trace::client, "Leafage cast=%u %s", leaf.cast, result);
+    if (leaf.blocked || g_owner_depth || !msg || msg != leaf.helper_fp - 528 - 32 - L::kPartWriterFrame - L::kAddPartsMessage ||
+        !guest::ok(msg, L::kAddPartsDescriptor + L::kAddPartsDescriptorBytes) ||
+        input::leaf_cast(leaf.actor) != leaf.cast) return;
+    const auto rec = msg + L::kAddPartsRecord, desc = msg + L::kAddPartsDescriptor;
+    trace::activity(trace::client, "Leafage AddParts cast=%u part=%u cell=(%d,%d,%d) flags=%x local=%x",
+        leaf.cast, unsigned(guest::rd<uint16_t>(rec)), guest::rd<int16_t>(rec + 2), guest::rd<int16_t>(rec + 4),
+        guest::rd<int16_t>(rec + 6), unsigned(guest::rd<uint16_t>(desc + L::kPartDescFlags)),
+        unsigned(guest::rd<uint16_t>(desc + L::kPartDescLocal)));
+    input::route_terrain(c, msg, leaf.cast, L::kLeafageAbility);
+}
+
+extern "C" bool pkp_begin_water(const ::Ctx* c) {
+    if (g_owner_depth || edit.ctx || impact.ctx) return false;
+    const auto actor = guest::deref(c->x[1] + L::kActionOwner);
+    const auto cast = input::water_cast(actor);
+    if (!cast) return false;
+    edit = {c, actor, cast};
+    return true;
+}
+
+extern "C" bool pkp_begin_till(const ::Ctx* c, uint64_t actor, uint32_t cast) {
+    if (g_owner_depth || edit.ctx || impact.ctx || c->x[30] != st().base + L::kPendingEditReturn ||
+        c->x[19] != actor || !guest::ok(c->x[1], 1) || guest::rd<uint8_t>(c->x[1]) != 3 || c->x[3] ||
+        !cast || input::rototiller_cast(actor) != cast) {
+        trace::activity(trace::client, "Rototiller edit refused cast=%u", cast);
+        return false;
+    }
+    edit = {c, actor, cast};
+    edit.till = true;
+    return true;
+}
+
+extern "C" bool pkp_in_till(const ::Ctx* c) { return edit.ctx == c && edit.till; }
+extern "C" bool pkp_in_water(const ::Ctx* c) { return edit.ctx == c && !edit.till; }
+
+static bool edit_current() {
+    return (edit.till ? input::rototiller_cast(edit.actor) : input::water_cast(edit.actor)) == edit.cast;
+}
+
+static const char* edit_name() { return edit.till ? "Rototiller" : "Water Gun"; }
+
+extern "C" bool pkp_probe_water(const ::Ctx* c) {
+    // Stay inside the visitor path even if the cast ends during the callback.
+    return pkp_in_water(c);
+}
+
+extern "C" void pkp_capture_activation(const ::Ctx* c, uint64_t msg) {
+    if (!pkp_probe_water(c) || !guest::ok(msg, L::kActivateSize) || input::water_cast(edit.actor) != edit.cast) return;
+    const auto fp = c->x[29];
+    if (msg != c->x[0] || msg != c->x[31] || fp != msg + L::kActivateSize || !guest::ok(fp + 24, 6)) {
+        trace::activity(trace::client, "Water Gun activation frame mismatch cast=%u", edit.cast);
+        return;
+    }
+    writer_log::forced(writer_log::Forced::Activation, writer_log::asks_host());
+    const proto::CellRow cell{guest::rd<uint32_t>(msg + L::kActivateCell), 0, {}};
+    const auto x = guest::rd<uint16_t>(fp + 24), y = guest::rd<uint16_t>(fp + 26), z = guest::rd<uint16_t>(fp + 28);
+    const auto record = placing::part_at(st().base, x, y, z, true);
+    const auto part = placing::part_id(record);
+    const auto requested = guest::rd<uint16_t>(msg + L::kActivatePart);
+    const auto desired = guest::rd<uint8_t>(msg + L::kActivateDesired);
+    const bool matches = cell.x() == x && cell.y() == y && cell.z() == z && part && part == requested &&
+                         !desired && (guest::rd<uint32_t>(record + L::kPartActivationWord) >> 31);
+    trace::activity(trace::client, "Water Gun SyncPartsActivate cast=%u cell=%08x part=%u desired=%u "
+                    "anchor=(%u,%u,%u) current=%u matches=%d", edit.cast, cell.word, unsigned(requested),
+                    unsigned(desired), unsigned(x), unsigned(y), unsigned(z), unsigned(part), matches);
+    if (matches) input::route_terrain(c, msg, edit.cast, L::kWaterGunAbility, true);
+}
+
+extern "C" void pkp_end_edit(const ::Ctx* c) {
+    if (edit.ctx != c) return;
+    trace::activity(trace::client, "%s cast=%u writers=%u captures=%u online=%d visitor=%d",
+                    edit_name(), edit.cast, edit.writers, edit.captures, edit.online, edit.visitor);
+    edit = {};
+}
+
+extern "C" bool pkp_begin_impact(::Ctx* c) {
+    // Every refusal is named (rate limited in input), so a hold whose later impacts never begin can be told from one that never reached one.
+    if (const char* why = !st().break_roles                ? "roles not verified"
+                          : g_owner_depth                 ? "apply in progress"
+                          : impact.ctx || edit.ctx       ? "nested impact"
+                          : !guest::ok(c->x[1], 24)       ? "impact record unreadable"
+                                                          : nullptr) {
+        input::note_impact_refused(why);
+        return false;
+    }
+    const auto cast = input::begin_break_impact(c->x[1]);
+    if (!cast) return false;
+    impact = {c, c->x[1], players::in_slot(st().base, 0), cast};
+    impact.part = moves::cuts(guest::rd<uint8_t>(impact.record + 0x28));
+    return true;
+}
+
+extern "C" void pkp_break_stop(const ::Ctx* c, const char* reason, unsigned line) {
+    if (impact.ctx != c || impact.stop) return;
+    impact.stop = reason;
+    impact.line = line;
+}
+
+static bool refuse_break(const ::Ctx* c, const char* reason) {
+    pkp_break_stop(c, reason, 0);
+    return false;
+}
+
+extern "C" void pkp_end_impact(::Ctx* c) {
+    if (impact.ctx != c) return;
+    const char* stop = impact.stop;
+    if (!stop) {
+        if (!impact.writer_fp) stop = "no-writer";
+        else if (!impact.online) stop = "before-online";
+        else if (!impact.visitor) stop = "before-visitor";
+        else stop = "none";
+    }
+    trace::activity(trace::client, "%s impact cast=%u leaf=%d scratch=%d writer=%d online=%d visitor=%d sent=%d effect=%d stop=%s line=%u",
+                    impact.part ? "RemoveParts" : "ChangeBlock", impact.cast, impact.leaf, impact.scratch, impact.writer_fp != 0, impact.online, impact.visitor,
+                    impact.sent, impact.shown, stop, impact.line);
+    impact = {};
+}
+
+static bool current_impact(const ::Ctx* c);
+
+// The player sees the break they caused at once, and the game's own effect message shows it to the others. An impact whose request never
+// left shows nothing, because nothing will break.
+extern "C" bool pkp_break_shown(const ::Ctx* c) { return impact.shown = impact.ctx == c && impact.sent; }
+
+extern "C" bool pkp_break_leaf(const ::Ctx* c) {
+    if (impact.ctx != c) return false;
+    if (!current_impact(c)) return refuse_break(c, "leaf-stale-cast");
+    if (c->x[30] != st().base + L::kImpactBlockReturn) return refuse_break(c, "leaf-lr");
+    if (c->x[25] != impact.record) return refuse_break(c, "leaf-record");
+    impact.leaf = true;
+    return true;
+}
+
+static bool leaf_frame(const ::Ctx* c, uint64_t fp) {
+    if (guest::deref(fp + 8) != st().base + L::kImpactBlockReturn) return refuse_break(c, "saved-leaf-lr");
+    if (guest::deref(fp + 40) != impact.record) return refuse_break(c, "saved-leaf-record");
+    return true;
+}
+
+// Suppress local writers throughout the admitted scope, even if the
+// selection expires during a call. Recheck freshness separately at each gate.
+extern "C" bool pkp_part_contact(const ::Ctx* c) { return impact.ctx == c && impact.part; }
+
+static bool current_part(const ::Ctx* c) {
+    return pkp_part_contact(c) && !g_owner_depth && impact.actor == players::in_slot(st().base, 0) &&
+           input::registered_cut(guest::rd<uint16_t>(impact.record)) == impact.cast;
+}
+
+static bool part_frame(const ::Ctx* c, uint64_t fp) {
+    if (!impact.scratch || !current_part(c)) return false;
+    for (auto lr : {L::kBreakCorePartRemoveReturn, L::kCutScratchReturn, L::kCutLeafReturn, L::kCutImpactReturn}) {
+        if (!guest::ok(fp, 16) || guest::deref(fp + 8) != st().base + lr) return false;
+        fp = guest::deref(fp);
+    }
+    return true;
+}
+
+extern "C" void pkp_part_send(const ::Ctx* c, uint64_t msg, uint64_t fp) {
+    if (!impact.online || fp != impact.writer_fp || !part_frame(c, fp) ||
+        msg != fp - L::kRemovePartsMessage || !guest::ok(msg, L::kRemovePartsSize)) {
+        pkp_break_stop(c, "part-sender-frame", 0);
+        return;
+    }
+    impact.visitor = true;
+    trace::activity(trace::client,
+        "Cut RemoveParts cast=%u cell=%08x part=%u drop=%u mode=%08x flags=%08x member_aux=%08x tail=%08x end=%08x",
+        impact.cast, guest::rd<uint32_t>(msg + L::kRemovePartsCell),
+        unsigned(guest::rd<uint16_t>(msg + L::kRemovePartsPart)), unsigned(guest::rd<uint16_t>(msg + L::kRemovePartsDrop)),
+        guest::rd<uint32_t>(msg + L::kRemovePartsMode), guest::rd<uint32_t>(msg + L::kRemovePartsFlags),
+        guest::rd<uint32_t>(msg + L::kRemovePartsMember), guest::rd<uint32_t>(msg + 0x48), guest::rd<uint32_t>(msg + 0x4c));
+    impact.sent = input::route_terrain(c, msg, impact.cast, L::kCutAbility);
+}
+
+// Water on an object itself: dry tall grass hit directly, or standing on ground that is wet already.
+static void water_part(const ::Ctx* c, uint64_t msg) {
+    const auto fp = c->x[29];
+    const bool ok = !g_owner_depth && edit_current() && msg == fp - L::kReplacePartsFrameOffset && guest::ok(msg, L::kReplacePartsSize) &&
+                    guest::deref(fp + 8) == st().base + L::kTerrainEditPartReturn;
+    const uint32_t word = ok ? guest::rd<uint32_t>(msg + L::kReplacePartsCell) : 0;
+    const bool sent = ok && input::route_terrain(c, msg, edit.cast, L::kWaterGunAbility, false, true);
+    if (sent) ++edit.captures;
+    trace::activity(trace::client, "Water Gun on an object cast=%u cell=%08x part=%u becomes=%u water=%u valid=%d sent=%d", edit.cast, word,
+                    ok ? unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsOld)) : 0, ok ? unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsNew)) : 0,
+                    ok ? unsigned(guest::rd<uint8_t>(msg + L::kReplacePartsWater)) : 0, int(ok), int(sent));
+}
+
+// The part turns into another one (a tree into its stump) or gives something and stays. The game's own visitor asks its host for both.
+extern "C" void pkp_part_replace(const ::Ctx* c, uint64_t msg) {
+    if (pkp_in_water(c)) return water_part(c, msg);
+    if (!current_part(c) || impact.writer_fp || !guest::ok(msg, L::kReplacePartsSize)) {
+        pkp_break_stop(c, "part-replace", 0);
+        return;
+    }
+    impact.writer_fp = c->x[29];
+    impact.online = impact.visitor = true;
+    trace::activity(trace::client, "part replace cast=%u cell=%08x part=%u becomes=%u gives=%u check=%u", impact.cast,
+                    guest::rd<uint32_t>(msg + L::kReplacePartsCell), unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsOld)),
+                    unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsNew)), unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsDrop)),
+                    unsigned(guest::rd<uint8_t>(msg + L::kReplacePartsCheck)));
+    impact.sent = input::route_terrain(c, msg, impact.cast, L::kCutAbility, false, true);
+}
+
+extern "C" bool pkp_break_scratch(const ::Ctx* c) {
+    if (impact.ctx != c) {
+        return false;
+    }
+    if (impact.part) {
+        if (!current_part(c) || c->x[30] != st().base + L::kCutScratchReturn)
+            return refuse_break(c, "part-scratch");
+        impact.scratch = true;
+        return true;
+    }
+    if (!current_impact(c)) return refuse_break(c, "scratch-stale-cast");
+    if (c->x[30] != st().base + L::kBreakScratchReturn) return refuse_break(c, "scratch-lr");
+    if (!leaf_frame(c, c->x[29])) return false;
+    impact.scratch = true;
+    return true;
+}
+
+static bool current_impact(const ::Ctx* c) {
+    return impact.ctx == c && !impact.part && !g_owner_depth && impact.actor == players::in_slot(st().base, 0) &&
+           guest::ok(impact.record, 2) && input::registered_break(guest::rd<uint16_t>(impact.record)) == impact.cast;
+}
+
+static bool edit_writer(const ::Ctx* c) {
+    const auto fp = c->x[29], worker = guest::deref(fp), descriptor = c->x[6];
+    const auto lr = guest::deref(fp + 8);
+    bool source = false;
+    if (edit.till) {
+        source = !edit.writers && lr == st().base + L::kPendingEditReturn &&
+                 guest::deref(worker + 8) == st().base + L::kPendingWorkerReturn &&
+                 guest::deref(fp + L::kTerrainEditActorSave) == edit.actor;
+    } else {
+        for (auto site : L::kWaterEditReturns) source |= lr == st().base + site;
+        source = source && guest::deref(worker + 8) == st().base + L::kWaterWorkerReturn &&
+                 guest::deref(worker + L::kWaterWorkerActorSave) == edit.actor;
+    }
+    if (g_owner_depth || !source || c->x[30] != st().base + L::kTerrainEditWriterReturn || !edit_current() ||
+        descriptor != fp - L::kTerrainEditDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize) ||
+        (!edit.till && (!guest::ok(edit.actor + L::kPlayerActorId, 2) ||
+                        guest::rd<uint16_t>(descriptor + L::kEditDescriptorActor) != guest::rd<uint16_t>(edit.actor + L::kPlayerActorId))) ||
+        !c->x[4] || c->x[4] >= 2047 || uint32_t(c->x[5]) || uint32_t(c->x[7])) {
+        trace::activity(trace::client, "%s writer refused cast=%u caller=%d desired=%u",
+                        edit_name(), edit.cast, source, unsigned(c->x[4]));
+        return false;
+    }
+    ++edit.writers;
+    edit.online = edit.visitor = false;
+    edit.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
+    edit.descriptor = descriptor;
+    edit.desired = uint16_t(c->x[4]);
+    return true;
+}
+
+static bool writer_in_scope(const ::Ctx* c) {
+    if (edit.ctx == c) return edit_writer(c);
+    const auto fp = c->x[29], descriptor = c->x[6];
+    if (impact.ctx != c) return false;
+    if (!current_impact(c)) return refuse_break(c, "stale-cast");
+    if (impact.writer_fp) return refuse_break(c, "nested-writer");
+    if (c->x[30] != st().base + L::kBreakCoreWriterReturn) return refuse_break(c, "writer-lr");
+    if (guest::deref(fp + 8) != st().base + L::kBreakScratchReturn) return refuse_break(c, "saved-scratch-lr");
+    if (!leaf_frame(c, guest::deref(fp))) return false;
+    if (uint32_t(c->x[4]) || uint32_t(c->x[5]) || uint32_t(c->x[7])) return refuse_break(c, "writer-args");
+    if (descriptor != fp - L::kBreakCoreDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize)) return refuse_break(c, "descriptor-frame");
+    if ((guest::rd<uint16_t>(descriptor + L::kEditDescriptorFlags) & L::kBreakCoreFlagMask) != L::kBreakCoreFlags) return refuse_break(c, "descriptor-flags");
+    impact.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
+    impact.descriptor = descriptor;
+    return true;
+}
+
+extern "C" bool pkp_break_writer(const ::Ctx* c) {
+    liquid::log_writer(c);  // diagnostic, before any decision
+    const bool admitted = writer_in_scope(c);
+    writer_log::block(c, admitted);
+    return admitted;
+}
+
+namespace {
+
+bool writer_frame(const ::Ctx* c, uint64_t fp) {
+    return impact.writer_fp && fp == impact.writer_fp && guest::deref(fp + 8) == st().base + L::kBreakCoreWriterReturn &&
+           c->x[L::kWriterDescriptorReg] == impact.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == 0 && current_impact(c);
+}
+
+// A break whose writer does not look as expected is never sent, and nothing else shows it. The first 16, then every 100th.
+void note_writer_frame(const ::Ctx* c, uint64_t fp) {
+    pkp_break_stop(c, "writer-frame", 0);
+    static std::atomic<uint64_t> hits{0};
+    const uint64_t n = hits.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n > 16 && n % 100) return;
+    NXLOG_W(kTag, "block break: NOT SENT, the game's cell writer was refused (time %llu): frame %d, descriptor in x%u %d, block %u, cast %u current %d",
+            static_cast<unsigned long long>(n), fp == impact.writer_fp, L::kWriterDescriptorReg,
+            c->x[L::kWriterDescriptorReg] == impact.descriptor, unsigned(uint32_t(c->x[L::kWriterDesiredReg])), impact.cast, current_impact(c));
+}
+
+bool edit_frame(const ::Ctx* c, uint64_t fp) {
+    return edit.ctx == c && edit.writer_fp && fp == edit.writer_fp &&
+           guest::deref(fp + 8) == st().base + L::kTerrainEditWriterReturn &&
+           c->x[L::kWriterDescriptorReg] == edit.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == edit.desired &&
+           !g_owner_depth && edit_current();
+}
+
+bool is_visitor(uint64_t session) { return (session & (L::kSessionHost | L::kSessionVisitor)) == L::kSessionVisitor; }
+
+int break_online(::Ctx* c, uint64_t, void*) {
+    const auto helper = c->x[29];
+    if (liquid::observe_online(c)) return 0;  // observe only; the native result stands
+    if (edit.ctx == c && guest::deref(helper + 8) == st().base + L::kChangeBlockOnlineReturn &&
+        edit_frame(c, guest::deref(helper))) {
+        edit.online = true;
+        writer_log::forced(writer_log::Forced::BlockOnline, c->x[0] & 1);
+        c->x[0] = 1;
+        return 0;
+    }
+    if (pkp_part_contact(c) && guest::deref(helper + 8) == st().base + L::kRemovePartsOnlineReturn) {
+        impact.writer_fp = guest::deref(helper);
+        if (part_frame(c, impact.writer_fp)) {
+            impact.online = true;
+            writer_log::forced(writer_log::Forced::PartRemove, writer_log::asks_host());
+            c->x[0] = 1;
+        } else {
+            pkp_break_stop(c, "part-online-frame", 0);
         }
+        return 0;
     }
-    c->x[0] = 0;
-    return 1;
-}
-
-int64_t now_ms() {
-    using namespace std::chrono;
-    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-}
-
-void queue_pickup_drop(uint16_t net) {
-    State& s = st();
-    const int64_t t = now_ms();
-    auto& last = s.pickup_drop_cd_ms[net];
-    if (last != 0 && (t - last) < 250) return;
-    last = t;
-    proto::Intent in;
-    in.type = proto::IntentType::Pickup;
-    in.net = net;
-    input::queue_intent(in);
-}
-
-void queue_pickup_part(const int16_t anchor[3], bool auto_inhale) {
-    State& s = st();
-    const uint64_t key = (static_cast<uint64_t>(static_cast<uint16_t>(anchor[0])) << 32) |
-                         (static_cast<uint64_t>(static_cast<uint16_t>(anchor[1])) << 16) |
-                         static_cast<uint64_t>(static_cast<uint16_t>(anchor[2]));
-    const int64_t t = now_ms();
-    auto& last = s.pickup_part_cd_ms[key];
-    if (last != 0 && (t - last) < 250) return;
-    last = t;
-    proto::Intent in;
-    in.type = proto::IntentType::PickUpPart;
-    in.cell[0] = anchor[0];
-    in.cell[1] = anchor[1];
-    in.cell[2] = anchor[2];
-    in.block = auto_inhale ? 1 : 0;
-    input::queue_intent(in);
-}
-
-// Native ground-drop pickup (0x9cdba0): never mutate R locally; route exact net slot to server.
-int on_native_drop_pickup(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    const int net = world::client::apply::net_of(c->x[1]);
-    if (net >= 0) queue_pickup_drop(static_cast<uint16_t>(net));
-    else input::queue_button(proto::RawButton::Interact, 0);
-    c->x[0] = 0;
-    return 1;
-}
-
-// Native placed-part manual pickup (0x1a921c): never mutate R locally; route exact anchor cell to server.
-int on_native_part_pickup(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    const uint64_t base = st().base;
-    const uint64_t prec = c->x[0];
-    int16_t anchor[3] = {};
-    if (base && prec && placing::part_anchor(c, base, prec, anchor)) {
-        queue_pickup_part(anchor, false);
-    }
-    c->x[0] = 0;
-    return 1;
-}
-
-// Native AOE inhale / walk-over pickup (0x3fb9e0): read the engine's hit-list off-R and route each
-// nearby ground drop and suckable placed part to recompia-server without mutating R locally.
-int on_native_auto_pickup(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    const uint64_t base = st().base;
-    const uint64_t hits = c->x[1];
-    const uint64_t own = base ? players::in_slot(base, 0) : 0;
-    if (!base || !hits || !own || !guest::ok(own + L::kPlayerPickupStateOff, 1)) return 1;
-    const uint8_t pstate = guest::rd<uint8_t>(own + L::kPlayerPickupStateOff);
-    if (pstate != 0x26 && pstate != 0x28) return 1;
-
-    // 1. Nearby ground drops (hits + 0xa8, count u16 at hits + 0x1a8)
-    if (guest::ok(hits + L::kHitDropsCountOff, 2)) {
-        const uint16_t n_drops = std::min<uint16_t>(guest::rd<uint16_t>(hits + L::kHitDropsCountOff), 32);
-        if (n_drops > 0 && guest::ok(hits + L::kHitDropsOff, static_cast<size_t>(n_drops) * 8)) {
-            for (uint16_t i = 0; i < n_drops; ++i) {
-                const uint64_t entry = guest::rd<uint64_t>(hits + L::kHitDropsOff + static_cast<uint64_t>(i) * 8);
-                if (!entry) continue;
-                const int net = world::client::apply::net_of(entry);
-                if (net >= 0) queue_pickup_drop(static_cast<uint16_t>(net));
-            }
+    if (impact.ctx == c && guest::deref(helper + 8) == st().base + L::kChangeBlockOnlineReturn) {
+        if (!writer_frame(c, guest::deref(helper))) {
+            note_writer_frame(c, guest::deref(helper));
+            return 0;
         }
+        impact.online = true;
+        writer_log::forced(writer_log::Forced::BlockOnline, c->x[0] & 1);
+        c->x[0] = 1;  // The native stage restriction still follows this result.
     }
+    return 0;
+}
 
-    // 2. Nearby placed parts (6-byte {s16 x, y, z} cells at *(hits + 8), count u32 at hits + 16)
-    if (guest::ok(hits + L::kHitCellsPtrOff, 12)) {
-        const uint64_t cells_ptr = guest::rd<uint64_t>(hits + L::kHitCellsPtrOff);
-        const uint32_t n_cells = std::min<uint32_t>(guest::rd<uint32_t>(hits + L::kHitCellsCountOff), 64);
-        if (cells_ptr && n_cells > 0 && guest::ok(cells_ptr, static_cast<size_t>(n_cells) * 6)) {
-            for (uint32_t i = 0; i < n_cells; ++i) {
-                const uint64_t cp = cells_ptr + static_cast<uint64_t>(i) * 6;
-                const int16_t cx = guest::rd<int16_t>(cp + 0);
-                const int16_t cy = guest::rd<int16_t>(cp + 2);
-                const int16_t cz = guest::rd<int16_t>(cp + 4);
-                const uint64_t prec = placing::part_at(base, cx, cy, cz, false);
-                int16_t anchor[3] = {};
-                if (prec && placing::part_anchor(c, base, prec, anchor)) {
-                    queue_pickup_part(anchor, true);
-                }
-            }
-        }
+int break_visitor(::Ctx* c, uint64_t, void*) {
+    if (liquid::observe_visitor(c)) return 0;  // observe only; the native session bits stand
+    if (edit.online && edit_frame(c, c->x[29])) {
+        edit.visitor = true;
+        writer_log::forced(writer_log::Forced::BlockVisitor, is_visitor(c->x[8]));
+        c->x[8] = (uint32_t(c->x[8]) & ~2u) | 4u;
+        return 0;
     }
-    return 1;
+    if (impact.online && writer_frame(c, c->x[29])) {
+        impact.visitor = true;
+        writer_log::forced(writer_log::Forced::BlockVisitor, is_visitor(c->x[8]));
+        c->x[8] = (uint32_t(c->x[8]) & ~2u) | 4u;
+    }
+    return 0;
 }
 
-// Native block break leaf (0x9c0810): cut local mutation and route exact cell to server.
-int on_native_break_block(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    proto::Intent in;
-    in.type = proto::IntentType::Break;
-    in.regs[1] = static_cast<uint64_t>(static_cast<int16_t>(c->x[1] & 0xffffu));
-    in.regs[2] = static_cast<uint64_t>(c->x[2] & 0xffu);
-    in.regs[3] = static_cast<uint64_t>(static_cast<int16_t>(c->x[3] & 0xffffu));
-    input::queue_intent(in);
-    c->x[0] = 0;
-    return 1;
+// Install runs before main is mapped. The first game frame can check both code and lifted sites.
+bool verify_break_roles(uint64_t base) {
+    // The two midhooks, the instructions around them, and the completed ChangeBlock send.
+    constexpr HookSite sites[] = {
+        {L::kEditOnlineSite - 4, V300(0x97f6a89fu, 0x97f72258u), true},
+        {L::kEditOnlineSite, 0x36000140u, false},
+        {L::kChangeBlockOnlineReturn - 4, V300(0x9404afb1u, 0x94047e1eu), true},
+        {L::kEditVisitorSite - 4, V300(0x3942c108u, 0x39424108u), true},
+        {L::kEditVisitorSite, V300(0x37089408u, 0x37080d08u), false},
+        {L::kEditVisitorSite + 4, V300(0x36109528u, 0x36100e48u), true},
+        {L::kChangeBlockSendDone - 4, V300(0x9406abc9u, 0x9406470bu), true},
+    };
+    const auto* kind = proto::kind_info(static_cast<uint8_t>(proto::Kind::NativeTunnel));
+    if (!kind || !kind->live) {
+        NXLOG_W(kTag, "ChangeBlock client disabled: NativeTunnel inactive");
+        return false;
+    }
+    uint32_t word;
+    if (const auto* bad = first_bad_site(base, sites, std::size(sites), &word)) {
+        NXLOG_W(kTag, "ChangeBlock client disabled: main+0x%llx expected=%08x actual=%08x missing_lift=%d",
+                static_cast<unsigned long long>(bad->site), bad->word, word, site_missing_from_lift(*bad, word));
+        return false;
+    }
+    NXLOG_I(kTag, "ChangeBlock client enabled: online, visitor and sender verified");
+    return true;
 }
 
-// Native placed-part break leaf (0x9c1590): cut local mutation and route exact cell to server.
-int on_native_break_part(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    proto::Intent in;
-    in.type = proto::IntentType::BreakPart;
-    in.regs[1] = static_cast<uint64_t>(static_cast<int16_t>(c->x[1] & 0xffffu));
-    in.regs[2] = static_cast<uint64_t>(c->x[2] & 0xffu);
-    in.regs[3] = static_cast<uint64_t>(static_cast<int16_t>(c->x[3] & 0xffffu));
-    input::queue_intent(in);
-    c->x[0] = 0;
-    return 1;
-}
-
-// Native cell writer (0x137e20): outside OwnerScope (e.g. Water Gun, Leafage, Rototiller, block place),
-// cut local cell/R write and forward exact cell + block id + upper state byte to server for authoritative apply.
+// Native requests and authoritative apply own terrain changes. No fallback Place.
 int on_native_cell_write(::Ctx* c, uint64_t, void*) {
+    if (impact.ctx == c && !g_owner_depth) return 1;
     if (g_owner_depth > 0) return 0;
-    const uint16_t block = static_cast<uint16_t>(c->x[4] & 0xffffu);
-    const uint8_t upper = static_cast<uint8_t>(c->x[5] & 0xffu);
-    if (block != 0 || upper != 0) {
-        proto::Intent in;
-        in.type = proto::IntentType::Place;
-        in.cell[0] = static_cast<int16_t>(c->x[1] & 0xffffu);
-        in.cell[1] = static_cast<int16_t>(c->x[2] & 0xffu);
-        in.cell[2] = static_cast<int16_t>(c->x[3] & 0xffffu);
-        in.block = block;
-        in.regs[5] = upper;
-        const uint64_t base = st().base;
-        const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
-        in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
-        input::queue_intent(in);
-        static uint32_t cell_logs = 0;
-        if (++cell_logs <= 20 || cell_logs % 50 == 0)
-            NXLOG_I(kTag, "write-wall: intercepted native cell_write (%d,%d,%d) block=0x%x upper=0x%x slot=%u",
-                    in.cell[0], in.cell[1], in.cell[2], block, upper, in.item);
-    }
     return 1;
 }
 
-// Native placed-part add (0x211de0): outside OwnerScope (item placement OR Leafage grass/flower growth),
-// cut local write and forward part record to server.
 int on_native_part_add(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
-    const uint64_t rec = c->x[1];
+    // A rejected probe must never fall through to owner-side placement.
+    if (g_owner_depth > 0 && leaf.ctx != c) return 0;
+    writer_log::part_add(c);
     const uint64_t ok_ptr = c->x[2];
     if (ok_ptr && guest::ok(ok_ptr, 1)) guest::wr<uint8_t>(ok_ptr, 0);
-    if (rec && guest::ok(rec, proto::kPartRec)) {
-        proto::Intent in;
-        in.type = proto::IntentType::AddPart;
-        std::memcpy(in.part_rec, reinterpret_cast<const void*>(rec), proto::kPartRec);
-        const uint64_t desc = c->x[3];
-        if (desc && guest::ok(desc, proto::kPartDesc)) {
-            in.has_desc = true;
-            std::memcpy(in.part_desc, reinterpret_cast<const void*>(desc), proto::kPartDesc);
-        }
-        const uint64_t base = st().base;
-        const uint64_t root = base ? guest::deref(base + L::kSaveRoot) : 0;
-        in.item = (root && guest::ok(root + L::kSelectedSlot, 2)) ? guest::rd<uint16_t>(root + L::kSelectedSlot) : 0xffffu;
-        input::queue_intent(in);
-        uint16_t part_id = 0;
-        std::memcpy(&part_id, in.part_rec, sizeof part_id);
-        static uint32_t part_logs = 0;
-        if (++part_logs <= 20 || part_logs % 50 == 0)
-            NXLOG_I(kTag, "write-wall: intercepted native part_add part=%u slot=%u", part_id, in.item);
-    }
     c->x[0] = 0;
     return 1;
 }
@@ -595,186 +928,104 @@ int on_native_part_add(::Ctx* c, uint64_t, void*) {
 // Native Bag (0x8d) drop intercept (0xe70334 selected-slot drop):
 // Never mutate R locally; route the drop command to recompia-server when on native 0x8d Bag with a valid cursor slot.
 int on_native_bag_drop(::Ctx* c, uint64_t, void*) {
-    const uint64_t base = st().base;
-    const uint32_t count = static_cast<uint32_t>(c->x[1] & 0xffffu);
-    if (!base || count == 0) {
+    if (tunnel::active()) {
+        const uint32_t count = static_cast<uint32_t>(c->x[1] & 0xffffu);
+        if (c->x[2] & 1u) {
+            item_requests::note_bag_edit();
+            trace::activity(trace::client, "native bag drop -> tunnel kind 0x1d (count=%u direct=1)", count);
+            return 0;
+        }
+        // Only caller 0xff2940 passes direct=0 on a visitor when screen+0x168 (container) or screen+0x146 is nonzero.
+        // Never queue the disabled legacy DPadDown command or report fake success.
+        const uint64_t base = st().base;
+        screens::Top t = base ? screens::top(base, 0) : screens::Top{};
+        if (base && t.cls != L::kClassBag) {
+            const screens::Top below = screens::top(base, 0, 1);
+            if (below.cls == L::kClassBag && below.screen) t = below;
+        }
+        const int cont = (t.cls == L::kClassBag && t.screen && guest::ok(t.screen + L::kBagContainer, 1))
+                             ? static_cast<int>(guest::rd<uint8_t>(t.screen + L::kBagContainer))
+                             : -1;
+        const int mode146 = (L::kBagDropDirectFlag && t.cls == L::kClassBag && t.screen &&
+                             guest::ok(t.screen + L::kBagDropDirectFlag, 1))
+                                ? static_cast<int>(guest::rd<uint8_t>(t.screen + L::kBagDropDirectFlag))
+                                : -1;
+        NXLOG_W(kTag, "write-wall: refused non-direct native Bag drop under active tunnel (count=%u cls=0x%x container=%d flag146=%d)",
+                count, unsigned(t.cls), cont, mode146);
         c->x[0] = 0;
         return 1;
     }
-    const screens::Top t = screens::top(base, 0);
-    if (t.cls != L::kClassBag || !t.screen) {
-        c->x[0] = 0;
-        return 1;
-    }
-    const uint64_t sel = screens::selector(t.screen, 0);
-    const int idx = sel ? screens::selected(sel) : -1;
-    if (idx < 0 || idx >= static_cast<int>(proto::kBagSlots)) {
-        c->x[0] = 0;
-        return 1;
-    }
-    const uint8_t slot = static_cast<uint8_t>(idx);
-    const uint8_t drop_cnt = static_cast<uint8_t>(count > 99u ? 99u : count);
-    input::queue_drop(slot, drop_cnt);
-    c->x[0] = 1;
-    NXLOG_I(kTag, "write-wall: intercepted native Bag drop (slot %u, count %u) -> queued server Drop command", slot, drop_cnt);
+    // The native bag tunnel above is the only supported drop route.
+    c->x[0] = 0;
     return 1;
 }
 
-// Native PC object close (0x7d440c): clear PC interact state (obj+0x4c/0x4e) and release the player's
-// interact lock via 0x74fb80(0x10, 0, ...), omitting only the R+0x6cfddc flag writes and local tutorial event 0xbc5.
-int on_native_pc_close(::Ctx* c, uint64_t, void*) {
-    const uint64_t base = st().base;
-    const uint64_t pc = c->x[0];
-    const uint32_t skip_unlock = static_cast<uint32_t>(c->x[1] & 1u);
-    if (!base || !pc || !guest::ok(pc + 0x50, 1)) return 1;
-    uint32_t slot = 0;
-    if ((guest::rd<uint16_t>(pc + 0x0a) >> 13) & 1u) {
-        if ((guest::call(c, base + L::kPcCloseCheck2p, 0) & 1u) != 0) slot = 1;
-    }
-    guest::wr<uint8_t>(pc + 0x4c, 0);
-    guest::wr<uint16_t>(pc + 0x4e, 0);
-    if (!skip_unlock) {
-        const uint64_t arg2 = guest::deref(base + L::kGotPcInteractLockArg);
-        guest::call(c, base + L::kInteractLockSet, 0x10, 0, arg2, slot, 0);
-    }
-    NXLOG_I(kTag, "write-wall: PC close (0x7d440c) cleared PC state & released interact lock 0x10 (slot=%u skip=%u)",
-            slot, skip_unlock);
-    return 1;
-}
 
-// Native Shop buy intercept (0xe88868): never mutate R locally; route Buy intent to recompia-server.
-int on_native_shop_buy(::Ctx* c, uint64_t, void*) {
-    const uint32_t player = static_cast<uint32_t>(c->x[0] & 0xffu);
-    const uint32_t entry = static_cast<uint32_t>(c->x[1] & 0xffffu);
-    const uint32_t count = static_cast<uint32_t>(c->x[2] & 0xffffu);
-    const uint32_t flag = static_cast<uint32_t>(c->x[3] & 0xffu);
-    if (!entry || entry > 0x7ffu || !count || count > 999u) {
-        c->x[0] = 0;
-        return 1;
-    }
-    proto::Intent in;
-    in.type = proto::IntentType::Buy;
-    in.menu[0] = player;
-    in.menu[1] = entry;
-    in.menu[2] = count;
-    in.menu[3] = flag;
-    input::queue_intent(in);
-    c->x[0] = 1;
-    NXLOG_I(kTag, "write-wall: intercepted native Shop buy (entry %u x%u, flag %u) -> queued server Buy", entry, count, flag);
-    return 1;
-}
-
-// Native Challenge claim intercept (0x645c90): never mutate R locally; route Claim intent to recompia-server.
-int on_native_challenge_claim(::Ctx* c, uint64_t, void*) {
-    const uint32_t id = static_cast<uint32_t>(c->x[1] & 0xffffu);
-    if (!id || id > L::kChallengeMax) {
-        c->x[0] = 0;
-        return 1;
-    }
-    proto::Intent in;
-    in.type = proto::IntentType::Claim;
-    in.menu[0] = id;
-    input::queue_intent(in);
-    c->x[0] = 1;
-    NXLOG_I(kTag, "write-wall: intercepted native Challenge claim (id %u) -> queued server Claim", id);
-    return 1;
-}
-
-// Staged bag capture for native Chest/Container (0x8d) commits (0xe707c0 followed by 0xe709c0).
-struct StagedBag {
-    uint32_t kind = 0;
-    std::vector<proto::BagSlot> slots;
-    bool valid = false;
+struct BagEditGuard {
+    const bool prev = g_in_bag_edit;
+    BagEditGuard() { g_in_bag_edit = true; }
+    ~BagEditGuard() { g_in_bag_edit = prev; }
 };
-StagedBag& staged_bag() {
-    static StagedBag sb;
-    return sb;
+
+// Native box commit (0xe709c0), the other half of moving items between the bag and an open box. The player's game keeps the edit in its own
+// copy of the box, as in the game's online play, and sends bag and box to the host when the box closes. The host's check decides.
+int on_native_box_commit(::Ctx* c, uint64_t, void*) {
+    if (g_in_bag_edit) return 0;
+    const uint64_t base = st().base;
+    if (!tunnel::active() || !screens::box_open(base)) return refuse_legacy_action(c, 0, nullptr);
+    item_requests::note_box_edit();
+    const unsigned kind = c->x[1] & 0xffu, type = c->x[3] & 0xffu;
+    const BagEditGuard guard;
+    const OwnerScope owner;
+    c->x[0] = guest::call_n<5>(c, base + L::kContainerCommit, {c->x[0], c->x[1], c->x[2], c->x[3], c->x[4]});
+    trace::activity(trace::client, "box commit kind=%u type=%u -> %u", kind, type, unsigned(c->x[0]));
+    return 1;
 }
 
-bool read_commit_vec(uint64_t vec_ptr, size_t max_slots, std::vector<proto::BagSlot>* out) {
-    out->clear();
-    if (!vec_ptr || !guest::ok(vec_ptr, 16)) return false;
-    const uint64_t data = guest::rd<uint64_t>(vec_ptr);
-    const uint64_t len = guest::rd<uint64_t>(vec_ptr + 8);
-    if (!data || len == 0 || len > max_slots || !guest::ok(data, len * items::kSlotSize)) return false;
-    out->resize(static_cast<size_t>(len));
-    for (size_t i = 0; i < len; ++i) {
-        const uint64_t payload = guest::rd<uint64_t>(data + i * items::kSlotSize + items::kSlotPayload);
-        (*out)[i].item = static_cast<uint32_t>(payload & 0x7fffffffu);
-        (*out)[i].count = static_cast<uint8_t>(items::count_of(payload));
-    }
-    return true;
-}
-
-// Native Bag staged commit (0xe707c0): capture staged slots without writing R.
+// Native Bag staged commit (0xe707c0): on an active tunnel visitor inside plain 0x8d Bag (no container),
+// run native commit into client-owned kBagOnline inside narrow TunnelResponseScope so swaps/moves sync via
+// kind 0x1d on close. With a box open the same half runs and the box's own request carries it. Other commits are disabled.
 int on_native_bag_commit(::Ctx* c, uint64_t, void*) {
-    StagedBag& sb = staged_bag();
-    sb.kind = static_cast<uint32_t>(c->x[1] & 0xffu);
-    sb.valid = read_commit_vec(c->x[2], proto::kBagSlots, &sb.slots) && sb.slots.size() == proto::kBagSlots;
-    c->x[0] = 1;
-    return 1;
-}
-
-// Native Chest/Container commit (0xe709c0): pair with staged bag and queue server Container intent without writing R.
-int on_native_container_commit(::Ctx* c, uint64_t, void*) {
-    const uint32_t kind = static_cast<uint32_t>(c->x[1] & 0xffu);
-    const uint32_t type = static_cast<uint32_t>(c->x[3] & 0xffu);
-    const uint32_t id = static_cast<uint32_t>(c->x[4] & 0xffffu);
-    std::vector<proto::BagSlot> cslots;
-    StagedBag& sb = staged_bag();
-    if (sb.valid && read_commit_vec(c->x[2], proto::kMaxContainerSlots, &cslots)) {
-        proto::Intent in;
-        in.type = proto::IntentType::Container;
-        in.menu[0] = kind;
-        in.menu[1] = type;
-        in.menu[2] = id;
-        in.menu[3] = sb.kind;
-        in.bag = sb.slots;
-        in.slots = std::move(cslots);
-        input::queue_intent(in);
-        NXLOG_I(kTag, "write-wall: intercepted native Container commit (kind %u type %u id %u, %zu slots) -> queued server Container",
-                kind, type, id, in.slots.size());
-    }
-    sb.valid = false;
-    c->x[0] = 1;
-    return 1;
-}
-
-// Native Craft execution intercept (0x74df80): never mutate R locally; route Craft intent to recompia-server.
-int on_native_craft_execute(::Ctx* c, uint64_t, void*) {
-    const uint32_t recipe_id = static_cast<uint32_t>(c->x[1] & 0xffffu);
-    const uint32_t count = static_cast<uint32_t>(c->x[2] & 0xffffu);
-    const uint32_t consume = static_cast<uint32_t>(c->x[3] & 1u);
-    if (!recipe_id || !count || count > 999u) {
-        c->x[0] = 0;
+    if (g_in_bag_edit) return 0;
+    const uint64_t base = st().base;
+    const uint8_t kind = static_cast<uint8_t>(c->x[1] & 0xffu);
+    const uint8_t container_type = static_cast<uint8_t>(c->x[3] & 0xffu);
+    const bool box = tunnel::active() && base && kind == 0 && screens::box_open(base);
+    if (box || (tunnel::active() && base && (kind == 0 || kind == 4) && container_type == 0 && screens::plain_bag_open(base))) {
+        box ? item_requests::note_box_edit() : item_requests::note_bag_edit();
+        const BagEditGuard guard;
+        TunnelResponseScope resp_scope;
+        c->x[0] = guest::call_n<5>(c, base + L::kBagCommit, {c->x[0], c->x[1], c->x[2], c->x[3], c->x[4]});
         return 1;
     }
-    proto::Intent in;
-    in.type = proto::IntentType::Craft;
-    in.menu[0] = recipe_id;
-    in.menu[1] = count;
-    in.menu[2] = consume;
-    in.menu[3] = 0;
-    input::queue_intent(in);
-    c->x[0] = 1;
-    NXLOG_I(kTag, "write-wall: intercepted native Craft (recipe %u x%u) -> queued server Craft", recipe_id, count);
+    return refuse_legacy_action(c, 0, nullptr);
+}
+
+// Native Bag sort (0xe70130): on an active tunnel visitor inside plain 0x8d Bag (player bag kinds 0 and 4),
+// run native sort on client-owned kBagOnline inside narrow TunnelResponseScope so kind 0x1d commits the
+// sorted order on Bag close. With a box open its sort and the bag's run too; the box's own request carries both.
+int on_native_bag_sort(::Ctx* c, uint64_t, void*) {
+    if (g_in_bag_edit) return 0;
+    const uint64_t base = st().base;
+    const uint8_t kind = static_cast<uint8_t>(c->x[1] & 0xffu);
+    const uint8_t container_type = static_cast<uint8_t>(c->x[2] & 0xffu);
+    const bool box = tunnel::active() && base && screens::box_open(base);
+    if (box || (tunnel::active() && base && (kind == 0 || kind == 4) && container_type == 0 && screens::plain_bag_open(base))) {
+        box ? item_requests::note_box_edit() : item_requests::note_bag_edit();
+        const BagEditGuard guard;
+        TunnelResponseScope resp_scope;
+        c->x[0] = guest::call(c, base + L::kBagSortR, c->x[0], c->x[1], c->x[2], c->x[3]);
+        return 1;
+    }
     return 1;
 }
 
-// Native coin setter intercept (0x645ebc): never mutate R+0x7416ac locally; route Stamp Rally (0x127) exchanges to recompia-server.
-int on_native_money_set(::Ctx*, uint64_t, void*) {
-    const uint64_t base = st().base;
-    const uint16_t cls = base ? screens::top(base, 0).cls : 0;
-    if (cls == L::kClassStampRally) {
-        proto::Intent in;
-        in.type = proto::IntentType::StampExchange;
-        input::queue_intent(in);
-        NXLOG_I(kTag, "write-wall: intercepted native Stamp Rally coin pay (0x645ebc) -> queued server StampExchange");
-    } else {
-        static uint32_t other_cuts = 0;
-        if (++other_cuts <= 5 || other_cuts % 100 == 0)
-            NXLOG_I(kTag, "write-wall: cut client coin write 0x645ebc (top cls=0x%x, count=%u)", cls, other_cuts);
-    }
+// The coins are the server's, also those of a stamp card exchange (pkp_terminal_menu.cpp).
+int on_native_money_set(::Ctx* c, uint64_t, void*) {
+    static uint32_t cuts = 0;
+    if (++cuts <= 5 || cuts % 100 == 0)
+        NXLOG_I(kTag, "write-wall: cut client coin write (count=%u)", cuts);
+    c->x[0] = 0;
     return 1;
 }
 
@@ -802,23 +1053,23 @@ void arm_save_root(uint64_t root) {
     tear_down_region();
     s.root = root;
     const uint64_t align_rem = root & (kPage - 1);
-    const uint64_t end = root + kSaveRootSize;
+    const uint64_t end = root + L::kSaveRootSize;
     const uint64_t end_rem = end & (kPage - 1);
 
-    s.region = ww::region_create(root, kSaveRootSize);
+    s.region = ww::region_create(root, L::kSaveRootSize);
     if (!s.region) {
         NXLOG_W(kTag, "write-wall: region_create(R=0x%llx, size=0x%llx) failed",
-                static_cast<unsigned long long>(root), static_cast<unsigned long long>(kSaveRootSize));
+                static_cast<unsigned long long>(root), static_cast<unsigned long long>(L::kSaveRootSize));
         return;
     }
     ww::set_write_fault_handler(s.region, &on_write_fault, nullptr);
 
     // Map dual-mapped RW alias view on section-backed heaps (Windows/macOS) for zero-churn apply writes.
     if (nxrt::mem::heap_has_section() && root >= nxrt::mem::kHeapBase) {
-        nxrt::mem::heap_materialize(root, kSaveRootSize);
+        nxrt::mem::heap_materialize(root, L::kSaveRootSize);
         const uint64_t heap_off = root - nxrt::mem::kHeapBase;
         const uint64_t view_off = heap_off & ~(kAllocGran - 1);
-        const uint64_t view_end = (heap_off + kSaveRootSize + kAllocGran - 1) & ~(kAllocGran - 1);
+        const uint64_t view_end = (heap_off + L::kSaveRootSize + kAllocGran - 1) & ~(kAllocGran - 1);
         const uint64_t view_sz = view_end - view_off;
         s.alias_view = nxrt::mem::heap_private_view(view_off, view_sz);
         if (s.alias_view) {
@@ -845,13 +1096,50 @@ void arm_save_root(uint64_t root) {
 
 }  // namespace
 
+bool break_roles_ready() { return st().break_roles; }
+
+bool writer_scope_active() { return impact.ctx || edit.ctx || leaf.ctx; }
+
+bool capture_edit(const ::Ctx* c) {
+    if (edit.ctx != c) return false;
+    const auto fp = c->x[29], msg = c->x[0];
+    if (edit.visitor && edit_frame(c, fp) && msg == fp - L::kChangeBlockMessage &&
+        guest::ok(msg, L::kChangeBlockAux + 1) && guest::rd<uint16_t>(msg + L::kChangeBlockDesired) == edit.desired) {
+        ++edit.captures;
+        const auto d = msg + L::kChangeBlockDescriptor;
+        trace::activity(trace::client,
+            "%s ChangeBlock cast=%u cell=%08x old=%u desired=%u part=%u aux=%u "
+            "descriptor=%08x/%08x/%08x/%08x/%08x/%04x",
+            edit_name(), edit.cast, guest::rd<uint32_t>(msg + L::kChangeBlockCell),
+            unsigned(guest::rd<uint16_t>(msg + L::kChangeBlockOld)), unsigned(edit.desired),
+            unsigned(guest::rd<uint16_t>(msg + L::kChangeBlockPart)), unsigned(guest::rd<uint8_t>(msg + L::kChangeBlockAux)),
+            guest::rd<uint32_t>(d), guest::rd<uint32_t>(d + 4), guest::rd<uint32_t>(d + 8),
+            guest::rd<uint32_t>(d + 12), guest::rd<uint32_t>(d + 16), unsigned(guest::rd<uint16_t>(d + L::kEditDescriptorSize - 2)));
+        input::route_terrain(c, msg, edit.cast, edit.till ? L::kRototillerAbility : L::kWaterGunAbility);
+    } else {
+        trace::activity(trace::client, "%s sender refused cast=%u", edit_name(), edit.cast);
+    }
+    return true;
+}
+
+void note_break_sent(const ::Ctx* c) {
+    if (impact.ctx == c) impact.sent = true;
+}
+
+uint32_t visitor_break_cast(const ::Ctx* c) {
+    return impact.visitor && writer_frame(c, c->x[29]) ? impact.cast : 0;
+}
+
 void install(HookSet& hooks, uint64_t base, Mode mode) {
     State& s = st();
     tear_down_region();
     s.base = base;
     s.mode = mode;
+    liquid::install(base);
+    writer_log::install(base);
     s.violations.store(0, std::memory_order_relaxed);
     s.logic_violations.store(0, std::memory_order_relaxed);
+    s.habitat_tick_skips.store(0, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(s.log_mu);
         s.seen.clear();
@@ -859,83 +1147,84 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
         s.entries.clear();
 #endif
     }
-    s.pickup_drop_cd_ms.clear();
-    s.pickup_part_cd_ms.clear();
-    s.actor_hit_cd_ms.clear();
     s.cached_own_actor = 0;
     s.cached_own_mov_idx = 0xffffu;
     hooks.add_entry(base + L::kMoveIsLocalControlled, &on_move_is_local_controlled);
     hooks.add_entry(base + L::kMoveGraphEval, &on_move_graph_eval);
-    hooks.add_entry(base + L::kAbilityActorHit, &on_ability_actor_hit);
+    hooks.add_entry(base + L::kAbilityActorHit, &guard_resident_hit);
+    s.building_role_logged.clear(std::memory_order_relaxed);
+    hooks.add_mid(base + L::kBuildingVisitorResult, &building_visitor);
+    // This independent trigger commits a date after the popup returns, even for display-only tips.
+    hooks.add_entry(base + L::kDailyTipTick, &cut_server_writer);
+    hooks.add_entry(base + L::kTipPopupOpenA, &present_tip);
+    hooks.add_entry(base + L::kTipUnlockCall, &on_tip_unlock);
     hooks.add_entry(base + L::kRoomInteriorWrite, &cut_outside_owner);
-    hooks.add_entry(base + kDigSpotReward, &on_dig_spot_reward);
-    hooks.add_entry(base + L::kPlayerSetPosHook, &on_set_position);
-    hooks.add_entry(base + L::kPlayerGetPosHook, &on_get_position);
-    hooks.add_entry(base + L::kPlayerSetHeadHook, &on_set_heading);
-    hooks.add_entry(base + L::kPlayerGetHeadHook, &on_get_heading);
-    hooks.add_entry(base + L::kAbilitySet, &on_native_ability_set);
+    if (L::kHabitatCountdownTick) hooks.add_entry(base + L::kHabitatCountdownTick, &on_habitat_countdown_tick);
+    hooks.add_entry(base + L::kDigSpotReward, &on_dig_spot_reward);
     hooks.add_entry(base + L::kDropSpawnNotice, &cut_server_writer);
-    hooks.add_entry(base + L::kSetSlot, &on_native_set_slot);
-    hooks.add_entry(base + L::kBagHotbarSyncB, &on_native_hotbar_sync_b);
-    hooks.add_entry(base + L::kTalkStart, &on_native_talk_start);
-    hooks.add_entry(base + L::kDropPickup, &on_native_drop_pickup);
-    hooks.add_entry(base + L::kPartPickUp, &on_native_part_pickup);
-    hooks.add_entry(base + L::kAutoPickup, &on_native_auto_pickup);
-    hooks.add_entry(base + L::kBreakLeaf, &on_native_break_block);
-    hooks.add_entry(base + L::kBreakPartLeaf, &on_native_break_part);
-    hooks.add_entry(base + L::kBreakDrop, &cut_outside_owner);
+    hooks.add_entry(base + L::kTalkStart, &on_talk_start);
+    if (L::kSwapStart) hooks.add_entry(base + L::kSwapStart, &on_swap_start);
+    if (L::kCraftInspectStart) hooks.add_entry(base + L::kCraftInspectStart, &on_craft_inspect_start);
+    hooks.add_entry(base + L::kDropPickup, &guard_native_request);
+    hooks.add_entry(base + L::kPartPickUp, &guard_native_request);
+    hooks.add_entry(base + L::kAutoPickup, &guard_native_request);
+    hooks.add_entry(base + L::kBreakDrop, &observe_drop);
+    hooks.add_entry(base + L::kBagDrop, &observe_drop);
+    hooks.add_entry(base + L::kDropSpawn, &observe_drop);
+    hooks.add_entry(base + L::kDropInit, &observe_drop);
     hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
+    s.break_roles = s.break_pending = false;
+    if (base) {
+        s.break_pending = hooks.add_mid(base + L::kEditOnlineSite, &break_online) && hooks.add_mid(base + L::kEditVisitorSite, &break_visitor);
+        if (!s.break_pending) NXLOG_W(kTag, "ChangeBlock client disabled: incomplete hook registration");
+    }
     hooks.add_entry(base + L::kPartAdd, &on_native_part_add);
     hooks.add_entry(base + L::kPartRemove, &cut_outside_owner);
-    hooks.add_entry(base + L::kPlacedNotice, &cut_outside_owner);
+    hooks.add_entry(base + L::kPlacedNotice, &on_placed_notice);
+    hooks.add_entry(base + L::kTerrainCandidate, &on_cell_hit);
+    if (L::kContentsNotifier) hooks.add_entry(base + L::kContentsNotifier, &on_contents_notice);
     hooks.add_entry(base + L::kBagCommit, &on_native_bag_commit);
-    hooks.add_entry(base + L::kContainerCommit, &on_native_container_commit);
-    hooks.add_entry(base + L::kBagSortR, &cut_server_writer);
+    hooks.add_entry(base + L::kContainerCommit, &on_native_box_commit);
+    hooks.add_entry(base + L::kBagSortR, &on_native_bag_sort);
     hooks.add_entry(base + L::kBagDrop, &cut_server_writer);
-    hooks.add_entry(base + L::kItemHistoryMark, &cut_outside_owner);
+    // Native item-history/toast owner (kItemHistoryMark) runs natively so native pickup toasts enqueue into off-R actor+0x7a80;
+    // its server-owned m_itemHistory inline stores are skipped by client_tunnel_stores_201.py, and server-owned progression
+    // callees on the ResponseResourceUse path stay cut outside OwnerScope below.
     hooks.add_entry(base + L::kItemAcquireNotice, &cut_outside_owner);
+    if (L::kChallengeProgressCommit) hooks.add_entry(base + L::kChallengeProgressCommit, &cut_outside_owner);
+    if (L::kItemCatalogUnlock) hooks.add_entry(base + L::kItemCatalogUnlock, &cut_outside_owner);
+    if (L::kGuideUnlock) hooks.add_entry(base + L::kGuideUnlock, &cut_outside_owner);
+    if (L::kRecipeAutoLearn) hooks.add_entry(base + L::kRecipeAutoLearn, &cut_outside_owner);
+    if (L::kItemHintTutorial) hooks.add_entry(base + L::kItemHintTutorial, &cut_outside_owner);
+    if (L::kItemHintEvent) hooks.add_entry(base + L::kItemHintEvent, &on_scene_queued);
     hooks.add_entry(base + L::kBagDropSelected, &on_native_bag_drop);
-    hooks.add_entry(base + L::kShopBuy, &on_native_shop_buy);
-    hooks.add_entry(base + L::kChallengeClaim, &on_native_challenge_claim);
-    hooks.add_entry(base + L::kPcObjCloseR, &on_native_pc_close);
-    hooks.add_entry(base + L::kPcTopLevelR, &cut_server_writer);
-    hooks.add_entry(base + L::kPcTopPopupA, &cut_server_writer);
-    hooks.add_entry(base + L::kPcTopPopupB, &cut_server_writer);
-    hooks.add_entry(base + L::kChallengeFavR, &cut_server_writer);
-    hooks.add_entry(base + L::kShopSubPaneR, &cut_server_writer);
-    hooks.add_entry(base + L::kPcItemsR1, &cut_server_writer);
-    hooks.add_entry(base + L::kPcItemsR2, &cut_server_writer);
-    hooks.add_entry(base + L::kDexUnreadA, &cut_server_writer);
-    hooks.add_entry(base + L::kDexUnreadB, &cut_server_writer);
-    hooks.add_entry(base + L::kDexUnreadC, &cut_server_writer);
-    hooks.add_entry(base + L::kCraftExecute, &on_native_craft_execute);
+    if (L::kSeenFromScript) hooks.add_entry(base + L::kSeenFromScript, &cut_server_writer);
+    challenge_flags::install(hooks, base);
+    day::install(hooks, base);
+    ui_stores::install(base);
+    hooks.add_entry(base + L::kOnlineGiftTake, &cut_server_writer);
+    hooks.add_entry(base + L::kCraftExecute, &guard_native_request);
     hooks.add_entry(base + L::kMoneySet, &on_native_money_set);
-    hooks.add_entry(base + L::kStampCardWriteA, &cut_outside_owner);
-    hooks.add_entry(base + L::kStampCardWriteB, &cut_outside_owner);
-    hooks.add_entry(base + L::kStampCardWriteC, &cut_outside_owner);
-    hooks.add_entry(base + kCamPostUpdate, &on_cam_post_update);
-    hooks.add_entry(base + kMinimapJob, &cut_server_writer);
-    hooks.add_entry(base + kMinimapWriter, &cut_server_writer);
-    hooks.add_entry(base + kArrivalFlagsA, &cut_server_writer);
-    hooks.add_entry(base + kArrivalFlagsB, &cut_server_writer);
-    hooks.add_entry(base + kPartyRestore, &cut_server_writer);
-    hooks.add_entry(base + kSaveLeafA, &cut_server_writer);
-    hooks.add_entry(base + kSaveLeafB, &cut_server_writer);
-    hooks.add_entry(base + kSaveLeafC, &cut_server_writer);
-    hooks.add_entry(base + kSaveLeafD, &cut_server_writer);
-    hooks.add_entry(base + kSaveLeafE, &cut_server_writer);
-    hooks.add_entry(base + kEnvSaveLeaf, &cut_server_writer);
-    hooks.add_entry(base + kStageSaveLeafA, &cut_server_writer);
-    hooks.add_entry(base + kStageSaveLeafB, &cut_server_writer);
-    hooks.add_entry(base + kPlayerSaveFlag, &cut_server_writer);
-    hooks.add_entry(base + kPlayerSaveTool, &cut_server_writer);
-    hooks.add_entry(base + kAbilityUseSave, &cut_server_writer);
+    hooks.add_entry(base + L::kStampStore, &cut_outside_owner);
+    hooks.add_entry(base + L::kMinimapJob, &cut_server_writer);
+    hooks.add_entry(base + L::kMinimapWriter, &cut_server_writer);
+    hooks.add_entry(base + L::kArrivalFlagsA, &cut_server_writer);
+    hooks.add_entry(base + L::kArrivalFlagsB, &cut_server_writer);
+    hooks.add_entry(base + L::kPartyRestore, &cut_server_writer);
+    hooks.add_entry(base + L::kSaveLeafA, &cut_server_writer);
+    hooks.add_entry(base + L::kSaveLeafB, &cut_server_writer);
+    hooks.add_entry(base + L::kSaveLeafC, &cut_server_writer);
+    hooks.add_entry(base + L::kSaveLeafD, &cut_server_writer);
+    hooks.add_entry(base + L::kSaveLeafE, &cut_server_writer);
+    hooks.add_entry(base + L::kEnvSaveLeaf, &cut_server_writer);
+    hooks.add_entry(base + L::kStageSaveLeafB, &cut_server_writer);
     hooks.add_entry(base + L::kDailySpawnRefresh, &cut_server_writer);
-    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + off-R pos/head 0x2e3e1c..0x2e4420 + 0x2f85f0 + 0x83b40 + R-writer cuts)", mode_name(mode));
+    NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + 0x2f85f0 + R-writer cuts)", mode_name(mode));
 }
 
 void remove() {
     State& s = st();
+    s.break_roles = s.break_pending = false;
     const uint64_t v = s.violations.load(std::memory_order_relaxed);
     if (s.base)
         NXLOG_I(kTag, "write-wall: removed (%llu total violations)", static_cast<unsigned long long>(v));
@@ -945,9 +1234,26 @@ void remove() {
     s.cached_own_mov_idx = 0xffffu;
 }
 
+namespace {
+void rearm_written_pages() {
+    State& s = st();
+    if (!s.region || !s.is_armed) return;
+    s.written_scratch.clear();
+    ww::take_written(s.region, s.written_scratch);
+    for (uint64_t pg : s.written_scratch) {
+        if (pg >= s.first_page && pg < s.first_page + s.armed_pages)
+            ww::arm(s.region, pg, 1);
+    }
+}
+}  // namespace
+
 void game_frame(bool stage_up) {
     State& s = st();
     if (!s.base) return;
+    if (s.break_pending) {
+        s.break_pending = false;
+        s.break_roles = verify_break_roles(s.base);
+    }
     const uint64_t root = guest::deref(s.base + L::kSaveRoot);
     if (!stage_up || !root) {
         if (s.region) {
@@ -960,22 +1266,51 @@ void game_frame(bool stage_up) {
         arm_save_root(root);
         return;
     }
-    if (s.is_armed) {
-        s.written_scratch.clear();
-        ww::take_written(s.region, s.written_scratch);
-        for (uint64_t pg : s.written_scratch) {
-            if (pg >= s.first_page && pg < s.first_page + s.armed_pages)
-                ww::arm(s.region, pg, 1);
-        }
-    }
+    rearm_written_pages();
 }
 
 OwnerScope::OwnerScope() { ++g_owner_depth; }
 OwnerScope::~OwnerScope() { --g_owner_depth; }
 
+TunnelResponseScope::TunnelResponseScope() {
+    if (g_tunnel_response_depth == 0) {
+        State& s = st();
+        if (s.region && s.is_armed) {
+            saved_pages_.clear();
+            ww::take_written(s.region, saved_pages_);
+            for (uint64_t pg : saved_pages_) {
+                if (pg >= s.first_page && pg < s.first_page + s.armed_pages)
+                    ww::arm(s.region, pg, 1);
+            }
+        }
+    }
+    ++g_tunnel_response_depth;
+}
+TunnelResponseScope::~TunnelResponseScope() {
+    if (--g_tunnel_response_depth == 0) {
+        rearm_written_pages();
+        State& s = st();
+        if (s.region && s.is_armed && !saved_pages_.empty()) {
+            const uint64_t rbase = ww::region_base(s.region);
+            for (uint64_t pg : saved_pages_) {
+                if (pg >= s.first_page && pg < s.first_page + s.armed_pages)
+                    ww::before_os_write(reinterpret_cast<const void*>(rbase + pg * kPage), kPage);
+            }
+        }
+        saved_pages_.clear();
+    }
+}
+
+std::optional<uint16_t> apply_pp(::Ctx* c, uint64_t actor, uint16_t pp) {
+    if (!g_owner_depth || !L::kSetAbilityPP) return std::nullopt;
+    const auto live = players::primary_pp(c, st().base, 0, actor, pp);
+    if (live) pp::on_server_pp_applied(*live);
+    return live;
+}
+
 bool write_save(uint64_t root, uint32_t off, const void* data, size_t len) {
     State& s = st();
-    if (!root || root != s.root || !data || len == 0 || static_cast<uint64_t>(off) + len > kSaveRootSize) return false;
+    if (!root || root != s.root || !data || len == 0 || static_cast<uint64_t>(off) + len > L::kSaveRootSize) return false;
     if (s.alias_view) {
         const uint64_t heap_off = (s.root - nxrt::mem::kHeapBase) + off;
         const uint64_t delta = heap_off - s.alias_base_off;
@@ -1013,6 +1348,7 @@ void record_logic_violation(const char* detail, uint64_t fn_rel) {
 #endif
     NXLOG_E(kTag, "logic-wall VIOLATION #%llu: %s (main+0x%llx)",
             static_cast<unsigned long long>(n), detail ? detail : "", static_cast<unsigned long long>(fn_rel));
+    if (n == 1) trace::report(trace::client, "logic-wall");
 }
 #if NXRT_TESTTOOLS
 std::vector<ViolationEntry> recent_violations() {
@@ -1024,3 +1360,33 @@ std::vector<ViolationEntry> recent_violations() {
 bool armed() { return st().is_armed; }
 
 }  // namespace nxrt::games::pkp::world::terminal::wall
+
+extern "C" uint32_t pkp_client_talk_line_busy();
+
+// What the client lift answered when the game asked whether a creature can be talked to.
+extern "C" void pkp_client_talk_avail_log(uint64_t resident, uint32_t slot, uint32_t result) {
+    using namespace nxrt::games::pkp;
+    namespace L = layout;
+    using world::proto::kTag;
+    static uint64_t last_res = 0;
+    static uint32_t last_result = 0xffffffffu;
+    static uint32_t repeat_count = 0;
+    const bool changed = (resident != last_res || result != last_result);
+    if (!changed && (++repeat_count % 300u) != 0u) return;
+    if (changed) {
+        last_res = resident;
+        last_result = result;
+        repeat_count = 0;
+    }
+    const uint32_t chara = (resident && guest::ok(resident + L::kResidentCharaField, 4))
+                               ? guest::rd<uint32_t>(resident + L::kResidentCharaField)
+                               : 0xffffffffu;
+    const uint16_t actor_id = (resident && guest::ok(resident + L::kResidentActorIdField, 2))
+                                  ? guest::rd<uint16_t>(resident + L::kResidentActorIdField)
+                                  : 0u;
+    const char* label = result == 0u ? "ok" : result == 2u ? "busy/blocked" : result == 3u ? "non-talkable-state" : "other";
+    const auto byte = [&](uint64_t off) { return resident && guest::ok(resident + off, 1) ? guest::rd<uint8_t>(resident + off) : 0u; };
+    NXLOG_I(kTag, "client talk-avail: resident=%u actor=0x%x slot=%u -> %u (%s); action %u, mode %u, own talk line %s%s",
+            chara, static_cast<unsigned>(actor_id), slot, result, label, resident ? world::anim::action(resident) : 0u,
+            static_cast<unsigned>(byte(L::kActorRemovedStateOff)), pkp_client_talk_line_busy() ? "taken" : "free", changed ? "" : " (periodic)");
+}

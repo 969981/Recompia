@@ -10,16 +10,19 @@ namespace nxrt::games::pkp::world::server::server_config {
 struct Values {
     std::string world_name = "My World";
     int port = 47620;
-    int max_players = 4;
+    int max_players = 3;
     std::string password;
-    int autosave_minutes = 10;
-    int backup_every = 6;
+    int autosave_minutes = 3;
+    int backup_every = 20;
     int backups_kept = 10;
     bool pause_when_empty = false;
     std::string log_level = "info";
     std::string relay;
     std::string server_id;
     std::string import_uuid;
+    std::string game_version;      // the launcher writes it into a copy made for a newer game (pkp_world_game_version.h)
+    std::string v2_group;          // the launcher writes it into a world made from a co-op v2 save: the ID all copies of that save share
+    std::string closed_messages;   // test runs: message types of the game to refuse (pkp_world_msg_policy.h)
 };
 
 // Reads <world>/server.toml (writing a default file when missing) and applies its values to nxrt::config for any key not already set

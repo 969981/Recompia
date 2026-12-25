@@ -29,11 +29,14 @@ public:
     bool await_snapshot(double timeout_s, proto::Snapshot* out, std::string* why);
     int member() const { return member_.load(std::memory_order_acquire); }
     void stop();
+    // The process is ending: tells the server this player left, so its seat is freed at once. Waits at most kGoodbyeMs for the client's lock.
+    void goodbye(const char* why);
 
 private:
     enum class State : uint8_t { Idle, Connecting, Joined, Ended };
     void connect();
     void end(const std::string& why);
+    void know_player(const std::string& name, uint8_t flags);   // the server's name for this player, and what is still to be chosen
     void pump(double now_s);
     void on_message(const nxrt::world_link::Event& e);
     void send_position(double now_s);
@@ -63,6 +66,7 @@ private:
     uint64_t rx_states_ = 0, rx_rows_ = 0, rx_state_bytes_ = 0, rx_spawns_ = 0, rx_despawns_ = 0, rx_times_ = 0, rx_cells_ = 0;
     uint64_t rx_states_log_ = 0, rx_rows_log_ = 0, rx_state_bytes_log_ = 0, rx_spawns_log_ = 0, rx_despawns_log_ = 0, rx_times_log_ = 0;
     uint64_t pos_tx_ = 0, pos_tx_log_ = 0, pos_fail_ = 0;
+    uint64_t wire_seq_ = 0;
     uint64_t unhandled_ = 0, unhandled_logged_ = 0, bad_ = 0;
     std::string unhandled_last_;
 };

@@ -153,6 +153,9 @@ struct GamePlay {
     // A layer over the game's picture (nxrt/overlay_canvas.h: debug views). The overlay's presenting thread, not the main thread: active() once per
     // presented frame, draw() when it said true. Null: nothing drawn.
     gfx::GameLayer overlay_layer;
+    // The process is about to end in an orderly way (the window closed, the player quit, play::request_quit). remove() does not run on this
+    // path, so this is the place to say goodbye to anything outside the process. Must return soon: the window is already closing.
+    void (*leaving)(const char* why) = nullptr;
 };
 
 const GamePlay* game_play();         // the registered game's table, or nullptr

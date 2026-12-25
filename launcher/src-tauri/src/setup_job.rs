@@ -57,12 +57,30 @@ pub fn setup_status(app: AppHandle, state: SetupArg) -> SetupStatus {
     }
 }
 
-/// First-run setup: (a) the pkp.ini paths, (b) in a model (b) release, pkp.exe built from the player's dump
-/// (gamebuild.rs), (c) the shader cache in shader_cache/spirv, on a worker thread with "setup-status" events.
+/// The co-op programs, for the Co-op page. Asks the build script (a second), so it runs off the UI thread.
 #[tauri::command]
-pub fn start_setup(app: AppHandle, state: SetupArg, gentle: Option<bool>) -> Result<(), String> {
+pub async fn coop_setup(app: AppHandle) -> Result<gamebuild::Coop, String> {
+    let dir = game_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let tools = exe_dir().join("tools");
+        if !gamebuild::is_package_b(&tools) && crate::world_server::has_programs(&dir) {
+            return gamebuild::Coop { state: "ready", error: String::new() }; // a development tree: CMake built them
+        }
+        gamebuild::coop_state(&dir, &tools)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// First-run setup: (a) the pkp.ini paths, (b) in a model (b) release, pkp.exe built from the player's dump
+/// (gamebuild.rs), (c) the shader cache in shader_cache/spirv, (d) the co-op programs once the player asked for them (`coop`), on a worker thread with "setup-status" events.
+#[tauri::command]
+pub fn start_setup(app: AppHandle, state: SetupArg, gentle: Option<bool>, coop: Option<bool>) -> Result<(), String> {
     ensure_idle(&app, &[Need::Update, Need::Storage])?;
     let cfg = load_config(&app);
+    if coop == Some(true) {
+        gamebuild::want_coop(&game_dir_of(&cfg))?;
+    }
     let st = state.inner().clone();
     {
         let mut p = st.progress.lock().unwrap();

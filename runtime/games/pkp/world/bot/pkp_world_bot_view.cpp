@@ -109,28 +109,7 @@ void View::field_delta(const proto::FieldDelta& d) {
     NXLOG_I(kTag, "%s: field %s %u: %zu runs, %zu bytes", name_.c_str(), catch_up ? "catch-up" : "delta", d.seq, d.runs.size(), bytes);
 }
 
-void View::player_data(const proto::PlayerData& p) {
-    std::string ids, rows, changed;
-    for (uint16_t id : p.claimed) ids += (ids.empty() ? "" : ",") + std::to_string(id);
-    std::map<uint16_t, std::array<uint8_t, proto::kFriendBytes>> now;
-    for (const proto::FriendRow& f : p.friends) {
-        std::array<uint8_t, proto::kFriendBytes> b{};
-        std::copy(std::begin(f.bytes), std::end(f.bytes), b.begin());
-        now[f.chara] = b;
-        char t[48];
-        std::snprintf(t, sizeof t, "%s%u: points %u", rows.empty() ? "" : ", ", f.chara, f.bytes[0] | (f.bytes[1] << 8));
-        rows += t;
-        auto it = friends_.find(f.chara);
-        const unsigned was = it == friends_.end() ? 0u : (it->second[0] | (it->second[1] << 8));
-        if (it == friends_.end() || it->second != b) {
-            std::snprintf(t, sizeof t, "%s%u: %u -> %u", changed.empty() ? "" : ", ", f.chara, was, f.bytes[0] | (f.bytes[1] << 8));
-            changed += t;
-        }
-    }
-    friends_ = std::move(now);
-    NXLOG_I(kTag, "%s: player data: claims [%s], %zu friendship rows [%s]; changed rows [%s]", name_.c_str(), ids.c_str(), p.friends.size(), rows.c_str(),
-            changed.c_str());
-}
+void View::player_data(const proto::PlayerData& p) { NXLOG_I(kTag, "%s: player data: %u ability points", name_.c_str(), unsigned(p.pp)); }
 
 void View::peek(uint32_t at, size_t n) const {
     std::string s;

@@ -22,14 +22,16 @@ function openingSection(sections, wanted) {
   return ids.includes(wanted) ? wanted : ids[0];
 }
 
-/** sections: what this state draws; Settings' own (sectionsIn the game) when absent, a section of its own for a panel (panel.js). */
-export function createState({ dump, cfg, dlss, overview, promptIcons, sections }, ctx) {
+/** sections: what this state draws; Settings' own (sectionsIn the game) when absent, a section of its own for a panel (panel.js).
+ *  profile: whose player keys are read and written, a profile's id; the active player's when absent. */
+export function createState({ dump, cfg, dlss, overview, promptIcons, sections, profile }, ctx) {
   const game = gameOf(ctx.game?.id).id;
   const shown = sections ?? sectionsIn(game);
   return {
     game,                 // games.js id: which sections, groups and rows are shown
     sections: shown,      // the sections sectionHtml draws from (st.section is one of them)
     src: makeSource(dump, cfg),
+    profile: profile ?? null,
     dlss,
     overview,
     promptIcons,          // pack entry -> image URL for the Button icons preview (prompt-icons.js), null without an icon pack

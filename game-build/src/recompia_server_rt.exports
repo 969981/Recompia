@@ -1,0 +1,9 @@
+# What recompia_server_rt exports besides pkp_rt.def: the functions the co-op edits of the game code call in recompia-server
+# (recomp/games/pkp/*_201.py, applied on the player's PC by game-build/release_b/pkp_coop.py). One name per line. A name missing
+# here fails the link of recompia-server; one the library no longer has fails the library's own link.
+pkp_challenge_own_record
+pkp_server_syncing_selection
+pkp_server_take_credit
+pkp_strength_admitted
+pkp_strength_moving
+pkp_strength_put_back
