@@ -25,7 +25,7 @@
 - Fixed Return Home: homes in other areas are in the list, and the trip ends at your home (#1488).
 - Fixed vegetables staying on the plant after Cut instead of dropping (#1491).
 - Fixed items on the ground that only one player saw and that the server did not have (#1490).
-- Fixed handcars: you can get on, ride and get off, and the other players see it.
+- Fixed handcars: you can get on, ride and get off. Other players may see the car stand still until the ride is over.
 - Fixed photos in photo frames: they stay, and every player sees them.
 - Fixed story dig spots that kept glowing after they were dug up.
 - Fixed being unable to move after the server moved you while you were resting.
