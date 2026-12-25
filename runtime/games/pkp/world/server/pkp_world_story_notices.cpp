@@ -75,7 +75,7 @@ std::string text(const Notice& n) {
             return std::string("hit ") + (n.b == proto::kHitObject ? "object " : n.b == proto::kHitBlock ? "block " : "creature ") + std::to_string(n.c) +
                    " with move " + std::to_string(n.a);
         case StoryNoticeKind::PcPage: return std::string("opened ") + (n.a ? "the shop" : "the challenges") + " at the computer";
-        case StoryNoticeKind::Scene: return "gets scene " + std::to_string(n.a);
+        case StoryNoticeKind::Scene: return "gets scene " + std::to_string(n.a) + (n.b ? " about item " + std::to_string(n.b) : "");
     }
     return "notice " + std::to_string(static_cast<unsigned>(n.kind));
 }
@@ -109,7 +109,7 @@ uint64_t poster(const Notice& n) {
         case StoryNoticeKind::PcPage: return L::kPcPageNotice;
         case StoryNoticeKind::Scene:
             if (of_town(n)) return L::kEventQueueAdd;
-            return std::ranges::find(L::kPlayerScenes, n.a) != std::end(L::kPlayerScenes) ? L::kSceneQueue : 0;
+            return L::player_scene(n.a) ? L::kSceneQueue : 0;
     }
     return 0;
 }
@@ -125,10 +125,18 @@ uint64_t hit_creature(::Ctx* c, uint32_t chara) {
     return creature && guest::ok(creature + L::kPlayerActorId, 2) ? creature : 0;
 }
 
+// The mark of a scene the game plays only once, 0 for any other.
+uint64_t once_at(const L::PlayerScene& s) {
+    const uint64_t root = s.once ? guest::deref(g_base + L::kSaveRoot) : 0;
+    return root && guest::ok(root + s.marks, 4) ? root + s.marks : 0;
+}
+
 // The game's own call for a scene without a creature. False while its queue is full.
-bool queue_scene(::Ctx* c, uint32_t scene) {
+bool queue_scene(::Ctx* c, uint32_t scene, uint32_t item, bool first_time) {
     const uint64_t sp = guest::scratch(c, 0x200), creature = sp + 0x40, none = guest::deref(g_base + L::kSceneActorPtr);
     std::memset(reinterpret_cast<void*>(sp), 0, 0x20);   // its last three arguments, on 3.0.0 also a fourth (0) and a fifth (-1)
+    guest::wr<uint8_t>(sp, first_time);   // as the game's call for such a scene
+    guest::wr<uint16_t>(sp + 8, static_cast<uint16_t>(item));
     guest::wr<uint32_t>(sp + 0x20, ~0u);
     guest::wr<uint16_t>(creature, guest::ok(none, 2) ? guest::rd<uint16_t>(none) : 0);
     return guest::call_n<8>(c, g_base + L::kSceneQueue, {0, scene, creature, ~uint64_t{0}, 0, 0, 0, 0}, sp) & 1;
@@ -232,14 +240,19 @@ enum class Result { Posted, Wait };
 // As the player who acted; one who has left still counts, the story is everyone's.
 Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
     if (of_town(n)) return town_event(c, n) ? Result::Posted : Result::Wait;
-    bool busy = false, no_creature = false;
+    bool busy = false, no_creature = false, had = false;
     std::string records, why;
     const bool here = actions::who_in(n.slot) == n.who;
     const auto run = [&] {
         busy = guest::call(c, g_base + L::kContentsPlayerHold, gm) & 1;
         if (busy) return;
         if (n.kind == StoryNoticeKind::Scene) {
-            busy = !queue_scene(c, n.a);
+            const L::PlayerScene& s = *L::player_scene(n.a);
+            const uint64_t mark = once_at(s);
+            had = mark && (guest::rd<uint32_t>(mark) & s.once);
+            if (had) return;
+            busy = !queue_scene(c, n.a, n.b, s.once != 0);
+            if (!busy && mark) guest::wr<uint32_t>(mark, guest::rd<uint32_t>(mark) | s.once);
             if (!busy && here) story_players::involved(n.slot, how(n.kind));
             return;
         }
@@ -265,7 +278,7 @@ Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
         if (const uint32_t i = ++count; i > 40 && i % 50) return Result::Posted;
     }
     NXLOG_I(kTag, "story notice: %s %s: %s%s (waited %.2f s%s)", n.who.c_str(), text(n).c_str(),
-            n.kind == StoryNoticeKind::Scene ? "queued"
+            had ? "not queued, this world had it already" : n.kind == StoryNoticeKind::Scene ? "queued"
             : no_creature ? "not posted, the creature is not here or takes no hits" : records.empty() ? "nothing waits for it" : "the story goes on with record ", records.c_str(),
             static_cast<double>(qpc::now_ns() - n.since_ns) / 1e9, as_player ? "" : here ? (", without the player: " + why).c_str() : ", the player has left");
     return Result::Posted;
@@ -336,8 +349,9 @@ void add(unsigned slot, const proto::Intent& in) {
         NXLOG_W(kTag, "story notice: %s %s is LOST: the game has no function for it here", actions::who_in(slot).c_str(), text(n).c_str());
         return;
     }
-    // The same hit again while one still waits says nothing new.
-    if (n.kind == StoryNoticeKind::AbilityHit && std::ranges::any_of(g_waiting, [&](const Notice& w) {
+    // The same hit or scene again while one still waits says nothing new.
+    if ((n.kind == StoryNoticeKind::AbilityHit || (n.kind == StoryNoticeKind::Scene && !of_town(n))) &&
+        std::ranges::any_of(g_waiting, [&](const Notice& w) {
             return w.kind == n.kind && w.slot == n.slot && w.a == n.a && w.b == n.b && w.c == n.c;
         }))
         return;

@@ -393,7 +393,8 @@ enum class StoryNoticeKind : uint32_t {
     AbilityHit = 19,   // an ability hit something: the ability's move, what (a creature: a flag of the game's, 0 or 1; else kHitObject or
                        // kHitBlock), and the creature's CharacterStatus index, the object or the block
     PcPage = V300(29, 28),       // the entry a lesson left in the computer's menu was opened: 0 the challenges, 1 the shop
-    Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes), the server plays it;
+    Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes) and the item its text
+                       // names (0: none), the server plays it;
                        // or layout::kTownFirstStart, the first press of the town's computer
 };
 inline constexpr uint32_t kHitObject = 2, kHitBlock = 3;

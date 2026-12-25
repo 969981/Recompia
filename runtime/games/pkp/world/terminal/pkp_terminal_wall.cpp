@@ -237,7 +237,7 @@ int cut_outside_owner(::Ctx*, uint64_t, void*) { return g_owner_depth == 0 ? 1 :
 
 int on_scene_queued(::Ctx* c, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
-    story_notices::scene(static_cast<uint32_t>(c->x[1]) & 0xffff, c->x[30] - st().base);
+    story_notices::scene(c, st().base);
     return 1;
 }
 

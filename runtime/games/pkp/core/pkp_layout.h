@@ -1154,9 +1154,6 @@ constexpr uint64_t kGimmickKey = 0x18, kGimmickHolder = 0x20;   // gimmick +: u1
 constexpr uint64_t kPlayerEvent = M(0x7d7820);         // (event, on, ptr, selector, 0): the use's and the close's event 0xf
 constexpr uint64_t kDropEventPtr = M(0x35fa540);       // GOT: the pointer the close passes to kPlayerEvent as x2
 constexpr uint64_t kSceneQueue = M(0x3156c0);          // (selector, scene, &u16, -1, 0, 0, 0, 0; stack u8 +0, u16 +8, u8 +0x10)
-// Scenes the game queues at the place where a player acted, not from the story: the call after the first area gate opens, and the two
-// lines with which a gate turns the player away.
-constexpr uint32_t kPlayerScenes[] = {75, 2687, 2688};
 // The introduction of the free-build town (stage kPaletteTown), two events without a scene: the first start of its computer, where the
 // player names the town, and the Professor's talk once the computer is closed. The second one's callback gives the Professor a home and sets
 // kTownStarted, without which the town has no limited-time events. The game leaves both out in a session (0x864c2c, 0x863fc4).
@@ -1164,6 +1161,25 @@ constexpr uint64_t kEventQueueAdd = V300(0x25c620, 0);              // (selector
 constexpr uint32_t kTownFirstStart = 0xec5, kTownFirstStartCallback = 0x95, kTownWelcome = 0xbc5, kTownWelcomeCallback = 0x99;
 constexpr uint64_t kTownFlags = V300(0x6ed4b8u, 0x6cfdd8u);           // save root +: u32
 constexpr uint32_t kTownStarted = 0x2000;
+// Scenes the game queues at the place where a player acted, not from the story. The game plays some only once: `once` is the mark it sets then,
+// in the u32 at save root + `marks`.
+struct PlayerScene {
+    uint32_t scene;
+    uint32_t marks = 0, once = 0;
+};
+inline constexpr PlayerScene kPlayerScenes[] = {
+    {75},           // the call after the first area gate opens
+    {2687}, {2688},   // a gate turns the player away
+    {1931}, {1932},   // the card reader refuses, or accepts: that scene's script operates the two objects the reader is for
+    // The first time a player gets a certain item (kBagGiveFunnel).
+    {2685, kTownFlags, 1u << 14}, {2686, kTownFlags, 1u << 21}, {2689, kTownFlags, 1u << 31},
+    {56, kTownFlags + 4, 1u << 1}, {1371, kTownFlags + 4, 1u << 3}, {2294, kTownFlags + 4, 1u << 21}, {2415, kTownFlags + 4, 1u << 23},
+};
+constexpr const PlayerScene* player_scene(uint32_t scene) {
+    for (const PlayerScene& s : kPlayerScenes)
+        if (s.scene == scene) return &s;
+    return nullptr;
+}
 // The names of the areas: save root + kAreaNames + stage * kAreaNameStride: char[kAreaNameBytes], then at + kAreaNameLanguage u32 the language it
 // was typed in (0..8; others: no name is shown). In a session the free-build town's is read from NM + kNetTownName instead, laid out the same.
 constexpr uint64_t kAreaNames = V300(0x6f53d0, 0), kAreaNameStride = 0x34, kAreaNameBytes = 0x29, kAreaNameLanguage = 0x2c;
