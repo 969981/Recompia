@@ -5238,6 +5238,20 @@ index 0000000..3f68098
 +        return data;
 +    }
 +}
+diff --git a/PokoHex.Web/App.razor b/PokoHex.Web/App.razor
+new file mode 100644
+index 0000000..887ddda
+--- /dev/null
++++ b/PokoHex.Web/App.razor
+@@ -0,0 +1,8 @@
++@* An error no editor control handles stops here with its text on screen, instead of the page's "could not continue" bar, which does not say why. *@
++<ErrorBoundary>
++    <ChildContent><Main /></ChildContent>
++    <ErrorContent Context="error">
++        <div class="error" role="alert"><span>PokoHex could not continue. <a href="">Reload</a></span></div>
++        <pre class="error-details">@error</pre>
++    </ErrorContent>
++</ErrorBoundary>
 diff --git a/PokoHex.Web/Controls/AbilityEditor.razor b/PokoHex.Web/Controls/AbilityEditor.razor
 index b083d90..7872933 100644
 --- a/PokoHex.Web/Controls/AbilityEditor.razor
@@ -6515,7 +6529,7 @@ index 5e6c98a..52a2d1a 100644
      }
  </main>
 diff --git a/PokoHex.Web/Main.razor.cs b/PokoHex.Web/Main.razor.cs
-index 21b2b98..aef10e1 100644
+index 21b2b98..80a7d0b 100644
 --- a/PokoHex.Web/Main.razor.cs
 +++ b/PokoHex.Web/Main.razor.cs
 @@ -13,12 +13,11 @@ namespace PokoHex.Web;
@@ -6685,9 +6699,9 @@ index 21b2b98..aef10e1 100644
 +            var files = await JS.InvokeAsync<HostFile[]>("pokohex.host.read");
 +            var bags = await JS.InvokeAsync<HostBag[]>("pokohex.host.bags");
 +            LoadSave(SaveArchive.ReadFiles(files.Select(z => new KeyValuePair<string, byte[]>(z.Path, Convert.FromBase64String(z.Data)))), $"{HostName} save", bags);
-         });
-     }
- 
++        });
++    }
++
 +    private async Task Host_Write_Click()
 +    {
 +        if (!HostAvailable || SAV == null || Busy)
@@ -6700,9 +6714,9 @@ index 21b2b98..aef10e1 100644
 +            var message = await JS.InvokeAsync<string>("pokohex.host.write", new object[] { hostFiles });
 +            ReloadKeepingView(files);
 +            Status = message.Length != 0 ? message : EditorText.Format(Language, "Written to {0}.", HostName);
-+        });
-+    }
-+
+         });
+     }
+ 
 +    /// <summary>Applies every pending control value to the opened save and returns its verified files.</summary>
 +    private Dictionary<string, byte[]> ApplyChanges()
 +    {
@@ -6758,6 +6772,20 @@ index 21b2b98..aef10e1 100644
              PhotosOpened |= tab == "Photo Ops";
          }
          catch (ArgumentException ex) { ShowError(ex.Message); }
+@@ -205,6 +270,13 @@ public partial class Main : IAsyncDisposable
+             ShowError(ex.Message);
+             Status = previous;
+         }
++        catch (Exception ex)
++        {
++            // Not an error an action expects (out of memory, for one). Name it, and keep the editor and its pending edits open.
++            Console.Error.WriteLine(ex);
++            ShowError($"{ex.GetType().Name}: {ex.Message}");
++            Status = previous;
++        }
+         finally { Busy = false; }
+     }
+ 
 diff --git a/PokoHex.Web/PokoHex.Web.csproj b/PokoHex.Web/PokoHex.Web.csproj
 index b6aacd5..497c8b6 100644
 --- a/PokoHex.Web/PokoHex.Web.csproj
@@ -6777,7 +6805,7 @@ index b6aacd5..497c8b6 100644
        <ItemSprite Include="..\PokoHex\Resources\MenuIcon\*.png" />
        <VillagerSprite Include="..\PokoHex\Resources\Villager\*.png" />
 diff --git a/PokoHex.Web/Program.cs b/PokoHex.Web/Program.cs
-index e6ccd20..467acb3 100644
+index e6ccd20..6de1f3a 100644
 --- a/PokoHex.Web/Program.cs
 +++ b/PokoHex.Web/Program.cs
 @@ -1,6 +1,9 @@
@@ -6790,9 +6818,12 @@ index e6ccd20..467acb3 100644
  
  namespace PokoHex.Web;
  
-@@ -11,6 +14,9 @@ public static class Program
+@@ -9,8 +12,11 @@ public static class Program
+     public static async Task Main(string[] args)
+     {
          var builder = WebAssemblyHostBuilder.CreateDefault(args);
-         builder.RootComponents.Add<Main>("#app");
+-        builder.RootComponents.Add<Main>("#app");
++        builder.RootComponents.Add<App>("#app");
          builder.RootComponents.Add<HeadOutlet>("head::after");
 -        await builder.Build().RunAsync();
 +        var host = builder.Build();
@@ -6910,7 +6941,7 @@ index 5d9f0ab..5e8a4f6 100644
  
      public static string GetItemName(ushort id)
 diff --git a/PokoHex.Web/wwwroot/app.css b/PokoHex.Web/wwwroot/app.css
-index e10a397..e6ce1c1 100644
+index e10a397..f3cef1e 100644
 --- a/PokoHex.Web/wwwroot/app.css
 +++ b/PokoHex.Web/wwwroot/app.css
 @@ -64,7 +64,7 @@ p { line-height: 1.6; }
@@ -6922,6 +6953,14 @@ index e10a397..e6ce1c1 100644
  .photo-gallery button { padding: 6px; min-width: 0; }
  .photo-gallery img { display: block; width: 100%; aspect-ratio: 240 / 136; object-fit: contain; }
  .photo-gallery span { display: block; min-height: 32px; margin-top: 5px; }
+@@ -148,6 +148,7 @@ dt, dd { margin: 0; }
+ .statusbar span:last-child { white-space: nowrap; color: #666; }
+ .error { display: flex; align-items: center; gap: 15px; padding: 10px 16px; background: #fff0ef; border-bottom: 1px solid #e8b3b0; color: #86231f; }
+ .error button { margin-left: auto; background: transparent; border: 0; font-size: 20px; padding: 0 5px; }
++.error-details { margin: 0; padding: 10px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+ .busy { position: absolute; inset: 0; background: #ffffffc9; display: grid; place-items: center; font-size: 17px; cursor: wait; z-index: 5; }
+ .drop-target { display: none; position: fixed; inset: 12px; z-index: 6; pointer-events: none; align-items: center; justify-content: center; border: 3px dashed #0078d4; background: #ffffffdf; }
+ .drop-target span { padding: 20px; color: #005a9e; font-size: 20px; text-align: center; }
 diff --git a/PokoHex.Web/wwwroot/editor.js b/PokoHex.Web/wwwroot/editor.js
 index 2c78ffb..66ea30c 100644
 --- a/PokoHex.Web/wwwroot/editor.js
