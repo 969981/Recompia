@@ -1,11 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.26.3 (build D: Djinn Hotfix a3)
 
-**Update:** press **Update** in the launcher (on Android, install the new APK). The game is then built again once (a new hook site for Cloud Islands); if the launcher shows **Finish update** afterwards, press it once. On Android, press **Set up again** once. Saves and shaders are kept, no shader is translated again.
+**Update:** press **Update** in the launcher (on Android, install the new APK). Everybody needs one new build of the game, whether you come from 0.25.11 or from 0.26.x: the launcher does it during the update, from a few minutes to an hour, depending on your PC. If it shows **Finish update** afterwards, press it once. On Android, press **Set up again** once. Saves, co-op worlds and shaders are kept, no shader is translated again.
+
+**Co-op:** if you play co-op, open **Recompia: Co-op** once the game is built and press **Update co-op** once. Everybody in a co-op world needs 0.26.3, the player who runs the server too: it cannot play together with older versions.
+
+If you come from 0.25.11, you also get everything from 0.26.0 to 0.26.2 below, with co-op (beta).
 
 ### Graphics
 - Fixed towns that stop loading at high render resolutions (above about 1620p) on graphics cards with 8 GB or more: the game now gets the graphics memory it needs (#1305).
+  - In co-op at 4K, Pokémon, their icons, your transformations (such as Glide) and the inside of houses no longer stay missing for this reason (#1480, #1483, #1484).
+  - On a card with less memory, set the render resolution to 1440p or lower and start the game again if this happens.
 - Fixed coloured noise over the 3D picture with FSR 3 on some AMD handhelds on Linux (#1404).
 - Fixed the F1 menu, frame rate counter, messages and on-screen keyboard disappearing when the output switches between HDR and SDR while the game runs (#736).
 - Changed how phones with a PowerVR graphics chip keep game memory: the way Mali phones do, which should stop the flickering and freezes (#1230). It uses more memory.
