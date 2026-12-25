@@ -119,6 +119,12 @@ void remove() { g_failures = 0; }   // g_base stays: a loader thread may still b
 
 }  // namespace
 
+bool loading_stopped(uint64_t base) {
+    if constexpr (kGameBuild != 300) return false;
+    const uint64_t manager = base ? guest::deref(base + kManager) : 0;
+    return manager && (state_of(manager) & kStopped) != 0;
+}
+
 const Feature kLoadFailuresFeature = {.name = "load_failures", .install = &install, .remove = &remove};
 
 }  // namespace nxrt::games::pkp

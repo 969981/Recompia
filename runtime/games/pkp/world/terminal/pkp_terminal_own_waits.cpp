@@ -7,6 +7,8 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_load_failures.h"
+#include "core/pkp_room_wait.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/client/pkp_world_own_player.h"
@@ -27,9 +29,16 @@ struct Recovery {
     bool logged = false, ended = false;
 };
 
+struct Room {
+    int step = -1;
+    double since_s = 0, next_log_s = 0;
+    bool ended = false;
+};
+
 double g_lock_s = 0;      // since when the reply lock is set, 0: it is not
 double g_rest_s = 0;      // since when the place rested at is gone, 0: it is there, or no rest
 Recovery g_recovery;
+Room g_room;
 std::mutex g_mu;
 std::string g_end;        // g_mu
 
@@ -108,6 +117,33 @@ void check_recovery(uint64_t base, double t) {
     g_end = "the game did not put the player back on land";
 }
 
+void check_room(uint64_t base, double t) {
+    Room& r = g_room;
+    const uint64_t rooms = guest::deref(base + L::kRoomMgr), seq = rooms + L::kRoomSeq;   // local player 0
+    const bool there = rooms && guest::ok(seq, L::kRoomSeqTimer + 4);
+    const uint32_t step = there ? guest::rd<uint32_t>(seq + L::kRoomSeqState) : L::kRoomSeqIdle;
+    if (step >= L::kRoomSeqIdle) {
+        r = {};
+        return;
+    }
+    if (int(step) != r.step) {
+        if (r.next_log_s > kFirstLogSeconds) NXLOG_I(kTag, "own waits: house step %d over after %.1f s", r.step, t - r.since_s);
+        r = {int(step), t, kFirstLogSeconds, false};
+    }
+    const double waited = t - r.since_s;
+    const bool stopped = loading_stopped(base), over = waited >= (stopped ? kRoomStoppedSeconds : kRoomSeconds);
+    if (r.ended || (!over && waited < r.next_log_s)) return;
+    r.next_log_s = waited + 2 * kFirstLogSeconds;
+    NXLOG_W(kTag, "own waits: %s a house: step %d for %.1f s (server's answer %d, room 0x%x); %s; the game %s", step < 10 ? "going into" : "leaving",
+            r.step, waited, guest::rd<int32_t>(seq + L::kRoomSeqAnswer), guest::rd<uint32_t>(seq + L::kRoomSeqKey),
+            r.step == kRoomLoadStep ? room_load_text(base, seq).c_str() : "not the step that loads the inside",
+            stopped ? "HAS STOPPED LOADING (a resource could not be created)" : "still loads");
+    if (!over) return;
+    r.ended = true;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_end = stopped ? "a house did not load: the game had stopped loading" : "a house did not load in time";
+}
+
 }  // namespace
 
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
@@ -116,12 +152,14 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     if (!own) {
         g_lock_s = g_rest_s = 0;
         g_recovery = {};
+        g_room = {};
         return;
     }
     const double t = qpc::seconds();
     check_lock(c, base, own, t);
     check_rest(c, base, own, t);
     check_recovery(base, t);
+    check_room(base, t);
 }
 
 bool take_session_end(std::string* why) {

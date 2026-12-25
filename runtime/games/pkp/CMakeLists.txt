@@ -111,6 +111,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_journal_items.cpp"
         "${_pkp}/core/pkp_journal_travel.cpp"
         "${_pkp}/core/pkp_journal_rooms.cpp"
+        "${_pkp}/core/pkp_room_wait.cpp"
         "${_pkp}/core/pkp_journal_interact.cpp"
         "${_pkp}/core/pkp_journal_services.cpp"
         "${_pkp}/core/pkp_journal_services_queue.cpp"
@@ -463,6 +464,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/client/pkp_world_state_check.cpp"
         "${_pkp}/world/client/pkp_world_thoughts.cpp"
         "${_pkp}/ui/pkp_screens.cpp"
+        "${_pkp}/core/pkp_load_failures.cpp"
+        "${_pkp}/core/pkp_room_wait.cpp"
         "${_pkp}/core/pkp_mods.cpp"
         # port display/render/input features
         "${_pkp}/render/pkp_render_info.cpp"

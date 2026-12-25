@@ -212,6 +212,7 @@ export async function render(el, ctx) {
       case 'lost': return t('The connection to the world was lost. Check your internet connection and ask whether the server still runs, then join again.');
       case 'kicked': return t('The host removed you from the world.');
       case 'device_lost': return t('The graphics card stopped responding, so the game had to close. Join again. You come back where you were.');
+      case 'house_not_loaded': return t('A house did not finish loading, so the game had to close. Join again. If it happens again, set Render resolution to 1440p or lower in Settings.');
       default: return '';
     }
   }
