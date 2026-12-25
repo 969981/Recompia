@@ -4,7 +4,6 @@
 
 #include <chrono>
 #include <cstdio>
-#include <fstream>
 #include <thread>
 
 #include "core/pkp_layout.h"
@@ -12,7 +11,6 @@
 #include "core/pkp_save_uuid.h"
 #include "nxrt/build_id.h"
 #include "nxrt/entropy.h"
-#include "nxrt/file_write.h"
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
 #include "world/shared/pkp_world_trace.h"
@@ -37,6 +35,7 @@
 #include "world/terminal/pkp_terminal_habitats.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
+#include "world/terminal/pkp_terminal_own_file.h"
 #include "world/terminal/pkp_terminal_pc.h"
 #include "world/terminal/pkp_terminal_photo_count.h"
 #include "world/terminal/pkp_terminal_menu.h"
@@ -66,19 +65,8 @@ constexpr double kPositionHz = 30.0;
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-constexpr const char* kIdentityFile = "world_identity.ini";
-
-std::string identity_file_path() { return save_files::u8(save_files::save_dir() / kIdentityFile); }
-
 bool load_local_identity(std::string* uuid, std::string* name) {
-    std::ifstream in(save_files::save_dir() / kIdentityFile);
-    if (!in) return false;
-    std::string u, n, line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.rfind("uuid=", 0) == 0) u = line.substr(5);
-        else if (line.rfind("name=", 0) == 0) n = line.substr(5);
-    }
+    std::string u = own_file::get("uuid").value_or(""), n = own_file::get("name").value_or("");
     if (!proto::valid_uuid(u)) return false;
     *uuid = std::move(u);
     *name = n.empty() ? std::string(proto::kPlaceholderName) : std::move(n);
@@ -87,10 +75,7 @@ bool load_local_identity(std::string* uuid, std::string* name) {
 
 void save_local_identity(const std::string& uuid, const std::string& name) {
     if (!proto::valid_uuid(uuid)) return;
-    std::string err;
-    const std::string body = "uuid=" + uuid + "\nname=" + (name.empty() ? std::string(proto::kPlaceholderName) : name) + "\n";
-    if (!nxrt::write_file_atomic(identity_file_path(), body, &err))
-        NXLOG_W(kTag, "terminal: could not persist %s (%s)", identity_file_path().c_str(), err.c_str());
+    own_file::set({{"uuid", uuid}, {"name", name.empty() ? std::string(proto::kPlaceholderName) : name}});
 }
 
 void identity(std::string* uuid, std::string* name, bool* from_s00, bool* own_name) {
@@ -99,7 +84,7 @@ void identity(std::string* uuid, std::string* name, bool* from_s00, bool* own_na
     std::string why;
     if (load_local_identity(uuid, name)) {
         *from_s00 = false;
-        NXLOG_I(kTag, "terminal: player UUID %s, name '%s' (from %s)", uuid->c_str(), name->c_str(), kIdentityFile);
+        NXLOG_I(kTag, "terminal: player UUID %s, name '%s' (from %s)", uuid->c_str(), name->c_str(), own_file::kName);
     } else if (save_identity(uuid, name, &why)) {
         *from_s00 = true;
         NXLOG_I(kTag, "terminal: player UUID %s, name '%s' (from local S00)", uuid->c_str(), name->c_str());
@@ -113,7 +98,7 @@ void identity(std::string* uuid, std::string* name, bool* from_s00, bool* own_na
         if (name->empty()) *name = proto::kPlaceholderName;
         save_local_identity(*uuid, *name);
         NXLOG_I(kTag, "terminal: no local S00 (%s); generated persistent client UUID %s, name '%s' in %s",
-                why.c_str(), uuid->c_str(), name->c_str(), kIdentityFile);
+                why.c_str(), uuid->c_str(), name->c_str(), own_file::kName);
     }
     // Port the in-game character name from the active single-player save's CMNDAT.BIN (m_PlayerName) when available,
     // since S00/SYDAT.BIN holds the default profile nickname (kPlaceholderName) rather than the player's character name.

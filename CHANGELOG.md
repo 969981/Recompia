@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.2
+
+### Co-op (beta)
+- Fixed "Always Display Handy Bag" in co-op: your answer is your own. It stays when you join again or change areas, on this PC, and does not change the other players' screens.
+
 ## 0.26.1 (build D: Dryad Hotfix a1)
 
 **Update** in the desktop launcher. If you play co-op, open **Recompia: Co-op** afterwards and press **Update co-op** once: the two co-op programs are built again, which can take a while. Single-player needs nothing more. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.1, the player who runs the server too: 0.26.0 and 0.26.1 cannot play together.
