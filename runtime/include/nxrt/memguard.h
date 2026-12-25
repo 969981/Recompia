@@ -31,7 +31,8 @@ bool memguard_reading(uint64_t* footprint, uint64_t* peak);
 // What the host can still hand out to all programs, and its total, in bytes. Windows: the commit charge (memory plus page file), which is what
 // an allocation fails on; Linux and Android: available and installed memory. False where the host does not say.
 bool memguard_system(uint64_t* left, uint64_t* total);
-// Everything this process is charged for ("all together" of the last 30 s line), without taking a lock: for the crash report. 0: no line yet.
+// Everything this process is charged for ("all together" of the last 30 s line), without taking a lock: for the crash report.
+// Before the first line: the private commit alone.
 uint64_t memguard_charged();
 double memguard_limit_gb(const char* env_text);   // positive number or 8.0
 void memguard_start(const MemGuardOptions& opt = {});

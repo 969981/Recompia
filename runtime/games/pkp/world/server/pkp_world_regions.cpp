@@ -154,6 +154,23 @@ std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::ve
     return runs;
 }
 
+// Every shared byte, also those that are 0: the player may still hold another value there.
+std::vector<proto::FieldRun> whole(const std::vector<uint8_t>& now) {
+    constexpr size_t kRunBytes = 64 * 1024;
+    std::vector<proto::FieldRun> runs;
+    uint8_t region = 0;
+    for (const Block& k : g_blocks) {
+        if (runs.empty() || k.region != region || runs.back().bytes.size() >= kRunBytes) {
+            runs.emplace_back();
+            runs.back().at = k.at;
+            region = k.region;
+        }
+        const auto from = now.begin() + static_cast<std::ptrdiff_t>(k.flat);
+        runs.back().bytes.insert(runs.back().bytes.end(), from, from + k.size);
+    }
+    return runs;
+}
+
 // What sharing each region costs, whether or not anyone is connected.
 void log_cost() {
     if (++g_cost_scans % kCostScans) return;
@@ -300,9 +317,7 @@ void game_frame(bool stage_up) {
         auto it = g_baselines.find(gen);
         if (it == g_baselines.end()) {
             NXLOG_W(kTag, "regions: slot %u's snapshot came from save ask %u, whose baseline is gone: it gets every shared byte as its catch-up", slot, gen);
-            std::vector<uint8_t> zero(g_flat, 0);
-            std::vector<proto::FieldRun> all = diff(zero, g_now, false);
-            emit(static_cast<int>(slot), proto::kFieldCatchUp, std::move(all), "full catch-up");
+            emit(static_cast<int>(slot), proto::kFieldCatchUp, whole(g_now), "full catch-up");
             continue;
         }
         std::vector<proto::FieldRun> c = diff(it->second, g_now, false);

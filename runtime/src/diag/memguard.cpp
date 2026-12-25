@@ -261,7 +261,10 @@ bool memguard_system(uint64_t* left, uint64_t* total) {
     return *left != 0 && *total != 0;
 }
 
-uint64_t memguard_charged() { return g_charged.load(std::memory_order_relaxed); }
+uint64_t memguard_charged() {
+    const uint64_t all = g_charged.load(std::memory_order_relaxed);
+    return all ? all : memguard_footprint();
+}
 
 void memguard_set_discount(uint64_t (*gpu_bytes)()) { g_discount.store(gpu_bytes); }
 

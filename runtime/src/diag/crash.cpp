@@ -105,8 +105,7 @@ void out_of_memory_text(char* b, size_t n) {
     auto gb = [](uint64_t v) { return static_cast<double>(v) / 1073741824.0; };
     uint64_t left = 0, total = 0;
     int k = std::snprintf(b, n, "out of memory: an allocation failed (std::bad_alloc)");
-    const uint64_t own = memguard_charged() ? memguard_charged() : memguard_footprint();
-    if (k > 0 && static_cast<size_t>(k) < n) k += std::snprintf(b + k, n - static_cast<size_t>(k), "; this program uses %.2f GB", gb(own));
+    if (k > 0 && static_cast<size_t>(k) < n) k += std::snprintf(b + k, n - static_cast<size_t>(k), "; this program uses %.2f GB", gb(memguard_charged()));
     if (k > 0 && static_cast<size_t>(k) < n && memguard_system(&left, &total))
         std::snprintf(b + k, n - static_cast<size_t>(k), ", the system has %.2f GB left of %.2f GB for all programs", gb(left), gb(total));
 }
