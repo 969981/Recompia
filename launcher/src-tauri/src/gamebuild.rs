@@ -191,10 +191,26 @@ pub fn plan_is_built(game_dir: &Path, plan: &Path) -> bool {
 /// [fs] exefs names (pkp_build.py played_main_build), so picking other game files must look again.
 type FileStamp = Option<(Option<std::time::SystemTime>, u64)>;
 type CheckKey = (PathBuf, Option<std::time::SystemTime>, u64, Option<std::time::SystemTime>, bool, FileStamp, Options, FileStamp);
-static CHECKED: std::sync::Mutex<Option<(CheckKey, Built)>> = std::sync::Mutex::new(None);
+static CHECKED: std::sync::Mutex<Option<(CheckKey, Built, String)>> = std::sync::Mutex::new(None);
+
+/// Set up starts: the next look asks the script again. The key does not see game files replaced in their own folder.
+pub fn look_again() {
+    *CHECKED.lock().unwrap() = None;
+}
 
 /// Whether pkp.exe was built by this release's tools (`pkp_build.py --check`, the stamp's only implementation).
 pub fn built_state(game_dir: &Path, tools_dir: &Path, options: Options) -> Built {
+    judge(game_dir, tools_dir, options).0
+}
+
+/// Why pkp.exe is not this release's build of the game files that are played, in the script's words; None when it is.
+pub fn not_current(game_dir: &Path, tools_dir: &Path, options: Options) -> Option<String> {
+    let (built, why) = judge(game_dir, tools_dir, options);
+    (built != Built::Current).then_some(why)
+}
+
+/// built_state() and the reason for it.
+fn judge(game_dir: &Path, tools_dir: &Path, options: Options) -> (Built, String) {
     // before the stamp: a dll from another release than the tools makes every build useless, whatever pkp.exe is.
     // macOS links the runtime into pkp (libpkp_rt.dylib) and has no pkp_rt.dll to compare, so the check does not apply.
     #[cfg(target_os = "macos")]
@@ -202,45 +218,59 @@ pub fn built_state(game_dir: &Path, tools_dir: &Path, options: Options) -> Built
     #[cfg(not(target_os = "macos"))]
     let api = crate::runtime_api::check(game_dir, tools_dir);
     if let crate::runtime_api::Agreement::Mixed { dll, sdk } = api {
-        return Built::Mixed { dll, sdk };
+        return (Built::Mixed { dll, sdk }, mixed_message(dll, sdk));
     }
     let exe = crate::host::game_exe(game_dir);   // pkp on macOS, pkp.exe elsewhere
     let done = game_dir.join("build").join("done.json");
     let (Ok(em), Ok(dm)) = (fs::metadata(&exe), fs::metadata(&done)) else {
-        return Built::No;
+        return (Built::No, "there is no finished build".into());
     };
     if !em.is_file() || !dm.is_file() {
-        return Built::No;
+        return (Built::No, "there is no finished build".into());
     }
     // built for another API than the dll, however current its stamp: the link gives the dll's, so it is at least Stale
     let exe_stale = api == crate::runtime_api::Agreement::ExeStale;
     let plan = fs::metadata(game_dir.join(MOD_PLAN)).ok().map(|m| (m.modified().ok(), m.len()));
     let ini = fs::metadata(game_dir.join("pkp.ini")).ok().map(|m| (m.modified().ok(), m.len()));
     let key: CheckKey = (done.clone(), dm.modified().ok(), dm.len(), em.modified().ok(), exe_stale, plan, options, ini);
-    if let Some((k, b)) = CHECKED.lock().unwrap().as_ref() {
+    if let Some((k, b, why)) = CHECKED.lock().unwrap().as_ref() {
         if *k == key {
-            return *b;
+            return (*b, why.clone());
         }
     }
     // missing tools: Stale, so Set up runs and names what is missing
-    let Ok(tools) = find_tools(tools_dir, game_dir) else {
-        return Built::Stale;
+    let tools = match find_tools(tools_dir, game_dir) {
+        Ok(tools) => tools,
+        Err(e) => return (Built::Stale, e),
     };
     let mut cmd = script(&tools);
     cmd.arg("--check").arg("--game").arg(game_dir);
     options.add_to(&mut cmd);
     quiet(&mut cmd, false);
-    let Ok(out) = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status() else {
-        return Built::Stale; // not cached: the next look tries again
+    let out = match cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output() {
+        Ok(out) => out,
+        Err(e) => return (Built::Stale, format!("could not start {}: {e}", tools.python.display())), // not cached: the next look tries again
     };
     // exit 0 current, 4 only the link is out of date, anything else (3) a full build
-    let b = match out.code() {
+    let b = match out.status.code() {
         Some(4) => Built::Relink,
         Some(0) if !exe_stale => Built::Current,
         _ => Built::Stale,
     };
-    *CHECKED.lock().unwrap() = Some((key, b));
-    b
+    let why = check_reason(&out, exe_stale);
+    *CHECKED.lock().unwrap() = Some((key, b, why.clone()));
+    (b, why)
+}
+
+/// The reason `--check` printed (its JSON line), or how it ended when it printed none.
+fn check_reason(out: &std::process::Output, exe_stale: bool) -> String {
+    let text = String::from_utf8_lossy(&out.stdout);
+    let said = text.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()?.get("reason")?.as_str().map(str::to_string));
+    match said {
+        Some(_) if exe_stale && out.status.success() => "pkp.exe is linked for another runtime API than pkp_rt.dll".into(),
+        Some(reason) => reason,
+        None => format!("the check ended with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim()),
+    }
 }
 
 /// pkp.exe is in place and was built with this release's tools.

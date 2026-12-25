@@ -447,7 +447,10 @@ pub fn native_set_up_install(
         if !ready {
             return Err("Setup paused.".into());
         }
-        if !crate::gamebuild::is_built(dir, &tools_dir, options) {
+        if let Some(why) = crate::gamebuild::not_current(dir, &tools_dir, options) {
+            if let Some(log) = log {
+                log(&format!("building the game: {why}"));
+            }
             let tools = crate::gamebuild::find_tools(&tools_dir, dir)?;
             let exefs = native_exefs(dir);
             let jobs = std::thread::available_parallelism().map(|n| n.get().saturating_sub(1).max(1)).unwrap_or(2);
@@ -456,7 +459,7 @@ pub fn native_set_up_install(
                 exefs,
                 jobs,
                 idle: false,
-                log: None,
+                log: log.cloned(),
                 prepare: false,
                 coop: false,
                 options,
