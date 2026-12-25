@@ -19,10 +19,14 @@ inline constexpr int kMaxImageSide = 256;   // what one message's picture may co
 
 // rgba: w x h pixels as Image has them, copied; null for text alone. Empty text and no picture, or seconds <= 0: takes the source's message away.
 void post(const std::string& source, const std::string& text, double seconds, const uint8_t* rgba = nullptr, int w = 0, int h = 0);
+// For a text we did not write (the game's own, in the player's language): the overlay shows `fallback` instead when its font lacks a
+// character of `text`. The font has Latin letters only, so Japanese, Korean and Chinese get the fallback.
+void post_with_fallback(const std::string& source, const std::string& text, const std::string& fallback, double seconds);
 
 struct Notice {
     std::string source, text;
     std::shared_ptr<const Image> image;   // null: text alone. One object per post: the overlay keys its texture on it
+    std::string fallback;                 // post_with_fallback's
 };
 // The messages to draw now, oldest first, at steady-clock time now_s (seconds); expired ones are dropped. The overlay's draw calls it.
 std::vector<Notice> shown(double now_s);
