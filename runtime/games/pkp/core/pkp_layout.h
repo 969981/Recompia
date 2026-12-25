@@ -21,6 +21,7 @@ constexpr uint64_t kPlayerMemberIndex = V300(0x6868ull, 0x5a38ull);  // player c
 constexpr uint64_t kSaveRoot = M(0x36e3e78);        // the save data (the save/options block)
 constexpr uint64_t kSaveStory = V300(0x4aeba0u, 0x4a26a0u);         // save root: m_story, the story quest history (the story quest history)
 constexpr uint8_t kQuestDone = 4;                // m_story: a quest's state byte once it is completed
+constexpr uint64_t kQuestState = V300(0x6473f0, 0x5d85c0);           // (save root + kSaveStory, quest) -> its state byte
 // save root: the areas' progress (coop-v2 ENVIRONMENT-RE 3, AREA-GATE-RE; m_lastGate and m_playSkitInGateNum are likely, from
 // save_fields.tsv). The getter 0x58042c(stage) reads the mirror on a visitor (0x376c4) and the Cloud Island byte for its stage; the
 // setter is 0x5804ec(stage, level). Gates: setter 0x5c059c(id) sets bit 0 of history+id, but writes nothing while a session is open
@@ -1332,7 +1333,7 @@ constexpr uint64_t kActorSetPosition = 0x130, kActorSetHeading = 0x150, kPlayerS
 // visitor the body goes and friendship, home and building work are not touched.
 constexpr uint64_t kCharaManagerRoot = M(0x35fa538), kCharaManagerOffset = 0x10;
 constexpr uint64_t kSpawnResident = M(0x2ed340), kRemoveResident = M(0x2b58a8);
-constexpr uint32_t kSpawnNoAction = 0, kSpawnCharaBias = 4, kRemoveKeepsRecords = 0, kRemoveAtOnce = 1;
+constexpr uint32_t kSpawnNoAction = 0, kSpawnCharaBias = 4, kRemoveKeepsRecords = 0, kRemoveForgets = 1, kRemoveAtOnce = 1;
 // Back to the title (world-server re/R10-BOOT.md 5.1; verified runtime P2d run l1): the pause menu's Save and Quit tail with no save.
 // GM + kQuitRequest = {u32 2, u16 0, u8 0, pad, u64 kQuitNoSave (kind -1: no save), u16 0xffff}, then kSceneSubmit(TM, kSceneLeave) on
 // the game thread, TM = *(main + kTripManager). The leave sequence unloads the stage and, the trip request being empty, submits scene
@@ -1340,6 +1341,12 @@ constexpr uint32_t kSpawnNoAction = 0, kSpawnCharaBias = 4, kRemoveKeepsRecords 
 constexpr uint64_t kQuitRequest = V300(0x98ull, 0x78ull), kQuitNoSave = 0x1ffffffffull, kTripManager = M(0x36e3de0), kSceneSubmit = M(0x1281800);
 constexpr uint32_t kSceneLeave = 4;
 constexpr uint64_t kAiStateKind = 0x8;
+// Story-only creatures: data ids without a name that one quest's script places and removes again (kRemoveResident, forget 1) before the scene
+// that completes the quest. No other script or quest places them.
+struct StoryActor {
+    uint16_t data, quest;
+};
+constexpr StoryActor kStoryActors[] = {{346, 545}, {348, 545}, {351, 494}};
 // The environment (G0.5-RUNTIME): *(main + kEnvironment); + kEnvClock the clock C, + kEnvWeather the weather W. After a daytime write
 // (clock held at kClockFastForward) kZoneUpdate(C) moves the time zone (the scene's light) at once. Save root + kElapsedDays u32 the day
 // count, + kWeatherId u8 the weather shown; kSetWeather(W, id, lock 1, s0 0, s1 -1) changes it (drawn at once).

@@ -58,6 +58,7 @@
 #include "world/server/pkp_world_story_notices.h"
 #include "world/server/pkp_world_pc_lesson.h"
 #include "world/server/pkp_world_story_drop.h"
+#include "world/server/pkp_world_story_actors.h"
 #include "world/server/pkp_world_story_gate.h"
 #include "world/server/pkp_world_story_hints.h"
 #include "world/server/pkp_world_story_moves.h"
@@ -300,6 +301,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Abilities)) world::server::strength::game_frame(c, s.base, up, world::server::tunnel::active());   // before bodies: fenced seats keep theirs
     world::server::bodies::game_frame(c, up);
     world::server::player_data::sync_pp(c, s.base, up);
+    if (ported(Part::Talks)) world::server::story_actors::game_frame(c, s.base, up);   // before entities: no player sees what goes here
     world::server::entities::game_frame(c, up);
     world::server::tick::game_frame(up);
     world::server::pause::game_frame(up);

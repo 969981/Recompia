@@ -328,4 +328,12 @@ bool remove(::Ctx* c, uint64_t base, uint64_t actor, std::string* why, uint64_t*
     return true;
 }
 
+bool remove_for_good(::Ctx* c, uint64_t base, uint64_t actor) {
+    const uint64_t cm = chara_manager(base);
+    if (!cm || !is_resident(base, actor)) return false;
+    const VisitorFor role(base, false);
+    guest::call(c, base + L::kRemoveResident, cm, actor, L::kRemoveForgets, 0);
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::residents

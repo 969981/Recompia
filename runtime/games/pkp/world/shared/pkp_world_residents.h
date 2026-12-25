@@ -67,5 +67,7 @@ uint64_t spawn(::Ctx* c, uint64_t base, uint32_t chara, const std::vector<uint8_
 // Only the body goes: the creature's saved records (friendship, home, requests, building work) stay, the server alone decides about those.
 // If `ret_out` is non-null, writes the guest return value of kRemoveResident.
 bool remove(::Ctx* c, uint64_t base, uint64_t actor, std::string* why, uint64_t* ret_out = nullptr);
+// Server: the creature leaves the world for good with all its records, exactly as when a story script removes it.
+bool remove_for_good(::Ctx* c, uint64_t base, uint64_t actor);
 
 }  // namespace nxrt::games::pkp::world::residents
