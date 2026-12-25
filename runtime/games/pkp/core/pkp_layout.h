@@ -2412,7 +2412,12 @@ constexpr uint64_t kAutoPickup = M(0x443220);
 // (u16 +0 x, +4 y, +2 z), and only when it finds it leaves the mode and ends kRestEvent (kPlayerEvent), which holds input lock kRestLock.
 // k...At(objects, &u16[3] x, y, z) -> the object or 0.
 constexpr uint8_t kRestSpotMode = 3, kBedMode = 4;
-constexpr uint32_t kRestEvent = 7, kRestLock = 2;
+constexpr uint32_t kRestEvent = 7, kBedEvent = 6, kRestLock = 2;   // kBedEvent: the same event, for a bed (kBedMode)
+// kStartMotion(*(main + kMovementManager), u16 movement index, motion row, force) -> bit 0 taken or kept for later. When a motion without rest
+// follows a resting one, the game looks the place up and leaves it itself: it gives the place back, leaves the mode and ends the event. Four
+// handlers of places leave the mode, force kStandMotion and end the event, as where the place goes away under a player (static reading).
+constexpr uint64_t kStartMotion = V300(0x79de40, 0);
+constexpr uint32_t kStandMotion = 3;
 constexpr uint64_t kRestSpotAt = V300(0x32de00, 0x2fe764), kBedAt = V300(0x3b1f5c, 0x37d070), kRestCell = V300(0x68c6, 0x5a96);
 constexpr uint64_t kPlayerPickupStateOff = V300(0x1ff1ull, 0x1ec1ull); // u8: 0x26 walk-over, 0x28 inhale/suck-in
 // diagnostics only (2.0.1a, static reading, not runtime-verified): the player hand state u32 (2 = holding), the held liquid item

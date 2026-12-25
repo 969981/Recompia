@@ -12,6 +12,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::client::own_player {
@@ -42,6 +43,8 @@ struct Wait {   // what the place waits for before its warp, each with its own t
     bool over = false;    // the limit is reached: this place no longer waits for it
 };
 Wait g_event_wait{"the end of an event", kEventWaitSeconds}, g_landing_wait{"the landing", kLandingWaitSeconds};
+Wait g_get_up_wait{"the player to get up", kGetUpWaitSeconds};
+bool g_standing_asked = false;   // the game took the standing motion for this place
 unsigned g_look_stage = 0;   // the stage whose avatar has the look
 double g_placed_s = 0;       // when the place held (the guard runs kGuardSeconds from then)
 bool g_guarding = false, g_have_last = false;
@@ -74,10 +77,11 @@ void apply_look(::Ctx* c, uint64_t own) {
 }
 
 void new_wait() {
-    for (Wait* w : {&g_event_wait, &g_landing_wait}) {
+    for (Wait* w : {&g_event_wait, &g_landing_wait, &g_get_up_wait}) {
         w->since_s = 0;
         w->over = false;
     }
+    g_standing_asked = false;
 }
 
 bool still_waits(Wait& w, uint64_t own, double t) {
@@ -94,6 +98,41 @@ bool still_waits(Wait& w, uint64_t own, double t) {
     return false;
 }
 
+uint8_t rest_mode(uint64_t own) {   // 0: not resting
+    const uint8_t mode = guest::ok(own + L::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(own + L::kPlayerPickupStateOff) : 0;
+    return mode == L::kRestSpotMode || mode == L::kBedMode ? mode : 0;
+}
+
+bool start_standing(::Ctx* c, uint64_t base, uint64_t own) {
+    const uint64_t manager = guest::deref(base + L::kMovementManager);
+    const uint16_t index = anim::movement_index(c, base, own);
+    if (!L::kStartMotion || !manager || index >= L::kMovementCount) return false;
+    return (guest::call(c, base + L::kStartMotion, manager, index, L::kStandMotion, 1, 0, guest::scratch(c, 0x200)) & 1) != 0;
+}
+
+// A warp does not end a rest. The standing motion does: with it the game leaves the place itself and gives it back. True: not up yet.
+bool still_rests(::Ctx* c, uint64_t own, double t) {
+    const uint8_t mode = rest_mode(own);
+    if (!mode) {
+        if (g_get_up_wait.since_s != 0 && !g_get_up_wait.over) {
+            NXLOG_I(kTag, "own player: up from the rest after %.2f s, by the game's own leaving of the place (motion %u)", t - g_get_up_wait.since_s,
+                    unsigned(anim::motion_index(c, g_base, own)));
+            g_get_up_wait.over = true;
+        }
+        return false;
+    }
+    if (still_waits(g_get_up_wait, own, t)) {
+        if (!g_standing_asked && (g_standing_asked = start_standing(c, g_base, own)))
+            NXLOG_I(kTag, "own player: resting (mode %u, motion %u): the standing motion is asked for", unsigned(mode),
+                    unsigned(anim::motion_index(c, g_base, own)));
+        return true;
+    }
+    NXLOG_W(kTag, "own player: still resting (mode %u, motion %u, standing motion %s): the rest is ended as for a place that is gone", unsigned(mode),
+            unsigned(anim::motion_index(c, g_base, own)), g_standing_asked ? "taken" : "refused");
+    end_rest(c, g_base, own, mode);
+    return false;
+}
+
 // The server's Place, once per session: warp on the ground, check the frame after, give up after kPlaceTries (logged).
 void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
     proto::Place p;
@@ -102,6 +141,7 @@ void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
         if (!g_have_place) return;
         p = g_place;
     }
+    if (!g_checking && still_rests(c, own, t)) return;
     float at[4] = {};
     players::position(own, at);
     if (!p.has) {   // a first join, or the arrival in another area: everyone starts from the area's one arrival spot
@@ -142,16 +182,6 @@ void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
     // The stage-entry event moves the player to the spawn point, and a jump keeps its arc: warp after them, but not later than their limits.
     if (event_running && still_waits(g_event_wait, own, t)) return;
     if (players::airborne(own) && still_waits(g_landing_wait, own, t)) return;
-    // If the player was resting on a bed or rest spot, the server already released the seat on move: end the local rest mode and its lock too.
-    if (guest::ok(own + L::kPlayerPickupStateOff, 1)) {
-        const uint8_t mode = guest::rd<uint8_t>(own + L::kPlayerPickupStateOff);
-        if (mode == L::kRestSpotMode || mode == L::kBedMode) {
-            const uint64_t sp = guest::scratch(c, 0x200);
-            guest::call(c, g_base + L::kPickupModeRequest, own, L::kNeutralMode, 0, 0, 1, sp);
-            guest::call(c, g_base + L::kPlayerEvent, L::kRestEvent, 0, guest::deref(g_base + L::kDropEventPtr), 0, 0, sp);
-            NXLOG_I(kTag, "own player: ended rest mode %u before warping to the server's place", unsigned(mode));
-        }
-    }
     ++g_tries;
     players::warp_to(c, g_base, own, p.pos);
     players::set_heading(c, own, p.heading);
@@ -357,6 +387,16 @@ void on_travel() {
 }
 
 bool placed() { return g_placed.load(std::memory_order_acquire); }
+
+void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode) {
+    guest::call(c, base + L::kPickupModeRequest, own, L::kNeutralMode, 0, 0, 1, guest::scratch(c, 0x200));
+    const bool stands = start_standing(c, base, own);
+    guest::call(c, base + L::kPlayerEvent, mode == L::kBedMode ? L::kBedEvent : L::kRestEvent, 0, guest::deref(base + L::kDropEventPtr), 0, 0,
+                guest::scratch(c, 0x200));
+    NXLOG_I(kTag, "own player: ended the rest (mode %u, now %u), standing motion %s, motion now %u", unsigned(mode),
+            unsigned(guest::rd<uint8_t>(own + L::kPlayerPickupStateOff)), stands ? "taken" : "refused",
+            unsigned(anim::motion_index(c, base, own)));
+}
 
 bool hazard_active() {
     if constexpr (L::kGmHazardRespawnOff == 0) return false;

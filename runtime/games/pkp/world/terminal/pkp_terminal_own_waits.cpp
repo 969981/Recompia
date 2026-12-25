@@ -83,8 +83,7 @@ void check_rest(::Ctx* c, uint64_t base, uint64_t own, double t) {
     if (t - g_rest_s < kRestSeconds) return;
     const auto locked = [own] { return unsigned(guest::rd<uint8_t>(own + L::kInputLockBytes) >> L::kRestLock & 1); };
     const unsigned before = locked();
-    guest::call(c, base + L::kPickupModeRequest, own, L::kNeutralMode, 0, 0, 1, sp);
-    guest::call(c, base + L::kPlayerEvent, L::kRestEvent, 0, guest::deref(base + L::kDropEventPtr), 0, 0, sp);
+    client::own_player::end_rest(c, base, own, mode);
     NXLOG_W(kTag, "own waits: the place rested at (%u,%u,%u) did not come back in %.1f s: the rest is ended as the game's give-back does "
                   "(mode %u, now %u, asked for %u; its input lock %u, now %u)", unsigned(x), unsigned(y), unsigned(z), t - g_rest_s, unsigned(mode),
             unsigned(guest::rd<uint8_t>(mode_at)), unsigned(guest::rd<uint8_t>(own + L::kPendingPickupMode)), before, locked());
