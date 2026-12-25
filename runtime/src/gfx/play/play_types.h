@@ -241,6 +241,9 @@ bool quality_preset_edited(DisplaySettings& d, QualityField f);
 // [display] vram_cap's check (play_startup.cpp): the play device has 4 GB of video memory or less (NXRT_VK_VRAM_MB pretends another
 // amount). False with vram_cap = 0, or before play mode has its device. A game's presets may use it to pick lighter values on such a card.
 bool small_video_memory(const DisplaySettings& d);
+// The play device's own video memory in bytes (NXRT_VK_VRAM_MB pretends another amount). 0 when it is not a discrete GPU (its memory is the
+// computer's), when unknown, or before play mode has its device.
+uint64_t discrete_video_memory();
 
 // ---- audio -------------------------------------------------------------------------------------------------------------------------
 struct AudioSettings {

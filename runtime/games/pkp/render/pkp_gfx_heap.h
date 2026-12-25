@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 
+#include "core/pkp_feature.h"
 #include "core/pkp_hook_set.h"
 
 namespace nxrt::games::pkp {
@@ -15,13 +16,18 @@ struct GfxHeapPlan {
     uint64_t extra_rt = 0;            // bytes added to the render-target pool (flags 0xa2)
     uint64_t general = 0, rt = 0;     // the resulting pool sizes
     uint64_t arena = 0;               // the resulting graphics arena size
+    uint64_t rt_cut = 0;              // what the 4 GiB cap took off the render-target pool (0: the pool is below it)
 };
 
 // Pure: the pool growth for game targets of w x h (the size the game itself builds them at), clamped (aspect kept, even sides; a 16:9 size
-// in steps of 32x18) to the largest size whose pools stay under 4 GiB and whose pixels stay within 3840x2160's.
+// in steps of 32x18) to the largest size whose pixels stay within 3840x2160's.
+// Its pools stay under 4 GiB; whether this computer gets rt_cut back is decided when the game sizes its arena.
 GfxHeapPlan gfx_heap_plan(int w, int h);
 
 // Registers the two hooks (only when the plan grows a pool) and logs the plan. Call before the guest boots.
 void gfx_heap_install(uint64_t base, const GfxHeapPlan& plan, HookSet& hooks);
+
+// Logs how much of the game's heap is left beside the memory regions, for the margin the larger pool keeps free.
+extern const Feature kGfxHeapFeature;
 
 }  // namespace nxrt::games::pkp

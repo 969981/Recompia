@@ -17,10 +17,13 @@
 // window; the general pool already past 384 of its 499 MiB). 2560x1440 runs, and a window on a 4K monitor renders a little below
 // 3840x2160 (its client area is smaller), so it runs too. Neither log tells which pool ran out, so both now grow with margin:
 //   general  +56 B per pixel above 1920x1080 (twice the start-up rate: +332 MiB at 4K);
-//   RT       +160 B per pixel, so it keeps the console's headroom above start-up, up to the 4 GiB cap (+595 MiB at 4K).
-// The arena grows by the sum (a pool grown alone fails its storage allocation): +928 MiB at 4K, within the +937 MiB that the clamped 8K
-// size used before (larger sizes now need more: untested). At 1920x1080 and below nothing is hooked. Pools stay under 4 GiB (the suballocator may keep 32-bit offsets): a
-// render size whose start-up RT use plus 1 GiB would not fit is clamped to the largest that fits.
+//   RT       +160 B per pixel, so it keeps the console's headroom above start-up, up to kPoolCap (+595 MiB on 2.0.1).
+// The arena grows by the sum (a pool grown alone fails its storage allocation). At 1920x1080 and below nothing is hooked.
+// kPoolCap keeps the RT pool under 4 GiB to save memory, not because of the game: its pool allocator, that allocator's callers and the NVN
+// calls keep offsets and sizes in 64 bits on both versions. The cap cuts the rate above from 2880x1620 up on 3.0.0 (3264x1836 on 2.0.1), by
+// 555 MiB at 3840x2160 (355 on 2.0.1). A town at 3840x2160 on 3.0.0 passes 99 % of the capped pool, and the first resource that no longer fits
+// stops the game's loader for good (#1305). So the pool gets what the cap took off (rt_cut) where the computer has the memory for it
+// (full_pool_refused). That commits nothing more: the pool comes out of the game's heap, which is committed whole when the game sizes it.
 // Game targets are also held to 3840x2160 pixels, the largest size known to load the world. Above it the start-up rate no longer holds:
 // a 4K window at 133% (5088x2862) and at 200% (clamped to 5312x2988) both filled the 4095 MiB RT pool to 99% on the title screen (the
 // estimate was ~2.7 GiB), and the world load then waited on the loading screen for good. Larger render scales are clamped to the
@@ -31,13 +34,19 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
 #include "nxrt/hooks.h"
+#include "nxrt/host_device.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/nvn_backend.h"
+#include "nxrt/nxmodule.h"
+#include "nxrt/platform_facts.h"
 #include "nxrt/svc.h"
+#include "play_display.h"
 
 namespace nxrt::games::pkp {
 
@@ -57,6 +66,9 @@ constexpr uint64_t kGameHeapKept = 144 * kMiB;
 // (0x144407008 at 0x1275fb4..0x1275fcc); the general pool is unchanged.
 constexpr uint64_t kGeneralPool = 0x14c00000ull, kRtPool = V300(0xe7400000ull, 0xdac00000ull), kArena = V300(0x144407008ull, 0x137c07008ull);
 constexpr uint64_t kPoolCap = 0xfff00000ull;
+// rt_cut is for graphics cards from 8 GB up (they report a little less: 7957 MiB), and has to leave this much of the game's heap free after the
+// five regions, about what a phone's default settings leave on 3.0.0 at 1920x1080 (284 MiB). log_heap_left shows what the game takes of it.
+constexpr uint64_t kFullPoolVideoMemory = 7 * 1024 * kMiB, kHeapLeft = 288 * kMiB;
 constexpr int64_t kConsolePixels = 1920ll * 1080;
 constexpr int64_t kMaxPixels = 3840ll * 2160;       // the largest game target size known to load the world (see the top of this file)
 constexpr uint64_t kGeneralPerPixel = 56;
@@ -71,13 +83,14 @@ GfxHeapPlan plan_for(int w, int h) {
     const uint64_t dpx = static_cast<uint64_t>(std::max<int64_t>(0, static_cast<int64_t>(w) * h - kConsolePixels));
     p.extra_general = round_up_mib(kGeneralPerPixel * dpx);
     // the console's headroom kept (3500 MiB + the extra targets), up to the cap; never less than start-up use + 1 GiB (fits() checks that)
-    const uint64_t rt_want = std::min(kRtPool + round_up_mib(kRtPerPixel * dpx), kPoolCap);
+    const uint64_t rt_full = kRtPool + round_up_mib(kRtPerPixel * dpx), rt_want = std::min(rt_full, kPoolCap);
     const uint64_t rt_need = round_up_mib(kRtAt1080 + kRtPerPixel * dpx + kRtMargin);
     const uint64_t rt = std::max(rt_want, rt_need);
     p.extra_rt = rt > kRtPool ? rt - kRtPool : 0;
     p.general = kGeneralPool + p.extra_general;
     p.rt = kRtPool + p.extra_rt;
     p.arena = kArena + p.extra_general + p.extra_rt;
+    p.rt_cut = rt_full > p.rt ? rt_full - p.rt : 0;
     return p;
 }
 
@@ -87,6 +100,7 @@ bool fits(const GfxHeapPlan& p) {
 
 struct Heap {
     GfxHeapPlan plan;                           // fixed before the guest boots; both hooks read it
+    std::atomic<uint64_t> rt{0};                // the render-target pool's size: the plan's, or with rt_cut (hook_arena_config, which runs first)
     std::atomic<bool> warned_cfg{false}, warned_arena{false};
     std::atomic<uint64_t> cfg_calls{0}, arena_calls{0};
 };
@@ -110,11 +124,42 @@ int hook_pass_config(::Ctx* c, uint64_t, void*) {
         return 0;
     }
     wr<uint64_t>(sp + kGeneralOff, hp.plan.general);
-    wr<uint64_t>(sp + kRtOff, hp.plan.rt);
+    const uint64_t rt_new = hp.rt.load();
+    wr<uint64_t>(sp + kRtOff, rt_new);
     if (hp.cfg_calls.fetch_add(1) == 0)
         NXLOG_I(kTag, "graphics pools: general %llu MiB, render targets %llu MiB", static_cast<unsigned long long>(hp.plan.general / kMiB),
-                static_cast<unsigned long long>(hp.plan.rt / kMiB));
+                static_cast<unsigned long long>(rt_new / kMiB));
     return 0;
+}
+
+// Why this computer keeps the capped render-target pool; null when it can have rt_cut. `regions`: the five regions with it.
+const char* full_pool_refused(uint64_t rt, uint64_t video, uint64_t regions, uint64_t game_heap) {
+    if (facts::kPhone || host_is_handheld()) return "a phone or handheld";
+    if (video < kFullPoolVideoMemory) return "not a graphics card with 8 GB or more";
+    if (!nvn::backend_pool_in_parts(rt)) return "the pool would be a single import";
+    if (regions + kHeapLeft > game_heap) return "it does not fit the game's heap";
+    return nullptr;
+}
+
+// The five regions main+0x249600 allocates in turn, in the game's struct `cfg`: size, alignment at +0x18 steps. The first that fails ends init.
+constexpr uint64_t kRegions = 5, kRegionStep = 0x18;
+
+// Grows the arena in `cfg` (the plan's) and the render-target pool by rt_cut where this computer can have it.
+void lift_cap(Heap& hp, uint64_t cfg) {
+    const uint64_t game_heap = svc_current_heap_size(), cut = hp.plan.rt_cut;
+    if (!cut || !mem::is_mapped(cfg, kRegions * kRegionStep)) return;
+    uint64_t regions = 0;
+    for (uint64_t i = 0; i < kRegions; ++i) regions += rd<uint64_t>(cfg + i * kRegionStep);
+    const uint64_t rt = hp.plan.rt + cut, video = play::discrete_video_memory();
+    const char* refused = full_pool_refused(rt, video, regions + cut, game_heap);
+    if (!refused) {
+        hp.rt.store(rt);
+        wr<uint64_t>(cfg + kArenaOff, hp.plan.arena + cut);
+    }
+    NXLOG_I(kTag, "graphics pools: %dx%d targets want %llu MiB of render targets: %s, %llu MiB used (graphics card memory %llu MiB, the regions %llu of the game heap's %llu MiB)",
+            hp.plan.w, hp.plan.h, static_cast<unsigned long long>(rt / kMiB), refused ? refused : "it fits",
+            static_cast<unsigned long long>(hp.rt.load() / kMiB), static_cast<unsigned long long>(video / kMiB),
+            static_cast<unsigned long long>((regions + (refused ? 0 : cut)) / kMiB), static_cast<unsigned long long>(game_heap / kMiB));
 }
 
 int hook_arena_config(::Ctx* c, uint64_t, void*) {
@@ -127,13 +172,14 @@ int hook_arena_config(::Ctx* c, uint64_t, void*) {
             NXLOG_W(kTag, "graphics arena: unexpected size 0x%llx, left alone", static_cast<unsigned long long>(v));
         return 0;
     }
-    wr<uint64_t>(a, hp.plan.arena);
-    if (hp.arena_calls.fetch_add(1) == 0)   // #1289: the game's init fails when the arena does not fit the heap it set from the told memory
-        NXLOG_I(kTag, "graphics arena: 0x%llx bytes (game heap %llu MiB, told memory %llu MiB)", static_cast<unsigned long long>(hp.plan.arena),
+    wr<uint64_t>(a, hp.plan.arena + (hp.rt.load() - hp.plan.rt));
+    if (hp.arena_calls.fetch_add(1) == 0) {
+        lift_cap(hp, c->x[3]);
+        // #1289: the game's init fails when the arena does not fit the heap it set from the told memory
+        NXLOG_I(kTag, "graphics arena: 0x%llx bytes (game heap %llu MiB, told memory %llu MiB)", static_cast<unsigned long long>(rd<uint64_t>(a)),
                 static_cast<unsigned long long>(svc_current_heap_size() >> 20), static_cast<unsigned long long>(svc_total_memory() >> 20));
-    if (hp.arena_calls.load() == 1) {   // the five regions main+0x249600 allocates in turn (size, alignment at +0x18 steps); the first that fails ends init
-        for (uint64_t i = 0; i < 5; ++i) {
-            const uint64_t r = c->x[3] + i * 0x18;
+        for (uint64_t i = 0; i < kRegions; ++i) {
+            const uint64_t r = c->x[3] + i * kRegionStep;
             if (!mem::is_mapped(r, 16)) break;
             NXLOG_I(kTag, "graphics arena: region %llu: %llu MiB (0x%llx), alignment 0x%llx", static_cast<unsigned long long>(i),
                     static_cast<unsigned long long>(rd<uint64_t>(r) >> 20), static_cast<unsigned long long>(rd<uint64_t>(r)),
@@ -143,7 +189,50 @@ int hook_arena_config(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// The game's malloc (nn::mem::StandardAllocator, set up over the whole heap at main+0x128a7d0). The five regions come out of it, so its free
+// bytes are what the rest of the game has left.
+constexpr uint64_t kMallocHeap = V300(0x3854b70ull, 0x36cbe00ull);
+
+struct HeapLeft {
+    uint64_t base = 0, free_fn = 0, block_fn = 0;   // main; the sdk's GetTotalFreeSize and GetAllocatableSize
+    uint64_t lowest = UINT64_MAX;                   // at the last line
+    std::chrono::steady_clock::time_point next{};
+};
+HeapLeft& heap_left() {   // the game thread, after install
+    static HeapLeft s;
+    return s;
+}
+
+void install_heap_left(const FeatureInstall& in) { heap_left().base = in.base; }
+
+// Once a minute at most: a line when the free bytes are at least 4 MiB below the last line's. Each query takes the allocator's lock and walks
+// its list of blocks, without touching the blocks.
+void log_heap_left(::Ctx* c) {
+    HeapLeft& s = heap_left();
+    const auto now = std::chrono::steady_clock::now();
+    if (now < s.next) return;
+    s.next = now + std::chrono::minutes(1);
+    if (!s.free_fn) s.free_fn = nxmodule_find_export("_ZNK2nn3mem17StandardAllocator16GetTotalFreeSizeEv");
+    if (!s.block_fn) s.block_fn = nxmodule_find_export("_ZNK2nn3mem17StandardAllocator18GetAllocatableSizeEv");
+    if (!s.free_fn || !s.block_fn) return;
+    const uint64_t left = guest::call(c, s.free_fn, s.base + kMallocHeap);
+    if (s.lowest != UINT64_MAX && left + 4 * kMiB > s.lowest) return;
+    s.lowest = left;
+    NXLOG_I(kTag, "game heap: %llu MiB left beside the memory regions, the lowest so far (largest block %llu MiB, heap %llu MiB)",
+            static_cast<unsigned long long>(left / kMiB), static_cast<unsigned long long>(guest::call(c, s.block_fn, s.base + kMallocHeap) / kMiB),
+            static_cast<unsigned long long>(svc_current_heap_size() / kMiB));
+}
+
+void remove_heap_left() { heap_left() = HeapLeft{}; }
+
 }  // namespace
+
+const Feature kGfxHeapFeature = {
+    .name = "gfx_heap",
+    .install = &install_heap_left,
+    .remove = &remove_heap_left,
+    .game_frame = &log_heap_left,
+};
 
 GfxHeapPlan gfx_heap_plan(int w, int h) {
     GfxHeapPlan p = plan_for(w, h);
@@ -165,6 +254,7 @@ GfxHeapPlan gfx_heap_plan(int w, int h) {
 void gfx_heap_install(uint64_t base, const GfxHeapPlan& plan, HookSet& hooks) {
     Heap& hp = heap();
     hp.plan = plan;
+    hp.rt.store(plan.rt);
     if (plan.extra_general == 0 && plan.extra_rt == 0) {
         NXLOG_I(kTag, "graphics pools: the console's (game targets %dx%d), not hooked", plan.w, plan.h);
         return;
