@@ -1209,7 +1209,6 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kSaveLeafE, &cut_server_writer);
     hooks.add_entry(base + L::kEnvSaveLeaf, &cut_server_writer);
     hooks.add_entry(base + L::kStageSaveLeafB, &cut_server_writer);
-    hooks.add_entry(base + L::kPlayerSaveFlag, &cut_server_writer);
     hooks.add_entry(base + L::kDailySpawnRefresh, &cut_server_writer);
     NXLOG_I(kTag, "write-wall: installed [%s] (0x980ca0 + 0x2f85f0 + R-writer cuts)", mode_name(mode));
 }
