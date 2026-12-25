@@ -23,6 +23,7 @@ const REPORT_LABEL = {
   'pkp_freeze.txt': t('Freeze report'),
   'pkp_fatal.txt': t('Error report'),
   'pkp.log': t('Game log'),
+  'pkp_stderr.txt': t('Error output'),
 };
 const CARDS = 2;   // beside the co-op card; home.css shows fewer where they do not fit
 const CARD_LINES = 1;   // one highlight, clamped: two half-cut bullets read as broken text
