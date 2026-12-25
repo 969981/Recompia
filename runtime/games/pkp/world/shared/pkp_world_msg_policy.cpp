@@ -101,9 +101,9 @@ constexpr Row kRows[] = {
     {0x3f07bfc2u, kToClient, 0, Sender::None, 0, kCreates, false, "the entity stream's despawn removes the creature on every client"},
     {0x2791b850u, kToServer, 0, Sender::None, 0, kCreates},
     {0x1c7a4a84u, kToServer, 0, Sender::None, 0, kCreates},
-    {0x31f59fe3u, kToServer, 0, Sender::None, 0, kCreates},
-    {0x10008621u, kToServer, 0, Sender::None, 0, kCreates},
-    {0x2866a2c7u, kToServer, 0, Sender::None, 0, kCreates},
+    {0x31f59fe3u, kToServer, kAllKinds},
+    {0x10008621u, kToServer, kAllKinds},
+    {L::kMsgHashHomeNavi, kToServer, kAllKinds, Sender::Member, L::kHomeNaviMember},
     {0x31039cafu, kBoth, 0, Sender::None, 0, kCreature},
     {0x3e91ab29u, kToClient, 0, Sender::None, 0, kCreature},
     // A hit or a splash. It names its attacker, which need not be the player. Only the game that owns the target acts on it: the server for a

@@ -3608,6 +3608,9 @@ constexpr uint64_t kRenderViewPhotoLoaded = V300(0x1441c0, 0);
 // Calling Drifloon (ReserveFuwanteCall): member at +0x34, release flag at +0x35; host holds reserved member at *(kWorld) + kFuwanteReservedOff (0xff free).
 constexpr uint32_t kMsgHashReqFuwante = 0x3e4cc540u, kMsgHashRespFuwante = 0x027ede6au;
 constexpr uint64_t kFuwanteMember = 0x34, kFuwanteReservedOff = V300(0x103108, 0);
+// Guiding following creatures to a home (RequestHomeNaviPartyNPC): member at +0x34.
+constexpr uint32_t kMsgHashHomeNavi = 0x2866a2c7u;
+constexpr uint64_t kHomeNaviMember = 0x34;
 
 // Handcar / tram: kTramRows slots in the manager at [kGameState + kTramGameStateOff] + kTramMgrOff. The host raises kGameEventTram for a slot.
 // Tram message (0x17b571c2): sub-kinds 0 (start), 2 (board), 4 (dismount) C->S; 1 (start refused), 3 (board refused) S->C.
