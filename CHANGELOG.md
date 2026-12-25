@@ -4,6 +4,9 @@
 
 **Update** in the desktop launcher. If you play co-op, open **Recompia: Co-op** afterwards and press **Update co-op** once if the page asks for it. Single-player needs nothing more. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.2, the player who runs the server too: 0.26.1 and 0.26.2 cannot play together.
 
+### Fixed
+- With "Always Display Handy Bag" on, the mouse works in play again (#1455): the left button uses the selected move, and the mouse turns the camera. The Handy Bag on the screen was taken for an open menu. Single-player and co-op.
+
 ### Co-op (beta)
 - Fixed Rock Smash on objects such as wooden fences and wooden paths (#1451). Without a meal, it emptied their bar but they stayed. They now break and drop their item, as in single-player.
 - Fixed "Always Display Handy Bag" in co-op: your answer is your own. It stays when you join again or change areas, on this PC, and does not change the other players' screens.
