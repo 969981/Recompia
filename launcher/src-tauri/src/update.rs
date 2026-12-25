@@ -30,7 +30,7 @@ use crate::releases::{get, user_agent, Target};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ExitStatus, Stdio};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
@@ -98,31 +98,15 @@ impl Throttle {
     }
 }
 
-/// The system's tar: bsdtar in System32 on Windows, which reads the zip too (never one found on PATH).
-fn tar() -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let mut cmd = Command::new(root.join("System32").join("tar.exe"));
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        cmd
-    }
-    #[cfg(not(windows))]
-    {
-        crate::host::command("tar")
-    }
-}
-
 /// Unpacks `dir/archive` into a new `dir/out`. Names relative to `dir`: Windows' tar cannot open a path with characters outside the
 /// system code page, and an install in such a folder must update too. Its error output goes to a file so a full pipe can never stall it.
 pub fn extract(dir: &Path, archive: &str, out: &str, cancel: &AtomicBool) -> Result<(), String> {
     fs::create_dir_all(dir.join(out)).map_err(|e| format!("Could not unpack the update: {}. Nothing was changed.", e))?;
     let log = dir.join("tar.log");
     let err = File::create(&log).map_err(|e| format!("Could not unpack the update: {}. Nothing was changed.", e))?;
-    let mut child = tar()
+    let mut child = crate::host::unpack_command()
         .current_dir(dir)
-        .arg("-xf")
+        .arg("-f")
         .arg(archive)
         .arg("-C")
         .arg(out)
@@ -146,10 +130,19 @@ pub fn extract(dir: &Path, archive: &str, out: &str, cancel: &AtomicBool) -> Res
         return Ok(());
     }
     let text = fs::read_to_string(&log).unwrap_or_default();
-    let last = text.lines().last().unwrap_or("").trim().to_string();
-    Err(format!("Could not unpack the update ({}). Check that the drive has free space, then try again. Nothing was changed.", if last.is_empty() { status.to_string() } else { last }))
+    Err(format!("Could not unpack the update ({}). Check that the drive has free space, then try again. Nothing was changed.", tar_error(&text, status)))
 }
 
+/// What tar said, for the message and setup.log: its first line, which names the cause (bsdtar's last one is only "Error exit
+/// delayed from previous errors"), and how many followed. Its exit status when it said nothing.
+fn tar_error(log: &str, status: ExitStatus) -> String {
+    let mut lines = log.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else { return status.to_string() };
+    match lines.count() {
+        0 => first.to_string(),
+        more => format!("{first}, and {more} more lines"),
+    }
+}
 
 /// Another launcher is in the middle of an update here.
 fn locked(work: &Path) -> bool {

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use super::{command, python, zig};
+use super::{command, python, unpack_command, zig};
 use crate::download::{self, Pinned};
 
 // python-build-standalone 20261013 (its SHA256SUMS), the PyPI wheels the Windows release bundles, Zig 0.17.0 (ziglang.org
@@ -172,7 +172,7 @@ fn unpack(archive: &Path, parent: &Path, name: &str) -> Result<(), String> {
     let tmp = parent.join(format!(".unpack-{}", name));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| format!("cannot create {}: {}", tmp.display(), e))?;
-    let out = command("tar").arg("-xf").arg(archive).arg("-C").arg(&tmp).output().map_err(|e| format!("could not start tar: {}", e))?;
+    let out = unpack_command().arg("-f").arg(archive).arg("-C").arg(&tmp).output().map_err(|e| format!("could not start tar: {}", e))?;
     if !out.status.success() {
         return Err(format!("Unpacking {} failed: {}", archive.display(), String::from_utf8_lossy(&out.stderr).trim()));
     }
