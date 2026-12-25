@@ -1839,10 +1839,14 @@ constexpr uint32_t kCreatureBuild = V300(0x75fb58, 0x741a38), kCreatureBuildSize
 constexpr uint32_t kHabitatRecords = V300(0xa63b78, 0xa44a98), kHabitatRecordSize = 0x28, kHabitatRecordCount = 0x401;
 // What each creature wears (new in 3.0.0; 2.0.1a has none, and no row): save root + kWorn + chara * kWornSize, + 8 eight pairs
 // {u8 accessory, u8 colour}, + 0x18 eight flags. A creature's part of its looks (actor + kLooksPart: u16 + kLooksActor its actor id, u32
-// + kLooksChara its row) has the byte kLooksRedraw: the creature's own update sees it, draws what the row says and clears it. From row
-// kWornStandIns on, a creature stands for another one and is drawn from that one's row.
+// + kLooksChara its row) has the byte kLooksRedraw: the creature's own update sees it, draws what the row says and clears it, but only
+// when the creature has a parent user id. For story characters with no parent user id, the game's own story-flag setter calls
+// kLooksRefresh(looks) directly to queue slot changes (+kLooksPending / +kLooksRemove) against what is currently attached (+kLooksAttached).
+// From row kWornStandIns on, a creature stands for another one and is drawn from that one's row.
 constexpr uint32_t kWorn = V300(0x250bf0, 0), kWornSize = V300(0x20, 0), kWornHostCopy = V300(0x16df928, 0), kWornStandIns = 0x413;
-constexpr uint64_t kLooksPart = V300(0x2528, 0), kLooksActor = 8, kLooksChara = 0xc, kLooksRedraw = 0x57;
+constexpr uint64_t kLooksPart = V300(0x2528, 0), kLooksActor = 8, kLooksChara = 0xc, kLooksAttached = 0x10, kLooksPending = 0x30,
+                   kLooksRemove = 0x40, kLooksRedraw = 0x57;
+constexpr uint64_t kLooksRefresh = V300(0x2cbae0, 0);
 // Which creatures belong to a running photo contest and where (new in 3.0.0; 2.0.1a has none, and no row): save root + kContestRows +
 // chara * kContestRowSize, u8 + 8 area, u8 + 9 place (-1..2). A visitor's game reads its copy at save root + kContestRowsHostCopy.
 constexpr uint32_t kContestRows = V300(0x258f30, 0), kContestRowSize = V300(0x10, 0), kContestRowsHostCopy = V300(0x16e7c68, 0);

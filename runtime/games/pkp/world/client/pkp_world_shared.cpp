@@ -75,12 +75,17 @@ void draw_worn(uint32_t at, size_t n) {
     }
 }
 
-// The story flags were written: the creature whose accessory hangs on one of them is drawn again.
-void draw_story_hat(uint64_t root, uint32_t at, size_t n) {
+// The story flags were written: refresh the creature whose accessory hangs on one of them through the game's own path.
+void draw_story_hat(::Ctx* c, uint64_t root, uint32_t at, size_t n) {
     if constexpr (L::kStoryFlags != 0) {
         if (at >= L::kStoryFlagsEnd || at + n <= L::kStoryFlags) return;
-        const size_t marked = residents::redraw_worn(g_base, L::kStoryHatCreature, L::kStoryHatCreature + 1);
-        NXLOG_I(kTag, "shared: story flags are 0x%x: %zu creatures standing here are drawn again", guest::rd<uint8_t>(root + L::kStoryFlags), marked);
+        const residents::LooksRefresh r = residents::refresh_looks(c, g_base, L::kStoryHatCreature, L::kStoryHatCreature + 1);
+        const uint8_t flags = guest::rd<uint8_t>(root + L::kStoryFlags);
+        if (r.count)
+            NXLOG_I(kTag, "shared: story flags are 0x%x: refreshed %zu creature(s) (slot 0 attached 0x%x, pending 0x%x, remove %u)", flags,
+                    r.count, r.attached, r.pending, r.remove);
+        else
+            NXLOG_I(kTag, "shared: story flags are 0x%x: 0 creatures standing here", flags);
     }
 }
 
@@ -103,7 +108,7 @@ std::string daily_counts(uint64_t root, const proto::FieldRun& r) {
     return out;
 }
 
-void apply_fields(uint64_t root, const proto::FieldDelta& d) {
+void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
     size_t bytes = 0, bad = 0;
     std::string chal, daily;
     char t[48];
@@ -140,7 +145,7 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
         write_host_copy(root, r.at, r.bytes.data(), r.bytes.size());
         if (g_write_observer) g_write_observer(r.at, r.bytes.size());
         draw_worn(r.at, r.bytes.size());
-        draw_story_hat(root, r.at, r.bytes.size());
+        draw_story_hat(c, root, r.at, r.bytes.size());
         bytes += r.bytes.size();
     }
     ++g_deltas;
@@ -188,7 +193,7 @@ uint64_t peek_wire_seq() {
     return g_fields_in.empty() ? 0 : g_fields_in.front().first;
 }
 
-void step_one() {
+void step_one(::Ctx* c) {
     const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
     proto::FieldDelta d;
     {
@@ -197,7 +202,7 @@ void step_one() {
         d = std::move(g_fields_in.front().second);
         g_fields_in.pop_front();
     }
-    if (root) apply_fields(root, d);
+    if (root) apply_fields(c, root, d);
 }
 
 void on_player_data(proto::PlayerData p) {
