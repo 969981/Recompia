@@ -29,7 +29,7 @@ uint64_t memguard_footprint_host();  // memguard_footprint() minus the discount 
 // False while the guard is not running or has not polled yet.
 bool memguard_reading(uint64_t* footprint, uint64_t* peak);
 // What the host can still hand out to all programs, and its total, in bytes. Windows: the commit charge (memory plus page file), which is what
-// an allocation fails on; Linux and Android: available and installed memory. False where the host does not say.
+// an allocation fails on; Linux and Android: available and installed memory, each with swap. False where the host does not say. Allocates nothing.
 bool memguard_system(uint64_t* left, uint64_t* total);
 // Everything this process is charged for ("all together" of the last 30 s line), without taking a lock: for the crash report.
 // Before the first line: the private commit alone.

@@ -255,10 +255,12 @@ bool memguard_system(uint64_t* left, uint64_t* total) {
     *left = ms.ullAvailPageFile;
     *total = ms.ullTotalPageFile;
 #else
-    *left = diag::perf_mem_available();   // the POSIX GlobalMemoryStatusEx reports the total as available
-    *total = ms.ullTotalPhys;
+    diag::SystemMem m;   // the POSIX GlobalMemoryStatusEx reports the total as available
+    if (!diag::perf_system_mem(&m)) return false;
+    *left = m.available + m.swap_free;
+    *total = ms.ullTotalPhys + m.swap_total;
 #endif
-    return *left != 0 && *total != 0;
+    return *total != 0;   // 0 left is an answer
 }
 
 uint64_t memguard_charged() {

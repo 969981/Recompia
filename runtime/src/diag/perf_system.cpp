@@ -9,6 +9,7 @@
 #include <devpropdef.h>
 #pragma comment(lib, "cfgmgr32.lib")
 #else
+#include <fcntl.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #endif
@@ -324,12 +325,31 @@ uint64_t perf_mem_available() {
     return GlobalMemoryStatusEx(&ms) ? ms.ullAvailPhys : 0;
 #else
     // the POSIX GlobalMemoryStatusEx reports the total as available (os_posix_mem.cpp), so the kernel's own estimate is read
-    std::ifstream f("/proc/meminfo");
-    std::string line;
-    unsigned long long kb = 0;
-    while (std::getline(f, line))
-        if (std::sscanf(line.c_str(), "MemAvailable: %llu kB", &kb) == 1) return static_cast<uint64_t>(kb) * 1024;
-    return 0;
+    SystemMem m;
+    return perf_system_mem(&m) ? m.available : 0;
+#endif
+}
+
+bool perf_system_mem(SystemMem* out) {
+#if defined(_WIN32)
+    (void)out;
+    return false;
+#else
+    char b[4096];   // the file is about 1.5 KB
+    size_t n = 0;
+    const int fd = ::open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    for (ssize_t r; n < sizeof b - 1 && (r = ::read(fd, b + n, sizeof b - 1 - n)) > 0;) n += static_cast<size_t>(r);
+    ::close(fd);
+    b[n] = 0;
+    const auto value = [&b](const char* name, uint64_t* v) {
+        const char* at = std::strstr(b, name);
+        if (at) *v = static_cast<uint64_t>(std::strtoull(at + std::strlen(name), nullptr, 10)) * 1024;
+        return at != nullptr;
+    };
+    value("SwapFree:", &out->swap_free);
+    value("SwapTotal:", &out->swap_total);
+    return value("MemAvailable:", &out->available);
 #endif
 }
 
