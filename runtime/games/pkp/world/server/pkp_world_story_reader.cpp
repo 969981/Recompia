@@ -36,6 +36,13 @@ uint64_t at_point(::Ctx* c, uint64_t base, uint32_t point, uint16_t part, uint16
     return placing::part_id(record) == part ? record : 0;
 }
 
+bool on_at(::Ctx* c, uint64_t base, uint32_t point, uint16_t part) {
+    if (!L::kPlacePoint || trip::stage(base) != L::kReaderStage) return false;
+    uint16_t cell[3] = {};
+    const uint64_t record = at_point(c, base, point, part, cell);
+    return record && active(record);
+}
+
 uint64_t find_reader(uint64_t base, const uint16_t (&door)[3]) {
     std::vector<placing::Anchored> parts;
     for (int cx = (door[0] >> 5) - kColumns; cx <= (door[0] >> 5) + kColumns; ++cx)
@@ -71,12 +78,9 @@ bool look(::Ctx* c, uint64_t base, bool last) {
 
 }  // namespace
 
-bool machine_on(::Ctx* c, uint64_t base) {
-    if (!L::kPlacePoint || trip::stage(base) != L::kReaderStage) return false;
-    uint16_t cell[3] = {};
-    const uint64_t machine = at_point(c, base, L::kReaderMachinePoint, L::kReaderMachinePart, cell);
-    return machine && active(machine);
-}
+bool machine_on(::Ctx* c, uint64_t base) { return on_at(c, base, L::kReaderMachinePoint, L::kReaderMachinePart); }
+
+bool door_open(::Ctx* c, uint64_t base) { return on_at(c, base, L::kReaderDoorPoint, L::kReaderDoorPart); }
 
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     const uint64_t now = qpc::now_ns();

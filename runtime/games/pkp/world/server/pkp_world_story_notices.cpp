@@ -263,6 +263,10 @@ Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
     if (of_machine(n)) return machine_talk(c, n) ? Result::Posted : Result::Wait;
     bool busy = false, no_creature = false, had = false;
     std::string records, why;
+    // Its last command switches the machine over, not on: two players who press at once must not have it twice.
+    const bool reader = n.kind == StoryNoticeKind::Scene && n.a == L::kReaderScene;
+    if (reader && !talks::taken().empty()) return Result::Wait;
+    const bool reader_done = reader && story_reader::door_open(c, g_base);
     const bool here = actions::who_in(n.slot) == n.who;
     const auto run = [&] {
         busy = guest::call(c, g_base + L::kContentsPlayerHold, gm) & 1;
@@ -270,7 +274,7 @@ Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
         if (n.kind == StoryNoticeKind::Scene) {
             const L::PlayerScene& s = *L::player_scene(n.a);
             const uint64_t mark = once_at(s);
-            had = mark && (guest::rd<uint32_t>(mark) & s.once);
+            had = reader_done || (mark && (guest::rd<uint32_t>(mark) & s.once));
             if (had) return;
             busy = !queue_scene(c, n.a, n.b, s.once != 0);
             if (!busy && mark) guest::wr<uint32_t>(mark, guest::rd<uint32_t>(mark) | s.once);

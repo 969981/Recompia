@@ -1167,11 +1167,12 @@ struct PlayerScene {
     uint32_t scene;
     uint32_t marks = 0, once = 0;
 };
+constexpr uint32_t kReaderScene = 1932;
 inline constexpr PlayerScene kPlayerScenes[] = {
     {49},           // inspecting a creature trace before the Habitat Dex is unlocked
     {75},           // the call after the first area gate opens
     {2687}, {2688},   // a gate turns the player away
-    {1931}, {1932},   // the card reader refuses, or accepts: that scene's script operates the two objects the reader is for
+    {1931}, {kReaderScene},   // the card reader refuses, or accepts: that scene's script operates the two objects the reader is for
     // The first time a player gets a certain item (kBagGiveFunnel).
     {2685, kTownFlags, 1u << 14}, {2686, kTownFlags, 1u << 21}, {2689, kTownFlags, 1u << 31},
     {56, kTownFlags + 4, 1u << 1}, {1371, kTownFlags + 4, 1u << 3}, {2294, kTownFlags + 4, 1u << 21}, {2415, kTownFlags + 4, 1u << 23},
