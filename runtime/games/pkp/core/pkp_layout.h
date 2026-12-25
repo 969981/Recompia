@@ -1821,6 +1821,7 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {kCreatureBuild, kCreatureBuild + kCharaCount * kCreatureBuildSize, "building work of each creature", true},
     {kProfessorTalk, kProfessorTalkEnd, "the professor's story talk", true},
     {V300(0x987c60u, 0x9659a0u), V300(0x98e8c0u, 0x96c600u), "quests (27 KB, PLAN 14; rounded up)"},
+    {static_cast<uint32_t>(kSaveEffectCommands), static_cast<uint32_t>(kSaveEffectCommands + 4), "story effect flags", true},   // m_flags: bit 5 drives the professor's scene 2502 orange bubble
     {V300(0xa310e0u, 0xa0ee20u), kHabitatRecords, "gimmicks, growth, placement"},   // the habitat records between come with the game's own event
     {kHabitatRecords + kHabitatRecordCount * kHabitatRecordSize, V300(0xa70618u, 0xa516a8u), "rooms, buildings, buried items (to kRelicSaveEnd: the last two' cells)"},
     {kFlowerHoney, kFlowerHoneyEnd, "honey flowers taken today (one count for all)", true},
@@ -1900,6 +1901,7 @@ constexpr uint32_t kBubbleKindRequest = 1;
 // the line) that a script or a mood sets and that win over the talk's own choice. The talk part's lists: + kTalkRequests, + kTalkBubbles,
 // + kTalkOthers (u32 how many). u8 + kTalkBusy: not 0 hides what the talk would choose.
 constexpr uint64_t kBubbleView = V300(0x36c8, 0x3478), kBubbleHandle = 0x10, kBubbleLine = 0x30, kBubbleIcon = 0x32, kBubbleNature = 0x33;
+constexpr uint64_t kBubbleImportant = 0x42;   // u8, non-zero draws the orange/important speech bubble (style 0xa5d)
 constexpr uint64_t kBubbleSet = 0x60, kBubbleSetSize = 0x10, kTalkRequests = V300(0x48, 0x28), kTalkOthers = V300(0x128, 0x108), kTalkBusy = V300(0x300, 0x2dc);
 constexpr uint16_t kBubblePicture = 1500;
 // A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
