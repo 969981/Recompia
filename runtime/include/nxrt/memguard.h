@@ -3,6 +3,7 @@
 // on_exceed callback (default: write the report file, flush, TerminateProcess(3)). The footprint is logged every 30 s; one warning at 75% of the limit.
 // The footprint leaves out the video memory (memguard_set_discount) and the guest heap (a section, which private commit does not count), so
 // the 30 s line also gives those two, their sum with the footprint (what the process costs the system commit) and the working set.
+// The line ends with what the whole system has left (memguard_system); one warning when that gets low, again only after it recovered.
 // The report goes to crash_report_path() (the crash report's file name): reason "memory limit", the footprint, every gauge, the last 30 s of frame times.
 // Config: [memory] limit_gb (default 8) / env NXRT_MEMORY_LIMIT_GB; [memory] poll_ms (250).
 #pragma once
@@ -27,6 +28,12 @@ uint64_t memguard_footprint_host();  // memguard_footprint() minus the discount 
 // The guard's last reading of memguard_footprint_host() and its peak since start (what the 30 s log line shows), without a new query.
 // False while the guard is not running or has not polled yet.
 bool memguard_reading(uint64_t* footprint, uint64_t* peak);
+// What the host can still hand out to all programs, and its total, in bytes. Windows: the commit charge (memory plus page file), which is what
+// an allocation fails on; Linux and Android: available and installed memory. False where the host does not say.
+bool memguard_system(uint64_t* left, uint64_t* total);
+// Everything this process is charged for ("all together" of the last 30 s line), without taking a lock: for the crash report.
+// Before the first line: the private commit alone.
+uint64_t memguard_charged();
 double memguard_limit_gb(const char* env_text);   // positive number or 8.0
 void memguard_start(const MemGuardOptions& opt = {});
 void memguard_stop();                // joins the guard thread
