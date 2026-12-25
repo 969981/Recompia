@@ -142,6 +142,16 @@ void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
     // The stage-entry event moves the player to the spawn point, and a jump keeps its arc: warp after them, but not later than their limits.
     if (event_running && still_waits(g_event_wait, own, t)) return;
     if (players::airborne(own) && still_waits(g_landing_wait, own, t)) return;
+    // If the player was resting on a bed or rest spot, the server already released the seat on move: end the local rest mode and its lock too.
+    if (guest::ok(own + L::kPlayerPickupStateOff, 1)) {
+        const uint8_t mode = guest::rd<uint8_t>(own + L::kPlayerPickupStateOff);
+        if (mode == L::kRestSpotMode || mode == L::kBedMode) {
+            const uint64_t sp = guest::scratch(c, 0x200);
+            guest::call(c, g_base + L::kPickupModeRequest, own, L::kNeutralMode, 0, 0, 1, sp);
+            guest::call(c, g_base + L::kPlayerEvent, L::kRestEvent, 0, guest::deref(g_base + L::kDropEventPtr), 0, 0, sp);
+            NXLOG_I(kTag, "own player: ended rest mode %u before warping to the server's place", unsigned(mode));
+        }
+    }
     ++g_tries;
     players::warp_to(c, g_base, own, p.pos);
     players::set_heading(c, own, p.heading);
