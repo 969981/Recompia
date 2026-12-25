@@ -652,9 +652,10 @@ def check(out, asked=None):
         why = built_options(out, done, done['tools']['options'])
         if why:
             return False, why, False
-        pgo = load_pgo()
-        if made.get('optimize') and not out.prepared and pgo.mismatched(out.at('done.json'), pgo.Store(out.game), pgo.key(done)):
-            return False, 'the game code changed: the optimized build makes a new profile', False
+        if made.get('optimize') and not out.prepared:   # pgo/ only for an optimized build: a tuned one needs none of it (#1399)
+            pgo = load_pgo()
+            if pgo.mismatched(out.at('done.json'), pgo.Store(out.game), pgo.key(done)):
+                return False, 'the game code changed: the optimized build makes a new profile', False
     # the stamp of the game build this build was made for (done.json main_build_id: 2.0.1a's main201.sites, its module table), not
     # the one selected now: --check and --adopt read no dump and start on 3.0.0, so a 2.0.1a build read as "this release changes
     # sites" (0.25.0: every update of a 2.0.1a install stopped at adopt). The selection is restored for the caller.
