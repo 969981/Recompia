@@ -153,11 +153,7 @@ void wait_to_file(::Ctx* c, bool up, double t) {
     // A return home ends with an event about that home. Nobody is here to close its window, and the story and every talk would wait for it:
     // the server's own body takes the area's entrance. The players' games still get the move as it was asked.
     trip::Move own = g_move;
-    if (own.filer == trip::Filer::ByStage && own.w[1]) {
-        own.w[1] = 0;
-        NXLOG_I(kTag, "server travel %u: a return home: the server's own body takes the area's entrance, each player's game goes to the home by itself",
-                g_id);
-    }
+    if (own.filer == trip::Filer::ByStage) own.w[1] = 0;
     if (!trip::file(c, g_base, &own, &why)) return refuse(why);
     g_move.stage = own.stage;
     g_filed_s = g_log_s = t;

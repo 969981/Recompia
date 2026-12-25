@@ -8,11 +8,9 @@
 #include <utility>
 
 #include "core/pkp_guest.h"
-#include "core/pkp_language.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_talk_text.h"
-#include "world/shared/pkp_world_text_args.h"
 
 namespace nxrt::games::pkp::world::server::talk_window {
 namespace {
@@ -68,64 +66,24 @@ void add_text(::Ctx* c, uint64_t ref, std::vector<proto::TextPair>* out) {
     out->push_back(std::move(t));   // one per message or entry, empty when it failed, so the entries keep their places
 }
 
-// Copies a text ref (`bytes` = kMessageBytes or kTextRefBytes), turns its args pointer into an offset, extracts any
-// kTextArgTypePtr strings into `out_arg_strs`, and zeroes every server pointer so no server address crosses the wire.
-std::vector<uint8_t> pack_text_ref(uint64_t ref, size_t bytes, std::vector<std::string>* out_arg_strs, std::string* line) {
-    std::vector<uint8_t> b(bytes);
-    if (guest::ok(ref, bytes)) std::memcpy(b.data(), reinterpret_cast<const void*>(ref), bytes);
-    const uint64_t args = guest::rd<uint64_t>(ref + proto::kMessageArgsPtr);
-    const uint64_t off = args >= ref && args < ref + bytes ? args - ref : 0;
+// The message object as sent: its bytes, the args pointer made an offset into them (a client points it at its own copy).
+std::vector<uint8_t> copy_message(uint64_t m, std::string* line) {
+    std::vector<uint8_t> b(proto::kMessageBytes);
+    std::memcpy(b.data(), reinterpret_cast<const void*>(m), b.size());
+    const uint64_t args = guest::rd<uint64_t>(m + proto::kMessageArgsPtr);
+    const uint64_t off = args >= m && args < m + proto::kMessageBytes ? args - m : 0;
     std::memcpy(b.data() + proto::kMessageArgsPtr, &off, sizeof off);
-    const uint64_t n = guest::rd<uint64_t>(ref + L::kTextRefArgsCount);
-    if (line) {
-        char t[160];
-        std::snprintf(t, sizeof t, "text kind 0x%x id 0x%x (%u), %llu args%s", guest::rd<uint32_t>(ref),
-                      guest::rd<uint16_t>(ref + L::kTextRefTextId), guest::rd<uint16_t>(ref + L::kTextRefTextId),
-                      static_cast<unsigned long long>(n), off ? "" : " (the args pointer is not inside the object: sent as 0)");
-        *line = t;
-    }
-    out_arg_strs->clear();
-    if (off && n) {
-        const uint64_t cap = std::min<uint64_t>(n, proto::kMessageArgCount);
-        for (uint64_t i = 0; i < cap; ++i) {
-            const size_t e_off = static_cast<size_t>(off + i * proto::kMessageArgSize);
-            if (e_off + proto::kMessageArgSize > bytes) break;
-            const uint32_t ty = guest::rd<uint32_t>(ref + e_off);
-            if (line) {
-                char t[48];
-                std::snprintf(t, sizeof t, "%s arg %llu type %u", i ? "," : ":", static_cast<unsigned long long>(i), ty);
-                *line += t;
-            }
-            if (ty == L::kTextArgTypePtr) {
-                const uint64_t ptr = guest::rd<uint64_t>(ref + e_off + L::kTextArgPtrOff);
-                if (out_arg_strs->size() <= i) out_arg_strs->resize(static_cast<size_t>(i) + 1);
-                if (ptr) (*out_arg_strs)[static_cast<size_t>(i)] = text_args::read_str(ptr, proto::kTextMax);
-                const uint64_t zero = 0;
-                std::memcpy(b.data() + e_off + L::kTextArgPtrOff, &zero, sizeof zero);
-            }
-        }
+    const uint64_t n = guest::rd<uint64_t>(m + L::kTextRefArgsCount);
+    char t[160];
+    std::snprintf(t, sizeof t, "text kind 0x%x id 0x%x (%u), %llu args%s", guest::rd<uint32_t>(m), guest::rd<uint16_t>(m + 8), guest::rd<uint16_t>(m + 8),
+                  static_cast<unsigned long long>(n), off ? "" : " (the args pointer is not inside the object: sent as 0)");
+    *line = t;
+    for (uint64_t i = 0; i < n && i < proto::kMessageArgCount && off; ++i) {
+        std::snprintf(t, sizeof t, "%s arg %llu type %u", i ? "," : ":", static_cast<unsigned long long>(i),
+                      guest::rd<uint32_t>(m + off + i * proto::kMessageArgSize));
+        *line += t;
     }
     return b;
-}
-
-// Snapshots the lane-0 event runner's script registers (u16 kRunnerEvent + [kRunnerRegsFrom..kRunnerSlot)), zeroing
-// all pointer fields so the client can run kTextExpand natively without ever seeing a server address.
-void pack_runner_regs(std::vector<uint8_t>* out) {
-    out->clear();
-    const uint64_t er = guest::deref(g_base + L::kEventRunners);
-    if (!er || !guest::ok(er, L::kRunnerSize)) return;
-    static_assert(proto::kRunnerRegsImage == 2 + L::kRunnerRegsBytes);
-    out->resize(proto::kRunnerRegsImage);
-    const uint16_t ev = guest::rd<uint16_t>(er + L::kRunnerEvent);
-    std::memcpy(out->data(), &ev, sizeof ev);
-    std::memcpy(out->data() + 2, reinterpret_cast<const void*>(er + L::kRunnerRegsFrom), L::kRunnerRegsBytes);
-    auto zero_field = [&](uint64_t field_off, size_t sz) {
-        if (field_off >= L::kRunnerRegsFrom && field_off + sz <= L::kRunnerSlot)
-            std::memset(out->data() + 2 + (field_off - L::kRunnerRegsFrom), 0, sz);
-    };
-    zero_field(L::kRunnerActorArray, 8);
-    zero_field(L::kRunnerActorCount, 4);
-    zero_field(L::kRunnerObject, 8);
 }
 
 void show_message(::Ctx* c, uint64_t m, uint8_t mode) {
@@ -134,10 +92,8 @@ void show_message(::Ctx* c, uint64_t m, uint8_t mode) {
     p.type = proto::PresentType::Message;
     p.seq = next_seq();
     p.mode = mode;
-    p.lang = static_cast<uint8_t>(language::index(g_base));
     std::string line;
-    p.msg = pack_text_ref(m, proto::kMessageBytes, &p.msg_arg_strs, &line);
-    pack_runner_regs(&p.image);
+    p.msg = copy_message(m, &line);
     add_text(c, m, &p.texts);
     w.up = w.showing = true;
     w.timed = mode == 2;
@@ -154,7 +110,6 @@ void show_choices(::Ctx* c, uint64_t list) {
     proto::Present p;
     p.type = proto::PresentType::Choices;
     p.seq = next_seq();
-    p.lang = static_cast<uint8_t>(language::index(g_base));
     const uint32_t n = guest::rd<uint8_t>(list + proto::kChoiceTailAt);
     std::string line;
     char t[48];
@@ -162,15 +117,11 @@ void show_choices(::Ctx* c, uint64_t list) {
         const uint64_t e = list + i * proto::kChoiceEntry;
         p.choice_kinds.push_back(guest::rd<uint32_t>(e + proto::kChoiceKind));
         p.choice_ids.push_back(guest::rd<uint16_t>(e + proto::kChoiceId));
-        std::vector<std::string> arg_strs;
-        p.choice_refs.push_back(pack_text_ref(e + proto::kChoiceKind, proto::kTextRefBytes, &arg_strs, nullptr));
-        p.choice_arg_strs.push_back(std::move(arg_strs));
         add_text(c, e + proto::kChoiceKind, &p.texts);   // the entry's text ref starts at its kind
         std::snprintf(t, sizeof t, "%s0x%x ", i ? ", " : "", p.choice_ids.back());
         line += t + ("\"" + text_line(p.texts.back()) + "\"");
     }
     std::memcpy(p.choice_tail, reinterpret_cast<const void*>(list + proto::kChoiceTailAt), sizeof p.choice_tail);
-    pack_runner_regs(&p.image);
     w.ids = p.choice_ids;
     w.cancel = guest::rd<uint32_t>(list + proto::kChoiceTailAt + 4);
     w.choosing = true;

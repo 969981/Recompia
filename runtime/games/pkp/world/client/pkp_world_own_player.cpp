@@ -22,7 +22,6 @@ using proto::kTag;
 uint64_t g_base = 0;
 bool g_up = false;
 bool g_done = false;      // this stage's slot 0 has the member index (or cannot get it)
-bool g_body_ready = false;   // game thread: body_ready()
 double g_up_s = 0, g_done_s = 0;
 unsigned g_stages = 0;
 // the Place and the look (g_mu)
@@ -135,8 +134,7 @@ bool still_rests(::Ctx* c, uint64_t own, double t) {
 }
 
 // The server's Place, once per session: warp on the ground, check the frame after, give up after kPlaceTries (logged).
-void apply_place(::Ctx* c, uint64_t own, double t, HomeArrival home) {
-    const bool event_running = home == HomeArrival::Running;
+void apply_place(::Ctx* c, uint64_t own, double t, bool event_running) {
     proto::Place p;
     {
         std::lock_guard<std::mutex> l(g_mu);
@@ -147,20 +145,13 @@ void apply_place(::Ctx* c, uint64_t own, double t, HomeArrival home) {
     float at[4] = {};
     players::position(own, at);
     if (!p.has) {   // a first join, or the arrival in another area: everyone starts from the area's one arrival spot
-        if (event_running) return;   // it moves the player; pkp_terminal_frame.cpp bounds the wait
-        if (home == HomeArrival::Over) {
-            g_placed = true;
-            NXLOG_I(kTag, "own player: returned home: the player stays where the game's own arrival event left it, %.1f %.1f %.1f; placed", at[0], at[1],
-                    at[2]);
-            return;
-        }
-        const bool busy = players::airborne(own);   // a warp does not hold then
+        const bool busy = event_running || players::airborne(own);   // a warp does not hold then
         if (busy && t - g_done_s < kPlaceAfterSeconds + kLineUpWaitSeconds) return;
         g_placed = true;
         const uint64_t pm = guest::deref(g_base + L::kPlayerManager);
         if (busy || !L::kLineUpPlayers || !pm) {
             NXLOG_I(kTag, "own player: the server has no place for this player: it stays where the area put it (%s); placed",
-                    busy ? "in the air" : "no line-up");
+                    event_running ? "an event runs" : busy ? "in the air" : "no line-up");
             return;
         }
         guest::call(c, g_base + L::kLineUpPlayers, pm, 0, 0, 0, 0, guest::scratch(c, 0x200));
@@ -347,7 +338,7 @@ void install(HookSet& hooks, uint64_t base) {
     g_input_pad = 0xfe;
     g_input_gate = 0xfe;
     hooks.add_entry(base + L::kInputUpdate, &on_input_update);
-    g_up = g_done = g_body_ready = false;
+    g_up = g_done = false;
     g_stages = 0;
     g_tries = 0;
     g_checking = false;
@@ -395,8 +386,6 @@ void on_travel() {
     NXLOG_I(kTag, "own player: area travel: not placed until the new area's Place from the server is applied");
 }
 
-bool body_ready() { return g_body_ready; }
-
 bool placed() { return g_placed.load(std::memory_order_acquire); }
 
 void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode) {
@@ -419,12 +408,12 @@ bool hazard_active() {
     return guest::ok(st_addr, 1) && guest::rd<uint8_t>(st_addr) <= L::kHazardStateActiveMax;
 }
 
-void game_frame(::Ctx* c, bool up, int member, HomeArrival home) {
+void game_frame(::Ctx* c, bool up, int member, bool event_running) {
     if (!g_base) return;
     const double t = now_s();
     if (up != g_up) {
         g_up = up;
-        g_done = g_body_ready = false;
+        g_done = false;
         if (up) {
             g_up_s = t;
             ++g_stages;
@@ -456,7 +445,6 @@ void game_frame(::Ctx* c, bool up, int member, HomeArrival home) {
     if (!own) return;
     rebind_pad(c, own);
     apply_look(c, own);
-    g_body_ready = true;
     bool fresh = false;
     {
         std::lock_guard<std::mutex> l(g_mu);
@@ -472,7 +460,7 @@ void game_frame(::Ctx* c, bool up, int member, HomeArrival home) {
         g_done_s = t - kPlaceAfterSeconds;
         NXLOG_I(kTag, "own player: a new Place from the server after the player was placed: placed again");
     }
-    if (!g_placed.load(std::memory_order_relaxed) && t - g_done_s >= kPlaceAfterSeconds) apply_place(c, own, t, home);
+    if (!g_placed.load(std::memory_order_relaxed) && t - g_done_s >= kPlaceAfterSeconds) apply_place(c, own, t, event_running);
     else guard_place(own, t);
 }
 

@@ -24,7 +24,7 @@ Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from 
 - **Co-op set up.** Press **Set up co-op** on the Co-op page once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
 - **Game files of version 3.0.0.** Solo still plays 2.0.1a; co-op does not.
 - **Up to 3 players per world for now.** The game has room for four, and the server takes one place itself. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
-- **Language and settings per player.** Each player can pick their own **Game language** in the launcher (**Settings > Game**, or the **Game language** button on the **Co-op** page); menus, conversations, choices and overhead speech bubbles appear in that player's own language. Recompia's **Settings** tabs are also available in-game during co-op (tabs and options that only apply to single player or the server stay hidden).
+- **Language and settings per player.** Each player can pick their own **Game language** in the launcher (**Settings > Game**, or the **Game language** button on the **Co-op** page); menus and overhead speech bubbles appear in that player's own language, while conversations and choices use the server's language. Recompia's **Settings** tabs are also available in-game during co-op (tabs and options that only apply to single player or the server stay hidden).
 - **Known limits:** Dream Islands stay closed in co-op for now.
 
 ## Host a server from the launcher

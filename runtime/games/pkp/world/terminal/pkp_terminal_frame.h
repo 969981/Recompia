@@ -6,7 +6,6 @@
 #include <cstdint>
 
 #include "core/pkp_hook_set.h"
-#include "world/client/pkp_world_own_player.h"
 
 namespace nxrt::games::pkp::world::terminal::frame {
 
@@ -14,7 +13,5 @@ void install(HookSet& hooks, uint64_t base);
 void remove();
 // True once the stage loader (0x241e60) has finished bring-up: world_up, GM+kStateSaveReady != 0, and kPadGateBit clear.
 bool stage_ready(uint64_t base);
-// The game's own return home in this area, from the first frame on (game thread).
-client::own_player::HomeArrival home_arrival();
 
 }  // namespace nxrt::games::pkp::world::terminal::frame

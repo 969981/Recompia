@@ -7,14 +7,12 @@
 **Co-op:** everybody in a co-op world needs 0.26.5, servers too: it cannot play together with older versions.
 
 ### Co-op
-- Conversations and choices now appear in each player's own language instead of always using the server's language (#1513).
-- Added a **Game language** setting in the launcher under **Settings > Game** (also reachable from the **Co-op** page) (#1510). In co-op, **Automatic** keeps your save's language (or Windows for a new save), and picking a language applies from the next start.
+- Added a **Game language** setting in the launcher under **Settings > Game** (also reachable from the **Co-op** page) (#1510). In co-op, **Automatic** keeps your save's language (or Windows for a new save), and picking a language applies from the next start. Menus and speech bubbles follow it; conversations and choices still use the server's language.
 - Added Recompia's tabs to the in-game **Settings** screen during co-op (#1511). Tabs and rows that only apply to single player or the server stay hidden, and changing the game's own options and button assignments stays local to your PC.
 - Fixed the **Players** list showing a default icon for everyone: each player now shows their own character portrait, and it updates when they change their look (#1512).
 - Fixed visitors of timed events, for example Delibird (who visits until January 10), staying hidden in co-op worlds (#1514). They now appear and can be met for the first time.
 - Fixed missing short speech bubbles above Pokémon, such as when asking them to follow, parting ways, or when they refuse (#1515). Each player sees them in their own language.
 - Fixed the PC menu getting covered by or cutting off the town welcome scene (#1516). After the introduction opens the PC, the PC stays usable and the welcome scene waits until you close it; if another scene starts while a scene-opened PC is still up, the PC closes out of the way.
-- Fixed **Return Home** to another area dropping you at the area entrance instead of your home (#1517).
 - Fixed handcars in co-op (#1498). Handcars are open again: you can get on, ride and get off, and the ride ends cleanly for the rider and everyone watching.
 - Fixed **Save & Quit** in the pause menu making the server wait 30 seconds as if the connection dropped (#1508). Your game now confirms your last actions and tells the server you left right away.
 - Fixed Pokédex level rewards being handed out a second time by a player's own game on entering an area (#1509). The server now gives each level reward once for the whole world.
@@ -38,6 +36,7 @@
 
 ### Known limits
 - Dream Islands stay closed in co-op for now.
+- **Return Home** to another area still ends at the area entrance instead of your home (#1517).
 
 ## 0.26.4 (build D: Draugr Hotfix a4)
 

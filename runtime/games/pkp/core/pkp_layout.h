@@ -2006,8 +2006,6 @@ constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
 constexpr uint64_t kRunnerDexCreature = V300(0x1558, 0);   // runner + u32: the creature whose card 0x25 opens when its script names none
 // The part of a runner a script works in, from here to kRunnerSlot; before it are the runner's own table and state words.
 constexpr uint64_t kRunnerPlayFrom = kRunnerNext + 4;
-// Script register/work area after the 32 tracks (0x38 + 32 * 0xa0 = 0x1438 .. kRunnerSlot): read by text-tag getters.
-constexpr uint64_t kRunnerRegsFrom = 0x1438, kRunnerRegsBytes = kRunnerSlot - kRunnerRegsFrom;
 
 // World server P6c (modding-docs world-server/P6-NOTES.md P6c). The workbench crafting screen (UI class 0xe3, one instance, vtable
 // pointer main + kCraftScreenVtable): per frame kCraftScreenFrame(x0 screen) while shown; + kCraftScreenState u32 (1 browsing, 6 the
@@ -2354,10 +2352,6 @@ constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 // When 0, 0xb3480 uses normal area entrance / 0x6ffb90 safe arrival and 0x24316c skips event 0xeb2.
 constexpr uint64_t kStateArriveHome = V300(0x52ull, 0x38ull);
 constexpr uint64_t kHomeRecord = V300(0xa54360ull, 0xa316a0ull);
-// The home-return manager *(main + kHomeManager): the stage arrival only works out the place (f32 x, y, z), and a command in the script of
-// kHomeArrivalEvents moves the player there. kHomeWays: two u8 that choose between entering a building and a plain warp (for the log only).
-constexpr uint64_t kHomeManager = M(0x36e8020), kHomePlace = 80, kHomeWays = 148;
-constexpr uint16_t kHomeArrivalEvents[] = {0xeb2, 0x1070};   // without a home, with one; both are in kTripEvents too
 // ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
 // kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
 // craft count (R+kCraftCountSave), challenge progress (kChallengeCraft), and reports (kCraftReport).
