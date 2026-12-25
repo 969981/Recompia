@@ -204,6 +204,7 @@ struct DisplaySettings {
     gfx::ShadowQuality shadow_quality = gfx::ShadowQuality::Default;   // the game's shadow maps made 2x, 3x, 4x or 8x larger per side (live)
     bool bloom = true;
     bool chromatic_aberration = true;
+    bool compile_note = true;      // [display] compile_note: the "Preparing shaders" note, live; [nvn] compile_note in the ini or the environment wins at a start
     // Games with quality hooks (play_game.h kDisplayOptQuality, live): the preset names the set of values last picked on the F1 page
     // (switch2, high, ultra, steamdeck, legion_go_s, laptop, desktop; custom after a single change, quality_presets() below).
     std::string quality_preset = "switch2";
@@ -385,7 +386,7 @@ const char* key_wheel_cycles();
 //              controller (all, or the one pad's player number, 1 = the first)
 //   [timing]   tap_ms hold_ms double_ms pulse_ms
 //   [display]  window_mode vsync fps_limit (number, 0 = unlimited, auto = refresh rate; fps_cap is read too) width height keep_aspect render_scale render_width render_height aspect fov_offset
-//              dynamic_resolution anisotropy lod_bias bloom chromatic_aberration fast_gpu_memory gpu_cache_mb fewer_gpu_waits shader_prewarm uniform_snapshot (auto on off) shadow_half (auto on off)
+//              dynamic_resolution anisotropy lod_bias bloom chromatic_aberration compile_note fast_gpu_memory gpu_cache_mb fewer_gpu_waits shader_prewarm uniform_snapshot (auto on off) shadow_half (auto on off)
 //              astc_quality (fast high uncompressed)
 //              monitor (auto or the display's number, 1 = the first)
 //   [hdr]      mode (off auto on) format (auto hdr10 scrgb) peak_nits (0 = auto, else 200..10000) paper_white_nits (0 = auto, else
