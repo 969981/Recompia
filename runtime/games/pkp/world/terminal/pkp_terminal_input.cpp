@@ -463,16 +463,15 @@ extern "C" void pkp_send_break(const ::Ctx* c) {
         NXLOG_I(kTag, "block edit: not taken as a break (time %llu): cell=%08x: %s", static_cast<unsigned long long>(n), cell, why);
 }
 
-bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move, bool activation, bool replace) {
+bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move, bool activation, bool replace, bool remove) {
     State& s = st();
     const bool brick = move == L::kBrickBreakAbility;
-    const bool cut = move == L::kCutAbility;
     const bool add = move == L::kLeafageAbility;
     uint32_t cell = 0;
     if (add) {
         if (!net_codec::add_parts_cell(message, &cell)) return false;
     } else {
-        cell = guest::rd<uint32_t>(message + (activation ? L::kActivateCell : replace ? L::kReplacePartsCell : cut ? L::kRemovePartsCell : L::kChangeBlockCell));
+        cell = guest::rd<uint32_t>(message + (activation ? L::kActivateCell : replace ? L::kReplacePartsCell : remove ? L::kRemovePartsCell : L::kChangeBlockCell));
     }
     uint32_t selection = 0;
     {
@@ -500,7 +499,7 @@ bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move
     guest::call(mut_c, s.base + L::kSendToHost, message, 0, 0, 0, 0, guest::scratch(mut_c, 0x400));
     const proto::CellRow row{cell, 0, {}};
     trace::activity(trace::client, "%s routed via NativeTunnel sel=%u cast=%u cell=%08x (%d,%d,%d)",
-                    add ? "AddParts" : activation ? "SyncPartsActivate" : replace ? "ReplaceParts" : cut ? "RemoveParts" : "ChangeBlock", selection, cast, cell, row.x(), row.y(), row.z());
+                    add ? "AddParts" : activation ? "SyncPartsActivate" : replace ? "ReplaceParts" : remove ? "RemoveParts" : "ChangeBlock", selection, cast, cell, row.x(), row.y(), row.z());
     return true;
 }
 

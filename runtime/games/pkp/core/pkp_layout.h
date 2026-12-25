@@ -2663,6 +2663,7 @@ constexpr uint64_t kEditOnlineSite = V300(0x276c98, 0x257e54), kEditVisitorSite 
 constexpr uint64_t kLiquidUptakeReturn = V300(0x443b10, 0x3fc2cc), kLiquidReleaseReturn = V300(0x1ff094, 0x1e87ac);
 // The largest block id a cell holds (the cell's low 11 bits). pass-liquid1 showed an uptake writer call asking for 2047 at a part cell.
 constexpr uint16_t kBlockIdMax = 0x7ff;
+constexpr uint16_t kObjectBlockFirst = 1158;   // from here to kBlockIdMax a cell holds an object, such as a fence, a path or tall grass
 // The byte at kChangeBlockMessage + kChangeBlockFlag14 holds the descriptor's bit 14 (written by the writer's visitor arm; reader unmapped).
 constexpr uint64_t kChangeBlockFlag14 = 0x30;
 // The byte kSendGate returns, at **(main + kOwnMemberIndexRef) + kSendGateFlag (bit 0 set: the writer applies locally, does not send).
