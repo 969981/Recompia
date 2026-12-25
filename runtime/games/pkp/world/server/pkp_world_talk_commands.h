@@ -16,6 +16,8 @@ enum class Run : uint8_t { Server, Window, Screen, Skip, Closed };
 
 // `args`: the command's argument list, two words each (tag, value); null when it cannot be read.
 Run command_run(uint32_t id, uint32_t argc, const uint32_t* args);
+// The server runs it, and the talking player's game runs it too: music, sounds, a creature that fades (talk_screen::also_seen).
+bool also_seen(uint32_t id);
 const char* run_name(Run r);
 const char* closed_reason(uint32_t id);   // what a closed command does, for the log
 

@@ -33,6 +33,9 @@ constexpr uint32_t kPoses[] = {0x0b, 0x0c, 0x0d, 0x0e, 0x19, 0x1c, 0x5e, 0x5f, 0
 // Puts somebody at another place. Aimed at the player it works on parts that only the body in the player's own game has, and the script goes
 // on with the player standing there: that game runs it, and the new place comes back with the player's position.
 constexpr uint32_t kPlaces[] = {0x1d, 0xe4};   // one function of the game's for both
+// Only to be seen and heard, but the script waits by the server's own run of it. The waits for music and sounds (0x2d, 0xd0) stay here,
+// and so does 0xa6, which fades everybody whom the script does not use: only the game that owns the creatures knows who that is.
+constexpr uint32_t kAlsoSeen[] = {proto::kStartsMusic, proto::kStopsMusic, proto::kPlaysSound, proto::kStopsSound, proto::kMixesSound, proto::kFadesOne};
 constexpr uint32_t kStatusPanel = 0x3a;
 constexpr uint32_t kTravels[] = {0x21, 0x3c, 0x9b};
 
@@ -84,6 +87,8 @@ Run command_run(uint32_t id, uint32_t argc, const uint32_t* args) {
     if (in(kPoses, id) && arg(argc, args, 0) == kThePlayer) return Run::Skip;
     return Run::Server;
 }
+
+bool also_seen(uint32_t id) { return in(kAlsoSeen, id); }
 
 const char* run_name(Run r) {
     switch (r) {

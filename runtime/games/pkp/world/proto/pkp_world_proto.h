@@ -543,10 +543,13 @@ enum class PresentType : uint8_t {
     Line = 9,      // to everyone: `value` 1 while a talk runs, 0 when the next one may start
 };
 inline constexpr uint8_t kCommandNoWait = 1;       // Present::flags: run the command and answer nothing
+inline constexpr uint8_t kCommandAtOnce = 2;       // Present::flags, with kCommandNoWait: one call as it comes, not after the ones before it
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
+// Commands for the player's eyes and ears: the server runs them for the script's timing, the player's game runs them too (kCommandAtOnce).
+inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
 inline constexpr size_t kRunnerImage = V300(0x2030, 0x2010);     // an event runner (layout::kRunnerSize): the script work area and its tracks
 inline constexpr size_t kTrackBytes = 0xa0;        // one track inside the runner (runner + 0x38 + i * 0xa0)
 inline constexpr size_t kCommandArgsMax = 64;      // arguments a Command present carries (8 bytes each: u32 tag, u32 value)

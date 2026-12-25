@@ -593,6 +593,7 @@ int on_script(::Ctx* c, uint64_t, void*) {
     g_in_script = true;
     const uint64_t ret = run == Run::Screen ? talk_screen::run(c, track, cmd) : guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
     g_in_script = false;
+    if (run == Run::Server && (ret & 0xff) != 1 && t.force.empty() && talk_commands::also_seen(id)) talk_screen::also_seen(track, cmd);
     if ((ret & 0xff) == 1 && std::find(std::begin(kSlowCommands), std::end(kSlowCommands), id) != std::end(kSlowCommands)) t.slow_s = now_s();
     const uint32_t to = guest::rd<uint32_t>(track + L::kTrackStep);
     const uint64_t trace = (track - r.at) << 40 ^ uint64_t{id} << 16 ^ uint64_t{to & 0xff} << 8 ^ (ret & 0xff) ^ (cmd & 0xffff) << 24;

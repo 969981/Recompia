@@ -833,6 +833,11 @@ constexpr uint64_t kRoomEnter = M(0x83fa80), kRoomLeave = M(0x841180), kRoomAskH
 constexpr uint64_t kSlotHolds = M(0x36e3e28), kSlotHoldRow = 0x40, kSlotHoldFlag = 0x18, kSlotHoldKind = 0x1c, kSlotHoldTop = 0x48;
 constexpr uint64_t kSlotHoldRelease = M(0xd47a8);
 constexpr uint32_t kSlotHoldScript = 6, kSlotHoldCount = 6;
+// What scripts let a player hear and see, and what the same cleanups put back (3.0.0 only). kMusicStop(*(main + kMusicMgr), slot, w2 1).
+// Runner + kRunnerSounds: kRunnerSoundCount looped sounds of {u16 id, u16 handle}, kRunnerNoSound when free, a handle runs up to
+// kSoundHandleMax (kGlowKill(&handle, s0 -1.0) stops it). The slot hold of kind kSlotHoldScript is a sound mix by name.
+constexpr uint64_t kMusicMgr = V300(0x36e3e58, 0), kMusicStop = V300(0x10b550, 0), kRunnerSounds = V300(0x1ff0, 0);
+constexpr uint32_t kRunnerSoundCount = 3, kRunnerNoSound = 0x04010000, kSoundHandleMax = 0x3ff;
 constexpr uint64_t kCharState = V300(0x25ceull, 0x2426ull), kRunnerObject = 0x1f50, kInputLockBytes = V300(0xb83aull, 0xa9eaull);   // kInputLockBytes: 3 bytes, lock bit id i = bit i
 constexpr uint8_t kCharEventBit = 0x08;
 constexpr uint64_t kTimeZonePhase = V300(0x4b0d06ull, 0x4a4402ull);   // save root +: m_eTimeZoneDirectionPhase (1: the clock tick 0x1f9e68 still fades in)

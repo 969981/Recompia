@@ -3,7 +3,8 @@
 // fade). The server's game runs the talk and sends the command with its runner (proto::PresentType::Command). The game's own dispatcher
 // runs the game's own handler here, each frame until it is done, on this PC's first event runner. That runner is idle on a client: it
 // gets the server's work area for the command and is put back whole afterwards, and its state words stay idle, so the game itself runs
-// nothing with it. What the handler left behind goes back to the server. Commands run one after the other, in the order they came.
+// nothing with it. What the handler left behind goes back to the server. Commands run one after the other, in the order they came; only
+// music, sounds and a creature that fades (proto::kCommandAtOnce) run as they come, as the script does not wait for the others with them.
 // What a command leaves on the screen (camera, black screen, panel) stays until the talk ends, as in the game, and is taken away then.
 #pragma once
 #include <cstdint>

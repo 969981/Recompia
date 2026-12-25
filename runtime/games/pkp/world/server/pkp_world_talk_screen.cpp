@@ -261,6 +261,23 @@ void also_show(uint64_t track, uint64_t command) {
     g_out.push_back(std::move(p));
 }
 
+void also_seen(uint64_t track, uint64_t command) {
+    proto::Present p;
+    std::string args;
+    if (!fill(track, command, &p, &args)) {
+        NXLOG_W(kTag, "talk screen: talk %u command 0x%x cannot be sent (its track or arguments cannot be read): the player does not see or hear it",
+                g_talk, guest::rd<uint32_t>(command));
+        return;
+    }
+    if (p.command == proto::kPlaysSound && p.argc > 1) {   // the second one is a delay, and the server has waited it out
+        p.argc = 1;
+        p.args.resize(8);
+    }
+    p.flags = proto::kCommandNoWait | proto::kCommandAtOnce;
+    NXLOG_I(kTag, "talk screen: talk %u command 0x%x is seen or heard in the player's game too, arguments [%s]", g_talk, p.command, args.c_str());
+    g_out.push_back(std::move(p));
+}
+
 std::vector<proto::Present> take() {
     std::vector<proto::Present> v;
     v.swap(g_out);
