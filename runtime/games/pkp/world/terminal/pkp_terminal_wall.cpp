@@ -323,6 +323,22 @@ int observe_drop(::Ctx* c, uint64_t addr, void*) {
     return 0;
 }
 
+// Before the visitor session activates (e.g. during area load), IsVisitor is 0 so load-time drop
+// callers (such as creatures dropping carried items) would spawn local ground items that the server
+// does not have. Suppress local spawns outside OwnerScope until the visitor tunnel is active.
+int on_drop_spawn(::Ctx* c, uint64_t addr, void* ud) {
+    observe_drop(c, addr, ud);
+    if (g_owner_depth > 0 || tunnel::active()) return 0;
+    const auto caller = static_cast<unsigned long long>(c->x[30] - st().base);
+    const auto slot = c->x[1];
+    const uint32_t item = guest::ok(slot, items::kSlotPayload + 5) ? guest::rd<uint32_t>(slot + items::kSlotPayload) : 0u;
+    const uint8_t count = guest::ok(slot, items::kSlotPayload + 5) ? guest::rd<uint8_t>(slot + items::kSlotPayload + 4) : 0u;
+    NXLOG_I(kTag, "write-wall: suppressed local drop spawn before visitor session (item 0x%x x%u, caller=+0x%llx)",
+            item, static_cast<unsigned>(count), caller);
+    c->x[0] = 0;
+    return 1;
+}
+
 uint16_t resolve_own_mov_idx(::Ctx* c, State& s) {
     const uint64_t own = players::in_slot(s.base, 0);
     if (!own) {
@@ -1187,7 +1203,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kAutoPickup, &guard_native_request);
     hooks.add_entry(base + L::kBreakDrop, &observe_drop);
     hooks.add_entry(base + L::kBagDrop, &observe_drop);
-    hooks.add_entry(base + L::kDropSpawn, &observe_drop);
+    hooks.add_entry(base + L::kDropSpawn, &on_drop_spawn);
     hooks.add_entry(base + L::kDropInit, &observe_drop);
     hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
     s.break_roles = s.break_pending = false;

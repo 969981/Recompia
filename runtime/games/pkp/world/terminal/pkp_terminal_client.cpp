@@ -381,6 +381,7 @@ void TerminalClient::on_message(const wl::Event& e) {
             proto::Present p;
             if (!proto::decode(body, n, &p, &why)) break;
             if (state_ != State::Joined) return;
+            wc::apply::on_stream_ready(++wire_seq_);
             talk_screen::on_present(p);
             talk::on_present(p);
             return;

@@ -33,6 +33,7 @@ void stop();
 void on_cells(const proto::CellDelta& d, uint64_t wire_seq = 0);
 void on_item_spawn(const proto::EntitySpawn& s, uint64_t wire_seq = 0);
 void on_item_despawn(uint16_t net, uint8_t taker, uint64_t wire_seq = 0);
+void on_stream_ready(uint64_t wire_seq = 0);
 void on_record(const proto::PlayerRecord& r, uint64_t wire_seq = 0);
 // P7: an area travel began: the old area's queued cells and items are dropped, the ground item map goes once the stage is down.
 void on_travel();

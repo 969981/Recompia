@@ -34,7 +34,7 @@ struct ItemIn {
 };
 
 struct Event {
-    enum class Kind : uint8_t { Cells, Item, Record };
+    enum class Kind : uint8_t { Cells, Item, PruneItems, Record };
     uint64_t wire_seq = 0;
     Kind kind = Kind::Cells;
     std::vector<proto::CellRow> cells;
@@ -47,6 +47,7 @@ uint64_t g_base = 0;
 std::mutex g_mu;
 std::deque<Event> g_events;
 bool g_clear_items = false;   // P7: an area travel began: the ground item map goes at the stage change
+bool g_stream_ready = false;  // first stream-end marker received for the current area
 // game thread
 std::map<uint32_t, uint32_t> g_cell_revisions;
 // Object states that came before the object they are for was made here; the last one per cell.
@@ -370,6 +371,19 @@ void apply_items(::Ctx* c, const std::vector<ItemIn>& in) {
     }
 }
 
+void prune_items(::Ctx* c) {
+    size_t removed = 0;
+    for (const drops::Ground& g : drops::list(g_base)) {
+        const auto it = g_net_entry.find(g.net);
+        if (it != g_net_entry.end() && it->second == g.entry) continue;
+        drops::remove(c, g_base, g.entry);
+        ++removed;
+        NXLOG_I(kTag, "apply: ground item %u (item 0x%x x%u serial=%u at %.0f %.0f %.0f) not on the server at stream start: removed",
+                g.net, g.item, g.count, g.serial, g.pos[0], g.pos[1], g.pos[2]);
+    }
+    if (removed) NXLOG_I(kTag, "apply: pruned %zu local ground item(s) absent from the server's initial list", removed);
+}
+
 void write_record(::Ctx* c, const proto::PlayerRecord& r, const char* why) {
     bag::Contents b;
     b.money = r.money;
@@ -406,7 +420,9 @@ uint32_t cell_revision(uint32_t word) {
 }
 
 void start(uint64_t base) {
+    std::lock_guard<std::mutex> lk(g_mu);
     g_base = base;
+    g_stream_ready = false;
     NXLOG_I(kTag, "apply: up (server cells, ground items and this player's bag record are applied on the game thread)");
 }
 
@@ -416,6 +432,7 @@ void stop() {
             static_cast<unsigned long long>(g_cells_done), static_cast<unsigned long long>(g_cells_same),
             static_cast<unsigned long long>(g_cells_missing), g_net_entry.size());
     g_events.clear();
+    g_stream_ready = false;
     g_cell_revisions.clear();
     g_object_waits.clear();
     g_refused.clear();
@@ -469,6 +486,16 @@ void on_item_despawn(uint16_t net, uint8_t taker, uint64_t wire_seq) {
     g_events.push_back(std::move(ev));
 }
 
+void on_stream_ready(uint64_t wire_seq) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_stream_ready) return;
+    g_stream_ready = true;
+    Event ev;
+    ev.wire_seq = wire_seq;
+    ev.kind = Event::Kind::PruneItems;
+    g_events.push_back(std::move(ev));
+}
+
 void on_record(const proto::PlayerRecord& r, uint64_t wire_seq) {
     Event ev;
     ev.wire_seq = wire_seq;
@@ -489,6 +516,7 @@ void on_travel() {
     NXLOG_I(kTag, "apply: area travel: %zu queued cells and %zu queued ground item changes of the old area dropped; ground item map cleared at "
                   "the stage change", dropped_cells, dropped_items);
     g_clear_items = true;
+    g_stream_ready = false;
 }
 
 void handle_stage_down(bool stage_up) {
@@ -529,6 +557,9 @@ bool step_one(::Ctx* c, bool stage_up, bool logic_off) {
             apply_items(c, one);
             break;
         }
+        case Event::Kind::PruneItems:
+            prune_items(c);
+            break;
         case Event::Kind::Record: {
             const proto::PlayerRecord& r = ev.record;
             if (r.bag.size() != proto::kBagSlots) {
