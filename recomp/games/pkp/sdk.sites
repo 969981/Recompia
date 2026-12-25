@@ -1,0 +1,3 @@
+# hook sites of sdk (the same module in 3.0.0 and 2.0.1a)
+# nn::os::detail::DispatchFiberContext: Cloud Island's fibers run on host fibers (runtime network_cloud.cpp install_fibers)
+entryhook 0x750014f648

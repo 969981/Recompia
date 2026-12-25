@@ -3,7 +3,7 @@
 
 Supported builds of main are listed in BUILDS (build id -> display version, 3.0.0 first); the setup tool checks the build id. The
 class values are 3.0.0's (main.sites); Config.for_build() gives 2.0.1a's (main201.sites, its entries), picked by main's build id.
-sdk, subsdk0 and rtld are the same in both builds.
+sdk (sdk.sites), subsdk0 and rtld are the same in both builds.
 Modules: main at 0x7100000000, sdk, subsdk0 (nn::movie) and rtld at the runtime's bases.
 """
 import copy
@@ -58,7 +58,7 @@ class Config(GameConfig):
     # in NxModule.index order; translation units about 45k instructions each (main has 10.3 M instruction words)
     modules = [
         ModuleSpec('main', 0x7100000000, 'main', shards=230, sites='main.sites'),
-        ModuleSpec('sdk', 0x7500000000, 'sdk', shards=45),
+        ModuleSpec('sdk', 0x7500000000, 'sdk', shards=45, sites='sdk.sites'),
         ModuleSpec('subsdk0', 0x7600000000, 'subsdk0', shards=4),
         ModuleSpec('rtld', 0x7700000000, 'rtld', shards=1, entry=True),
     ]

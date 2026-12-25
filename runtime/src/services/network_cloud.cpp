@@ -20,19 +20,13 @@
 #include <vector>
 
 #include "nxrt/config.h"
+#include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/memory.h"
-#include "nxrt/module.h"
 #include "nxrt/write_watch.h"
 #include <atomic>
 #include "../net/win_sock.h"
-#if !defined(_WIN32)
-#include <sys/mman.h>
-#include <unistd.h>
-
-#include <cerrno>
-#endif
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -435,12 +429,7 @@ vsock::Ret add_fd(const std::shared_ptr<Sock>& sk) {
 }
 }  // namespace
 
-void install_fibers();
-
-void patch_fiber_dispatch();
-
 vsock::Ret eventfd(uint64_t init, int flags) {
-    patch_fiber_dispatch();   // the SDK asks for its event descriptor right before it starts its fibers
     if (!enabled() || !vnet::ensure_winsock()) return fail(vsock::kEnetdown);
     auto sk = std::make_shared<Sock>();
     if (!loop_pair(&sk->s, &sk->wake)) return wsafail();
@@ -859,14 +848,13 @@ int so_error(int fd) {
 // the guest stack, stores sp in *save, takes sp from *load, pops the same frame and returns there (a new fiber's frame holds its
 // FiberType in the x0 slot and "entry | 1" in the x30 slot). Lifted code cannot return into another function's host frame, so each
 // guest fiber gets a host fiber (Windows fibers): the replacement below keeps the guest-visible frames exactly as the SDK writes them
-// and switches the host stack with them. Addresses are for the 2.0.1 sdk image at 0x7500000000 (build 2.0.1a); other builds: off.
+// and switches the host stack with them. Addresses are for the sdk image at 0x7500000000, the same in 2.0.1a and 3.0.0.
 // They are written for the canonical layout (nxrt/memory.h); mem::kGuestSlide moves them to the build's guest base.
 // Limit: a fiber must be resumed on the guest thread that last ran it (the lifted code holds that thread's Ctx).
 // =============================================================================================================================================
 namespace {
 
 constexpr uint64_t kSdkBase = 0x7500000000ull + mem::kGuestSlide;
-constexpr uint64_t kMainBase = 0x7100000000ull + mem::kGuestSlide;
 constexpr uint64_t kDispatchFiber = kSdkBase + 0x14f648;   // nn::os::detail::DispatchFiberContext
 constexpr uint64_t kFiberEntry = kSdkBase + 0x14ba10;      // where a new fiber starts (x0 = its FiberType)
 
@@ -944,80 +932,17 @@ void dispatch_fiber(::Ctx* c) {
 }  // namespace
 
 
+// The lifted sdk calls DispatchFiberContext directly (no import slot), so the switch hangs on an entry hook in the function itself
+// (recomp/games/pkp/sdk.sites). A game built before that site was added never calls the hook: Set up builds it again.
 void install_fibers() {
     static std::once_flag once;
     std::call_once(once, [] {
         if (!enabled()) return;
-        static const char* kName = "_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_";
-        hle_register(kName, dispatch_fiber);
-        module_override_symbol(kName);
-        NXLOG_I("net", "cloud: nn::os fibers run on host fibers (DispatchFiberContext answered on the host)");
-    });
-}
-
-// The lifted sdk calls DispatchFiberContext directly (no import slot), so the host code of the lifted function is redirected:
-// its first 12 bytes become "mov rax, dispatch_fiber; jmp rax" (an arm64 host: 16 bytes, "ldr x16, #8; br x16" and the address).
-// Both are GuestFn, so the Ctx* stays in the first argument register. Proof of concept only.
-void patch_fiber_dispatch() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        if (!enabled()) return;
-        const GuestFn lifted = fn_lookup(kDispatchFiber);
-        if (!lifted || !fn_lookup(kFiberEntry)) {
-            NXLOG_W("net", "cloud: no lifted function at the sdk fiber addresses (not 2.0.1a?): fibers are not redirected");
-            return;
-        }
-        uint8_t* at = reinterpret_cast<uint8_t*>(lifted);
-#if defined(__aarch64__) || defined(_M_ARM64)
-        uint8_t code[16] = {0x50, 0x00, 0x00, 0x58, 0x00, 0x02, 0x1F, 0xD6};   // ldr x16, #8; br x16; the address follows
-        constexpr size_t kAddr = 8;
-#else
-        uint8_t code[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
-        constexpr size_t kAddr = 2;
-#endif
-        const uint64_t target = reinterpret_cast<uint64_t>(&dispatch_fiber);
-        std::memcpy(code + kAddr, &target, 8);
-#if defined(_WIN32)
-        DWORD old = 0;
-        if (!VirtualProtect(at, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
-            NXLOG_W("net", "cloud: cannot patch the lifted DispatchFiberContext (error %lu)", GetLastError());
-            return;
-        }
-        std::memcpy(at, code, sizeof code);
-        VirtualProtect(at, sizeof code, old, &old);
-        FlushInstructionCache(GetCurrentProcess(), at, sizeof code);
-#else
-        // The POSIX VirtualProtect only knows the regions its VirtualAlloc made, and the lifted code is in a loaded image: mprotect its
-        // pages (text is read and execute before and after).
-        const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
-        const uintptr_t lo = reinterpret_cast<uintptr_t>(at) & ~(page - 1);
-        const uintptr_t hi = (reinterpret_cast<uintptr_t>(at) + sizeof code + page - 1) & ~(page - 1);
-        if (mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-            NXLOG_W("net", "cloud: cannot patch the lifted DispatchFiberContext (%s)", std::strerror(errno));
-            return;
-        }
-        std::memcpy(at, code, sizeof code);
-        mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_EXEC);
-        __builtin___clear_cache(reinterpret_cast<char*>(at), reinterpret_cast<char*>(at) + sizeof code);
-#endif
-        NXLOG_I("net", "cloud: lifted DispatchFiberContext at %p redirected to the host fiber switch", static_cast<void*>(at));
-        // main+0x1769584 (2.0.1a): a thread entry the game hands to the SDK when it travels to a cloud island. The lifter never saw
-        // it (it is only referenced as a function pointer), so the first call traps. It is five instructions; here it is as host code:
-        //   fn = [x0+0x1c0]; fn([x0+0x1c8]); if ([x0+0x1c0] != [main+0x34ae828]) main+0x17698f8(x0);
-        if (!fn_lookup(kMainBase + 0x1769584)) {
-            fn_register(kMainBase + 0x1769584, [](::Ctx* c) {
-                const uint64_t obj = c->x[0], lr = c->x[30];
-                auto rd = [](uint64_t a) { return *reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(a)); };
-                c->x[0] = rd(obj + 0x1c8);
-                call_indirect(c, rd(obj + 0x1c0));
-                if (rd(obj + 0x1c0) != rd(kMainBase + 0x34ae828)) {
-                    c->x[0] = obj;
-                    call_indirect(c, kMainBase + 0x17698f8);
-                }
-                c->x[30] = lr;
-            });
-            NXLOG_I("net", "cloud: main+0x1769584 (cloud island thread entry) answered on the host");
-        }
+        hook_add_entry(kDispatchFiber, [](::Ctx* c, uint64_t, void*) -> int {
+            dispatch_fiber(c);
+            return 1;   // the whole function is done: the registers are the resumed fiber's
+        });
+        NXLOG_I("net", "cloud: nn::os fibers run on host fibers (entry hook on DispatchFiberContext)");
     });
 }
 
