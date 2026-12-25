@@ -16,6 +16,7 @@
 #include "input/pkp_kbm.h"
 #include "input/pkp_play.h"
 #include "input/pkp_touch.h"
+#include "render/pkp_gfx_heap.h"
 #include "render/pkp_loading_backdrop.h"
 #include "render/pkp_quality.h"
 #include "render/pkp_shoulder_camera.h"
@@ -60,6 +61,7 @@ constexpr const Feature* kFeatures[] = {
     &kLoadingBackdropFeature,
     &kQualityFeature,
     &kJobSpinFeature,
+    &kGfxHeapFeature,
     &kTaaFeature,
     &kShoulderCameraFeature,
     &kJumpFeature,

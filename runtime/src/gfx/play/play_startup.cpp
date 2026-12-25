@@ -232,6 +232,11 @@ static bool is_small(uint64_t vram) { return vram != 0 && vram <= (4608ull << 20
 
 bool small_video_memory(const DisplaySettings& d) { return d.vram_cap && is_small(video_memory_bytes(g().device)); }
 
+uint64_t discrete_video_memory() {
+    gfx::Device* dev = g().device;
+    return dev && dev->gpu().type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? video_memory_bytes(dev) : 0;
+}
+
 static void cap_default_size(const DisplaySettings& d, gfx::Device* dev, int* ww, int* wh) {
     if (!d.vram_cap) return;
     if (d.render_width > 0 && d.render_height > 0) return;

@@ -645,6 +645,7 @@ bool pool_copy_on();                                  // read once (auto: Wine, 
 uint64_t pool_copy_cell();                            // [nvn] pool_copy_cell_mb in bytes
 uint32_t pool_copy_idle();                            // [nvn] pool_copy_idle presents
 bool pool_copy_any();                                 // any thread: a copy pool exists (cheap)
+bool pool_in_parts(uint64_t size);                    // nvn_backend.h backend_pool_in_parts (nvn_gpu_pool.cpp)
 bool pool_ahb_on();                                   // [nvn] pool_ahb: copy cells are moved onto AHardwareBuffers and imported (nvn_gpu_pool.cpp); read once, logged
 void pcopy_pool_init(PoolGpu* g);                     // import_pool: page_gpu, the write tracker, the landing thread
 void pcopy_pool_destroy(PoolGpu* g);                  // pool_gpu_destroy, after its chunks: the write tracker goes

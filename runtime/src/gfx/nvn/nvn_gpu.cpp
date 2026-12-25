@@ -2027,6 +2027,7 @@ bool prepare_shaders(const ShaderPrepareOptions& o, ShaderPrepareResult* r) {
     return be::gpu::gpl_prepare(o, &out);
 }
 bool backend_installed() { return be::gpu::active(); }
+bool backend_pool_in_parts(uint64_t bytes) { return be::gpu::pool_in_parts(bytes); }
 void backend_flush_caches() {
     if (be::gpu::active()) be::gpu::flush_caches();
 }
