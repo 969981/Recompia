@@ -330,9 +330,10 @@ def profile_tools(profdata=None):
 def use_options(tune_cpu=False, optimize=False, profile=None, order=None, generate=None, runtime=None, profile_hash=None):
     """Re-binds CXXFLAGS and LINK_EXTRA for the player's build options (main() and check(), after use_target()); the same semantic
     flags, no fast-math. tune_cpu: -mcpu=native, stamped as native_cpu(). generate: the test version (-fprofile-generate, counter
-    promotion off: it never finishes on some lifted units; pgo/profile_writer.cpp saves the counts to `generate`). profile: -O2 with
-    the profile (cold code size-optimised and split off: Snapdragon 8 Gen 3 cycles per frame -10.7 %, -7.3 % at -O1), function
-    sections, hot functions together; clang's warnings off but the mismatch ones (-Wbackend-plugin), which compile_all() counts.
+    promotion off: it never finishes on some lifted units; function names not compressed: the official Windows llvm-profdata is built
+    without zlib and cannot read them, #1186; pgo/profile_writer.cpp saves the counts to `generate`). profile: -O2 with the profile
+    (cold code size-optimised and split off: Snapdragon 8 Gen 3 cycles per frame -10.7 %, -7.3 % at -O1), function sections, hot
+    functions together; clang's warnings off but the mismatch ones (-Wbackend-plugin), which compile_all() counts.
     The player's files are named by content in stamps and cache keys (STAMP_FORM), so a moved game folder keeps them."""
     global CXXFLAGS, LINK_EXTRA, OPTIONS, BASE_CXXFLAGS
     if BASE_CXXFLAGS is None:           # every call starts from the target's own flags (a build makes the test version first)
@@ -349,7 +350,8 @@ def use_options(tune_cpu=False, optimize=False, profile=None, order=None, genera
             flags.append('-mno-avx512ifma')
             print('Tune for this CPU: AVX-512 IFMA left out on this processor (%s): the compiler crashes with it (#1097)' % cpu.split(':')[0], flush=True)
     if generate:
-        flags += ['-fprofile-generate=' + os.path.dirname(generate), '-mllvm', '-do-counter-promotion=false']
+        flags += ['-fprofile-generate=' + os.path.dirname(generate), '-mllvm', '-do-counter-promotion=false',
+                  '-mllvm', '-enable-name-compression=false']
         STAMP_FORM['-fprofile-generate=' + os.path.dirname(generate)] = '-fprofile-generate'
         link += [WRITER_DEFINE % json.dumps(generate), os.path.join(PGO_DIR, 'profile_writer.cpp')]
         if runtime:                     # Zig links no profile runtime of its own

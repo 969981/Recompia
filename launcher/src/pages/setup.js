@@ -440,6 +440,7 @@ const VIEWS = {
 
   error: (s) => `<h1>${esc(t('Setup stopped'))}</h1>
     <pre class="setup-error selectable">${esc(fromBackend(s.setup.progress.message))}</pre>
+    <div class="setup-options">${GENTLE_ROW}${buildRows()}</div>
     ${primaryHtml()}
     <div class="setup-link">
       ${logButton()}
