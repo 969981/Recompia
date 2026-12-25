@@ -10,5 +10,7 @@ struct Ctx;
 namespace nxrt::games::pkp::world::server::story_reader {
 
 void game_frame(::Ctx* c, uint64_t base, bool stage_up);
+// The machine behind the door is there and on: its talk can be had.
+bool machine_on(::Ctx* c, uint64_t base);
 
 }  // namespace nxrt::games::pkp::world::server::story_reader

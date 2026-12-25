@@ -18,6 +18,7 @@
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_trace.h"
 #include "world/terminal/pkp_terminal_item_requests.h"
+#include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
 
 namespace nxrt::games::pkp::world::terminal::activity {
@@ -94,6 +95,13 @@ int event_offer(::Ctx* c, uint64_t, void*) {
             trace::activity(trace::client, "event offer slot=%u id=%u actor=0x%x caller=+%llx -> server talk (worn take)",
                             slot, unsigned(id), unsigned(actor), static_cast<unsigned long long>(c->x[30] - g_base));
             talk::ask_worn_take(g_base, actor);
+            c->x[0] = 0;
+            return 1;
+        }
+    }
+    // Its end gives an item, which only the server can put into the saved bag, and switches a thing of the world off.
+    if constexpr (L::kMachineTalk != 0) {
+        if (slot == 0 && id == L::kMachineTalk && story_notices::machine_pressed()) {
             c->x[0] = 0;
             return 1;
         }

@@ -1567,6 +1567,9 @@ constexpr uint64_t kPlacePoint = V300(0x11f220, 0);
 constexpr uint8_t kReaderStage = 4;
 constexpr uint32_t kReaderPlace = 0x28c, kReaderDoorPoint = 3, kReaderMachinePoint = 7;
 constexpr uint16_t kReaderPart = 0xc89, kReaderDoorPart = 0xc88, kReaderMachinePart = 0xc87;
+// The press on the machine while it is on queues this event (kEventQueueAdd). Its callback gives the player an item, its last command switches
+// the machine off.
+constexpr uint16_t kMachineTalk = V300(0x106du, 0u), kMachineTalkCallback = 0xc2;
 // kPartAdd(world, &rec, x2 out u8*, x3 desc (null: the default), w4, x5, x6, x7 out pos u16*, [sp] u8) -> 1 placed. rec (kPartRecBytes):
 // +0 u16 part id, +2/+4/+6 u16 x, y, z, +0xa u8 direction, +0xe..+0x10 the variant bytes, +0x11 flags. The player's placement
 // kPartPlace (0x594da0) calls it at kPartAddFromPlace (its return address) and the part remove kPartRemove (the replaceable parts in the

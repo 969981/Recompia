@@ -15,6 +15,7 @@
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_story_players.h"
+#include "world/server/pkp_world_story_reader.h"
 #include "world/server/pkp_world_talks.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_covers.h"
@@ -97,6 +98,9 @@ const char* how(StoryNoticeKind kind) {
 // The introduction of the free-build town (town_event). The story's records have no part in it.
 bool of_town(const Notice& n) { return n.kind == StoryNoticeKind::Scene && (n.a == L::kTownFirstStart || n.a == L::kTownWelcome); }
 
+// The talk of the machine behind the card reader's door (machine_talk).
+bool of_machine(const Notice& n) { return L::kMachineTalk && n.kind == StoryNoticeKind::Scene && n.a == L::kMachineTalk; }
+
 // The game's function that posts it, 0 for a kind this server does not know.
 uint64_t poster(const Notice& n) {
     switch (n.kind) {
@@ -108,7 +112,7 @@ uint64_t poster(const Notice& n) {
             return n.b == proto::kHitObject ? L::kAbilityHitObjectNotice : n.b == proto::kHitBlock ? L::kAbilityHitBlockNotice : L::kAbilityHitNotice;
         case StoryNoticeKind::PcPage: return L::kPcPageNotice;
         case StoryNoticeKind::Scene:
-            if (of_town(n)) return L::kEventQueueAdd;
+            if (of_town(n) || of_machine(n)) return L::kEventQueueAdd;
             return L::player_scene(n.a) ? L::kSceneQueue : 0;
     }
     return 0;
@@ -180,6 +184,22 @@ bool town_event(::Ctx* c, const Notice& n) {
     return true;
 }
 
+// The machine's talk gives one item and switches the machine off, for the whole world: of two players who press, the first has it. False: not yet.
+bool machine_talk(::Ctx* c, const Notice& n) {
+    const std::string taken = talks::taken();
+    const double waited = static_cast<double>(qpc::now_ns() - n.since_ns) / 1e9;
+    const char* no = actions::who_in(n.slot) != n.who ? "the player has left"
+                     : waited > kPressSeconds ? (taken.empty() ? "it waited too long" : taken.c_str())
+                     : !taken.empty() ? nullptr
+                     : !story_reader::machine_on(c, g_base) ? "the machine is off"
+                     : nullptr;
+    if (!no && (!taken.empty() || !queue_event(c, L::kMachineTalk, L::kMachineTalkCallback))) return false;
+    if (!no) story_players::involved(n.slot, how(n.kind));
+    NXLOG_I(kTag, "story notice: the talk of the machine behind the card reader's door for %s: %s%s after %.2f s", n.who.c_str(),
+            no ? "not played, " : "queued", no ? no : "", waited);
+    return true;
+}
+
 void post(::Ctx* c, const Notice& n, uint64_t scheduler) {
     const uint64_t fn = g_base + poster(n), sp = guest::scratch(c, 0x200);
     const Cell at = cell(n.c);
@@ -240,6 +260,7 @@ enum class Result { Posted, Wait };
 // As the player who acted; one who has left still counts, the story is everyone's.
 Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
     if (of_town(n)) return town_event(c, n) ? Result::Posted : Result::Wait;
+    if (of_machine(n)) return machine_talk(c, n) ? Result::Posted : Result::Wait;
     bool busy = false, no_creature = false, had = false;
     std::string records, why;
     const bool here = actions::who_in(n.slot) == n.who;

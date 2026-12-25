@@ -71,6 +71,13 @@ bool look(::Ctx* c, uint64_t base, bool last) {
 
 }  // namespace
 
+bool machine_on(::Ctx* c, uint64_t base) {
+    if (!L::kPlacePoint || trip::stage(base) != L::kReaderStage) return false;
+    uint16_t cell[3] = {};
+    const uint64_t machine = at_point(c, base, L::kReaderMachinePoint, L::kReaderMachinePart, cell);
+    return machine && active(machine);
+}
+
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     const uint64_t now = qpc::now_ns();
     if (stage_up != g_up) {

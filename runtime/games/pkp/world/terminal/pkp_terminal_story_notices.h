@@ -27,5 +27,7 @@ void scene(::Ctx* c, uint64_t base);
 void hit(::Ctx* c, uint64_t base, uint32_t chara);
 // The player pressed a computer. In a free-build town without its introduction the server is asked to play it.
 void computer_pressed(uint64_t base);
+// The player pressed the machine behind the card reader's door, and this game is about to queue its talk. True: the server plays it instead.
+bool machine_pressed();
 
 }  // namespace nxrt::games::pkp::world::terminal::story_notices

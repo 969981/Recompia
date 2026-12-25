@@ -175,6 +175,14 @@ void computer_pressed(uint64_t base) {
     send(in, StoryNoticeKind::Scene, "pressed the computer of a town without its introduction");
 }
 
+bool machine_pressed() {
+    if (!tunnel::active()) return false;
+    proto::Intent in;
+    in.menu[1] = L::kMachineTalk;
+    send(in, StoryNoticeKind::Scene, "pressed the machine behind the card reader's door");
+    return true;
+}
+
 void hit(::Ctx* c, uint64_t base, uint32_t chara) {
     const auto move = static_cast<uint8_t>(c->x[4]), kind = static_cast<uint8_t>(c->x[6]);
     const uint64_t attacker = c->x[1], own = players::in_slot(base, 0);
