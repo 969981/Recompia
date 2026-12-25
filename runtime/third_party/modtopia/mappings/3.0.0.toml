@@ -2670,7 +2670,7 @@ AddOnManager = "main+0x36e3cd8"                  # pointer to the add-on content
 "Player.position" = { offset = 0x2200, size = 16 }               # position (x, y, z floats) returned by GetPosition (vtable slot 2); Link Play snapshots write transform words into +0x20c0..+0x2178 [PlayerMgr+0x30 -> player]
 # unplaced (votes 25ac x6, 2404 x5): "Player.heading" = { offset = 0x2404, size = 4 }                 # character yaw in radians, same convention as atan2(dx, dz) of the movement direction [PlayerMgr+0x30 -> player]
 "Player.form_request" = { offset = 0x3998, size = 24 }           # form request block: +0x10 u16 form, +0x12 u16 motion played for the change (0x3b2 for the standard change), +0x14 u8 go [PlayerMgr+0x30 -> player]
-"Player.pending_action_id" = { offset = 0x3860, size = 2 }       # u16 pending action id (params at +0x3864, +0x38a8, +0x38b0); started by 0x298b20 when allowed [player object]
+# unplaced (the 2.0.1a writer is a resident method; the player offset is not found for 3.0.0): "Player.pending_action_id" = { offset = 0x3860, size = 2 }       # u16 pending action id (params at +0x3864, +0x38a8, +0x38b0); started by 0x298b20 when allowed [player object]
 # unplaced (votes 6864 x4): "Player.local_mode_byte" = { offset = 0x5a34, size = 1 }         # local mode tested by the +0x200 virtual together with +0x5a39 [a player actor]
 "Player.form" = { offset = 0x6874, size = 2 }                    # u16: the character number of the form the player is in (1 = human form) [PlayerMgr+0x30 -> player]
 # unplaced (votes 6876 x2): "Player.form_wanted" = { offset = 0x5a46, size = 2 }             # u16: the form asked for; read and written by virtuals 0x6671b0/0x6671bc [PlayerMgr+0x30 -> player]
