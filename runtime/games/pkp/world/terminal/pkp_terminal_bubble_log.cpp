@@ -23,6 +23,7 @@ constexpr uint32_t kEveryFrames = 10, kWindowFrames = 1800, kLinesPerWindow = 12
 struct Seen {
     uint16_t line = 0;                  // the line chosen: 0 none, kBubblePicture a picture instead of a line
     uint8_t icon = 0, nature = 0;       // the picture
+    uint8_t important = 0;              // non-zero: orange/important speech bubble
     bool open = false;                  // it has a bubble on the screen
     uint16_t set[2] = {};               // the line a script or a mood put there itself, 0 none
     uint16_t request = 0;               // the talk part: the scene of its request's bubble, 0 none
@@ -45,10 +46,11 @@ bool read(::Ctx* c, uint16_t actor_id, Seen* out) {
     if (!(guest::call(c, guest::rd<uint64_t>(vt + L::kActorIsResident), a) & 1)) return false;
     const uint64_t own = guest::call(c, guest::rd<uint64_t>(vt + L::kFollowPart), a);
     const uint64_t view = own + L::kBubbleView, talk = own + L::kTalkPart;
-    if (!own || !guest::ok(view, 0xb0) || !guest::ok(talk, 0x2e0)) return false;
+    if (!own || !guest::ok(view, 0xb0) || !guest::ok(talk, L::kTalkBusy + 1)) return false;
     out->line = guest::rd<uint16_t>(view + L::kBubbleLine);
     out->icon = guest::rd<uint8_t>(view + L::kBubbleIcon);
     out->nature = guest::rd<uint8_t>(view + L::kBubbleNature);
+    out->important = guest::rd<uint8_t>(view + L::kBubbleImportant);
     out->open = guest::rd<uint32_t>(view + L::kBubbleHandle) != UINT32_MAX;
     for (uint32_t i = 0; i < 2; ++i) out->set[i] = guest::rd<uint16_t>(view + L::kBubbleSet + i * L::kBubbleSetSize + 2);
     out->request = guest::rd<uint16_t>(talk + L::kTalkBubbleScene);
@@ -102,8 +104,8 @@ void game_frame(::Ctx* c, bool stage_up) {
             continue;
         }
         ++g_lines;
-        NXLOG_I(kTag, "bubbles: creature %u (0x%x): %s, line %u icon %u nature %u; set by itself %u %u; request scene %u; lists %u %u %u, the second starts with scene %u; busy %u", chara,
-                id, s.open ? "open" : "closed", s.line, s.icon, s.nature, s.set[0], s.set[1], s.request, s.requests, s.talks, s.others, s.talk,
+        NXLOG_I(kTag, "bubbles: creature %u (0x%x): %s, line %u icon %u nature %u important %u; set by itself %u %u; request scene %u; lists %u %u %u, the second starts with scene %u; busy %u", chara,
+                id, s.open ? "open" : "closed", s.line, s.icon, s.nature, s.important, s.set[0], s.set[1], s.request, s.requests, s.talks, s.others, s.talk,
                 s.busy);
     }
     if (pictures != g_pictures && (pictures >= 3 || g_pictures >= 3))

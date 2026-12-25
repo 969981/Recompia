@@ -9,6 +9,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <new>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -33,6 +34,8 @@ uint64_t g_base = 0;
 // game thread
 std::vector<Block> g_blocks;
 std::vector<uint8_t> g_shadow;
+std::vector<uint8_t> g_now;        // the scan's own copy: trades places with the shadow, so a scan allocates nothing this large
+bool g_scanned = false;            // the last scan frame read the regions (false: skipped)
 std::vector<uint16_t> g_hot;       // per block: changed or not in each of the last 16 scans (bit 0 the last)
 std::vector<bool> g_off;           // per block: hot, sent whole every kHotSendScans while it goes on changing
 std::vector<bool> g_owed;          // per block: hot and changed since it was last sent
@@ -46,7 +49,11 @@ struct Cost {
 };
 std::array<Cost, std::size(L::kSharedRegions)> g_cost{};
 uint64_t g_cost_scans = 0;
-std::map<uint32_t, std::vector<uint8_t>> g_baselines;   // gen -> the regions at that ask
+struct Baseline {
+    std::vector<uint8_t> at_ask;
+    std::vector<uint8_t> at_copy;   // taken when the autosave finishes copying; catch-up diffs against both
+};
+std::map<uint32_t, Baseline> g_baselines;   // gen -> the regions at ask (and copy)
 // shared (g_mu)
 std::mutex g_mu;
 std::vector<std::pair<unsigned, uint32_t>> g_streams;   // catch-ups asked
@@ -70,7 +77,17 @@ bool read_live(std::vector<uint8_t>* out) {
     const uint64_t root = guest::deref(g_base + L::kSaveRoot);
     const L::SharedRegion& last = L::kSharedRegions[std::size(L::kSharedRegions) - 1];
     if (!root || !guest::ok(root + last.to - 1, 1)) return false;
-    out->resize(g_flat);
+    if (out->size() != g_flat) {
+        try {
+            out->resize(g_flat);
+        } catch (const std::bad_alloc&) {
+            static uint64_t failed = 0;   // game thread; the first and then every 120th
+            if (failed++ % 120 == 0)
+                NXLOG_W(kTag, "regions: no memory for the copy of the shared regions (%zu bytes, failed %llu times): not read this time", g_flat,
+                        static_cast<unsigned long long>(failed));
+            return false;
+        }
+    }
     size_t o = 0;
     for (const L::SharedRegion& g : L::kSharedRegions) {
         std::memcpy(out->data() + o, reinterpret_cast<const void*>(root + g.from), g.to - g.from);
@@ -79,8 +96,10 @@ bool read_live(std::vector<uint8_t>* out) {
     return true;
 }
 
-// The runs where `now` differs from `was`. `mark` is the scan every player gets: it keeps the hot counts and holds a hot block back to its turn.
-std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::vector<uint8_t>& now, bool mark) {
+// The runs where `now` differs from `was` (or from `also`, when given). `mark` is the scan every player gets: it keeps the hot counts and holds a hot block back to its turn.
+std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::vector<uint8_t>& now, bool mark,
+                                  const std::vector<uint8_t>* also = nullptr) {
+    if (also && also->size() != now.size()) also = nullptr;
     std::vector<proto::FieldRun> runs;
     uint32_t run_at = 0, run_end = 0;   // save root offsets of the open run
     size_t run_flat = 0;
@@ -96,7 +115,8 @@ std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::ve
     };
     for (size_t b = 0; b < g_blocks.size(); ++b) {
         const Block& k = g_blocks[b];
-        const bool changed = std::memcmp(was.data() + k.flat, now.data() + k.flat, k.size) != 0;
+        const bool changed = std::memcmp(was.data() + k.flat, now.data() + k.flat, k.size) != 0 ||
+                             (also && std::memcmp(also->data() + k.flat, now.data() + k.flat, k.size) != 0);
         if (mark) {
             g_hot[b] = static_cast<uint16_t>((g_hot[b] << 1) | (changed ? 1 : 0));
             if (changed && !g_off[b] && !L::kSharedRegions[k.region].keep && std::popcount(g_hot[b]) >= kHotScans) {
@@ -118,9 +138,12 @@ std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::ve
             if (whole) g_owed[b] = false;
         }
         if (!changed && !whole) continue;
+        auto same_byte = [&](size_t off) {
+            return was[k.flat + off] == now[k.flat + off] && (!also || (*also)[k.flat + off] == now[k.flat + off]);
+        };
         size_t first = 0, last = k.size;
-        while (!whole && first < k.size && was[k.flat + first] == now[k.flat + first]) ++first;
-        while (!whole && last > first && was[k.flat + last - 1] == now[k.flat + last - 1]) --last;
+        while (!whole && first < k.size && same_byte(first)) ++first;
+        while (!whole && last > first && same_byte(last - 1)) --last;
         if (mark) {
             ++g_cost[k.region].blocks;
             g_cost[k.region].bytes += static_cast<uint32_t>(last - first);
@@ -138,6 +161,23 @@ std::vector<proto::FieldRun> diff(const std::vector<uint8_t>& was, const std::ve
         }
     }
     close();
+    return runs;
+}
+
+// Every shared byte, also those that are 0: the player may still hold another value there.
+std::vector<proto::FieldRun> whole(const std::vector<uint8_t>& now) {
+    constexpr size_t kRunBytes = 64 * 1024;
+    std::vector<proto::FieldRun> runs;
+    uint8_t region = 0;
+    for (const Block& k : g_blocks) {
+        if (runs.empty() || k.region != region || runs.back().bytes.size() >= kRunBytes) {
+            runs.emplace_back();
+            runs.back().at = k.at;
+            region = k.region;
+        }
+        const auto from = now.begin() + static_cast<std::ptrdiff_t>(k.flat);
+        runs.back().bytes.insert(runs.back().bytes.end(), from, from + k.size);
+    }
     return runs;
 }
 
@@ -219,6 +259,8 @@ void stop() {
             static_cast<unsigned long long>(g_runs_sent), static_cast<unsigned long long>(g_bytes_sent));
     g_base = 0;
     g_shadow.clear();
+    g_now.clear();
+    g_scanned = false;
     g_baselines.clear();
     std::lock_guard<std::mutex> lk(g_mu);
     g_out.clear();
@@ -229,13 +271,27 @@ void baseline(uint32_t gen) {
     if (!g_base) return;
     std::vector<uint8_t> v;
     if (!read_live(&v)) {
-        NXLOG_W(kTag, "regions: no save root at the ask of save %u: its joiners get no catch-up", gen);
+        NXLOG_W(kTag, "regions: not read at the ask of save %u (no save root or no memory): its joiners get every shared byte as their catch-up", gen);
         return;
     }
     drop_unsaved(&v);
-    g_baselines[gen] = std::move(v);
+    g_baselines[gen] = {std::move(v), {}};
     while (g_baselines.size() > kBaselines) g_baselines.erase(g_baselines.begin());
     NXLOG_I(kTag, "regions: baseline of save ask %u kept (%zu bytes)", gen, g_flat);
+}
+
+void baseline_copied(uint32_t gen) {
+    if (!g_base) return;
+    auto it = g_baselines.find(gen);
+    if (it == g_baselines.end()) return;
+    std::vector<uint8_t> v;
+    if (!read_live(&v)) {
+        NXLOG_W(kTag, "regions: copy baseline of save ask %u not read (no save root or no memory)", gen);
+        return;
+    }
+    drop_unsaved(&v);
+    it->second.at_copy = std::move(v);
+    NXLOG_I(kTag, "regions: copy baseline of save ask %u kept (%zu bytes)", gen, g_flat);
 }
 
 void stream(unsigned slot, uint32_t gen) {
@@ -245,8 +301,10 @@ void stream(unsigned slot, uint32_t gen) {
 
 void leave() {
     if (!g_ready) return;
-    g_baselines[kLeftGen] = std::move(g_shadow);
-    drop_unsaved(&g_baselines[kLeftGen]);
+    Baseline& b = g_baselines[kLeftGen];
+    b.at_ask = std::move(g_shadow);
+    b.at_copy.clear();
+    drop_unsaved(&b.at_ask);
     g_shadow.clear();
     g_ready = false;
     g_left = true;
@@ -264,16 +322,16 @@ void game_frame(bool stage_up) {
     }
     if (g_left) return;   // the players were told to go: nothing more of this area is sent
     if (++g_frames % kScanFrames) return;
-    std::vector<uint8_t> now;
-    if (!read_live(&now)) return;
+    g_scanned = read_live(&g_now);
+    if (!g_scanned) return;   // the next scan finds the same changes
     ++g_scans;
     if (!g_ready) {
-        g_shadow = std::move(now);
+        g_shadow.swap(g_now);
         g_ready = true;
         NXLOG_I(kTag, "regions: first scan: shadow copy taken (%zu bytes); changes from now on go to the clients", g_flat);
         return;
     }
-    std::vector<proto::FieldRun> runs = diff(g_shadow, now, true);
+    std::vector<proto::FieldRun> runs = diff(g_shadow, g_now, true);
     log_cost();
     if (!runs.empty()) emit(-1, 0, std::move(runs), "changes to every streaming player");
     std::vector<std::pair<unsigned, uint32_t>> asks;
@@ -285,18 +343,17 @@ void game_frame(bool stage_up) {
         auto it = g_baselines.find(gen);
         if (it == g_baselines.end()) {
             NXLOG_W(kTag, "regions: slot %u's snapshot came from save ask %u, whose baseline is gone: it gets every shared byte as its catch-up", slot, gen);
-            std::vector<uint8_t> zero(g_flat, 0);
-            std::vector<proto::FieldRun> all = diff(zero, now, false);
-            emit(static_cast<int>(slot), proto::kFieldCatchUp, std::move(all), "full catch-up");
+            emit(static_cast<int>(slot), proto::kFieldCatchUp, whole(g_now), "full catch-up");
             continue;
         }
-        std::vector<proto::FieldRun> c = diff(it->second, now, false);
+        const std::vector<uint8_t>* copy = it->second.at_copy.empty() ? nullptr : &it->second.at_copy;
+        std::vector<proto::FieldRun> c = diff(it->second.at_ask, g_now, false, copy);
         char what[96];
         std::snprintf(what, sizeof what, "catch-up of slot %u since save ask %u", slot, gen);
         if (c.empty()) NXLOG_I(kTag, "regions: %s: nothing changed", what);
         else emit(static_cast<int>(slot), proto::kFieldCatchUp, std::move(c), what);
     }
-    g_shadow = std::move(now);
+    g_shadow.swap(g_now);
 }
 
 std::vector<Out> take() {
@@ -309,7 +366,7 @@ std::vector<Out> take() {
 uint64_t scans() { return g_scans; }
 
 bool groups(uint32_t group, std::vector<Group>* out, uint32_t* seq) {
-    if (!g_ready || g_frames % kScanFrames || g_shadow.size() != g_flat) return false;
+    if (!g_ready || !g_scanned || g_frames % kScanFrames || g_shadow.size() != g_flat) return false;
     out->clear();
     uint8_t region = 0;
     for (size_t b = 0; b < g_blocks.size(); ++b) {

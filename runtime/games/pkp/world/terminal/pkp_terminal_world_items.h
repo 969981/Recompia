@@ -4,12 +4,14 @@
 #pragma once
 #include <cstdint>
 
+#include "core/pkp_hook_set.h"
 #include "world/proto/pkp_world_proto.h"
 
 struct Ctx;
 
 namespace nxrt::games::pkp::world::terminal::world_items {
 
+void install(HookSet& hooks, uint64_t base);
 void start(uint64_t base);
 void stop();
 void on_travel();   // main thread: what waits is the old area's

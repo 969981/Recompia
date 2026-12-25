@@ -260,7 +260,9 @@ void apply_time(::Ctx* c, const proto::WorldTime& t) {
                 static_cast<unsigned long long>(g_time_writes));
     const uint8_t w0 = guest::rd<uint8_t>(r + L::kWeatherId);
     if (w0 != t.weather) {
-        guest::call_nf<3, 2>(c, g_base + L::kSetWeather, {env + L::kEnvWeather, t.weather, 1}, {0.f, -1.f}, nullptr, guest::scratch(c));
+        // Lock 0: the lock is a saved bit of the shared stage flags, so it comes from the server with them. Set here it stays
+        // set and differs from the server's. No weather is rolled on this side that it would have to stop.
+        guest::call_nf<3, 2>(c, g_base + L::kSetWeather, {env + L::kEnvWeather, t.weather, 0}, {0.f, -1.f}, nullptr, guest::scratch(c));
         ++g_weather_writes;
         NXLOG_I(kTag, "replica: weather %u -> %u (now %u)", w0, t.weather, guest::rd<uint8_t>(r + L::kWeatherId));
     }

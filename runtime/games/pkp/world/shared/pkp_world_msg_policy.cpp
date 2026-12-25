@@ -46,7 +46,6 @@ constexpr const char* kReplication = "co-op's own cell, field and entity streams
 constexpr const char* kCreature = "names a creature by a number that can mean another creature on the other machine";
 constexpr const char* kCreates = "brings a creature in or away, which co-op's entity stream already does";
 constexpr const char* kEvents = "its result reaches players only through the game's event messages, which are not carried";
-constexpr const char* kNew = "new in 3.0.0 and not opened yet";
 constexpr const char* kScene = "only a scene's own script asks for this, and the server runs the scenes itself";
 constexpr const char* kLocalHost = "starts a window, vote or scene for the host's own player, which a dedicated server does not have";
 
@@ -82,8 +81,8 @@ constexpr Row kRows[] = {
     // Who meets the creature in the shaking grass. The scene itself is the server's (world/server/pkp_world_talks).
     {L::kMsgHashReqArrival, kToServer, kAllKinds, Sender::Member, L::kArrivalReqMember},
     {L::kMsgHashRespArrival, kToClient, kAllKinds},
-    {0x3e4cc540u, kToServer, 0, Sender::None, 0, "the action it reserves for has no opened message, so the reservation would never end"},
-    {0x027ede6au, kToClient, 0, Sender::None, 0, "answers a closed request"},
+    {L::kMsgHashReqFuwante, kToServer, kAllKinds, Sender::Member, L::kFuwanteMember},
+    {L::kMsgHashRespFuwante, kToClient, kAllKinds},
     // Shown by the server.
     {0x264d2cb8u, kToClient, kAllKinds},
     {0x08ff7071u, kToClient, kAllKinds},
@@ -98,30 +97,30 @@ constexpr Row kRows[] = {
     {L::kPartyRequest, kToServer, kAllKinds, Sender::Actor, L::kPartyReqLeader},
     {0x1f976858u, kToServer, 0, Sender::None, 0, kCreature},
     {0x35398f1du, kToServer, 0, Sender::None, 0, kCreature},
-    {0x3d34246eu, kToClient, 0, Sender::None, 0, kCreature},
+    {0x3d34246eu, kToClient, kAllKinds},
     {0x3f07bfc2u, kToClient, 0, Sender::None, 0, kCreates, false, "the entity stream's despawn removes the creature on every client"},
     {0x2791b850u, kToServer, 0, Sender::None, 0, kCreates},
     {0x1c7a4a84u, kToServer, 0, Sender::None, 0, kCreates},
-    {0x31f59fe3u, kToServer, 0, Sender::None, 0, kCreates},
-    {0x10008621u, kToServer, 0, Sender::None, 0, kCreates},
-    {0x2866a2c7u, kToServer, 0, Sender::None, 0, kCreates},
+    {0x31f59fe3u, kToServer, kAllKinds},
+    {0x10008621u, kToServer, kAllKinds},
+    {L::kMsgHashHomeNavi, kToServer, kAllKinds, Sender::Member, L::kHomeNaviMember},
     {0x31039cafu, kBoth, 0, Sender::None, 0, kCreature},
     {0x3e91ab29u, kToClient, 0, Sender::None, 0, kCreature},
     // A hit or a splash. It names its attacker, which need not be the player. Only the game that owns the target acts on it: the server for a
     // creature, and for another player that player's own game.
     {L::kCharacterHit, kBoth, kAllKinds, Sender::None, 0, "", true},
-    // Results only the game's events carry.
-    {0x280705adu, kToServer, 0, Sender::None, 0, kEvents},
+    // Dowsing: names the dowsing creature by actor id (matching across machines); the server drives its AI and the entity stream replicates it.
+    {0x280705adu, kToServer, kAllKinds},
     // A player hit a buried relic. No hit breaks such a block: the server's own game marks it, removes it and gives the find.
     {0x2757f94du, kToServer, kAllKinds},
     {0x215f781cu, kToServer, 0, Sender::None, 0, kEvents},
     {0x3cadfa7bu, kToServer, 0, Sender::None, 0, "co-op's ability credit already counts this, and the game would count a shared hand-in once per player"},
-    {0x0452a5b2u, kToServer, 0, Sender::None, 0, kEvents},
-    {0x2c4bce2du, kToServer, 0, Sender::None, 0, kEvents},
+    {L::kMsgHashPhotoSlotInfo, kBoth, L::kPhotoSlotRows ? kAllKinds : 0, Sender::Member, L::kPhotoSlotInfoMember, L::kPhotoSlotRows ? "" : kEvents},
+    {L::kMsgHashPhotoSlotImage, kBoth, L::kPhotoSlotRows ? kAllKinds : 0, Sender::Member, L::kPhotoSlotImageMember, L::kPhotoSlotRows ? "" : kEvents},
     // Player to player.
     {L::kMsgHashBreakBlock, kBoth, kAllKinds, Sender::None, 0, "", true},   // the game that ran the break showed it there already
     {L::kMsgHashOperationDirection, kBoth, kAllKinds, Sender::None, 0, "", true},   // an effect at a cell: whichever game ran it showed it there already
-    {0x17b571c2u, kBoth, 0, Sender::None, 0, kLocalHost},
+    {L::kMsgHashTram, kBoth, 0, Sender::Actor, L::kTramActorOff, kLocalHost},   // handcars: closed until a ride works from start to end
     {0x0baffe68u, kBoth, 0, Sender::None, 0, kLocalHost},
     {0x0be746cfu, kBoth, 0, Sender::None, 0, kLocalHost},
     {0x1f4b2424u, kBoth, 0, Sender::None, 0, kLocalHost},
@@ -141,7 +140,7 @@ constexpr Row kRows[] = {
     {0x27239ccau, kNone, 0, Sender::None, 0, kReplication},
     // Only game 3.0.0 has these (layout::kNetMessagesNewIn300).
     {0x2de9e555u, kToServer, 0, Sender::None, 0, kScene},
-    {0x0c419983u, kBoth, 0, Sender::None, 0, kNew},
+    {L::kMsgHashContestPhoto, kToServer, kAllKinds, Sender::Member, L::kContestPhotoMember},
     {0x0a3a9dbbu, kToServer, kAllKinds, Sender::Member, L::kItemSearchMember},   // where is this item? The game's host looks and answers
     {0x1b6121e1u, kToClient, kAllKinds},
 };
@@ -232,6 +231,7 @@ uint32_t kind_of(uint32_t type, uint64_t msg) {
     if (type == L::kMsgHashReqResUseLarge || type == L::kMsgHashRespResUseLarge) return guest::rd<uint16_t>(msg + L::kResUseLargeKindOff);
     if (type == L::kMsgHashSyncPartsActivate) return guest::rd<uint8_t>(msg + L::kActivateDesired);
     if (type == L::kStrengthRequest) return guest::rd<uint8_t>(msg + L::kStrengthMode);
+    if (type == L::kMsgHashTram) return guest::rd<uint32_t>(msg + L::kTramKindOff);
     return 0;
 }
 

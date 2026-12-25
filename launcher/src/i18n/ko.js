@@ -1384,4 +1384,6 @@ export default {
   'Your co-op save is not changed.': '협동 저장 데이터는 변경되지 않습니다.',
   'Make the world': '월드 만들기',
   'That folder holds saves from the first online co-op. Choose one in the list.': '그 폴더에는 첫 온라인 협동 저장 데이터가 있습니다. 목록에서 하나를 고르세요.',
+  'A house did not finish loading, so the game had to close. Join again.': '집을 끝까지 불러오지 못해 게임을 종료해야 했습니다. 다시 참가하세요.',
+  'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': '게임용 그래픽 메모리가 가득 차 집을 끝까지 불러오지 못해 게임을 종료해야 했습니다. 다시 참가하세요. 또 발생하면 설정에서 렌더 해상도를 낮추세요.',
 };

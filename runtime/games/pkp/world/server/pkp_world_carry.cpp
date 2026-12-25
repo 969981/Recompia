@@ -91,6 +91,12 @@ bool run(::Ctx* c, const Op& op, CarryResult* r, std::string* why) {
         after.slots = op.bag.slots;
         const uint32_t usable = std::min<uint32_t>(guest::call(c, g_base + L::kBagCapacity, 0) & 0xff, L::kBagSlots);
         r->locked = into_unlocked(&after.slots, usable);
+        const uint32_t game_max = L::kMaxStack ? static_cast<uint32_t>(guest::call(c, g_base + L::kMaxStack, 0) & 0xffffu) : 0u;
+        const uint8_t cap = game_max && game_max <= 255u ? static_cast<uint8_t>(game_max) : bag::kDefaultMaxStack;
+        const bag::NormalizeStats st = bag::normalize_stacks(&after.slots, cap, usable);
+        if (st.split)
+            NXLOG_W(kTag, "carry: %s: %zu bag stack(s) above %u: moved %zu item(s) within %u unlocked slots (%zu stack(s) / %zu item(s) kept over cap)",
+                    actions::who_in(slot).c_str(), st.split, unsigned(cap), st.spilled, usable, st.still_over, st.kept_over);
         NXLOG_I(kTag, "carry: the bag of %s is empty and becomes the old one; %u places are unlocked here, %u stacks lie beyond them",
                 actions::who_in(slot).c_str(), usable, r->locked);
     } else {

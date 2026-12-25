@@ -1381,4 +1381,6 @@ export default {
   'Your co-op save is not changed.': 'Save co-op kamu tidak diubah.',
   'Make the world': 'Buat dunia',
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Folder itu berisi save dari co-op online pertama. Pilih satu di daftar.',
+  'A house did not finish loading, so the game had to close. Join again.': 'Sebuah rumah tidak selesai dimuat, jadi game harus ditutup. Gabung lagi.',
+  'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Sebuah rumah tidak selesai dimuat karena memori grafis untuk game penuh, jadi game harus ditutup. Gabung lagi. Jika terjadi lagi, atur Resolusi render yang lebih rendah di Pengaturan.',
 };

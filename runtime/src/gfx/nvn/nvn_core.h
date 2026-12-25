@@ -202,6 +202,7 @@ uint64_t pool_registry_gen();                       // bumped by every pool_regi
 void pool_note_placement(MemoryPool* p, uint64_t offset, uint64_t size, const char* kind, int w = 0, int h = 0, int format = 0);
 // The fill of every live pool of 1 MiB and up, one line each (the freeze dump's and the crash report's "graphics pools" section). Never blocks.
 std::string pool_fill_report();
+double pool_fullest_percent();   // nxrt/nvn_backend.h
 inline uint8_t* host_ptr(uint64_t gpu_address) { return reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(gpu_address)); }
 
 // The data of an NVNbuffer (0x30 bytes in the game's memory).

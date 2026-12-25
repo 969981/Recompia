@@ -32,6 +32,8 @@ void end();
 uint64_t run(::Ctx* c, uint64_t track, uint64_t command);
 // Before the server runs a command itself: a step of it that only moves the camera also goes to the player's game. Nothing waits for it.
 void also_show(uint64_t track, uint64_t command);
+// After the server ran a command of talk_commands::also_seen to its end: the player's game runs it at once. Nothing waits for it.
+void also_seen(uint64_t track, uint64_t command);
 // The commands to send since the last call.
 std::vector<proto::Present> take();
 // The wait open longest; false when there is none.

@@ -74,6 +74,7 @@ namespace detail {
 
 inline constexpr const char* kTag = "play";
 inline constexpr uint64_t kMs = 1000000ull;
+inline constexpr char kNoPadNotice[] = "controller";   // the notice that no controller was found (check_start_pads)
 
 // ---- the state ------------------------------------------------------------------------------------------------------------------------
 struct G {
@@ -124,6 +125,7 @@ struct G {
     uint32_t jc2_buttons = 0;            // host mouse buttons as nn::hid::MouseButton bits, for the Joy-Con 2 mouse (hid jc2_mouse.h)
     float jc2_wheel_x = 0, jc2_wheel_y = 0;   // wheel notches since the last feed
     uint64_t last_status_ns = 0;
+    uint64_t pads_check_ns = 0;          // when the start's controllers are looked at (check_start_pads); ~0 once done
     bool warned_thread = false;
 
     // button prompts: the device the player used last (Auto style) and a counter that changes with the bindings

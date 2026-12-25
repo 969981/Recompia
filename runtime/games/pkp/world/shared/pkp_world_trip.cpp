@@ -2,6 +2,8 @@
 // World server mode: the game's area move (pkp_world_trip.h).
 #include "world/shared/pkp_world_trip.h"
 
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 
@@ -31,6 +33,10 @@ uint32_t g_leave_state = 0xffffffffu, g_loader_state = 0xffffffffu;
 uint64_t g_leave_seq = 0, g_loader = 0;
 void (*g_before_arrival)() = nullptr;
 double g_leave_since = 0, g_loader_since = 0;
+std::atomic<bool> g_gates_cached{false};
+std::array<std::atomic<uint8_t>, kMaxStage + 1> g_first_gate{};   // stage -> first native gate destination index (0xff = none)
+
+uint8_t index_stage(::Ctx* c, uint32_t index);
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -97,6 +103,15 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
             static_cast<unsigned long long>(ld), g_loader_state, s, g_loader_since ? t - g_loader_since : 0.0, stage(g_base),
             game_state(g_base) ? guest::rd<uint32_t>(game_state(g_base) + L::kStateLoadKind) : 0, visited_word(g_base));
     if (s == L::kLoaderSettled) {
+        if (!g_gates_cached.load(std::memory_order_relaxed)) {
+            for (auto& g : g_first_gate) g.store(0xff, std::memory_order_relaxed);
+            for (uint32_t i = 0; i <= kMaxStage; ++i) {
+                const uint8_t st = index_stage(c, i);
+                if (st && st <= kMaxStage && g_first_gate[st].load(std::memory_order_relaxed) == 0xff)
+                    g_first_gate[st].store(static_cast<uint8_t>(i), std::memory_order_relaxed);
+            }
+            g_gates_cached.store(true, std::memory_order_release);
+        }
         const uint64_t gm = game_state(g_base);
         const uint8_t arrive_home = gm && guest::ok(gm + L::kStateArriveHome, 1) ? guest::rd<uint8_t>(gm + L::kStateArriveHome) : 0;
         const uint64_t r = save_root(g_base);
@@ -221,6 +236,8 @@ void reset() {
     g_leave_state = g_loader_state = 0xffffffffu;
     g_leave_seq = g_loader = 0;
     g_leave_since = g_loader_since = 0;
+    g_gates_cached.store(false, std::memory_order_release);
+    for (auto& g : g_first_gate) g.store(0xff, std::memory_order_relaxed);
 }
 
 uint64_t game_state(uint64_t base) {
@@ -239,6 +256,16 @@ uint32_t phase(uint64_t base) {
 }
 
 uint32_t loader_state() { return g_loader_state; }
+
+bool visited(uint8_t target) {
+    if (!g_base || target > kMaxStage) return false;
+    return (visited_word(g_base) & (1u << target)) != 0;
+}
+
+uint8_t first_gate_index(uint8_t target) {
+    if (!g_gates_cached.load(std::memory_order_acquire) || target > kMaxStage) return 0xff;
+    return g_first_gate[target].load(std::memory_order_relaxed);
+}
 
 uint32_t area_loads() { return g_area_loads; }
 
@@ -286,10 +313,12 @@ bool file(::Ctx* c, uint64_t base, Move* m, std::string* why) {
         *why = "the destination names no area";
         return false;
     }
-    // The map files a return home. Without a home the game would stop the arrival with its "home could not be found" event.
+    // The map files a return home. Check the destination stage's home bit in m_stageHistoryVer2 (not the old area's STGDAT):
+    // without a home there the game would stop arrival with its "home could not be found" event.
     const uint64_t r = save_root(base);
-    if (m->filer == Filer::ByStage && m->w[1] && r && guest::ok(r + L::kHomeRecord, 8) && !guest::rd<uint16_t>(r + L::kHomeRecord) &&
-        !guest::rd<uint32_t>(r + L::kHomeRecord + 4))
+    if (m->filer == Filer::ByStage && m->w[1] && r && m->stage < L::kStageHistoryStages &&
+        guest::ok(r + L::kSaveStageHistory + m->stage * L::kStageHistoryStride, 1) &&
+        !(guest::rd<uint8_t>(r + L::kSaveStageHistory + m->stage * L::kStageHistoryStride) & L::kStageHistoryHome))
         m->w[1] = 0;
     const uint64_t rec = game_state(base) + L::kTripRecord;
     g_filing = true;

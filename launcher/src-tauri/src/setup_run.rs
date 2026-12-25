@@ -164,7 +164,11 @@ fn run_windows(
     let tools = shaders::find_tools(tools_dir)?;
     // a finished cache of the same romfs has nothing left to translate (re-extracting would only find that out)
     let same = shaders::read_marker(&job.game_dir).romfs == job.romfs_key();
-    let done = same && shaders::is_complete(&job.game_dir);
+    let lost = if same { shaders::rows_missing(&job.game_dir) } else { None };
+    if let (Some((have, blocks)), Some(log)) = (lost, &job.log) {
+        log(&format!("the shader table has {have} rows for {blocks} shaders: the ones without a row are translated again"));
+    }
+    let done = same && lost.is_none() && shaders::is_complete(&job.game_dir);
     if !done && !shaders::run(job, &tools, cancel, &mut *report)? {
         return Ok(false);
     }

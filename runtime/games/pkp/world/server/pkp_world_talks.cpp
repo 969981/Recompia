@@ -21,6 +21,7 @@
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_arrival.h"
 #include "world/server/pkp_world_event_lane.h"
+#include "world/server/pkp_world_executor.h"
 #include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_story_notices.h"
@@ -231,6 +232,19 @@ void force_end(Talk& t, const std::string& why) {
     send_end(t.slot, t.chara, t.id, why);
     t.let_go = true;   // the event's own way out can take longer
     if (t.worlds) scene_limits::cut(why);   // unrecorded, the story would wait for this scene for ever
+}
+
+// The talk came to something co-op has closed, a trip to a Dream Island for one. A player who already answered in it is told with the game's own
+// line; one who saw nothing yet hears it from their own game when the talk ends.
+void end_closed(Talk& t, const std::string& why) {
+    if (t.force.empty() && t.answers) {
+        proto::Cue cue;
+        cue.kind = proto::CueKind::Banner;
+        cue.id = L::kLineNotNow;
+        cue.text = "the talk came to something co-op does not have";
+        executor::cue(static_cast<int>(t.slot), std::move(cue));
+    }
+    force_end(t, why);
 }
 
 // Asks the runner for its clean-up. Up to the script that skips the states which record the event and run its callback. Those two are
@@ -564,7 +578,7 @@ int on_script(::Ctx* c, uint64_t, void*) {
             force_end(t, text("event %u started where event %u was queued", r.event, t.current->event));
         else {
             const talk_commands::Scan s = talk_commands::scan(r.at);
-            if (!s.closed.empty()) force_end(t, text("event %u holds command %s", r.event, s.closed.c_str()));
+            if (!s.closed.empty()) end_closed(t, text("event %u holds command %s", r.event, s.closed.c_str()));
             NXLOG_I(kTag, "talks: talk %u event %u scene %d commands [%s]: %s", t.id, r.event, static_cast<int32_t>(r.scene), s.list.c_str(),
                     s.closed.empty() ? "allowed" : ("refused: " + t.force).c_str());
         }
@@ -574,7 +588,7 @@ int on_script(::Ctx* c, uint64_t, void*) {
     const bool no_typing = id == kTypesAgain && (t.defaults || !t.force.empty() || !t.commands.contains(proto::kNamesTown));
     const Run run = no_typing ? Run::Skip : talk_commands::run_of(cmd);
     const bool closed = !talk_commands::possible(run);
-    if (closed && !t.worlds) force_end(t, text("event %u reached command %s", r.event, talk_commands::closed_text(id, run).c_str()));
+    if (closed && !t.worlds) end_closed(t, text("event %u reached command %s", r.event, talk_commands::closed_text(id, run).c_str()));
     if (!t.force.empty()) {   // nothing more of this event runs, or of a story's scene only what needs no player
         const auto step = t.worlds ? scene_limits::command(track, cmd, talk_commands::asks(cmd) ? Run::Server : run) : scene_limits::Step::Wait;
         c->x[0] = step == scene_limits::Step::Wait;
@@ -593,6 +607,7 @@ int on_script(::Ctx* c, uint64_t, void*) {
     g_in_script = true;
     const uint64_t ret = run == Run::Screen ? talk_screen::run(c, track, cmd) : guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
     g_in_script = false;
+    if (run == Run::Server && (ret & 0xff) != 1 && t.force.empty() && talk_commands::also_seen(id)) talk_screen::also_seen(track, cmd);
     if ((ret & 0xff) == 1 && std::find(std::begin(kSlowCommands), std::end(kSlowCommands), id) != std::end(kSlowCommands)) t.slow_s = now_s();
     const uint32_t to = guest::rd<uint32_t>(track + L::kTrackStep);
     const uint64_t trace = (track - r.at) << 40 ^ uint64_t{id} << 16 ^ uint64_t{to & 0xff} << 8 ^ (ret & 0xff) ^ (cmd & 0xffff) << 24;
@@ -684,6 +699,8 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         NXLOG_I(kTag, "talks: ask %u from slot %u, creature %u (actor 0x%x there); lane %s", in.seq, slot, in.chara, in.actor, event_lane::line(r).c_str());
         if (in.swap == proto::Intent::kTalkCraftInspect)
             NXLOG_I(kTag, "talks: ask %u is craft-station inspect (param 0x%x)", in.seq, in.swap_items[0] & 0xffffu);
+        else if (in.swap == proto::Intent::kTalkWornTake)
+            NXLOG_I(kTag, "talks: ask %u is take back worn items", in.seq);
         else if (in.swap)
             NXLOG_I(kTag, "talks: ask %u is swap %u at its stand: item 0x%x x%u for item 0x%x x%u", in.seq, in.swap, in.swap_items[0], in.swap_items[1],
                     in.swap_items[2], in.swap_items[3]);
@@ -702,7 +719,9 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     if (!ctx || (!newcomer && !actor)) return refuse(slot, in, "that creature is not there");
     if (in.swap == proto::Intent::kTalkCraftInspect && !L::kCraftInspectStart)
         return refuse(slot, in, "this game version has no craft-station inspect");
-    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && !L::kSwapStart)
+    if (in.swap == proto::Intent::kTalkWornTake && !L::kWornTakeStart)
+        return refuse(slot, in, "this game version has no worn-item take");
+    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake && !L::kSwapStart)
         return refuse(slot, in, "this game version has no swaps");
     Talk t;
     t.id = ++g_ids;
@@ -730,6 +749,11 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         guest::wr<uint16_t>(sp + 0x10, g_talk->actor_id);
         if (in.swap == proto::Intent::kTalkCraftInspect) {   // Drifloon doll inspect (Dream Island trip)
             guest::call_n<3>(c, g_base + L::kCraftInspectStart, {kLane, in.swap_items[0] & 0xffffu, sp + 0x10}, sp);
+            said = !g_talk->queued.empty();
+            return;
+        }
+        if (in.swap == proto::Intent::kTalkWornTake) {   // 3.0.0: take back worn accessories from a creature
+            guest::call_n<2>(c, g_base + L::kWornTakeStart, {kLane, sp + 0x10}, sp);
             said = !g_talk->queued.empty();
             return;
         }

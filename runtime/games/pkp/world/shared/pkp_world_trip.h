@@ -57,4 +57,6 @@ uint64_t game_state(uint64_t base);    // GM, or 0
 int stage(uint64_t base);              // the stage the game is in (GM + kStateStage), -1 before GM exists
 uint32_t phase(uint64_t base);         // the trip record's phase (0xffffffff idle), 0 before GM exists
 uint32_t loader_state();               // the last stage loader state seen (0xffffffff before the first)
+bool visited(uint8_t stage);           // whether `stage` has its visited bit set in the save (safe from main thread)
+uint8_t first_gate_index(uint8_t stage);   // first native gate destination index targeting `stage` (0xff if none or not cached yet)
 }  // namespace nxrt::games::pkp::world::trip

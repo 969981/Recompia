@@ -113,7 +113,6 @@ Type commands in the launcher's **Console** box or into standard input when runn
 | `endtalk` | Forces the running talk to its end and lets its player go. What the talk had not recorded yet is lost. |
 | `tpnpc <chara> <slot>` | Teleports resident `chara` in front of player slot `0`–`3`. |
 | `travel <stage>` | Moves the world to the given area stage number (`1`–`31`). |
-| `dream <seed> [theme] [themed]` | Enters a Dream Island with the given seed, optional theme (`1` default), and optional themed flag (`0` or `1`). Use `dream leave` to return. |
 | `weather <id> [lock]` | Sets the weather (`1`–`4`); pass `1` as the second argument to lock it. |
 | `follow <chara> <slot>` | Assigns resident `chara` to follow player slot `0`–`3`. Use `unfollow <chara>` to release, or `followers` to list active followers. |
 | `requests` | Lists currently active town requests. |

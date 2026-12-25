@@ -76,6 +76,7 @@ uint32_t temporal_camera_bytes();
 // A G-buffer draw: `words` is the camera block's binding (bytes / 4 words). Keeps the first block that holds a valid camera this frame.
 void temporal_note_gbuffer(const uint32_t* words, size_t n_words, const uint32_t* unjittered = nullptr);
 bool temporal_camera_ready();   // a camera was kept since the last evaluation
+const char* temporal_last_reject_reason();   // why the last G-buffer camera block was rejected (diagnostic log)
 // The scene camera's jitter. A game's own TAA jitter may never reach the camera block, so the
 // runtime jitters every binding of the camera block that holds a valid, unjittered camera: adds a Halton(2, 3) offset of the frame (8
 // phases at native size, more when upscaling, +-0.5 px of width x height) to the view-projection in `words` (a copy the draw then binds).

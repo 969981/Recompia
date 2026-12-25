@@ -104,6 +104,7 @@ int g_samples = 0, g_open_samples = 0, g_gate_lines = 0;
 double g_up_since_s = 0;            // game thread: the world came up (0: it is not up)
 uint32_t g_next_id = 1;
 uint32_t g_gen = 0;                 // game thread: the asks so far (the current one's number)
+bool g_baselined = false;           // game thread: regions::baseline_copied taken at kStepCopied for g_gen
 bool g_have = false;
 Result g_result;
 bool g_waited_logged = false;       // also: the wait for the world / autosave started (g_wait_s)
@@ -376,6 +377,10 @@ void game_frame(::Ctx* c, uint64_t tick) {
             g_phase = Phase::Running;
             g_phase_s = t;
             NXLOG_I(kTag, "snapshot: the autosave started (step %u) %.2f s after the ask", step, t - g_ask_s);
+            if (!g_baselined && step >= kStepCopied) {
+                regions::baseline_copied(g_gen);
+                g_baselined = true;
+            }
         } else if (t - g_phase_s > kStartSeconds) {
             fail("the autosave did not start within " + std::to_string(static_cast<int>(kStartSeconds)) + " s of the ask (flags " +
                  std::to_string(guest::rd<uint32_t>(gm + L::kStateAutosaveFlags)) + "; the gate was open in " + std::to_string(g_open_samples) +
@@ -387,6 +392,10 @@ void game_frame(::Ctx* c, uint64_t tick) {
         return;
     }
     if (g_phase == Phase::Running) {
+        if (!g_baselined && step >= kStepCopied) {
+            regions::baseline_copied(g_gen);
+            g_baselined = true;
+        }
         if (step == 0) done(tick);
         else if (t - g_phase_s > kRunSeconds) fail("the autosave did not finish within " + std::to_string(static_cast<int>(kRunSeconds)) + " s (step " + std::to_string(step) + ")");
         return;
@@ -435,7 +444,8 @@ void game_frame(::Ctx* c, uint64_t tick) {
         g_cap_writes = 0;
         g_capturing = true;
     }
-    regions::baseline(++g_gen);   // P6a: what a joiner of this save catches up from
+    regions::baseline(++g_gen);   // P6a: what a joiner of this save catches up from (plus copy baseline at kStepCopied)
+    g_baselined = false;
     guest::wr<uint8_t>(g_base + L::kWorldDirty, 1);   // the autosave's step 1 stops when the world did not change
     guest::call(c, g_base + L::kAutosaveNow, gm + L::kStateAutosaveObj, 1, 0, 0, 0, guest::scratch(c));
     g_phase = Phase::Asked;

@@ -27,7 +27,8 @@ using proto::kTag;
 // The lists as one, in the order they go out: a habitat before the grass that names it.
 constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried = kFirstFind + L::kFindRows,
                    kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
-                   kFirstContest = kFirstShelf + L::kShelfRows, kAll = kFirstContest + L::kContestParts;
+                   kFirstContest = kFirstShelf + L::kShelfRows, kFirstTram = kFirstContest + L::kContestParts,
+                   kFirstPhotoSlot = kFirstTram + L::kTramRows, kAll = kFirstPhotoSlot + L::kPhotoSlotRows;
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
@@ -51,20 +52,24 @@ std::vector<std::pair<unsigned, uint16_t>> g_found;
 std::vector<items_sync::Outgoing> g_out;
 
 std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
-    return i < L::kHabitatRows ? std::pair{L::kGameEventHabitat, static_cast<uint16_t>(i)}
-         : i < kFirstFind      ? std::pair{L::kGameEventArrival, static_cast<uint16_t>(i - L::kHabitatRows)}
-         : i < kFirstBuried    ? std::pair{L::kGameEventFind, static_cast<uint16_t>(i - kFirstFind)}
-         : i < kFirstCover     ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
-         : i < kFirstShelf     ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
-         : i < kFirstContest   ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
-         : i < kAll            ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
-                               : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
+    return i < L::kHabitatRows  ? std::pair{L::kGameEventHabitat, static_cast<uint16_t>(i)}
+         : i < kFirstFind       ? std::pair{L::kGameEventArrival, static_cast<uint16_t>(i - L::kHabitatRows)}
+         : i < kFirstBuried     ? std::pair{L::kGameEventFind, static_cast<uint16_t>(i - kFirstFind)}
+         : i < kFirstCover      ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
+         : i < kFirstShelf      ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
+         : i < kFirstContest    ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
+         : i < kFirstTram       ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
+         : i < kFirstPhotoSlot  ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
+         : i < kAll             ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
+                                : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
 }
 
 uint32_t index_of(uint8_t event, uint32_t row) {
     return row + (event == L::kGameEventHabitat ? 0 : event == L::kGameEventArrival ? L::kHabitatRows : event == L::kGameEventFind ? kFirstFind
                   : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
-                  : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest : kAll);
+                  : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest
+                  : event == L::kGameEventTram ? kFirstTram
+                  : event == L::kGameEventPhotoSlot ? kFirstPhotoSlot : kAll);
 }
 
 // x1 = event, x2 = row, x3 = part number. Only noted: the game may change the row after this.
@@ -101,7 +106,7 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
             NXLOG_I(kTag, "covers: row %u: object %u (0 = gone), to %u players", unsigned(m.row), unsigned(covers::object_in(m.data)), to);
             continue;
         }
-        if (++g_changes <= 60 || g_changes % 20 == 0)
+        if (++g_changes <= 60 || g_changes % 20 == 0 || m.event == L::kGameEventTram)
             NXLOG_I(kTag, "habitats: change %llu: %s row %u, %zu bytes, to %u players", static_cast<unsigned long long>(g_changes),
                     hb::name(m.event), unsigned(m.row), m.data.size(), to);
         if (m.event == L::kGameEventShelf)

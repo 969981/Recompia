@@ -27,6 +27,13 @@ bool perf_gpu_load(GpuLoad* out);
 // Windows; 0 where neither is readable. Reads the source on every call.
 uint64_t perf_mem_available();
 
+// /proc/meminfo's MemAvailable, SwapFree and SwapTotal in bytes, read without an allocation (the out-of-memory report asks too). False on
+// Windows and where it is not readable.
+struct SystemMem {
+    uint64_t available = 0, swap_free = 0, swap_total = 0;
+};
+bool perf_system_mem(SystemMem* out);
+
 // This process's memory moved out to swap, in bytes: VmSwap of /proc/self/status on Linux and Android (on a phone that is zram, the
 // compressed RAM the system calls RAM Plus or memory extension), which the resident size (memguard) leaves out; 0 on Windows and where
 // unreadable. Reads the source on every call.

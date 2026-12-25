@@ -111,4 +111,42 @@ int find(const std::vector<proto::BagSlot>& s, uint32_t item) {
     return -1;
 }
 
+NormalizeStats normalize_stacks(std::vector<proto::BagSlot>* slots, uint8_t max_stack, size_t usable) {
+    NormalizeStats st;
+    if (!slots || !max_stack) return st;
+    const size_t limit = std::min(usable, slots->size());
+    for (size_t i = 0; i < slots->size(); ++i) {
+        proto::BagSlot& src = (*slots)[i];
+        if (!(src.item & items::kIdMask) || src.count <= max_stack) continue;
+        ++st.split;
+        uint32_t extra = src.count - max_stack;
+        src.count = max_stack;
+        const uint32_t word = src.item & kWordKept;
+        for (size_t j = 0; extra && j < limit; ++j) {
+            if (j == i) continue;
+            proto::BagSlot& dst = (*slots)[j];
+            if ((dst.item & kWordKept) != word || !(dst.item & items::kIdMask) || !dst.count || dst.count >= max_stack) continue;
+            const uint32_t take = std::min<uint32_t>(extra, max_stack - dst.count);
+            dst.count = static_cast<uint8_t>(dst.count + take);
+            extra -= take;
+            st.spilled += take;
+        }
+        for (size_t j = 0; extra && j < limit; ++j) {
+            proto::BagSlot& dst = (*slots)[j];
+            if ((dst.item & items::kIdMask) && dst.count) continue;
+            const uint32_t take = std::min<uint32_t>(extra, max_stack);
+            dst.item = (dst.item & ~kWordKept) | word;
+            dst.count = static_cast<uint8_t>(take);
+            extra -= take;
+            st.spilled += take;
+        }
+        if (extra) {   // never destroy items: keep what did not fit in its stack so the player can use it up
+            src.count = static_cast<uint8_t>(max_stack + extra);
+            ++st.still_over;
+            st.kept_over += extra;
+        }
+    }
+    return st;
+}
+
 }  // namespace nxrt::games::pkp::world::bag

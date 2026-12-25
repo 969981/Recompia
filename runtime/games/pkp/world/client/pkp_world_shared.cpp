@@ -75,6 +75,24 @@ void draw_worn(uint32_t at, size_t n) {
     }
 }
 
+// Refresh the creature whose accessory hangs on kStoryHatBit only when that bit changes.
+void draw_story_hat(::Ctx* c, uint64_t root, uint32_t at, size_t n, uint8_t was) {
+    if constexpr (L::kStoryFlags != 0) {
+        if (at >= L::kStoryFlagsEnd || at + n <= L::kStoryFlags) return;
+        const uint8_t now = guest::rd<uint8_t>(root + L::kStoryFlags);
+        if (((was ^ now) & L::kStoryHatBit) == 0) {
+            NXLOG_I(kTag, "shared: story flags 0x%x -> 0x%x (hat bit unchanged)", was, now);
+            return;
+        }
+        const residents::LooksRefresh r = residents::refresh_looks(c, g_base, L::kStoryHatCreature, L::kStoryHatCreature + 1);
+        if (r.count)
+            NXLOG_I(kTag, "shared: story flags 0x%x -> 0x%x: refreshed %zu creature(s) (slot 0 attached 0x%x, pending 0x%x, remove %u)", was, now,
+                    r.count, r.attached, r.pending, r.remove);
+        else
+            NXLOG_I(kTag, "shared: story flags 0x%x -> 0x%x: 0 creatures standing here", was, now);
+    }
+}
+
 // The counts of today's challenges a run moves, for the log; before the run is written.
 std::string daily_counts(uint64_t root, const proto::FieldRun& r) {
     std::string out;
@@ -94,7 +112,7 @@ std::string daily_counts(uint64_t root, const proto::FieldRun& r) {
     return out;
 }
 
-void apply_fields(uint64_t root, const proto::FieldDelta& d) {
+void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
     size_t bytes = 0, bad = 0;
     std::string chal, daily;
     char t[48];
@@ -119,6 +137,9 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
             }
         }
         if (const std::string moved = daily_counts(root, r); !moved.empty()) daily += (daily.empty() ? "" : ", ") + moved;
+        const uint8_t story_was = (L::kStoryFlags != 0 && r.at < L::kStoryFlagsEnd && r.at + r.bytes.size() > L::kStoryFlags)
+                                      ? guest::rd<uint8_t>(root + L::kStoryFlags)
+                                      : 0;
         // a player's own bytes (the camera) are never the world's: a run over them would snap this client's camera to the server's
         if (g_save_writer) {
             std::vector<uint8_t> buf(r.bytes.size());
@@ -131,6 +152,7 @@ void apply_fields(uint64_t root, const proto::FieldDelta& d) {
         write_host_copy(root, r.at, r.bytes.data(), r.bytes.size());
         if (g_write_observer) g_write_observer(r.at, r.bytes.size());
         draw_worn(r.at, r.bytes.size());
+        draw_story_hat(c, root, r.at, r.bytes.size(), story_was);
         bytes += r.bytes.size();
     }
     ++g_deltas;
@@ -178,7 +200,7 @@ uint64_t peek_wire_seq() {
     return g_fields_in.empty() ? 0 : g_fields_in.front().first;
 }
 
-void step_one() {
+void step_one(::Ctx* c) {
     const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
     proto::FieldDelta d;
     {
@@ -187,7 +209,7 @@ void step_one() {
         d = std::move(g_fields_in.front().second);
         g_fields_in.pop_front();
     }
-    if (root) apply_fields(root, d);
+    if (root) apply_fields(c, root, d);
 }
 
 void on_player_data(proto::PlayerData p) {
@@ -218,6 +240,7 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
     if (!g_was_up) {
         fill_host_copies(root);
         draw_worn(L::kWorn, L::kCharaCount * L::kWornSize);   // creatures made before their host's copy stood
+        if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: story flags are 0x%x", guest::rd<uint8_t>(root + L::kStoryFlags));
     }
     g_was_up = true;
     if (pp && member >= 0 && static_cast<unsigned>(member) < players::kSlots && own_player::placed()) {

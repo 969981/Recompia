@@ -1384,4 +1384,6 @@ export default {
   'Your co-op save is not changed.': 'Il tuo salvataggio co-op non viene modificato.',
   'Make the world': 'Crea il mondo',
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Quella cartella contiene salvataggi della prima co-op online. Scegline uno nell\'elenco.',
+  'A house did not finish loading, so the game had to close. Join again.': 'Una casa non ha finito di caricarsi, quindi il gioco si è dovuto chiudere. Unisciti di nuovo.',
+  'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Una casa non ha finito di caricarsi perché la memoria grafica per il gioco era piena, quindi il gioco si è dovuto chiudere. Unisciti di nuovo. Se succede ancora, imposta una Risoluzione di rendering più bassa nelle Impostazioni.',
 };

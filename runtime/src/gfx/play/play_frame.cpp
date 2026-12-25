@@ -2,6 +2,8 @@
 // Play mode: the frame-boundary hook (update_hook), the keep-alive pump and the on-screen keyboard service.
 #include "play_state.h"
 #include "extras/dlssg.h"
+#include "nxrt/host_device.h"
+#include "nxrt/notices.h"
 #include "nxrt/present_timing.h"
 
 namespace nxrt::play {
@@ -84,6 +86,29 @@ constexpr DWORD kLostMessageMs = 60000, kLostExitMs = 75000;
         NXLOG_I(kTag, "graphics device lost: the message was %s", r == WAIT_OBJECT_0 ? "closed" : "not answered in time");
     }
     exit_process_impl(2, "fail", message, false);
+}
+
+// Once, some seconds into the run: the log lists the controllers. A handheld without one has no controls at all (after a long sleep Steam's
+// virtual controller can be dead until Steam restarts), so there the picture says it too.
+void check_start_pads(G& st, uint64_t now) {
+    if (st.pads_check_ns == ~0ull) return;
+    if (!st.pads_check_ns) st.pads_check_ns = now + 15000 * kMs;
+    if (now < st.pads_check_ns) return;
+    st.pads_check_ns = ~0ull;
+    input::GamepadInfo pads[8];
+    const size_t n = input::gamepad_list(pads, 8);
+    for (size_t i = 0; i < n; ++i) NXLOG_I(kTag, "controllers at the start: %u \"%s\"", static_cast<unsigned>(pads[i].id), pads[i].name);
+    if (n) return;
+    if (!host_is_handheld()) {
+        NXLOG_I(kTag, "controllers at the start: none");
+        return;
+    }
+    if (st.last_dev == LastDevice::KeyboardMouse) {   // docked, played with keyboard and mouse
+        NXLOG_I(kTag, "controllers at the start: none on a handheld, but the keyboard or mouse was used: no notice");
+        return;
+    }
+    NXLOG_W(kTag, "controllers at the start: none on a handheld: the player is told");
+    notices::post(kNoPadNotice, "No controller was found. If you play through Steam: close the game, restart Steam and start the game again.", 30);
 }
 
 int update_hook(::Ctx*, uint64_t, void*) {
@@ -339,6 +364,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
     }
     if (!playing) input::mouse_delta_take();         // aim only counts what arrives while the game is playing (not under one of its menus)
 
+    check_start_pads(st, now);
     if (st.log_status && now - st.last_status_ns > 1000 * kMs) {
         st.last_status_ns = now;
         GameStatus gs;

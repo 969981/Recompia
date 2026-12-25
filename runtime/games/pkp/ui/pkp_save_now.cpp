@@ -96,8 +96,11 @@ bool pause_shown() {
 // A widget takes a set: a pause set gets the Save guide in its first free slot. The ids row is looked up again on every call: a scene
 // change (the home) can move it. Guest thread, at the entry of the fill, so the widget reads the set with the guide in it.
 void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
-    const uint64_t ids = key_guide::set_ids(c, set);
-    if (!ids) return;
+    const uint64_t ids = set ? key_guide::set_ids(c, set) : 0;
+    if (!ids) {
+        if (w == g.widget.load(std::memory_order_acquire)) g.widget.store(0, std::memory_order_release);
+        return;
+    }
     bool pause = false;
     int at = -1, free_slot = -1;
     for (int i = 0; i < key_guide::kSetSlots; ++i) {
@@ -131,9 +134,11 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
     // The button: the first of kButtons that no other prompt of the set uses (the set is what the player sees).
     std::array<bool, 256> used{};
     key_guide::Entries e;
+    bool has_pause = false;
     if (key_guide::entries(w, &e)) {
         for (uint64_t i = 0; i < e.count; ++i) {
             const uint16_t id = e.id(i);
+            for (uint16_t pg : kPauseGuides) has_pause |= id == pg;
             if (id == kSaveGuide) continue;
             key_guide::Record rec;
             if (!key_guide::record(key_guide::guide_row(c, id), &rec)) continue;
@@ -141,6 +146,7 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
             if (b >= 0) used[b] = true;
         }
     }
+    if (!has_pause) return;
     int pick = -1;
     for (int i = 0; i < static_cast<int>(std::size(kButtons)) && pick < 0; ++i)
         if (button_of(kButtons[i].act) == kButtons[i].button && !used[kButtons[i].button]) pick = i;

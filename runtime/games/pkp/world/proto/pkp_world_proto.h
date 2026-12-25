@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 81;   // 81 brings a player's own character from a save of the first online co-op
+inline constexpr uint16_t kProtocolVersion = 82;   // 82 carries handcar rides (Tram message + host event 0x0e)
                                                    // (Welcome::v2_group, Kind::CarryOver, Kind::CarryResult). 80 says with each creature's state which thought it shows in its bubble. 79 plays the introduction of the free-build town: the press that starts it (StoryNoticeKind::Scene) and the name the player types (kNamesTown). 78 takes things out of the PC's Get Items lists (IntentType::TakeOut), tells the server which creatures are in a photo with the player (PhotoType::WithCreature), and with each creature's state whom it does its photo pose with. 77 says with each creature's state which photo subject its pose makes. 76 shows the talking player the camera's move to a creature the script has just made (kMakesCreature), and
                                                    // tells the server which creature was photographed for the first time
                                                    // (PhotoType::TookSubject). 75 tells the server that a player kept a photo, for the shared
@@ -393,7 +393,8 @@ enum class StoryNoticeKind : uint32_t {
     AbilityHit = 19,   // an ability hit something: the ability's move, what (a creature: a flag of the game's, 0 or 1; else kHitObject or
                        // kHitBlock), and the creature's CharacterStatus index, the object or the block
     PcPage = V300(29, 28),       // the entry a lesson left in the computer's menu was opened: 0 the challenges, 1 the shop
-    Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes), the server plays it;
+    Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes) and the item its text
+                       // names (0: none), the server plays it;
                        // or layout::kTownFirstStart, the first press of the town's computer
 };
 inline constexpr uint32_t kHitObject = 2, kHitBlock = 3;
@@ -454,8 +455,9 @@ struct Intent {
     std::vector<PartRemove> removes;     // AddPart: the part removes the placement ran first (at most kMaxRemoves)
     uint16_t chara = 0;                  // Talk, Follow: the resident's CharacterStatus index (the same on server and client)
     uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs)
-    uint8_t swap = 0;                    // Talk: 0 ordinary talk, 1..14 item swap at stand, kTalkCraftInspect Drifloon doll inspect (Dream Island trip)
+    uint8_t swap = 0;                    // Talk: 0 ordinary talk, 1..14 item swap at stand, kTalkWornTake take back worn items, kTalkCraftInspect Drifloon doll inspect
     uint32_t swap_items[4] = {};         // Talk with swap (1..14): wanted/count/given/count; with kTalkCraftInspect: [0] = doll/item param
+    static constexpr uint8_t kTalkWornTake = 0xfe;
     static constexpr uint8_t kTalkCraftInspect = 0xff;
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
@@ -543,10 +545,19 @@ enum class PresentType : uint8_t {
     Line = 9,      // to everyone: `value` 1 while a talk runs, 0 when the next one may start
 };
 inline constexpr uint8_t kCommandNoWait = 1;       // Present::flags: run the command and answer nothing
+inline constexpr uint8_t kCommandAtOnce = 2;       // Present::flags, with kCommandNoWait: one call as it comes, not after the ones before it
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
+// Commands for the player's eyes and ears: the server runs them for the script's timing, the player's game runs them too (kCommandAtOnce).
+inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
+inline constexpr uint32_t kShowsEffect = 0x54, kSceneLight = 0xa1;
+// Fades everybody whom the script does not use. Only the server's game knows who that is: behind its two own arguments the command carries the
+// numbers of the creatures that are hidden now.
+inline constexpr uint32_t kFadesOthers = 0xa6, kFadesOthersArgs = 2;
+// A motion, the wait for one, a turn. Aimed at the talking player they run in that player's game, next to its other commands, and are answered.
+inline constexpr uint32_t kPlayerPoses[] = {0x0b, 0x0c, 0x19};
 inline constexpr size_t kRunnerImage = V300(0x2030, 0x2010);     // an event runner (layout::kRunnerSize): the script work area and its tracks
 inline constexpr size_t kTrackBytes = 0xa0;        // one track inside the runner (runner + 0x38 + i * 0xa0)
 inline constexpr size_t kCommandArgsMax = 64;      // arguments a Command present carries (8 bytes each: u32 tag, u32 value)

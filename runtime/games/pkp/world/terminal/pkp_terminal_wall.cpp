@@ -78,6 +78,7 @@ struct State {
     std::atomic<uint64_t> violations{0};
     std::atomic<uint64_t> logic_violations{0};
     std::atomic<uint64_t> habitat_tick_skips{0};
+    bool center_server = false, center_sent = false;   // game thread: the Pokemon Center machine's bit as the server last gave it; told of since
     std::atomic_flag building_role_logged{};
     std::mutex log_mu;
     std::unordered_map<uint64_t, uint64_t> seen;  // key = (page << 24) ^ (guest_fn & 0xffffff) -> hit count
@@ -126,11 +127,18 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         // The player answers "Always Display Handy Bag": the game writes back the whole word, but only this function changes nothing else in it.
         if (L::kHandyBagSet && r_off == L::kHandyBagWord && nxrt::guest_function_of(host_rip) == s.base + L::kHandyBagSet)
             return ww::FaultAction::Release;
+        // This player's game notes that its special area music is over. The note belongs to this game; the story flags in the word stay as they are.
+        if (L::kMusicStep && r_off == L::kMusicOverWord && nxrt::guest_function_of(host_rip) == s.base + L::kMusicStep) return ww::FaultAction::Release;
+        // Resting at the Pokemon Center machine sets a bit of the stage flags word; tell_center_machine() sees it.
+        if (L::kCenterMachineCmd && r_off == L::kCenterMachineWord && nxrt::guest_function_of(host_rip) == s.base + L::kCenterMachineCmd)
+            return ww::FaultAction::Release;
         if (box::may_write(r_off)) return ww::FaultAction::Release;   // the game's box screen moving items (pkp_terminal_box.h)
         if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
         if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)
         if (daily_finds::may_write(r_off)) return ww::FaultAction::Release;   // a find that is over (pkp_terminal_daily_finds.h)
-        if (item_requests::edits_building(s.root, r_off)) return ww::FaultAction::Release;   // a kit this player opens or closes
+        const uint64_t guest_fn = nxrt::guest_function_of(host_rip);
+        const uint64_t fn_rel = (guest_fn && s.base && guest_fn >= s.base) ? (guest_fn - s.base) : 0;
+        if (item_requests::edits_building(s.root, r_off, fn_rel)) return ww::FaultAction::Release;   // a kit this player opens or closes
         if (r_off >= L::kHouseInside && r_off < L::kHouseInside + 4) return ww::FaultAction::Release;   // which house its player is in
         if (r_off >= L::kPhotoAlbum && r_off < L::kSaveRootSize) return ww::FaultAction::Release;   // the player's own photo album
         if (album::may_write(r_off)) return ww::FaultAction::Release;   // what the game's packing renews while it writes that album
@@ -226,8 +234,8 @@ int present_tip(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// Inside OwnerScope too: a pickup's answer unlocks a tip there. The server's own unlocks come as bytes, not through this call.
 int on_tip_unlock(::Ctx* c, uint64_t, void*) {
-    if (g_owner_depth > 0) return 0;
     return ui_stores::tip_unlock(c->x[0], static_cast<uint32_t>(c->x[1]) & 0xffff, c->x[2] & 1) ? 1 : 0;
 }
 
@@ -237,7 +245,7 @@ int cut_outside_owner(::Ctx*, uint64_t, void*) { return g_owner_depth == 0 ? 1 :
 
 int on_scene_queued(::Ctx* c, uint64_t, void*) {
     if (g_owner_depth > 0) return 0;
-    story_notices::scene(static_cast<uint32_t>(c->x[1]) & 0xffff, c->x[30] - st().base);
+    story_notices::scene(c, st().base);
     return 1;
 }
 
@@ -321,6 +329,22 @@ int observe_drop(::Ctx* c, uint64_t addr, void*) {
         }
     }
     return 0;
+}
+
+// Before the visitor session activates (e.g. during area load), IsVisitor is 0 so load-time drop
+// callers (such as creatures dropping carried items) would spawn local ground items that the server
+// does not have. Suppress local spawns outside OwnerScope until the visitor tunnel is active.
+int on_drop_spawn(::Ctx* c, uint64_t addr, void* ud) {
+    observe_drop(c, addr, ud);
+    if (g_owner_depth > 0 || tunnel::active()) return 0;
+    const auto caller = static_cast<unsigned long long>(c->x[30] - st().base);
+    const auto slot = c->x[1];
+    const uint32_t item = guest::ok(slot, items::kSlotPayload + 5) ? guest::rd<uint32_t>(slot + items::kSlotPayload) : 0u;
+    const uint8_t count = guest::ok(slot, items::kSlotPayload + 5) ? guest::rd<uint8_t>(slot + items::kSlotPayload + 4) : 0u;
+    NXLOG_I(kTag, "write-wall: suppressed local drop spawn before visitor session (item 0x%x x%u, caller=+0x%llx)",
+            item, static_cast<unsigned>(count), caller);
+    c->x[0] = 0;
+    return 1;
 }
 
 uint16_t resolve_own_mov_idx(::Ctx* c, State& s) {
@@ -1065,10 +1089,14 @@ void tear_down_region() {
     s.is_armed = false;
 }
 
+bool center_machine_bit(uint64_t root) { return (guest::rd<uint32_t>(root + L::kCenterMachineWord) & L::kCenterMachineBit) != 0; }
+
 void arm_save_root(uint64_t root) {
     State& s = st();
     tear_down_region();
     s.root = root;
+    s.center_server = center_machine_bit(root);   // the area as it came from the server
+    s.center_sent = false;
     const uint64_t align_rem = root & (kPage - 1);
     const uint64_t end = root + L::kSaveRootSize;
     const uint64_t end_rem = end & (kPage - 1);
@@ -1187,7 +1215,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kAutoPickup, &guard_native_request);
     hooks.add_entry(base + L::kBreakDrop, &observe_drop);
     hooks.add_entry(base + L::kBagDrop, &observe_drop);
-    hooks.add_entry(base + L::kDropSpawn, &observe_drop);
+    hooks.add_entry(base + L::kDropSpawn, &on_drop_spawn);
     hooks.add_entry(base + L::kDropInit, &observe_drop);
     hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
     s.break_roles = s.break_pending = false;
@@ -1264,6 +1292,21 @@ void rearm_written_pages() {
 }
 }  // namespace
 
+// The player rested at the Pokemon Center machine: this copy has the bit and the server's does not. The bit itself is compared, because the
+// write faults only while its page is closed, and the world's time in the same page opens it for a frame. The game never takes the bit away;
+// a value of the server's without it clears it here too (write_save), so an old bit cannot set the server's again.
+static void tell_center_machine(State& s) {
+    if (!L::kCenterMachineCmd || s.center_server || s.center_sent || !center_machine_bit(s.root) || !tunnel::active()) return;
+    s.center_sent = true;
+    proto::Intent in;
+    in.type = proto::IntentType::Mark;
+    in.menu[0] = L::kCenterMachineWord;
+    in.menu[1] = L::kCenterMachineBit;
+    in.menu[2] = L::kCenterMachineBit;
+    input::queue_intent(in);
+    NXLOG_I(kTag, "marks: rested at the Pokemon Center machine: save root +0x%x |= 0x%x sent to the server", L::kCenterMachineWord, L::kCenterMachineBit);
+}
+
 void game_frame(bool stage_up) {
     State& s = st();
     if (!s.base) return;
@@ -1284,6 +1327,7 @@ void game_frame(bool stage_up) {
         return;
     }
     rearm_written_pages();
+    tell_center_machine(s);
 }
 
 OwnerScope::OwnerScope() { ++g_owner_depth; }
@@ -1328,6 +1372,10 @@ std::optional<uint16_t> apply_pp(::Ctx* c, uint64_t actor, uint16_t pp) {
 bool write_save(uint64_t root, uint32_t off, const void* data, size_t len) {
     State& s = st();
     if (!root || root != s.root || !data || len == 0 || static_cast<uint64_t>(off) + len > L::kSaveRootSize) return false;
+    if (g_owner_depth > 0 && off <= L::kCenterMachineWord && L::kCenterMachineWord < off + len) {   // the server's value (the bit is in the low byte)
+        s.center_server = (static_cast<const uint8_t*>(data)[L::kCenterMachineWord - off] & L::kCenterMachineBit) != 0;
+        if (!s.center_server) s.center_sent = false;   // a rest after this is told again
+    }
     if (s.alias_view) {
         const uint64_t heap_off = (s.root - nxrt::mem::kHeapBase) + off;
         const uint64_t delta = heap_off - s.alias_base_off;

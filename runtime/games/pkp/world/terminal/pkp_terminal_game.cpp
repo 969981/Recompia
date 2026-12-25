@@ -8,6 +8,7 @@
 #include "core/pkp_hook_census.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_load_failures.h"
 #include "core/pkp_mods.h"
 #include "core/pkp_save_uuid.h"
 #include "input/pkp_aim.h"
@@ -61,6 +62,7 @@ constexpr const Feature* kFeatures[] = {
     &kLoadingBackdropFeature,
     &kQualityFeature,
     &kJobSpinFeature,
+    &kLoadFailuresFeature,
     &kGfxHeapFeature,
     &kTaaFeature,
     &kShoulderCameraFeature,

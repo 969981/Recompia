@@ -24,6 +24,7 @@ constexpr uint64_t kSetTable = V300(0x1218ull, 0x1048ull);          // data tabl
 constexpr uint64_t kGuideTable = V300(0x1220ull, 0x1050ull);        // data table: key guides (a row's record: record())
 constexpr uint64_t kWidgetState = 0x90;          // i32: 1 or 2 while shown, 4 while it hides, 0 hidden
 constexpr uint64_t kWidgetEntries = 0xb0, kWidgetCount = 0xb8, kEntrySize = 0x360;
+constexpr uint64_t kWidgetSet = 0xf0;            // u8: set id while laying out a set from kFillSet; 0 for per-guide additions
 constexpr uint32_t kIconSlot = 3;
 constexpr int kMaxClients = 8;                   // title, sort, craft, save now, touch map, touch guide, prompt scale: room for one more
 constexpr int kMaxWidgets = 4;                   // one widget per player
@@ -79,9 +80,17 @@ int hook_fill_set(::Ctx* c, uint64_t, void*) {
 }
 
 int hook_layout_guides(::Ctx* c, uint64_t, void*) {
+    const uint64_t widget = c->x[0];
     const int n = g.count.load(std::memory_order_acquire);
+    // Screens that add guides one by one bypass kFillSet and leave kWidgetSet at 0: clear the remembered set so set-based clients
+    // do not mistake those guides for the previous screen's set.
+    if (widget && ok(widget + kWidgetSet, 1) && rd<uint8_t>(widget + kWidgetSet) == 0) {
+        note_taken(widget, 0);
+        for (int i = 0; i < n; ++i)
+            if (g.slots[i].client.set_taken) g.slots[i].client.set_taken(c, widget, 0);
+    }
     for (int i = 0; i < n; ++i)
-        if (g.slots[i].client.laying_out) g.slots[i].client.laying_out(c, c->x[0]);
+        if (g.slots[i].client.laying_out) g.slots[i].client.laying_out(c, widget);
     return 0;
 }
 
@@ -99,14 +108,14 @@ void hook_part_filled(::Ctx* c, uint64_t, void*) {
 
 void install(const FeatureInstall& in) {
     g.base = in.base;
-    bool layouts = false, parts = false;
+    bool parts = false;
     const int n = g.count.load(std::memory_order_acquire);
-    for (int i = 0; i < n; ++i) {
-        layouts |= g.slots[i].client.laying_out != nullptr;
+    for (int i = 0; i < n; ++i)
         parts |= g.slots[i].client.part_filled != nullptr;
+    if (n > 0) {
+        in.hooks.add_entry(in.base + kFillSet, &hook_fill_set);         // the set taken, for shows() and set_taken
+        in.hooks.add_entry(in.base + kLayoutGuides, &hook_layout_guides);
     }
-    if (n > 0) in.hooks.add_entry(in.base + kFillSet, &hook_fill_set);   // the set taken, for shows() and set_taken
-    if (layouts) in.hooks.add_entry(in.base + kLayoutGuides, &hook_layout_guides);
     if (parts) in.hooks.add_inline(in.base + kPartFilled, &hook_part_filled);
 }
 

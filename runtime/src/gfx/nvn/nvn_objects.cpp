@@ -136,6 +136,15 @@ std::string pool_fill_report() {
     return out;
 }
 
+double pool_fullest_percent() {
+    std::shared_lock<std::shared_mutex> lk(g_pool_mu);
+    double most = 0;
+    for (const auto& [gpu_base, p] : g_pools)
+        if (!p->is_virtual && p->size >= kFillLogMin)
+            most = std::max(most, 100.0 * static_cast<double>(p->placed_end.load(std::memory_order_relaxed)) / static_cast<double>(p->size));
+    return most;
+}
+
 uint64_t pool_registry_gen() { return g_pool_gen.load(std::memory_order_acquire); }
 
 PoolHit pool_lookup(uint64_t gpu_address) {
@@ -170,3 +179,4 @@ PoolHit pool_lookup(uint64_t gpu_address) {
 }  // namespace nxrt::nvn::be
 
 std::string nxrt::nvn::pool_fill() { return be::pool_fill_report(); }
+double nxrt::nvn::pool_fullest_percent() { return be::pool_fullest_percent(); }

@@ -2,11 +2,14 @@
 // Clean-room terminal client: waits of the own player without a limit of the game's own (pkp_terminal_own_waits.h).
 #include "world/terminal/pkp_terminal_own_waits.h"
 
+#include <algorithm>
 #include <mutex>
 #include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_load_failures.h"
+#include "core/pkp_room_wait.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/client/pkp_world_own_player.h"
@@ -27,9 +30,17 @@ struct Recovery {
     bool logged = false, ended = false;
 };
 
+struct Room {
+    int step = -1;
+    double since_s = 0, next_log_s = 0;   // since_s: the real time, for the log only
+    double frame_s = 0, waited = 0;       // the last frame's time; the game time spent in the step
+    bool ended = false;
+};
+
 double g_lock_s = 0;      // since when the reply lock is set, 0: it is not
 double g_rest_s = 0;      // since when the place rested at is gone, 0: it is there, or no rest
 Recovery g_recovery;
+Room g_room;
 std::mutex g_mu;
 std::string g_end;        // g_mu
 
@@ -72,8 +83,7 @@ void check_rest(::Ctx* c, uint64_t base, uint64_t own, double t) {
     if (t - g_rest_s < kRestSeconds) return;
     const auto locked = [own] { return unsigned(guest::rd<uint8_t>(own + L::kInputLockBytes) >> L::kRestLock & 1); };
     const unsigned before = locked();
-    guest::call(c, base + L::kPickupModeRequest, own, L::kNeutralMode, 0, 0, 1, sp);
-    guest::call(c, base + L::kPlayerEvent, L::kRestEvent, 0, guest::deref(base + L::kDropEventPtr), 0, 0, sp);
+    client::own_player::end_rest(c, base, own, mode);
     NXLOG_W(kTag, "own waits: the place rested at (%u,%u,%u) did not come back in %.1f s: the rest is ended as the game's give-back does "
                   "(mode %u, now %u, asked for %u; its input lock %u, now %u)", unsigned(x), unsigned(y), unsigned(z), t - g_rest_s, unsigned(mode),
             unsigned(guest::rd<uint8_t>(mode_at)), unsigned(guest::rd<uint8_t>(own + L::kPendingPickupMode)), before, locked());
@@ -108,6 +118,38 @@ void check_recovery(uint64_t base, double t) {
     g_end = "the game did not put the player back on land";
 }
 
+void check_room(uint64_t base, double t) {
+    Room& r = g_room;
+    const uint64_t rooms = guest::deref(base + L::kRoomMgr), seq = rooms + L::kRoomSeq;   // local player 0
+    const bool there = rooms && guest::ok(seq, L::kRoomSeqTimer + 4);
+    const uint32_t step = there ? guest::rd<uint32_t>(seq + L::kRoomSeqState) : L::kRoomSeqIdle;
+    if (step >= L::kRoomSeqIdle) {
+        r = {};
+        return;
+    }
+    if (int(step) != r.step) {
+        if (r.next_log_s > kFirstLogSeconds) NXLOG_I(kTag, "own waits: house step %d over after %.1f s", r.step, t - r.since_s);
+        r = {int(step), t, kFirstLogSeconds, t, 0, false};
+    }
+    r.waited += std::min(t - r.frame_s, kRoomFrameSeconds);
+    r.frame_s = t;
+    const double waited = r.waited;
+    const bool stopped = loading_stopped(base), over = waited >= (stopped ? kRoomStoppedSeconds : kRoomSeconds);
+    if (r.ended || (!over && waited < r.next_log_s)) return;
+    r.next_log_s = waited + 2 * kFirstLogSeconds;
+    NXLOG_W(kTag, "own waits: %s a house: step %d for %.1f s, %.1f s with the frames that hung (server's answer %d, room 0x%x); %s; the game %s", step < 10 ? "going into" : "leaving",
+            r.step, waited, t - r.since_s, guest::rd<int32_t>(seq + L::kRoomSeqAnswer), guest::rd<uint32_t>(seq + L::kRoomSeqKey),
+            r.step == kRoomLoadStep ? room_load_text(base, seq).c_str() : "not the step that loads the inside",
+            !stopped ? "still loads" : loading_stopped_pool_full() ? "HAS STOPPED LOADING (a graphics pool is full)" : "HAS STOPPED LOADING (a resource could not be created)");
+    if (!over) return;
+    r.ended = true;
+    std::lock_guard<std::mutex> lk(g_mu);
+    // the launcher tells the three apart (world_server.rs client_end_reason)
+    g_end = !stopped                    ? "a house did not load in time"
+            : loading_stopped_pool_full() ? "a house did not load: the game's graphics memory is full"
+                                          : "a house did not load: the game had stopped loading";
+}
+
 }  // namespace
 
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
@@ -116,12 +158,14 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     if (!own) {
         g_lock_s = g_rest_s = 0;
         g_recovery = {};
+        g_room = {};
         return;
     }
     const double t = qpc::seconds();
     check_lock(c, base, own, t);
     check_rest(c, base, own, t);
     check_recovery(base, t);
+    check_room(base, t);
 }
 
 bool take_session_end(std::string* why) {

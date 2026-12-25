@@ -17,6 +17,7 @@
 #include <mutex>
 #include <thread>
 
+#include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 
@@ -169,10 +170,31 @@ bool Console::frame(Server& s) {
                 say(cmd + ": give an area number (0..31)");
             } else {
                 trip::Move m;
-                m.filer = cmd == "travel" ? trip::Filer::ByStage : trip::Filer::ByIndex;
-                (cmd == "travel" ? m.w[1] : m.w[0]) = cmd == "travel" ? 1 : 0;
-                if (cmd == "travel") m.stage = static_cast<uint8_t>(to);
-                else m.index = to;
+                if (cmd == "travel") {
+                    const uint8_t target = static_cast<uint8_t>(to);
+                    // Single player only enters an unvisited story area through a gate (ByIndex), which sets the arrival-gate index
+                    // instead of 0xff (-1). Pick the area's first native gate here before announcing the move so every side gets the
+                    // same ByIndex move and negated arrival-gate story checks (e.g. stage 4's two entrance intros) never both fire.
+                    const uint8_t gate = (target != layout::kPaletteTown && target != layout::kStageDreamIsland &&
+                                          target != layout::kStageCloudIsland && !trip::visited(target))
+                                             ? trip::first_gate_index(target)
+                                             : 0xff;
+                    if (gate <= trip::kMaxStage) {
+                        m.filer = trip::Filer::ByIndex;
+                        m.stage = target;
+                        m.index = gate;
+                        m.w[0] = 0;
+                        NXLOG_I(kTag, "console: travel %u: unvisited area, using its native gate destination %u", to, gate);
+                    } else {
+                        m.filer = trip::Filer::ByStage;
+                        m.stage = target;
+                        m.w[1] = 1;
+                    }
+                } else {
+                    m.filer = trip::Filer::ByIndex;
+                    m.index = to;
+                    m.w[0] = 0;
+                }
                 say(s.travel(m));
             }
         } else if (cmd == "weather") {   // P7w

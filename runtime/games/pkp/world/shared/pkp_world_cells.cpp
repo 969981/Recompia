@@ -133,7 +133,7 @@ bool apply(::Ctx* c, uint64_t base, uint32_t word, uint8_t flags, const std::vec
 namespace {
 
 constexpr size_t kMaxObject = 0xff;   // one row's object state on the wire, with its type
-constexpr uint8_t kObjectFlags = 1u << layout::kCellMarkObject;
+constexpr uint8_t kObjectFlags = (1u << layout::kCellMarkOwner) | (1u << layout::kCellMarkObject) | (1u << layout::kCellMarkObjectExtra);
 
 uint64_t object_at(::Ctx* c, uint64_t base, uint32_t word, uint64_t sp, uint16_t* type) {
     if (!layout::kObjectAt) return 0;

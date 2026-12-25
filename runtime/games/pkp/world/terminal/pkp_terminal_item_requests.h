@@ -44,9 +44,9 @@ void drop_box_edit(::Ctx* c);                  // the open or closed box's edit 
 void give_up_box(::Ctx* c);                    // the same for the last object the host reserved, whose close cannot be sent: given back too
 void check_bag_close(::Ctx* c);
 void check_deadline(::Ctx* c);
-// The write wall, any thread: the build state in the record of the kit this player has or had open. The game sets it in its own copy when the
-// screen opens and closes; the server's answer to the closing request, yes or no, brings the state for everyone.
-bool edits_building(uint64_t root, uint64_t save_off);
+// The write wall, any thread: the build state (or site-check mark) in the record of the kit this player has or had open. The game sets it in
+// its own copy while the screen is open or closing; the server's answer to the closing request and shared regions carry the truth for everyone.
+bool edits_building(uint64_t root, uint64_t save_off, uint64_t guest_fn_rel);
 bool edits_bag();                              // the write wall, any thread: a bag or trade screen or an event, whose game code edits the online bag
 
 }  // namespace nxrt::games::pkp::world::terminal::item_requests

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <utility>
 
@@ -97,6 +98,30 @@ void add_held(uint64_t runner, proto::Present* p, std::string* args_line) {
     char t[64];
     std::snprintf(t, sizeof t, "item 0x%x, all players hold %u", item, all);
     *args_line = t;
+}
+
+// Whom the server's game hides now, behind the command's own arguments (proto::kFadesOthers). The player's body is left as it is there.
+void add_hidden(proto::Present* p, std::string* args_line) {
+    p->args.resize(proto::kFadesOthersArgs * 8);   // an argument the script leaves out has tag 0
+    std::map<uint32_t, uint16_t> all;
+    size_t here = 0, left_out = 0;
+    if (L::kBodyFades && residents::present(g_base, &all)) {
+        for (const auto& [chara, id] : all) {
+            const uint64_t at = residents::actor_by_id(g_base, id) + L::kBodyFades;
+            if (at == L::kBodyFades || !guest::ok(at, 4) || !(guest::rd<uint32_t>(at) & (1u << L::kFadeBit | 1u << L::kFadeSoftBit))) continue;
+            if (p->args.size() / 8 == proto::kCommandArgsMax) {
+                ++left_out;
+                continue;
+            }
+            const uint32_t arg[2] = {1, chara};   // 1: a plain number
+            const uint8_t* b = reinterpret_cast<const uint8_t*>(arg);
+            p->args.insert(p->args.end(), b, b + sizeof arg);
+            ++here;
+        }
+    }
+    p->argc = static_cast<uint32_t>(p->args.size() / 8);
+    *args_line += "; hidden here: " + std::to_string(here) + " of " + std::to_string(all.size()) + " creatures" +
+                  (left_out ? ", " + std::to_string(left_out) + " more do NOT fit" : "");
 }
 
 void write_field(uint64_t at, uint8_t size, uint32_t value) {
@@ -258,6 +283,24 @@ void also_show(uint64_t track, uint64_t command) {
     p.flags = proto::kCommandNoWait;
     NXLOG_I(kTag, "talk screen: talk %u command 0x%x: the camera's move to the new creature 0x%x runs in the player's game too", g_talk, p.command,
             guest::rd<uint32_t>(guest::rd<uint64_t>(track + L::kTrackRunner) + L::kRunnerNewActor));
+    g_out.push_back(std::move(p));
+}
+
+void also_seen(uint64_t track, uint64_t command) {
+    proto::Present p;
+    std::string args;
+    if (!fill(track, command, &p, &args)) {
+        NXLOG_W(kTag, "talk screen: talk %u command 0x%x cannot be sent (its track or arguments cannot be read): the player does not see or hear it",
+                g_talk, guest::rd<uint32_t>(command));
+        return;
+    }
+    if (p.command == proto::kPlaysSound && p.argc > 1) {   // the second one is a delay, and the server has waited it out
+        p.argc = 1;
+        p.args.resize(8);
+    }
+    if (p.command == proto::kFadesOthers) add_hidden(&p, &args);
+    p.flags = proto::kCommandNoWait | proto::kCommandAtOnce;
+    NXLOG_I(kTag, "talk screen: talk %u command 0x%x is seen or heard in the player's game too, arguments [%s]", g_talk, p.command, args.c_str());
     g_out.push_back(std::move(p));
 }
 

@@ -148,7 +148,10 @@ void install(const FeatureInstall& in) {
     wc::own_player::install(in.hooks, in.base);
     wc::replica::start(in.base);
     wc::apply::start(in.base);
-    if (ported(Part::Items)) world::terminal::world_items::start(in.base);
+    if (ported(Part::Items)) {
+        world::terminal::world_items::install(in.hooks, in.base);
+        world::terminal::world_items::start(in.base);
+    }
     if (ported(Part::Weather)) world::terminal::weather::start(in.base);
     if (ported(Part::Shop)) world::terminal::stands::start(in.base);
     if (ported(Part::Quests)) world::terminal::request_bubbles::start(in.base);
@@ -221,7 +224,7 @@ void game_frame(::Ctx* c) {
             const auto before = [](uint64_t seq, uint64_t other) { return seq && (!other || seq < other); };
             if (before(s_seq, a_seq) && before(s_seq, t_seq) && before(s_seq, f_seq) && before(s_seq, h_seq)) {
                 world::terminal::wall::OwnerScope own_scope;
-                wc::shared::step_one();
+                wc::shared::step_one(c);
             } else if (before(h_seq, a_seq) && before(h_seq, t_seq) && before(h_seq, f_seq)) {
                 world::terminal::habitats::step_one(c);
             } else if (before(f_seq, a_seq) && before(f_seq, t_seq)) {
