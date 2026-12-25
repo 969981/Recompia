@@ -134,14 +134,19 @@ void sample_nmouse(HidState& s) {
     ns.range_h = s.nm_h;
     if (active != g_jc2_active.exchange(active) && s.active_logs < 200) {
         s.active_logs++;
-        NXLOG_I("hid", "Joy-Con 2 mouse %s (mode %s)", active ? "ON: the game sees the PC mouse" : "off", nxrt::hid::jc2_mouse_mode_name(nxrt::hid::jc2_mouse_mode()));
+        const char* mode = nxrt::hid::jc2_mouse_mode_name(nxrt::hid::jc2_mouse_mode());
+        // ON means the mouse is not captured (a menu too), not that the mouse mode key was pressed
+        if (active) NXLOG_I("hid", "Joy-Con 2 mouse ON: the game sees the PC mouse (mode %s, asked for by the key %d)", mode, g_jc2_request.load() ? 1 : 0);
+        else NXLOG_I("hid", "Joy-Con 2 mouse off (mode %s, the pointer moved in %llu samples, last %d,%d)", mode, static_cast<unsigned long long>(s.nm_moves), s.nm_x, s.nm_y);
     }
     uint8_t* b = reinterpret_cast<uint8_t*>(s.nm_addr);
     for (uint32_t i = 0; i < 2; ++i) ring_push(ring_at<NmouseInternal>(b, kNmRings + i * kNmRingSize), ns);
     const bool moved = active && (ns.x != prev_x || ns.y != prev_y);
+    if (moved) s.nm_moves++;
+    else if (!active) s.nm_moves = 0;
     if (active && s.nm_logged < 3 && (moved || ns.buttons || ns.wheel_x || ns.wheel_y)) {
         s.nm_logged++;
-        NXLOG_I("hid", "Joy-Con 2 mouse sample %u: pos %d,%d range %dx%d buttons %x wheel %d,%d attr %x (block %llx)", s.nm_logged, ns.x, ns.y,
+        NXLOG_I("hid", "Joy-Con 2 mouse sample %u (only the first 3 are logged): pos %d,%d range %dx%d buttons %x wheel %d,%d attr %x (block %llx)", s.nm_logged, ns.x, ns.y,
                 ns.range_w, ns.range_h, ns.buttons, ns.wheel_x, ns.wheel_y, ns.attributes, static_cast<unsigned long long>(s.nm_addr));
     }
     if (s.jcms_addr) {
