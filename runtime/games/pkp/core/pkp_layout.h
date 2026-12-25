@@ -2025,6 +2025,12 @@ constexpr uint64_t kDreamIslandMoveRet0 = M(0xa666b8), kDreamIslandMoveRet1 = M(
 // (rec, stage, w2, 1, 0, 0) with w2 = 0, but for kPaletteTown the bit 1 of **(main + kFlagRoot) + kPaletteFlag when kPaletteAsk() is true.
 constexpr uint64_t kDepartEvent = M(0x25fd40), kDepartFollower = M(0x4b4580), kDepartFollower2 = M(0x4b4420);
 constexpr uint32_t kDepartPlain = 0xeb1, kDepartOnline = 0xed8;
+// Return Home list & selectability role checks (already in main.sites): after kIsVisitor (seeds all stages instead of current only)
+// and after kIsHost (reads per-stage kSaveStageHistory bit kStageHistoryHome instead of the current-stage-only live check).
+constexpr uint64_t kHomeListVisitor = V300(0x10df9ec, 0xfc754c);
+constexpr uint64_t kHomeListHost = V300(0x10dfa6c, 0xfc75cc);
+constexpr uint64_t kHomeRowHost = V300(0x10df168, 0xfc6cc8);
+constexpr uint64_t kHomeConfirmHost = V300(0x10d4034, 0xfbbb94);
 constexpr uint64_t kFlagRoot = M(0x35fa568), kPaletteFlag = V300(0x14015a0ull, 0x13d40d0ull), kPaletteAsk = M(0xaca5c);
 constexpr uint8_t kPaletteTown = 0xc;
 // An area gate's entry kGateEntry(x0 trigger): its door kRoomFind(*(main + kRoomManager), &{u32 trigger + kTriggerKey, u16 + 4}), door +

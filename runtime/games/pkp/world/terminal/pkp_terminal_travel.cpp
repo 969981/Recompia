@@ -99,6 +99,24 @@ int on_depart_event(::Ctx* c, uint64_t, void*) {
 int on_depart_follower(::Ctx* c, uint64_t, void*) { return depart(c->x[3]); }
 int on_depart_follower2(::Ctx* c, uint64_t, void*) { return depart(c->x[2]); }
 
+// Return Home list & selectability: a visitor normally seeds only the current stage and uses the current-stage-only live check.
+// In co-op every player shares the world's m_stageHistoryVer2 (in kSharedRegions), so use the host path to list all areas with homes.
+int on_home_list_visitor(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active()) return 0;
+    c->x[0] = 0;
+    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
+    uint32_t mask = 0;
+    if (root && guest::ok(root + L::kSaveStageHistory, L::kStageHistoryStages * L::kStageHistoryStride))
+        for (uint32_t s = 1; s < L::kStageHistoryStages; ++s)
+            if (guest::rd<uint8_t>(root + L::kSaveStageHistory + s * L::kStageHistoryStride) & L::kStageHistoryHome) mask |= 1u << s;
+    NXLOG_I(kTag, "travel: Return Home list opened (stage %d, home stages mask 0x%08x)", trip::stage(g_base), mask);
+    return 0;
+}
+int on_home_list_host(::Ctx* c, uint64_t, void*) {
+    if (tunnel_session::active()) c->x[0] = 1;
+    return 0;
+}
+
 // The gate's own test for followers is the plain game's again: the server's game works out who may leave the area, and those come along.
 int on_gate_followers(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active() || !guest::ok(c->x[0], 16)) return 0;
@@ -188,6 +206,10 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kDepartEvent, &on_depart_event);
     hooks.add_entry(base + L::kDepartFollower, &on_depart_follower);
     hooks.add_entry(base + L::kDepartFollower2, &on_depart_follower2);
+    if (L::kHomeListVisitor) hooks.add_mid(base + L::kHomeListVisitor, &on_home_list_visitor);
+    if (L::kHomeListHost) hooks.add_mid(base + L::kHomeListHost, &on_home_list_host);
+    if (L::kHomeRowHost) hooks.add_mid(base + L::kHomeRowHost, &on_home_list_host);
+    if (L::kHomeConfirmHost) hooks.add_mid(base + L::kHomeConfirmHost, &on_home_list_host);
     if (L::kVoteOpen) hooks.add_entry(base + L::kVoteOpen, &on_vote_open);
     if (L::kGateFollowers) hooks.add_mid(base + L::kGateFollowers, &on_gate_followers);
     if (L::kGateOpened) hooks.add_entry(base + L::kGateOpened, &on_gate_opened);

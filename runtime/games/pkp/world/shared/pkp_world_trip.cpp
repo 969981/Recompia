@@ -286,10 +286,12 @@ bool file(::Ctx* c, uint64_t base, Move* m, std::string* why) {
         *why = "the destination names no area";
         return false;
     }
-    // The map files a return home. Without a home the game would stop the arrival with its "home could not be found" event.
+    // The map files a return home. Check the destination stage's home bit in m_stageHistoryVer2 (not the old area's STGDAT):
+    // without a home there the game would stop arrival with its "home could not be found" event.
     const uint64_t r = save_root(base);
-    if (m->filer == Filer::ByStage && m->w[1] && r && guest::ok(r + L::kHomeRecord, 8) && !guest::rd<uint16_t>(r + L::kHomeRecord) &&
-        !guest::rd<uint32_t>(r + L::kHomeRecord + 4))
+    if (m->filer == Filer::ByStage && m->w[1] && r && m->stage < L::kStageHistoryStages &&
+        guest::ok(r + L::kSaveStageHistory + m->stage * L::kStageHistoryStride, 1) &&
+        !(guest::rd<uint8_t>(r + L::kSaveStageHistory + m->stage * L::kStageHistoryStride) & L::kStageHistoryHome))
         m->w[1] = 0;
     const uint64_t rec = game_state(base) + L::kTripRecord;
     g_filing = true;
