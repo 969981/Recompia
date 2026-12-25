@@ -2,6 +2,7 @@
 // Clean-room terminal client: waits of the own player without a limit of the game's own (pkp_terminal_own_waits.h).
 #include "world/terminal/pkp_terminal_own_waits.h"
 
+#include <algorithm>
 #include <mutex>
 #include <utility>
 
@@ -31,7 +32,8 @@ struct Recovery {
 
 struct Room {
     int step = -1;
-    double since_s = 0, next_log_s = 0;
+    double since_s = 0, next_log_s = 0;   // since_s: the real time, for the log only
+    double frame_s = 0, waited = 0;       // the last frame's time; the game time spent in the step
     bool ended = false;
 };
 
@@ -128,14 +130,16 @@ void check_room(uint64_t base, double t) {
     }
     if (int(step) != r.step) {
         if (r.next_log_s > kFirstLogSeconds) NXLOG_I(kTag, "own waits: house step %d over after %.1f s", r.step, t - r.since_s);
-        r = {int(step), t, kFirstLogSeconds, false};
+        r = {int(step), t, kFirstLogSeconds, t, 0, false};
     }
-    const double waited = t - r.since_s;
+    r.waited += std::min(t - r.frame_s, kRoomFrameSeconds);
+    r.frame_s = t;
+    const double waited = r.waited;
     const bool stopped = loading_stopped(base), over = waited >= (stopped ? kRoomStoppedSeconds : kRoomSeconds);
     if (r.ended || (!over && waited < r.next_log_s)) return;
     r.next_log_s = waited + 2 * kFirstLogSeconds;
-    NXLOG_W(kTag, "own waits: %s a house: step %d for %.1f s (server's answer %d, room 0x%x); %s; the game %s", step < 10 ? "going into" : "leaving",
-            r.step, waited, guest::rd<int32_t>(seq + L::kRoomSeqAnswer), guest::rd<uint32_t>(seq + L::kRoomSeqKey),
+    NXLOG_W(kTag, "own waits: %s a house: step %d for %.1f s, %.1f s with the frames that hung (server's answer %d, room 0x%x); %s; the game %s", step < 10 ? "going into" : "leaving",
+            r.step, waited, t - r.since_s, guest::rd<int32_t>(seq + L::kRoomSeqAnswer), guest::rd<uint32_t>(seq + L::kRoomSeqKey),
             r.step == kRoomLoadStep ? room_load_text(base, seq).c_str() : "not the step that loads the inside",
             stopped ? "HAS STOPPED LOADING (a resource could not be created)" : "still loads");
     if (!over) return;
