@@ -1804,7 +1804,13 @@ inline constexpr SharedRegion kSharedRegions[] = {
 #endif
     {V300(0x4aeba0u, 0x4a26a0u), V300(0x4b0d08u, 0x4a4404u), "story and abilities"},
     {V300(0x4b0d0cu, 0x4a4408u), V300(0x4b1d30u, 0x4a5410u), "story and abilities (after the clock)"},
-    {V300(0x6b1e10u, 0x6a54f0u), V300(0x6ed460, 0x6cfdd8), "contents, challenges, shop"},   // 3.0.0 has the photo contest between
+#if PKP_GAME_BUILD == 300
+    {0x6b1e10u, 0x6b3960u, "contents and challenge header"},   // pre-3.0.0 challenge block between (not saved on 3.0.0)
+    {0x6bb01eu, 0x6cca88u, "challenges and shop stock"},       // pre-3.0.0 shop block between (not saved on 3.0.0)
+    {0x6d2ff2u, 0x6ed460u, "shop flags and session"},          // 3.0.0 has the photo contest between
+#else
+    {0x6a54f0u, 0x6cfdd8u, "contents, challenges, shop"},
+#endif
     {V300(0x6ed4b8u, 0x6cfdd8u), V300(0x75f348u, 0x741490u), "histories"},
     {V300(0x75f34cu, 0x741494u), V300(0x75f498u, 0x7415e0u), "area levels and contents (after the own u32)"},
     {V300(0x75f498u, 0x7415e0u), V300(0x75f53a, 0x741682), "stamp card (its own rows: counters tick on both sides of it, and a ticking block is left out whole)", true},
