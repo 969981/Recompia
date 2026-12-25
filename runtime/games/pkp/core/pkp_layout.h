@@ -519,8 +519,9 @@ constexpr uint64_t kSaveEffectCommands = V300(0x994e68ull, 0x972ba8ull);  // W +
 constexpr size_t kEffectCommandsBytes = 0x1e4;
 static_assert(kSaveEffectCommands == kSaveEffectRecord + 8);
 // Bits 0..7 of the record's data are set and cleared by quests as they start and end. Bit 4: creature kStoryHatCreature wears what the story
-// put on it; the game draws it from this bit alone. Tips and timers follow in the record: they are each game's own.
-constexpr uint32_t kStoryFlags = V300(0x994e68, 0), kStoryFlagsEnd = V300(0x994e69, 0), kStoryHatCreature = 0x2c;
+// put on it; the game draws it from this bit alone. The number is the creature's (its row in the creature tables, which the looks part holds),
+// four above its data number 0x2c. Tips and timers follow in the record: they are each game's own.
+constexpr uint32_t kStoryFlags = V300(0x994e68, 0), kStoryFlagsEnd = V300(0x994e69, 0), kStoryHatCreature = 0x30;
 // W + this: u16 the waiting tip's id (0 none). Contents action 0x836 (0x12b94c; id [cmd+4] 1..500, mode [cmd+8] 1..2, anything else
 // returns with nothing done): mode 1 closes the stored tip, shows the new one with no time (0xa8cc30(0, id, 0, 1)) and stores it
 // (0x5fa240); mode 2 closes the stored tip and clears it (tail call 0x5fa260(W)); getter 0x5fa258. pkp_coop_tutorials.cpp owns it in
