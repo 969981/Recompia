@@ -8,7 +8,7 @@
 
 ### Highlights
 - Co-op: story scenes now play with their music, sounds, light and movements, and stories that got stuck go on (#1494, #1495, #1487, #1499).
-- Co-op: elevators, Return Home to other areas, harvesting and handcars work (#1485, #1488, #1491).
+- Co-op: elevators, Return Home to other areas and harvesting work (#1485, #1488, #1491).
 - Co-op: a house that does not load no longer leaves you on a black screen for good (#1486).
 
 ### Co-op: story and scenes
@@ -25,7 +25,6 @@
 - Fixed Return Home: homes in other areas are in the list, and the trip ends at your home (#1488).
 - Fixed vegetables staying on the plant after Cut instead of dropping (#1491).
 - Fixed items on the ground that only one player saw and that the server did not have (#1490).
-- Fixed handcars: you can get on, ride and get off. Other players may see the car stand still until the ride is over.
 - Fixed photos in photo frames: they stay, and every player sees them.
 - Fixed story dig spots that kept glowing after they were dug up.
 - Fixed being unable to move after the server moved you while you were resting.

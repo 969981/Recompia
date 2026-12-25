@@ -3436,6 +3436,8 @@ inline constexpr NetRefusal kNetRefusals[] = {
     {0x05fe4ac1u, 0x2fd0381fu, 0x41, {{0x40, 0x3e, 1}, {0x34, 0x44, 4}, {0x3e, 0x4c, 2}, {0x3c, 0x5d, 1}}},
     // Item search: the item, and whether the PC or the player on the way asked. The result is where it was found, 0xff nowhere.
     {0x0a3a9dbbu, 0x1b6121e1u, 0x36, {{0x34, 0x36, 2}, {0x50, 0x38, 1}}, 0, false, 0xff},
+    // Handcar: the answer is the same message. Kind 0 asks to get on, kind 1 says no; the slot (10, none yet) makes the game show its text.
+    {0x17b571c2u, 0x17b571c2u, 0x34, {{0x34, 0x34, 4}, {0x3c, 0x3c, 1}}, 0x34, true, 1},
 };
 constexpr uint64_t kItemSearchMember = 0x34;   // ItemSearch_Request: u8 the asking member; the host looks around that player
 constexpr uint64_t kItemSearchItem = 0x36;     // ItemSearch_Request: u16 the item
