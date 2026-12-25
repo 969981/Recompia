@@ -41,6 +41,7 @@
 #include "world/terminal/pkp_terminal_stands.h"
 #include "world/terminal/pkp_terminal_frame.h"
 #include "world/terminal/pkp_terminal_habitats.h"
+#include "world/terminal/pkp_terminal_handy_bag.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_item_requests.h"
@@ -170,6 +171,7 @@ void install(const FeatureInstall& in) {
     world::terminal::roster::install(in.hooks, in.base);
     if (ported(Part::Items)) world::terminal::item_search::install(in.hooks, in.base);
     world::terminal::album::start(in.base);
+    world::terminal::handy_bag::start(in.base);
     if (ported(Part::Travel)) world::terminal::leave::install(in.hooks, in.base);
     if (ported(Part::Follow)) world::terminal::follow::install(in.hooks, in.base);
     world::terminal::hud::clear();
@@ -269,6 +271,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Buildings)) world::terminal::build_bubble::game_frame(c, up);
     if (ported(Part::Talks)) world::terminal::bubble_log::game_frame(c, up);
     world::terminal::album::game_frame(c, up);
+    world::terminal::handy_bag::game_frame(up);
     world::terminal::hud::game_frame(c, s.base, up);
 }
 
@@ -300,6 +303,7 @@ void remove() {
         world::terminal::talk_screen::stop();
         world::terminal::pp::stop();
         world::terminal::album::stop();
+        world::terminal::handy_bag::stop();
         world::terminal::carry::stop();
         world::terminal::character::stop();
         world::terminal::tunnel::stop();

@@ -447,7 +447,10 @@ pub fn native_set_up_install(
         if !ready {
             return Err("Setup paused.".into());
         }
-        if !crate::gamebuild::is_built(dir, &tools_dir, options) {
+        if let Some(why) = crate::gamebuild::not_current(dir, &tools_dir, options) {
+            if let Some(log) = log {
+                log(&format!("building the game: {why}"));
+            }
             let tools = crate::gamebuild::find_tools(&tools_dir, dir)?;
             let exefs = native_exefs(dir);
             let jobs = std::thread::available_parallelism().map(|n| n.get().saturating_sub(1).max(1)).unwrap_or(2);
@@ -456,7 +459,7 @@ pub fn native_set_up_install(
                 exefs,
                 jobs,
                 idle: false,
-                log: None,
+                log: log.cloned(),
                 prepare: false,
                 coop: false,
                 options,
@@ -736,6 +739,25 @@ fn appimage_env_fixes(appdir: &str, vars: impl Iterator<Item = (String, String)>
     out
 }
 
+/// The system's tar set to unpack (add `-f <archive> -C <folder>`), for every archive the launcher unpacks: bsdtar in System32 on
+/// Windows, which reads a zip too (never one found on PATH). It leaves the files' times alone (`-m`): on exFAT, Windows' tar
+/// cannot set them ("Can't restore time"), writes every file and then exits 1, which failed every update there (#1224). Nothing
+/// needs the archive's times: `sync_runtime_files` only asks whether the game folder's copy is as new as the package's.
+pub fn unpack_command() -> Command {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mut cmd = Command::new(root.join("System32").join("tar.exe"));
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut cmd = command("tar");
+    cmd.args(["-x", "-m"]);
+    cmd
+}
+
 /// Stops a tool and what it started: on Linux the compilers, which `lower_priority` made the leaders of their own process group.
 pub fn kill(child: &mut Child) {
     #[cfg(not(windows))]
@@ -820,7 +842,8 @@ pub fn sync_runtime_files(src: &Path, game_dir: &Path) -> Result<(), String> {
         }
         let dst = game_dir.join(&name);
         let same = match (std::fs::metadata(e.path()), std::fs::metadata(&dst)) {
-            (Ok(a), Ok(b)) => a.len() == b.len() && b.modified().ok() >= a.modified().ok(),
+            // 2 s: a game folder on exFAT or FAT stores a copy's time rounded down, which must not copy again on every Play
+            (Ok(a), Ok(b)) => a.len() == b.len() && b.modified().ok().zip(a.modified().ok()).is_some_and(|(b, a)| b + std::time::Duration::from_secs(2) >= a),
             _ => false,
         };
         if !same {

@@ -3,6 +3,8 @@
 # Format: docs/mappings.md. Evidence for each entry is in mappings/NOTES.md.
 game = "2.0.1"
 build_id = "76a489f3bd3642fa5e18bd83d32c98ba"
+# other names for this build: players' dumps are labelled 2.0.1a. A mod's `game` list and hook sets may use them
+aliases = ["2.0.1a"]
 
 # What the loader's own core events read
 [core]

@@ -339,21 +339,40 @@ pub fn scan(path: &str) -> DumpReport {
 
 /// Validates the choice, saves it, and points pkp.ini at its game files.
 pub fn save_choice(game_dir: &Path, cfg: &mut crate::config::Config, path: &str) -> Result<DumpReport, String> {
-    use crate::settings::{self, Edit};
-
     let report = scan(path);
     let chosen = report.chosen.as_ref().ok_or_else(|| report.errors.join(" "))?;
     fs::create_dir_all(game_dir).map_err(|e| format!("Cannot create {}: {e}", game_dir.display()))?;
     cfg.dump_dir.clone_from(&report.path);
     crate::config::store_config_on_disk(cfg)?;
+    point_ini(game_dir, chosen)?;
+    Ok(report)
+}
+
+/// Points pkp.ini at the game files `chosen`: the game plays them, and the finished build is checked against them.
+fn point_ini(game_dir: &Path, chosen: &Candidate) -> Result<(), String> {
+    use crate::settings::{self, Edit};
+
     let base = if chosen.romfs_base.is_empty() { String::new() } else { settings::portable(game_dir, &chosen.romfs_base) };
     let edit = |key: &str, value| Edit { file: "pkp".into(), section: "fs".into(), key: key.into(), value };
     settings::apply(game_dir, &[
         edit("exefs", settings::portable(game_dir, &chosen.exefs)),
         edit("romfs", settings::portable(game_dir, &chosen.romfs)),
         edit("romfs_base", base),
-    ])?;
-    Ok(report)
+    ])
+}
+
+/// Set up builds `chosen`, so pkp.ini may not go on naming another game update (one the dump folder held before a newer one was put
+/// beside it): the game would play those files, and the build of the chosen ones would never be current (#1286). Files the
+/// player pointed pkp.ini at stay while they are the same game update, and go when that cannot be read. Returns
+/// the files it named when it was changed.
+pub fn point_ini_at_build(game_dir: &Path, chosen: &Candidate) -> Result<Option<String>, String> {
+    let named = crate::settings::read(game_dir).pkp.get("fs.exefs").cloned().unwrap_or_default();
+    let build = |exefs: &Path| main_build_id(&exefs.join("main"));
+    if named.trim().is_empty() || build(&game_dir.join(named.trim())) == build(Path::new(&chosen.exefs)) {
+        return Ok(None);
+    }
+    point_ini(game_dir, chosen)?;
+    Ok(Some(named))
 }
 
 fn scan_need(path: &str, want: Option<Vec<Build>>) -> DumpReport {
@@ -492,6 +511,26 @@ mod build_tests {
             fs::write(marker.join(format!("f{i}.bin")), [0u8; 5]).unwrap();
         }
         root
+    }
+
+    #[test]
+    fn set_up_points_pkp_ini_at_the_game_update_it_builds() {
+        let (old, twin, new) = (dump("ini-old", 0xbb, 1), dump("ini-twin", 0xbb, 1), dump("ini-new", 0xaa, 2));
+        let game = std::env::temp_dir().join(format!("pkp-builds-ini-game-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&game);
+        fs::create_dir_all(&game).unwrap();
+        let chosen = |root: &Path| scan_need(root.to_str().unwrap(), parse_builds(JSON)).chosen.unwrap();
+        let named = || crate::settings::read(&game).pkp.get("fs.exefs").cloned().unwrap_or_default();
+        assert_eq!(point_ini_at_build(&game, &chosen(&old)).unwrap(), None, "no pkp.ini yet: ensure_play_paths writes it");
+        point_ini(&game, &chosen(&old)).unwrap();
+        let first = named();
+        assert_eq!(point_ini_at_build(&game, &chosen(&twin)).unwrap(), None);
+        assert_eq!(named(), first, "the same game update elsewhere is the player's choice");
+        assert_eq!(point_ini_at_build(&game, &chosen(&new)).unwrap(), Some(first), "another game update");
+        assert_eq!(main_build_id(&game.join(named()).join("main")), Some("aa".repeat(20)));
+        for d in [old, twin, new, game] {
+            let _ = fs::remove_dir_all(d);
+        }
     }
 
     #[test]

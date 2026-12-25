@@ -2187,8 +2187,8 @@ CardinalOffsets16 = "main+0x294a330"             # s16 XZ direction offsets {{0,
 OrientationMap = "main+0x294feb9"                # u8 mapping {2,3,0,1} from the player's cardinal direction to the placement descriptor rotation (used by 0x3fdadc / 0x3fde94)
 CardinalOffsets8 = "main+0x2954528"              # s8 XZ offsets, same four directions, used when scanning ahead for tool modes 3..7
 WorldDamageProcessorVtable = "main+0x33bdf58"    # world damage processor vtable: +0x18 = 0x4294b0, +0x20 = 0x429688, +0x28 = 0x42a900; GOT 0x3485768 stores base 0x32522a8
-Command5Vtable = "main+0x33c6b18"                # vtable of command kind 5: vf+0x10 = 0x6678a0 (returns 0, no-op validation), vf+0x18 = 0x591478
-Command52Vtable = "main+0x33c6b18"               # vtable of command kind 0x52 bound by ctor 0x588d20 (GOT 0x3486470 -> base 0x325ab68 +0x10, kind +8 = 0x52)
+Command5Vtable = "main+0x33c6b70"                # vtable of command kind 5: vf+0x10 = 0x6678a0 (returns 0, no-op validation), vf+0x18 = 0x591478
+Command52Vtable = "main+0x33c7358"               # vtable of command kind 0x52 bound by ctor 0x588d20 (GOT 0x3486470 -> base 0x325ab68 +0x10, kind +8 = 0x52)
 LargeScaleObjGot = "main+0x35fa560"              # GOT of an object whose +0x12 must be non-zero for the mouse gate, and whose +0x98 (via 0x14c14) says a cell is large scale
 OutlineRootGot = "main+0x35fa5d0"                # GOT slot whose int +0x327d44 gates mouse mode and the play-area rebuild (excluded when in 3..14); also GOT of the global at 0x3561900
 OutlineRoot = "main+0x36e3e48"                   # outline root (GOT 0x3483bc8 points to it); highlight submission root is [this]+0x20; per-slot count +0xf6b0 reset, buffer index +0xf6b8 switched by 0x9328e0
@@ -2209,7 +2209,7 @@ MovementComponents = "main+0x36ee2a8"            # pointer to movement component
 
 # Items and drops (existing research notes)
 # unplaced (data(1/1)): ItemCategoryTable = "main+0x283b44c"             # item category switch table used by the shop grant (categories 0x0e..0x15)
-HeldItemFeedVtable = "main+0x33c6b18"            # 9 slots: 0/1 0x6678a8 / 0x6678cc stubs, 2 0x597810 validate (returns 0), 3 0x597820 execute, 4..8 0x667850..
+HeldItemFeedVtable = "main+0x33c6dd8"            # 9 slots: 0/1 0x6678a8 / 0x6678cc stubs, 2 0x597810 validate (returns 0), 3 0x597820 execute, 4..8 0x667850..
 ImportantItemTableFill = "main+0x35fb708"        # data array filled from item row byte +0x40 by 0xa5e9a0
 
 # The bag (inventory) (existing research notes)
@@ -2240,7 +2240,7 @@ GridHeaderVtable = "main+0x34b4750"              # class 0xe5 vtable
 ContainerKindStoreTable = "main+0x294ff00"       # 12-byte record per container kind (GOT 0x3484c48): u32 +0 = 0 means common store R+0x13d5970 (own CMNDAT), nonzero means stage store R+0x13ea9a8; kind 0x14: common, 10...
 ContainerSlotCountTable = "main+0x29531b0"       # u16 slot count per container type; first slot u16 table at 0x280bb2e[type]
 ContainerFirstSlotTable = "main+0x29531f8"       # u16 first-slot base per container type (slice start = base + count * id)
-TakeOutScreenVtable = "main+0x34ad558"           # UI class 0x80 take-out screen vtable: +0x10 0xf53340, +0x28 0xf53744, +0x38 open 0xf53880, +0x50 0xf54838, +0x58 0xf548a0; +0xdc mode 0 ordered / 1 gifts; tabs 0xf554e...
+TakeOutScreenVtable = "main+0x34ad3a8"           # UI class 0x80 take-out screen vtable: +0x10 0xf53340, +0x28 0xf53744, +0x38 open 0xf53880, +0x50 0xf54838, +0x58 0xf548a0; +0xdc mode 0 ordered / 1 gifts; tabs 0xf554e...
 StageStoreTable = "main+0x35fb720"               # stage store table: entries of 12 bytes per container type (0x3484c48 + type*12)
 # unplaced (data-near+0x1070): ContainerScreenStaging = "main+0x36853b0"        # per player (stride 0xc98) fixed vector: +0 data ptr, +8 length, +0x10 capacity 200, +0x18 200 inline 16-byte slots
 
@@ -2284,9 +2284,9 @@ GrpcCoreCodegenInterface = "main+0x385e8b8"      # g_core_codegen_interface poin
 
 # Title screen (existing research notes)
 # unplaced (data(1/1)): TitleStateTable = "main+0x283c20a"               # title screen state jump table (states 2..0xb at the screen +0xa4)
-TitleScreenVtable = "main+0x34aebe0"             # class 0x65 vtable (title screen, 0xc0 bytes, ctor 0xf6f124); the ctor stores slot 0 = base 0x34a4b18+0x10 per another note
+TitleScreenVtable = "main+0x34af210"             # class 0x65 vtable (title screen, 0xc0 bytes, ctor 0xf6f124); the ctor stores slot 0 = base 0x34a4b18+0x10 per another note
 TitleVtableSlotShowKeyGuide = "main+0x34af250"   # title vtable slot holding 0xf6fb2c; the next slot 0x3338c20 holds the per-frame 0xf6fc28
-TitleVtablePtr = "main+0x361c700"                # pointer through which the title ctor stores its vtable (+0x10)
+TitleVtablePtr = "main+0x361c768"                # pointer through which the title ctor stores its vtable (+0x10)
 
 # Settings (existing research notes)
 OptionsTabToGroupTable = "main+0x298701c"        # rodata {1,2,3}: Game, Camera, Sound groups for the in-play options tabs
@@ -2367,12 +2367,12 @@ KeyGuideWidgetVtable_3333740 = "main+0x34a9748"  # vtable of the key guide widge
 KeyGuidePromptVtable = "main+0x34a97d8"          # class 0x4 vtable (key guide prompt)
 GridCellVtable = "main+0x34aa2b8"                # class 0x38 vtable (grid cell; +0x48 per frame)
 LargestUiClassVtable = "main+0x34ad438"          # class 0x12c vtable
-BigUiClass11cVtable = "main+0x34adc38"           # class 0x11c vtable
+BigUiClass11cVtable = "main+0x34ae1c0"           # class 0x11c vtable
 TravelVoteUiVtable = "main+0x34ae440"            # vtable of the travel vote UI; method 0xf5e598 votes yes only when ui+0xc9 is set
-CrossKeyGuideVtable = "main+0x34ae370"           # cross key guide widget (UI class 0x73, 0xb0 bytes, ctor 0xf627c8): prompt beside the player showing the action button large and the other three face buttons around it
+CrossKeyGuideVtable = "main+0x34ae910"           # cross key guide widget (UI class 0x73, 0xb0 bytes, ctor 0xf627c8): prompt beside the player showing the action button large and the other three face buttons around it
 BigUiClass72Vtable = "main+0x34aec70"            # class 0x72 vtable
 BigUiClass9Vtable = "main+0x34af180"             # class 0x9 vtable
-UiClassB5Vtable = "main+0x34afa28"               # class 0xb5 vtable
+UiClassB5Vtable = "main+0x34b00e8"               # class 0xb5 vtable
 CreatureLogScreenVtable = "main+0x34b0298"       # class 0xc3 vtable (creature log screen, 0x128 bytes, ctor 0xf99270)
 MemberScreenVtable = "main+0x34b0c28"            # vtable of UI class 0xba (member / save-and-quit screen, ctor 0xfb7438, step 0xfb9ea0)
 ListRowClass6aVtable = "main+0x34b2018"          # class 0x6a vtable
@@ -2603,16 +2603,16 @@ AddOnManager = "main+0x36e3cd8"                  # pointer to the add-on content
 "Player.action_comp" = { offset = 0x19d8, size = 8 }             # pointer to the action component (action = *(player+0x18b8)) [PlayerMgr+0x30 -> player]
 "Player.owner_key" = { offset = 0x2a10, size = 2 }               # u16 owner key of the player; a live attack volume belongs to the local player when its owner key equals this [PlayerMgr+0x30 -> player]
 # unplaced (votes 2ce0 x15, 2ac0 x11): "Player.preview_context" = { offset = 0x2ac0, size = 8 }         # embedded preview/outline context (passed to 0x2de8d4) [player object]
-"Player.preview_category" = { offset = 0x35b4, size = 4 }        # preview category: 3 = command ability preview, 2 = multi-shape (smash ability) preview [PlayerMgr+0x30 -> player]
-"Player.preview_refresh_timer" = { offset = 0x35b8, size = 4 }   # float refresh timer; the refresh runs when negative, else it only subtracts dt (a cleared outline can linger until the next refresh) [PlayerMgr+0x30 -> player]
-"Player.stored_swing_position" = { offset = 0x35c0, size = 16 }  # character's stored swing position (w = 1 when valid); the live swing takes it, it is set from the preview at the press [PlayerMgr+0x30 -> player]
+"Player.preview_category" = { offset = 0x37d4, size = 4 }        # preview category: 3 = command ability preview, 2 = multi-shape (smash ability) preview [PlayerMgr+0x30 -> player]
+"Player.preview_refresh_timer" = { offset = 0x37d8, size = 4 }   # float refresh timer; the refresh runs when negative, else it only subtracts dt (a cleared outline can linger until the next refresh) [PlayerMgr+0x30 -> player]
+"Player.stored_swing_position" = { offset = 0x37e0, size = 16 }  # character's stored swing position (w = 1 when valid); the live swing takes it, it is set from the preview at the press [PlayerMgr+0x30 -> player]
 # unplaced (no evidence): "Player.preview_cell_xyz" = { offset = 0x36a2, size = 6 }        # persistent s16 preview cell X,Y,Z of the highlighted target (first cell only for a multi-cell preview); example (1015,38,1119) [PlayerMgr+0x30 -> player]
-"Player.preview_prev_cell_xyz" = { offset = 0x36a8, size = 6 }   # previous preview cell s16 XYZ; reset 0x4050a4 copies the current one here first [PlayerMgr+0x30 -> player]
+"Player.preview_prev_cell_xyz" = { offset = 0x38c8, size = 6 }   # previous preview cell s16 XYZ; reset 0x4050a4 copies the current one here first [PlayerMgr+0x30 -> player]
 # unplaced (no evidence): "Player.preview_list_nonempty" = { offset = 0x36b2, size = 1 }   # multi-cell list nonempty flag set by 0x409160 (count != 0); not a validity flag for every preview mode [PlayerMgr+0x30 -> player]
-"Player.vertical_mode" = { offset = 0x3770, size = 4 }           # character vertical mode: 1 up, 2 down; the query keeps a copy at [sp+0xa4] (not a query mode) [PlayerMgr+0x30 -> player]
-"Player.nearby_component" = { offset = 0x38d0, size = 8 }        # component built by 0x3dd21c (cell coords +0x10/+0x30, world vectors +0x20/+0x40/+0x50, flags +0x76..0x7e) [PlayerMgr+0x30 -> player]
-"Player.effect_cell_cache" = { offset = 0x3960, size = 16 }      # additional effect 0x32a cell cache: handle +0x3960, XYZ +0x3964/66/68; player vf+0x3e8 (0x6671ec) returns this block (+0x3950 input/ability block) [PlayerMgr+0x30 -> player]
-"Player.effect_cell_cache_x" = { offset = 0x3964, size = 2 }     # effect 0x32a cell cache signed16 XYZ (+0x3964/66/68), handle at +0x3960; not the sole dashed highlight [player object]
+"Player.vertical_mode" = { offset = 0x3990, size = 4 }           # character vertical mode: 1 up, 2 down; the query keeps a copy at [sp+0xa4] (not a query mode) [PlayerMgr+0x30 -> player]
+"Player.nearby_component" = { offset = 0x3bd0, size = 8 }        # component built by 0x3dd21c (cell coords +0x10/+0x30, world vectors +0x20/+0x40/+0x50, flags +0x76..0x7e) [PlayerMgr+0x30 -> player]
+"Player.effect_cell_cache" = { offset = 0x3c60, size = 16 }      # additional effect 0x32a cell cache: handle +0x3960, XYZ +0x3964/66/68; player vf+0x3e8 (0x6671ec) returns this block (+0x3950 input/ability block) [PlayerMgr+0x30 -> player]
+"Player.effect_cell_cache_x" = { offset = 0x3c64, size = 2 }     # effect 0x32a cell cache signed16 XYZ (+0x3964/66/68), handle at +0x3960; not the sole dashed highlight [player object]
 # unplaced (votes 3c6a x2): "Player.ability_raw" = { offset = 0x396a, size = 1 }             # raw selected ability byte: 1 ability 1 (action 878), 2 Rototiller, 3 water ability, 4 smash ability, 5 Cut; +0x396c is not the selector [PlayerMgr+0x30 -> player]
 "Player.placement_rotation_mode" = { offset = 0x57c8, size = 4 } # 0x40e984 applies special parts rotation/footprint shift only when this equals 2; the mouse gate requires it != 1 [PlayerMgr+0x30 -> player]
 # unplaced (votes 6850 x8, 5a20 x7): "Player.screen_hit_cell" = { offset = 0x5a20, size = 6 }         # optional screen-ray solid hit cell s16 XYZ written by 0x2db474 (flags 0x20 ray); genuine but not universal ordinary state [PlayerMgr+0x30 -> player]
@@ -2626,12 +2626,12 @@ AddOnManager = "main+0x36e3cd8"                  # pointer to the add-on content
 # unplaced (no evidence): "Player.screen_ranges" = { offset = 0x5a9c, size = 8 }           # float screen hit range (+0x5a9c) and adjacent range (+0x5aa0), 4.0 each in the tested save, copied from tuning0+0x218/+0x21c [PlayerMgr+0x30 -> player]
 "Player.preview_mode_flag" = { offset = 0x68e4, size = 1 }       # preview/probe flag set to 1 around command-handler validation (by 0x4084f0, 0x40b05c, 0x40e54c), cleared after; the handler suppresses execution while set [PlayerMgr+0x30 -> player]
 # unplaced (votes 68f2 x2, bf800000 x1): "Player.current_action_id" = { offset = 0x5ac2, size = 2 }       # current action id seen in snapshots (881 while smash ability runs, then 0) [PlayerMgr+0x30 -> player]
-"Player.screen_ray_world_hit" = { offset = 0x5ad0, size = 16 }   # world position of the solid cast result (two qwords stored by 0x2db474) [PlayerMgr+0x30 -> player]
-"Player.screen_marker_cell_x" = { offset = 0x5ae0, size = 2 }    # second packed ray cell from the 0x50 cast (X at +0x5ae0, Y +0x5ae2, Z +0x5ae4), has-hit flag at +0x5ae6; likely fluid marker [player object]
+"Player.screen_ray_world_hit" = { offset = 0x6900, size = 16 }   # world position of the solid cast result (two qwords stored by 0x2db474) [PlayerMgr+0x30 -> player]
+"Player.screen_marker_cell_x" = { offset = 0x6910, size = 2 }    # second packed ray cell from the 0x50 cast (X at +0x5ae0, Y +0x5ae2, Z +0x5ae4), has-hit flag at +0x5ae6; likely fluid marker [player object]
 # unplaced (votes b844 x3): "Player.interaction_valid" = { offset = 0xa9f4, size = 4 }       # nearby interaction valid flag; world centre stored at +0xaa00 [character object]
 # unplaced (votes b8c0 x7): "Player.mouse_hit_cell" = { offset = 0xaa30, size = 6 }          # mouse-mode hit cell (s16 xyz, flags 0 cast); valid flag u8 +0xaa82 [PlayerMgr+0x30 -> player]
 # unplaced (votes b8c6 x1): "Player.mouse_adjacent_cell" = { offset = 0xaa36, size = 6 }     # mouse-mode adjacent cell (hit + face normal, flags 0x40000 cast; or the cell above the floor); valid flag u8 +0xaa83 [PlayerMgr+0x30 -> player]
-"Player.mouse_hit_point" = { offset = 0xaa40, size = 16 }        # mouse hit world point (vec) read by the object pickers 0x4010c0/0x4038c0/0x403d20 (with aa82) [PlayerMgr+0x30 -> player]
+"Player.mouse_hit_point" = { offset = 0xb8d0, size = 16 }        # mouse hit world point (vec) read by the object pickers 0x4010c0/0x4038c0/0x403d20 (with aa82) [PlayerMgr+0x30 -> player]
 # unplaced (no evidence): "Player.mouse_swing_position" = { offset = 0xaa50, size = 16 }   # mouse swing hit position (cell centre x*100-102400+50, y*100+50, z*100-102400+50; flags 0x20000 cast); valid flag u8 +0xaa84 [PlayerMgr+0x30 -> player]
 # unplaced (no evidence): "Player.mouse_hit_world" = { offset = 0xaa60, size = 16 }        # hit world position (last valid), reset each frame by 0x31935c; read by 0x4043a8 [PlayerMgr+0x30 -> player]
 # unplaced (votes b900 x1): "Player.mouse_timer" = { offset = 0xaa70, size = 8 }             # timer (aa70/aa74) started at mouse mode turn-on: tuning0+0x9fc ms in frames; cleared at turn-off [PlayerMgr+0x30 -> player]
@@ -2663,16 +2663,16 @@ AddOnManager = "main+0x36e3cd8"                  # pointer to the add-on content
 # unplaced (small offset, struct not checked for 3.0.0): "ActionComponent.command_done" = { offset = 0x9e1, size = 3 }    # per-command done bytes (+0x9e1..+0x9e3) [Player+0x18b8]
 # unplaced (small offset, struct not checked for 3.0.0): "Player.other_player_item_records" = { offset = 0x1a8, size = 24 } # per-other-player item records, 6 bytes per slot (4 slots); used by 0x491034, 0x491510, 0x4a9cd4 [a player object]
 # unplaced (small offset, struct not checked for 3.0.0): "Player.slot_mask" = { offset = 0x204, size = 1 }                # u8 slot mask in the player object; fallback object 0x3568f50 [a player object]
-"Player.action_lock_timer" = { offset = 0x1914, size = 4 }       # float timer: while > 0 StartAction fails (0.5 s after actions 0x3b6/0x3b7) [player object]
-"Player.action_1c_cooldown" = { offset = 0x1934, size = 4 }      # float timer: cooldown of action 0x1c (from tuning +0x824 ms) [player object]
-"Player.mode_state" = { offset = 0x1eb0, size = 16 }             # mode state machine block: +0x1ec0 previous byte, +0x1ec1 current, +0x1ec2 requested/next, +0x1ee4 float delay, +0x1f04 flag [player object]
+"Player.action_lock_timer" = { offset = 0x1a34, size = 4 }       # float timer: while > 0 StartAction fails (0.5 s after actions 0x3b6/0x3b7) [player object]
+"Player.action_1c_cooldown" = { offset = 0x1a54, size = 4 }      # float timer: cooldown of action 0x1c (from tuning +0x824 ms) [player object]
+"Player.mode_state" = { offset = 0x1fe0, size = 16 }             # mode state machine block: +0x1ec0 previous byte, +0x1ec1 current, +0x1ec2 requested/next, +0x1ee4 float delay, +0x1f04 flag [player object]
 # unplaced (votes 21f0 x60, 20b0 x38): "Player.transform_block" = { offset = 0x20b0, size = 208 }       # Character transform storage; model-change restoration copies 12 qword pairs starting at +0x20c0. [player object]
-"Player.position" = { offset = 0x20c0, size = 16 }               # position (x, y, z floats) returned by GetPosition (vtable slot 2); Link Play snapshots write transform words into +0x20c0..+0x2178 [PlayerMgr+0x30 -> player]
+"Player.position" = { offset = 0x2200, size = 16 }               # position (x, y, z floats) returned by GetPosition (vtable slot 2); Link Play snapshots write transform words into +0x20c0..+0x2178 [PlayerMgr+0x30 -> player]
 # unplaced (votes 25ac x6, 2404 x5): "Player.heading" = { offset = 0x2404, size = 4 }                 # character yaw in radians, same convention as atan2(dx, dz) of the movement direction [PlayerMgr+0x30 -> player]
-"Player.form_request" = { offset = 0x3778, size = 24 }           # form request block: +0x10 u16 form, +0x12 u16 motion played for the change (0x3b2 for the standard change), +0x14 u8 go [PlayerMgr+0x30 -> player]
-"Player.pending_action_id" = { offset = 0x3860, size = 2 }       # u16 pending action id (params at +0x3864, +0x38a8, +0x38b0); started by 0x298b20 when allowed [player object]
+"Player.form_request" = { offset = 0x3998, size = 24 }           # form request block: +0x10 u16 form, +0x12 u16 motion played for the change (0x3b2 for the standard change), +0x14 u8 go [PlayerMgr+0x30 -> player]
+# unplaced (the 2.0.1a writer is a resident method; the player offset is not found for 3.0.0): "Player.pending_action_id" = { offset = 0x3860, size = 2 }       # u16 pending action id (params at +0x3864, +0x38a8, +0x38b0); started by 0x298b20 when allowed [player object]
 # unplaced (votes 6864 x4): "Player.local_mode_byte" = { offset = 0x5a34, size = 1 }         # local mode tested by the +0x200 virtual together with +0x5a39 [a player actor]
-"Player.form" = { offset = 0x5a44, size = 2 }                    # u16: the character number of the form the player is in (1 = human form) [PlayerMgr+0x30 -> player]
+"Player.form" = { offset = 0x6874, size = 2 }                    # u16: the character number of the form the player is in (1 = human form) [PlayerMgr+0x30 -> player]
 # unplaced (votes 6876 x2): "Player.form_wanted" = { offset = 0x5a46, size = 2 }             # u16: the form asked for; read and written by virtuals 0x6671b0/0x6671bc [PlayerMgr+0x30 -> player]
 # unplaced (votes 689a x2): "Player.last_item_action_ids" = { offset = 0x5a6a, size = 8 }    # last used item / action ids, +0x5a6a..+0x5a70 (written by 0x2ed280) [player object]
 # unplaced (small offset, struct not checked for 3.0.0): "PlayerMgr.player_pool" = { offset = 0x10, size = 8 }            # pointer to the player pool, 4 x 0xab10 bytes (0x2ac40) [*(0x3561928)]
@@ -2701,7 +2701,7 @@ AddOnManager = "main+0x36e3cd8"                  # pointer to the add-on content
 # unplaced (small offset, struct not checked for 3.0.0): "MovementController.position" = { offset = 0x20, size = 16 }     # authoritative position vec4 while moving; +0x24 y clamped to [-100,15000]; +0x60/+0x64/+0x68 Euler angles [movement component + 0xbc0 (getter 0xa06e48)]
 # unplaced (small offset, struct not checked for 3.0.0): "MovementController.air_move_accum" = { offset = 0xf0, size = 16 } # air move accumulator: AddAirMove adds here (y clamped -100..15000; if +0xe4 bit0 only y) [movement component + 0xbc0]
 "Player.body" = { offset = 0x19c8, size = 8 }                    # pointer to the player's body (pool entry of 0x3561770) [player object]
-"Player.impulse_lock_timer" = { offset = 0x190c, size = 4 }      # float timer: while > 0 impulses are ignored [player object]
+"Player.impulse_lock_timer" = { offset = 0x1a2c, size = 4 }      # float timer: while > 0 impulses are ignored [player object]
 "Player.physics_push_active" = { offset = 0x25db, size = 1 }     # byte: physics/push active (gates impulses) [player object]
 
 # Items and drops (existing research notes)
@@ -2774,7 +2774,7 @@ AddOnManager = "main+0x36e3cd8"                  # pointer to the add-on content
 # unplaced (small offset, struct not checked for 3.0.0): "ShopScreen.lock_flags" = { offset = 0xb0, size = 8 }            # pointer to one flag per shop entry (0 allowed, 1 locked); count at +0xb8; the entry under check is [screen+0xa8] [shop screen (UI class 0x10f, vtable 0x33361a0)]
 
 # Photos (existing research notes)
-"Player.photo_mode_handle" = { offset = 0x53c0, size = 8 }       # actor field passed to the photo mode entry [a player actor]
+"Player.photo_mode_handle" = { offset = 0x57e0, size = 8 }       # actor field passed to the photo mode entry [a player actor]
 "Save.photo_done_history" = { offset = 0x7187e1, size = 1 }      # m_photoDoneHistory bit 0 at +id for positive ids
 # unplaced (votes 718861 x6): "Save.photo_frame_history" = { offset = 0x6fab89, size = 1 }     # photo frame history bit 0 per id (1..63) (effect 1f)
 "Save.photo_slot_save_data" = { offset = 0x125e800, size = 8 }   # stage's shared m_photoSlotSaveData (placed photos); size of the table not given
@@ -2852,7 +2852,7 @@ AddOnManager = "main+0x36e3cd8"                  # pointer to the add-on content
 # unplaced (votes b6608 x3): "OnlineMgr.handover_fsm" = { offset = 0xb3350, size = 4 }        # host handover FSM state; 0xffffffff idle; host sets 0, visitor 3 to start; FSM waits for every member at state 5
 "OnlineMgr.engine_command" = { offset = 0xb667c, size = 4 }      # engine command word (-1 idle): 1 search, 2 join, 7 open own island, 8 visit, 9 go online; results 2, 4, 0xe, 0x10 [*(main+0x3561a20)]
 # unplaced (no evidence): "OnlineMgr.visit_request_state" = { offset = 0xb3ae4, size = 4 } # visit request state: 1 -> 8 -> 9 -> idle (negative) during a queued island visit [*(main+0x3561a20)]
-"Player.net_slot" = { offset = 0x5a38, size = 1 }                # character's network slot (host = NM+0xb3380); returned by vt+0x4a8 [a player character]
+"Player.net_slot" = { offset = 0x6868, size = 1 }                # character's network slot (host = NM+0xb3380); returned by vt+0x4a8 [a player character]
 # unplaced (no evidence): "Save.member_uuids" = { offset = 0x13d32ff, size = 17 }          # 4 per-slot member UUIDs, stride 0x11 (= (R+0x7419b0)+0xc9194f); size = one UUID
 "Save.member_records" = { offset = 0x1492d18, size = 184 }       # 4 member records of 0xb8 bytes: name 17 B, +0x11 UUID, +0x44 int -1, +0x59 ability bits (record base R+0x14c2a40: 0xb8-byte record at +8)
 "Save.talk_records_host_copy" = { offset = 0x1526a78, size = 58800 } # visitor's runtime copy of the host's talk records (own + 0x14c2c08 scheme)

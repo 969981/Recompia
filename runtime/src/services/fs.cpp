@@ -18,6 +18,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 
 #include "fs_romfs.h"
@@ -315,6 +316,14 @@ void trace(const std::shared_ptr<fs::SaveOverlay>& ov, const std::string& label,
     if (ov && ov->tracing()) NXLOG_I("fs.trace", "%s %s%s%s -> 0x%x", op, label.c_str(), p.c_str(), more.c_str(), r);
 }
 
+// The first read of a save file that is not there names it in the log (a game that misses one may only show it much later, #1306).
+bool first_missing_save_file(const std::string& name) {
+    static std::mutex mu;
+    static std::set<std::string> told;
+    std::lock_guard<std::mutex> lk(mu);
+    return told.size() < 64 && told.insert(name).second;
+}
+
 std::shared_ptr<Service> make_filesystem(std::shared_ptr<Volume> v, std::string label, std::shared_ptr<fs::SaveOverlay> ov = nullptr) {
     return make_iface("nn::fssrv::sf::IFileSystem", [v, label, ov](Service& s) {
         s.add_cmd(0, "CreateFile", [v, label, ov](Request& req, Response&) -> uint32_t {
@@ -452,6 +461,8 @@ std::shared_ptr<Service> make_filesystem(std::shared_ptr<Volume> v, std::string 
                     static std::atomic<int> told{0};
                     if (told.fetch_add(1, std::memory_order_relaxed) < 20)
                         NXLOG_W("fs", "OpenFile %s%s for writing failed (mode %u) -> 0x%x", label.c_str(), p.c_str(), mode, r);
+                } else if (r == fs::rc::kPathNotFound && v->journalled() && first_missing_save_file(label + p)) {
+                    NXLOG_I("fs", "OpenFile %s%s: the save has no such file", label.c_str(), p.c_str());
                 } else {
                     NXLOG_D("fs", "OpenFile %s%s (mode %u) -> 0x%x", label.c_str(), p.c_str(), mode, r);
                 }

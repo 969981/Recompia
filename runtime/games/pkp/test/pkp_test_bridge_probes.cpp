@@ -343,14 +343,11 @@ std::string build_r_digest(uint64_t base) {
         if (guest::ok(root + d.from, d.to - d.from)) {
             const uint8_t* p = reinterpret_cast<const uint8_t*>(root + d.from);
             const size_t n = d.to - d.from;
-            const bool has_own = L::touches_client_own(d.from, n);
-            if (has_own) {
-                for (size_t k = 0; k < n; ++k) {
-                    if (L::touches_client_own(d.from + k, 1)) continue;
-                    h = world::proto::fnv1a_step(h, p + k, 1);
-                }
-            } else {
-                h = world::proto::fnv1a_step(h, p, n);
+            for (size_t k = 0; k < n; ++k) {
+                const uint8_t own = L::client_own_bits(d.from + k);
+                if (own == 0xff) continue;
+                const uint8_t shared = p[k] & static_cast<uint8_t>(~own);
+                h = world::proto::fnv1a_step(h, &shared, 1);
             }
         } else {
             h = 0;

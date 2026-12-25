@@ -17,7 +17,7 @@ account mode (create, matchmaking record, island upload). On 0.15.1, from the la
 the gateway and the game, which hosted its island and uploaded it; skipped (signed out), Play started the game as before, and a
 Cloud Island trip ended in the game's own error dialog (2321-4992) without reaching the server.
 
-Not done: more than two players, a relay for strict NATs, TLS in the runtime, a lifter site for the fiber switch (see below).
+Not done: more than two players, a relay for strict NATs, TLS in the runtime.
 
 ## Configuration (`pkp.ini`)
 
@@ -118,8 +118,8 @@ Other computed targets in that range are jump-table labels and must not become e
 
 ## Version-specific parts still in the runtime
 
-`network_cloud.cpp` redirects `nn::os::detail::DispatchFiberContext` (sdk+0x14f648 in 2.0.1a) to host fibers by patching the lifted
-function at run time, and answers one thread entry (main+0x1769584) on the host. Both belong in the lifter as sites.
+`network_cloud.cpp` runs `nn::os::detail::DispatchFiberContext` (sdk+0x14f648, the same sdk in 2.0.1a and 3.0.0) on host fibers, from
+the entry hook in `recomp/games/pkp/sdk.sites`. A game built before that site was added must be rebuilt.
 
 ## Testing with two copies of one save
 

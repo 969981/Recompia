@@ -931,6 +931,7 @@ void hid_reset() {
     s.nm_btn_left = s.nm_btn_right = 0;
     s.nm_x = s.nm_y = -1;
     s.nm_logged = s.jcms_starts = s.active_logs = 0;
+    s.nm_moves = 0;
     s.vib214_logged = false;
     g_jc2_listed.store(false);
     g_jc2_active.store(false);

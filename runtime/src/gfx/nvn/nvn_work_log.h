@@ -23,7 +23,8 @@ struct WorkLog {
     struct Dispatch {
         char cs[16];
         uint32_t x, y, z;
-        uint32_t indirect;   // 1: x, y are the guest address of the arguments (low, high), z 0
+        uint16_t indirect;   // 1: x, y are the guest address of the arguments (low, high), z 0
+        uint8_t unbacked, overrun;   // of its own bindings: WorkLog::unbacked and overrun (at most 255)
     };
     struct Draw {
         char vs[16], fs[16];   // all zero: no such stage
@@ -33,21 +34,26 @@ struct WorkLog {
     Dispatch disp[kDispatches];
     Draw draw[kDraws];
     uint32_t ndisp = 0, ndraw = 0;    // recorded since reset; entry i is at [i % k]
+    // Buffer bindings of its dispatches and draws whose game memory the GPU could not have (note_unbacked, nvn_replay_bind.cpp), and those
+    // of them the shader may write and that are longer than what was bound: a write can go past the end.
+    uint32_t unbacked = 0, overrun = 0;
     std::atomic<uint64_t> sealed{0};  // the serial of the finished recording (release: the entries before it), 0 while recording
 
     void reset() {
-        ndisp = ndraw = 0;
+        ndisp = ndraw = unbacked = overrun = 0;
         sealed.store(0, std::memory_order_relaxed);
     }
     void seal(uint64_t serial) { sealed.store(serial, std::memory_order_release); }
 
-    void dispatch(const std::string& cs, uint32_t x, uint32_t y, uint32_t z, bool indirect) {
+    void dispatch(const std::string& cs, uint32_t x, uint32_t y, uint32_t z, bool indirect, uint32_t unbacked_of, uint32_t overrun_of) {
         Dispatch& e = disp[ndisp++ % kDispatches];
         key(e.cs, &cs);
         e.x = x;
         e.y = y;
         e.z = z;
         e.indirect = indirect;
+        e.unbacked = static_cast<uint8_t>(std::min<uint32_t>(unbacked_of, 0xff));
+        e.overrun = static_cast<uint8_t>(std::min<uint32_t>(overrun_of, 0xff));
     }
     void add_draw(const std::string* vs, const std::string* fs) {
         Draw& e = draw[ndraw++ % kDraws];

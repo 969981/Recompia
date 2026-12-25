@@ -244,11 +244,18 @@ void complete_serial(uint64_t serial) {
     if (done < serial) kernel::early_wake_fire();   // this call advanced it: game threads sleeping between sync polls go on (nvn_sync_wake.cpp)
 }
 
+// The timeline reads UINT64_MAX once the device is lost, which a thread can see before the loss is noted: kept out of gpu_reached, or
+// in_flight_report would take every submission for finished and name none (#1307).
+void note_gpu_reached(uint64_t v) {
+    if (v == UINT64_MAX) return;
+    for (uint64_t r = g->gpu_reached.load(std::memory_order_relaxed); r < v && !g->gpu_reached.compare_exchange_weak(r, v);) {}
+}
+
 uint64_t read_completed() {
     if (g && g->dev->device_lost()) return g->completed.load();
     uint64_t v = 0;
     if (g && g->timeline) vkGetSemaphoreCounterValue(g->dev->device(), g->timeline, &v);
-    if (g) for (uint64_t r = g->gpu_reached.load(std::memory_order_relaxed); r < v && !g->gpu_reached.compare_exchange_weak(r, v);) {}
+    if (g) note_gpu_reached(v);
     // [nvn] pool_copy: the GPU writes of every serial up to v go back into guest memory before v is published, so no caller (a sync wait,
     // a poll, the render thread's touch) sees a serial complete whose writes have not landed (nvn_pool_copy.cpp)
     if (g && pool_copy_any()) pcopy_land(v);
@@ -261,7 +268,7 @@ uint64_t read_completed_nowait() {
     if (g->dev->device_lost()) return g->completed.load(std::memory_order_acquire);
     uint64_t v = 0;
     if (g->timeline) vkGetSemaphoreCounterValue(g->dev->device(), g->timeline, &v);
-    for (uint64_t r = g->gpu_reached.load(std::memory_order_relaxed); r < v && !g->gpu_reached.compare_exchange_weak(r, v);) {}
+    note_gpu_reached(v);
     if (pool_copy_any()) {
         const uint64_t lm = pcopy_land_min();
         if (lm <= v) v = lm ? lm - 1 : 0;

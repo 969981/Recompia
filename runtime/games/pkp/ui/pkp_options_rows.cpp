@@ -289,6 +289,8 @@ constexpr Row kDisplay[] = {
     when(choice("Dynamic Resolution Mode", "GPU Time: lower the resolution when the GPU falls behind. Heat: also hold it below what keeps the phone from throttling, so the GPU can run cooler.",
                 {"GPU Time", "Heat"}, 2, [](const S&) { return settings::get_str(settings::Key::DynamicResolutionMode) == "thermal" ? 1 : 0; },
                 [](S&, int v) { settings::set_str(settings::Key::DynamicResolutionMode, v ? "thermal" : "gpu"); }), nxrt::host_is_phone),
+    choice("Shader Preparation Message", "The note at the bottom of the screen while shaders are still being prepared in the background.", kOffOn, 2,
+           ROW_BOOL(display.compile_note)),
 };
 
 constexpr Row kPerformance[] = {

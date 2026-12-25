@@ -666,6 +666,26 @@ static Mod *find_any(MtLoader *L, const char *id) {
     return NULL;
 }
 
+/* The i-th other name the mappings give the game version being played (`aliases` in <version>.toml), NULL past the last */
+static const char *game_alias(MtLoader *L, int i) {
+    MtToml *a = mt_toml_get(L->mappings, "aliases");
+    return a && a->type == MT_T_ARRAY && i < a->n && a->items[i]->type == MT_T_STRING ? a->items[i]->s : NULL;
+}
+static int made_for_game(MtLoader *L, const MtManifest *x) {
+    if (!x->games.n || mt_strs_find(&x->games, L->be.game_version) >= 0) return 1;
+    const char *name;
+    for (int i = 0; (name = game_alias(L, i)) != NULL; i++)
+        if (mt_strs_find(&x->games, name) >= 0) return 1;
+    return 0;
+}
+/* the set under the version itself wins over one under another name */
+static const MtHookSet *hooks_for_game(MtLoader *L, const MtManifest *x) {
+    const MtHookSet *set = mt_manifest_hooks_for(x, L->be.game_version);
+    const char *name;
+    for (int i = 0; !set && (name = game_alias(L, i)) != NULL; i++) set = mt_manifest_hooks_for(x, name);
+    return set;
+}
+
 static void check_mod(MtLoader *L, Mod *m) {
     if (!m->has_manifest) return;   /* LayeredFS data: nothing to check */
     MtManifest *x = &m->m;
@@ -673,7 +693,7 @@ static void check_mod(MtLoader *L, Mod *m) {
         mt_mod_message(m, MT_STATE_ERROR, "needs Modtopia %s; this is %s", x->loader, MT_CORE_VERSION);
         return;
     }
-    if (L->be.game_version && x->games.n && mt_strs_find(&x->games, L->be.game_version) < 0) {
+    if (L->be.game_version && !made_for_game(L, x)) {
         mt_mod_message(m, MT_STATE_OFF, "made for game version%s %s, not %s", x->games.n > 1 ? "s" : "", x->games.v[0], L->be.game_version);
         return;
     }
@@ -686,7 +706,7 @@ static void check_mod(MtLoader *L, Mod *m) {
         return;
     }
     if (x->nhooks && L->be.game_version) {
-        const MtHookSet *set = mt_manifest_hooks_for(x, L->be.game_version);
+        const MtHookSet *set = hooks_for_game(L, x);
         if (!set) {
             mt_mod_message(m, MT_STATE_OFF, "has no hook points for game version %s", L->be.game_version);
             return;

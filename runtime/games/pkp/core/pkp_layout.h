@@ -243,6 +243,9 @@ constexpr uint64_t kPackRequest = M(0x98d4a0), kPackRelease = M(0x98d820), kPack
 constexpr uint64_t kSavePosition = V300(0x75fb10ull, 0x7419f0ull);     // the local player's position while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSaveHeading = V300(0x75fb30ull, 0x741a10ull);      // the local player's heading while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSavePlayTime = V300(0x4b1d38ull, 0x4a5418ull);   // double: the save's play time in seconds (0x71011358e0 reads it for "PlayHour")
+// save root: the scripted time skip. State u8, 1 and 2 = running: the clock tick multiplies the frame time by the f32 rate before it
+// adds it to the time of day and to kSavePlayTime (3.0.0 0x710020e2b8, 2.0.1a 0x71001f79b8).
+constexpr uint64_t kSaveFastForward = V300(0x4b0d08u, 0x4a4404u), kSaveFastForwardRate = kSaveFastForward + 8;
 // The items (pkp_items.h has a slot's fields and how they were measured).
 constexpr uint64_t kSaveCommon = V300(0x1401df0ull, 0x13d4920ull);    // the common block
 constexpr uint64_t kBagOffline = 0x830;          // common block: the bag's slots while offline (m_useItemInventoryOffline)
@@ -2555,6 +2558,26 @@ inline constexpr OwnBytes kClientOwn[] = {
     {kPlayerNameRaw, kPlayerNameRaw + kPlayerNameLangs * kPlayerNameRawStride},   // the player's own name, once per language
     {kPlayerNameTable, kPlayerNameTable + kPlayerNameLangs * kPlayerNameTableStride},
 };
+// Single bits that are each player's own in a byte whose other bits are the world's.
+struct OwnBits {
+    uint32_t at;
+    uint8_t bits;
+};
+// The answer to "Always Display Handy Bag": a bit of the word that also holds the menu's tiles and the town's start. The game's setter
+// (player, on) reads the word, changes this bit and writes all four bytes back.
+constexpr uint32_t kHandyBagWord = V300(0x6ed4b8u, 0u), kHandyBagBit = V300(0x200u, 0u);
+constexpr uint64_t kHandyBagSet = V300(0x62db2cull, 0ull);
+inline constexpr OwnBits kClientOwnBits[] = {
+    {kHandyBagWord + 1, kHandyBagBit >> 8},
+};
+constexpr uint8_t client_own_bits(uint64_t at) {   // the bits of the byte at save root + `at` that are the player's own
+    for (const OwnBytes& o : kClientOwn)
+        if (at >= o.from && at < o.to) return 0xff;
+    uint8_t bits = 0;
+    for (const OwnBits& o : kClientOwnBits)
+        if (at == o.at) bits |= o.bits;
+    return bits;
+}
 constexpr bool touches_client_own(uint64_t at, uint64_t n) {   // any of the n bytes from save root + `at`
     for (const OwnBytes& o : kClientOwn)
         if (at + n > o.from && at < o.to) return true;
