@@ -26,6 +26,8 @@ void got(unsigned slot, uint32_t item);
 void broke(unsigned slot, uint8_t move, uint16_t object);
 // An event of the town's introduction (layout::kTownFirstStart, kTownWelcome) is over. `whole`: the player saw it to its end.
 void town_event_over(unsigned slot, uint32_t event, bool whole);
+// A player's action asks for this scene, and it is not queued yet.
+bool scene_waits(uint32_t scene);
 void game_frame(::Ctx* c, bool stage_up);
 
 }  // namespace nxrt::games::pkp::world::server::story_notices

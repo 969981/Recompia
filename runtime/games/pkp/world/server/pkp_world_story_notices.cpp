@@ -191,7 +191,7 @@ bool machine_talk(::Ctx* c, const Notice& n) {
     const char* no = actions::who_in(n.slot) != n.who ? "the player has left"
                      : waited > kPressSeconds ? (taken.empty() ? "it waited too long" : taken.c_str())
                      : !taken.empty() ? nullptr
-                     : !story_reader::machine_on(c, g_base) ? "the machine is off"
+                     : story_reader::machine_off(c, g_base) ? "the machine is off"
                      : nullptr;
     if (!no && (!taken.empty() || !queue_event(c, L::kMachineTalk, L::kMachineTalkCallback))) return false;
     if (!no) story_players::involved(n.slot, how(n.kind));
@@ -418,6 +418,10 @@ void town_event_over(unsigned slot, uint32_t event, bool whole) {
     n.a = L::kTownWelcome;
     put(std::move(n));
     g_welcome_waits = true;
+}
+
+bool scene_waits(uint32_t scene) {
+    return std::ranges::any_of(g_waiting, [&](const Notice& n) { return n.kind == StoryNoticeKind::Scene && n.a == scene; });
 }
 
 void game_frame(::Ctx* c, bool stage_up) {

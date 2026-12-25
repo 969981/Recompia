@@ -1573,7 +1573,8 @@ constexpr uint64_t kPlacePoint = V300(0x11f220, 0);
 // on. The machine is switched off again by its own talk. All three stand in kReaderPlace; the door and the machine at a point of it.
 constexpr uint8_t kReaderStage = 4;
 constexpr uint32_t kReaderPlace = 0x28c, kReaderDoorPoint = 3, kReaderMachinePoint = 7;
-constexpr uint16_t kReaderPart = 0xc89, kReaderDoorPart = 0xc88, kReaderMachinePart = 0xc87;
+// The part ids a placed record holds. The game's table gives each the kind it is of (0xc89, 0xc88, 0xc87), which no record holds.
+constexpr uint16_t kReaderPart = 0x966, kReaderDoorPart = 0x965, kReaderMachinePart = 0x964;
 // The press on the machine while it is on queues this event (kEventQueueAdd). Its callback gives the player an item, its last command switches
 // the machine off.
 constexpr uint16_t kMachineTalk = V300(0x106du, 0u), kMachineTalkCallback = 0xc2;
