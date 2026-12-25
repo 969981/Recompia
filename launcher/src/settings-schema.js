@@ -467,6 +467,7 @@ export const SECTIONS = [
           },
           { id: 'vsync', label: t('VSync'), type: 'toggle', ...fromSchema(controls('display', 'vsync')) },
           { id: 'fps_show', label: t('Frame rate counter'), type: 'toggle', ...fromSchema(controls('fps', 'show')) },
+          { id: 'compile_note', label: t('Shader preparation message'), type: 'toggle', ...fromSchema(controls('display', 'compile_note')) },
         ],
       },
     ],

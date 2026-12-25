@@ -9,6 +9,7 @@
 // layout (AppletAE/Storage/StorageHelper.cs MakeLaunchParams) and the GamePlay recording command id.
 // Adapted from SuperMarioWonderRecomp runtime/src/svc_am.cpp (MIT): the window controller's applet resource user id.
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -22,6 +23,7 @@
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/notices.h"
 #include "nxrt/services_api.h"
 #include "services_internal.h"
 
@@ -532,7 +534,8 @@ ServicePtr make_window_controller() {
 // docs/IPC_ANSWERS.md. The answers are an offline console's (no eShop, Nintendo Account, friends or GameShare guests), so they hold for
 // any game: the game's call sites below are where they were checked, not what they are tuned to. The software keyboard (LibraryAppletId 0x11) in its normal, full-screen form answers a text, the player select
 // (0x10) answers the one user or, for its network-account modes, that the player backed out; the error applet (0x0E) logs the error it
-// was given; the shop, friends, data management, network connection and GameShare matchmaking applets end as cancelled by the player
+// was given and shows it as a message over the picture; the shop, friends, data management, network connection and GameShare
+// matchmaking applets end as cancelled by the player
 // (offline: nothing to buy, invite, free or connect to). An applet id nothing here knows ends at once with no output. Command ids
 // follow the Switchbrew "Applet Manager services" page (IAppletAccessor / ILibraryAppletAccessor). The keyboard storages follow Ryujinx
 // src/Ryujinx.HLE/HOS/Applets/SoftwareKeyboard (MIT: SoftwareKeyboardConfig, the 0x7D8-byte output) and Eden / yuzu
@@ -890,7 +893,8 @@ const char* cancelled_applet(uint32_t id) {
 // module: ShowError 0x38e580, ShowApplicationError 0x38ead0, ApplicationErrorArg 0x38fb9c..0x38fe60). Type 0 (ShowError(Result), 0x20
 // bytes): the Result at 0x10. Type 4 (a pctl Result, 12 bytes): the Result at 8. Type 2 (ApplicationErrorArg, 0x1014 bytes): u32
 // error code number at 8, language code char[8] at 0xC, dialog message char[0x800] at 0x14, full-screen message char[0x800] at 0x814.
-// Nothing is shown: the error is logged and the applet ends as if the player closed it (no output, GetResult success).
+// The system's dialog is not drawn: the error is logged, shown over the picture (nxrt/notices.h) and the applet ends as if the player
+// closed it (no output, GetResult success).
 std::string read_c_text(const Bytes& b, size_t off, size_t cap) {
     std::string t;
     for (size_t i = 0; i < cap && off + i < b.size(); ++i) {
@@ -901,6 +905,15 @@ std::string read_c_text(const Bytes& b, size_t off, size_t cap) {
     return t;
 }
 
+// One source, so an error the game raises again replaces its message instead of adding one. The game's text is in the player's language;
+// where the overlay's font cannot draw it, our English line with the number is shown instead.
+void show_error(const std::string& text, const std::string& number) {
+    constexpr double kSeconds = 12.0;
+    const std::string ours = "The game reported an error (" + number + ")";
+    if (text.empty()) notices::post("am.error", ours, kSeconds);
+    else notices::post_with_fallback("am.error", text + "\n(" + number + ")", ours, kSeconds);
+}
+
 void error_applet_start(AppletState& a) {
     std::shared_ptr<Bytes> arg = a.in_data.size() > 1 ? a.in_data[1] : nullptr;
     if (!arg || arg->empty()) {
@@ -909,8 +922,10 @@ void error_applet_start(AppletState& a) {
         const uint8_t type = (*arg)[0];
         if (type == 0 || type == 4) {
             const uint32_t r = read_at<uint32_t>(*arg, type == 0 ? 0x10 : 8, 0);
-            NXLOG_I("am", "error applet: the game shows error %04u-%04u (result 0x%x, argument type %u, %zu bytes)", 2000 + (r & 0x1FF),
-                    (r >> 9) & 0x1FFF, r, type, arg->size());
+            char number[16];
+            std::snprintf(number, sizeof number, "%04u-%04u", 2000 + (r & 0x1FF), (r >> 9) & 0x1FFF);
+            NXLOG_I("am", "error applet: the game shows error %s (result 0x%x, argument type %u, %zu bytes)", number, r, type, arg->size());
+            show_error({}, number);
         } else if (type == 2) {
             const uint32_t code = read_at<uint32_t>(*arg, 8, 0);
             const std::string lang = read_c_text(*arg, 0xC, 8);
@@ -918,6 +933,7 @@ void error_applet_start(AppletState& a) {
             const std::string full = read_c_text(*arg, 0x814, 0x800);
             NXLOG_I("am", "error applet: the game shows application error %u (language \"%s\"): dialog \"%s\", full screen \"%s\"", code,
                     lang.c_str(), dialog.c_str(), full.c_str());
+            show_error(dialog.empty() ? full : dialog, std::to_string(code));
         } else {
             NXLOG_I("am", "error applet: argument type %u (%zu bytes), not decoded", type, arg->size());
         }

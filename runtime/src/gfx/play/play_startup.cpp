@@ -157,6 +157,8 @@ bool load() {
     if (!config_has("nvn", "prewarm")) config_set("nvn", "prewarm", st.settings.display.shader_prewarm ? "true" : "false");
     // ASTC texture quality: the file's choice becomes [gfx] astc_quality unless the ini or the environment set it (the texture back end reads it at its first ASTC texture).
     if (!config_has("gfx", "astc_quality")) config_set("gfx", "astc_quality", st.settings.display.astc_quality.c_str());
+    // The shader note: [nvn] compile_note in the ini or the environment wins over the file; the page then shows what is in force.
+    st.settings.display.compile_note = config_get_bool("nvn", "compile_note", st.settings.display.compile_note);
     // Audio: a volume or device set in the ini or the environment wins over the file; the page then shows what is in force.
     if (config_has("audio", "volume")) st.settings.audio.volume = audio::master_volume();
     else audio::set_master_volume(static_cast<float>(st.settings.audio.volume));
@@ -231,6 +233,11 @@ static uint64_t video_memory_bytes(gfx::Device* dev) {
 static bool is_small(uint64_t vram) { return vram != 0 && vram <= (4608ull << 20); }
 
 bool small_video_memory(const DisplaySettings& d) { return d.vram_cap && is_small(video_memory_bytes(g().device)); }
+
+uint64_t discrete_video_memory() {
+    gfx::Device* dev = g().device;
+    return dev && dev->gpu().type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? video_memory_bytes(dev) : 0;
+}
 
 static void cap_default_size(const DisplaySettings& d, gfx::Device* dev, int* ww, int* wh) {
     if (!d.vram_cap) return;

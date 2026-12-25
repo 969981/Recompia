@@ -134,6 +134,7 @@ struct HidState {
     uint64_t nm_btn_left = 0, nm_btn_right = 0;   // NmouseButtonConfigJoy{Left,Right}Jcms (8 bytes each), stored only
     int32_t nm_x = -1, nm_y = -1;           // last sampled pointer (-1: none yet)
     uint32_t nm_logged = 0, jcms_starts = 0, active_logs = 0;
+    uint64_t nm_moves = 0;                  // samples in which the pointer moved since the mouse was last put on its surface
     bool vib214_logged = false;
     std::atomic<int> resources{0};          // live IAppletResource objects
     std::atomic<bool> background{true};     // the thread samples only when this is set

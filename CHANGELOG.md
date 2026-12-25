@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.26.3 (build D: Djinn Hotfix a3)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). Everybody needs one new build of the game, whether you come from 0.25.11 or from 0.26.x: the launcher does it during the update, from a few minutes to an hour, depending on your PC. If it shows **Finish update** afterwards, press it once. On Android, press **Set up again** once. Saves, co-op worlds and shaders are kept, no shader is translated again.
+
+**Co-op:** if you play co-op, open **Recompia: Co-op** once the game is built and press **Update co-op** once. Everybody in a co-op world needs 0.26.3, the player who runs the server too: it cannot play together with older versions.
+
+If you come from 0.25.11, you also get everything from 0.26.0 to 0.26.2 below, with co-op (beta).
+
+### Graphics
+- Fixed towns that stop loading at high render resolutions (above about 1620p) on graphics cards with 8 GB or more: the game now gets the graphics memory it needs (#1305).
+  - In co-op at 4K, Pokémon, their icons, your transformations (such as Glide) and the inside of houses no longer stay missing for this reason (#1480, #1483, #1484).
+  - On a card with less memory, set the render resolution to 1440p or lower and start the game again if this happens.
+- Fixed coloured noise over the 3D picture with FSR 3 on some AMD handhelds on Linux (#1404).
+- Fixed the F1 menu, frame rate counter, messages and on-screen keyboard disappearing when the output switches between HDR and SDR while the game runs (#736).
+- Changed how phones with a PowerVR graphics chip keep game memory: the way Mali phones do, which should stop the flickering and freezes (#1230). It uses more memory.
+- Added a setting for the "Preparing shaders" message, in Settings (Display) and in the launcher (#1147).
+
+### Online
+- Fixed the crash when going to a Cloud Island on Apple silicon Macs (#1375).
+- The game's error messages, for example a refused online connection, now appear on screen instead of nothing happening (#1283).
+
+### Launcher and Set up
+- Fixed Set up starting over again and again on macOS with "Tune for this CPU" on (#1399).
+- Fixed the optimized build on Windows, which stopped with "profile uses zlib compression" (#1186). After a failed Set up its options are on the page again, so you can switch the optimized build off.
+- Fixed Set up building other game files than the ones you chose (#1286). It also tells you the reason if the game it built can't be played.
+- Fixed updates that fail on exFAT drives (#1224). If yours is stuck, unpack this release's zip over your install once; later updates work from the launcher.
+- The Save Editor now says what went wrong when loading or writing a save fails, instead of only "PokoHex could not continue" (#1421).
+
+### Mods
+- Fixed names in the 3.0.0 mapping that pointed at the wrong place, such as the player's position and form and some screens (#1433).
+- Fixed mods that name game version "2.0.1a" being turned off on 2.0.1a (#879).
+
+### Logs
+- The log now names the file the game could not load when a loading screen stays black (#1371, #1325).
+- The log now names save files that are missing or were renamed by a sync program such as iCloud Drive (#1306, #1037).
+- The log now names the work the graphics card had not finished when the graphics device is lost, and which buffers had no memory (#1307).
+- The log now says why DLSS or FSR 3 cannot work out the camera (#1357).
+- Linux and macOS: what the game reports when it fails to start is kept in `pkp_stderr.txt` and included in the saved logs (#1428).
+
+## 0.26.2 (build D: Dullahan Hotfix a2)
+
+**Update** in the desktop launcher. If you play co-op, open **Recompia: Co-op** afterwards and press **Update co-op** once if the page asks for it. Single-player needs nothing more. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.2, the player who runs the server too: 0.26.1 and 0.26.2 cannot play together.
+
+### Fixed
+- With "Always Display Handy Bag" on, the mouse works in play again (#1455): the left button uses the selected move, and the mouse turns the camera. The Handy Bag on the screen was taken for an open menu. Single-player and co-op.
+
+### Co-op (beta)
+- Fixed Rock Smash on objects such as wooden fences and wooden paths (#1451). Without a meal, it emptied their bar but they stayed. They now break and drop their item, as in single-player.
+- Fixed "Always Display Handy Bag" in co-op: your answer is your own. It stays when you join again or change areas, on this PC, and does not change the other players' screens.
+
 ## 0.26.1 (build D: Dryad Hotfix a1)
 
 **Update** in the desktop launcher. If you play co-op, open **Recompia: Co-op** afterwards and press **Update co-op** once: the two co-op programs are built again, which can take a while. Single-player needs nothing more. Your saves, co-op worlds and translated shaders are kept. Everybody in a co-op world needs 0.26.1, the player who runs the server too: 0.26.0 and 0.26.1 cannot play together.

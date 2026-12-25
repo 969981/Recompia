@@ -330,9 +330,10 @@ def profile_tools(profdata=None):
 def use_options(tune_cpu=False, optimize=False, profile=None, order=None, generate=None, runtime=None, profile_hash=None):
     """Re-binds CXXFLAGS and LINK_EXTRA for the player's build options (main() and check(), after use_target()); the same semantic
     flags, no fast-math. tune_cpu: -mcpu=native, stamped as native_cpu(). generate: the test version (-fprofile-generate, counter
-    promotion off: it never finishes on some lifted units; pgo/profile_writer.cpp saves the counts to `generate`). profile: -O2 with
-    the profile (cold code size-optimised and split off: Snapdragon 8 Gen 3 cycles per frame -10.7 %, -7.3 % at -O1), function
-    sections, hot functions together; clang's warnings off but the mismatch ones (-Wbackend-plugin), which compile_all() counts.
+    promotion off: it never finishes on some lifted units; function names not compressed: the official Windows llvm-profdata is built
+    without zlib and cannot read them, #1186; pgo/profile_writer.cpp saves the counts to `generate`). profile: -O2 with the profile
+    (cold code size-optimised and split off: Snapdragon 8 Gen 3 cycles per frame -10.7 %, -7.3 % at -O1), function sections, hot
+    functions together; clang's warnings off but the mismatch ones (-Wbackend-plugin), which compile_all() counts.
     The player's files are named by content in stamps and cache keys (STAMP_FORM), so a moved game folder keeps them."""
     global CXXFLAGS, LINK_EXTRA, OPTIONS, BASE_CXXFLAGS
     if BASE_CXXFLAGS is None:           # every call starts from the target's own flags (a build makes the test version first)
@@ -349,7 +350,8 @@ def use_options(tune_cpu=False, optimize=False, profile=None, order=None, genera
             flags.append('-mno-avx512ifma')
             print('Tune for this CPU: AVX-512 IFMA left out on this processor (%s): the compiler crashes with it (#1097)' % cpu.split(':')[0], flush=True)
     if generate:
-        flags += ['-fprofile-generate=' + os.path.dirname(generate), '-mllvm', '-do-counter-promotion=false']
+        flags += ['-fprofile-generate=' + os.path.dirname(generate), '-mllvm', '-do-counter-promotion=false',
+                  '-mllvm', '-enable-name-compression=false']
         STAMP_FORM['-fprofile-generate=' + os.path.dirname(generate)] = '-fprofile-generate'
         link += [WRITER_DEFINE % json.dumps(generate), os.path.join(PGO_DIR, 'profile_writer.cpp')]
         if runtime:                     # Zig links no profile runtime of its own
@@ -652,9 +654,10 @@ def check(out, asked=None):
         why = built_options(out, done, done['tools']['options'])
         if why:
             return False, why, False
-        pgo = load_pgo()
-        if made.get('optimize') and not out.prepared and pgo.mismatched(out.at('done.json'), pgo.Store(out.game), pgo.key(done)):
-            return False, 'the game code changed: the optimized build makes a new profile', False
+        if made.get('optimize') and not out.prepared:   # pgo/ only for an optimized build: a tuned one needs none of it (#1399)
+            pgo = load_pgo()
+            if pgo.mismatched(out.at('done.json'), pgo.Store(out.game), pgo.key(done)):
+                return False, 'the game code changed: the optimized build makes a new profile', False
     # the stamp of the game build this build was made for (done.json main_build_id: 2.0.1a's main201.sites, its module table), not
     # the one selected now: --check and --adopt read no dump and start on 3.0.0, so a 2.0.1a build read as "this release changes
     # sites" (0.25.0: every update of a 2.0.1a install stopped at adopt). The selection is restored for the caller.

@@ -44,7 +44,16 @@ bool ignored_layout(const Pane& p) {
     return !s.ig_ignore.empty() && s.ig_ignore.count(static_cast<uint64_t>(p.lay_id) << 32 | p.lay_sub);
 }
 
-void pick_extend(const std::vector<int>& items, float big) {
+// The Handy Bag on the world HUD (always shown, or for a moment while the player changes the item in hand) is the same layout as the bag's
+// row, with the same cursors on its slots. There it is no menu: the game plays on, so its cursors never count (#1455). No screen of the
+// game's stack is open then, or only a question or talk over the world; under the bag's own questions the bag is open.
+bool pouch_on_hud() {
+    const uint64_t base = st().base;
+    const screens::Kind top = screens::top(base, 0).kind;
+    return top == screens::Kind::None || (top == screens::Kind::Talk && screens::top(base, 0, 1).kind == screens::Kind::None);
+}
+
+void pick_extend(const std::vector<int>& items, float big, bool hud_pouch) {
     State& s = st();
     s.mode = 0;
     s.group.clear();
@@ -90,6 +99,7 @@ void pick_extend(const std::vector<int>& items, float big) {
     for (size_t c = 0; c < s.panes.size(); ++c) {
         const Pane& cp = s.panes[c];
         if (!cp.cursor || cp.area() > big || cp.lay < 0 || cp.lay >= static_cast<int>(rep.size()) || ignored_layout(cp)) continue;
+        if (hud_pouch && cp.lay_id == layout::kLayHandyRow) continue;
         const int mine = rep[cp.lay];
         if (mine < 0) continue;
         const uint32_t id = s.layouts[cp.lay].id;
@@ -122,6 +132,7 @@ void pick(float px, float py, bool inside) {
     std::vector<int> items(s.layouts.size(), 0);
     for (const Pane& p : s.panes)
         if (p.item && p.area() <= big && p.lay >= 0 && p.lay < static_cast<int>(items.size())) ++items[p.lay];
+    const bool hud_pouch = pouch_on_hud();
     float best = 1e30f;
     int rejected_arrow = 0, rejected_lone = 0;
     for (size_t c = 0; c < s.panes.size(); ++c) {
@@ -136,6 +147,8 @@ void pick(float px, float py, bool inside) {
         // the cursor's name rules, once per cursor (they read only cp.name; the entry loop below changes no pane)
         const bool arrow = advance_mark(cp);
         const bool down = arrow && has(std::string(cp.name), "180");
+        float reach = 1e30f;   // the distance to `entry`, the one this cursor marks
+        int entry = -1;
         for (size_t i = 0; i < s.panes.size(); ++i) {
             const Pane& p = s.panes[i];
             if (!p.item || p.area() > big || p.lay < 0) continue;
@@ -147,16 +160,21 @@ void pick(float px, float py, bool inside) {
             const float qx = cp.cx(), qy = down ? cp.y1 + (cp.y1 - cp.y0) * 0.25f : cp.cy();
             const float d = p.dist(qx, qy) + 0.001f * std::hypot(p.cx() - qx, p.cy() - qy);
             // on a tie (the cursor over a row container and its slot) the smaller entry wins
-            if (d < best || (d == best && s.focused >= 0 && p.area() < s.panes[s.focused].area())) {
-                best = d;
-                s.cursor = static_cast<int>(c);
-                s.focused = static_cast<int>(i);
+            if (d < reach || (d == reach && entry >= 0 && p.area() < s.panes[entry].area())) {
+                reach = d;
+                entry = static_cast<int>(i);
             }
+        }
+        const bool marks_pouch = hud_pouch && entry >= 0 && s.panes[entry].lay_id == layout::kLayHandyRow;
+        if (entry >= 0 && !marks_pouch && (reach < best || (reach == best && s.focused >= 0 && s.panes[entry].area() < s.panes[s.focused].area()))) {
+            best = reach;
+            s.cursor = static_cast<int>(c);
+            s.focused = entry;
         }
         if (arrow && (s.cursor != static_cast<int>(c))) ++rejected_arrow;
     }
     if (best > 160.f) s.cursor = s.focused = -1;
-    pick_extend(items, big);
+    pick_extend(items, big, hud_pouch);
     if (inside && s.mode == 2) {
         float hb = 1e30f;
         for (int i : s.group) {

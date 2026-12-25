@@ -342,6 +342,8 @@ const SettingDef kTable[] = {
      .doc = "Shadow map resolution: the game's shadow maps made 2x (high), 3x (very_high), 4x (ultra) or 8x (extreme) larger per side. Live."},
     {ROW("display", "bloom", Bool), FLAG(display.bloom), .doc = "The game's bloom."},
     {ROW("display", "chromatic_aberration", Bool), FLAG(display.chromatic_aberration), .doc = "The game's chromatic aberration."},
+    {ROW("display", "compile_note", Bool), FLAG(display.compile_note), .nxrt_key = "nvn.compile_note",
+     .doc = "The 'Preparing shaders (N left)' note at the bottom of the screen while background threads still have shader work. Live."},
     {ROW("display", "quality_preset", Custom), CUSTOM(read_quality_preset, write_quality_preset), .word_fn = quality_preset_words, .syntax = "choice",
      .doc = "The set of values last picked on the F1 Graphics page (games with quality hooks); custom after a change by hand."},
     {ROW("display", "fast_gpu_memory", Bool), FLAG(display.fast_gpu_memory), .nxrt_key = "nvn.pool_mirror",

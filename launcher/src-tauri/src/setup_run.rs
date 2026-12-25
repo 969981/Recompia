@@ -53,6 +53,7 @@ pub fn run(dir: &Path, cfg: &Config, gentle: bool, cancel: &AtomicBool, emit: &m
         if cancel.load(Ordering::SeqCst) {
             return Ok(None);
         }
+        gamebuild::look_again();
         if cfg.optimized_build {
             gamebuild::retry_optimized(dir);
         }
@@ -78,12 +79,16 @@ pub fn run(dir: &Path, cfg: &Config, gentle: bool, cancel: &AtomicBool, emit: &m
         if !host::native_game() && package_b {
             mods::refresh_plan(dir)?;
         }
+        if let Some(named) = dump::point_ini_at_build(dir, &chosen)? {
+            log(&format!("pkp.ini named another game update ({named}): it now names {}", chosen.exefs));
+        }
         settings::ensure_play_paths(dir, &chosen.exefs, &chosen.romfs, &chosen.romfs_base, &report_dump.aoc_dir)?;
         let save = Some(saveimport::locate(dir).0);
         if host::native_game() {
             let count = host::native_set_up_install(dir, options, gentle, save, Some(&log), cancel, &mut |phase, done, total, message| {
                 report(progress(phase, done, total, message));
             })?;
+            finished_build(dir, cfg, &tools)?;
             return Ok(Some(format!("Setup finished: {count} shaders translated.")));
         }
 
@@ -110,8 +115,11 @@ pub fn run(dir: &Path, cfg: &Config, gentle: bool, cancel: &AtomicBool, emit: &m
             limit: 0,
             compact: !cfg.loose_shaders,
         };
-        run_windows(&tools, package_b, &mut build, &job, cancel, &mut report)
-            .map(|done| done.then(|| "Setup finished.".to_string()))
+        if !run_windows(&tools, package_b, &mut build, &job, cancel, &mut report)? {
+            return Ok(None);
+        }
+        finished_build(dir, cfg, &tools)?;
+        Ok(Some("Setup finished.".to_string()))
     })();
 
     let end = match result {
@@ -122,6 +130,14 @@ pub fn run(dir: &Path, cfg: &Config, gentle: bool, cancel: &AtomicBool, emit: &m
     };
     log(&format!("=== Set up ended: {}: {}", end.state, end.message));
     end
+}
+
+/// The last step of Set up: the build in place is the one Play accepts. Otherwise the launcher asks for Set up again and nothing says
+/// why (#1274, #1286), so the reason is Set up's error. The options are read again: a play-test that did not pass built the
+/// normal game (Config::build_options_for).
+fn finished_build(dir: &Path, cfg: &Config, tools: &Path) -> Result<(), String> {
+    let why = gamebuild::is_package_b(tools).then(|| gamebuild::not_current(dir, tools, cfg.build_options_for(dir))).flatten();
+    why.map_or(Ok(()), |why| Err(format!("Set up ran to its end, but the game it built is not ready to play: {why}")))
 }
 
 fn paused() -> Progress {
@@ -136,7 +152,10 @@ fn run_windows(
     cancel: &AtomicBool,
     report: &mut dyn FnMut(Progress),
 ) -> Result<bool, String> {
-    if package_b && !gamebuild::is_built(&build.game_dir, tools_dir, build.options) {
+    if let Some(why) = package_b.then(|| gamebuild::not_current(&build.game_dir, tools_dir, build.options)).flatten() {
+        if let Some(log) = &build.log {
+            log(&format!("building the game: {why}"));
+        }
         let tools = gamebuild::find_tools(tools_dir, &build.game_dir)?;
         if !gamebuild::run(build, &tools, cancel, |t| report(progress(&t.phase, t.done, t.total, t.message)))? {
             return Ok(false);

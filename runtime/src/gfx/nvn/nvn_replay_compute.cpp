@@ -493,7 +493,9 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     g_shadowing = compute_shadows_on();
     g_shadow_uses.clear();
     g_sh_barrier = g_sh_copied = false;
+    const uint32_t unbacked0 = F->work->unbacked, overrun0 = F->work->overrun;
     bind_sets(*pl, VK_PIPELINE_BIND_POINT_COMPUTE);
+    const uint32_t unbacked = F->work->unbacked - unbacked0, overrun = F->work->overrun - overrun0;
     if (g_sh_copied) {
         memory_barrier(F->cb);     // the copies into the shadows before the dispatch reads them
         gstamp("shadow in");
@@ -501,8 +503,8 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     // The submission's work log names the dispatch (shader, groups or the guest address of indirect arguments) in the device-lost log and
     // the freeze dump while the GPU has not finished it, on every vendor. [gfx] gpu_checkpoints: a checkpoint before it says how far the
     // GPU got (one compare when off or without NVIDIA's extension).
-    if (indirect) F->work->dispatch(cs->hash, static_cast<uint32_t>(indirect), static_cast<uint32_t>(indirect >> 32), 0, true);
-    else F->work->dispatch(cs->hash, x, y, z, false);
+    if (indirect) F->work->dispatch(cs->hash, static_cast<uint32_t>(indirect), static_cast<uint32_t>(indirect >> 32), 0, true, unbacked, overrun);
+    else F->work->dispatch(cs->hash, x, y, z, false, unbacked, overrun);
     if (device().checkpoints_on(gfx::Device::Checkpoint::Dispatch)) {
         if (indirect) device().checkpoint(F->cb, gfx::Device::Checkpoint::Dispatch, &cs->hash, nullptr, static_cast<uint32_t>(indirect),
                                           static_cast<uint32_t>(indirect >> 32), 0, true);

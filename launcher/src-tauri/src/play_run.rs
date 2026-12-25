@@ -7,10 +7,11 @@ use std::time::{Duration, SystemTime};
 
 use crate::config::Config;
 use crate::events::ClockOverride;
+use crate::game_stderr::{self, GameStderr};
 use crate::{branding, dump, host, mods_lock, profiles, readiness, settings, setuplog, shaders};
 
 /// Files the launcher may open for the user, by name, inside the game folder.
-pub const REPORT_FILES: [&str; 4] = ["pkp_crash.txt", "pkp_freeze.txt", "pkp_fatal.txt", "pkp.log"];
+pub const REPORT_FILES: [&str; 5] = ["pkp_crash.txt", "pkp_freeze.txt", "pkp_fatal.txt", "pkp.log", game_stderr::FILE];
 
 #[derive(Serialize, Clone, Default)]
 pub struct ReportFile {
@@ -153,7 +154,8 @@ impl Run {
             eprintln!("branding: {e}");
         }
         // Calculate after shader preparation, immediately before the process starts, so a long preparation cannot age the offset.
-        let start_error = |e| format!("Could not start {}: {}", host::game_exe_name(), e);
+        let name = host::game_exe_name();
+        let start_error = |e| format!("Could not start {name}: {e}");
         let clock = crate::events::override_for(&dir)
             .and_then(|clock| sync_game_runtime(&dir).map(|()| clock))
             .map_err(start_error)?;
@@ -167,6 +169,8 @@ impl Run {
         };
         // Keep the Cloud Islands gateway up from before the game starts until the game process has ended.
         let cloud_account = crate::cloud_account::Watch::start(&dir, cloud_islands, &mut cmd);
+        // last, once the environment is complete: the file lists what the game gets
+        let stderr = if host::native_game() { GameStderr::attach(&mut cmd, &dir) } else { None };
         let started = SystemTime::now();
         let mut child = match cmd.spawn() {
             Ok(child) => child,
@@ -175,13 +179,16 @@ impl Run {
                 return Err(start_error(e.to_string()));
             }
         };
-        let message = format!("pkp.exe started (process {})", child.id());
+        let message = format!("{name} started (process {})", child.id());
         report(Status { state: GameState::Running, message, ..Default::default() });
         // the player's save backups: a timer while the game runs (when switched on), one more copy once it has ended
         let backups = crate::savebackup::Watch::start(&dir);
         let presence = crate::presence::Watch::start(cfg.discord_presence);
         let finish = on_start();
-        let result = wait_with_memory_guard(&mut child);
+        let result = wait_with_memory_guard(&mut child, stderr.as_ref());
+        if let Some(stderr) = &stderr {
+            stderr.finish(&result.as_ref().map_or_else(|e| e.to_string(), |s| s.to_string()));
+        }
         cloud_account.finish();
         finish();
         presence.finish();
@@ -206,13 +213,13 @@ impl Run {
             }
         };
         let files = report_files(&dir, started);
-        let crash_file = files.iter().any(|f| f.fresh && f.name != "pkp.log");
+        let crash_file = files.iter().any(|f| f.fresh && !matches!(f.name.as_str(), "pkp.log" | game_stderr::FILE));
         let crashed = crash_file || code.map_or(true, |c| c != 0);
         let message = match (&wait_err, code) {
-            (Some(e), _) => format!("Lost track of pkp.exe: {}", e),
-            (None, Some(0)) => "pkp.exe exited normally.".to_string(),
-            (None, Some(c)) => format!("pkp.exe exited with code {} (0x{:08X}).", c, c as u32),
-            (None, None) => "pkp.exe was ended by the system.".to_string(),
+            (Some(e), _) => format!("Lost track of {name}: {e}"),
+            (None, Some(0)) => format!("{name} exited normally."),
+            (None, Some(c)) => format!("{name} exited with code {} (0x{:08X}).", c, c as u32),
+            (None, None) => format!("{name} was ended by the system."),
         };
         let player_note = match player_session.as_ref().map(|session| session.finish(&dir, !crashed)) {
             Some(Ok(Some(note))) => format!(" {note}"),
@@ -250,8 +257,8 @@ fn game_command(exe: &Path, dir: &Path, clock: Option<ClockOverride>, without_mo
     }
     if crate::host::native_game() {
         // The game writes its log to its --log file and tees it to stdout. Windows spawns it with CREATE_NO_WINDOW and a
-        // GUI-subsystem exe, so nothing shows; on macOS it would inherit the launcher's terminal (or the .app's stderr). Nothing is
-        // lost: the log file and the crash/freeze reports are next to the game.
+        // GUI-subsystem exe, so nothing shows; on Linux and macOS it would inherit the launcher's terminal (or the .app's stderr).
+        // Stdout holds nothing the log file does not; `run` then points stderr at a file (game_stderr.rs).
         cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     }
     if let Some(clock) = clock {
@@ -304,7 +311,7 @@ fn mesa_shader_cache_size(players: Option<&std::ffi::OsStr>) -> Option<&'static 
 
 /// Waits for the game, stopping it if the machine runs out of memory. macOS: the world load needs ~9 GB on a 16 GB host, and
 /// the kernel's critical pressure level is the last warning before the machine stops responding (host.rs memory_is_short).
-fn wait_with_memory_guard(child: &mut std::process::Child) -> std::io::Result<std::process::ExitStatus> {
+fn wait_with_memory_guard(child: &mut std::process::Child, stderr: Option<&GameStderr>) -> std::io::Result<std::process::ExitStatus> {
     if !crate::host::native_game() {
         return child.wait();
     }
@@ -316,6 +323,9 @@ fn wait_with_memory_guard(child: &mut std::process::Child) -> std::io::Result<st
             eprintln!("the system is out of memory: stopping the game");
             let _ = child.kill();
             return child.wait();
+        }
+        if let Some(stderr) = stderr {
+            stderr.trim();
         }
         std::thread::sleep(Duration::from_secs(2));
     }

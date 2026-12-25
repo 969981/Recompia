@@ -3,6 +3,7 @@
 //!
 //!   logs/pkp.log, logs/pkp.log.prev..4    the game's logs of the last five launches, newest first (the last 8 MiB of each)
 //!   logs/pkp_crash.txt, _freeze, _fatal   the game's crash, freeze and fatal reports
+//!   logs/pkp_stderr.txt                   Linux and macOS: the game's stderr of the last launch (game_stderr.rs)
 //!   logs/setup.log                        the launcher's setup log
 //!   flight/*.cofr                         the newest co-op flight recordings (logbundle_flight.rs picks them), binary and as they are
 //!   settings/pkp.ini                      the game's settings, private values blanked (SECRET_KEYS, commented-out lines too)
@@ -40,8 +41,10 @@ const SECRET_KEYS: [&str; 12] =
 const MIN_WORD: usize = 3;
 /// What the launcher opens from the game folder as reports (play.rs REPORT_FILES), plus the logs of the four launches before
 /// (the game keeps five: nxrt log.h `LogOptions::keep_launches`).
-const LOGS: [&str; 8] =
-    ["pkp.log", "pkp.log.prev", "pkp.log.prev2", "pkp.log.prev3", "pkp.log.prev4", "pkp_crash.txt", "pkp_freeze.txt", "pkp_fatal.txt"];
+const LOGS: [&str; 9] = [
+    "pkp.log", "pkp.log.prev", "pkp.log.prev2", "pkp.log.prev3", "pkp.log.prev4", "pkp_crash.txt", "pkp_freeze.txt", "pkp_fatal.txt",
+    crate::game_stderr::FILE,
+];
 
 /// What a bundle must not give away. `Private::of` gathers it from this PC; tests make their own.
 #[derive(Default)]

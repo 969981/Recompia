@@ -215,12 +215,8 @@ void Overlay::Impl::draw_counter(const FrameInfo& f, double now_s) {
 }
 
 bool Overlay::Impl::note_visible(double now_s) {
-    if (!note_read) {
-        note_read = true;
-        note_enabled = nxrt::config_get_bool("nvn", "compile_note", true);
-    }
     const int pending = shader_backlog();
-    if (!note_enabled) return false;
+    if (!gfx::tuning().compile_note.load(std::memory_order_relaxed)) return false;
     if (pending > 0) {
         if (note_since_s < 0) { note_since_s = now_s; note_peak = 0; }
         note_empty_s = -1.0;
@@ -272,6 +268,37 @@ void Overlay::Impl::draw_save_notice(const FrameInfo& f) {
     dl->AddText(font, size, ImVec2(x0 + pad, y0 + pad), IM_COL32(255, 255, 255, 255), text);
 }
 
+namespace {
+// A message's text as `font` can draw it. A typographic mark it lacks becomes its plain form (the game's French and German texts use
+// them); for any other character it lacks, the message's fallback is shown, when it has one.
+std::string drawable_text(ImFont* font, const notices::Notice& n) {
+    static constexpr struct { unsigned int mark; const char* plain; } kPlain[] = {
+        {0x2018, "'"}, {0x2019, "'"}, {0x201C, "\""}, {0x201D, "\""}, {0x201E, "\""}, {0x2011, "-"}, {0x2013, "-"},
+        {0x2014, "-"}, {0x2026, "..."}, {0x00A0, " "}, {0x00AD, ""}, {0x2009, " "}, {0x202F, " "}, {0x0152, "OE"}, {0x0153, "oe"},
+    };
+    std::string out;
+    const char* p = n.text.data();
+    const char* const end = p + n.text.size();
+    while (p < end) {
+        unsigned int c = 0;
+        const int len = ImTextCharFromUtf8(&c, p, end);
+        if (len <= 0) break;
+        if (c < 0x20 || (c <= 0xFFFF && font->IsGlyphInFont(static_cast<ImWchar>(c)))) {
+            out.append(p, static_cast<size_t>(len));
+        } else {
+            const char* plain = nullptr;
+            for (const auto& m : kPlain)
+                if (m.mark == c) plain = m.plain;
+            if (plain) out += plain;
+            else if (!n.fallback.empty()) return n.fallback;
+            else out.append(p, static_cast<size_t>(len));
+        }
+        p += len;
+    }
+    return out;
+}
+}  // namespace
+
 void Overlay::Impl::draw_notices(const FrameInfo& f, const std::vector<notices::Notice>& list) {
     if (list.empty()) return;
     ImFont* font = ImGui::GetFont();
@@ -284,9 +311,10 @@ void Overlay::Impl::draw_notices(const FrameInfo& f, const std::vector<notices::
     float y = H - size * 1.5f;      // from the bottom up: the newest lowest
     for (auto it = list.rbegin(); it != list.rend(); ++it) {
         ImTextureData* tex = it->image ? notice_texture(it->image) : nullptr;
+        const std::string text = drawable_text(font, *it);
         const float pic_w = tex ? pic_h * static_cast<float>(it->image->w) / static_cast<float>(it->image->h) : 0.f;
-        const float lead = tex ? pic_w + (it->text.empty() ? 0.f : pad) : 0.f;   // the text starts right of the picture
-        const ImVec2 sz = it->text.empty() ? ImVec2(0, 0) : font->CalcTextSizeA(size, FLT_MAX, wrap, it->text.c_str());
+        const float lead = tex ? pic_w + (text.empty() ? 0.f : pad) : 0.f;   // the text starts right of the picture
+        const ImVec2 sz = text.empty() ? ImVec2(0, 0) : font->CalcTextSizeA(size, FLT_MAX, wrap, text.c_str());
         const float body_h = std::max(sz.y, tex ? pic_h : 0.f);
         const float x0 = size, y0 = y - body_h - 2.f * pad;
         if (y0 < 0) break;
@@ -295,8 +323,8 @@ void Overlay::Impl::draw_notices(const FrameInfo& f, const std::vector<notices::
             const float py = y0 + pad + (body_h - pic_h) * 0.5f;
             dl->AddImage(tex->GetTexRef(), ImVec2(x0 + pad, py), ImVec2(x0 + pad + pic_w, py + pic_h));
         }
-        if (!it->text.empty())
-            dl->AddText(font, size, ImVec2(x0 + pad + lead, y0 + pad + (body_h - sz.y) * 0.5f), IM_COL32(255, 255, 255, 240), it->text.c_str(), nullptr, wrap);
+        if (!text.empty())
+            dl->AddText(font, size, ImVec2(x0 + pad + lead, y0 + pad + (body_h - sz.y) * 0.5f), IM_COL32(255, 255, 255, 240), text.c_str(), nullptr, wrap);
         y = y0 - gap;
     }
 }

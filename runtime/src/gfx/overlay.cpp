@@ -73,6 +73,43 @@ void Overlay::Impl::update_scale(const VkExtent2D& extent) {
     style.FontScaleDpi = want;
 }
 
+ImGui_ImplVulkan_PipelineInfo Overlay::Impl::pipeline_info() const {
+    ImGui_ImplVulkan_PipelineInfo pi = {};
+    pi.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
+    pi.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+    pi.PipelineRenderingCreateInfo.pColorAttachmentFormats = &color_format;
+    return pi;
+}
+
+// Sets the overlay up for the swapchain's output: at create, and when a rebuilt swapchain changed it (the window moved between an HDR and an
+// SDR screen, HDR was switched in the system, or the renderer was created minimised and had no swapchain yet). Only ImGui's pipeline depends
+// on the output, so the context (open menu, focus, fonts, textures) stays as it is.
+void Overlay::Impl::follow_output(VkFormat format, bool hdr_output) {
+    if (format == out_format && hdr_output == out_hdr) return;   // the swapchain's values, not hdr: a failed composite is not tried every frame
+    out_format = format;
+    out_hdr = hdr_output;
+    // HDR swapchain: ImGui draws into an RGBA8 target that the composite maps onto the swapchain (see draw)
+    hdr = hdr_output && composite.init(*ctx.device);
+    if (hdr_output && !hdr)
+        NXLOG_W(kTag, "HDR overlay composite failed to initialise: the overlay is drawn straight into the HDR swapchain (colours will look wrong)");
+    if (!hdr) composite.shutdown();   // its target is as large as the screen
+    const VkFormat want = hdr ? VK_FORMAT_R8G8B8A8_UNORM : format;
+    const bool rebuild = backend_ready && want != color_format;
+    color_format = want;
+    if (backend_ready)
+        NXLOG_I(kTag, "the swapchain's output changed: format %d, %s; the overlay is drawn %s%s", static_cast<int>(format), extras::output_kind_name(ctx.renderer->output_kind()),
+                hdr ? "through the HDR composite" : "straight into it", rebuild ? " (pipeline made again)" : "");
+    if (!rebuild) return;
+    // ImGui destroys its old pipeline at once. Frames that used it were submitted before the swapchain was rebuilt (Renderer::recreate).
+    ctx.device->wait_idle();
+    std::lock_guard<std::mutex> lk(mu);
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(imgui);
+    const ImGui_ImplVulkan_PipelineInfo pi = pipeline_info();
+    ImGui_ImplVulkan_CreateMainPipeline(&pi);
+    ImGui::SetCurrentContext(prev);
+}
+
 std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error) {
     if (!ctx.device || !ctx.renderer) {
         if (error) *error = "overlay needs a device and a renderer";
@@ -82,16 +119,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     o->impl_ = new Impl();
     Impl& s = *o->impl_;
     s.ctx = ctx;
-    s.color_format = ctx.renderer->format();
-    if (ctx.renderer->output_kind() != extras::OutputKind::Sdr8) {
-        // HDR swapchain: ImGui draws into an RGBA8 target that the composite maps onto the swapchain (see draw)
-        if (s.composite.init(*ctx.device)) {
-            s.hdr = true;
-            s.color_format = VK_FORMAT_R8G8B8A8_UNORM;
-        } else {
-            NXLOG_W(kTag, "HDR overlay composite failed to initialise: the overlay is drawn straight into the HDR swapchain (colours will look wrong)");
-        }
-    }
+    s.follow_output(ctx.renderer->format(), ctx.renderer->output_kind() != extras::OutputKind::Sdr8);
     const std::string key = config_get_str("gfx", "overlay_key", "F1");
     if (const SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str()); sc != SDL_SCANCODE_UNKNOWN) s.toggle_sc = sc;
     else NXLOG_W(kTag, "unknown [gfx] overlay_key '%s': using F1", key.c_str());
@@ -110,9 +138,6 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     const VkExtent2D e = ctx.renderer->extent();
     io.DisplaySize = ImVec2(static_cast<float>(e.width), static_cast<float>(e.height));
 
-    VkPipelineRenderingCreateInfoKHR rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR};
-    rci.colorAttachmentCount = 1;
-    rci.pColorAttachmentFormats = &s.color_format;
     ImGui_ImplVulkan_InitInfo ii = {};
     ii.ApiVersion = VK_API_VERSION_1_3;
     ii.Instance = ctx.device->instance();
@@ -124,7 +149,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     ii.MinImageCount = 2;
     ii.ImageCount = std::max(2u, ctx.renderer->image_count());
     ii.UseDynamicRendering = true;
-    ii.PipelineInfoMain.PipelineRenderingCreateInfo = rci;
+    ii.PipelineInfoMain = s.pipeline_info();
     ii.CheckVkResultFn = [](VkResult r) { if (r != VK_SUCCESS) NXLOG_E(kTag, "ImGui Vulkan call failed (%d)", static_cast<int>(r)); };
     if (!ImGui_ImplVulkan_Init(&ii)) {
         if (error) *error = "ImGui_ImplVulkan_Init failed";
@@ -323,9 +348,8 @@ void Overlay::draw(const FrameInfo& f) {
         s.last_frame = now;
         return;
     }
-    const bool hdr_frame = s.hdr && f.hdr_output;
-    if (s.hdr && !f.hdr_output) return;      // the display left HDR mode: the RGBA8 overlay pipeline does not match the SDR swapchain, so no overlay until the next start
-    if (hdr_frame && !s.composite.ensure_target(f.extent)) return;
+    s.follow_output(f.format, f.hdr_output);
+    if (s.hdr && !s.composite.ensure_target(f.extent)) return;
     std::lock_guard<std::mutex> lk(s.mu);
     ImGuiContext* prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(s.imgui);
@@ -382,7 +406,7 @@ void Overlay::draw(const FrameInfo& f) {
     const VkRect2D whole = {{0, 0}, f.extent};
     const ImDrawData* dd = ImGui::GetDrawData();
     const bool drawn = dd && dd->TotalVtxCount > 0;
-    if (hdr_frame && (drawn || !facts::kPhone)) {   // a phone, nothing drawn: no passes (the composite of a cleared target changes nothing)
+    if (s.hdr && (drawn || !facts::kPhone)) {   // a phone, nothing drawn: no passes (the composite of a cleared target changes nothing)
         // HDR: the overlay goes into the cleared RGBA8 target, then the composite maps it onto the swapchain image (UI white = paper white).
         // [diag] ab ovl_bbox (default on): both passes only over the box around every ImGui vertex in 16 px blocks, one block of margin for
         // the composite and two for the clear, so every texel the composite samples is cleared or drawn this frame as on the whole screen;
@@ -412,7 +436,7 @@ void Overlay::draw(const FrameInfo& f) {
         s.composite.begin_overlay(f.cmd);
         render_into(s.composite.target_view(), VK_ATTACHMENT_LOAD_OP_CLEAR, clear);
         s.composite.composite(f.cmd, f.view, f.format, f.extent, s.ctx.renderer->output_kind(), hs.paper_white_nits, hs.peak_nits, &comp);
-    } else if (!hdr_frame && (!facts::kPhone || drawn)) {
+    } else if (!s.hdr && (!facts::kPhone || drawn)) {
         render_into(f.view, VK_ATTACHMENT_LOAD_OP_LOAD, whole);   // a phone, nothing drawn: no pass (a LOAD/STORE pass without draws changes nothing)
     }
     s.drawn++;

@@ -13,6 +13,12 @@ std::string key_text(const char* k) {
     return std::string(k, strnlen(k, 16));
 }
 
+// ", N buffer binding(s) without their game memory (M of them can be written past the end)"; nothing when there is none.
+std::string unbacked_text(uint32_t unbacked, uint32_t overrun) {
+    if (!unbacked) return {};
+    return ", " + std::to_string(unbacked) + " buffer binding(s) without their game memory (" + std::to_string(overrun) + " of them can be written past the end)";
+}
+
 }  // namespace
 
 std::string work_log_text(const WorkLog& log, uint64_t serial, const char* indent, uint32_t max_draw_lines) {
@@ -26,6 +32,7 @@ std::string work_log_text(const WorkLog& log, uint64_t serial, const char* inden
         std::snprintf(b, sizeof b, " (only the last %u dispatches and %u draws are kept)", kd, kr);
         out += b;
     }
+    out += unbacked_text(log.unbacked, log.overrun);
     out += '\n';
     // Distinct entries in the order first recorded (oldest kept entry first), with how often each was recorded.
     struct Row { uint32_t at, n; };
@@ -35,7 +42,11 @@ std::string work_log_text(const WorkLog& log, uint64_t serial, const char* inden
         bool seen = false;
         for (Row& r : rows) {
             const WorkLog::Dispatch& o = log.disp[r.at % WorkLog::kDispatches];
-            if (!std::memcmp(o.cs, e.cs, 16) && o.x == e.x && o.y == e.y && o.z == e.z && o.indirect == e.indirect) { ++r.n; seen = true; break; }
+            if (!std::memcmp(o.cs, e.cs, 16) && o.x == e.x && o.y == e.y && o.z == e.z && o.indirect == e.indirect && o.unbacked == e.unbacked && o.overrun == e.overrun) {
+                ++r.n;
+                seen = true;
+                break;
+            }
         }
         if (!seen) rows.push_back({i, 1});
     }
@@ -46,6 +57,7 @@ std::string work_log_text(const WorkLog& log, uint64_t serial, const char* inden
                           static_cast<unsigned long long>(e.x | static_cast<uint64_t>(e.y) << 32));
         else std::snprintf(b, sizeof b, "%s  dispatch cs %s, %ux%ux%u groups", indent, key_text(e.cs).c_str(), e.x, e.y, e.z);
         out += b;
+        out += unbacked_text(e.unbacked, e.overrun);
         if (rows[j].n > 1) out += " x" + std::to_string(rows[j].n);
         out += '\n';
     }

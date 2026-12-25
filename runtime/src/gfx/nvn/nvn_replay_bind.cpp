@@ -532,6 +532,23 @@ static int pre_aa_off(int nvn_stage, int idx, uint64_t size) {
     return gr->pre_aa_float;
 }
 
+// A buffer binding whose game memory the GPU cannot have (its import failed or its range runs past the pool, BufRef::ok false): counted in
+// the submission's work log, and logged once per shader, binding, kind of stand-in and whether a write can go past its end. The guest's size
+// is what the shader checks its indices against (c[0], driver_bank_for) and nothing clamps them to the bound range, so a longer block it may
+// write can be written past the stand-in's end; a block it only reads gives it zeros from the dummy (#1307).
+static void note_unbacked(const BindingDesc& d, const DescriptorBinding& b, const char* what, int slot, const GState::Bind& bind,
+                          const VkDescriptorBufferInfo& bi, bool may_write) {
+    const bool dummy = bi.buffer == dummy_buffer(), overrun = may_write && (!bind.size || bind.size > bi.range);
+    ++F->work->unbacked;
+    if (overrun) ++F->work->overrun;
+    if (!first_time_key(kFirstUnbacked, (dummy ? 1u : 0u) | (overrun ? 2u : 0u), d.shader->hash, b.name)) return;
+    NXLOG_W(kTag, "%s shader %s: %s %s (slot %d, GPU address 0x%llx, 0x%llx bytes%s, %s) has no imported memory: %s bound, 0x%llx bytes%s",
+            d.nvn_stage == kCompute ? "compute" : "graphics", d.shader->hash.c_str(), what, b.name.c_str(), slot, static_cast<unsigned long long>(bind.addr),
+            static_cast<unsigned long long>(bind.size), bind.size ? "" : ": size unknown", may_write ? "the shader may write it" : "read only",
+            dummy ? "the dummy buffer is" : "a shorter range is", static_cast<unsigned long long>(bi.range),
+            overrun ? "; a write can go past its end" : "");
+}
+
 // The set resolved from the current state: a set of this submission with the same contents (g_sets.cache), or a new one.
 static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
     RpScope rp_(kRpSetBuild);
@@ -639,6 +656,8 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                                 std::memcpy(u.ptr, host_ptr(bind.addr), n);
                                 bi = {u.buffer, u.offset, n};
                             }
+                        } else {
+                            note_unbacked(d, b, "uniform block", idx, bind, bi, false);
                         }
                     }
                     break;
@@ -650,6 +669,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                         BufRef br = resolve_buffer(bind.addr, bind.size);
                         bi = {br.buffer, br.offset, std::min<VkDeviceSize>(bind.size ? bind.size : br.avail, br.avail)};
                         const bool writes = b.may_write || !storage_ro_on();        // false: no instruction of the shader can write the block
+                        if (!br.ok) note_unbacked(d, b, "storage block", slot, bind, bi, b.may_write);
                         if (!writes && br.ok) g_gauge_storage_ro.add(1);
                         if (!g_shadowing && br.ok && out_lazy() && out_overlaps(bind.addr, bi.range)) {   // a draw over a held compute result: the copy
                             const BufRef hb = held_or_pool(bind.addr, bi.range, kOutStorageXfb, false);
@@ -681,6 +701,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                         const VkDeviceSize range = std::min<VkDeviceSize>(bind.size ? bind.size : br0.avail, br0.avail);
                         const BufRef br = held_or_pool(bind.addr, range, kOutDispatch, true);
                         bi = {br.buffer, br.offset, range};
+                        if (!br0.ok) note_unbacked(d, b, "uniform block read as storage", idx, bind, bi, false);
                     }
                     break;
                 }

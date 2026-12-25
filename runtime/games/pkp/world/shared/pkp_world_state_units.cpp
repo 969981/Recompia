@@ -130,7 +130,7 @@ static bool field_group(uint64_t base, uint32_t at, uint64_t from, uint16_t left
     out->resize(n);
     if (!guest::read(root + from, out->data(), n)) return false;
     for (uint32_t i = 0; i < n; ++i)
-        if ((left_out >> (i / kFieldBlock) & 1) || domains::client_own(at + i)) (*out)[i] = 0;
+        (*out)[i] = (left_out >> (i / kFieldBlock) & 1) ? 0 : (*out)[i] & static_cast<uint8_t>(~domains::client_own(at + i));
     return true;
 }
 

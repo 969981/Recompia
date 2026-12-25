@@ -408,6 +408,9 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequiremen
             // Recompia: the device-coherent (uncached) AMD types need VK_AMD_device_coherent_memory enabled, which the host device does not do
             if (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD)
                 continue;
+            // Recompia: protected memory is encrypted, and only protected resources may be bound to it (RADV offers it to every resource)
+            if (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_PROTECTED_BIT)
+                continue;
 
             // if just device-local memory is requested, make sure this is the invisible heap to prevent over-subscribing the local heap
             // Recompia: a phone's GPU (unified memory: Mali, Adreno) has no device-local type that is not host-visible; the first
