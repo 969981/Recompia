@@ -279,7 +279,7 @@ void step_one(::Ctx* c) {
             NXLOG_W(kTag, "shelves: row %u: the server has item %u, this game %u after the event", m.row, wanted, now);
     const bool live = m.parts == hb::kLive;
     const uint64_t n = live ? ++g_live : ++g_quiet;
-    if (live && (n <= 60 || n % 20 == 0))
+    if (live && (n <= 60 || n % 20 == 0 || m.event == L::kGameEventTram))
         NXLOG_I(kTag, "habitats: change %llu: %s row %u, %zu bytes", static_cast<unsigned long long>(n),
                 hb::name(m.event), m.row, m.data.size());
 }

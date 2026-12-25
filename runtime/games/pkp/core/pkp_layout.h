@@ -3664,5 +3664,9 @@ constexpr uint8_t kGameEventTram = 0x0e;
 constexpr uint32_t kTramRows = V300(10, 0);
 constexpr uint64_t kTramGameStateOff = V300(0xc0, 0), kTramMgrOff = V300(0x1760, 0);
 constexpr uint64_t kTramWrite = V300(0x340fe0, 0), kTramRead = V300(0x341440, 0), kTramLeave = V300(0x341dfc, 0);
+// The handcars' own frame step (manager, dt): getting on, riding, getting off. The rest is a row's size and, in it, its slot (kTramRows: free),
+// the seat of the driver and the state (1 getting on .. 4 riding).
+constexpr uint64_t kTramStep = V300(0x32fea0, 0);
+constexpr uint64_t kTramRowSize = V300(0x510, 0), kTramRowSlotOff = V300(0x4e4, 0), kTramRowDriverOff = V300(0x4e5, 0), kTramRowStateOff = V300(0x4e7, 0);
 
 }  // namespace nxrt::games::pkp::layout

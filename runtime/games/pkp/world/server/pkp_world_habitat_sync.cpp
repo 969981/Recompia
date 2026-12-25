@@ -106,7 +106,7 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
             NXLOG_I(kTag, "covers: row %u: object %u (0 = gone), to %u players", unsigned(m.row), unsigned(covers::object_in(m.data)), to);
             continue;
         }
-        if (++g_changes <= 60 || g_changes % 20 == 0)
+        if (++g_changes <= 60 || g_changes % 20 == 0 || m.event == L::kGameEventTram)
             NXLOG_I(kTag, "habitats: change %llu: %s row %u, %zu bytes, to %u players", static_cast<unsigned long long>(g_changes),
                     hb::name(m.event), unsigned(m.row), m.data.size(), to);
         if (m.event == L::kGameEventShelf)
