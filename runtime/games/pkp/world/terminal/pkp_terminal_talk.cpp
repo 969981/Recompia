@@ -616,6 +616,13 @@ void ask_craft_inspect(uint64_t base, uint16_t actor, uint16_t param) {
     send_ask(base, actor, in);
 }
 
+void ask_worn_take(uint64_t base, uint16_t actor) {
+    proto::Intent in;
+    in.swap = proto::Intent::kTalkWornTake;
+    NXLOG_I(kTag, "talk: take back worn items from actor 0x%x", actor);
+    send_ask(base, actor, in);
+}
+
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     if (!c || !base) return;
     std::string why;

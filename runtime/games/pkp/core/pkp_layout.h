@@ -1622,6 +1622,10 @@ constexpr uint64_t kSwapStart = V300(0x4b17e0, 0);
 // 3.0.0: Inspect on a Drifloon doll (trip to Dream Island). kCraftInspectStart(w0 lane, w1 item/doll id,
 // &u16 actor id) queues event 0xf78 on the lane. Its only caller is the doll Inspect press (0x8a2ba0).
 constexpr uint64_t kCraftInspectStart = V300(0x4b3340, 0);
+// 3.0.0: secondary creature interaction to take back worn accessories. kWornTakeStart(w0 lane, &u16 actor id)
+// queues kWornTakeEvent (0x1575) directly via kEventQueueEnqueue, bypassing kTalkStart.
+constexpr uint64_t kWornTakeStart = V300(0x348b00, 0);
+constexpr uint16_t kWornTakeEvent = V300(0x1575u, 0u);
 constexpr uint64_t kTalkStart = M(0x348880), kTalkStartFromPress = M(0x344060), kTalkCtxGot = M(0x35fb140);
 constexpr uint64_t kTalkedNotice = M(0x147c6c), kGameContents = V300(0xf8ull, 0xd8ull);
 // The press handler kPressHandler(component, player) (static, 0x31347c): it returns 0 at once while the player moves (player +

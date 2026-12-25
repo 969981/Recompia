@@ -455,8 +455,9 @@ struct Intent {
     std::vector<PartRemove> removes;     // AddPart: the part removes the placement ran first (at most kMaxRemoves)
     uint16_t chara = 0;                  // Talk, Follow: the resident's CharacterStatus index (the same on server and client)
     uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs)
-    uint8_t swap = 0;                    // Talk: 0 ordinary talk, 1..14 item swap at stand, kTalkCraftInspect Drifloon doll inspect (Dream Island trip)
+    uint8_t swap = 0;                    // Talk: 0 ordinary talk, 1..14 item swap at stand, kTalkWornTake take back worn items, kTalkCraftInspect Drifloon doll inspect
     uint32_t swap_items[4] = {};         // Talk with swap (1..14): wanted/count/given/count; with kTalkCraftInspect: [0] = doll/item param
+    static constexpr uint8_t kTalkWornTake = 0xfe;
     static constexpr uint8_t kTalkCraftInspect = 0xff;
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)

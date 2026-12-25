@@ -83,6 +83,21 @@ template <class T> T peek(uint64_t a, T fallback = T{}) {
 int event_offer(::Ctx* c, uint64_t, void*) {
     const auto record = c->x[2];
     if (!g_base || !record || !guest::ok(record, L::kQueueRecSize)) return 0;
+    const auto slot = unsigned(c->x[1]);
+    const auto id = peek<uint16_t>(record + L::kQueueRecId);
+    // 3.0.0: taking back worn accessories from a creature queues kWornTakeEvent directly instead of kTalkStart.
+    // Its end callback gives items and clears the creature's worn record (or tries to send a closed SyncCharacter
+    // bit on a visitor), so route it to the server's talk runner and suppress the local enqueue.
+    if constexpr (L::kWornTakeEvent != 0 && L::kQueueRecActor != 0) {
+        if (slot == 0 && id == L::kWornTakeEvent) {
+            const auto actor = peek<uint16_t>(record + L::kQueueRecActor);
+            trace::activity(trace::client, "event offer slot=%u id=%u actor=0x%x caller=+%llx -> server talk (worn take)",
+                            slot, unsigned(id), unsigned(actor), static_cast<unsigned long long>(c->x[30] - g_base));
+            talk::ask_worn_take(g_base, actor);
+            c->x[0] = 0;
+            return 1;
+        }
+    }
     const auto now = qpc::now_ns();
     if (now - state.offer_window >= 1000000000ull) {
         state.offer_window = now;
@@ -92,11 +107,10 @@ int event_offer(::Ctx* c, uint64_t, void*) {
         ++state.suppressed;
         return 0;
     }
-    const auto slot = unsigned(c->x[1]);
     const auto queue = c->x[0];
     const auto count = queue && slot < 2 ? peek<uint32_t>(queue + slot * L::kQueueSlot + L::kQueuePending, ~0u) : ~0u;
     trace::activity(trace::client, "event offer slot=%u id=%u kind=%u flags=%06x caller=+%llx pending_before=%u suppressed=%u",
-                    slot, unsigned(peek<uint16_t>(record + L::kQueueRecId)), peek<uint32_t>(record + L::kQueueRecKind),
+                    slot, unsigned(id), peek<uint32_t>(record + L::kQueueRecKind),
                     peek<uint32_t>(record + L::kQueueRecFlags) & 0xffffffu,
                     static_cast<unsigned long long>(c->x[30] - g_base), count, state.suppressed);
     state.suppressed = 0;

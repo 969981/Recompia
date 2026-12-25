@@ -685,6 +685,8 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         NXLOG_I(kTag, "talks: ask %u from slot %u, creature %u (actor 0x%x there); lane %s", in.seq, slot, in.chara, in.actor, event_lane::line(r).c_str());
         if (in.swap == proto::Intent::kTalkCraftInspect)
             NXLOG_I(kTag, "talks: ask %u is craft-station inspect (param 0x%x)", in.seq, in.swap_items[0] & 0xffffu);
+        else if (in.swap == proto::Intent::kTalkWornTake)
+            NXLOG_I(kTag, "talks: ask %u is take back worn items", in.seq);
         else if (in.swap)
             NXLOG_I(kTag, "talks: ask %u is swap %u at its stand: item 0x%x x%u for item 0x%x x%u", in.seq, in.swap, in.swap_items[0], in.swap_items[1],
                     in.swap_items[2], in.swap_items[3]);
@@ -703,7 +705,9 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     if (!ctx || (!newcomer && !actor)) return refuse(slot, in, "that creature is not there");
     if (in.swap == proto::Intent::kTalkCraftInspect && !L::kCraftInspectStart)
         return refuse(slot, in, "this game version has no craft-station inspect");
-    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && !L::kSwapStart)
+    if (in.swap == proto::Intent::kTalkWornTake && !L::kWornTakeStart)
+        return refuse(slot, in, "this game version has no worn-item take");
+    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake && !L::kSwapStart)
         return refuse(slot, in, "this game version has no swaps");
     Talk t;
     t.id = ++g_ids;
@@ -731,6 +735,11 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         guest::wr<uint16_t>(sp + 0x10, g_talk->actor_id);
         if (in.swap == proto::Intent::kTalkCraftInspect) {   // Drifloon doll inspect (Dream Island trip)
             guest::call_n<3>(c, g_base + L::kCraftInspectStart, {kLane, in.swap_items[0] & 0xffffu, sp + 0x10}, sp);
+            said = !g_talk->queued.empty();
+            return;
+        }
+        if (in.swap == proto::Intent::kTalkWornTake) {   // 3.0.0: take back worn accessories from a creature
+            guest::call_n<2>(c, g_base + L::kWornTakeStart, {kLane, sp + 0x10}, sp);
             said = !g_talk->queued.empty();
             return;
         }
