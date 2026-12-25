@@ -873,8 +873,8 @@ void game_frame(::Ctx* c, bool stage_up) {
         in.swap(g_in);
         gone = std::exchange(g_clear, false);
     }
-    const bool any = g_run || !g_queue.empty() || !g_poses.empty() || g_no_poses || !g_left.empty() || g_left_black || !g_seen.empty();
-    if (gone && any) over(c, stage_up, "the connection is gone");
+    const auto any = [] { return g_run || !g_queue.empty() || !g_poses.empty() || g_no_poses || !g_left.empty() || g_left_black || !g_seen.empty(); };
+    if (gone && any()) over(c, stage_up, "the connection is gone");
     for (proto::Present& p : in) {
         if (p.type == proto::PresentType::End) {
             if (p.talk && p.value && p.value - 1 <= proto::kPhotoMaxNumber && L::kPhotoSetEntered) {
@@ -899,7 +899,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         g_queue.push_back(std::move(p));
     }
     if (!stage_up) {
-        if (any) over(c, false, "the area went away");
+        if (any()) over(c, false, "the area went away");   // what came just now too: it must not run in the next area
         return;
     }
     if (!g_poses.empty()) step_poses(c);
