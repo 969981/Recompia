@@ -85,7 +85,10 @@ struct Overlay::Impl {
     float frame_ms[120] = {};
     int frame_ms_pos = 0;
     int fps_choice = 0;
-    VkFormat color_format = VK_FORMAT_UNDEFINED;
+    // The swapchain output the overlay is set up for (follow_output; the presenting thread only, after create).
+    VkFormat out_format = VK_FORMAT_UNDEFINED;
+    bool out_hdr = false;
+    VkFormat color_format = VK_FORMAT_UNDEFINED;   // what ImGui's pipeline draws into: the swapchain's format, or RGBA8 while hdr is set
     bool hdr = false;                 // HDR swapchain: the overlay is drawn into an RGBA8 target and composited (draw)
     extras::OverlayComposite composite;
 
@@ -129,6 +132,8 @@ struct Overlay::Impl {
     uint64_t swap_bytes = 0;              // this process's memory in swap (0: none or unknown)
     float display_hz = 0.f;               // the screen's current refresh rate (0: unknown)
 
+    void follow_output(VkFormat format, bool hdr_output);   // mu not held; a no-op while the output stays the same
+    ImGui_ImplVulkan_PipelineInfo pipeline_info() const;    // ImGui's pipeline for color_format (points at it)
     void build_ui();
     void update_scale(const VkExtent2D& extent);
     void refresh_counter_text(double now_s);
