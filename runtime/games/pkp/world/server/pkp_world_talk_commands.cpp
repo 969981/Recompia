@@ -24,26 +24,30 @@ constexpr uint32_t kWindow[] = {0x03, 0x04, 0x1e, 0x68, 0xa4, 0xb3, kFilledLine,
 constexpr uint32_t kPickers[] = {proto::kOpensStorage, 0x42, 0x43, 0x4a, 0x71, proto::kNamesTown, 0xcf, 0xd1, 0xdd};
 constexpr uint32_t kCards[] = {0x05, 0x25, 0x26, 0x2a, 0x39, 0x4b, 0x57, proto::kPointsAt, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x97, 0xca, 0xd2, 0xda, 0xe1};
 constexpr uint32_t kTownPc[] = {0x31, 0x32, 0x4d, 0xad};   // its pages, its menu, the wait for the menu
-constexpr uint32_t kView[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x23, 0x59, 0x5a, 0x5b, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6d, 0xb9, 0xd5,
+constexpr uint32_t kView[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x59, 0x5a, 0x5b, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6d, 0xb9, 0xd5,
                               // hides a creature or shows it again; the clothes it always wears; marks a place; the camera to a creature
                               0xd3, 0xd9, 0xdc, 0xdf};
 // Commands that move or pose a creature and wait until it is done. Aimed at the player they would wait for a body that only the player's
-// own game moves.
-constexpr uint32_t kPoses[] = {0x0b, 0x0c, 0x0d, 0x0e, 0x19, 0x1c, 0x5e, 0x5f, 0x63};
+// own game moves: that game runs proto::kPlayerPoses, these others are left out.
+constexpr uint32_t kPoses[] = {0x0d, 0x5e, 0x63};
 // Puts somebody at another place. Aimed at the player it works on parts that only the body in the player's own game has, and the script goes
 // on with the player standing there: that game runs it, and the new place comes back with the player's position.
 constexpr uint32_t kPlaces[] = {0x1d, 0xe4};   // one function of the game's for both
+// Only to be seen and heard, but the script waits by the server's own run of it. The waits for music and sounds (0x2d, 0xd0) stay here.
+constexpr uint32_t kAlsoSeen[] = {proto::kSetsFace, proto::kLooksAt, proto::kLookFlag, proto::kShowsEmote, proto::kClearsEmote,
+                                  proto::kStartsMusic, proto::kStopsMusic, proto::kPartEffect, proto::kPlaysSound, proto::kStopsSound,
+                                  proto::kMixesSound, proto::kClearsFace, proto::kShowsEffect, proto::kFadesOne, proto::kSceneLightPreset,
+                                  proto::kSceneLightPresetOff, proto::kSceneLight, proto::kWorldEffect, proto::kFadesOthers, proto::kActorEffect};
 constexpr uint32_t kStatusPanel = 0x3a;
-constexpr uint32_t kTravels[] = {0x21, 0x3c, 0x9b};
+// 0x21 and 0x3c advance environment time on the server and skip host-only placement online; they do not travel to another area.
+constexpr uint32_t kTravels[] = {0x9b};
 
 struct Closed {
     uint32_t id;
     const char* what;
 };
 constexpr Closed kClosed[] = {
-    {0x21, "travels to another area"},
     {0x2b, "opens a shop"},
-    {0x3c, "travels to another area"},
     {0x44, "asks for the player's name"},
     {0x79, "asks every player to vote"},
     {0x7a, "moves the players together"},
@@ -81,9 +85,12 @@ Run command_run(uint32_t id, uint32_t argc, const uint32_t* args) {
         return open == 0 || open == kUnread ? Run::Server : Run::Screen;
     }
     if (in(kPlaces, id) && arg(argc, args, 0) == kThePlayer) return Run::Screen;
+    if (in(proto::kPlayerPoses, id) && arg(argc, args, 0) == kThePlayer) return Run::Screen;
     if (in(kPoses, id) && arg(argc, args, 0) == kThePlayer) return Run::Skip;
     return Run::Server;
 }
+
+bool also_seen(uint32_t id) { return in(kAlsoSeen, id); }
 
 const char* run_name(Run r) {
     switch (r) {

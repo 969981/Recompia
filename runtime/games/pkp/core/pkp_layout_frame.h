@@ -47,7 +47,7 @@ inline constexpr FrameStep kNormalSteps[] = {
     {V300(0x288bf60, 0x2745de0), StepBy::Helper, "lock"},
     {V300(0x288bfa0, 0x2745e20), StepBy::Helper, "lock"},
     {kContentsHold, StepBy::Helper, "asks whether the story holds the world"},
-    {V300(0x32fba0, 0x300080), StepBy::Ours, "input parts of all bodies; ours runs the own player's, the creatures' are the server's"},
+    {V300(0x32fba0, 0x300080), StepBy::Ours, "input parts of all bodies; ours runs the handcars and the own player's, the creatures' are the server's"},
     {kMovementMgr, StepBy::Game, "movement input"},
     {V300(0x2afed0, 0x288574), StepBy::Ours, "all bodies; ours keeps creature AI and other players' logic out"},
     {kCharacterManagerFrame, StepBy::Ours, "character manager, comfort; ours keeps only the list of who lives in which habitat"},

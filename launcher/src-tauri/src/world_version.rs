@@ -88,14 +88,19 @@ fn saved_by(dir: &Path) -> Option<Game> {
         .max()
 }
 
-/// The version a copied world was given, from its `server.toml`.
-fn marked(dir: &Path) -> Option<Game> {
+/// Reads one text value from a world's `server.toml`.
+pub fn get_line(dir: &Path, key: &str) -> Option<String> {
     let text = fs::read_to_string(dir.join("server.toml")).ok()?;
     text.lines().find_map(|l| {
-        let (key, value) = l.split_once('=')?;
+        let (k, value) = l.split_once('=')?;
         let value = value.split('#').next()?.trim().trim_matches(['"', '\'']);
-        (key.trim() == MARK && !value.is_empty()).then(|| Game::from_name(value))
+        (k.trim() == key && !value.is_empty()).then(|| value.to_string())
     })
+}
+
+/// The version a copied world was given, from its `server.toml`.
+fn marked(dir: &Path) -> Option<Game> {
+    get_line(dir, MARK).map(|v| Game::from_name(&v))
 }
 
 /// The version a world belongs to. None when it has no world yet.

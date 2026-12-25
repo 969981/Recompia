@@ -136,6 +136,11 @@ int on_popups(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+bool ui_input_locked() {
+    const uint64_t ui = guest::deref(g_base + L::kUiOwner);
+    return ui && guest::ok(ui + L::kUiInputOff, 1) && (guest::rd<uint8_t>(ui + L::kUiInputOff) & 1) != 0;
+}
+
 void forget() {
     g_pc = 0;
     g_seen = g_long_said = false;
@@ -188,24 +193,52 @@ void let_go(::Ctx* c) {
         NXLOG_W(kTag, "pc: a scene used the PC and is over: there is no PC here");
         return;
     }
-    const bool waiting = guest::rd<uint8_t>(obj + L::kPcPending) != 0, open = guest::rd<uint8_t>(obj + L::kPcMenuOpen) != 0;
-    const bool held = guest::rd<uint8_t>(obj + L::kPcHeld) != 0;
-    NXLOG_I(kTag, "pc: a scene used the PC and is over: waiting %d, menu %d, held %d", int(waiting), int(open), int(held));
+    const uint8_t waiting = guest::rd<uint8_t>(obj + L::kPcPending), open = guest::rd<uint8_t>(obj + L::kPcMenuOpen);
+    const uint8_t held = guest::rd<uint8_t>(obj + L::kPcHeld);
     if (held && (waiting || open)) guest::call(c, g_base + L::kPcSceneOpen, obj, 0);   // on a closed PC the same call would open it
+    NXLOG_I(kTag, "pc: a scene used the PC and is over: waiting %u -> %u, menu %u -> %u, held %u -> %u",
+            waiting, guest::rd<uint8_t>(obj + L::kPcPending), open, guest::rd<uint8_t>(obj + L::kPcMenuOpen),
+            held, guest::rd<uint8_t>(obj + L::kPcHeld));
 }
 
 void make_way(::Ctx* c) {
-    const uint64_t obj = g_pc ? g_pc : g_open;
+    const bool from_press = g_pc || g_open;
+    const uint64_t obj = g_pc ? g_pc : g_open ? g_open : scene_pc();
     if (!is_pc(obj)) return;
-    const bool waiting = guest::rd<uint8_t>(obj + L::kPcPending) != 0, open = guest::rd<uint8_t>(obj + L::kPcMenuOpen) != 0;
+    const uint8_t waiting = guest::rd<uint8_t>(obj + L::kPcPending), open = guest::rd<uint8_t>(obj + L::kPcMenuOpen);
+    const uint8_t held = guest::rd<uint8_t>(obj + L::kPcHeld);
     if (!waiting && !open) return;
+    if (g_lesson || ui_input_locked()) {
+        NXLOG_I(kTag, "pc: kept open for a lesson scene (lesson 0x%x, input_off %d): waiting %u, menu %u, held %u",
+                g_lesson, int(ui_input_locked()), waiting, open, held);
+        return;
+    }
     // The PC's cancel closes the menu, but leaves one that is still to open waiting; its close ends the wait. Both give the controls back.
     if (open) guest::call(c, g_base + L::kPcCancel, obj);
     else guest::call(c, g_base + L::kPcObjCloseR, obj, 0);
-    NXLOG_I(kTag, "pc: closed for a scene: waiting %d -> %u, menu %d -> %u", int(waiting), guest::rd<uint8_t>(obj + L::kPcPending), int(open),
-            guest::rd<uint8_t>(obj + L::kPcMenuOpen));
+    NXLOG_I(kTag, "pc: closed for a scene (%s): waiting %u -> %u, menu %u -> %u, held %u -> %u",
+            from_press ? "opened by player" : "opened by scene", waiting, guest::rd<uint8_t>(obj + L::kPcPending),
+            open, guest::rd<uint8_t>(obj + L::kPcMenuOpen), held, guest::rd<uint8_t>(obj + L::kPcHeld));
     forget();
     g_open = 0;
+}
+
+State state() {
+    const uint64_t obj = scene_pc();
+    if (!obj) return {};
+    return {true, guest::rd<uint8_t>(obj + L::kPcPending), guest::rd<uint8_t>(obj + L::kPcMenuOpen), guest::rd<uint8_t>(obj + L::kPcHeld)};
+}
+
+void log_command(uint32_t talk, uint32_t command, uint32_t seq, uint8_t seat, uint32_t open_arg, uint32_t held_arg, State before) {
+    const State after = state();
+    if (!before.found && !after.found) {
+        NXLOG_I(kTag, "pc: talk %u command 0x%x (%u) for seat %u (%s, held_arg %u): no PC here",
+                talk, command, seq, unsigned(seat), open_arg ? "open" : "close", held_arg);
+        return;
+    }
+    NXLOG_I(kTag, "pc: talk %u command 0x%x (%u) for seat %u (%s, held_arg %u): waiting %u -> %u, menu %u -> %u, held %u -> %u",
+            talk, command, seq, unsigned(seat), open_arg ? "open" : "close", held_arg,
+            before.waiting, after.waiting, before.menu, after.menu, before.held, after.held);
 }
 
 bool in_menu() { return g_menu; }

@@ -15,7 +15,9 @@
 #include "world/server/pkp_world_habitat_sync.h"
 #include "world/server/pkp_world_items_sync.h"
 #include "world/server/pkp_world_party_sync.h"
+#include "world/server/pkp_world_pause.h"
 #include "world/server/pkp_world_stand_sync.h"
+#include "world/server/pkp_world_bubble_sync.h"
 #include "world/server/pkp_world_menu_ops.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_records.h"
@@ -38,24 +40,17 @@ void Server::log_unsaved_cells(const char* when) {
 }
 
 void Server::arm_empty_save(const char* why) {
-    if (players() || (!cell_rows_unsaved_ && !unsaved_play()) || stop_saving_ || save_when_empty_) return;   // armed only for an empty server
+    if ((!cell_rows_unsaved_ && !unsaved_play() && !records::has_unsaved_bags()) || stop_saving_ || save_when_empty_) return;
     save_when_empty_ = true;
     save_when_empty_s_ = now_s_;
     save_when_empty_why_ = why;
-    NXLOG_I(kTag, "server: %s: %llu changed cell rows and %.0f s of play are unsaved; a world save is asked if no player is connected", why,
+    NXLOG_I(kTag, "server: %s: %llu changed cell rows and %.0f s of play are unsaved; a world save is asked", why,
             static_cast<unsigned long long>(cell_rows_unsaved_), played_s_ - kept_s_);
 }
 
 void Server::empty_save_frame() {
     if (!save_when_empty_) return;
-    for (const Slot& s : slots_) {
-        if (s.state != Slot::Connected) continue;
-        NXLOG_I(kTag, "server: a player connected again after %s: no world save for the empty server (%.1f s)", save_when_empty_why_.c_str(),
-                now_s_ - save_when_empty_s_);
-        save_when_empty_ = false;
-        return;
-    }
-    if ((!cell_rows_unsaved_ && !unsaved_play()) || stop_saving_) {   // a save (arrival, console, timed) took everything meanwhile, or the stop saves it
+    if ((!cell_rows_unsaved_ && !unsaved_play() && !records::has_unsaved_bags()) || stop_saving_) {   // a save (arrival, console, timed) took everything meanwhile, or the stop saves it
         NXLOG_I(kTag, "server: after %s everything is saved already (%llu unsaved rows, stop %d): no extra world save",
                 save_when_empty_why_.c_str(), static_cast<unsigned long long>(cell_rows_unsaved_), stop_saving_ ? 1 : 0);
         save_when_empty_ = false;
@@ -72,18 +67,19 @@ void Server::empty_save_frame() {
         }
         return;
     }
-    NXLOG_I(kTag, "server: no player is connected after %s (%.1f s): world save asked for %llu unsaved cell rows (last save %.0f s ago)",
+    NXLOG_I(kTag, "server: after %s (%.1f s): world save asked for %llu unsaved cell rows (last save %.0f s ago)",
             save_when_empty_why_.c_str(), now_s_ - save_when_empty_s_, static_cast<unsigned long long>(cell_rows_unsaved_),
             last_save_ok_s_ > 0 ? now_s_ - last_save_ok_s_ : -1.0);
     save_when_empty_ = false;
     empty_save_inflight_ = true;
-    records::flush(now_s_, true, "the last player left");
-    player_data::flush(now_s_, true, "the last player left");
-    ask_world_save("the last player left");
+    records::flush(now_s_, true, "a player left");
+    player_data::flush(now_s_, true, "a player left");
+    ask_world_save("a player left");
 }
 
 void Server::ask_world_save(const std::string& why) {
     const bool join = std::any_of(slots_.begin(), slots_.end(), [](const Slot& s) { return s.state == Slot::Connected && s.awaiting; });
+    if (join) pause::set_players(1);   // before the ask: a paused world takes over the time it was empty first
     snapshot::ask(why, cell_rows_counted_, join);
 }
 
@@ -224,6 +220,7 @@ void Server::world_deltas() {
     for (const items_sync::Outgoing& f : events) send_event(f.slot, f.msg);
     for (const party_sync::Outgoing& p : party_sync::take()) send_event(p.slot, p.msg);
     for (const stand_sync::Outgoing& t : stand_sync::take()) send_event(t.slot, t.msg);
+    for (const bubble_sync::Outgoing& b : bubble_sync::take()) send_event(b.slot, b.msg);
     if (!has_actions) return;
     for (const actions::Refused& r : a.refusals) {
         if (r.slot >= slots_.size() || slots_[r.slot].state != Slot::Connected) continue;

@@ -152,17 +152,21 @@ fn is_uuid(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The ID the player with the client folder `client` joins with. `solo` is the save the client gets its system data from at its first
-/// join, `key` the account it plays. A player without one (a new folder) gets one here: the ID of the character in `world`.
-pub fn joining_uuid(client: &Path, solo: &Path, key: &str, nickname: &str, world: &Path) -> Result<String, String> {
+/// The ID this profile already joins with (without creating `world_identity.ini`): `world_identity.ini`, else the save's `SYDAT.BIN`.
+pub fn existing_joining_uuid(client: &Path, solo: &Path, key: &str) -> Option<String> {
     if let Ok(text) = fs::read_to_string(client.join(IDENTITY)) {
         if let Some(id) = text.lines().find_map(|l| l.strip_prefix("uuid=")).filter(|id| is_uuid(id)) {
-            return Ok(id.to_string());
+            return Some(id.to_string());
         }
     }
     let joined = client.join("account").is_dir() || client.join("G00").is_dir();
-    let own = uuid_in(&if joined { client } else { solo }.join("account").join(key));
-    if let Some(id) = own.filter(|id| id != SHARED_UUID) {
+    uuid_in(&if joined { client } else { solo }.join("account").join(key)).filter(|id| id != SHARED_UUID)
+}
+
+/// The ID the player with the client folder `client` joins with. `solo` is the save the client gets its system data from at its first
+/// join, `key` the account it plays. A player without one (a new folder) gets one here: the ID of the character in `world`.
+pub fn joining_uuid(client: &Path, solo: &Path, key: &str, nickname: &str, world: &Path) -> Result<String, String> {
+    if let Some(id) = existing_joining_uuid(client, solo, key) {
         return Ok(id);
     }
     let id = match uuid_in(world).filter(|id| id != SHARED_UUID) {

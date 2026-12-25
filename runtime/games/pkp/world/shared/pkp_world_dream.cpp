@@ -4,8 +4,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -111,14 +109,22 @@ bool apply_memory(uint64_t base, const State& s, const char* who) {
     if (st) {
         guest::wr<uint16_t>(st + L::kDreamStateParam, s.param);
         guest::wr<float>(st + L::kDreamStateScale, s.scale > 0.0f ? s.scale : 1.0f);
-        // 0xb2748 (loader state 11) gates 0x99cac0 on *(islandState + 0x1dc) != 0 unconditionally (even for unthemed islands).
-        guest::wr<uint8_t>(st + L::kDreamStateThemed, 1);
-        // islandState + 0x1f0 is the return stage (populated from R + 0x7416da by 0x99fc9c), not 0xb (#1270).
+        // Loader state 11 takes the themed generator path iff *(islandState + kDreamStateThemed) != 0, and the unthemed path
+        // when it is 0. Writing 1 for theme == 0 makes the themed entry fail with phase 0x11.
+        guest::wr<uint8_t>(st + L::kDreamStateThemed, (s.themed || s.theme != 0) ? 1 : 0);
+        // islandState + kDreamStateTarget is the return stage (populated from R + kDreamReturnStage).
         guest::wr<uint8_t>(st + L::kDreamStateTarget, s.return_stage ? s.return_stage : 1);
     }
     write_return_stage(base, s.return_stage);
     NXLOG_I(kTag, "%s dream: applied state to memory (%s; gen %d state %d)", who, describe(s).c_str(), g ? 1 : 0, st ? 1 : 0);
     return g != 0 || st != 0;
+}
+
+uint8_t resolve_theme(::Ctx* c, uint64_t base, uint16_t theme) {
+    if (!c || !base || !L::kDreamThemeResolve) return 0xff;
+    const uint64_t sp = guest::scratch(c);
+    guest::wr<uint16_t>(sp + 0x10, 0);
+    return static_cast<uint8_t>(guest::call(c, base + L::kDreamThemeResolve, theme, sp + 0x10, 0, 0, 0, sp) & 0xff);
 }
 
 std::vector<uint8_t> encode_sidecar(const State& s) {
@@ -145,21 +151,6 @@ bool decode_sidecar(const uint8_t* data, size_t n, State* out, std::string* why)
     }
     if (s.return_stage < 1 || s.return_stage > trip::kMaxStage || s.return_stage == L::kStageDreamIsland) s.return_stage = 1;
     *out = s;
-    return true;
-}
-
-bool load_disk(const std::string& world_dir, State* out) {
-    if (world_dir.empty()) return false;
-    const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return false;
-    const std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    std::string why;
-    if (!decode_sidecar(b.data(), b.size(), out, &why)) {
-        NXLOG_W(kTag, "server dream: failed to load %s: %s", p.string().c_str(), why.c_str());
-        return false;
-    }
-    NXLOG_I(kTag, "server dream: loaded %s (%s)", p.string().c_str(), describe(*out).c_str());
     return true;
 }
 

@@ -20,6 +20,7 @@
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "nxrt/play.h"
+#include "nxrt/services.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_ability_credit.h"
 #include "world/server/pkp_world_photo_count.h"
@@ -42,6 +43,7 @@
 #include "world/server/pkp_world_moments.h"
 #include "world/server/pkp_world_party_sync.h"
 #include "world/server/pkp_world_stand_sync.h"
+#include "world/server/pkp_world_bubble_sync.h"
 #include "world/server/pkp_world_passcode.h"
 #include "world/server/pkp_world_part_source.h"
 #include "world/server/pkp_world_pause.h"
@@ -56,8 +58,10 @@
 #include "world/server/pkp_world_server_config.h"
 #include "world/server/pkp_world_shared_bags.h"
 #include "world/server/pkp_world_story_notices.h"
+#include "world/server/pkp_world_story_reader.h"
 #include "world/server/pkp_world_pc_lesson.h"
 #include "world/server/pkp_world_story_drop.h"
+#include "world/server/pkp_world_story_actors.h"
 #include "world/server/pkp_world_story_gate.h"
 #include "world/server/pkp_world_story_hints.h"
 #include "world/server/pkp_world_story_moves.h"
@@ -178,6 +182,7 @@ void install(const FeatureInstall& in) {
     if (ported(Part::Items)) world::server::items_sync::install(in.hooks, in.base);
     if (ported(Part::Follow)) world::server::party_sync::start(in.base);
     if (ported(Part::Shop)) world::server::stand_sync::start(in.base);
+    if (ported(Part::Talks)) world::server::bubble_sync::start(in.base);
     if (ported(Part::Habitats)) world::server::habitat_sync::install(in.hooks, in.base);
     if (ported(Part::Buildings)) {
         world::server::building::start(in.base);
@@ -273,6 +278,10 @@ void frame(bool, double, play::GameFrame*) {
 void apply_text_language(::Ctx* c, State& s) {
     s.lang_applied = true;
     const uint32_t before = language::index(s.base);
+    if (!nxrt::services::profile().language_explicit) {
+        NXLOG_I(kTag, "recompia-server: text language %u (auto; kept from world save)", before);
+        return;
+    }
     const uint64_t r = guest::deref(s.base + layout::kSaveRoot);
     uint32_t saved_lang = 0;
     const bool has_save_lang = r && guest::read(r + layout::kSaveLanguage, saved_lang);
@@ -300,9 +309,11 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Abilities)) world::server::strength::game_frame(c, s.base, up, world::server::tunnel::active());   // before bodies: fenced seats keep theirs
     world::server::bodies::game_frame(c, up);
     world::server::player_data::sync_pp(c, s.base, up);
+    if (ported(Part::Talks)) world::server::story_actors::game_frame(c, s.base, up);   // before entities: no player sees what goes here
+    if (ported(Part::Talks)) world::server::story_reader::game_frame(c, s.base, up);
     world::server::entities::game_frame(c, up);
     world::server::tick::game_frame(up);
-    world::server::pause::game_frame(up);
+    world::server::pause::game_frame(c, up);
     world::server::actions::game_frame(c, up);
     world::server::carry::game_frame(c, up);
     if (ported(Part::Talks)) world::server::talks::game_frame(c, up);
@@ -325,6 +336,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Follow)) world::server::followers::game_frame(c, up);
     if (ported(Part::Follow)) world::server::party_sync::game_frame(c, up);
     if (ported(Part::Shop)) world::server::stand_sync::game_frame(c, up);
+    if (ported(Part::Talks)) world::server::bubble_sync::game_frame(c, up);
     if (ported(Part::Travel)) world::server::passcode::game_frame(c, up);
     if (ported(Part::Talks)) world::server::event_watch::game_frame(c, up);
     if (ported(Part::Weather)) world::server::weather::game_frame(c, up);
@@ -357,6 +369,7 @@ void remove() {
         world::server::items_sync::stop();
         world::server::party_sync::stop();
         world::server::stand_sync::stop();
+        world::server::bubble_sync::stop();
         world::server::habitat_sync::stop();
         world::server::tunnel::stop();
         world::server::strength::stop();

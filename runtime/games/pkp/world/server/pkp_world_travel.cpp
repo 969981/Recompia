@@ -11,7 +11,6 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_save_files.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_follower_carry.h"
@@ -28,22 +27,24 @@ using proto::kTag;
 namespace L = layout;
 
 uint64_t g_base = 0;
-bool g_dream_disk_checked = false;
 
 constexpr double kSpotSeconds = 5.0;           // after an arrival: the look at the spot the game remembers for it
 constexpr double kSameRequestSeconds = 10.0;   // an event that files the same move every frame asks once
 
 std::mutex g_mu;
 // shared (g_mu)
-bool g_begin_new = false, g_begin_map = false;
+bool g_begin_new = false, g_begin_map = false, g_begin_has_dream = false;
 uint32_t g_begin_id = 0;
 trip::Move g_begin_move;
+dream::State g_begin_dream;
 std::deque<Report> g_reports;
 std::vector<trip::Move> g_requests;
 // game thread
 enum class Phase : uint8_t { Idle, Waiting, Filed, Moving } g_phase = Phase::Idle;
 uint32_t g_id = 0, g_loads = 0;
 trip::Move g_move;
+bool g_has_dream = false, g_dream_applied = false, g_have_prev_dream = false;
+dream::State g_dream, g_prev_dream;
 std::string g_last_request;
 bool g_map = false, g_packed = false;   // the followers were noted for this move
 double g_since = 0, g_filed_s = 0, g_log_s = 0, g_last_request_s = -1e9;
@@ -112,6 +113,8 @@ std::string in_the_way(bool up) {
 
 void refuse(const std::string& why) {
     NXLOG_W(kTag, "server travel %u: not filed: %s", g_id, why.c_str());
+    if (g_dream_applied && g_have_prev_dream) dream::apply_memory(g_base, g_prev_dream, "server travel undo");
+    g_dream_applied = g_have_prev_dream = false;
     tunnel::set_travel(false);
     follower_carry::stayed();
     g_phase = Phase::Idle;
@@ -133,6 +136,19 @@ void wait_to_file(::Ctx* c, bool up, double t) {
         return;
     }
     if (g_map && g_move.filer == trip::Filer::ByStage) g_move.w[0] = trip::map_flag(c, g_base, g_move.stage);
+    g_dream_applied = g_have_prev_dream = false;
+    if (g_has_dream && trip::dream_mark(g_move)) {
+        if (!g_dream.seed) return refuse("Dream Island seed cannot be 0");
+        if (g_dream.theme != 0) {
+            const uint8_t idx = dream::resolve_theme(c, g_base, g_dream.theme);
+            NXLOG_I(kTag, "server travel %u: dream theme %u resolved to index %u", g_id, g_dream.theme, idx);
+            if (idx == 0) return refuse("that Dream Island theme is not unlocked on this server yet");
+        } else {
+            g_dream.themed = 0;
+        }
+        g_have_prev_dream = dream::read_memory(g_base, &g_prev_dream);
+        g_dream_applied = dream::apply_memory(g_base, g_dream, "server travel");
+    }
     g_loads = trip::area_loads();
     // A return home ends with an event about that home. Nobody is here to close its window, and the story and every talk would wait for it:
     // the server's own body takes the area's entrance. The players' games still get the move as it was asked.
@@ -148,6 +164,7 @@ void follow_move(bool up, double t) {
     const bool loading = trip::area_loads() != g_loads;
     if (g_phase == Phase::Filed && (trip::phase(g_base) == L::kTripRecordLeft || loading || !up)) {
         g_phase = Phase::Moving;
+        g_dream_applied = g_have_prev_dream = false;
         regions::leave();
         if (g_arrived_s) NXLOG_I(kTag, "server travel %u: left again before the look at the last arrival spot", g_arrived_id);
         g_arrived_s = 0;
@@ -155,6 +172,7 @@ void follow_move(bool up, double t) {
     }
     if (g_phase == Phase::Moving && loading && up && trip::idle(g_base)) {
         NXLOG_I(kTag, "server travel %u: arrived in stage %d, %.1f s after the filing", g_id, trip::stage(g_base), t - g_filed_s);
+        g_dream_applied = g_have_prev_dream = false;
         g_phase = Phase::Idle;
         tunnel::set_travel(false);
         g_arrived_s = t;
@@ -165,6 +183,8 @@ void follow_move(bool up, double t) {
         const std::string why = "no new area after " + std::to_string(static_cast<int>(kMoveSeconds)) + " s (record phase " +
                                 std::to_string(trip::phase(g_base)) + ", loader state " + std::to_string(trip::loader_state()) + ")";
         NXLOG_E(kTag, "server travel %u: %s", g_id, why.c_str());
+        if (g_dream_applied && g_have_prev_dream) dream::apply_memory(g_base, g_prev_dream, "server travel failed undo");
+        g_dream_applied = g_have_prev_dream = false;
         regions::stay();
         g_phase = Phase::Idle;
         tunnel::set_travel(false);
@@ -177,18 +197,25 @@ void follow_move(bool up, double t) {
             trip::phase(g_base), trip::stage(g_base), up ? "up" : "down", trip::loader_state(), trip::scene_running(g_base) ? "running" : "free");
 }
 
-// H8: kSaveRequest (0x241324) refuses kind 0/1 when stage_table[stage]+3 == 0 (Dream Island stage 0xb).
-// Rewriting kind -> 2 passes 0x241324's gate AND lets 0x5a7c20 write CMNDAT + STGDAT11 + SCSHDAT (only kind 3 skips STGDAT).
+// #1270: offline Dream Island shares stage 12 (0xc) with Palette Town (kPaletteTown).
+// Following the game's own Cloud Island / visitor save rule (f_7100617070 + f_7100610220):
+//   - record the return stage (R + kDreamReturnStage) in CMNDAT.BIN (req+5) so a crash/restart never boots into Palette Town with island state;
+//   - set req_kind (req+8) to 3 for autosave (mode 2) or 2 for stage-leave save (mode 0) so f_7100610220 skips STGDAT12.BIN and never overwrites Palette Town.
 int on_save_request(::Ctx* c, uint64_t, void*) {
-    if (!g_base || trip::stage(g_base) != L::kStageDreamIsland) return 0;
+    if (!g_base || !dream::active(g_base)) return 0;
     const uint64_t req = c->x[1];
+    const uint32_t mode = static_cast<uint32_t>(c->x[2]);
     if (!guest::ok(req, 12)) return 0;
     const uint8_t req_stage = guest::rd<uint8_t>(req + 4);
+    const uint8_t req_cmndat = guest::rd<uint8_t>(req + 5);
     const uint32_t req_kind = guest::rd<uint32_t>(req + 8);
-    if (req_stage == L::kStageDreamIsland && req_kind != 2) {
-        guest::wr<uint32_t>(req + 8, 2);
-        NXLOG_I(kTag, "server dream: kSaveRequest for stage 0xb: rewrote kind %u -> 2 so STGDAT11.BIN is written", req_kind);
-    }
+    if (req_stage != L::kStageDreamOffline && req_stage != L::kStageDreamIsland) return 0;
+    const uint8_t ret_stage = dream::read_return_stage(g_base);
+    const uint32_t skip_kind = (mode == 2) ? 3u : 2u;
+    if (req_cmndat != ret_stage) guest::wr<uint8_t>(req + 5, ret_stage);
+    if (req_kind != skip_kind) guest::wr<uint32_t>(req + 8, skip_kind);
+    NXLOG_I(kTag, "server dream: kSaveRequest (mode %u, stage %u): cmndat stage %u -> %u, kind %u -> %u (STGDAT%02u.BIN skipped to protect Palette Town)",
+            mode, req_stage, req_cmndat, ret_stage, req_kind, skip_kind, req_stage);
     return 0;
 }
 
@@ -196,7 +223,6 @@ int on_save_request(::Ctx* c, uint64_t, void*) {
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
-    g_dream_disk_checked = false;
     trip::install(hooks, base, "server");
     trip::set_on_move(&on_own_move);
     hooks.add_entry(base + L::kSaveRequest, &on_save_request);
@@ -213,12 +239,14 @@ void stop() {
     g_requests.clear();
 }
 
-void begin(uint32_t id, const trip::Move& m, bool map) {
+void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_begin_new = true;
     g_begin_id = id;
     g_begin_move = m;
     g_begin_map = map;
+    g_begin_has_dream = dream != nullptr;
+    g_begin_dream = dream ? *dream : dream::State{};
 }
 
 bool take_report(Report* out) {
@@ -238,14 +266,6 @@ std::vector<trip::Move> take_requests() {
 
 void game_frame(::Ctx* c, bool up) {
     if (!g_base) return;
-    // #1270: on server restart mid-Dream-Island, restore memory-only Dream Island state from world-server/dream-state.bin once stage 0xc/0xb is up.
-    if (up && !g_dream_disk_checked) {
-        g_dream_disk_checked = true;
-        if (dream::active(g_base)) {   // not in the free-build town, which has the offline island's stage number
-            dream::State ds;
-            if (dream::load_disk(save_files::u8(save_files::save_dir()), &ds)) dream::apply_memory(g_base, ds, "server boot");
-        }
-    }
     const double t = now_s();
     if (g_arrived_s && up && t - g_arrived_s >= kSpotSeconds) {
         log_arrival_spot(t);
@@ -258,6 +278,8 @@ void game_frame(::Ctx* c, bool up) {
             g_id = g_begin_id;
             g_move = g_begin_move;
             g_map = g_begin_map;
+            g_has_dream = g_begin_has_dream;
+            g_dream = g_begin_dream;
             g_since = t;
             g_wait.clear();
             g_packed = false;

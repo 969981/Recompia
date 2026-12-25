@@ -215,6 +215,27 @@ size_t redraw_worn(uint64_t base, uint32_t from, uint32_t to) {
     return marked;
 }
 
+LooksRefresh refresh_looks(::Ctx* c, uint64_t base, uint32_t from, uint32_t to) {
+    LooksRefresh out;
+    if constexpr (L::kLooksRefresh != 0 && L::kWornSize != 0) {
+        const uint64_t m = c ? players::manager(base) : 0;
+        for (uint64_t i = 0; m && i < L::kManagerKind2Count; ++i) {
+            const uint64_t a = in_slot(m, i);
+            if (!stays(base, a)) continue;
+            const uint64_t looks = a + L::kLooksPart;
+            if (guest::rd<uint16_t>(looks + L::kLooksActor) != guest::rd<uint16_t>(a + L::kPlayerActorId)) continue;
+            const uint32_t row = guest::rd<uint32_t>(looks + L::kLooksChara);
+            if (row >= L::kCharaCount || row < from || row >= to) continue;
+            guest::call(c, base + L::kLooksRefresh, looks);
+            out.attached = guest::rd<uint8_t>(looks + L::kLooksAttached);
+            out.pending = guest::rd<uint8_t>(looks + L::kLooksPending);
+            out.remove = guest::rd<uint8_t>(looks + L::kLooksRemove);
+            ++out.count;
+        }
+    }
+    return out;
+}
+
 uint64_t pointed_place(::Ctx* c, uint64_t base, uint16_t id) {
     const uint64_t a = actor_by_id(base, id);
     if (!a) return 0;
@@ -325,6 +346,14 @@ bool remove(::Ctx* c, uint64_t base, uint64_t actor, std::string* why, uint64_t*
     const VisitorFor role(base, true);
     const uint64_t ret = guest::call(c, base + L::kRemoveResident, cm, actor, L::kRemoveKeepsRecords, L::kRemoveAtOnce);
     if (ret_out) *ret_out = ret;
+    return true;
+}
+
+bool remove_for_good(::Ctx* c, uint64_t base, uint64_t actor) {
+    const uint64_t cm = chara_manager(base);
+    if (!cm || !is_resident(base, actor)) return false;
+    const VisitorFor role(base, false);
+    guest::call(c, base + L::kRemoveResident, cm, actor, L::kRemoveForgets, 0);
     return true;
 }
 

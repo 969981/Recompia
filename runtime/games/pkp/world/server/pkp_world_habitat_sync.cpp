@@ -27,7 +27,8 @@ using proto::kTag;
 // The lists as one, in the order they go out: a habitat before the grass that names it.
 constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried = kFirstFind + L::kFindRows,
                    kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
-                   kFirstContest = kFirstShelf + L::kShelfRows, kAll = kFirstContest + L::kContestParts;
+                   kFirstContest = kFirstShelf + L::kShelfRows, kFirstTram = kFirstContest + L::kContestParts,
+                   kFirstPhotoSlot = kFirstTram + L::kTramRows, kAll = kFirstPhotoSlot + L::kPhotoSlotRows;
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
@@ -47,24 +48,33 @@ shelves::Summary g_shelves;
 std::mutex g_mu;
 std::set<uint32_t> g_raised;
 std::array<bool, 4> g_asked{};
-std::vector<std::pair<unsigned, uint16_t>> g_found;
+struct Found {
+    unsigned slot = 0;
+    uint16_t habitat = 0;
+    uint16_t creature = 0;
+};
+std::vector<Found> g_found;
 std::vector<items_sync::Outgoing> g_out;
 
 std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
-    return i < L::kHabitatRows ? std::pair{L::kGameEventHabitat, static_cast<uint16_t>(i)}
-         : i < kFirstFind      ? std::pair{L::kGameEventArrival, static_cast<uint16_t>(i - L::kHabitatRows)}
-         : i < kFirstBuried    ? std::pair{L::kGameEventFind, static_cast<uint16_t>(i - kFirstFind)}
-         : i < kFirstCover     ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
-         : i < kFirstShelf     ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
-         : i < kFirstContest   ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
-         : i < kAll            ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
-                               : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
+    return i < L::kHabitatRows  ? std::pair{L::kGameEventHabitat, static_cast<uint16_t>(i)}
+         : i < kFirstFind       ? std::pair{L::kGameEventArrival, static_cast<uint16_t>(i - L::kHabitatRows)}
+         : i < kFirstBuried     ? std::pair{L::kGameEventFind, static_cast<uint16_t>(i - kFirstFind)}
+         : i < kFirstCover      ? std::pair{L::kGameEventBuried, static_cast<uint16_t>(i - kFirstBuried)}
+         : i < kFirstShelf      ? std::pair{L::kGameEventCover, static_cast<uint16_t>(i - kFirstCover)}
+         : i < kFirstContest    ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
+         : i < kFirstTram       ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
+         : i < kFirstPhotoSlot  ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
+         : i < kAll             ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
+                                : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
 }
 
 uint32_t index_of(uint8_t event, uint32_t row) {
     return row + (event == L::kGameEventHabitat ? 0 : event == L::kGameEventArrival ? L::kHabitatRows : event == L::kGameEventFind ? kFirstFind
                   : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
-                  : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest : kAll);
+                  : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest
+                  : event == L::kGameEventTram ? kFirstTram
+                  : event == L::kGameEventPhotoSlot ? kFirstPhotoSlot : kAll);
 }
 
 // x1 = event, x2 = row, x3 = part number. Only noted: the game may change the row after this.
@@ -101,7 +111,7 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
             NXLOG_I(kTag, "covers: row %u: object %u (0 = gone), to %u players", unsigned(m.row), unsigned(covers::object_in(m.data)), to);
             continue;
         }
-        if (++g_changes <= 60 || g_changes % 20 == 0)
+        if (++g_changes <= 60 || g_changes % 20 == 0 || m.event == L::kGameEventTram)
             NXLOG_I(kTag, "habitats: change %llu: %s row %u, %zu bytes, to %u players", static_cast<unsigned long long>(g_changes),
                     hb::name(m.event), unsigned(m.row), m.data.size(), to);
         if (m.event == L::kGameEventShelf)
@@ -145,15 +155,28 @@ void add_snapshots(::Ctx* c, std::vector<items_sync::Outgoing>* out) {
     }
 }
 
-// The world's one record. Both calls keep what is already found and count a find once.
-void record_found(::Ctx* c, const std::vector<std::pair<unsigned, uint16_t>>& found) {
-    for (const auto& [slot, id] : found) {
+// The world's one record. All calls keep what is already found and count a find once.
+void record_found(::Ctx* c, const std::vector<Found>& found) {
+    for (const Found& f : found) {
         const uint64_t root = guest::deref(g_base + L::kSaveRoot);
-        const uint64_t at = root + L::kHabitatHistory + uint64_t{id} * L::kHabitatHistorySize;
+        const uint64_t at = root + L::kHabitatHistory + uint64_t{f.habitat} * L::kHabitatHistorySize;
         const unsigned was = root ? guest::rd<uint8_t>(at) : 0;
-        guest::call(c, g_base + L::kHabitatSeen, id);
-        guest::call(c, g_base + L::kHabitatFound, id);
-        NXLOG_I(kTag, "habitats: habitat %u discovered by slot %u: %s (record 0x%x -> 0x%x)", unsigned(id), slot,
+        if (f.creature && f.creature <= L::kHintCreatureMax) {
+            const uint64_t sp = guest::scratch(c, 0x200);
+            const uint64_t hint_at = root + L::kHabitatHints + uint64_t{f.creature} * L::kHabitatHintSize + (f.habitat >> 3);
+            const bool had_hint = root && ((guest::rd<uint8_t>(hint_at) >> (f.habitat & 7)) & 1);
+            guest::call_n<1>(c, g_base + L::kDexSetters[3], {f.creature}, sp);
+            guest::call_n<1>(c, g_base + L::kHabitatSeen, {f.habitat}, sp);
+            guest::call_n<1>(c, g_base + L::kHabitatFound, {f.habitat}, sp);
+            guest::call_n<2>(c, g_base + L::kHintTold, {f.creature, f.habitat}, sp);
+            const bool has_hint = root && ((guest::rd<uint8_t>(hint_at) >> (f.habitat & 7)) & 1);
+            NXLOG_I(kTag, "habitats: trace hint creature %u in habitat %u by slot %u: %s (hint %d -> %d)", unsigned(f.creature), unsigned(f.habitat),
+                    f.slot, had_hint ? "the world knew it" : "new to the world", int(had_hint), int(has_hint));
+            continue;
+        }
+        guest::call(c, g_base + L::kHabitatSeen, f.habitat);
+        guest::call(c, g_base + L::kHabitatFound, f.habitat);
+        NXLOG_I(kTag, "habitats: habitat %u discovered by slot %u: %s (record 0x%x -> 0x%x)", unsigned(f.habitat), f.slot,
                 was & 1 ? "the world knew it" : "new to the world", was, root ? unsigned(guest::rd<uint8_t>(at)) : 0u);
     }
 }
@@ -200,10 +223,11 @@ void request_snapshot(unsigned slot) {
     if (slot < g_asked.size()) g_asked[slot] = true;
 }
 
-void found(unsigned slot, uint32_t habitat) {
-    if (!habitat || habitat >= L::kHabitatMax) return;
+void found(unsigned slot, uint32_t habitat, uint32_t creature) {
+    if (!habitat || habitat > L::kHabitatMax) return;
+    if (creature > L::kHintCreatureMax) creature = 0;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_found.emplace_back(slot, static_cast<uint16_t>(habitat));
+    g_found.push_back({slot, static_cast<uint16_t>(habitat), static_cast<uint16_t>(creature)});
 }
 
 void again(uint8_t event, uint16_t row) {
@@ -220,7 +244,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     std::set<uint32_t> raised;
     std::array<bool, 4> asked{};
-    std::vector<std::pair<unsigned, uint16_t>> found;
+    std::vector<Found> found;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         raised.swap(g_raised);

@@ -323,7 +323,7 @@ constexpr Row kPerformance[] = {
     when(choice("Counter Detail", "What the frame rate counter shows. Full adds the 1% low, the worst frame, how hot the phone is and how busy the GPU and CPU are against the clock limits the heat sets.",
                 {"FPS", "FPS and Time", "Full"}, 3, ROW_INT(fps.detail)), nxrt::host_is_phone),
     key_row("Camera aim: show the ray", "Draws camera aim's ray over the picture: the blocks it tested, the block it hit and the block it selected, with the reason in a panel at the top left. For finding aiming bugs.", settings::Key::CameraAimDebug),
-    key_row("Developer: teleport", "Logs your position every 2 seconds and moves you to the place written in warp.txt in the game folder when that file changes. For tests.", settings::Key::DevTeleport),
+    when(key_row("Developer: teleport", "Logs your position every 2 seconds and moves you to the place written in warp.txt in the game folder when that file changes. For tests.", settings::Key::DevTeleport), &in_solo),
 };
 
 const Row kGraphics[] = {
@@ -449,7 +449,7 @@ const Row kMouse[] = {
     names("Button Icons", "The button icons in prompts. Automatic follows the last device used.", kPromptNames, static_cast<uint8_t>(std::size(kPromptNames)), ROW_ENUM(prompts.style, play::PromptStyle)),
     capture_row("Mouse Mode Key", "Turns the Joy-Con 2 mouse mode on and off (point and click to place and break). To change it, press left or right on this row (or click it), then press the new key or mouse button. Esc cancels.",
                 g_mouse_mode_key),
-    capture_row("Quick Save Key", "Saves while you play. Press left or right on this row (or click it), then press a keyboard key. It replaces that key's action in play. Esc cancels.", g_save_key),
+    when(capture_row("Quick Save Key", "Saves while you play. Press left or right on this row (or click it), then press a keyboard key. It replaces that key's action in play. Esc cancels.", g_save_key), &in_solo),
     when(key_row("Touch Camera Speed", "How fast a drag on the world turns the camera.", settings::Key::TouchCameraSpeed, 10, "%.0f%%"), &touch_screen_row),
     when(key_row("Touch Camera Invert Horizontal", "A drag to the left turns the camera right.", settings::Key::TouchCameraInvertX), &touch_screen_row),
     when(key_row("Touch Camera Invert Vertical", "A drag up tilts the camera down.", settings::Key::TouchCameraInvertY), &touch_screen_row),
@@ -487,8 +487,8 @@ constexpr Row kGameplay[] = {
     key_row("Camera aim", "Abilities and tools aim where the camera looks instead of where your character faces, and your character turns to the target when the ability starts.", Key::CameraAim),
     key_row("Extra reach in blocks", "With camera aim: extra blocks of reach. Off is the game's own range.", Key::CameraAimReach, 1, "%.0f", 1, "Off"),
     key_row("Search in the crafting screen", "A Search button in the key guide of the crafting screen.", Key::CraftSearch),
-    key_row("Save button in the pause menu", "Enables the Save prompt and the Quick Save Key. Both save your progress and keep you in the world.", Key::SaveNow),
-    key_row("Item editor (experimental)", "Adds an Items tab to this screen that changes how many of an item you hold. Not during Link Play.", Key::ItemEditor),
+    when(key_row("Save button in the pause menu", "Enables the Save prompt and the Quick Save Key. Both save your progress and keep you in the world.", Key::SaveNow), &in_solo),
+    when(key_row("Item editor (experimental)", "Adds an Items tab to this screen that changes how many of an item you hold. Not during Link Play.", Key::ItemEditor), &in_solo),
     key_row("Shoulder camera: side", "Moves the camera to the side so your character no longer blocks the view, in blocks. Right is positive, left negative; 0 is the game's own camera.", Key::CameraShoulderSide, 0.1, "%+.1f"),
     key_row("Shoulder camera: height", "Moves the camera up, in blocks. 0 is the game's own camera.", Key::CameraShoulderHeight, 0.1, "%+.1f"),
 };
@@ -497,9 +497,9 @@ constexpr Row kGameplay[] = {
 constexpr Row kInventory[] = {
     key_row("Sort button in the bag and containers", "Click Hold to Sort in the bag and storage boxes to sort at once.", Key::InventorySort),
     key_row("Sort each time the bag opens", "Sorts the bag each time the bag or a container screen opens.", Key::InventoryAutosort),
-    key_row("Storage box tabs", "Extra pages in storage boxes; L or R switches them. About the first 22 boxes (big boxes: 42) get every page. Off in Link Play.", Key::BoxTabs),
-    key_row("Pages per storage box", "Pages per storage box, 2 to 12 (20 slots each). A page that holds items stays shown if you lower this.", Key::BoxTabPages, 1, "%.0f"),
-    key_row("Tabs per big storage box", "Tabs of 60 slots per big storage box, 1 to 6 (6: 360 slots). A tab that holds items stays shown if you lower this.", Key::BigBoxTabs, 1, "%.0f"),
+    when(key_row("Storage box tabs", "Extra pages in storage boxes; L or R switches them. About the first 22 boxes (big boxes: 42) get every page. Off in Link Play.", Key::BoxTabs), &in_solo),
+    when(key_row("Pages per storage box", "Pages per storage box, 2 to 12 (20 slots each). A page that holds items stays shown if you lower this.", Key::BoxTabPages, 1, "%.0f"), &in_solo),
+    when(key_row("Tabs per big storage box", "Tabs of 60 slots per big storage box, 1 to 6 (6: 360 slots). A tab that holds items stays shown if you lower this.", Key::BigBoxTabs, 1, "%.0f"), &in_solo),
 };
 // clang-format on
 

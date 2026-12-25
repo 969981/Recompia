@@ -151,17 +151,20 @@ void placed(const ::Ctx* c) {
     send(in, StoryNoticeKind::Placed, "placed an object");
 }
 
-void scene(uint32_t scene, uint64_t caller) {
+void scene(::Ctx* c, uint64_t base) {
     if (!tunnel::active()) return;
-    if (std::ranges::find(L::kPlayerScenes, scene) == std::end(L::kPlayerScenes)) {
+    const uint32_t scene = static_cast<uint32_t>(c->x[1]) & 0xffff, item = guest::ok(c->x[31] + 8, 2) ? guest::rd<uint16_t>(c->x[31] + 8) : 0;
+    if (!L::player_scene(scene)) {
         static uint32_t count = 0;
         if (const uint32_t n = ++count; n <= 40 || n % 50 == 0)
-            NXLOG_I(proto::kTag, "story notice: this player's game queued scene %u (from +0x%llx): not played here and not sent, number %u", scene,
-                    static_cast<unsigned long long>(caller), n);
+            NXLOG_I(proto::kTag, "story notice: this player's game queued scene %u (from +0x%llx; player %u, about %u, creature %u, item %u, callback %d): "
+                    "not played here and not sent, number %u", scene, static_cast<unsigned long long>(c->x[30] - base), unsigned(c->x[0] & 0xff),
+                    guest::ok(c->x[2], 2) ? unsigned(guest::rd<uint16_t>(c->x[2])) : 0u, unsigned(c->x[6] & 0xffff), item,
+                    static_cast<int32_t>(c->x[3]), n);
         return;
     }
     proto::Intent in;
-    in.menu[1] = scene;
+    in.menu[1] = scene, in.menu[2] = item;
     send(in, StoryNoticeKind::Scene, "a scene for this player");
 }
 
@@ -170,6 +173,14 @@ void computer_pressed(uint64_t base) {
     proto::Intent in;
     in.menu[1] = L::kTownFirstStart;
     send(in, StoryNoticeKind::Scene, "pressed the computer of a town without its introduction");
+}
+
+bool machine_pressed() {
+    if (!tunnel::active()) return false;
+    proto::Intent in;
+    in.menu[1] = L::kMachineTalk;
+    send(in, StoryNoticeKind::Scene, "pressed the machine behind the card reader's door");
+    return true;
 }
 
 void hit(::Ctx* c, uint64_t base, uint32_t chara) {

@@ -27,7 +27,20 @@ void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
     const uint64_t tree = guest::call(c, base + L::kWaterFindObject, key, 0, 0, 0, 0, sp);
     const uint64_t vt = tree ? guest::deref(tree) : 0;
     if (!vt) return left_out("no object stands there now");
-    if (guest::deref(vt + L::kObjectHitSlot) != base + L::kFruitTreeHit) return left_out("the object there is no fruit tree");
+    const uint64_t hit = guest::deref(vt + L::kObjectHitSlot);
+    if (L::kCropHit != 0 && hit == base + L::kCropHit) {
+        auto ripe = [&] {
+            unsigned n = 0;
+            for (unsigned i = 0; i < L::kCropSlotCount; ++i) n += guest::rd<int32_t>(tree + L::kCropSlots + i * 4) >= 0;
+            return n;
+        };
+        const unsigned before = ripe();
+        const uint64_t ans = guest::call(c, base + L::kCropHit, tree, in.block & 0xff, body, 0, 0, sp);
+        NXLOG_I(proto::kTag, "crop hit: %s at (%d,%d,%d) kind %u, row %d, ripe %u -> %u, answer %u", player_data::who(slot).c_str(), in.cell[0], in.cell[1],
+                in.cell[2], unsigned(in.block), guest::rd<int32_t>(tree + L::kCropRow), before, ripe(), unsigned(ans & 0xff));
+        return;
+    }
+    if (hit != base + L::kFruitTreeHit) return left_out("the object there is neither a fruit tree nor a crop");
     unsigned hanging = 0;
     for (unsigned i = 0; i < L::kFruitTreeSpots; ++i) hanging += guest::rd<int32_t>(tree + L::kFruitTreeHanging + i * 4) >= 0;
     const float cooldown = guest::rd<float>(tree + L::kFruitTreeCooldown);

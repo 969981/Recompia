@@ -42,6 +42,11 @@ bool may_send(uint32_t type_hash, uint64_t msg, uint32_t* sub) {
     if (type_hash == L::kMsgHashAddParts) return o.move == L::kLeafageAbility && net_codec::add_parts_cell(msg, sub);
     if (type_hash == L::kMsgHashRemoveParts) return (o.move == L::kCutAbility || o.move == L::kBrickBreakAbility) && guest::ok(msg, L::kRemovePartsSize);
     if (type_hash == L::kMsgHashReplaceParts) return o.move && guest::ok(msg, L::kReplacePartsSize);   // a part an ability turns into another
+    if (type_hash == L::kMsgHashTram) {
+        if (!guest::ok(msg, L::kTramSize)) return false;
+        *sub = kind;
+        return kind == 0 || kind == 2 || kind == 4;
+    }
     *sub = kind;
     return true;
 }

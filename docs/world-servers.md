@@ -24,6 +24,8 @@ Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from 
 - **Co-op set up.** Press **Set up co-op** on the Co-op page once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
 - **Game files of version 3.0.0.** Solo still plays 2.0.1a; co-op does not.
 - **Up to 3 players per world for now.** The game has room for four, and the server takes one place itself. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
+- **Language and settings per player.** Each player can pick their own **Game language** in the launcher (**Settings > Game**, or the **Game language** button on the **Co-op** page); menus and overhead speech bubbles appear in that player's own language, while conversations and choices use the server's language. Recompia's **Settings** tabs are also available in-game during co-op (tabs and options that only apply to single player or the server stay hidden).
+- **Known limits:** Dream Islands stay closed in co-op for now.
 
 ## Host a server from the launcher
 
@@ -53,6 +55,7 @@ Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from 
   - **The owner of a world made with 0.26.0** started with an outdated bag. At the next join, they get the items that were missing.
   - If an old copy cannot be read, the player joins without it and is told. It is tried again at each join.
   - Players 2 to 4 of a **split screen** save start with a new character.
+- **Photo album on save import:** importing a single-player save or a save from the first online co-op into a co-op world brings its photo album along. Worlds imported earlier get their album once, the next time you start that world on the PC that imported it. An album that already has photos on this PC is never replaced; close the co-op game first.
 - **A world made with game 2.0.1a** goes on as a copy for 3.0.0, with everybody's bags and money. The old world is not changed. Once the copy was played on 3.0.0, 2.0.1a cannot open it any more.
 
 ## Mods in co-op
@@ -86,7 +89,7 @@ Each world folder has a `server.toml` file created automatically on first start.
 | `autosave_minutes` | `3` | How often the server saves the world automatically while someone plays (`0` disables timed autosave). |
 | `backup_every` | `20` | Create a timestamped backup folder every N autosaves (`0` disables automatic backups). |
 | `backups_kept` | `10` | Number of recent backups to keep before pruning the oldest ones. |
-| `pause_when_empty` | `false` | When `true`, freezes the world clock and AI while 0 players are connected. |
+| `pause_when_empty` | `false` | When `true`, freezes the world clock and AI while 0 players are connected. When someone joins after more than 10 minutes or across midnight / 05:00, the world catches up to today's date. |
 | `log_level` | `"info"` | Log verbosity (`error`, `warn`, `info`, `debug`). |
 | `relay` | `""` | Relay server address (`host:port`) when hosting via relay. |
 | `server_id` | `""` | Unique ID (`1`–`32` letters, numbers, `-` or `_`) used to find this server on the relay. |
@@ -113,7 +116,6 @@ Type commands in the launcher's **Console** box or into standard input when runn
 | `endtalk` | Forces the running talk to its end and lets its player go. What the talk had not recorded yet is lost. |
 | `tpnpc <chara> <slot>` | Teleports resident `chara` in front of player slot `0`–`3`. |
 | `travel <stage>` | Moves the world to the given area stage number (`1`–`31`). |
-| `dream <seed> [theme] [themed]` | Enters a Dream Island with the given seed, optional theme (`1` default), and optional themed flag (`0` or `1`). Use `dream leave` to return. |
 | `weather <id> [lock]` | Sets the weather (`1`–`4`); pass `1` as the second argument to lock it. |
 | `follow <chara> <slot>` | Assigns resident `chara` to follow player slot `0`–`3`. Use `unfollow <chara>` to release, or `followers` to list active followers. |
 | `requests` | Lists currently active town requests. |

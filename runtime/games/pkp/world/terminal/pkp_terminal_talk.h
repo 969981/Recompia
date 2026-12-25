@@ -26,6 +26,8 @@ void ask(uint64_t base, uint16_t actor);
 void ask_swap(uint64_t base, uint16_t actor, uint8_t swap, const uint32_t (&items)[4]);
 // The same for Inspect on a Drifloon doll (trip to Dream Island): its doll/item parameter.
 void ask_craft_inspect(uint64_t base, uint16_t actor, uint16_t param);
+// The same for taking back worn accessories from a creature (3.0.0).
+void ask_worn_take(uint64_t base, uint16_t actor);
 // Game thread, outside OwnerScope: this module may not write what the server owns.
 void game_frame(::Ctx* c, uint64_t base, bool stage_up);
 // Game thread: this player asks for a talk or is in one.

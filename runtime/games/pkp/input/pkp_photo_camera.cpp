@@ -34,21 +34,21 @@ namespace {
 constexpr float kDeadZone = 0.25f;      // the turn function's own threshold (both axes)
 constexpr float kMaxStick = 8.f;        // the most one frame hands over (8 full sticks); the game's turn is linear in the value
 
-bool sites_ok(State& s) {
-    if (s.photo_sites == 0) {
-        const bool ok = rd<uint32_t>(s.base + kPhotoStickX) == kPhotoSiteWord && rd<uint32_t>(s.base + kPhotoStickY) == kPhotoSiteWord;
-        s.photo_sites = ok ? 1 : -1;
-        if (ok) NXLOG_I(kTag, "photo camera: the mouse turns it (first photo-mode turn)");
-        else NXLOG_W(kTag, "photo camera: off: main+0x%llx / main+0x%llx are not the expected hook sites", static_cast<unsigned long long>(kPhotoStickX),
-                     static_cast<unsigned long long>(kPhotoStickY));
+bool check_sites(const State& s, int* flag, uint64_t sx, uint64_t sy, uint32_t word, const char* name) {
+    if (*flag == 0) {
+        const bool ok = sx != 0 && sy != 0 && rd<uint32_t>(s.base + sx) == word && rd<uint32_t>(s.base + sy) == word;
+        *flag = ok ? 1 : -1;
+        if (ok) NXLOG_I(kTag, "%s: the mouse turns it (first turn)", name);
+        else NXLOG_W(kTag, "%s: off: main+0x%llx / main+0x%llx are not the expected hook sites", name, static_cast<unsigned long long>(sx),
+                     static_cast<unsigned long long>(sy));
     }
-    return s.photo_sites > 0;
+    return *flag > 0;
 }
 
-// The follow camera of the photo camera's player: its stick rates are the photo camera's too. 0 when unknown.
-uint64_t follow_of(const State& s, uint64_t photo) {
-    if (!photo || !mem::is_mapped(photo, kPhotoInvertY + 1)) return 0;
-    const uint8_t player = rd<uint8_t>(photo + kPhotoPlayer);
+// The follow camera of a secondary camera's player: its stick rates are shared by modes 3, 5 and 6. 0 when unknown.
+uint64_t follow_of(const State& s, uint64_t cam) {
+    if (!cam || !mem::is_mapped(cam, kPhotoInvertY + 1)) return 0;
+    const uint8_t player = rd<uint8_t>(cam + kPhotoPlayer);
     const uint64_t mgr = rd<uint64_t>(s.base + kCameraManager);
     if (player > 1 || !mgr) return 0;
     const uint64_t follow = mgr + kMgrFollow + player * kMgrFollowStride;
@@ -69,16 +69,8 @@ float add_turn(float stick, double* pend, float rate, float dt, bool game_invert
     return static_cast<float>(total);
 }
 
-}  // namespace
-
-// x: s10 = the stick's x. The photo camera takes look input this frame: the game is in play (input tick); the counts become the turn.
-int hook_photo_stick_x(::Ctx* c, uint64_t, void*) {
-    State& s = st();
-    if (!s.host || !sites_ok(s)) return 0;
-    s.photo_calls.fetch_add(1, std::memory_order_relaxed);
-    const uint64_t now = mono_ns();
-    const uint64_t last = g_photo_ns.exchange(now, std::memory_order_relaxed);
-    if (last == 0 || now - last > s.grace_ns) s.photo_yaw = s.photo_pitch = 0;   // a new photo session: nothing from the last one
+void tick_mouse_turn(State& s, uint64_t now, uint64_t last, double* yaw, double* pitch) {
+    if (last == 0 || now - last > s.grace_ns) *yaw = *pitch = 0;
     double dx = 0, dy = 0;
     s.host->input_tick(&dx, &dy);
     if (hid::jc2_mouse_active()) {                  // the Joy-Con 2 mouse has the mouse: it is not the camera's
@@ -89,10 +81,46 @@ int hook_photo_stick_x(::Ctx* c, uint64_t, void*) {
     if (dx != 0 || dy != 0) {
         const play::MouseSettings& m = s.host->settings().mouse;
         // as the follow camera: mouse right = stick right, mouse dy = stick y
-        s.photo_yaw += dx * m.yaw_rad * (m.invert_x ? -1.0 : 1.0);
-        s.photo_pitch += dy * m.pitch_rad * (m.invert_y ? -1.0 : 1.0);
+        *yaw += dx * m.yaw_rad * (m.invert_x ? -1.0 : 1.0);
+        *pitch += dy * m.pitch_rad * (m.invert_y ? -1.0 : 1.0);
         s.host->aim_applied(dx, dy);
     }
+}
+
+std::atomic<uint64_t> g_room_ns{0}, g_look_ns{0};
+
+int look_stick_x(::Ctx* c, int* sites, uint64_t sx, uint64_t sy, const char* name) {
+    State& s = st();
+    if (!s.host || !check_sites(s, sites, sx, sy, kPhotoSiteWord, name)) return 0;
+    const uint64_t now = mono_ns();
+    g_follow_ns.store(now, std::memory_order_relaxed);
+    tick_mouse_turn(s, now, g_look_ns.exchange(now, std::memory_order_relaxed), &s.look_yaw, &s.look_pitch);
+    const uint64_t cam = c->x[19];
+    const uint64_t follow = follow_of(s, cam);
+    if (!follow) return 0;
+    c->v[0].f[0] = add_turn(c->v[0].f[0], &s.look_yaw, rd<float>(follow + kCamYawRate), c->v[8].f[0], rd<uint8_t>(cam + kPhotoInvertX) != 0);
+    return 0;
+}
+
+int look_stick_y(::Ctx* c, int sites) {
+    State& s = st();
+    if (!s.host || sites <= 0) return 0;
+    const uint64_t cam = c->x[19];
+    const uint64_t follow = follow_of(s, cam);
+    if (!follow) return 0;
+    c->v[0].f[0] = add_turn(c->v[0].f[0], &s.look_pitch, rd<float>(follow + kCamPitchRate), c->v[8].f[0], rd<uint8_t>(cam + kPhotoInvertY) != 0);
+    return 0;
+}
+
+}  // namespace
+
+// x: s10 = the stick's x. The photo camera takes look input this frame: the game is in play (input tick); the counts become the turn.
+int hook_photo_stick_x(::Ctx* c, uint64_t, void*) {
+    State& s = st();
+    if (!s.host || !check_sites(s, &s.photo_sites, kPhotoStickX, kPhotoStickY, kPhotoSiteWord, "photo camera")) return 0;
+    s.photo_calls.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t now = mono_ns();
+    tick_mouse_turn(s, now, g_photo_ns.exchange(now, std::memory_order_relaxed), &s.photo_yaw, &s.photo_pitch);
     const uint64_t cam = c->x[19];
     const uint64_t follow = follow_of(s, cam);
     if (!follow) return 0;
@@ -112,5 +140,36 @@ int hook_photo_stick_y(::Ctx* c, uint64_t, void*) {
     c->v[0].f[0] = add_turn(c->v[0].f[0], &s.photo_pitch, rd<float>(follow + kCamPitchRate), c->v[8].f[0], rd<uint8_t>(cam + kPhotoInvertY) != 0);
     return 0;
 }
+
+// Room camera (mode 4, indoors): s11 = right stick x, s10 = right stick y; rates on the room camera itself (+0xb0 yaw, +0xac pitch).
+int hook_room_stick_x(::Ctx* c, uint64_t, void*) {
+    State& s = st();
+    if (!s.host || !check_sites(s, &s.room_sites, kRoomStickX, kRoomStickY, kRoomSiteWord, "room camera")) return 0;
+    s.room_calls.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t now = mono_ns();
+    g_follow_ns.store(now, std::memory_order_relaxed);
+    tick_mouse_turn(s, now, g_room_ns.exchange(now, std::memory_order_relaxed), &s.room_yaw, &s.room_pitch);
+    const uint64_t cam = c->x[19];
+    if (!cam || !mem::is_mapped(cam, kRoomYawRate + 4)) return 0;
+    const float before = c->v[11].f[0];
+    c->v[11].f[0] = add_turn(before, &s.room_yaw, rd<float>(cam + kRoomYawRate), c->v[8].f[0], rd<uint8_t>(cam + kPhotoInvertX) != 0);
+    if (c->v[11].f[0] != before) s.room_moves.fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+
+int hook_room_stick_y(::Ctx* c, uint64_t, void*) {
+    State& s = st();
+    if (!s.host || s.room_sites <= 0) return 0;
+    const uint64_t cam = c->x[19];
+    if (!cam || !mem::is_mapped(cam, kRoomYawRate + 4)) return 0;
+    c->v[10].f[0] = add_turn(c->v[10].f[0], &s.room_pitch, rd<float>(cam + kRoomPitchRate), c->v[8].f[0], rd<uint8_t>(cam + kPhotoInvertY) != 0);
+    return 0;
+}
+
+// Look-around / zoom cameras (modes 5 and 6): s0 = right stick x / y, rates on the follow camera.
+int hook_look1_stick_x(::Ctx* c, uint64_t, void*) { return look_stick_x(c, &st().look1_sites, kLook1StickX, kLook1StickY, "look camera 1"); }
+int hook_look1_stick_y(::Ctx* c, uint64_t, void*) { return look_stick_y(c, st().look1_sites); }
+int hook_look2_stick_x(::Ctx* c, uint64_t, void*) { return look_stick_x(c, &st().look2_sites, kLook2StickX, kLook2StickY, "look camera 2"); }
+int hook_look2_stick_y(::Ctx* c, uint64_t, void*) { return look_stick_y(c, st().look2_sites); }
 
 }  // namespace nxrt::games::pkp::play_detail

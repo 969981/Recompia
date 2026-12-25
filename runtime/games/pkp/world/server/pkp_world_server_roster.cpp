@@ -27,6 +27,7 @@ void Server::send_roster() {
         if (s.state != Slot::Connected || !proto::parse_uuid(s.uuid, p.uid)) continue;
         p.member = static_cast<uint8_t>(i);
         p.name = fit(s.name);
+        p.picture = s.picture;
         if (const records::Record* r = records::find(s.uuid); r && !r->look.empty()) p.sex = r->look[0];
         all.players.push_back(std::move(p));
     }

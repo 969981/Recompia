@@ -46,6 +46,15 @@ uint32_t chara_of(uint64_t base, uint64_t actor);
 // What the creatures of rows [from, to) of the save's worn things wear was written: each one standing here gets the game's own mark, and its
 // next update draws it again. A stand-in is marked on every change, as it wears another creature's. How many were marked.
 size_t redraw_worn(uint64_t base, uint32_t from, uint32_t to);
+// Slot-0 result of calling the game's own accessory refresh directly on standing creatures of rows [from, to).
+struct LooksRefresh {
+    size_t count = 0;
+    uint8_t attached = 0;   // currently attached accessory in slot 0 (+kLooksAttached)
+    uint8_t pending = 0;    // pending attach queued in slot 0 (+kLooksPending)
+    uint8_t remove = 0;     // removal flag queued in slot 0 (+kLooksRemove)
+};
+// Calls the game's own looks refresh directly (for story characters whose per-frame kLooksRedraw path is gated on a parent user id).
+LooksRefresh refresh_looks(::Ctx* c, uint64_t base, uint32_t from, uint32_t to);
 // Where the game keeps the place the creature of number `id` points at (three i16, kPlaceBytes), or 0.
 uint64_t pointed_place(::Ctx* c, uint64_t base, uint16_t id);
 // Where creature `actor` keeps which photo subject its pose makes (one byte, 0: none), or 0 when it has no such place (yet).
@@ -67,5 +76,7 @@ uint64_t spawn(::Ctx* c, uint64_t base, uint32_t chara, const std::vector<uint8_
 // Only the body goes: the creature's saved records (friendship, home, requests, building work) stay, the server alone decides about those.
 // If `ret_out` is non-null, writes the guest return value of kRemoveResident.
 bool remove(::Ctx* c, uint64_t base, uint64_t actor, std::string* why, uint64_t* ret_out = nullptr);
+// Server: the creature leaves the world for good with all its records, exactly as when a story script removes it.
+bool remove_for_good(::Ctx* c, uint64_t base, uint64_t actor);
 
 }  // namespace nxrt::games::pkp::world::residents

@@ -28,7 +28,8 @@ import sys
 # program -> the import library in sdk/ of its runtime (game-build/world, PKP_RT_DLL=ON), which lies beside the program at run time
 PROGRAMS = {'recompia-server': 'recompia_server_rt.lib', 'recompia-world': 'recompia_world_rt.lib'}
 EDITS = {
-    'recompia-server': ['server_ability_use_201.py', 'server_strength_201.py', 'server_challenge_players_201.py'],
+    'recompia-server': ['server_ability_use_201.py', 'server_strength_201.py', 'server_challenge_players_201.py',
+                        'server_event_visitor_300.py'],
     'recompia-world': [
         'visitor_break_201.py', 'visitor_mode_store_diag_201.py', 'client_pc_ui_stores_201.py',
         'client_bag_remove_stores_201.py', 'client_tunnel_stores_201.py', 'client_ability_use_201.py', 'client_talk_offer_201.py',

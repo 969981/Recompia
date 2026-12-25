@@ -1571,9 +1571,15 @@ void ShaderCache::start_preload() {
     pre_live_.store(static_cast<int>(threads));
     if (pack_file_ && !pack_.empty()) pack_prefetch_thread_.start("nvn-shader-pack-read", 16, [this] { pack_prefetch(); });
     if (pack_enabled()) {
-        size_t missing = 0;
-        for (const std::string& h : pre_list_)
-            if (!pack_.count(h)) missing++;
+        // The pack keeps each shader with its row of results.tsv: a shader without a row cannot go into it, and draws without its buffers.
+        size_t missing = 0, no_row = 0;
+        for (const std::string& h : pre_list_) {
+            if (lines_.count(h)) missing += !pack_.count(h);
+            else no_row += archive_has(h);
+        }
+        if (no_row)
+            NXLOG_W("nvn", "shader cache: %zu of %zu shaders the game uses are translated but have no row in results.tsv (%zu rows): the table is "
+                           "incomplete and effects may draw wrongly; Set up again in the launcher repairs a table with fewer rows than the game has shaders", no_row, pre_list_.size(), lines_.size());
         // A handful of new shaders is not worth rewriting a few hundred MB on the card: they are read from their files until more come.
         if (missing >= 32 || (missing && missing * 50 >= pre_list_.size())) pack_build_thread_.start("nvn-shader-pack-write", 16, [this, missing] { pack_build(missing); });
     }

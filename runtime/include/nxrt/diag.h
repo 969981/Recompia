@@ -52,6 +52,8 @@ void crash_install(const CrashOptions& opt = {});
 // Builds the report text for an exception without terminating (also used by the self-test).
 // Layout (every section is always present, with "(none)" when it has nothing):
 //   HOST EXCEPTION 0x<code> at host address 0x<addr> on thread <name> (tid N)
+//     out of memory: ...                (a C++ std::bad_alloc: what this process uses and what the system has left)
+//     C++ exception of type <name>      (Windows: any other C++ exception nothing caught)
 //     in <module> at offset 0x..        (symbolised through symbols.h: "module+0x.. (symbol+0x..)")
 //     reading|writing|executing address 0x...        (access violations only)
 //   last guest function entered: f_<hex>             (guest_function_of(rip), else Ctx-based when the ABI has one)

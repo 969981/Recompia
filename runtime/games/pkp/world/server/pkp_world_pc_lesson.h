@@ -22,5 +22,7 @@ void stop();
 void game_frame(::Ctx* c, bool stage_up);
 // Main thread: this seat's player has the computer's menu open.
 void seat(unsigned slot, bool menu);
+// Any thread: whether this seat's player currently has the computer's menu open.
+bool in_menu(unsigned slot);
 
 }  // namespace nxrt::games::pkp::world::server::pc_lesson

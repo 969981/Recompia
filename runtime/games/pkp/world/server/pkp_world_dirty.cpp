@@ -79,7 +79,9 @@ void mark(uint32_t word, int kind) {
     std::lock_guard<std::mutex> lk(g_mu);
     ++g_kind_marks[kind];
     if (kind != kSweepKind) g_recent[word] = g_frame;
-    if (kind == static_cast<int>(L::kCellMarkObject)) g_objects.insert(word);
+    if (kind == static_cast<int>(L::kCellMarkOwner) || kind == static_cast<int>(L::kCellMarkObject) ||
+        kind == static_cast<int>(L::kCellMarkObjectExtra))
+        g_objects.insert(word);
     queue_locked(word, false);
 }
 

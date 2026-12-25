@@ -9,6 +9,7 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_tables.h"
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "world/client/pkp_world_own_player.h"
@@ -31,11 +32,20 @@ std::atomic<bool> g_ask_look{false};
 std::atomic<bool> g_new{false};           // from the join to the editor's end: the server's story leaves this player alone
 // game thread
 bool g_choosing = false;                 // the editor this module opened is still open
-std::vector<uint8_t> g_seen, g_sent;
+std::vector<uint8_t> g_seen, g_sent, g_pic_look;
+uint32_t g_sent_pic = 0;                 // last portrait packed by the game and queued for the server
 double g_seen_s = 0;
 double g_placed_s = 0;                   // since when a new player stands in the world without the editor
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+uint32_t pack_picture(::Ctx* c, uint64_t base, uint32_t row) {
+    if constexpr (L::kMakeMemberPicture == 0) return 0;
+    if (row != 0 || !tables::manager(base)) return 0;
+    const uint64_t root = guest::deref(base + L::kSaveRoot);
+    if (!root || !guest::ok(root + L::kLookRecords + L::kLookPayload, L::kLookBytes)) return 0;
+    return static_cast<uint32_t>(guest::call(c, base + L::kMakeMemberPicture, 0));
+}
 
 void queue(proto::Character m) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -60,7 +70,8 @@ void check_new(bool up) {
 
 // The look is chosen once the editor closes, also when the player keeps the one it has: the server never asks again.
 // Without a look to send, the server has none chosen either and asks again at the next join.
-void choose_look(::Ctx* c, uint64_t base, uint64_t own, const std::vector<uint8_t>& look, const std::vector<uint8_t>& server, bool arrived) {
+void choose_look(::Ctx* c, uint64_t base, uint64_t own, uint32_t row, const std::vector<uint8_t>& look, const std::vector<uint8_t>& server,
+                 bool arrived) {
     if (g_choosing) {
         if (!(guest::call(c, base + L::kLookEditorIdle, 0) & 1)) return;
         g_choosing = false;
@@ -72,8 +83,13 @@ void choose_look(::Ctx* c, uint64_t base, uint64_t own, const std::vector<uint8_
             return;
         }
         g_sent = look;
-        NXLOG_I(kTag, "terminal: the new player's look editor is closed: look %s", text::hex_head(look, look.size()).c_str());
-        queue({{}, look});
+        const uint32_t pic = pack_picture(c, base, row);
+        if (pic) {
+            g_sent_pic = pic;
+            g_pic_look = look;
+        }
+        NXLOG_I(kTag, "terminal: the new player's look editor is closed: look %s, portrait 0x%08x", text::hex_head(look, look.size()).c_str(), pic);
+        queue({{}, look, pic});
         return;
     }
     if (!arrived || !g_ask_look.exchange(false, std::memory_order_relaxed)) return;
@@ -121,7 +137,7 @@ void game_frame(::Ctx* c, uint64_t base, bool up) {
         return;
     }
     const double t = now_s();
-    choose_look(c, base, own, look, server, client::own_player::placed() && look == g_seen && t - g_seen_s >= kArrivedSeconds);
+    choose_look(c, base, own, row, look, server, client::own_player::placed() && look == g_seen && t - g_seen_s >= kArrivedSeconds);
     if (look != g_seen) {
         g_seen = look;
         g_seen_s = t;
@@ -129,13 +145,29 @@ void game_frame(::Ctx* c, uint64_t base, bool up) {
     }
     if (look == server) {
         g_sent.clear();
+        if (!g_choosing && (!g_sent_pic || look != g_pic_look)) {
+            const uint32_t pic = pack_picture(c, base, row);
+            if (pic) {
+                g_pic_look = look;
+                if (pic != g_sent_pic) {
+                    g_sent_pic = pic;
+                    NXLOG_I(kTag, "terminal: this player's portrait is 0x%08x", pic);
+                    queue({{}, {}, pic});
+                }
+            }
+        }
         return;
     }
     if (look == g_sent || t - g_seen_s < kSteadySeconds || !players::dressed(look)) return;
     g_sent = look;
-    NXLOG_I(kTag, "terminal: this player changed its look %s -> %s", text::hex_head(server, server.size()).c_str(),
-            text::hex_head(look, look.size()).c_str());
-    queue({{}, look});
+    const uint32_t pic = pack_picture(c, base, row);
+    if (pic) {
+        g_sent_pic = pic;
+        g_pic_look = look;
+    }
+    NXLOG_I(kTag, "terminal: this player changed its look %s -> %s, portrait 0x%08x", text::hex_head(server, server.size()).c_str(),
+            text::hex_head(look, look.size()).c_str(), pic);
+    queue({{}, look, pic});
 }
 
 std::vector<proto::Character> take() {
@@ -148,6 +180,8 @@ void stop() {
     g_own_look.store(0, std::memory_order_relaxed);
     g_seen.clear();
     g_sent.clear();
+    g_pic_look.clear();
+    g_sent_pic = 0;
     g_ask_look.store(false, std::memory_order_relaxed);
     g_new.store(false, std::memory_order_relaxed);
     g_choosing = false;

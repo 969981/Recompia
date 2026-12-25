@@ -9,6 +9,7 @@
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/qpc.h"
 #include "world/terminal/pkp_terminal_activity.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_frame_steps.h"
@@ -141,6 +142,39 @@ bool is_visitor() {
     return gm && guest::ok(gm + L::kStateSession, 1) && (guest::rd<uint8_t>(gm + L::kStateSession) & L::kSessionVisitor) != 0;
 }
 
+// The game steps its handcars before the input parts. Without this step a player who got on stays in the seat: the car never gets past "getting on",
+// so it neither drives nor lets go. As a visitor only: the parts of the step that change the world are the host's.
+void handcar_step(::Ctx* c, uint64_t pctrl, float dt) {
+    if constexpr (L::kTramStep != 0) {
+        if (!is_visitor()) return;
+        const uint64_t cars = pctrl + L::kTramMgrOff;
+        if (!guest::ok(cars, L::kTramRows * L::kTramRowSize)) return;
+        call_f(c, L::kTramStep, cars, dt);
+        static uint32_t seen[L::kTramRows + 1]{};
+        static double since[L::kTramRows + 1]{};
+        const double t = qpc::seconds();
+        for (uint32_t i = 0; i < L::kTramRows; ++i) {
+            const uint64_t row = cars + i * L::kTramRowSize;
+            const uint32_t slot = guest::rd<uint8_t>(row + L::kTramRowSlotOff), driver = guest::rd<uint8_t>(row + L::kTramRowDriverOff);
+            const uint32_t state = guest::rd<uint8_t>(row + L::kTramRowStateOff);
+            const uint32_t now = slot == L::kTramRows ? 0 : 0x1000000u | slot << 16 | driver << 8 | state;
+            if (now == seen[i]) {
+                if (now && state < 4 && since[i] && t - since[i] > 5.0) {
+                    since[i] = 0;   // told once per state
+                    const uint64_t own = world::players::in_slot(g_base, 0);
+                    NXLOG_W(kTag, "tram: row %u: car %u still at state %u after 5 s, driver's seat %u; own player's mode %d", i, slot, state, driver,
+                            own ? int(guest::rd<uint8_t>(own + L::kPlayerPickupStateOff)) : -1);
+                }
+                continue;
+            }
+            seen[i] = now;
+            since[i] = t;
+            if (now) NXLOG_I(kTag, "tram: row %u: car %u, state %u (4 = riding), driver's seat %u", i, slot, state, driver);
+            else NXLOG_I(kTag, "tram: row %u: the ride is over", i);
+        }
+    }
+}
+
 void world_step(::Ctx* c, float dt) {
     if constexpr (L::kWorldStep != 0) {
         static uint64_t waited = 0;
@@ -259,13 +293,14 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     call_f(c, L::kWindAndShader, guest::deref(guest::deref(g_base + L::kGotWind)), dt);
     // 2a. A1: World render dirty-flag reset & 3 s temp list decay (0xb9e80; zero R writes)
     call_f(c, L::kWorldDirtyReset, world, dt);
-    // 2b. A2: Slot-0 own-player input component + locomotion controller ONLY
+    // 2b. A2: Handcars, slot-0 own-player input component + locomotion controller ONLY
     // (replaces 0x300080: omits 0x300360 AI manager and resident CreatureAI 0x31bc10 loop at slots 4..67)
     if (gm && guest::ok(gm + L::kGmPlayerCtrlOff, 8)) {
         const uint64_t pctrl = guest::rd<uint64_t>(gm + L::kGmPlayerCtrlOff);
         const uint64_t gate_obj = guest::deref(guest::deref(g_base + L::kGotPauseGate));
         const bool paused = gate_obj && ((guest::call(c, g_base + L::kPauseGateQuery, gate_obj) & 1u) != 0);
         if (pctrl && !paused) {
+            handcar_step(c, pctrl, dt);
             if (guest::ok(pctrl + L::kPlayerCtrlOwnInputOff, 8)) {
                 const uint64_t in0 = guest::rd<uint64_t>(pctrl + L::kPlayerCtrlOwnInputOff);
                 if (in0 && guest::ok(in0, 8)) {

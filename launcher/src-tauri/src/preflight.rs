@@ -140,7 +140,8 @@ pub fn remaining_of(game_dir: &Path, build_pending: bool, compact: bool) -> Rema
     let done = std::fs::read(&results).map(|b| b.iter().filter(|&&c| c == b'\n').count().saturating_sub(1) as u64).unwrap_or(0);
     Remaining {
         build_pending,
-        shaders_complete: shaders::is_complete(game_dir),
+        // a table that lost rows is repaired by Set up, which needs the shader sources again
+        shaders_complete: shaders::is_complete(game_dir) && shaders::rows_missing(game_dir).is_none(),
         corpus_present: m.extracted && game_dir.join("shader_cache").join("corpus").join("unique_all.tsv").is_file(),
         shaders_done: done,
         shaders_total: m.blocks as u64,

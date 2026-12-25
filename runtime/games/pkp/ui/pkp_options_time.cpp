@@ -45,13 +45,13 @@ constexpr const char* kClockNames[4] = {"Game", "12 hour", "24 hour"};
 int clock_format_index(const std::string& f) { return f == "12h" ? 1 : f == "24h" ? 2 : 0; }
 
 const Row kTime[] = {
-    choice("Time Travel", "Off: the game follows the real date and time. On: the game is set to the date and time below when you leave this screen.",
-           kOffOn, 2, [](const S&) { return services::timetravel::offset() != 0 ? 1 : 0; }, [](S&, int) {}),
-    number("Year", "The year the game clock is set to. Time Travel must be On.", 0, kYearCount - 1, "%.0f", kFirstYear, 1, TIME_ROW(0, kFirstYear, kYearCount - 1)),
-    number("Month", "The month the game clock is set to.", 0, 11, "%.0f", 1, 1, TIME_ROW(1, 1, 11)),
-    number("Day", "The day of the month (a day past the end of the month becomes its last day).", 0, 30, "%.0f", 1, 1, TIME_ROW(2, 1, 30)),
-    number("Hour", "The hour of the day, 0 to 23.", 0, 23, "%.0f", 0, 1, TIME_ROW(3, 0, 23)),
-    number("Minute", "The minute.", 0, 59, "%.0f", 0, 1, TIME_ROW(4, 0, 59)),
+    when(choice("Time Travel", "Off: the game follows the real date and time. On: the game is set to the date and time below when you leave this screen.",
+           kOffOn, 2, [](const S&) { return services::timetravel::offset() != 0 ? 1 : 0; }, [](S&, int) {}), &in_solo),
+    when(number("Year", "The year the game clock is set to. Time Travel must be On.", 0, kYearCount - 1, "%.0f", kFirstYear, 1, TIME_ROW(0, kFirstYear, kYearCount - 1)), &in_solo),
+    when(number("Month", "The month the game clock is set to.", 0, 11, "%.0f", 1, 1, TIME_ROW(1, 1, 11)), &in_solo),
+    when(number("Day", "The day of the month (a day past the end of the month becomes its last day).", 0, 30, "%.0f", 1, 1, TIME_ROW(2, 1, 30)), &in_solo),
+    when(number("Hour", "The hour of the day, 0 to 23.", 0, 23, "%.0f", 0, 1, TIME_ROW(3, 0, 23)), &in_solo),
+    when(number("Minute", "The minute.", 0, 59, "%.0f", 0, 1, TIME_ROW(4, 0, 59)), &in_solo),
     choice("Clock Notation", "How the game shows the time of day. Game: its language decides (English 12 hours with AM/PM, German 24 hours). A screen that is already open shows the new notation after you close it and open it again.", kClockNames, 3,
            [](const S& s) { return clock_format_index(s.clock_format); }, [](S& s, int v) { s.clock_format = kClockWords[std::clamp(v, 0, 2)]; }),
 };
@@ -148,13 +148,13 @@ void go_to_event(int row, int (&time_cur)[kSlots], int (&time_orig)[kSlots]) {
     NXLOG_I(kTag, "options: game clock set to %04d-%02d-%02d %02d:00 (%s)", year, month, day, kEventHour, g_events[row].name.c_str());
 }
 
-constexpr int kClockRows = 6;   // Time Travel, Year .. Minute: the game clock; the rows after them are play-mode Settings
+constexpr int kClockRows = 6;   // Time Travel, Year .. Minute: the game clock (not in co-op: the server's); the rows after them are play-mode Settings
 
 class TimeTab final : public StaticTab {
 public:
     TimeTab() : StaticTab(rows_of(kTime)) {}
     void commit(Apply& a) override {
-        if (std::memcmp(cur, orig, kClockRows * sizeof(int)) != 0) apply_time_tab(cur);
+        if (in_solo() && std::memcmp(cur, orig, kClockRows * sizeof(int)) != 0) apply_time_tab(cur);
         StaticTab::commit(a);
     }
 };

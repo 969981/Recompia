@@ -31,6 +31,7 @@
 #include "world/server/pkp_world_tunnel_admission.h"
 #include "world/server/pkp_world_tunnel_session.h"
 #include "world/shared/pkp_world_bag.h"
+#include "world/shared/pkp_world_habitats.h"
 #include "world/shared/pkp_world_ledger.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_msg_refusal.h"
@@ -79,6 +80,8 @@ struct TunnelScope {
     uint32_t type = 0;
     bool replied = false;   // the game's receiver sent the reply this request waits for
     bool accepted = false;  // and it said yes
+    bool tram_refused = false;
+    uint32_t tram_refuse_kind = 0;
 };
 thread_local TunnelScope g_scope{};
 thread_local std::vector<Outgoing>* g_stage_out = nullptr;
@@ -309,7 +312,23 @@ int on_reliable_send(::Ctx* c, uint64_t, void*) {
 
     uint8_t target_slot = 0xff;
     uint64_t scope_epoch = 0;
-    if (mode == 2) {
+    uint8_t send_mode = mode;
+    uint8_t send_target = target;
+    if (hash == L::kMsgHashTram) {
+        const uint32_t kind = guest::ok(msg, L::kTramSize) ? msg_policy::kind_of(hash, msg) : 0xffffffffu;
+        if ((kind != 1 && kind != 3) || !g_scope.active || g_scope.type != L::kMsgHashTram || g_scope.slot < 1 || g_scope.slot > 3) {
+            note_unsent(hash, mode, target, "Tram refusal outside a matching request");
+            c->x[0] = 1;
+            return 1;
+        }
+        // The game broadcasts Tram refusals (mode 0); route only to the player who asked.
+        send_mode = 2;
+        send_target = static_cast<uint8_t>(g_scope.slot);
+        target_slot = send_target;
+        scope_epoch = g_scope.epoch;
+        g_scope.tram_refused = true;
+        g_scope.tram_refuse_kind = kind;
+    } else if (mode == 2) {
         if (target < 1 || target > 3) {
             note_unsent(hash, mode, target, "target " + std::to_string(target) + " is not a visitor");
             c->x[0] = 1;
@@ -329,8 +348,8 @@ int on_reliable_send(::Ctx* c, uint64_t, void*) {
     o.target_slot = target_slot;
     o.epoch = scope_epoch;
     o.type_hash = hash;
-    o.mode = mode;
-    o.target = target;
+    o.mode = send_mode;
+    o.target = send_target;
     std::string why;
     if (!net_codec::serialize(c, s.base, msg, &o.payload, &why)) {
         NXLOG_W(kTag, "server tunnel: serialize failed for host send %s (0x%08x): %s",
@@ -530,6 +549,7 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
 
         uint32_t sub_info = 0;
         admission::TerrainTarget terrain;
+        std::vector<uint8_t> rides;   // a handcar request: the rides before it
         bool relayed = false;
         std::vector<uint8_t> relay_payload;
         const bool item_request = net_codec::is_item_request(pkt.type_hash);
@@ -590,6 +610,20 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                 sub_info = guest::rd<uint32_t>(msg + L::kPickPartsCellOff);
                 return true;
             }
+            if (pkt.type_hash == L::kMsgHashTram) {
+                sub_info = kind;
+                if (kind != 0 && kind != 2 && kind != 4) {
+                    *why = "invalid client Tram sub-kind";
+                    NXLOG_W(kTag, "tram: slot %u seq=%u refused (kind %u): %s", slot, pkt.seq, kind, why->c_str());
+                    return false;
+                }
+                const char* act = kind == 0 ? "start" : kind == 2 ? "board" : "dismount";
+                NXLOG_I(kTag, "tram: slot %u seq=%u asked %s (kind %u, cell %08x, tram %u seat %u)", slot, pkt.seq, act, kind,
+                        guest::rd<uint32_t>(msg + L::kTramCellOff), unsigned(guest::rd<uint8_t>(msg + L::kTramSlotOff)),
+                        unsigned(guest::rd<uint8_t>(msg + L::kTramSeatOff)));
+                rides = habitats::handcar_rows(s.base);
+                return true;
+            }
             return true;
         };
 
@@ -642,6 +676,14 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                 if (g_scope.accepted) talks::meet(slot, static_cast<uint8_t>(sub_info));
             }
             if (pkt.type_hash == L::kMsgHashReqNpcTask) building::job_answered(slot, msg, g_scope.accepted);
+            if (pkt.type_hash == L::kMsgHashTram) {
+                if (g_scope.tram_refused)
+                    NXLOG_I(kTag, "tram: slot %u seq=%u refused by the game (kind %u -> reply %u)", slot, pkt.seq, sub_info, g_scope.tram_refuse_kind);
+                else if (habitats::handcar_rows(s.base) == rides)
+                    NXLOG_I(kTag, "tram: slot %u seq=%u changed no ride (kind %u)%s", slot, pkt.seq, sub_info, sub_info == 4 ? ": no ride of this player" : "");
+                else
+                    NXLOG_I(kTag, "tram: slot %u seq=%u accepted (kind %u)", slot, pkt.seq, sub_info);
+            }
             if (const uint8_t move = result ? 0 : terrain.broken_by(s.base, slot, pkt, msg)) story_notices::broke(slot, move, terrain.part);
             if (result && result != kResultNotReady && pkt.type_hash == L::kMsgHashRemoveParts && pkt.cast_serial &&
                 reservations::taken_by_other(slot, terrain.cell.word))

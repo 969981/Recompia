@@ -11,7 +11,7 @@ namespace nxrt::games::pkp::world::proto {
 
 std::vector<uint8_t> encode(const Character& m) {
     Writer w;
-    w.str(m.name).str(std::string(m.look.begin(), m.look.end()));
+    w.str(m.name).str(std::string(m.look.begin(), m.look.end())).u32(m.picture);
     return std::move(w.b);
 }
 
@@ -20,8 +20,9 @@ bool decode(const uint8_t* body, size_t n, Character* m, std::string* why) {
     m->name = r.str();
     const std::string look = r.str();
     m->look.assign(look.begin(), look.end());
+    m->picture = r.u32();
     const bool sizes = m->name.size() <= kMaxNameBytes && (look.empty() || look.size() == layout::kLookBytes);
-    if (r.done() && sizes && !(m->name.empty() && look.empty())) return true;
+    if (r.done() && sizes && !(m->name.empty() && look.empty() && !m->picture)) return true;
     if (why) *why = "Character does not parse, is empty, or its name or look has a wrong length";
     return false;
 }

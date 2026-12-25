@@ -1,5 +1,100 @@
 # Changelog
 
+## 0.26.5 (build D: Dragon Hotfix a5)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). After this update, the game has to be set up once more (**Set up again**; if the launcher asks for **Finish update** or **Update co-op**, press it once). Saves, co-op worlds and finished shaders are kept, and no shader is translated again.
+
+**Co-op:** everybody in a co-op world needs 0.26.5, servers too: it cannot play together with older versions.
+
+### Co-op
+- Added a **Game language** setting in the launcher under **Settings > Game** (also reachable from the **Co-op** page) (#1510). In co-op, **Automatic** keeps your save's language (or Windows for a new save), and picking a language applies from the next start. Menus and speech bubbles follow it; conversations and choices still use the server's language.
+- Added Recompia's tabs to the in-game **Settings** screen during co-op (#1511). Tabs and rows that only apply to single player or the server stay hidden, and changing the game's own options and button assignments stays local to your PC.
+- Fixed the **Players** list showing a default icon for everyone: each player now shows their own character portrait, and it updates when they change their look (#1512).
+- Fixed visitors of timed events, for example Delibird (who visits until January 10), staying hidden in co-op worlds (#1514). They now appear and can be met for the first time.
+- Fixed missing short speech bubbles above Pokémon, such as when asking them to follow, parting ways, or when they refuse (#1515). Each player sees them in their own language.
+- Fixed the PC menu getting covered by or cutting off the town welcome scene (#1516). After the introduction opens the PC, the PC stays usable and the welcome scene waits until you close it; if another scene starts while a scene-opened PC is still up, the PC closes out of the way.
+- Fixed handcars in co-op (#1498). Handcars are open again: you can get on, ride and get off, and the ride ends cleanly for the rider and everyone watching.
+- Fixed **Save & Quit** in the pause menu making the server wait 30 seconds as if the connection dropped (#1508). Your game now confirms your last actions and tells the server you left right away.
+- Fixed Pokédex level rewards being handed out a second time by a player's own game on entering an area (#1509). The server now gives each level reward once for the whole world.
+- Fixed importing a save into a co-op world leaving your photo album empty (#1519). Importing a save now brings its photo album along. Worlds imported earlier get their album once, the next time you start that world on the PC that imported it. An album that already has photos on this PC is never replaced; close the co-op game first.
+- Fixed mouse camera inside rooms and while using look-around cameras: moving the mouse turns the camera within the game's limits instead of releasing the pointer, and left click keeps using abilities (#1501).
+- Story scenes now also show facial expressions, looks, emotes, visual and sound effects, light presets, and the remaining player poses and walks.
+- Back-to-back talks and scenes no longer flash the item bar, ability wheel and button hints in between, while giving back control as soon as a talk ends.
+- Fixed resting beside a sleeping Pokémon not advancing the time of day.
+- Fixed story accessories put on a Pokémon during play (such as flowers) waiting until the next area to appear: they now show right away.
+- Fixed Pokémon trace hints not being shared: inspecting a trace now records its habitat hint for the whole world.
+- Fixed the shared house showing a blank name line: it now shows the game's own shared-house text.
+- Fixed story checks for a held liquid or a nearby Pokémon looking at the server instead of the players in the world.
+
+### Single player
+- Fixed mouse camera inside rooms and while using look-around cameras: entering a room or looking around no longer releases the mouse pointer, the mouse turns the camera within the game's limits, and left click keeps using abilities (#1501).
+- Added a **Game language** setting in the launcher under **Settings > Game** (#1510). For an existing single-player save, change the language in **Settings** on the title screen.
+
+### For server owners
+- Fixed `pause_when_empty = true` in `server.toml` leaving the world's date behind real time after long empty stretches (#1518). After a pause of more than 10 minutes or across midnight / 05:00, the world catches up to today's date when the next player joins. This only applies to worlds with `pause_when_empty` turned on (it is off by default).
+- The server log now notes which timed events are active and whether each event's visitor has a spot in the current area (#1514).
+
+### Known limits
+- Dream Islands stay closed in co-op for now.
+- **Return Home** to another area still ends at the area entrance instead of your home (#1517).
+
+## 0.26.4 (build D: Draugr Hotfix a4)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.26.3, that is all: the game is not built again and you do not have to press **Set up again**. If you come from an older version, the launcher builds the game once during the update, from a few minutes to an hour, depending on your PC. If it shows **Finish update** afterwards, press it once; on Android, press **Set up again** once. Saves, co-op worlds and shaders are kept, no shader is translated again.
+
+**Co-op:** everybody in a co-op world needs 0.26.4, the player who runs the server too: it cannot play together with older versions. If you come from 0.26.3, there is nothing more to press. If **Recompia: Co-op** shows **Update co-op**, press it once.
+
+### Highlights
+- Co-op: story scenes now play with their music, sounds, light and movements, and stories that got stuck go on (#1494, #1495, #1487, #1499).
+- Co-op: elevators, Return Home to other areas and harvesting work (#1485, #1488, #1491).
+- Co-op: a house that does not load no longer leaves you on a black screen for good (#1486).
+
+### Co-op: story and scenes
+- Fixed scenes without music, sounds, light changes, fades and movements of your character (#1494). The item bar, ability wheel and button hints are now hidden while a scene or talk runs.
+- Fixed the missing orange speech bubble above Pokémon with something important to say (#1493).
+- Fixed Professor Tangrowth keeping the accessory after the scene in which it comes off (#1495).
+- Fixed Mewtwo and the Master Ball staying on the roof of Silph Co. in worlds made from a save of the first online co-op, although their story was over (#1487).
+- Fixed the card reader's scene not playing (#1499). A reader that was used without its scene can be used again, and the machine behind its door gives its item.
+- Fixed the scenes for getting certain items for the first time, which did not play.
+- Fixed tutorials that start with a pickup: the whole world now remembers them.
+
+### Co-op: world and objects
+- Fixed elevators (#1485). Seats, beds, chests and other objects are also free again after use.
+- Fixed Return Home: homes in other areas are in the list, and the trip ends at your home (#1488).
+- Fixed vegetables staying on the plant after Cut instead of dropping (#1491).
+- Fixed items on the ground that only one player saw and that the server did not have (#1490).
+- Fixed photos in photo frames: they stay, and every player sees them.
+- Fixed story dig spots that kept glowing after they were dug up.
+- Fixed being unable to move after the server moved you while you were resting.
+- Fixed the black screen without end when a house does not finish loading (#1486). The session now ends with a message that says why, and you can join again.
+
+### Co-op: Pokémon and players
+- Fixed taking accessories back from a Pokémon: they return to your bag and stay there.
+- Added calling Pokémon together, guiding them home, looking for one without a home, and letting them search for buried items.
+- Added the game's notice for the other players when somebody befriends a new Pokémon.
+- Fixed a player who never chose a look getting other clothes and hair on every trip.
+- Fixed the PC in the Pokémon Center showing "Iffy" for every Pokémon's home (#1502).
+
+### Co-op: bag and server
+- Fixed the bag being set back after you closed it, although nothing was wrong.
+- Fixed stacks above the game's limit: they are split into free slots, and nothing is lost.
+- Changed when the world is saved: the world and all bags are now also saved as soon as any player leaves.
+- Fixed damaged bag or money data being replaced with an empty bag or 0 coins.
+- Fixed the `requests` command in the server console: it now lists the quests that are open.
+
+### Game
+- Fixed the missing Search button hint in the Pokédex (#1310).
+- Fixed the item editor and the crafting search staying on for the player who hosts a Link Play session (#786). They are off during a session, as for visitors.
+- Added a message when a handheld starts without a controller, with what to do about it.
+
+### Launcher and Set up
+- **Set up again** now repairs a shader list that lost entries. It translates only the missing shaders. You need it only if your log says that the shader table is incomplete.
+
+### Logs
+- The log now warns when memory gets low, and names what ran out when the game or the co-op server closes for lack of memory (#1492, #1497).
+- macOS: the log now warns when the save folder is synced with iCloud Drive, which can take save files away while you play (#1037, #1306).
+- The log now says more precisely why DLSS or FSR 3 cannot work out the camera (#1357).
+
 ## 0.26.3 (build D: Djinn Hotfix a3)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). Everybody needs one new build of the game, whether you come from 0.25.11 or from 0.26.x: the launcher does it during the update, from a few minutes to an hour, depending on your PC. If it shows **Finish update** afterwards, press it once. On Android, press **Set up again** once. Saves, co-op worlds and shaders are kept, no shader is translated again.

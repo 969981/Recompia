@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_trip.h"
 
 struct Ctx;
@@ -39,7 +40,7 @@ void stop();
 void game_frame(::Ctx* c, bool up);
 
 // Main thread. map: a departure on the map, whose first flag the game works out from the area.
-void begin(uint32_t id, const trip::Move& m, bool map);
+void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream = nullptr);
 bool take_report(Report* out);
 std::vector<trip::Move> take_requests();
 }  // namespace nxrt::games::pkp::world::server::travel

@@ -17,7 +17,11 @@
 #include <mutex>
 #include <thread>
 
+#include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#if NXRT_TESTTOOLS
+#include "nxrt/services_api.h"
+#endif
 #include "nxrt/text.h"
 
 #if defined(_WIN32)
@@ -169,10 +173,31 @@ bool Console::frame(Server& s) {
                 say(cmd + ": give an area number (0..31)");
             } else {
                 trip::Move m;
-                m.filer = cmd == "travel" ? trip::Filer::ByStage : trip::Filer::ByIndex;
-                (cmd == "travel" ? m.w[1] : m.w[0]) = cmd == "travel" ? 1 : 0;
-                if (cmd == "travel") m.stage = static_cast<uint8_t>(to);
-                else m.index = to;
+                if (cmd == "travel") {
+                    const uint8_t target = static_cast<uint8_t>(to);
+                    // Single player only enters an unvisited story area through a gate (ByIndex), which sets the arrival-gate index
+                    // instead of 0xff (-1). Pick the area's first native gate here before announcing the move so every side gets the
+                    // same ByIndex move and negated arrival-gate story checks (e.g. stage 4's two entrance intros) never both fire.
+                    const uint8_t gate = (target != layout::kPaletteTown && target != layout::kStageDreamIsland &&
+                                          target != layout::kStageCloudIsland && !trip::visited(target))
+                                             ? trip::first_gate_index(target)
+                                             : 0xff;
+                    if (gate <= trip::kMaxStage) {
+                        m.filer = trip::Filer::ByIndex;
+                        m.stage = target;
+                        m.index = gate;
+                        m.w[0] = 0;
+                        NXLOG_I(kTag, "console: travel %u: unvisited area, using its native gate destination %u", to, gate);
+                    } else {
+                        m.filer = trip::Filer::ByStage;
+                        m.stage = target;
+                        m.w[1] = 1;
+                    }
+                } else {
+                    m.filer = trip::Filer::ByIndex;
+                    m.index = to;
+                    m.w[0] = 0;
+                }
                 say(s.travel(m));
             }
         } else if (cmd == "weather") {   // P7w
@@ -185,6 +210,17 @@ bool Console::frame(Server& s) {
             say(talks::end_now());
         } else if (cmd == "followers") {   // P7 people (rig aid)
             say(followers::command());
+#if NXRT_TESTTOOLS
+        } else if (cmd == "clock") {   // the game's clock moved on, as if that much time had passed
+            namespace tt = nxrt::services::timetravel;
+            int minutes = 0;
+            if (std::sscanf(arg.c_str(), "%d", &minutes) != 1 || minutes < 1 || minutes > 60 * 24 * 366) {
+                say("clock: give the minutes to move the game's clock on (1..527040)");
+            } else {
+                tt::set_offset(tt::offset() + int64_t{60} * minutes);
+                say("clock: moved on by " + std::to_string(minutes) + " min, now " + std::to_string(tt::offset()) + " s from the PC's clock");
+            }
+#endif
         } else if (cmd == "stop") {
             say("stopping the server");
             return true;

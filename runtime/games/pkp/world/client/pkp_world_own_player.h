@@ -31,6 +31,7 @@ inline constexpr int kPlaceTries = 5;
 // The warp waits this long for a landing (a jump keeps its own arc over a warp, a form that hovers never lands) and, counted on its own,
 // for the end of an event (the stage-entry event takes about 5 s).
 inline constexpr double kLandingWaitSeconds = 2.0, kEventWaitSeconds = 10.0;
+inline constexpr double kGetUpWaitSeconds = 1.0;   // and for a resting player to be up, by the game's own leaving of the place
 // The stage-entry event (3737, a fade out and in) puts the player back on the save's spawn point: the warp waits while an event runs,
 // and, for a place that came within kGuardSeconds of the area, for kGuardSeconds after it held, a move of more than kTeleportUnits in one frame that leaves the place is the game moving the
 // player: it is placed again (at most kGuardReplaces times; positions are not marked placed in between).
@@ -47,6 +48,8 @@ std::vector<uint8_t> server_look();   // the look the server last sent for this 
 void on_travel();
 bool placed();
 bool hazard_active();
+// Mode, standing motion, event, in the order of the game's own handlers of places. For a place that is gone or was not left in time.
+void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode);
 void game_frame(::Ctx* c, bool stage_up, int member, bool event_running);   // member: the welcome's slot, -1 before the welcome
 
 }  // namespace nxrt::games::pkp::world::client::own_player

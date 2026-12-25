@@ -8,6 +8,7 @@
 #include "core/pkp_hook_census.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_load_failures.h"
 #include "core/pkp_mods.h"
 #include "core/pkp_save_uuid.h"
 #include "input/pkp_aim.h"
@@ -25,6 +26,7 @@
 #include "ui/pkp_cross_guide.h"
 #include "ui/pkp_key_guide.h"
 #include "ui/pkp_menu.h"
+#include "ui/pkp_options.h"
 #include "ui/pkp_prompt_scale.h"
 #include "ui/pkp_sort.h"
 #include "ui/pkp_title.h"
@@ -61,6 +63,7 @@ constexpr const Feature* kFeatures[] = {
     &kLoadingBackdropFeature,
     &kQualityFeature,
     &kJobSpinFeature,
+    &kLoadFailuresFeature,
     &kGfxHeapFeature,
     &kTaaFeature,
     &kShoulderCameraFeature,
@@ -72,6 +75,7 @@ constexpr const Feature* kFeatures[] = {
     &kSortFeature,
     &kCraftFeature,
     &key_guide::kKeyGuideFeature,   // after its clients: its install registers the hooks they need
+    &kOptionsFeature,   // the Settings screen's tabs, without those of features that are not here
     &kTerminalClientFeature,
     &kModsFeature,   // the player's Modtopia mods, after the server's state of this frame was applied
 #if NXRT_TESTTOOLS

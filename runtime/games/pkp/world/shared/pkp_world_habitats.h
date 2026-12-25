@@ -50,6 +50,7 @@ struct Summary {
     bool operator==(const Summary&) const = default;
 };
 Summary summary(uint64_t base);
+std::vector<uint8_t> handcar_rows(uint64_t base);   // the game's rows of rides as they are, to tell whether a request changed one
 
 // For the log: who waits in a row of shaking grass, and the placed habitat it names with its cell. creature 0: nobody.
 struct Arrival {
@@ -71,5 +72,8 @@ struct Buried {
     bool operator==(const Buried&) const = default;
 };
 Buried buried_item(uint64_t base, uint32_t row);
+
+// Clears story dig spots whose found bit is already set in the shared save, ending their glow. Bit (id - 1) set for each spot cleared.
+uint32_t clear_found_spots(::Ctx* c, uint64_t base);
 
 }  // namespace nxrt::games::pkp::world::habitats

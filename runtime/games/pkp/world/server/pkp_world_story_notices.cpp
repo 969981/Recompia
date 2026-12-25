@@ -14,7 +14,9 @@
 #include "nxrt/qpc.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
+#include "world/server/pkp_world_pc_lesson.h"
 #include "world/server/pkp_world_story_players.h"
+#include "world/server/pkp_world_story_reader.h"
 #include "world/server/pkp_world_talks.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_covers.h"
@@ -54,6 +56,7 @@ bool g_posting = false;       // the notice that runs is one of these
 uint32_t g_native = 0;
 unsigned g_town_presses = 0;  // how often a press began the town's introduction since the server started
 bool g_welcome_waits = false; // its second event is due
+bool g_welcome_pc_waited = false;
 
 struct Cell {
     int x, y, z;
@@ -75,7 +78,7 @@ std::string text(const Notice& n) {
             return std::string("hit ") + (n.b == proto::kHitObject ? "object " : n.b == proto::kHitBlock ? "block " : "creature ") + std::to_string(n.c) +
                    " with move " + std::to_string(n.a);
         case StoryNoticeKind::PcPage: return std::string("opened ") + (n.a ? "the shop" : "the challenges") + " at the computer";
-        case StoryNoticeKind::Scene: return "gets scene " + std::to_string(n.a);
+        case StoryNoticeKind::Scene: return "gets scene " + std::to_string(n.a) + (n.b ? " about item " + std::to_string(n.b) : "");
     }
     return "notice " + std::to_string(static_cast<unsigned>(n.kind));
 }
@@ -97,6 +100,9 @@ const char* how(StoryNoticeKind kind) {
 // The introduction of the free-build town (town_event). The story's records have no part in it.
 bool of_town(const Notice& n) { return n.kind == StoryNoticeKind::Scene && (n.a == L::kTownFirstStart || n.a == L::kTownWelcome); }
 
+// The talk of the machine behind the card reader's door (machine_talk).
+bool of_machine(const Notice& n) { return L::kMachineTalk && n.kind == StoryNoticeKind::Scene && n.a == L::kMachineTalk; }
+
 // The game's function that posts it, 0 for a kind this server does not know.
 uint64_t poster(const Notice& n) {
     switch (n.kind) {
@@ -108,8 +114,8 @@ uint64_t poster(const Notice& n) {
             return n.b == proto::kHitObject ? L::kAbilityHitObjectNotice : n.b == proto::kHitBlock ? L::kAbilityHitBlockNotice : L::kAbilityHitNotice;
         case StoryNoticeKind::PcPage: return L::kPcPageNotice;
         case StoryNoticeKind::Scene:
-            if (of_town(n)) return L::kEventQueueAdd;
-            return std::ranges::find(L::kPlayerScenes, n.a) != std::end(L::kPlayerScenes) ? L::kSceneQueue : 0;
+            if (of_town(n) || of_machine(n)) return L::kEventQueueAdd;
+            return L::player_scene(n.a) ? L::kSceneQueue : 0;
     }
     return 0;
 }
@@ -125,10 +131,18 @@ uint64_t hit_creature(::Ctx* c, uint32_t chara) {
     return creature && guest::ok(creature + L::kPlayerActorId, 2) ? creature : 0;
 }
 
+// The mark of a scene the game plays only once, 0 for any other.
+uint64_t once_at(const L::PlayerScene& s) {
+    const uint64_t root = s.once ? guest::deref(g_base + L::kSaveRoot) : 0;
+    return root && guest::ok(root + s.marks, 4) ? root + s.marks : 0;
+}
+
 // The game's own call for a scene without a creature. False while its queue is full.
-bool queue_scene(::Ctx* c, uint32_t scene) {
+bool queue_scene(::Ctx* c, uint32_t scene, uint32_t item, bool first_time) {
     const uint64_t sp = guest::scratch(c, 0x200), creature = sp + 0x40, none = guest::deref(g_base + L::kSceneActorPtr);
     std::memset(reinterpret_cast<void*>(sp), 0, 0x20);   // its last three arguments, on 3.0.0 also a fourth (0) and a fifth (-1)
+    guest::wr<uint8_t>(sp, first_time);   // as the game's call for such a scene
+    guest::wr<uint16_t>(sp + 8, static_cast<uint16_t>(item));
     guest::wr<uint32_t>(sp + 0x20, ~0u);
     guest::wr<uint16_t>(creature, guest::ok(none, 2) ? guest::rd<uint16_t>(none) : 0);
     return guest::call_n<8>(c, g_base + L::kSceneQueue, {0, scene, creature, ~uint64_t{0}, 0, 0, 0, 0}, sp) & 1;
@@ -142,11 +156,20 @@ bool queue_event(::Ctx* c, uint32_t event, uint32_t callback) {
 }
 
 // The introduction of the free-build town. The game leaves it out in a session, where it asks for the press and for the closed computer;
-// here the press asks for it, and the first event's end for the second. Whatever is refused here, the player has the computer's menu.
-// False: not yet.
-bool town_event(::Ctx* c, const Notice& n) {
+// here the press asks for it, and the first event's end waits for the player to close the computer before queueing the second. Whatever is
+// refused here, the player has the computer's menu. False: not yet.
+bool town_event(::Ctx* c, Notice& n) {
     const bool press = n.a == L::kTownFirstStart;
     const std::string taken = talks::taken();   // an event that starts within a talk becomes a part of it, with that talk's player
+    if (!press && actions::who_in(n.slot) == n.who && town::is_new(g_base) && pc_lesson::in_menu(n.slot)) {
+        if (!g_welcome_pc_waited) {
+            g_welcome_pc_waited = true;
+            NXLOG_I(kTag, "story notice: the town's introduction for %s: waiting for the computer's menu to close before the Professor's talk",
+                    n.who.c_str());
+        }
+        n.since_ns = qpc::now_ns();
+        return false;
+    }
     const double waited = static_cast<double>(qpc::now_ns() - n.since_ns) / 1e9;
     const char* no = actions::who_in(n.slot) != n.who ? "the player has left"
                      : !town::is_new(g_base) ? "this area has none, or had it already"
@@ -158,17 +181,33 @@ bool town_event(::Ctx* c, const Notice& n) {
     if (no) {
         NXLOG_I(kTag, "story notice: the town's introduction, event %u for %s: not played after %.2f s: %s%s%s", n.a, n.who.c_str(), waited, no,
                 press || taken.empty() ? "" : ", behind: ", press ? "" : taken.c_str());
-        if (!press) g_welcome_waits = false;
+        if (!press) g_welcome_waits = g_welcome_pc_waited = false;
         return true;
     }
     if (!taken.empty()) return false;
     const bool first = press && g_town_presses < kFirstStarts;
     if (!queue_event(c, first ? L::kTownFirstStart : L::kTownWelcome, first ? L::kTownFirstStartCallback : L::kTownWelcomeCallback)) return false;
     if (press) ++g_town_presses;
-    else g_welcome_waits = false;
+    else g_welcome_waits = g_welcome_pc_waited = false;
     story_players::involved(n.slot, how(n.kind));
     NXLOG_I(kTag, "story notice: the town's introduction for %s: %s queued after %.2f s, press %u", n.who.c_str(),
             first ? "the first start of the computer" : "the Professor's talk", waited, g_town_presses);
+    return true;
+}
+
+// The machine's talk gives one item and switches the machine off, for the whole world: of two players who press, the first has it. False: not yet.
+bool machine_talk(::Ctx* c, const Notice& n) {
+    const std::string taken = talks::taken();
+    const double waited = static_cast<double>(qpc::now_ns() - n.since_ns) / 1e9;
+    const char* no = actions::who_in(n.slot) != n.who ? "the player has left"
+                     : waited > kPressSeconds ? (taken.empty() ? "it waited too long" : taken.c_str())
+                     : !taken.empty() ? nullptr
+                     : story_reader::machine_off(c, g_base) ? "the machine is off"
+                     : nullptr;
+    if (!no && (!taken.empty() || !queue_event(c, L::kMachineTalk, L::kMachineTalkCallback))) return false;
+    if (!no) story_players::involved(n.slot, how(n.kind));
+    NXLOG_I(kTag, "story notice: the talk of the machine behind the card reader's door for %s: %s%s after %.2f s", n.who.c_str(),
+            no ? "not played, " : "queued", no ? no : "", waited);
     return true;
 }
 
@@ -230,16 +269,26 @@ std::string started(const Queue& before, const Queue& after) {
 enum class Result { Posted, Wait };
 
 // As the player who acted; one who has left still counts, the story is everyone's.
-Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
+Result deliver(::Ctx* c, Notice& n, uint64_t gm, uint64_t scheduler) {
     if (of_town(n)) return town_event(c, n) ? Result::Posted : Result::Wait;
-    bool busy = false, no_creature = false;
+    if (of_machine(n)) return machine_talk(c, n) ? Result::Posted : Result::Wait;
+    bool busy = false, no_creature = false, had = false;
     std::string records, why;
+    // Its last command switches the machine over, not on: two players who press at once must not have it twice.
+    const bool reader = n.kind == StoryNoticeKind::Scene && n.a == L::kReaderScene;
+    if (reader && !talks::taken().empty()) return Result::Wait;
+    const bool reader_done = reader && story_reader::door_open(c, g_base);
     const bool here = actions::who_in(n.slot) == n.who;
     const auto run = [&] {
         busy = guest::call(c, g_base + L::kContentsPlayerHold, gm) & 1;
         if (busy) return;
         if (n.kind == StoryNoticeKind::Scene) {
-            busy = !queue_scene(c, n.a);
+            const L::PlayerScene& s = *L::player_scene(n.a);
+            const uint64_t mark = once_at(s);
+            had = reader_done || (mark && (guest::rd<uint32_t>(mark) & s.once));
+            if (had) return;
+            busy = !queue_scene(c, n.a, n.b, s.once != 0);
+            if (!busy && mark) guest::wr<uint32_t>(mark, guest::rd<uint32_t>(mark) | s.once);
             if (!busy && here) story_players::involved(n.slot, how(n.kind));
             return;
         }
@@ -265,7 +314,7 @@ Result deliver(::Ctx* c, const Notice& n, uint64_t gm, uint64_t scheduler) {
         if (const uint32_t i = ++count; i > 40 && i % 50) return Result::Posted;
     }
     NXLOG_I(kTag, "story notice: %s %s: %s%s (waited %.2f s%s)", n.who.c_str(), text(n).c_str(),
-            n.kind == StoryNoticeKind::Scene ? "queued"
+            had ? "not queued, this world had it already" : n.kind == StoryNoticeKind::Scene ? "queued"
             : no_creature ? "not posted, the creature is not here or takes no hits" : records.empty() ? "nothing waits for it" : "the story goes on with record ", records.c_str(),
             static_cast<double>(qpc::now_ns() - n.since_ns) / 1e9, as_player ? "" : here ? (", without the player: " + why).c_str() : ", the player has left");
     return Result::Posted;
@@ -324,6 +373,7 @@ void stop() {
     g_native = 0;
     g_town_presses = 0;
     g_welcome_waits = false;
+    g_welcome_pc_waited = false;
 }
 
 void add(unsigned slot, const proto::Intent& in) {
@@ -336,8 +386,9 @@ void add(unsigned slot, const proto::Intent& in) {
         NXLOG_W(kTag, "story notice: %s %s is LOST: the game has no function for it here", actions::who_in(slot).c_str(), text(n).c_str());
         return;
     }
-    // The same hit again while one still waits says nothing new.
-    if (n.kind == StoryNoticeKind::AbilityHit && std::ranges::any_of(g_waiting, [&](const Notice& w) {
+    // The same hit or scene again while one still waits says nothing new.
+    if ((n.kind == StoryNoticeKind::AbilityHit || (n.kind == StoryNoticeKind::Scene && !of_town(n))) &&
+        std::ranges::any_of(g_waiting, [&](const Notice& w) {
             return w.kind == n.kind && w.slot == n.slot && w.a == n.a && w.b == n.b && w.c == n.c;
         }))
         return;
@@ -379,6 +430,11 @@ void town_event_over(unsigned slot, uint32_t event, bool whole) {
     n.a = L::kTownWelcome;
     put(std::move(n));
     g_welcome_waits = true;
+    g_welcome_pc_waited = false;
+}
+
+bool scene_waits(uint32_t scene) {
+    return std::ranges::any_of(g_waiting, [&](const Notice& n) { return n.kind == StoryNoticeKind::Scene && n.a == scene; });
 }
 
 void game_frame(::Ctx* c, bool stage_up) {

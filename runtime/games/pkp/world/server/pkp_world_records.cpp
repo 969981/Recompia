@@ -76,8 +76,19 @@ std::string hex(const std::vector<uint8_t>& b) {
 
 std::vector<uint8_t> unhex(const std::string& s) {
     std::vector<uint8_t> b;
-    if (s == "-" || s.size() % 2) return b;
-    for (size_t i = 0; i < s.size(); i += 2) b.push_back(static_cast<uint8_t>(std::strtoul(s.substr(i, 2).c_str(), nullptr, 16)));
+    if (s == "-" || s.empty() || s.size() % 2) return b;
+    b.reserve(s.size() / 2);
+    auto nib = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    for (size_t i = 0; i < s.size(); i += 2) {
+        const int hi = nib(s[i]), lo = nib(s[i + 1]);
+        if (hi < 0 || lo < 0) return {};
+        b.push_back(static_cast<uint8_t>((hi << 4) | lo));
+    }
     return b;
 }
 
@@ -171,8 +182,11 @@ void load() {
             r.look_chosen = false;
         }
         if (!v1 && (v[8] != "-" || v[9] != "-")) {
-            r.bag.money = static_cast<uint32_t>(std::strtoul(v[8].c_str(), nullptr, 10));
-            r.has_bag = bag_from(unhex(v[9]), &r.bag);
+            char* end = nullptr;
+            const unsigned long long money = v[8].empty() || v[8][0] == '-' ? 0 : std::strtoull(v[8].c_str(), &end, 10);
+            const bool money_ok = !v[8].empty() && v[8][0] != '-' && end && *end == '\0' && money <= UINT32_MAX;
+            r.bag.money = money_ok ? static_cast<uint32_t>(money) : 0;
+            r.has_bag = money_ok && bag_from(unhex(v[9]), &r.bag);
             if (r.has_bag) r.saved_bag = {r.bag, r.carried};
             else {
                 r.money_kept = v[8];
@@ -323,6 +337,19 @@ void keep_bags(uint32_t save) {
     }
     if (kept) g_dirty = true;
     NXLOG_I(kTag, "records: world save %u is on disk: %zu players' bags of that moment go with it", save, kept);
+}
+
+bool has_unsaved_bags() {
+    for (const auto& [u, r] : g_recs) {
+        if (!r.has_bag) continue;
+        if (!r.saved_bag || r.saved_bag->bag.money != r.bag.money ||
+            r.saved_bag->bag.slots.size() != r.bag.slots.size() ||
+            r.saved_bag->carried != r.carried) return true;
+        for (size_t i = 0; i < r.bag.slots.size(); ++i)
+            if (r.saved_bag->bag.slots[i].item != r.bag.slots[i].item ||
+                r.saved_bag->bag.slots[i].count != r.bag.slots[i].count) return true;
+    }
+    return false;
 }
 
 void hold_file(bool held) {

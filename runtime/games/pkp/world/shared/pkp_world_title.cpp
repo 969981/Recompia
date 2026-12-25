@@ -34,6 +34,7 @@ bool g_has_identity = false;
 std::string g_uuid;
 std::string g_name;
 std::atomic<void (*)(const std::string&)> g_ask{nullptr};   // set while the player still has to choose a name
+std::atomic<void (*)(::Ctx*)> g_before_identity{nullptr};
 uint32_t g_ask_state = 0xffffffffu;                         // game thread: the title's state last logged
 
 uint64_t title_object() {
@@ -191,6 +192,7 @@ void hide_title_guide(::Ctx* c, uint64_t obj) {
 int on_title_result(::Ctx* c, uint64_t, void*) {
     if (g_held.load(std::memory_order_relaxed) || !g_base) return 0;
     clear_unclean_exit();
+    if (const auto fn = g_before_identity.load(std::memory_order_acquire)) fn(c);
     const uint64_t obj = title_object();
     if (asking(obj)) return 0;
     apply_handshake_identity();
@@ -216,6 +218,8 @@ void install(HookSet& hooks, uint64_t base, const char* who) {
     hooks.add_entry(base + L::kTitleNameMissing, &on_title_name_missing);
     hooks.add_entry(base + L::kTitleResultGetter, &on_title_result);
 }
+
+void set_before_identity(void (*fn)(::Ctx*)) { g_before_identity.store(fn, std::memory_order_release); }
 
 void set_identity(const std::string& uuid_hex, const std::string& name) {
     std::lock_guard<std::mutex> lk(g_id_mu);
@@ -247,6 +251,7 @@ void hold() {
 void reset() {
     g_base = 0;
     g_ask = nullptr;
+    g_before_identity = nullptr;
     g_cleared = g_passed = g_name_logged = g_held = g_identity_applied = false;
     std::lock_guard<std::mutex> lk(g_id_mu);
     g_has_identity = false;

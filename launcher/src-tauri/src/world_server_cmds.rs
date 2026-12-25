@@ -23,13 +23,14 @@ pub fn world_server_worlds(app: AppHandle) -> Vec<WorldFolder> {
 #[tauri::command]
 pub async fn world_server_create_from_save(
     app: AppHandle,
+    state: WorldServerArg<'_>,
     name: String,
     source_dir: Option<String>,
     profile_id: Option<String>,
 ) -> Result<WorldFolder, String> {
-    let dir = game_dir(&app);
+    let (st, dir) = (state.inner().clone(), game_dir(&app));
     tauri::async_runtime::spawn_blocking(move || {
-        world_server::create_world_from_save(&dir, &name, source_dir.as_deref(), profile_id.as_deref())
+        world_server::create_world_from_save(&st, &dir, &name, source_dir.as_deref(), profile_id.as_deref())
     })
     .await
     .map_err(|e| format!("Copy task failed: {e}"))?

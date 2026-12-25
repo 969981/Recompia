@@ -87,5 +87,7 @@ BackendStats backend_stats();
 std::string backend_unsupported_report();
 // How full the game's memory pools are: one line per live pool of 1 MiB and up, for logs. Never blocks.
 std::string pool_fill();
+// The highest fill of a live pool of 64 MiB and up, in percent (0: none).
+double pool_fullest_percent();
 
 }  // namespace nxrt::nvn

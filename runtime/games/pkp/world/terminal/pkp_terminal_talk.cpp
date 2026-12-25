@@ -42,6 +42,7 @@ constexpr int kSettleFrames = 2;       // a window needs this long before it tel
 constexpr double kStuckAdvanceSeconds = 5.0;   // repeated A/B presses on an unchanged finished page that does not advance
 constexpr unsigned kStuckAdvancePresses = 3;
 constexpr double kStuckChoiceSeconds = 15.0;   // the same for a list that gets no button: a card in front of it may take its own reading
+constexpr double kHudGraceSeconds = 0.30;      // keep only the HUD hidden briefly after a normal end so consecutive scenes do not flash the bars
 
 constexpr uint64_t kObjectAt = 0x10, kMessageRoom = 0x400, kChoiceRoom = 0x1500;
 constexpr size_t kChoiceTextRoom = 0x400;
@@ -99,6 +100,8 @@ uint32_t g_window = 0;
 std::optional<int32_t> g_before_use;       // the talk answers this player's use of an object: the last window's number before that use
 uint64_t g_held_body = 0;                  // the body whose busy byte and lock this module set
 bool g_set_busy = false, g_set_lock = false;
+double g_hud_until = 0;                    // 0: no HUD grace hold; else when the HUD comes back if no next scene starts
+bool g_hud_left = false;                   // that body went away with the lock on: the lock's hold on the item bar and the hints is still there
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -186,6 +189,30 @@ void close_object_text(::Ctx* c, uint64_t base) {
     g_before_use.reset();
 }
 
+// The game's window for this player's messages and the writer that types its text, 0 for what is not there.
+struct TextPlace { uint64_t window = 0, writer = 0; };
+TextPlace text_place(::Ctx* c, uint64_t base) {
+    TextPlace t;
+    const uint64_t owner = guest::deref(base + L::kUiOwner);
+    uint64_t count = 0;
+    if (!owner || !guest::read(owner + L::kUiCount, count) || count <= L::kTalkClass) return t;
+    const uint64_t entry = guest::deref(guest::deref(owner + L::kUiList) + L::kTalkClass * 8);
+    const uint64_t screen = guest::deref(guest::deref(guest::deref(entry)));   // the first of its kind, as every window call for slot 0 takes it
+    if (!screen) return t;
+    t.window = guest::call(c, base + L::kTalkWindowOf, screen);
+    if (!guest::ok(t.window, L::kTalkWindowBytes)) return t = {};
+    const uint64_t pane = guest::deref(t.window + L::kTalkWindowPane), id_of = guest::deref(guest::deref(t.window) + L::kTalkWindowTextId);
+    if (!pane || !id_of) return t;
+    t.writer = guest::call(c, base + L::kTextWriterOf, pane, guest::call(c, id_of, t.window, 0));
+    if (!guest::ok(t.writer, L::kTextWriterBytes)) t.writer = 0;
+    return t;
+}
+
+// Diagnostic offsets inside the message struct (proto::kMessageBytes), talk window (kTalkWindowBytes), and text writer (kTextWriterBytes).
+constexpr uint64_t kMsgSpeaker = 0x358, kMsgStyle = 0x35a, kMsgVoice = 0x360;
+constexpr uint64_t kTalkWindowStyle = 0xb2, kTalkWindowVoice = 0xb8, kTalkWindowVoiceWait = 0xbc;
+constexpr uint64_t kTextWriterFlagA = 0x1f15, kTextWriterFlagB = 0x1f16;
+
 // The game's own message window with the server's text. False while the game cannot open one yet.
 bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
     // The server went on without this player. The game itself puts a next text only behind one that was read to its end: behind one that
@@ -209,12 +236,32 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
     if (text) put_text(m, g_message_text, sizeof g_message_text, p.texts[0].expanded);
     g_laid_out = 0;
     guest::wr<uint8_t>(m + L::kMsgClosable, 1);   // the server's Close and End must be able to take it down
-    if (up) guest::call(c, base + L::kWinNext, 0, m, 0, 0, 0, sp);
-    else if (p.mode == 2) guest::call_nf<4, 1>(c, base + L::kWinOpenTimed, {0, m, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
-    else guest::call(c, base + L::kWinOpen, 0, m, 0, 0, 0, sp);
+    const TextPlace pre = text_place(c, base);
+    const unsigned can_next = up ? static_cast<unsigned>(guest::call(c, base + L::kWinCanNext, 0, m, 0, 0, 0, sp) & 1) : 0u;
+    uint64_t win_ret = 0;
+    if (up) win_ret = guest::call(c, base + L::kWinNext, 0, m, 0, 0, 0, sp);
+    else if (p.mode == 2) win_ret = guest::call_nf<4, 1>(c, base + L::kWinOpenTimed, {0, m, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
+    else win_ret = guest::call(c, base + L::kWinOpen, 0, m, 0, 0, 0, sp);
+    const TextPlace post = text_place(c, base);
     if (!up) free_input(c, base, "with the message's window");
-    NXLOG_I(kTag, "talk: talk %u message %u shown (%s, %zu bytes%s)", p.talk, p.seq, up ? "next text" : p.mode == 2 ? "timed window" : "new window",
-            text ? p.texts[0].expanded.size() : size_t{0}, text ? "" : ": no text from the server, the game looks it up itself");
+    using guest::rd;
+    NXLOG_I(kTag,
+            "talk: talk %u message %u shown (%s, mode %u, can_next %u, ret %lld, %zu bytes%s; msg spk 0x%x style %u voice %u; "
+            "pre win %u/%u/0x%x/s%u wr %u -> post win %u/%u/0x%x/s%u wr %u)",
+            p.talk, p.seq, up ? "next text" : p.mode == 2 ? "timed window" : "new window", p.mode, can_next,
+            static_cast<long long>(static_cast<int32_t>(win_ret)), text ? p.texts[0].expanded.size() : size_t{0},
+            text ? "" : ": no text from the server, the game looks it up itself",
+            rd<uint16_t>(m + kMsgSpeaker), rd<uint8_t>(m + kMsgStyle), rd<uint16_t>(m + kMsgVoice),
+            pre.window ? rd<uint32_t>(pre.window + L::kTalkWindowState) : 0u,
+            pre.window ? rd<uint16_t>(pre.window + L::kTalkWindowSaw) : 0u,
+            pre.window ? rd<uint32_t>(pre.window + L::kTalkWindowFlags) : 0u,
+            pre.window ? rd<uint8_t>(pre.window + kTalkWindowStyle) : 0u,
+            pre.writer ? rd<uint16_t>(pre.writer + L::kTextWriterState) : 0u,
+            post.window ? rd<uint32_t>(post.window + L::kTalkWindowState) : 0u,
+            post.window ? rd<uint16_t>(post.window + L::kTalkWindowSaw) : 0u,
+            post.window ? rd<uint32_t>(post.window + L::kTalkWindowFlags) : 0u,
+            post.window ? rd<uint8_t>(post.window + kTalkWindowStyle) : 0u,
+            post.writer ? rd<uint16_t>(post.writer + L::kTextWriterState) : 0u);
     return true;
 }
 
@@ -237,25 +284,6 @@ void show_choices(::Ctx* c, uint64_t base, const proto::Present& p) {
     NXLOG_I(kTag, "talk: talk %u choices %u shown (%zu entries, cancel index %u)", p.talk, p.seq, p.choice_ids.size(), g_cancel);
 }
 
-// The game's window for this player's messages and the writer that types its text, 0 for what is not there.
-struct TextPlace { uint64_t window = 0, writer = 0; };
-TextPlace text_place(::Ctx* c, uint64_t base) {
-    TextPlace t;
-    const uint64_t owner = guest::deref(base + L::kUiOwner);
-    uint64_t count = 0;
-    if (!owner || !guest::read(owner + L::kUiCount, count) || count <= L::kTalkClass) return t;
-    const uint64_t entry = guest::deref(guest::deref(owner + L::kUiList) + L::kTalkClass * 8);
-    const uint64_t screen = guest::deref(guest::deref(guest::deref(entry)));   // the first of its kind, as every window call for slot 0 takes it
-    if (!screen) return t;
-    t.window = guest::call(c, base + L::kTalkWindowOf, screen);
-    if (!guest::ok(t.window, L::kTalkWindowBytes)) return t = {};
-    const uint64_t pane = guest::deref(t.window + L::kTalkWindowPane), id_of = guest::deref(guest::deref(t.window) + L::kTalkWindowTextId);
-    if (!pane || !id_of) return t;
-    t.writer = guest::call(c, base + L::kTextWriterOf, pane, guest::call(c, id_of, t.window, 0));
-    if (!guest::ok(t.writer, L::kTextWriterBytes)) t.writer = 0;
-    return t;
-}
-
 // Everything the game asks before it types on, for a text that does not come up.
 void log_text(uint64_t base, const TextPlace& t, const char* when) {
     using guest::rd;
@@ -268,16 +296,18 @@ void log_text(uint64_t base, const TextPlace& t, const char* when) {
     uint32_t now = ~0u, next = ~0u;
     if (runner) guest::read(runner + L::kRunnerNow, now), guest::read(runner + L::kRunnerNext, next);
     NXLOG_W(kTag,
-            "talk: talk %u message %u %s after %.1f s: window state %u opened 0x%x flags 0x%x ended %d saw %u; writer state %u, read to %llu, "
-            "%llu shown, speed %.3f budget %.3f, waits %.2f %.2f %.2f %.2f, held %u fast %u skip %u key %u; frame time %.4f, laid out %u times, "
-            "runner %u/%u, top screen %u",
+            "talk: talk %u message %u %s after %.1f s: window state %u opened 0x%x flags 0x%x ended %d saw %u style %u voice %u/%.2f; "
+            "writer state %u, read to %llu, %llu shown, speed %.3f budget %.3f, waits %.2f %.2f %.2f %.2f, held %u fast %u skip %u key %u "
+            "flags %u/%u; frame time %.4f, laid out %u times, runner %u/%u, top screen %u",
             g_talk, g_wait_seq, when, now_s() - g_text_s, rd<uint32_t>(w + L::kTalkWindowState), rd<uint8_t>(w + L::kTalkWindowOpened),
             rd<uint32_t>(w + L::kTalkWindowFlags), rd<int32_t>(w + L::kTalkWindowEnded), rd<uint16_t>(w + L::kTalkWindowSaw),
+            rd<uint8_t>(w + kTalkWindowStyle), rd<uint16_t>(w + kTalkWindowVoice), rd<float>(w + kTalkWindowVoiceWait),
             rd<uint16_t>(x + L::kTextWriterState), static_cast<unsigned long long>(rd<uint64_t>(x + L::kTextWriterRead)),
             static_cast<unsigned long long>(rd<uint64_t>(x + L::kTextWriterShown)), rd<float>(x + L::kTextWriterSpeed),
             rd<float>(x + L::kTextWriterBudget), rd<float>(x + L::kTextWriterWaits), rd<float>(x + L::kTextWriterWaits + 4),
             rd<float>(x + L::kTextWriterWaits + 8), rd<float>(x + L::kTextWriterDelay), rd<uint8_t>(x + L::kTextWriterHeld),
             rd<uint8_t>(x + L::kTextWriterFast), rd<uint8_t>(x + L::kTextWriterSkip), rd<uint8_t>(x + L::kTextWriterKey),
+            rd<uint8_t>(x + kTextWriterFlagA), rd<uint8_t>(x + kTextWriterFlagB),
             rd<float>(base + L::kTextFrameTime), g_laid_out, now, next, screens::top(base, 0).cls);
 }
 
@@ -317,23 +347,61 @@ void close_window(::Ctx* c, uint64_t base, uint8_t mode, const char* why) {
     g_window = 0;
 }
 
+// The lock of a running script by the game's own setter, which also hides the item bar, the ability wheel and the button hints.
+void script_lock(::Ctx* c, uint64_t base, uint64_t body, bool on) {
+    guest::call_n<6>(c, base + L::kPlayerInputLockCall, {body, on, L::kScriptLock, 0, 0, 0}, guest::scratch(c, 0x200));
+    NXLOG_I(kTag, "talk: talk %u: the script's lock is %s", g_talk, on ? "on, the item bar and the hints go" : "off, they come back");
+}
+
 // While the talk runs the player stays where the server's body stands: the same byte and lock the game's own busy states use. Only what was
 // clear is set, and only what was set here is cleared.
-void hold(uint64_t body) {
+void hold(::Ctx* c, uint64_t base, uint64_t body) {
     if (!body || !guest::ok(body + L::kPlayerLocks, 1)) return;
     if (body != g_held_body) g_set_busy = g_set_lock = false;
     g_held_body = body;
     if (!guest::rd<uint8_t>(body + L::kPressBusy)) guest::wr<uint8_t>(body + L::kPressBusy, 1), g_set_busy = true;
-    const uint8_t lock = guest::rd<uint8_t>(body + L::kPlayerLocks);
-    if (!(lock & 1)) guest::wr<uint8_t>(body + L::kPlayerLocks, lock | 1), g_set_lock = true;
+    if (!(guest::rd<uint8_t>(body + L::kPlayerLocks) & 1u << L::kScriptLock)) script_lock(c, base, body, true), g_set_lock = true;
+    g_hud_until = 0;   // the script's lock now owns the HUD hold
 }
-void let_go(uint64_t body) {
+void let_go(::Ctx* c, uint64_t base, uint64_t body) {
     if (body && body == g_held_body) {
         if (g_set_busy) guest::wr<uint8_t>(body + L::kPressBusy, 0);
-        if (g_set_lock) guest::wr<uint8_t>(body + L::kPlayerLocks, guest::rd<uint8_t>(body + L::kPlayerLocks) & ~1);
+        if (g_set_lock) script_lock(c, base, body, false);
+    } else if (g_set_lock) {
+        g_hud_left = true;
     }
     g_held_body = 0;
     g_set_busy = g_set_lock = false;
+}
+
+// Keep only the HUD hidden for a short grace window after the input lock is released, using the game's own hide/show calls.
+void hold_hud_grace(::Ctx* c, uint64_t base) {
+    const uint64_t ui = guest::deref(base + L::kUiOwner);
+    if (!ui || !L::kHudHide || !L::kHudShow) return;
+    guest::call_n<3>(c, base + L::kHudHide, {ui, 0, L::kScriptLock}, guest::scratch(c));
+    g_hud_until = now_s() + kHudGraceSeconds;
+}
+void release_hud_grace(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
+    if (!g_hud_until) return;
+    g_hud_until = 0;
+    const uint64_t body = stage_up ? players::in_slot(base, 0) : 0, ui = guest::deref(base + L::kUiOwner);
+    if (!body || !ui || !guest::ok(body + L::kPlayerLocks, 1)) {
+        g_hud_left = true;
+        return;
+    }
+    const bool locked = guest::rd<uint8_t>(body + L::kPlayerLocks) & 1u << L::kScriptLock;
+    if (!locked && L::kHudShow) guest::call_n<4>(c, base + L::kHudShow, {ui, 0, L::kHudScriptReason, 0}, guest::scratch(c));
+    NXLOG_I(kTag, "talk: the HUD grace hold ended (%s): the item bar and the hints %s", why, locked ? "wait for a script of this game" : "come back");
+}
+
+// The next area is up without a talk: the item bar and the hints may come back. A script of this game's own that runs by then lets go itself.
+void free_hud(::Ctx* c, uint64_t base) {
+    const uint64_t body = players::in_slot(base, 0), ui = guest::deref(base + L::kUiOwner);
+    if (!body || !ui || !guest::ok(body + L::kPlayerLocks, 1)) return;
+    g_hud_left = false;
+    const bool locked = guest::rd<uint8_t>(body + L::kPlayerLocks) & 1u << L::kScriptLock;
+    if (!locked && L::kHudShow) guest::call_n<4>(c, base + L::kHudShow, {ui, 0, L::kHudScriptReason, 0}, guest::scratch(c));
+    NXLOG_I(kTag, "talk: the talk ended with its area: the item bar and the hints %s", locked ? "wait for a script of this game" : "come back");
 }
 
 bool position(uint64_t body, float out[3]) {
@@ -343,7 +411,7 @@ bool position(uint64_t body, float out[3]) {
     return true;
 }
 
-void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
+void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why, bool keep_lock = false, bool grace = false) {
     const uint64_t body = stage_up ? players::in_slot(base, 0) : 0;
     if (g_talk) {
         float at[3] = {};
@@ -353,7 +421,14 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
     }
     if (stage_up) close_window(c, base, 0, why);
     g_window = 0;   // an area that is gone took its windows along
-    let_go(body);
+    if (keep_lock && body && body == g_held_body) {
+        g_hud_until = 0;
+    } else {
+        const bool had_lock = g_set_lock && body && body == g_held_body;
+        let_go(c, base, body);
+        if (grace && had_lock) hold_hud_grace(c, base);
+        else release_hud_grace(c, base, stage_up, why);
+    }
     g_talk = 0;
     g_wait = Wait::None;
     reset_stuck_advance();
@@ -368,7 +443,7 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
 bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
     using T = proto::PresentType;
     if (p.type == T::Start) {
-        if (g_talk) finish(c, base, true, "another talk started");
+        if (g_talk) finish(c, base, true, "another talk started", /*keep_lock=*/true);
         NXLOG_I(kTag, "talk: talk %u with creature %u started, %.2f s after the ask", p.talk, p.chara, g_ask_s ? now_s() - g_ask_s : 0.0);
         g_asked = g_ask_s != 0;
         g_seen = false;
@@ -434,7 +509,7 @@ bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
             return true;
         case T::End:
             if (g_asked && !g_seen) notice::refused("the talk this player asked for ended with nothing to see");
-            finish(c, base, true, p.why.c_str());
+            finish(c, base, true, p.why.c_str(), /*keep_lock=*/false, /*grace=*/p.why == "done");
             return true;
         case T::Command: g_seen = true; return true;   // world/terminal/pkp_terminal_talk_screen runs it
         default: NXLOG_W(kTag, "talk: %s of talk %u is not handled by this client", proto::present_name(p.type), p.talk); return true;
@@ -616,6 +691,13 @@ void ask_craft_inspect(uint64_t base, uint16_t actor, uint16_t param) {
     send_ask(base, actor, in);
 }
 
+void ask_worn_take(uint64_t base, uint16_t actor) {
+    proto::Intent in;
+    in.swap = proto::Intent::kTalkWornTake;
+    NXLOG_I(kTag, "talk: take back worn items from actor 0x%x", actor);
+    send_ask(base, actor, in);
+}
+
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     if (!c || !base) return;
     std::string why;
@@ -623,8 +705,8 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         std::lock_guard<std::mutex> lk(g_mu);
         why.swap(g_clear);
     }
-    if (why.empty() && !stage_up && (g_talk || g_ask_s)) why = "the area went away";
-    if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body)) finish(c, base, stage_up, why.c_str());
+    if (why.empty() && !stage_up && (g_talk || g_ask_s || g_held_body || g_hud_until)) why = "the area went away";
+    if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body || g_hud_until)) finish(c, base, stage_up, why.c_str());
     if (!stage_up) return;
     if (g_ask_s && now_s() - g_ask_s > kAskSeconds) {
         NXLOG_W(kTag, "talk: the server answered an ask with neither a start nor an end for %.0f s: the player may ask again", kAskSeconds);
@@ -645,9 +727,18 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         if (g_clear.empty()) g_in.push_front(std::move(p));
         break;
     }
-    if (!g_talk) return;
+    if (!g_talk) {
+        if (g_hud_until) {
+            const bool menu = screens::top(base, 0).cls != 0;
+            const bool lost = !players::in_slot(base, 0);
+            if (menu || lost || now_s() >= g_hud_until)
+                release_hud_grace(c, base, stage_up, menu ? "a menu opened" : lost ? "the body went away" : "grace ended");
+        }
+        if (g_hud_left) free_hud(c, base);
+        return;
+    }
     if (hid::sampled_buttons()) g_pressed = true;
-    hold(players::in_slot(base, 0));
+    hold(c, base, players::in_slot(base, 0));
     poll(c, base);
 }
 

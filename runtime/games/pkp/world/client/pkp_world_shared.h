@@ -28,7 +28,7 @@ void set_save_writer(SaveWriter fn);
 // same frame as what it changed must find the world as it was, or the game says "you already know this recipe" of a new one.
 void on_fields(proto::FieldDelta d, uint64_t wire_seq);
 uint64_t peek_wire_seq();                    // game thread, after game_frame. 0: nothing waits, or the world is not up
-void step_one();                             // game thread: writes the first that waits
+void step_one(::Ctx* c);                     // game thread: writes the first that waits
 void on_player_data(proto::PlayerData p);    // main thread
 void on_travel();   // main thread: retire pending PP until the server resends the player's record
 // The world coming up, and the ability points.

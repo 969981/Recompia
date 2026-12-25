@@ -7,6 +7,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "nxrt/qpc.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_shared.h"
+#include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_habitats.h"
 #include "world/shared/pkp_world_shelves.h"
@@ -75,6 +77,15 @@ void papers_frame(::Ctx* c) {
         NXLOG_I(kTag, "wallpaper: the room of building %u shows its new papers: %u %u %u %u %u %u %u %u", now.room, now.on[0], now.on[1], now.on[2],
                 now.on[3], now.on[4], now.on[5], now.on[6], now.on[7]);
     g_papers = now;
+}
+
+// Story dig spots have no host event; their found bits come with the shared state. Clear any spot whose found bit is now set.
+void spots_frame(::Ctx* c) {
+    const uint32_t cleared = hb::clear_found_spots(c, g_base);
+    if (!cleared) return;
+    for (uint32_t id = 1; id <= L::kSpotCount; ++id)
+        if (cleared & (1u << (id - 1)))
+            NXLOG_I(kTag, "habitats: story dig spot %u was dug up: cleared and glow ended", id);
 }
 
 void drop_old_rooms() {
@@ -143,13 +154,65 @@ int on_found(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active()) return 0;
     const uint32_t id = static_cast<uint32_t>(c->x[0] & 0xffff);
     const uint64_t root = guest::deref(g_base + L::kSaveRoot);
-    if (!id || id >= L::kHabitatMax || !root) return 1;
+    if (!id || id > L::kHabitatMax || !root) return 1;
     if (guest::rd<uint8_t>(root + L::kHabitatHistory + uint64_t{id} * L::kHabitatHistorySize) & 1) return 1;   // the world knows it
     proto::Intent in;
     in.type = proto::IntentType::HabitatFound;
     in.menu[0] = id;
     input::queue_intent(in);
     NXLOG_I(kTag, "habitats: this player discovered habitat %u: told to the server", id);
+    return 1;
+}
+
+// The rewards of the Pokedex level are the world's: the server gives them, and the shared state brings the recipe and the "given" mark. The
+// game gives a visitor none, but it also asks while an area loads, before the visitor session is open. So the visitor's answer is given here.
+int on_dex_level_reward(::Ctx* c, uint64_t, void*) {
+    static uint32_t early = 0;
+    if (!tunnel_session::active() && (++early <= 20 || early % 100 == 0))
+        NXLOG_I(kTag, "dex: a Pokedex level reward was asked for before the session is open (%s, %u times): the server gives those",
+                c->x[1] & 1 ? "area start" : "in play", early);
+    c->x[0] = 0;
+    return 1;
+}
+
+// Creature trace hint: dex bit 3 and (creature, habitat) hint belong to the world's shared histories.
+int on_dex_hint(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active()) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+int on_hint_told(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active()) return 0;
+    const uint32_t creature = static_cast<uint32_t>(c->x[0] & 0xffff);
+    const uint32_t habitat = static_cast<uint32_t>(c->x[1] & 0xffff);
+    const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+    if (!creature || creature > L::kHintCreatureMax || !habitat || habitat > L::kHabitatMax || !root) {
+        c->x[0] = 0;
+        return 1;
+    }
+    const uint32_t trace_off = static_cast<uint32_t>(L::kHabitatHistory + uint64_t{habitat} * L::kHabitatHistorySize + 4);
+    uint32_t trace_bits = 0;
+    if (guest::read(root + trace_off, trace_bits) && trace_bits) {
+        proto::Intent mark;
+        mark.type = proto::IntentType::Mark;
+        mark.menu[0] = trace_off;
+        mark.menu[1] = trace_bits;
+        mark.menu[2] = trace_bits;
+        input::queue_intent(mark);
+        NXLOG_I(kTag, "marks: creature trace hint: save root +0x%x |= 0x%x sent to the server", trace_off, trace_bits);
+    }
+    const uint64_t byte_at = root + L::kHabitatHints + uint64_t{creature} * L::kHabitatHintSize + (habitat >> 3);
+    const bool known = (guest::rd<uint8_t>(byte_at) >> (habitat & 7)) & 1;
+    c->x[0] = known ? 0 : 1;
+    if (!known) {
+        proto::Intent in;
+        in.type = proto::IntentType::HabitatFound;
+        in.menu[0] = habitat;
+        in.menu[1] = creature;
+        input::queue_intent(in);
+        NXLOG_I(kTag, "habitats: this player found a trace hint for creature %u in habitat %u: told to the server", creature, habitat);
+    }
     return 1;
 }
 
@@ -160,6 +223,9 @@ void install(HookSet& hooks, uint64_t base) {
     if (!base) return;
     hooks.add_entry(base + L::kHabitatSeen, &on_seen);
     hooks.add_entry(base + L::kHabitatFound, &on_found);
+    hooks.add_entry(base + L::kDexSetters[3], &on_dex_hint);
+    hooks.add_entry(base + L::kHintTold, &on_hint_told);
+    if (L::kDexLevelReward) hooks.add_entry(base + L::kDexLevelReward, &on_dex_level_reward);
     NXLOG_I(kTag, "arrival: the server plays the scene with a new creature (receiver changed %d)", int(pkp_newcomer_scene_lift()));
 }
 
@@ -220,7 +286,10 @@ uint64_t peek_wire_seq() {
     // The game puts a rug at the event's row only while it is a visitor. Before that it would choose a row itself, so these wait for the role.
     // The same goes for a thing in a shelf. The contest would go into the host's record instead of the visitor's.
     const uint8_t event = g_in.front().second.event;
-    if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest) && !tunnel_session::active()) return 0;
+    if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest || event == L::kGameEventTram ||
+         event == L::kGameEventPhotoSlot) &&
+        !tunnel_session::active())
+        return 0;
     return g_in.front().first;
 }
 
@@ -245,6 +314,10 @@ void step_one(::Ctx* c) {
     bool ok = false;
     {
         wall::OwnerScope owner;   // the server's rows, and what the game derives from them
+        // The game applies events with its receive mark up. For the end of a ride it looks at the mark: without it, it takes the end for its
+        // own player's wish and asks the server, and nobody gets off here.
+        std::optional<cells::ReceiveGate> received;
+        if (m.event == L::kGameEventTram) received.emplace(g_base);
         ok = hb::read_event(c, g_base, m.event, m.row, m.parts, m.data);
     }
     if (!ok) {
@@ -267,7 +340,7 @@ void step_one(::Ctx* c) {
             NXLOG_W(kTag, "shelves: row %u: the server has item %u, this game %u after the event", m.row, wanted, now);
     const bool live = m.parts == hb::kLive;
     const uint64_t n = live ? ++g_live : ++g_quiet;
-    if (live && (n <= 60 || n % 20 == 0))
+    if (live && (n <= 60 || n % 20 == 0 || m.event == L::kGameEventTram))
         NXLOG_I(kTag, "habitats: change %llu: %s row %u, %zu bytes", static_cast<unsigned long long>(n),
                 hb::name(m.event), m.row, m.data.size());
 }
@@ -276,6 +349,11 @@ void game_frame(::Ctx* c) {
     if (g_base) {
         rooms_frame(c);
         papers_frame(c);
+        spots_frame(c);
+        if (L::kPhotoMgrVisitorTick && tunnel_session::active()) {
+            if (const uint64_t fm = guest::deref(g_base + L::kFieldMgr))
+                guest::call(c, g_base + L::kPhotoMgrVisitorTick, fm + L::kPhotoMgrOff, 0, 0, 0, 0, guest::scratch(c, 0x200));
+        }
     }
     const uint64_t now = qpc::now_ns();
     if (!g_base || !hb::ready(g_base) || now - g_summary_at < kSummaryEveryNs) return;

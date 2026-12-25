@@ -207,6 +207,14 @@ void install(const FeatureInstall& in) {
     s.hooks->add_mid(base + kFollowGate, &hook_follow_gate);
     s.hooks->add_mid(base + kPhotoStickX, &hook_photo_stick_x);
     s.hooks->add_mid(base + kPhotoStickY, &hook_photo_stick_y);
+    if constexpr (kGameBuild == 300) {
+        s.hooks->add_mid(base + kRoomStickX, &hook_room_stick_x);
+        s.hooks->add_mid(base + kRoomStickY, &hook_room_stick_y);
+        s.hooks->add_mid(base + kLook1StickX, &hook_look1_stick_x);
+        s.hooks->add_mid(base + kLook1StickY, &hook_look1_stick_y);
+        s.hooks->add_mid(base + kLook2StickX, &hook_look2_stick_x);
+        s.hooks->add_mid(base + kLook2StickY, &hook_look2_stick_y);
+    }
     s.hooks->add_mid(base + kMmStyle, &hook_mm_style);
     s.hooks->add_mid(base + kMmSprite, &hook_mm_sprite);
     s.installed = true;
@@ -230,14 +238,15 @@ void remove() {   // the registry has removed play's hooks
 
 void status_text(char* buf, size_t n) {
     const State& s = st();
-    const int k = std::snprintf(buf, n, " render=%dx%d res_hooks=%llu copies=%llu set_vp=%llu vp_fixes=%llu mult=%.3f short_frames=%llu sync=%llu fixed_step=%llu cam=%llu cam_moves=%llu cam_field=%llu follow_forced=%llu cam_dropped=%llu mouse_mode=%d mm_dropped=%llu photo=%llu photo_moves=%llu", s.w.load(), s.h.load(),
+    const int k = std::snprintf(buf, n, " render=%dx%d res_hooks=%llu copies=%llu set_vp=%llu vp_fixes=%llu mult=%.3f short_frames=%llu sync=%llu fixed_step=%llu cam=%llu cam_moves=%llu cam_field=%llu follow_forced=%llu cam_dropped=%llu mouse_mode=%d mm_dropped=%llu photo=%llu photo_moves=%llu room=%llu room_moves=%llu", s.w.load(), s.h.load(),
                   static_cast<unsigned long long>(s.res_calls.load()), static_cast<unsigned long long>(s.copy_calls.load()), static_cast<unsigned long long>(g_set_vp_fixes.load()), static_cast<unsigned long long>(s.vp_fixes.load()),
                   static_cast<double>(s.last_mult.load()), static_cast<unsigned long long>(s.fps_calls.load()),
                   static_cast<unsigned long long>(s.sync_calls.load()), static_cast<unsigned long long>(s.fixed_calls.load()),
                   static_cast<unsigned long long>(s.cam_calls.load()), static_cast<unsigned long long>(s.cam_moves.load()),
                   static_cast<unsigned long long>(s.cam_field.load()), static_cast<unsigned long long>(s.follow_forced.load()),
                   static_cast<unsigned long long>(s.cam_dropped.load()), s.mm_want ? 1 : 0, static_cast<unsigned long long>(s.mm_dropped.load()),
-                  static_cast<unsigned long long>(s.photo_calls.load()), static_cast<unsigned long long>(s.photo_moves.load()));
+                  static_cast<unsigned long long>(s.photo_calls.load()), static_cast<unsigned long long>(s.photo_moves.load()),
+                  static_cast<unsigned long long>(s.room_calls.load()), static_cast<unsigned long long>(s.room_moves.load()));
     if (k > 0 && static_cast<size_t>(k) < n && wide_on()) {
         const Wide& w = wide();
         std::snprintf(buf + k, n - k, " aspect=%.3f cam_fixes=%llu aspect_puts=%llu fov_puts=%llu ui_fixes=%llu", w.aspect,

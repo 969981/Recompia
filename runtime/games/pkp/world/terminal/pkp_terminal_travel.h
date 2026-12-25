@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_dream.h"
 
 struct Ctx;
 
@@ -23,6 +24,7 @@ inline constexpr double kTripSeconds = 480.0;   // Begin -> standing in the new 
 void install(HookSet& hooks, uint64_t base);   // after trip::install
 void stop();
 void on_message(proto::Travel t);        // main thread
+void set_join_dream(const dream::State& s);   // main/loader thread: Dream Island state from initial join snapshot
 std::vector<proto::Travel> take_outgoing();
 bool holding();                          // any thread
 void game_frame(::Ctx* c, bool ready);   // game thread, after the tunnel's session was synced; ready: the game's own area is up

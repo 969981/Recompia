@@ -265,6 +265,19 @@ pub fn is_complete(game_dir: &Path) -> bool {
     m.complete && m.translator >= TRANSLATOR_REV && game_dir.join(SPIRV_REL).join("results.tsv").is_file()
 }
 
+/// A finished cache whose results.tsv lost rows: (rows, shader blocks of the game). `run` translates the blocks without a row and keeps the
+/// others. None when every block can have its row. A table never holds fewer rows than blocks after a finished setup (a block that fails
+/// to translate gets a row too), so a whole table is never touched; rows of shaders seen only while playing can hide a small loss.
+pub fn rows_missing(game_dir: &Path) -> Option<(usize, usize)> {
+    let blocks = read_marker(game_dir).blocks;
+    if blocks == 0 || !is_complete(game_dir) {
+        return None;
+    }
+    let (_, rows) = read_tsv(&game_dir.join(SPIRV_REL).join("results.tsv")).ok()?;
+    let have = rows.iter().map(|r| first_col(r)).collect::<HashSet<_>>().len();
+    (have < blocks).then_some((have, blocks))
+}
+
 /// Records a finished cache (the macOS setup translates it itself, outside shaders::run): `is_complete` then says so and
 /// Set up does not run again until the RomFS or the translator changes.
 pub fn mark_complete(game_dir: &Path, romfs: &str, blocks: usize) -> Result<(), String> {

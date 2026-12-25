@@ -328,7 +328,7 @@ void apply_targets(::Ctx* c) {
     }
 }
 
-// Game thread: a look its player chose while its body stands in the world. The entity stream shows it to everyone.
+// Game thread: a look its player chose, or got from the game, while its body stands in the world. The entity stream shows it to everyone.
 void apply_looks(::Ctx* c) {
     for (unsigned i = 0; i < players::kSlots; ++i) {
         Seat& s = g_seats[i];
@@ -341,7 +341,7 @@ void apply_looks(::Ctx* c) {
             look = s.seating.look;
         }
         const bool ok = players::set_look(c, g_base, ch, look);
-        NXLOG_I(kTag, "bodies: PM slot %u: the look its player chose %s", i, ok ? "is on its body" : "could NOT be put on its body");
+        NXLOG_I(kTag, "bodies: PM slot %u: its player's look %s", i, ok ? "is on its body" : "could NOT be put on its body");
     }
 }
 

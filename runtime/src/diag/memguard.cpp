@@ -8,6 +8,7 @@
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "perf_system.h"
 
 #include <windows.h>
 #include <psapi.h>
@@ -45,10 +46,12 @@ bool g_stop = false;          // guarded by g_mu
 std::thread g_thread;         // guarded by g_ctl
 std::atomic<uint64_t> g_peak{0};
 std::atomic<uint64_t> g_last{0};   // the last poll's footprint (0: no poll yet, or the guard is stopped)
+std::atomic<uint64_t> g_charged{0};   // the last 30 s line's sum (memguard_charged)
 std::atomic<bool> g_tripped{false};
 std::atomic<uint64_t (*)()> g_discount{nullptr};
 
 constexpr double kBytesPerGb = 1073741824.0;
+constexpr std::chrono::seconds kSystemPoll{5};   // how often the system's memory is looked at
 
 uint64_t gb_to_bytes(double gb) {
     const double b = gb * kBytesPerGb;
@@ -152,16 +155,40 @@ void log_footprint(uint64_t footprint, double limit_gb) {
 #endif
     const uint64_t heap = mem::heap_charged();
     auto gb = [](uint64_t b) { return static_cast<double>(b) / kBytesPerGb; };
+    const uint64_t all = priv + (apart ? heap : 0);
+    g_charged.store(all, std::memory_order_relaxed);
+    char sys[96] = "";
+    uint64_t left = 0, total = 0;
+    if (memguard_system(&left, &total)) std::snprintf(sys, sizeof sys, "; the system has %.2f GB left of %.2f GB", gb(left), gb(total));
     NXLOG_I("memory", "footprint %.2f GB (peak %.2f GB, limit %.1f GB); video memory %.2f GB, guest heap %.2f GB of %.2f GB%s, all together %.2f GB; "
-            "working set %.2f GB", gb(footprint), gb(g_peak.load()), limit_gb, gb(priv - footprint), gb(heap), gb(mem::heap_committed()),
-            apart ? "" : " (in the footprint)", gb(priv + (apart ? heap : 0)), gb(pmc.WorkingSetSize));
+            "working set %.2f GB%s", gb(footprint), gb(g_peak.load()), limit_gb, gb(priv - footprint), gb(heap), gb(mem::heap_committed()),
+            apart ? "" : " (in the footprint)", gb(all), gb(pmc.WorkingSetSize), sys);
+}
+
+// One warning when the whole system runs low, whoever uses the memory: the next allocation of any program may fail, and this process ends
+// when it is ours. Armed again once twice the mark is free.
+void check_system(bool* low) {
+    uint64_t left = 0, total = 0;
+    if (!memguard_system(&left, &total)) return;
+    const uint64_t mark = std::min<uint64_t>(uint64_t{1} << 30, total / 16);
+    auto gb = [](uint64_t b) { return static_cast<double>(b) / kBytesPerGb; };
+    if (!*low && left < mark) {
+        *low = true;
+        NXLOG_W("memory", "the system is running out of memory: %.2f GB left of %.2f GB for all programs (this one uses %.2f GB). If it runs out, "
+                "this program stops: close other programs", gb(left), gb(total), gb(memguard_charged()));
+        log_flush();
+    } else if (*low && left > 2 * mark) {
+        *low = false;
+        NXLOG_I("memory", "the system has memory again: %.2f GB left of %.2f GB", gb(left), gb(total));
+    }
 }
 
 void guard_loop(Settings s) {
     log_set_thread_name("memguard");
     const double limit_gb = static_cast<double>(s.limit) / kBytesPerGb;
     auto next_log = Clock::now() + std::chrono::seconds(30);
-    bool warned = false;
+    auto next_system = Clock::now();
+    bool warned = false, system_low = false;
     std::unique_lock<std::mutex> lk(g_mu);
     for (;;) {
         // Returns true as soon as g_stop is set (memguard_stop notifies), so stop is prompt.
@@ -176,6 +203,10 @@ void guard_loop(Settings s) {
         if (Clock::now() >= next_log) {
             next_log = Clock::now() + std::chrono::seconds(30);
             log_footprint(f, limit_gb);
+        }
+        if (Clock::now() >= next_system) {
+            next_system = Clock::now() + kSystemPoll;
+            check_system(&system_low);
         }
 
         if (!warned && f > s.limit / 4 * 3) {
@@ -216,6 +247,27 @@ bool memguard_reading(uint64_t* footprint, uint64_t* peak) {
     return true;
 }
 
+bool memguard_system(uint64_t* left, uint64_t* total) {
+    MEMORYSTATUSEX ms = {};
+    ms.dwLength = sizeof ms;
+    if (!GlobalMemoryStatusEx(&ms)) return false;
+#if defined(_WIN32)
+    *left = ms.ullAvailPageFile;
+    *total = ms.ullTotalPageFile;
+#else
+    diag::SystemMem m;   // the POSIX GlobalMemoryStatusEx reports the total as available
+    if (!diag::perf_system_mem(&m)) return false;
+    *left = m.available + m.swap_free;
+    *total = ms.ullTotalPhys + m.swap_total;
+#endif
+    return *total != 0;   // 0 left is an answer
+}
+
+uint64_t memguard_charged() {
+    const uint64_t all = g_charged.load(std::memory_order_relaxed);
+    return all ? all : memguard_footprint();
+}
+
 void memguard_set_discount(uint64_t (*gpu_bytes)()) { g_discount.store(gpu_bytes); }
 
 uint64_t memguard_footprint_host() {
@@ -247,6 +299,7 @@ void memguard_start(const MemGuardOptions& opt) {
     }
     g_peak.store(0);
     g_last.store(0);
+    g_charged.store(0);
     g_tripped.store(false);
     g_thread = std::thread(guard_loop, s);
 }

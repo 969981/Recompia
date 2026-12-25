@@ -85,28 +85,36 @@ struct Camera {
 // The block's length in words, every one of them a finite float: the view-projection and the view matrix and whatever lies before them.
 uint32_t camera_words(const game::CameraBlock& cb) { return std::max(cb.view_proj, cb.view) + 16; }
 
-bool parse_camera(const game::CameraBlock& cb, const uint32_t* w, size_t n, Camera& cam) {
+bool parse_camera(const game::CameraBlock& cb, const uint32_t* w, size_t n, Camera& cam, const char** why = nullptr) {
+    auto fail = [&](const char* r) {
+        if (why) *why = r;
+        return false;
+    };
     const uint32_t words = camera_words(cb);
-    if (n < words) return false;
+    if (n < words) return fail("short block");
     float f[kMaxCameraWords];
     std::memcpy(f, w, words * sizeof(float));
-    for (uint32_t i = 0; i < words; ++i) if (!std::isfinite(f[i])) return false;
+    for (uint32_t i = 0; i < 16; ++i)
+        if (!std::isfinite(f[cb.view_proj + i]) || !std::isfinite(f[cb.view + i])) return fail("non-finite in view-proj/view");
+    for (uint32_t i = 0; i < words; ++i) if (!std::isfinite(f[i])) return fail("non-finite in gap");
     for (int i = 0; i < 16; ++i) cam.vpj.m[i] = f[cb.view_proj + i];
     for (int i = 0; i < 16; ++i) cam.view.m[i] = f[cb.view + i];
     const M4& v = cam.view;
     // the view matrix: an orthonormal rotation, translation, last row 0 0 0 1
-    if (std::fabs(v.at(3, 0)) > 1e-4 || std::fabs(v.at(3, 1)) > 1e-4 || std::fabs(v.at(3, 2)) > 1e-4 || std::fabs(v.at(3, 3) - 1.0) > 1e-4) return false;
+    if (std::fabs(v.at(3, 0)) > 1e-4 || std::fabs(v.at(3, 1)) > 1e-4 || std::fabs(v.at(3, 2)) > 1e-4 || std::fabs(v.at(3, 3) - 1.0) > 1e-4)
+        return fail("view row 3");
     for (int r = 0; r < 3; ++r) {
         double len = 0;
         for (int c = 0; c < 3; ++c) len += v.at(r, c) * v.at(r, c);
-        if (std::fabs(len - 1.0) > 0.02) return false;
+        if (std::fabs(len - 1.0) > 0.02) return fail("view row length");
     }
     M4 vinv;
-    if (!inverse(v, vinv)) return false;
+    if (!inverse(v, vinv)) return fail("singular view");
     const M4 p = mul(cam.vpj, vinv);
     // a perspective projection: w = +-z, no x / y in w, no cross terms between x and y
-    if (std::fabs(std::fabs(p.at(3, 2)) - 1.0) > 0.01 || std::fabs(p.at(3, 0)) > 1e-3 || std::fabs(p.at(3, 1)) > 1e-3 || std::fabs(p.at(3, 3)) > 1e-3) return false;
-    if (std::fabs(p.at(0, 1)) > 1e-3 || std::fabs(p.at(1, 0)) > 1e-3 || p.at(0, 0) < 0.05 || std::fabs(p.at(1, 1)) < 0.05) return false;
+    if (std::fabs(std::fabs(p.at(3, 2)) - 1.0) > 0.01 || std::fabs(p.at(3, 0)) > 1e-3 || std::fabs(p.at(3, 1)) > 1e-3 || std::fabs(p.at(3, 3)) > 1e-3)
+        return fail("proj w row");
+    if (std::fabs(p.at(0, 1)) > 1e-3 || std::fabs(p.at(1, 0)) > 1e-3 || p.at(0, 0) < 0.05 || std::fabs(p.at(1, 1)) < 0.05) return fail("proj xy");
     cam.p32 = p.at(3, 2);
     cam.zsgn = cam.p32 > 0 ? 1.0 : -1.0;
     cam.jit[0] = p.at(0, 2) / cam.p32;
@@ -141,6 +149,7 @@ struct State {
     bool have_prev = false;
     Camera prev;
     uint64_t gbuffer_blocks = 0, rejected_blocks = 0;
+    const char* last_reject = "none";
     bool logged_cam = false, logged_reject = false, logged_nocam = false, logged_jitter = false, logged_bigjit = false, logged_backend_fail = false;
     uint64_t evaluations = 0, resets = 0, no_cam_frames = 0;
     double last_jit_px[2] = {};
@@ -388,8 +397,10 @@ void temporal_note_gbuffer(const uint32_t* words, size_t n_words, const uint32_t
     ++s.gbuffer_blocks;
     const game::CameraBlock* cb = temporal_camera_block();
     Camera c;
-    if (!cb || !words || !parse_camera(*cb, words, n_words, c)) {
+    const char* why = "no block";
+    if (!cb || !words || !parse_camera(*cb, words, n_words, c, &why)) {
         ++s.rejected_blocks;
+        s.last_reject = why;
         return;
     }
     // The unjittered view-projection rebuilt from the jittered float32 one differs from the game's by float rounding (1 ULP of ~9000 at
@@ -439,6 +450,12 @@ bool temporal_camera_ready() {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     return s.have_cam;
+}
+
+const char* temporal_last_reject_reason() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    return s.last_reject;
 }
 
 const Sgsr2Keys& sgsr2_keys() {

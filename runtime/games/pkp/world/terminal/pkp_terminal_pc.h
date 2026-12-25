@@ -30,7 +30,14 @@ bool in_menu();
 void lesson(uint8_t entries);
 // Game thread, the scene is over: a PC it still holds is the player's, to use and to close.
 void let_go(::Ctx* c);
-// Game thread, a talk or scene starts for this player: a PC they opened themselves closes, as the game closes it.
+// Game thread, a talk or scene starts for this player: an open PC closes (unless a lesson expects it), as the game closes it.
 void make_way(::Ctx* c);
+
+struct State {
+    bool found = false;
+    uint8_t waiting = 0, menu = 0, held = 0;
+};
+State state();
+void log_command(uint32_t talk, uint32_t command, uint32_t seq, uint8_t seat, uint32_t open_arg, uint32_t held_arg, State before);
 
 }  // namespace nxrt::games::pkp::world::terminal::pc

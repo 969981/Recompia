@@ -53,6 +53,7 @@ struct Whole {
 constexpr std::array kWholes{
     Whole{L::kStoryInYard, "stands in someone's area"},
     Whole{L::kStoryThingNear, "stands near a placed thing"},
+    Whole{L::kStoryCreatureNear, "has a creature nearby"},
 };
 
 // Conditions about what a player does, not where they stand: x0 the condition (u32 +8 what it asks for), x8 the answer's u32.
@@ -72,7 +73,7 @@ uint64_t g_base = 0;
 bool g_asking = false;                    // one of the game's functions is being asked again here
 std::map<Box, int> g_area;                // who was in it at the last look, -1 nobody
 std::map<std::pair<uint32_t, int>, int> g_near;   // creature data id and distance -> who was that near at the last look
-std::array<int, kWholes.size()> g_whole{-1, -1};
+std::array<int, kWholes.size()> g_whole{-1, -1, -1};
 std::map<std::pair<uint32_t, uint32_t>, int> g_doing;       // condition and what it asks for -> who did it at the last look
 std::map<std::string, uint64_t> g_told;    // a question -> when its answer was last told in the log
 std::array<uint64_t, 5> g_count{};        // how often it was asked: the story's areas, the quests' areas, near a creature, the others, what they do
@@ -325,6 +326,18 @@ int on_doing(::Ctx* c, uint64_t, void* user) {
     return 1;
 }
 
+// Inline condition 0x889: whether the asked player holds any liquid (right before cmp w8, #kHandHolds).
+int on_holding(::Ctx* c, uint64_t, void*) {
+    if (!g_base || g_asking) return 0;
+    ++g_count[4];
+    const int who = first_who([&](unsigned slot) { return g_hand[slot].load() != 0; });
+    const std::string question = "holds any liquid";
+    if (tell(question)) tell_answer(question, who, " asked every player here");
+    note(g_doing.try_emplace({L::kCondHolding, 0}, -1).first->second, who, question);
+    c->x[8] = who >= 0 ? L::kHandHolds : 0;
+    return 0;
+}
+
 // An action that is about a player: a scene, an item given to them, a hint they are to see. Its name for the log, nullptr for the others.
 const char* needs_player(uint32_t action) {
     switch (action) {
@@ -432,10 +445,12 @@ void install(HookSet& hooks, uint64_t base) {
         return;
     }
     for (const AreaSite& s : kAreaSites) hooks.add_mid(base + s.at, &on_area, const_cast<AreaSite*>(&s));
-    for (const Whole& w : kWholes) hooks.add_entry(base + w.at, &on_whole, const_cast<Whole*>(&w));
+    for (const Whole& w : kWholes)
+        if (w.at) hooks.add_entry(base + w.at, &on_whole, const_cast<Whole*>(&w));
     for (const Doing& d : kDoings)
         if (d.at && !hooks.add_entry(base + d.at, &on_doing, const_cast<Doing*>(&d)))
             NXLOG_E(kTag, "story: a hook point is missing: the story never notices when a player '%s'", d.what);
+    if (L::kStoryHolding) hooks.add_mid(base + L::kStoryHolding, &on_holding);
     hooks.add_entry(base + L::kPlayerNearCreature, &on_near);
     NXLOG_I(kTag, "story: up, its questions about the player are asked for every player");
 }

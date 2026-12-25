@@ -528,11 +528,12 @@ void check_box_close(::Ctx* c) {
 
 bool edits_bag() { return g_edits_bag.load(std::memory_order_acquire); }
 
-bool edits_building(uint64_t root, uint64_t save_off) {
+bool edits_building(uint64_t root, uint64_t save_off, uint64_t guest_fn_rel) {
     const uint32_t cell = g_granted_cell.load(std::memory_order_acquire);
     if (!cell || save_off < L::kBuildRecords || save_off >= L::kBuildRecords + uint64_t{L::kBuildRecordCount} * L::kBuildRecordSize) return false;
     const uint64_t in = (save_off - L::kBuildRecords) % L::kBuildRecordSize;
-    if (in != L::kBuildRecordState) return false;
+    const bool marks = in == L::kBuildRecordMarks && L::kBuildCheckMarks && guest_fn_rel == L::kBuildCheckMarks;
+    if (in != L::kBuildRecordState && !marks) return false;
     const auto* key = reinterpret_cast<const uint16_t*>(root + save_off - in);   // x, y, z: the page is closed for writes only
     return key[0] == (cell & 0xfffu) && key[1] == ((cell >> 12) & 0xffu) && key[2] == cell >> 20;
 }
@@ -554,12 +555,10 @@ void check_bag_close(::Ctx* c) {
     if (s.was_plain_bag_open && !open && event) return;
     if (s.was_plain_bag_open && !open) {
         if (!s.bag_sync_in_flight) {
-            bool differs = s.bag_locally_edited;
-            if (!differs) {
-                std::vector<proto::BagSlot> auth, live;
-                if (world::client::apply::server_bag(&auth) && bag::read_online(s.base, &live) && live != auth)
-                    differs = true;
-            }
+            // A no-op sort or commit sets bag_locally_edited without changing any slot, so the game rightly skips kind 0x1d.
+            std::vector<proto::BagSlot> auth, live;
+            const bool compared = world::client::apply::server_bag(&auth) && bag::read_online(s.base, &live);
+            const bool differs = compared ? (live != auth) : s.bag_locally_edited;
             if (differs && screens::box_panel_open(s.base)) {   // its close sends the bag, or check_box_close's deadline ends it
                 NXLOG_I(kTag, "terminal tunnel: the bag closed over an open box, the edit waits for the box's close");
                 note_box_edit();

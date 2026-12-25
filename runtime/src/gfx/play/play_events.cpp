@@ -5,6 +5,7 @@
 #include <cmath>
 #include "../../os/os_android_vibrator.h"
 #include "nxrt/key_state.h"
+#include "nxrt/notices.h"
 #include "nxrt/perf_report.h"
 
 namespace nxrt::play {
@@ -254,6 +255,7 @@ void handle_event(const input::Event& e, uint64_t now) {
             break;
         case EventType::GamepadAdded:
             st.device_epoch++;
+            notices::post(kNoPadNotice, "", 0);
             {
                 input::GamepadInfo infos[8];
                 const char* name = "";

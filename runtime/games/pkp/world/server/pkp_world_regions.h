@@ -35,6 +35,7 @@ inline constexpr unsigned kBaselines = 4;   // asks kept (a rejoin during a save
 void start(uint64_t base);
 void stop();
 void baseline(uint32_t gen);                  // game thread, at the autosave ask
+void baseline_copied(uint32_t gen);           // game thread, when the autosave finishes copying
 void stream(unsigned slot, uint32_t gen);     // main thread: the slot's stream started from the save of ask `gen`
 // Game thread, area travel. leave: the server goes to another area. What the players have now is kept as the baseline kLeftGen, and nothing
 // of this area is sent any more. stay: the move came to nothing.

@@ -155,6 +155,7 @@ void keep_open_resolution();                  // a phone's Resolution row: its e
 int hook_clock_text(::Ctx* c, uint64_t, void*);   // [tweaks] clock_format in the game's time-of-day text
 
 // ---- pkp_options.cpp ----
+bool in_solo();                               // false in the co-op client: for rows of features it does not have (when())
 // The pane behind slot `slot` of a layout handler (a widget's [+0x68], a tab cell's +0x30): the game's own walk (see 0xa7abe0). 0 if
 // there is none.
 uint64_t slot_pane(::Ctx* c, uint64_t handler, uint32_t slot);
