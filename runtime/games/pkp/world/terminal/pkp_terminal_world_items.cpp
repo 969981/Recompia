@@ -91,7 +91,38 @@ void apply(::Ctx* c, const proto::GameEvent& m) {
     else if (wi::is_create(m.parts, m.data)) log(m.row, wi::alive(g_base, m.row) ? "appears" : "NOT MADE by the game");
 }
 
+// Crop plant hit (Cut and stronger swings): the game has no request for it, because its host sees the visitor swing. The client's drop
+// helper skips the fall on a visitor and would otherwise write to the save mirror; send the hit to the server and skip the helper here.
+int on_crop_drop(::Ctx* c, uint64_t, void*) {
+    if (!g_base || L::kCropHitDropReturn == 0 || !terminal::tunnel::active() || pkp_terminal_applying()) return 0;
+    if (c->x[30] != g_base + L::kCropHitDropReturn) return 0;
+    const uint64_t crop = c->x[0];
+    if (!guest::ok(crop, L::kCropRipe + 1)) return 1;
+    const uint64_t hitter = c->x[2];
+    const uint32_t kind = static_cast<uint32_t>(c->x[8] & 0xffu);
+    const auto id = [](uint64_t body) { return body && guest::ok(body + L::kPlayerActorId, 2) ? guest::rd<uint16_t>(body + L::kPlayerActorId) : uint16_t{0}; };
+    const uint64_t own = players::in_slot(g_base, 0);
+    const bool mine = own && (hitter == own || (id(own) && id(hitter) == id(own)));
+    proto::Intent in;
+    in.type = proto::IntentType::TreeHit;
+    std::memcpy(in.cell, reinterpret_cast<const void*>(crop + L::kFruitTreeKey), sizeof in.cell);
+    in.block = static_cast<uint16_t>(kind);
+    if (mine) terminal::input::queue_intent(in);
+    static std::atomic<uint32_t> count{0};
+    const uint32_t n = ++count;
+    if (n <= 60 || n % 50 == 0)
+        NXLOG_I(kTag, "fruit: crop hit %u %s: kind %u, crop (%d,%d,%d) row %d, slots (%d,%d,%d), hitter %u, own player %u", n,
+                mine ? "sent" : "by another, not sent", kind, in.cell[0], in.cell[1], in.cell[2], guest::rd<int32_t>(crop + L::kCropRow),
+                guest::rd<int32_t>(crop + L::kCropSlots), guest::rd<int32_t>(crop + L::kCropSlots + 4),
+                guest::rd<int32_t>(crop + L::kCropSlots + 8), unsigned(id(hitter)), unsigned(id(own)));
+    return 1;
+}
+
 }  // namespace
+
+void install(HookSet& hooks, uint64_t base) {
+    if (base && L::kCropDrop != 0) hooks.add_entry(base + L::kCropDrop, &on_crop_drop);
+}
 
 void start(uint64_t base) {
     clear();

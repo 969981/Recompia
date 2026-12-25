@@ -2311,6 +2311,11 @@ constexpr uint64_t kFruitTreeHit = V300(0x836ca0, 0x7a97f0), kObjectHitSlot = V3
 constexpr uint64_t kFruitTreeKey = V300(0x18, 0x18), kFruitTreePart = V300(0x34, 0x34), kFruitTreeRow = V300(0x44, 0x44), kFruitTreeCooldown = V300(0x4c, 0x4c);
 constexpr uint64_t kFruitTreeHanging = V300(0x50, 0x50), kFruitTreePending = V300(0x80, 0x80);
 constexpr unsigned kFruitTreeSpots = 6;
+// Crop plant hit (crop, kind, hitter) and its drop helper (crop): Cut (7) and stronger swings (97..99) drop up to 3 ripe crops as
+// world items (kGameEventWorldItem) and leave the plant standing. Cell key at +0x18; slots at +0x24 (3 x i32, -1 none), row +0x44, ripe +0x4c.
+constexpr uint64_t kCropHit = V300(0x897a18, 0), kCropDrop = V300(0x897138, 0), kCropHitDropReturn = V300(0x897abc, 0);
+constexpr uint64_t kCropSlots = 0x24, kCropRow = 0x44, kCropRipe = 0x4c;
+constexpr unsigned kCropSlotCount = 3;
 constexpr uint64_t kFruitSlotStore0 = M(0x834b18), kFruitSlotStore1 = M(0x834bcc), kFruitSlotOff0 = 16, kFruitSlotOff1 = 40;
 // ---- World server: the leave of every follower of the own player, () (world/server/pkp_world_followers.cpp) ----
 constexpr uint64_t kFollowLeaveAll = M(0x4c3e60);

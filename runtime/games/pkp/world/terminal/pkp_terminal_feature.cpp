@@ -148,7 +148,10 @@ void install(const FeatureInstall& in) {
     wc::own_player::install(in.hooks, in.base);
     wc::replica::start(in.base);
     wc::apply::start(in.base);
-    if (ported(Part::Items)) world::terminal::world_items::start(in.base);
+    if (ported(Part::Items)) {
+        world::terminal::world_items::install(in.hooks, in.base);
+        world::terminal::world_items::start(in.base);
+    }
     if (ported(Part::Weather)) world::terminal::weather::start(in.base);
     if (ported(Part::Shop)) world::terminal::stands::start(in.base);
     if (ported(Part::Quests)) world::terminal::request_bubbles::start(in.base);
