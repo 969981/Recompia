@@ -36,6 +36,7 @@
 - Added calling Pokémon together, guiding them home, looking for one without a home, and letting them search for buried items.
 - Added the game's notice for the other players when somebody befriends a new Pokémon.
 - Fixed a player who never chose a look getting other clothes and hair on every trip.
+- Fixed the PC in the Pokémon Center showing "Iffy" for every Pokémon's home (#1502).
 
 ### Co-op: bag and server
 - Fixed the bag being set back after you closed it, although nothing was wrong.
