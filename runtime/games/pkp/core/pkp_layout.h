@@ -3594,6 +3594,8 @@ constexpr uint64_t kShelfSave = V300(0x13ff2f8, 0), kShelfSaveSize = 0xc, kShelf
 constexpr uint8_t kGameEventContest = 0x26;
 constexpr uint32_t kContestParts = V300(3, 0);
 constexpr uint64_t kContest = V300(0x467d40, 0), kContestWrite = V300(0xa87428, 0), kContestRead = V300(0xa87bb8, 0);
+constexpr uint32_t kMsgHashContestPhoto = 0x0c419983u;
+constexpr uint64_t kContestPhotoMember = 0x23;   // OnTakeContestModePhoto: u8 sender member index in the base header
 // Displayed photos in frames: RequestUpdatePhotoSlotInfo / RequestUpdatePhotoSlotImage (both ways, sender member stamped C->S) and Host Event
 // 0x1b (40 rows x 40 B at save root + kPhotoSlots + kPhotoSlotInfoOff). On a visitor the chunk pump kPhotoMgrVisitorTick runs on kFieldMgr + kPhotoMgrOff.
 constexpr uint32_t kMsgHashPhotoSlotInfo = 0x0452a5b2u, kMsgHashPhotoSlotImage = 0x2c4bce2du;

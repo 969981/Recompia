@@ -80,7 +80,7 @@ bool archive_readable(uint32_t type_hash) {
     return type_hash == L::kMsgHashOperationDirection || type_hash == L::kMsgHashBreakBlock || type_hash == L::kCharacterHit ||
            type_hash == L::kMsgHashRespGimmick ||
            type_hash == L::kMsgHashReqResUseLarge || type_hash == L::kMsgHashRespResUseLarge || type_hash == L::kMsgHashRespGimmickLarge ||
-           type_hash == L::kMsgHashReqArrival || type_hash == L::kMsgHashPhotoSlotImage;
+           type_hash == L::kMsgHashReqArrival || type_hash == L::kMsgHashPhotoSlotImage || type_hash == L::kMsgHashContestPhoto;
 }
 
 }  // namespace

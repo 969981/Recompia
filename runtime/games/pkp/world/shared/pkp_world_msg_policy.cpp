@@ -141,7 +141,7 @@ constexpr Row kRows[] = {
     {0x27239ccau, kNone, 0, Sender::None, 0, kReplication},
     // Only game 3.0.0 has these (layout::kNetMessagesNewIn300).
     {0x2de9e555u, kToServer, 0, Sender::None, 0, kScene},
-    {0x0c419983u, kBoth, 0, Sender::None, 0, kNew},
+    {L::kMsgHashContestPhoto, kToServer, kAllKinds, Sender::Member, L::kContestPhotoMember},
     {0x0a3a9dbbu, kToServer, kAllKinds, Sender::Member, L::kItemSearchMember},   // where is this item? The game's host looks and answers
     {0x1b6121e1u, kToClient, kAllKinds},
 };
