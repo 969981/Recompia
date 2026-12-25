@@ -606,8 +606,13 @@ LONG WINAPI crash_vectored(EXCEPTION_POINTERS* ep) {
             g_out_of_memory = true;
             char b[256];
             out_of_memory_text(b, sizeof b);
-            NXLOG_E("crash", "%s", b);
-            log_flush();
+            try {   // the log line itself needs a little memory; a second exception in here would come back to this handler
+                NXLOG_E("crash", "%s", b);
+                log_flush();
+            } catch (...) {
+                std::fputs(b, stderr);
+                std::fputc('\n', stderr);
+            }
         } catch (const std::exception& x) {
             NXLOG_E("crash", "uncaught C++ exception: %s", x.what());
         } catch (...) {
