@@ -174,7 +174,7 @@ fn client_end_reason(lines: &[String]) -> &'static str {
     }
     // the end of the house wait (pkp_terminal_own_waits.cpp)
     if lines[end].contains("(a house did not load") {
-        return "house_not_loaded";
+        return if lines[end].contains("graphics memory is full") { "house_memory_full" } else { "house_not_loaded" };
     }
     ""
 }
@@ -1622,6 +1622,8 @@ mod tests {
         assert_eq!(why(&["terminal: disconnected: timeout (code 0x0 ?): x", "terminal: session ended (connection lost: nothing heard)"]), "lost");
         assert_eq!(why(&["terminal: disconnected: no answer (code 0x0 ?): x", "terminal: session ended (could not join: no answer from x)"]), "no_answer");
         assert_eq!(why(&["terminal: session ended (a house did not load: the game had stopped loading); quitting"]), "house_not_loaded");
+        assert_eq!(why(&["terminal: session ended (a house did not load in time); quitting"]), "house_not_loaded");
+        assert_eq!(why(&["terminal: session ended (a house did not load: the game's graphics memory is full); quitting"]), "house_memory_full");
     }
 
     #[test]

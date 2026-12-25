@@ -140,11 +140,14 @@ void check_room(uint64_t base, double t) {
     NXLOG_W(kTag, "own waits: %s a house: step %d for %.1f s, %.1f s with the frames that hung (server's answer %d, room 0x%x); %s; the game %s", step < 10 ? "going into" : "leaving",
             r.step, waited, t - r.since_s, guest::rd<int32_t>(seq + L::kRoomSeqAnswer), guest::rd<uint32_t>(seq + L::kRoomSeqKey),
             r.step == kRoomLoadStep ? room_load_text(base, seq).c_str() : "not the step that loads the inside",
-            stopped ? "HAS STOPPED LOADING (a resource could not be created)" : "still loads");
+            !stopped ? "still loads" : loading_stopped_pool_full() ? "HAS STOPPED LOADING (a graphics pool is full)" : "HAS STOPPED LOADING (a resource could not be created)");
     if (!over) return;
     r.ended = true;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_end = stopped ? "a house did not load: the game had stopped loading" : "a house did not load in time";
+    // the launcher tells the three apart (world_server.rs client_end_reason)
+    g_end = !stopped                    ? "a house did not load in time"
+            : loading_stopped_pool_full() ? "a house did not load: the game's graphics memory is full"
+                                          : "a house did not load: the game had stopped loading";
 }
 
 }  // namespace

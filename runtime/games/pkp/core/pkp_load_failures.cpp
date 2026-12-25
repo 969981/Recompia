@@ -39,9 +39,11 @@ constexpr uint64_t kRecordType = 8;
 constexpr uint64_t kHeaderHasName = 0x10, kHeaderNameAt = 0x14;   // u32 each; the name is at header + [kHeaderNameAt]
 
 constexpr uint32_t kMaxLines = 32;
+constexpr double kPoolFullPercent = 95.0;   // what did not fit is not placed, so a full pool ends a little below 100
 
 std::atomic<uint64_t> g_base{0};
 std::atomic<uint32_t> g_failures{0};
+std::atomic<bool> g_pool_full{false};   // at the first failure
 
 uint32_t state_of(uint64_t manager) {
     uint32_t v = 0;
@@ -63,6 +65,9 @@ bool count_failure() {
     const uint32_t n = g_failures.fetch_add(1, std::memory_order_relaxed);
     if (n == 0) {
         NXLOG_W(kTag, "resource loading: the game could not create a resource (next lines) and loads nothing more after that");
+        const double fullest = nvn::pool_fullest_percent();
+        g_pool_full.store(fullest >= kPoolFullPercent, std::memory_order_relaxed);
+        NXLOG_W(kTag, "resource loading: the fullest graphics pool is at %.1f%% (%s)", fullest, fullest >= kPoolFullPercent ? "full: taken as the reason" : "not the reason");
         const std::string pools = nvn::pool_fill();
         for (size_t at = 0; at < pools.size();) {
             const size_t end = pools.find('\n', at), stop = end == std::string::npos ? pools.size() : end;
@@ -115,7 +120,10 @@ void install(const FeatureInstall& in) {
     std::call_once(once, [] { diag_add_report(&report); });
 }
 
-void remove() { g_failures = 0; }   // g_base stays: a loader thread may still be inside a hook
+void remove() {
+    g_failures = 0;
+    g_pool_full = false;
+}   // g_base stays: a loader thread may still be inside a hook
 
 }  // namespace
 
@@ -124,6 +132,8 @@ bool loading_stopped(uint64_t base) {
     const uint64_t manager = base ? guest::deref(base + kManager) : 0;
     return manager && (state_of(manager) & kStopped) != 0;
 }
+
+bool loading_stopped_pool_full() { return g_pool_full.load(std::memory_order_relaxed); }
 
 const Feature kLoadFailuresFeature = {.name = "load_failures", .install = &install, .remove = &remove};
 
