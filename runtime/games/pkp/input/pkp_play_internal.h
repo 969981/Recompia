@@ -114,6 +114,8 @@ struct State {
     std::atomic<bool> mm_gate{false};        // the game's mouse mode is let through its "two Joy-Cons" check (hook_mm_style)
     uint64_t mm_gate_logs = 0;
     uint64_t mm_exit_ns = 0;                 // the key turned mouse mode off at this time while the game's flag was still on (0 = not leaving)
+    uint64_t mm_wait_ns = 0;                 // the gate is open and the game not in its mouse mode since then, 0 when not waiting
+    bool mm_wait_logged = false;
     uint64_t mm_diag_ns = 0, mm_diag_logs = 0;
     bool render_installed = false, installed = false;
 };

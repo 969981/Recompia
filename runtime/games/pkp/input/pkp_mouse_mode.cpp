@@ -94,8 +94,9 @@ void mouse_mode_log(State& s, const char* what) {
     const uint64_t now = mono_ns();
     if (s.mm_log_ns != 0 && now - s.mm_log_ns < 250000000ull) return;      // rate limit: a stuck key must not flood the log
     s.mm_log_ns = now;
-    NXLOG_I(kTag, "mouse mode %s (jc2_mouse %s, active %d, camera counts dropped %llu)", what, hid::jc2_mouse_mode_name(hid::jc2_mouse_mode()),
-            hid::jc2_mouse_active() ? 1 : 0, static_cast<unsigned long long>(s.mm_dropped.load()));
+    NXLOG_I(kTag, "mouse mode %s (jc2_mouse %s, active %d, camera counts dropped %llu, key presses %llu)", what,
+            hid::jc2_mouse_mode_name(hid::jc2_mouse_mode()), hid::jc2_mouse_active() ? 1 : 0,
+            static_cast<unsigned long long>(s.mm_dropped.load()), static_cast<unsigned long long>(s.mm_seen));
 }
 
 void mouse_mode_set(State& s, bool want, const char* why) {
@@ -138,6 +139,17 @@ void play_frame(bool in_game, double, play::GameFrame*) {
         NXLOG_I(kTag, "mouse mode: the game's Joy-Con 2 mouse mode is %s", gate ? "allowed (two Joy-Cons, mouse option on)" : leaving ? "allowed until the game leaves it" : "the game's own answer again");
     }
     if (gate) mm_pointer_space(s);
+    // The game is asked for its mouse mode and stays out of it: to the player the key "does nothing". Said once per request.
+    if (!gate || flag) {
+        s.mm_wait_ns = 0;
+    } else if (!s.mm_wait_ns) {
+        s.mm_wait_ns = mono_ns();
+        s.mm_wait_logged = false;
+    } else if (!s.mm_wait_logged && mono_ns() - s.mm_wait_ns > 3000000000ull) {
+        s.mm_wait_logged = true;
+        NXLOG_I(kTag, "mouse mode: asked for 3 s and the game has not turned it on (it needs Rock Smash learned and the character free; mouse on its surface %d, character %d)",
+                hid::jc2_mouse_active() ? 1 : 0, ch ? 1 : 0);
+    }
     // what the pointer hits, every 2 s while the game's mouse mode is on (at most 40 lines): screen size, pointer cell, swing position,
     // the character's cell and heading
     if (flag && s.mm_diag_logs < 40 && mono_ns() - s.mm_diag_ns > 2000000000ull) {
@@ -156,6 +168,7 @@ void play_frame(bool in_game, double, play::GameFrame*) {
         return;
     }
     if (!in_game) {                                  // a menu, the pause screen or a loading screen: the camera side takes the mouse back
+        if (pressed) mouse_mode_log(s, "key ignored: the game is not in play");
         mouse_mode_set(s, false, "off (the game left play)");
         return;
     }
