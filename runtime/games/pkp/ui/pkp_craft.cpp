@@ -76,7 +76,7 @@ constexpr uint64_t kDetailShow = M(0xfe9500);       // (detail pane, recipe id)
 constexpr uint64_t kAsk = M(0x1277be0);             // (mode, char* buf, size, options*) -> bit 0: OK
 constexpr uint64_t kAlloc = M(0x1267d68);           // (allocator, 3, size, align, tag*)
 constexpr uint64_t kAllocator = M(0x35fa780);
-using layout::kOnline;
+using layout::kIsOnline;
 constexpr uint64_t kRecipeTable = V300(0x398ull, 0x330ull);
 constexpr uint64_t kChildren = 0x48, kState = 0xa8;
 constexpr uint32_t kGridElem = 0x1fd, kDetailElem = 0x1ff;
@@ -179,7 +179,7 @@ const std::string& recipe_name(::Ctx* c, uint16_t rid) {
 }
 
 // The search is off: a Link Play session that is not our co-op.
-bool left_out(::Ctx* c) { return !g.coop && (call(c, g.base + kOnline, 0) & 1); }
+bool left_out(::Ctx* c) { return !g.coop && (call(c, g.base + kIsOnline, 0) & 1); }
 
 uint64_t child(::Ctx* c, uint64_t screen, uint32_t elem, uint16_t want) {
     const uint64_t sp = (c->x[31] - 0x200) & ~uint64_t{0xf};

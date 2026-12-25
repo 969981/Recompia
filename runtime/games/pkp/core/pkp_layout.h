@@ -361,16 +361,15 @@ constexpr uint64_t kFrameStep = M(0xcf0a7c);
 constexpr uint64_t kFrameUpdate = M(0x2123084);
 
 // ---- game functions ----
-constexpr uint64_t kOnline = M(0x39f44);     // () -> bit 0: Link Play session
 constexpr uint64_t kIsOnlineLoad = 0x10;         // kIsOnline + : its load of the session bits, ldrb w8, [x8, #kStateSession]
-constexpr uint64_t kIsOnline = M(0x20f10);        // () -> bit 0: a Link Play session is open, host and visitor alike (kOnline is the visitor's bit only)
+constexpr uint64_t kIsOnline = M(0x20f10);        // () -> bit 0: a Link Play session is open, host and visitor alike
 constexpr uint64_t kMaxStack = M(0x2d1e0c);       // () -> the max stack (u16), one value for every item
 constexpr uint64_t kNameOf = M(0xb14f9c);         // (name id, form) -> UTF-8 name in the game's language
 constexpr uint64_t kLayoutOf = M(0x9d5abc);       // (source) -> layout
 constexpr uint64_t kChildOf = M(0xb51f6c);        // (children (screen + 0x48), element id, u16* class) -> child widget
 constexpr uint64_t kTextString = M(0x10349c0);     // (widget, text slot, text id, const char*): a text id with a string argument
 constexpr uint32_t kStringText = 0xa8;           // text id "<string;0(lstr1)>"
-// The role getters as co-op's role answers name them (pkp_coop_role.cpp; kOnline above is IsVisitor under its older name).
+// The role getters as co-op's role answers name them (pkp_coop_role.cpp).
 constexpr uint64_t kIsVisitor = M(0x39f44);       // () -> GM+0x90 bit 2: a Link Play visitor (0 with no game state)
 constexpr uint64_t kIsHost = M(0xaca5c);          // () -> GM+0x90 bit 1: the Link Play host (0 with no game state)
 // The key guide widget's functions, offsets and tables are in pkp_key_guide.cpp, its one user.
