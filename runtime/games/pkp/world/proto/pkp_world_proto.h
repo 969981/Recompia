@@ -552,6 +552,12 @@ inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10,
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
 // Commands for the player's eyes and ears: the server runs them for the script's timing, the player's game runs them too (kCommandAtOnce).
 inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
+inline constexpr uint32_t kShowsEffect = 0x54, kSceneLight = 0xa1;
+// Fades everybody whom the script does not use. Only the server's game knows who that is: behind its two own arguments the command carries the
+// numbers of the creatures that are hidden now.
+inline constexpr uint32_t kFadesOthers = 0xa6, kFadesOthersArgs = 2;
+// A motion, the wait for one, a turn. Aimed at the talking player they run in that player's game, next to its other commands, and are answered.
+inline constexpr uint32_t kPlayerPoses[] = {0x0b, 0x0c, 0x19};
 inline constexpr size_t kRunnerImage = V300(0x2030, 0x2010);     // an event runner (layout::kRunnerSize): the script work area and its tracks
 inline constexpr size_t kTrackBytes = 0xa0;        // one track inside the runner (runner + 0x38 + i * 0xa0)
 inline constexpr size_t kCommandArgsMax = 64;      // arguments a Command present carries (8 bytes each: u32 tag, u32 value)

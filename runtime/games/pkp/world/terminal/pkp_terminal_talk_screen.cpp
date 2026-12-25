@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -130,8 +131,19 @@ std::vector<uint32_t> g_seen;            // the kCommandAtOnce commands to undo 
 uint16_t g_seen_event = 0;
 std::vector<proto::Present> g_faded;     // for each creature its event made fade away, the same command that lets it be seen again
 std::array<uint32_t, L::kRunnerSoundCount> g_sounds;   // the looped sounds this talk plays here; valid while g_seen holds kPlaysSound
+std::optional<proto::Present> g_lit;     // its event has the scene's light on: the same command that puts it off
+std::vector<uint32_t> g_effects;         // the visual effects its event shows here, as the game notes them
+struct Pose {
+    proto::Present p;
+    double since = 0, sign_s = 0, came_s = 0;   // since: when it could begin
+    uint64_t frames = 0;
+};
+std::vector<Pose> g_poses;               // proto::kPlayerPoses that run now: each belongs to another track, so none waits for another
+bool g_no_poses = false;                 // one of this talk did not end in time: no other of it is tried
 uint32_t g_own_wait = 0, g_own_card = 0;   // the card's number while this game plays its event itself, and once that event had its card up
 double g_own_seen_s = 0, g_own_sign_s = 0;
+uint32_t g_behind = 0;                    // the command that waits behind another event of this game's own
+double g_behind_sign_s = 0;
 bool g_after_player = false;             // the command before was one the player answers: its screen may still be closing
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -401,6 +413,22 @@ bool own_card(::Ctx* c, uint64_t r, bool plays) {
     return true;
 }
 
+// The game here still plays another event than the command's, a new Pokédex entry before a scene for one: the command comes after it, as in the
+// game, where one event follows the other. The server hears that it is not forgotten.
+bool behind_own(uint64_t r, const proto::Present& p, double waited) {
+    if (guest::rd<uint16_t>(r + L::kRunnerEvent) == event_of(p) || waited >= kPlayerSeconds) return false;
+    const double now = now_s();
+    if (g_behind != p.seq)
+        NXLOG_I(kTag, "talk screen: command 0x%x (%u) of event %u waits: this game still plays event %u", p.command, p.seq, event_of(p),
+                guest::rd<uint16_t>(r + L::kRunnerEvent));
+    g_behind = p.seq;
+    if (now - g_behind_sign_s >= proto::kStillUpSeconds) {
+        g_behind_sign_s = now;
+        still_up();
+    }
+    return true;
+}
+
 // The first command of the queue into the runner. False while it has to wait.
 bool begin(::Ctx* c) {
     const proto::Present& p = g_queue.front();
@@ -412,7 +440,7 @@ bool begin(::Ctx* c) {
     const bool plays = now < L::kRunnerIdleFrom || next < L::kRunnerIdleFrom;
     if (!bad && own_card(c, r, plays)) return false;
     if (!bad && plays) {   // the game plays an event of its own here
-        if (waited < kSettleSeconds) return false;
+        if (waited < kSettleSeconds || behind_own(r, p, waited)) return false;
         bad = "this game plays an event of its own";
     }
     if (!bad && s.bag && !bag_settled()) {
@@ -564,13 +592,20 @@ void step(::Ctx* c) {
 bool seen(uint32_t command) { return std::find(g_seen.begin(), g_seen.end(), command) != g_seen.end(); }
 
 // One call of the game's handler for `p`, on a runner that is put back whole, whatever it does meanwhile.
-uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<int32_t> creature = {}) {
+// `on`, when given, gets the command's track as the call left it: the next call goes on from there.
+uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<int32_t> creature = {}, proto::Present* on = nullptr) {
     const std::vector<uint8_t> kept = runner_bytes(r);
     load(r, p);
     if (!seen(proto::kPlaysSound)) g_sounds.fill(L::kRunnerNoSound);
     if (L::kRunnerSounds) std::memcpy(reinterpret_cast<void*>(r + L::kRunnerSounds), g_sounds.data(), sizeof g_sounds);   // the server's handles are not ours
     const uint64_t sp = guest::scratch(c, kCallStack), track = r + p.track, command = put_command(sp, track, p);
+    if (p.command == proto::kShowsEffect)   // nor are its effects
+        for (uint32_t i = 0; i < L::kTrackEffectCount; ++i) guest::wr<uint32_t>(track + i * 4, L::kTrackNoEffect);
     const uint64_t result = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, command}, sp) & 0xff;
+    if (p.command == proto::kShowsEffect)
+        for (uint32_t i = 0; i < L::kTrackEffectCount; ++i)
+            if (const uint32_t e = guest::rd<uint32_t>(track + i * 4); e != L::kTrackNoEffect) g_effects.push_back(e);
+    if (on) std::memcpy(on->image.data() + p.track, reinterpret_cast<const void*>(track), proto::kTrackBytes);
     if (creature && *creature >= 1 && *creature <= L::kCueActorCodeMax)
         NXLOG_I(kTag, "talk screen: command 0x%x names creature %d: %s", p.command, *creature, target_found(c, track, *creature, sp) ? "it is here" : "it is NOT here");
     if (L::kRunnerSounds) std::memcpy(g_sounds.data(), reinterpret_cast<const void*>(r + L::kRunnerSounds), sizeof g_sounds);
@@ -590,32 +625,102 @@ void keep_fade(const proto::Present& p, uint32_t creature) {
     std::memcpy(g_faded.back().args.data() + 12, &seen_again, 4);
 }
 
-// proto::kCommandAtOnce: music, a sound, a creature that fades.
+// The number at place `i` of the arguments, 0 without one.
+uint32_t number_at(const proto::Present& p, size_t i) {
+    uint32_t v = 0;
+    if (p.args.size() >= (i + 1) * 8) std::memcpy(&v, p.args.data() + i * 8 + 4, 4);
+    return v;
+}
+
+bool light_here() { return L::kSceneLightMgr && guest::deref(g_base + L::kSceneLightMgr); }
+
+// proto::kFadesOthers: the creatures the server's game hides go one by one with the game's own command for one. When it lets them
+// be seen again, whoever was hidden here and is not hidden there comes back.
+uint64_t fade_others(::Ctx* c, uint64_t r, const proto::Present& p) {
+    size_t n = 0, before = 0;
+    if (static_cast<int32_t>(number_at(p, 0)) > 0) {
+        std::map<uint32_t, uint16_t> all;
+        if (!L::kBodyFades || !residents::present(g_base, &all)) all.clear();
+        const auto hidden = [&all](uint32_t chara) {
+            const auto it = all.find(chara);
+            const uint64_t body = it == all.end() ? 0 : residents::actor_by_id(g_base, it->second);
+            return body && guest::ok(body + L::kBodyFades, 4) && guest::rd<uint32_t>(body + L::kBodyFades) & (1u << L::kFadeBit | 1u << L::kFadeSoftBit);
+        };
+        proto::Present one = p;
+        one.command = proto::kFadesOne;
+        one.argc = 3;
+        for (size_t i = proto::kFadesOthersArgs; i < p.args.size() / 8; ++i) {
+            const uint32_t chara = number_at(p, i);
+            if (hidden(chara)) {   // by something else, which also ends it
+                ++before;
+                continue;
+            }
+            ++n;
+            const uint32_t args[6] = {1, chara, 1, 1, 1, 0};   // whom, away, the fade that works on a body of the server's
+            const uint8_t* b = reinterpret_cast<const uint8_t*>(args);
+            one.args.assign(b, b + sizeof args);
+            call_once(c, r, one);
+            keep_fade(one, chara);
+        }
+    } else {
+        for (const proto::Present& f : std::exchange(g_faded, {})) {
+            bool still = false;
+            for (size_t i = proto::kFadesOthersArgs; i < p.args.size() / 8; ++i) still |= number_at(p, i) == number_at(f, 0);
+            if (still) g_faded.push_back(f);
+            else call_once(c, r, f), ++n;
+        }
+    }
+    NXLOG_I(kTag, "talk screen: command 0x%x of talk %u: %zu creatures %s, %zu were hidden before", p.command, p.talk, n,
+            number_at(p, 0) ? "fade away" : "are seen again", before);
+    return 0;
+}
+
+// proto::kCommandAtOnce: music, a sound, an effect, the scene's light, a creature that fades.
 void see(::Ctx* c, const proto::Present& p) {
     const uint64_t r = runner();
     const char* bad = unfit(r, p);
     const bool plays = r && (guest::rd<uint32_t>(r + L::kRunnerNow) < L::kRunnerIdleFrom || guest::rd<uint32_t>(r + L::kRunnerNext) < L::kRunnerIdleFrom);
     if (!bad && plays && guest::rd<uint16_t>(r + L::kRunnerEvent) == event_of(p)) bad = "this game plays the same event itself";
+    if (!bad && p.command == proto::kSceneLight && !light_here()) bad = "there is no scene light";
     if (bad) {
         NXLOG_W(kTag, "talk screen: command 0x%x of talk %u is not seen or heard here: %s", p.command, p.talk, bad);
         return;
     }
-    uint32_t first = 0;
-    if (p.args.size() >= 8) std::memcpy(&first, p.args.data() + 4, 4);
-    const uint64_t result = call_once(c, r, p, p.command == proto::kFadesOne ? std::optional(static_cast<int32_t>(first)) : std::nullopt);
+    const uint32_t first = number_at(p, 0);
+    const std::optional<int32_t> whom = p.command == proto::kFadesOne ? std::optional(static_cast<int32_t>(first)) : std::nullopt;
+    const uint64_t result = p.command == proto::kFadesOthers ? fade_others(c, r, p) : call_once(c, r, p, whom);
     if (!seen(p.command)) g_seen.push_back(p.command);
     if (p.command == proto::kFadesOne && p.args.size() >= 8) keep_fade(p, first);
+    if (p.command == proto::kSceneLight) {
+        g_lit.reset();
+        if (first && p.args.size() >= 8) {
+            g_lit = p;
+            std::memset(g_lit->args.data() + 4, 0, 4);
+        }
+    }
     g_seen_event = event_of(p);
     NXLOG_I(kTag, "talk screen: command 0x%x of talk %u, event %u: run at once, first argument 0x%x, returned %llu%s", p.command, p.talk, g_seen_event,
             first, static_cast<unsigned long long>(result), result == 1 ? " (it wants more calls and gets none)" : "");
 }
 
-// What the game itself puts back when an event ends: who faded away is seen again, and the script's sound mix is let go.
+// What the game itself puts back when an event ends: who faded away is seen again, the script's sound mix is let go, its light goes off and
+// its effects end.
 void unsee_event(::Ctx* c, bool stage_up, const char* why) {
     const bool mixed = std::erase(g_seen, proto::kMixesSound) != 0;
     const std::vector<proto::Present> faded = std::exchange(g_faded, {});
-    if (!mixed && faded.empty()) return;
+    const std::optional<proto::Present> lit = std::exchange(g_lit, std::nullopt);
+    const std::vector<uint32_t> effects = std::exchange(g_effects, {});
+    if (!mixed && faded.empty() && !lit && effects.empty()) return;
     const uint64_t r = runner();
+    if (r && lit && light_here()) call_once(c, r, *lit);
+    for (const uint32_t e : effects) {
+        if (!stage_up || !L::kEffectEnd || (e & 0xffff) > L::kEffectHandleMax) continue;
+        const uint64_t sp = guest::scratch(c), entry = sp + 0x10;
+        guest::wr<uint32_t>(entry, e);
+        guest::call_n<2>(c, g_base + L::kEffectEnd, {entry, 1}, sp);
+    }
+    if (lit || !effects.empty())
+        NXLOG_I(kTag, "talk screen: event %u is over (%s): %s%zu visual effects end", g_seen_event, why, lit ? "its light goes off, " : "", effects.size());
     if (r && stage_up)   // without a stage the bodies are made anew
         for (const proto::Present& p : faded) call_once(c, r, p);
     if (mixed) guest::call_nf<1, 1>(c, g_base + L::kSlotHoldRelease, {0}, {-1.0f});
@@ -643,10 +748,58 @@ void unsee_talk(::Ctx* c, bool stage_up, const char* why) {
     g_seen.clear();
 }
 
+// The player's own motions and turns, each once per frame on a runner that is put back, until the game says they are done.
+bool is_pose(uint32_t command) { return std::find(std::begin(proto::kPlayerPoses), std::end(proto::kPlayerPoses), command) != std::end(proto::kPlayerPoses); }
+void step_poses(::Ctx* c) {
+    const uint64_t r = runner();
+    for (Pose& pose : g_poses) {
+        proto::Present& p = pose.p;
+        const double now = now_s(), ran = now - pose.since;
+        const bool plays = r && (guest::rd<uint32_t>(r + L::kRunnerNow) < L::kRunnerIdleFrom || guest::rd<uint32_t>(r + L::kRunnerNext) < L::kRunnerIdleFrom);
+        const char* bad = unfit(r, p);
+        if (!bad && event_of(p) == L::kDexEvent) bad = "this game plays that event itself";   // as a whole (client::moments), sooner or later
+        if (!bad && g_no_poses) bad = "one before was not done in time";
+        const bool behind = !bad && plays;   // another event of this game's own comes first, as for the commands in the queue
+        if (behind && (guest::rd<uint16_t>(r + L::kRunnerEvent) == event_of(p) || now - pose.came_s >= kPlayerSeconds)) bad = "this game plays an event of its own";
+        uint64_t result = behind;
+        if (behind) pose.since = now;
+        if (!bad && !behind) {
+            result = call_once(c, r, p, {}, &p);
+            ++pose.frames;
+        }
+        const bool begins = p.command == proto::kPlayerPoses[0];
+        if (!bad && result == 1 && ran > (begins ? kPoseSeconds : kShowSeconds)) {
+            bad = "it is not done in time";
+            g_no_poses = true;
+        }
+        if (!bad && result == 1) {
+            if (now - pose.sign_s >= proto::kStillUpSeconds) {
+                pose.sign_s = now;
+                proto::Answer a;
+                a.type = proto::AnswerType::StillUp;
+                a.talk = p.talk;
+                a.seq = p.seq;
+                answer(std::move(a));
+            }
+            continue;
+        }
+        if (bad) NXLOG_W(kTag, "talk screen: the player's pose 0x%x (%u), 0x%x: given up after %.1f s: %s", p.command, p.seq, number_at(p, 1), ran, bad);
+        else NXLOG_I(kTag, "talk screen: the player's pose 0x%x (%u), 0x%x: done after %.1f s, %llu frames: result %llu", p.command, p.seq, number_at(p, 1), ran,
+                     static_cast<unsigned long long>(pose.frames), static_cast<unsigned long long>(result));
+        proto::Answer a = answer_to(c, p);
+        a.index = static_cast<uint8_t>(bad ? 0 : result);
+        a.window_up = true;   // a pose closes no window, and the server's next text may still be on its way
+        answer(std::move(a));
+        p.talk = 0;           // done
+    }
+    std::erase_if(g_poses, [](const Pose& pose) { return !pose.p.talk; });
+}
+
 // The talk is over: nothing of it stays on the screen.
 void over(::Ctx* c, bool stage_up, const char* why) {
-    g_after_player = false;
-    g_own_wait = g_own_card = 0;
+    g_after_player = g_no_poses = false;
+    g_own_wait = g_own_card = g_behind = 0;
+    g_poses.clear();
     if (g_run) {
         const Screen& s = *g_run->screen;
         NXLOG_I(kTag, "talk screen: the talk ended (%s) under command 0x%x: %s closed", why, g_run->p.command, s.what);
@@ -684,6 +837,10 @@ void stop() {
     g_left_black = false;
     g_seen.clear();
     g_faded.clear();
+    g_lit.reset();
+    g_effects.clear();
+    g_poses.clear();
+    g_no_poses = false;
     clear();
 }
 
@@ -716,7 +873,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         in.swap(g_in);
         gone = std::exchange(g_clear, false);
     }
-    const bool any = g_run || !g_queue.empty() || !g_left.empty() || g_left_black || !g_seen.empty();
+    const bool any = g_run || !g_queue.empty() || !g_poses.empty() || g_no_poses || !g_left.empty() || g_left_black || !g_seen.empty();
     if (gone && any) over(c, stage_up, "the connection is gone");
     for (proto::Present& p : in) {
         if (p.type == proto::PresentType::End) {
@@ -733,6 +890,11 @@ void game_frame(::Ctx* c, bool stage_up) {
             else NXLOG_W(kTag, "talk screen: command 0x%x of talk %u is not seen or heard here: no area is up", p.command, p.talk);
             continue;
         }
+        if (is_pose(p.command)) {
+            const double now = now_s();
+            g_poses.push_back({std::move(p), now, now, now, 0});
+            continue;
+        }
         if (g_queue.empty()) g_front_since = now_s();
         g_queue.push_back(std::move(p));
     }
@@ -740,6 +902,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         if (any) over(c, false, "the area went away");
         return;
     }
+    if (!g_poses.empty()) step_poses(c);
     if (!g_run && !g_queue.empty()) {
         if (!begin(c)) return;
         g_front_since = now_s();

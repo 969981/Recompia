@@ -19,6 +19,7 @@ namespace nxrt::games::pkp::world::terminal::talk_screen {
 
 inline constexpr double kPlayerSeconds = 110.0;   // for a command the player answers, since its screen was last seen up
 inline constexpr double kShowSeconds = 25.0;      // for one that only shows something
+inline constexpr double kPoseSeconds = 8.0;       // for a pose of the player's to begin; one that began has kShowSeconds
 inline constexpr double kSettleSeconds = 5.0;     // a picker waits this long for the bag here to be the server's, then nothing is picked
 
 void install(HookSet& hooks, uint64_t base);

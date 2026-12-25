@@ -28,14 +28,14 @@ constexpr uint32_t kView[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x23, 0x59, 0x
                               // hides a creature or shows it again; the clothes it always wears; marks a place; the camera to a creature
                               0xd3, 0xd9, 0xdc, 0xdf};
 // Commands that move or pose a creature and wait until it is done. Aimed at the player they would wait for a body that only the player's
-// own game moves.
-constexpr uint32_t kPoses[] = {0x0b, 0x0c, 0x0d, 0x0e, 0x19, 0x1c, 0x5e, 0x5f, 0x63};
+// own game moves: that game runs proto::kPlayerPoses, these others are left out.
+constexpr uint32_t kPoses[] = {0x0d, 0x0e, 0x1c, 0x5e, 0x5f, 0x63};
 // Puts somebody at another place. Aimed at the player it works on parts that only the body in the player's own game has, and the script goes
 // on with the player standing there: that game runs it, and the new place comes back with the player's position.
 constexpr uint32_t kPlaces[] = {0x1d, 0xe4};   // one function of the game's for both
-// Only to be seen and heard, but the script waits by the server's own run of it. The waits for music and sounds (0x2d, 0xd0) stay here,
-// and so does 0xa6, which fades everybody whom the script does not use: only the game that owns the creatures knows who that is.
-constexpr uint32_t kAlsoSeen[] = {proto::kStartsMusic, proto::kStopsMusic, proto::kPlaysSound, proto::kStopsSound, proto::kMixesSound, proto::kFadesOne};
+// Only to be seen and heard, but the script waits by the server's own run of it. The waits for music and sounds (0x2d, 0xd0) stay here.
+constexpr uint32_t kAlsoSeen[] = {proto::kStartsMusic, proto::kStopsMusic, proto::kPlaysSound, proto::kStopsSound, proto::kMixesSound, proto::kFadesOne,
+                                  proto::kShowsEffect, proto::kSceneLight, proto::kFadesOthers};
 constexpr uint32_t kStatusPanel = 0x3a;
 constexpr uint32_t kTravels[] = {0x21, 0x3c, 0x9b};
 
@@ -84,6 +84,7 @@ Run command_run(uint32_t id, uint32_t argc, const uint32_t* args) {
         return open == 0 || open == kUnread ? Run::Server : Run::Screen;
     }
     if (in(kPlaces, id) && arg(argc, args, 0) == kThePlayer) return Run::Screen;
+    if (in(proto::kPlayerPoses, id) && arg(argc, args, 0) == kThePlayer) return Run::Screen;
     if (in(kPoses, id) && arg(argc, args, 0) == kThePlayer) return Run::Skip;
     return Run::Server;
 }

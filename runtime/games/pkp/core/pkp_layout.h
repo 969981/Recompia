@@ -837,6 +837,11 @@ constexpr uint32_t kSlotHoldScript = 6, kSlotHoldCount = 6;
 // Runner + kRunnerSounds: kRunnerSoundCount looped sounds of {u16 id, u16 handle}, kRunnerNoSound when free, a handle runs up to
 // kSoundHandleMax (kGlowKill(&handle, s0 -1.0) stops it). The slot hold of kind kSlotHoldScript is a sound mix by name.
 constexpr uint64_t kMusicMgr = V300(0x36e3e58, 0), kMusicStop = V300(0x10b550, 0), kRunnerSounds = V300(0x1ff0, 0);
+// A track's first bytes: kTrackEffectCount visual effects of {u16 handle, u16 id}, kTrackNoEffect when free. kEffectEnd(&entry, 1) ends one.
+// kBodyFades: bits of what hides a body; a script's fade sets kFadeBit, its other kind kFadeSoftBit (kinds of the game's fade calls).
+constexpr uint64_t kEffectEnd = V300(0xaee10, 0), kBodyFades = V300(0x25c4, 0);
+constexpr uint64_t kSceneLightMgr = V300(0x36e3ec0, 0);   // main +: what a script's light command writes to without looking whether it is there
+constexpr uint32_t kTrackEffectCount = 8, kTrackNoEffect = 0xffff, kEffectHandleMax = 0x7ff, kFadeBit = 4, kFadeSoftBit = 0x11;
 constexpr uint32_t kRunnerSoundCount = 3, kRunnerNoSound = 0x04010000, kSoundHandleMax = 0x3ff;
 constexpr uint64_t kCharState = V300(0x25ceull, 0x2426ull), kRunnerObject = 0x1f50, kInputLockBytes = V300(0xb83aull, 0xa9eaull);   // kInputLockBytes: 3 bytes, lock bit id i = bit i
 constexpr uint8_t kCharEventBit = 0x08;
