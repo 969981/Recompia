@@ -43,7 +43,12 @@ have=$( (sha256sum "$tmp/$file" 2>/dev/null || shasum -a 256 "$tmp/$file") | cut
 [ -n "$want" ] && [ "$want" = "$have" ] || { echo "::error::$file does not match the checksum of $tag" >&2; exit 1; }
 
 mkdir "$tmp/x"
-if [ $ext = zip ]; then unzip -q "$tmp/$file" -d "$tmp/x"; else tar -xzf - -C "$tmp/x" < "$tmp/$file"; fi
+case "$(uname -s)-$ext" in
+    # Windows: its own tar reads zip files. Git's shell on GitHub's machines has no unzip, and Git's tar reads no zip
+    MINGW*-zip|MSYS*-zip) "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$tmp/$file")" -C "$(cygpath -w "$tmp/x")" ;;
+    *-zip) unzip -q "$tmp/$file" -d "$tmp/x" ;;
+    *) tar -xzf - -C "$tmp/x" < "$tmp/$file" ;;
+esac
 [ -d "$tmp/x/$name/licenses/launcher" ] || { echo "::error::$file is not laid out as expected" >&2; exit 1; }
 rm -rf "$out"
 mkdir -p "$out"
