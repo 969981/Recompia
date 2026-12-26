@@ -40,3 +40,11 @@ __pycache__/
 # (tools/shaders/scripts/setup_ryujinx.ps1 stages the projects it needs) and a local .NET SDK
 /refs/
 tools/.dotnet/
+
+# AI instruction files: kept locally, never in the repository
+/PROJECT.md
+/AGENTS.md
+/GEMINI.md
+/CLAUDE.md
+/.claude/
+/.github/copilot-instructions.md
