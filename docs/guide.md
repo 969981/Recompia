@@ -30,7 +30,7 @@ Zonith and Crest have an **Overview** and **Settings**, with their own **Play** 
 
 ### Play together (Link Play)
 - **Visit a friend's island, or invite them to yours**, on the same Wi-Fi or over the internet.
-- **Cross-play with players of the [parent project](https://github.com/xFractals/pokopia-native)**.
+- **Cross-play with players of pokopia-native**.
 - Set it up in the launcher: switch to **Co-op** and press **Link Play**. No files to edit.
 - Step-by-step guide: [Playing together](#playing-together).
 
@@ -224,9 +224,9 @@ Press **Back up now** under **Saves** first if you want a backup. A save that a 
 > [!NOTE]
 > **Link Play supports game update 3.0.0 from release 0.25.6.** The launcher's **Link Play** page and the Android app's Link Play settings are there again. Co-op, where everybody plays the story in one world, is there on Windows as a beta: see [the World Servers guide](world-servers.md).
 
-Link Play puts several players on one island. Everyone in a session needs the same game version: **3.0.0** with 3.0.0, or 2.0.1a with 2.0.1a. Cross-play with players of the parent project works on game version **2.0.1** only, so it needs a 2.0.1a dump. Players on game 1.0.5 cannot join.
+Link Play puts several players on one island. Everyone in a session needs the same game version: **3.0.0** with 3.0.0, or 2.0.1a with 2.0.1a. Cross-play with players of pokopia-native works on game version **2.0.1** only, so it needs a 2.0.1a dump. Players on game 1.0.5 cannot join.
 
-**What changed.** Link Play now speaks the parent project's co-op protocol. It does not work with earlier Link Play builds of this port, so everyone updates to this release.
+**What changed.** Link Play now speaks pokopia-native's co-op protocol. It does not work with earlier Link Play builds of this port, so everyone updates to this release.
 
 **Each player needs their own save.** A copy of someone else's save cannot join its original.
 
@@ -244,7 +244,7 @@ Changes apply the next time the game starts.
 
 **Same network.** Everyone picks **Same network**. Steam Deck and other Proton or Linux devices find hosts and are found too, on whatever network they are on. Cafe, hotel and guest Wi-Fi often keeps devices apart: there, play over the internet instead.
 
-**Over the internet.** Everyone picks **Internet**. Nothing to forward and no code to type: the launcher uses the project's public relay, and every room on it shows up in the game's **Visit a Friend** list. For a private room, say yes when the game asks to set a **Link Code**: only players who type it can join. Your own relay or a forwarded port are under **Advanced**; any co-op relay of the parent project works there too, and `Recompia --host` runs one on a server. **[The Link Play guide](link-play.md)** has the steps and what to check when it does not connect; [the full multiplayer page](multiplayer/README.md) has relays and ports. The relay does not encrypt the game's traffic.
+**Over the internet.** Everyone picks **Internet**. Nothing to forward and no code to type: the launcher uses the project's public relay, and every room on it shows up in the game's **Visit a Friend** list. For a private room, say yes when the game asks to set a **Link Code**: only players who type it can join. Your own relay or a forwarded port are under **Advanced**; any co-op relay of pokopia-native works there too, and `Recompia --host` runs one on a server. **[The Link Play guide](link-play.md)** has the steps and what to check when it does not connect; [the full multiplayer page](multiplayer/README.md) has relays and ports. The relay does not encrypt the game's traffic.
 
 **Ports and firewall.** The first time you host, Windows Firewall asks about `pkp.exe`: allow **Private networks**. Your network must be Private too (Settings, Network & internet, your connection, Network profile type: **Private**).
 
@@ -275,7 +275,7 @@ Link Play: joining and walking around together work. See [docs/multiplayer](mult
   - Start **Windowed** (1280x720 by default) and press Alt+Enter, and the picture stays 720p, scaled up. Set **Window** to **Borderless** or **Fullscreen** before you press **Play**.
   - Set **Frame rate limit** to what your screen can show.
 - **Link Play: the visitor cannot find the host.** Type the host's address in **Join directly** on the Link Play page (the host finds it there under **This PC**). Check that the host started the game and picked **Invite Others to Visit**, that Windows Firewall allows `pkp.exe` on Private networks, and that the network is Private. Cafe, hotel and guest Wi-Fi that keeps devices apart blocks LAN play for everyone: use **Internet**. If a room is private, check the Link Code. Changes on the Link Play page apply the next time the game starts.
-- **Link Play: the connection is refused.** The players do not match. Everyone needs the same game version (3.0.0, or 2.0.1a), the same release (or the parent project for cross-play), and the same mods and the same **Visitors can build everywhere** switch.
+- **Link Play: the connection is refused.** The players do not match. Everyone needs the same game version (3.0.0, or 2.0.1a), the same release (or pokopia-native for cross-play), and the same mods and the same **Visitors can build everywhere** switch.
 - **Link Play: "Communication error" (9005) when you visit.** You are both playing copies of the same save, so both have the same player ID. Each player needs their own save.
 - **The game crashed or does not start.** The **Overview** then offers what usually helps: **Start again**, and under **Other ways** starting without mods, with safe graphics or with the previous version. **Settings > Files > Repair and reset** clears settings, caches and old copies, and shows what changes first.
 - **The controller is not detected.** Open the game with F1 and look at the **Gamepad** line on the Controls page. It says "No gamepad open" when the game sees none. Connect it before you press **Play**, then try the other cable or port. Close other programs that may be holding the pad.

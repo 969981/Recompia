@@ -87,8 +87,7 @@ What that means in practice:
 Static recompilation of the cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, program `0400A3A01EE4C000`, v3.0.0 is the main version; v2.0.1a = update 655360 is kept with limited support through `PKP_GAME_BUILD=201` and will be dropped) to native Windows x64, also
 played on Linux handhelds through Proton (Steam Deck, Legion Go S). Goal: good to play on every PC and handheld; fix what is broken,
 make it fast, ship releases from the fork (`Dittobyte/Recompia`). The fork is its own line: upstream (`drakolordx7`) gets a PR
-only when the repo owner asks for that exact one. The parent project to follow for updates is `xFractals/pokopia-native` (remote
-`native`; process in CONTRIBUTING.md).
+only when the repo owner asks for that exact one.
 
 | Folder | What | Game-independent? |
 |---|---|---|
@@ -485,11 +484,11 @@ what a person must check in the game.
 | `.github/CODEOWNERS` | the files only the repo owner can approve |
 | `runtime/docs/CONFIG.md` | every ini key and env var |
 | `runtime/docs/GAME_BOUNDARY.md` | the shared/game boundary in detail |
-| `CONTRIBUTING.md` | process: parent sync, releases, patches |
+| `CONTRIBUTING.md` | process: pull requests, builds, releases |
 | `CHANGELOG.md` | player-visible changes |
 
 ## 12. Open questions
 
-- Older game versions (the parent project targets update 327680): needs an older dump.
+- Older game versions: needs an older dump.
 - Shader updates that never block Play: only when the repo owner says go.
-- Cross-play with the parent project, lazy memory commit, indirect quad draws: pinned for later.
+- Lazy memory commit, indirect quad draws: pinned for later.
