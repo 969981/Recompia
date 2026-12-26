@@ -65,6 +65,7 @@ endif()
 # The target's guest base, for the runtime below, the module table and the player build's guest_base.txt (one definition).
 include("${PKP_RUNTIME_DIR}/cmake/guest_layout.cmake")
 add_subdirectory("${PKP_RUNTIME_DIR}" runtime)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/elf_exports.cmake")
 
 # The module list (names, bases, load order) is recomp/games/pkp/config.py: the imported libraries below and the header
 # src/pkp_main.cpp includes come from it (the player build writes the same header for src/pkp_stub.cpp).
@@ -119,21 +120,8 @@ if(PKP_RT_DLL)
             target_link_options(pkp_rt PRIVATE "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/pkp_rt.exports")
         else()
             set_target_properties(pkp_rt PROPERTIES OUTPUT_NAME ${PKP_RT_NAME})
-            # The same list as an ELF version script: `global:` is pkp_rt.def's EXPORTS, `local: *` hides the rest (the C++ runtime
-            # symbols a shared object would otherwise publish). --no-undefined would be wrong here: the lifted code's imports are
-            # resolved from the executable, exactly as on Windows.
-            file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/pkp_rt.exports" _pkp_rt_exports REGEX "^_[A-Za-z]")
-            set(_pkp_rt_global "")
-            set(_pkp_rt_keep "")
-            foreach(_sym ${_pkp_rt_exports})
-                string(REGEX REPLACE "^_" "" _sym "${_sym}")
-                string(APPEND _pkp_rt_global "    ${_sym};\n")
-                # An ELF version script only filters what is exported; unlike a Mach-O export list it does not pull the defining
-                # archive member in. Nothing inside the runtime calls these (the lifted code does), so ask for them explicitly.
-                list(APPEND _pkp_rt_keep "-Wl,--undefined=${_sym}")
-            endforeach()
-            file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pkp_rt.map" "PKP_RT_1 {\n  global:\n${_pkp_rt_global}  local: *;\n};\n")
-            target_link_options(pkp_rt PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_BINARY_DIR}/pkp_rt.map" ${_pkp_rt_keep})
+            pkp_read_exports(_pkp_rt_exports "${CMAKE_CURRENT_SOURCE_DIR}/src/pkp_rt.exports")
+            pkp_elf_exports(pkp_rt ${_pkp_rt_exports})
         endif()
     endif()
     set_source_files_properties(src/pkp_main.cpp PROPERTIES COMPILE_DEFINITIONS "PKP_VERSION=\"${PKP_VERSION}\"")

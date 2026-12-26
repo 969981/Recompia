@@ -2,7 +2,7 @@
 
 Run a shared world server so up to 3 players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
 
-Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
+Co-op is a beta. It runs on Windows and Linux (the Steam Deck too), with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
 
 **On this page**
 

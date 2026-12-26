@@ -8,6 +8,9 @@
 - **The launcher now updates on its own.** It has its own version, starting at 1.0.0, and looks for its own update at every start and every 5 minutes. You no longer wait for a new Recompia to get a newer launcher, and updating it takes seconds: no game is built again.
 - Updating Recompia, or going back to an older version of it, leaves the launcher as it is.
 
+### Co-op
+- **Co-op comes to Linux and the Steam Deck (beta).** The Linux download now has the co-op programs: switch to **Co-op** on Recompia's page and press **Set up co-op** once. It needs game version 3.0.0, and everybody in a world needs the same Recompia version.
+
 ### Graphics
 - Desktop Quick Start (experimental) prepares a smaller set of shaders before Play and translates the rest while playing. New effects can briefly stutter. Full setup remains the default.
 - Skip empty draws and avoid sending repeated descriptor bindings to Vulkan. Draws with zero instances no longer render an unintended instance.

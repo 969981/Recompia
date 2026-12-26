@@ -1384,6 +1384,22 @@ def link_windows(runner, libs, runtime, exe, lib, env):
     clear_high_entropy_va(exe)
 
 
+def link_linux(runner, libs, runtime, exe, lib, env):
+    """Links the Linux program exe from the stub, the module libraries in libs and the shared object `runtime` in sdk/.
+    lib: the folder whose gen/ has the module list (link() writes it)."""
+    # Zig targeting x86_64-linux-gnu or aarch64-linux-gnu. The exe finds its runtime next to itself (-rpath $ORIGIN, the
+    # ELF equivalent of @executable_path). The main thread's 128 MiB stack (the Windows /STACK, the Mach-O -stack_size) comes
+    # from the runtime raising RLIMIT_STACK before main (os_posix_thread.cpp raise_main_stack): glibc ignores the PT_GNU_STACK size
+    # below for the main thread.
+    # --strip-debug: Zig's Linux output carries full DWARF (1.4 GB against 278 MB stripped); the symbol table stays, so the
+    # crash reporter's host frames still resolve.
+    cmd = list(COMPILER) + CXXFLAGS + ['-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp')] + libs + [
+        os.path.join(SDK, runtime), '-o', exe, '-Wl,-rpath,$ORIGIN', '-Wl,-z,stack-size=134217728', '-Wl,--strip-debug'] + LINK_EXTRA
+    rc, tail = runner.run(cmd, env=env, cwd=SDK)
+    if rc != 0:
+        raise Fail('Linking %s failed (exit %d):\n%s' % (os.path.basename(exe), rc, tail))
+
+
 def link(runner, lib, out, env):
     """Links the executable of the build `out` (a Layout) from the libraries in lib, with the files it needs beside it.
     Returns (the executable, every file written in out.dest as a path relative to it, the executable first)."""
@@ -1420,17 +1436,7 @@ def link(runner, lib, out, env):
         if rc != 0:
             raise Fail('Reserving the guest address space failed (exit %d):\n%s' % (rc, tail))
     elif LINUX:
-        # Zig targeting x86_64-linux-gnu or aarch64-linux-gnu. The exe finds libpkp_rt.so next to itself (-rpath $ORIGIN, the
-        # ELF equivalent of @executable_path). The main thread's 128 MiB stack (the Windows /STACK, the Mach-O -stack_size) comes
-        # from the runtime raising RLIMIT_STACK before main (os_posix_thread.cpp raise_main_stack): glibc ignores the PT_GNU_STACK size
-        # below for the main thread.
-        # --strip-debug: Zig's Linux output carries full DWARF (1.4 GB against 278 MB stripped); the symbol table stays, so the
-        # crash reporter's host frames still resolve.
-        cmd = list(COMPILER) + CXXFLAGS + ['-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp')] + libs + [
-            os.path.join(SDK, runtime_lib()), '-o', tmp, '-Wl,-rpath,$ORIGIN', '-Wl,-z,stack-size=134217728', '-Wl,--strip-debug'] + LINK_EXTRA
-        rc, tail = runner.run(cmd, env=env, cwd=SDK)
-        if rc != 0:
-            raise Fail('Linking %s failed (exit %d):\n%s' % (exe, rc, tail))
+        link_linux(runner, libs, runtime_lib(), tmp, lib, env)
     else:
         link_windows(runner, libs, runtime_lib(), tmp, lib, env)
     dst = os.path.join(out.dest, exe)
@@ -1569,7 +1575,7 @@ def adopt(game):
         raise Fail('The prepared game code has no list of its files. Nothing was changed.')
     coop = load_coop()
     # the co-op records only with their programs: --revert would take the installed ones away otherwise
-    records = [MOD_BUILT] + list(coop.KEPT if coop and any(p + '.exe' in outputs for p in coop.PROGRAMS) else ())
+    records = [MOD_BUILT] + list(coop.KEPT if coop and any(coop.program_file(p) in outputs for p in coop.PROGRAMS) else ())
     items = [['lib', 'build/lib']] + [[f, 'build/' + f] for f in records] + [[f, f] for f in outputs]
     journal = {'items': items, 'outputs': outputs}
     shutil.rmtree(os.path.join(nxt.build, PREV), ignore_errors=True)
@@ -1780,7 +1786,7 @@ def prepare_coop(a, out, runner, env, want, tools, compiler, objcache, written):
     except Exception as e:
         print('co-op: not prepared with this update: %s: %s' % (type(e).__name__, e), flush=True)
         return
-    write_json(out.at(OUTPUTS), written + [p + '.exe' for p in coop.PROGRAMS], durable=True)
+    write_json(out.at(OUTPUTS), written + [coop.program_file(p) for p in coop.PROGRAMS], durable=True)
 
 
 def set_up_coop(a, game, cancel_file):

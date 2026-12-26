@@ -2,8 +2,8 @@
 # Clean-room world programs:
 #   recompia-server   headless dedicated world server (nxrt_game_pkp_server, zero solo or client code)
 #   recompia-world    clean-room terminal client (nxrt_game_pkp_terminal, zero legacy world/client/ hacks)
-# In Release Model (b) (PKP_RT_DLL=ON), builds recompia_server_rt.dll and recompia_world_rt.dll: the pkp_rt.def ABI of pkp_rt.dll
-# plus the functions the co-op edits of the game code call (src/recompia_<role>_rt.exports). The player's PC links both programs
+# In Release Model (b) (PKP_RT_DLL=ON), builds recompia_server_rt.dll and recompia_world_rt.dll (librecompia_server_rt.so and
+# librecompia_world_rt.so on Linux): the pkp_rt.def ABI of pkp_rt.dll plus the functions the co-op edits of the game code call (src/recompia_<role>_rt.exports). The player's PC links both programs
 # against them (release_b/pkp_coop.py).
 cmake_minimum_required(VERSION 3.25)
 if(WIN32 AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
@@ -44,6 +44,7 @@ include("${PKP_RUNTIME_DIR}/cmake/guest_layout.cmake")
 add_subdirectory("${PKP_RUNTIME_DIR}" runtime)
 
 include("${PKP_ROOT}/recomp/cmake/NxRecomp.cmake")
+include("${PKP_GAME_BUILD_DIR}/cmake/elf_exports.cmake")
 nxrecomp_nso_build_id("${PKP_EXEFS_DEFAULT}/main" NX_GAME_BUILD_ID)   # which site list the lift is checked against
 nxrecomp_build_info(pkp PKP_MOD)
 nxrecomp_module_header(pkp "${CMAKE_CURRENT_BINARY_DIR}/gen/nx_modules.gen.h")
@@ -65,6 +66,11 @@ if(PKP_RT_DLL)
             add_library(${target} SHARED "${src}" "${CMAKE_CURRENT_BINARY_DIR}/${target}.def")
         else()
             add_library(${target} SHARED "${src}")
+            if(NOT APPLE)
+                pkp_read_exports(_abi "${PKP_GAME_BUILD_DIR}/src/pkp_rt.exports")
+                pkp_read_exports(_edits "${PKP_GAME_BUILD_DIR}/src/${target}.exports")
+                pkp_elf_exports(${target} ${_abi} ${_edits})
+            endif()
         endif()
         set_source_files_properties("${src}" PROPERTIES COMPILE_DEFINITIONS "PKP_VERSION=\"${PKP_VERSION}\"")
         target_compile_definitions(${target} PRIVATE PKP_RT_DLL=1 PKP_EXEFS_DEFAULT="exefs")

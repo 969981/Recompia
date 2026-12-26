@@ -604,6 +604,24 @@ jobs:
             grep -qx "${s#_}" build/exports201.txt || { echo "::error::libpkp_rt201.so does not export $s"; exit 1; }
           done < game-build/src/pkp_rt.exports
 
+      - name: Co-op runtimes (librecompia_server_rt.so and librecompia_world_rt.so)
+        run: |
+          # what the co-op programs load; each exports the game's list and the functions its edits call (pkp_coop.py)
+          cmake -S game-build/world -B build/rtworld -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+                -DPython3_EXECUTABLE="$(command -v python3)" \
+                "-DNXRT_DEPS_DIR=$PWD/build/deps" \
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON -DNXRT_UPSCALER_FSR3=ON "-DPKP_VERSION=$VERSION"
+          cmake --build build/rtworld --target recompia_server_rt recompia_world_rt
+          for r in recompia_server_rt recompia_world_rt; do
+            nm -D --defined-only "build/rtworld/lib$r.so" | awk '{print $NF}' | sed 's/@.*//' | sort -u > "build/exports-$r.txt"
+            cat game-build/src/pkp_rt.exports "game-build/src/$r.exports" | while IFS= read -r s; do
+              s=${s%$'\r'}
+              case "$s" in ''|'#'*) continue ;; esac
+              grep -qx "${s#_}" "build/exports-$r.txt" || { echo "::error::lib$r.so does not export $s"; exit 1; }
+            done
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rt
@@ -614,6 +632,14 @@ jobs:
         with:
           name: linux-rt201
           path: build/rtdll201/libpkp_rt201.so
+          compression-level: 6
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rtworld
+          path: |
+            build/rtworld/librecompia_server_rt.so
+            build/rtworld/librecompia_world_rt.so
           compression-level: 6
 
   # The Linux tar.gz: the AppImage, the runtime, the build kit and the shader translator, staged from this checkout (nothing
@@ -646,6 +672,12 @@ jobs:
           name: linux-rt201
           path: build/rtdll201
 
+      - name: Co-op runtimes from linux-runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-rtworld
+          path: build/rtworld
+
       - name: Shader translator from linux-payload
         uses: actions/download-artifact@v4
         with:
@@ -676,6 +708,8 @@ jobs:
           # the tree (make-linux.sh leaves it unpacked next to the archive)
           pkg="build/rel/Recompia-$VERSION"
           for f in PokopiaLauncher.AppImage libpkp_rt.so libpkp_rt201.so README.txt tools/build/pkp_build.py tools/build/dump_hashes.json \
+                   librecompia_server_rt.so librecompia_world_rt.so tools/build/sdk/librecompia_server_rt.so \
+                   tools/build/sdk/librecompia_world_rt.so tools/build/pkp_coop.py tools/build/recomp/games/pkp/lift_edit.py \
                    tools/build/sdk/libpkp_rt.so tools/build/sdk/libpkp_rt201.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
                    tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
                    tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
@@ -823,6 +857,24 @@ jobs:
             grep -qx "${s#_}" build/exports201.txt || { echo "::error::libpkp_rt201.so does not export $s"; exit 1; }
           done < game-build/src/pkp_rt.exports
 
+      - name: Co-op runtimes (librecompia_server_rt.so and librecompia_world_rt.so)
+        run: |
+          # the same build and export check as linux-runtime
+          cmake -S game-build/world -B build/rtworld -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+                -DPython3_EXECUTABLE="$(command -v python3)" \
+                "-DNXRT_DEPS_DIR=$PWD/build/deps" \
+                -DPKP_RT_DLL=ON -DPKP_RELEASE=ON -DNXRT_UPSCALER_FSR3=ON "-DPKP_VERSION=$VERSION"
+          cmake --build build/rtworld --target recompia_server_rt recompia_world_rt
+          for r in recompia_server_rt recompia_world_rt; do
+            nm -D --defined-only "build/rtworld/lib$r.so" | awk '{print $NF}' | sed 's/@.*//' | sort -u > "build/exports-$r.txt"
+            cat game-build/src/pkp_rt.exports "game-build/src/$r.exports" | while IFS= read -r s; do
+              s=${s%$'\r'}
+              case "$s" in ''|'#'*) continue ;; esac
+              grep -qx "${s#_}" "build/exports-$r.txt" || { echo "::error::lib$r.so does not export $s"; exit 1; }
+            done
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arm64-rt
@@ -833,6 +885,14 @@ jobs:
         with:
           name: linux-arm64-rt201
           path: build/rtdll201/libpkp_rt201.so
+          compression-level: 6
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-rtworld
+          path: |
+            build/rtworld/librecompia_server_rt.so
+            build/rtworld/librecompia_world_rt.so
           compression-level: 6
 
   linux-arm64-package:
@@ -863,6 +923,12 @@ jobs:
           name: linux-arm64-rt201
           path: build/rtdll201
 
+      - name: Co-op runtimes from linux-arm64-runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-rtworld
+          path: build/rtworld
+
       - name: Shader translator from linux-arm64-payload
         uses: actions/download-artifact@v4
         with:
@@ -888,6 +954,8 @@ jobs:
           # the tree (make-linux.sh leaves it unpacked next to the archive)
           pkg="build/rel/Recompia-$VERSION"
           for f in PokopiaLauncher.AppImage libpkp_rt.so libpkp_rt201.so README.txt tools/build/pkp_build.py tools/build/dump_hashes.json \
+                   librecompia_server_rt.so librecompia_world_rt.so tools/build/sdk/librecompia_server_rt.so \
+                   tools/build/sdk/librecompia_world_rt.so tools/build/pkp_coop.py tools/build/recomp/games/pkp/lift_edit.py \
                    tools/build/sdk/libpkp_rt.so tools/build/sdk/libpkp_rt201.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
                    tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
                    tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \

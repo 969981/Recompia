@@ -72,6 +72,7 @@ The package ships one compiler (Zig) on Windows and Linux: `compile_flags.ZIG_LI
 `x86_64-linux-gnu` (`-mcpu=x86_64+cx16`), while `compile_flags.ZIG_LINUX_ARM64` targets `aarch64-linux-gnu` (native CASP):
 means the same thing on both hosts. The link step adds `-Wl,-rpath,$ORIGIN -Wl,-z,stack-size=134217728` (the ELF form of
 the Windows `/STACK` and the Mach-O `-stack_size`), and the runtime library is copied next to the exe.
+The co-op programs (`release_b/pkp_coop.py`) are linked the same way against `librecompia_server_rt.so` and `librecompia_world_rt.so`.
 
 ### L8 — the launcher runs the native binary
 

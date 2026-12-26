@@ -25,8 +25,11 @@ import os
 import shutil
 import sys
 
-# program -> the import library in sdk/ of its runtime (game-build/world, PKP_RT_DLL=ON), which lies beside the program at run time
-PROGRAMS = {'recompia-server': 'recompia_server_rt.lib', 'recompia-world': 'recompia_world_rt.lib'}
+LINUX = sys.platform.startswith('linux')
+# program -> what it links against in sdk/: its runtime's import library on Windows, the shared object itself on Linux (game-build/world,
+# PKP_RT_DLL=ON). The runtime lies beside the program at run time
+PROGRAMS = {'recompia-server': 'librecompia_server_rt.so', 'recompia-world': 'librecompia_world_rt.so'} if LINUX else {
+    'recompia-server': 'recompia_server_rt.lib', 'recompia-world': 'recompia_world_rt.lib'}
 EDITS = {
     'recompia-server': ['server_ability_use_201.py', 'server_strength_201.py', 'server_challenge_players_201.py',
                         'server_event_visitor_300.py'],
@@ -51,9 +54,14 @@ class EditFailed(Exception):
     """An edit did not find its place in the generated sources."""
 
 
+def program_file(program):
+    """The program's file name in the game folder, as the launcher looks for it (world_server.rs find_world_exe)."""
+    return program if LINUX else program + '.exe'
+
+
 def available(b):
-    """This package carries both co-op runtimes (Windows only so far); without them pkp_build.py is what it always was."""
-    return os.name == 'nt' and not b.TARGET and all(os.path.isfile(os.path.join(b.SDK, f)) for f in PROGRAMS.values())
+    """This package carries both co-op runtimes (Windows and Linux so far); without them pkp_build.py is what it always was."""
+    return (os.name == 'nt' or LINUX) and not b.TARGET and all(os.path.isfile(os.path.join(b.SDK, f)) for f in PROGRAMS.values())
 
 
 def stamp(b):
@@ -65,7 +73,7 @@ def stamp(b):
 def wanted(game):
     """The player asked for co-op, or has it from a release that built it for everyone."""
     return any(os.path.isfile(os.path.join(game, *f)) for f in
-               [('build', WANTED), ('build', RECORD)] + [(p + '.exe',) for p in PROGRAMS])
+               [('build', WANTED), ('build', RECORD)] + [(program_file(p),) for p in PROGRAMS])
 
 
 def parts(b, out, want, tools, compiler):
@@ -98,16 +106,16 @@ def state(b, out):
 
 def current(b, out, made_of, program):
     """The program in the game folder was made from made_of[program], and is the very file coop.json describes."""
-    rec, exe = b.read_json(out.at(RECORD)), os.path.join(out.dest, program + '.exe')
+    rec, exe = b.read_json(out.at(RECORD)), os.path.join(out.dest, program_file(program))
     if not isinstance(rec, dict) or (rec.get('made_of') or {}).get(program) != made_of[program] or not os.path.isfile(exe):
         return False
     if program == HOOKED and not os.path.isfile(out.at(HOOKS_BUILT)):
         return False
-    return (rec.get('programs') or {}).get(program + '.exe') == b.sha256(exe)
+    return (rec.get('programs') or {}).get(program_file(program)) == b.sha256(exe)
 
 
 def installed(out):
-    return all(os.path.isfile(os.path.join(out.dest, p + '.exe')) for p in PROGRAMS)
+    return all(os.path.isfile(os.path.join(out.dest, program_file(p))) for p in PROGRAMS)
 
 
 def copy_edited(b, runner, src, dst, edits):
@@ -223,10 +231,11 @@ def build_pair(b, a, out, runner, env, want, tools, compiler, cache):
                 libs.update(compiled('shared', lambda: plain_lift(others), {n: plain[n] for n in others}, made_of[program],
                                      no_points, text))
             libs.update(edited(program, program, lambda: plain_lift({'main'}), plain, no_points, text))
-        b.progress('link', k, len(todo), 'Linking %s.exe' % program)
-        exe = program + '.exe'
-        tmp = os.path.join(work, exe)
-        b.link_windows(runner, [libs[n] for n in names], PROGRAMS[program], tmp, lib, env)
+        exe = program_file(program)
+        b.progress('link', k, len(todo), 'Linking %s' % exe)
+        tmp = os.path.join(work, 'bin', exe)            # its own folder: on Linux the program has the name of its work folder
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        (b.link_linux if LINUX else b.link_windows)(runner, [libs[n] for n in names], PROGRAMS[program], tmp, lib, env)
         done.append((tmp, exe))
     # all or none: the server refuses a client of another build, and the record of the points belongs to its program
     if os.path.isfile(out.at(RECORD)):
@@ -237,7 +246,7 @@ def build_pair(b, a, out, runner, env, want, tools, compiler, cache):
         shutil.copyfile(built, out.at(HOOKS_BUILT) + '.tmp')
         b.flush_replace(out.at(HOOKS_BUILT) + '.tmp', out.at(HOOKS_BUILT))
     b.write_json(out.at(RECORD), {'modules': plain, 'made_of': made_of, 'programs': {
-        p + '.exe': b.sha256(os.path.join(out.dest, p + '.exe')) for p in PROGRAMS}}, durable=True)
+        program_file(p): b.sha256(os.path.join(out.dest, program_file(p))) for p in PROGRAMS}}, durable=True)
     if not a.keep:
         shutil.rmtree(work, ignore_errors=True)
     b.progress('link', len(todo), len(todo), 'Co-op programs built')

@@ -36,6 +36,11 @@ rt="$repo/build/rtdll/libpkp_rt.so"
 # the 2.0.1a twin (PKP_GAME_BUILD=201), built into its own dir by the same workflow
 rt201="$repo/build/rtdll201/libpkp_rt201.so"
 [ -f "$rt201" ] || { echo "no 2.0.1a runtime at $rt201 (cmake -DPKP_RT_DLL=ON -DPKP_GAME_BUILD=201, target pkp_rt)" >&2; exit 1; }
+# the co-op runtimes (game-build/world, PKP_RT_DLL=ON), built into a dir of their own too
+rtworld="$repo/build/rtworld"
+for f in librecompia_server_rt.so librecompia_world_rt.so; do
+    [ -f "$rtworld/$f" ] || { echo "no co-op runtime at $rtworld/$f (cmake -S game-build/world -DPKP_RT_DLL=ON)" >&2; exit 1; }
+done
 launcher="$repo/build/launcher"
 [ -f "$launcher/Recompia.AppImage" ] || { echo "no launcher at $launcher (game-build/scripts/fetch-launcher.sh linux-$token build/launcher)" >&2; exit 1; }
 harness="$repo/build/harness"
@@ -53,9 +58,13 @@ install -m 755 "$rt" "$pkg/libpkp_rt.so"
 install -m 755 "$rt" "$pkg/tools/build/sdk/libpkp_rt.so"
 install -m 755 "$rt201" "$pkg/libpkp_rt201.so"
 install -m 755 "$rt201" "$pkg/tools/build/sdk/libpkp_rt201.so"
+for f in librecompia_server_rt.so librecompia_world_rt.so; do
+    install -m 755 "$rtworld/$f" "$pkg/$f"                     # the launcher copies it beside the co-op programs
+    install -m 755 "$rtworld/$f" "$pkg/tools/build/sdk/$f"     # pkp_coop.py links the programs against it
+done
 
 # the build kit: what pkp_build.py runs from tools/build
-for f in pkp_build.py dump_hashes.json fetch_dlss.py; do
+for f in pkp_build.py pkp_coop.py dump_hashes.json fetch_dlss.py; do
     cp "$repo/game-build/release_b/$f" "$pkg/tools/build/$f"
 done
 # the optimized build (pkp_build.py --optimize), with its profile tools when build/pgo-tools/linux-<arch> has them
