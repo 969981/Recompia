@@ -7,10 +7,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Dittobyte/Recompia/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FDittobyte%2Fpokopia%2Fbadges%2Fall.json&label=downloads&labelColor=1b2740" alt="Total downloads"></a>
-</p>
-
-<p align="center">
   <b><a href="https://github.com/Dittobyte/Recompia/releases/latest">Download</a></b> ·
   <a href="docs/guide.md">Guide</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
