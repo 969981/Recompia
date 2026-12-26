@@ -52,6 +52,6 @@ First build, from the repository root:
 3. Put the dump in `game\dump\` as the launcher expects it (`updates\<version>\exefs` and `romfs`) or the exefs files in `game\dump\exefs\`, then `recomp\scripts\build_game.cmd pkp`
 4. `pwsh -File game-build\scripts\build.ps1`
 
-- Shaders: [tools/shaders/README.md](tools/shaders/README.md). Launcher: it has its own repository, [Dittobyte/launcher](https://github.com/Dittobyte/launcher); launcher changes go there. To build it here, `sh tools/scripts/fetch-launcher.sh` puts the commit in `launcher.pin` at `launcher/`, then `npm install`, `npm run tauri build` in `launcher\`.
+- Shaders: [tools/shaders/README.md](tools/shaders/README.md). Launcher: it has its own repository, versions and releases, [Dittobyte/launcher](https://github.com/Dittobyte/launcher); its changes and builds are made there. A release here takes the newest launcher release by itself.
 - Linux & NixOS: [docs/linux-port.md](docs/linux-port.md) and [docs/nixos.md](docs/nixos.md).
 - Android performance A/B runs and soak tests on a phone: [tools/android/bench/README.md](tools/android/bench/README.md).

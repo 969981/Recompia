@@ -22,7 +22,7 @@ pkp.ini
 pipeline_keys.bin
 # tool output
 node_modules/
-# the launcher's source, put here by tools/scripts/fetch-launcher.sh (its own repository: Dittobyte/launcher, commit in launcher.pin)
+# the launcher has its own repository, Dittobyte/launcher: a copy an older checkout put here never goes into git
 /launcher/
 target/
 bin/

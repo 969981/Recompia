@@ -11,7 +11,6 @@ on:
       - 'runtime/**'
       - 'recomp/**'
       - 'game-build/**'
-      - 'launcher.pin'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
 
@@ -28,7 +27,6 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/launcher
 
       - name: Packages
         run: |
@@ -49,13 +47,6 @@ jobs:
 
       - name: Address-space self test
         run: ./runtime/build/macos-arm64/nxrt_gfx_demo --selftest
-
-      - name: Launcher (front end + Rust)
-        run: |
-          cd launcher
-          npm ci
-          npm run build
-          cd src-tauri && cargo check
 
       - uses: actions/upload-artifact@v4
         with:

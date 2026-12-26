@@ -97,7 +97,7 @@ only when the repo owner asks for that exact one. The parent project to follow f
 | `runtime/` (except `games/`) | nxrt: C++20 runtime: kernel, services, NVN on Vulkan, play mode | yes |
 | `runtime/games/pkp/` | the game layer: hooks, mods, game settings | no |
 | `game-build/` | links `pkp.exe` and `pkp_rt.dll`; `release_b/` is the player-side setup | no |
-| `launcher/` | Tauri 2 launcher: Rust back end, plain JS pages. Not in this repository: `tools/scripts/fetch-launcher.sh` puts the `Dittobyte/launcher` commit in `launcher.pin` there | no (it is the launcher of every Dittobyte game) |
+| (not here) `Dittobyte/launcher` | Tauri 2 launcher: Rust back end, plain JS pages. Its own repository, version, releases and updates (section 4.3) | no (it is the launcher of every Dittobyte game) |
 | `tools/` | shader translator (.NET 10), textures, tiling, i18n, scripts | mostly |
 
 ## 4. Architecture map: where things live
@@ -178,17 +178,24 @@ One module per feature, in four folders: `core/` (the base every module builds o
 Features today (`kFeatures` order): save_uuid, linkplay, play, kbm (prompt icons), movie_test, menu, quality, taa, taa_probe, jump,
 aim, title, sort, craft, key_guide, options. A new module goes in the folder of its kind.
 
-### 4.3 Launcher (`launcher/`)
+### 4.3 Launcher (its own repository, `Dittobyte/launcher`)
 
-- Its source is `Dittobyte/launcher`. Change it there, then put the new commit into `launcher.pin` in a PR here; `launcher-checks.yml`
-  tests that commit with this repository's runtime. Never edit `launcher/` in this checkout: the next fetch replaces it.
+- It is a product of its own: its own version, releases and updates (`docs/UPDATES.md` there). Change it there; nothing here changes
+  for it, and nothing here names a version of it. An installed launcher looks for its own update every 5 minutes.
+- A Recompia release carries the newest launcher release, so one download is a whole install (`game-build/scripts/fetch-launcher.sh`,
+  `release.yml`). An installed launcher skips that copy when it updates Recompia.
+- What the launcher reads from an installed package: `tools/build/version.txt` (Recompia's version) and
+  `tools/build/translator_rev.txt` (from `tools/shaders/translator_rev.txt`, section 6.5).
+- The launcher keeps copies of `runtime/docs/*_schema.json`, `docs/command-line.md` and `runtime/third_party/modtopia`, renewed there with
+  `launcher/scripts/sync-recompia.sh`. `launcher-checks.yml` here tests changed schemas with the launcher's main branch.
+- The paths below are in that repository's `launcher/`.
 - Rust (`src-tauri/src/`): `main.rs` only wires things up and lists commands in `generate_handler!`. Commands live in `*_cmds.rs`
   (`settings_cmds`, `profile_cmds`, `repair_cmds`, `update_cmds`, `dump_cmds`, `relay_cmds`, `backup_cmds`, `steam_cmds`, `dlss_cmds`);
   the logic they call lives in the module of the same name without the suffix. Shared helpers: `fsutil.rs` (copy_tree, atomic write),
   `ini.rs` (the one ini reader/writer), `paths.rs`, `events.rs`, `guard.rs` (busy checks), `dialogs.rs`.
 - Pages (`src/`): a page never types a command name. Every command is one function in `src/api.js`. Pure logic sits in `*-model.js`
   files (testable without a window); pages in `src/pages/`; settings rows come from `settings-schema.js`.
-- `scripts/check-api.mjs` proves `api.js`, the pages and `generate_handler!` agree. It runs in CI (`launcher-checks.yml`).
+- `scripts/check-api.mjs` proves `api.js`, the pages and `generate_handler!` agree. It runs in that repository's CI.
 
 ### 4.4 Lifter and build
 
@@ -209,7 +216,7 @@ aim, title, sort, craft, key_guide, options. A new module goes in the folder of 
 5. Its on/off switch and tunables are keys in the settings table (next recipe), with a row in the game's Settings screen. If it is a
    mod, its switch is a `gameplay(...)` row that defaults ON (section 6) and its settings the launcher should show are `under(Switch, ...)`
    rows. That is all the launcher needs: Settings > Gameplay is built from the generated schema, and `test-settings-schema.mjs` fails
-   until the row has a label in `GAMEPLAY` (`launcher/src/settings-schema.js`, in `Dittobyte/launcher`; raise `launcher.pin` in the same PR) and its text is translated (`check-i18n.mjs`). The build
+   until the row has a label in `GAMEPLAY` (`launcher/src/settings-schema.js`, in `Dittobyte/launcher`, merged there first) and its text is translated (`check-i18n.mjs`). The build
    fails if a switch is not named by exactly one `mod()` row.
 6. Needs something from another feature? Order the table, or give the other module a small registration interface (as `key_guide`
    does with `Client`). Do not reach into its state.
@@ -291,7 +298,7 @@ launcher). A feature that overrides a setting the player chose (frame cap, resol
 - Do not add, remove, edit, rename, disable, skip or weaken any GitHub check without permission from **the repo owner**
   (`featureJosh`), or an explicit override by a collaborator (6.0).
 - This covers everything under `.github/` (`workflows/*.yml` such as `release.yml` and `launcher-checks.yml`, the PR template, issue
-  templates), the scripts and build switches those workflows rely on (such as `launcher/scripts/check-api.mjs`, `gen_settings_doc.ps1 -Check`
+  templates), the scripts and build switches those workflows rely on (such as `game-build/scripts/fetch-launcher.sh`, `gen_settings_doc.ps1 -Check`
   and `PKP_GAMEPLAY_DEFAULTS_CHECK` / `PKP_RELEASE` in the CMake files), branch
   protection, rulesets and required status checks, and any `continue-on-error`, `if:` or path filter that stops a check from running.
 - The release and PR process keeps the extras ON by default. Changing a check, a workflow or a release step so that extras ship off,
@@ -324,8 +331,8 @@ launcher). A feature that overrides a setting the player chose (frame cap, resol
 Translating the game's ~99,000 shaders again, or preparing them again at start, costs players a long wait. An update asks for it only
 when the patch really changes what a shader becomes on the player's PC.
 
-- Raise `TRANSLATOR_REV` (`launcher/src-tauri/src/shaders.rs`) only when a translator fix changes shaders that are already
-  translated, and then translate only those again (`stale_blocks`, `shader_cache/runtime/retranslate.txt`), never the whole cache
+- Raise `tools/shaders/translator_rev.txt`, and `TRANSLATOR_REV` in `Dittobyte/launcher` (`launcher/src-tauri/src/shaders.rs`), only
+  when a translator fix changes shaders that are already translated, and then translate only those again (`stale_blocks`, `shader_cache/runtime/retranslate.txt`), never the whole cache
   when a subset will do.
 - Don't change what a finished cache is checked against unless the shaders really change: the prepare key (`kPrepareScheme`,
   `prepare_key` in `runtime/src/gfx/nvn/nvn_gpl.cpp`), the `[nvn] spirv_salt` default, `setup.json`, the cache folders, file names or
@@ -426,7 +433,7 @@ From a PowerShell in the checkout or worktree root. `runtime\scripts\env.cmd` se
     #   -DPKP_LIB_DIR=<checkout>/work/build/pkp   (shared lifted objects, read-only)
     #   -DNXRT_A2B_DIR=<checkout>/tools/textures/build/release
 
-    # launcher: sh tools/scripts/fetch-launcher.sh first (in launcher\)
+    # launcher: in a clone of Dittobyte/launcher (in launcher\)
     npm run check-api ; npm run build ; node scripts/test-gamepad-nav.mjs
     # launcher Rust (in launcher\src-tauri\, with $env:NXRT_FS_SAVE_DIR = $null)
     cargo check --all-targets ; cargo test
@@ -438,7 +445,7 @@ From a PowerShell in the checkout or worktree root. `runtime\scripts\env.cmd` se
     pwsh -File runtime\scripts\build.ps1            # runtime
     recomp\scripts\build_game.cmd pkp               # lift + compile the game (needs -DPKP_EXEFS=<your exefs dir>)
     pwsh -File game-build\scripts\build.ps1         # link pkp.exe
-    cd launcher; npm install; npm run tauri build   # launcher
+    cd launcher; npm install; npm run tauri build   # launcher (in a clone of Dittobyte/launcher)
 
 Before calling a change done: builds exit 0; launcher checks pass if the launcher was touched; `git ls-files --eol` shows no changed
 line endings; you have re-read your own diff; everything reverse-engineered on the way is recorded and pushed to the mappings

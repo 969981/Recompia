@@ -1,6 +1,10 @@
 # Plan: the Dittobyte launcher (its own repository)
 
-A plan only. Nothing here changes the launcher today.
+**State (December 2026):** steps 1, 4, 5 and 6 are done. The launcher lives in
+[Dittobyte/launcher](https://github.com/Dittobyte/launcher) with its own versions from 1.0.0 on, its own releases and its own updates; how that
+works is in `docs/UPDATES.md` there. One thing differs from step 6: Recompia's release still carries a launcher, the newest one
+released, so that a new player downloads one file. Open: step 3 (the settings schemas are still copies in the launcher). The rest
+is the plan as it was written.
 
 ## Why
 

@@ -22,7 +22,7 @@ DEFAULT_REPO = "https://github.com/Dittobyte/modtopia.git"
 VENDORED_REL = Path("runtime/third_party/modtopia")
 CMAKE_REL = VENDORED_REL / "CMakeLists.txt"
 PIN_REL = VENDORED_REL / "PIN"
-BUILD_RS_REL = Path("launcher/src-tauri/build.rs")
+BUILD_RS_REL = Path("launcher/src-tauri/build.rs")   # in the launcher's own repository (--launcher)
 
 GLUE_FILES = frozenset({
     "CMakeLists.txt",
@@ -507,6 +507,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--mappings-only", action="store_true", help="Only sync mappings/*.toml (does not touch core/, sdk/, or PIN).")
     p.add_argument("--check", action="store_true", help="Report drift without writing files; exit non-zero if out of date.")
     p.add_argument("--base", help="Override merge base commit/ref instead of reading runtime/third_party/modtopia/PIN.")
+    p.add_argument("--launcher", type=Path, help="A checkout of Dittobyte/launcher, which builds the same core (default: next to this one).")
     p.add_argument("--force", action="store_true", help="Allow overwriting locally differing files when no PIN/--base exists.")
     p.add_argument(
         "--update-build-lists",
@@ -521,10 +522,13 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
     vendored_dir = repo_root / VENDORED_REL
     cmake_path = repo_root / CMAKE_REL
-    build_rs_path = repo_root / BUILD_RS_REL
+    build_rs_path = (args.launcher or repo_root.parent / "launcher") / BUILD_RS_REL
     pin_path = repo_root / PIN_REL
 
-    if not vendored_dir.is_dir() or not cmake_path.is_file() or not build_rs_path.is_file():
+    if not build_rs_path.is_file():
+        print(f"error: no {build_rs_path}: clone https://github.com/Dittobyte/launcher and name it with --launcher", file=sys.stderr)
+        return EXIT_DRIFT_OR_ERR
+    if not vendored_dir.is_dir() or not cmake_path.is_file():
         print(f"error: expected pokopia-recomp layout under {repo_root}", file=sys.stderr)
         return EXIT_DRIFT_OR_ERR
 
@@ -634,7 +638,8 @@ def main(argv: list[str] | None = None) -> int:
             rs_lf = rs_raw.replace(b"\r\n", b"\n").decode("utf-8")
             rs_next = ordered_c_stems(parse_build_rs_sources(rs_lf), expected_stems)
             build_rs_path.write_bytes(format_build_rs_sources(rs_lf, rs_next).replace("\n", rs_nl).encode("utf-8"))
-            print(f"Updated build lists in {CMAKE_REL} and {BUILD_RS_REL}.")
+            print(f"Updated build lists in {CMAKE_REL} and {build_rs_path}.")
+        print("The launcher has its own copy of the core: run launcher/scripts/sync-recompia.sh there once this is on main.")
 
         if conflicts:
             print(

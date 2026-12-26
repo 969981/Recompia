@@ -46,7 +46,7 @@ that look like bugs (5, 8, 10, 11) are the ones with a history.
 - **Runtime**: `runtime/src/gfx/nvn/` is the NVN→Vulkan replay (passes, pipelines, pools, prewarm),
   `runtime/src/gfx/` the device and swapchain, `runtime/src/os/` the POSIX shim (a Win32-shaped core,
   see `docs/macos-port.md` M4).
-- **Packaging**: `launcher/scripts/make-payload.sh` (any host) + `make-mac.sh` (macOS only);
+- **Packaging**: `game-build/scripts/make-payload.sh` (any host) + `make-mac.sh` (macOS only);
   `game-build/release_b/pkp_build.py` builds the player's `pkp`.
 
 ---

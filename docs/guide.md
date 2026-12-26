@@ -199,7 +199,9 @@ Se o download tiver uma pasta externa (por exemplo `2.0.1/romfs/...`), escolha a
 
 ## Updating from an older version
 
-Your saves, settings and shaders stay. The launcher looks for updates when it starts, about every half hour while it is open, and when you press **Check now** (the gear, **General**).
+Your saves, settings and shaders stay. The launcher looks for Recompia updates when it starts, about every half hour while it is open, and when you press **Refresh** on the **Versions** page.
+
+**The launcher updates on its own,** from version 1.0.0 on. It looks for its own update when it starts and every 5 minutes. When there is one, the update icon at the top shows a dot: press it, then **Update**. That takes seconds, no game is built again, and Recompia stays as it is. Updating Recompia, or going back to an older version of it, leaves the launcher as it is.
 
 **From 0.7.5 on:** press **Update** next to **Play**. The launcher downloads the new release, checks it, swaps its own files, closes and opens again by itself. When the release changes the game code, the launcher first builds the new game program (`pkp.exe`) next to the one you have, with the new release's own tools. That takes from a few minutes to an hour, depending on your PC, and you can keep playing the whole time: the **Overview** shows the progress, and the update installs once the game is closed. **Cancel** stops it until then and changes nothing; the next **Update** picks up where it stopped.
 
@@ -209,7 +211,7 @@ Your saves, settings and shaders stay. The launcher looks for updates when it st
 
 **If an update fails,** the launcher says why (no space, no connection, the game still running). Nothing of yours was changed: fix the reason and press **Update** again.
 
-**To go back to an older version:** open **Overview**, press **Versions**, then **Go back to this**. The launcher copies your save and settings to `rollback-backups` first. **Update channel** on the same page switches between **Stable** and **Experimental**: see [Experimental builds](testing-builds.md).
+**To go back to an older version:** open **Overview**, press **Versions**, then **Go back to this**. The launcher copies your save and settings to `rollback-backups` first. **Update channel** on the same page (Recompia's only, the launcher has none) switches between **Stable** and **Experimental**: see [Experimental builds](testing-builds.md).
 
 Press **Back up now** under **Saves** first if you want a backup. A save that a newer version wrote may not load in an older one.
 

@@ -18,7 +18,7 @@ usage: python -I -u build_shaders.py --data /sdcard/Recompia --native-lib-dir <d
 """
 import argparse, json, os, shutil, signal, struct, subprocess, sys, threading, time
 
-TRANSLATOR_REV = 2          # launcher/src-tauri/src/shaders.rs TRANSLATOR_REV: the cache a PC setup of this revision writes
+TRANSLATOR_REV = 2          # tools/shaders/translator_rev.txt: the cache a PC setup of this revision writes
 ZSTD_LEVEL = 6              # shader_archive.rs LEVEL
 # a chunk's translator that writes no progress line for STALL_S and uses under STALL_CPU_S of CPU time in that window has hung (seen
 # once on a Tensor G2: asleep since its start with two clock ticks of CPU, for 4 hours, until the app was closed). A slow translator

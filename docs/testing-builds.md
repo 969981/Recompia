@@ -1,6 +1,6 @@
 # Experimental builds
 
-Recompia has two update channels. Questions and reports are welcome on the Recompia Discord: https://discord.gg/VyRcUUQNKH (also in the launcher: the gear, **About**, **Join Discord**). You pick one on Recompia's page: **Overview**, **Versions**, **Update channel** (also behind the gear, **General**).
+Recompia has two update channels. Questions and reports are welcome on the Recompia Discord: https://discord.gg/VyRcUUQNKH (also in the launcher: the gear, **About**, **Join Discord**). You pick one on Recompia's page: **Overview**, **Versions**, **Update channel**. The channel is Recompia's: the launcher has its own updates and no channel.
 
 - **Stable** (the default): the releases everyone gets. **Latest** follows the newest release and offers each update, as the launcher always has. Pick a specific release instead to install it and stay on it: no update is offered until you pick Latest again.
 - **Experimental**: every GitHub prerelease (for example `0.8.1-beta.1` or `0.9.0-alpha.1`). Each one tests its own new features, so you pick the one you want to try; there is no Latest here. The launcher offers the next build of the same test (`-beta.1` to `-beta.2`) and a newer stable release, and never moves you to another test. Nothing installs until you press Update. Until you pick one, you keep the version you have. The old Testing channel is gone: a launcher that was on Testing is moved to Stable with Latest.

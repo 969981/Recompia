@@ -1,9 +1,0 @@
-# Puts the launcher at launcher/: the commit of Dittobyte/launcher that launcher.pin names. Right after actions/checkout, before any
-# step that reads launcher/ (the setup-node and cache keys do).
-name: Launcher source
-description: Puts the pinned Dittobyte/launcher commit at launcher/
-runs:
-  using: composite
-  steps:
-    - shell: bash
-      run: sh tools/scripts/fetch-launcher.sh

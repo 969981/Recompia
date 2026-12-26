@@ -1,25 +1,16 @@
-# Checks the launcher (Dittobyte/launcher at the commit in launcher.pin) with this repository's runtime, on every pull request and push
-# to main that touches launcher.pin, the runtime's generated settings schemas (the
-# Settings page reads them) or this workflow: the front end (npm ci + build, the Settings page against the schemas), cargo check
-# (Linux and x86_64-pc-windows-gnu), cargo clippy (warnings shown, not fatal) and cargo test (Linux). The release workflow builds
-# the same code only on tags and manual runs; this catches breakage in the pull request instead.
-# No publish. The recompiler and pkp_build.py have their own workflow (recomp-checks.yml).
+# Checks this repository's settings against the launcher (Dittobyte/launcher, its main branch), on every pull request and push to main
+# that touches the generated schemas or this workflow: the launcher's Settings pages are drawn from them, so a new key needs its label
+# and texts there, and every gameplay mod must be on by default. The launcher's own checks, build and releases are in its repository.
 name: Launcher checks
 
 on:
   pull_request:
     paths:
-      - 'launcher.pin'
-      - 'tools/scripts/fetch-launcher.sh'
-      - '.github/actions/launcher/**'
       - 'runtime/docs/*_schema.json'
       - '.github/workflows/launcher-checks.yml'
   push:
     branches: [main]
     paths:
-      - 'launcher.pin'
-      - 'tools/scripts/fetch-launcher.sh'
-      - '.github/actions/launcher/**'
       - 'runtime/docs/*_schema.json'
       - '.github/workflows/launcher-checks.yml'
 
@@ -28,64 +19,31 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/launcher
+        with:
+          path: recompia
 
-      - name: Packages
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libudev-dev file gcc-mingw-w64-x86-64
-
-      # cargo check --target x86_64-pc-windows-gnu only needs the std, not a linker, but zstd-sys and ring compile C for it.
-      - name: Windows target
-        run: rustup target add x86_64-pc-windows-gnu
+      - uses: actions/checkout@v4
+        with:
+          repository: Dittobyte/launcher
+          path: launcher
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
-          cache-dependency-path: launcher/package-lock.json
+          cache-dependency-path: launcher/launcher/package-lock.json
 
-      - name: Cargo registry cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('launcher/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-registry-
-
-      - name: Cargo target cache
-        uses: actions/cache@v4
-        with:
-          path: launcher/src-tauri/target
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('launcher/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-target-${{ runner.os }}-
-
-      - name: Launcher (front end)
-        working-directory: launcher
+      - name: The launcher with this repository's schemas
         run: |
+          cp recompia/runtime/docs/*_schema.json launcher/runtime/docs/
+          cd launcher/launcher
           npm ci --no-audit --no-fund
           npm run build
-          npm run check-api
-          node scripts/test-gamepad-nav.mjs
           node scripts/test-settings-schema.mjs
+          node scripts/test-settings-coverage.mjs
+          node scripts/check-i18n.mjs
           node scripts/test-pages-render.mjs
-
-      - name: Check (Linux)
-        working-directory: launcher/src-tauri
-        run: cargo check --all-targets
-
-      - name: Clippy
-        working-directory: launcher/src-tauri
-        run: cargo clippy --all-targets
-
-      - name: Check (Windows)
-        working-directory: launcher/src-tauri
-        run: cargo check --target x86_64-pc-windows-gnu --all-targets
-
-      # the save folder override must not reach the tests (saveimport.rs); unset, not empty
-      - name: Test (Linux)
-        working-directory: launcher/src-tauri
-        run: env -u NXRT_FS_SAVE_DIR cargo test

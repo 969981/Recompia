@@ -4,21 +4,18 @@
 # Python, FSR 3 / Streamline DLLs, astcdec, fonts, input icons, licence texts) comes from a base package (the previous release zip; release.yml BASE_REPO / BASE_RELEASE).
 # ponytail: base zip for the third-party payload; fetch each piece from its own source when one of them needs a new version.
 # One zip (release_names.rs in the launcher): Recompia-<v>-windows-x64.zip, folder Recompia-<v>/ with Recompia.exe and the small
-# starter under the old name PokopiaLauncher.exe (launcher/stub), so shortcuts of an install from before the rename keep working.
+# starter under the old name PokopiaLauncher.exe, both from the newest launcher release (fetch-launcher.sh), so shortcuts of an install from before the rename keep working.
 #   pwsh game-build\scripts\make-release.ps1 -Version 0.2.0 -Base PokopiaRecomp-0.8.2-win64.zip -RtDir game-build\build\rtdll `
-#        -Rt201Dir game-build\build\rtdll201 -Launcher launcher\src-tauri\target\release\recompia.exe -Stub launcher\stub\target\release\recompia-stub.exe `
-#        -Harness work\rel\harness -Crates work\licenses\THIRD_PARTY_CRATES.txt -Out work\rel
+#        -Rt201Dir game-build\build\rtdll201 -Launcher build\launcher `
+#        -Harness work\rel\harness -Out work\rel
 param(
     [Parameter(Mandatory)][string]$Version,
     [Parameter(Mandatory)][string]$Base,       # previous player zip (third-party payload)
     [Parameter(Mandatory)][string]$RtDir,      # folder with pkp_rt.dll + pkp_rt.lib (game-build, PKP_RT_DLL=ON PKP_RELEASE=ON)
     [string]$Rt201Dir,                         # folder with pkp_rt201.dll + pkp_rt201.lib (the same build with PKP_GAME_BUILD=201); both must exist when given
     [string]$WorldRtDir,                       # folder with recompia_{server,world}_rt.dll + .lib (game-build/world, PKP_RT_DLL=ON PKP_RELEASE=ON): co-op; all four must exist when given
-    [Parameter(Mandatory)][string]$Launcher,   # recompia.exe (launcher, npm run tauri build)
-    [Parameter(Mandatory)][string]$Stub,       # recompia-stub.exe (launcher/stub, cargo build --release): the starter under the old name
+    [Parameter(Mandatory)][string]$Launcher,   # the launcher's release package, unpacked (fetch-launcher.sh windows-x64 <dir>)
     [Parameter(Mandatory)][string]$Harness,    # self-contained spirv_harness publish folder
-    [Parameter(Mandatory)][string]$Crates,     # THIRD_PARTY_CRATES.txt (the release workflow's licenses job: cargo about, launcher/about.hbs)
-    [string]$PokoHex,                          # the Save Editor's data tool (build-pokohex.sh --extractor win-x64 <dir>)
     [string]$PgoTools,                         # the optimized build's profile tools (build-pgo-tools.sh <out>, its windows-x64 folder)
     [Parameter(Mandatory)][string]$Out
 )
@@ -83,13 +80,7 @@ if ($WorldRtDir) {
 # controllers it reaches over USB, so it sits next to pkp.exe, ahead of any other libusb-1.0.dll on PATH.
 Put (Join-Path $RtDir 'libusb-1.0.dll') 'libusb-1.0.dll'
 Put "$root\runtime\third_party\libusb\COPYING" 'licenses\LICENSE.libusb.LGPL-2.1.txt'
-Put $Launcher 'Recompia.exe'
-Put $Stub 'PokopiaLauncher.exe'   # over the base zip's old launcher
 Mirror $Harness 'tools\spirv_harness' @('*.pdb')
-if ($PokoHex) {
-    if (-not (Test-Path (Join-Path $PokoHex 'pokohex-extract.exe'))) { throw "no pokohex-extract.exe in $PokoHex" }
-    Mirror $PokoHex 'tools\pokohex'
-}
 # from the checkout
 Put "$root\game-build\src\pkp_rt_api.h" 'tools\build\sdk\pkp_rt_api.h'
 Put "$root\game-build\src\pkp_stub.cpp" 'tools\build\sdk\pkp_stub.cpp'
@@ -116,8 +107,7 @@ foreach ($d in 'tools\release\licenses', 'tools\shaders\licenses') {
 Put "$root\runtime\THIRD_PARTY_NOTICES.md" 'licenses\THIRD_PARTY_NOTICES.md'
 Put "$root\recomp\THIRD_PARTY.md" 'licenses\THIRD_PARTY_RECOMP.md'
 Put "$root\CREDITS.md" 'licenses\CREDITS.md'
-Put $Crates 'licenses\THIRD_PARTY_CRATES.txt'
-Put "$root\launcher\release\Play.bat" 'Play.bat'
+Put "$root\game-build\release_b\Play.bat" 'Play.bat'
 Put "$root\LICENSE" 'LICENSE.txt'
 # what RecompLauncher reads at the top of a release (its docs/DEVELOPERS.md): which launcher file to start, the saves to back up
 Put "$root\game-build\release_b\recomplauncher.json" 'recomplauncher.json'
@@ -135,6 +125,21 @@ $recompDir = Join-Path $pkg 'tools\build\recomp'
 $shipped = Get-ChildItem $recompDir -Recurse -File | ForEach-Object { $_.FullName.Substring($recompDir.Length + 1).Replace('\', '/') } | Sort-Object
 [IO.File]::WriteAllText((Join-Path $pkg 'tools\build\recomp.files'), (($shipped -join "`n") + "`n"))
 
+# what the launcher reads about this package: its version, and the shader translator's revision
+[IO.File]::WriteAllText((Join-Path $pkg 'tools\build\version.txt'), "$Version`n")
+Put "$root\tools\shaders\translator_rev.txt" 'tools\build\translator_rev.txt'
+
+# the launcher as it was released, over the base package's old one: its program, the starter, tools\pokohex and licenses\launcher
+$launcherDir = (Resolve-Path $Launcher).Path
+$launcherFiles = Get-ChildItem $launcherDir -Recurse -File | ForEach-Object { $_.FullName.Substring($launcherDir.Length + 1) }
+foreach ($f in 'Recompia.exe', 'PokopiaLauncher.exe', 'tools\pokohex\pokohex-extract.exe') {
+    if (-not (Test-Path (Join-Path $launcherDir $f))) { throw "no $f in $launcherDir" }
+}
+foreach ($d in 'tools\pokohex', 'licenses\launcher') { $old = Join-Path $pkg $d; if (Test-Path $old) { Remove-Item -Recurse -Force $old } }
+foreach ($f in $launcherFiles) { Put (Join-Path $launcherDir $f) $f }
+$oldNotices = Join-Path $pkg 'licenses\THIRD_PARTY_CRATES.txt'   # the base package's launcher
+if (Test-Path $oldNotices) { Remove-Item -Force $oldNotices }
+
 # never ship anything from a game dump, a shader cache built from the game, saves or keys
 $bad = Get-ChildItem $pkg -Recurse -Force | Where-Object {
     $_.Name -match '\.(nso|nro|nca|nsp|xci|nup|spv|keys|bin)$' -or $_.Name -in 'exefs', 'romfs', 'shader_cache', 'save', 'saves', 'main', 'pkp.exe', 'pkp.ini' -or
@@ -142,8 +147,6 @@ $bad = Get-ChildItem $pkg -Recurse -Force | Where-Object {
 }
 if ($bad) { $bad | ForEach-Object { Write-Error "game-derived or private file in the package: $($_.FullName)" -ErrorAction Continue }; throw 'package check failed' }
 
-# each launcher file in the package is the one built for it: never the base zip's old launcher, never one in place of the other
-function Same([string]$file, [string]$want) { (Test-Path $file) -and (Get-FileHash $file).Hash -eq (Get-FileHash $want).Hash }
 function Zip([string]$zipName) {
     $zip = Join-Path $Out $zipName
     if (Test-Path $zip) { Remove-Item -Force $zip }
@@ -151,6 +154,4 @@ function Zip([string]$zipName) {
     Write-Host "wrote $zip ($([math]::Round((Get-Item $zip).Length / 1MB)) MiB)"
 }
 
-if (-not (Same (Join-Path $pkg 'Recompia.exe') $Launcher)) { throw 'Recompia.exe in the package is not the launcher just built' }
-if (-not (Same (Join-Path $pkg 'PokopiaLauncher.exe') $Stub)) { throw 'PokopiaLauncher.exe in the package is not the starter just built' }
 Zip "$name-windows-x64.zip"
