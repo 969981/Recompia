@@ -22,6 +22,7 @@
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/shared/pkp_world_shop_log.h"
 
 namespace nxrt::games::pkp::world::server::entities {
 namespace {
@@ -64,6 +65,7 @@ struct Day {
     uint32_t days = 0;
     uint16_t growth = 0;
     uint32_t card = 0;
+    shop_log::Lineup shop;
 };
 Day g_day;   // game thread; kept over a change of area, whose arrival can change the day too
 bool g_have_day = false;
@@ -244,7 +246,10 @@ void log_day_change(uint64_t root, const proto::WorldTime& t) {
         NXLOG_I(kTag, "entities: the day changed: date %u-%02u-%02u %02d:%02d, day %u -> %u, 05:00 changes %u -> %u, stamp card %08x -> %08x",
                 t.year, t.month, t.day, static_cast<int>(t.daytime) / 3600, static_cast<int>(t.daytime) / 60 % 60, g_day.days, t.days,
                 g_day.growth, growth, g_day.card, card);
-    g_day = {t.days, growth, card};
+    shop_log::Lineup shop;
+    if (shop.read(g_base, root) && (!g_have_day || growth != g_day.growth || t.days != g_day.days || shop != g_day.shop))
+        shop.log("server", t.days);
+    g_day = {t.days, growth, card, shop};
     g_have_day = true;
 }
 
@@ -283,6 +288,7 @@ void start(uint64_t base) {
     g_out = {};
     g_alive.clear();
     g_have_time = false;
+    g_have_day = false;
 }
 
 void stop() { g_base = 0; }

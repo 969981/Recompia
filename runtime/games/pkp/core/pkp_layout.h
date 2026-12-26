@@ -3565,6 +3565,12 @@ constexpr uint32_t kResUseHadBeforeKinds[] = {0x02, 0x03, 0x06, 0x14, 0x16, 0x17
 // The PC's shop, 2.0.1a. Its screen is entry kShopUi of the UI list. While a buy is asked of a host the screen waits (u8 + kShopUiWaiting);
 // kShopAnswer(&u8 answer) ends the wait, bit 0 = bought. The game itself only waits like this on Cloud Island.
 constexpr uint32_t kShopUi = 0x10f, kShopEntryMax = 0x7ff;
+// The ordinary world's daily lineup. Quest 24 grants the flag when it closes. See SHOP-DAILY-1577-300.md.
+constexpr uint32_t kShopDailyQuest = 24, kShopDailyFlag = 127;
+constexpr uint64_t kShopDailySlots = V300(0x6cc9cc, 0x6b77bc), kShopDailyDay = V300(0x6cca80, 0x6b7870);
+constexpr uint32_t kShopDailyCount = 15, kShopDailyStride = 12;
+constexpr uint64_t kShopPurchases = V300(0x6c3918, 0x6ae708);
+constexpr uint32_t kShopPurchaseStride = 8, kShopListedBit = 4;
 constexpr uint64_t kShopUiEntry = 0xa8;                            // u16 the entry the screen is open for
 constexpr uint64_t kShopUiWaiting = 0xc8, kShopAnswer = V300(0xb6f41c, 0xa8bbf0);
 // The PC's "Get Items" page: what was ordered (list 0) and what was put aside (list 1), two slices of the common store. Its five buttons
@@ -3606,6 +3612,7 @@ struct ListMark {
     const char* name;
     uint16_t span = 1;    // how many bytes from each step on are marks
     bool flags = false;   // every bit is a mark of its own
+    uint32_t set_only = 0;   // additional marks a stale list update must never clear
 };
 constexpr uint32_t kChallengeFlags = V300(0x6bb01e, 0x6a7040);       // + id: the byte kChallengeFlagSet writes for its kind 0
 constexpr uint32_t kChallengeAreaFlags = V300(0x6bb98c, 0x6ae381);   // + area * 2: the byte kChallengeAreaFlagSet writes for its kind 0
@@ -3631,7 +3638,7 @@ inline constexpr ListMark kListMarks[] = {
     {V300(0x6ed4b8u, 0x6cfdd8u), V300(0x6ed4bc, 0x6cfddc), 4, 4, 0x100780e0, "the menu's tiles or a machine"},
     {V300(0x6ed4bc, 0x6cfddc), V300(0x6ed4c0u, 0x6cfde0u), 4, 4, V300(0x3c1, 0x1c1), "a first-time hint or an arrived order"},
     {V300(0x6ed4d6, 0x6cfdf6), V300(0x6ef7f3, 0x6d2113), 6, 1, 0x28, "a recipe or favourite"},
-    {kTipSeenBase + 2, kTipSeenBase + 2 * (kTipMax + 1) + 1, 2, 1, 2, "a tip"},
+    {kTipSeenBase + 2, kTipSeenBase + 2 * (kTipMax + 1) + 1, 2, 1, 2, "a tip", 1, true, V300(4u, 0u)},   // Popup B records that the tip was shown
     {kHabitatHints + kHabitatHintSize + kHabitatHintSeen, kHabitatHints + kHabitatHintRows * kHabitatHintSize, kHabitatHintSize, 1, 0xff,
      "a habitat hint", kHabitatHintSeen, true},
     {V300(0x71827d, 0x6fa5a5), V300(0x718664, 0x6fa98c), 1, 1, 0x39, "a Pokedex page"},   // m_pokemonDexReadHistory: a byte per number 1..999

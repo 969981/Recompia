@@ -7,6 +7,7 @@
 - Co-op uses the mod selection from your active Solo profile. Bigger Stacks, Run Speed and Gathering Boost require matching versions and settings on the host and every player.
 - Play as Pokémon 1.9.11 lets each player choose their own Pokémon. Everyone, including the host, must enable and trust it. Whether guests can shake fruit from trees with Headbutt is still unverified. See [Mods in co-op](docs/world-servers.md#mods-in-co-op).
 - Corrected how co-op shares your Camouflage disguise with other players and checks it for quests (#1523).
+- Fixed repeated tips such as Rippling Water #1 when players stay near the same spot (#1576).
 
 ## 0.28.1 (build F: Faun Hotfix a1)
 

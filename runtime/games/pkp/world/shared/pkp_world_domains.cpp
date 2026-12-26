@@ -33,7 +33,7 @@ constexpr uint64_t tables_hash() {
     for (const L::OwnBytes& r : L::kClientOwn) t.add(r.from), t.add(r.to);
     if (kGameBuild != 201)
         for (const L::OwnBits& r : L::kClientOwnBits) t.add(r.at), t.add(r.bits);
-    for (const L::ListMark& r : L::kListMarks) t.add(r.from), t.add(r.to), t.add(r.step), t.add(r.width), t.add(r.bits), t.add(r.span), t.add(r.flags);
+    for (const L::ListMark& r : L::kListMarks) t.add(r.from), t.add(r.to), t.add(r.step), t.add(r.width), t.add(r.bits), t.add(r.span), t.add(r.flags), t.add(r.set_only);
     return t.h;
 }
 
@@ -73,7 +73,7 @@ constexpr bool tables_fit() {
 static_assert(tables_fit(), "a table of shared bytes in core/pkp_layout.h has an empty row, an overlap, a row outside the shared regions, or shares what a game event brings");
 // Every number was read in the 3.0.0 game. One wrong start or end shares or saves the wrong bytes, so a 3.0.0 build takes no other set: prove a
 // changed row in both games, then put its hash here (the error names both).
-constexpr uint64_t kProvenHash = kGameBuild == 201 ? tables_hash() : 0x903ebedefc5b1082ull;
+constexpr uint64_t kProvenHash = kGameBuild == 201 ? tables_hash() : 0xe3fb00ab049fad33ull;
 static_assert(tables_hash() == kProvenHash, "a table of shared bytes differs from the set proven for game 3.0.0");
 
 }  // namespace

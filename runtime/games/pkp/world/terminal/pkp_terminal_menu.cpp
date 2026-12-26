@@ -12,6 +12,7 @@
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/shared/pkp_world_container.h"
+#include "world/shared/pkp_world_shop_log.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
 #include "world/terminal/pkp_terminal_wall.h"
@@ -37,6 +38,7 @@ struct Claim {
 uint64_t g_base = 0;
 bool g_solo_only_said = false;   // game thread, as the next one
 bool g_shop_open_said = false;
+bool g_shop_visible = false;
 Buy g_buy;
 Buy g_late;   // the last buy the shop gave up at the deadline; the server may still do it
 struct Stamp {
@@ -324,6 +326,14 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     for (const proto::IntentAnswer& a : now) apply(c, a);
     forget_late_buy();
+    const bool visible = stage_up && open_screen(L::kClassShop);
+    if (visible && !g_shop_visible) {
+        const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+        shop_log::Lineup shop;
+        uint32_t day = 0;
+        if (shop.read(g_base, root) && guest::read(root + L::kElapsedDays, day)) shop.log("visitor", day);
+    }
+    g_shop_visible = visible;
     for (Claim& p : g_claims) {   // a late answer still counts: it carries the state on the server
         if (p.late || waited(p.since_ns) <= kAnswerSeconds) continue;
         p.late = true;
@@ -357,6 +367,7 @@ void stop() {
     g_buy = {};
     g_late = {};
     g_shop_open_said = false;
+    g_shop_visible = false;
     g_stamp = {};
     g_new_card_ns = 0;
     g_claims.clear();
