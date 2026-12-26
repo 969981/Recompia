@@ -270,7 +270,10 @@ Line ModsTab::setting_line(int s, int row) {
         mods::core_api().setting_get_text(L_, shown_, s, buf, sizeof buf);
         l.names = {buf, buf};
         l.shape = Shape{2, 0, 1, Use::ReadOnly};
-        l.desc += (l.desc.empty() ? "" : " ") + std::string("Locked in the launcher, which keeps it as it is. Unlock it in the launcher's Mods page to change it.");
+        if (!l.desc.empty()) l.desc += " ";
+        l.desc += mods::session_locked(mods_[shown_].id.c_str())
+            ? "Locked during co-op. Change it in the launcher before starting the server and joining. Everyone needs the same value."
+            : "Locked in the launcher, which keeps it as it is. Unlock it in the launcher's Mods page to change it.";
     }
     return l;
 }
@@ -307,8 +310,10 @@ void ModsTab::build() {
     if (m.locked && m.on_orig) {
         sw.shape = Shape{2, 0, 1, Use::ReadOnly};
         sw.names = {"On", "On"};
-        sw.desc = "Locked in the launcher, which keeps this mod on. To switch it off or remove it, unlock it in the launcher's Mods page first: "
-                  "it says what that changes.";
+        sw.desc = mods::session_required(m.id.c_str())
+            ? "Locked during co-op. Everyone must have the same required mods. Change them in the launcher before starting co-op."
+            : "Locked in the launcher, which keeps this mod on. To switch it off or remove it, unlock it in the launcher's Mods page first: "
+              "it says what that changes.";
     } else if (m.held) {
         sw.shape = Shape{2, 0, 1, Use::ReadOnly};
         sw.names = {m.on_orig ? "On" : "Off", m.on_orig ? "On" : "Off"};

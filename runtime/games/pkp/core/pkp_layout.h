@@ -206,9 +206,9 @@ constexpr uint32_t kFirstAbility = 878, kLastAbility = 885;  // the abilities' a
 constexpr uint64_t kPlayerForm = V300(0x6874ull, 0x5a44ull), kPlayerWantedForm = V300(0x6876ull, 0x5a46ull), kFormRequest = V300(0x3998ull, 0x3778ull);
 constexpr uint64_t kSetWantedForm = M(0x6e33ac), kFormRequestWrite = M(0x320350);
 constexpr uint16_t kFormChangeMotion = 0x3b2, kFormMax = 1000;
-// What a player holds up or is disguised as (Camouflage), 0 on 3.0.0 (not mapped): the part of the actor that draws it (stepped by
+// What a player holds up or is disguised as (Camouflage): the part of the actor that draws it (stepped by
 // kActorVisStep), and in it the three numbers, the kind they make (0 none, 1 block, 2 object, 3 item) and how it is shown.
-constexpr uint64_t kPlayerCarried = V300(0x2528, 0x21c0);
+constexpr uint64_t kPlayerCarried = V300(0x2300ull, 0x21c0ull);
 constexpr uint64_t kCarriedKind = 0x1ac, kCarriedBlock = 0x1ae, kCarriedPart = 0x1b0, kCarriedItem = 0x1b2, kCarriedItemExtra = 0x1b4;
 constexpr uint64_t kCarriedView = 0x1e1;   // u8 x 5
 constexpr uint16_t kCarriedBlocks = 2048, kCarriedParts = 4096, kCarriedItems = V300(0x1770u, 0x11f8u);   // numbers 1 .. below each are valid
@@ -2670,7 +2670,7 @@ constexpr uint64_t kActorAttachSlotStride = 24, kActorAttachSlotActiveOff = 15;
 constexpr uint64_t kActorOffAnimPre = V300(0x1a18ull, 0x18f8ull), kActorOffAnimFlagSrc = V300(0x1a64ull, 0x1944ull), kActorOffAnimPlay = V300(0x1aa0ull, 0x1980ull);
 constexpr uint64_t kActorOffModelPostDGate = V300(0x1f8cull, 0x1e6cull), kActorOffAnimFace = V300(0x2040ull, 0x1f10ull);
 constexpr uint64_t kActorOffScaleTimer = V300(0x20b0ull, 0x1f70ull), kActorOffAnimScale = V300(0x20c0ull, 0x1f80ull), kActorAnimScaleValOff = 0xe4;
-constexpr uint64_t kActorOffXformStep = V300(0x21f0ull, 0x20b0ull), kActorOffVisStep = V300(0x2300ull, 0x21c0ull);
+constexpr uint64_t kActorOffXformStep = V300(0x21f0ull, 0x20b0ull), kActorOffVisStep = kPlayerCarried;
 constexpr uint64_t kActorOffWornStep = V300(0x2528, 0);
 constexpr uint64_t kActorOffXformVecA = V300(0x2240ull, 0x2100ull), kActorOffXformPos = V300(0x2250ull, 0x2110ull), kActorOffXformVecB = V300(0x2270ull, 0x2130ull), kActorOffXformSkip = V300(0x22f6ull, 0x21b6ull);
 constexpr uint64_t kActorOffDitherTarget = V300(0x2510ull, 0x23d0ull), kActorOffRenderClearA = V300(0x2518ull, 0x23d8ull), kActorOffRenderClearB = V300(0x251cull, 0x23dcull);

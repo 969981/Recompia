@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Game layer for recompia-server: headless dedicated world server. Registers only save_uuid, job_spin, and kServerFeature.
+// Game layer for recompia-server: headless dedicated world server. Ticks enabled server mods after the server's game frame.
 #include "core/pkp_game.h"
 #include "core/pkp_feature.h"
 #include "core/pkp_hook_census.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_mods.h"
 #include "core/pkp_save_uuid.h"
 #include "world/server/program/pkp_server_feature.h"
 #if NXRT_TESTTOOLS
@@ -30,6 +31,7 @@ constexpr const Feature* kFeatures[] = {
     &kSaveUuidFeature,
     &kJobSpinFeature,
     &kServerFeature,
+    &kModsFeature,
 #if NXRT_TESTTOOLS
     &kTestBridgeFeature,
 #endif

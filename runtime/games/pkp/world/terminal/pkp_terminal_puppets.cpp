@@ -13,6 +13,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/mods.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_wall.h"
@@ -488,6 +489,10 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
             call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
             log_figure(e.actor);
         } else {
+            // Remote bodies skip the player update. Deliver its mod callback before the native form change so
+            // the mod can register the remote body and load its animations. Never feed it a second local tick.
+            if (e.is_player && e.actor != guest::rd<uint64_t>(pm + L::kManagerPlayer))
+                mods::visitor_hook("play_as_pokemon", c, e.actor);
             const uint16_t asked = e.is_player ? form_step(c, base, e.actor) : uint16_t{0};
             puppet_pre_step(c, base, pm, gm, e.actor, dt, is_creature(e));
             form_settle(c, base, e.actor, asked);

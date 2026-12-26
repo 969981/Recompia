@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server protocol: hello, welcome, the exact-build check and the refusal codes (pkp_world_proto.h).
 // Hello  = u16 protocol, then (this protocol only) str runtime build, str main build, str sites, str uuid, str name, str password,
-//          str look (raw bytes; empty or the kLookBytes), u8 own name.
+//          str look (raw bytes; empty or the kLookBytes), u8 own name, str shared mods.
 // Welcome = u8 slot, u8 max players, u8 players, u32 session, u16 tick Hz, str name, u8 flags, u8 count of closed messages x {u32 type, u64 open kinds},
 //          str v2 group.
 // local_hello() (this process's builds) is in pkp_world_proto_local.cpp, so a tool that speaks the protocol (the bot client,
@@ -26,6 +26,7 @@ const char* code_name(uint16_t code) {
         case kRefuseBadUuid: return "bad player UUID";
         case kRefuseBadHello: return "bad hello";
         case kRefuseBadRecord: return "unreadable player record";
+        case kRefuseMods: return "co-op mods";
         case kByeServerStopping: return "server stopping";
         case kByeClientQuit: return "client quit";
         case kByeSlotLost: return "slot lost";
@@ -40,7 +41,7 @@ const char* code_name(uint16_t code) {
 std::vector<uint8_t> encode(const Hello& h) {
     Writer w;
     w.u16(h.protocol).str(h.runtime_build).str(h.main_build).str(h.sites).str(h.uuid).str(h.name).str(h.password);
-    w.str(std::string(h.look.begin(), h.look.end())).u8(h.own_name ? 1 : 0);
+    w.str(std::string(h.look.begin(), h.look.end())).u8(h.own_name ? 1 : 0).str(h.shared_mods);
     return std::move(w.b);
 }
 
@@ -61,6 +62,11 @@ bool decode(const std::vector<uint8_t>& b, Hello* h, std::string* why) {
     const std::string look = r.str();
     h->look.assign(look.begin(), look.end());
     h->own_name = r.u8() != 0;
+    h->shared_mods = r.str();
+    if (h->shared_mods.size() > kMaxSharedMods) {
+        *why = "co-op mod list too long";
+        return false;
+    }
     if (!r.done()) {
         *why = r.ok ? "hello has " + std::to_string(b.size() - r.o) + " trailing bytes" : "hello cut short (" + std::to_string(b.size()) + " bytes)";
         return false;

@@ -126,9 +126,35 @@ void lay_overlay(MtLoader* L) {
     services::fsapi::set_romfs_overlays(roots);
 }
 
-// StartOptions::visitor: the mods that cannot run on a server's visitor are held for this run, each with its reason (log_mods prints it).
-void hold_for_visitor(MtLoader* L) {
+// A replica skips the function containing this stop. The core dispatches by address, so only an exclusive
+// declaration is safe. Check before init: a mod that later fails to start can have registered handlers already.
+uint64_t visitor_site(MtLoader* L, const VisitorMod& v) {
     const auto& api = core_api();
+    uint64_t site = 0;
+    for (int i = 0, n = api.loader_point_count(L); i < n; ++i) {
+        uint64_t addr = 0;
+        int kind = 0;
+        const char *id = nullptr, *point = nullptr;
+        if (api.loader_point(L, i, &addr, &kind, &id, &point) != MT_OK) return 0;
+        if (!id || !point || v.id != id || v.point != point) continue;
+        const auto built = host().built.find(addr);
+        if (site || !addr || kind != MT_HOOK_TAKE_OVER || built == host().built.end() || built->second.site != HookKind::Mid) return 0;
+        site = addr;
+    }
+    if (!site) return 0;
+    int count = 0;
+    for (int i = 0, n = api.loader_point_count(L); i < n; ++i) {
+        uint64_t addr = 0;
+        if (api.loader_point(L, i, &addr, nullptr, nullptr, nullptr) != MT_OK) return 0;
+        if (addr == site) ++count;
+    }
+    return count == 1 ? site : 0;
+}
+
+// Apply the same policy to the initial scan and the fallback scan without code. Holds never change saved switches.
+void hold_for_coop(MtLoader* L, const StartOptions& opt) {
+    const auto& api = core_api();
+    host().required.clear();   // a second scan replaces the first
     std::vector<std::string> no_point;   // the mods with a hook point this program does not have
     const char* mod = nullptr;
     uint64_t addr = 0;
@@ -138,14 +164,42 @@ void hold_for_visitor(MtLoader* L) {
     for (int i = 0, n = api.loader_count(L); i < n; ++i) {
         const MtModInfo* m = api.loader_info(L, i);
         if (!m || m->state != MT_STATE_OK) continue;
-        const auto& named = host().visitor_held;
+        const bool shared = m->scope == MT_SCOPE_ALL && std::find(opt.shared.begin(), opt.shared.end(), m->id) != opt.shared.end();
+        const auto visitor = std::find_if(opt.visitors_only.begin(), opt.visitors_only.end(),
+                                          [&](const auto& v) { return v.id == m->id; });
+        const bool visitors_only = visitor != opt.visitors_only.end();
+        const bool local = opt.role == Role::Visitor && m->scope == MT_SCOPE_CLIENT;
+        const auto& named = opt.held;
         const auto it = std::find_if(named.begin(), named.end(), [&](const auto& h) { return h.first == m->id; });
         if (it != named.end()) held.push_back(*it);
-        else if (m->scope != MT_SCOPE_CLIENT) held.emplace_back(m->id, "it changes the game for every player, and the server does not run mods yet");
+        else if (visitors_only && (m->scope != MT_SCOPE_ALL || visitor->version != m->version))
+            held.emplace_back(m->id, "dedicated co-op requires the all-player version " + visitor->version);
+        else if (visitors_only && opt.role == Role::Dedicated) {
+            // The dedicated server has no player to control. Require only the version the host actually allowed.
+            if (m->flags & MT_MOD_NEW_CODE) {
+                held.emplace_back(m->id, "allow this visitor mod in the launcher's Mods page before requiring it");
+            } else {
+                host().required.emplace_back(std::string(m->id) + "@" + m->version);
+                held.emplace_back(m->id, "required on every visitor, runs only on visitors");
+            }
+        } else if (!shared && !local && !visitors_only) held.emplace_back(m->id, m->scope == MT_SCOPE_CLIENT
+            ? "this mod runs on players' computers only" : "this shared mod is not supported in dedicated co-op yet");
         else if (std::find(no_point.begin(), no_point.end(), m->id) != no_point.end())
-            held.emplace_back(m->id, "the program that plays on a server is built without its hook points");
+            held.emplace_back(m->id, "this co-op program was built without its hook points");
     }
     for (const auto& [id, why] : held) api.loader_hold(L, id.c_str(), why.c_str());
+    host().visitor_points.clear();
+    if (opt.role != Role::Visitor) return;
+    for (const VisitorMod& v : opt.visitors_only) {
+        const int i = api.loader_find(L, v.id.c_str());
+        const MtModInfo* m = i >= 0 ? api.loader_info(L, i) : nullptr;
+        if (!m || m->state != MT_STATE_OK) continue;
+        const uint64_t site = visitor_site(L, v);
+        if (!site || !(m->flags & MT_MOD_HAS_CODE)) {
+            NXLOG_W(kTag, "mods: %s needs an exclusive %s hook for other players", v.id.c_str(), v.point.c_str());
+            api.loader_hold(L, v.id.c_str(), "the hook for showing other players is missing or shared with another mod");
+        } else host().visitor_points.emplace_back(v.id, site);
+    }
 }
 
 // The player hears which of the mods they switched on stay off here.
@@ -160,7 +214,7 @@ void tell_held(MtLoader* L) {
 }
 
 // A new loader on the host's folders, the mods found and resolved. no_code: no code mod is loaded this time (data mods still are).
-MtLoader* open_loader(const MtBackend& be, bool no_code) {
+MtLoader* open_loader(const MtBackend& be, const StartOptions& opt, const std::string& account, bool no_code) {
     const auto& api = core_api();
     detail::Host& h = host();
     MtOptions o{};
@@ -173,12 +227,18 @@ MtLoader* open_loader(const MtBackend& be, bool no_code) {
         NXLOG_E(kTag, "mods: the mod loader could not start");
         return nullptr;
     }
+    // Select the same mod settings that supplied the hook plan. The world's owner or the joining player's save identity stays intact.
+    if (!account.empty() && api.loader_set_config_account(L, account.c_str()) != MT_OK) {
+        NXLOG_E(kTag, "mods: cannot select the launcher's co-op mod profile, none loaded");
+        api.loader_free(L);
+        return nullptr;
+    }
     if (api.loader_scan(L) < 0) {
         NXLOG_E(kTag, "mods: %s cannot be read, none loaded", h.mods_dir.c_str());
         api.loader_free(L);
         return nullptr;
     }
-    if (h.visitor) hold_for_visitor(L);
+    if (opt.role != Role::Solo) hold_for_coop(L, opt);
     return L;
 }
 
@@ -302,8 +362,6 @@ void start(const StartOptions& opt) {
         notices::post("mods", "Started without mods: they are back at the next start", 10);
         return;
     }
-    h.visitor = opt.visitor;
-    h.visitor_held = opt.held;
     h.locked = ini_list("locked");
     h.locked_settings = ini_list("locked_settings");
     std::error_code ec;
@@ -323,7 +381,8 @@ void start(const StartOptions& opt) {
     const Module* main = module_by_name("main");
     h.build_id = main ? main->build_id() : std::string();
     h.save_dir = services::save_dir();
-    detail::load_dynamic(utf8_of(mappings_path.parent_path()));
+    const std::string account = opt.role == Role::Solo ? "" : config_get_str("mods", "config_account", "");
+    detail::load_dynamic(utf8_of(mappings_path.parent_path()), !account.empty());
     for (const std::string& err : detail::write_mappings(h.mappings_dir)) NXLOG_W(kTag, "mods: cannot write the mappings: %s", err.c_str());
 
     // HOST.md section 3, before the game's first instruction: find and resolve the mods, lay the data over the RomFS, start the code. The
@@ -338,13 +397,13 @@ void start(const StartOptions& opt) {
     // [mods] hooks_built: the record of the points the game library has, for a host app that keeps it in its private storage (Android)
     const std::string record = config_get_str("mods", "hooks_built", opt.hooks_built ? opt.hooks_built : "");
     const size_t built = read_built(record.empty() ? gi.mods->hooks_built : record, be);
-    MtLoader* L = open_loader(be, false);
+    MtLoader* L = open_loader(be, opt, account, false);
     if (!L) return;
     h.new_code = code_mods(L, true);
     if (!h.new_code.empty()) {
         api.loader_free(L);   // nothing was started: it unloads nothing
         h.code_held = true;
-        if (!(L = open_loader(be, true))) return;
+        if (!(L = open_loader(be, opt, account, true))) return;
     }
     h.L = L;
     if (!h.code_held) register_hooks(L);   // held: no code runs, so no handler could be at any point
@@ -358,15 +417,34 @@ void start(const StartOptions& opt) {
     if (api.loader_apply_patches(L) > 0) lay_overlay(L);
     api.loader_check_data(L);
     log_mods(L);
-    if (h.visitor) tell_held(L);
+    if (opt.role == Role::Visitor) tell_held(L);
     services::fsapi::romfs_game_release();
-    if (!h.visitor) services::fsapi::set_save_commit_listener(&on_save_committed);   // a visitor's save is on the server: no SaveWritten here
+    if (opt.role != Role::Visitor) services::fsapi::set_save_commit_listener(&on_save_committed);   // a visitor's save is on the server: no SaveWritten here
 
     int on = 0;
     const int found = api.loader_count(L);
-    for (int i = 0; i < found; ++i)
-        if (const MtModInfo* m = api.loader_info(L, i); m && m->state == MT_STATE_OK) ++on;
+    for (int i = 0; i < found; ++i) {
+        const MtModInfo* m = api.loader_info(L, i);
+        if (!m || m->state != MT_STATE_OK) continue;
+        ++on;
+        if (opt.role == Role::Solo || m->scope != MT_SCOPE_ALL || ((m->flags & MT_MOD_HAS_CODE) && !m->started)) continue;
+        if (std::find(opt.shared.begin(), opt.shared.end(), m->id) != opt.shared.end())
+            h.shared.emplace_back(m->id);
+        else h.visitors_only.emplace_back(m->id);
+    }
     NXLOG_I(kTag, "mods: %d found, %d on, %d code; hooks built: %zu", found, on, code, built);
+}
+
+void visitor_hook(const char* id, const ::Ctx* c, uint64_t x0) {
+    const auto& h = host();
+    for (const auto& [mod, site] : h.visitor_points) {
+        if (mod != id || !session_required(id)) continue;   // only after successful startup
+        ::Ctx copy = *c;
+        copy.x[0] = x0;
+        Stop stop{&copy, site};
+        core_api().hook_dispatch(h.L, site, &stop);
+        return;
+    }
 }
 
 void frame() {
@@ -390,19 +468,39 @@ std::vector<std::string> collect_mods(int (*fn)(MtLoader*, void (*)(void*, const
 }
 }  // namespace
 
+std::vector<std::string> coop_mods() {
+    auto mods = gameplay_mods();
+    const auto& required = host().required;
+    mods.insert(mods.end(), required.begin(), required.end());
+    std::sort(mods.begin(), mods.end());
+    return mods;
+}
+
 std::vector<std::string> gameplay_mods() { return collect_mods(core_api().loader_gameplay_mods); }
 std::vector<std::string> host_mods() { return collect_mods(core_api().loader_host_mods); }
 
 MtLoader* loader() { return host().L; }
 bool started_without() { return host().off; }
 
+bool session_locked(const char* id) {
+    const auto& shared = host().shared;
+    return id && std::find(shared.begin(), shared.end(), id) != shared.end();
+}
+
+bool session_required(const char* id) {
+    const auto& personal = host().visitors_only;
+    return session_locked(id) || (id && std::find(personal.begin(), personal.end(), id) != personal.end());
+}
+
 bool locked(const char* id) {
+    if (session_required(id)) return true;
     const std::vector<std::string>& l = host().locked;
     return id && std::find(l.begin(), l.end(), id) != l.end();
 }
 
 bool setting_locked(const char* id, const char* key) {
     if (!id || !key) return false;
+    if (session_locked(id)) return true;
     const std::vector<std::string>& l = host().locked_settings;
     return std::find(l.begin(), l.end(), std::string(id) + ":" + key) != l.end();
 }

@@ -22,7 +22,7 @@
 //   started_without()  true when this start runs without mods ([mods] off), so a mod list can say why it is empty.
 //   locked(id)         the launcher keeps this mod on ([mods] locked, ids): a mod list must not switch it off.
 //   setting_locked(id, key)  the launcher keeps this setting of a mod on ([mods] locked_settings, `id:key`): a mod list must not change it.
-//                      Both lists are the launcher's (it writes them into the ini); this host names no mod. Read at start.
+//                      Both also cover running shared mods in co-op. Neither changes the launcher lists.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+struct Ctx;
 struct MtBackend;
 struct MtLoader;   // modtopia/modtopia_host.h
 struct MtModInfo;
@@ -41,6 +42,7 @@ namespace nxrt::mods {
 struct CoreApi {
     MtLoader* (*loader_new)(const MtOptions*, const MtBackend*);
     void (*loader_free)(MtLoader*);
+    int (*loader_set_config_account)(MtLoader*, const char*);   // required only for a launcher-selected co-op profile
     int (*loader_scan)(MtLoader*);
     int (*loader_start)(MtLoader*);
     void (*loader_frame)(MtLoader*);
@@ -71,22 +73,35 @@ struct CoreApi {
 };
 const CoreApi& core_api();
 
+enum class Role { Solo, Visitor, Dedicated };
+
+struct VisitorMod {
+    std::string id, version;
+    std::string point;   // an exclusive takeover midhook the game also delivers on replicas, with X0 only
+};
+
 struct StartOptions {
     const char* host_version = "";   // the build's version, shown to mods after game::ModHost::host ("Recompia 0.12.0")
-    // This program plays on a server. A mod that changes the game for others (scope "all" or "host") is held back, because the server would
-    // need it too. The player's switches stay as they are. Mods get no SaveWritten: the save is on the server.
-    bool visitor = false;
-    // visitor: further mods held back, as {id, reason}. The game names them (a mod its own scope does not give away).
+    Role role = Role::Solo;
+    // Co-op: both programs admit only these scope "all" mods. Visitors can also run client mods and receive no SaveWritten.
+    std::vector<std::string> shared;
+    // Scope "all" mods required on every visitor, with personal settings. The server advertises them without running them.
+    std::vector<VisitorMod> visitors_only;
+    // Further mods held back for this run, as {id, reason}. The game names them.
     std::vector<std::pair<std::string, std::string>> held;
     const char* hooks_built = nullptr;   // the record of this program's own hook points; null: ModHost::hooks_built
 };
 
 void start(const StartOptions& opt);
+void visitor_hook(const char* id, const ::Ctx* c, uint64_t x0);
 void frame();
+std::vector<std::string> coop_mods();       // sorted id@version for the dedicated co-op join, including visitor requirements
 std::vector<std::string> gameplay_mods();   // empty when no scope = "all" mod is on (or before start)
 std::vector<std::string> host_mods();       // empty when no scope = "host" mod is on (or before start)
 MtLoader* loader();                         // nullptr when no mods folder was found, or this start runs without mods (or before start)
 bool started_without();                     // this start runs without mods ([mods] off)
+bool session_required(const char* id);   // a running mod whose switch is fixed in co-op
+bool session_locked(const char* id);     // its settings must match too
 bool locked(const char* id);
 bool setting_locked(const char* id, const char* key);
 

@@ -190,6 +190,15 @@ void Server::on_request(const wl::Event& e) {
     if (!proto::valid_uuid(h.uuid)) return refuse(e.conn, e.peer, who, proto::kRefuseBadUuid, "the player UUID is not 32 hex digits");
     if (!cfg_.password.empty() && h.password != cfg_.password)
         return refuse(e.conn, e.peer, who, proto::kRefusePassword, h.password.empty() ? "this server needs a password" : "wrong password");
+    // Check before reading a bag or replacing a still-connected player. Only disclose the server's list after authentication.
+    if (local_.shared_mods == proto::kInvalidSharedMods || h.shared_mods == proto::kInvalidSharedMods)
+        return refuse(e.conn, e.peer, who, proto::kRefuseMods,
+                      local_.shared_mods == proto::kInvalidSharedMods ? "Check the server's co-op mod versions and settings, then restart it."
+                                                                    : "Check your co-op mod versions and settings, then restart the game.");
+    if (h.shared_mods != local_.shared_mods)
+        return refuse(e.conn, e.peer, who, proto::kRefuseMods,
+                      local_.shared_mods.empty() ? "This server uses no shared mods. Disable shared mods and restart the game."
+                                                 : "Match these co-op mods, versions and settings, then restart the game: " + local_.shared_mods);
     if (const records::Record* prev = records::find(h.uuid); prev && !prev->bag_kept.empty())
         return refuse(e.conn, e.peer, who, proto::kRefuseBadRecord,
                       "your saved bag in players.txt could not be read by this server; it was kept unchanged so nothing is lost");

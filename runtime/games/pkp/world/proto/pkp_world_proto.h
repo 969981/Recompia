@@ -34,7 +34,8 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 83;   // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
+inline constexpr uint16_t kProtocolVersion = 84;   // 84: Hello includes shared mod versions and settings.
+                                                   // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
                                                    // (Welcome::v2_group, Kind::CarryOver, Kind::CarryResult). 80 says with each creature's state which thought it shows in its bubble. 79 plays the introduction of the free-build town: the press that starts it (StoryNoticeKind::Scene) and the name the player types (kNamesTown). 78 takes things out of the PC's Get Items lists (IntentType::TakeOut), tells the server which creatures are in a photo with the player (PhotoType::WithCreature), and with each creature's state whom it does its photo pose with. 77 says with each creature's state which photo subject its pose makes. 76 shows the talking player the camera's move to a creature the script has just made (kMakesCreature), and
                                                    // tells the server which creature was photographed for the first time
                                                    // (PhotoType::TookSubject). 75 tells the server that a player kept a photo, for the shared
@@ -159,6 +160,7 @@ enum Code : uint16_t {
     kRefuseBadUuid,            // not 32 hex digits
     kRefuseBadHello,           // the hello does not parse
     kRefuseBadRecord,          // stored player record (e.g. bag) could not be read and is kept unchanged
+    kRefuseMods,               // incompatible shared mod versions or settings
     kByeServerStopping = 0x180,
     kByeClientQuit,
     kByeSlotLost,              // the server no longer holds the player's slot
@@ -169,6 +171,9 @@ enum Code : uint16_t {
 };
 const char* code_name(uint16_t code);   // the transport's codes too
 
+inline constexpr size_t kMaxSharedMods = 384;  // leave space for the rest of Hello and the refusal text
+inline constexpr const char* kInvalidSharedMods = "?";  // never matches, even if both sides failed
+
 struct Hello {
     uint16_t protocol = kProtocolVersion;
     std::string runtime_build;   // "src-" PKP_WORLD_SOURCE_HASH (game layer source hash: matches across Windows and Linux)
@@ -178,6 +183,7 @@ struct Hello {
     std::string name;            // shown in logs and the console
     std::string password;        // empty: none. Sent as given (v1 trusts the network, PLAN 3.5)
     std::vector<uint8_t> look;   // the player's look (layout::kLookBytes, m_CharacterCreate[0] of its own save), or empty
+    std::string shared_mods;     // sorted id@version and shared numeric settings, empty for an unmodded session
     bool own_name = false;       // the name is one the player gave a character before, not the launcher profile's
 };
 inline constexpr uint8_t kWelcomeKnown = 1;   // server already had a record for this UUID before this join

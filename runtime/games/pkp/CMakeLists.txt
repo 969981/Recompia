@@ -308,6 +308,7 @@ if(TARGET nxrt_gfx)
 
     # Dedicated world server game layer (recompia-server): world/server/* only, zero solo or client code.
     add_library(nxrt_game_pkp_server STATIC
+        "${_pkp}/core/pkp_mods.cpp"
         "${_pkp}/world/server/program/pkp_server_game.cpp"
         "${_pkp}/world/server/program/pkp_server_feature.cpp"
         "${_pkp}/world/server/pkp_world_domain_writers.cpp"

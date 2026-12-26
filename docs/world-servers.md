@@ -66,15 +66,21 @@ On the world's page you can also:
 
 ## Mods in co-op
 
-Mods you switched on in the launcher also run in co-op when they only change your own game: pictures, sound, texts, the interface and similar. These stay off for now, and a message at the start names them:
+Use the **same Recompia build** on the server and every player's computer. Update the launcher on each computer and select your Solo profile. Co-op uses the mods enabled in that profile. Personal changes to pictures, sound, text and menus can differ between players.
 
-- Mods that change the game for others, such as stack sizes, weather or the length of a day. The server would have to run them too.
-- Community Achievements. It would count what everyone does in the shared world as your own.
-- Recompia Events. Its gifts are for your own Solo saves.
+For shared mods, the host and every player need the same mods enabled with matching versions and settings. If you cannot join or rejoin, compare these settings first.
 
-Mods that need hook points in the game, such as most camera mods, work in co-op after the launcher has built the game again. It asks for that with **Set up again** as soon as the mods you have on need other hook points, for Solo and co-op together. If the message at the start still names such a mod, `setup.log` says why.
+| Mod | Settings to match |
+| --- | --- |
+| Bigger Stacks (`bigger_stacks`) | Stack size (`size`) |
+| Run Speed (`run_speed`) | Walking and running speeds (`walk`, `run`) |
+| Gathering Boost (`gathering_boost`) | Multiplier (`factor`) |
 
-Your switches stay as they are, so the same mods still run in Solo. Players may have different mods on. The log `client.log` has one line for each mod.
+For **Play as Pokémon** (`play_as_pokemon`), the host and every player must enable and trust version **1.9.11**. It runs only on player clients. Each player chooses their own Pokémon. Whether guests can shake fruit from trees with Headbutt is still unverified.
+
+To change mods, close the game and stop the server first. After changing your profile, follow any **Set up again** or **Update co-op** prompt on each computer before restarting the server and joining. Mods such as camera mods may need new hook points. If a mod still stays off, check `setup.log` for hook details and `client.log` for each mod's status.
+
+Other shared changes such as weather and day length stay off in co-op. Community Achievements stays off because it would count everyone's actions as yours. Recompia Events gifts remain exclusive to Solo saves. The startup message lists mods held back in co-op. Your Solo switches stay unchanged.
 
 ## Relay vs direct connect (port forwarding)
 
