@@ -220,6 +220,14 @@ bool Overlay::Impl::kb_key_event(const input::Event& e) {
     return true;
 }
 
+void Overlay::Impl::cover_keyboard_text() {
+    std::lock_guard<std::mutex> lk(kb_mu);
+    if (!kb_id) return;
+    std::u32string text = kb_text;
+    for (const std::string* t : {&kb_req.title, &kb_req.header, &kb_req.sub, &kb_req.guide, &kb_req.ok_text}) text += utf8_to_u32(*t);
+    system_fonts.cover(text);
+}
+
 void Overlay::Impl::draw_keyboard(double now_s) {
     std::lock_guard<std::mutex> lk(kb_mu);
     if (!kb_id) return;

@@ -38,6 +38,7 @@
 #include "nxrt/services_api.h"
 #include "extras/overlay_composite.h"
 #include "fps_stats.h"
+#include "overlay_fonts.h"
 
 namespace nxrt::gfx {
 namespace overlay_detail {
@@ -199,6 +200,8 @@ struct Overlay::Impl {
     void kb_backspace();                  // kb_mu held
     bool kb_press(const KbKey& k);        // kb_mu held: an on-screen key; true when it answered the question
     bool kb_key_event(const input::Event& e);   // a physical key or text; kb_mu and mu not held
+    SystemFonts system_fonts;             // the letters of the question and its answer the built-in font lacks
+    void cover_keyboard_text();           // mu held, no ImGui frame open: before the frame that draws them
     void draw_keyboard(double now_s);     // mu held, inside an ImGui frame
 
     // The quit prompt (Overlay::open_quit_prompt). Flags only: opened from any thread, answered by key events (main thread), the pad
