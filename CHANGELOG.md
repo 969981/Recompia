@@ -4,10 +4,11 @@
 
 ### Co-op
 - Update the launcher and use the same Recompia build on the server and every player's computer. Follow any **Set up again** or **Update co-op** prompt before playing.
-- Co-op uses the mod selection from your active Solo profile. Bigger Stacks, Run Speed and Gathering Boost require matching versions and settings on the host and every player.
-- Play as Pokémon 1.9.11 lets each player choose their own Pokémon. Everyone, including the host, must enable and trust it. Whether guests can shake fruit from trees with Headbutt is still unverified. See [Mods in co-op](docs/world-servers.md#mods-in-co-op).
-- Corrected how co-op shares your Camouflage disguise with other players and checks it for quests (#1523).
-- Fixed repeated tips such as Rippling Water #1 when players stay near the same spot (#1576).
+- Co-op uses the mods selected in your active Solo profile. If you can't join, check that the host and every player have matching versions and settings for Bigger Stacks, Run Speed and Gathering Boost. Larger stacks survive a server restart and rejoin.
+- With Play as Pokémon 1.9.11, each player can choose a different Pokémon and see everyone else's form. Everyone, including the host, must enable and trust the mod. Guest Headbutt fruit drops remain unverified. See [Mods in co-op](docs/world-servers.md#mods-in-co-op).
+- Other players can see your Camouflage disguise as you move and when you change back. Quest checks now use the correct disguise (#1523).
+- Once a tip such as Rippling Water #1 appears, it stays dismissed for everyone in that world (#1576).
+- Added logs to help diagnose why the daily shop row sometimes goes missing. The cause is still under investigation (#1577).
 
 ## 0.28.1 (build F: Faun Hotfix a1)
 
