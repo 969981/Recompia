@@ -5,5 +5,5 @@
 *.sh      text eol=lf
 *.command text eol=lf
 
-# A patch applies byte for byte (launcher/pokohex/launcher.patch): never converted, so a Windows checkout keeps its LF lines.
+# A patch applies byte for byte: never converted, so a Windows checkout keeps its LF lines.
 *.patch -text

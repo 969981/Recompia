@@ -5,7 +5,7 @@
 #
 #   game-build/scripts/fetch-launcher.sh <platform> <out dir>   unpacks the package for windows-x64, linux-x86_64, linux-aarch64 or
 #                                                               macos-aarch64 into <out dir> (emptied first): the launcher, the
-#                                                               starter under its old name, tools/pokohex/ and licenses/launcher/
+#                                                               starter under its old name, tools/pokohex/ (the save editor) and licenses/launcher/
 #   game-build/scripts/fetch-launcher.sh --tag                  prints the newest release's tag
 #
 # LAUNCHER_TAG: take this release instead (release.yml: every package of a run carries the same one).

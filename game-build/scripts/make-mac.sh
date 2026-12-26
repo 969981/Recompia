@@ -34,7 +34,7 @@ stage=$(mktemp -d)
 root="$stage/$name"
 mkdir -p "$root/tools/build/sdk"
 cp -R "$payload/." "$root/"
-# the launcher as it was released: its program, the starter, tools/pokohex and licenses/launcher
+# the launcher as it was released: its program, the starter, tools/pokohex (the save editor) and licenses/launcher
 cp -R "$launcher/." "$root/"
 # what the launcher reads about this package: its version, and the shader translator's revision
 printf '%s\n' "$version" > "$root/tools/build/version.txt"

@@ -51,7 +51,7 @@ harness="$repo/build/harness"
 rm -rf "$pkg"
 mkdir -p "$pkg/tools/build/sdk" "$pkg/tools/shaders" "$pkg/assets" "$pkg/licenses"
 
-# the launcher as it was released: its program, the starter, tools/pokohex and licenses/launcher
+# the launcher as it was released: its program, the starter, tools/pokohex (the save editor) and licenses/launcher
 cp -R "$launcher/." "$pkg/"
 # the runtime
 install -m 755 "$rt" "$pkg/libpkp_rt.so"

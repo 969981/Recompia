@@ -129,10 +129,10 @@ $shipped = Get-ChildItem $recompDir -Recurse -File | ForEach-Object { $_.FullNam
 [IO.File]::WriteAllText((Join-Path $pkg 'tools\build\version.txt'), "$Version`n")
 Put "$root\tools\shaders\translator_rev.txt" 'tools\build\translator_rev.txt'
 
-# the launcher as it was released, over the base package's old one: its program, the starter, tools\pokohex and licenses\launcher
+# the launcher as it was released, over the base package's old one: its program, the starter, tools\pokohex (the save editor) and licenses\launcher
 $launcherDir = (Resolve-Path $Launcher).Path
 $launcherFiles = Get-ChildItem $launcherDir -Recurse -File | ForEach-Object { $_.FullName.Substring($launcherDir.Length + 1) }
-foreach ($f in 'Recompia.exe', 'PokopiaLauncher.exe', 'tools\pokohex\pokohex-extract.exe') {
+foreach ($f in 'Recompia.exe', 'PokopiaLauncher.exe') {
     if (-not (Test-Path (Join-Path $launcherDir $f))) { throw "no $f in $launcherDir" }
 }
 foreach ($d in 'tools\pokohex', 'licenses\launcher') { $old = Join-Path $pkg $d; if (Test-Path $old) { Remove-Item -Recurse -Force $old } }

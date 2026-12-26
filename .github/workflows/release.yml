@@ -478,7 +478,7 @@ jobs:
           function Names([string]$zip) { $a = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path); try { $a.Entries.FullName } finally { $a.Dispose() } }
           $new = Names "build/rel/Recompia-$env:VERSION-windows-x64.zip"
           foreach ($f in 'Recompia.exe', 'PokopiaLauncher.exe', 'pkp_rt.dll', 'pkp_rt201.dll', 'tools/build/sdk/pkp_rt201.lib', 'README.txt', 'tools/build/pkp_build.py',
-                      'tools/build/version.txt', 'tools/build/translator_rev.txt', 'tools/pokohex/pokohex-extract.exe', 'licenses/launcher/THIRD_PARTY_CRATES.txt',
+                      'tools/build/version.txt', 'tools/build/translator_rev.txt', 'licenses/launcher/THIRD_PARTY_CRATES.txt',
                       'recompia_server_rt.dll', 'recompia_world_rt.dll', 'tools/build/sdk/recompia_server_rt.lib', 'tools/build/sdk/recompia_world_rt.lib',
                       'tools/build/pkp_coop.py', 'tools/build/recomp/games/pkp/lift_edit.py',
                       'tools/build/pgo/pkp_pgo.py', 'tools/build/pgo/tools/llvm-profdata.exe', 'tools/build/pgo/tools/libclang_rt.profile.a') {
@@ -712,7 +712,7 @@ jobs:
                    tools/build/sdk/librecompia_world_rt.so tools/build/pkp_coop.py tools/build/recomp/games/pkp/lift_edit.py \
                    tools/build/sdk/libpkp_rt.so tools/build/sdk/libpkp_rt201.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
                    tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
-                   tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
+                   tools/harness/spirv_harness tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
                    LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_NOTICES.md \
                    tools/build/version.txt tools/build/translator_rev.txt licenses/launcher/THIRD_PARTY_CRATES.txt \
                    licenses/launcher/appimage/SOURCES.txt licenses/launcher/appimage/LIBRARIES.txt \
@@ -958,7 +958,7 @@ jobs:
                    tools/build/sdk/librecompia_world_rt.so tools/build/pkp_coop.py tools/build/recomp/games/pkp/lift_edit.py \
                    tools/build/sdk/libpkp_rt.so tools/build/sdk/libpkp_rt201.so tools/build/sdk/pkp_stub.cpp tools/build/sdk/pkp_rt_api.h \
                    tools/build/sdk/fonts/DejaVuSans.ttf tools/build/sdk/kbm_icons tools/build/recomp/nxrecomp/__main__.py \
-                   tools/harness/spirv_harness tools/pokohex/pokohex-extract tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
+                   tools/harness/spirv_harness tools/shaders/extract_corpus.py assets/prompts/prompt_icons.pak \
                    LICENSE.txt licenses/README.txt licenses/THIRD_PARTY_NOTICES.md \
                    tools/build/version.txt tools/build/translator_rev.txt licenses/launcher/THIRD_PARTY_CRATES.txt \
                    licenses/launcher/appimage/SOURCES.txt licenses/launcher/appimage/LIBRARIES.txt; do
@@ -1162,7 +1162,7 @@ jobs:
           # the in-place updater's package: update.rs takes the top folder as the install root
           unzip -Z1 "$zip" | grep -qx "Recompia-$VERSION/tools/build/pkp_build.py" || { echo "the Recompia zip has no tools/build at its root"; exit 1; }
           for f in tools/build/sdk/libpkp_rt.dylib tools/build/sdk/libpkp_rt201.dylib tools/build/sdk/libvulkan.1.dylib tools/build/sdk/kbm_icons \
-                   tools/build/sdk/fonts tools/build/pkp_build.py tools/pokohex/pokohex-extract \
+                   tools/build/sdk/fonts tools/build/pkp_build.py \
                    libpkp_rt.dylib libpkp_rt201.dylib "How to open Recompia.txt" LICENSE.txt licenses/README.txt \
                    tools/build/version.txt tools/build/translator_rev.txt licenses/launcher/THIRD_PARTY_CRATES.txt; do
             test -e "$root/$f" || { echo "missing $f in $root"; ls -R "$root" | head -60; exit 1; }
