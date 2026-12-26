@@ -20,4 +20,4 @@
 Download the latest release, run `Recompia`, pick your dump and press **Set up**, then **Play**. Features, setup on each platform, Link Play
 and help with problems are in the **[guide](docs/guide.md)**.
 
-[Credits](CREDITS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · GPL-3.0
+[Credits](CREDITS.md) · [Contributing](CONTRIBUTING.md) · [Privacy](PRIVACY.md) · GPL-3.0
