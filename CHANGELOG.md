@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.28.2 (build F: Faun Hotfix a2)
 
 ### Co-op
 - Update the launcher and use the same Recompia build on the server and every player's computer. Follow any **Set up again** or **Update co-op** prompt before playing.
