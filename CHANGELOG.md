@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.28.0 (build F: Fenrir)
 
-**Update:** press **Update** in the launcher. No shader rebuild is needed.
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.27.0 or later, that is all: saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again. If you come from an older version, read the 0.27.0 notes below too.
+
+**Co-op:** everybody in a co-op world needs 0.28.0, servers too: it cannot play together with older versions. If the launcher shows **Update co-op**, press it once.
+
+### Highlights
+- **Start playing sooner with Quick Start (experimental):** prepare a small set of shaders first, the rest is translated while you play.
+- **Co-op comes to Linux and the Steam Deck (beta).**
+- **The launcher now updates on its own**, in seconds and without waiting for a new Recompia.
+- **Android photos remember what is in them**, and you can search them.
 
 ### Launcher
 - **The launcher now updates on its own.** It has its own version, starting at 1.0.0, and looks for its own update at every start and every 5 minutes. You no longer wait for a new Recompia to get a newer launcher, and updating it takes seconds: no game is built again.
@@ -12,8 +20,13 @@
 - **Co-op comes to Linux and the Steam Deck (beta).** The Linux download now has the co-op programs: switch to **Co-op** on Recompia's page and press **Set up co-op** once. It needs game version 3.0.0, and everybody in a world needs the same Recompia version.
 
 ### Graphics
-- Desktop Quick Start (experimental) prepares a smaller set of shaders before Play and translates the rest while playing. New effects can briefly stutter. Full setup remains the default.
+- Added **Quick Start (experimental)** on Windows, Linux and Mac: set up prepares a smaller set of shaders, and the rest is translated while you play.
+  - Switch it on during set up or in **Launcher settings > General**. It is off by default, and full setup is still there for the smoothest first session.
+  - A new effect can stutter briefly the first time it appears. Your progress is kept for the next session.
 - Skip empty draws and avoid sending repeated descriptor bindings to Vulkan. Draws with zero instances no longer render an unintended instance.
+
+### Controls
+- Fixed Korean, Japanese and Chinese letters showing as `?` on the keyboard that asks for a name (#1565). It uses the fonts your system has.
 
 ### Android
 - Photos now remember what is in them: the creatures you can see, the area and your own name for it, the weather, the in-game day, your player and more. In the viewer, press **Details** or drag the photo up. Photos taken before this version have only their date.
