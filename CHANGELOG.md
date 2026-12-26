@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.28.1 (build F: Faun Hotfix a1)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.28.0, that is all. If you come from an older version, read the 0.28.0 notes below too. Saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again.
+
+**Linux with an NVIDIA graphics card, and the launcher crashes before you can update:** download this version and use its launcher.
+
+**Co-op:** everybody in a co-op world needs 0.28.1, servers too: it cannot play together with older versions. If the launcher shows **Update co-op**, press it once.
+
+### Launcher
+- Comes with launcher 1.0.1. A launcher that is already installed updates itself.
+- Linux with an NVIDIA graphics card: the launcher no longer crashes when you open Recompia or the settings, or right at the start (#1563).
+- Linux and Mac now pack shaders by default on new installs, both during full setup and with Quick Start. To pack the loose shaders you already have, choose **Free up space** in Settings.
+
 ## 0.28.0 (build F: Fenrir)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.27.0 or later, that is all: saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again. If you come from an older version, read the 0.27.0 notes below too.
