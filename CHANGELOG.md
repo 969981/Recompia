@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.28.3 (build F: Faun Hotfix a3)
+
+**Update:** Choose **Finish update** or **Set up again** once, even for solo play. Your shaders are kept. For co-op, update the server and every player to 0.28.3 and choose **Update co-op**. Stable co-op supports up to three players. Four-player testing stays on the separate experimental channel.
 
 ### Co-op
 - Experimental Dream Island trips with Drifloon (#1270). Everyone travels and returns together. New and returning players can join again once the group is home. Cloud Islands remain unavailable.
@@ -14,9 +16,9 @@
 - Conversations and choices now appear in each player's own language instead of the server's (#1513). A few lines may still appear in the server's language. The server and all players need to update.
 - Return Home to another area now uses the game's own arrival to bring you to your home there, including a home inside a building. The server is now also told that you are inside that building, so that it can keep count of who is there (#1517).
 - Other players' air bubble under water is now shown (#1524).
-- The PC shop now shows the daily rotation row to every player in co-op (#1577). Press **Update co-op** once.
+- The PC shop now shows the daily rotation row to every player in co-op (#1577).
 - Added server logs to help find out why no Pokémon sells at the Pokémon Center counter. The cause is still under investigation (#1531).
-- Items a Pokémon likes should no longer drop out of its comfort details on your screen when something nearby changes. Your game now shows what the server counted (#1539). Press **Set up again** or **Update co-op** once if the launcher asks.
+- Items a Pokémon likes should no longer drop out of its comfort details on your screen when something nearby changes. Your game now shows what the server counted (#1539).
 - Added logs for shaking grass and controller rumble, to find out why some players feel no rumble when grass shakes for a new Pokémon (#1595).
 - Added logs for Water Gun casts, to find out why some tiles in its spray stay dry (#1596).
 
