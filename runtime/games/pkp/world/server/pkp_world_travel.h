@@ -40,6 +40,9 @@ struct Report {
 void install(HookSet& hooks, uint64_t base);
 void stop();
 void game_frame(::Ctx* c, bool up);
+// Game thread: the server's game is making a Dream Island (from the island's load until Arrived or Failed). The arrival save holds all of
+// it, so what the game writes now is no change to send to anyone, and a save asked before must not copy a half-made island.
+bool building_island();
 
 // Main thread. map: a departure on the map, whose first flag the game works out from the area.
 void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream = nullptr);

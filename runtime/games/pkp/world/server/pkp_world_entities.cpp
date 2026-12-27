@@ -19,6 +19,8 @@
 #include "nxrt/qpc.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_campaigns.h"
+#include "world/server/pkp_world_event_lane.h"
+#include "world/server/pkp_world_talks.h"
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -40,6 +42,8 @@ struct Seen {
     uint8_t photo_pose = 0;
     uint16_t photo_partner = 0;
     uint16_t thought = 0;
+    bool talks = false, motion_hidden = false;   // the last logged state of a creature in a talk
+    uint16_t talk_motion = 0;
     std::vector<uint8_t> look;   // H12: detect look changes on reused slot 0
 };
 
@@ -57,6 +61,7 @@ double g_next_s = 0, g_last_s = 0, g_time_s = 0, g_log_s = 0;
 uint32_t g_seq = 0;
 uint64_t g_samples = 0, g_spawns = 0, g_despawns = 0, g_skipped = 0, g_walk_changes = 0;
 bool g_up = false;
+uint16_t g_talk_actor = 0;   // the creature the running talk is with (its actor id), 0 none; read once per sample
 // shared (g_mu)
 std::mutex g_mu;
 Out g_out;
@@ -105,10 +110,13 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
     } else {
         e.anim = anim::read(c, g_base, actor, false);
         e.activity = residents::activity(g_base, key);
-        // Only the server runs the resident's hidden wait. Distance, model availability and scene fades are local.
+        // Only the server runs the resident's hidden wait and a talk's script, whose motions hide and show the creature. The other
+        // reasons (distance, model availability) are local.
         if constexpr (L::kBodyFades != 0) {
             if (guest::rd<uint32_t>(actor + L::kBodyFades) & (1u << L::kResidentWaitFade)) e.flags &= ~proto::kEntityVisible;
+            if (guest::rd<uint32_t>(actor + L::kBodyFades) & (1u << L::kActorTimerFade)) e.flags |= proto::kEntityMotionHidden;
         }
+        if (g_talk_actor && guest::rd<uint16_t>(actor + L::kPlayerActorId) == g_talk_actor) e.flags |= proto::kEntityTalks;
         if (const uint64_t at = residents::photo_pose(c, actor)) {
             e.photo_pose = guest::rd<uint8_t>(at);
             if (const uint64_t with = e.photo_pose ? residents::photo_partner(at) : 0) e.photo_partner = guest::rd<uint16_t>(with);
@@ -179,6 +187,17 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         }
         prev.action = e.anim.action;
         prev.carried = e.anim.carried;
+        // #1270: what the talk's script does with the creature here, next to the players' "remote anim" lines.
+        const bool talks = (e.flags & proto::kEntityTalks) != 0, hidden = (e.flags & proto::kEntityMotionHidden) != 0;
+        if (talks != prev.talks || (talks && (hidden != prev.motion_hidden || e.anim.motion != prev.talk_motion))) {
+            static uint32_t changes = 0;   // game thread
+            if (++changes <= 400 || changes % 50 == 0)
+                NXLOG_I(kTag, "entities: creature %u (0x%04x) in a talk %u: motion %u -> %u, hidden by a motion %u -> %u (change #%u)", key,
+                        prev.actor_id, unsigned(talks), prev.talk_motion, e.anim.motion, unsigned(prev.motion_hidden), unsigned(hidden), changes);
+            prev.talks = talks;
+            prev.motion_hidden = hidden;
+            prev.talk_motion = e.anim.motion;
+        }
     }
     if (e.photo_pose != it->second.photo_pose || e.photo_partner != it->second.photo_partner) {
         static uint32_t changes = 0;   // game thread
@@ -205,6 +224,8 @@ void sample(::Ctx* c, double t) {
     if (!m) return;
     const double dt = g_last_s > 0 ? t - g_last_s : 0;
     g_last_s = t;
+    const uint64_t lane = talks::busy() ? event_lane::runner(g_base).at : 0;
+    g_talk_actor = lane ? guest::rd<uint16_t>(lane + L::kRunnerSubject) : 0;
     std::vector<proto::EntityRow> rows;
     std::vector<proto::EntitySpawn> spawns;
     std::vector<proto::EntityDespawn> despawns;

@@ -45,7 +45,7 @@ struct Ent {
     uint16_t key = 0, actor_id = 0;
     std::vector<uint8_t> look;
     std::deque<Sample> s;
-    bool hidden_wait = false;
+    bool hidden_wait = false, motion_hidden = false, talks = false;   // residents: of the newest state
     proto::Activity activity;   // residents: of the newest state
     uint8_t photo_pose = 0;     // the same
     uint16_t photo_partner = 0;   // the same
@@ -59,7 +59,7 @@ struct Pose {
     float pos[3];
     float heading;
     bool have;
-    bool hidden_wait;
+    bool hidden_wait, motion_hidden, talks;
     proto::Activity activity;
     uint8_t photo_pose;
     uint16_t photo_partner;
@@ -142,6 +142,8 @@ bool pose_at(const Ent& e, double t, Pose* p) {
     p->actor_id = e.actor_id;
     p->activity = e.activity;
     p->hidden_wait = e.hidden_wait;
+    p->motion_hidden = e.motion_hidden;
+    p->talks = e.talks;
     p->photo_pose = e.photo_pose;
     p->photo_partner = e.photo_partner;
     p->thought = e.thought;
@@ -698,6 +700,8 @@ void on_state(const proto::EntityState& st, double now) {
         e.s.push_back(s);
         e.activity = r.activity;
         e.hidden_wait = !(r.flags & proto::kEntityVisible);
+        e.motion_hidden = (r.flags & proto::kEntityMotionHidden) != 0;
+        e.talks = (r.flags & proto::kEntityTalks) != 0;
         e.photo_pose = r.photo_pose;
         e.photo_partner = r.photo_partner;
         e.thought = r.thought;
@@ -888,7 +892,8 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         }
         g_res_last_pos[p.key] = {p.pos[0], p.pos[1], p.pos[2]};
         players::set_step(c, g_base, a, rstep);
-        remote_anim::resident(c, p.key, a, p.anim, t);
+        remote_anim::resident_fade(c, p.key, a, p.motion_hidden, p.talks, t);
+        remote_anim::resident(c, p.key, a, p.anim, p.talks, t);
         ++bound;
         ++g_driven;
     }

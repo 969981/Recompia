@@ -23,6 +23,7 @@
 #include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_talk_photo.h"
 #include "world/server/pkp_world_talks.h"
+#include "world/server/pkp_world_travel.h"
 #include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_trip.h"
@@ -416,13 +417,14 @@ void game_frame(::Ctx* c, uint64_t tick) {
         const bool enabled = (guest::rd<uint32_t>(gm + L::kStateAutosaveFlags) & 1) != 0;
         if (!g_waited_logged) g_wait_s = t;
         if (!players::world_up(g_base) || step != 0 || Backups::any_copying() || (!enabled && t - g_wait_s < kFlagsWaitSeconds) ||
-            (holds && !anyway) || pause::catching_up()) {
+            (holds && !anyway) || pause::catching_up() || travel::building_island()) {   // no copy of a half-made island
             if (!g_waited_logged) {
                 g_waited_logged = true;
-                NXLOG_I(kTag, "snapshot: waiting for the world (%s), an idle autosave (step %u), the autosave switched on (%s) and a free talk line (%s) before saving%s",
+                NXLOG_I(kTag, "snapshot: waiting for the world (%s), an idle autosave (step %u), the autosave switched on (%s) and a free talk line (%s) before saving%s%s",
                         players::world_up(g_base) ? "up" : "not up yet", step, enabled ? "on" : "off",
                         holds ? (photo ? "a photo is held for contest judging" : "a talk or a scene runs") : "free",
-                        pause::catching_up() ? "; the world takes over the time it was empty first" : "");
+                        pause::catching_up() ? "; the world takes over the time it was empty first" : "",
+                        travel::building_island() ? "; the Dream Island is made first" : "");
             }
             return;
         }

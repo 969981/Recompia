@@ -24,6 +24,12 @@ struct ResAnim {
     proto::Carried carried;
     uint16_t motion = 0;
     double motion_s = 0;
+    // in a talk: the last state logged, and the fade the server's state was given for
+    uint16_t talk_motion = 0;
+    bool talk_logged = false, fade_logged = false, fade_here = false;
+    uint64_t fade_actor = 0;
+    bool fade_differs = false, fade_ours = false;   // ours: hidden from the server's state, so nothing here ends it
+    double fade_differs_s = 0;
 };
 struct BodyAnim {
     uint16_t form = 0, motion = 0, server_motion = 0, server_action = 0;
@@ -38,6 +44,12 @@ uint64_t g_base = 0;
 std::map<uint16_t, ResAnim> g_res;   // chara -> the last reported pose
 std::array<BodyAnim, players::kSlots> g_body{};
 uint64_t g_res_motion_plays = 0, g_res_motion_refused = 0;
+
+// Lines about creatures in a talk have their own limit: the general one is used up long before the first talk.
+bool talk_line() {
+    static uint32_t lines = 0;   // game thread
+    return ++lines <= 600 || lines % 100 == 0;
+}
 
 }  // namespace
 
@@ -55,7 +67,7 @@ void area_load() {
     g_body.fill(BodyAnim{});
 }
 
-void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, double t) {
+void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, bool talks, double t) {
     if (!g_base) return;
     ResAnim& r = g_res[chara];
     anim::show_carried(a, want.carried);
@@ -69,6 +81,11 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, dou
     }
     r.action = want.action;
     r.carried = want.carried;
+    if (talks && (!r.talk_logged || have_m != r.talk_motion) && talk_line())
+        NXLOG_I(kTag, "remote anim: creature %u in a talk: motion %u -> %u by this game (server %u, last one played from the server %u, %.2f s ago)",
+                chara, r.talk_motion, have_m, want.motion, r.motion, r.motion_s > 0 ? t - r.motion_s : -1.0);
+    r.talk_logged = talks;
+    r.talk_motion = have_m;
     // The game unloads distant bodies. Accept the latest pose as soon as the movement component comes back.
     if (!loaded || !want.motion) {
         r.motion = 0;
@@ -92,9 +109,61 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, dou
     }
     const bool ok = anim::play_motion(c, g_base, a, chara_num, want.motion);
     ++(ok ? g_res_motion_plays : g_res_motion_refused);
+    if (talks) {
+        r.talk_motion = anim::motion_index(c, g_base, a);
+        if (talk_line())
+            NXLOG_I(kTag, "remote anim: creature %u in a talk: motion %u -> %u by the server's state (server %u, %s, %s)", chara, have_m, r.talk_motion,
+                    want.motion, fresh ? "new" : "played again", ok ? "played" : "refused");
+    }
     if (g_res_motion_plays + g_res_motion_refused <= 20 || (g_res_motion_plays + g_res_motion_refused) % 500 == 0)
         NXLOG_I(kTag, "remote anim: resident %u (chara_num %u) action %u motion %u -> %u: %s (now %u)",
                 chara, chara_num, anim::action(a), have_m, want.motion, ok ? "played" : "refused", anim::motion_index(c, g_base, a));
+}
+
+// A bridge (#1270). A motion's own events hide and show the creature. In a talk the script that picks the next motion runs only on the server,
+// so nothing here takes back a fade the server's creature does not have. The game's own fade function gets the server's value, once per
+// difference. The game's timer for that fade is left alone.
+void resident_fade(::Ctx* c, uint16_t chara, uint64_t a, bool hidden, bool talks, double t) {
+    if constexpr (L::kBodyFades != 0) {
+        if (!g_base) return;
+        ResAnim& r = g_res[chara];
+        if (r.fade_actor != a) {   // made again: its fades start over
+            r.fade_actor = a;
+            r.fade_logged = r.fade_differs = r.fade_ours = false;
+        }
+        const auto now_hidden = [a] { return (guest::rd<uint32_t>(a + L::kBodyFades) & (1u << L::kActorTimerFade)) != 0; };
+        const bool here = now_hidden();
+        if (!here) r.fade_ours = false;
+        // After the talk only a fade that came from the server is still followed, or the creature would stay hidden here.
+        if (!talks && !r.fade_ours) {
+            r.fade_logged = r.fade_differs = false;
+            return;
+        }
+        if ((!r.fade_logged || here != r.fade_here) && talk_line())
+            NXLOG_I(kTag, "remote anim: creature %u in a talk %u: hidden by a motion %u -> %u by this game (server %u, motion here %u, timer %.2f s)",
+                    chara, unsigned(talks), unsigned(r.fade_here), unsigned(here), unsigned(hidden), anim::motion_index(c, g_base, a),
+                    guest::rd<float>(a + L::kActorOffFadeTimer));
+        r.fade_logged = true;
+        r.fade_here = here;
+        if (here == hidden) {
+            r.fade_differs = false;
+            return;
+        }
+        if (!r.fade_differs) {
+            r.fade_differs = true;
+            r.fade_differs_s = t;
+            return;
+        }
+        if (t - r.fade_differs_s < kFadeSettleSeconds) return;
+        r.fade_differs = false;
+        guest::call_nf<3, 1>(c, g_base + L::kActorFadeSet, {a, L::kActorTimerFade, hidden}, {0.25f});
+        r.fade_here = now_hidden();
+        r.fade_ours = hidden && r.fade_here;
+        if (talk_line())
+            NXLOG_I(kTag, "remote anim: creature %u in a talk %u: hidden by a motion %u -> %u from the server's state (motion here %u, timer %.2f s)",
+                    chara, unsigned(talks), unsigned(here), unsigned(r.fade_here), anim::motion_index(c, g_base, a),
+                    guest::rd<float>(a + L::kActorOffFadeTimer));
+    }
 }
 
 void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::Anim& want, double t) {

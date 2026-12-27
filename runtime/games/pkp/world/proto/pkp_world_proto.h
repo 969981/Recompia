@@ -253,6 +253,7 @@ enum class Motion : uint8_t { Idle = 0, Walk = 1 };   // the server's own moved 
 inline constexpr uint8_t kEntityVisible = 1, kEntityAirborne = 2;   // EntityRow::flags (airborne: players, from their Position)
 inline constexpr uint8_t kEntityCarries = 4;   // the row ends with its Carried (set by the encoder)
 inline constexpr uint8_t kEntityInWater = 8;   // Anim::water (set by the encoder)
+inline constexpr uint8_t kEntityMotionHidden = 16, kEntityTalks = 32;   // creatures: a motion's own fade hides it; the running talk is with it
 // An actor's animation state as the game keeps it (world/shared/pkp_world_anim.h); 0 = unknown / none. form: a player's character number
 // (+0x5a44: a transformation); motion: the index of the motion its movement component plays (walk, run, jump, glide, swim); action: its
 // action id ([+0x18b8]+0x984). Before these, a transformation showed only on its own client and every remote body slid in an idle pose.

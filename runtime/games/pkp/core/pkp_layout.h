@@ -1917,15 +1917,13 @@ constexpr uint32_t kContestRows = V300(0x258f30, 0), kContestRowSize = V300(0x10
 constexpr uint32_t kComfortOwn = 0xa2150u, kComfortSize = 0x610u;
 constexpr uint32_t kComfortEnd = kComfortOwn + kCharaCount * kComfortSize;
 constexpr uint32_t kComfortHostCopy = V300(0x1535028u, 0x1564d58u);
-// RequestCharacterOwnership_Response: + kOwnershipCreature the creature's id, + kOwnershipPlaces u8[3][4] how much it carries per comfort
-// group: places of the "Exist" list, places of the "Use" list, and entries of a third list of u16 numbers (their meaning is not established).
-// Its receiver rewrites that creature's comfort record in a visitor's copy. The creature's record number: the body the id names (kActorFind),
-// a class whose vt + kActorVtHasCreatureData says so, then u32 + kCreatureDataChara of what vt + kActorVtCreatureData returns. The receiver's
-// last write goes by a second number there, u32 + kCreatureDataSecond.
-constexpr uint32_t kOwnershipResponse = 0x06eea045u;
-constexpr uint64_t kOwnershipCreature = V300(0x44, 0), kOwnershipPlaces = V300(0x112, 0);
-constexpr uint64_t kActorVtHasCreatureData = V300(0x1d8, 0), kActorVtCreatureData = V300(0x420, 0);
-constexpr uint64_t kCreatureDataChara = V300(0x32a8, 0), kCreatureDataSecond = V300(0x3634, 0);
+// In a record: what the creature likes nearby, kComfortDesires desires of kComfortPlaces places each, once at + kComfortExist and once at
+// + kComfortUse. A place: i16 x, i16 z, u16 part (0 or from kComfortNoPart on: none), u8 y, u8 not 0 when x, y, z count from a building.
+constexpr uint32_t kComfortExist = V300(0x44, 0), kComfortUse = V300(0x184, 0), kComfortDesires = 4, kComfortPlaces = 10, kComfortPlaceSize = 8;
+constexpr uint16_t kComfortNoPart = 0xfff;
+// The game's bookkeeping of those places when a part goes (x1 part, x2 i16[3] cell, w3 bit 0 on), was moved or was put down. On a visitor
+// they write the visitor's copy. Nothing they return is used.
+constexpr uint64_t kComfortPartRemoved = V300(0x300e40, 0), kComfortPartMoved = V300(0x3007c0, 0), kComfortPartPlaced = V300(0x300160, 0);
 inline constexpr SharedRegion kSharedRegions[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, "friendship (one record per creature)", true},
 #if PKP_GAME_BUILD == 300

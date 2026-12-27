@@ -1591,6 +1591,10 @@ entryhook 0x71000c4660
 entryhook 0x71002be324
 # resident update, second part
 entryhook 0x71002c5d60
+# what a creature likes nearby, when a part was removed, moved or placed: the server's part (world/terminal/pkp_terminal_frame.cpp)
+entryhook 0x7100300e40
+entryhook 0x71003007c0
+entryhook 0x7100300160
 # "where is this item?" (world/server/pkp_world_item_search.cpp, world/terminal/pkp_terminal_item_search.cpp): the host's answer is
 # complete; the visitor's two questions whether this is a cloud island (w0), for the name of a player who is away:
 midhook 0x71005c25cc

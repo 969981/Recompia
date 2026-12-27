@@ -904,7 +904,7 @@ void Server::start_stream(Slot& s, uint32_t gen) {
     if (rec && rec->has_bag) send_record(s, rec->bag, actions::record_version(static_cast<unsigned>(slot)), "join");
     const proto::CellDelta replay = dirty::replay();
     send_cells(s, replay);
-    NXLOG_I(kTag, "server: %s (slot %d) also gets %zu ground items, %s and the replay of %zu cells changed since this server started",
+    NXLOG_I(kTag, "server: %s (slot %d) also gets %zu ground items, %s and the replay of %zu cells changed since this area came up",
             s.name.c_str(), slot, items.size(), rec && rec->has_bag ? "its bag record" : "no bag yet (its starter bag follows)", replay.rows.size());
     items_sync::request_snapshot(static_cast<unsigned>(slot));
     party_sync::request_snapshot(static_cast<unsigned>(slot));

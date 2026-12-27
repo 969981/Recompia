@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
@@ -38,6 +39,7 @@ std::atomic<uint64_t> g_zero_frames{0};
 constexpr uint64_t kResidentParts[] = {L::kResidentUpdate, L::kResidentUpdateMid, L::kResidentUpdateEnd};
 std::atomic<uint64_t> g_resident_cut[3]{};   // a creature's update left out, by part (3.0.0 has three)
 std::atomic<uint64_t> g_ai_skipped{0};   // turns of the creatures' AI skipped since the last load
+std::atomic<uint64_t> g_comfort_skipped[3]{};   // comfort bookkeeping left to the server: a part removed, moved, placed
 uint32_t g_frame_loads = 0;   // trip::area_loads() of the area being counted
 uint16_t g_home_event = 0;
 bool g_fade_lifted = false;
@@ -574,6 +576,67 @@ int on_creature_ai(::Ctx*, uint64_t, void*) {
     return 1;
 }
 
+// #1539, for the log: which places the visitor's copy has at the cell of a part that goes, which the game would have cleared. Looking
+// through all records takes a moment, so at most kComfortLooks times a second and kComfortLines lines.
+void log_comfort_places(uint16_t part, uint64_t cell, uint64_t arg) {
+    constexpr uint32_t kComfortLooks = 10, kComfortLines = 60;
+    static std::mutex mu;
+    static uint64_t second = 0, left_out = 0;
+    static uint32_t looks = 0, lines = 0;
+    std::lock_guard<std::mutex> lk(mu);
+    if (lines >= kComfortLines) return;
+    if (const uint64_t now = qpc::now_ns() / 1000000000ull; now != second) {
+        second = now;
+        looks = 0;
+    }
+    if (++looks > kComfortLooks) {
+        ++left_out;
+        return;
+    }
+    const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+    int16_t at[3];
+    if (!root || !guest::read(cell, at) || !guest::ok(root + L::kComfortHostCopy, size_t(L::kCharaCount) * L::kComfortSize)) return;
+    uint32_t kind = ~0u;
+    guest::read(guest::deref(g_base + L::kGameState) + L::kStateWorldKind, kind);
+    for (uint32_t chara = 0; chara < L::kCharaCount; ++chara) {
+        for (const uint32_t list : {L::kComfortExist, L::kComfortUse}) {
+            for (uint32_t i = 0; i < L::kComfortDesires * L::kComfortPlaces; ++i) {
+                const uint64_t p = root + L::kComfortHostCopy + uint64_t(chara) * L::kComfortSize + list + i * L::kComfortPlaceSize;
+                const uint16_t there = guest::rd<uint16_t>(p + 4);
+                if (!there || there >= L::kComfortNoPart) continue;
+                const bool inside = guest::rd<uint8_t>(p + 7) != 0;
+                if (inside ? there != part
+                           : guest::rd<int16_t>(p) != at[0] || guest::rd<int16_t>(p + 2) != at[2] || guest::rd<uint8_t>(p + 6) != uint8_t(at[1]))
+                    continue;
+                NXLOG_I(kTag, "comfort: part %u at (%d,%d,%d) goes (argument %llu, world kind %u): creature %u keeps %s desire %u place %u (part %u%s); the "
+                              "server's record decides%s",
+                        unsigned(part), at[0], at[1], at[2], static_cast<unsigned long long>(arg), kind, chara,
+                        list == L::kComfortExist ? "Exist" : "Use", i / L::kComfortPlaces + 1, i % L::kComfortPlaces, unsigned(there),
+                        inside ? ", inside a building: same part, the place was not compared" : "",
+                        lines + 1 == kComfortLines ? "; no more of these lines" : "");
+                if (++lines >= kComfortLines) return;
+            }
+        }
+    }
+    if (left_out) {
+        NXLOG_I(kTag, "comfort: %llu more removed parts were not looked up", static_cast<unsigned long long>(left_out));
+        left_out = 0;
+    }
+}
+
+// #1539: what a creature likes nearby is counted by the server, whose field stream fills the visitor's copy and never sends unchanged bytes
+// again. A cell applied here removes and places parts with the game's own functions, and their bookkeeping emptied places in that copy
+// that the server still had. In a visit of the game's own it is left out by the kind of world; this client's world is loaded as its own.
+int on_comfort_part(::Ctx* c, uint64_t, void* what) {
+    if (!g_base || !world::players::world_up(g_base)) return 0;
+    auto* const count = static_cast<std::atomic<uint64_t>*>(what);
+    if (count->fetch_add(1, std::memory_order_relaxed) == 0)
+        NXLOG_I(kTag, "comfort: the bookkeeping of a part %s is left to the server (first time)",
+                count == &g_comfort_skipped[0] ? "removed" : count == &g_comfort_skipped[1] ? "moved" : "placed");
+    if (count == &g_comfort_skipped[0] && (c->x[3] & 1)) log_comfort_places(static_cast<uint16_t>(c->x[1]), c->x[2], c->x[3]);
+    return 1;
+}
+
 // Player vt+0x108 (0x2d9b20): allow ONLY on own player (PM slot 0) for A2 locomotion state machine;
 // cut remote player puppets during bring-up and count any invocation once stage_ready is active.
 int cut_remote_player_logic(::Ctx* c, uint64_t, void*) {
@@ -614,14 +677,22 @@ void install(HookSet& hooks, uint64_t base) {
         hooks.add_entry(base + L::kResidentUpdateEnd, &on_resident_ai, const_cast<uint64_t*>(&kResidentParts[2]));
     }
     hooks.add_entry(base + L::kCreatureAiTick, &on_creature_ai);
+    if constexpr (L::kComfortPartRemoved != 0) {
+        hooks.add_entry(base + L::kComfortPartRemoved, &on_comfort_part, &g_comfort_skipped[0]);
+        hooks.add_entry(base + L::kComfortPartMoved, &on_comfort_part, &g_comfort_skipped[1]);
+        hooks.add_entry(base + L::kComfortPartPlaced, &on_comfort_part, &g_comfort_skipped[2]);
+    }
     hooks.add_entry(base + L::kPlayerLogic, &cut_remote_player_logic);
     NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + pure puppet pipeline + native target shapes + logic-wall tripwires)");
 }
 
 void remove() {
     if (g_base)
-        NXLOG_I(kTag, "zero-up frame: removed (%llu frames run)",
-                static_cast<unsigned long long>(g_zero_frames.load(std::memory_order_relaxed)));
+        NXLOG_I(kTag, "zero-up frame: removed (%llu frames run; comfort bookkeeping left to the server: %llu parts removed, %llu moved, %llu placed)",
+                static_cast<unsigned long long>(g_zero_frames.load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(g_comfort_skipped[0].load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(g_comfort_skipped[1].load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(g_comfort_skipped[2].load(std::memory_order_relaxed)));
     g_base = 0;
     return_home::reset();
     g_fade_lifted = false;

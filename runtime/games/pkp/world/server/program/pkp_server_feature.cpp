@@ -327,7 +327,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Talks)) world::server::story_notices::game_frame(c, up);
     if (ported(Part::Items)) world::server::items_sync::game_frame(c, up);
     if (ported(Part::Habitats)) world::server::habitat_sync::game_frame(c, up);
-    world::server::dirty::game_frame(c, up);
+    world::server::dirty::game_frame(c, up, world::server::travel::building_island());
     world::server::regions::game_frame(up);
     if (ported(Part::Items)) world::server::menu_ops::game_frame(up);
     world::server::state_check::game_frame(up);

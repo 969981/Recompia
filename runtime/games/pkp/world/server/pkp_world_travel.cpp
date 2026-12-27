@@ -314,6 +314,8 @@ void stop() {
     g_dream_requests.clear();
 }
 
+bool building_island() { return g_phase == Phase::Moving && g_to_island && trip::area_loads() != g_loads; }
+
 uint8_t dream_home() {
     const uint8_t home = g_dream_home;
     return home ? home : dream::read_return_stage(g_base);

@@ -280,26 +280,4 @@ void write_save(uint64_t root, uint32_t off, const void* data, size_t n) { write
 
 uint32_t last_field_seq() { return g_last_field_seq; }
 
-ComfortKept keep_comfort(uint32_t chara) {
-    ComfortKept k;
-    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
-    if (!root || chara >= L::kCharaCount) return k;
-    k.chara = chara;
-    k.bytes.resize(L::kComfortSize);
-    if (!guest::read(root + L::kComfortHostCopy + uint64_t(chara) * L::kComfortSize, k.bytes.data(), k.bytes.size())) k.bytes.clear();
-    return k;
-}
-
-ComfortChange put_back_comfort(const ComfortKept& k) {
-    ComfortChange d;
-    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
-    const uint32_t off = L::kComfortHostCopy + k.chara * L::kComfortSize;
-    if (!root || k.bytes.empty() || !guest::ok(root + off, k.bytes.size())) return d;
-    const auto* now = reinterpret_cast<const uint8_t*>(root + off);
-    for (size_t i = 0; i < k.bytes.size(); ++i)
-        if (now[i] != k.bytes[i] && !d.bytes++) d.offset = static_cast<uint32_t>(i);
-    if (d.bytes) write_root(root, off, k.bytes.data(), k.bytes.size());
-    return d;
-}
-
 }  // namespace nxrt::games::pkp::world::client::shared
